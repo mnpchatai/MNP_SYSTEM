@@ -90,7 +90,7 @@ function fakeSb(getEmployee, log) {
         log.labour = { ...log.labour, standards: [...log.labour.standards, { id: "s-new", productCode: args.p_product_code, effectiveFrom: args.p_effective_from, steps: args.p_steps, note: args.p_note, createdAt: 99, createdBy: "ผู้ทดสอบ" }] };
         return labourOut();
       }
-      if (name === "app_rf_cost_data") return seeCost() ? { data: { ...COST_DATA, prices: log.prices }, error: null } : refuse();
+      if (name === "app_rf_cost_data") return seeCost() ? { data: { ...COST_DATA, prices: log.prices, lots: log.lots ?? COST_DATA.lots }, error: null } : refuse();
       // หมวดของซื้อ: อ่าน = ผู้เห็นราคา · ตั้ง = ผู้บันทึกราคา (สิทธิ์ชุดเดียวกับราคา)
       if (name === "app_rf_part_categories") return seePrices() ? { data: { categories: log.categories, canWrite: write() }, error: null } : refuse();
       if (name === "app_rf_part_category_save") {
@@ -1142,6 +1142,44 @@ test("#/cost?item=&tab=orders: เทียบใบสั่งผลิตใ�
   assert.doesNotMatch(html, /undefined|NaN/);
   // ชิ้นที่ไม่มีใบสั่งผลิต
   assert.match(await env.openCost("item=SE-BL60-RD01-60-0-60&tab=orders"), /ยังไม่มีใบสั่งผลิตของชิ้นนี้/);
+});
+
+test("#/cost?item=&tab=orders: คิดต้นทุนจริงเฉพาะใบที่แสดง (ทะเบียนใหญ่) · ตัวเลขในแท็บนับทุกใบโดยไม่ต้องคิดต้นทุน", async () => {
+  const env = rollupEnv();
+  await settled(env.openCost, `item=${HL}`);
+  const orders = env.context.MNP_BOM.store.data().orders;
+  for (let i = 0; i < 105; i += 1) orders.push({ id: `BULK-${String(i).padStart(3, "0")}`, status: "released", orderedAt: 1, items: [{ fgCode: HL, qty: 1 }] });
+  const C = env.context.MNP_COST_RULES;
+  const original = C.orderCosts;
+  const seen = [];
+  C.orderCosts = (rollup, sources) => { seen.push(sources.orders.length); return original(rollup, sources); };
+  try {
+    const depts = await env.openCost(`item=${HL}`);
+    assert.match(depts, /เทียบใบสั่งผลิต \(109\)/);
+    assert.deepEqual(seen, [], "the tab count does not cost any order");
+    const html = await env.openCost(`item=${HL}&tab=orders`);
+    assert.deepEqual(seen, [100], "only the shown page of orders is costed");
+    assert.equal(bodyRows(html).length, 100);
+    assert.match(html, /แสดงเพิ่ม \(อีก 9\)/);
+  } finally {
+    C.orderCosts = original;
+  }
+});
+
+test("#/cost?item=&tab=orders: เคมีในล็อตผสมที่ยังไม่มีราคา = ≈ และ title บอกรหัสเคมีนั้น", async () => {
+  const env = rollupEnv();
+  // ล็อตผสมของ WO ที่งาน RB ของใบหนึ่งของฮูล่าผูกไว้: ชั่ง DM-RUB-A ที่ยังไม่มีราคา + DM-RUB-B ที่มีราคา
+  const data = env.context.MNP_BOM.store.data();
+  const orderIds = new Set(data.orders.filter((order) => order.status !== "draft" && (order.items ?? []).some((line) => line.fgCode === HL)).map((order) => order.id));
+  const rbJob = data.jobs.find((job) => orderIds.has(job.orderId) && job.dept === "RB" && job.externalRef?.woId);
+  assert.ok(rbJob, "a hula order has an RB job linked to a WO");
+  const lot = lotOf("MX-200", Date.now() - DAY, 23);
+  env.log.lots = [{ ...lot, orderId: rbJob.externalRef.woId, requisitions: [{ ...lot.requisitions[0], lines: [...lot.requisitions[0].lines, { materialCode: "DM-RUB-B", stage: 0, targetKg: 8, actualKg: 8, weighedAt: lot.createdAt }] }] }];
+  env.log.prices = env.log.prices.filter((row) => row.kind === "part" || row.materialCode !== "DM-RUB-A");
+  const html = await settled(env.openCost, `item=${HL}&tab=orders`);
+  const row = bodyRows(html).find((entry) => entry.includes(`>${rbJob.orderId}<`));
+  assert.match(row, /title="RB [^"]*วัตถุดิบจากล็อตผสม ค่าแรงตามมาตรฐาน · ยังไม่รวมเคมีที่ไม่มีราคา DM-RUB-A[^"]*">≈ /, "≈ with the unpriced chemical named");
+  assert.doesNotMatch(html, /undefined|NaN/);
 });
 
 test("#/cost?item=: ข้อความจากข้อมูลถูก escape · หน้าต้นทุนต่อชิ้นอ่านอย่างเดียว · ไม่เก็บราคาลงเครื่อง", async () => {

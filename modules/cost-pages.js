@@ -369,15 +369,24 @@
     }
     return out.join("");
   }
-  // เทียบใบสั่งผลิต: ใหม่ก่อน · จริงต่อชิ้น (≈ = บางแผนกยังไม่มีบันทึก ใช้มาตรฐานแทน · รายละเอียดต่อแผนกใน title) · ผลต่างจากรวมต่อชิ้นด้านบน · ป้ายเมื่อแพงกว่ามาตรฐานเกินเกณฑ์ บอกแผนกที่ทำให้สูงที่สุด
-  function ordersTable(ctx, rollup, results) {
+  // เทียบใบสั่งผลิต: ใหม่ก่อน · จริงต่อชิ้น (≈ = บางแผนกหรือบางขั้นยังไม่มีบันทึก ใช้มาตรฐานแทน หรือเคมีในล็อตผสมยังไม่มีราคา · รายละเอียดต่อแผนกใน title) · ผลต่างจากรวมต่อชิ้นด้านบน · ป้ายเมื่อแพงกว่ามาตรฐานเกินเกณฑ์ บอกแผนกที่ทำให้สูงที่สุด
+  // orderList = C.ordersOfItem ของชิ้นนี้ (ตัวเลขในแท็บ) · คิดต้นทุนจริงเฉพาะใบที่แสดง (F.limited)
+  function ordersTable(ctx, rollup, orderList, sources) {
     const C = costRules();
     const { ui } = ctx;
     const item = rollup.item;
-    const { shown, more } = F.limited(ctx, results);
+    const { shown: shownOrders, more } = F.limited(ctx, orderList);
+    const shown = shownOrders.length ? C.orderCosts(rollup, { ...sources, orders: shownOrders.map((entry) => entry.order) }) : [];
     const sourceText = { records: "จากบันทึกรายวัน", lots: "วัตถุดิบจากล็อตผสม ค่าแรงตามมาตรฐาน", standard: "ตามมาตรฐาน" };
+    const deptNote = (dept) => {
+      if (dept.actual === null) return `${C.fmtPrice(dept.standard)} (ยังไม่มีบันทึก ใช้มาตรฐาน)`;
+      const notes = [sourceText[dept.source] ?? ""];
+      if (dept.source === "records" && dept.estimated) notes.push("บางขั้นยังไม่มีบันทึก ใช้มาตรฐาน");
+      if (dept.missing?.length) notes.push(`ยังไม่รวมเคมีที่ไม่มีราคา ${dept.missing.join(", ")}`);
+      return `${C.fmtPrice(dept.actual)} (${notes.filter(Boolean).join(" · ")})`;
+    };
     const rows = shown.map((row) => {
-      const breakdown = row.depts.map((dept) => `${dept.dept} ${dept.actual === null ? `${C.fmtPrice(dept.standard)} (ยังไม่มีบันทึก ใช้มาตรฐาน)` : `${C.fmtPrice(dept.actual)} (${sourceText[dept.source] ?? ""})`}`).join(" · ");
+      const breakdown = row.depts.map((dept) => `${dept.dept} ${deptNote(dept)}`).join(" · ");
       const estimated = row.estimatedDepts.length > 0;
       const actual = row.hasActual
         ? `<span title="${attr(breakdown)}">${estimated ? "≈ " : ""}${esc(C.fmtPrice(row.actual))}</span>`
@@ -415,7 +424,7 @@
     const tabs = ui.tabs([{ id: "depts", label: "แยกตามแผนก" }, { id: "tree", label: "โครงสร้าง" }, { id: "orders", label: `เทียบใบสั่งผลิต (${orderList.length})` }], tab, (id) => ctx.pageUrl({ tab: id === "depts" ? null : id, n: null }));
     let body;
     if (tab === "tree") body = `${treeTable(ctx, rollup)}${ownCards(ctx, rollup, inputs)}`;
-    else if (tab === "orders") body = ordersTable(ctx, rollup, C.orderCosts(rollup, { orders: bom.orders, jobs: bom.jobs, records: bom.grRecords, lots: data.lots, prices: data.prices, rates: pay.rates }));
+    else if (tab === "orders") body = ordersTable(ctx, rollup, orderList, { jobs: bom.jobs, records: bom.grRecords, lots: data.lots, prices: data.prices, rates: pay.rates });
     else body = deptTable(ctx, rollup);
     return `${back}${F.pageHead(ctx, title, datePick)}${stat}${tabs}${body}${rollupCallout(ctx, rollup, pay, data, inputs)}`;
   }

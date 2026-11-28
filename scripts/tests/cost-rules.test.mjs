@@ -660,7 +660,8 @@ test("orderCosts: ใบของสินค้า ใหม่ก่อน ไ
   close(dept("BG").diff, 6);
   // RB: (8.8 × 5 + 2 × 20) ÷ 10.8 kg = 7.7778 บาท/kg × 0.4 kg × 0.5 เส้น แทนคอมปาวด์มาตรฐาน 1.6 · ค่าแรงตามมาตรฐาน · ล็อตของ WO อื่นไม่นับ
   close(dept("RB").actual, 2.2 - 1.6 + (84 / 10.8) * 0.2);
-  assert.deepEqual([dept("RB").source, dept("RB").labourFromStandard, dept("RB").estimated], ["lots", true, false]);
+  assert.deepEqual([dept("RB").source, dept("RB").labourFromStandard, dept("RB").estimated, dept("RB").partial, dept("RB").missing], ["lots", true, false, false, []]);
+  assert.deepEqual([dept("GR").estimated, dept("BG").estimated], [false, false], "every target step has a usable record");
   // PK: มีเป้าแต่ยังไม่มีบันทึก = null ใช้มาตรฐานแทนในยอดรวม
   assert.deepEqual([dept("PK").actual, dept("PK").estimated], [null, true]);
   assert.deepEqual(o1.estimatedDepts, ["PK"]);
@@ -696,4 +697,73 @@ test("orderCosts: เกณฑ์ป้ายเกิน 10% · แผนกท
   const noRate = ordersOf({ rates: RU_RATES.filter((entry) => entry.departmentCode !== "BG") }).find((entry) => entry.orderId === "O1");
   const row = noRate.depts.find((entry) => entry.dept === "BG");
   assert.deepEqual([row.actual, row.estimated], [null, true]);
+});
+
+test("orderCosts: ขั้นที่มีเป้าแต่ไม่มีผลที่ใช้ได้ (ไม่มีผล / ไม่มีอัตราในวันทำงาน / ไม่มีชิ้น) = ค่าแรงมาตรฐานของขั้นนั้น + estimated ไม่เป็น 0 · ขั้นที่ไม่มีเป้าคิดจากผลเหมือนเดิม", () => {
+  // SEX มีเป้า GR สองขั้น 10 ชิ้น/ชม. 1 คน · อัตรา GR 100 ตั้งแต่ 21 พ.ย. → 10 + 10 ต่อชิ้นยาง × 2 = มาตรฐาน GR 40 ต่อชุด
+  const configs = RU_CONFIGS.map((config) => (config.dept === "GR" ? { ...config, targets: [{ itemCode: "SEX", stepCode: "GR-04", perHour: 10, people: 1 }, { itemCode: "SEX", stepCode: "GR-05", perHour: 10, people: 1 }] } : config));
+  const rates = [...RU_RATES.filter((entry) => entry.departmentCode !== "GR"), rate("GR", 100, "2026-11-21")];
+  const rollup = C.itemRollup("FGX", ruInputs({ configs, rates }));
+  close(deptRow(rollup, "GR").labour, 40);
+  assert.deepEqual(rollup.nodes.find((node) => node.code === "SEX").steps, [{ dept: "GR", stepCode: "GR-04", cost: 10 }, { dept: "GR", stepCode: "GR-05", cost: 10 }], "standard per step, per unit of that item");
+  const o1 = (records) => C.orderCosts(rollup, { orders: ORDERS, jobs: JOBS, records, lots: LOTS, prices: RU_PRICES, rates }).find((entry) => entry.orderId === "O1");
+  const gr = (order) => order.depts.find((entry) => entry.dept === "GR");
+  const onTarget = rec("J1", "GR-04", "2026-11-22", 1, 1, 10, 0); // 1 ชม. × 100 ÷ 10 ชิ้น = 10 ต่อชิ้นยาง ตรงเป้า
+  // บันทึกขั้นเดียว: 20 จากผล + GR-05 ตามมาตรฐาน 20 = 40 (ไม่ใช่ 20 / −40%)
+  const partly = o1([onTarget]);
+  close(gr(partly).actual, 40, "the unrecorded step counts at its standard");
+  close(gr(partly).diff, 0);
+  assert.deepEqual([gr(partly).source, gr(partly).estimated, gr(partly).partial], ["records", true, false]);
+  assert.ok(partly.estimatedDepts.includes("GR"), "the page shows ≈ for GR");
+  // GR-05 มีผลแต่ไม่มีอัตราในวันทำงาน (20 พ.ย. ก่อนอัตรามีผล) = มาตรฐานของขั้นนั้น
+  const noRate = o1([onTarget, rec("J1", "GR-05", "2026-11-20", 3, 1, 10, 0)]);
+  close(gr(noRate).actual, 40, "no rate on the work date is never 0 baht");
+  assert.equal(gr(noRate).estimated, true);
+  // GR-05 มีผลแต่ไม่มีชิ้น = มาตรฐานของขั้นนั้น
+  const zero = o1([onTarget, rec("J1", "GR-05", "2026-11-22", 2, 1, 0, 0)]);
+  close(gr(zero).actual, 40, "zero pieces is never 0 baht");
+  assert.equal(gr(zero).estimated, true);
+  // ครบทุกขั้น = จากผลทั้งหมด ไม่ estimated · ขั้น GR-09 ที่ไม่มีเป้าแต่มีผลที่ใช้ได้ยังนับ
+  const both = o1([onTarget, rec("J1", "GR-05", "2026-11-22", 2, 1, 10, 0)]);
+  close(gr(both).actual, 20 + 40);
+  assert.equal(gr(both).estimated, false);
+  assert.ok(!both.estimatedDepts.includes("GR"));
+  const extra = o1([onTarget, rec("J1", "GR-05", "2026-11-22", 1, 1, 10, 0), rec("J1", "GR-09", "2026-11-22", 1, 1, 20, 0)]);
+  close(gr(extra).actual, 40 + 10, "records of a step without a target: 100 ÷ 20 × 2");
+  assert.equal(gr(extra).estimated, false);
+  // มาตรฐานของขั้นคิดไม่ได้ (ไม่มีอัตราในวันของ rollup) และขั้นนั้นไม่มีผล = partial
+  const early = C.itemRollup("FGX", ruInputs({ configs, rates, date: "2026-11-20" }));
+  const unknown = C.orderCosts(early, { orders: ORDERS, jobs: JOBS, records: [onTarget], lots: LOTS, prices: RU_PRICES, rates }).find((entry) => entry.orderId === "O1");
+  assert.deepEqual([gr(unknown).source, gr(unknown).estimated, gr(unknown).partial], ["records", true, true]);
+});
+
+test("orderCosts: เคมีในล็อตผสมที่ชั่งแล้วแต่ไม่มีราคา = RB estimated + partial พร้อมรหัสเคมี (บาท/kg ต่ำกว่าจริง)", () => {
+  const noM2 = RU_PRICES.filter((entry) => entry.materialCode !== "M2");
+  const o1 = C.orderCosts(C.itemRollup("FGX", ruInputs()), { orders: ORDERS, jobs: JOBS, records: RECORDS, lots: LOTS, prices: noM2, rates: RU_RATES }).find((entry) => entry.orderId === "O1");
+  const rb = o1.depts.find((entry) => entry.dept === "RB");
+  assert.deepEqual([rb.source, rb.estimated, rb.partial, rb.missing], ["lots", true, true, ["M2"]]);
+  assert.ok(o1.estimatedDepts.includes("RB"));
+});
+
+test("itemRollup: ไม่มี BOM เป็นสิ่งที่ขาดเฉพาะชนิดที่ต้องมี BOM (ตรงกับ bom-rules) · SUBPART ไม่ต้องมี", () => {
+  const R = createRequire(import.meta.url)("../../modules/bom-rules.js");
+  assert.deepEqual([...C.NEEDS_BOM_KINDS], [...R.NEEDS_BOM_KINDS], "the copy in cost-rules matches bom-rules");
+  const configs = RU_CONFIGS.map((config) => (config.dept === "GR" ? { ...config, targets: [...config.targets, { itemCode: "SUBX", stepCode: "GR-04", perHour: 30, people: 1 }] } : config));
+  const sub = C.itemRollup("SUBX", ruInputs({ configs, items: { SUBX: { code: "SUBX", name: "ชิ้นย่อย", kind: "SUBPART", ownerDept: "GR", uom: "pcs" } } }));
+  assert.deepEqual([sub.missing, sub.partial], [[], false], "a SUBPART without a BOM is complete");
+  close(sub.total, 2);
+  const pt = C.itemRollup("PTX", ruInputs({ configs, items: { PTX: { code: "PTX", name: "ชิ้นพิมพ์", kind: "PT", ownerDept: "GR", uom: "pcs" } } }));
+  assert.ok(types(pt).includes("noBom"), "a PT without a BOM is reported");
+});
+
+test("pricesAt: ผ่านแถวรอบเดียวได้ผลเดียวกับ priceAt ทีละรหัส (ประวัติ · วันเดียวกัน createdAt ใหม่สุด · ราคาล่วงหน้า · แยกชนิด)", () => {
+  const rows = [row("A", 1, "2026-01-01", 1), row("A", 2, "2026-03-01", 2), row("A", 3, "2026-03-01", 5), row("A", 4, "2026-03-01", 5, "a-late"), row("A", 9, "2026-12-01", 9),
+    row("B", 7, "2026-02-01", 1), row("B", 0, "2026-04-01", 2), row("A", 5, "2026-02-01", 3, "a-part", "part"), null];
+  for (const day of ["2025-12-31", "2026-02-15", "2026-03-01", "2026-11-28", "2026-12-01", "nope"]) {
+    for (const kind of ["chem", "part"]) {
+      const map = C.pricesAt(rows, day, kind);
+      for (const code of ["A", "B"]) assert.equal(map.get(code) ?? null, C.priceAt(rows.filter(Boolean), code, day, kind), `${code} ${kind} ${day}`);
+    }
+  }
+  assert.equal(C.pricesAt(rows, "2026-03-01").get("A").id, "a-late", "same day and createdAt: the later row wins, as in priceAt");
 });

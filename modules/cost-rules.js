@@ -68,25 +68,32 @@
   const kindOf = (row) => (row?.kind === "part" ? "part" : "chem");
   const validPrice = (row) => row && finite(row.unitPrice) !== null && Number(row.unitPrice) > 0 && dayKey(row.effectiveFrom) !== "";
   // ราคาที่มีผลของเคมี (kind "chem") หรือของซื้อ (kind "part") ในวัน date (ms หรือ "YYYY-MM-DD") · คืนแถวราคา หรือ null (ไม่มีราคา / ราคาแรกยังไม่ถึงวันมีผล)
+  // แถว row มาแทน best ได้ไหม: วันมีผลใหม่กว่า หรือวันเดียวกันที่ createdAt ไม่เก่ากว่า (แถวหลังในรายการชนะเมื่อเท่ากัน)
+  const newerPrice = (row, best) => {
+    if (!best) return true;
+    const from = dayKey(row.effectiveFrom);
+    const bestFrom = dayKey(best.effectiveFrom);
+    return from > bestFrom || (from === bestFrom && (Number(row.createdAt) || 0) >= (Number(best.createdAt) || 0));
+  };
   function priceAt(prices, materialCode, date, kind = "chem") {
     const day = dayKey(date);
     if (!day) return null;
     let best = null;
     for (const row of prices ?? []) {
       if (row.materialCode !== materialCode || kindOf(row) !== kind || !validPrice(row)) continue;
-      const from = dayKey(row.effectiveFrom);
-      if (from > day) continue;
-      const bestFrom = best ? dayKey(best.effectiveFrom) : "";
-      if (!best || from > bestFrom || (from === bestFrom && (Number(row.createdAt) || 0) >= (Number(best.createdAt) || 0))) best = row;
+      if (dayKey(row.effectiveFrom) > day) continue;
+      if (newerPrice(row, best)) best = row;
     }
     return best;
   }
-  // ราคาที่มีผลของทุกรหัสของ kind นั้นในวัน date: Map รหัส → แถวราคา (ไม่มีราคา = ไม่มีใน Map)
+  // ราคาที่มีผลของทุกรหัสของ kind นั้นในวัน date: Map รหัส → แถวราคา (ไม่มีราคา = ไม่มีใน Map) · ผ่านแถวราคารอบเดียว (กติกาเดียวกับ priceAt)
   function pricesAt(prices, date, kind = "chem") {
     const out = new Map();
-    for (const code of new Set((prices ?? []).filter((row) => kindOf(row) === kind).map((row) => row.materialCode))) {
-      const row = priceAt(prices, code, date, kind);
-      if (row) out.set(code, row);
+    const day = dayKey(date);
+    if (!day) return out;
+    for (const row of prices ?? []) {
+      if (!validPrice(row) || kindOf(row) !== kind || dayKey(row.effectiveFrom) > day) continue;
+      if (newerPrice(row, out.get(row.materialCode) ?? null)) out.set(row.materialCode, row);
     }
     return out;
   }
@@ -129,8 +136,9 @@
   // ---------- ต้นทุนสูตร ----------
   // คืน { batchKg, cost, costPerKg, complete, missing, parts, lines } · ทุกบรรทัดคิดราคาที่มีผลในวัน date · บรรทัดน้ำหนัก 0 = ต้นทุน 0 ไม่นับเป็น "ไม่มีราคา"
   // ราคาขาด (มีน้ำหนักแต่ไม่มีราคา) → ยอดรวมเป็นยอดบางส่วน complete = false · lines เรียงต้นทุนมากไปน้อย (ไม่มีราคาไว้ท้าย) · share = สัดส่วน 0–1 ของต้นทุนรวม (null = ไม่มีราคา)
-  function formulaCost(recipe, prices, date) {
-    const priced = pricesAt(prices, date, "chem");
+  //   priced = Map ราคาเคมีของวันนั้นที่คิดไว้แล้ว (pricesAt ของ date) ไม่ใส่ = คิดจาก prices
+  function formulaCost(recipe, prices, date, priced = null) {
+    if (!(priced instanceof Map)) priced = pricesAt(prices, date, "chem");
     const weights = recipeWeights(recipe);
     const lines = weights.map((line) => {
       const row = priced.get(line.materialCode) ?? null;
@@ -284,32 +292,37 @@
   const configDeptOf = (config) => String(config?.dept ?? "GR").toUpperCase();
   // เป้าของชิ้นหนึ่งจากตั้งค่าของทุกแผนก (configs = [{ dept, steps, targets }] หรือ { GR: config, ... }) เรียงตามแผนก GR → PT → BG → PK แล้วตามลำดับขั้นในตั้งค่า
   // คืน [{ dept, stepCode, stepName, seq, perHour, people }] · เป้าที่ไม่ใช่ตัวเลขบวกข้าม · ขั้นที่ไม่ใช้แล้ว (active false) ยังนับถ้ายังมีเป้า (หัวหน้าลบเป้าเพื่อหยุด)
-  function deptTargetsOf(configs, itemCode) {
+  // เป้าทุกชิ้นที่ผ่าน match(itemCode): Map รหัสชิ้น → เป้าเรียงแล้ว (ผ่านตั้งค่ารอบเดียว · roll-up ทั้งทะเบียนใช้ตัวนี้แทนการเรียก deptTargetsOf ทีละชิ้น)
+  function deptTargetIndex(configs, match = () => true) {
     const list = Array.isArray(configs) ? configs : Object.entries(configs ?? {}).map(([dept, config]) => ({ ...config, dept: config?.dept ?? dept }));
-    const out = [];
+    const out = new Map();
     for (const config of list) {
       const dept = configDeptOf(config);
       const steps = Array.isArray(config?.steps) ? config.steps : [];
       for (const target of Array.isArray(config?.targets) ? config.targets : []) {
-        if (!target || target.itemCode !== itemCode) continue;
+        if (!target || !match(target.itemCode)) continue;
         const perHour = finite(target.perHour);
         if (perHour === null || perHour <= 0) continue;
         const index = steps.findIndex((step) => step?.code === target.stepCode);
         const step = index >= 0 ? steps[index] : null;
-        out.push({ dept, stepCode: String(target.stepCode ?? ""), stepName: String(step?.name ?? target.stepCode ?? ""), seq: finite(step?.seq) ?? (index >= 0 ? index + 1 : 1000), perHour, people: peopleOf(target.people) });
+        if (!out.has(target.itemCode)) out.set(target.itemCode, []);
+        out.get(target.itemCode).push({ dept, stepCode: String(target.stepCode ?? ""), stepName: String(step?.name ?? target.stepCode ?? ""), seq: finite(step?.seq) ?? (index >= 0 ? index + 1 : 1000), perHour, people: peopleOf(target.people) });
       }
     }
     const deptRank = (dept) => (STEP_DEPTS.includes(dept) ? STEP_DEPTS.indexOf(dept) : STEP_DEPTS.length);
-    return out.sort((a, b) => deptRank(a.dept) - deptRank(b.dept) || a.seq - b.seq || a.stepCode.localeCompare(b.stepCode));
+    for (const rows of out.values()) rows.sort((a, b) => deptRank(a.dept) - deptRank(b.dept) || a.seq - b.seq || a.stepCode.localeCompare(b.stepCode));
+    return out;
   }
+  const deptTargetsOf = (configs, itemCode) => deptTargetIndex(configs, (code) => code === itemCode).get(itemCode) ?? [];
   // ต้นทุนที่เพิ่มที่ชิ้นนี้ ต่อ 1 หน่วยของชิ้น ณ วัน date (ไม่ roll-up ลูกที่ผลิตเอง: เฟส 4)
   // item = ชิ้นงาน BOM { code, name, kind, ownerDept, uom } · bom = BOM ที่อนุมัติของชิ้นนี้ (หรือ null) · itemOf(code) → ชิ้นงาน | null
   // configs = ตั้งค่าขั้นตอนและเป้าของ GR / PT / BG / PK · prices = แถวราคา (ใช้เฉพาะ kind part) · rates = อัตราค่าแรงต่อแผนก
   // ค่าที่ไม่รู้ = null ไม่เดาเป็น 0 · ยอดรวมนับเฉพาะส่วนที่รู้ partial = มีส่วนที่ยังคิดไม่ได้ (หน้าแสดง "≥")
-  function itemCost(item, { bom = null, itemOf = () => null, configs = [], prices = [], rates = [], date } = {}) {
+  // targets = เป้าของชิ้นนี้ที่หาไว้แล้ว (deptTargetIndex) · partPrices = Map ราคาของซื้อของวันนั้นที่คิดไว้แล้ว (pricesAt) · ไม่ใส่ = คิดจาก configs / prices
+  function itemCost(item, { bom = null, itemOf = () => null, configs = [], prices = [], rates = [], date, targets = null, partPrices = null } = {}) {
     const itemCode = String(item?.code ?? "");
     const day = dayKey(date);
-    const steps = deptTargetsOf(configs, itemCode).map((target) => {
+    const steps = (Array.isArray(targets) ? targets : deptTargetsOf(configs, itemCode)).map((target) => {
       const rate = rateAt(rates, target.dept, day);
       const ratePerHour = rate ? Number(rate.ratePerHour) : null;
       return {
@@ -332,7 +345,7 @@
       minutes: steps.reduce((sum, step) => sum + step.minutes, 0), manHours: steps.reduce((sum, step) => sum + step.manHours, 0),
       cost: steps.reduce((sum, step) => sum + (step.cost ?? 0), 0), complete: reasons.length === 0, reasons,
     };
-    const priced = pricesAt(prices, day, "part");
+    const priced = partPrices instanceof Map ? partPrices : pricesAt(prices, day, "part");
     const lines = [];
     const made = [];
     for (const line of Array.isArray(bom?.lines) ? bom.lines : []) {
@@ -361,6 +374,8 @@
   // ชิ้นที่มีต้นทุนรวม: ทุกชิ้นที่ผลิตเอง รวมเส้นยาง RB (ไม่ใช่ของซื้อหรือสูตรยาง)
   const ROLLUP_SKIP_KINDS = Object.freeze(["PURCHASED", "CP"]);
   const hasRollup = (item) => Boolean(item) && !ROLLUP_SKIP_KINDS.includes(item.kind);
+  // ชนิดที่ต้องมี BOM (ตรงกับ NEEDS_BOM_KINDS ของ bom-rules: ผลิตเองยกเว้น SUBPART และ RB) · คัดลอกไว้เพราะไฟล์นี้ไม่พึ่งโมดูลอื่น เทสต์เทียบสองรายการให้ตรงกัน
+  const NEEDS_BOM_KINDS = Object.freeze(["FG", "SE", "PT", "BG"]);
   // ใบสั่งผลิตที่ต้นทุนจริงสูงกว่ามาตรฐานเกินกี่ % จึงขึ้นป้ายเตือน
   const ORDER_FLAG_PCT = 10;
   const deptRankOf = (dept) => (LABOUR_DEPTS.includes(dept) ? LABOUR_DEPTS.indexOf(dept) : LABOUR_DEPTS.length);
@@ -368,7 +383,7 @@
   const upper = (value) => String(value ?? "").trim().toUpperCase();
 
   // เส้นยาง (RB) ต่อ 1 หน่วย (เส้น / ม้วน): kg ต่อหน่วย = บรรทัดแรกของ BOM ที่อนุมัติที่หน่วยเป็น kg หรือ g (g ÷ 1000) → หน่วยของเส้นยางเป็น kg = 1 → rubber.kgPerRoll → weightG ÷ 1000
-  //   (ลำดับเดียวกับ rbJobKg ของ bom-actions แต่ไม่บวกเผื่อเสีย) · ไม่รู้ = null
+  //   (ไม่บวกเผื่อเสีย · ต่างจาก rbJobKg ของ bom-actions ที่ดูเฉพาะบรรทัดแรกของ BOM) · ไม่รู้ = null
   function rbKgPerUnit(item, bom = null) {
     for (const line of Array.isArray(bom?.lines) ? bom.lines : []) {
       const per = { kg: 1, g: 0.001 }[line?.uom];
@@ -390,8 +405,9 @@
   }
   // ต้นทุนของคอมปาวด์ต่อ 1 หน่วยของเส้นยาง ณ วัน date: วัตถุดิบ = kg × ต้นทุนสูตรต่อ kg (formulaCost) · ค่าแรง = kg × ค่าแรงต่อ kg ของสูตร (labourCost · เวลามาตรฐานของ RB) ทั้งคู่เป็นของแผนก RB
   // สูตร = revision ที่ใช้งาน (currentRevision) ของสูตรที่คอมปาวด์ผูกไว้ (compounds[].recipeId) · ไม่รู้ = null ไม่เดาเป็น 0 · missing บอกสิ่งที่ขาดพร้อมที่แก้
+  // chemPrices = Map ราคาเคมีของวันนั้นที่คิดไว้แล้ว (pricesAt) ไม่ใส่ = คิดจาก prices
   // คืน { itemCode, compound, recipeId, recipe, kgPerUnit, formula, labourDetail, material, labour, partial, missing }
-  function rbUnitCost(item, { bom = null, itemOf = () => null, compounds = [], recipes = [], prices = [], standards = [], rates = [], date } = {}) {
+  function rbUnitCost(item, { bom = null, itemOf = () => null, compounds = [], recipes = [], prices = [], standards = [], rates = [], date, chemPrices = null } = {}) {
     const itemCode = String(item?.code ?? "");
     const day = dayKey(date);
     const missing = [];
@@ -414,7 +430,7 @@
     let material = null;
     let labour = null;
     if (recipe) {
-      formula = formulaCost(recipe, prices, day);
+      formula = formulaCost(recipe, prices, day, chemPrices);
       for (const code of formula.missing) missing.push({ type: "chemPrice", code, recipeId });
       if (formula.costPerKg === null) missing.push({ type: "recipeEmpty", recipeId });
       labourDetail = labourCost(recipe, standards, rates, day, formula.batchKg);
@@ -448,17 +464,24 @@
 
   // ต้นทุนรวมของชิ้นหนึ่งต่อ 1 หน่วย ณ วัน date: ต้นทุนที่ชิ้นนี้ (itemCost: ค่าแรงแผนกจากเป้า + ของซื้อในบรรทัด BOM · เส้นยางเพิ่มคอมปาวด์ด้วย rbUnitCost)
   //   + Σ ต้นทุนรวมของลูกที่ผลิตเอง × ปริมาณในบรรทัด (ซ้อนลงไปตาม BOM ที่อนุมัติ) · สูตรยาง (CP) ใต้เส้นยางคิดในคอมปาวด์ ไม่เป็นลูก · ของซื้อเป็นปลายทางที่คิดในชิ้นที่ใช้
-  // inputs = { itemOf(code), bomOf(code) → BOM ที่อนุมัติ | null, configs, prices, rates, standards, compounds, recipes, date, memo (Map ใช้ร่วมระหว่างหลายชิ้น: จำผลต่อรหัส + วัน) }
+  // inputs = { itemOf(code), bomOf(code) → BOM ที่อนุมัติ | null, configs, prices, rates, standards, compounds, recipes, date, memo (Map ใช้ร่วมระหว่างหลายชิ้น: จำผลต่อรหัส + วัน
+  //   และราคาต่อวัน / เป้าทุกชิ้นที่คิดครั้งเดียว · ใช้ร่วมได้เฉพาะชุด configs / prices เดียวกัน) }
   // แผนก: ค่าแรงเป็นของแผนกของขั้น · วัตถุดิบ (ของซื้อ) เป็นของแผนกเจ้าของชิ้นที่ใช้ (ไม่มี = แผนกแรกที่มีค่าแรงของชิ้นนั้น) · เส้นยางทั้งหมดเป็นของ RB
   // คืน { itemCode, item, total, material, labour, partial, depts, nodes, missing, own, rb }
   //   depts = [{ dept, material, labour, total, partial, materialPartial, labourPartial }] เรียง RB GR PT BG PK แล้วแผนกอื่น
-  //   nodes = ชิ้นที่ผลิตเองทั้งโครงสร้าง (ลำดับตาม BOM ชิ้นนี้ก่อน) [{ code, name, kind, uom, dept, depth, qty (ต่อ 1 หน่วยของชิ้นนี้), labour, material (ส่วนของชิ้นนั้นต่อ 1 หน่วยของชิ้นนี้ · ของซื้อรวมอยู่ใน material ของชิ้นที่ใช้), partial, kgPerUnit, compoundMaterial }] · Σ (labour + material) ของ nodes = total
+  //   nodes = ชิ้นที่ผลิตเองทั้งโครงสร้าง (ลำดับตาม BOM ชิ้นนี้ก่อน) [{ code, name, kind, uom, dept, depth, qty (ต่อ 1 หน่วยของชิ้นนี้), labour, material (ส่วนของชิ้นนั้นต่อ 1 หน่วยของชิ้นนี้ · ของซื้อรวมอยู่ใน material ของชิ้นที่ใช้), partial, kgPerUnit, compoundMaterial,
+  //     steps: [{ dept, stepCode, cost }] ค่าแรงมาตรฐานของแต่ละขั้นที่มีเป้า ต่อ 1 หน่วยของชิ้นนั้นเอง (ไม่คูณ qty · cost null = ไม่มีอัตรา) }] · Σ (labour + material) ของ nodes = total
   //   ยอดนับเฉพาะส่วนที่รู้ · partial = มีรายการใน missing (หน้าแสดง "≥") · โครงสร้างวนกลับ = ตัดที่ลูกนั้น (missing cycle)
   function itemRollup(code, inputs = {}) {
     const { itemOf = () => null, bomOf = () => null, configs = [], prices = [], rates = [], standards = [], compounds = [], recipes = [], date } = inputs;
     const day = dayKey(date);
     const memo = inputs.memo instanceof Map ? inputs.memo : new Map();
     const blankDept = () => ({ material: 0, labour: 0, materialPartial: false, labourPartial: false });
+    // คิดครั้งเดียวต่อ memo (ทะเบียนใหญ่มีหลายพันชิ้น): ราคาของซื้อ / เคมีของวันนั้น · เป้าของทุกชิ้น · คีย์ขึ้นต้น \u0000 ไม่ชนรหัสชิ้น
+    const shared = (key, make) => { if (!memo.has(key)) memo.set(key, make()); return memo.get(key); };
+    const partPrices = shared(`\u0000part|${day}`, () => pricesAt(prices, day, "part"));
+    const chemPrices = shared(`\u0000chem|${day}`, () => pricesAt(prices, day, "chem"));
+    const targetIndex = shared("\u0000targets", () => deptTargetIndex(configs));
     function visit(itemCode, stack) {
       const key = `${itemCode}|${day}`;
       if (memo.has(key)) return memo.get(key);
@@ -471,13 +494,13 @@
       let rb = null;
       if (!item) {
         missing.push({ type: "unknownItem", code: itemCode });
-        nodes.push({ code: itemCode, name: "", kind: null, uom: "", dept: "", depth: 0, qty: 1, labour: 0, material: 0, partial: true, kgPerUnit: null, compoundMaterial: null });
+        nodes.push({ code: itemCode, name: "", kind: null, uom: "", dept: "", depth: 0, qty: 1, labour: 0, material: 0, partial: true, kgPerUnit: null, compoundMaterial: null, steps: [] });
       } else if (hasRollup(item)) {
         const bom = bomOf(itemCode) ?? null;
-        own = itemCost(item, { bom, itemOf, configs, prices, rates, date: day });
+        own = itemCost(item, { bom, itemOf, configs, prices, rates, date: day, targets: targetIndex.get(itemCode) ?? [], partPrices });
         for (const row of own.labour.reasons) missing.push(row.reason === "noTarget" ? { type: "noTarget", code: itemCode, dept: row.dept } : { type: "noRate", dept: row.dept });
         for (const child of own.materials.missing) missing.push({ type: "partPrice", code: child, consumer: itemCode });
-        if (!bom && item.kind !== "RB") missing.push({ type: "noBom", code: itemCode });
+        if (!bom && NEEDS_BOM_KINDS.includes(item.kind)) missing.push({ type: "noBom", code: itemCode });
         for (const row of own.labour.depts) {
           const entry = deptOf(row.dept);
           entry.labour += row.cost ?? 0;
@@ -494,7 +517,7 @@
           if (!own.materials.complete) entry.materialPartial = true;
         }
         if (isRb) {
-          rb = rbUnitCost(item, { bom, itemOf, compounds, recipes, prices, standards, rates, date: day });
+          rb = rbUnitCost(item, { bom, itemOf, compounds, recipes, prices, standards, rates, date: day, chemPrices });
           missing.push(...rb.missing);
           const entry = deptOf(RB_DEPT);
           entry.material += rb.material ?? 0;
@@ -505,7 +528,8 @@
           labour += rb.labour ?? 0;
         }
         if (missing.some((row) => row.type === "noBom")) deptOf(materialDept).materialPartial = true;
-        const self = { code: itemCode, name: String(item.name ?? ""), kind: item.kind ?? null, uom: String(item.uom ?? ""), dept: materialDept, depth: 0, qty: 1, labour, material, partial: missing.length > 0, kgPerUnit: rb ? rb.kgPerUnit : null, compoundMaterial: rb ? rb.material : null };
+        const self = { code: itemCode, name: String(item.name ?? ""), kind: item.kind ?? null, uom: String(item.uom ?? ""), dept: materialDept, depth: 0, qty: 1, labour, material, partial: missing.length > 0, kgPerUnit: rb ? rb.kgPerUnit : null, compoundMaterial: rb ? rb.material : null,
+          steps: own.labour.steps.map((step) => ({ dept: step.dept, stepCode: step.stepCode, cost: step.cost })) };
         nodes.push(self);
         const inner = new Set([...stack, itemCode]);
         for (const child of own.made) {
@@ -560,18 +584,23 @@
   // มาตรฐานเทียบจริงรายใบสั่งผลิต ต่อ 1 หน่วยของชิ้น (rollup = itemRollup ของชิ้นนั้น · มาตรฐาน = ยอดของ rollup ทุกใบ)
   // จริงต่อแผนก:
   //   GR / PT / BG / PK = ผลรายวันที่ใช้อยู่ (status active) ของงานในใบนั้นของชิ้นในโครงสร้าง: ต่อรหัสชิ้น × ขั้น Σ (ชั่วโมง × จำนวนคน × อัตราของแผนกที่มีผลในวันทำงาน) ÷ Σ (ดี + เสีย)
-  //     (ชิ้นที่ทำทั้งหมด ไม่ใช่ชิ้นดีอย่างเดียว · ไม่กระจายของเสีย) × ปริมาณต่อหน่วยของรหัสนั้น รวมทุกขั้น + วัตถุดิบตามมาตรฐาน · ขั้นที่ไม่มีชิ้นข้าม · ไม่มีอัตราในวันนั้น = ข้ามขั้นนั้น
-  //     มีมาตรฐานค่าแรงแต่ไม่มีผลที่ใช้ได้ = null (ใช้มาตรฐานแทนในยอดรวม · นับใน estimatedDepts)
+  //     (ชิ้นที่ทำทั้งหมด ไม่ใช่ชิ้นดีอย่างเดียว · ไม่กระจายของเสีย) × ปริมาณต่อหน่วยของรหัสนั้น รวมทุกขั้น + วัตถุดิบตามมาตรฐาน
+  //     คิดตามขั้นที่มีเป้าในโครงสร้าง (nodes[].steps): ขั้นที่ไม่มีผลที่ใช้ได้ (ไม่มีผล / ไม่มีชิ้น / ไม่มีอัตราในวันทำงาน) = ค่าแรงมาตรฐานของขั้นนั้น และแผนกเป็น estimated (ไม่เดาเป็น 0)
+  //     ขั้นที่มีผลแต่ไม่มีเป้า = คิดจากผลเมื่อใช้ได้ ข้ามเมื่อไม่มีชิ้นหรือไม่มีอัตรา · ไม่มีผลที่ใช้ได้เลย = null (ใช้มาตรฐานแทนในยอดรวม · นับใน estimatedDepts)
+  //     มาตรฐานของขั้นที่ไม่มีอัตรา (cost null) และไม่มีผล = partial (มาตรฐานก็ยังไม่รวมขั้นนั้น)
   //   RB = วัตถุดิบยางจากล็อตผสมของ WO ที่งาน RB ของใบนั้นผูกไว้ (lot.orderId = externalRef.woId): Σ (kg ที่ชั่ง × ราคาที่มีผลวันที่ชั่ง) ÷ Σ kg ที่ชั่ง = บาท/kg จริง × kg ต่อหน่วยตามมาตรฐาน
   //     ค่าแรง RB ไม่มีบันทึกจริง = ใช้มาตรฐาน (labourFromStandard) · ไม่มีล็อตที่ชั่งแล้ว = null
+  //     เคมีที่ชั่งแล้วแต่ไม่มีราคา = บาท/kg ต่ำกว่าจริง จึงเป็น estimated + partial พร้อม missing = รหัสเคมีนั้น
   //   แผนกอื่น / ของซื้อ = มาตรฐาน (ไม่มีแหล่งข้อมูลจริง)
-  // คืน [{ orderId, orderedAt, status, qty, depts: [{ dept, standard, actual, diff, source: "records"|"lots"|"standard", estimated, labourFromStandard, partial }],
+  // คืน [{ orderId, orderedAt, status, qty, depts: [{ dept, standard, actual, diff, source: "records"|"lots"|"standard", estimated, labourFromStandard, partial, missing }],
   //        standard, actual, diff, diffPct, estimatedDepts, worstDept, flagged, hasActual }] ใหม่ก่อน · flagged = จริงสูงกว่ามาตรฐานเกิน ORDER_FLAG_PCT %
   function orderCosts(rollup, { orders = [], jobs = [], records = [], lots = [], prices = [], rates = [] } = {}) {
     const qtyByCode = new Map();
     const rbByCode = new Map();
+    const stepsByCode = new Map();
     for (const node of rollup?.nodes ?? []) {
       qtyByCode.set(node.code, (qtyByCode.get(node.code) ?? 0) + node.qty);
+      if (!stepsByCode.has(node.code)) stepsByCode.set(node.code, Array.isArray(node.steps) ? node.steps : []);
       if (node.kind === "RB") {
         const row = rbByCode.get(node.code) ?? { kgPerUnit: node.kgPerUnit, qty: 0, compound: 0 };
         row.qty += node.qty;
@@ -580,38 +609,67 @@
       }
     }
     const standardOf = new Map((rollup?.depts ?? []).map((row) => [row.dept, row]));
+    // จัดกลุ่มครั้งเดียว: งานของรหัสในโครงสร้างตามใบ · ผลที่ใช้อยู่ตามงาน
+    const jobsByOrder = new Map();
+    for (const job of jobs ?? []) {
+      if (!job || !qtyByCode.has(job.itemCode)) continue;
+      if (!jobsByOrder.has(job.orderId)) jobsByOrder.set(job.orderId, []);
+      jobsByOrder.get(job.orderId).push(job);
+    }
+    const recordsByJob = new Map();
+    for (const record of records ?? []) {
+      if (record?.status !== "active") continue;
+      if (!recordsByJob.has(record.jobId)) recordsByJob.set(record.jobId, []);
+      recordsByJob.get(record.jobId).push(record);
+    }
     return ordersOfItem(rollup?.item, orders, jobs).map(({ order, qty }) => {
-      const mine = (jobs ?? []).filter((job) => job?.orderId === order.id && qtyByCode.has(job.itemCode));
-      const jobOf = new Map(mine.map((job) => [job.id, job]));
+      const mine = jobsByOrder.get(order.id) ?? [];
       // ค่าแรงจริงต่อแผนก: แผนก → รหัสชิ้น|ขั้น → { code, cost, pieces, noRate }
       const groups = new Map();
-      for (const record of records ?? []) {
-        if (record?.status !== "active") continue;
-        const job = jobOf.get(record.jobId);
-        const dept = upper(job?.dept);
-        if (!job || !STEP_DEPTS.includes(dept)) continue;
-        if (!groups.has(dept)) groups.set(dept, new Map());
-        const key = `${job.itemCode}|${record.stepCode}`;
-        const group = groups.get(dept).get(key) ?? { code: job.itemCode, cost: 0, pieces: 0, noRate: false };
-        const manHours = Math.max(0, finite(record.hours) ?? 0) * Math.max(1, finite(record.people) ?? 1);
-        const rate = rateAt(rates, dept, record.workDate);
-        if (rate) group.cost += manHours * Number(rate.ratePerHour);
-        else if (manHours > 0) group.noRate = true;
-        group.pieces += Math.max(0, finite(record.good) ?? 0) + Math.max(0, finite(record.reject) ?? 0);
-        groups.get(dept).set(key, group);
-      }
-      const labourActual = (dept) => {
-        let sum = null;
-        for (const group of groups.get(dept)?.values() ?? []) {
-          if (!(group.pieces > 0) || group.noRate) continue;
-          sum = (sum ?? 0) + (group.cost / group.pieces) * (qtyByCode.get(group.code) ?? 0);
+      for (const job of mine) {
+        const dept = upper(job.dept);
+        if (!STEP_DEPTS.includes(dept)) continue;
+        for (const record of recordsByJob.get(job.id) ?? []) {
+          if (!groups.has(dept)) groups.set(dept, new Map());
+          const key = `${job.itemCode}|${record.stepCode}`;
+          const group = groups.get(dept).get(key) ?? { code: job.itemCode, cost: 0, pieces: 0, noRate: false };
+          const manHours = Math.max(0, finite(record.hours) ?? 0) * Math.max(1, finite(record.people) ?? 1);
+          const rate = rateAt(rates, dept, record.workDate);
+          if (rate) group.cost += manHours * Number(rate.ratePerHour);
+          else if (manHours > 0) group.noRate = true;
+          group.pieces += Math.max(0, finite(record.good) ?? 0) + Math.max(0, finite(record.reject) ?? 0);
+          groups.get(dept).set(key, group);
         }
-        return sum;
+      }
+      // ค่าแรงจริงของแผนก ต่อ 1 หน่วย: { cost, estimated, partial } · ไม่มีผลที่ใช้ได้เลย = null
+      const labourActual = (dept) => {
+        const recorded = groups.get(dept) ?? new Map();
+        const usable = (group) => Boolean(group) && group.pieces > 0 && !group.noRate;
+        const fromRecords = (group) => (group.cost / group.pieces) * (qtyByCode.get(group.code) ?? 0);
+        let cost = 0;
+        let used = false;
+        let estimated = false;
+        let partial = false;
+        const planned = new Set();
+        for (const [code, steps] of stepsByCode) {
+          for (const step of steps) {
+            if (step.dept !== dept) continue;
+            const key = `${code}|${step.stepCode}`;
+            planned.add(key);
+            const group = recorded.get(key);
+            if (usable(group)) { cost += fromRecords(group); used = true; continue; }
+            estimated = true;
+            if (step.cost === null) partial = true;
+            else cost += step.cost * (qtyByCode.get(code) ?? 0);
+          }
+        }
+        for (const [key, group] of recorded) if (!planned.has(key) && usable(group)) { cost += fromRecords(group); used = true; }
+        return used ? { cost, estimated, partial } : null;
       };
-      // วัตถุดิบยางจริง: ต่อรหัสเส้นยาง ล็อตผสมของ WO ที่งาน RB ของใบนี้ผูกไว้ (lotCost: ราคาที่มีผล ณ วันที่ชั่ง)
+      // วัตถุดิบยางจริง: ต่อรหัสเส้นยาง ล็อตผสมของ WO ที่งาน RB ของใบนี้ผูกไว้ (lotCost: ราคาที่มีผล ณ วันที่ชั่ง) · missing = เคมีที่ชั่งแล้วแต่ไม่มีราคา
       const rbActual = () => {
         let delta = null;
-        let partial = false;
+        const missing = new Set();
         for (const [code, row] of rbByCode) {
           const woIds = new Set(mine.filter((job) => job.itemCode === code && upper(job.dept) === RB_DEPT && job.externalRef?.woId).map((job) => String(job.externalRef.woId)));
           if (!woIds.size || row.kgPerUnit === null) continue;
@@ -622,12 +680,12 @@
             const result = lotCost(lot, null, prices);
             baht += result.actual;
             kg += result.actualKg;
-            if (result.missing.length) partial = true;
+            for (const chem of result.missing) missing.add(chem);
           }
           if (!(kg > 0)) continue;
           delta = (delta ?? 0) + (baht / kg) * row.kgPerUnit * row.qty - row.compound;
         }
-        return { delta, partial };
+        return { delta, missing: [...missing] };
       };
       const deptCodes = [...new Set([...standardOf.keys(), ...groups.keys()])].sort(byRoute);
       const depts = deptCodes.map((dept) => {
@@ -637,18 +695,20 @@
         let estimated = false;
         let labourFromStandard = false;
         let partial = false;
+        let missing = [];
         if (STEP_DEPTS.includes(dept)) {
           const labour = labourActual(dept);
-          if (labour !== null) { actual = std.material + labour; source = "records"; }
+          if (labour !== null) { actual = std.material + labour.cost; source = "records"; estimated = labour.estimated; partial = labour.partial; }
           else if (std.labour > 0 || std.labourPartial) { actual = null; estimated = true; }
         } else if (dept === RB_DEPT && rbByCode.size) {
           const rb = rbActual();
           labourFromStandard = true;
-          partial = rb.partial;
-          if (rb.delta !== null) { actual = std.total + rb.delta; source = "lots"; }
+          missing = rb.missing;
+          partial = missing.length > 0;
+          if (rb.delta !== null) { actual = std.total + rb.delta; source = "lots"; estimated = partial; }
           else { actual = null; estimated = true; }
         }
-        return { dept, standard: std.total, actual, diff: actual === null ? null : actual - std.total, source, estimated, labourFromStandard, partial };
+        return { dept, standard: std.total, actual, diff: actual === null ? null : actual - std.total, source, estimated, labourFromStandard, partial, missing };
       });
       const standard = depts.reduce((sum, row) => sum + row.standard, 0);
       const actual = depts.reduce((sum, row) => sum + (row.actual ?? row.standard), 0);
@@ -677,8 +737,8 @@
     PRICE_KINDS, bangkokDay, dayKey, fmtDay, fmtBaht, fmtPrice, fmtWeight, round,
     priceAt, pricesAt, priceHistory, supplierOf, latestBySupplier, supplierNames, recipeWeights, formulaCost, lotCost, PREP_LABEL, stageLabel, isWeightMode, revisionsOf, currentRevision, recipeOfLot,
     canSeeStandards, canEditStandards, canEditRates, LABOUR_DEPTS, RB_DEPT, STEPS, STATIONS, stepLabel, fmtMinutes, rateAt, rateHistory, standardAt, standardHistory, standardSteps, standardMinutes, labourCost,
-    STEP_DEPTS, hasItemCost, deptTargetsOf, itemCost, fmtPerHour, fmtQtyPer,
-    COUNT_SCRAP_ALLOWANCE, lineFactor, ORDER_FLAG_PCT, MISSING_TYPES, hasRollup, rbKgPerUnit, rbCompoundOf, rbUnitCost, itemRollup, ordersOfItem, orderCosts,
+    STEP_DEPTS, hasItemCost, deptTargetsOf, deptTargetIndex, itemCost, fmtPerHour, fmtQtyPer,
+    COUNT_SCRAP_ALLOWANCE, lineFactor, ORDER_FLAG_PCT, MISSING_TYPES, NEEDS_BOM_KINDS, hasRollup, rbKgPerUnit, rbCompoundOf, rbUnitCost, itemRollup, ordersOfItem, orderCosts,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_COST_RULES = api;
