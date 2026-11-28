@@ -494,7 +494,7 @@ test("BOM unit cost: sent to cost viewers only, and a save by someone who cannot
   }
 });
 
-// ต้นทุนเฟส 3: ?bomdemo=1 ใส่ชุดสาธิตของ BOM ครั้งเดียวเมื่อฐานจำลองยังว่าง (เป้าพร้อมจำนวนคนของ GR / PT / PK · BG ไม่มีเป้า) · อัตราสาธิตของ PT / BG / PK · ไม่มี ?bomdemo = ว่างเหมือนเดิม
+// ต้นทุนเฟส 3 + 4: ?bomdemo=1 ใส่ชุดสาธิตของ BOM ครั้งเดียวเมื่อฐานจำลองยังว่าง (เป้าพร้อมจำนวนคนของ GR / PT / BG / PK) · อัตราสาธิตของ PT / BG / PK · ไม่มี ?bomdemo = ว่างเหมือนเดิม
 test("?bomdemo=1 seeds the BOM demo once with targets and people; the labour demo has rates for GR, PT, BG and PK", async () => {
   const { createRequire } = await import("node:module");
   const require = createRequire(import.meta.url);
@@ -512,10 +512,10 @@ test("?bomdemo=1 seeds the BOM demo once with targets and people; the labour dem
     assert.ok(master.items.some((item) => item.code === "DEMO-HL-24(B)-A") && master.boms.length > 0, "the demo items and BOMs are there");
     assert.equal(master.items.some((item) => "unitCost" in item), false, "the demo sets no unit cost");
     const targets = (dept) => master.grConfig.find((row) => (row.dept ?? "GR") === dept)?.targets ?? [];
-    assert.deepEqual(targets("GR").map((row) => [row.stepCode, row.people]), [["GR-04", 2], ["GR-09", 1]]);
+    assert.deepEqual(targets("GR").map((row) => [row.stepCode, row.people]), [["GR-04", 2], ["GR-09", 1], ["GR-05", 1], ["GR-06", 1]]);
     assert.deepEqual(targets("PT").map((row) => [row.itemCode, row.people]), [["PT-00320", 2]]);
     assert.equal(targets("PK").length, 3);
-    assert.deepEqual(targets("BG"), [], "BG has no target (the cost page shows ยังไม่มีเป้า)");
+    assert.deepEqual(targets("BG").map((row) => [row.itemCode, row.stepCode]), [["BG-0092", "BG-02"]], "the hula bag has a BG target (phase 4: the hula rolls up complete)");
     const again = (await sb.rpc("app_bom_master", {})).data;
     assert.equal(again.version, master.version, "seeded once");
     const labour = (await sb.rpc("app_rf_labour", {})).data;
@@ -523,11 +523,55 @@ test("?bomdemo=1 seeds the BOM demo once with targets and people; the labour dem
     // ราคาสาธิตของของซื้อ: บางชิ้นมี บางชิ้นไม่มี (ให้เห็นยอดบางส่วน)
     const parts = (await sb.rpc("app_rf_prices", {})).data.prices.filter((row) => row.kind === "part").map((row) => row.materialCode);
     const bought = master.items.filter((item) => item.kind === "PURCHASED").map((item) => item.code);
-    assert.ok(parts.length > 0 && parts.length < bought.length, "some purchased parts have a price, some do not");
+    assert.ok(parts.length > 0 && new Set(parts).size < bought.length, "some purchased parts have a price, some do not");
     // หมวดสาธิตของซื้อสองหมวด (ชื่อสมมติ) · ชิ้นอื่นไม่มีหมวด (อยู่ใต้ ของซื้อ)
     const categories = (await sb.rpc("app_rf_part_categories", {})).data.categories;
     assert.equal(new Set(categories.map((row) => row.category)).size, 2);
     assert.ok(categories.length > 0 && categories.length < bought.length && categories.every((row) => bought.includes(row.itemCode)));
+  } finally {
+    for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
+  }
+});
+
+// ต้นทุนเฟส 4: ?bomdemo=1&rfdemo=1 ลิงก์เดียวพอ · ฮูล่าคิดต้นทุนรวมได้ครบ (สูตรยางของเส้นยางมีรหัสสินค้าและเวลามาตรฐาน OR-4030) · ล็อตผสมของ WO ที่งาน RB ของใบ DEMO-26006 ผูกไว้
+// ใบของฮูล่าอย่างน้อยสามใบมีผลรายวันของแผนก · ใบ DEMO-26001 แพงกว่ามาตรฐานที่ GR · ราคาที่ขาดตั้งใจไว้ตัวเดียว (P-PEL-BK ของแกนตอปิโด) และตอปิโดยังขาดเป้า
+test("?bomdemo=1&rfdemo=1: the hula rolls up complete, its orders have department records, one order is over at GR, the torpedo shows what is missing", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const keys = ["MNP_BOM_RULES", "MNP_BOM_ACTIONS", "MNP_BOM_SEED", "MNP_RUBBERFLOW_RULES", "MNP_RUBBERFLOW_ACTIONS", "MNP_RUBBERFLOW_SEED"];
+  const saved = Object.fromEntries(keys.map((key) => [key, globalThis[key]]));
+  try {
+    globalThis.MNP_BOM_RULES = require("../../modules/bom-rules.js");
+    globalThis.MNP_RUBBERFLOW_RULES = require("../../modules/rubberflow-rules.js");
+    globalThis.MNP_BOM_ACTIONS = require("../../modules/bom-actions.js");
+    globalThis.MNP_BOM_SEED = require("../../modules/bom-seed.js");
+    globalThis.MNP_RUBBERFLOW_ACTIONS = require("../../modules/rubberflow-actions.js");
+    globalThis.MNP_RUBBERFLOW_SEED = require("../../modules/rubberflow-seed.js");
+    const C = require("../../modules/cost-rules.js");
+    const R = globalThis.MNP_BOM_RULES;
+    const { client: sb } = createMockSupabase({ sandbox: true, bomDemo: true, rfDemo: true, now: () => NOW });
+    const bom = (await sb.rpc("app_bom_master", {})).data;
+    const cost = (await sb.rpc("app_rf_cost_data", {})).data;
+    const labour = (await sb.rpc("app_rf_labour", {})).data;
+    assert.ok(labour.standards.some((row) => row.productCode === "OR-4030"), "a time standard for the product code of the hula compound recipe");
+    assert.deepEqual(["RB", "GR", "PT", "BG", "PK"].map((dept) => labour.rates.some((row) => row.departmentCode === dept)), [true, true, true, true, true]);
+    const rbJob = bom.jobs.find((job) => job.orderId === "DEMO-26006" && job.dept === "RB");
+    assert.ok(rbJob?.externalRef?.woId && cost.lots.some((lot) => lot.orderId === rbJob.externalRef.woId), "mixing lots of the WO linked to the RB job");
+    const parts = cost.prices.filter((row) => row.kind === "part").map((row) => row.materialCode);
+    assert.deepEqual(bom.items.filter((item) => item.kind === "PURCHASED" && !parts.includes(item.code)).map((item) => item.code), ["P-PEL-BK"], "one part is left without a price on purpose");
+    const byCode = new Map(bom.items.map((item) => [item.code, item]));
+    const approved = new Map(bom.boms.filter((entry) => entry.status === "approved").map((entry) => [entry.itemCode, entry]));
+    const inputs = { itemOf: (code) => byCode.get(code) ?? null, bomOf: (code) => approved.get(code) ?? null, configs: R.STEP_DEPTS.map((dept) => R.grConfig(bom, dept)), compounds: bom.compounds, prices: cost.prices, rates: labour.rates, standards: labour.standards, recipes: cost.recipes, date: "2026-11-27" };
+    const hula = C.itemRollup("DEMO-HL-24(B)-A", inputs);
+    assert.deepEqual([hula.partial, hula.missing], [false, []], "the hula has every price, rate, target and standard");
+    assert.deepEqual(hula.depts.map((row) => row.dept), ["RB", "GR", "BG", "PK"]);
+    assert.ok(hula.depts.every((row) => row.total > 0));
+    const orders = C.orderCosts(hula, { orders: bom.orders, jobs: bom.jobs, records: bom.grRecords, lots: cost.lots, prices: cost.prices, rates: labour.rates });
+    assert.ok(orders.filter((row) => row.depts.some((dept) => dept.source === "records")).length >= 3, "three orders or more have department records");
+    assert.ok(orders.find((row) => row.orderId === "DEMO-26006").depts.some((dept) => dept.dept === "RB" && dept.source === "lots"), "the RB actual comes from the linked mixing lots");
+    assert.deepEqual(orders.filter((row) => row.flagged).map((row) => [row.orderId, row.worstDept]), [["DEMO-26001", "GR"]]);
+    const torpedo = C.itemRollup("DEMO-TP-01(P)-Y", inputs);
+    assert.ok(torpedo.missing.some((row) => row.type === "partPrice" && row.code === "P-PEL-BK") && torpedo.missing.some((row) => row.type === "noTarget"));
   } finally {
     for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
   }

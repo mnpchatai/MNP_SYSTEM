@@ -2509,8 +2509,10 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       if (parts.length) {
         const DEMO_PART_PRICES = [4.5, 12, 0.85, 36.5];
         const by = "วิชัย คลังวัตถุดิบ";
+        // ?bomdemo=1 (ต้นทุนเฟส 4): เว้นราคาไว้ตัวเดียว (เม็ดพลาสติกของแกนตอปิโด) ให้ฮูล่า DEMO-HL-24(B)-A คิดต้นทุนรวมได้ครบ · BOM อื่นเว้นทุกชิ้นที่สามเหมือนเดิม
+        const unpriced = (materialCode, index) => (bomDemo ? materialCode === "P-PEL-BK" : index % 3 === 2);
         parts.forEach((materialCode, index) => {
-          if (index % 3 === 2) return;
+          if (unpriced(materialCode, index)) return;
           const unitPrice = DEMO_PART_PRICES[index % DEMO_PART_PRICES.length];
           // ชิ้นแรกมีราคาจากร้านที่สองด้วย (ถูกกว่า แต่วันมีผลเก่ากว่า จึงไม่ใช่ราคาที่ใช้) ให้เห็นการเทียบร้าน
           if (index === 0) costPrices.rows.push({ id: `price-${costPrices.rows.length + 1}`, kind: "part", materialCode, unitPrice: Math.round(unitPrice * 0.9 * 100) / 100, effectiveFrom: costBangkokDay(startedAt - 60 * DAY), note: "ราคาจากร้านที่สอง", supplier: COST_DEMO_SUPPLIERS[1], createdAt: startedAt - 60 * DAY + 500, createdBy: by });
@@ -2591,6 +2593,13 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
           labourStore.rates.push({ id: `rate-${labourStore.rates.length + 1}`, departmentCode, ratePerHour, effectiveFrom: costBangkokDay(startedAt - 30 * DAY), note: "ข้อมูลสาธิต", createdAt: startedAt - 30 * DAY + 2 + index, createdBy: by });
         });
         labourStore.deptRatesSeeded = true;
+      }
+      // เวลามาตรฐานสาธิตของ OR-4030 (รหัสสินค้าของสูตร RC-NBR-OR02 ที่สูตรยาง DM02 ของเส้นยางฮูล่าผูกไว้ · ต้นทุนเฟส 4 ตัวเลขสมมติ): ใส่ครั้งเดียว รวมชุดที่เก็บไว้ก่อน (มีแล้วไม่ใส่ทับ)
+      if (!labourStore.rollupSeeded) {
+        if (!labourStore.standards.some((row) => row.productCode === "OR-4030")) {
+          labourStore.standards.push({ id: `std-${labourStore.standards.length + 1}`, productCode: "OR-4030", effectiveFrom: costBangkokDay(startedAt - 30 * DAY), steps: labourStepsOf([10, 5, 4, 0, 30, 40, 20], [2, 2, 2, 0, 2, 1, 3]), note: "เวลาตั้งต้นของข้อมูลสาธิต", createdAt: startedAt - 30 * DAY + 2, createdBy: "สมชาย วางแผน" });
+        }
+        labourStore.rollupSeeded = true;
       }
     }
     return labourStore;
@@ -4560,7 +4569,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       rfMaster.audit = [...audit, { at: iso(now()), user: bomActor().name, action: "ล้างข้อมูล RubberFlow ทดสอบ", detail: `ลบ ${deleted} แถว`, entries: [] }];
       rfPersist();
       // ค่าแรง (อัตรา + เวลามาตรฐาน) ของโหมดทดสอบถูกลบด้วย เหมือนฐานข้อมูลลบ rf_labour_rates / rf_station_standards (ว่างแล้วไม่ใส่ตัวเลขสาธิตกลับ)
-      labourStore = { rates: [], standards: [], deptRatesSeeded: true };
+      labourStore = { rates: [], standards: [], deptRatesSeeded: true, rollupSeeded: true };
       labourPersist();
       // ราคาวัตถุดิบ (เคมี + ของซื้อ) และหมวดของซื้อของโหมดทดสอบถูกลบด้วย เหมือนฐานข้อมูลลบ rf_material_prices / rf_part_categories (ว่างแล้วไม่ใส่ราคาหรือหมวดสาธิตกลับ)
       costPrices = { rows: [], partsSeeded: true, categories: [], categoriesSeeded: true };

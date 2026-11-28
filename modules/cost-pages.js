@@ -1,7 +1,8 @@
 // หน้าของโมดูลต้นทุนการผลิต #/cost (โหมดทดสอบ · เมนูกลุ่ม "โรงงาน") — โหลดก่อน modules/module-cost.js (ดู index.html) · กฎอยู่ที่ modules/cost-rules.js ข้อมูลที่ modules/cost-data.js
 // หน้า: ต้นทุนสูตร (ค่าตั้งต้น · ทุกสูตร revision ที่ใช้งาน ต้นทุนต่อชุดผสม / ต่อ kg) · ?recipe=<รหัสสูตร> (&rev=<revision> &asof=<YYYY-MM-DD> &tab=lots) รายละเอียด: แยกตามขั้น รายการเรียงตามต้นทุน เคมีที่ยังไม่มีราคา และเทียบกับจริงรายล็อตผสม
 //       · ?tab=lots สูตรเทียบจริง (ล็อตผสมล่าสุดทุกสูตร) · ?q= ค้นหา · ?n= แสดงเพิ่ม
-//       · ?tab=items ต้นทุนต่อชิ้น (เฟส 3: ค่าแรงแผนก GR / PT / BG / PK + ของซื้อในบรรทัด BOM ของชิ้นนั้น) · ?item=<รหัส> (&asof=) รายละเอียดของชิ้น · ยังไม่รวมชิ้นที่ผลิตเองข้างใต้และคอมปาวด์ยาง
+//       · ?tab=items ต้นทุนต่อชิ้น (ต้นทุนรวมทั้งโครงสร้าง เฟส 4 · ชิ้นที่ผลิตเองรวมเส้นยาง RB) · ?item=<รหัส> (&asof= &tab=tree|orders) รายละเอียดของชิ้น:
+//         ยอดรวมต่อชิ้น + ตารางแยกตามแผนก RB → GR → PT → BG → PK (วัตถุดิบ / ค่าแรง / แถบสัดส่วน) · โครงสร้าง (ชิ้นที่ผลิตเองทั้งต้น + รายละเอียดของชิ้นนี้ของเฟส 3) · เทียบใบสั่งผลิต (มาตรฐานเทียบจริง) · กล่องสิ่งที่ขาด
 // ค่าแรง (เฟส 2): ทุกสูตรมีค่าแรงต่อชุดผสมคู่กับต้นทุนวัตถุดิบ และยอดรวม · หน้าสูตรมีแท็บ "ค่าแรง" (แยกตามขั้นและสถานี) · อัตราค่าแรงแก้ที่ปุ่ม "อัตราค่าแรง" เวลามาตรฐานแก้ที่ปุ่ม "เวลามาตรฐาน" หรือที่หน้าสูตรยางของ RubberFlow (modules/cost-labour-ui.js)
 // เห็นเฉพาะผู้ที่เห็นต้นทุน (canSeeCost: ผู้จัดการทั่วไป · ผู้จัดการโรงงาน · admin · แผนก PP) ในโหมดทดสอบ · ราคาต้นทุนทั้งหมดมาจาก app_rf_cost_data (RF_FORBIDDEN = แสดงว่าไม่มีสิทธิ์) ไม่เก็บลงเครื่อง
 // อ่านอย่างเดียว: ราคาตั้งในรายการ "ในคลัง" ของ ST (#/st?tab=stock&price=missing ·แผนก ST และ admin) · ซ่อนเมนู/หน้าเป็นแค่ UX สิทธิ์จริงตัดสินที่ฐานข้อมูล
@@ -197,32 +198,53 @@
     return `${back}${F.pageHead(ctx, title)}${toolbar}${stats}${missing}${tabs}${body}`;
   }
 
-  // ---------- ต้นทุนต่อชิ้น (เฟส 3) ----------
-  // ข้อมูล BOM มาจาก store ของ BOM ที่หน้าอื่นใช้ (window.MNP_BOM.store · ผู้เห็นต้นทุนอ่าน BOM ได้) · ราคาของซื้อ = แถว kind part ของ app_rf_cost_data · อัตรา = ตัวโหลดค่าแรง
-  // ชิ้นที่แสดง = ชิ้นงานที่ใช้อยู่ที่ผลิตเอง (C.hasItemCost: ไม่ใช่ของซื้อ สูตรยาง และเส้นยาง RB ซึ่งคิดค่าแรงต่อชุดผสมที่ต้นทุนสูตร)
+  // ---------- ต้นทุนต่อชิ้น (เฟส 3 + ต้นทุนรวมเฟส 4) ----------
+  // ข้อมูล BOM มาจาก store ของ BOM ที่หน้าอื่นใช้ (window.MNP_BOM.store · ผู้เห็นต้นทุนอ่าน BOM ได้) · ราคา = app_rf_cost_data · อัตรา / เวลามาตรฐาน = ตัวโหลดค่าแรง
+  // ชิ้นที่แสดง = ชิ้นงานที่ใช้อยู่ที่ผลิตเอง รวมเส้นยาง RB (C.hasRollup: ไม่ใช่ของซื้อหรือสูตรยาง) · ยอด = ต้นทุนรวมทั้งโครงสร้าง (C.itemRollup) ไม่รวมของเสีย ราคาขาย และค่าโสหุ้ย
   const bomStore = () => root.MNP_BOM?.store ?? null;
   const bomRules = () => root.MNP_BOM_RULES;
-  // ชุดข้อมูลของชิ้นงานที่ itemCost ใช้ (ตั้งค่าเป้าของ GR / PT / BG / PK · BOM ที่อนุมัติ · ชิ้นงานตามรหัส)
+  // ชุดข้อมูลของชิ้นงานที่ itemCost / itemRollup ใช้ (ตั้งค่าเป้าของ GR / PT / BG / PK · BOM ที่อนุมัติ · ชิ้นงานตามรหัส · สูตรยาง)
   function itemInputs(bom) {
     const R = bomRules();
     const byCode = new Map((bom.items ?? []).map((item) => [item.code, item]));
     const approved = new Map((bom.boms ?? []).filter((entry) => entry.status === "approved").map((entry) => [entry.itemCode, entry]));
     const configs = (R?.STEP_DEPTS ?? ["GR", "PT", "BG", "PK"]).map((dept) => R?.grConfig?.(bom, dept) ?? { dept, steps: [], targets: [] });
-    return { byCode, approved, configs, itemOf: (code) => byCode.get(code) ?? null };
+    return { byCode, approved, configs, compounds: bom.compounds ?? [], itemOf: (code) => byCode.get(code) ?? null, bomOf: (code) => approved.get(code) ?? null };
   }
-  const costOfItem = (item, inputs, data, pay, date) => costRules().itemCost(item, { bom: inputs.approved.get(item.code) ?? null, itemOf: inputs.itemOf, configs: inputs.configs, prices: data.prices, rates: pay.rates, date });
+  // ต้นทุนรวมของชิ้น ณ วัน date · memo = Map ใช้ร่วมทุกแถวของหน้า (ลูกที่ซ้ำกันคิดครั้งเดียว)
+  const rollupOf = (code, inputs, data, pay, date, memo) => costRules().itemRollup(code, {
+    itemOf: inputs.itemOf, bomOf: inputs.bomOf, configs: inputs.configs, compounds: inputs.compounds, prices: data.prices, rates: pay.rates, standards: pay.standards, recipes: data.recipes, date, memo,
+  });
   const perPiece = (value) => esc(costRules().fmtPrice(value));
-  const ITEM_PARTIAL = "ยอดบางส่วน: ยังไม่รวมค่าแรงที่ยังคิดไม่ได้หรือของซื้อที่ยังไม่มีราคา";
-  const deptName = (dept) => bomRules()?.DEPT_LABEL?.[dept] ?? dept;
-  // ป้ายเตือนของชิ้น (รายละเอียดใน title): ขาดราคา n · ยังไม่มีเป้า · ยังไม่มีอัตราค่าแรง
-  function itemBadges(ui, cost) {
-    const reasonsOf = (kind) => cost.labour.reasons.filter((row) => row.reason === kind).map((row) => row.dept);
-    const noTarget = reasonsOf("noTarget");
-    const noRate = reasonsOf("noRate");
+  const ITEM_PARTIAL = "ยอดบางส่วน: ยังไม่รวมส่วนที่ขาดข้อมูล (ราคา อัตราค่าแรง เป้า หรือโครงสร้าง)";
+  const deptName = (dept) => (dept ? bomRules()?.DEPT_LABEL?.[dept] ?? dept : "ไม่ระบุแผนก");
+  const uomOf = (uom) => bomRules()?.uomLabel?.(uom) ?? uom ?? "";
+  const SCRAP_NOTE = () => (costRules().COUNT_SCRAP_ALLOWANCE ? " รวมเผื่อเสีย" : "");
+  // ชนิดของสิ่งที่ขาด → กลุ่มของป้ายเตือน / กล่องเตือน
+  const PRICE_GAPS = Object.freeze(["chemPrice", "partPrice"]);
+  const STRUCTURE_GAPS = Object.freeze(["noBom", "noCompound", "noRecipeLink", "recipeNotFound", "noKg", "recipeEmpty", "cycle", "unknownItem"]);
+  const STANDARD_GAPS = Object.freeze(["noProduct", "noStandard"]);
+  // ข้อความของสิ่งที่ขาดด้านโครงสร้าง / เวลามาตรฐาน (ชิ้นเดียว)
+  const gapText = (row) => ({
+    noBom: () => `${row.code} ยังไม่มี BOM ที่อนุมัติ`, noCompound: () => `${row.code} ยังไม่ได้ระบุสูตรยาง (คอมปาวด์)`,
+    noRecipeLink: () => `สูตรยาง ${row.compound} ยังไม่ผูกกับสูตรของ RubberFlow`, recipeNotFound: () => `ไม่พบสูตร ${row.recipeId} ที่สูตรยาง ${row.compound} ผูกไว้`,
+    noKg: () => `${row.code} ยังไม่มีน้ำหนักต่อหน่วย (กก./เส้น)`, recipeEmpty: () => `สูตร ${row.recipeId} ไม่มีรายการวัตถุดิบ`,
+    cycle: () => `โครงสร้างวนกลับมาที่ ${row.code}`, unknownItem: () => `ไม่พบ ${row.code} ในทะเบียน BOM`,
+    noProduct: () => `สูตร ${row.recipeId} ยังไม่มีรหัสสินค้า (เวลามาตรฐานผูกกับรหัสสินค้า)`, noStandard: () => `สินค้า ${row.productCode} (สูตร ${row.recipeId}) ยังไม่มีเวลามาตรฐานของ RB ที่มีผล`,
+  }[row.type]?.() ?? String(row.type));
+  // ป้ายเตือนของชิ้นในรายการ (รายละเอียดใน title): ขาดราคา n · ยังไม่มีเป้า · ยังไม่มีอัตราค่าแรง · ข้อมูลไม่ครบ n (โครงสร้าง / เวลามาตรฐาน)
+  function itemBadges(ui, rollup) {
+    const of = (types) => rollup.missing.filter((row) => types.includes(row.type));
+    const prices = of(PRICE_GAPS);
+    const targets = of(["noTarget"]);
+    const rates = [...new Set(of(["noRate"]).map((row) => row.dept))];
+    const others = of([...STRUCTURE_GAPS, ...STANDARD_GAPS]);
+    const targetText = [...new Set(targets.map((row) => row.dept))].map((dept) => `แผนก ${dept} ยังไม่ได้ตั้งเป้าชิ้น/ชม. ของ ${targets.filter((row) => row.dept === dept).map((row) => row.code).join(", ")}`).join(" · ");
     return [
-      missingBadge(ui, cost.materials.missing),
-      noTarget.length ? `<span title="${attr(`แผนก ${noTarget.join(", ")} ยังไม่ได้ตั้งเป้าชิ้น/ชม. ของชิ้นนี้`)}">${ui.badge("warn", "ยังไม่มีเป้า")}</span>` : "",
-      noRate.length ? `<span title="${attr(`ยังไม่มีอัตราค่าแรงที่มีผลของแผนก ${noRate.join(", ")}`)}">${ui.badge("warn", "ยังไม่มีอัตราค่าแรง")}</span>` : "",
+      missingBadge(ui, [...new Set(prices.map((row) => row.code))]),
+      targets.length ? `<span title="${attr(targetText)}">${ui.badge("warn", "ยังไม่มีเป้า")}</span>` : "",
+      rates.length ? `<span title="${attr(`ยังไม่มีอัตราค่าแรงที่มีผลของแผนก ${rates.join(", ")}`)}">${ui.badge("warn", "ยังไม่มีอัตราค่าแรง")}</span>` : "",
+      others.length ? `<span title="${attr(others.map(gapText).join(" · "))}">${ui.badge("warn", `ข้อมูลไม่ครบ ${others.length}`)}</span>` : "",
     ].filter(Boolean).join(" ");
   }
   function itemsView(ctx, data, bom, pay) {
@@ -230,40 +252,147 @@
     const { ui, q } = ctx;
     const today = C.bangkokDay(ctx.now);
     const inputs = itemInputs(bom);
-    const list = (bom.items ?? []).filter((item) => item.active !== false && C.hasItemCost(item) && F.includesText(`${item.code} ${item.name ?? ""}`, q))
+    const list = (bom.items ?? []).filter((item) => item.active !== false && C.hasRollup(item) && F.includesText(`${item.code} ${item.name ?? ""}`, q))
       .sort((a, b) => String(a.code).localeCompare(String(b.code)));
-    // คิดต้นทุนเฉพาะแถวที่แสดง (ทะเบียนจริงมีหลายพันรหัส)
+    // คิดต้นทุนเฉพาะแถวที่แสดง (ทะเบียนจริงมีหลายพันรหัส) · ลูกที่ใช้ร่วมกันคิดครั้งเดียว (memo)
     const { shown, more } = F.limited(ctx, list);
+    const memo = new Map();
     const rows = shown.map((item) => {
-      const cost = costOfItem(item, inputs, data, pay, today);
-      const labour = cost.labour.steps.length ? approx(!cost.labour.complete, C.fmtPrice(cost.labour.cost), ITEM_PARTIAL) : dash;
+      const rollup = rollupOf(item.code, inputs, data, pay, today, memo);
       const sub = [item.name ?? "", item.ownerDept ? deptName(item.ownerDept) : ""].filter(Boolean).join(" · ");
-      return `<tr class="row-link"><td>${rowLink(ui, item.code, costUrl({ item: item.code }))}<div class="small muted">${esc(sub)}</div></td><td class="right rf-mono">${labour}</td><td class="right rf-mono">${approx(!cost.materials.complete, C.fmtPrice(cost.materials.cost), "ยังไม่รวมของซื้อที่ยังไม่มีราคา")}</td><td class="right rf-mono">${approx(cost.partial, C.fmtPrice(cost.own), ITEM_PARTIAL)}</td><td>${itemBadges(ui, cost)}</td></tr>`;
+      return `<tr class="row-link"><td>${rowLink(ui, item.code, costUrl({ item: item.code }))}<div class="small muted">${esc(sub)}</div></td><td class="right rf-mono">${approx(rollup.partial, C.fmtPrice(rollup.total), ITEM_PARTIAL)}</td><td>${itemBadges(ui, rollup)}</td></tr>`;
     });
     const toolbar = `<div class="rf-row sr-toolbar">${F.searchForm(ctx, "ค้นหารหัสหรือชื่อชิ้นงาน")}${q ? ui.link("ล้างคำค้น", ctx.pageUrl({ q: null, n: null }), "btn rf-btn secondary small") : ""}${pay.canSeeRates ? ui.openButton("อัตราค่าแรง", "labourRates", {}, { className: "secondary small", title: "อัตราค่าแรง บาท/ชม. ต่อแผนก" }) : ""}</div>`;
-    const head = ["ชิ้นงาน", { label: "ค่าแรงแผนก (บาท/ชิ้น)", className: "right", title: "อัตราของแผนก × จำนวนคน ÷ เป้าชิ้น/ชม. ทุกขั้นที่ตั้งเป้าไว้" }, { label: "วัตถุดิบ (บาท/ชิ้น)", className: "right", title: "ของซื้อในบรรทัด BOM ของชิ้นนี้ รวมเผื่อเสีย" }, { label: "รวมที่ชิ้นนี้ (บาท/ชิ้น)", className: "right", title: "ยังไม่รวมชิ้นที่ผลิตเองข้างใต้และคอมปาวด์ยาง" }, ""];
+    const head = ["ชิ้นงาน", { label: "รวมต่อชิ้น (บาท)", className: "right", title: "ต่อ 1 หน่วยของชิ้นงาน รวมชิ้นที่ผลิตเองข้างใต้ทั้งโครงสร้าง (วัตถุดิบ + ค่าแรง RB GR PT BG PK) ไม่รวมของเสีย ราคาขาย และค่าโสหุ้ย" }, ""];
     const empty = q ? "ไม่พบชิ้นงานที่ค้นหา" : "ยังไม่มีชิ้นงานที่ผลิตเองในทะเบียน BOM";
     return `${F.pageHead(ctx, ctx.view.label)}${toolbar}${ui.card(`${ui.table(head, rows, { emptyText: empty })}${more}`, { flush: true })}`;
   }
-  // ที่แก้สิ่งที่ขาด: เป้า = หน้าตั้งค่าของแผนกนั้น (เปิดได้เฉพาะผู้ที่เปิดโมดูลแผนกได้ ไม่งั้นบอกเป็นข้อความ) · อัตรา = ปุ่ม "อัตราค่าแรง" · ราคา = ลิงก์ในคลังของ ST (priceLink)
-  function itemCallouts(ctx, cost, pay) {
+  // สิ่งที่ขาดของต้นทุนรวม: กล่องเตือนกล่องเดียว แยกตามชนิด พร้อมที่แก้ · ราคา = ลิงก์ในคลังของ ST (priceLink) · อัตรา = ปุ่ม "อัตราค่าแรง"
+  //   เป้า = หน้าตั้งค่าของแผนกนั้น (เปิดได้เฉพาะผู้ที่เปิดโมดูลแผนกได้ ไม่งั้นบอกเป็นข้อความ) · เวลามาตรฐาน = ปุ่ม "เวลามาตรฐาน" · โครงสร้าง = ข้อความบอกว่าแก้ที่ไหน
+  function rollupCallout(ctx, rollup, pay, data, inputs) {
     const { ui } = ctx;
+    if (!rollup.missing.length) return "";
     const employee = state.employee;
-    const out = [];
-    for (const { dept } of cost.labour.reasons.filter((row) => row.reason === "noTarget")) {
+    const of = (types) => rollup.missing.filter((row) => types.includes(row.type));
+    const chemName = nameOf(data);
+    const nameFor = (row) => (row.type === "chemPrice" ? chemName(row.code) : inputs.itemOf(row.code)?.name ?? "");
+    const parts = [];
+    const prices = of(PRICE_GAPS);
+    if (prices.length) {
+      const items = prices.map((row) => { const name = nameFor(row); const where = row.type === "chemPrice" ? `เคมีของสูตร ${row.recipeId}` : `ของซื้อของ ${row.consumer}`; return `<li><span title="${attr(where)}">${ui.badge("warn", name ? `${row.code} · ${name}` : row.code)}</span></li>`; });
+      parts.push(`<div><strong>${esc(`ยังไม่มีราคา ${prices.length} รายการ`)}</strong><ul class="cost-missing">${items.join("")}</ul>${priceLink(ctx)}</div>`);
+    }
+    const rates = [...new Set(of(["noRate"]).map((row) => row.dept))];
+    if (rates.length) {
+      const fix = pay.canSeeRates ? `<p>${ui.openButton("อัตราค่าแรง", "labourRates", {}, { className: "secondary small" })}</p>` : "";
+      parts.push(`<div><strong>${esc(`ยังไม่มีอัตราค่าแรงของแผนก ${rates.join(", ")} ที่มีผล ณ วันที่เลือก`)}</strong>${fix}</div>`);
+    }
+    const targets = of(["noTarget"]);
+    for (const dept of [...new Set(targets.map((row) => row.dept))]) {
       const route = F.deptLink(employee, dept);
       const fix = route ? ui.link(`ไปตั้งเป้าที่ ${dept}`, `${route}?tab=settings`, "btn rf-btn secondary small") : `<span class="small muted">${esc(`ตั้งที่ "ตั้งค่าขั้นตอนและเป้า" ของโมดูลแผนก ${dept} (หัวหน้าแผนก ${dept} หรือฝ่ายวางแผน)`)}</span>`;
-      out.push(ui.callout("warn", `<strong>${esc(`แผนก ${dept} ยังไม่มีเป้าของชิ้นนี้`)}</strong> ${esc("ค่าแรงของแผนกนี้ยังไม่รวมในยอด")}<p>${fix}</p>`));
+      const codes = targets.filter((row) => row.dept === dept).map((row) => `<li>${ui.badge("warn", row.code)}</li>`).join("");
+      parts.push(`<div><strong>${esc(`แผนก ${dept} ยังไม่มีเป้าของชิ้นนี้`)}</strong><ul class="cost-missing">${codes}</ul><p>${fix}</p></div>`);
     }
-    const noRate = cost.labour.reasons.filter((row) => row.reason === "noRate").map((row) => row.dept);
-    if (noRate.length) {
-      const fix = pay.canSeeRates ? `<p>${ui.openButton("อัตราค่าแรง", "labourRates", {}, { className: "secondary small" })}</p>` : "";
-      out.push(ui.callout("warn", `<strong>${esc(`ยังไม่มีอัตราค่าแรงของแผนก ${noRate.join(", ")} ที่มีผล ณ วันที่เลือก`)}</strong> ${esc("ค่าแรงของขั้นเหล่านี้ยังไม่รวมในยอด")}${fix}`));
+    const standards = of(STANDARD_GAPS);
+    if (standards.length) {
+      const buttons = standards.filter((row) => row.type === "noStandard" && pay.canWriteStandards).map((row) => ui.openButton(`เวลามาตรฐาน ${row.productCode}`, "stationStandard", { productCode: row.productCode }, { className: "secondary small" })).join("");
+      const hint = standards.some((row) => row.type === "noProduct") ? `<p class="small muted">${esc('กรอกรหัสสินค้าที่ "ค่ามาตรฐานการผสม" ของร่างสูตรในหน้าสูตรยาง (RubberFlow)')}</p>` : "";
+      parts.push(`<div><strong>${esc("ค่าแรง RB ยังคิดไม่ได้")}</strong><ul class="cost-gap-list">${standards.map((row) => `<li>${esc(gapText(row))}</li>`).join("")}</ul>${hint}${buttons ? `<div class="rf-row">${buttons}</div>` : ""}</div>`);
     }
-    if (cost.materials.missing.length) {
-      out.push(ui.callout("warn", `<strong>${esc(`ของซื้อยังไม่มีราคา ${cost.materials.missing.length} รายการ`)}</strong> ${esc("ยังไม่รวมในยอดวัตถุดิบ")}<ul class="cost-missing">${cost.materials.missing.map((code) => `<li>${ui.badge("warn", code)}</li>`).join("")}</ul>${priceLink(ctx)}`));
+    const structure = of(STRUCTURE_GAPS);
+    if (structure.length) {
+      parts.push(`<div><strong>${esc("ข้อมูลในทะเบียน BOM ยังไม่ครบ")}</strong><ul class="cost-gap-list">${structure.map((row) => `<li>${esc(gapText(row))}</li>`).join("")}</ul><p class="small muted">${esc("แก้ที่ทะเบียนชิ้นงาน / สูตรยาง / BOM ของโมดูล BOM (ฝ่ายวางแผน)")}</p></div>`);
+    }
+    return ui.callout("warn", `<strong>${esc("ยอดบางส่วน")}</strong> ${esc("ยังไม่รวมส่วนที่ขาดข้อมูลต่อไปนี้")}<div class="cost-gaps">${parts.join("")}</div>`);
+  }
+  // ตารางแยกตามแผนก (แถวตามเส้นทางผลิต): วัตถุดิบ · ค่าแรง · รวม · แถบสัดส่วนของรวม (สีเข้ม = วัตถุดิบ สีอ่อน = ค่าแรง · ตัวเลขอยู่ใน title)
+  function deptTable(ctx, rollup) {
+    const C = costRules();
+    const { ui } = ctx;
+    const pct = (value) => C.round(rollup.total > 0 ? (Math.max(0, value) / rollup.total) * 100 : 0, 2);
+    const rows = rollup.depts.map((row) => {
+      const text = `${deptName(row.dept)}: วัตถุดิบ ${C.fmtPrice(row.material)} บาท · ค่าแรง ${C.fmtPrice(row.labour)} บาท · ${C.fmtBaht(pct(row.total), 1)}% ของรวม`;
+      const bar = `<div class="cost-split" role="img" aria-label="${attr(text)}" title="${attr(text)}"><span class="is-material" style="width:${pct(row.material)}%"></span><span class="is-labour" style="width:${pct(row.labour)}%"></span></div>`;
+      return `<tr><td>${esc(deptName(row.dept))}</td><td class="right rf-mono">${approx(row.materialPartial, C.fmtPrice(row.material), ITEM_PARTIAL)}</td><td class="right rf-mono">${approx(row.labourPartial, C.fmtPrice(row.labour), ITEM_PARTIAL)}</td><td class="right rf-mono">${approx(row.partial, C.fmtPrice(row.total), ITEM_PARTIAL)}</td><td class="cost-split-cell">${bar}</td></tr>`;
+    });
+    const head = ["แผนก", { label: "วัตถุดิบ (บาท)", className: "right", title: `ของซื้อของชิ้นที่แผนกนี้เป็นเจ้าของ (แถว PK = บรรจุภัณฑ์) · แถว RB = คอมปาวด์ยาง${SCRAP_NOTE()}` }, { label: "ค่าแรง (บาท)", className: "right", title: "GR PT BG PK = อัตรา × จำนวนคน ÷ เป้าชิ้น/ชม. · RB = เวลามาตรฐานต่อชุดผสม" }, { label: "รวม (บาท)", className: "right" }, { label: "สัดส่วน", title: "สัดส่วนของรวม · สีเข้ม = วัตถุดิบ สีอ่อน = ค่าแรง" }];
+    return ui.card(ui.table(head, rows, { emptyText: "ยังไม่มีต้นทุนของชิ้นนี้" }), { flush: true });
+  }
+  // โครงสร้าง: ชิ้นที่ผลิตเองทั้งต้น (ย่อหน้าตามชั้น) จำนวนต่อชิ้น และต้นทุนของชิ้นนั้นต่อ 1 หน่วยของชิ้นนี้ · ลูกที่ผลิตเองลิงก์ไปหน้าของตัวเอง · ของซื้อรวมอยู่ในวัตถุดิบของชิ้นที่ใช้
+  function treeTable(ctx, rollup) {
+    const C = costRules();
+    const { ui } = ctx;
+    const rows = rollup.nodes.map((node) => {
+      const depth = Math.max(0, Math.min(12, Number(node.depth) || 0));
+      const name = node.depth > 0 && node.kind && C.hasRollup({ kind: node.kind }) ? ui.link(node.code, costUrl({ item: node.code }), "rf-mono") : ui.mono(node.code);
+      const sub = node.kind === null ? "ไม่พบในทะเบียน" : node.name;
+      return `<tr><td class="cost-tree-cell" style="--cost-depth:${depth}">${name}${sub ? `<div class="small muted">${esc(sub)}</div>` : ""}</td><td>${esc(node.dept || "-")}</td><td class="right rf-mono nowrap">${esc(`${C.fmtQtyPer(node.qty)} ${uomOf(node.uom)}`.trim())}</td><td class="right rf-mono">${approx(node.partial, C.fmtPrice(node.labour), ITEM_PARTIAL)}</td><td class="right rf-mono">${approx(node.partial, C.fmtPrice(node.material), ITEM_PARTIAL)}</td></tr>`;
+    });
+    const head = ["ชิ้นงาน", "แผนก", { label: "จำนวนต่อชิ้น", className: "right", title: `ปริมาณต่อ 1 หน่วยของชิ้นนี้ ตามบรรทัด BOM${SCRAP_NOTE()}` }, { label: "ค่าแรง (บาท)", className: "right", title: "ค่าแรงที่ชิ้นนั้น ต่อ 1 หน่วยของชิ้นนี้" }, { label: "วัตถุดิบ (บาท)", className: "right", title: "ของซื้อที่ชิ้นนั้นใช้ (เส้นยาง = คอมปาวด์) ต่อ 1 หน่วยของชิ้นนี้" }];
+    return ui.card(ui.table(head, rows), { title: esc("โครงสร้าง"), flush: true });
+  }
+  // รายละเอียดของชิ้นนี้เอง (เฟส 3): ค่าแรงแยกตามขั้น (อัตราของแผนกแสดงครั้งเดียวที่หัวการ์ด) และของซื้อในบรรทัด BOM · เส้นยาง = สูตรยางที่ใช้และต้นทุนต่อ kg
+  function ownCards(ctx, rollup, inputs) {
+    const C = costRules();
+    const { ui } = ctx;
+    const cost = rollup.own;
+    const item = rollup.item;
+    if (!cost) return "";
+    const out = [];
+    if (rollup.rb) {
+      const rb = rollup.rb;
+      const recipe = rb.recipe ? `${ui.link(rb.recipe.id, costUrl({ recipe: rb.recipe.id }), "rf-mono")} <span class="small muted">${esc(`rev ${rb.recipe.revision}`)}</span>` : dash;
+      const kgOf = (value) => (value === null || value === undefined ? dash : `${perPiece(value)}`);
+      const rows = [
+        `<tr><th scope="row">${esc("สูตรยาง (คอมปาวด์)")}</th><td>${rb.compound ? ui.mono(rb.compound) : dash} · ${recipe}</td></tr>`,
+        `<tr><th scope="row">${esc(`น้ำหนักต่อ 1 ${uomOf(item.uom)}`)}</th><td class="rf-mono">${rb.kgPerUnit === null ? dash : esc(C.fmtWeight(rb.kgPerUnit))}</td></tr>`,
+        `<tr><th scope="row">${esc("วัตถุดิบต่อ kg (บาท)")}</th><td class="rf-mono">${kgOf(rb.formula?.costPerKg)}</td></tr>`,
+        `<tr><th scope="row">${esc("ค่าแรงต่อ kg (บาท)")}</th><td class="rf-mono">${kgOf(rb.labourDetail?.costPerKg)}</td></tr>`,
+      ];
+      out.push(ui.card(`<table class="table rf-table cost-facts"><tbody>${rows.join("")}</tbody></table>`, { title: esc("คอมปาวด์ยาง"), flush: true }));
+    }
+    if (cost.labour.steps.length || !rollup.rb) {
+      const stepRows = cost.labour.steps.map((step) => `<tr><td>${esc(`${step.dept} · ${step.stepName}`)}</td><td class="right rf-mono">${esc(C.fmtPerHour(step.perHour))}</td><td class="right rf-mono">${esc(String(step.people))}</td><td class="right rf-mono">${esc(C.fmtMinutes(step.minutes))}</td><td class="right rf-mono">${step.cost === null ? dash : perPiece(step.cost)}</td></tr>`);
+      const rateText = cost.labour.depts.filter((row) => row.ratePerHour !== null).map((row) => `อัตรา ${row.dept} ${C.fmtBaht(row.ratePerHour)} บาท/ชม.`).join(" · ");
+      const labourHead = ["แผนก · ขั้น", { label: "เป้าชิ้น/ชม.", className: "right" }, { label: "จำนวนคน", className: "right" }, { label: "นาที/ชิ้น", className: "right", title: "60 ÷ เป้าชิ้น/ชม." }, { label: "ค่าแรง/ชิ้น (บาท)", className: "right", title: "อัตราของแผนก × จำนวนคน ÷ เป้าชิ้น/ชม." }];
+      out.push(ui.card(ui.table(labourHead, stepRows, { emptyText: "ยังไม่มีเป้าของชิ้นนี้ในแผนกใด" }), { title: esc(`ค่าแรงแยกตามขั้นของ ${item.code}`), actions: rateText ? `<span class="small muted">${esc(rateText)}</span>` : "", flush: true }));
+    }
+    const hasBom = inputs.approved.has(item.code);
+    if (cost.materials.lines.length || !rollup.rb) {
+      const lineRows = cost.materials.lines.map((line) => {
+        const scrap = C.COUNT_SCRAP_ALLOWANCE && line.scrapPct ? `<div class="small muted">${esc(`${C.fmtQtyPer(line.qty)} + เผื่อเสีย ${C.fmtQtyPer(line.scrapPct)}%`)}</div>` : "";
+        const price = line.unitPrice === null ? ui.badge("warn", "ยังไม่มีราคา") : `<span class="rf-mono">${esc(C.fmtPrice(line.unitPrice))}</span>`;
+        return `<tr><td>${ui.mono(line.childCode)}${line.name ? `<div class="small muted">${esc(line.name)}</div>` : ""}</td><td class="right rf-mono">${esc(`${C.fmtQtyPer(line.factor)} ${uomOf(line.uom)}`)}${scrap}</td><td class="right">${price}</td><td class="right rf-mono">${line.cost === null ? dash : perPiece(line.cost)}</td></tr>`;
+      });
+      out.push(ui.card(ui.table(["ของซื้อ", { label: "จำนวนต่อชิ้น", className: "right", title: `ปริมาณในบรรทัด BOM${SCRAP_NOTE()}` }, { label: "ราคา/หน่วย (บาท)", className: "right" }, { label: "ต้นทุน (บาท)", className: "right" }], lineRows, { emptyText: hasBom ? "BOM ของชิ้นนี้ไม่มีของซื้อ" : "ชิ้นนี้ยังไม่มี BOM ที่อนุมัติ" }), { title: esc(`ของซื้อของ ${item.code}`), flush: true }));
     }
     return out.join("");
+  }
+  // เทียบใบสั่งผลิต: ใหม่ก่อน · จริงต่อชิ้น (≈ = บางแผนกยังไม่มีบันทึก ใช้มาตรฐานแทน · รายละเอียดต่อแผนกใน title) · ผลต่างจากรวมต่อชิ้นด้านบน · ป้ายเมื่อแพงกว่ามาตรฐานเกินเกณฑ์ บอกแผนกที่ทำให้สูงที่สุด
+  function ordersTable(ctx, rollup, results) {
+    const C = costRules();
+    const { ui } = ctx;
+    const item = rollup.item;
+    const { shown, more } = F.limited(ctx, results);
+    const sourceText = { records: "จากบันทึกรายวัน", lots: "วัตถุดิบจากล็อตผสม ค่าแรงตามมาตรฐาน", standard: "ตามมาตรฐาน" };
+    const rows = shown.map((row) => {
+      const breakdown = row.depts.map((dept) => `${dept.dept} ${dept.actual === null ? `${C.fmtPrice(dept.standard)} (ยังไม่มีบันทึก ใช้มาตรฐาน)` : `${C.fmtPrice(dept.actual)} (${sourceText[dept.source] ?? ""})`}`).join(" · ");
+      const estimated = row.estimatedDepts.length > 0;
+      const actual = row.hasActual
+        ? `<span title="${attr(breakdown)}">${estimated ? "≈ " : ""}${esc(C.fmtPrice(row.actual))}</span>`
+        : `<span class="muted" title="${attr("ยังไม่มีบันทึกของใบนี้ ใช้มาตรฐานทุกแผนก")}">—</span>`;
+      const diff = row.hasActual
+        ? `<span class="cost-diff${row.diff > 0.00005 ? " is-up" : row.diff < -0.00005 ? " is-down" : ""}${estimated ? " is-partial" : ""}">${esc(`${row.diff > 0 ? "+" : ""}${C.fmtPrice(row.diff)}`)}</span>${row.diffPct === null ? "" : `<div class="small muted">${esc(`${row.diffPct > 0 ? "+" : ""}${C.fmtBaht(row.diffPct, 1)}%`)}</div>`}`
+        : dash;
+      const flag = row.flagged && row.worstDept ? `<span title="${attr(`ต้นทุนจริงสูงกว่ามาตรฐานเกิน ${C.ORDER_FLAG_PCT}% · แผนกที่ทำให้สูงที่สุด ${deptName(row.worstDept)}`)}">${ui.badge("warn", `สูงกว่ามาตรฐานที่ ${row.worstDept}`)}</span>` : "";
+      const state = ["completed", "cancelled"].includes(row.status) ? ` ${ui.status(row.status)}` : "";
+      return `<tr><td>${ui.mono(row.orderId)}${state}</td><td class="nowrap small">${esc(C.fmtDay(row.orderedAt))}</td><td class="right rf-mono nowrap">${esc(`${C.fmtQtyPer(row.qty)} ${uomOf(item?.uom)}`.trim())}</td><td class="right rf-mono">${actual}</td><td class="right rf-mono">${diff}</td><td>${flag}</td></tr>`;
+    });
+    const head = ["ใบสั่งผลิต", "วันที่สั่ง", { label: "จำนวน", className: "right" },
+      { label: "จริงต่อชิ้น (บาท)", className: "right", title: "ค่าแรง GR PT BG PK = ชั่วโมงคน ÷ ชิ้นที่ทำ (ดี + เสีย) × อัตราในวันทำงาน · วัตถุดิบยาง = ล็อตผสมของ WO · ส่วนอื่นและแผนกที่ยังไม่มีบันทึก = มาตรฐาน (≈)" },
+      { label: "ผลต่างจากมาตรฐาน (บาท)", className: "right", title: "จริง − รวมต่อชิ้นด้านบน · บวก = แพงกว่ามาตรฐาน" }, ""];
+    return ui.card(`${ui.table(head, rows, { emptyText: "ยังไม่มีใบสั่งผลิตของชิ้นนี้" })}${more}`, { flush: true });
   }
   function itemDetailView(ctx, data, bom, pay, code) {
     const C = costRules();
@@ -274,39 +403,21 @@
     const item = inputs.itemOf(key);
     if (!item) return `${back}${F.pageHead(ctx, ctx.view.label)}${ui.card(ui.empty("ไม่พบชิ้นงานนี้ในทะเบียน BOM"))}`;
     const title = `${item.code} · ${item.name ?? ""}`;
-    if (!C.hasItemCost(item)) {
-      const text = item.kind === "RB" ? "เส้นยางคิดค่าแรงต่อชุดผสมที่หน้าต้นทุนสูตร (เวลามาตรฐานของ RB) ยังไม่แยกมาเป็นต่อเส้น" : "ชิ้นนี้เป็นของซื้อหรือสูตรยาง จึงไม่มีต้นทุนต่อชิ้น (ราคาของซื้อตั้งที่ในคลังของ ST)";
-      return `${back}${F.pageHead(ctx, title)}${ui.card(ui.empty(text, item.kind === "RB" ? `<div class="rf-row">${ui.link("ไปที่ต้นทุนสูตร", costUrl(), "btn rf-btn secondary")}</div>` : ""))}`;
-    }
+    if (!C.hasRollup(item)) return `${back}${F.pageHead(ctx, title)}${ui.card(ui.empty("ชิ้นนี้เป็นของซื้อหรือสูตรยาง จึงไม่มีต้นทุนต่อชิ้น (ราคาของซื้อตั้งที่ในคลังของ ST · ต้นทุนสูตรยางอยู่ที่ต้นทุนสูตร)"))}`;
     const today = C.bangkokDay(ctx.now);
     const asof = C.dayKey(params.get("asof")) || today;
-    const cost = costOfItem(item, inputs, data, pay, asof);
+    const rollup = rollupOf(item.code, inputs, data, pay, asof, new Map());
     const money = (value, part) => `${part ? "≥ " : ""}${C.fmtPrice(value)} บาท`;
-    const stats = `<div class="rf-grid rf-g3">${ui.stat({ label: "ค่าแรงแผนก", value: cost.labour.steps.length ? money(cost.labour.cost, !cost.labour.complete) : "-", tone: cost.labour.complete ? "" : "warn" })}${ui.stat({ label: "วัตถุดิบ", value: money(cost.materials.cost, !cost.materials.complete), tone: cost.materials.complete ? "" : "warn" })}${ui.stat({ label: "รวมที่ชิ้นนี้", value: money(cost.own, cost.partial), sub: `ต่อ 1 ${bomRules()?.uomLabel?.(item.uom) ?? item.uom ?? ""}`, tone: cost.partial ? "warn" : "" })}</div>`;
-    const datePick = ui.field("ราคา ณ วันที่", ui.input("asof", { type: "date", value: asof, id: "cost-asof", extra: 'data-cost-filter title="ใช้ราคาและอัตราค่าแรงที่มีผลในวันนี้"' }), { id: "cost-asof", className: "sr-filter" });
-    // ค่าแรงแยกตามขั้น: อัตราของแผนกแสดงครั้งเดียวที่หัวการ์ด (ไม่ซ้ำทุกแถว)
-    const stepRows = cost.labour.steps.map((step) => `<tr><td>${esc(`${step.dept} · ${step.stepName}`)}</td><td class="right rf-mono">${esc(C.fmtPerHour(step.perHour))}</td><td class="right rf-mono">${esc(String(step.people))}</td><td class="right rf-mono">${esc(C.fmtMinutes(step.minutes))}</td><td class="right rf-mono">${step.cost === null ? dash : perPiece(step.cost)}</td></tr>`);
-    const rateText = cost.labour.depts.filter((row) => row.ratePerHour !== null).map((row) => `อัตรา ${row.dept} ${C.fmtBaht(row.ratePerHour)} บาท/ชม.`).join(" · ");
-    const labourHead = ["แผนก · ขั้น", { label: "เป้าชิ้น/ชม.", className: "right" }, { label: "จำนวนคน", className: "right" }, { label: "นาที/ชิ้น", className: "right", title: "60 ÷ เป้าชิ้น/ชม." }, { label: "ค่าแรง/ชิ้น (บาท)", className: "right", title: "อัตราของแผนก × จำนวนคน ÷ เป้าชิ้น/ชม." }];
-    const labourCard = ui.card(ui.table(labourHead, stepRows, { emptyText: "ยังไม่มีเป้าของชิ้นนี้ในแผนกใด" }), { title: esc("ค่าแรงแยกตามขั้น"), actions: rateText ? `<span class="small muted">${esc(rateText)}</span>` : "", flush: true });
-    const lineRows = cost.materials.lines.map((line) => {
-      const uom = bomRules()?.uomLabel?.(line.uom) ?? line.uom;
-      const scrap = line.scrapPct ? `<div class="small muted">${esc(`${C.fmtQtyPer(line.qty)} + เผื่อเสีย ${C.fmtQtyPer(line.scrapPct)}%`)}</div>` : "";
-      const price = line.unitPrice === null ? ui.badge("warn", "ยังไม่มีราคา") : `<span class="rf-mono">${esc(C.fmtPrice(line.unitPrice))}</span>`;
-      return `<tr><td>${ui.mono(line.childCode)}${line.name ? `<div class="small muted">${esc(line.name)}</div>` : ""}</td><td class="right rf-mono">${esc(`${C.fmtQtyPer(line.factor)} ${uom}`)}${scrap}</td><td class="right">${price}</td><td class="right rf-mono">${line.cost === null ? dash : perPiece(line.cost)}</td></tr>`;
-    });
-    const hasBom = inputs.approved.has(item.code);
-    const materialsCard = ui.card(ui.table(["ของซื้อ", { label: "จำนวนต่อชิ้น", className: "right", title: "ปริมาณในบรรทัด BOM รวมเผื่อเสีย" }, { label: "ราคา/หน่วย (บาท)", className: "right" }, { label: "ต้นทุน (บาท)", className: "right" }], lineRows, { emptyText: hasBom ? "BOM ของชิ้นนี้ไม่มีของซื้อ" : "ชิ้นนี้ยังไม่มี BOM ที่อนุมัติ" }), { title: esc("วัตถุดิบ (ของซื้อ)"), flush: true });
-    // ชิ้นที่ผลิตเองข้างใต้: ยังไม่รวมในยอด (เฟส 4) · ชิ้นที่มีหน้าต้นทุนต่อชิ้นลิงก์ไปหน้านั้น · เส้นยาง / สูตรยางคิดที่ต้นทุนสูตร
-    const madeRows = cost.made.map((child) => {
-      const known = inputs.itemOf(child.childCode);
-      const uom = known ? bomRules()?.uomLabel?.(known.uom) ?? known.uom : "";
-      const link = known && C.hasItemCost(known) ? ui.link(child.childCode, costUrl({ item: child.childCode }), "rf-mono") : ui.mono(child.childCode);
-      const where = known && !C.hasItemCost(known) ? ` <span class="small muted">(${known.kind === "RB" || known.kind === "CP" ? "คิดที่ต้นทุนสูตร" : "ไม่มีต้นทุนต่อชิ้น"})</span>` : !known ? ` <span class="small muted">(ไม่พบในทะเบียน)</span>` : "";
-      return `<li>${link} ${esc(child.name)} <span class="muted nowrap">${esc(`× ${C.fmtQtyPer(child.factor)} ${uom}`.trim())}</span>${where}</li>`;
-    });
-    const madeCard = madeRows.length ? ui.card(`<p class="small muted">${esc("ยอดข้างบนยังไม่รวมต้นทุนของชิ้นเหล่านี้และคอมปาวด์ยาง (รวมทั้งโครงสร้างในขั้นต่อไป)")}</p><ul class="cost-made">${madeRows.join("")}</ul>`, { title: esc("ชิ้นที่ผลิตเอง (ยังไม่รวมในยอดนี้)") }) : "";
-    return `${back}${F.pageHead(ctx, title)}<div class="rf-row sr-toolbar">${datePick}</div>${stats}${itemCallouts(ctx, cost, pay)}${labourCard}${materialsCard}${madeCard}`;
+    const stat = `<div class="rf-grid rf-g3">${ui.stat({ label: `รวมต่อ 1 ${uomOf(item.uom)}`.trim(), value: money(rollup.total, rollup.partial), sub: `วัตถุดิบ ${C.fmtPrice(rollup.material)} · ค่าแรง ${C.fmtPrice(rollup.labour)}`, tone: rollup.partial ? "warn" : "" })}</div>`;
+    const datePick = ui.field("ราคา ณ วันที่", ui.input("asof", { type: "date", value: asof, id: "cost-asof", extra: 'data-cost-filter title="ใช้ราคา อัตราค่าแรง และเวลามาตรฐานที่มีผลในวันนี้"' }), { id: "cost-asof", className: "sr-filter" });
+    const orderList = C.ordersOfItem(item, bom.orders, bom.jobs);
+    const tab = ["tree", "orders"].includes(params.get("tab")) ? params.get("tab") : "depts";
+    const tabs = ui.tabs([{ id: "depts", label: "แยกตามแผนก" }, { id: "tree", label: "โครงสร้าง" }, { id: "orders", label: `เทียบใบสั่งผลิต (${orderList.length})` }], tab, (id) => ctx.pageUrl({ tab: id === "depts" ? null : id, n: null }));
+    let body;
+    if (tab === "tree") body = `${treeTable(ctx, rollup)}${ownCards(ctx, rollup, inputs)}`;
+    else if (tab === "orders") body = ordersTable(ctx, rollup, C.orderCosts(rollup, { orders: bom.orders, jobs: bom.jobs, records: bom.grRecords, lots: data.lots, prices: data.prices, rates: pay.rates }));
+    else body = deptTable(ctx, rollup);
+    return `${back}${F.pageHead(ctx, title, datePick)}${stat}${tabs}${body}${rollupCallout(ctx, rollup, pay, data, inputs)}`;
   }
   // หน้าต้นทุนต่อชิ้นต้องมีข้อมูล BOM และค่าแรงครบก่อน (อัตราที่ยังไม่โหลดไม่ใช่ "ไม่มีอัตรา"): คืน HTML ของสถานะ หรือ "" = พร้อม
   function itemsWaiting(ctx, pay) {

@@ -3636,6 +3636,17 @@ table.bom-tree td.right { white-space: nowrap; }
 .cost-diff.is-up { color: var(--danger); }
 .cost-diff.is-down { color: var(--success); }
 .cost-diff.is-partial { opacity: .6; }
+/* ต้นทุนรวมต่อชิ้น (#/cost?item=): แถบสัดส่วนของแต่ละแผนก (วัตถุดิบ สีเข้ม · ค่าแรง สีอ่อน) · ย่อหน้าตามชั้นของโครงสร้าง · กล่องสิ่งที่ขาดแยกตามชนิด */
+.cost-split-cell { width: 34%; min-width: 120px; }
+.cost-split { display: flex; height: 12px; overflow: hidden; border-radius: var(--radius-pill); background: var(--soft-line); }
+.cost-split > span { display: block; height: 100%; }
+.cost-split .is-material { background: var(--rf-mod, var(--primary)); }
+.cost-split .is-labour { background: color-mix(in srgb, var(--rf-mod, var(--primary)) 42%, var(--paper)); }
+.rf-page td.cost-tree-cell { padding-left: calc(12px + var(--cost-depth, 0) * 18px); }
+.cost-gaps { display: grid; gap: 10px; margin-top: 8px; }
+.cost-gaps p { margin: 6px 0 0; }
+.cost-gap-list { margin: 4px 0 0; padding-left: 1.2rem; }
+.cost-facts th { width: 40%; text-align: left; font-weight: 600; }
 /* หมวดของซื้อใน dialog ราคา (ST) · ส่วนของฟอร์มสูตรตามรูปแบบที่เลือก (PHR / น้ำหนัก) ในฉบับแก้ไขใหม่ของสูตร PHR */
 .st-category-form { align-items: flex-end; margin-bottom: 12px; }
 /* ราคาล่าสุดของแต่ละร้านใน dialog ราคา (ST): รายการสั้นเหนือตารางประวัติ ถูกสุดก่อน */
