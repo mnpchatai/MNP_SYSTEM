@@ -279,21 +279,92 @@ test("SR / QA exist only for orders with an RB job; SR / QA are done when RB is 
   assert.equal(stageOf(result, "SR:YES").done, true);
   assert.equal(stageOf(result, "QA:YES").state, "done");
   assert.deepEqual(span(result, "SR:YES"), ["2026-11-20T10:00", "2026-11-21T10:00"], "คำนวณจากเวลา RB เสร็จจริง");
+  // GR ยังไม่เริ่ม: SR เสร็จตามเวลาที่ผ่านไปแล้ว (เวลาในอดีตตามจริงของ RB) ส่วน QA ยังรอพักยาง
   const notStarted = P.buildSchedule(base({ orders: [order("YES", FAR)], jobs: [jobs[1], { ...jobs[2], status: "queued", reports: [] }] }));
+  assert.equal(stageOf(notStarted, "SR:YES").done, true);
+  assert.deepEqual(span(notStarted, "SR:YES"), ["2026-11-20T10:00", "2026-11-21T10:00"]);
   assert.equal(stageOf(notStarted, "QA:YES").done, false);
-  assert.ok(stageOf(notStarted, "SR:YES").plannedStart >= MON_8, "ยังไม่เสร็จ = ไม่วางในอดีต");
+  assert.equal(stageOf(notStarted, "QA:YES").state, "todo");
+  assert.deepEqual(span(notStarted, "QA:YES"), ["2026-11-24T10:00", "2026-11-25T10:00"], "พักยาง 4 วันปฏิทินนับจาก RB เสร็จ");
 });
 
-test("fallback jobs do not occupy the queue and do not delay standard jobs", () => {
+test("SR / QA follow the actual RB finish: RB done long ago does not restart them from now; a started stage is progress", () => {
+  const rbDone = (doneAt) => job("O1", "RB", "RBX", 25, { id: "rb", status: "done", qtyDone: 25, doneAt: at(doneAt), reports: [{ at: at(doneAt), good: 25 }] });
+  const gr = job("O1", "GR", "SEY", 60, { id: "gr", dueAt: at("2026-11-24T00:00:00") }); // 2 ชม. มีเป้า · กำหนดแผนกพรุ่งนี้
+  const longAgo = P.buildSchedule(base({ orders: [order("O1", at("2026-11-27T00:00:00"))], jobs: [rbDone("2026-11-13T10:00:00"), gr] }));
+  assert.deepEqual(span(longAgo, "SR:O1"), ["2026-11-13T10:00", "2026-11-14T10:00"]);
+  assert.deepEqual(span(longAgo, "QA:O1"), ["2026-11-17T10:00", "2026-11-18T10:00"], "พัก 4 วันปฏิทินจาก RB เสร็จ");
+  assert.deepEqual([stageOf(longAgo, "SR:O1").done, stageOf(longAgo, "QA:O1").done], [true, true]);
+  assert.equal(stageOf(longAgo, "QA:O1").state, "done");
+  assert.deepEqual(span(longAgo, "gr"), ["2026-11-23T08:00", "2026-11-23T10:00"], "GR เริ่มที่เวลาทำงานแรกนับจากตอนนี้");
+  assert.equal(stageOf(longAgo, "gr").state, "todo");
+  assert.equal(longAgo.orders[0].late, false);
+  // ช่วงที่เริ่มแล้วแต่ยังไม่เสร็จ: QA เริ่มจันทร์ 08:00 จบ 17:00 ตอนนี้ 10:00
+  const now = at("2026-11-23T10:00:00");
+  const running = P.buildSchedule(base({ now, orders: [order("O1", FAR)], jobs: [rbDone("2026-11-18T10:00:00"), gr] }));
+  assert.deepEqual(span(running, "QA:O1"), ["2026-11-23T08:00", "2026-11-23T17:00"]);
+  assert.deepEqual([stageOf(running, "SR:O1").state, stageOf(running, "QA:O1").state], ["done", "progress"]);
+  assert.equal(stageOf(running, "QA:O1").done, false);
+  assert.equal(stageOf(running, "gr").plannedStart, at("2026-11-24T08:00:00"), "GR รอ QA เสร็จ");
+  // RB ยังไม่เสร็จ: ตามเวลา RB ที่วางแผน (ไม่ก่อนตอนนี้) และยังไม่เริ่ม
+  const pending = P.buildSchedule(base({ orders: [order("O1", FAR)], jobs: [job("O1", "RB", "RBX", 25, { id: "rb" })] }));
+  assert.deepEqual([stageOf(pending, "SR:O1").state, stageOf(pending, "QA:O1").state], ["todo", "todo"]);
+  assert.ok(stageOf(pending, "SR:O1").plannedStart >= stageOf(pending, "rb").plannedFinish);
+  // งาน GR เริ่มแล้ว = SR และ QA เสร็จทั้งคู่ แม้ RB เพิ่งเสร็จ
+  const started = P.buildSchedule(base({ orders: [order("O1", FAR)], jobs: [rbDone("2026-11-23T08:00:00"), job("O1", "GR", "SEY", 60, { id: "g2", status: "in_progress", qtyDone: 5 })] }));
+  assert.deepEqual([stageOf(started, "SR:O1").done, stageOf(started, "QA:O1").done], [true, true]);
+});
+
+test("synthetic stage names say who does the work: SR receives rods, QA releases the lot, WH receives finished goods", () => {
+  const result = P.buildSchedule(base({ orders: [order("O1", FAR)], jobs: [job("O1", "RB", "RBX", 25, { id: "rb" })] }));
+  assert.equal(stageOf(result, "SR:O1").name, "รับยางเส้นยาวเข้าคลัง");
+  assert.equal(stageOf(result, "QA:O1").name, "พักยางและปล่อยล็อต");
+  assert.equal(stageOf(result, "WH:O1").name, "รับสินค้าสำเร็จรูปเข้าคลัง");
+});
+
+test("a job too long to scan finishes far in the future (not at its start): the order is late and the horizon stays finite", () => {
+  const slow = CONFIG.map((config) => (config.dept === "GR" ? { ...config, targets: [{ itemCode: "SEY", stepCode: "GR-04", perHour: 0.5, people: 1 }] } : config));
+  const result = P.buildSchedule(base({ grConfig: slow, orders: [order("O1", FAR), order("O2", FAR)], jobs: [job("O1", "GR", "SEY", 20000, { id: "huge" }), job("O2", "GR", "SEY", 10, { id: "after" })] }));
+  const huge = stageOf(result, "huge");
+  assert.equal(huge.source, "standard");
+  assert.ok(huge.plannedFinish > huge.plannedStart);
+  assert.ok(huge.plannedFinish - huge.plannedStart >= 3650 * 86400000 - 86400000);
+  assert.equal(result.orders.find((row) => row.id === "O1").late, true);
+  assert.ok(Number.isFinite(result.horizon.end) && Number.isFinite(result.horizon.start));
+  assert.ok(result.stages.every((stage) => Number.isFinite(stage.plannedStart) && Number.isFinite(stage.plannedFinish)));
+  assert.ok(stageOf(result, "after").plannedStart >= huge.plannedFinish, "the queue behind it waits (single queue)");
+});
+
+test("fallback jobs queue like standard jobs: one job after another in a department (owner rule: single queue)", () => {
   const orders = [order("O1", at("2026-12-10T00:00:00")), order("O2", at("2026-12-20T00:00:00"))];
   const jobs = [job("O1", "GR", "NOT", 10, { id: "fb" }), job("O2", "GR", "SEY", 240, { id: "std" })];
   const result = P.buildSchedule(base({ orders, jobs }));
   assert.deepEqual(span(result, "fb"), ["2026-11-23T08:00", "2026-11-24T17:00"]);
-  assert.deepEqual(span(result, "std"), ["2026-11-23T08:00", "2026-11-23T17:00"], "งานที่มีมาตรฐานไม่ถูกดัน");
+  assert.deepEqual(span(result, "std"), ["2026-11-25T08:00", "2026-11-25T17:00"], "งานที่มีมาตรฐานรอคิวหลังงานที่ใช้เวลาสำรอง");
   assert.equal(stageOf(result, "fb").source, "fallback");
   assert.equal(result.orders[0].hasFallback, true);
   assert.equal(result.orders[1].hasFallback, false);
   assert.deepEqual([result.counts.standard, result.counts.fallback], [1, 1]);
+});
+
+test("queue: five GR jobs without targets in five orders run one after another in whDue order, the last orders become late", () => {
+  const orders = [1, 2, 3, 4, 5].map((n) => order(`Q${n}`, at(`2026-11-${24 + n}T00:00:00`))).reverse(); // วันส่งมอบ 25 → 29 พ.ย. (ใส่กลับด้านเพื่อพิสูจน์ว่าเรียงตาม whDue)
+  const jobs = [1, 2, 3, 4, 5].map((n) => job(`Q${n}`, "GR", "NOT", 10, { id: `q${n}` }));
+  const result = P.buildSchedule(base({ orders, jobs }));
+  assert.deepEqual(result.byDept.GR, ["q1", "q2", "q3", "q4", "q5"]);
+  assert.deepEqual(["q1", "q2", "q3", "q4", "q5"].map((id) => span(result, id)), [
+    ["2026-11-23T08:00", "2026-11-24T17:00"], ["2026-11-25T08:00", "2026-11-26T17:00"], ["2026-11-27T08:00", "2026-11-28T17:00"],
+    ["2026-11-30T08:00", "2026-12-01T17:00"], ["2026-12-02T08:00", "2026-12-03T17:00"],
+  ]);
+  const times = result.byDept.GR.map((id) => stageOf(result, id));
+  for (let index = 1; index < times.length; index += 1) assert.ok(times[index].plannedStart >= times[index - 1].plannedFinish, "no overlap");
+  assert.deepEqual(result.orders.map((row) => [row.id, row.late]), [["Q1", false], ["Q2", true], ["Q3", true], ["Q4", true], ["Q5", true]]);
+  assert.equal(result.counts.fallback, 5);
+  // งานที่เริ่มแล้วแต่ไม่มีเวลามาตรฐานก็ต่อคิวและขยับคิว: งานถัดไปเริ่มหลังมัน
+  const running = job("Q1", "GR", "NOT", 100, { id: "run", status: "in_progress", qtyDone: 50, reports: [{ at: at("2026-11-22T09:00:00"), good: 50 }] });
+  const second = P.buildSchedule(base({ orders: orders.filter((row) => ["Q1", "Q2"].includes(row.id)), jobs: [running, jobs[1]] }));
+  assert.deepEqual(span(second, "run"), ["2026-11-22T09:00", "2026-11-23T17:00"], "เหลือครึ่งหนึ่งของ 16 ชม. = 8 ชม. นับจากตอนนี้");
+  assert.equal(show(stageOf(second, "q2").plannedStart), "2026-11-24T08:00");
 });
 
 test("done jobs use their actual dates and take no queue time", () => {
@@ -315,7 +386,7 @@ test("done jobs use their actual dates and take no queue time", () => {
 test("late / risk / progress / todo / done states and daysLate", () => {
   const orders = [order("LATE", at("2026-11-23T00:00:00")), order("OK", FAR), order("DEPT", FAR)];
   const jobs = [
-    job("LATE", "GR", "NOT", 10, { id: "lg" }), // 16 ชม. จบ อังคาร 17:00 เลยวันส่งมอบ (จันทร์)
+    job("LATE", "GR", "NOT", 10, { id: "lg" }), // 16 ชม. ต่อคิว GR หลัง og (เหลือ 54 นาที จบจันทร์ 08:54) จบพุธ 08:54 เลยวันส่งมอบ (จันทร์)
     job("LATE", "ST", "BOXP", 10, { id: "ls" }), // 1 วัน ทันกำหนด แต่ใบเลยกำหนด
     job("OK", "GR", "SEY", 30, { id: "og", status: "in_progress", qtyDone: 3, reports: [{ at: at("2026-11-23T08:00:00"), good: 3 }] }),
     job("OK", "PT", "PTX", 20, { id: "op" }),
@@ -333,9 +404,9 @@ test("late / risk / progress / todo / done states and daysLate", () => {
   assert.equal(stageOf(result, "lg").lateDept, false);
   const late = result.orders.find((row) => row.id === "LATE");
   assert.equal(late.late, true);
-  // ไม่มีงาน PK: WH ตามช่วงที่ช้าสุด (lg จบ อังคาร 17:00) → WH พุธ 08:00–17:00 · เลยสิ้นวันจันทร์ 2 วันปฏิทิน
-  assert.equal(show(late.finish), "2026-11-25T17:00");
-  assert.equal(late.daysLate, 2);
+  // ไม่มีงาน PK: WH ตามช่วงที่ช้าสุด (lg จบ พุธ 08:54) → WH ต่อเวลาทำงาน 8 ชม. จบ พฤหัสบดี 08:54 · เลยสิ้นวันจันทร์ 3 วันปฏิทิน
+  assert.equal(show(late.finish), "2026-11-26T08:54");
+  assert.equal(late.daysLate, 3);
   assert.equal(result.orders.find((row) => row.id === "OK").late, false);
   assert.equal(result.orders.find((row) => row.id === "OK").daysLate, 0);
   assert.equal(stageOf(result, "WH:LATE").state, "late");

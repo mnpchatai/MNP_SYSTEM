@@ -4566,7 +4566,12 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .gantt-row.is-group { background: color-mix(in srgb, var(--primary) 5%, transparent); }
 .gantt-label { position: sticky; left: 0; z-index: 3; flex: none; display: flex; align-items: center; width: var(--gantt-label); min-width: 0; padding: 0 8px; color: var(--ink); background: var(--paper); border-right: 1px solid var(--line); font-size: var(--text-meta); }
 .gantt-row.is-group .gantt-label { background: color-mix(in srgb, var(--primary) 7%, var(--paper)); font-weight: 700; }
-.gantt-label-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gantt-label-text, .gantt-label-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* แถวงานสองบรรทัด: รหัสสินค้า (บน) · เลขใบ · ลูกค้า (ล่าง เล็กและจาง) · จอแคบตัดบรรทัดล่างด้วย … รหัสสินค้ายังอ่านได้ */
+.gantt-row.is-two { height: var(--gantt-row-two, 40px); }
+.gantt-label.is-two { flex-direction: column; align-items: stretch; justify-content: center; gap: 1px; line-height: 1.25; }
+.gantt-label-sub { color: var(--muted); font-size: var(--text-caption); }
+.gantt-row.is-two .gantt-bar-wrap { top: 7px; bottom: 7px; }
 .gantt-track { position: relative; flex: none; width: var(--gantt-w); }
 .gantt-toggle { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 32px; padding: 0; color: inherit; background: none; border: 0; font: inherit; text-align: left; cursor: pointer; }
 .gantt-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--radius-sm); }

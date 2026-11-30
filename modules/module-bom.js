@@ -81,7 +81,8 @@
   let dirty = false;
   // หน้าแผนก (#/gr ฯลฯ) ที่ BOM โหลดเสร็จ/ไม่สำเร็จระหว่างเปิด dialog: ไม่วาดทับ จำไว้แล้ววาดเมื่อ dialog ปิด (หรือเมื่อหน้าถูกวาดใหม่เอง) · store ส่ง event นี้ครั้งเดียว ไม่จำไว้หน้าจะค้างข้อมูลเก่า
   let repaintPending = false;
-  const isEditing = () => dirty || Boolean(document.querySelectorAll("dialog[open]").length) || Boolean(window.MNP_RUBBERFLOW?.isEditing?.()); // หน้า RubberFlow ที่แสดงการ์ดงาน BOM: ฟอร์มที่แก้ค้างของ RubberFlow เองก็นับ (isEditing ของ RubberFlow นับเฉพาะเมื่ออยู่ที่หน้านั้น)
+  // รายละเอียดงานของแผนผังแผนผลิต (Gantt) ที่เปิดอยู่ก็นับ: การวาดใหม่จากข้อมูลที่เปลี่ยนไม่ปิดมันทิ้งกลางตา
+  const isEditing = () => dirty || Boolean(document.querySelectorAll("dialog[open]").length) || Boolean(document.querySelectorAll("[data-gantt-ui] [data-popup]:not([hidden])").length) || Boolean(window.MNP_RUBBERFLOW?.isEditing?.()); // หน้า RubberFlow ที่แสดงการ์ดงาน BOM: ฟอร์มที่แก้ค้างของ RubberFlow เองก็นับ (isEditing ของ RubberFlow นับเฉพาะเมื่ออยู่ที่หน้านั้น)
   const MOVE_KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
   // ช่องค้นหา/ตัวเลือกบทบาทสาธิตไม่นับเป็นการแก้ · ปุ่มที่เปิดหน้า/dialog หรือสั่ง action เองไม่ได้แก้ฟอร์ม (dialog นับจากการเปิดอยู่)
   const NOT_EDITING = "[data-rf-search], [data-rf-user], [data-rf-open], [data-rf-go], [data-rf-action], [data-rf-close], [data-bom-retry], [data-rf-reset], [data-bom-purge], [data-bom-audit-reload], [data-bom-rf-create], [data-bom-rf-check], [data-bom-parts-buy], [data-tree-toggle], [data-tree-pick], [data-tree-all], [data-hub-qty], [data-bom-draft-buy], [data-tree-split], [data-gantt-ui]";

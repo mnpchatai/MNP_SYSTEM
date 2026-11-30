@@ -3,8 +3,8 @@
 // กติกา (สรุป):
 // - แผนก RB / GR / PT / BG / PK เป็นคิวเดียวต่อแผนก (งานหนึ่งทำเสร็จก่อนงานถัดไป) · ST ไม่เข้าคิว (1 วันทำงานต่อรายการ)
 // - ลำดับ: ST / PT / BG ป้อน PK คู่ขนาน · RB → SR → พักยาง (วันปฏิทิน) → QA → GR → PK → WH (SR / QA / WH ไม่มีแถวใน jobs จึงเป็น "ช่วงสังเคราะห์" ต่อใบ)
-// - งานที่ยังไม่มีเวลามาตรฐาน (เป้า / สูตร) ใช้เวลาสำรอง FALLBACK_DAYS และ "ไม่กินคิว" (ไม่รู้ภาระจริง) · ค่าตั้งต้นทั้งหมดอยู่ในบล็อกค่าคงที่ข้างล่าง เฟสถัดไปจะให้เจ้าของแก้เองได้
-// - เฟส 1 ยังไม่มีข้อมูลจริงของ SR / QA / WH: ช่วงสังเคราะห์ทำเครื่องหมายเสร็จจากสถานะของงานแผนกถัดไป (ดู buildSchedule)
+// - งานที่ยังไม่มีเวลามาตรฐาน (เป้า / สูตร) ใช้เวลาสำรอง FALLBACK_DAYS และเข้าคิวของแผนกเหมือนงานที่มีมาตรฐาน (กติกาเจ้าของ: แต่ละแผนกทำทีละงานต่อกัน เป็นคิวเดียว) · ค่าตั้งต้นทั้งหมดอยู่ในบล็อกค่าคงที่ข้างล่าง เฟสถัดไปจะให้เจ้าของแก้เองได้
+// - เฟส 1 ยังไม่อ่านข้อมูลจริงของ SR / QA / WH (คลังมีข้อมูลล็อตและการเคลื่อนไหวของยางเส้นยาว rodLots / rodMoves แล้ว แต่เฟสนี้ยังไม่ใช้): ช่วงสังเคราะห์คำนวณจากเวลา RB เสร็จจริง และทำเครื่องหมายเสร็จจากเวลาที่ผ่านไป / สถานะของงาน GR (ดู buildSchedule)
 // โหลดหลัง modules/working-time.js และ modules/cost-rules.js · เทสต์ด้วย node --test (scripts/tests/production-schedule.test.mjs)
 (function (root) {
   const isNode = typeof module !== "undefined" && module.exports;
@@ -34,7 +34,10 @@
   const STAGE_DEPTS = Object.freeze(["ST", "RB", "SR", "QA", "GR", "PT", "BG", "PK", "WH"]);
   const JOB_DEPTS = Object.freeze(["ST", "RB", "GR", "PT", "BG", "PK"]); // แผนกที่มีแถวใน jobs
   const STEP_DEPTS = Object.freeze(["GR", "PT", "BG", "PK"]); // แผนกที่คิดเวลาจากเป้าชิ้น/ชม.
-  const SYNTHETIC_NAME = Object.freeze({ SR: "รับเข้าคลังยางเส้นยาว", QA: "ตรวจขนาดยาง", WH: "รับเข้าคลังสินค้าสำเร็จรูป" });
+  // SR วัดขนาดและรับเส้นยางเข้าคลัง · QA ปล่อยล็อตหลังพักยาง
+  const SYNTHETIC_NAME = Object.freeze({ SR: "รับยางเส้นยาวเข้าคลัง", QA: "พักยางและปล่อยล็อต", WH: "รับสินค้าสำเร็จรูปเข้าคลัง" });
+  // งานยาวเกินที่ addWorkingHours สแกนได้ (NaN): ถือว่าเสร็จอีกไกลมาก (วันตามปฏิทิน) จึงเลยกำหนดทุกใบ แต่ยังเป็นตัวเลขจำกัด
+  const BEYOND_SCAN_DAYS = 3650;
   const SCHEDULED_ORDER_STATUS = Object.freeze(["released", "in_progress"]);
 
   // ---------- ตัวช่วย ----------
@@ -200,7 +203,11 @@
     const firstTimes = firstRecordTimes(input);
     const includeCompleted = input.includeCompleted === true;
     const workFrom = (ms) => nextWorkingInstant(ms, holidays);
-    const addHours = (start, hours) => { const end = addWorkingHours(start, hours, holidays); return Number.isFinite(end) ? end : start; };
+    const addHours = (start, hours) => {
+      const end = addWorkingHours(start, hours, holidays);
+      if (Number.isFinite(end)) return end;
+      return Number.isFinite(start) ? start + BEYOND_SCAN_DAYS * DAY_MS : start; // ไกลเกินสแกน = ไกลมาก ไม่ใช่ศูนย์
+    };
     const addDays = (start, days) => addHours(start, days * HOURS_PER_DAY);
 
     // ใบที่จัดตาราง: ปล่อยผลิต / กำลังผลิต (+ ปิดแล้วเมื่อขอ) เรียงตามวันส่งมอบคลัง (ไม่มี = ท้ายสุด) · ใบร่าง / ยกเลิก / ข้อมูลผิดข้าม
@@ -267,7 +274,7 @@
     for (const entries of entriesByOrder.values()) for (const entry of entries) if (!entry.done) pending.get(entry.job.dept).push(entry);
 
     function placeDept(dept) {
-      const queued = QUEUE_DEPTS.includes(dept);
+      const queued = QUEUE_DEPTS.includes(dept); // กติกาเจ้าของ: แต่ละแผนกทำทีละงานต่อกัน (คิวเดียว) ทั้งงานที่มีและไม่มีเวลามาตรฐาน
       const list = pending.get(dept);
       // คิว: งานที่เริ่มแล้วก่อน (ตามเวลาเริ่ม) แล้วตามวันส่งมอบคลังของใบ → เวลาสร้างงาน → id · งานพักคงที่เดิมตามลำดับ (ติดธง hold)
       list.sort((a, b) => (b.started - a.started)
@@ -276,19 +283,17 @@
       let free = workFrom(now); // เวลาที่คิวของแผนกว่าง
       for (const entry of list) {
         const { order, actual, hours } = entry;
-        // งานที่ไม่มีเวลามาตรฐาน (fallback) ไม่กินคิว: ไม่รู้ภาระจริง จึงวางที่ max(ตอนนี้, แผนกก่อนหน้าเสร็จ) ไม่ดันงานที่มีมาตรฐาน · รอเจ้าของยืนยัน
-        const occupies = queued && hours.source === "standard";
         let start;
         let finish;
         if (entry.started) {
           start = actual.start ?? now;
-          finish = addHours(occupies ? Math.max(now, free) : now, hours.hours);
+          finish = addHours(queued ? Math.max(now, free) : now, hours.hours);
         } else {
-          start = workFrom(Math.max(occupies ? free : now, readyOf(order.id, dept)));
+          start = workFrom(Math.max(queued ? free : now, readyOf(order.id, dept)));
           if (!Number.isFinite(start)) start = now;
           finish = addHours(start, hours.hours);
         }
-        if (occupies) free = Math.max(free, finish);
+        if (queued) free = Math.max(free, finish);
         addStage(order, jobStage(entry, start, Math.max(start, finish)));
       }
     }
@@ -304,28 +309,25 @@
     placeDept("ST");
     placeDept("RB");
     // SR + QA: เฉพาะใบที่มีงาน RB · SR เริ่มเมื่อ RB เสร็จ · QA ปล่อยหลังพักยาง RUBBER_REST_DAYS วันปฏิทิน (นับเวลา 24 ชม. ไม่ใช่เวลาทำงาน) และหลัง SR
-    // เฟส 1 ยังไม่มีข้อมูลจริงของ SR / QA: ถือว่าเสร็จเมื่อ RB ทุกงานเสร็จและงาน GR ของใบเริ่มแล้ว / เสร็จทุกงาน (ใบไม่มี GR = เมื่อเวลาที่วางแผนผ่านไปแล้ว)
+    // เฟส 1 ยังไม่อ่านข้อมูลจริงของ SR / QA: คำนวณจากเวลา RB เสร็จจริง (ไม่ถูกเลื่อนมาที่ "ตอนนี้" เมื่อ RB เสร็จนานแล้ว) · แต่ละช่วงเสร็จเมื่อเวลาที่คำนวณผ่านไปแล้ว หรือเมื่อมีงาน GR ของใบเริ่ม / เสร็จแล้ว (SR และ QA เสร็จทั้งคู่)
+    // ช่วงที่เริ่มแล้วแต่ยังไม่เสร็จ = "progress" · RB ยังไม่เสร็จทุกงาน = ตามเวลา RB ที่วางแผน (ซึ่งไม่ก่อนตอนนี้อยู่แล้ว)
     for (const order of orders) {
       const rb = stagesByOrder.get(order.id).filter((stage) => stage.dept === "RB");
       if (!rb.length) continue;
       const rbFinish = Math.max(...rb.map((stage) => stage.plannedFinish));
       const allRbDone = rb.every((stage) => stage.done);
-      const grEntries = (entriesByOrder.get(order.id) ?? []).filter((entry) => entry.job.dept === "GR");
-      const grStarted = grEntries.length > 0 && grEntries.every((entry) => entry.done || entry.started);
+      const grStarted = (entriesByOrder.get(order.id) ?? []).some((entry) => entry.job.dept === "GR" && (entry.done || entry.started));
       const restEnd = rbFinish + RUBBER_REST_DAYS * DAY_MS;
-      // เวลาของ SR / QA เมื่อเริ่มได้ไม่ก่อน notBefore
-      const timesFrom = (notBefore) => {
-        const srStart = workFrom(Math.max(rbFinish, notBefore));
-        const srFinish = addDays(srStart, FIXED_STAGE_DAYS.SR);
-        const qaStart = workFrom(Math.max(srFinish, restEnd, notBefore));
-        return { srStart, srFinish, qaStart, qaFinish: addDays(qaStart, FIXED_STAGE_DAYS.QA) };
-      };
-      const raw = timesFrom(-Infinity);
-      const srDone = allRbDone && (grEntries.length > 0 ? grStarted : raw.qaFinish <= now);
-      // ยังไม่เสร็จ = วางล่วงหน้าไม่ก่อนตอนนี้ · เสร็จแล้ว = เวลาตามจริงของ RB
-      const { srStart, srFinish, qaStart, qaFinish } = srDone ? raw : timesFrom(now);
+      let srStart = workFrom(rbFinish);
+      if (!Number.isFinite(srStart)) srStart = now;
+      const srFinish = addDays(srStart, FIXED_STAGE_DAYS.SR);
+      let qaStart = workFrom(Math.max(srFinish, restEnd));
+      if (!Number.isFinite(qaStart)) qaStart = now;
+      const qaFinish = addDays(qaStart, FIXED_STAGE_DAYS.QA);
+      const srDone = allRbDone && (grStarted || srFinish <= now);
+      const qaDone = allRbDone && (grStarted || qaFinish <= now);
       addStage(order, syntheticStage(order, "SR", srStart, srFinish, srDone));
-      addStage(order, syntheticStage(order, "QA", qaStart, qaFinish, srDone, { restStart: rbFinish, restEnd }));
+      addStage(order, syntheticStage(order, "QA", qaStart, qaFinish, qaDone, { restStart: rbFinish, restEnd }));
     }
     placeDept("GR");
     placeDept("PT");
@@ -363,7 +365,8 @@
         stage.lateDept = !stage.synthetic && Number.isFinite(jobDue) && stage.plannedFinish > jobDue;
         const limit = !stage.synthetic && Number.isFinite(jobDue) ? jobDue : dueEnd;
         const stageLate = Number.isFinite(limit) && stage.plannedFinish > limit;
-        const started = stage.synthetic ? false : stage.actualStart !== null || stage.status === "in_progress";
+        // SR / QA ไม่มีข้อมูลจริง: ถือว่าเริ่มแล้วเมื่อเวลาที่คำนวณจากการเสร็จของ RB ผ่านจุดเริ่มไปแล้ว (WH เริ่มเมื่อ PK เสร็จจริง ไม่นับ)
+        const started = stage.synthetic ? (stage.dept === "SR" || stage.dept === "QA") && stage.plannedStart < now : stage.actualStart !== null || stage.status === "in_progress";
         stage.state = stageState({ done: stage.done, started, orderLate: late, stageLate, lateDept: stage.lateDept });
       }
       const real = own.filter((stage) => !stage.synthetic);

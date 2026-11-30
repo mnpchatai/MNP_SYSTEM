@@ -1200,6 +1200,43 @@ test("department page (#/gr): BOM loaded while a dialog is open does not repaint
   assert.equal(env.log.renders, 0);
 });
 
+// รายละเอียดงานของแผนผังแผนผลิต (Gantt) ที่เปิดอยู่นับเป็น "ไม่ว่าง" เหมือน dialog: การวาดใหม่จากข้อมูลที่เปลี่ยน / ตัวตั้งเวลาไม่ปิดมันทิ้ง
+const GANTT_POPUP = "[data-gantt-ui] [data-popup]:not([hidden])";
+test("an open Gantt detail popup counts as busy: department page and BOM store do not repaint over it, and repaint when it is closed", async () => {
+  const listeners = [];
+  const env = load({ employee: emp("GR"), route: "gr", capture: listeners });
+  env.store.setUser("B05");
+  await env.open("FACTORY_GR");
+  const document = env.context.document;
+  const querySelectorAll = document.querySelectorAll;
+  assert.equal(env.context.MNP_BOM.isEditing(), false);
+  document.querySelectorAll = (selector) => (selector === GANTT_POPUP ? [{}] : []);
+  assert.equal(env.context.MNP_BOM.isEditing(), true, "the popup is open");
+  env.log.renders = 0;
+  listeners[0]({ type: "saved", changed: true });
+  listeners[0]({ type: "synced" });
+  assert.equal(env.log.renders, 0, "the BOM store's repaint waits while the popup is open");
+  document.querySelectorAll = querySelectorAll;
+  assert.equal(env.context.MNP_BOM.isEditing(), false);
+  listeners[0]({ type: "saved", changed: true });
+  assert.equal(env.log.renders, 1, "and repaints once it is closed");
+});
+
+test("an open Gantt detail popup on the RubberFlow page counts as editing, so store events and the 60 s idle refresh leave it open", async () => {
+  const env = load({ employee: emp("RB"), route: "rubberflow" });
+  env.rf.store.setUser("U01");
+  const document = env.context.document;
+  const querySelectorAll = document.querySelectorAll;
+  assert.equal(env.rf.isEditing(), false);
+  document.querySelectorAll = (selector) => (selector === GANTT_POPUP ? [{}] : []);
+  assert.equal(env.rf.isEditing(), true);
+  env.log.hash = "#/requests";
+  assert.equal(env.rf.isEditing(), false, "only on the RubberFlow route");
+  document.querySelectorAll = querySelectorAll;
+  const rf = read("modules/module-rubberflow.js");
+  assert.match(rf, /const idleForRefresh = \(\) => \{[\s\S]*?ganttPopupOpen\(\)[\s\S]*?return !hasDraft\(\);/, "the idle refresh skips a page whose Gantt popup is open");
+});
+
 test("RubberFlow: module-bom repaints the RubberFlow overview only while it shows BOM data, and no other RubberFlow page; no copy of the card in RubberFlow", () => {
   const bom = read("modules/module-bom.js");
   assert.match(bom, /const onOwnRoute = \(\) => onBomRoute\(\) \|\| Boolean\(window\.MNP_FACTORY\?\.onDeptRoute\?\.\(\)\) \|\| Boolean\(window\.MNP_RUBBERFLOW\?\.showsBomJobs\?\.\(\)\);/);

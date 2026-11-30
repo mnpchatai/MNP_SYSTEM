@@ -112,7 +112,9 @@
   // เฉพาะตอนอยู่ที่หน้า RubberFlow และนับเฉพาะ dialog ของ RubberFlow เอง (data-rf-dialog): dialog ของหน้าอื่น เช่น "สร้าง WO" ของ BOM ไม่ใช่ฟอร์มของโมดูลนี้
   // ถ้านับด้วย store จะไม่ตามทันหลัง RF_STALE ที่เกิดจากเลข WO ซ้ำ ตราบที่ dialog ของ BOM ยังเปิดอยู่
   let dirty = false;
-  const isEditing = () => onRfRoute() && (dirty || Boolean(document.querySelectorAll("dialog[data-rf-dialog][open]").length));
+  // รายละเอียดงานของแผนผังแผนผลิต (Gantt ในเมนู RubberFlow) ที่เปิดอยู่ก็นับ: การวาดใหม่จากข้อมูลที่เปลี่ยนไม่ปิดมันทิ้งกลางตา
+  const ganttPopupOpen = () => Boolean(document.querySelectorAll("[data-gantt-ui] [data-popup]:not([hidden])").length);
+  const isEditing = () => onRfRoute() && (dirty || Boolean(document.querySelectorAll("dialog[data-rf-dialog][open]").length) || ganttPopupOpen());
   // ช่องค้นหา/สแกน/ตัวเลือกบทบาทสาธิตไม่นับเป็นการแก้ · ปุ่มที่เปิดหน้า/dialog หรือสั่ง action เองไม่ได้แก้ฟอร์ม (dialog นับจากการเปิดอยู่)
   const NOT_EDITING = "[data-rf-search], [data-rf-scan], [data-rf-user], [data-rf-open], [data-rf-go], [data-rf-action], [data-rf-close], [data-rf-retry], [data-rf-reset], [data-rf-purge], [data-rf-audit-reload], [data-gantt-ui]";
   function markDirty(event) {
@@ -808,7 +810,7 @@
     });
   const idleForRefresh = () => {
     if (document.hidden || !location.hash.startsWith(`#/${PATH}`) || !storeApi.usesRubberFlow(state.employee)) return false;
-    if (document.querySelector("dialog[open]")) return false;
+    if (document.querySelector("dialog[open]") || ganttPopupOpen()) return false;
     const active = document.activeElement;
     if (active && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName)) return false;
     return !hasDraft();

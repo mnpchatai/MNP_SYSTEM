@@ -30,9 +30,13 @@
     "no-standard": "ยังไม่ได้ตั้งเวลามาตรฐานของสูตรยาง",
     "no-recipe": "ยังไม่ได้ผูกสูตรยาง",
     "no-weight": "ยังไม่รู้น้ำหนักต่อหน่วย",
-    "no-access": "บัญชีนี้ไม่มีสิทธิ์อ่านเวลามาตรฐานของ RB",
+    "no-access": "บัญชีนี้อ่านสูตรยางและเวลามาตรฐานของ RB ไม่ได้",
   });
   const FALLBACK_NOTE = "ยังไม่มีเวลามาตรฐาน";
+  // no-access: งานนั้นอาจมีเวลามาตรฐานอยู่จริง แต่บัญชีนี้อ่านไม่ได้ จึงเป็นการประมาณ ไม่ใช่ "ยังไม่มี"
+  const ESTIMATE_NOTE = "ประมาณจากค่าตั้งต้น";
+  const NO_ACCESS_TAIL = "แผนของ RB และแผนกถัดไปอาจต่างจากที่ฝ่ายวางแผนเห็น";
+  const isNoAccess = (stage) => stage?.source === "fallback" && stage.reason === "no-access";
   const FALLBACK_DAYS_DEFAULT = 2;
   const STEP_DEPTS_DEFAULT = Object.freeze(["GR", "PT", "BG", "PK"]);
 
@@ -182,6 +186,7 @@
     if (stage.source === "standard") return "คำนวณจากเวลามาตรฐาน";
     if (stage.source === "fallback") {
       const days = fallbackDays?.[stage.dept] ?? FALLBACK_DAYS_DEFAULT;
+      if (isNoAccess(stage)) return `${ESTIMATE_NOTE} ${days} วันทำการ — ${REASON_TEXT["no-access"]} ${NO_ACCESS_TAIL}`;
       return `${FALLBACK_NOTE} — ใช้ ${days} วันทำการตามค่าตั้งต้น${REASON_TEXT[stage.reason] ? ` (${REASON_TEXT[stage.reason]})` : ""}`;
     }
     return "กำหนดเป็นจำนวนวันคงที่ของแผนก";
@@ -250,7 +255,7 @@
         groups.push({ id: `dept:${dept}`, kind: "dept", label: labels.dept?.[dept] ?? dept, rows: shown, count: shown.length, dept });
       }
     }
-    return { view: filters.view, groups, counts, rows: groups.reduce((sum, group) => sum + group.rows.length, 0), orderById, itemNames };
+    return { view: filters.view, groups, counts, rows: groups.reduce((sum, group) => sum + group.rows.length, 0), orderById, itemNames, stageById };
   }
 
   // กลุ่มที่เปิดตั้งต้น (Set ของ id): แถวลูกรวมไม่เกิน OPEN_ALL_LIMIT = เปิดทุกกลุ่ม · เกินนั้น = กลุ่มแรก (โมดูลแผนก: กลุ่มของแผนกตัวเองก่อน)
@@ -262,11 +267,16 @@
   }
 
   // ---------- ชื่อแถวและข้อความรายละเอียด ----------
-  function rowLabel(row, model, labels) {
+  // main = บรรทัดบน (รหัสสินค้า / ชื่อช่วงสังเคราะห์ · แถวรวมของแผนก = ชื่อแผนก) · sub = บรรทัดล่างของแถวงาน (เลขใบ · ลูกค้า) · จอแคบตัดบรรทัดล่างก่อน รหัสสินค้ายังอ่านได้
+  function rowLabelParts(row, model, labels) {
+    if (row.kind === "agg") return { main: `${labels.dept?.[row.dept] ?? row.dept}${row.count > 1 ? ` (${row.count})` : ""}`, sub: "" };
     const order = model.orderById.get(row.orderId);
-    if (row.kind === "agg") return `${labels.dept?.[row.dept] ?? row.dept}${row.count > 1 ? ` (${row.count})` : ""}`;
     const stage = row.stages[0];
-    return [order?.no, order?.customer, stage.itemCode || stage.name].filter(Boolean).join(" · ");
+    return { main: String(stage.itemCode || stage.name || ""), sub: [order?.no, order?.customer].filter(Boolean).join(" · ") };
+  }
+  function rowLabel(row, model, labels) {
+    const { main, sub } = rowLabelParts(row, model, labels);
+    return [sub, main].filter(Boolean).join(" · ");
   }
   function rowTitle(row, model, labels) {
     const order = model.orderById.get(row.orderId);
@@ -281,10 +291,18 @@
     const stage = row.stages[0];
     const what = row.kind === "agg" ? `${labels.dept?.[row.dept] ?? row.dept}` : [stage.itemCode || stage.name, labels.dept?.[row.dept] ?? row.dept].join(" ");
     const state = row.kind === "agg" ? stateWords({ state: row.state, progress: row.progress, hold: row.hold }, order) : stateWords(stage, order);
-    return `${order?.no ?? ""} ${what} ${fmtShort(row.start)} ถึง ${fmtShort(row.finish)} ${state}${row.source === "fallback" ? ` ${FALLBACK_NOTE}` : ""}`.replace(/\s+/g, " ").trim();
+    const note = estimateNote(row);
+    return `${order?.no ?? ""} ${what} ${fmtShort(row.start)} ถึง ${fmtShort(row.finish)} ${state}${note ? ` ${note}` : ""}`.replace(/\s+/g, " ").trim();
   }
   function barTitle(row, model, labels) {
-    return `${rowTitle(row, model, labels)} · ${fmtDate(row.start)} – ${fmtDate(row.finish)}${row.source === "fallback" ? ` · ${FALLBACK_NOTE}` : ""}`;
+    const note = estimateNote(row);
+    return `${rowTitle(row, model, labels)} · ${fmtDate(row.start)} – ${fmtDate(row.finish)}${note ? ` · ${note}` : ""}`;
+  }
+  // หมายเหตุสั้นของแท่งที่ใช้ค่าตั้งต้น: "ยังไม่มีเวลามาตรฐาน" · ถ้าทุกงานที่ใช้ค่าตั้งต้นเป็นเพราะอ่านเวลามาตรฐานไม่ได้ (no-access) = "ประมาณจากค่าตั้งต้น" · ไม่ใช้ค่าตั้งต้น = ""
+  function estimateNote(row) {
+    if (row.source !== "fallback") return "";
+    const fallbacks = arrayOf(row.stages).filter((stage) => stage?.source === "fallback");
+    return fallbacks.length && fallbacks.every(isNoAccess) ? ESTIMATE_NOTE : FALLBACK_NOTE;
   }
 
   // รายละเอียดที่แสดงใน popup: { title, subtitle, lines: [[ป้าย, ข้อความ]], tone }
@@ -298,7 +316,15 @@
         ["กำหนดส่งเข้าคลัง", fmtDate(order.whDue)],
         ["สถานะ", order.late ? `ช้ากว่ากำหนดส่งเข้าคลัง ${Math.max(0, num(order.daysLate))} วัน` : order.status === "completed" ? "ปิดใบแล้ว" : `ทันกำหนด · ทำแล้ว ${Math.round(num(order.progress) * 100)}%`],
       ];
-      if (order.hasFallback) lines.push(["เวลาแผน", `บางงานยังไม่มีเวลามาตรฐาน — ใช้ค่าตั้งต้น`]);
+      if (order.hasFallback) {
+        const mine = arrayOf(order.stageIds).map((id) => model.stageById?.get(id)).filter((item) => item?.source === "fallback");
+        const unreadable = mine.filter(isNoAccess).length;
+        const missing = mine.length ? mine.length - unreadable : 1; // ไม่รู้รายช่วง (ไม่มีข้อมูลช่วง) = ข้อความเดิม
+        const parts = [];
+        if (missing > 0) parts.push(`บางงานยังไม่มีเวลามาตรฐาน — ใช้ค่าตั้งต้น`);
+        if (unreadable > 0) parts.push(`บางงานของ RB ${ESTIMATE_NOTE} — ${REASON_TEXT["no-access"]}`);
+        lines.push(["เวลาแผน", parts.join(" · ")]);
+      }
       return { title, subtitle: "", lines, tone: row.state };
     }
     const stage = row.stages[0];
@@ -323,8 +349,13 @@
     const state = row.kind === "agg" ? stateWords({ state: row.state, progress: row.progress, hold: row.hold }, order) : stateWords(stage, order);
     lines.push(["สถานะ", state]);
     if (row.kind === "agg") {
-      const fallbackCount = row.stages.filter((item) => item.source === "fallback").length;
-      lines.push(["เวลาแผน", fallbackCount ? `${fallbackCount} งานจาก ${row.count} ${FALLBACK_NOTE} — ใช้ค่าตั้งต้น` : sourceText(stage, fallbackDays)]);
+      const fallbacks = row.stages.filter((item) => item.source === "fallback");
+      const unreadable = fallbacks.filter(isNoAccess).length;
+      const missing = fallbacks.length - unreadable;
+      const parts = [];
+      if (missing > 0) parts.push(`${missing} งานจาก ${row.count} ${FALLBACK_NOTE} — ใช้ค่าตั้งต้น`);
+      if (unreadable > 0) parts.push(`${unreadable} งานจาก ${row.count} ${ESTIMATE_NOTE} — ${REASON_TEXT["no-access"]} ${NO_ACCESS_TAIL}`);
+      lines.push(["เวลาแผน", parts.length ? parts.join(" · ") : sourceText(stage, fallbackDays)]);
     } else {
       lines.push(["เวลาแผน", sourceText(stage, fallbackDays)]);
     }
@@ -391,7 +422,10 @@
       out.push(`<div class="gantt-row is-group"><div class="gantt-label"><button type="button" class="gantt-toggle" data-gantt-group="${esc(group.id)}" aria-expanded="${open ? "true" : "false"}" title="${esc(group.label)}"><span class="gantt-caret" aria-hidden="true"></span><span class="gantt-label-text">${esc(group.label)}</span><span class="gantt-n">${group.count}</span></button></div><div class="gantt-track">${head}</div></div>`);
       if (!open) continue;
       for (const row of group.rows) {
-        out.push(`<div class="gantt-row"><div class="gantt-label" title="${esc(rowTitle(row, model, labels))}"><span class="gantt-label-text">${esc(rowLabel(row, model, labels))}</span></div><div class="gantt-track">${trackHtml(row, layout, model, labels)}</div></div>`);
+        const { main, sub } = rowLabelParts(row, model, labels);
+        const two = row.kind !== "agg"; // แถวงาน: รหัสสินค้า (บน) + ใบ · ลูกค้า (ล่าง) · แถวแผนกในมุมมองใบอยู่บรรทัดเดียว
+        const text = `<span class="gantt-label-text">${esc(main)}</span>${two && sub ? `<span class="gantt-label-sub">${esc(sub)}</span>` : ""}`;
+        out.push(`<div class="gantt-row${two ? " is-two" : ""}"><div class="gantt-label${two ? " is-two" : ""}" title="${esc(rowTitle(row, model, labels))}">${text}</div><div class="gantt-track">${trackHtml(row, layout, model, labels)}</div></div>`);
       }
     }
     return out.join("");
@@ -647,9 +681,9 @@
   }
 
   const api = {
-    ZOOMS, VIEWS, STATES, STATE_LABEL, DEFAULT_STATES, REASON_TEXT, FALLBACK_NOTE, MIN_BAR_PX, MAX_RANGE_DAYS, OPEN_ALL_LIMIT, PAGE_TITLE,
+    ZOOMS, VIEWS, STATES, STATE_LABEL, DEFAULT_STATES, REASON_TEXT, FALLBACK_NOTE, ESTIMATE_NOTE, MIN_BAR_PX, MAX_RANGE_DAYS, OPEN_ALL_LIMIT, PAGE_TITLE,
     dayStart, fmtDate, fmtDateTime, rangeOf, xOf, chartWidth, barGeometry, offRuns, headerCells, readFilters, deptParam, toggleStateParam, worstState, stateWords, sourceText,
-    aggregateStages, buildModel, defaultOpen, rowLabel, rowTitle, popupModel, popupHtml, engineInput, rowsHtml, render, ppPage, rubberflowPage,
+    aggregateStages, buildModel, defaultOpen, rowLabel, rowLabelParts, rowTitle, popupModel, popupHtml, engineInput, rowsHtml, render, ppPage, rubberflowPage,
   };
   if (isNode) { module.exports = api; return; }
   root.MNP_GANTT_PAGES = Object.freeze(api);

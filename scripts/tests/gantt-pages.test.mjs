@@ -32,8 +32,8 @@ function fixture() {
     stage({ id: "a-pt", orderId: "PI-A", dept: "PT", itemCode: "PT-1", plannedStart: NOW - 3 * DAY, plannedFinish: NOW - DAY, state: "done", done: true, progress: 1, qtyDone: 100, actualStart: NOW - 3 * DAY, actualFinish: NOW - DAY }),
     stage({ id: "a-bg", orderId: "PI-A", dept: "BG", itemCode: "BG-1", plannedStart: NOW, plannedFinish: NOW + 3 * DAY, state: "risk", hold: true, status: "hold" }),
     stage({ id: "a-rb", orderId: "PI-A", dept: "RB", itemCode: "RB-1", uom: "rod", plannedStart: NOW - 2 * DAY, plannedFinish: NOW, state: "todo", source: "fallback", reason: "no-access" }),
-    stage({ id: "QA:PI-A", orderId: "PI-A", dept: "QA", itemCode: "", name: "ตรวจขนาดยาง", synthetic: true, jobId: null, uom: "", qtyPlanned: 0, source: "fixed", plannedStart: NOW + 4 * DAY, plannedFinish: NOW + 5 * DAY, restStart: NOW, restEnd: NOW + 4 * DAY }),
-    stage({ id: "WH:PI-A", orderId: "PI-A", dept: "WH", itemCode: "", name: "รับเข้าคลังสินค้าสำเร็จรูป", synthetic: true, jobId: null, uom: "", qtyPlanned: 0, source: "fixed", plannedStart: NOW + 5 * DAY, plannedFinish: NOW + 6 * DAY, state: "late" }),
+    stage({ id: "QA:PI-A", orderId: "PI-A", dept: "QA", itemCode: "", name: "พักยางและปล่อยล็อต", synthetic: true, jobId: null, uom: "", qtyPlanned: 0, source: "fixed", plannedStart: NOW + 4 * DAY, plannedFinish: NOW + 5 * DAY, restStart: NOW, restEnd: NOW + 4 * DAY }),
+    stage({ id: "WH:PI-A", orderId: "PI-A", dept: "WH", itemCode: "", name: "รับสินค้าสำเร็จรูปเข้าคลัง", synthetic: true, jobId: null, uom: "", qtyPlanned: 0, source: "fixed", plannedStart: NOW + 5 * DAY, plannedFinish: NOW + 6 * DAY, state: "late" }),
     stage({ id: "b-gr", orderId: "PI-B", dept: "GR", itemCode: "SE-1", plannedStart: NOW + 6 * DAY, plannedFinish: NOW + 8 * DAY, state: "todo" }),
     stage({ id: "b-pt", orderId: "PI-B", dept: "PT", itemCode: "PT-1", plannedStart: NOW + DAY, plannedFinish: NOW + 3 * DAY, state: "todo" }),
     stage({ id: "b-bg", orderId: "PI-B", dept: "BG", itemCode: "BG-1", plannedStart: NOW + 2 * DAY, plannedFinish: NOW + 4 * DAY, state: "progress", progress: 0.2 }),
@@ -191,11 +191,14 @@ test("popup text: each source and reason, the quantities with their unit, dates 
   assert.equal(standard.lines.find(([label]) => label === "สถานะ")[1], "ช้ากว่ากำหนดส่งเข้าคลัง 3 วัน");
   // ใช้เวลาสำรอง
   assert.ok(text(find("a-gr2")).includes(`${G.FALLBACK_NOTE} — ใช้ ${P.FALLBACK_DAYS.GR} วันทำการตามค่าตั้งต้น (ยังไม่ได้ตั้งเป้าชิ้น/ชม.)`));
-  for (const [reason, words] of [["no-target", "ยังไม่ได้ตั้งเป้าชิ้น/ชม."], ["no-standard", "ยังไม่ได้ตั้งเวลามาตรฐานของสูตรยาง"], ["no-recipe", "ยังไม่ได้ผูกสูตรยาง"], ["no-weight", "ยังไม่รู้น้ำหนักต่อหน่วย"], ["no-access", "บัญชีนี้ไม่มีสิทธิ์อ่านเวลามาตรฐานของ RB"]]) {
+  for (const [reason, words] of [["no-target", "ยังไม่ได้ตั้งเป้าชิ้น/ชม."], ["no-standard", "ยังไม่ได้ตั้งเวลามาตรฐานของสูตรยาง"], ["no-recipe", "ยังไม่ได้ผูกสูตรยาง"], ["no-weight", "ยังไม่รู้น้ำหนักต่อหน่วย"]]) {
     const row = { ...find("a-rb"), stages: [{ ...find("a-rb").stages[0], reason }], source: "fallback" };
     assert.equal(G.sourceText(row.stages[0], { RB: 4 }), `ยังไม่มีเวลามาตรฐาน — ใช้ 4 วันทำการตามค่าตั้งต้น (${words})`, reason);
   }
-  assert.equal(G.REASON_TEXT["no-access"], "บัญชีนี้ไม่มีสิทธิ์อ่านเวลามาตรฐานของ RB");
+  // no-access: งานอาจมีเวลามาตรฐานอยู่จริง แต่บัญชีนี้อ่านไม่ได้ = ประมาณ ไม่ใช่ "ยังไม่มี"
+  assert.equal(G.sourceText(find("a-rb").stages[0], { RB: 4 }), "ประมาณจากค่าตั้งต้น 4 วันทำการ — บัญชีนี้อ่านสูตรยางและเวลามาตรฐานของ RB ไม่ได้ แผนของ RB และแผนกถัดไปอาจต่างจากที่ฝ่ายวางแผนเห็น");
+  assert.equal(G.REASON_TEXT["no-access"], "บัญชีนี้อ่านสูตรยางและเวลามาตรฐานของ RB ไม่ได้");
+  assert.doesNotMatch(G.sourceText(find("a-rb").stages[0], { RB: 4 }), /ยังไม่มีเวลามาตรฐาน/);
   assert.ok(text(find("QA:PI-A")).includes("กำหนดเป็นจำนวนวันคงที่ของแผนก"), "fixed-day stages");
   assert.ok(text(find("QA:PI-A")).includes("พักยาง: 4 วัน"), "the rubber rest of QA");
   assert.equal(view(find("QA:PI-A")).lines.some(([label]) => label === "จำนวน"), false, "a synthetic stage has no quantities");
@@ -295,11 +298,14 @@ test("html: an empty or fully filtered schedule shows one plain line and no char
   const closed = G.rowsHtml(m, layout, LABELS, (id) => id !== "dept:GR");
   assert.ok(open.includes("a-gr1") || open.includes("SE-1"));
   assert.equal((closed.match(/aria-expanded="false"/g) ?? []).length >= 1, true, "the collapsed group says so");
-  assert.ok((closed.match(/class="gantt-row"/g) ?? []).length < (open.match(/class="gantt-row"/g) ?? []).length, "its rows are not rendered");
+  const jobRows = (html) => (html.match(/class="gantt-row[ "](?!is-group)/g) ?? []).length;
+  assert.ok(jobRows(closed) < jobRows(open), "its rows are not rendered");
 });
 
 test("volume: ~600 rows render fast with one row element and one bar per job and no per-day cells in the rows; a long list starts with only its first group open", () => {
+  // ตั้งเป้าเร็วให้งานทุกชิ้นสั้น: ไม่ใช้เวลาสำรอง (2 วันทำการต่องาน ต่อคิวเดียว 200 ใบจะยาวเกินช่วงที่วาด 370 วัน แท่งท้ายๆ ไม่ถูกวาด)
   const data = fixtureData(200); // 600 งาน GR / PT / BG + ช่วงสังเคราะห์
+  data.grConfig = ["GR", "PT", "BG"].map((dept) => { const config = rules.grConfig({}, dept); return { dept, steps: config.steps, reasons: config.reasons, targets: [{ itemCode: `${dept}-ITEM`, stepCode: config.steps[0].code, perHour: 1000, people: 1 }] }; });
   const query = "st=late,risk,progress,todo,done&gz=day";
   const started = Date.now();
   const { html } = G.render(ctxOf(query, data), { dept: null });
@@ -373,6 +379,82 @@ test("the demo seed (buildSeed gantt: true) schedules every source and every sta
     const html = G.render({ ...ctxOf(query, data), now: NOW }, { dept: null }).html;
     assert.match(html, /class="gantt-bar /, query);
     assert.doesNotMatch(html, /undefined|NaN|\[object Object\]/, query);
+  }
+});
+
+
+test("no-access wording: the bar, its accessible name, the department row and the order popup call it an estimate, never 'no standard time yet'", () => {
+  const m = model("st=late,risk,progress,todo,done");
+  const rb = m.groups.flatMap((group) => group.rows).find((row) => row.id === "a-rb");
+  assert.match(G.rowTitle(rb, m, LABELS), /a-rb|PI-A/);
+  const html = G.rowsHtml(m, { range: G.rangeOf({ start: NOW - 3 * DAY, end: NOW + 30 * DAY }, NOW), dayPx: 36, zoom: "day", holidays: new Set(), now: NOW }, LABELS, () => true);
+  const bar = (id) => html.match(new RegExp(`<button[^>]*data-id="${id}"[^>]*>`))[0];
+  const rbBar = bar("a-rb");
+  assert.match(rbBar, /aria-label="[^"]*ประมาณจากค่าตั้งต้น"/);
+  assert.match(rbBar, /title="[^"]*· ประมาณจากค่าตั้งต้น"/);
+  assert.doesNotMatch(rbBar, /ยังไม่มีเวลามาตรฐาน/);
+  assert.match(bar("a-gr2"), /aria-label="[^"]*ยังไม่มีเวลามาตรฐาน"/, "other reasons keep the old note");
+  // มุมมองใบ: แถวรวมของ RB (ทั้งหมด no-access) และแถวรวมของ GR (no-target)
+  const order = model("gv=order&st=late,risk,progress,todo,done");
+  const agg = (dept) => order.groups[0].rows.find((row) => row.dept === dept);
+  const orderHtml = G.rowsHtml(order, { range: G.rangeOf({ start: NOW - 3 * DAY, end: NOW + 30 * DAY }, NOW), dayPx: 36, zoom: "day", holidays: new Set(), now: NOW }, LABELS, () => true);
+  const aggBar = (dept) => orderHtml.match(new RegExp(`<button[^>]*data-gantt-bar="agg" data-id="PI-A" data-dept="${dept}"[^>]*>`))[0];
+  assert.match(aggBar("RB"), /aria-label="[^"]*ประมาณจากค่าตั้งต้น"/);
+  assert.doesNotMatch(aggBar("RB"), /ยังไม่มีเวลามาตรฐาน/);
+  assert.match(aggBar("GR"), /aria-label="[^"]*ยังไม่มีเวลามาตรฐาน"/);
+  const aggText = (row) => G.popupModel(row, order, LABELS, rules.UOMS, P.FALLBACK_DAYS).lines.find(([label]) => label === "เวลาแผน")[1];
+  assert.equal(aggText(agg("RB")), "1 งานจาก 1 ประมาณจากค่าตั้งต้น — บัญชีนี้อ่านสูตรยางและเวลามาตรฐานของ RB ไม่ได้ แผนของ RB และแผนกถัดไปอาจต่างจากที่ฝ่ายวางแผนเห็น");
+  assert.match(aggText(agg("GR")), /^1 งานจาก 2 ยังไม่มีเวลามาตรฐาน — ใช้ค่าตั้งต้น$/);
+  // popup ของใบ: นับ no-access แยกจาก "ยังไม่มีเวลามาตรฐาน"
+  const head = (orderRow) => G.popupModel({ kind: "order", orderId: orderRow, start: NOW, finish: NOW + DAY, state: "late", stages: [] }, order, LABELS, rules.UOMS, P.FALLBACK_DAYS).lines.find(([label]) => label === "เวลาแผน")[1];
+  assert.equal(head("PI-A"), "บางงานยังไม่มีเวลามาตรฐาน — ใช้ค่าตั้งต้น · บางงานของ RB ประมาณจากค่าตั้งต้น — บัญชีนี้อ่านสูตรยางและเวลามาตรฐานของ RB ไม่ได้");
+  // ใบที่มีแต่ no-access
+  const only = fixture();
+  only.stages = only.stages.filter((item) => item.id !== "a-gr2");
+  only.orders[0].stageIds = only.orders[0].stageIds.filter((id) => id !== "a-gr2");
+  const onlyModel = G.buildModel({ result: only, items: ITEMS, labels: LABELS, filters: filters("gv=order&st=late,risk,progress,todo,done") });
+  assert.equal(G.popupModel({ kind: "order", orderId: "PI-A", start: NOW, finish: NOW + DAY, state: "late", stages: [] }, onlyModel, LABELS, rules.UOMS, P.FALLBACK_DAYS).lines.find(([label]) => label === "เวลาแผน")[1],
+    "บางงานของ RB ประมาณจากค่าตั้งต้น — บัญชีนี้อ่านสูตรยางและเวลามาตรฐานของ RB ไม่ได้");
+});
+
+test("html: a job row in the department view has two single-line rows (item code, then order · customer), the full text in title; department rows of the order view stay one line", () => {
+  const m = model("st=late,risk,progress,todo,done");
+  const layout = { range: G.rangeOf({ start: NOW - 3 * DAY, end: NOW + 30 * DAY }, NOW), dayPx: 36, zoom: "day", holidays: new Set(), now: NOW };
+  const html = G.rowsHtml(m, layout, LABELS, () => true);
+  assert.ok(html.includes('<div class="gantt-row is-two"><div class="gantt-label is-two" title="PI-A · ลูกค้า เอ · SE-1 ชิ้นยางหนึ่ง"><span class="gantt-label-text">SE-1</span><span class="gantt-label-sub">PI-A · ลูกค้า เอ</span></div>'));
+  assert.ok(html.includes('<span class="gantt-label-text">พักยางและปล่อยล็อต</span><span class="gantt-label-sub">PI-A · ลูกค้า เอ</span>'), "a synthetic stage shows its stage name on the first line");
+  assert.deepEqual(G.rowLabelParts(m.groups.find((group) => group.id === "dept:GR").rows[0], m, LABELS), { main: "SE-2", sub: "PI-A · ลูกค้า เอ" });
+  assert.equal(G.rowLabel(m.groups.find((group) => group.id === "dept:GR").rows[0], m, LABELS), "PI-A · ลูกค้า เอ · SE-2", "the one-line text is unchanged");
+  const order = model("gv=order&st=late,risk,progress,todo,done");
+  const orderHtml = G.rowsHtml(order, layout, LABELS, () => true);
+  assert.ok(orderHtml.includes(`<div class="gantt-row"><div class="gantt-label" title="${LABELS.dept.GR} · 2 งาน"><span class="gantt-label-text">${LABELS.dept.GR} (2)</span></div>`));
+  assert.doesNotMatch(orderHtml, /gantt-label-sub|is-two/);
+  const css = fs.readFileSync("styles.css", "utf8");
+  assert.match(css, /\.gantt-row\.is-two \{ height: var\(--gantt-row-two, 40px\); \}/, "two lines need a taller row (still 32 px or more)");
+  assert.match(css, /\.gantt-label-text, \.gantt-label-sub \{[^}]*text-overflow: ellipsis; white-space: nowrap;/, "each line is single-line with an ellipsis");
+  assert.match(css, /\.gantt-row\.is-two \.gantt-bar-wrap \{ top: 7px; bottom: 7px; \}/, "the bar stays vertically centred");
+});
+
+test("async data (holidays, cost data) arriving later repaints the page only when no detail popup is open", async () => {
+  const saved = { renderRoute: globalThis.renderRoute, currentRoute: globalThis.currentRoute, document: globalThis.document, W: globalThis.MNP_WORKING_TIME };
+  let renders = 0;
+  let popupOpen = true;
+  globalThis.renderRoute = () => { renders += 1; };
+  globalThis.currentRoute = () => ({ path: "pp" });
+  globalThis.document = { querySelector: (selector) => (popupOpen && selector === "[data-gantt-ui] [data-popup]:not([hidden])" ? {} : null) };
+  globalThis.MNP_WORKING_TIME = { holidays: () => new Set(), loadHolidays: async () => new Set(["2026-12-01"]) };
+  try {
+    G.render(ctxOf("", fixtureData(2)), { dept: null });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(renders, 0, "an open popup is not closed by the late data");
+    popupOpen = false;
+    G.render(ctxOf("", fixtureData(2)), { dept: null });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(renders, 1, "without a popup the page repaints with the new holidays");
+  } finally {
+    for (const [name, value] of [["renderRoute", saved.renderRoute], ["currentRoute", saved.currentRoute], ["document", saved.document], ["MNP_WORKING_TIME", saved.W]]) {
+      if (value === undefined) delete globalThis[name]; else globalThis[name] = value;
+    }
   }
 });
 

@@ -360,14 +360,14 @@
     // ช้า: ส่งเข้าคลังใน 3 วัน แต่ RB + พักยาง + ตรวจ + GR + PK ยาวกว่านั้น
     const late = open("DEMO-G01", "ลูกค้าสาธิต ญี่ปุ่น", "Japan", day(3), { RB: day(1), GR: day(2), PK: day(3) }, [[HL, 4]], now - 4 * R.DAY);
     report(jobOf(late, "RB"), 0.25, 1);
-    // เสี่ยง: ใบยังทัน (ส่งเข้าคลังอีก 5 สัปดาห์) แต่ GR / BG / PK เลยกำหนดของแผนก
-    const risk = open("DEMO-G02", "ลูกค้าสาธิต ออสเตรเลีย", "Australia", day(35), { RB: day(1), GR: day(3), BG: day(3), PK: day(8) }, [[HL, 12]], now - 3 * R.DAY);
+    // เสี่ยง: ใบยังทัน (ส่งเข้าคลังอีกราว 3 สัปดาห์ · คิวเดียวต่อแผนกเรียงตามกำหนดส่งเข้าคลัง จึงต้องไม่ไกลเกินจนต่อท้ายคิวของใบอื่น) แต่ GR / BG / PK เลยกำหนดของแผนก
+    const risk = open("DEMO-G02", "ลูกค้าสาธิต ออสเตรเลีย", "Australia", day(19), { RB: day(1), GR: day(3), BG: day(3), PK: day(8) }, [[HL, 12]], now - 3 * R.DAY);
     report(jobOf(risk, "RB"), 0.4, 1);
     // PT และ BG ในใบเดียว (ทำคู่ขนาน) · GR ของชิ้นแกนหางมีเป้า ส่วนชิ้นอื่นของตอปิโดยังไม่มี
     const parallel = open("DEMO-G03", "ลูกค้าสาธิต เกาหลี", "Korea", day(22), { PT: day(12), BG: day(12), PK: day(18) }, [[TP, 40], [HL, 6]], now - 2 * R.DAY);
     report(jobOf(parallel, "PT"), 0.5, 1);
     open("DEMO-G04", "ลูกค้าสาธิต เยอรมนี", "Germany", day(24), { RB: day(5), GR: day(9), PK: day(12) }, [[HL, 8]], now - 2 * R.DAY);
-    open("DEMO-G05", "ลูกค้าสาธิต สิงคโปร์", "Singapore", day(28), {}, [[TP, 25]], now - R.DAY);
+    open("DEMO-G05", "ลูกค้าสาธิต สิงคโปร์", "Singapore", day(35), {}, [[TP, 25]], now - R.DAY);
     const mixed = open("DEMO-G06", "ลูกค้าสาธิต อินโดนีเซีย", "Indonesia", day(20), { RB: day(3), PK: day(8) }, [[TP, 10], [HL, 4]], now - R.DAY);
     report(jobOf(mixed, "BG"), 0.3, 0);
   }
