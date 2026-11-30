@@ -90,7 +90,7 @@ function fakeSb(getEmployee, log) {
         log.labour = { ...log.labour, standards: [...log.labour.standards, { id: "s-new", productCode: args.p_product_code, effectiveFrom: args.p_effective_from, steps: args.p_steps, note: args.p_note, createdAt: 99, createdBy: "ผู้ทดสอบ" }] };
         return labourOut();
       }
-      if (name === "app_rf_cost_data") return seeCost() ? { data: { ...COST_DATA, prices: log.prices }, error: null } : refuse();
+      if (name === "app_rf_cost_data") return seeCost() ? { data: { ...COST_DATA, prices: log.prices, lots: log.lots ?? COST_DATA.lots }, error: null } : refuse();
       // หมวดของซื้อ: อ่าน = ผู้เห็นราคา · ตั้ง = ผู้บันทึกราคา (สิทธิ์ชุดเดียวกับราคา)
       if (name === "app_rf_part_categories") return seePrices() ? { data: { categories: log.categories, canWrite: write() }, error: null } : refuse();
       if (name === "app_rf_part_category_save") {
@@ -972,9 +972,9 @@ test("ตัวโหลดค่าแรง: บันทึกแล้วข
   assert.deepEqual([denied.ok, denied.forbidden], [false, true]);
 });
 
-// ---------- ต้นทุนต่อชิ้น (เฟส 3) ----------
+/// ---------- ต้นทุนต่อชิ้น (เฟส 3 + ต้นทุนรวมเฟส 4) ----------
 // ข้อมูลสาธิตของ BOM (modules/bom-seed.js): เป้า GR ของปลอกห่วงฮูล่า SE-HL24 (ตัดยาง 20 ชิ้น/ชม. 2 คน · เจาะ 12 ชิ้น/ชม. 1 คน) · เทสต์เพิ่มเป้า PK ของฮูล่า DEMO-HL-24(B)-A
-// อัตราสมมติ GR 50 · PK 40 บาท/ชม. · ราคาของซื้อ P-BOX-01 4.50 (P-STK-01 ไม่มีราคา)
+// อัตราสมมติ GR 50 · PK 40 · RB 60 บาท/ชม. · ราคาของซื้อ P-BOX-01 4.50 (P-STK-01 ไม่มีราคา) · สูตรยาง DM02 ผูก RC-NBR-OR02 ที่ไม่มีในข้อมูลต้นทุนของเทสต์ (= ไม่พบสูตร)
 const RATE = (departmentCode, ratePerHour) => ({ id: `r-${departmentCode}`, departmentCode, ratePerHour, effectiveFrom: "2026-01-01", note: "", createdAt: 2, createdBy: "ผู้ทดสอบ" });
 function itemEnv({ employee = emp("PP"), rates = [RATE("GR", 50), RATE("PK", 40)] } = {}) {
   const env = load({ employee });
@@ -987,35 +987,44 @@ function itemEnv({ employee = emp("PP"), rates = [RATE("GR", 50), RATE("PK", 40)
   assert.equal(saved.ok, true, String(saved.error?.message ?? ""));
   return env;
 }
+// ต้นทุนรวมที่คิดได้ครบที่ปลอกห่วง: สูตรยาง DM02 ผูกสูตรน้ำหนัก DEMO-W01 (รหัสสินค้า FG-91 มีเวลามาตรฐาน) และทุกเคมีมีราคา 10 บาท/kg
+//   DEMO-W01 = 10 บาท/kg + ค่าแรง 441 ÷ 75.6 = 5.8333 บาท/kg · เส้นยาง 0.245 kg = 3.8792 บาท/เส้น · ปลอกห่วงใช้ 0.2 เส้น = 0.7758 + GR 9.1667 = 9.9425
+function rollupEnv(options) {
+  const env = itemEnv(options);
+  env.log.prices = [...PRICES, price("DM-FIL-C", 10), price("DM-CH-05", 10)];
+  env.context.MNP_BOM.store.data().compounds.find((row) => row.code === "DM02").recipeId = "DEMO-W01";
+  return env;
+}
 const rowOf = (html, code) => bodyRows(html).find((row) => row.includes(`>${code}</a>`)) ?? "";
+const HL = "DEMO-HL-24(B)-A";
+const SE = "SE-HL24-YE03-400-19-30";
+const RBH = "RB-DM02-02-YE03-204-19-34";
 
-test("#/cost?tab=items: ต้นทุนต่อชิ้นของชิ้นที่ผลิตเอง · ค่าแรงแผนก วัตถุดิบ รวมที่ชิ้นนี้ · ≥ เมื่อไม่ครบ · ป้ายเตือนพร้อมรายละเอียด · ค้นหา", async () => {
+test("#/cost?tab=items: ต้นทุนรวมต่อชิ้นของชิ้นที่ผลิตเองรวมเส้นยาง · ≥ เมื่อไม่ครบ · ป้ายเตือนพร้อมรายละเอียด (รวมชิ้นข้างใต้) · ค้นหา", async () => {
   const env = itemEnv();
   const html = await settled(env.openCost, "tab=items");
   assert.equal(h1Of(html), "ต้นทุนต่อชิ้น");
   assert.match(costMenu(env).join("|"), /ต้นทุนต่อชิ้น/);
   assert.match(env.modules.FACTORY_COST.nav[0].subnav("cost"), /href="#\/cost\?tab=items"/);
-  assert.match(html, /<th[^>]*>ค่าแรงแผนก \(บาท\/ชิ้น\)<\/th>/);
-  // ครบ: GR 50 × 2 ÷ 20 = 5 + 50 × 1 ÷ 12 = 4.1667 → 9.1667 · ไม่มีของซื้อ (เส้นยางเป็นชิ้นที่ผลิตเอง)
-  const se = rowOf(html, "SE-HL24-YE03-400-19-30");
-  assert.match(se, /9\.1667/);
-  assert.doesNotMatch(se, /≥|ขาดราคา|ยังไม่มี/);
-  // ไม่ครบ: PK 40 × 2 ÷ 30 + 40 ÷ 60 = 3.3333 · กล่อง 0.125 × 4.50 = 0.5625 · สติ๊กเกอร์ยังไม่มีราคา
-  const fg = rowOf(html, "DEMO-HL-24(B)-A");
-  assert.match(fg, /3\.3333/);
-  assert.match(fg, /≥ 0\.5625/);
-  assert.match(fg, /≥ 3\.8958/);
-  assert.match(fg, /title="P-STK-01"[^>]*>[\s\S]*?ขาดราคา 1/);
-  // BG ยังไม่ตั้งเป้า: ค่าแรงเป็นขีด ป้ายบอกแผนก
-  const bg = rowOf(html, "BG-0092");
-  assert.match(bg, /title="แผนก BG ยังไม่ได้ตั้งเป้าชิ้น\/ชม\. ของชิ้นนี้"[^>]*>[\s\S]*?ยังไม่มีเป้า/);
-  // ไม่มีของซื้อ สูตรยาง หรือเส้นยางในรายการ
+  assert.match(html, /<th[^>]*>รวมต่อชิ้น \(บาท\)<\/th>/);
+  assert.doesNotMatch(html, /ค่าแรงแผนก \(บาท\/ชิ้น\)|รวมที่ชิ้นนี้/, "one total column, not the phase 3 split");
+  // ปลอกห่วง: GR 50 × 2 ÷ 20 + 50 × 1 ÷ 12 = 9.1667 · เส้นยางข้างใต้ยังคิดไม่ได้ (ไม่พบสูตรที่สูตรยางผูกไว้) = ยอดบางส่วน
+  const se = rowOf(html, SE);
+  assert.match(se, /≥ 9\.1667/);
+  assert.match(se, /title="ไม่พบสูตร RC-NBR-OR02 ที่สูตรยาง DM02 ผูกไว้"[^>]*>[\s\S]*?ข้อมูลไม่ครบ 1/);
+  // ฮูล่า: รวมชิ้นข้างใต้ · ป้ายบอกของซื้อที่ขาดราคาทั้งโครงสร้าง และแผนก BG ที่ยังไม่มีเป้าของกระเป๋า
+  const fg = rowOf(html, HL);
+  assert.match(fg, /title="P-STK-01, P-FAB-BL, P-ZIP-05, P-ROPE-01"[^>]*>[\s\S]*?ขาดราคา 4/);
+  assert.match(fg, /title="แผนก BG ยังไม่ได้ตั้งเป้าชิ้น\/ชม\. ของ BG-0092"[^>]*>[\s\S]*?ยังไม่มีเป้า/);
+  // PK 3.3333 + กล่อง 0.5625 + ปลอกห่วง 3 × 9.1667 (ส่วนที่รู้) = 31.3958
+  assert.match(fg, /≥ 31\.3958/);
+  // เส้นยางอยู่ในรายการแล้ว · ไม่มีของซื้อหรือสูตรยาง
+  assert.ok(rowOf(html, RBH), "RB items are listed");
   assert.equal(rowOf(html, "P-BOX-01"), "");
-  assert.equal(rowOf(html, "RB-DM02-02-YE03-204-19-34"), "");
   assert.equal(rowOf(html, "DM01"), "");
   assert.doesNotMatch(html, /undefined|NaN/);
   const found = await env.openCost("tab=items&q=hl24");
-  assert.ok(rowOf(found, "SE-HL24-YE03-400-19-30") && !rowOf(found, "BG-0092"), "ค้นหาตามรหัส");
+  assert.ok(rowOf(found, SE) && !rowOf(found, "BG-0092"), "ค้นหาตามรหัส");
   assert.match(await env.openCost("tab=items&q=zzz"), /ไม่พบชิ้นงานที่ค้นหา/);
   assert.ok(!(env.log.stored ?? []).some((entry) => /unitPrice|ratePerHour/.test(entry)), "ไม่มีราคา/อัตราลง localStorage (เป้าเป็นข้อมูล BOM ของโหมดในเครื่อง)");
 });
@@ -1025,44 +1034,160 @@ test("#/cost?tab=items: อัตราค่าแรงที่ยังไ�
   const loading = await env.openCost("tab=items");
   assert.doesNotMatch(loading, /ยังไม่มีอัตราค่าแรง/, "ยังไม่รู้อัตรา = ยังไม่ตัดสิน");
   const html = await settled(env.openCost, "tab=items");
-  const se = rowOf(html, "SE-HL24-YE03-400-19-30");
+  const se = rowOf(html, SE);
   assert.match(se, /title="ยังไม่มีอัตราค่าแรงที่มีผลของแผนก GR"[^>]*>[\s\S]*?ยังไม่มีอัตราค่าแรง/);
   assert.match(se, /≥ 0\.00/);
   for (const employee of [emp("ST"), emp("GR", "department_manager"), { ...emp("PP"), isSandbox: false }]) {
     const other = load({ employee });
     await other.openCost("tab=items");
-    await other.openCost("item=SE-HL24-YE03-400-19-30");
+    await other.openCost(`item=${SE}`);
     assert.equal(other.log.notFound, 2, JSON.stringify(employee));
   }
 });
 
-test("#/cost?item=: ค่าแรงแยกตามขั้น (อัตราแสดงครั้งเดียว) · วัตถุดิบรวมเผื่อเสีย · ชิ้นที่ผลิตเองยังไม่รวม · ที่แก้สิ่งที่ขาด · ราคา ณ วันที่", async () => {
-  const env = itemEnv();
-  const se = await settled(env.openCost, "item=SE-HL24-YE03-400-19-30");
+test("#/cost?item=: ยอดรวมต่อชิ้นหนึ่งช่อง + ตารางแยกตามแผนกตามเส้นทาง (วัตถุดิบ / ค่าแรง / รวม / แถบสัดส่วน) · ไม่ซ้ำตัวเลข · ราคา ณ วันที่", async () => {
+  const env = rollupEnv();
+  const se = await settled(env.openCost, `item=${SE}`);
   assert.match(h1Of(se), /^SE-HL24-YE03-400-19-30 · /);
   assert.match(se, /href="#\/cost\?tab=items"[^>]*>‹ ต้นทุนต่อชิ้น/);
-  assert.match(se, /ค่าแรงแผนก<\/span><strong class="rf-stat-value">9\.1667 บาท/);
+  assert.match(se, /<input[^>]*name="asof"[^>]*type="date"|<input[^>]*type="date"[^>]*name="asof"/);
+  assert.equal((se.match(/class="card rf-stat/g) ?? []).length, 1, "one total tile");
+  assert.match(se, /รวมต่อ 1 ชิ้น<\/span><strong class="rf-stat-value">9\.9425 บาท<\/strong><span class="rf-stat-sub">วัตถุดิบ 0\.49 · ค่าแรง 9\.4525<\/span>/);
+  assert.doesNotMatch(se, /≥/, "complete: no partial mark");
+  assert.doesNotMatch(se, /rf-callout/, "nothing missing = no callout");
+  const rows = bodyRows(se);
+  assert.deepEqual(rows.map((row) => (row.match(/<td>([^<]*)<\/td>/) ?? [])[1]), ["RB · รีดเส้นยาง", "GR · ตัด/เจาะชิ้นยาง"], "rows in route order");
+  // RB: 0.049 kg × 10 = 0.49 วัตถุดิบ · × 5.8333 = 0.2858 ค่าแรง · GR 9.1667 ค่าแรง
+  assert.match(rows[0], /0\.49<\/td><td class="right rf-mono">0\.2858<\/td><td class="right rf-mono">0\.7758<\/td>/);
+  assert.match(rows[1], /0\.00<\/td><td class="right rf-mono">9\.1667<\/td><td class="right rf-mono">9\.1667<\/td>/);
+  assert.match(rows[1], /class="cost-split" role="img" aria-label="GR · ตัด\/เจาะชิ้นยาง: วัตถุดิบ 0\.00 บาท · ค่าแรง 9\.1667 บาท · 92\.2% ของรวม"/, "the bar is the chart, the value is in its label");
+  assert.match(rows[1], /<span class="is-labour" style="width:92\.2\d*%"><\/span>/);
+  assert.equal((se.match(/9\.9425/g) ?? []).length, 1, "the total is shown once");
+  assert.match(se, /เทียบใบสั่งผลิต \(4\)/, "orders that have a job for this part");
+  // เส้นยางมีหน้าของตัวเอง: 0.245 kg × (10 + 5.8333)
+  const rb = await env.openCost(`item=${RBH}`);
+  assert.match(rb, /รวมต่อ 1 เส้น<\/span><strong class="rf-stat-value">3\.8792 บาท/);
+  // วันที่ก่อนมีราคาและอัตรา: ทุกอย่างยังคิดไม่ได้ · กล่องเดียวบอกสิ่งที่ขาด
+  const early = await env.openCost(`item=${HL}&asof=2025-06-01`);
+  assert.equal((early.match(/class="rf-callout is-/g) ?? []).length, 1, "one callout");
+  assert.match(early, /ยังไม่มีอัตราค่าแรงของแผนก PK, GR ที่มีผล ณ วันที่เลือก/);
+  assert.match(early, /สินค้า FG-91 \(สูตร DEMO-W01\) ยังไม่มีเวลามาตรฐานของ RB ที่มีผล/, "RB: no standard in force yet, named before the rate");
+  assert.match(early, /ยังไม่มีราคา \d+ รายการ/);
+  assert.match(early, /data-rf-open="labourRates"/, "the rate dialog is the fix");
+  assert.doesNotMatch(se + rb + early, /undefined|NaN/);
+});
+
+test("#/cost?item=: กล่องสิ่งที่ขาดแยกตามชนิดพร้อมที่แก้ (ราคา · เป้า · เวลามาตรฐาน · โครงสร้าง) แทนกล่องหลายกล่องของเฟส 3", async () => {
+  const env = itemEnv();
+  const fg = await settled(env.openCost, `item=${HL}`);
+  assert.equal((fg.match(/class="rf-callout is-/g) ?? []).length, 1, "one callout for everything missing");
+  assert.match(fg, /ยังไม่มีราคา 4 รายการ/);
+  assert.match(fg, /title="ของซื้อของ DEMO-HL-24\(B\)-A"[^>]*><span class="rf-badge is-warn">P-STK-01 · สติ๊กเกอร์ CE บาร์โค้ด/);
+  assert.match(fg, /href="#\/st\?tab=stock&amp;price=missing"/, "ไปตั้งราคาที่ในคลังของ ST");
+  assert.match(fg, /แผนก BG ยังไม่มีเป้าของชิ้นนี้/);
+  assert.match(fg, /href="#\/bg\?tab=settings"/, "ไปตั้งเป้าที่หน้าตั้งค่าของแผนก");
+  assert.match(fg, /ข้อมูลในทะเบียน BOM ยังไม่ครบ[\s\S]*?ไม่พบสูตร RC-NBR-OR02 ที่สูตรยาง DM02 ผูกไว้/);
+  assert.doesNotMatch(fg, /ของซื้อยังไม่มีราคา|ชิ้นที่ผลิตเอง \(ยังไม่รวมในยอดนี้\)/, "the phase 3 callouts and made-children card are gone");
+  // สินค้าของสูตรยังไม่มีเวลามาตรฐาน: ปุ่มเวลามาตรฐานของรหัสนั้น
+  const noStd = rollupEnv();
+  noStd.log.labour = { ...noStd.log.labour, standards: [] };
+  const rb = await settled(noStd.openCost, `item=${RBH}`);
+  assert.match(rb, /สินค้า FG-91 \(สูตร DEMO-W01\) ยังไม่มีเวลามาตรฐานของ RB ที่มีผล/);
+  assert.match(rb, /data-rf-open="stationStandard" data-rf-args="\{&quot;productCode&quot;:&quot;FG-91&quot;\}"/);
+});
+
+test("#/cost?item=&tab=tree: โครงสร้างย่อหน้าตามชั้น ลูกลิงก์ไปหน้าของตัวเอง · ค่าแรงแยกตามขั้นและของซื้อของชิ้นนี้ (เฟส 3) · เผื่อเสียไม่คิด", async () => {
+  const env = rollupEnv();
+  const fg = await settled(env.openCost, `item=${HL}&tab=tree`);
+  assert.match(fg, /<a class="rf-tab is-active"[^>]*>โครงสร้าง<\/a>/);
+  assert.match(fg, /<td class="cost-tree-cell" style="--cost-depth:0"><span class="rf-mono">DEMO-HL-24\(B\)-A<\/span>/, "the item itself is the root row");
+  assert.match(fg, /style="--cost-depth:1"><a class="rf-mono" href="#\/cost\?item=SE-HL24-YE03-400-19-30">/, "made children link to their own page");
+  assert.match(fg, /style="--cost-depth:2"><a class="rf-mono" href="#\/cost\?item=RB-DM02-02-YE03-204-19-34">[\s\S]*?0\.6 เส้น/, "3 sleeves × 0.2 rod per set");
+  assert.match(fg, /href="#\/cost\?item=BG-0092"/);
+  assert.match(fg, /ค่าแรงแยกตามขั้นของ DEMO-HL-24\(B\)-A/);
+  assert.match(fg, /P-BOX-01[\s\S]*?0\.125 [^<]*<\/td><td class="right"><span class="rf-mono">4\.50<\/span><\/td><td class="right rf-mono">0\.5625<\/td>/);
+  assert.doesNotMatch(fg, /เผื่อเสีย/, "the scrap allowance is not part of this cost");
+  const se = await env.openCost(`item=${SE}&tab=tree`);
   assert.match(se, /<td>GR · ตัดยาง<\/td><td class="right rf-mono">20<\/td><td class="right rf-mono">2<\/td><td class="right rf-mono">3<\/td><td class="right rf-mono">5\.00<\/td>/, "ตัดยาง: 3 นาที/ชิ้น 5.00 บาท/ชิ้น");
   assert.equal((se.match(/อัตรา GR 50\.00 บาท\/ชม\./g) ?? []).length, 1, "อัตราของแผนกแสดงครั้งเดียว");
-  assert.match(se, /ชิ้นที่ผลิตเอง \(ยังไม่รวมในยอดนี้\)/);
-  assert.match(se, /RB-DM02-02-YE03-204-19-34[\s\S]*?คิดที่ต้นทุนสูตร/);
-  assert.match(se, /<input[^>]*name="asof"[^>]*type="date"|<input[^>]*type="date"[^>]*name="asof"/);
   assert.match(se, /BOM ของชิ้นนี้ไม่มีของซื้อ/);
-  const fg = await env.openCost("item=DEMO-HL-24(B)-A");
-  assert.match(fg, /ของซื้อยังไม่มีราคา 1 รายการ/);
-  assert.match(fg, /href="#\/st\?tab=stock&amp;price=missing"/, "ไปตั้งราคาที่ในคลังของ ST");
-  assert.match(fg, /P-BOX-01[\s\S]*?0\.125 [^<]*<\/td><td class="right"><span class="rf-mono">4\.50<\/span><\/td><td class="right rf-mono">0\.5625<\/td>/);
-  assert.match(fg, /href="#\/cost\?item=SE-HL24-YE03-400-19-30"/, "ลูกที่ผลิตเองลิงก์ไปหน้าของตัวเอง");
-  assert.match(fg, /href="#\/cost\?item=BG-0092"/);
-  const bg = await env.openCost("item=BG-0092");
-  assert.match(bg, /แผนก BG ยังไม่มีเป้าของชิ้นนี้/);
-  assert.match(bg, /href="#\/bg\?tab=settings"/, "ไปตั้งเป้าที่หน้าตั้งค่าของแผนก");
-  // วันที่ก่อนมีราคาและอัตรา: ทุกอย่างยังคิดไม่ได้
-  const early = await env.openCost("item=DEMO-HL-24(B)-A&asof=2025-06-01");
-  assert.match(early, /ยังไม่มีอัตราค่าแรงของแผนก PK ที่มีผล ณ วันที่เลือก/);
-  assert.match(early, /ของซื้อยังไม่มีราคา 2 รายการ/);
+  // เส้นยาง: สูตรยางที่ใช้ ลิงก์ไปหน้าต้นทุนสูตร · น้ำหนักต่อเส้น · ต้นทุนต่อ kg
+  const rb = await env.openCost(`item=${RBH}&tab=tree`);
+  assert.match(rb, /คอมปาวด์ยาง/);
+  assert.match(rb, /DM02<\/span> · <a class="rf-mono" href="#\/cost\?recipe=DEMO-W01">DEMO-W01<\/a>/);
+  assert.match(rb, /0\.245 kg/);
+  assert.match(rb, /5\.8333/);
   assert.match(await env.openCost("item=P-BOX-01"), /ไม่มีต้นทุนต่อชิ้น/);
-  assert.match(await env.openCost("item=RB-DM02-02-YE03-204-19-34"), /ไปที่ต้นทุนสูตร/);
   assert.match(await env.openCost("item=NOPE-1"), /ไม่พบชิ้นงานนี้/);
-  assert.doesNotMatch(fg + bg + se, /undefined|NaN/);
+  assert.doesNotMatch(fg + se + rb, /undefined|NaN/);
+});
+
+test("#/cost?item=&tab=orders: เทียบใบสั่งผลิตใหม่ก่อน · จริงต่อชิ้นจากผลรายวัน (≈ เมื่อบางแผนกใช้มาตรฐาน) · ผลต่างมีเครื่องหมาย · ป้ายบอกแผนกที่ทำให้แพงเกินเกณฑ์", async () => {
+  const env = rollupEnv();
+  const html = await settled(env.openCost, `item=${HL}&tab=orders`);
+  const rows = bodyRows(html);
+  // ใบของฮูล่าที่ไม่ใช่ใบร่าง: DEMO-26006 / 26007 (5 วันก่อน) · DEMO-26008 · DEMO-26001
+  assert.deepEqual(rows.map((row) => (row.match(/<span class="rf-mono">([^<]*)<\/span>/) ?? [])[1]), ["DEMO-26007", "DEMO-26006", "DEMO-26008", "DEMO-26001"]);
+  assert.doesNotMatch(html, /DEMO-26002/, "a draft order is not compared");
+  // DEMO-26001: GR บันทึกขั้นทากาว / เจียร์ที่ไม่มีเป้า และช้ากว่าเป้า = แพงกว่ามาตรฐานที่ GR
+  const first = rows.find((row) => row.includes("DEMO-26001"));
+  assert.match(first, /title="ต้นทุนจริงสูงกว่ามาตรฐานเกิน 10% · แผนกที่ทำให้สูงที่สุด GR · ตัด\/เจาะชิ้นยาง"[^>]*><span class="rf-badge is-warn">สูงกว่ามาตรฐานที่ GR/);
+  assert.match(first, /class="cost-diff is-up is-partial">\+/, "partly from the standard (≈) so the difference is shown lighter");
+  assert.match(first, /≈ /);
+  // DEMO-26008: ไม่มีผลรายวัน = ใช้มาตรฐานทุกแผนก ไม่มีตัวเลขจริง
+  const closed = rows.find((row) => row.includes("DEMO-26008"));
+  assert.match(closed, /title="ยังไม่มีบันทึกของใบนี้ ใช้มาตรฐานทุกแผนก">—/);
+  assert.match(closed, /ปิดแล้ว|เสร็จ/);
+  assert.match(html, /<th[^>]*title="จริง − รวมต่อชิ้นด้านบน · บวก = แพงกว่ามาตรฐาน"[^>]*>ผลต่างจากมาตรฐาน \(บาท\)<\/th>/);
+  assert.doesNotMatch(html, /undefined|NaN/);
+  // ชิ้นที่ไม่มีใบสั่งผลิต
+  assert.match(await env.openCost("item=SE-BL60-RD01-60-0-60&tab=orders"), /ยังไม่มีใบสั่งผลิตของชิ้นนี้/);
+});
+
+test("#/cost?item=&tab=orders: คิดต้นทุนจริงเฉพาะใบที่แสดง (ทะเบียนใหญ่) · ตัวเลขในแท็บนับทุกใบโดยไม่ต้องคิดต้นทุน", async () => {
+  const env = rollupEnv();
+  await settled(env.openCost, `item=${HL}`);
+  const orders = env.context.MNP_BOM.store.data().orders;
+  for (let i = 0; i < 105; i += 1) orders.push({ id: `BULK-${String(i).padStart(3, "0")}`, status: "released", orderedAt: 1, items: [{ fgCode: HL, qty: 1 }] });
+  const C = env.context.MNP_COST_RULES;
+  const original = C.orderCosts;
+  const seen = [];
+  C.orderCosts = (rollup, sources) => { seen.push(sources.orders.length); return original(rollup, sources); };
+  try {
+    const depts = await env.openCost(`item=${HL}`);
+    assert.match(depts, /เทียบใบสั่งผลิต \(109\)/);
+    assert.deepEqual(seen, [], "the tab count does not cost any order");
+    const html = await env.openCost(`item=${HL}&tab=orders`);
+    assert.deepEqual(seen, [100], "only the shown page of orders is costed");
+    assert.equal(bodyRows(html).length, 100);
+    assert.match(html, /แสดงเพิ่ม \(อีก 9\)/);
+  } finally {
+    C.orderCosts = original;
+  }
+});
+
+test("#/cost?item=&tab=orders: เคมีในล็อตผสมที่ยังไม่มีราคา = ≈ และ title บอกรหัสเคมีนั้น", async () => {
+  const env = rollupEnv();
+  // ล็อตผสมของ WO ที่งาน RB ของใบหนึ่งของฮูล่าผูกไว้: ชั่ง DM-RUB-A ที่ยังไม่มีราคา + DM-RUB-B ที่มีราคา
+  const data = env.context.MNP_BOM.store.data();
+  const orderIds = new Set(data.orders.filter((order) => order.status !== "draft" && (order.items ?? []).some((line) => line.fgCode === HL)).map((order) => order.id));
+  const rbJob = data.jobs.find((job) => orderIds.has(job.orderId) && job.dept === "RB" && job.externalRef?.woId);
+  assert.ok(rbJob, "a hula order has an RB job linked to a WO");
+  const lot = lotOf("MX-200", Date.now() - DAY, 23);
+  env.log.lots = [{ ...lot, orderId: rbJob.externalRef.woId, requisitions: [{ ...lot.requisitions[0], lines: [...lot.requisitions[0].lines, { materialCode: "DM-RUB-B", stage: 0, targetKg: 8, actualKg: 8, weighedAt: lot.createdAt }] }] }];
+  env.log.prices = env.log.prices.filter((row) => row.kind === "part" || row.materialCode !== "DM-RUB-A");
+  const html = await settled(env.openCost, `item=${HL}&tab=orders`);
+  const row = bodyRows(html).find((entry) => entry.includes(`>${rbJob.orderId}<`));
+  assert.match(row, /title="RB [^"]*วัตถุดิบจากล็อตผสม ค่าแรงตามมาตรฐาน · ยังไม่รวมเคมีที่ไม่มีราคา DM-RUB-A[^"]*">≈ /, "≈ with the unpriced chemical named");
+  assert.doesNotMatch(html, /undefined|NaN/);
+});
+
+test("#/cost?item=: ข้อความจากข้อมูลถูก escape · หน้าต้นทุนต่อชิ้นอ่านอย่างเดียว · ไม่เก็บราคาลงเครื่อง", async () => {
+  const env = rollupEnv();
+  env.context.MNP_BOM.store.data().items.find((item) => item.code === "BG-0092").name = "<img src=x onerror=alert(1)>";
+  const html = await settled(env.openCost, `item=${HL}&tab=tree`);
+  assert.doesNotMatch(html, /<img src=x/);
+  assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  assert.doesNotMatch(html, /data-rf-form|data-rf-action/);
+  assert.ok(!(env.log.stored ?? []).some((entry) => /unitPrice|ratePerHour/.test(entry)));
 });

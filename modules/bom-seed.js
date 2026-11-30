@@ -260,18 +260,65 @@
     }
     fixGrDemoIds(d);
   }
-  // เป้าสมมติพร้อมจำนวนคนของ PT และ PK (ต้นทุนเฟส 3 · buildSeed { costTargets: true } ที่ harness ?bomdemo=1 ใช้ · ปิดไว้ตามค่าตั้งต้นเพื่อไม่เปลี่ยนชุดสาธิตที่เทสต์นับ)
-  // PT ขึ้นรูปแกน PT-00320 25 ชิ้น/ชม. 2 คน · PK ประกอบ / ใส่กระเป๋า / บรรจุฮูล่า DEMO-HL-24(B)-A · BG ยังไม่ตั้งเป้า (ให้เห็น "ยังไม่มีเป้า" ที่หน้าต้นทุนต่อชิ้น)
+  // เป้าสมมติพร้อมจำนวนคน (ต้นทุนเฟส 3 + 4 · buildSeed { costTargets: true } ที่ harness ?bomdemo=1 ใช้ · ปิดไว้ตามค่าตั้งต้นเพื่อไม่เปลี่ยนชุดสาธิตที่เทสต์นับ)
+  // PT ขึ้นรูปแกน PT-00320 25 ชิ้น/ชม. 2 คน · GR เพิ่มทากาว / เจียร์ของปลอกห่วงฮูล่า (ตัดยาง / เจาะ ตั้งไว้ที่ addGrDemo) · BG เย็บกระเป๋า BG-0092
+  // PK ประกอบ / ใส่กระเป๋า / บรรจุฮูล่า DEMO-HL-24(B)-A · ฮูล่าจึงคิดต้นทุนรวมได้ครบ ส่วนตอปิโด DEMO-TP-01(P)-Y ยังขาดเป้า (ชิ้นยาง GR / XP-00001) ให้เห็นกล่องสิ่งที่ขาด
   function addCostTargets(d, now) {
     const R = rules();
     const A = actions();
     const at = (t) => ({ now: Math.round(t), user: USERS.find((row) => row.role === "planner") });
-    const targets = (dept, rows) => {
+    const targets = (dept, rows, keep = false) => {
       const config = R.grConfig(d, dept);
-      A.saveGrConfig(d, { dept, steps: config.steps, reasons: config.reasons, targets: rows.map(([itemCode, stepCode, perHour, people]) => ({ itemCode, stepCode, perHour, people })) }, at(now - 5 * R.DAY));
+      const added = rows.map(([itemCode, stepCode, perHour, people]) => ({ itemCode, stepCode, perHour, people }));
+      A.saveGrConfig(d, { dept, steps: config.steps, reasons: config.reasons, targets: keep ? [...config.targets, ...added] : added }, at(now - 5 * R.DAY));
     };
-    if (d.items.some((item) => item.code === "PT-00320")) targets("PT", [["PT-00320", "PT-01", 25, 2]]);
-    if (d.items.some((item) => item.code === "DEMO-HL-24(B)-A")) targets("PK", [["DEMO-HL-24(B)-A", "PK-01", 30, 2], ["DEMO-HL-24(B)-A", "PK-02", 40, 1], ["DEMO-HL-24(B)-A", "PK-03", 60, 1]]);
+    const has = (code) => d.items.some((item) => item.code === code);
+    if (has("PT-00320")) targets("PT", [["PT-00320", "PT-01", 25, 2]]);
+    if (has("SE-HL24-YE03-400-19-30") && R.grConfig(d, "GR").targets.length) targets("GR", [["SE-HL24-YE03-400-19-30", "GR-05", 7, 1], ["SE-HL24-YE03-400-19-30", "GR-06", 7, 1]], true);
+    if (has("BG-0092")) targets("BG", [["BG-0092", "BG-02", 3, 1]]);
+    if (has("DEMO-HL-24(B)-A")) targets("PK", [["DEMO-HL-24(B)-A", "PK-01", 2, 1], ["DEMO-HL-24(B)-A", "PK-02", 3, 1], ["DEMO-HL-24(B)-A", "PK-03", 3, 1]]);
+  }
+  // ผลรายวันสาธิตเพิ่ม (ต้นทุนเฟส 4: เทียบใบสั่งผลิตของฮูล่า · ใช้คู่กับ addCostTargets · ชื่อพนักงานสมมติ) ใกล้เคียงเป้า: GR ของใบ DEMO-26006 / DEMO-26007 · BG และ PK ของใบ DEMO-26007 · PK ของใบ DEMO-26001
+  // ใบ DEMO-26001 ทำ GR ช้ากว่าเป้าชัดเจน (ผลเดิมของ addGrDemo) จึงเป็นใบที่ต้นทุนจริงสูงกว่ามาตรฐานที่ GR · DEMO-26008 ปิดแล้วไม่มีผลรายวัน (ใช้มาตรฐานทุกแผนก)
+  function addCostRecords(d, now) {
+    const R = rules();
+    const A = actions();
+    const planner = USERS.find((row) => row.role === "planner");
+    const at = (t) => ({ now: Math.round(t), user: planner });
+    const evening = (k) => Date.parse(`${R.grDay(now, -k)}T17:00:00+07:00`);
+    const jobOf = (pi, dept, code) => d.jobs.find((entry) => entry.orderId === pi && entry.dept === dept && entry.itemCode === code) ?? null;
+    const plan = (job, k) => { if (job && !R.grPlanOf(d, job.id)) A.setGrJobSteps(d, { jobId: job.id, steps: R.grDefaultSteps(d, job) }, at(evening(k) - 3600000)); };
+    const record = (job, k, workerId, stepCode, hours, good, reject = 0, reason = "") => {
+      if (job) A.addGrRecord(d, { jobId: job.id, workDate: R.grDay(now, -k), workerId, stepCode, hours, people: 1, good, reject, reason }, at(evening(k)));
+    };
+    const HL = "DEMO-HL-24(B)-A";
+    const SE = "SE-HL24-YE03-400-19-30";
+    const gr6 = jobOf("DEMO-26006", "GR", SE);
+    plan(gr6, 3);
+    record(gr6, 3, "GR-DEMO-2", "GR-04", 8, 80, 2, "ขนาดไม่ได้");
+    record(gr6, 3, "GR-DEMO-3", "GR-05", 8, 58);
+    record(gr6, 2, "GR-DEMO-3", "GR-06", 8, 56, 1, "เจียร์เกิน");
+    record(gr6, 2, "B05", "GR-09", 8, 98);
+    const gr7 = jobOf("DEMO-26007", "GR", SE);
+    plan(gr7, 2);
+    record(gr7, 2, "GR-DEMO-2", "GR-04", 8, 76, 2, "ขนาดไม่ได้");
+    record(gr7, 1, "GR-DEMO-3", "GR-05", 8, 55);
+    record(gr7, 1, "GR-DEMO-3", "GR-06", 8, 54, 1, "เจียร์เกิน");
+    record(gr7, 1, "B05", "GR-09", 8, 94);
+    const bg7 = jobOf("DEMO-26007", "BG", "BG-0092");
+    plan(bg7, 2);
+    record(bg7, 1, "BG-DEMO-2", "BG-02", 8, 24);
+    const pk7 = jobOf("DEMO-26007", "PK", HL);
+    plan(pk7, 2);
+    record(pk7, 1, "PK-DEMO-2", "PK-01", 8, 16);
+    record(pk7, 1, "PK-DEMO-1", "PK-02", 4, 12);
+    record(pk7, 1, "PK-DEMO-1", "PK-03", 4, 12);
+    const pk1 = jobOf("DEMO-26001", "PK", HL);
+    plan(pk1, 2);
+    record(pk1, 2, "PK-DEMO-2", "PK-01", 8, 17);
+    record(pk1, 2, "PK-DEMO-1", "PK-02", 4, 13);
+    record(pk1, 2, "PK-DEMO-1", "PK-03", 4, 12, 1, "กระเป๋า/กล่องเสียหาย");
+    fixGrDemoIds(d);
   }
 
   // parts = false: ไม่มีการเบิกจ่ายของซื้อสาธิตของ DEMO-26001 (เทสต์ขั้นตอนเบิก / คืนของซื้อเริ่มจากใบที่ยังไม่เบิกเลย)
@@ -395,6 +442,7 @@
     // sales = ใบสาธิตของฝ่ายขาย (ส่งให้ฝ่ายวางแผน ร่างที่ยังไม่ส่ง เริ่มงานแล้วที่ฝ่ายขายแก้ตรง เริ่มงานแล้วที่ฝ่ายขายยกเลิกกลางทาง) · ปิดไว้ตามค่าตั้งต้นเพื่อไม่เพิ่มใบ/งานให้ชุดสาธิตเดิม (เทสต์นับจากชุดนั้น) · harness เปิดด้วย { sales: true }
     if (sales) addSalesDemo(d, now);
     if (costTargets) addCostTargets(d, now);
+    if (costTargets && gr) addCostRecords(d, now);
     return d;
   }
 
