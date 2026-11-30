@@ -2535,7 +2535,9 @@ async function loadOfficeHome(employee) {
   const rules = window.MNP_OFFICE_HOME_RULES;
   // modules/office-home.js โหลดไม่ขึ้น (แคชเก่า/เครือข่าย): ข้ามงานสำนักงานเงียบ ๆ หน้าหลักและแผง "งานถัดไป" ของส่วนอื่นยังขึ้นตามปกติ
   if (typeof rules?.collect !== "function") return { tasks: [], mine: [], failed: [] };
-  return rules.collect(window.MNP_OFFICE_HOME, employee, { isAllowed: deptModuleAllowed });
+  // วันหยุดบริษัทโหลดขนานกับงาน (ไม่ throw, เกิน 1.5 วิ = นับเฉพาะวันอาทิตย์) ใช้นับ "ค้าง N วัน" ใน queueItem
+  const [result] = await Promise.all([rules.collect(window.MNP_OFFICE_HOME, employee, { isAllowed: deptModuleAllowed }), rules.preloadHolidays?.(window.MNP_WORKING_TIME, sb)]);
+  return result;
 }
 // ใบอนุมัติ + งานซ่อมของคิว พร้อมเวลาที่ขั้นมาถึง (อ่านต่อทันทีที่ได้รายการ ขนานกับการโหลดส่วนอื่นของหน้า)
 async function loadQueueWork() {
@@ -2655,7 +2657,8 @@ function homeQueueItemHtml(item, { selected, directory, hidden }) {
   // ประเภทบอกด้วยสีและไอคอนของแถวกับคำนำหน้าเลขที่แล้ว ชื่อเต็มอยู่ใน title ของไอคอนและข้อความสำหรับผู้อ่านหน้าจอ · อายุงานอยู่ข้างชิปงาน
   // งานระบบสำนักงานส่งผู้แจ้ง · แผนกมาเอง (item.meta จากฐานข้อมูล escape ตอนวาดด้านล่าง)
   const meta = item.kind === "approval" ? `โดย ${personName(directory, request.requester_id)}` : item.kind === "office" ? item.meta ?? "" : "";
-  const age = rules.waitingLabel(rules.waitingDays(item.createdAt));
+  // แถวระบบสำนักงานส่ง waitingDays มาเอง (นับเฉพาะวันทำงาน ไม่รวมอาทิตย์/วันหยุดบริษัท) · แถวของเพื่อนนับตามปฏิทินเหมือนเดิม
+  const age = rules.waitingLabel(item.waitingDays ?? rules.waitingDays(item.createdAt));
   // ทุกแถวบอกว่าต้องทำอะไร: ชิปสีโมดูลของใบท้ายบรรทัดเลขที่ (ไม่เบียดชื่อเรื่อง) · งานที่ลงมือในหน้าของใบเองมีลูกศร (พาไปหน้านั้น)
   // แถวอนุมัติเปิดในคิวจึงไม่มีลูกศร
   const chip = `<span class="queue-item-task${item.kind === "approval" ? " is-decide" : ""}" data-module="${requestPalette(type?.code)}">${escapeHtml(queueTaskLabel(item))}</span>`;
