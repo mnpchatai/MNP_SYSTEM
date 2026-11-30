@@ -6,7 +6,8 @@
 //   - รหัสโมดูลต้องตรงกับรหัสใน modules/department-access.js (แผนกที่จำกัดโมดูล เช่นแผนก ID ไม่เห็นโมดูลที่ไม่อยู่ในรายการ · app.js กรองให้ก่อนเรียก load)
 //   - load ไม่ต้องกันข้อผิดพลาดเอง: ล้ม/ช้าเกิน LOAD_TIMEOUT_MS = ซ่อนเฉพาะโมดูลนั้นและแจ้งผู้ใช้ หน้าแรกของส่วนอื่นขึ้นตามปกติ
 //   - tasks = งานที่ "ต้องกดทำ" ขึ้นคิว "ต้องจัดการ" เป็นลิงก์ไปหน้าของใบ (ไม่มีปุ่มตัดสินใจบนหน้าแรก)
-//       { id, docNo, typeCode, typeName, title, task, href, urgent, createdAt, meta }
+//       { id, docNo, typeCode, typeName, title, task, href, urgent, createdAt, stageSince?, meta }
+//       stageSince = เวลาที่ใบมาถึงขั้นที่รอผู้ใช้ (ใช้นับ "ค้าง N วัน") · ไม่ส่ง = นับจาก createdAt
 //   - mine = ใบที่ผู้ใช้แจ้งเองและยังไม่จบ (ไม่ซ้ำกับ tasks) ขึ้น "ใบของฉันที่ยังไม่จบ" พร้อมแถบขั้นตอน
 //       { id, at, docNo, typeCode, typeName, title, href, urgent, progressStatus, stages, label }
 //   - โมดูลที่ลำดับขั้นเหมือนใบสั่งงาน IT เรียก MNP_OFFICE_HOME_RULES.build(...) ได้เลย (ใช้ model ของตัวเองเลือกงาน ไม่ต้องเขียนกติกาซ้ำ)
@@ -72,6 +73,8 @@
         href: source.urlOf(row.id),
         urgent: Boolean(row.is_urgent),
         createdAt: row.created_at,
+        // เวลาที่ใบมาถึงขั้นปัจจุบัน (ฐานข้อมูลคำนวณจาก event ล่าสุด) · ยังไม่มีคอลัมน์นี้ (ก่อน apply migration) = ไม่มี → ใช้ createdAt
+        stageSince: row.stage_since ?? null,
         meta,
       });
     };
@@ -201,7 +204,8 @@
       priority: task.urgent ? "urgent" : null,
       createdAt: task.createdAt,
       // ค้างกี่วันนับเฉพาะวันทำงาน (ไม่รวมอาทิตย์/วันหยุดบริษัท) · app.js ใช้ค่านี้แทนการนับตามปฏิทิน
-      waitingDays: workingDaysWaited(task.createdAt, Date.now(), root.MNP_WORKING_TIME?.holidays?.()),
+      // นับจากเวลาที่ใบมาถึงขั้นนี้ (stageSince) ไม่ใช่วันที่แจ้ง · ไม่มี/อ่านไม่ได้ = วันที่แจ้ง (createdAt)
+      waitingDays: workingDaysWaited(task.stageSince ?? task.createdAt, Date.now(), root.MNP_WORKING_TIME?.holidays?.()),
     };
   }
 

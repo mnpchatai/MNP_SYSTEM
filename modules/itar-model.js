@@ -18,7 +18,7 @@
   const MAX_FILES = 10; // ต่อหนึ่งครั้งที่ส่ง (ตอนยื่น หรือแต่ละข้อความถาม/ตอบ)
   const MAX_FILE_BYTES = 20 * 1024 * 1024; // ต่อไฟล์ ตรงกับ bucket
   // เลขเวอร์ชันของโมดูล (แสดงที่การ์ดและท้ายทุกหน้า) กติกาเดียวกับใบสั่งงาน/ใบแจ้งซ่อม: ย่อย +0.01 · ใหญ่ ขึ้นหลักหน่วย
-  const MODULE_VERSION = "1.01";
+  const MODULE_VERSION = "1.02";
   const VERSION_DATE = "2026-11-30";
   // ธง "กำลังพัฒนา" (จุดเดียว): true = การ์ดใบขอสิทธิ์ IT มีป้าย "กำลังพัฒนา" และทุกหน้ามีแถบข้อความว่ายังไม่เปิดใช้งานจริง · ถอดเมื่อเจ้าของสั่งเปิดใช้: เปลี่ยนเป็น false ที่นี่ที่เดียว
   const IN_DEVELOPMENT = true;
@@ -1099,7 +1099,7 @@
       const id = String(row.id);
       if (taken.has(id)) return;
       taken.add(id);
-      tasks.push({ id: row.id, docNo: row.doc_no, typeCode: HOME_TYPE_CODE, typeName: HOME_TYPE_NAME, title: homeTitle(row), task, href: accessUrl("order", { id: row.id }), urgent: false, createdAt: row.created_at, meta });
+      tasks.push({ id: row.id, docNo: row.doc_no, typeCode: HOME_TYPE_CODE, typeName: HOME_TYPE_NAME, title: homeTitle(row), task, href: accessUrl("order", { id: row.id }), urgent: false, createdAt: row.created_at, stageSince: row.stage_since ?? null, meta });
     };
     if (canApprove(role)) {
       for (const row of listOf(approvals)) {
