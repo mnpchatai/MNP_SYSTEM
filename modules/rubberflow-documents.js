@@ -8,7 +8,7 @@
   // หน่วยของ WO/ล็อต/กล่อง: ป้ายไทยของ BOM สำหรับรหัสหน่วยของ BOM (rules.unitText) · ไม่มีกฎ = รหัสเดิม
   const unitText = (code) => root.MNP_RUBBERFLOW_RULES?.unitText?.(code) ?? String(code ?? "");
 
-  const COMPANY = Object.freeze({ name: "บริษัท รับเบอร์โฟลว์ อินดัสทรี จำกัด (ข้อมูลสาธิต)", address: "99/9 หมู่ 4 นิคมอุตสาหกรรมตัวอย่าง จ.ชลบุรี 20000" });
+  // ป้ายและ CoA ไม่พิมพ์ชื่อ / ที่อยู่บริษัท: Pilot ยังไม่มีชื่อบริษัทสำหรับเอกสารพิมพ์ (เดิมเป็นชื่อสมมติของต้นแบบ ถูกเอาออกใน batch 1)
   const KIND_LABEL = Object.freeze({ order: "ใบสั่งผลิต", lot: "ล็อตงานระหว่างผลิต", box: "กล่องสินค้าสำเร็จรูป", material: "ล็อตวัตถุดิบ", requisition: "ใบเบิกวัตถุดิบ", transfer: "ใบส่งมอบ WIP", mold: "แม่พิมพ์/หัวดาย" });
   // หน้าของ RubberFlow ที่เปิดดูรหัสแต่ละชนิด (lot = หน้าสถานีของล็อต) · ล็อต กล่อง ล็อตวัตถุดิบ ไปโมดูลแผนกที่เป็นเจ้าของถ้าผู้ใช้เปิดได้ (deptTarget · โรงงานขั้น 6)
   const KIND_PAGE = Object.freeze({ order: "orders", box: "finishing", material: "warehouse", requisition: "requisition", transfer: "wip", mold: "molds" });
@@ -147,7 +147,7 @@
     if (kind === "order") rows.push(["ลูกค้า", it.customer], ["จำนวน", `${fmtNum(it.targetQty)} ${unitText(it.uom)}`], ["กำหนดส่ง", fmtDate(it.dueDate)]);
     const code = codeOf(hit);
     const body = `<div class="rf-tag rf-printable"><div class="rf-stack rf-tight">
-        <div class="small">${esc(COMPANY.name)}</div><div class="rf-tag-code rf-mono">${esc(code)}</div>
+        <div class="rf-tag-code rf-mono">${esc(code)}</div>
         <div><strong>${esc(KIND_LABEL[kind])}</strong>${order && kind !== "order" ? ` · ${esc(order.id)}` : ""}</div>
         ${order ? `<div class="small">${esc(`${rules.orderLabel(order)} · ${order.customer}`)}</div>` : ""}
         <table class="rf-tag-table small"><tbody>${rows.map(([key, value]) => `<tr><td>${esc(key)}</td><td><strong>${esc(value ?? "-")}</strong></td></tr>`).join("")}</tbody></table>
@@ -175,7 +175,7 @@
     const allPass = Object.values(latest).every((test) => test.pass) && lot.qc === "pass";
     const boxes = data.fgBoxes.filter((box) => box.lotId === lot.id);
     const body = `<div class="rf-doc rf-printable rf-stack">
-        <div class="rf-row rf-between"><div><h2>CERTIFICATE OF ANALYSIS</h2><div class="small">${esc(COMPANY.name)}<br>${esc(COMPANY.address)}</div></div>${ui.barcode(lot.id, { height: 36 })}</div>
+        <div class="rf-row rf-between"><div><h2>CERTIFICATE OF ANALYSIS</h2></div>${ui.barcode(lot.id, { height: 36 })}</div>
         ${ui.kv([["ลูกค้า", esc(`${order?.customer ?? "-"} (PO ${order?.customerPo || "-"})`)], ["สินค้า", esc(order?.productCode || "-")], ["สูตร", esc(`${recipe?.id ?? "-"} Rev.${recipe?.revision ?? "-"}`)], ["ล็อต", `${ui.mono(lot.id)} ${esc(`(ผลิต ${fmtDate(lot.createdAt)})`)}`],
           ["จำนวน", esc(`${rules.fmtNum(lot.goodQty)} ${unitText(lot.uom)} · ${boxes.length} กล่อง · เกรด ${lot.grade || "A"}`)], curing ? ["สภาวะอบ", esc(`${curing.params.temp}°C · ${curing.params.time} s · ${curing.params.pressure} bar (${curing.id})`)] : null])}
         ${ui.table(["รายการทดสอบ", "วิธีทดสอบ", "สเปก", "ผลทดสอบ", "ผล"], Object.entries(SPECS.lab).map(([key, spec]) => `<tr><td>${esc(spec.label)}</td><td>${esc(spec.method)}</td><td>${esc(specText(spec))}</td><td>${esc(latest[key] ? `${latest[key].value} ${spec.unit}` : "ไม่ได้ทดสอบ")}</td><td>${esc(latest[key] ? (latest[key].pass ? "PASS" : "FAIL") : "-")}</td></tr>`), { className: "rf-doc-table" })}

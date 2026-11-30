@@ -155,6 +155,35 @@
       };
     });
   }
+  // อุณหภูมิปล่อยยางขั้น 2 ของการผสม: แยกกราฟต่อสูตรที่มีล็อตผสม · สเปก = ค่ามาตรฐานขั้น 2 ± dumpTol ของ revision ที่ WO ผูก (เดิมผูกสูตรตัวอย่างรหัสเดียว)
+  // id = mx.dump.<รหัสสูตร> (สเปกที่สองขึ้นไปของสูตรเดียวกันต่อท้าย .2 .3 และบอกสเปกในชื่อ)
+  function mixingChars(rules, data) {
+    const groups = new Map();
+    for (const lot of data.lots.filter((row) => row.stage === "mixing")) {
+      const order = data.orders.find((row) => row.id === lot.orderId);
+      const recipe = rules.recipeOf(data.recipes, lot.recipeId ?? order?.recipeId, order?.recipeRevision);
+      const standard = rules.recipeStage(recipe, 2);
+      if (!recipe || !standard || !Number.isFinite(Number(standard.dumpTemp))) continue;
+      const spec = { label: "อุณหภูมิปล่อยยาง", unit: "°C", target: Number(standard.dumpTemp), tol: Number(recipe.dumpTol) || 0 };
+      const group = `${recipe.id}\u0000${spec.target}\u0000${spec.tol}`;
+      if (!groups.has(group)) groups.set(group, { recipeId: recipe.id, spec, lots: [] });
+      groups.get(group).lots.push(lot);
+    }
+    const rows = [...groups.values()].sort((a, b) => (a.recipeId < b.recipeId ? -1 : a.recipeId > b.recipeId ? 1 : 0));
+    const seen = new Map();
+    return rows.map((row) => {
+      const base = `mx.dump.${row.recipeId}`;
+      const n = (seen.get(base) ?? 0) + 1;
+      seen.set(base, n);
+      const several = rows.filter((other) => other.recipeId === row.recipeId).length > 1;
+      return {
+        id: n > 1 ? `${base}.${n}` : base,
+        label: `ผสม · อุณหภูมิปล่อยยางขั้น 2 · ${row.recipeId}${several ? ` (${rules.specText(row.spec)})` : ""}`,
+        spec: row.spec,
+        source: () => row.lots.map((lot) => ({ id: lot.id, at: lot.createdAt, v: lot.params?.stages?.find((stage) => Number(stage.stage) === 2)?.dumpTemp })),
+      };
+    });
+  }
   // ค่าที่ติดตาม: มาจากไหนและใช้สเปกใด
   const spcChars = (rules, data) => {
     const { SPECS } = rules;
@@ -162,7 +191,7 @@
       ...extrusionChars(rules, data),
       ...["temp", "time", "pressure"].map((key) => ({ id: `cu.${key}`, label: `อบ · ${SPECS.curing[key].label}`, spec: SPECS.curing[key], source: (d) => d.lots.filter((lot) => lot.stage === "curing").map((lot) => ({ id: lot.id, at: lot.createdAt, v: lot.params[key] })) })),
       ...Object.entries(SPECS.lab).map(([key, spec]) => ({ id: `lab.${key}`, label: `แล็บ · ${spec.label}`, spec, source: (d) => d.qcRecords.flatMap((record) => record.tests.filter((test) => test.key === key).map((test) => ({ id: record.lotId, at: record.at, v: test.value }))) })),
-      { id: "mx.dump", label: "ผสม · อุณหภูมิปล่อยยางขั้น 2 (สูตร EPDM)", spec: { label: "อุณหภูมิปล่อยยาง", unit: "°C", target: 140, tol: 6 }, source: (d) => d.lots.filter((lot) => lot.stage === "mixing" && lot.recipeId === "RC-EPDM-DS01").map((lot) => ({ id: lot.id, at: lot.createdAt, v: lot.params?.stages?.find((row) => Number(row.stage) === 2)?.dumpTemp })) },
+      ...mixingChars(rules, data),
     ];
   };
   views.spcChars = spcChars;

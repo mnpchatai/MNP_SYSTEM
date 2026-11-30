@@ -1465,7 +1465,7 @@
   const ROD_FREE_ORDER = Object.freeze(["completed", "cancelled"]);
   const ROD_SPEC_KEYS = Object.freeze(["thickness", "width", "weightPerM"]);
   const ROD_SPEC_LABEL = Object.freeze({ thickness: { label: "ความหนา", unit: "mm" }, width: { label: "ความกว้าง", unit: "mm" }, weightPerM: { label: "น้ำหนักต่อเมตร", unit: "g/m" } });
-  const ROD_STATUS_LABEL = Object.freeze({ pending: "รอรับเข้าคลัง", held: "กักรอ QA ตัดสิน", stored: "อยู่ในคลัง", returned: "คืน RB แก้ไข", scrapped: "ทิ้ง" });
+  const ROD_STATUS_LABEL = Object.freeze({ pending: "รอรับเข้าคลัง", held: "กักรอ QA ตัดสิน", stored: "อยู่ในคลัง", returned: "คืน RB แก้ไข", scrapped: "ทิ้ง", cancelled: "RB ยกเลิกล็อต" });
   const ROD_DECISION_LABEL = Object.freeze({ accept: "ใช้ได้ตามสภาพ", return: "คืน RB แก้ไข", scrap: "ทิ้ง" });
   const ownerKey = (owner) => (owner === undefined || owner === null || owner === "" ? null : String(owner));
   // ยอดของถัง (ล็อต, ใบเจ้าของ) · owner null = สต็อกกลาง

@@ -167,28 +167,15 @@ test("a requisition is issued in one press: FEFO lots, every line at its target,
   assert.equal(d.requisitions.length, count);
 });
 
-test("an old requisition that is still weighing: weighing is Poka-Yoke (outside ±1.5% refused, blocked lots refused, the last line issues the stock)", () => {
+test("an old requisition that is still weighing has no line-by-line weighing on the page any more: issueRequisition is the one path (batch 1)", () => {
+  assert.equal(A.weighLine, undefined, "the unreachable weighLine action is gone from the client");
   const d = fresh();
   const req = legacyWeighing(d, d.orders.find((order) => order.status === "released").id);
-  const index = req.lines.findIndex((line) => line.actualKg === null);
-  const line = req.lines[index];
-  const tol = rules.weighTolerance(line.targetKg);
-  rejects(() => A.weighLine(d, { reqId: req.id, index, actualKg: line.targetKg + tol * 2 }, ctx("store")), /นอกเกณฑ์/);
-  rejects(() => A.weighLine(d, { reqId: req.id, index, actualKg: "" }, ctx("store")), /กรุณาระบุน้ำหนัก/);
-  rejects(() => A.weighLine(d, { reqId: req.id, index: 99, actualKg: 1 }, ctx("store")), /ไม่พบรายการชั่ง/);
-  const lot = d.materialLots.find((row) => row.lotNo === line.lotNo);
-  lot.status = "hold";
-  rejects(() => A.weighLine(d, { reqId: req.id, index, actualKg: line.targetKg }, ctx("store")), /ใช้ไม่ได้แล้ว/);
-  lot.status = "available";
   const before = Object.fromEntries(req.lines.map((row) => [row.lotNo, d.materialLots.find((item) => item.lotNo === row.lotNo).rbKg]));
-  req.lines.forEach((row, i) => { if (row.actualKg === null) A.weighLine(d, { reqId: req.id, index: i, actualKg: row.targetKg }, ctx("store")); });
+  A.issueRequisition(d, { id: req.id }, ctx("store"));
   assert.equal(req.status, "issued");
   assert.equal(req.issuedBy, user("store").name);
-  for (const row of req.lines) {
-    const stock = d.materialLots.find((item) => item.lotNo === row.lotNo).rbKg;
-    assert.ok(stock < before[row.lotNo], `${row.lotNo} was drawn down`);
-  }
-  rejects(() => A.weighLine(d, { reqId: req.id, index: 0, actualKg: 1 }, ctx("store")), /ชั่งครบแล้ว/);
+  for (const row of req.lines) assert.ok(d.materialLots.find((item) => item.lotNo === row.lotNo).rbKg < before[row.lotNo], `${row.lotNo} was drawn down`);
 });
 
 test("issueRequisition issues every line of an old weighing requisition at its target kilos in one press and draws the stock down once", () => {
@@ -202,7 +189,9 @@ test("issueRequisition issues every line of an old weighing requisition at its t
     // ถ้าบางบรรทัดถูกชั่งไปแล้ว (ค่าจริงต่างจากเป้าหมายได้) ที่เหลือจ่ายตามเป้าหมาย
     const first = req.lines[0];
     const odd = +(first.targetKg * 0.995).toFixed(3);
-    run("weighLine", { reqId: req.id, index: 0, actualKg: odd });
+    // ใบเก่าที่ชั่งไปแล้วบางบรรทัด (ข้อมูลเดิม): โหมดฐานข้อมูลหักสต็อกของบรรทัดนั้นไปแล้วตอนชั่ง · โหมดสาธิตหักตอนจ่ายครบ
+    Object.assign(first, { actualKg: odd, weighedAt: NOW - HOUR, weighedBy: "ผู้ชั่งเดิม" });
+    if (remote) d.materialLots.find((row) => row.lotNo === first.lotNo).rbKg -= odd;
     const lot = d.materialLots.find((row) => row.lotNo === req.lines[1].lotNo);
     lot.status = "hold";
     rejects(() => run("issueRequisition", { id: req.id }), /ใช้ไม่ได้แล้ว/);
@@ -219,7 +208,6 @@ test("issueRequisition issues every line of an old weighing requisition at its t
     req.lines.forEach((line) => { expected[line.lotNo] = (expected[line.lotNo] || 0) + line.actualKg; });
     for (const [lotNo, kg] of Object.entries(expected)) assert.ok(Math.abs(d.materialLots.find((row) => row.lotNo === lotNo).rbKg - (before[lotNo] - kg)) < 1e-6, `${remote ? "database" : "demo"} mode draws ${lotNo} down exactly once`);
     rejects(() => run("issueRequisition", { id: req.id }), /จ่ายวัตถุดิบครบแล้ว/);
-    rejects(() => run("weighLine", { reqId: req.id, index: 0, actualKg: 1 }), /ชั่งครบแล้ว/);
   }
   const d = fresh();
   const req = legacyWeighing(d, d.orders.find((order) => order.status === "released").id);
@@ -821,4 +809,27 @@ test("สูตร: ค่าเผื่ออุณหภูมิปล่อ
   rejects(() => A.createRecipe(d, recipeForm({ id: "RC-BAD", dumpTol: "101" }), ctx("qc")), /0 ถึง 100/);
   rejects(() => A.createRecipe(d, recipeForm({ id: "RC-BAD", restHours: "abc" }), ctx("qc")), /เวลาบ่มขั้นต่ำ/);
   rejects(() => A.createRecipe(d, recipeForm({ id: "RC-BAD", restHours: "1001" }), ctx("qc")), /0 ถึง 1000/);
+});
+
+test('batch 1: corrections and cancels need the RB head and a 3-300 character reason in database mode; the demo mode keeps its own rules', () => {
+  const d = fresh();
+  const lot = d.lots.find((row) => row.stage === 'curing' && !d.transfers.some((transfer) => transfer.lotId === row.id))
+    ?? d.lots.find((row) => row.stage === 'finishing' && !d.fgBoxes.some((box) => box.lotId === row.id && box.status !== 'pending_wh'));
+  const staff = { ...ctx('curer'), remote: true, user: { ...user('curer'), rb: true, rbHead: false } };
+  const head = { ...ctx('manager'), remote: true, user: { ...user('manager'), rb: true, rbHead: true } };
+  rejects(() => A.cancelLot(d, { lotId: lot.id, reason: 'บันทึกซ้ำ' }, staff), new RegExp(rules.FIX_FORBIDDEN_TEXT));
+  rejects(() => A.cancelLot(d, { lotId: lot.id, reason: 'ab' }, head), /กรุณาระบุเหตุผล/);
+  rejects(() => A.cancelLot(d, { lotId: lot.id, reason: 'x'.repeat(301) }, head), /เหตุผลยาวเกิน 300/);
+  rejects(() => A.correctLot(d, { lotId: lot.id, reason: 'ไม่มีอะไรเปลี่ยน', goodQty: lot.goodQty }, head), /ไม่มีค่าที่เปลี่ยน/);
+  const source = d.transfers.find((transfer) => transfer.id === lot.sources[0].id);
+  const remaining = source.remaining;
+  A.cancelLot(d, { lotId: lot.id, reason: 'บันทึกซ้ำ' }, head);
+  assert.deepEqual([lot.cancelled.reason, lot.cancel.reason, Math.round((source.remaining - remaining) * 1000) / 1000], ['บันทึกซ้ำ', 'บันทึกซ้ำ', lot.sources[0].qty], 'the marker rides on the row in database mode and the source gets its quantity back');
+  assert.equal(A.transferableQty(lot, NOW), 0, 'a cancelled lot sends nothing');
+  rejects(() => A.cancelLot(d, { lotId: lot.id, reason: 'บันทึกซ้ำ' }, head), /ถูกยกเลิกไปแล้ว/);
+  // โหมดสาธิต: ไม่ตรวจสิทธิ์ในคำสั่ง และไม่มีเครื่องหมาย
+  const e = fresh();
+  const other = e.lots.find((row) => row.id === lot.id);
+  A.cancelLot(e, { lotId: other.id, reason: 'สาธิต' }, ctx('curer'));
+  assert.deepEqual([other.cancelled.reason, other.cancel], ['สาธิต', undefined]);
 });
