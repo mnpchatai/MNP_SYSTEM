@@ -41,13 +41,15 @@ migration: `supabase/migrations/20261212010000_itrp_repair_requests.sql` + `2026
 | RPC | พารามิเตอร์ | คืน |
 |---|---|---|
 | `app_itrp_my_role()` | — | jsonb `{employee_id, employee_no, full_name, is_test, department{id,code,name_th}, is_it_department, is_dept_approver, is_it_admin, is_it_approver, is_it_viewer}` ให้เลือกแท็บ/ปุ่ม (แท็บรออนุมัติ = is_dept_approver หรือ is_it_approver · แท็บงาน IT = is_it_admin หรือ is_it_approver · ตั้งค่า = is_it_admin) |
-| `app_itrp_list_mine()` | — | แถว: `id, doc_no, status, is_urgent, asset_code, device_name, request_kind, request_kind_note, repair_target, symptom, created_at, rework_round, rework_due_date, info_return_status, info_stage` (ใบของตัวเองในโหมดปัจจุบัน ใหม่สุดก่อน) |
-| `app_itrp_list_pending_approvals()` | — | แถวเหมือนข้างบน + `requester_name, department_name, pending_step` (`dept` / `it_mgr`) · ไม่มี rework_* · งานด่วนก่อน · รวมใบ `need_info` ที่ผู้อนุมัติยังค้าง (ปุ่มจริงดู allowed_actions) |
+| `app_itrp_list_mine()` | — | แถว: `id, doc_no, status, is_urgent, asset_code, device_name, request_kind, request_kind_note, repair_target, symptom, created_at, rework_round, rework_due_date, info_return_status, info_stage, stage_since` (ใบของตัวเองในโหมดปัจจุบัน ใหม่สุดก่อน) |
+| `app_itrp_list_pending_approvals()` | — | แถวเหมือนข้างบน + `requester_name, department_name, pending_step` (`dept` / `it_mgr`) · ไม่มี rework_* · งานด่วนก่อน · รวมใบ `need_info` ที่ผู้อนุมัติยังค้าง (ปุ่มจริงดู allowed_actions) · คอลัมน์ท้าย `stage_since` (ไม่นับ event `started`) |
 | `app_itrp_pending_count()` | — | integer จำนวนใบที่รอผู้ทำรายการอนุมัติ (ป้ายตัวเลข) |
-| `app_itrp_list_it()` | — | เฉพาะทีม IT (`itwo_staff` ทุกคน) · แถว: `id, doc_no, status, is_urgent, asset_code, device_name, request_kind, request_kind_note, repair_target, symptom, created_at, requester_full_name, department_name, has_dept_approved, has_it_mgr_approved, rework_round, rework_due_date, info_return_status, info_stage` · เรียงงานด่วน → วันกำหนดเสร็จของรอบแก้ไข → เวลาแจ้ง |
+| `app_itrp_list_it()` | — | เฉพาะทีม IT (`itwo_staff` ทุกคน) · แถว: `id, doc_no, status, is_urgent, asset_code, device_name, request_kind, request_kind_note, repair_target, symptom, created_at, requester_full_name, department_name, has_dept_approved, has_it_mgr_approved, rework_round, rework_due_date, info_return_status, info_stage, stage_since` (ใบ `in_progress` ไม่นับ event อนุมัติตามหลัง) · เรียงงานด่วน → วันกำหนดเสร็จของรอบแก้ไข → เวลาแจ้ง |
 | `app_itrp_get_detail(p_request_id)` | uuid | jsonb ดูหัวข้อ "get_detail" ด้านล่าง |
 | `app_itrp_get_doc_counter(p_year default null)` | — | jsonb `{year, last_seq, next_seq, next_doc_no, is_test}` (it_admin) |
 | `app_itrp_list_staff()` | — | แถว `employee_id, employee_no, full_name, department_name, is_it_admin, is_it_approver, is_active, is_it_viewer` (it_admin · อ่านจาก `itwo_staff` อย่างเดียว แท็บตั้งค่าแสดงพร้อมข้อความว่าแก้ที่ใบสั่งงาน IT) |
+
+**`stage_since` (timestamptz, คอลัมน์ท้ายสุดของ list ทั้งสามตัว · 30/11/2026)** = เวลาที่ใบมาถึงขั้นปัจจุบัน = `created_at` ของ event ล่าสุดในใบ (ไม่มี event = `created_at` ของใบ) · ทุก action ใน `itrp_events` เปลี่ยนสถานะหรือเปลี่ยนว่าใบรอใคร จึงนับทุกตัว (ข้อความถาม-ตอบ ไฟล์ และบันทึกการซ่อมอยู่ตารางอื่น ไม่นับ) · ข้อยกเว้นงานด่วนที่ IT เริ่มก่อนอนุมัติครบ: `list_pending_approvals` ไม่นับ `started`, `list_it` ไม่นับ `dept_approved`/`it_mgr_approved` ตอนใบ `in_progress` · หน้าแรกใช้นับ "ค้าง N วัน" (วันทำงาน) แทน `created_at` และถ้าแถวไม่มีคอลัมน์นี้ (ก่อน apply) ใช้ `created_at`
 
 "การ์ดสรุป N ยังไม่จบ" ให้คำนวณฝั่งหน้าเว็บจาก `list_mine` / `list_pending_approvals` / `list_it` เหมือนโมดูลใบสั่งงาน (ไม่มี RPC สรุปแยก) · `info_stage` = ขั้นของคำถามที่ค้าง (`dept` / `it_mgr` / `it`) เฉพาะใบ `need_info`
 

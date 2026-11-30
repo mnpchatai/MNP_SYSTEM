@@ -222,7 +222,7 @@ test("index.html loads office-home.js before app.js with the same cache token as
   assert.ok(position("modules/office-home.js") >= 0, "office-home.js is loaded");
   assert.ok(position("modules/office-home.js") < position("app.js"), "before app.js");
   assert.equal(new Set(scripts.map((script) => script.token)).size, 1, "one token for every script");
-  assert.equal(scripts[0].token, "20261130workdays");
+  assert.equal(scripts[0].token, "20261130stagesince");
 });
 
 test("each office module announces its home work under the same code as its card, and the department rule keeps the work-order module away from department ID", () => {
@@ -323,6 +323,40 @@ test("queueItem carries the working-day count; holidays that failed to load only
     globalThis.MNP_WORKING_TIME = saved;
   }
 });
+
+test("the waiting days count from the time the request reached the current step (stageSince), falling back to the filing time", () => {
+  // ใบ IT01-26/009: แจ้ง ศ. 27/11 09:59 · IT รับงาน จ. 30/11 11:12 (ไทย) → วันนี้ (จ. 30/11) งานของ IT ต้องเป็น "ถึงวันนี้" ไม่ใช่ค้างจาก ศ.
+  const task = { id: "a", href: "#/office", task: "ส่งงาน", docNo: "IT01-26/009", title: "t", typeCode: "X", typeName: "x", createdAt: "2026-11-27T02:59:00Z" };
+  const saved = globalThis.MNP_WORKING_TIME;
+  const realNow = Date.now;
+  try {
+    Date.now = () => Date.parse("2026-11-30T05:00:00Z"); // จันทร์ 30/11 12:00 ไทย
+    globalThis.MNP_WORKING_TIME = undefined;
+    assert.equal(rules.queueItem(task).waitingDays, 2, "from the filing day (Fri): Sat counts, Sun does not, Mon counts");
+    assert.equal(rules.queueItem({ ...task, stageSince: "2026-11-30T04:12:00Z" }).waitingDays, 0, "from the day IT took the work (today): arrived today");
+    assert.equal(rules.queueItem({ ...task, stageSince: "2026-11-28T03:00:00Z" }).waitingDays, 1, "reached the step on Saturday: Monday is one working day later");
+    assert.equal(rules.queueItem({ ...task, stageSince: null }).waitingDays, 2, "no stageSince (before the migration) = the filing time");
+    assert.equal(rules.queueItem({ ...task, stageSince: undefined }).waitingDays, 2);
+  } finally {
+    Date.now = realNow;
+    globalThis.MNP_WORKING_TIME = saved;
+  }
+});
+
+for (const name of Object.keys(SOURCES)) {
+  test(`${name}: every kind of task carries stage_since from the RPC row (stageSince is null before the column exists)`, () => {
+    const stage = "2026-11-30T04:12:00Z";
+    const result = build(name, {
+      role: { ...ROLE_EMP, is_dept_approver: true, is_it_admin: true },
+      approvals: [row(1, "pending_dept", { stage_since: stage })],
+      it: [row(2, "approved", { stage_since: stage }), row(3, "in_progress")],
+      mine: [row(4, "it_closed", { stage_since: stage }), row(5, "need_info"), row(6, "pending_dept", { stage_since: stage })],
+    });
+    assert.deepEqual(result.tasks.map((task) => [task.id, task.stageSince]), [["id-1", stage], ["id-2", stage], ["id-3", null], ["id-4", stage], ["id-5", null]]);
+    assert.equal(result.tasks[2].createdAt, "2026-11-23T01:00:00Z", "createdAt is still the filing time");
+    assert.equal(rules.queueItem(result.tasks[0]).waitingDays <= rules.queueItem({ ...result.tasks[0], stageSince: null }).waitingDays, true);
+  });
+}
 
 test("preloadHolidays never throws and does not wait longer than the timeout", async () => {
   await rules.preloadHolidays(undefined, {});
