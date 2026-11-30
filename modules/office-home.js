@@ -142,6 +142,52 @@
     return { tasks, mine, failed };
   }
 
+  // ---- "ค้าง N วัน" ของแถวงานสำนักงาน: นับเฉพาะวันทำงาน (ตามเวลาไทย) ----
+  // กติกาเจ้าของ 2026-11-30: ไม่นับวันอาทิตย์และวันหยุดบริษัท (company_holidays) · วันเสาร์เป็นวันทำงาน (ตรงกับ modules/working-time.js)
+  // ใบที่เข้ามาในวันหยุด ถือว่ามาถึงวันทำงานถัดไป (เข้าวันอาทิตย์ → วันจันทร์เห็น "ถึงวันนี้") · ใบที่เข้ามาวันเสาร์ → วันจันทร์ = ค้าง 1 วัน
+  // คำร้องของระบบเพื่อน (app.js) ยังนับตามปฏิทินด้วย MNP_HOME_QUEUE.waitingDays ไม่ใช้ตัวนี้
+  const DAY_MS = 86400000;
+  const BANGKOK_OFFSET_MS = 7 * 3600000; // Asia/Bangkok ไม่มีเวลาออมแสง
+  const HOLIDAY_LOAD_TIMEOUT_MS = 1500; // วันหยุดโหลดช้า = นับเฉพาะวันอาทิตย์ไปก่อน ไม่ให้หน้าแรกรอ
+  const bangkokDayIndex = (ms) => Math.floor((ms + BANGKOK_OFFSET_MS) / DAY_MS); // เลขวันนับจาก 1970-01-01 ตามเวลาไทย
+  const dayText = (dayIndex) => new Date(dayIndex * DAY_MS).toISOString().slice(0, 10);
+
+  // รับ Set / Array ของ "YYYY-MM-DD" (หรือแถว { holiday_date }) คืน Set · ค่าที่ผิดรูปข้ามเงียบ ๆ
+  function holidayDates(holidays) {
+    const set = new Set();
+    for (const item of holidays ?? []) {
+      const text = String(item && typeof item === "object" ? item.holiday_date ?? "" : item ?? "").slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(text)) set.add(text);
+    }
+    return set;
+  }
+
+  // จำนวนวันทำงานที่ผ่านไปตั้งแต่ createdAt ถึง now · ไม่มีเวลา/เวลาอนาคต = 0
+  function workingDaysWaited(createdAt, now = Date.now(), holidays = []) {
+    const createdMs = createdAt ? Date.parse(createdAt) : NaN;
+    if (!Number.isFinite(createdMs) || !Number.isFinite(now)) return 0;
+    const off = holidayDates(holidays);
+    const isOffDay = (dayIndex) => (dayIndex + 4) % 7 === 0 || off.has(dayText(dayIndex)); // (ดัชนีวัน + 4) % 7 = วันในสัปดาห์ (0 = อาทิตย์) เพราะ 1970-01-01 เป็นวันพฤหัส
+    const today = bangkokDayIndex(now);
+    let from = bangkokDayIndex(createdMs);
+    while (from < today && isOffDay(from)) from += 1; // เข้ามาในวันหยุด → นับจากวันทำงานถัดไป
+    let count = 0;
+    for (let day = from + 1; day <= today; day += 1) if (!isOffDay(day)) count += 1;
+    return count;
+  }
+
+  // โหลดวันหยุดบริษัทครั้งเดียวต่อการเปิดหน้า (loader ของ modules/working-time.js เก็บผลไว้ให้ workingTime.holidays()) · ไม่ throw · เกินเวลา = ไปต่อโดยไม่หักวันหยุด
+  async function preloadHolidays(workingTime, client, timeoutMs = HOLIDAY_LOAD_TIMEOUT_MS) {
+    if (typeof workingTime?.loadHolidays !== "function") return;
+    let timer;
+    try {
+      const timeout = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); });
+      await Promise.race([Promise.resolve().then(() => workingTime.loadHolidays(client)).catch(() => {}), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   // งานของคิว "ต้องจัดการ" ในรูปเดียวกับแถว NCR ของ homeQueueItems (kind "office" = ลิงก์ไปหน้าของใบอย่างเดียว ไม่มีแถบตัดสินใจ/คีย์ลัด A/R)
   function queueItem(task) {
     return {
@@ -154,6 +200,8 @@
       request: { request_no: task.docNo, title: task.title, request_type: { code: task.typeCode, name_th: task.typeName } },
       priority: task.urgent ? "urgent" : null,
       createdAt: task.createdAt,
+      // ค้างกี่วันนับเฉพาะวันทำงาน (ไม่รวมอาทิตย์/วันหยุดบริษัท) · app.js ใช้ค่านี้แทนการนับตามปฏิทิน
+      waitingDays: workingDaysWaited(task.createdAt, Date.now(), root.MNP_WORKING_TIME?.holidays?.()),
     };
   }
 
@@ -164,5 +212,5 @@
     return `<li><a class="home-mine-row" href="${escapeHtml(row.href)}"><span class="home-mine-head"><span class="queue-item-icon" data-module="${escapeHtml(requestPalette(row.typeCode))}" title="${escapeHtml(row.typeName)}" aria-hidden="true">${requestTypeIcon(row.typeCode)}</span><span class="request-no">${escapeHtml(row.docNo)}</span>${urgent}</span><strong>${escapeHtml(row.title)}</strong>${progressTracker(row.progressStatus, false, { stages: row.stages, label: row.label })}</a></li>`;
   }
 
-  root.MNP_OFFICE_HOME_RULES = Object.freeze({ LOAD_TIMEOUT_MS, PROGRESS_STAGES, progressStatusOf, itTaskLabel, build, collect, queueItem, mineRowHtml });
+  root.MNP_OFFICE_HOME_RULES = Object.freeze({ LOAD_TIMEOUT_MS, PROGRESS_STAGES, progressStatusOf, itTaskLabel, build, collect, queueItem, mineRowHtml, workingDaysWaited, preloadHolidays });
 })(typeof window !== "undefined" ? window : globalThis);
