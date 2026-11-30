@@ -371,6 +371,18 @@ test("home work: approvers get approvals (not the ones already asked), IT admins
   assert.equal(work.mine[0].href, "#/office?module=access-request&view=order&id=m3");
 });
 
+test("home work: every task carries stage_since from the RPC row (null before the column exists) next to the filing time", () => {
+  const stage = "2026-11-30T04:12:00Z";
+  const work = model.homeWork({
+    role: { is_dept_approver: true, is_it_admin: true },
+    approvals: [homeRow({ id: "a1", stage_since: stage })],
+    it: [homeRow({ id: "t1", status: "approved", stage_since: stage }), homeRow({ id: "t2", status: "approved" })],
+    mine: [homeRow({ id: "m1", status: "need_info", is_requester: true, info_return_status: "pending_dept", stage_since: stage })],
+  });
+  assert.deepEqual(work.tasks.map((task) => [task.id, task.stageSince]), [["a1", stage], ["t1", stage], ["t2", null], ["m1", stage]]);
+  assert.equal(work.tasks[0].createdAt, homeRow({}).created_at, "createdAt is still the filing time");
+});
+
 test("home work: an IT admin outside the register-admin list gets no apply task, and a plain employee gets only their own", () => {
   const it = [homeRow({ id: "t1", status: "in_progress" }), homeRow({ id: "t2", status: "approved" })];
   assert.deepEqual(model.homeWork({ role: { is_it_admin: true }, it }).tasks.map((task) => task.id), ["t2"]);

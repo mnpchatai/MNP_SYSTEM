@@ -112,10 +112,11 @@ migration: `supabase/migrations/20270107010000_itar_access_requests.sql` · ท�
 | RPC | คืน |
 |---|---|
 | `app_itar_get_detail(p_request_id)` | `{id, is_test, doc_no, doc_year, doc_seq, request_type, reason, status, info_return_status, created_at, requester_id, department_id, requester{employee_no,full_name}, department{code,name_th}, subject{employee_id, employee_no, user_id, name_th, name_en, department_code, division, has_account}, items[], subject_rights|null, applied_summary|null, events[{id,action,reason,created_at,actor_employee_no,actor_full_name}], attachments[], paper_attachments[], comments[{id,kind,stage,body,reply_to,created_at,author_*,attachments[]}], info_pending|null, approvals{dept,it_mgr}, started, applied, acknowledged{by,at,reason,method}, policy, allowed_actions[]}` |
-| `app_itar_list_mine()` | ใบที่เป็นผู้ยื่นหรือผู้รับสิทธิ์: `id, doc_no, status, request_type, subject_name, department_name, requester_name, created_at, item_count, info_return_status, info_stage, is_requester, needs_my_ack` |
-| `app_itar_list_pending_approvals()` | ใบที่รอตัวเองพิจารณา (รวม `need_info`) + `pending_step` (`dept`/`it_mgr`) |
+| `app_itar_list_mine()` | ใบที่เป็นผู้ยื่นหรือผู้รับสิทธิ์: `id, doc_no, status, request_type, subject_name, department_name, requester_name, created_at, item_count, info_return_status, info_stage, is_requester, needs_my_ack, stage_since` |
+| `app_itar_list_pending_approvals()` | ใบที่รอตัวเองพิจารณา (รวม `need_info`) + `pending_step` (`dept`/`it_mgr`) + `stage_since` |
 | `app_itar_pending_count()` | จำนวนใบที่รอตัวเองกดอนุมัติ (ป้ายตัวเลข) |
-| `app_itar_list_it()` | ทุกใบในโหมด (ทีมใน `itwo_staff` รวมหัวหน้า IT) · ใบที่รอ IT ลงมือขึ้นก่อน · + `has_dept_approved`, `has_it_mgr_approved` |
+| `app_itar_list_it()` | ทุกใบในโหมด (ทีมใน `itwo_staff` รวมหัวหน้า IT) · ใบที่รอ IT ลงมือขึ้นก่อน · + `has_dept_approved`, `has_it_mgr_approved`, `stage_since` |
+| `stage_since` (timestamptz, คอลัมน์ท้ายสุดของ list ทั้งสามตัว · 30/11/2026) | เวลาที่ใบมาถึงขั้นปัจจุบัน = `created_at` ของ event ล่าสุดใน `itar_events` (ไม่มี event = `created_at` ของใบ) · ทุก action ใน `itar_events` เปลี่ยนสถานะหรือเปลี่ยนว่าใบรอใคร จึงนับทุกตัว (ข้อความถาม-ตอบ ไฟล์ ผลต่อรายการอยู่ตารางอื่น ไม่นับ) · หน้าแรกใช้นับ "ค้าง N วัน" (วันทำงาน) แทน `created_at` · ถ้าแถวไม่มีคอลัมน์นี้ (ก่อน apply) ใช้ `created_at` |
 | `app_itar_get_doc_counter(p_year=null)` / `app_itar_set_next_doc_seq(p_next, p_year=null)` | ผู้ดูแลงาน IT · เลขถัดไปเดินหน้าอย่างเดียว · ปีนี้หรือปีหน้า · ลง `itar_admin_log` |
 | `app_itar_list_staff()` | ผู้ดูแลงาน IT · `employee_id, employee_no, full_name, department_name, is_it_admin, is_it_approver, is_it_viewer, is_itas_admin, is_active` (อ่านอย่างเดียวจาก `itwo_staff`) |
 

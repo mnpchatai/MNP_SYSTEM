@@ -116,7 +116,9 @@ test("the progress bar goes: report → department manager → IT approver → I
 test("a task becomes a queue row the same shape as the NCR row, link only (kind office), urgent first", () => {
   const task = { id: "id-1", docNo: "IT06-26/080", typeCode: "IT_WORK_ORDER", typeName: "ใบสั่งงาน IT", title: "ออกแบบกล่อง", task: "รออนุมัติ", href: "#/office?module=work-order&view=order&id=id-1", urgent: true, createdAt: "2026-11-27T01:00:00Z", meta: "สมหญิง · การตลาด" };
   const item = rules.queueItem(task);
-  assert.deepEqual({ ...item, request: { ...item.request, request_type: { ...item.request.request_type } } }, {
+  const { waitingDays, ...shape } = item; // waitingDays ขึ้นกับเวลาปัจจุบัน ทดสอบแยกด้านล่าง
+  assert.equal(Number.isInteger(waitingDays) && waitingDays >= 0, true);
+  assert.deepEqual({ ...shape, request: { ...item.request, request_type: { ...item.request.request_type } } }, {
     kind: "office", id: "id-1", href: task.href, task: "รออนุมัติ", flag: "ด่วน", meta: "สมหญิง · การตลาด",
     request: { request_no: "IT06-26/080", title: "ออกแบบกล่อง", request_type: { code: "IT_WORK_ORDER", name_th: "ใบสั่งงาน IT" } },
     priority: "urgent", createdAt: "2026-11-27T01:00:00Z",
@@ -220,7 +222,7 @@ test("index.html loads office-home.js before app.js with the same cache token as
   assert.ok(position("modules/office-home.js") >= 0, "office-home.js is loaded");
   assert.ok(position("modules/office-home.js") < position("app.js"), "before app.js");
   assert.equal(new Set(scripts.map((script) => script.token)).size, 1, "one token for every script");
-  assert.equal(scripts[0].token, "20261128rollup1");
+  assert.equal(scripts[0].token, "20261130rollup1");
 });
 
 test("each office module announces its home work under the same code as its card, and the department rule keeps the work-order module away from department ID", () => {
@@ -253,4 +255,124 @@ test("if office-home.js fails to load, the home page and the next-item panel ski
     run({}, () => true, {}).then((result) => assert.deepEqual(result, { tasks: [], mine: [], failed: [] })),
     run({ MNP_OFFICE_HOME_RULES: {} }, () => true, {}).then((result) => assert.deepEqual(result, { tasks: [], mine: [], failed: [] })),
   ]);
+});
+
+// ---- "ค้าง N วัน" นับเฉพาะวันทำงาน (ไม่รวมอาทิตย์/วันหยุดบริษัท) ตามเวลาไทย ----
+// 2026-11-28 = เสาร์, 29 = อาทิตย์, 30 = จันทร์, 12-01 = อังคาร
+const waited = (created, now, holidays) => rules.workingDaysWaited(created, Date.parse(now), holidays);
+
+test("working days waited: arrived Saturday, Monday = 1 (Sunday is skipped)", () => {
+  assert.equal(waited("2026-11-28T03:00:00Z", "2026-11-30T03:00:00Z"), 1);
+  assert.equal(waited("2026-11-28T03:00:00Z", "2026-12-01T03:00:00Z"), 2);
+});
+
+test("working days waited: arrived today = 0, a plain weekday gap counts calendar days", () => {
+  assert.equal(waited("2026-11-30T01:00:00Z", "2026-11-30T10:00:00Z"), 0);
+  assert.equal(waited("2026-11-24T01:00:00Z", "2026-11-26T01:00:00Z"), 2); // อังคาร → พฤหัส
+});
+
+test("working days waited: a whole Sunday-spanning week skips one day, arriving on Sunday counts from Monday", () => {
+  assert.equal(waited("2026-11-23T03:00:00Z", "2026-11-30T03:00:00Z"), 6); // จันทร์ → จันทร์ถัดไป 7 วันปฏิทิน ไม่นับอาทิตย์
+  assert.equal(waited("2026-11-29T03:00:00Z", "2026-11-30T03:00:00Z"), 0, "arrived Sunday, Monday = reached today");
+  assert.equal(waited("2026-11-29T03:00:00Z", "2026-12-01T03:00:00Z"), 1);
+  assert.equal(waited("2026-11-27T03:00:00Z", "2026-11-29T03:00:00Z"), 1, "today is Sunday: only Saturday passed");
+});
+
+test("working days waited: company holidays are skipped (array of dates, rows, or a Set)", () => {
+  // หยุด 2026-12-01 (อังคาร): เสาร์ → พุธ = จันทร์ + พุธ = 2 (ไม่นับอาทิตย์ ไม่นับอังคาร)
+  assert.equal(waited("2026-11-28T03:00:00Z", "2026-12-02T03:00:00Z", ["2026-12-01"]), 2);
+  assert.equal(waited("2026-11-28T03:00:00Z", "2026-12-02T03:00:00Z", [{ holiday_date: "2026-12-01" }]), 2);
+  assert.equal(waited("2026-11-28T03:00:00Z", "2026-12-02T03:00:00Z", new Set(["2026-12-01"])), 2);
+  assert.equal(waited("2026-11-28T03:00:00Z", "2026-12-02T03:00:00Z"), 3, "without the holiday list only Sunday is skipped");
+  // เข้ามาวันหยุดบริษัท (จันทร์ 11-30) แล้ววันอังคารยังเป็นวันหยุดอีกวัน → นับจากพุธ
+  assert.equal(waited("2026-11-30T03:00:00Z", "2026-12-02T03:00:00Z", ["2026-11-30", "2026-12-01"]), 0);
+  assert.equal(waited("2026-11-30T03:00:00Z", "2026-12-03T03:00:00Z", ["2026-11-30", "2026-12-01"]), 1);
+});
+
+test("working days waited: the day changes at Bangkok midnight, not UTC midnight", () => {
+  // 2026-11-30 16:59Z = จันทร์ 23:59 ไทย · 17:01Z = อังคาร 00:01 ไทย
+  assert.equal(waited("2026-11-30T01:00:00Z", "2026-11-30T16:59:00Z"), 0);
+  assert.equal(waited("2026-11-30T01:00:00Z", "2026-11-30T17:01:00Z"), 1);
+  // เสาร์ 23:30 ไทย (16:30Z) → จันทร์ 00:10 ไทย (อาทิตย์ 17:10Z) = ค้าง 1 วัน
+  assert.equal(waited("2026-11-28T16:30:00Z", "2026-11-29T17:10:00Z"), 1);
+  // เสาร์ 06:00Z (13:00 ไทย) → อาทิตย์ 17:30Z = จันทร์ 00:30 ไทย: ผ่านเที่ยงคืนไทยแล้วจึงนับ 1 (ถ้านับแบบ UTC จะยังเป็น 0)
+  assert.equal(waited("2026-11-28T06:00:00Z", "2026-11-29T17:30:00Z"), 1);
+});
+
+test("working days waited: missing/invalid/future times give 0", () => {
+  assert.equal(waited(null, "2026-11-30T03:00:00Z"), 0);
+  assert.equal(waited("ไม่ใช่วันที่", "2026-11-30T03:00:00Z"), 0);
+  assert.equal(waited("2026-12-05T03:00:00Z", "2026-11-30T03:00:00Z"), 0);
+  assert.equal(waited("2026-11-28T03:00:00Z", "2026-12-02T03:00:00Z", ["ผิดรูป", null, 5, { holiday_date: "x" }]), 3, "malformed holiday entries are ignored");
+});
+
+test("queueItem carries the working-day count; holidays that failed to load only skip Sundays", () => {
+  const task = { id: "a", href: "#/office", task: "รออนุมัติ", docNo: "IT06-26/001", title: "t", typeCode: "X", typeName: "x", createdAt: "2026-11-01T03:00:00Z" };
+  const saved = globalThis.MNP_WORKING_TIME;
+  const realNow = Date.now;
+  try {
+    Date.now = () => Date.parse("2026-11-30T03:00:00Z"); // จันทร์ · ใบเข้ามาอาทิตย์ 11-01 → นับจากจันทร์ 11-02
+    globalThis.MNP_WORKING_TIME = undefined; // โหลดวันหยุดไม่ได้
+    const without = rules.queueItem(task).waitingDays;
+    assert.equal(without, 24, "28 calendar days minus the 4 Sundays passed (8, 15, 22, 29), counted from the Monday after Sunday 11-01");
+    globalThis.MNP_WORKING_TIME = { holidays: () => new Set(["2026-11-10"]) };
+    assert.equal(rules.queueItem(task).waitingDays, without - 1, "a holiday on a counted weekday = one day fewer");
+    assert.equal(rules.queueItem({ ...task, createdAt: null }).waitingDays, 0);
+  } finally {
+    Date.now = realNow;
+    globalThis.MNP_WORKING_TIME = saved;
+  }
+});
+
+test("the waiting days count from the time the request reached the current step (stageSince), falling back to the filing time", () => {
+  // ใบ IT01-26/009: แจ้ง ศ. 27/11 09:59 · IT รับงาน จ. 30/11 11:12 (ไทย) → วันนี้ (จ. 30/11) งานของ IT ต้องเป็น "ถึงวันนี้" ไม่ใช่ค้างจาก ศ.
+  const task = { id: "a", href: "#/office", task: "ส่งงาน", docNo: "IT01-26/009", title: "t", typeCode: "X", typeName: "x", createdAt: "2026-11-27T02:59:00Z" };
+  const saved = globalThis.MNP_WORKING_TIME;
+  const realNow = Date.now;
+  try {
+    Date.now = () => Date.parse("2026-11-30T05:00:00Z"); // จันทร์ 30/11 12:00 ไทย
+    globalThis.MNP_WORKING_TIME = undefined;
+    assert.equal(rules.queueItem(task).waitingDays, 2, "from the filing day (Fri): Sat counts, Sun does not, Mon counts");
+    assert.equal(rules.queueItem({ ...task, stageSince: "2026-11-30T04:12:00Z" }).waitingDays, 0, "from the day IT took the work (today): arrived today");
+    assert.equal(rules.queueItem({ ...task, stageSince: "2026-11-28T03:00:00Z" }).waitingDays, 1, "reached the step on Saturday: Monday is one working day later");
+    assert.equal(rules.queueItem({ ...task, stageSince: null }).waitingDays, 2, "no stageSince (before the migration) = the filing time");
+    assert.equal(rules.queueItem({ ...task, stageSince: undefined }).waitingDays, 2);
+  } finally {
+    Date.now = realNow;
+    globalThis.MNP_WORKING_TIME = saved;
+  }
+});
+
+for (const name of Object.keys(SOURCES)) {
+  test(`${name}: every kind of task carries stage_since from the RPC row (stageSince is null before the column exists)`, () => {
+    const stage = "2026-11-30T04:12:00Z";
+    const result = build(name, {
+      role: { ...ROLE_EMP, is_dept_approver: true, is_it_admin: true },
+      approvals: [row(1, "pending_dept", { stage_since: stage })],
+      it: [row(2, "approved", { stage_since: stage }), row(3, "in_progress")],
+      mine: [row(4, "it_closed", { stage_since: stage }), row(5, "need_info"), row(6, "pending_dept", { stage_since: stage })],
+    });
+    assert.deepEqual(result.tasks.map((task) => [task.id, task.stageSince]), [["id-1", stage], ["id-2", stage], ["id-3", null], ["id-4", stage], ["id-5", null]]);
+    assert.equal(result.tasks[2].createdAt, "2026-11-23T01:00:00Z", "createdAt is still the filing time");
+    assert.equal(rules.queueItem(result.tasks[0]).waitingDays <= rules.queueItem({ ...result.tasks[0], stageSince: null }).waitingDays, true);
+  });
+}
+
+test("preloadHolidays never throws and does not wait longer than the timeout", async () => {
+  await rules.preloadHolidays(undefined, {});
+  await rules.preloadHolidays({}, {});
+  await rules.preloadHolidays({ loadHolidays: () => Promise.reject(new Error("rls")) }, {});
+  await rules.preloadHolidays({ loadHolidays: () => { throw new Error("sync"); } }, {});
+  const started = Date.now();
+  await rules.preloadHolidays({ loadHolidays: () => new Promise(() => {}) }, {}, 50);
+  assert.ok(Date.now() - started < 1000, "a hung load is abandoned");
+  let seen = null;
+  await rules.preloadHolidays({ loadHolidays: (client) => { seen = client; return Promise.resolve(); } }, "client");
+  assert.equal(seen, "client");
+});
+
+test("app.js uses the office waitingDays when present and loads holidays alongside the office work", () => {
+  const app = read("app.js");
+  assert.ok(app.includes("rules.waitingLabel(item.waitingDays ?? rules.waitingDays(item.createdAt))"));
+  assert.ok(app.includes("rules.preloadHolidays?.(window.MNP_WORKING_TIME, sb)"));
 });
