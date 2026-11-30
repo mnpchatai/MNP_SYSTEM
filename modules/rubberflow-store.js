@@ -48,10 +48,9 @@
     curer: { label: "พนักงานอบยาง", modules: Object.freeze(["dashboard", "curing", "wip", "molds"]) },
     finisher: { label: "พนักงานตกแต่ง/บรรจุ", modules: Object.freeze(["dashboard", "finishing", "wip", "warehouse"]) },
     qc: { label: "วิศวกรควบคุมคุณภาพ", modules: Object.freeze(["dashboard", "recipes", "warehouse", "molds", "wip"]) },
-    // บัญชีทดสอบของโหมดฐานข้อมูล (personaUser): พนักงานแผนก RB ทำงานสายผลิตทั้งสาย รวมรับมอบ WIP ระหว่างสถานี (20261204010000) · แผนก SR (คลังยางเส้นยาว) และแผนกอื่นดูได้อย่างเดียว
+    // บัญชีทดสอบของโหมดฐานข้อมูล (personaUser): พนักงานแผนก RB ทำงานสายผลิตทั้งสาย รวมรับมอบ WIP ระหว่างสถานี (20261204010000) · แผนกอื่นดูได้อย่างเดียว
+    // แผนก SR / WH เปิดหน้า RubberFlow ไม่ได้ในโหมดฐานข้อมูล (canOpenRubberFlowPage = RB · PP · ผู้จัดการ) จึงไม่มีบทบาทเมนูของตัวเองแล้ว (เดิม sr / warehouse) · ทำงานที่โมดูล SR / WH
     rb: { label: "พนักงานแผนก RB", modules: Object.freeze(["dashboard", "orders", "recipes", "requisition", "mixing", "extrusion", "curing", "finishing", "wip", "ncr", "warehouse", "molds"]) },
-    sr: { label: "คลังยางเส้นยาว (SR) ดูอย่างเดียว", modules: Object.freeze(["dashboard", "wip", "warehouse"]) },
-    warehouse: { label: "พนักงานคลังสินค้า (WH)", modules: Object.freeze(["dashboard", "warehouse", "wip"]) },
     viewer: { label: "ดูข้อมูลอย่างเดียว", modules: Object.freeze(["dashboard", "orders", "recipes", "wip", "warehouse"]) },
   });
 
@@ -85,6 +84,7 @@
     holdMaterial: Object.freeze(["admin", "manager", "qc"]), // กักกันล็อตวัตถุดิบ
     skipRest: Object.freeze(["admin", "manager", "qc"]), // ข้ามเวลาบ่ม (พร้อมเหตุผล): ผู้จัดการ / QC แทนหัวหน้า RB และ QA ของโหมดฐานข้อมูล
     returnRequisition: Object.freeze(["admin", "manager", "store"]), // รับเคมีที่เบิกไปแล้วคืนเข้าล็อตเดิม (WO ถูกยกเลิก): เจ้าหน้าที่คลัง
+    fixRecord: Object.freeze(["admin", "manager"]), // แก้ไข / ยกเลิกล็อต ใบส่งมอบ ใบเบิกที่บันทึกแล้ว (โหมดสาธิต: ผู้จัดการแทนหัวหน้า RB)
   });
   const DB_CAN = Object.freeze({
     approveRecipe: (user) => Boolean(user.rbHead),
@@ -118,11 +118,13 @@
     requestChem: (user) => Boolean(isChemPlanner(user) || user.rb), // ขอเบิกเคมีจาก ST · ยกเลิกใบที่ยังไม่จ่าย · คืนเคมีให้ ST · คืนใบเบิกคลัง RB ของ WO ที่ยกเลิก: แผนก RB หรือฝ่ายวางแผนคลังเคมี
     issueChem: (user) => Boolean(user.st || user.role === "admin"), // จ่ายเคมีตามใบขอเบิก · ปิดยอดที่เหลือ · รับคืนทั้งใบ · ปฏิเสธใบคืน
     countRb: (user) => Boolean(isChemPlanner(user) || isRbCountHead(user)), // นับ / ปรับยอดคลัง RB: ผู้จัดการแผนก RB หรือฝ่ายวางแผนคลังเคมี (พนักงาน RB และผู้จัดการแผนกอื่นนับไม่ได้)
+    // แก้ไข / ยกเลิกรายการที่บันทึกแล้ว (batch 1): หัวหน้า RB เท่านั้น (rbHead = private.rf_is_rb_head ตัวเดียวกับอนุมัติสูตรและข้ามเวลาบ่ม) · ไม่ใช่ "ของตัวเองวันเดียวกัน"
+    fixRecord: (user) => Boolean(user.rbHead),
   });
 
   // ปุ่ม/ฟอร์มของคำสั่งแต่ละตัวต้องมีสิทธิ์ข้อใด (module-rubberflow.js ซ่อนปุ่ม/ปิดฟอร์มที่ไม่ใช่สิทธิ์ของบัญชี · ฐานข้อมูลตัดสินจริงอีกครั้ง) · คำสั่งที่ไม่อยู่ในตารางนี้ไม่ถูกจำกัดที่หน้าจอ
   const ACTION_RIGHT = Object.freeze({
-    receiveMaterial: "receiveMaterial", setMaterialLotStatus: "holdMaterial", createRequisition: "requisition", weighLine: "requisition", issueRequisition: "requisition",
+    receiveMaterial: "receiveMaterial", setMaterialLotStatus: "holdMaterial", createRequisition: "requisition", issueRequisition: "requisition",
     recordMixing: "station", endRest: "skipRest", returnRequisition: "returnRequisition", recordExtrusion: "station", recordCuring: "station", recordFinishing: "station", cleanMold: "station",
     createTransfer: "sendTransfer", receiveTransfer: "receiveTransfer", shipBoxes: "shipBoxes", addQcRecord: "qcDecision", createNcr: "qcDecision", closeNcr: "qcDecision",
     receiveBoxes: "receiveBoxes", reverseBoxReceipt: "reverseBoxes", reverseBoxShip: "reverseBoxes",
@@ -131,14 +133,17 @@
     saveMaterial: "editMaster", createRecipe: "editMaster", saveRecipe: "editMaster", approveRecipe: "approveRecipe", createOrder: "createOrder",
     requestChemicals: "requestChem", cancelChemicalRequest: "requestChem", returnChemicals: "requestChem",
     issueChemicals: "issueChem", closeChemicalRequest: "issueChem", receiveChemicalReturn: "issueChem", rejectChemicalReturn: "issueChem", countRbStock: "countRb",
+    correctLot: "fixRecord", cancelLot: "fixRecord", correctTransfer: "fixRecord", cancelTransfer: "fixRecord", cancelRequisition: "fixRecord",
   });
   // dialog ที่เปิดจากปุ่ม → คำสั่งที่ dialog นั้นส่ง
   const DIALOG_ACTION = Object.freeze({
     receiveMaterial: "receiveMaterial", createRequisition: "createRequisition", transfer: "createTransfer", receive: "receiveTransfer", qcRecord: "addQcRecord", ncr: "createNcr",
     purchase: "createPurchaseOrder", receivePurchase: "receivePurchaseLine", closePurchase: "closePurchaseLine", skipRest: "endRest", returnRequisition: "returnRequisition",
-    moldEdit: "saveMold", materialEdit: "saveMaterial", createOrder: "createOrder", recipeEdit: "saveRecipe", recipeStandards: "saveRecipe", recipeNew: "createRecipe",
+    moldEdit: "saveMold", materialEdit: "saveMaterial", createOrder: "createOrder", recipeEdit: "saveRecipe", recipeStandards: "saveRecipe",
     // คลังเคมี ST / RB (20261220010000): ขอเบิก คืน นับ (หน้าคลังเคมี RB) · จ่าย ปิดยอด ไม่รับคืน (โมดูล ST #/st)
     chemRequest: "requestChemicals", chemReturn: "returnChemicals", rbCount: "countRbStock", chemIssue: "issueChemicals", chemClose: "closeChemicalRequest", chemReject: "rejectChemicalReturn",
+    // แก้ไข / ยกเลิกรายการที่บันทึกแล้ว (หัวหน้า RB · batch 1)
+    lotFix: "correctLot", lotCancel: "cancelLot", transferFix: "correctTransfer", transferCancel: "cancelTransfer", requisitionCancel: "cancelRequisition",
   });
   const rightForAction = (name) => ACTION_RIGHT[name] ?? null;
   // คืนใบเบิกของ WO ที่ยกเลิก: สิทธิ์ขึ้นกับคลังของใบ (20261220010000) · ใบคลัง RB = ฝ่ายวางแผนคลังเคมี / RB (requestChem) · ใบเดิมคลัง ST = ST / admin (returnRequisition)
@@ -259,6 +264,13 @@
     return { records: [...byKey.entries()].sort((a, b) => compareKey(a[0], b[0])).map(([, record]) => record), changed };
   }
 
+  // RF_USED_DOWNSTREAM <kind>:<เลขที่> (batch 1) → ข้อความที่บอกว่ารายการใดใช้อยู่และต้องยกเลิกอะไรก่อน (ข้อความชุดเดียวกับ rules.downstreamText)
+  const DOWNSTREAM = /RF_USED_DOWNSTREAM\s+(transfer|lot|sr|wh):([A-Za-z0-9._-]+)/;
+  function downstreamMessage(haystack) {
+    const match = DOWNSTREAM.exec(haystack);
+    const text = match ? root.MNP_RUBBERFLOW_RULES?.downstreamText?.(match[1], match[2]) : null;
+    return text || "ทำรายการไม่ได้ เพราะมีรายการปลายทางใช้รายการนี้อยู่ ให้ยกเลิกรายการปลายทางก่อน";
+  }
   // ข้อผิดพลาดของ RPC RubberFlow → ข้อความไทยสั้นๆ (ไม่แสดงข้อความดิบของฐานข้อมูล) · code ของ Error คือรหัสที่ฐานข้อมูลส่งมา
   function mapRemoteError(error, fallback = "บันทึกข้อมูล RubberFlow ไม่สำเร็จ ลองใหม่อีกครั้ง") {
     const haystack = `${error?.code ?? ""} ${error?.message ?? ""} ${error?.details ?? ""} ${typeof error === "string" ? error : ""}`;
@@ -294,11 +306,15 @@
       RF_REVISION_ORDER: "ฉบับแก้ไขของสูตรต้องเรียงต่อจากล่าสุดทีละ 1 ระบบโหลดข้อมูลล่าสุดให้แล้ว กรุณาออกฉบับแก้ไขใหม่อีกครั้ง",
       NOT_AUTHORIZED: "ล้างข้อมูล RubberFlow ทดสอบได้เฉพาะผู้ดูแลระบบในโหมดทดสอบ",
       SANDBOX_NOT_ACTIVE: "ต้องเข้าโหมดทดสอบ (เลือกบัญชีทดสอบ) ก่อนจึงล้างข้อมูล RubberFlow ทดสอบได้",
+      RF_INVALID_CORRECTION: "ข้อมูลการแก้ไขไม่ถูกต้อง (ต้องมีเหตุผล 3-300 ตัวอักษร และต้องมีค่าที่เปลี่ยนจริง)",
+      RF_BELOW_USED: "ปริมาณใหม่ต่ำกว่าที่ส่งต่อหรือใช้ไปแล้ว ให้ยกเลิกรายการปลายทางก่อน",
+      RF_USED_DOWNSTREAM: downstreamMessage(haystack),
     }[code] ?? (code.startsWith("RF_INVALID") || code.startsWith("BOM_") ? `ข้อมูลไม่ผ่านการตรวจของฐานข้อมูล (${code})` : fallback);
     return Object.assign(new Error(message), { code });
   }
   // การชน: ระเบียนที่แตะถูกผู้อื่นแก้ไปก่อน · เวอร์ชันฐานไม่ตรงฐานข้อมูล · เลขซ้ำ · สถานะเปลี่ยนไปแล้ว · งาน BOM ที่ผูกเปลี่ยนไป → ตามทันฐานข้อมูลก่อนให้ผู้ใช้ทำรายการใหม่
-  const CONFLICT_CODES = Object.freeze(["RF_STALE", "RF_INVALID_PAYLOAD", "RF_CONFLICT", "RF_INVALID_TRANSITION", "RF_INVALID_SOURCE_JOB", "RF_REVISION_ORDER", "RF_RESET", "RF_INSUFFICIENT_STOCK", "RF_LOT_UNAVAILABLE"]);
+  // RF_USED_DOWNSTREAM / RF_BELOW_USED (batch 1): ปลายทางที่หน้าจอยังไม่เห็นอาจเพิ่งถูกผู้อื่นบันทึก จึงตามทันเหมือนการชน · RF_INVALID_CORRECTION = ข้อมูลที่ส่งผิดเอง ไม่ใช่การชน
+  const CONFLICT_CODES = Object.freeze(["RF_STALE", "RF_INVALID_PAYLOAD", "RF_CONFLICT", "RF_INVALID_TRANSITION", "RF_INVALID_SOURCE_JOB", "RF_REVISION_ORDER", "RF_RESET", "RF_INSUFFICIENT_STOCK", "RF_LOT_UNAVAILABLE", "RF_USED_DOWNSTREAM", "RF_BELOW_USED"]);
 
   // พนักงานที่ล็อกอิน (state.employee ของ app.js: บัญชีทดสอบในโหมดทดสอบ หรือพนักงานจริง) → ผู้ใช้ของ RubberFlow
   // planner = กลุ่มวางแผน (admin · ผู้ช่วยผู้จัดการโรงงานขึ้นไป · ผู้จัดการแผนกในสายผลิต · แผนก PP ตรงกับ private.bom_can_edit) ทำได้ทุกอย่างของข้อมูลหลัก · rb = สมาชิกแผนก RB ทุกตำแหน่ง · rbHead = หัวหน้า RB ขึ้นไป (อนุมัติสูตร ปล่อยผลิต)
@@ -309,7 +325,7 @@
   const PRODUCTION_DEPTS = Object.freeze(["RB", "GR", "PT", "BG", "PK", "ST", "WH", "QA", "SR"]);
   const RB_HEAD_DEPT_ROLE_CODES = Object.freeze(["department_manager", "assistant_department_manager"]);
   const RB_HEAD_ANY_ROLE_CODES = Object.freeze(["assistant_factory_manager", "factory_manager", "general_manager", "admin"]);
-  const DEPT_ROLES = Object.freeze({ PP: "planner", RB: "rb", ST: "store", QA: "qc", SR: "sr", WH: "warehouse" });
+  const DEPT_ROLES = Object.freeze({ PP: "planner", RB: "rb", ST: "store", QA: "qc" });
   function personaUser(employee) {
     if (!employee) return null;
     const roleCode = String(employee.role?.code ?? employee.role_code ?? "");
@@ -375,7 +391,12 @@
   const AUDIT_FRESH_MS = 3000;
 
   // shouldHold() = หน้ามีฟอร์มที่แก้ค้าง/เปิด dialog อยู่ (หน้าส่งมา): ระหว่างนั้นข้อมูลของผู้อื่นที่มากับ catchUp หรือคำตอบของการบันทึกห้ามรวมเข้า data และห้ามขยับเวอร์ชันฐาน
-  function createRemoteStore({ actions, now, remote, persona, idSuffix, shouldHold: pageHolds = () => false, salesStopped = () => false }) {
+  // เครื่องหมายคำสั่งแก้ไข / ยกเลิก (batch 1) ส่งไปกับแถวหลักครั้งเดียว: หลังคิดส่วนต่างแล้วลบออกจากข้อมูลบนจอ ไม่ให้ติดไปกับคำสั่งถัดไป (ฐานข้อมูลปฏิเสธเครื่องหมายของคำสั่งอื่น)
+  const FIX_MARKERS = Object.freeze(["correction", "cancel"]);
+  function stripMarkers(data) {
+    for (const list of ["lots", "transfers", "requisitions"]) for (const row of data?.[list] ?? []) for (const key of FIX_MARKERS) if (row && Object.hasOwn(row, key)) delete row[key];
+  }
+  function createRemoteStore({ actions, now, remote, persona, idSuffix, shouldHold: pageHolds = () => false, salesStopped = () => false, rodLotStatus = () => null }) {
     const shouldHold = () => { try { return Boolean(pageHolds()); } catch { return false; } };
     let snapshot = null; // ข้อมูลชุดล่าสุดจากฐานข้อมูล (null = ยังไม่โหลด)
     let data = null; // ข้อมูลที่หน้าใช้: ตามฐานข้อมูล + ที่เพิ่งแก้และรอบบันทึก · users / audit ว่างเสมอ · counters ว่าง (เลขเอกสารออกจากข้อมูลที่มี)
@@ -524,11 +545,12 @@
       draft.audit = []; // action เขียนบันทึกการใช้งานลงร่างนี้ แล้วส่งไปกับการบันทึก (ฐานข้อมูลเก็บ)
       let result;
       try {
-        result = action(draft, payload ?? {}, { now: now(), user, idSuffix, remote: true, salesStopped });
+        result = action(draft, payload ?? {}, { now: now(), user, idSuffix, remote: true, salesStopped, rodLotStatus });
       } catch (error) {
         return { ok: false, error };
       }
       const changes = diffMaster(before, draft);
+      stripMarkers(draft);
       const auditEntries = auditPayload(draft.audit);
       draft.audit = [];
       draft.counters = {};
@@ -637,8 +659,9 @@
   // ไม่ส่ง remote = ทั้งชุดอยู่ใน localStorage เหมือนเดิม (ชุดสาธิต + บทบาทสาธิต) · persona() = ผู้ใช้ปัจจุบันของโหมดฐานข้อมูล
   // storage: { getItem, setItem, removeItem } · seed: buildSeed() · actions: ตาราง action · now: () => ms
   // salesStopped(wo) = WO ที่ยกเลิกพร้อมใบที่ฝ่ายวางแผนเลือกหยุดหลังฝ่ายขายยกเลิกกลางทาง (ตรวจจากข้อมูล BOM ที่โหลดอยู่ · 20261227010000): ยังบันทึกล็อตตกแต่งได้
-  function createStore({ storage = null, seed, actions, now = () => Date.now(), remote = null, persona = () => null, idSuffix, shouldHold, salesStopped } = {}) {
-    if (remote) return createRemoteStore({ actions, now, remote, persona, idSuffix, shouldHold, salesStopped });
+  // rodLotStatus(เลขล็อตตกแต่ง) = สถานะล็อตแท่งในคลังยางเส้นยาว (SR) จากข้อมูล BOM ที่โหลดอยู่ (null = ไม่รู้ ให้ฐานข้อมูลตัดสิน) ใช้ตรวจก่อนแก้ / ยกเลิกล็อตตกแต่ง
+  function createStore({ storage = null, seed, actions, now = () => Date.now(), remote = null, persona = () => null, idSuffix, shouldHold, salesStopped, rodLotStatus } = {}) {
+    if (remote) return createRemoteStore({ actions, now, remote, persona, idSuffix, shouldHold, salesStopped, rodLotStatus });
     let data = null;
     let userId = null;
     let loaded = false;

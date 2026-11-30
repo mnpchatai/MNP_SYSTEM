@@ -492,26 +492,8 @@
     return id;
   }
 
-  // ใบเก่าที่ค้างชั่งทีละบรรทัด (ข้อมูลก่อนมีการจ่ายทันที): ยังชั่งต่อได้ครบเหมือนเดิม
-  function weighLine(d, { reqId, index, actualKg }, ctx) {
-    needRight(ctx, "requisition");
-    const { weighTolerance } = rules();
-    const requisition = find(d.requisitions, reqId, "ใบเบิก");
-    if (requisition.status !== "weighing") fail("ใบเบิกนี้ชั่งครบแล้ว");
-    const line = requisition.lines[index] || fail("ไม่พบรายการชั่ง");
-    const kg = num(actualKg, "น้ำหนักที่ชั่งได้");
-    const tol = weighTolerance(line.targetKg);
-    if (Math.abs(kg - line.targetKg) > tol + 1e-9) fail(`น้ำหนักอยู่นอกเกณฑ์ ±${tol.toFixed(3)} kg ระบบไม่ให้บันทึก`);
-    // ตัดคลังของใบ (ใบเดิมเป็นของคลัง ST · 20261220010000)
-    const store = rules().requisitionStore(requisition);
-    const lot = takeFromLot(d, line, kg, ctx, store);
-    line.actualKg = kg;
-    line.weighedAt = ctx.now;
-    line.weighedBy = ctx.user?.name;
-    // โหมดฐานข้อมูล: ฐานข้อมูลหักสต็อกของล็อตทันทีที่ชั่งแต่ละรายการ (โหมดสาธิตหักตอนชั่งครบทุกรายการ)
-    if (ctx.remote) deduct(lot, kg, store);
-    if (requisition.lines.every((row) => row.actualKg !== null)) finishWeighing(d, requisition, ctx);
-  }
+  // ใบเก่าที่ค้างชั่ง (ข้อมูลก่อนมีการจ่ายทันที) จ่ายทั้งใบด้วยปุ่ม "เบิกทั้งใบ" เท่านั้น: การชั่งทีละบรรทัด (weighLine) ไม่มีปุ่มเรียกแล้วจึงถูกเอาออกจากหน้าจอ
+  // (ฐานข้อมูลยังรับคำสั่ง weighLine และบันทึกการใช้งานเก่ายังแสดงชื่อคำสั่งนี้)
 
   // จ่ายทั้งใบที่ค้างสถานะ weighing: ทุกบรรทัดที่ยังไม่ชั่งจ่ายตามสูตร (actualKg = targetKg) หักสต็อกเท่ากัน แล้วใบเป็น issued ในคราวเดียว
   function issueRequisition(d, { id }, ctx) {
@@ -1079,6 +1061,21 @@
     return doc.id;
   }
 
+  const blankInput = (value) => value === undefined || value === null || String(value).trim() === "";
+  // มิติของล็อตฉีดจากค่าที่กรอก: สูตรกำหนดสเปกค่าใด ค่านั้นต้องกรอก · ไม่กำหนด = กรอกหรือเว้นก็ได้ (เว้น = ไม่มีช่องนั้นใน params)
+  function extrusionDims(p, spec, order) {
+    const { EXTRUSION_KEYS, SPECS } = rules();
+    const out = {};
+    for (const key of EXTRUSION_KEYS) {
+      if (blankInput(p[key])) {
+        if (spec[key]) fail(`กรุณาระบุ${SPECS.extrusion[key].label} (สูตร ${order?.recipeId ?? ""} กำหนดสเปกค่านี้)`);
+        continue;
+      }
+      out[key] = num(p[key], SPECS.extrusion[key].label);
+    }
+    return out;
+  }
+
   function recordExtrusion(d, p, ctx) {
     needRight(ctx, "station");
     const { SPECS, orderExtrusionSpec, extrusionHoldReasons } = rules();
@@ -1088,14 +1085,11 @@
     if (pct > SPECS.extrusion.reworkMaxPct) fail(`สัดส่วนยางหมุนเวียน ${pct.toFixed(1)}% เกิน ${SPECS.extrusion.reworkMaxPct}%`);
     const transfer = takeFromTransfer(d, p.transferId, "extrusion", useKg, ctx);
     const die = find(d.molds, p.dieId, "หัวดาย");
-    const params = {
-      thickness: num(p.thickness, "ความหนา"),
-      width: num(p.width, "ความกว้าง"),
-      weightPerM: num(p.weightPerM, "น้ำหนักต่อเมตร"),
-      reworkKg, reworkPct: +pct.toFixed(2), useKg,
-    };
-    const good = num(p.goodQty, "ปริมาณงานดี");
     const order = d.orders.find((row) => row.id === transfer.orderId);
+    // มิติ (ความหนา ความกว้าง น้ำหนักต่อเมตร): บังคับเฉพาะค่าที่สูตรของ WO กำหนดสเปก · ค่าอื่นไม่บังคับ ไม่กรอก = ไม่เก็บ (ตรงกับ rf_save_lots ของ batch 1)
+    const params = extrusionDims(p, orderExtrusionSpec(d.recipes, order), order);
+    Object.assign(params, { reworkKg, reworkPct: +pct.toFixed(2), useKg });
+    const good = num(p.goodQty, "ปริมาณงานดี");
     // สเปกมิติของสูตร (revision ที่ WO ผูก): กักเฉพาะค่าที่สูตรกำหนด · สูตรไม่มีสเปก = บันทึกค่าที่วัดโดยไม่กักตามมิติ (ตรงกับ rf_save_lots ของ 20261129010000)
     const reasons = extrusionHoldReasons(params, orderExtrusionSpec(d.recipes, order));
     const lot = newLot(d, "extrusion", "EX", {
@@ -1296,7 +1290,7 @@
 
   function transferableQty(lot, now) {
     const { NEXT_STAGE } = rules();
-    if (lot.qc !== "pass") return 0;
+    if (lot.qc !== "pass" || rules().isCancelled(lot)) return 0;
     if (lot.stage === "mixing" && lot.readyAt > now) return 0;
     if (!NEXT_STAGE[lot.stage]) return 0;
     return Math.max(0, +(lot.goodQty - lot.transferredQty).toFixed(3));
@@ -1306,6 +1300,7 @@
     needRight(ctx, "sendTransfer");
     const { NEXT_STAGE } = rules();
     const lot = find(d.lots, lotId, "ล็อต");
+    if (rules().isCancelled(lot)) fail(`ล็อต ${lot.id} ถูกยกเลิกแล้ว ส่งต่อไม่ได้`);
     if (!NEXT_STAGE[lot.stage]) fail("ล็อตนี้เป็นขั้นตอนสุดท้ายแล้ว");
     if (lot.qc !== "pass") fail("ด่านรับมอบ: ล็อตยังไม่ผ่าน QC ส่งต่อไม่ได้");
     if (lot.stage === "mixing" && lot.readyAt > ctx.now) fail("ด่านรับมอบ: ยางยังบ่มไม่ครบเวลา");
@@ -1339,12 +1334,314 @@
     audit(d, ctx, "รับมอบ WIP", `${id} รับ ${q}/${transfer.qtySent} ${transfer.uom}`);
   }
 
+  // ---------- แก้ไข / ยกเลิกรายการที่บันทึกแล้ว (RubberFlow batch 1 · เจ้าของสั่ง 2026-11-30) ----------
+  // เฉพาะหัวหน้า RB (user.rbHead = private.rf_is_rb_head: ผู้จัดการ / ผู้ช่วยผู้จัดการแผนก RB ผู้บริหารโรงงาน admin) · เหตุผล 3-300 ตัวอักษร · ระเบียนที่ปลายทางใช้อยู่ยกเลิกไม่ได้ (ยกเลิกปลายทางก่อน ไม่ลามต่อ)
+  // แก้ตัวเลขในระเบียนเดิม (ประวัติการแก้ต่อท้าย corrections) · ยกเลิก = cancelled { at, by, reason } (ใบส่งมอบ / ใบเบิก status cancelled ด้วย)
+  // โหมดฐานข้อมูล: แถวหลักของคำสั่งมีเครื่องหมาย correction / cancel { reason } หนึ่งแถว (store ลบเครื่องหมายออกจากข้อมูลบนจอหลังส่ง) · ฐานข้อมูลคำนวณผลข้างเคียงทุกอย่างเองอีกครั้ง
+  // ตัวเลขที่ตรงนี้คำนวณ (คงเหลือของใบส่งมอบ ยอดส่งต่อของล็อต ใบเบิกกลับเป็น issued เคมีคืนล็อตเดิม ยอดผลิตของ WO กล่อง ตัวนับแม่พิมพ์) ให้หน้าจอเห็นทันที
+  function needFix(ctx) {
+    if (!ctx.remote) return;
+    if (!ctx.user) fail("ไม่พบบัญชีผู้ใช้ทดสอบ");
+    if (!ctx.user.rbHead) fail(rules().FIX_FORBIDDEN_TEXT);
+  }
+  function fixReason(value) {
+    const { FIX_REASON_MIN, FIX_REASON_MAX } = rules();
+    const text = typeof value === "string" ? value.trim() : "";
+    if (text.length < FIX_REASON_MIN) fail(`กรุณาระบุเหตุผล (อย่างน้อย ${FIX_REASON_MIN} ตัวอักษร)`);
+    if (text.length > FIX_REASON_MAX) fail(`เหตุผลยาวเกิน ${FIX_REASON_MAX} ตัวอักษร`);
+    return text;
+  }
+  const differs = (a, b) => !(a === b || ((a ?? null) === null && (b ?? null) === null) || (typeof a === "number" && typeof b === "number" && Math.abs(a - b) < 1e-9));
+  const round3x = (value) => Math.round(Number(value) * 1000) / 1000;
+  const clonePlain = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
+  const failDownstream = (blocker) => fail(rules().downstreamText(blocker.kind, blocker.doc));
+  const fixer = (ctx) => ctx.user?.name ?? "";
+  // เหตุผลกักอัตโนมัติของการสร้างล็อต (ผสม: Dump temp · ฉีด / อบ: "… นอกสเปก") · เหตุผลอื่น (เช่น เปิด NCR) ไม่ใช่ของอัตโนมัติ
+  function moveUsage(mold, delta) {
+    if (!mold || !delta) return;
+    mold.usageSinceClean = Math.max(0, round3x((Number(mold.usageSinceClean) || 0) + delta));
+    mold.totalUsage = Math.max(0, round3x((Number(mold.totalUsage) || 0) + delta));
+  }
+  const shotsOf = (mold, good, scrap) => Math.ceil(((Number(good) || 0) + (Number(scrap) || 0)) / (mold?.perCycle || 1));
+  // กล่องของล็อตตกแต่งตามยอดดีใหม่: เลขกล่องเดิมคงเลข กล่องที่ขาดเพิ่มต่อท้าย กล่องที่เกินเป็น cancelled (ไม่มีการลบ)
+  function recutBoxes(d, lot, order, good, perBox, ctx) {
+    const prefix = lot.id.replace("FN", "BOX");
+    const status = lot.qc === "pass" ? "pending_wh" : "hold";
+    const count = good > 1e-9 && perBox > 0 ? Math.ceil(good / perBox - 1e-9) : 0;
+    const numberOf = (box) => Number(String(box.id).slice(prefix.length + 1));
+    for (let n = 1; n <= count; n += 1) {
+      const id = `${prefix}-${String(n).padStart(3, "0")}`;
+      const qty = round3x(Math.min(perBox, good - (n - 1) * perBox));
+      const box = d.fgBoxes.find((row) => row.id === id);
+      if (box) { box.qty = qty; box.status = status; continue; }
+      d.fgBoxes.unshift({
+        id, lotId: lot.id, orderId: lot.orderId, recipeId: order?.recipeId, productCode: order?.productCode, qty, uom: lot.uom, grade: lot.grade,
+        status, createdAt: ctx.now, customer: order?.customer ?? "", customerPo: order?.customerPo ?? "", moves: [],
+      });
+    }
+    d.fgBoxes.filter((box) => box.lotId === lot.id && numberOf(box) > count && box.status !== "cancelled").forEach((box) => { box.status = "cancelled"; });
+    lot.boxes = count;
+  }
+  const changeText = (changes) => Object.entries(changes).map(([key, [from, to]]) => `${rules().fixFieldLabel(key)} ${from ?? "-"} → ${to ?? "-"}`).join(", ");
+  const pushCorrection = (row, reason, changes, ctx) => {
+    if ((row.corrections ?? []).length >= 50) fail("รายการนี้ถูกแก้ไขครบ 50 ครั้งแล้ว แก้ไขเพิ่มไม่ได้");
+    row.corrections = [...(Array.isArray(row.corrections) ? row.corrections : []), { at: ctx.now, by: fixer(ctx), reason, changes }].slice(-50);
+    if (ctx.remote) row.correction = { reason };
+  };
+  const markCancelled = (row, reason, ctx) => {
+    row.cancelled = { at: ctx.now, by: fixer(ctx), reason };
+    if (ctx.remote) row.cancel = { reason };
+  };
+
+  // แก้ตัวเลขของล็อต: งานดี ของเสีย สาเหตุของเสีย ปริมาณที่ใช้จากใบส่งมอบ (ไม่ใช่ล็อตผสม) และค่าที่วัด (rules.FIX_PARAMS) · ค่าที่ไม่ส่ง (undefined) = คงเดิม
+  // p = { lotId, reason, goodQty?, scrapQty?, scrapReason?, useQty?, params?: { thickness, …, stage1: { mixerTemp, dumpTemp, mixMin }, stage2: {…} } }
+  function correctLot(d, p, ctx) {
+    needFix(ctx);
+    const R = rules();
+    const lot = find(d.lots, p.lotId, "ล็อต");
+    if (R.isCancelled(lot)) fail(`ล็อต ${lot.id} ถูกยกเลิกแล้ว แก้ไขไม่ได้`);
+    const reason = fixReason(p.reason);
+    const changes = {};
+    const note = (key, before, after) => { if (differs(before, after)) changes[key] = [before ?? null, after ?? null]; };
+    const given = p.params && typeof p.params === "object" ? p.params : {};
+    const good = p.goodQty === undefined ? Number(lot.goodQty) || 0 : num(p.goodQty, "ปริมาณงานดี");
+    const scrap = p.scrapQty === undefined ? Number(lot.scrapQty) || 0 : blankInput(p.scrapQty) ? 0 : num(p.scrapQty, "ของเสีย");
+    if (good < 0 || scrap < 0) fail("ปริมาณงานดีและของเสียต้องไม่ติดลบ");
+    const scrapReason = p.scrapReason === undefined ? lot.scrapReason ?? "" : String(p.scrapReason).trim().slice(0, 200);
+    note("goodQty", lot.goodQty, good);
+    note("scrapQty", lot.scrapQty, scrap);
+    note("scrapReason", lot.scrapReason ?? "", scrapReason);
+    const source = lot.sources?.[0] ?? null;
+    const oldUse = lot.stage === "mixing" ? null : Number(source?.qty) || 0;
+    let use = oldUse;
+    const transfer = lot.stage === "mixing" ? null : d.transfers.find((row) => row.id === source?.id) ?? null;
+    if (lot.stage !== "mixing" && p.useQty !== undefined) {
+      use = num(p.useQty, "ปริมาณที่ใช้จากต้นทาง");
+      if (differs(use, oldUse)) {
+        if (!(use > 0)) fail("ปริมาณที่ใช้ต้องมากกว่า 0");
+        if (!transfer) fail(`ไม่พบใบส่งมอบ${ref(source?.id)}`);
+        const most = round3x(Number(transfer.remaining) + oldUse);
+        if (use > most + 1e-9) fail(`ปริมาณเกินที่รับมา (ใช้ได้ไม่เกิน ${most})`);
+        note("useQty", oldUse, use);
+      }
+    }
+    const params = clonePlain(lot.params ?? {});
+    let reasons = null;
+    if (lot.stage === "mixing") {
+      const requisition = d.requisitions.find((row) => row.id === source?.id) ?? null;
+      const recipe = R.recipeOf(d.recipes, lot.recipeId ?? requisition?.recipeId, requisition?.recipeRevision) || fail(`ไม่พบสูตร${ref(lot.recipeId)}`);
+      params.stages = R.MIX_STAGES.map((stage) => {
+        const old = (lot.params?.stages ?? []).find((row) => Number(row?.stage) === stage) ?? {};
+        const raw = given[`stage${stage}`] && typeof given[`stage${stage}`] === "object" ? given[`stage${stage}`] : {};
+        const row = stageValues({ mixerTemp: raw.mixerTemp ?? old.mixerTemp, dumpTemp: raw.dumpTemp ?? old.dumpTemp, mixMin: raw.mixMin ?? old.mixMin }, stage);
+        for (const key of R.FIX_PARAMS.mixing) note(`stage${stage}.${key}`, old[key], row[key]);
+        return row;
+      });
+      const issued = requisition ? requisition.lines.reduce((sum, line) => sum + (Number(line.actualKg) || 0), 0) : Infinity;
+      if (good + scrap > issued + 0.5) fail(`น้ำหนักยางรวมเกินวัตถุดิบที่จ่าย (${issued.toFixed(2)} kg)`);
+      reasons = [];
+      for (const row of params.stages) {
+        const standard = R.recipeStage(recipe, row.stage);
+        if (!standard) fail(`สูตร ${recipe.id} ไม่มีค่ามาตรฐานขั้น ${row.stage}`);
+        if (Math.abs(row.dumpTemp - standard.dumpTemp) > recipe.dumpTol) reasons.push(`Dump temp ขั้น ${row.stage} ${row.dumpTemp}°C นอกช่วง ${standard.dumpTemp}±${recipe.dumpTol}`);
+      }
+    } else if (lot.stage === "extrusion") {
+      const rework = given.reworkKg === undefined ? Number(params.reworkKg) || 0 : blankInput(given.reworkKg) ? 0 : num(given.reworkKg, "ยางหมุนเวียน");
+      const pct = (rework / (use + rework)) * 100;
+      if (rework < 0 || pct > R.SPECS.extrusion.reworkMaxPct) fail(`สัดส่วนยางหมุนเวียน ${pct.toFixed(1)}% เกิน ${R.SPECS.extrusion.reworkMaxPct}%`);
+      note("reworkKg", Number(lot.params?.reworkKg) || 0, rework);
+      const order = d.orders.find((row) => row.id === lot.orderId);
+      const spec = R.orderExtrusionSpec(d.recipes, order);
+      const dims = extrusionDims(Object.fromEntries(R.EXTRUSION_KEYS.map((key) => [key, given[key] === undefined ? params[key] : given[key]])), spec, order);
+      for (const key of R.EXTRUSION_KEYS) {
+        note(key, lot.params?.[key], dims[key]);
+        if (dims[key] === undefined) delete params[key]; else params[key] = dims[key];
+      }
+      Object.assign(params, { reworkKg: rework, reworkPct: +pct.toFixed(2), useKg: use });
+      reasons = R.extrusionHoldReasons(params, spec);
+    } else if (lot.stage === "curing") {
+      for (const key of R.FIX_PARAMS.curing) {
+        if (given[key] === undefined) continue;
+        params[key] = num(given[key], R.SPECS.curing[key].label);
+        note(key, lot.params?.[key], params[key]);
+      }
+      if (good + scrap > use + 1e-9) fail("งานดี + ของเสีย ต้องไม่เกินปริมาณที่นำเข้าอบ");
+      reasons = R.FIX_PARAMS.curing.filter((key) => !R.inSpec(params[key], R.SPECS.curing[key])).map((key) => `${R.SPECS.curing[key].label} ${params[key]} ${R.SPECS.curing[key].unit} นอกสเปก`);
+    } else {
+      // ตกแต่ง: จำนวนต่อกล่องแก้ได้เฉพาะล็อตที่มีกล่อง (ล็อตที่ไปคลังยางเส้นยาว SR ไม่มีกล่อง)
+      const boxed = Number(lot.params?.perBox) > 0;
+      if (boxed && given.perBox !== undefined) {
+        const perBox = num(given.perBox, "จำนวนต่อกล่อง");
+        if (!(perBox > 0)) fail("จำนวนต่อกล่องต้องมากกว่า 0");
+        params.perBox = perBox;
+        note("perBox", lot.params.perBox, perBox);
+      }
+      if (good + scrap > use + 1e-9) fail("งานผ่าน + ของเสีย ต้องไม่เกินปริมาณที่รับเข้า");
+    }
+    if (!Object.keys(changes).length) fail("ไม่มีค่าที่เปลี่ยน กรุณาแก้อย่างน้อยหนึ่งค่า");
+    if (good < (Number(lot.transferredQty) || 0) - 1e-9) fail(R.FIX_BELOW_USED_TEXT);
+    // ล็อตตกแต่งที่นับเข้าใบแล้ว: SR รับล็อตแท่ง / WH รับหรือส่งมอบกล่องแล้ว = แก้ไม่ได้ (ปลายทางย้อนก่อน)
+    const blocker = R.lotBlocker(d, lot, { rodStatus: ctx.rodLotStatus, forCancel: false });
+    if (blocker) failDownstream(blocker);
+
+    const oldGood = Number(lot.goodQty) || 0;
+    const oldScrap = Number(lot.scrapQty) || 0;
+    if (transfer && differs(use, oldUse)) transfer.remaining = round3x(Number(transfer.remaining) - (use - oldUse));
+    if (source && lot.stage !== "mixing") source.qty = use;
+    lot.goodQty = good;
+    lot.scrapQty = scrap;
+    lot.scrapReason = scrapReason;
+    lot.params = params;
+    if (reasons) {
+      // กักอัตโนมัติคิดใหม่จากค่าใหม่ (เหมือนตอนสร้าง) · ไม่มีเหตุผลแล้ว: ล็อตที่ QA ยังไม่เคยบันทึกผล = ผ่าน · QA ตัดสินแล้ว = คงผลของ QA เปลี่ยนเฉพาะเหตุผลอัตโนมัติ
+      // เหมือน private.rf_correct_lot: ไม่ผ่าน (fail) คงเดิมเสมอ · มีเหตุผลกักอัตโนมัติ = hold · ไม่มี และ QA ยังไม่เคยบันทึกผล และไม่มี NCR ที่ยังไม่ปิด = pass · นอกนั้นคงผลเดิม
+      const extra = (lot.holdReasons ?? []).filter((text) => String(text).startsWith("เปิด "));
+      const judged = (d.qcRecords ?? []).some((record) => record.lotId === lot.id) || (d.ncrs ?? []).some((ncr) => ncr.lotId === lot.id && ncr.status !== "closed");
+      lot.qc = lot.qc === "fail" ? "fail" : reasons.length ? "hold" : judged ? lot.qc : "pass";
+      lot.holdReasons = lot.qc === "pass" ? [] : [...reasons, ...extra];
+    }
+    if (lot.stage === "extrusion") moveUsage(d.molds.find((row) => row.id === lot.dieId), good - oldGood);
+    if (lot.stage === "curing") {
+      const mold = d.molds.find((row) => row.id === lot.moldId);
+      if (mold) moveUsage(mold, shotsOf(mold, good, scrap) - shotsOf(mold, oldGood, oldScrap));
+    }
+    if (lot.stage === "finishing") {
+      const order = d.orders.find((row) => row.id === lot.orderId);
+      // ยอดผลิตของ WO ตามส่วนต่างของงานดี (ลดได้เฉพาะทางนี้ ไม่ต่ำกว่า 0) · สถานะ WO ไม่เปลี่ยนจากการแก้
+      if (lot.countedToOrder && order) order.producedQty = Math.max(0, round3x((Number(order.producedQty) || 0) + good - oldGood));
+      if (Number(params.perBox) > 0) recutBoxes(d, lot, order, good, Number(params.perBox), ctx);
+    }
+    pushCorrection(lot, reason, changes, ctx);
+    audit(d, ctx, "แก้ไขล็อต", `${lot.id} ${changeText(changes)} — ${reason}`.slice(0, 300));
+    return lot.id;
+  }
+
+  // ยกเลิกล็อต: ใบส่งมอบของล็อตที่ยังไม่ยกเลิก / SR รับล็อตแท่ง / WH รับหรือส่งมอบกล่อง = ยกเลิกไม่ได้ · NCR / ผลตรวจที่เปิดอยู่ไม่ห้าม
+  // ผล: ล็อตผสม → ใบเบิกกลับเป็น issued · สถานีอื่น → ใบส่งมอบต้นทางได้คงเหลือคืน · ตัวนับแม่พิมพ์ลด · ล็อตตกแต่งที่นับแล้ว → ยอดผลิตของ WO ลด กล่องที่ยังไม่ถึง WH เป็น cancelled
+  function cancelLot(d, p, ctx) {
+    needFix(ctx);
+    const R = rules();
+    const lot = find(d.lots, p.lotId, "ล็อต");
+    if (R.isCancelled(lot)) fail(`ล็อต ${lot.id} ถูกยกเลิกไปแล้ว`);
+    const reason = fixReason(p.reason);
+    const blocker = R.lotBlocker(d, lot, { rodStatus: ctx.rodLotStatus, forCancel: true });
+    if (blocker) failDownstream(blocker);
+    const source = lot.sources?.[0] ?? null;
+    if (lot.stage === "mixing") {
+      const requisition = d.requisitions.find((row) => row.id === source?.id);
+      if (requisition && requisition.status === "consumed") {
+        requisition.status = "issued";
+        delete requisition.consumedBy;
+      }
+    } else {
+      const transfer = d.transfers.find((row) => row.id === source?.id);
+      if (transfer && !R.isCancelled(transfer)) transfer.remaining = round3x((Number(transfer.remaining) || 0) + (Number(source.qty) || 0));
+    }
+    if (lot.stage === "extrusion") moveUsage(d.molds.find((row) => row.id === lot.dieId), -(Number(lot.goodQty) || 0));
+    if (lot.stage === "curing") {
+      const mold = d.molds.find((row) => row.id === lot.moldId);
+      if (mold) moveUsage(mold, -shotsOf(mold, lot.goodQty, lot.scrapQty));
+    }
+    if (lot.stage === "finishing") {
+      const order = d.orders.find((row) => row.id === lot.orderId);
+      if (lot.countedToOrder && order) order.producedQty = Math.max(0, round3x((Number(order.producedQty) || 0) - (Number(lot.goodQty) || 0)));
+      lot.countedToOrder = false;
+      d.fgBoxes.filter((box) => box.lotId === lot.id && ["pending_wh", "hold"].includes(box.status)).forEach((box) => { box.status = "cancelled"; });
+    }
+    markCancelled(lot, reason, ctx);
+    audit(d, ctx, "ยกเลิกล็อต", `${lot.id} — ${reason}`.slice(0, 300));
+    return lot.id;
+  }
+
+  // แก้ใบส่งมอบ: รอรับมอบ = จำนวนที่ส่ง (ไม่เกินที่ล็อตยังส่งได้) · รับแล้ว = จำนวนที่รับจริง (ไม่เกินที่ส่ง +2% และไม่ต่ำกว่าที่ล็อตปลายทางใช้ไปแล้ว)
+  function correctTransfer(d, p, ctx) {
+    needFix(ctx);
+    const R = rules();
+    const transfer = find(d.transfers, p.id, "ใบส่งมอบ");
+    if (R.isCancelled(transfer)) fail(`ใบส่งมอบ ${transfer.id} ถูกยกเลิกแล้ว แก้ไขไม่ได้`);
+    const reason = fixReason(p.reason);
+    const changes = {};
+    if (transfer.status === "in_transit") {
+      if (p.qtySent === undefined) fail("ไม่มีค่าที่เปลี่ยน กรุณาแก้อย่างน้อยหนึ่งค่า");
+      const q = num(p.qtySent, "จำนวนที่ส่ง");
+      const lot = find(d.lots, transfer.lotId, "ล็อต");
+      const most = round3x((Number(lot.goodQty) || 0) - (Number(lot.transferredQty) || 0) + (Number(transfer.qtySent) || 0));
+      if (q <= 0 || q > most + 1e-9) fail(`จำนวนส่งมอบต้องอยู่ระหว่าง 0–${most}`);
+      if (!differs(q, transfer.qtySent)) fail("ไม่มีค่าที่เปลี่ยน กรุณาแก้อย่างน้อยหนึ่งค่า");
+      changes.qtySent = [transfer.qtySent, q];
+      lot.transferredQty = Math.max(0, round3x((Number(lot.transferredQty) || 0) + q - transfer.qtySent));
+      transfer.qtySent = q;
+    } else if (transfer.status === "received") {
+      if (p.qtyReceived === undefined) fail("ไม่มีค่าที่เปลี่ยน กรุณาแก้อย่างน้อยหนึ่งค่า");
+      const q = num(p.qtyReceived, "จำนวนที่รับจริง");
+      if (q < 0 || q > transfer.qtySent * 1.02) fail("จำนวนรับจริงต้องไม่เกินจำนวนที่ส่ง (+2%)");
+      if (!differs(q, transfer.qtyReceived)) fail("ไม่มีค่าที่เปลี่ยน กรุณาแก้อย่างน้อยหนึ่งค่า");
+      const used = round3x((Number(transfer.qtyReceived) || 0) - (Number(transfer.remaining) || 0));
+      if (q < used - 1e-9) fail(R.FIX_BELOW_USED_TEXT);
+      changes.qtyReceived = [transfer.qtyReceived, q];
+      transfer.remaining = round3x((Number(transfer.remaining) || 0) + q - transfer.qtyReceived);
+      transfer.qtyReceived = q;
+    } else fail(`ใบส่งมอบ ${transfer.id} อยู่ในสถานะที่แก้ไขไม่ได้`);
+    pushCorrection(transfer, reason, changes, ctx);
+    audit(d, ctx, "แก้ไขใบส่งมอบ WIP", `${transfer.id} ${changeText(changes)} — ${reason}`.slice(0, 300));
+    return transfer.id;
+  }
+
+  // ยกเลิกใบส่งมอบ: รอรับมอบ หรือรับแล้วแต่ยังไม่มีล็อตใดใช้ · ยอดส่งต่อของล็อตต้นทางคืน
+  function cancelTransfer(d, p, ctx) {
+    needFix(ctx);
+    const R = rules();
+    const transfer = find(d.transfers, p.id, "ใบส่งมอบ");
+    if (R.isCancelled(transfer)) fail(`ใบส่งมอบ ${transfer.id} ถูกยกเลิกไปแล้ว`);
+    if (!["in_transit", "received"].includes(transfer.status)) fail(`ใบส่งมอบ ${transfer.id} อยู่ในสถานะที่ยกเลิกไม่ได้`);
+    const reason = fixReason(p.reason);
+    const blocker = R.transferBlocker(d, transfer);
+    if (blocker) failDownstream(blocker);
+    const lot = d.lots.find((row) => row.id === transfer.lotId);
+    if (lot) lot.transferredQty = Math.max(0, round3x((Number(lot.transferredQty) || 0) - (Number(transfer.qtySent) || 0)));
+    transfer.status = "cancelled";
+    transfer.remaining = 0;
+    markCancelled(transfer, reason, ctx);
+    audit(d, ctx, "ยกเลิกใบส่งมอบ WIP", `${transfer.id} — ${reason}`.slice(0, 300));
+    return transfer.id;
+  }
+
+  // ยกเลิกใบเบิกที่จ่ายแล้วแต่ยังไม่ได้ผสม: เคมีทุกบรรทัดกลับเข้าล็อตเดิมในคลังที่ใบตัด (เพดานเดียวกับการรับคืน) · ใบที่ผสมแล้ว = ยกเลิกล็อตผสมก่อน
+  function cancelRequisition(d, p, ctx) {
+    needFix(ctx);
+    const R = rules();
+    const requisition = find(d.requisitions, p.id, "ใบเบิก");
+    if (R.isCancelled(requisition)) fail(`ใบเบิก ${requisition.id} ถูกยกเลิกไปแล้ว`);
+    const blocker = R.requisitionBlocker(requisition);
+    if (blocker) failDownstream(blocker);
+    if (requisition.status !== "issued") fail("ยกเลิกได้เฉพาะใบเบิกที่จ่ายแล้วและยังไม่ได้ผสม");
+    if ((requisition.lines ?? []).some((line) => line && Object.hasOwn(line, "returnedAt"))) fail(`ใบเบิก ${requisition.id} รับเคมีคืนแล้ว ยกเลิกไม่ได้`);
+    const reason = fixReason(p.reason);
+    const store = R.requisitionStore(requisition);
+    const added = new Map();
+    for (const line of requisition.lines ?? []) {
+      const kg = typeof line.actualKg === "number" ? line.actualKg : 0;
+      if (!(kg > 0)) continue;
+      const lot = d.materialLots.find((row) => row.lotNo === line.lotNo) || fail(`ไม่พบล็อต ${line.lotNo}`);
+      const more = (added.get(lot.lotNo) ?? 0) + kg;
+      if (R.lotKg(lot, "ST") + R.lotKg(lot, "RB") + R.lotInTransitKg(d, lot.lotNo) + more > Number(lot.initialKg) + 1e-6) fail(`ล็อต ${lot.lotNo} รับคืนเกินยอดที่รับเข้าคลัง (${lot.initialKg} kg) ไม่ได้`);
+      added.set(lot.lotNo, more);
+    }
+    for (const [lotNo, kg] of added) addKg(d.materialLots.find((row) => row.lotNo === lotNo), kg, store);
+    requisition.status = "cancelled";
+    markCancelled(requisition, reason, ctx);
+    const total = [...added.values()].reduce((sum, kg) => sum + kg, 0);
+    audit(d, ctx, "ยกเลิกใบเบิก", `${requisition.id} (${requisition.orderId}) คืนเคมี ${+total.toFixed(4)} kg เข้าคลัง ${store} — ${reason}`.slice(0, 300));
+    return requisition.id;
+  }
+
   // ---------- คุณภาพ ----------
 
   function addQcRecord(d, p, ctx) {
     needRight(ctx, "qc");
     const { SPECS, inSpec } = rules();
     const lot = find(d.lots, p.lotId, "ล็อต");
+    if (rules().isCancelled(lot)) fail(`ล็อต ${lot.id} ถูกยกเลิกแล้ว บันทึกผลตรวจไม่ได้`);
     const values = p.values ?? {};
     const tests = Object.entries(SPECS.lab)
       .filter(([key]) => values[key] !== "" && values[key] !== undefined && values[key] !== null)
@@ -1383,6 +1680,7 @@
     if (!p.lotId?.trim()) fail("กรุณาระบุล็อตที่พบปัญหา");
     const id = nextId(d, "NCR", ctx.now, ctx, d.ncrs, rowId);
     const lot = d.lots.find((row) => row.id === p.lotId.trim());
+    if (lot && rules().isCancelled(lot)) fail(`ล็อต ${lot.id} ถูกยกเลิกแล้ว เปิด NCR ไม่ได้`);
     if (lot && lot.qc === "pass") {
       lot.qc = "hold";
       lot.holdReasons = [...(lot.holdReasons || []), `เปิด ${id}`];
@@ -1467,9 +1765,10 @@
   }
 
   const api = {
-    ORDER_FLOW, createOrder, setOrderStatus, saveMaterial, createRecipe, saveRecipe, approveRecipe, createRequisition, weighLine, issueRequisition, receiveMaterial, createPurchaseOrder, receivePurchaseLine, closePurchaseLine, cancelPurchaseOrder, setMaterialLotStatus,
+    ORDER_FLOW, createOrder, setOrderStatus, saveMaterial, createRecipe, saveRecipe, approveRecipe, createRequisition, issueRequisition, receiveMaterial, createPurchaseOrder, receivePurchaseLine, closePurchaseLine, cancelPurchaseOrder, setMaterialLotStatus,
     recordMixing, endRest, returnRequisition, recordExtrusion, recordCuring, recordFinishing, shipBoxes, transferableQty, createTransfer, receiveTransfer,
     receiveBoxes, reverseBoxReceipt, reverseBoxShip, FINISH_DESTINATIONS,
+    correctLot, cancelLot, correctTransfer, cancelTransfer, cancelRequisition,
     addQcRecord, createNcr, updateNcr, closeNcr, saveMold, cleanMold,
     requestChemicals, cancelChemicalRequest, issueChemicals, closeChemicalRequest, countRbStock, returnChemicals, receiveChemicalReturn, rejectChemicalReturn,
   };

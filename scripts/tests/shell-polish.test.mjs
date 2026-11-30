@@ -110,7 +110,8 @@ test("RubberFlow overview: no recorded production shows an empty state, and char
   assert.deepEqual(ticksOf(ui.dualChart({ labels: ["A"], bars: [37], leftName: "m" })), ["0", "10", "20", "30", "40"], "whole steps stay whole numbers");
   const plan = read("modules/rubberflow-pages-plan.js");
   assert.match(plan, /const hasProduction = data\.lots\.some\(\(lot\) => lot\.goodQty \+ lot\.scrapQty > 0\);/);
-  assert.equal(plan.match(/ui\.card\(!hasProduction \? noProduction : ui\.dualChart\(/g)?.length, 2, "both overview charts wait for recorded production");
+  // กราฟผลผลิตมีแท็บเลือกหน่วยนำหน้า (batch 1: ทุกหน่วย ไม่ใช่เฉพาะเมตร) · ทั้งสองกราฟยังรอผลผลิตที่บันทึก
+  assert.equal(plan.match(/ui\.card\(!hasProduction \? noProduction : (`\$\{outTabs\}\$\{)?ui\.dualChart\(/g)?.length, 2, "both overview charts wait for recorded production");
 });
 
 // ---- เริ่มงาน เสร็จสิ้นงาน ตรวจรับ: ยืนยันหรือยกเลิก แล้วส่งทันที ไม่มีนับถอยหลัง (app.js confirmStepAction) ----

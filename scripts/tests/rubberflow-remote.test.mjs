@@ -121,7 +121,7 @@ test("the persona decides the RubberFlow role and the planner / RB member / RB h
   assert.deepEqual(flags("general_manager", "MT"), ["manager", true, false, true]);
   assert.deepEqual(flags("staff", "ST"), ["store", false, false, false]);
   assert.deepEqual(flags("staff", "QA"), ["qc", false, false, false]);
-  assert.deepEqual(flags("staff", "SR"), ["sr", false, false, false], "SR reads RubberFlow only (WIP is received by RB since 20261204010000)");
+  assert.deepEqual(flags("staff", "SR"), ["viewer", false, false, false], "SR reads RubberFlow only (WIP is received by RB since 20261204010000) · no menu role of its own (batch 1)");
   assert.deepEqual(flags("staff", "MT"), ["viewer", false, false, false]);
   assert.equal(storeApi.personaUser(null), null);
   const rbHead = storeApi.personaUser(employee("department_manager", "RB"));
@@ -176,9 +176,10 @@ test("the persona decides the RubberFlow role and the planner / RB member / RB h
   assert.equal(storeApi.rightForAction("receiveTransfer"), "receiveTransfer");
   assert.equal(storeApi.rightForDialog("transfer"), "sendTransfer");
   assert.equal(storeApi.rightForDialog("scan"), null, "dialogs that read only are never restricted");
-  assert.ok(storeApi.ROLES.warehouse);
-  assert.equal(storeApi.personaUser(employee("staff", "WH")).role, "warehouse");
-  assert.ok(storeApi.canSee(who.wh, "warehouse") && !storeApi.canSee(who.wh, "mixing"));
+  // แผนก SR / WH เปิดหน้า RubberFlow ไม่ได้ในโหมดฐานข้อมูล (canOpenRubberFlowPage): ไม่มีบทบาทเมนูของตัวเอง (batch 1) · ใช้ข้อมูลผ่านโมดูล SR / WH
+  assert.equal(storeApi.ROLES.warehouse, undefined);
+  assert.equal(storeApi.personaUser(employee("staff", "WH")).role, "viewer");
+  assert.ok(!storeApi.canSee(who.wh, "mixing"));
   assert.ok(storeApi.canSee(who.rb, "ncr"), "RB reads the NCR page to fill corrective / preventive (the QA pages moved to #/qa)");
   for (const gone of ["quality", "spc", "trace"]) assert.ok(!storeApi.canSee(who.rb, gone) && !storeApi.canSee(who.qa, gone), `${gone} is no RubberFlow page any more`);
   // ปล่อยของที่ QA กัก = หัวหน้า QA หรือผู้จัดการโรงงาน/ผู้ดูแลระบบเท่านั้น (นิยามเดียว rules.canQaRelease): ฝ่ายวางแผน พนักงาน QA หัวหน้า RB และผู้ช่วยผู้จัดการโรงงานปล่อยไม่ได้
@@ -192,7 +193,7 @@ test("the persona decides the RubberFlow role and the planner / RB member / RB h
   for (const [role, dept] of [...others.filter(([, dept]) => dept !== "ST"), ["staff", "ST"]]) assert.equal(storeApi.can(headOf(role, dept), "releaseMaterial"), false, `${role} ${dept} releases no chemical`);
   assert.equal(storeApi.can(headOf("staff", "QA"), "qcDecision"), true, "QA staff still record results and hold");
   assert.equal(storeApi.can(headOf("department_manager", "RB"), "qcDecision"), true, "the RB head is in the planner group (records results, cannot release)");
-  for (const role of ["rb", "sr", "viewer"]) assert.ok(storeApi.ROLES[role], role);
+  for (const role of ["rb", "viewer"]) assert.ok(storeApi.ROLES[role], role);
   assert.equal(storeApi.ROLES.gatekeeper, undefined, "no role receives WIP for SR any more");
   assert.ok(storeApi.canSee(rbStaff, "recipes") && storeApi.canSee(rbStaff, "mixing"));
   assert.ok(storeApi.canSee(rbStaff, "audit") && storeApi.canSee(rbHead, "audit"), "every database account reads the audit trail");
@@ -200,7 +201,8 @@ test("the persona decides the RubberFlow role and the planner / RB member / RB h
   assert.equal(storeApi.canSee({ role: "planner" }, "mixing"), false, "the demo planner keeps the short menu");
   const pp = storeApi.personaUser(employee("staff", "PP"));
   for (const entry of storeApi.MODULES) assert.ok(storeApi.canSee(pp, entry.id), "the database planner group sees " + entry.id);
-  assert.equal(storeApi.canSee(storeApi.personaUser(employee("staff", "SR")), "orders"), false);
+  // SR ไม่มีบทบาทเมนูของตัวเองแล้ว (batch 1): ประตูหน้า RubberFlow (canOpenRubberFlowPage) ไม่ให้แผนก SR / WH เปิดอยู่แล้ว
+  for (const dept of ["SR", "WH"]) assert.equal(storeApi.canOpenRubberFlowPage({ ...employee("staff", dept), isSandbox: true }), false, dept);
 });
 
 test("materials and recipes: RB staff and the planner group draft, only the RB head approves, and the database says no to anyone else", async () => {
@@ -967,11 +969,12 @@ test("an old requisition that is still weighing: weigh it line by line within th
     return (await s.mock.client.rpc("app_rf_save", { p_changes: { requisitions: { upsert: [{ ...row, lines: row.lines.map((line, index) => ({ ...line, ...(lines[index] ?? {}) })) }] } }, p_base_version: snapshot.version, p_action: action })).error?.code;
   };
 
-  // weighing line by line still works: the tolerance and the stock draw-down are the database's
+  // weighing line by line: the page has no weighLine any more (batch 1 removed the unreachable action) · the database still accepts it from an old client, with its tolerance and stock draw-down
   await s.as("persona-rb");
-  assert.match(rig.store.run("weighLine", { reqId: first, index: 0, actualKg: 33 }).error.message, /นอกเกณฑ์/);
+  assert.match(rig.store.run("weighLine", { reqId: first, index: 0, actualKg: 33 }).error.message, /ไม่รู้จักคำสั่ง weighLine/);
   assert.equal(await send("persona-rb", first, [{ actualKg: 33 }], "weighLine"), "RF_OUT_OF_TOLERANCE");
-  await go(s, rig, "persona-rb", "weighLine", { reqId: first, index: 0, actualKg: 31.2 });
+  assert.equal(await send("persona-rb", first, [{ actualKg: 31.2 }], "weighLine"), undefined);
+  await rig.store.catchUp();
   assert.equal(await stock(soon), 8.8, "stock fell by the weighed kilograms");
   assert.equal((await master()).requisitions.find((row) => row.id === first).status, "weighing");
   await inSync(s, rig, "first line weighed");
@@ -1035,7 +1038,7 @@ test("each shop-floor action is open to its own department and the planner group
   forbidden("rb", "addQcRecord", { lotId: mx, values: { hardness: 65 } });
   forbidden("rb", "createNcr", { title: "x", lotId: mx });
   await s.as("persona-st");
-  for (const [name, payload] of [["createRequisition", { orderId: order, batches: 1 }], ["weighLine", { reqId: requisition, index: 0, actualKg: 1 }], ["issueRequisition", { id: requisition }], ["recordMixing", { reqId: requisition }], ["endRest", { lotId: mx }], ["createTransfer", { lotId: mx, qty: 1 }], ["cleanMold", { id: "DIE-1" }], ["saveMold", { id: "X", name: "x" }], ["receiveTransfer", { id: tr, qtyReceived: 1 }]]) forbidden("st", name, payload);
+  for (const [name, payload] of [["createRequisition", { orderId: order, batches: 1 }], ["issueRequisition", { id: requisition }], ["recordMixing", { reqId: requisition }], ["endRest", { lotId: mx }], ["createTransfer", { lotId: mx, qty: 1 }], ["cleanMold", { id: "DIE-1" }], ["saveMold", { id: "X", name: "x" }], ["receiveTransfer", { id: tr, qtyReceived: 1 }]]) forbidden("st", name, payload);
   await s.as("persona-sr");
   forbidden("sr", "createTransfer", { lotId: mx, qty: 1 });
   forbidden("sr", "receiveTransfer", { id: tr, qtyReceived: 48 });
@@ -2009,4 +2012,141 @@ test("weight recipes: the client saves kg lines in four parts through the whole 
   const second = unwrap(await s.mock.client.rpc("app_rf_master")).recipes.find((row) => row.id === "B-W2");
   assert.equal(second.batchKg, 1.5, "batchKg is the sum, not the typed 7");
   assert.deepEqual(second.items.map((item) => item.phr), [1.5, 0], "phr = kg, not the typed 99");
+});
+
+// ---------- batch 1: หัวหน้า RB แก้ไข / ยกเลิกรายการที่บันทึกแล้ว (สัญญาเดียวกับ app_rf_save) ----------
+// ส่งตรงถึงฐานข้อมูลจำลอง: แถวของชุดหนึ่ง + เครื่องหมาย · คืน error (code + message) หรือ null
+async function fixDirect(s, persona, list, id, extra, action) {
+  await s.as(persona);
+  const snapshot = unwrap(await s.mock.client.rpc("app_rf_master"));
+  const row = snapshot[list].find((item) => item.id === id);
+  return (await s.mock.client.rpc("app_rf_save", { p_changes: { [list]: { upsert: [{ ...row, ...extra }] } }, p_base_version: snapshot.version, p_action: action })).error;
+}
+
+test("batch 1: only the RB head corrects or cancels a lot, a transfer or a requisition; a used record names what uses it; quantities come back exactly; the page equals the database", async () => {
+  const s = await session();
+  const rig = await s.make();
+  const { order, lots } = await prepare(s, rig);
+  // ย้ายเคมีจาก ST เข้าคลัง RB จริง (stockRb ตั้งยอด RB เท่ายอด ST โดยไม่หัก ST) ให้เพดานรับคืน (ST + RB ≤ ยอดรับเข้า) เป็นจริงเหมือนข้อมูลจริง
+  s.mock.rf.edit((m) => { m.version += 1; for (const lot of m.materialLots) { lot.qtyKg = 0; m.versions.materialLots[lot.lotNo] = m.version; } });
+  await rig.store.catchUp();
+  const [, soon, carbon] = lots;
+  const master = () => s.call("app_rf_master");
+  const rbKg = async (lotNo) => (await master()).materialLots.find((row) => row.lotNo === lotNo).rbKg;
+  const { requisition, mx } = await mixAndSend(s, rig, order);
+  assert.deepEqual([await rbKg(soon), await rbKg(carbon)], [8.75, 21.25]);
+
+  // พนักงาน RB: หน้าบอกก่อน · ฐานข้อมูลตอบ RF_FORBIDDEN · เครื่องหมายในคำสั่งอื่น / เหตุผลสั้น / ไม่มีค่าที่เปลี่ยน = RF_INVALID_CORRECTION
+  await s.as("persona-rb");
+  assert.equal(rig.store.run("cancelLot", { lotId: mx, reason: "บันทึกซ้ำ" }).error.message, rules.FIX_FORBIDDEN_TEXT);
+  assert.equal((await fixDirect(s, "persona-rb", "lots", mx, { cancel: { reason: "บันทึกซ้ำ" } }, "cancelLot")).code, "RF_FORBIDDEN");
+  assert.equal((await fixDirect(s, "persona-rbh", "lots", mx, { cancel: { reason: "บันทึกซ้ำ" } }, "endRest")).code, "RF_INVALID_CORRECTION");
+  assert.equal((await fixDirect(s, "persona-rbh", "lots", mx, { cancel: { reason: "ab" } }, "cancelLot")).code, "RF_INVALID_CORRECTION");
+  assert.equal((await fixDirect(s, "persona-rbh", "lots", mx, { correction: { reason: "แก้ไข" } }, "correctLot")).code, "RF_INVALID_CORRECTION", "a correction that changes nothing");
+  assert.equal((await fixDirect(s, "persona-rbh", "lots", mx, {}, "cancelLot")).code, "RF_INVALID_CORRECTION", "the marker is missing");
+  assert.match(rig.store.run("cancelLot", { lotId: mx, reason: "ab" }).error.message, /กรุณาระบุเหตุผล/);
+  assert.match(rig.store.run("correctLot", { lotId: mx, reason: "พิมพ์ผิด", goodQty: 48 }).error.message, /ไม่มีค่าที่เปลี่ยน/);
+
+  // แก้ล็อตผสม: ค่าใหม่ตรวจและกักอัตโนมัติเหมือนตอนสร้าง · ประวัติ old → new · แก้กลับ = ผ่าน (ยังไม่มีผลตรวจของ QA)
+  await go(s, rig, "persona-rbh", "correctLot", { lotId: mx, reason: "พิมพ์ผิด", goodQty: 47, params: { stage1: { dumpTemp: 150 } } });
+  let lot = (await master()).lots.find((row) => row.id === mx);
+  assert.deepEqual([lot.goodQty, lot.qc, lot.holdReasons], [47, "hold", ["Dump temp ขั้น 1 150°C นอกช่วง 110±5"]]);
+  assert.deepEqual([lot.corrections.length, lot.corrections[0].by, lot.corrections[0].reason, lot.corrections[0].changes], [1, "สุรีย์ หัวหน้ารีด", "พิมพ์ผิด", { goodQty: [48, 47], "stage1.dumpTemp": [110, 150] }]);
+  assert.equal(lot.correction, undefined, "the marker is not stored");
+  await inSync(s, rig, "mixing corrected");
+  await go(s, rig, "persona-rbh", "correctLot", { lotId: mx, reason: "แก้กลับ", params: { stage1: { dumpTemp: 112 } } });
+  assert.deepEqual([(await master()).lots.find((row) => row.id === mx).qc, rig.store.data().lots.find((row) => row.id === mx).correction], ["pass", undefined]);
+  await inSync(s, rig, "mixing corrected back");
+
+  // ยกเลิกล็อตผสม: ใบเบิกกลับเป็น issued · ล็อตที่ยกเลิกส่งต่อไม่ได้ · แล้วยกเลิกใบเบิก: เคมีกลับล็อตเดิมของคลัง RB เท่าเดิม และ WO เบิกชุดผสมนี้ใหม่ได้
+  await go(s, rig, "persona-rbh", "cancelLot", { lotId: mx, reason: "บันทึกซ้ำ" });
+  let m = await master();
+  assert.deepEqual([m.requisitions[0].status, m.requisitions[0].consumedBy, m.lots.find((row) => row.id === mx).cancelled.reason], ["issued", undefined, "บันทึกซ้ำ"]);
+  await inSync(s, rig, "mixing lot cancelled");
+  assert.match(rig.store.run("createTransfer", { lotId: mx, qty: 1 }).error.message, /ถูกยกเลิก/);
+  assert.equal(rules.activeData(rig.store.data()).lots.some((row) => row.id === mx), false, "a cancelled lot is out of every total and picker");
+  await go(s, rig, "persona-rbh", "cancelRequisition", { id: requisition, reason: "เบิกผิดใบ" });
+  assert.deepEqual([await rbKg(soon), await rbKg(carbon), (await master()).requisitions[0].status], [40, 40, "cancelled"]);
+  await inSync(s, rig, "requisition cancelled");
+  assert.equal(rules.nextRequisitionBatches(rig.store.data().orders[0], rig.store.data().recipes[0], rig.store.data().requisitions) > 0, true, "a cancelled requisition does not count as drawn");
+
+  // ใบส่งมอบ: ยกเลิกล็อตต้นทางไม่ได้ (บอกเลขใบ) · แก้จำนวนที่ส่ง / ที่รับ · ล็อตปลายทางใช้แล้ว = ยกเลิกใบไม่ได้ และรับต่ำกว่าที่ใช้ไม่ได้
+  const second = await mixAndSend(s, rig, order);
+  await go(s, rig, "persona-rbh", "endRest", { lotId: second.mx, reason: "ทดสอบเร่งด่วน" });
+  const tr = (await go(s, rig, "persona-rb", "createTransfer", { lotId: second.mx, qty: 48 })).result;
+  await s.as("persona-rbh");
+  assert.equal(rig.store.run("cancelLot", { lotId: second.mx, reason: "บันทึกซ้ำ" }).error.message, `ทำรายการไม่ได้ เพราะใบส่งมอบ ${tr} ใช้ล็อตนี้อยู่ ให้ยกเลิกใบส่งมอบ ${tr} ก่อน`);
+  const used = await fixDirect(s, "persona-rbh", "lots", second.mx, { cancel: { reason: "บันทึกซ้ำ" } }, "cancelLot");
+  assert.equal(used.message, `RF_USED_DOWNSTREAM transfer:${tr}`);
+  assert.equal(storeApi.mapRemoteError(used).message, `ทำรายการไม่ได้ เพราะใบส่งมอบ ${tr} ใช้ล็อตนี้อยู่ ให้ยกเลิกใบส่งมอบ ${tr} ก่อน`);
+  await go(s, rig, "persona-rbh", "correctTransfer", { id: tr, qtySent: 40, reason: "นับผิด" });
+  assert.equal((await master()).lots.find((row) => row.id === second.mx).transferredQty, 40);
+  await inSync(s, rig, "transfer sent corrected");
+  await go(s, rig, "persona-rb", "receiveTransfer", { id: tr, qtyReceived: 40 });
+  await go(s, rig, "persona-rbh", "correctTransfer", { id: tr, qtyReceived: 39, reason: "ชั่งซ้ำ" });
+  assert.equal((await master()).transfers.find((row) => row.id === tr).remaining, 39);
+  // สูตรไม่กำหนดสเปกมิติ: มิติไม่บังคับ (batch 1) · หัวดายนับงานดี
+  const ex = (await go(s, rig, "persona-rb", "recordExtrusion", { transferId: tr, useKg: 30, goodQty: 100, scrapQty: 2, dieId: "DIE-1", machine: "EX-11 Extruder Ø90", shift: "D" })).result;
+  m = await master();
+  assert.deepEqual([m.lots.find((row) => row.id === ex).params.thickness, m.transfers.find((row) => row.id === tr).remaining, m.molds.find((row) => row.id === "DIE-1").usageSinceClean], [undefined, 9, 100]);
+  await inSync(s, rig, "extruded without dimensions");
+  await s.as("persona-rbh");
+  assert.equal(rig.store.run("cancelTransfer", { id: tr, reason: "ส่งผิด" }).error.message, `ทำรายการไม่ได้ เพราะล็อต ${ex} ใช้รายการนี้อยู่ ให้ยกเลิกล็อต ${ex} ก่อน`);
+  assert.equal((await fixDirect(s, "persona-rbh", "transfers", tr, { cancel: { reason: "ส่งผิด" } }, "cancelTransfer")).message, `RF_USED_DOWNSTREAM lot:${ex}`);
+  assert.match(rig.store.run("correctTransfer", { id: tr, qtyReceived: 25, reason: "ชั่งซ้ำ" }).error.message, /ต่ำกว่าที่ส่งต่อหรือใช้ไปแล้ว/);
+  assert.equal((await fixDirect(s, "persona-rbh", "transfers", tr, { qtyReceived: 25, correction: { reason: "ชั่งซ้ำ" } }, "correctTransfer")).code, "RF_BELOW_USED");
+  await go(s, rig, "persona-rbh", "correctLot", { lotId: ex, reason: "นับผิด", useQty: 35, goodQty: 90 });
+  m = await master();
+  assert.deepEqual([m.transfers.find((row) => row.id === tr).remaining, m.molds.find((row) => row.id === "DIE-1").usageSinceClean, m.lots.find((row) => row.id === ex).corrections[0].changes], [4, 90, { goodQty: [100, 90], useQty: [30, 35] }]);
+  await inSync(s, rig, "extrusion corrected");
+  await go(s, rig, "persona-rbh", "cancelLot", { lotId: ex, reason: "บันทึกซ้ำ" });
+  m = await master();
+  assert.deepEqual([m.transfers.find((row) => row.id === tr).remaining, m.molds.find((row) => row.id === "DIE-1").usageSinceClean], [39, 0], "the source and the die counter come back exactly");
+  await go(s, rig, "persona-rbh", "cancelTransfer", { id: tr, reason: "ส่งผิด" });
+  m = await master();
+  assert.deepEqual([m.transfers.find((row) => row.id === tr).status, m.transfers.find((row) => row.id === tr).remaining, m.lots.find((row) => row.id === second.mx).transferredQty], ["cancelled", 0, 0]);
+  await inSync(s, rig, "transfer cancelled");
+  // ส่งต่อใหม่ได้เต็มจำนวน (ใบที่ยกเลิกไม่นับในยอดส่งต่อ)
+  assert.ok((await go(s, rig, "persona-rb", "createTransfer", { lotId: second.mx, qty: 48 })).result);
+  await inSync(s, rig, "sent again");
+});
+
+test("batch 1: correcting a counted finishing lot re-cuts its boxes and moves the work order's produced quantity; once WH holds a box the lot can no longer be corrected or cancelled", async () => {
+  const s = await session();
+  const rig = await s.make();
+  const { order } = await prepare(s, rig);
+  const master = () => s.call("app_rf_master");
+  const { mx } = await mixAndSend(s, rig, order);
+  await go(s, rig, "persona-rbh", "endRest", { lotId: mx, reason: "ทดสอบเร่งด่วน" });
+  const chain = async (lotId, qty, stage, payload) => {
+    const tr = (await go(s, rig, "persona-rb", "createTransfer", { lotId, qty })).result;
+    await go(s, rig, "persona-rb", "receiveTransfer", { id: tr, qtyReceived: qty });
+    return (await go(s, rig, "persona-rb", stage, { transferId: tr, ...payload })).result;
+  };
+  const ex = await chain(mx, 48, "recordExtrusion", { useKg: 47, thickness: 2.5, width: 18, weightPerM: 160, goodQty: 100, scrapQty: 0, dieId: "DIE-1", machine: "EX-11 Extruder Ø90", shift: "D" });
+  const cu = await chain(ex, 100, "recordCuring", { useQty: 100, moldId: "MD-1", temp: 200, time: 150, pressure: 150, goodQty: 98, scrapQty: 2, shift: "D" });
+  const fn = await chain(cu, 98, "recordFinishing", { useQty: 98, passedQty: 98, scrapQty: 0, perBox: 40, qcResult: "pass", grade: "A", shift: "D" });
+  assert.equal((await master()).orders[0].producedQty, 98);
+  await go(s, rig, "persona-rbh", "correctLot", { lotId: fn, reason: "นับผิด", goodQty: 70 });
+  let m = await master();
+  assert.deepEqual(m.fgBoxes.map((box) => [box.id.slice(-3), box.qty, box.status]), [["001", 40, "pending_wh"], ["002", 30, "pending_wh"], ["003", 18, "cancelled"]]);
+  assert.deepEqual([m.orders[0].producedQty, m.lots.find((row) => row.id === fn).boxes], [70, 2]);
+  await inSync(s, rig, "finishing corrected");
+  await go(s, rig, "persona-rbh", "correctLot", { lotId: fn, reason: "นับใหม่", goodQty: 95 });
+  m = await master();
+  assert.deepEqual(m.fgBoxes.map((box) => [box.id.slice(-3), box.qty, box.status]), [["001", 40, "pending_wh"], ["002", 40, "pending_wh"], ["003", 15, "pending_wh"]], "an existing box number comes back instead of a new one");
+  assert.equal(m.orders[0].producedQty, 95);
+  await inSync(s, rig, "finishing corrected up");
+  await go(s, rig, "persona-wh", "receiveBoxes", { lotId: fn });
+  await s.as("persona-rbh");
+  const wh = `ทำรายการไม่ได้ เพราะคลังสินค้าสำเร็จรูป (WH) รับหรือส่งมอบกล่องของล็อต ${fn} แล้ว ให้คลังสินค้าสำเร็จรูป (WH) ย้อนการรับเข้าก่อน`;
+  assert.equal(rig.store.run("correctLot", { lotId: fn, reason: "นับผิด", goodQty: 90 }).error.message, wh);
+  assert.equal(rig.store.run("cancelLot", { lotId: fn, reason: "บันทึกซ้ำ" }).error.message, wh);
+  assert.equal((await fixDirect(s, "persona-rbh", "lots", fn, { cancel: { reason: "บันทึกซ้ำ" } }, "cancelLot")).message, `RF_USED_DOWNSTREAM wh:${fn}`);
+  // WH ย้อนการรับเข้า แล้วยกเลิกล็อตได้: กล่องเป็น cancelled และหายจากรายการของ WH ยอดผลิตของใบลดตาม
+  await go(s, rig, "persona-whh", "reverseBoxReceipt", { lotId: fn, note: "รับผิดล็อต" });
+  await go(s, rig, "persona-rbh", "cancelLot", { lotId: fn, reason: "บันทึกซ้ำ" });
+  m = await master();
+  assert.deepEqual([m.orders[0].producedQty, m.fgBoxes.every((box) => box.status === "cancelled"), m.transfers.find((row) => row.id === m.lots.find((item) => item.id === fn).sources[0].id).remaining], [0, true, 98]);
+  await inSync(s, rig, "finishing cancelled");
 });

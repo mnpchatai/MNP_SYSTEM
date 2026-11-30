@@ -258,7 +258,8 @@
     let total = Number(order.targetKg);
     if (!(total > 0)) total = Number(order.targetQty) / Number(recipe.yieldPerKg);
     if (!Number.isFinite(total) || total <= 0) return 0;
-    const covered = (requisitions ?? []).filter((row) => row.orderId === order.id).reduce((sum, row) => {
+    // ใบเบิกที่หัวหน้า RB ยกเลิก (เคมีคืนเข้าล็อตเดิมแล้ว) ไม่นับเป็นยอดที่ WO เบิกไป (ตรงกับ rf_save_requisitions หลัง batch 1)
+    const covered = (requisitions ?? []).filter((row) => row.orderId === order.id && !isCancelled(row)).reduce((sum, row) => {
       const kg = Number.isFinite(Number(row.batches)) && Number(row.batches) > 0 ? Number(row.batches) * Number(recipe.batchKg) : Number(row.totalKg);
       return sum + (Number.isFinite(kg) ? kg : 0);
     }, 0);
@@ -570,7 +571,8 @@
       }
     }
     for (const requisition of data?.requisitions ?? []) {
-      if (requisitionStore(requisition) !== "RB") continue;
+      // ใบเบิกที่ถูกยกเลิก: เคมีกลับเข้าคลัง RB ล็อตเดิมทั้งหมด จึงไม่ใช่การใช้ตามสูตร
+      if (requisitionStore(requisition) !== "RB" || isCancelled(requisition)) continue;
       for (const line of requisition.lines ?? []) {
         if (!line?.materialCode) continue;
         if (inWindow(requisition.createdAt)) row(line.materialCode).recipeKg += Number(line.targetKg) || 0;
@@ -609,7 +611,95 @@
     return Boolean(roleCode) && String(user.dept ?? "").toUpperCase() === "ST" && ["department_manager", "assistant_department_manager"].includes(roleCode);
   }
 
+  // ---------- แก้ไข / ยกเลิกรายการที่บันทึกแล้ว (RubberFlow batch 1 · ตรงกับ app_rf_save และ mock ของ harness) ----------
+  // ล็อต: cancelled = { at, by, reason } (ไม่มีสถานะ) · ใบส่งมอบ / ใบเบิก / กล่อง: status "cancelled" (ใบส่งมอบและใบเบิกมี cancelled ด้วย)
+  // ระเบียนที่ถูกยกเลิกไม่นับในยอดรวม อัตราได้ของดี ภาพรวม ตัวเลือก เอกสารพิมพ์ และต้นทุน: ผู้อ่านใช้ activeRows / activeData ตัวเดียวนี้
+  const isCancelled = (row) => Boolean(row) && (Boolean(row.cancelled) || row.status === "cancelled");
+  const activeRows = (rows) => (Array.isArray(rows) ? rows.filter((row) => !isCancelled(row)) : []);
+  const FIX_LISTS = Object.freeze(["lots", "transfers", "requisitions", "fgBoxes"]);
+  // สำเนาตื้นของข้อมูลที่ไม่มีระเบียนที่ถูกยกเลิกในสี่ชุดนี้ (ชุดอื่นเป็นอาร์เรย์เดิม) · หน้าที่แสดงรายการพร้อมระเบียนที่ยกเลิก (ขีดฆ่า) อ่านข้อมูลเต็มเอง
+  function activeData(data) {
+    if (!data || typeof data !== "object") return data;
+    const out = { ...data };
+    for (const list of FIX_LISTS) if (Array.isArray(data[list])) out[list] = activeRows(data[list]);
+    return out;
+  }
+  const FIX_REASON_MIN = 3;
+  const FIX_REASON_MAX = 300;
+  // ข้อความของคำปฏิเสธที่หน้าจอบอกก่อนส่ง (ตรงกับสัญญา batch 1)
+  const FIX_FORBIDDEN_TEXT = "แก้ไขหรือยกเลิกรายการที่บันทึกแล้วได้เฉพาะผู้จัดการแผนก RB ผู้ช่วยผู้จัดการแผนก RB ผู้บริหารโรงงาน หรือผู้ดูแลระบบ";
+  const FIX_INVALID_TEXT = "ข้อมูลการแก้ไขไม่ถูกต้อง (ต้องมีเหตุผล 3-300 ตัวอักษร และต้องมีค่าที่เปลี่ยนจริง)";
+  const FIX_BELOW_USED_TEXT = "ปริมาณใหม่ต่ำกว่าที่ส่งต่อหรือใช้ไปแล้ว ให้ยกเลิกรายการปลายทางก่อน";
+  const DOWNSTREAM_TEXT = Object.freeze({
+    transfer: (doc) => `ทำรายการไม่ได้ เพราะใบส่งมอบ ${doc} ใช้ล็อตนี้อยู่ ให้ยกเลิกใบส่งมอบ ${doc} ก่อน`,
+    lot: (doc) => `ทำรายการไม่ได้ เพราะล็อต ${doc} ใช้รายการนี้อยู่ ให้ยกเลิกล็อต ${doc} ก่อน`,
+    sr: (doc) => `ทำรายการไม่ได้ เพราะคลังยางเส้นยาว (SR) รับล็อต ${doc} เข้าคลังแล้ว ให้คลังยางเส้นยาว (SR) ย้อนการรับเข้าก่อน`,
+    wh: (doc) => `ทำรายการไม่ได้ เพราะคลังสินค้าสำเร็จรูป (WH) รับหรือส่งมอบกล่องของล็อต ${doc} แล้ว ให้คลังสินค้าสำเร็จรูป (WH) ย้อนการรับเข้าก่อน`,
+  });
+  const downstreamText = (kind, doc) => (DOWNSTREAM_TEXT[kind] ? DOWNSTREAM_TEXT[kind](doc) : FIX_INVALID_TEXT);
+  // ค่าที่หัวหน้า RB แก้ได้ต่อสถานี (นอกจากงานดี ของเสีย สาเหตุของเสีย และปริมาณที่ใช้จากต้นทาง) · ผสม = ทั้งสองขั้น (stage<N>.<ค่า>)
+  const FIX_PARAMS = Object.freeze({
+    mixing: Object.freeze(["mixerTemp", "dumpTemp", "mixMin"]),
+    extrusion: Object.freeze(["thickness", "width", "weightPerM", "reworkKg"]),
+    curing: Object.freeze(["temp", "time", "pressure"]),
+    finishing: Object.freeze(["perBox"]),
+  });
+  // กล่องที่ WH แตะแล้ว (รับเข้า / ส่งมอบ) ของล็อต
+  const boxTouched = (box) => !isCancelled(box) && (box.status === "in_stock" || box.status === "shipped" || Boolean(box.receivedAt));
+  // ปลายทางที่ใช้ระเบียนอยู่ (ยกเลิกก่อนไม่ได้) → { kind, doc } หรือ null · rodStatus(lotId) = สถานะล็อตแท่งใน SR (ไม่รู้ = null ให้เซิร์ฟเวอร์ตัดสิน)
+  function lotBlocker(data, lot, { rodStatus = null, forCancel = true } = {}) {
+    if (!lot) return null;
+    if (forCancel) {
+      const transfer = (data?.transfers ?? []).find((row) => row.lotId === lot.id && !isCancelled(row));
+      if (transfer) return { kind: "transfer", doc: transfer.id };
+    }
+    if (lot.stage !== "finishing") return null;
+    if (!forCancel && !lot.countedToOrder) return null;
+    const rod = typeof rodStatus === "function" ? rodStatus(lot.id) : null;
+    if (rod && rod !== "pending") return { kind: "sr", doc: lot.id };
+    if ((data?.fgBoxes ?? []).some((box) => box.lotId === lot.id && boxTouched(box))) return { kind: "wh", doc: lot.id };
+    return null;
+  }
+  // ใบส่งมอบที่รับแล้วถูกใช้ต่อ: ล็อตที่ยังไม่ถูกยกเลิกที่ใช้ใบนี้เป็นต้นทาง
+  const transferUser = (data, transfer) => (data?.lots ?? []).find((lot) => !isCancelled(lot) && (lot.sources ?? []).some((source) => source?.type === "transfer" && source.id === transfer?.id)) ?? null;
+  function transferBlocker(data, transfer) {
+    if (!transfer || transfer.status !== "received") return null;
+    const user = transferUser(data, transfer);
+    if (user) return { kind: "lot", doc: user.id };
+    return Number(transfer.remaining) < Number(transfer.qtyReceived) - 1e-9 ? { kind: "lot", doc: transfer.id } : null;
+  }
+  const requisitionBlocker = (requisition) => (requisition?.status === "consumed" ? { kind: "lot", doc: requisition.consumedBy ?? requisition.id } : null);
+  // ชื่อค่าในประวัติการแก้ไข (changes ของ corrections) → ข้อความไทย
+  const FIX_FIELD_LABEL = Object.freeze({
+    goodQty: "งานดี", scrapQty: "ของเสีย", scrapReason: "สาเหตุของเสีย", useQty: "ปริมาณที่ใช้จากต้นทาง", qtySent: "จำนวนที่ส่ง", qtyReceived: "จำนวนที่รับจริง",
+    thickness: "ความหนา", width: "ความกว้าง", weightPerM: "น้ำหนักต่อเมตร", reworkKg: "ยางหมุนเวียน", temp: "อุณหภูมิอบ", time: "เวลาอบ", pressure: "ความดัน", perBox: "จำนวนต่อกล่อง",
+    mixerTemp: "อุณหภูมิเครื่องผสม", dumpTemp: "อุณหภูมิปล่อยยาง", mixMin: "เวลาผสม",
+  });
+  function fixFieldLabel(key) {
+    const match = /^stage(\d+)\.(\w+)$/.exec(String(key));
+    return match ? `${FIX_FIELD_LABEL[match[2]] ?? match[2]} ขั้น ${match[1]}` : FIX_FIELD_LABEL[key] ?? String(key);
+  }
+
+  // ผลผลิตสำเร็จรูปรายวันแยกหน่วย (ล็อตตกแต่งที่ไม่ถูกยกเลิก): starts = เวลาเริ่มของแต่ละวัน · คืน { units (มากสุดก่อน), byUnit: { หน่วย: [ยอดต่อวัน] } }
+  function dailyOutputByUnit(lots, starts, day = DAY) {
+    const byUnit = {};
+    const totals = {};
+    for (const lot of activeRows(lots)) {
+      if (lot.stage !== "finishing") continue;
+      const index = starts.findIndex((start) => lot.createdAt >= start && lot.createdAt < start + day);
+      if (index === -1) continue;
+      const unit = String(lot.uom ?? "") || "-";
+      byUnit[unit] ??= starts.map(() => 0);
+      byUnit[unit][index] += Number(lot.goodQty) || 0;
+      totals[unit] = (totals[unit] ?? 0) + (Number(lot.goodQty) || 0);
+    }
+    for (const unit of Object.keys(byUnit)) byUnit[unit] = byUnit[unit].map((value) => Math.round(value * 100) / 100);
+    const units = Object.keys(byUnit).sort((a, b) => totals[b] - totals[a] || a.localeCompare(b));
+    return { units, byUnit };
+  }
+
   const api = {
+    isCancelled, activeRows, activeData, FIX_REASON_MIN, FIX_REASON_MAX, FIX_FORBIDDEN_TEXT, FIX_INVALID_TEXT, FIX_BELOW_USED_TEXT, downstreamText, FIX_PARAMS, boxTouched, lotBlocker, transferUser, transferBlocker, requisitionBlocker, fixFieldLabel, dailyOutputByUnit,
     QA_RELEASE_TEXT, canQaRelease, MATERIAL_RELEASE_TEXT, canReleaseMaterial,
     DAY, HOUR, STAGES, STAGE_LABEL, NEXT_STAGE, PREV_STAGE, SHIFTS, MACHINES, SPECS, WEIGH_TOL_PCT, WEIGH_TOL_MIN_KG,
     MIX_STAGES, PARTS, partLabel, isWeightRecipe, weightBatchKg, phrAsWeight, amountToKg, plainNum, lineWeightText, partTotals, partTotalText, itemStage, recipeStage, RECIPE_DEFAULTS, recipeStandards, recipeLabel, orderLabel, unitText, inSpec, specText, specLimits, EXTRUSION_KEYS, extrusionSpecOf, orderExtrusionSpec, extrusionHoldReasons, weighTolerance, recipeLines, totalPhr, revisionsOf, currentRecipe, recipeOf, currentRecipes, approvedRecipes, lotState, allocateFefo, OPEN_ORDER, orderRemainingKg, MAX_REQ_BATCHES, remainingBatches, nextRequisitionBatches, suggestOrderKg, chemicalNeeds, stats, cpkVerdict,

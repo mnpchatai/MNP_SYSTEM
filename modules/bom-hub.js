@@ -1194,7 +1194,7 @@
     const short = plan.short > 1e-9 ? ui.callout("bad", esc(`ในคลังมีไม่พอ ขาด ${rules.fmtQty(plan.short)} ${uomText(ctx, uom)}`)) : "";
     return `${list}${short}`;
   }
-  const ROD_STATUS_TONE = Object.freeze({ pending: "warn", held: "bad", stored: "good", returned: "", scrapped: "" });
+  const ROD_STATUS_TONE = Object.freeze({ pending: "warn", held: "bad", stored: "good", returned: "", scrapped: "", cancelled: "" });
   const rodStatusBadge = (ctx, lot) => ctx.ui.badge(ROD_STATUS_TONE[lot.status] ?? "", ctx.rules.ROD_STATUS_LABEL[lot.status] ?? lot.status);
   // ค่าที่วัดเทียบสเปก (หน้าต่างตัดสินและประวัติล็อต): หนึ่งแถวต่อค่า · ไม่มีสเปก = ค่าที่วัดอย่างเดียว
   function qcRowsHtml(ctx, lot) {

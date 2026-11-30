@@ -42,6 +42,8 @@
     const lots = new Map((data.lots ?? []).map((row) => [row.id, row]));
     const byLot = new Map();
     for (const box of data.fgBoxes ?? []) {
+      // กล่องที่ถูกยกเลิก (หัวหน้า RB ยกเลิก / แก้ยอดล็อตตกแต่ง · RubberFlow batch 1) ไม่อยู่ในรายการและยอดของ WH
+      if (box.status === "cancelled") continue;
       if (!byLot.has(box.lotId)) byLot.set(box.lotId, []);
       byLot.get(box.lotId).push(box);
     }
