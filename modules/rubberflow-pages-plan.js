@@ -34,15 +34,20 @@
     const byStage = Object.fromEntries(STAGES.map((stage) => [stage, data.lots.filter((lot) => lot.stage === stage)]));
     const stageYield = Object.fromEntries(STAGES.map((stage) => [stage, yieldOf(byStage[stage])]));
     const overall = STAGES.reduce((product, stage) => product * (stageYield[stage] / 100), 1) * 100;
-    const days = [...Array(10)].map((_, i) => {
-      const start = new Date(now - (9 - i) * DAY).setHours(0, 0, 0, 0);
+    const starts = [...Array(10)].map((_, i) => new Date(now - (9 - i) * DAY).setHours(0, 0, 0, 0));
+    // ผลผลิตสำเร็จรูปแยกตามหน่วยของ WO (ทุกหน่วย ไม่ใช่เฉพาะเมตร) · หลายหน่วย = แท็บเลือกหน่วยของกราฟ (?out=) ค่าตั้งต้น = หน่วยที่ผลิตมากสุด
+    const output = rules.dailyOutputByUnit(data.lots, starts, DAY);
+    const outUnit = output.units.includes(ctx.params.get("out")) ? ctx.params.get("out") : output.units[0] ?? null;
+    const days = starts.map((start, i) => {
       const dayLots = data.lots.filter((lot) => lot.createdAt >= start && lot.createdAt < start + DAY);
       return {
         day: fmtDate(start).split(" ").slice(0, 2).join(" "),
-        output: Math.round(dayLots.filter((lot) => lot.stage === "finishing" && lot.uom === "m").reduce((sum, lot) => sum + lot.goodQty, 0)),
+        output: outUnit ? Math.round(output.byUnit[outUnit][i]) : 0,
         yield: dayLots.length ? +yieldOf(dayLots).toFixed(1) : null,
       };
     });
+    const outLabel = outUnit ? unitText(outUnit) : "";
+    const outTabs = output.units.length > 1 ? ui.tabs(output.units.map((unit) => ({ id: unit, label: unitText(unit) })), outUnit, (id) => ctx.pageUrl({ out: id === output.units[0] ? null : id })) : "";
     const mixingScrapKg = byStage.mixing.reduce((sum, lot) => sum + lot.scrapQty, 0);
     const wipAt = (stage) => data.transfers.filter((transfer) => transfer.to === stage && (transfer.status === "in_transit" || transfer.remaining > 0));
     const active = data.orders.filter((order) => ["released", "in_progress", "on_hold"].includes(order.status));
@@ -82,7 +87,7 @@
       ])}
       ${flow}
       <div class="rf-grid rf-g2">
-        ${ui.card(!hasProduction ? noProduction : ui.dualChart({ labels: days.map((day) => day.day), area: days.map((day) => day.output), line: days.map((day) => day.yield), leftName: "ผลผลิต (m)", rightName: "อัตราได้ของดี %", rightDomain: [90, 100], unitLeft: "m", unitRight: "%" }), { title: "ผลผลิตสำเร็จรูป (เมตร) และอัตราได้ของดีรายวัน" })}
+        ${ui.card(!hasProduction ? noProduction : `${outTabs}${ui.dualChart({ labels: days.map((day) => day.day), area: days.map((day) => day.output), line: days.map((day) => day.yield), leftName: outLabel ? `ผลผลิต (${outLabel})` : "ผลผลิต", rightName: "อัตราได้ของดี %", rightDomain: [90, 100], unitLeft: outLabel, unitRight: "%" })}`, { title: "ผลผลิตสำเร็จรูปและอัตราได้ของดีรายวัน" })}
         ${ui.card(!hasProduction ? noProduction : ui.dualChart({ labels: STAGES.map((stage) => STAGE_LABEL[stage]), bars: STAGES.map((stage) => +(100 - stageYield[stage]).toFixed(2)), leftName: "ของเสีย (%)", unitLeft: "%" }), { title: "สัดส่วนของเสียแยกตามขั้นตอน (%)" })}
       </div>
       <div class="rf-grid rf-g2-wide">
@@ -789,9 +794,14 @@
     receiveMaterial: "รับวัตถุดิบเข้าคลัง", createPurchaseOrder: "สั่งซื้อวัตถุดิบ", receivePurchaseLine: "ตรวจสอบรับเข้าตามใบสั่งซื้อ", closePurchaseLine: "ปิดยอดที่เหลือของใบสั่งซื้อ", cancelPurchaseOrder: "ยกเลิกใบสั่งซื้อ", setMaterialLotStatus: "กักกัน/ปลดกักกันล็อตวัตถุดิบ", createRequisition: "เบิกเคมี (จ่ายทันที)", weighLine: "ชั่งวัตถุดิบ (ใบเก่า)", issueRequisition: "จ่ายทั้งใบเบิก (ใบเก่า)", recordMixing: "บันทึกการผสม", endRest: "ข้ามเวลาบ่ม", returnRequisition: "รับเคมีคืนเข้าล็อตเดิม",
     recordExtrusion: "บันทึกการฉีด", recordCuring: "บันทึกการอบ", recordFinishing: "บันทึกการตกแต่ง/บรรจุ", createTransfer: "ส่งมอบ WIP", receiveTransfer: "รับมอบ WIP", receiveBoxes: "รับกล่องสินค้าเข้าคลังสินค้าสำเร็จรูป (WH)", shipBoxes: "ส่งมอบกล่องสินค้าให้ลูกค้า", reverseBoxReceipt: "ย้อนการรับกล่องเข้าคลังสินค้าสำเร็จรูป (WH)", reverseBoxShip: "ย้อนการส่งมอบกล่องสินค้า",
     addQcRecord: "บันทึกผล QC", createNcr: "เปิด NCR", updateNcr: "บันทึกการแก้ไข/ป้องกัน NCR", closeNcr: "ปิด NCR", cleanMold: "บันทึกล้างแม่พิมพ์", saveMold: "บันทึกแม่พิมพ์/หัวดาย",
+    // คลังเคมี ST / RB (20261220010000 · private.rf_client_actions)
+    requestChemicals: "ขอเบิกเคมีจาก ST", cancelChemicalRequest: "ยกเลิกใบขอเบิกเคมี", issueChemicals: "จ่ายเคมีให้ RB", closeChemicalRequest: "ปิดยอดใบขอเบิกเคมี", countRbStock: "นับคลังเคมี RB",
+    returnChemicals: "คืนเคมีให้ ST", receiveChemicalReturn: "รับเคมีคืนจาก RB", rejectChemicalReturn: "ไม่รับเคมีคืน (กลับคลัง RB)",
+    // แก้ไข / ยกเลิกรายการที่บันทึกแล้ว (หัวหน้า RB · batch 1)
+    correctLot: "แก้ไขล็อต", cancelLot: "ยกเลิกล็อต", correctTransfer: "แก้ไขใบส่งมอบ WIP", cancelTransfer: "ยกเลิกใบส่งมอบ WIP", cancelRequisition: "ยกเลิกใบเบิก",
   });
   const AUDIT_SECTION_LABEL = Object.freeze({
-    materials: "วัตถุดิบ", recipes: "สูตร", orders: "ใบสั่งผลิต", materialLots: "ล็อตวัตถุดิบ", requisitions: "ใบเบิก", lots: "ล็อตผลิต", transfers: "ใบส่งมอบ", fgBoxes: "กล่องสินค้า", qcRecords: "ผลตรวจ QC", ncrs: "NCR", molds: "แม่พิมพ์", purchaseOrders: "ใบสั่งซื้อ",
+    chemDocs: "เอกสารคลังเคมี", materials: "วัตถุดิบ", recipes: "สูตร", orders: "ใบสั่งผลิต", materialLots: "ล็อตวัตถุดิบ", requisitions: "ใบเบิก", lots: "ล็อตผลิต", transfers: "ใบส่งมอบ", fgBoxes: "กล่องสินค้า", qcRecords: "ผลตรวจ QC", ncrs: "NCR", molds: "แม่พิมพ์", purchaseOrders: "ใบสั่งซื้อ",
   });
   // "orders +1, recipes +2" (เซิร์ฟเวอร์เขียน) → "ใบสั่งผลิต +1, สูตร +2"
   const auditCounts = (detail) => String(detail ?? "").split(", ").map((part) => part.replace(/^[A-Za-z]+/, (key) => AUDIT_SECTION_LABEL[key] ?? key)).join(", ");

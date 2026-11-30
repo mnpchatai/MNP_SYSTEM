@@ -186,7 +186,14 @@ test("the dashboard, stations and quality pages show the prototype's facts from 
   assert.match(extrusion, /data-rf-form="recordExtrusion"/);
   assert.match(extrusion, new RegExp(`<option value="${transferId}">`), "the received transfer is offered as the source");
   // ช่องที่ action บังคับกรอก (ความหนา ความกว้าง น้ำหนักต่อเมตร) มี (จำเป็น) · มาตรฐานมาจากสูตรของ WO ของใบส่งมอบที่เลือก (20261129010000) จึงไม่มีค่าตายตัวในหน้า
-  for (const label of ["ความหนา (mm)", "ความกว้าง (mm)", "น้ำหนักต่อเมตร (g/m)"]) assert.ok(extrusion.includes(`${label} <span class="field-required">(จำเป็น)</span>`), `${label} is marked required`);
+  // batch 1: มิติบังคับเฉพาะค่าที่สูตรของ WO กำหนดสเปก · เครื่องหมาย (จำเป็น) ซ่อนอยู่จนตัวผูกรู้สเปกของใบส่งมอบที่เลือก และช่องไม่ required ตอนวาด
+  for (const [label, key] of [["ความหนา (mm)", "thickness"], ["ความกว้าง (mm)", "width"], ["น้ำหนักต่อเมตร (g/m)", "weightPerM"]]) assert.ok(extrusion.includes(`${label} <span class="field-required" data-rf-dim-req="${key}" hidden>(จำเป็น)</span>`), `${label} is required only when the recipe defines it`);
+  assert.doesNotMatch(extrusion, /name="(thickness|width|weightPerM)"[^>]*required/, "dimensions are not required before the recipe spec is known");
+  // เครื่อง / กะ เริ่มว่างและต้องเลือก · งานดี / ของเสียมีที่ใส่หน่วยของ WO ไม่ใช่ "(m/pcs)"
+  assert.match(extrusion, /<select class="select rf-select" name="shift" required><option value="">เลือกกะ…<\/option>/);
+  assert.match(extrusion, /<select class="select rf-select" name="machine" required><option value="">เลือกเครื่องฉีด…<\/option>/);
+  assert.doesNotMatch(extrusion, /\(m\/pcs\)/);
+  assert.match(extrusion, />งานดี<span data-rf-unit-label><\/span>/);
   for (const key of ["thickness", "width", "weightPerM"]) {
     assert.match(extrusion, new RegExp(`name="${key}"[^>]*data-rf-dim="${key}"`), `${key} is painted from the recipe spec`);
     assert.match(extrusion, new RegExp(`<span data-rf-dim-hint="${key}"></span>`), `${key} has an empty hint until a transfer is chosen`);
@@ -1690,4 +1697,92 @@ test("a new revision of a PHR recipe can switch to the weight form: one choice o
   assert.match(draftEdit, /name="phr\[\]"/);
   assert.doesNotMatch(draftEdit, /rfRecipeMode|name="amount\[\]"/, "editing a PHR draft keeps PHR");
   assert.doesNotMatch(dialogs.createRecipe(env.ctx(), {}).html, /rfRecipeMode/);
+});
+
+// ---------- batch 1: แก้ไข / ยกเลิกรายการที่บันทึกแล้ว และงานเก็บกวาดต้นแบบ ----------
+test("batch 1: the RB head sees แก้ไข / ยกเลิก in the existing action area of station lots, transfers and requisitions; others see nothing new; cancelled rows are struck through and out of totals and pickers", async () => {
+  const env = load();
+  env.store.setUser("U01"); // โหมดสาธิต: ผู้ดูแล / ผู้จัดการแทนหัวหน้า RB (CAN.fixRecord)
+  const A = env.context.MNP_RUBBERFLOW_ACTIONS;
+  const R = env.context.MNP_RUBBERFLOW_RULES;
+  const data = env.store.data();
+  const sendable = data.lots.find((lot) => lot.stage === "extrusion" && A.transferableQty(lot, Date.now()) > 0) ?? data.lots.find((lot) => A.transferableQty(lot, Date.now()) > 0);
+  const transferId = env.store.run("createTransfer", { lotId: sendable.id, qty: A.transferableQty(sendable, Date.now()) }).result;
+  const page = await env.render(`p=${sendable.stage}`);
+  assert.match(page, new RegExp(`data-rf-open="lotFix" data-rf-args="${escapeHtml(JSON.stringify({ lotId: sendable.id })).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`), "edit sits in the lot's own action area");
+  assert.match(page, new RegExp(`disabled title="ทำรายการไม่ได้ เพราะใบส่งมอบ ${transferId} ใช้ล็อตนี้อยู่`), "cancel is disabled with the reason in its title when a transfer uses the lot");
+  const wipBefore = await env.render("p=wip&tab=all");
+  assert.match(wipBefore, /data-rf-open="transferFix"/);
+  assert.ok(env.store.run("cancelTransfer", { id: transferId, reason: "ส่งผิด" }).ok);
+  const wip = await env.render("p=wip&tab=all");
+  assert.match(wip, new RegExp(`<s><span class="rf-mono">${transferId}</span></s>`), "a cancelled transfer is struck through");
+  assert.match(wip, /title="ยกเลิกโดย [^"]*: ส่งผิด"/, "the cancel reason is in the title");
+  assert.match(wip, /<summary>ยกเลิกแล้ว<\/summary>/, "the cancel note sits in the row's fold-out history");
+  assert.equal(R.activeData(env.store.data()).transfers.some((row) => row.id === transferId), false);
+  assert.equal(env.ctx().data.transfers.some((row) => row.id === transferId), false, "pages read the active data");
+  assert.equal(env.ctx().allData.transfers.some((row) => row.id === transferId), true, "the struck-through list reads all data");
+  // ล็อตที่ถูกยกเลิก: ขีดฆ่า ไม่มีปุ่ม ไม่อยู่ในยอดสะสมของสถานี
+  const lot = env.store.data().lots.find((row) => row.id === sendable.id);
+  const before = env.ctx().data.lots.filter((row) => row.stage === lot.stage).reduce((sum, row) => sum + row.goodQty, 0);
+  assert.ok(env.store.run("cancelLot", { lotId: lot.id, reason: "บันทึกซ้ำ" }).ok, "nothing uses the lot after its transfer was cancelled");
+  const after = env.ctx().data.lots.filter((row) => row.stage === lot.stage).reduce((sum, row) => sum + row.goodQty, 0);
+  assert.ok(Math.abs(before - lot.goodQty - after) < 1e-6, "the stage total drops by the cancelled lot");
+  const station = await env.render(`p=${lot.stage}`);
+  assert.match(station, new RegExp(`<s><span class="rf-mono">${lot.id}</span></s>`));
+  assert.doesNotMatch(station, new RegExp(`data-rf-open="transfer" data-rf-args="[^"]*${lot.id}`), "no send button on a cancelled lot");
+  // ใบเบิก: ยกเลิกอย่างเดียว (ไม่มีแก้ไข)
+  const issued = env.store.data().requisitions.find((row) => row.status === "issued");
+  const requisition = await env.render(`p=requisition&sel=${issued.id}`);
+  assert.match(requisition, /data-rf-open="requisitionCancel"/);
+  assert.doesNotMatch(requisition, /data-rf-open="requisitionFix"/);
+  // พนักงานผสมยาง (ไม่ใช่หัวหน้า): ไม่มีปุ่มใหม่เลย
+  env.store.setUser("U05");
+  for (const query of ["p=mixing", `p=requisition&sel=${issued.id}`, "p=wip&tab=all"]) assert.doesNotMatch(await env.render(query), /data-rf-open="(lotFix|lotCancel|transferFix|transferCancel|requisitionCancel)"|>ยกเลิก<\/button>/, query);
+});
+
+test("batch 1: prototype leftovers are gone (silent machine / shift defaults, fake company lines, the fixed SPC recipe, metres-only output) and the finishing form asks for the scrap reason", async () => {
+  const env = load();
+  env.store.setUser("U01");
+  const mixing = await env.render("p=mixing");
+  assert.match(mixing, /<select class="select rf-select" name="machine" required><option value="">เลือกเครื่องผสม…<\/option>/);
+  assert.match(mixing, /<select class="select rf-select" name="shift" required><option value="">เลือกกะ…<\/option>/);
+  assert.match(mixing, /เครื่องผสม <span class="field-required">\(จำเป็น\)<\/span>/);
+  // ป้ายและ CoA ไม่พิมพ์ชื่อบริษัทสมมติ
+  const tag = env.context.MNP_RUBBERFLOW_DIALOGS.tag(env.ctx(), { kind: "lot", id: env.store.data().lots[0].id });
+  assert.doesNotMatch(tag?.html ?? "", /รับเบอร์โฟลว์|นิคมอุตสาหกรรมตัวอย่าง/);
+  assert.doesNotMatch(fs.readFileSync("modules/rubberflow-documents.js", "utf8"), /รับเบอร์โฟลว์ อินดัสทรี|นิคมอุตสาหกรรมตัวอย่าง/);
+  // SPC การผสม: หนึ่งกราฟต่อสูตรที่มีล็อตผสม สเปก = ค่ามาตรฐานขั้น 2 ± dumpTol ของสูตรนั้น (ไม่ผูกสูตรตัวอย่าง)
+  const R = env.context.MNP_RUBBERFLOW_RULES;
+  const data = env.ctx().data;
+  const chars = env.context.MNP_RUBBERFLOW_VIEWS.quality.spcChars(R, data).filter((row) => row.id.startsWith("mx.dump"));
+  const mixed = [...new Set(data.lots.filter((lot) => lot.stage === "mixing").map((lot) => lot.recipeId))];
+  assert.ok(chars.length >= 1);
+  assert.deepEqual([...new Set(chars.map((row) => row.id.split(".")[2]))].sort(), mixed.sort());
+  for (const row of chars) {
+    const recipe = R.currentRecipe(data.recipes, row.id.split(".")[2]);
+    assert.equal(row.spec.tol, recipe.dumpTol);
+    assert.ok(row.label.includes(recipe.id));
+  }
+  // ผลผลิตรายวันแยกหน่วย: ทุกหน่วยของล็อตตกแต่ง ไม่ใช่เฉพาะเมตร · ล็อตที่ยกเลิกไม่นับ
+  const DAY = R.DAY;
+  const start = new Date(2026, 10, 1).getTime();
+  const lots = [
+    { stage: "finishing", uom: "m", goodQty: 10, createdAt: start + 1 }, { stage: "finishing", uom: "pcs", goodQty: 30, createdAt: start + 2 },
+    { stage: "finishing", uom: "rod", goodQty: 5, createdAt: start + DAY + 1 }, { stage: "finishing", uom: "pcs", goodQty: 99, createdAt: start + 3, cancelled: { reason: "x" } },
+    { stage: "curing", uom: "m", goodQty: 50, createdAt: start + 4 },
+  ];
+  const out = JSON.parse(JSON.stringify(R.dailyOutputByUnit(lots, [start, start + DAY])));
+  assert.deepEqual(out.units, ["pcs", "m", "rod"]);
+  assert.deepEqual(out.byUnit, { m: [10, 0], pcs: [30, 0], rod: [0, 5] });
+  const dashboard = await env.render("");
+  assert.match(dashboard, /ผลผลิตสำเร็จรูปและอัตราได้ของดีรายวัน/);
+  assert.doesNotMatch(dashboard, /ผลผลิตสำเร็จรูป \(เมตร\)/);
+  // ตกแต่ง: มีช่องสาเหตุของเสีย (action อ่านค่านี้อยู่แล้ว)
+  const A = env.context.MNP_RUBBERFLOW_ACTIONS;
+  const curing = env.store.data().lots.find((lot) => lot.stage === "curing" && A.transferableQty(lot, Date.now()) > 0);
+  if (curing) {
+    const id = env.store.run("createTransfer", { lotId: curing.id, qty: 1 }).result;
+    env.store.run("receiveTransfer", { id, qtyReceived: 1 });
+    assert.match(await env.render("p=finishing"), /name="scrapReason"/);
+  }
 });

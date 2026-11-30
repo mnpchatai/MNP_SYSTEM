@@ -87,8 +87,16 @@
   };
   const store = storeApi.createStore({
     storage, seed: () => seed.buildSeed(Date.now()), actions, remote, now: clockNow,
-    persona: () => storeApi.personaUser(state.employee), shouldHold: () => isEditing(), salesStopped: bomSalesStopped,
+    persona: () => storeApi.personaUser(state.employee), shouldHold: () => isEditing(), salesStopped: bomSalesStopped, rodLotStatus: (lotNo) => rodLotStatus(lotNo),
   });
+  // สถานะล็อตแท่งของล็อตตกแต่งในคลังยางเส้นยาว (SR) จาก BOM ที่โหลดอยู่ (ไม่สั่งโหลด) · null = ไม่รู้ / ไม่มี (ฐานข้อมูลตัดสินการแก้ / ยกเลิกเอง)
+  function rodLotStatus(lotNo) {
+    try {
+      const bom = bomStore();
+      if (!lotNo || !bom || bom.status() !== "ready") return null;
+      return (bom.data().rodLots ?? []).find((entry) => entry.lotNo === lotNo)?.status ?? null;
+    } catch { return null; }
+  }
   // context(params) ให้เทสต์เรียก dialog ด้วย ctx เดียวกับหน้า
   // bomJobOfAction / showBomFeedback: ขั้น "ตกแต่งผ่าน / QA ตัดสินผ่าน → ตามทัน BOM → แจ้งยอดที่งานได้รับ" (ให้เทสต์เรียกตรง)
   // งานจากใบสั่งผลิต (BOM) บนหน้าภาพรวม: ช่องว่างที่หน้าวางไว้ (bomJobsSlot) เติมหลังหน้าผูก event เสร็จ (modules/factory-kit.js mountDeptJobs) ไม่ให้ตัวผูกของหน้านี้ผูกปุ่มของ BOM ซ้ำ
@@ -559,12 +567,16 @@
   }
 
   function makeContext(params) {
-    const data = store.data();
+    // data = ไม่มีระเบียนที่ถูกยกเลิก (ล็อต ใบส่งมอบ ใบเบิก กล่อง) ใช้กับยอดรวม ตัวเลือก ภาพรวม เอกสาร และทุกโมดูลที่อ่านผ่าน ctx นี้ (QA)
+    // allData = ข้อมูลเต็ม ใช้เฉพาะรายการที่แสดงระเบียนที่ยกเลิกแบบขีดฆ่า (ล็อตของสถานี ใบส่งมอบ ใบเบิก)
+    const allData = store.data();
+    const data = rules.activeData(allData);
     const user = store.user();
     const now = clockNow();
     const page = currentPage(params);
     const ctx = {
-      data, user, now, params, page,
+      data, allData, user, now, params, page,
+      rodLotStatus: (lotNo) => rodLotStatus(lotNo),
       q: String(params.get("q") ?? "").trim().slice(0, 100),
       url,
       pageUrl: (extra = {}) => url(page ?? "dashboard", { ...Object.fromEntries([...params.entries()].filter(([key]) => key !== "p")), ...extra }),
@@ -827,7 +839,7 @@
     readyTimer = null;
     if (typeof window.setTimeout !== "function" || store.status() !== "ready") return;
     const now = clockNow();
-    const next = Math.min(...store.data().lots.filter((lot) => lot.stage === "mixing" && lot.readyAt > now).map((lot) => lot.readyAt));
+    const next = Math.min(...rules.activeRows(store.data().lots).filter((lot) => lot.stage === "mixing" && lot.readyAt > now).map((lot) => lot.readyAt));
     if (!Number.isFinite(next) || next - now > READY_SOON_MS) return;
     readyTimer = window.setTimeout(() => {
       readyTimer = null;

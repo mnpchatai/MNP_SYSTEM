@@ -391,8 +391,15 @@ select is(g2_t.ex('EX-GS-3', 'WO-GS', 'TR-GS-1', 'MX-GS-1', '{"thickness":2.5,"w
 select set_config('test.res', g2_t.ex('EX-GN-1', 'WO-GN', 'TR-GN-1', 'MX-GN-1', '{"thickness":3.2,"width":3.2,"weightPerM":9}'::jsonb)::text, true);
 select is(current_setting('test.res')::jsonb -> 'changes' -> 'lots' -> 'upsert' -> 0 ->> 'qc', 'pass', 'a recipe without a spec never holds a lot for its dimensions');
 select is(current_setting('test.res')::jsonb -> 'changes' -> 'lots' -> 'upsert' -> 0 -> 'params' ->> 'thickness', '3.2', 'the measured values are still recorded');
-select throws_ok($$ select g2_t.ex('EX-GN-2', 'WO-GN', 'TR-GN-1', 'MX-GN-1', '{"width":3.2,"weightPerM":9}'::jsonb) $$, 'RF_INVALID_LOT',
-  'every measurement is still required, with or without a spec');
+-- 20270113010000 (RubberFlow batch 1 Part B): ค่าที่วัดบังคับเฉพาะคีย์ที่สเปกของสูตรกำหนด · ไม่ส่ง = ไม่เก็บ
+select lives_ok($$ select g2_t.ex('EX-GN-2', 'WO-GN', 'TR-GN-1', 'MX-GN-1', '{"width":3.2,"weightPerM":9}'::jsonb) $$,
+  'a recipe without a spec does not require any measurement (20270113010000)');
+select ok(not ((select l -> 'params' from jsonb_array_elements(public.app_rf_master() -> 'lots') l where l ->> 'id' = 'EX-GN-2') ? 'thickness'),
+  'a measurement that was not sent is not stored');
+select throws_ok($$ select g2_t.ex('EX-GS-4', 'WO-GS', 'TR-GS-1', 'MX-GS-1', '{"width":18,"weightPerM":160}'::jsonb) $$, 'RF_INVALID_LOT',
+  'a dimension the recipe spec defines (thickness) is still required');
+select lives_ok($$ select g2_t.ex('EX-GS-5', 'WO-GS', 'TR-GS-1', 'MX-GS-1', '{"thickness":2.5,"width":18}'::jsonb) $$,
+  'the weight per metre has no spec in this recipe, so it may be left out');
 
 select * from finish();
 rollback;

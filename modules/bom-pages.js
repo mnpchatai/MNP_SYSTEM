@@ -2812,6 +2812,8 @@
     "rubberflow:recordFinishing": "ยางเส้นยาวจากล็อตตกแต่งเข้าคิวรับของคลังยางเส้นยาว (RubberFlow)", "rubberflow:addQcRecord": "ยางเส้นยาวจากล็อตตกแต่งที่ QA ปล่อยเข้าคิวรับของคลังยางเส้นยาว (RubberFlow)",
     "rubberflow:receiveBoxes": "WH รับกล่องจากล็อตตกแต่งเข้าคลัง นับยอดเข้างาน RB ของใบ (RubberFlow)", "rubberflow:reverseBoxReceipt": "ย้อนการรับกล่องเข้าคลังสินค้าสำเร็จรูป (WH) ถอนยอดที่นับเข้างาน RB (RubberFlow)", "rubberflow:shipBoxes": "ส่งมอบกล่องสินค้าให้ลูกค้า (RubberFlow)", "rubberflow:reverseBoxShip": "ย้อนการส่งมอบกล่องสินค้า (RubberFlow)",
     "rubberflow:createPurchaseOrder": "สั่งซื้อ (ใบสั่งซื้อใน RubberFlow)", "rubberflow:receivePurchaseLine": "รับของซื้อเข้าคลัง (ใบสั่งซื้อใน RubberFlow)",
+    // หัวหน้า RB แก้ไข / ยกเลิกล็อตตกแต่งที่ยางเส้นยาวยังรอคลังยางเส้นยาว (SR) รับ (RubberFlow batch 1)
+    "rubberflow:correctLot": "หัวหน้า RB แก้ยอดล็อตตกแต่ง ยางเส้นยาวที่รอคลังยางเส้นยาวรับปรับตาม (RubberFlow)", "rubberflow:cancelLot": "หัวหน้า RB ยกเลิกล็อตตกแต่ง ยางเส้นยาวที่รอคลังยางเส้นยาวรับถูกยกเลิก (RubberFlow)",
   });
   const AUDIT_SECTION_LABEL = Object.freeze({
     items: "ชิ้นงาน", compounds: "สูตรยาง", colors: "สี", colorSets: "ชุดสี", packages: "แพ็กเกจ", boms: "BOM", processes: "ขั้นตอนผลิต", routings: "ขั้นตอนผลิตของชิ้นงาน",
