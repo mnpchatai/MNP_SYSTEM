@@ -14,7 +14,7 @@
 // real = นอกโหมดทดสอบ ให้ผู้ใช้จำลองเป็นพนักงานจริงของแผนก/ตำแหน่งเดียวกับบัญชีทดสอบชื่อนั้น (?real=rb · pp rbh gr st sr wh whh qa pk pt bg) เพื่อลองเส้นทางใช้งานจริงของ BOM / RubberFlow
 import { createItwoMock } from "./pilot-harness-itwo-mock.mjs";
 
-export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, bomDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
+export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, bomDemo = false, ganttDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
   const YEAR = "2569";
   const DAY = 86400000;
   const startedAt = now();
@@ -206,6 +206,15 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       { id: "hol-mock-1", holiday_date: bangkokDay(holidayAgo).toISOString().slice(0, 10), name_th: "วันหยุดบริษัท (ตัวอย่าง)", created_by: ME_ID, created_at: ago(30) },
       { id: "hol-mock-2", holiday_date: bangkokDay(olderHolidayAgo).toISOString().slice(0, 10), name_th: "วันหยุดบริษัท (ตัวอย่าง 2)", created_by: ME_ID, created_at: ago(30) },
     );
+    // ?ganttdemo=1 (แผนผลิต): วันหยุดบริษัทข้างหน้าอีก 3 วัน (ไม่ใช่วันอาทิตย์ ภายใน 3 สัปดาห์) ให้เห็นแถบวันหยุดในแผนผัง · ชุดเดิมด้านบนคงไว้
+    if (ganttDemo) {
+      const ahead = (days) => new Date(startedAt + days * DAY + 7 * 3600000);
+      [5, 12, 17].forEach((days, index) => {
+        let step = days;
+        while (ahead(step).getUTCDay() === 0) step += 1;
+        db.company_holidays.push({ id: `hol-mock-gantt-${index + 1}`, holiday_date: ahead(step).toISOString().slice(0, 10), name_th: `วันหยุดบริษัท (ตัวอย่างแผนผลิต ${index + 1})`, created_by: ME_ID, created_at: ago(30) });
+      });
+    }
     // NCR อยู่ตาราง ncr_reports แยกจากคำร้อง (modules/module-ncr.js) — หน้าหลักดึงใบที่ถึงขั้นของผู้ใช้และใบที่ผู้ใช้ออก
     // แถวเก็บ ncr_responsibilities ที่หน้าเว็บ embed ไว้ในตัว (expand ไม่ต้องต่อให้)
     const dateOnly = (days) => ago(days).slice(0, 10);
@@ -490,7 +499,9 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   const JOB_STATUSES = ["queued", "in_progress", "done", "hold"];
   const JOB_DEPTS = ["PK", "GR", "RB", "PT", "BG", "ST"];
   let bomMaster = null;
-  let bomDemoDone = !bomDemo; // ?bomdemo=1 ดู bomDemoSeed
+  // ?ganttdemo=1 (แผนผลิต · modules/gantt-pages.js) ใช้ชุดสาธิตเดียวกับ ?bomdemo=1 บวกใบสาธิตแผนผลิต (buildSeed { gantt: true }) และวันหยุดบริษัทข้างหน้า 3 วัน · ?bomdemo=1 อย่างเดียวได้ชุดเดิมทุกประการ
+  const bomSeeded = bomDemo || ganttDemo;
+  let bomDemoDone = !bomSeeded; // ?bomdemo=1 / ?ganttdemo=1 ดู bomDemoSeed
   // รหัสรอบข้อมูล (bom_master_state.epoch): เปลี่ยนเฉพาะตอนล้างข้อมูลทดสอบ · ตัวนับ version ไม่ถูกตั้งกลับ
   const newEpoch = () => globalThis.crypto?.randomUUID?.() ?? `e-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   const freshBom = () => ({ version: 0, epoch: newEpoch(), ...Object.fromEntries(BOM_LISTS.map((list) => [list, []])), versions: Object.fromEntries(BOM_LISTS.map((list) => [list, {}])), tombstones: [], audit: [] });
@@ -511,13 +522,16 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   // ชุดสาธิตโหลดทีหลังสคริปต์นี้ จึงลองใหม่จนกว่าจะมี (แบบเดียวกับ ?rfdemo=1) · ใช้ดูหน้าต้นทุนต่อชิ้น หน้าตั้งค่าเป้า และโครงสร้างสินค้าบน localhost
   function bomDemoSeed() {
     if (bomDemoDone) return;
-    if (bomMaster.items.length) { bomDemoDone = true; return; }
+    // ?ganttdemo=1 บนเบราว์เซอร์ที่เคยเปิดชุดสาธิตอื่นไว้ (ยังไม่มีใบสาธิตแผนผลิต): เริ่มชุดสาธิตใหม่ให้ครบ (ฐานข้อมูลจำลองของ harness เท่านั้น)
+    const reseed = ganttDemo && bomMaster.items.length > 0 && !bomMaster.orders.some((order) => order.id === "DEMO-G01");
+    if (bomMaster.items.length && !reseed) { bomDemoDone = true; return; }
     const seedApi = globalThis.MNP_BOM_SEED;
     if (!seedApi?.buildSeed || !globalThis.MNP_BOM_RULES || !globalThis.MNP_BOM_ACTIONS) return;
     bomDemoDone = true;
     let demo = null;
-    try { demo = seedApi.buildSeed(startedAt, { costTargets: true }); } catch { demo = null; }
+    try { demo = seedApi.buildSeed(startedAt, { costTargets: true, ...(ganttDemo ? { gantt: true } : {}) }); } catch { demo = null; }
     if (!demo) return;
+    if (reseed) bomMaster = freshBom();
     bomMaster.version += 1;
     for (const list of BOM_LISTS) {
       bomMaster[list] = clone(Array.isArray(demo[list]) ? demo[list] : []).sort(bomSorter(list));
@@ -2512,7 +2526,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         const DEMO_PART_PRICES = [4.5, 12, 0.85, 36.5];
         const by = "วิชัย คลังวัตถุดิบ";
         // ?bomdemo=1 (ต้นทุนเฟส 4): เว้นราคาไว้ตัวเดียว (เม็ดพลาสติกของแกนตอปิโด) ให้ฮูล่า DEMO-HL-24(B)-A คิดต้นทุนรวมได้ครบ · BOM อื่นเว้นทุกชิ้นที่สามเหมือนเดิม
-        const unpriced = (materialCode, index) => (bomDemo ? materialCode === "P-PEL-BK" : index % 3 === 2);
+        const unpriced = (materialCode, index) => (bomSeeded ? materialCode === "P-PEL-BK" : index % 3 === 2);
         parts.forEach((materialCode, index) => {
           if (unpriced(materialCode, index)) return;
           const unitPrice = DEMO_PART_PRICES[index % DEMO_PART_PRICES.length];
@@ -5086,6 +5100,8 @@ export function installMockSupabase(win, create, options = {}) {
     rfFix: params.has("rffix"),
     // ?bomdemo=1 = ฐานข้อมูลจำลองของ BOM ที่ยังว่าง เริ่มด้วยชุดสาธิตของ modules/bom-seed.js (ชิ้นงาน BOM ใบสั่งผลิต เป้าพร้อมจำนวนคน)
     bomDemo: params.has("bomdemo"),
+    // ?ganttdemo=1 = ชุดสาธิตของ ?bomdemo=1 + ใบสาธิตแผนผลิต (ช้า / เสี่ยง / PT-BG คู่ขนาน) + วันหยุดบริษัทข้างหน้า · เปิดที่ #/pp?p=gantt
+    ganttDemo: params.has("ganttdemo"),
     sandbox: Boolean(options.sandbox) || new win.URLSearchParams(win.location.search).has("sandbox"),
     // ?itwo=1 (ใช้คู่กับ ?sandbox=1) = ฐานข้อมูลจำลองของใบสั่งงาน IT + persona SBX-IT-*
     itwo: params.has("itwo") || Boolean(options.itwo),

@@ -33,6 +33,7 @@
     { id: "customers", label: "ลูกค้า", group: "ผลิต" },
     { id: "count", label: "นับคงคลังตามใบ", group: "ผลิต" },
     { id: "jobs", label: "งานของแผนก", group: "ผลิต" },
+    { id: "gantt", label: "แผนผลิต", group: "ผลิต" },
     { id: "audit", label: "บันทึกการใช้งาน", group: "ผลิต" },
     // หน้าโครงใหม่ (modules/bom-hub.js): เมนูหลัก 4 อัน · หน้าเดิมข้างบนยังเปิดได้จากลิงก์ในหน้าเหล่านี้ แต่ไม่อยู่ในเมนูแล้ว
     { id: "find", label: "สินค้า", group: "งานหลัก" },
@@ -41,7 +42,7 @@
   const MODULE_IDS = Object.freeze(MODULES.map((entry) => entry.id));
   const GROUPS = Object.freeze([...new Set(MODULES.map((entry) => entry.group))]);
   // เมนูที่แสดง (เรียงตามนี้) และหน้าที่อยู่ใต้แต่ละเมนู: หน้าที่ไม่อยู่ในเมนูทำให้เมนูแม่ของมันเป็นตัวที่เลือกอยู่
-  const NAV = Object.freeze(["find", "orders", "setup"]);
+  const NAV = Object.freeze(["find", "orders", "gantt", "setup"]);
   // คลังของซื้อ (นับ สต็อกขั้นต่ำ ประวัติ) อยู่ที่โมดูลคลังวัตถุดิบ (ST) #/st ที่เดียว (โรงงานขั้น 3) · ลิงก์เก่า p=stock เปลี่ยนที่อยู่ไปที่นั่น (module-bom.js)
   const SETUP_PAGES = Object.freeze(["import", "variants", "compounds", "customers", "count", "check", "audit"]);
   const NAV_PARENT = Object.freeze({ find: "find", dashboard: "find", build: "find", items: "find", product: "find", structure: "find", orders: "orders", count: "orders", jobs: "orders", setup: "setup", ...Object.fromEntries(SETUP_PAGES.map((id) => [id, "setup"])) });
@@ -69,7 +70,8 @@
     viewer: { label: "ดูข้อมูลอย่างเดียว", modules: Object.freeze(["dashboard", "items", "product", "structure", "variants", "orders", "jobs", "check"]) },
   });
   // หน้าโครงใหม่ทั้งสอง (สินค้า ข้อมูลตั้งต้น) เปิดได้ทุกบทบาท: แต่ละหน้าแสดงเฉพาะสิ่งที่บทบาทนั้นเห็นได้อยู่แล้ว
-  const HUB_PAGES = Object.freeze(["find", "setup"]);
+  // แผนผลิต (gantt · modules/gantt-pages.js) อ่านอย่างเดียวจากใบสั่งผลิตและงานที่ทุกบทบาทที่ใช้ BOM อ่านได้อยู่แล้ว จึงเปิดได้ทุกบทบาทเหมือนกัน (ไม่เปิดหน้าอื่นเพิ่ม)
+  const HUB_PAGES = Object.freeze(["find", "setup", "gantt"]);
   const canSee = (user, moduleId) => Boolean(user) && Boolean(ROLES[user.role]) && (HUB_PAGES.includes(moduleId) || ROLES[user.role].modules.includes(moduleId));
   // หน้าแรก: ผู้ที่ดูแลข้อมูล (ผู้ดูแล ผู้จัดการ ฝ่ายวางแผน ผู้ดูอย่างเดียว) เริ่มที่สินค้า · แผนกอื่นเริ่มที่ใบสั่งผลิต (งานของแต่ละแผนกอยู่ที่โมดูลของแผนกนั้น ไม่อยู่ใน BOM แล้ว)
   const homeOf = (user) => (user && ROLES[user.role] ? (["admin", "manager", "planner", "viewer"].includes(user.role) ? "find" : "orders") : "dashboard");

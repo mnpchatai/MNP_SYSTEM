@@ -576,3 +576,58 @@ test("?bomdemo=1&rfdemo=1: the hula rolls up complete, its orders have departmen
     for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
   }
 });
+
+// แผนผลิต (Gantt เฟส 1): ?ganttdemo=1 = ชุดของ ?bomdemo=1 + ใบสาธิตแผนผลิต + วันหยุดบริษัทข้างหน้า · ?bomdemo=1 อย่างเดียวไม่เปลี่ยน · ผ่านเครื่องคำนวณแล้วได้ทุกที่มาของเวลาและทุกสถานะ
+test("?ganttdemo=1 seeds the gantt demo and holidays ahead; ?bomdemo=1 alone is unchanged; the schedule has every source and state, and a non-privileged account gets the no-access fallback for RB", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const keys = ["MNP_BOM_RULES", "MNP_BOM_ACTIONS", "MNP_BOM_SEED", "MNP_RUBBERFLOW_RULES", "MNP_RUBBERFLOW_ACTIONS", "MNP_RUBBERFLOW_SEED"];
+  const saved = Object.fromEntries(keys.map((key) => [key, globalThis[key]]));
+  try {
+    globalThis.MNP_BOM_RULES = require("../../modules/bom-rules.js");
+    globalThis.MNP_RUBBERFLOW_RULES = require("../../modules/rubberflow-rules.js");
+    globalThis.MNP_BOM_ACTIONS = require("../../modules/bom-actions.js");
+    globalThis.MNP_BOM_SEED = require("../../modules/bom-seed.js");
+    globalThis.MNP_RUBBERFLOW_ACTIONS = require("../../modules/rubberflow-actions.js");
+    globalThis.MNP_RUBBERFLOW_SEED = require("../../modules/rubberflow-seed.js");
+    const P = require("../../modules/production-schedule.js");
+    const R = globalThis.MNP_BOM_RULES;
+    const plain = createMockSupabase({ sandbox: true, bomDemo: true, now: () => NOW });
+    const bomOnly = (await plain.client.rpc("app_bom_master", {})).data;
+    assert.equal(bomOnly.orders.some((order) => order.id.startsWith("DEMO-G")), false, "?bomdemo=1 alone seeds what it always did");
+    const { client: sb } = createMockSupabase({ sandbox: true, ganttDemo: true, now: () => NOW });
+    const master = (await sb.rpc("app_bom_master", {})).data;
+    assert.ok(master.orders.filter((order) => ["released", "in_progress"].includes(order.status)).length >= 8, "at least eight live orders");
+    assert.deepEqual(master.orders.filter((order) => order.id.startsWith("DEMO-G")).map((order) => order.id).sort(), ["DEMO-G01", "DEMO-G02", "DEMO-G03", "DEMO-G04", "DEMO-G05", "DEMO-G06"]);
+    assert.ok(bomOnly.orders.every((order) => master.orders.some((entry) => entry.id === order.id)), "everything of ?bomdemo=1 is still there");
+    assert.equal((await sb.rpc("app_bom_master", {})).data.version, master.version, "seeded once");
+    // วันหยุดบริษัท: ของเดิมสองวัน (อดีต) + อย่างน้อยสามวันข้างหน้าภายในสามสัปดาห์ ไม่ใช่วันอาทิตย์
+    const holidays = (await sb.from("company_holidays").select("holiday_date")).data.map((row) => row.holiday_date);
+    const day = (ms) => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
+    const ahead = holidays.filter((date) => date > day(NOW) && date <= day(NOW + 21 * 86400000));
+    assert.ok(ahead.length >= 3, `holidays ahead ${ahead}`);
+    assert.ok(ahead.every((date) => new Date(`${date}T00:00:00Z`).getUTCDay() !== 0), "never a sunday");
+    assert.ok(holidays.filter((date) => date < day(NOW)).length >= 2, "the existing sample holidays stay");
+    // ตารางเวลา: ผู้เห็นต้นทุน (admin) อ่านสูตร + เวลามาตรฐานได้ = RB คำนวณได้ · ผู้ที่อ่านไม่ได้ = null = "no-access"
+    const labour = (await sb.rpc("app_rf_labour", {})).data;
+    const cost = (await sb.rpc("app_rf_cost_data", {})).data;
+    const schedule = (recipes, standards) => P.buildSchedule({
+      now: NOW, orders: master.orders, jobs: master.jobs, holidays, grConfig: ["GR", "PT", "BG", "PK"].map((dept) => R.grConfig(master, dept)), grPlans: master.grPlans, grRecords: master.grRecords, grHandovers: master.grHandovers,
+      items: master.items, boms: master.boms, compounds: master.compounds, recipes, standards,
+    });
+    const full = schedule(cost.recipes, labour.standards);
+    for (const source of ["standard", "fallback", "fixed"]) assert.ok(full.stages.some((stage) => stage.source === source), `source ${source}`);
+    for (const state of ["late", "risk", "progress", "done"]) assert.ok(full.stages.some((stage) => stage.state === state), `state ${state}`);
+    assert.ok(full.stages.some((stage) => stage.dept === "RB" && stage.source === "standard"), "RB computed for the admin");
+    assert.ok(full.orders.some((order) => order.late) && full.orders.some((order) => !order.late), "one late, others on time");
+    for (const persona of ["persona-gr", "persona-st", "persona-sa"]) {
+      assert.equal((await sb.rpc("app_sandbox_enter", { p_persona_id: persona })).error, null);
+      assert.ok((await sb.rpc("app_rf_labour", {})).error, `${persona} cannot read the station standards`);
+      assert.ok((await sb.rpc("app_rf_cost_data", {})).error, `${persona} cannot read the recipes`);
+    }
+    const blind = schedule(null, null);
+    assert.ok(blind.stages.filter((stage) => stage.dept === "RB").every((stage) => stage.source === "fallback" && stage.reason === "no-access"));
+  } finally {
+    for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
+  }
+});

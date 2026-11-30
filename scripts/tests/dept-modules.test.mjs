@@ -95,9 +95,9 @@ const cardOf = (html, job) => cardsOf(html).find((entry) => entry.includes(`job=
 
 test("menus: PT and BG show five pages, PK five too; a department head and the planner also get settings; other departments and the office get not found", async () => {
   const expected = {
-    pt: [["งานของฉัน", "#/pt"], ["บันทึกผลรายวัน", "#/pt?tab=log"], ["วัตถุดิบจาก ST", "#/pt?tab=materials"], ["ส่งให้ PK", "#/pt?tab=pk"], ["สรุปผล", "#/pt?tab=summary"]],
-    bg: [["งานของฉัน", "#/bg"], ["บันทึกผลรายวัน", "#/bg?tab=log"], ["วัตถุดิบจาก ST", "#/bg?tab=materials"], ["ส่งให้ PK", "#/bg?tab=pk"], ["สรุปผล", "#/bg?tab=summary"]],
-    pk: [["งานของฉัน", "#/pk"], ["บันทึกผลรายวัน", "#/pk?tab=log"], ["รอรับของ", "#/pk?tab=incoming"], ["ส่งให้ WH", "#/pk?tab=wh"], ["สรุปผล", "#/pk?tab=summary"]],
+    pt: [["งานของฉัน", "#/pt"], ["บันทึกผลรายวัน", "#/pt?tab=log"], ["วัตถุดิบจาก ST", "#/pt?tab=materials"], ["ส่งให้ PK", "#/pt?tab=pk"], ["สรุปผล", "#/pt?tab=summary"], ["แผนผลิต", "#/pt?tab=gantt"]],
+    bg: [["งานของฉัน", "#/bg"], ["บันทึกผลรายวัน", "#/bg?tab=log"], ["วัตถุดิบจาก ST", "#/bg?tab=materials"], ["ส่งให้ PK", "#/bg?tab=pk"], ["สรุปผล", "#/bg?tab=summary"], ["แผนผลิต", "#/bg?tab=gantt"]],
+    pk: [["งานของฉัน", "#/pk"], ["บันทึกผลรายวัน", "#/pk?tab=log"], ["รอรับของ", "#/pk?tab=incoming"], ["ส่งให้ WH", "#/pk?tab=wh"], ["สรุปผล", "#/pk?tab=summary"], ["แผนผลิต", "#/pk?tab=gantt"]],
   };
   for (const dept of ["pt", "bg", "pk"]) {
     const staff = as(dept);
@@ -106,7 +106,7 @@ test("menus: PT and BG show five pages, PK five too; a department head and the p
     for (const who of [`${dept}Head`, "planner", "admin"]) {
       const env = as(who);
       await env.open(CODE[dept]);
-      assert.deepEqual(plain(navOf(env, CODE[dept]).map((item) => [item.label, item.href])), [...expected[dept], ["ตั้งค่าขั้นตอนและเป้า", `#/${dept}?tab=settings`]], `${dept}: ${who} sees settings`);
+      assert.deepEqual(plain(navOf(env, CODE[dept]).map((item) => [item.label, item.href])), [...expected[dept].slice(0, -1), ["ตั้งค่าขั้นตอนและเป้า", `#/${dept}?tab=settings`], expected[dept].at(-1)], `${dept}: ${who} sees settings before the last entry (แผนผลิต)`);
     }
     // ปฏิเสธ: แผนกอื่น / ออฟฟิศ / นอกโหมดทดสอบ เปิดไม่ได้แม้พิมพ์ที่อยู่เอง
     for (const who of ["gr", "wh", "st", "office", ...["pt", "bg", "pk"].filter((other) => other !== dept)]) {

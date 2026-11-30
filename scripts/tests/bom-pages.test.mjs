@@ -1863,11 +1863,11 @@ test("the Thai date picker drops required from the hidden native date input, so 
 });
 
 // ---------- โครงใหม่ 4 เมนู (modules/bom-hub.js) ----------
-test("the menu has three entries and a bare #/pp opens the role's home: products for planners, orders for departments", async () => {
+test("the menu has four entries (แผนผลิต included) and a bare #/pp opens the role's home: products for planners, orders for departments", async () => {
   const env = load();
   env.store.setUser("B03");
   const sub = env.module.nav[0].subnav("pp");
-  assert.deepEqual([...sub.matchAll(/href="#\/pp\?p=(\w+)"/g)].map((match) => match[1]), ["find", "orders", "setup"]);
+  assert.deepEqual([...sub.matchAll(/href="#\/pp\?p=(\w+)"/g)].map((match) => match[1]), ["find", "orders", "gantt", "setup"]);
   assert.match(await env.render(""), /<h1>สินค้า<\/h1>/, "planner home is the product search");
   env.store.setUser("B04");
   assert.match(await env.render(""), /<h1>ใบสั่งผลิต/, "a department lands on the orders (its own jobs are in its department module)");
