@@ -2799,7 +2799,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     const rodOf = (lotId) => bomLoad().rodLots.find((lot) => lot.lotNo === lotId) ?? null;
     const finishBlock = (lot) => {
       const rod = rodOf(lot.id);
-      if (rod && rod.status !== "pending") downstream("sr", lot.id);
+      if (rod && rod.status !== "pending" && rod.status !== "cancelled") downstream("sr", lot.id);
       if (next.fgBoxes.some((box) => box.lotId === lot.id && box.status !== "cancelled" && (["in_stock", "shipped"].includes(box.status) || box.receivedAt))) downstream("wh", lot.id);
     };
     const setOrderProduced = (orderId, delta) => {
@@ -2926,7 +2926,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       if (lot.stage === "finishing") {
         if (lot.countedToOrder) {
           setOrderProduced(lot.orderId, good - oldGood);
-          if (rodOf(lot.id)?.status === "pending") ops.rodFix.push({ lotId: lot.id, qty: good });
+          if (["pending", "cancelled"].includes(rodOf(lot.id)?.status)) ops.rodFix.push({ lotId: lot.id, qty: good });
         }
         // กล่องคิดใหม่จากยอดดีใหม่: เลขเดิมคงเลข ที่ขาดเพิ่มต่อท้าย ที่เกินเป็น cancelled
         if (isNum(params.perBox) && params.perBox > 0) {
@@ -2970,6 +2970,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         const qty = numOf(sent.qtySent, "RF_INVALID_TRANSFER");
         const most = lot ? lot.goodQty - lot.transferredQty + transfer.qtySent : 0;
         if (!(qty > 0) || qty > most + 1e-9) fail("RF_INVALID_TRANSFER");
+        // เพิ่มจำนวนส่ง = ด่านเดียวกับตอนสร้างใบ: ล็อตต้องผ่าน QC และครบเวลาบ่ม
+        if (qty > transfer.qtySent && (lot.qc !== "pass" || (lot.readyAt && lot.readyAt > at))) fail("RF_INVALID_TRANSFER");
         if (same(qty, transfer.qtySent)) fail("RF_INVALID_CORRECTION");
         changes = { qtySent: [transfer.qtySent, qty] };
         lot.transferredQty = Math.max(0, round3(lot.transferredQty + qty - transfer.qtySent));

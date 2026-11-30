@@ -1567,6 +1567,7 @@
       const lot = find(d.lots, transfer.lotId, "ล็อต");
       const most = round3x((Number(lot.goodQty) || 0) - (Number(lot.transferredQty) || 0) + (Number(transfer.qtySent) || 0));
       if (q <= 0 || q > most + 1e-9) fail(`จำนวนส่งมอบต้องอยู่ระหว่าง 0–${most}`);
+      if (q > transfer.qtySent && (lot.qc !== "pass" || (lot.readyAt && lot.readyAt > ctx.now))) fail(`เพิ่มจำนวนส่งไม่ได้ เพราะล็อต ${lot.id} ยังไม่ผ่าน QC หรือยังไม่ครบเวลาบ่ม`);
       if (!differs(q, transfer.qtySent)) fail("ไม่มีค่าที่เปลี่ยน กรุณาแก้อย่างน้อยหนึ่งค่า");
       changes.qtySent = [transfer.qtySent, q];
       lot.transferredQty = Math.max(0, round3x((Number(lot.transferredQty) || 0) + q - transfer.qtySent));

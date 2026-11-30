@@ -1741,6 +1741,10 @@ begin
       if v_q > v_avail + 0.000000001 then
         perform private.rf_fail(v_lot.changed_version, p_base, p_cur, 'RF_INVALID_TRANSFER');
       end if;
+      -- เพิ่มจำนวนส่ง = ด่านเดียวกับตอนสร้างใบ: ล็อตต้องผ่าน QC และครบเวลาบ่ม (ลดจำนวนทำได้เสมอ)
+      if v_q > v_old.qty_sent and (v_lot.qc is distinct from 'pass' or (v_lot.ready_at is not null and v_lot.ready_at > now())) then
+        perform private.rf_fail(v_lot.changed_version, p_base, p_cur, 'RF_INVALID_TRANSFER');
+      end if;
       v_changes := jsonb_build_object('qtySent', jsonb_build_array(v_old.qty_sent, v_q));
     end if;
     if v_changes = '{}'::jsonb or jsonb_array_length(v_old.corrections) >= 50 then raise exception 'RF_INVALID_CORRECTION'; end if;

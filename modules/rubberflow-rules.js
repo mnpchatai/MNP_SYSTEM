@@ -656,7 +656,7 @@
     if (lot.stage !== "finishing") return null;
     if (!forCancel && !lot.countedToOrder) return null;
     const rod = typeof rodStatus === "function" ? rodStatus(lot.id) : null;
-    if (rod && rod !== "pending") return { kind: "sr", doc: lot.id };
+    if (rod && rod !== "pending" && rod !== "cancelled") return { kind: "sr", doc: lot.id }; // cancelled = RB ยกเลิก/แก้ยอดเป็น 0 เอง ยังไม่ถึง SR (เหมือน private.rf_finishing_used)
     if ((data?.fgBoxes ?? []).some((box) => box.lotId === lot.id && boxTouched(box))) return { kind: "wh", doc: lot.id };
     return null;
   }
