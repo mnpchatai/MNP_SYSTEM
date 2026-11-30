@@ -84,7 +84,7 @@ test("menu: งานของฉัน first (with the count of the cards), the
   const html = await env.open();
   assert.equal(h1Of(html), "งานของฉัน");
   const items = navOf(env);
-  assert.deepEqual(items.map((item) => [item.label, item.href]), [["งานของฉัน", "#/st"], ["ในคลัง", "#/st?tab=stock"], ["วัตถุดิบที่กัก", "#/st?tab=hold"], ["ใบสั่งซื้อ", "#/st?tab=po"], ["จ่ายออก", "#/st?tab=issue"], ["รับคืน", "#/st?tab=returns"], ["นับสต็อก", "#/st?tab=count"]]);
+  assert.deepEqual(items.map((item) => [item.label, item.href]), [["งานของฉัน", "#/st"], ["ในคลัง", "#/st?tab=stock"], ["วัตถุดิบที่กัก", "#/st?tab=hold"], ["ใบสั่งซื้อ", "#/st?tab=po"], ["จ่ายออก", "#/st?tab=issue"], ["รับคืน", "#/st?tab=returns"], ["นับสต็อก", "#/st?tab=count"], ["แผนผลิต", "#/st?tab=gantt"]]);
   assert.equal(items[0].count, cardsOf(html).length, "the menu number is the number of cards on the page");
   assert.ok(items[0].count > 0, "the demo has work for the store");
   for (const [tab, label] of [["stock", "ในคลัง"], ["hold", "วัตถุดิบที่กัก"], ["po", "ใบสั่งซื้อ"], ["issue", "จ่ายออก"], ["returns", "รับคืน"], ["count", "นับสต็อก"]]) assert.equal(h1Of(await env.open(`tab=${tab}`)), label, tab);

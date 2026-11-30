@@ -5,6 +5,7 @@
 // - ตัวนับ "วัน" ทั้งวัน (ค้าง N วัน, เลยกำหนด N วัน, กำหนดตอบ NCR) ยังเป็นวันตามปฏิทิน ไม่ใช้ไฟล์นี้
 // - เวลาของกระบวนการ (บ่ม/พักยาง, นาทีทดสอบ Mooney, นาที/ชิ้นของ BOM, ชั่วโมงที่พนักงานกรอกเอง) ไม่ใช้ไฟล์นี้
 // Edge Function notify-email มีสำเนาตรรกะเดียวกันเป็น TypeScript (workingMs ใน supabase/functions/notify-email/index.ts) แก้ที่หนึ่งต้องแก้อีกที่
+// nextWorkingInstant / addWorkingHours (ตารางเวลาผลิต) ไม่มีสำเนาใน Edge Function เพราะอีเมลแจ้งเตือนแค่นับเวลาที่ผ่านไป (workingMs) ไม่ได้วางแผนล่วงหน้า
 //
 // ไม่มี DOM · เบราว์เซอร์: window.MNP_WORKING_TIME (+ loadHolidays/holidays ที่โหลดวันหยุดครั้งเดียวต่อการเปิดหน้า) · Node: module.exports ให้เทสต์
 (function (root) {
@@ -56,6 +57,54 @@
 
   const workingHours = (start, end, holidays) => workingMs(start, end, holidays) / HOUR_MS;
 
+  const MAX_SCAN_DAYS = 3700; // กันวนไม่รู้จบ (ประมาณ 10 ปี) เมื่อชั่วโมงมากเกินไปหรือวันหยุดครอบทุกวัน
+  const isOffDay = (midnight, days) => new Date(midnight).getUTCDay() === SUNDAY || days.has(new Date(midnight).toISOString().slice(0, 10));
+
+  // เวลาทำงานถัดไปบนแกนที่เลื่อนเป็นเวลากรุงเทพ: from อยู่ในช่วงทำงานก็คืน from · ไม่อยู่ก็คืนต้นช่วงถัดไป (จุดสิ้นสุดช่วงพอดีนับว่าพ้นช่วง) · หาไม่เจอใน MAX_SCAN_DAYS = NaN
+  function nextOnAxis(from, days) {
+    let midnight = Math.floor(from / DAY_MS) * DAY_MS;
+    for (let scanned = 0; scanned < MAX_SCAN_DAYS; scanned += 1, midnight += DAY_MS) {
+      if (isOffDay(midnight, days)) continue;
+      for (const [open, close] of WORK_BLOCKS) {
+        if (from < midnight + close * HOUR_MS) return Math.max(from, midnight + open * HOUR_MS);
+      }
+    }
+    return NaN;
+  }
+
+  // เวลา (ms) ที่เป็นเวลาทำงานตั้งแต่ at เป็นต้นไป: at อยู่ในช่วงทำงาน (08–12, 13–17 จันทร์–เสาร์ ไม่ใช่วันหยุด) = at · นอกช่วง = ต้นช่วงถัดไป · พอดี 12:00 / 17:00 ไปต้นช่วงถัดไป · ข้อมูลผิด = NaN
+  function nextWorkingInstant(at, holidays) {
+    const atMs = toMs(at);
+    if (!Number.isFinite(atMs)) return NaN;
+    const next = nextOnAxis(atMs + BANGKOK_OFFSET_MS, holidaySetOf(holidays));
+    return next - BANGKOK_OFFSET_MS;
+  }
+
+  // เวลา (ms) ที่ผ่านเวลาทำงานครบ hours ชั่วโมงนับจาก start (เริ่มนับที่ nextWorkingInstant(start)) · hours <= 0 = nextWorkingInstant(start)
+  // ครบพอดีปลายช่วง (12:00 / 17:00) คืนปลายช่วงนั้น ไม่ข้ามไปช่วงถัดไป · ข้อมูลผิดหรือไกลเกิน MAX_SCAN_DAYS = NaN · workingHours(start, addWorkingHours(start, h)) = h
+  function addWorkingHours(start, hours, holidays) {
+    const startMs = toMs(start);
+    const amount = Number(hours);
+    if (!Number.isFinite(startMs) || !Number.isFinite(amount)) return NaN;
+    const days = holidaySetOf(holidays);
+    const from = nextOnAxis(startMs + BANGKOK_OFFSET_MS, days);
+    if (!Number.isFinite(from)) return NaN;
+    if (amount <= 0) return from - BANGKOK_OFFSET_MS;
+    let remaining = Math.round(amount * HOUR_MS);
+    let midnight = Math.floor(from / DAY_MS) * DAY_MS;
+    for (let scanned = 0; scanned < MAX_SCAN_DAYS; scanned += 1, midnight += DAY_MS) {
+      if (isOffDay(midnight, days)) continue;
+      for (const [open, close] of WORK_BLOCKS) {
+        const end = midnight + close * HOUR_MS;
+        if (from >= end) continue;
+        const begin = Math.max(from, midnight + open * HOUR_MS);
+        if (remaining <= end - begin) return begin + remaining - BANGKOK_OFFSET_MS;
+        remaining -= end - begin;
+      }
+    }
+    return NaN;
+  }
+
   // ชั่วโมงทำงานเต็ม (ปัดลง) แยกเป็นวันทำงาน (8 ชม.) กับชั่วโมงที่เหลือ
   function splitWorkingHours(ms) {
     const totalHours = Math.floor(Math.max(0, Number(ms) || 0) / HOUR_MS);
@@ -89,7 +138,7 @@
     };
   }
 
-  const api = { HOUR_MS, HOURS_PER_DAY, WORK_BLOCKS, holidaySetOf, workingMs, workingHours, splitWorkingHours, createHolidayLoader };
+  const api = { HOUR_MS, HOURS_PER_DAY, WORK_BLOCKS, holidaySetOf, workingMs, workingHours, splitWorkingHours, nextWorkingInstant, addWorkingHours, createHolidayLoader };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;
     return;

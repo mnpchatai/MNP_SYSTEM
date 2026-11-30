@@ -19,6 +19,7 @@
     { id: "dashboard", label: "ภาพรวม RB", group: "ภาพรวม" },
     { id: "orders", label: "ใบสั่งผลิต", group: "ใบสั่งผลิตและสูตร" },
     { id: "recipes", label: "สูตรยาง", group: "ใบสั่งผลิตและสูตร" },
+    { id: "gantt", label: "แผนผลิต", group: "ใบสั่งผลิตและสูตร" },
     { id: "requisition", label: "เบิกเคมี", group: "สายการผลิต" },
     { id: "mixing", label: "1 · ผสมยาง", group: "สายการผลิต" },
     { id: "extrusion", label: "2 · ฉีดขึ้นรูป", group: "สายการผลิต" },
@@ -153,7 +154,9 @@
   };
   // โหมดฐานข้อมูล: บันทึกการใช้งานอ่านได้ทุกบัญชีทดสอบ (ข้อมูลหลักอยู่ในฐานข้อมูลที่ทุกคนเห็นร่วมกัน เหมือนหน้าบันทึกการใช้งานของ BOM)
   // กลุ่มวางแผน (role planner) ทำได้ทุกอย่างในฐานข้อมูล จึงเห็นทุกหน้าเหมือนผู้จัดการ · เซิร์ฟเวอร์ยังเป็นด่านตัดสินสิทธิ์ · โหมดสาธิตเมนูเดิม
-  const canSee = (user, moduleId) => Boolean(user) && Boolean(ROLES[user.role]) && (ROLES[user.role].modules.includes(moduleId) || (Boolean(user.db) && (moduleId === "audit" || user.role === "planner")));
+  // แผนผลิต (gantt · modules/gantt-pages.js) อ่านอย่างเดียวและอยู่หลังประตูของหน้า RubberFlow อยู่แล้ว (canOpenRubberFlowPage) จึงเปิดได้ทุกบทบาทที่เปิดโมดูลนี้ได้
+  const ALL_ROLE_PAGES = Object.freeze(["gantt"]);
+  const canSee = (user, moduleId) => Boolean(user) && Boolean(ROLES[user.role]) && (ALL_ROLE_PAGES.includes(moduleId) || ROLES[user.role].modules.includes(moduleId) || (Boolean(user.db) && (moduleId === "audit" || user.role === "planner")));
   const canSeeRbStore = (user) => Boolean(user) && Boolean(ROLES[user.role]) && RB_STORE_ROLES.includes(user.role);
   const homeOf = (user) => (user && ROLES[user.role] ? ROLES[user.role].modules[0] : "dashboard");
 

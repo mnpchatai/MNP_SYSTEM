@@ -1,0 +1,480 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import test from "node:test";
+
+// แผนผลิต (modules/gantt-pages.js · Gantt เฟส 1 อ่านอย่างเดียว): สเกลเวลา · ช่วงที่แสดง · โมเดลแถวของสองมุมมอง · ตัวกรอง · ข้อความรายละเอียด · โครง HTML (แท่ง + popup ตามกฎกลางของ app.js)
+// ส่วนที่ต้องมี DOM จริง (เลื่อน / popup / คลิก) ทดสอบด้วย DOM จำลองเล็กๆ ที่ท้ายไฟล์ · การดูในเบราว์เซอร์ทำที่ harness ?ganttdemo=1
+const require = createRequire(import.meta.url);
+const G = require("../../modules/gantt-pages.js");
+const P = require("../../modules/production-schedule.js");
+globalThis.MNP_BOM_RULES = require("../../modules/bom-rules.js");
+globalThis.MNP_BOM_ACTIONS = require("../../modules/bom-actions.js");
+const rules = globalThis.MNP_BOM_RULES;
+const seed = require("../../modules/bom-seed.js");
+
+const DAY = 86400000;
+const at = (local) => Date.parse(`${local}+07:00`);
+const NOW = at("2026-11-30T09:00:00"); // จันทร์
+const LABELS = { dept: rules.DEPT_LABEL };
+const filters = (query = "", options = {}) => G.readFilters((name) => new URLSearchParams(query).get(name), options);
+
+// ---------- ผลลัพธ์ของเครื่องคำนวณที่เขียนมือ (รูปแบบเดียวกับ buildSchedule) ----------
+const stage = (over) => ({
+  id: "x", orderId: "PI-A", dept: "GR", itemCode: "SE-1", name: "", kind: "SE", uom: "pcs", synthetic: false, jobId: "x", status: "queued", hold: false, done: false,
+  qtyPlanned: 100, qtyDone: 0, qtyReject: 0, dueAt: null, plannedStart: NOW, plannedFinish: NOW + 2 * DAY, hours: 16, source: "standard", reason: "",
+  actualStart: null, actualFinish: null, progress: 0, lateDept: false, state: "todo", ...over,
+});
+function fixture() {
+  const stages = [
+    stage({ id: "a-gr1", orderId: "PI-A", dept: "GR", itemCode: "SE-1", plannedStart: NOW + DAY, plannedFinish: NOW + 4 * DAY, state: "late", dueAt: NOW + 2 * DAY }),
+    stage({ id: "a-gr2", orderId: "PI-A", dept: "GR", itemCode: "SE-2", plannedStart: NOW, plannedFinish: NOW + DAY, state: "progress", progress: 0.4, qtyDone: 40, actualStart: NOW - DAY, source: "fallback", reason: "no-target" }),
+    stage({ id: "a-pt", orderId: "PI-A", dept: "PT", itemCode: "PT-1", plannedStart: NOW - 3 * DAY, plannedFinish: NOW - DAY, state: "done", done: true, progress: 1, qtyDone: 100, actualStart: NOW - 3 * DAY, actualFinish: NOW - DAY }),
+    stage({ id: "a-bg", orderId: "PI-A", dept: "BG", itemCode: "BG-1", plannedStart: NOW, plannedFinish: NOW + 3 * DAY, state: "risk", hold: true, status: "hold" }),
+    stage({ id: "a-rb", orderId: "PI-A", dept: "RB", itemCode: "RB-1", uom: "rod", plannedStart: NOW - 2 * DAY, plannedFinish: NOW, state: "todo", source: "fallback", reason: "no-access" }),
+    stage({ id: "QA:PI-A", orderId: "PI-A", dept: "QA", itemCode: "", name: "ตรวจขนาดยาง", synthetic: true, jobId: null, uom: "", qtyPlanned: 0, source: "fixed", plannedStart: NOW + 4 * DAY, plannedFinish: NOW + 5 * DAY, restStart: NOW, restEnd: NOW + 4 * DAY }),
+    stage({ id: "WH:PI-A", orderId: "PI-A", dept: "WH", itemCode: "", name: "รับเข้าคลังสินค้าสำเร็จรูป", synthetic: true, jobId: null, uom: "", qtyPlanned: 0, source: "fixed", plannedStart: NOW + 5 * DAY, plannedFinish: NOW + 6 * DAY, state: "late" }),
+    stage({ id: "b-gr", orderId: "PI-B", dept: "GR", itemCode: "SE-1", plannedStart: NOW + 6 * DAY, plannedFinish: NOW + 8 * DAY, state: "todo" }),
+    stage({ id: "b-pt", orderId: "PI-B", dept: "PT", itemCode: "PT-1", plannedStart: NOW + DAY, plannedFinish: NOW + 3 * DAY, state: "todo" }),
+    stage({ id: "b-bg", orderId: "PI-B", dept: "BG", itemCode: "BG-1", plannedStart: NOW + 2 * DAY, plannedFinish: NOW + 4 * DAY, state: "progress", progress: 0.2 }),
+  ];
+  const byDept = Object.fromEntries(P.STAGE_DEPTS.map((dept) => [dept, stages.filter((item) => item.dept === dept).sort((a, b) => a.plannedStart - b.plannedStart).map((item) => item.id)]));
+  const orders = [
+    { id: "PI-A", no: "PI-A", customer: "ลูกค้า เอ", whDue: NOW + 3 * DAY, status: "in_progress", start: NOW - 3 * DAY, finish: NOW + 6 * DAY, late: true, daysLate: 3, progress: 0.4, hasFallback: true, stageIds: stages.filter((item) => item.orderId === "PI-A").map((item) => item.id) },
+    { id: "PI-B", no: "PI-B", customer: "ลูกค้า บี", whDue: NOW + 30 * DAY, status: "released", start: NOW + DAY, finish: NOW + 9 * DAY, late: false, daysLate: 0, progress: 0, hasFallback: false, stageIds: stages.filter((item) => item.orderId === "PI-B").map((item) => item.id) },
+  ];
+  return { now: NOW, horizon: { start: NOW - 3 * DAY, end: NOW + 30 * DAY }, stages, orders, byDept, counts: {} };
+}
+const ITEMS = [{ code: "SE-1", name: "ชิ้นยางหนึ่ง" }, { code: "SE-2", name: "ชิ้นยางสอง" }, { code: "PT-1", name: "แกนพลาสติก" }, { code: "BG-1", name: "กระเป๋า" }, { code: "RB-1", name: "เส้นยาง" }];
+const model = (query = "", options = {}) => G.buildModel({ result: fixture(), items: ITEMS, labels: LABELS, filters: filters(query, options) });
+const ids = (group) => group.rows.map((row) => row.id);
+
+test("range: starts at the Bangkok midnight of min(horizon start, today − 2 days), pads two days after the last stage and is capped at 370 days", () => {
+  const range = G.rangeOf({ start: NOW - 10 * DAY, end: NOW + 20 * DAY }, NOW);
+  assert.equal(new Date(range.start).toISOString(), "2026-11-19T17:00:00.000Z", "midnight of 2026-11-20 in Bangkok");
+  assert.equal(range.days, 33, "from 20 November to the end of 22 December (two full days after the last stage on 20 December)");
+  const near = G.rangeOf({ start: NOW + 3 * DAY, end: NOW + 5 * DAY }, NOW);
+  assert.equal(new Date(near.start).toISOString(), "2026-11-27T17:00:00.000Z", "today − 2 days when nothing started earlier");
+  const huge = G.rangeOf({ start: NOW, end: NOW + 900 * DAY }, NOW);
+  assert.equal(huge.days, 370);
+  assert.equal(huge.end - huge.start, 370 * DAY);
+  assert.equal(G.rangeOf(null, NOW).days >= 3, true, "an empty schedule still has a range around today");
+});
+
+test("scale: 36 px per day in day zoom, 11 px in week zoom; xOf is linear in calendar time; bars keep 6 px minimum and are clipped to the range", () => {
+  assert.equal(G.ZOOMS.day.dayPx, 36);
+  assert.ok(G.ZOOMS.week.dayPx >= 10 && G.ZOOMS.week.dayPx <= 12);
+  const range = { start: at("2026-11-23T00:00:00"), days: 10, end: at("2026-11-23T00:00:00") + 10 * DAY };
+  assert.equal(G.xOf(range.start + DAY, range, 36), 36);
+  assert.equal(G.xOf(range.start + 2.5 * DAY, range, 36), 90, "a sunday or holiday does not stretch the axis: still linear");
+  assert.equal(G.chartWidth(range, 36), 360);
+  assert.deepEqual(G.barGeometry(range.start + DAY, range.start + 3 * DAY, range, 36), { left: 36, width: 72 });
+  assert.equal(G.barGeometry(range.start + DAY, range.start + DAY + 60000, range, 36).width, G.MIN_BAR_PX, "a short job stays tappable");
+  assert.deepEqual(G.barGeometry(range.start + 8 * DAY, range.start + 30 * DAY, range, 36), { left: 288, width: 72 }, "clipped at the edge");
+  assert.equal(G.barGeometry(range.start + 20 * DAY, range.start + 30 * DAY, range, 36), null, "outside the range = no bar");
+  assert.equal(G.barGeometry(NaN, range.start, range, 36), null);
+});
+
+test("off days: sundays and company holidays are merged into runs (one shade per run, not per day); the header follows the zoom", () => {
+  const range = { start: at("2026-11-23T00:00:00"), days: 14, end: at("2026-11-23T00:00:00") + 14 * DAY }; // จันทร์ 23 พ.ย. – อาทิตย์ 6 ธ.ค.
+  const runs = G.offRuns(range, new Set(["2026-11-30", "2026-12-01", "2026-12-02"]));
+  assert.deepEqual(runs, [{ from: 6, count: 1, kind: "sun" }, { from: 7, count: 3, kind: "hol" }, { from: 13, count: 1, kind: "sun" }]);
+  const days = G.headerCells(range, "day", new Set(["2026-11-30"]));
+  assert.equal(days.cells.length, 14, "one header cell per day");
+  assert.deepEqual(days.cells.slice(5, 8).map((cell) => [cell.label, cell.off]), [["28", ""], ["29", "sun"], ["30", "hol"]]);
+  assert.deepEqual(days.months.map((month) => month.label), ["พ.ย. 2569", "ธ.ค. 2569"]);
+  assert.equal(days.months[0].width, 8 * 36, "eight days of November");
+  const weeks = G.headerCells(range, "week", new Set());
+  assert.deepEqual(weeks.cells.map((cell) => cell.label), ["23 พ.ย.", "30 พ.ย."], "weeks start on Monday and carry the week-start date");
+  assert.equal(weeks.cells[0].width, 7 * G.ZOOMS.week.dayPx);
+});
+
+test("filters come from the URL: view, zoom, department (module default or all), states (done off by default), search", () => {
+  const base = filters("");
+  assert.deepEqual([base.view, base.zoom, base.dept, [...base.states]], ["dept", "day", "", ["late", "risk", "progress", "todo"]]);
+  assert.equal(base.states.has("done"), false, "finished jobs do not bury open work");
+  const set = filters("gv=order&gz=week&gd=PT&st=done,late&q=%20abc%20");
+  assert.deepEqual([set.view, set.zoom, set.dept, [...set.states].sort(), set.q], ["order", "week", "PT", ["done", "late"], "abc"]);
+  assert.equal(filters("gd=XX").dept, "", "an unknown department is ignored");
+  assert.equal(filters("", { dept: "GR" }).dept, "GR", "a department module opens with its own department");
+  assert.equal(filters("gd=all", { dept: "GR" }).dept, "", "…and can show all");
+  assert.equal(filters("", { dept: "SA" }).dept, "", "sales has no production stage: all departments");
+  assert.deepEqual([...filters("st=none").states], []);
+  // ค่าที่ใส่ใน URL: ค่าตั้งต้นไม่ใส่
+  assert.equal(G.deptParam("GR", "GR"), null);
+  assert.equal(G.deptParam("", "GR"), "all");
+  assert.equal(G.deptParam("PT", "GR"), "PT");
+  assert.equal(G.deptParam("", ""), null);
+  assert.equal(G.toggleStateParam(new Set(G.DEFAULT_STATES), "done"), "late,risk,progress,todo,done");
+  assert.equal(G.toggleStateParam(new Set([...G.DEFAULT_STATES, "done"]), "done"), null, "back to the default = no parameter");
+  assert.equal(G.toggleStateParam(new Set(["late"]), "late"), "none");
+  assert.equal(base.raw.st, null);
+  assert.equal(set.raw.st, "late,done");
+});
+
+test("department view: one group per department in flow order, rows sorted by planned start, done hidden by default and shown when asked", () => {
+  const m = model();
+  assert.deepEqual(m.groups.map((group) => group.id), ["dept:RB", "dept:QA", "dept:GR", "dept:PT", "dept:BG", "dept:WH"], "flow order · groups without visible rows are not drawn (PT: only the done one is hidden, b-pt remains)");
+  assert.equal(m.groups.find((group) => group.id === "dept:GR").label, LABELS.dept.GR, "the full department name");
+  assert.deepEqual(ids(m.groups.find((group) => group.id === "dept:GR")), ["a-gr2", "a-gr1", "b-gr"], "by planned start");
+  assert.deepEqual(ids(m.groups.find((group) => group.id === "dept:PT")), ["b-pt"], "the done PT job is hidden");
+  assert.deepEqual(m.counts, { late: 2, risk: 1, progress: 2, todo: 4, done: 1 }, "counts include the hidden state so the chip tells what it would add");
+  const all = model("st=late,risk,progress,todo,done");
+  assert.deepEqual(ids(all.groups.find((group) => group.id === "dept:PT")), ["a-pt", "b-pt"]);
+  assert.equal(all.rows, 10);
+  assert.equal(model("st=none").groups.length, 0);
+});
+
+test("filters: department select, search over order number / customer / item code / item name (case-insensitive) and the state chips combine", () => {
+  assert.deepEqual(model("gd=GR").groups.map((group) => group.id), ["dept:GR"]);
+  assert.deepEqual(ids(model("q=se-2").groups[0]), ["a-gr2"], "item code, any case");
+  assert.deepEqual(ids(model("q=%E0%B9%81%E0%B8%81%E0%B8%99", { }).groups[0]), ["b-pt"], "item name (Thai, plain includes): แกน");
+  assert.ok(model("q=pi-b").groups.every((group) => group.rows.every((row) => row.orderId === "PI-B")), "order number");
+  assert.ok(model("q=%E0%B8%9A%E0%B8%B5").groups.every((group) => group.rows.every((row) => row.orderId === "PI-B")), "customer: บี");
+  assert.equal(model("q=nothing-like-this").groups.length, 0);
+  assert.deepEqual(model("gd=GR&st=late").groups.map((group) => ids(group)), [["a-gr1"]]);
+  // ตัวนับของชิปคิดหลังค้นหา + แผนก ก่อนกรองสถานะ
+  assert.deepEqual(model("gd=GR").counts, { late: 1, risk: 0, progress: 1, todo: 1, done: 0 });
+});
+
+test("order view: orders by warehouse due, a row per department with PT and BG on their own overlapping rows, state = worst of late > risk > progress > todo > done", () => {
+  const m = model("gv=order");
+  assert.deepEqual(m.groups.map((group) => group.id), ["order:PI-A", "order:PI-B"], "by the order the engine sorted (warehouse due)");
+  const a = m.groups[0];
+  assert.deepEqual(a.rows.map((row) => row.dept), ["RB", "QA", "GR", "BG", "WH"], "flow order; PT (done) is hidden by default");
+  const gr = a.rows.find((row) => row.dept === "GR");
+  assert.equal(gr.count, 2);
+  assert.equal(gr.state, "late", "late wins over progress");
+  assert.equal(gr.start, NOW, "earliest start of the department's jobs");
+  assert.equal(gr.finish, NOW + 4 * DAY, "latest finish");
+  assert.equal(gr.source, "fallback", "one job without a standard time makes the row an estimate");
+  assert.ok(Math.abs(gr.progress - 0.2) < 1e-9, "progress weighted by planned quantity: (0·100 + 0.4·100) ÷ 200");
+  const b = m.groups[1];
+  const pt = b.rows.find((row) => row.dept === "PT");
+  const bg = b.rows.find((row) => row.dept === "BG");
+  assert.ok(pt.start < bg.finish && bg.start < pt.finish, "PT and BG overlap in time on separate rows");
+  assert.equal(b.state, "progress");
+  assert.equal(a.state, "late");
+  assert.equal(G.worstState(["done", "todo", "risk", "progress"]), "risk");
+  assert.equal(G.worstState(["done", "done"]), "done");
+  assert.equal(G.worstState([]), "done");
+  // ใบที่แถวถูกกรองหมดจะหายไป · ตัวกรองแผนกใช้ในมุมมองใบด้วย
+  assert.deepEqual(model("gv=order&gd=PT").groups.map((group) => group.id), ["order:PI-B"]);
+  assert.deepEqual(model("gv=order&gd=PT&st=done").groups.map((group) => group.id), ["order:PI-A"]);
+  // ตัวนับชิปในมุมมองใบนับแถวแผนก
+  assert.equal(Object.values(m.counts).reduce((sum, n) => sum + n, 0), 9, "five departments of A (incl. the done PT) + RB… counted per row, not per job");
+});
+
+test("groups start open when the rows are few; with more than 150 rows only the first group (or the module's own department) starts open", () => {
+  const m = model();
+  assert.equal(G.defaultOpen(m).size, m.groups.length);
+  const big = { rows: 151, groups: [{ id: "dept:RB", dept: "RB" }, { id: "dept:GR", dept: "GR" }, { id: "dept:PK", dept: "PK" }] };
+  assert.deepEqual([...G.defaultOpen(big, {})], ["dept:RB"], "PP: the first group");
+  assert.deepEqual([...G.defaultOpen(big, { dept: "GR" })], ["dept:GR"], "a department module: its own department");
+  assert.deepEqual([...G.defaultOpen({ rows: 150, groups: big.groups })].length, 3);
+});
+
+test("popup text: each source and reason, the quantities with their unit, dates in Thai Buddhist era and the state in words", () => {
+  const m = model("st=late,risk,progress,todo,done");
+  const find = (id) => m.groups.flatMap((group) => group.rows).find((row) => row.id === id);
+  const view = (row) => G.popupModel(row, m, LABELS, rules.UOMS, P.FALLBACK_DAYS);
+  const text = (row) => JSON.stringify(view(row).lines.map(([label, value]) => `${label}: ${value}`));
+  const standard = view(find("a-gr1"));
+  assert.equal(standard.title, "PI-A · ลูกค้า เอ");
+  assert.equal(standard.subtitle, "SE-1 ชิ้นยางหนึ่ง");
+  assert.ok(standard.lines.some(([label, value]) => label === "เวลาแผน" && value === "คำนวณจากเวลามาตรฐาน"));
+  assert.ok(standard.lines.some(([label, value]) => label === "จำนวน" && value === "แผน 100 · ทำแล้ว 0 · ของเสีย 0 ชิ้น"));
+  assert.ok(standard.lines.some(([label, value]) => label === "แผนก" && value === LABELS.dept.GR));
+  assert.match(standard.lines.find(([label]) => label === "แผน")[1], /^1 ธ\.ค\. 2569 09:00 – 4 ธ\.ค\. 2569 09:00$/);
+  assert.equal(standard.lines.find(([label]) => label === "กำหนดเสร็จของแผนก")[1], "2 ธ.ค. 2569");
+  assert.equal(standard.lines.find(([label]) => label === "กำหนดส่งเข้าคลัง")[1], "3 ธ.ค. 2569");
+  assert.equal(standard.lines.find(([label]) => label === "สถานะ")[1], "ช้ากว่ากำหนดส่งเข้าคลัง 3 วัน");
+  // ใช้เวลาสำรอง
+  assert.ok(text(find("a-gr2")).includes(`${G.FALLBACK_NOTE} — ใช้ ${P.FALLBACK_DAYS.GR} วันทำการตามค่าตั้งต้น (ยังไม่ได้ตั้งเป้าชิ้น/ชม.)`));
+  for (const [reason, words] of [["no-target", "ยังไม่ได้ตั้งเป้าชิ้น/ชม."], ["no-standard", "ยังไม่ได้ตั้งเวลามาตรฐานของสูตรยาง"], ["no-recipe", "ยังไม่ได้ผูกสูตรยาง"], ["no-weight", "ยังไม่รู้น้ำหนักต่อหน่วย"], ["no-access", "บัญชีนี้ไม่มีสิทธิ์อ่านเวลามาตรฐานของ RB"]]) {
+    const row = { ...find("a-rb"), stages: [{ ...find("a-rb").stages[0], reason }], source: "fallback" };
+    assert.equal(G.sourceText(row.stages[0], { RB: 4 }), `ยังไม่มีเวลามาตรฐาน — ใช้ 4 วันทำการตามค่าตั้งต้น (${words})`, reason);
+  }
+  assert.equal(G.REASON_TEXT["no-access"], "บัญชีนี้ไม่มีสิทธิ์อ่านเวลามาตรฐานของ RB");
+  assert.ok(text(find("QA:PI-A")).includes("กำหนดเป็นจำนวนวันคงที่ของแผนก"), "fixed-day stages");
+  assert.ok(text(find("QA:PI-A")).includes("พักยาง: 4 วัน"), "the rubber rest of QA");
+  assert.equal(view(find("QA:PI-A")).lines.some(([label]) => label === "จำนวน"), false, "a synthetic stage has no quantities");
+  // สถานะเป็นคำ
+  assert.equal(view(find("a-gr2")).lines.find(([label]) => label === "สถานะ")[1], "กำลังทำ 40%");
+  assert.equal(view(find("a-bg")).lines.find(([label]) => label === "สถานะ")[1], "เสี่ยง · ใบนี้ช้ากว่ากำหนดส่งเข้าคลัง 3 วัน · พักงานไว้", "risk while the order is late, and on hold");
+  assert.equal(G.stateWords({ state: "risk", progress: 0 }, { late: false, daysLate: 0 }), "เสี่ยง · เลยกำหนดเสร็จของแผนก", "risk while the order is still on time");
+  assert.equal(view(find("a-pt")).lines.find(([label]) => label === "สถานะ")[1], "เสร็จแล้ว");
+  assert.ok(view(find("a-pt")).lines.some(([label, value]) => label === "ทำจริง" && value.includes("เริ่ม") && value.includes("เสร็จ")), "actual start and finish when known");
+  assert.equal(view(find("b-gr")).lines.find(([label]) => label === "สถานะ")[1], "ยังไม่เริ่ม");
+  // แถวรวมของแผนก และหัวใบ
+  const order = model("gv=order");
+  const agg = order.groups[0].rows.find((row) => row.dept === "GR");
+  const aggView = G.popupModel(agg, order, LABELS, rules.UOMS, P.FALLBACK_DAYS);
+  assert.ok(aggView.lines.some(([label, value]) => label === "งานในแผนก" && value === "2 งาน"));
+  assert.ok(aggView.lines.some(([label, value]) => label === "เวลาแผน" && value.includes("1 งานจาก 2")), "how many of the department's jobs are estimates");
+  const head = G.popupModel({ kind: "order", orderId: "PI-A", start: NOW, finish: NOW + 6 * DAY, state: "late", stages: [] }, order, LABELS, rules.UOMS, P.FALLBACK_DAYS);
+  assert.equal(head.title, "PI-A · ลูกค้า เอ");
+  assert.equal(head.lines.find(([label]) => label === "สถานะ")[1], "ช้ากว่ากำหนดส่งเข้าคลัง 3 วัน");
+  // HTML ของ popup: ทุกค่าผ่าน escapeHtml
+  const xss = G.popupHtml({ title: "<img src=x onerror=alert(1)>", subtitle: "", lines: [["a", "<b>"]] });
+  assert.doesNotMatch(xss, /<img|<b>/);
+  assert.match(xss, /data-gantt-close/);
+});
+
+// ---------- โครง HTML ----------
+const ctxOf = (query = "", data = {}) => ({ data, rules, now: NOW, params: new URLSearchParams(query), pageUrl: (extra) => `#/pp?${new URLSearchParams(Object.entries({ p: "gantt", ...extra }).filter(([, value]) => value)).toString()}` });
+function fixtureData(n = 3) {
+  const orders = [];
+  const jobs = [];
+  for (let i = 0; i < n; i += 1) {
+    const id = `PI-${String(i + 1).padStart(4, "0")}`;
+    orders.push({ id, customer: `ลูกค้า ${i % 7}`, whDue: NOW + (10 + (i % 25)) * DAY, orderedAt: NOW - 5 * DAY, status: i % 2 ? "in_progress" : "released" });
+    for (const dept of ["GR", "PT", "BG"]) jobs.push({ id: `${id}-${dept}`, orderId: id, dept, itemCode: `${dept}-ITEM`, name: `${dept} งาน`, kind: dept === "GR" ? "SE" : dept, uom: "pcs", qtyPlanned: 100, qtyDone: i % 3 === 0 ? 30 : 0, qtyReject: 0, status: i % 3 === 0 ? "in_progress" : "queued", dueAt: NOW + 12 * DAY, createdAt: NOW - 4 * DAY, reports: [] });
+  }
+  return { orders, jobs, items: [], boms: [], compounds: [], grConfig: [], grPlans: [], grRecords: [], grHandovers: [] };
+}
+
+test("html: the toolbar is a view switch, zoom switch, today, search, department select and the state chips that carry the counts and aria-pressed", () => {
+  const { html } = G.render(ctxOf("", fixtureData(4)), { dept: null });
+  assert.match(html, /^<section class="gantt" data-gantt-ui /);
+  for (const label of ["ตามแผนก", "ตามใบสั่งผลิต", "วัน", "สัปดาห์", "วันนี้"]) assert.ok(html.includes(`>${label}</button>`), label);
+  assert.match(html, /<input class="input" id="gantt-q" type="search"/);
+  assert.match(html, /<select class="select" data-gantt-dept/);
+  for (const label of ["ช้ากว่ากำหนด", "เสี่ยง", "กำลังทำ", "ยังไม่เริ่ม", "เสร็จแล้ว"]) assert.match(html, new RegExp(`aria-pressed="(true|false)"[^>]*><i class="gantt-dot" aria-hidden="true"></i>${label} <span class="gantt-count">\\d+</span>`), label);
+  assert.match(html, /gantt-chip is-done"[^>]*aria-pressed="false"/, "done is off by default");
+  assert.match(html, /gantt-chip is-todo active"[^>]*aria-pressed="true"/);
+  assert.equal((html.match(/gantt-count/g) ?? []).length, 5, "the counts appear once, on the chips");
+  assert.ok(html.includes('data-gantt-go="#/pp?p=gantt&amp;gv=order"'), "links keep the state in the URL");
+  assert.match(html, /<option value="" selected>ทุกแผนก<\/option>/);
+  assert.ok(html.includes(`<option value="GR">${rules.DEPT_LABEL.GR}</option>`));
+});
+
+test("html: bars are buttons inside their own wrapper with aria-expanded (the shared popup rule), each with an accessible name; fallback bars carry the visible note; no blur or focusout", () => {
+  const { html } = G.render(ctxOf("gz=day", fixtureData(3)), { dept: null });
+  const wraps = html.match(/<span class="gantt-bar-wrap"[^>]*><button[^>]*><\/button><\/span>|<span class="gantt-bar-wrap"[^>]*><button[^>]*>.*?<\/button><\/span>/g) ?? [];
+  assert.ok(wraps.length >= 9, `a wrapper per bar (${wraps.length})`);
+  for (const wrap of wraps) {
+    assert.match(wrap, /<button type="button" class="gantt-bar [^"]*"[^>]*aria-expanded="false" aria-haspopup="dialog" aria-label="[^"]+" title="[^"]+"/);
+    assert.equal((wrap.match(/aria-expanded/g) ?? []).length, 1, "the wrapper holds exactly one trigger, so popup.parentElement.querySelector('[aria-expanded]') finds this bar");
+  }
+  assert.ok(wraps.some((wrap) => wrap.includes("is-fallback") && wrap.includes(G.FALLBACK_NOTE)), "an estimate says so in its title");
+  assert.doesNotMatch(html, /onblur|onfocusout|focusout|\sblur/i);
+  assert.doesNotMatch(html, /<script|javascript:|onerror=/i);
+  assert.match(html, /<div class="gantt-scroll" data-gantt-scroll tabindex="0" role="region" aria-label="[^"]+"/);
+  const source = fs.readFileSync("modules/gantt-pages.js", "utf8");
+  assert.doesNotMatch(source, /addEventListener\(\s*["'](blur|focusout)["']/, "popups are never closed from blur / focusout");
+  assert.match(source, /setAttribute\("data-popup", ""\)/, "the popup is marked data-popup for the shared closePopup rule");
+});
+
+test("html: the order view draws the whole span and a warehouse-due marker on the group row; the department view draws a due tick on each job", () => {
+  const data = fixtureData(2);
+  const orderView = G.render(ctxOf("gv=order", data), { dept: null }).html;
+  assert.match(orderView, /class="gantt-bar is-span /);
+  assert.match(orderView, /<span class="gantt-whdue" style="left:[\d.]+px" role="img" aria-label="กำหนดส่งเข้าคลัง \d+ [^"]+" title="กำหนดส่งเข้าคลัง/);
+  assert.match(orderView, /data-gantt-bar="agg"/);
+  const deptView = G.render(ctxOf("", data), { dept: null }).html;
+  assert.match(deptView, /<span class="gantt-due" style="left:[\d.]+px" title="กำหนดเสร็จของแผนก \d+ /);
+  assert.doesNotMatch(deptView, /gantt-whdue/);
+  // แผนก = ตัวกรองตั้งต้นของโมดูลแผนก
+  const gr = G.render(ctxOf("", data), { dept: "GR" }).html;
+  assert.match(gr, /<option value="GR" selected>/);
+  assert.ok(!gr.includes('data-gantt-group="dept:PT"'));
+});
+
+test("html: an empty or fully filtered schedule shows one plain line and no chart; collapsed groups do not render their rows", () => {
+  const none = G.render(ctxOf("", { orders: [], jobs: [] }), { dept: null }).html;
+  assert.match(none, /<p class="gantt-empty" role="status">ยังไม่มีใบสั่งผลิตที่ปล่อยผลิตหรือกำลังผลิต<\/p>/);
+  assert.doesNotMatch(none, /gantt-scroll/);
+  const filtered = G.render(ctxOf("q=zzzz-nothing", fixtureData(2)), { dept: null }).html;
+  assert.match(filtered, /ไม่มีงานที่ตรงกับตัวกรอง/);
+  assert.match(filtered, /class="gantt-toolbar"/, "the filters stay so they can be changed");
+  // กลุ่มที่พับไม่วาดแถวลูก
+  const m = G.buildModel({ result: fixture(), items: ITEMS, labels: LABELS, filters: filters("") });
+  const layout = { range: G.rangeOf({ start: NOW - 3 * DAY, end: NOW + 30 * DAY }, NOW), dayPx: 36, zoom: "day", holidays: new Set(), now: NOW };
+  const open = G.rowsHtml(m, layout, LABELS, () => true);
+  const closed = G.rowsHtml(m, layout, LABELS, (id) => id !== "dept:GR");
+  assert.ok(open.includes("a-gr1") || open.includes("SE-1"));
+  assert.equal((closed.match(/aria-expanded="false"/g) ?? []).length >= 1, true, "the collapsed group says so");
+  assert.ok((closed.match(/class="gantt-row"/g) ?? []).length < (open.match(/class="gantt-row"/g) ?? []).length, "its rows are not rendered");
+});
+
+test("volume: ~600 rows render fast with one row element and one bar per job and no per-day cells in the rows; a long list starts with only its first group open", () => {
+  const data = fixtureData(200); // 600 งาน GR / PT / BG + ช่วงสังเคราะห์
+  const query = "st=late,risk,progress,todo,done&gz=day";
+  const started = Date.now();
+  const { html } = G.render(ctxOf(query, data), { dept: null });
+  const result = P.buildSchedule(G.engineInput({ data, rules, now: NOW, holidays: new Set() }));
+  const all = G.buildModel({ result, items: [], labels: LABELS, filters: filters(query) });
+  const layout = { range: G.rangeOf(result.horizon, NOW), dayPx: 36, zoom: "day", holidays: new Set(), now: NOW };
+  const body = G.rowsHtml(all, layout, LABELS, () => true);
+  const elapsed = Date.now() - started;
+  const rowCount = (body.match(/class="gantt-row[ "]/g) ?? []).length;
+  const bars = (body.match(/class="gantt-bar /g) ?? []).length;
+  assert.ok(all.rows >= 600, `child rows ${all.rows}`);
+  assert.equal(rowCount, all.rows + all.groups.length, "one row element per job plus one per group");
+  assert.equal(bars, all.rows, "one bar per job");
+  assert.equal((body.match(/gantt-day/g) ?? []).length, 0, "day cells exist only in the sticky header");
+  const tags = (body.match(/<[a-z]/g) ?? []).length;
+  assert.ok(tags / rowCount < 14, `about ten elements per row (${(tags / rowCount).toFixed(1)})`);
+  assert.ok(body.length < 3.5 * 1024 * 1024, `rows ${body.length} bytes`);
+  assert.ok(elapsed < 3000, `built and drawn in ${elapsed} ms`);
+  // หน้าจริง: เกิน 150 แถว = เปิดแค่กลุ่มแรก (ที่เหลือพับ ไม่วางแถวลูก)
+  const drawn = html.slice(html.indexOf("data-gantt-rows"));
+  const drawnRows = (drawn.match(/class="gantt-row[ "]/g) ?? []).length;
+  assert.equal((html.match(/data-gantt-group="[^"]+" aria-expanded="true"/g) ?? []).length, 1, "only the first group is open");
+  assert.ok(drawnRows < all.rows / 2, `a long list draws ${drawnRows} of ${all.rows + all.groups.length} rows`);
+  // ซูมสัปดาห์: แคบลงแต่ยังไม่มีเซลล์ต่อวันในแถว
+  const week = G.render(ctxOf("gz=week&gv=order", data), { dept: null }).html;
+  assert.equal((week.slice(week.indexOf("data-gantt-rows")).match(/gantt-day/g) ?? []).length, 0);
+});
+
+test("the demo seed (buildSeed gantt: true) schedules every source and every state, with one order clearly late and a PT and BG overlap", () => {
+  const data = seed.buildSeed(NOW, { costTargets: true, gantt: true });
+  const base = seed.buildSeed(NOW, { costTargets: true });
+  assert.equal(base.orders.some((order) => order.id.startsWith("DEMO-G")), false, "without the flag the demo is unchanged");
+  const live = data.orders.filter((order) => ["released", "in_progress"].includes(order.status));
+  assert.ok(live.length >= 8, `${live.length} live orders`);
+  assert.ok(new Set(live.map((order) => order.customer)).size >= 5, "different customers");
+  const dueDays = live.map((order) => (order.whDue - NOW) / DAY);
+  assert.ok(Math.min(...dueDays) <= 5 && Math.max(...dueDays) >= 30, "whDue from a few days to about five weeks");
+  const configs = ["GR", "PT", "BG", "PK"].map((dept) => rules.grConfig(data, dept));
+  const input = (extra = {}) => ({ now: NOW, orders: data.orders, jobs: data.jobs, holidays: [], grConfig: configs, grPlans: data.grPlans, grRecords: data.grRecords, grHandovers: data.grHandovers, items: data.items, boms: data.boms, compounds: data.compounds, ...extra });
+  // เวลามาตรฐาน RB ของฮูล่า (เหมือน harness): สูตรของ DM02 ที่ผูก RC-NBR-OR02
+  const steps = (minutes, workers) => ["prep", "mix1", "mix2", "mix3", "extrusion", "curing", "finishing"].map((step, index) => ({ step, minutes: minutes[index], workers: workers[index] }));
+  const standards = [{ id: "s", productCode: "OR-4030", effectiveFrom: "2026-01-01", steps: steps([10, 5, 4, 0, 30, 40, 20], [2, 2, 2, 0, 2, 1, 3]) }];
+  const rfRules = require("../../modules/rubberflow-rules.js");
+  const rfActions = require("../../modules/rubberflow-actions.js");
+  globalThis.MNP_RUBBERFLOW_RULES = rfRules;
+  globalThis.MNP_RUBBERFLOW_ACTIONS = rfActions;
+  const recipes = require("../../modules/rubberflow-seed.js").buildSeed(NOW).recipes;
+  const result = P.buildSchedule(input({ recipes, standards }));
+  for (const source of ["standard", "fallback", "fixed"]) assert.ok(result.stages.some((item) => item.source === source), `source ${source}`);
+  for (const state of ["late", "risk", "progress", "todo", "done"]) assert.ok(result.stages.some((item) => item.state === state), `state ${state}`);
+  assert.ok(result.stages.some((item) => item.dept === "RB" && item.source === "standard"), "RB computed from a recipe and a station standard");
+  assert.ok(result.stages.some((item) => item.dept === "RB" && item.source === "fallback" && item.reason === "no-standard"), "RB without a standard");
+  assert.ok(result.stages.some((item) => item.hold), "a job on hold");
+  assert.ok(result.stages.some((item) => item.dept === "GR" && item.source === "standard"), "GR with a target");
+  const late = result.orders.filter((order) => order.late);
+  assert.ok(late.length >= 1 && late.some((order) => order.id === "DEMO-G01"), "one order is clearly late");
+  const risk = result.orders.find((order) => order.id === "DEMO-G02");
+  assert.equal(risk.late, false);
+  assert.ok(result.stages.some((item) => item.orderId === "DEMO-G02" && item.state === "risk" && item.lateDept), "at risk: a department past its due while the order is on time");
+  const overlap = result.stages.filter((item) => item.orderId === "DEMO-G03" && ["PT", "BG"].includes(item.dept));
+  const pt = overlap.find((item) => item.dept === "PT");
+  const bg = overlap.find((item) => item.dept === "BG");
+  assert.ok(pt && bg && pt.plannedStart < bg.plannedFinish && bg.plannedStart < pt.plannedFinish, "PT and BG overlap in one order");
+  assert.ok(data.grRecords.length > 0 && data.grHandovers.length > 0, "daily records and a hand-over");
+  assert.ok(data.jobs.some((job) => job.status === "done" && job.doneAt), "a done job with doneAt");
+  // บัญชีที่อ่านไม่ได้ (recipes / standards = null): งาน RB ทุกงานใช้เวลาสำรอง "no-access"
+  const blind = P.buildSchedule(input({ recipes: null, standards: null }));
+  assert.ok(blind.stages.filter((item) => item.dept === "RB").every((item) => item.source === "fallback" && item.reason === "no-access"));
+  // และหน้าวาดได้ครบจากชุดนี้ทั้งสองมุมมอง
+  for (const query of ["", "gv=order", "gz=week", "st=late,risk,progress,todo,done"]) {
+    const html = G.render({ ...ctxOf(query, data), now: NOW }, { dept: null }).html;
+    assert.match(html, /class="gantt-bar /, query);
+    assert.doesNotMatch(html, /undefined|NaN|\[object Object\]/, query);
+  }
+});
+
+// ---------- DOM จำลองเล็กๆ: popup / เลื่อน / คลิกที่ bind ผูก ----------
+function fakeDom() {
+  const make = (tag = "div") => {
+    const el = {
+      tag, children: [], parentElement: null, attrs: new Map(), listeners: {}, style: {}, hidden: false, innerHTML: "", className: "",
+      classList: { set: new Set(), toggle(name, on) { if (on) this.set.add(name); else this.set.delete(name); }, contains(name) { return this.set.has(name); } },
+      setAttribute(name, value) { this.attrs.set(name, String(value)); }, getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; },
+      hasAttribute(name) { return this.attrs.has(name); }, removeAttribute(name) { this.attrs.delete(name); },
+      appendChild(child) { child.parentElement = this; this.children.push(child); return child; },
+      addEventListener(type, handler) { (this.listeners[type] ??= []).push(handler); },
+      querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; },
+      querySelectorAll(selector) {
+        const found = [];
+        const visit = (node) => { for (const child of node.children) { if (matches(child, selector)) found.push(child); visit(child); } };
+        visit(this);
+        return found;
+      },
+      closest(selector) { for (let node = el; node; node = node.parentElement) if (matches(node, selector)) return node; return null; },
+      focus() { el.focused = true; }, getBoundingClientRect: () => ({ left: 100, top: 100, right: 150, bottom: 130 }),
+      offsetWidth: 340, offsetHeight: 200,
+    };
+    return el;
+  };
+  const matches = (node, selector) => selector.split(",").map((part) => part.trim()).some((part) => {
+    const popup = /^\[data-popup\](:not\(\[hidden\]\))?$/.exec(part);
+    if (popup) return node.hasAttribute("data-popup") && (!popup[1] || !node.hidden);
+    const attr = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(part);
+    return attr ? node.hasAttribute(attr[1]) && (attr[2] === undefined || node.getAttribute(attr[1]) === attr[2]) : false;
+  });
+  return { make, matches };
+}
+
+test("bind: tapping a bar creates a data-popup inside that bar's wrapper, sets aria-expanded and fills the detail; tapping again, Escape and the close button close it; opening another closes the first", () => {
+  const { make } = fakeDom();
+  const section = make("section");
+  section.setAttribute("data-gantt-ui", "");
+  const scroller = make();
+  scroller.setAttribute("data-gantt-scroll", "");
+  scroller.scrollTo = undefined;
+  const rowsNode = make();
+  rowsNode.setAttribute("data-gantt-rows", "");
+  scroller.appendChild(rowsNode);
+  section.appendChild(scroller);
+  const data = fixtureData(2);
+  const built = G.render(ctxOf("", data), { dept: null });
+  // เดินตาม html จริงเพื่อหา id ของแท่ง แล้วสร้างปุ่มจำลองสองปุ่มในกรอบของมันเอง
+  const ids = [...built.html.matchAll(/data-gantt-bar="stage" data-id="([^"]+)"/g)].map((match) => match[1]);
+  assert.ok(ids.length >= 2);
+  const bars = ids.slice(0, 2).map((id) => {
+    const wrap = make("span");
+    const bar = make("button");
+    bar.setAttribute("data-gantt-bar", "stage");
+    bar.setAttribute("data-id", id);
+    bar.setAttribute("aria-expanded", "false");
+    wrap.appendChild(bar);
+    rowsNode.appendChild(wrap);
+    return { wrap, bar };
+  });
+  const created = [];
+  globalThis.document = { createElement: () => { const el = make("div"); created.push(el); return el; }, querySelector: () => null };
+  globalThis.closePopup = (popup) => { popup.hidden = true; popup.parentElement.querySelector("[aria-expanded]")?.setAttribute("aria-expanded", "false"); };
+  try {
+    built.bind(section);
+    const click = (target) => section.listeners.click.forEach((handler) => handler({ target }));
+    const pressTarget = (bar) => bar;
+    // เปิดแท่งแรก
+    click(pressTarget(bars[0].bar));
+    const popup = bars[0].wrap.children.find((child) => child.hasAttribute("data-popup"));
+    assert.ok(popup, "the popup lives in the same wrapper as the bar");
+    assert.equal(popup.parentElement, bars[0].wrap);
+    assert.equal(bars[0].bar.getAttribute("aria-expanded"), "true");
+    assert.equal(popup.hidden, false);
+    assert.match(popup.innerHTML, /gantt-popup-list/);
+    assert.equal(popup.getAttribute("role"), "dialog");
+    assert.equal(bars[0].wrap.querySelector("[aria-expanded]"), bars[0].bar, "the shared rule finds this bar as the owner");
+    // แตะแท่งเดิมอีกครั้ง = ปิด
+    click(pressTarget(bars[0].bar));
+    assert.equal(popup.hidden, true);
+    assert.equal(bars[0].bar.getAttribute("aria-expanded"), "false");
+    // เปิดอีกครั้งใช้ popup เดิม (ไม่สร้างใหม่) แล้ว Esc ปิด
+    click(pressTarget(bars[0].bar));
+    assert.equal(bars[0].wrap.children.filter((child) => child.hasAttribute("data-popup")).length, 1, "reused, not duplicated");
+    section.listeners.keydown.forEach((handler) => handler({ key: "Escape" }));
+    assert.equal(popup.hidden, true, "Escape closes");
+    assert.equal(bars[0].bar.focused, true, "focus returns to the bar");
+    // เปิดแท่งที่สอง ขณะแรกเปิดอยู่: แรกถูกปิด
+    click(pressTarget(bars[0].bar));
+    click(pressTarget(bars[1].bar));
+    assert.equal(popup.hidden, true, "opening another closes the first");
+    const second = bars[1].wrap.children.find((child) => child.hasAttribute("data-popup"));
+    assert.equal(second.hidden, false);
+    // ปุ่มปิดในรายละเอียด
+    const closer = make("button");
+    closer.setAttribute("data-gantt-close", "");
+    second.appendChild(closer);
+    click(closer);
+    assert.equal(second.hidden, true);
+  } finally {
+    delete globalThis.document;
+    delete globalThis.closePopup;
+  }
+});

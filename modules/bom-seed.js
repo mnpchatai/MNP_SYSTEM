@@ -321,8 +321,59 @@
     fixGrDemoIds(d);
   }
 
+  // แผนผลิต (Gantt เฟส 1 · buildSeed { gantt: true } ที่ harness ?ganttdemo=1 ใช้ · ปิดไว้ตามค่าตั้งต้นเพื่อไม่เพิ่มใบ/งานให้ชุดสาธิตเดิม) ชื่อลูกค้าและตัวเลขเป็นข้อมูลสมมติทั้งหมด
+  // เพิ่มใบที่ปล่อยผลิตแล้ว 6 ใบ (รวมใบสาธิตเดิม = 9 ใบ) กำหนดส่งเข้าคลังตั้งแต่ไม่กี่วันถึงราว 5 สัปดาห์ · เป้า GR ของชิ้นแกนหาง (ให้มีงาน GR ที่คำนวณจากเป้าและที่ยังไม่มีเป้าปนกัน)
+  // DEMO-G01 ช้าชัด (กำหนดส่งเข้าคลัง 3 วัน แต่สายเหลือยาวกว่านั้น) · DEMO-G02 เสี่ยง (ใบยังทันแต่แผนกเลยกำหนดของแผนก) · DEMO-G03 มีงาน PT และ BG ทำคู่ขนานในใบเดียว
+  // งานที่เริ่มแล้ว (รายงานผล) ทำให้มีแท่ง "ทำจริง" · ใช้คู่กับ { costTargets: true } (เป้าของ PT / BG / PK และเวลามาตรฐาน RB ของ harness)
+  function addGanttDemo(d, now) {
+    const R = rules();
+    const A = actions();
+    const planner = USERS.find((row) => row.role === "planner");
+    const at = (t) => ({ now: Math.round(t), user: planner });
+    const day = (n) => new Date(now + n * R.DAY).setHours(0, 0, 0, 0);
+    const has = (code) => d.items.some((item) => item.code === code);
+    if (!has("DEMO-HL-24(B)-A") || !has("DEMO-TP-01(P)-Y")) return;
+    if (has("SE-TP01-BK01-140-3-20")) {
+      const config = R.grConfig(d, "GR");
+      const extra = [["SE-TP01-BK01-140-3-20", "GR-04", 30, 2], ["SE-TP01-BK01-140-3-20", "GR-06", 24, 1], ["SE-TP01-BK01-140-3-20", "GR-09", 40, 1]]
+        .filter(([itemCode, stepCode]) => !config.targets.some((target) => target.itemCode === itemCode && target.stepCode === stepCode))
+        .map(([itemCode, stepCode, perHour, people]) => ({ itemCode, stepCode, perHour, people }));
+      if (extra.length) A.saveGrConfig(d, { dept: "GR", steps: config.steps, reasons: config.reasons, targets: [...config.targets, ...extra] }, at(now - 4 * R.DAY));
+    }
+    // เครื่องฉีดแกน PT ช้าในชุดนี้ (0.4 ชิ้น/ชม.) ให้งาน PT ยาวหลายวัน เห็น PT กับ BG ทำคู่ขนานในใบเดียว (ตัวเลขสมมติของชุดสาธิตแผนผลิตเท่านั้น)
+    if (has("PT-00320")) {
+      const pt = R.grConfig(d, "PT");
+      const targets = pt.targets.some((target) => target.itemCode === "PT-00320") ? pt.targets.map((target) => (target.itemCode === "PT-00320" ? { ...target, perHour: 0.4 } : target)) : [...pt.targets, { itemCode: "PT-00320", stepCode: "PT-01", perHour: 0.4, people: 2 }];
+      A.saveGrConfig(d, { dept: "PT", steps: pt.steps, reasons: pt.reasons, targets }, at(now - 4 * R.DAY));
+    }
+    const open = (pi, customer, country, whDue, due, lines, openedAt) => {
+      const id = A.createOrder(d, { pi, customer, country, orderedAt: day(-3), whDue, due, note: "ใบสาธิตแผนผลิต" }, at(openedAt));
+      lines.forEach(([fgCode, qty], index) => A.addOrderItem(d, { orderId: id, fgCode, qty }, at(openedAt + 600000 + index * 60000)));
+      A.explodeOrder(d, { orderId: id }, at(openedAt + 3600000));
+      A.releaseOrder(d, { orderId: id }, at(openedAt + 7200000));
+      return id;
+    };
+    const jobOf = (orderId, dept, itemCode) => d.jobs.find((job) => job.orderId === orderId && job.dept === dept && (!itemCode || job.itemCode === itemCode)) ?? null;
+    const report = (job, fraction, ago) => { if (job) A.reportJob(d, { jobId: job.id, qtyDone: Math.max(1, Math.floor(Number(job.qtyPlanned) * fraction)), note: "ผลรอบแรก" }, at(now - ago * R.DAY)); };
+    const HL = "DEMO-HL-24(B)-A";
+    const TP = "DEMO-TP-01(P)-Y";
+    // ช้า: ส่งเข้าคลังใน 3 วัน แต่ RB + พักยาง + ตรวจ + GR + PK ยาวกว่านั้น
+    const late = open("DEMO-G01", "ลูกค้าสาธิต ญี่ปุ่น", "Japan", day(3), { RB: day(1), GR: day(2), PK: day(3) }, [[HL, 4]], now - 4 * R.DAY);
+    report(jobOf(late, "RB"), 0.25, 1);
+    // เสี่ยง: ใบยังทัน (ส่งเข้าคลังอีก 5 สัปดาห์) แต่ GR / BG / PK เลยกำหนดของแผนก
+    const risk = open("DEMO-G02", "ลูกค้าสาธิต ออสเตรเลีย", "Australia", day(35), { RB: day(1), GR: day(3), BG: day(3), PK: day(8) }, [[HL, 12]], now - 3 * R.DAY);
+    report(jobOf(risk, "RB"), 0.4, 1);
+    // PT และ BG ในใบเดียว (ทำคู่ขนาน) · GR ของชิ้นแกนหางมีเป้า ส่วนชิ้นอื่นของตอปิโดยังไม่มี
+    const parallel = open("DEMO-G03", "ลูกค้าสาธิต เกาหลี", "Korea", day(22), { PT: day(12), BG: day(12), PK: day(18) }, [[TP, 40], [HL, 6]], now - 2 * R.DAY);
+    report(jobOf(parallel, "PT"), 0.5, 1);
+    open("DEMO-G04", "ลูกค้าสาธิต เยอรมนี", "Germany", day(24), { RB: day(5), GR: day(9), PK: day(12) }, [[HL, 8]], now - 2 * R.DAY);
+    open("DEMO-G05", "ลูกค้าสาธิต สิงคโปร์", "Singapore", day(28), {}, [[TP, 25]], now - R.DAY);
+    const mixed = open("DEMO-G06", "ลูกค้าสาธิต อินโดนีเซีย", "Indonesia", day(20), { RB: day(3), PK: day(8) }, [[TP, 10], [HL, 4]], now - R.DAY);
+    report(jobOf(mixed, "BG"), 0.3, 0);
+  }
+
   // parts = false: ไม่มีการเบิกจ่ายของซื้อสาธิตของ DEMO-26001 (เทสต์ขั้นตอนเบิก / คืนของซื้อเริ่มจากใบที่ยังไม่เบิกเลย)
-  function buildSeed(now = Date.now(), { rods = true, gr = true, parts = true, sales = false, costTargets = false } = {}) {
+  function buildSeed(now = Date.now(), { rods = true, gr = true, parts = true, sales = false, costTargets = false, gantt = false } = {}) {
     const { DAY } = rules();
     const A = actions();
     const d = emptyState();
@@ -443,6 +494,7 @@
     if (sales) addSalesDemo(d, now);
     if (costTargets) addCostTargets(d, now);
     if (costTargets && gr) addCostRecords(d, now);
+    if (gantt) addGanttDemo(d, now);
     return d;
   }
 

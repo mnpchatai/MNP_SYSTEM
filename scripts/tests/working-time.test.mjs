@@ -111,3 +111,90 @@ test("the notify-email Edge Function counts working time exactly like the pilot 
     assert.equal(edgeWorkingMs(a, b, holidays), wt.workingMs(a, b, holidays), `${from} → ${to}`);
   }
 });
+
+// ---------- nextWorkingInstant / addWorkingHours ----------
+const at = (local) => Date.parse(bkk(local));
+const next = (local, holidays) => wt.nextWorkingInstant(at(local), holidays);
+const plus = (local, h, holidays) => wt.addWorkingHours(at(local), h, holidays);
+const show = (ms) => new Date(ms + 7 * wt.HOUR_MS).toISOString().slice(0, 16); // เวลากรุงเทพ "YYYY-MM-DDTHH:mm"
+
+test("nextWorkingInstant: inside a block stays, outside moves to the next block start", () => {
+  assert.equal(show(next("2026-11-23T09:30:00")), "2026-11-23T09:30");
+  assert.equal(show(next("2026-11-23T07:00:00")), "2026-11-23T08:00");
+  assert.equal(show(next("2026-11-23T12:30:00")), "2026-11-23T13:00");
+  assert.equal(show(next("2026-11-23T18:00:00")), "2026-11-24T08:00");
+});
+
+test("nextWorkingInstant: an instant exactly at a block end moves to the next block start", () => {
+  assert.equal(show(next("2026-11-23T12:00:00")), "2026-11-23T13:00");
+  assert.equal(show(next("2026-11-23T17:00:00")), "2026-11-24T08:00");
+  assert.equal(show(next("2026-11-23T08:00:00")), "2026-11-23T08:00");
+});
+
+test("nextWorkingInstant: skips Sunday and company holidays, Saturday is a working day", () => {
+  assert.equal(show(next("2026-11-28T17:00:00")), "2026-11-30T08:00"); // Sat 17:00 → Mon (Sunday skipped)
+  assert.equal(show(next("2026-11-28T10:00:00")), "2026-11-28T10:00");
+  assert.equal(show(next("2026-11-23T17:30:00", ["2026-11-24"])), "2026-11-25T08:00");
+  assert.equal(show(next("2026-11-29T10:00:00", new Set(["2026-11-30"]))), "2026-12-01T08:00");
+});
+
+test("nextWorkingInstant / addWorkingHours: invalid input gives NaN", () => {
+  assert.ok(Number.isNaN(wt.nextWorkingInstant(null)));
+  assert.ok(Number.isNaN(wt.nextWorkingInstant("garbage")));
+  assert.ok(Number.isNaN(wt.addWorkingHours(undefined, 2)));
+  assert.ok(Number.isNaN(wt.addWorkingHours(at("2026-11-23T09:00:00"), "x")));
+  assert.ok(Number.isNaN(wt.addWorkingHours(at("2026-11-23T09:00:00"), Number.NaN)));
+});
+
+test("addWorkingHours: within a block, across lunch, across 17:00", () => {
+  assert.equal(show(plus("2026-11-23T09:00:00", 2)), "2026-11-23T11:00");
+  assert.equal(show(plus("2026-11-23T11:00:00", 2)), "2026-11-23T14:00"); // lunch is skipped
+  assert.equal(show(plus("2026-11-23T16:00:00", 2)), "2026-11-24T09:00");
+  assert.equal(show(plus("2026-11-23T08:00:00", 12)), "2026-11-24T12:00");
+});
+
+test("addWorkingHours: a result exactly on a block end stays at the block end", () => {
+  assert.equal(show(plus("2026-11-23T08:00:00", 8)), "2026-11-23T17:00");
+  assert.equal(show(plus("2026-11-23T08:00:00", 4)), "2026-11-23T12:00");
+  assert.equal(show(plus("2026-11-23T14:00:00", 3)), "2026-11-23T17:00");
+  assert.equal(show(plus("2026-11-23T08:00:00", 16)), "2026-11-24T17:00");
+});
+
+test("addWorkingHours: across Sunday and across a holiday", () => {
+  assert.equal(show(plus("2026-11-28T16:00:00", 2)), "2026-11-30T09:00"); // Sat 16–17 + Mon 08–09
+  assert.equal(show(plus("2026-11-23T16:00:00", 2, ["2026-11-24"])), "2026-11-25T09:00");
+  assert.equal(show(plus("2026-11-28T08:00:00", 24)), "2026-12-01T17:00"); // Sat 8 + Mon 8 + Tue 8
+});
+
+test("addWorkingHours: start outside working hours begins at the next work block; hours <= 0 gives that instant", () => {
+  assert.equal(show(plus("2026-11-23T06:00:00", 2)), "2026-11-23T10:00");
+  assert.equal(show(plus("2026-11-23T12:20:00", 1)), "2026-11-23T14:00");
+  assert.equal(show(plus("2026-11-29T10:00:00", 1)), "2026-11-30T09:00");
+  assert.equal(show(plus("2026-11-23T18:00:00", 0)), "2026-11-24T08:00");
+  assert.equal(show(plus("2026-11-23T09:00:00", -3)), "2026-11-23T09:00");
+});
+
+test("addWorkingHours: fractional hours", () => {
+  assert.equal(show(plus("2026-11-23T08:00:00", 0.5)), "2026-11-23T08:30");
+  assert.equal(show(plus("2026-11-23T11:45:00", 0.5)), "2026-11-23T13:15");
+  assert.equal(show(plus("2026-11-23T16:30:00", 1.25)), "2026-11-24T08:45");
+});
+
+test("round trip: workingHours(start, addWorkingHours(start, h)) = h", () => {
+  const holidays = new Set(["2026-11-25"]);
+  const starts = ["2026-11-23T08:00:00", "2026-11-23T10:17:00", "2026-11-23T12:00:00", "2026-11-23T16:45:00", "2026-11-27T15:00:00", "2026-11-28T09:00:00", "2026-11-29T09:00:00"];
+  for (const start of starts) {
+    for (const h of [0.25, 1, 3.5, 4, 8, 13.3, 30, 100]) {
+      const end = wt.addWorkingHours(at(start), h, holidays);
+      assert.ok(Math.abs(wt.workingHours(at(start), end, holidays) - h) < 1e-6, `${start} + ${h}h`);
+    }
+  }
+});
+
+test("addWorkingHours: absurd hours or all days off end in NaN instead of looping", () => {
+  assert.ok(Number.isNaN(wt.addWorkingHours(at("2026-11-23T09:00:00"), 1e9)));
+  const everyDay = new Set();
+  for (let day = 0; day < 4000; day += 1) everyDay.add(new Date(at("2026-11-23T12:00:00") + day * 86400000).toISOString().slice(0, 10));
+  assert.ok(Number.isNaN(wt.nextWorkingInstant(at("2026-11-23T09:00:00"), everyDay)));
+  assert.ok(Number.isNaN(wt.addWorkingHours(at("2026-11-23T09:00:00"), 1, everyDay)));
+});

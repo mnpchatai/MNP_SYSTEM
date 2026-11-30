@@ -18,7 +18,7 @@ const memory = () => {
 const make = (storage = memory()) => ({ storage, store: storeApi.createStore({ storage, seed: () => seed.buildSeed(NOW), actions, now: () => NOW }) });
 
 test("roles see the prototype's module sets and fine-grained permissions", () => {
-  assert.equal(storeApi.MODULES.length, 13, "13 pages: the QA pages (quality, spc, trace) moved to #/qa and RB answers its NCRs on one page (p=ncr); the RB chemical store is a tab of the warehouse page, not a menu entry");
+  assert.equal(storeApi.MODULES.length, 14, "14 pages: the QA pages (quality, spc, trace) moved to #/qa and RB answers its NCRs on one page (p=ncr); the RB chemical store is a tab of the warehouse page, not a menu entry; แผนผลิต (gantt) is the read-only production chart");
   for (const gone of ["quality", "spc", "trace"]) assert.ok(!storeApi.MODULE_IDS.includes(gone) && Object.values(storeApi.ROLES).every((role) => !role.modules.includes(gone)), `${gone} is no RubberFlow menu entry any more`);
   assert.equal(storeApi.findModule("ncr").label, "NCR ที่ RB ต้องตอบ");
   assert.deepEqual(Object.entries(storeApi.ROLES).filter(([, role]) => role.modules.includes("ncr")).map(([id]) => id), ["admin", "manager", "planner", "rb"], "RB staff and the planner answer NCRs; QA works in #/qa");
@@ -27,7 +27,7 @@ test("roles see the prototype's module sets and fine-grained permissions", () =>
   // โรงงานขั้น 6: เมนูเป็นของแผนก RB อย่างเดียว · ชื่อและกลุ่มใหม่ ส่วนรหัสหน้า (p=) คงเดิมเพื่อให้ลิงก์เก่าใช้ได้
   assert.equal(storeApi.findModule("warehouse").label, "คลังเคมี RB", "the warehouse page is the RB chemical store");
   assert.equal(storeApi.findModule("dashboard").label, "ภาพรวม RB");
-  assert.deepEqual(storeApi.MODULES.map((entry) => [entry.id, entry.group]), [["dashboard", "ภาพรวม"], ["orders", "ใบสั่งผลิตและสูตร"], ["recipes", "ใบสั่งผลิตและสูตร"], ["requisition", "สายการผลิต"], ["mixing", "สายการผลิต"], ["extrusion", "สายการผลิต"], ["curing", "สายการผลิต"], ["finishing", "สายการผลิต"], ["wip", "สายการผลิต"], ["ncr", "คุณภาพ"], ["warehouse", "คลังเคมีและเครื่องมือ"], ["molds", "คลังเคมีและเครื่องมือ"], ["audit", "คลังเคมีและเครื่องมือ"]]);
+  assert.deepEqual(storeApi.MODULES.map((entry) => [entry.id, entry.group]), [["dashboard", "ภาพรวม"], ["orders", "ใบสั่งผลิตและสูตร"], ["recipes", "ใบสั่งผลิตและสูตร"], ["gantt", "ใบสั่งผลิตและสูตร"], ["requisition", "สายการผลิต"], ["mixing", "สายการผลิต"], ["extrusion", "สายการผลิต"], ["curing", "สายการผลิต"], ["finishing", "สายการผลิต"], ["wip", "สายการผลิต"], ["ncr", "คุณภาพ"], ["warehouse", "คลังเคมีและเครื่องมือ"], ["molds", "คลังเคมีและเครื่องมือ"], ["audit", "คลังเคมีและเครื่องมือ"]]);
   for (const role of ["rb", "mixer", "planner", "admin", "manager"]) assert.equal(storeApi.canSeeRbStore({ role }), true, role);
   for (const role of ["store", "qc", "warehouse", "sr", "viewer", "ghost"]) assert.equal(storeApi.canSeeRbStore({ role }), false, role);
   assert.equal(storeApi.canSeeRbStore(null), false);

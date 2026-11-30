@@ -12,6 +12,7 @@ const FILES = [
   "modules/rubberflow-ui.js", "modules/factory-kit.js", "modules/rubberflow-pages-plan.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js",
   "modules/bom-rules.js", "modules/bom-xlsx.js", "modules/bom-actions.js", "modules/bom-seed.js", "modules/bom-store.js", "modules/bom-pages.js", "modules/bom-hub.js", "modules/module-bom.js",
   "modules/st-pages.js", "modules/module-st.js", "modules/module-sr.js", "modules/qa-pages.js", "modules/module-qa.js", "modules/gr-pages.js", "modules/dept-pages.js", "modules/module-gr.js", "modules/module-pt.js", "modules/module-bg.js", "modules/module-pk.js", "modules/wh-pages.js", "modules/module-wh.js", "modules/sa-pages.js", "modules/module-sa.js",
+  "modules/working-time.js", "modules/cost-rules.js", "modules/production-schedule.js", "modules/gantt-pages.js",
 ];
 const DEPT_FILES = ["st", "sr", "qa", "gr", "pt", "bg", "pk", "wh"].map((dept) => `modules/module-${dept}.js`);
 const ALL_DEPTS = ["FACTORY_ST", "FACTORY_SR", "FACTORY_QA", "FACTORY_GR", "FACTORY_PT", "FACTORY_BG", "FACTORY_PK", "FACTORY_WH"];
@@ -1221,7 +1222,7 @@ test("side menu: SR (a store) has งานของฉัน with the card coun
   const entry = env.modules.FACTORY_SR;
   const sub = entry.nav[0].subnav("sr");
   assert.match(sub, /^<div class="nav-sub rf-nav" data-module="sr"><ul class="rf-nav-list">/);
-  assert.equal([...sub.matchAll(/class="rf-nav-item/g)].length, 5, "งานของฉัน, ในคลัง, รับเข้า, จ่ายให้ GR, ประวัติเข้าออก");
+  assert.equal([...sub.matchAll(/class="rf-nav-item/g)].length, 6, "งานของฉัน, ในคลัง, รับเข้า, จ่ายให้ GR, ประวัติเข้าออก, แผนผลิต");
   const { items } = navOf(env, "FACTORY_SR");
   assert.deepEqual(plain(items.slice(0, 2)), [
     { label: "งานของฉัน", href: "#/sr", active: true, current: true, count: cards },
@@ -1231,7 +1232,7 @@ test("side menu: SR (a store) has งานของฉัน with the card coun
   assert.match(sub, new RegExp(`<span class="rf-nav-count" title="งานที่ต้องทำ">${cards}</span>`));
   // เปิดในคลัง: รายการนั้นเป็นหน้าที่เปิดอยู่ (ค้นหาและแสดงเพิ่มก็ยังเป็นในคลัง) ตัวเลขของงานยังอยู่
   await env.open("FACTORY_SR", "tab=stock&q=FN");
-  assert.deepEqual(plain(navOf(env, "FACTORY_SR").items.map((item) => [item.label, item.active, item.count])), [["งานของฉัน", false, cards], ["ในคลัง", true, 0], ["รับเข้า", false, 0], ["จ่ายให้ GR", false, 0], ["ประวัติเข้าออก", false, 0]]);
+  assert.deepEqual(plain(navOf(env, "FACTORY_SR").items.map((item) => [item.label, item.active, item.count])), [["งานของฉัน", false, cards], ["ในคลัง", true, 0], ["รับเข้า", false, 0], ["จ่ายให้ GR", false, 0], ["ประวัติเข้าออก", false, 0], ["แผนผลิต", false, 0]]);
   // หน้าอื่น: ไม่วางเมนู
   assert.equal(entry.nav[0].subnav(""), "");
   assert.equal(entry.nav[0].subnav("requests"), "");
@@ -1244,19 +1245,19 @@ test("side menu: SR (a store) has งานของฉัน with the card coun
   // ไม่มีงานค้าง = ไม่มีตัวเลข · BOM ยังไม่พร้อม หรือไม่ใช่โหมดทดสอบ = ไม่มีตัวเลขแต่ยังมีรายการ
   env.store.status = () => "loading";
   await env.open("FACTORY_SR");
-  assert.deepEqual(plain(navOf(env, "FACTORY_SR").items.map((item) => [item.label, item.count])), [["งานของฉัน", 0], ["ในคลัง", 0], ["รับเข้า", 0], ["จ่ายให้ GR", 0], ["ประวัติเข้าออก", 0]], "BOM not ready: no count");
+  assert.deepEqual(plain(navOf(env, "FACTORY_SR").items.map((item) => [item.label, item.count])), [["งานของฉัน", 0], ["ในคลัง", 0], ["รับเข้า", 0], ["จ่ายให้ GR", 0], ["ประวัติเข้าออก", 0], ["แผนผลิต", 0]], "BOM not ready: no count");
 });
 
 test("side menu: ST has งานของฉัน, ในคลัง, วัตถุดิบที่กัก, ใบสั่งซื้อ, จ่ายออก, รับคืน and นับสต็อก; WH has งานของฉัน, ในคลัง, รับเข้า, ส่งมอบ and ประวัติ, with the lot and order pages under ในคลัง", async () => {
   const env = load({ employee: emp("ST") });
   env.store.setUser("B08");
   await env.open("FACTORY_ST");
-  assert.deepEqual(plain(navOf(env, "FACTORY_ST").items.map((item) => [item.label, item.href, item.active])), [["งานของฉัน", "#/st", true], ["ในคลัง", "#/st?tab=stock", false], ["วัตถุดิบที่กัก", "#/st?tab=hold", false], ["ใบสั่งซื้อ", "#/st?tab=po", false], ["จ่ายออก", "#/st?tab=issue", false], ["รับคืน", "#/st?tab=returns", false], ["นับสต็อก", "#/st?tab=count", false]]);
+  assert.deepEqual(plain(navOf(env, "FACTORY_ST").items.map((item) => [item.label, item.href, item.active])), [["งานของฉัน", "#/st", true], ["ในคลัง", "#/st?tab=stock", false], ["วัตถุดิบที่กัก", "#/st?tab=hold", false], ["ใบสั่งซื้อ", "#/st?tab=po", false], ["จ่ายออก", "#/st?tab=issue", false], ["รับคืน", "#/st?tab=returns", false], ["นับสต็อก", "#/st?tab=count", false], ["แผนผลิต", "#/st?tab=gantt", false]]);
   const wh = load({ employee: emp("WH") });
   wh.store.setUser("B09");
   await wh.open("FACTORY_WH");
   const items = () => plain(navOf(wh, "FACTORY_WH").items.map((item) => [item.label, item.href, item.active]));
-  assert.deepEqual(items(), [["งานของฉัน", "#/wh", true], ["ในคลัง", "#/wh?tab=stock", false], ["รับเข้า", "#/wh?tab=receive", false], ["ส่งมอบ", "#/wh?tab=deliver", false], ["ประวัติ", "#/wh?tab=history", false]]);
+  assert.deepEqual(items(), [["งานของฉัน", "#/wh", true], ["ในคลัง", "#/wh?tab=stock", false], ["รับเข้า", "#/wh?tab=receive", false], ["ส่งมอบ", "#/wh?tab=deliver", false], ["ประวัติ", "#/wh?tab=history", false], ["แผนผลิต", "#/wh?tab=gantt", false]]);
   for (const [query, active] of [["tab=receive", "รับเข้า"], ["tab=deliver", "ส่งมอบ"], ["tab=history", "ประวัติ"], ["tab=stock", "ในคลัง"], ["order=DEMO-26001", "ในคลัง"], ["lot=FN-X", "ในคลัง"]]) {
     await wh.open("FACTORY_WH", query);
     assert.deepEqual(items().filter((item) => item[2]).map((item) => item[0]), [active], query);
@@ -1276,11 +1277,13 @@ test("side menu: GR (production) has งานของฉัน with the open-j
     { label: "ยางเส้นยาว", href: "#/gr?tab=rods", active: false, current: false, count: 0 },
     { label: "ส่งให้ PK", href: "#/gr?tab=pk", active: false, current: false, count: 0 },
     { label: "สรุปผล", href: "#/gr?tab=summary", active: false, current: false, count: 0 },
+    { label: "แผนผลิต", href: "#/gr?tab=gantt", active: false, current: false, count: 0 },
   ], "GR staff: no settings item");
   await env.open("FACTORY_GR", "st=done");
   assert.deepEqual(plain(navOf(env, "FACTORY_GR").items.map((item) => [item.label, item.active, item.count])).slice(0, 2), [["งานของฉัน", true, open], ["บันทึกผลรายวัน", false, 0]], "done view is a filter of งานของฉัน: the open-job count stays");
   env.store.setUser("B03");
-  assert.equal(navOf(env, "FACTORY_GR").items.at(-1).label, "ตั้งค่าขั้นตอนและเป้า", "the planner sees settings");
+  assert.equal(navOf(env, "FACTORY_GR").items.at(-2).label, "ตั้งค่าขั้นตอนและเป้า", "the planner sees settings");
+  assert.equal(navOf(env, "FACTORY_GR").items.at(-1).label, "แผนผลิต", "แผนผลิต is the last entry of every department module");
   env.store.setUser("B05");
   assert.equal(env.modules.FACTORY_GR.nav[0].subnav("bom"), "");
   for (const [code, route, userId, dept] of [["FACTORY_PT", "pt", "B06", "PT"], ["FACTORY_BG", "bg", "B07", "BG"], ["FACTORY_PK", "pk", "B03", "PP"]]) {
@@ -1290,9 +1293,10 @@ test("side menu: GR (production) has งานของฉัน with the open-j
     const second = route === "pk" ? [["รอรับของ", "#/pk?tab=incoming"], ["ส่งให้ WH", "#/pk?tab=wh"]] : [["วัตถุดิบจาก ST", `#/${route}?tab=materials`], ["ส่งให้ PK", `#/${route}?tab=pk`]];
     const head = [["งานของฉัน", `#/${route}`], ["บันทึกผลรายวัน", `#/${route}?tab=log`]];
     const tail = [["สรุปผล", `#/${route}?tab=summary`]];
+    const gantt = [["แผนผลิต", `#/${route}?tab=gantt`]];
     // PK: ผู้วางแผน (B03) เห็นตั้งค่า · PT / BG: พนักงานไม่เห็น (เสร็จแล้วเป็นลิงก์ที่หัวหน้า "งานของฉัน" ไม่ใช่รายการเมนู)
     const settings = route === "pk" ? [["ตั้งค่าขั้นตอนและเป้า", "#/pk?tab=settings"]] : [];
-    assert.deepEqual(plain(navOf(other, code).items.map((item) => [item.label, item.href])), [...head, ...second, ...tail, ...settings], code);
+    assert.deepEqual(plain(navOf(other, code).items.map((item) => [item.label, item.href])), [...head, ...second, ...tail, ...settings, ...gantt], code);
   }
   // ไม่มีงานเปิดเลย: ไม่มีตัวเลข
   env.store.data().jobs = [];
@@ -1312,10 +1316,10 @@ test("side menu: QA has งานของฉัน (counted by its cards), ผ�
   const cards = cardsOf(html).filter((card) => !/กำลังบ่มยาง/.test(card)).length; // a resting mixing lot (skip ageing) is a card but not waiting work
   assert.ok(cards >= 4, "a rod lot, a line lot, a chemical lot and an NCR");
   const items = plain(navOf(env, "FACTORY_QA").items);
-  assert.deepEqual(items.map((item) => [item.label, item.href]), [["งานของฉัน", "#/qa"], ["ผลตรวจ", "#/qa?tab=records"], ["NCR", "#/qa?tab=ncr"], ["CoA", "#/qa?tab=coa"], ["SPC", "#/qa?tab=spc"], ["สืบย้อนกลับ", "#/qa?tab=trace"], ["วัตถุดิบที่กัก", "#/qa?tab=material"]]);
-  assert.deepEqual(items.map((item) => item.active), [true, false, false, false, false, false, false]);
+  assert.deepEqual(items.map((item) => [item.label, item.href]), [["งานของฉัน", "#/qa"], ["ผลตรวจ", "#/qa?tab=records"], ["NCR", "#/qa?tab=ncr"], ["CoA", "#/qa?tab=coa"], ["SPC", "#/qa?tab=spc"], ["สืบย้อนกลับ", "#/qa?tab=trace"], ["วัตถุดิบที่กัก", "#/qa?tab=material"], ["แผนผลิต", "#/qa?tab=gantt"]]);
+  assert.deepEqual(items.map((item) => item.active), [true, false, false, false, false, false, false, false]);
   assert.equal(items[0].count, cards, "the number on the menu = the cards of the page");
-  assert.deepEqual(items.slice(1).map((item) => item.count), [0, 0, 0, 0, 0, 0], "no other item repeats a number");
+  assert.deepEqual(items.slice(1).map((item) => item.count), [0, 0, 0, 0, 0, 0, 0], "no other item repeats a number");
   assert.equal(env.modules.FACTORY_QA.nav[0].subnav("sr"), "");
   for (const [tab, label] of [["records", "ผลตรวจ"], ["ncr", "NCR"], ["coa", "CoA"], ["spc", "SPC"], ["trace", "สืบย้อนกลับ"], ["material", "วัตถุดิบที่กัก"]]) {
     const page = await env.open("FACTORY_QA", `tab=${tab}`);
@@ -1349,16 +1353,16 @@ const lotLinks = (html) => [...html.matchAll(/href="#\/sr\?lot=([^"&]+)"/g)].map
 const storedBuckets = (env) => env.context.MNP_BOM_RULES.rodBuckets(env.store.data()).filter((bucket) => bucket.lot.status === "stored");
 const SR_TABS = [["stock", "ในคลัง"], ["receive", "รับเข้า"], ["issue", "จ่ายให้ GR"], ["history", "ประวัติเข้าออก"]];
 
-test("SR: the side menu has five items in order, งานของฉัน stays the default, and a lot or its label belongs to ในคลัง", async () => {
+test("SR: the side menu has six items in order (แผนผลิต last), งานของฉัน stays the default, and a lot or its label belongs to ในคลัง", async () => {
   const env = srEnv();
   const html = await env.open("FACTORY_SR");
   assert.equal(h1Of(html), "งานของฉัน", "the default view is the work cards");
   const { items } = navOf(env, "FACTORY_SR");
   assert.deepEqual(plain(items.map((item) => [item.label, item.href, item.active])), [
-    ["งานของฉัน", "#/sr", true], ["ในคลัง", "#/sr?tab=stock", false], ["รับเข้า", "#/sr?tab=receive", false], ["จ่ายให้ GR", "#/sr?tab=issue", false], ["ประวัติเข้าออก", "#/sr?tab=history", false],
+    ["งานของฉัน", "#/sr", true], ["ในคลัง", "#/sr?tab=stock", false], ["รับเข้า", "#/sr?tab=receive", false], ["จ่ายให้ GR", "#/sr?tab=issue", false], ["ประวัติเข้าออก", "#/sr?tab=history", false], ["แผนผลิต", "#/sr?tab=gantt", false],
   ]);
   assert.ok(items[0].count >= 4, "the count stays on งานของฉัน only");
-  assert.deepEqual(plain(items.slice(1).map((item) => item.count)), [0, 0, 0, 0]);
+  assert.deepEqual(plain(items.slice(1).map((item) => item.count)), [0, 0, 0, 0, 0]);
   for (const [tab, label] of SR_TABS) {
     assert.equal(h1Of(await env.open("FACTORY_SR", `tab=${tab}`)), label, `${tab} is titled ${label}`);
     assert.deepEqual(plain(navOf(env, "FACTORY_SR").items.filter((item) => item.active).map((item) => item.label)), [label]);
@@ -2103,7 +2107,7 @@ test("SA pages: work (unsent drafts with the send button, notices and planning's
   assert.match(customers, /ลูกค้าสาธิต ระยอง/);
   // เมนูข้าง: ตัวเลขตามใบร่างที่ยังไม่ส่ง
   const item = env.modules.FACTORY_SA.nav[0];
-  assert.deepEqual(plain(navOf(env, "FACTORY_SA").items.map((entry) => entry.label)), ["งานของฉัน", "ออกใบสั่งผลิต", "ใบของฝ่ายขาย", "ทะเบียนลูกค้า"]);
+  assert.deepEqual(plain(navOf(env, "FACTORY_SA").items.map((entry) => entry.label)), ["งานของฉัน", "ออกใบสั่งผลิต", "ใบของฝ่ายขาย", "ทะเบียนลูกค้า", "แผนผลิต"]);
   assert.equal(item.path, "sa");
   // GR head / other departments cannot open it
   env.setEmployee(emp("GR", "department_manager"));
@@ -2388,4 +2392,96 @@ test("SR: an order sales cancelled mid-way and awaiting planning's choice has no
   assert.doesNotMatch(detail, /data-rf-open="rodIssue"/);
   order.salesCancelChoice = "stop";
   assert.match(cardOf(await env.open("FACTORY_SR")), /data-rf-open="rodIssue"/, "once decided it is no longer 'pending'");
+});
+
+// แผนผลิต (Gantt เฟส 1 · modules/gantt-pages.js): รายการสุดท้ายของเมนูข้างทุกโมดูลแผนก · เมนู PP · เมนู RubberFlow · อยู่หลังประตูเดียวกับหน้าอื่นของโมดูล
+test("แผนผลิต: every department module ends its side menu with it and draws the read-only chart with its own department as the default; sales opens all departments", async () => {
+  const env = load({ employee: emp("PP", "admin") });
+  env.store.setUser("B03");
+  const all = [...ALL_DEPTS, "FACTORY_SA"];
+  for (const code of all) {
+    const route = env.modules[code].nav[0].path;
+    const dept = env.modules[code].dept;
+    const html = await env.open(code, "tab=gantt");
+    assert.equal(h1Of(html), "แผนผลิต", `${code} page title`);
+    assert.match(html, /<section class="gantt" data-gantt-ui/, `${code} draws the chart`);
+    assert.match(html, /class="gantt-bar |class="gantt-empty"/, "bars, or the one plain empty line when the department has nothing open");
+    const items = navOf(env, code).items;
+    assert.deepEqual(plain(items.at(-1)), { label: "แผนผลิต", href: `#/${route}?tab=gantt`, active: true, current: true, count: 0 }, `${code}: last item, marked on its own page`);
+    if (code === "FACTORY_SA") assert.match(html, /<option value="" selected>ทุกแผนก<\/option>/, "sales has no production stage: all departments");
+    else assert.ok(html.includes(`<option value="${dept}" selected>`), `${code} defaults to its own department`);
+    // หน้าอื่นของโมดูลไม่เปลี่ยน: หน้าแรกยังเป็น "งานของฉัน"
+    assert.equal(h1Of(await env.open(code)), "งานของฉัน");
+  }
+  // เปิดจากแผนกเอง: GR เห็นแผนผังที่ตัวกรองเป็น GR · "ทุกแผนก" ใช้ gd=all และแสดงได้ทุกแผนก
+  const gr = load({ employee: emp("GR") });
+  gr.store.setUser("B05");
+  const own = await gr.open("FACTORY_GR", "tab=gantt");
+  assert.match(own, /data-gantt-group="dept:GR"/);
+  assert.doesNotMatch(own, /data-gantt-group="dept:PK"/, "only GR rows while the filter is GR");
+  const everything = await gr.open("FACTORY_GR", "tab=gantt&gd=all");
+  assert.match(everything, /data-gantt-group="dept:PK"/);
+  assert.ok(everything.includes('data-gantt-go="#/gr?tab=gantt&amp;gv=order&amp;gd=all"'), "switching the view keeps the filter in the URL");
+  // อ่านอย่างเดียว: ไม่มีปุ่มสั่งงานหรือฟอร์มของ BOM ในหน้านี้
+  assert.doesNotMatch(own, /data-rf-form|data-rf-action|data-rf-open/);
+});
+
+test("แผนผลิต: the PP menu has it for every BOM role (no other page opens up) and #/pp?p=gantt draws it; RubberFlow has it for every role that opens the module and draws it for RB", async () => {
+  const env = load({ employee: emp("PP", "admin") });
+  const bomStore = env.context.MNP_BOM_STORE;
+  for (const user of env.store.data().users) {
+    env.store.setUser(user.id);
+    assert.equal(bomStore.canSee(user, "gantt"), true, `${user.role} can open the chart`);
+    assert.match(env.modules.BOM.nav[0].subnav("pp"), /href="#\/pp\?p=gantt"[^>]*>[\s\S]*?<span class="rf-nav-text">แผนผลิต<\/span>/, `${user.role} sees it in the PP menu`);
+  }
+  env.store.setUser("B03");
+  const pp = await env.open("BOM", "p=gantt");
+  assert.equal(h1Of(pp), "แผนผลิต");
+  assert.match(pp, /<section class="gantt" data-gantt-ui/);
+  assert.match(pp, /<option value="" selected>ทุกแผนก<\/option>/, "PP opens with all departments");
+  assert.ok(pp.includes('data-gantt-go="#/pp?p=gantt&amp;gv=order"'), "links stay on the page and keep the state");
+  // หน้าอื่นที่บทบาทนั้นเปิดไม่ได้ยังเปิดไม่ได้ (แผนผลิตไม่เปิดทางให้หน้าอื่น)
+  env.store.setUser("B05");
+  assert.match(await env.open("BOM", "p=build"), /ไม่มีสิทธิ์เข้าถึงหน้านี้/);
+  assert.match(await env.open("BOM", "p=gantt"), /<section class="gantt"/);
+  // RubberFlow: ทุกบทบาทที่เปิดโมดูลได้เห็นรายการ (ไม่เปิดหน้าอื่นเพิ่ม)
+  const rfStore = env.context.MNP_RUBBERFLOW_STORE;
+  for (const role of Object.keys(rfStore.ROLES)) assert.equal(rfStore.canSee({ role }, "gantt"), true, `RubberFlow role ${role}`);
+  assert.equal(rfStore.canSee({ role: "viewer" }, "audit"), false, "…and nothing else opened up");
+  assert.equal(rfStore.canSee({ role: "extruder" }, "orders"), false);
+  const rb = load({ employee: emp("RB", "department_manager"), route: "rubberflow" });
+  rb.rf.store.setUser("U01");
+  const html = await rb.open("RUBBERFLOW", "p=gantt");
+  const menu = rb.modules.RUBBERFLOW.nav[0].subnav("rubberflow");
+  assert.match(menu, /href="#\/rubberflow\?p=gantt"[^>]*>[\s\S]*?<span class="rf-nav-text">แผนผลิต<\/span>/);
+  assert.match(html, /<section class="gantt" data-gantt-ui/);
+  assert.ok(html.includes('<option value="RB" selected>'), "RubberFlow draws the chart for RB");
+  assert.doesNotMatch(html, /data-gantt-group="dept:PK"/, "only RB rows by default");
+  assert.match(await rb.open("RUBBERFLOW", "p=gantt&gd=all"), /data-gantt-group="dept:PK"/, "…and all departments on request");
+});
+
+test("แผนผลิต: outside test mode no one opens any of it, not admin, not PP; a BOM that is still loading shows the loading line in the RubberFlow page", async () => {
+  const env = load();
+  for (const person of [emp("PP", "admin", { isSandbox: false }), emp("RB", "department_manager", { isSandbox: false }), emp("GR", "employee", { isSandbox: false }), emp("PP", "employee", { isSandbox: undefined })]) {
+    env.setEmployee(person);
+    for (const [code, query] of [["BOM", "p=gantt"], ["RUBBERFLOW", "p=gantt"], ...ALL_DEPTS.map((entry) => [entry, "tab=gantt"]), ["FACTORY_SA", "tab=gantt"]]) {
+      env.log.notFound = 0;
+      const html = await env.open(code, query);
+      assert.equal(env.log.notFound, 1, `${code} ${person.department.code} ${person.role.code} gets not found`);
+      assert.doesNotMatch(html, /class="gantt/);
+    }
+  }
+  // แผนกอื่นในโหมดทดสอบ พิมพ์ URL ของโมดูลอื่นเองก็ไม่เจอหน้า (เหมือนหน้าอื่นของโมดูล)
+  env.setEmployee(emp("GR"));
+  env.log.notFound = 0;
+  await env.open("FACTORY_PK", "tab=gantt");
+  assert.equal(env.log.notFound, 1);
+  // RubberFlow: BOM ยังโหลดไม่เสร็จ = บรรทัดเดียวบอกว่ากำลังโหลด (แล้ววาดใหม่เมื่อเสร็จ)
+  const rb = load({ employee: emp("RB", "department_manager"), route: "rubberflow" });
+  rb.rf.store.setUser("U01");
+  rb.store.status = () => "loading";
+  rb.store.ensureLoaded = () => Promise.resolve();
+  const html = await rb.open("RUBBERFLOW", "p=gantt");
+  assert.match(html, /กำลังโหลดข้อมูลใบสั่งผลิต/);
+  assert.doesNotMatch(html, /class="gantt-bar /);
 });

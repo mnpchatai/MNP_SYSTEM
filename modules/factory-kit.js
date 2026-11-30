@@ -517,6 +517,16 @@
     return true;
   }
 
+  // แผนผลิต (Gantt เฟส 1 · modules/gantt-pages.js): รายการสุดท้ายของเมนูข้างทุกโมดูลแผนก (?tab=gantt) · แสดงอ่านอย่างเดียวผ่านประตูเดียวกับหน้าอื่นของโมดูล (renderLanding)
+  // dept = ตัวกรองแผนกตั้งต้นของแผนผัง (ฝ่ายขายไม่มีช่วงผลิตของตัวเอง จึงเปิดทุกแผนก) · โมดูลที่ไม่มีไฟล์แผนผัง (เทสต์ที่ไม่โหลด) ได้ข้อความว่าหน้ายังไม่พร้อม
+  const GANTT_ITEM = Object.freeze({ id: "gantt", label: "แผนผลิต", icon: "calendar", params: Object.freeze({ tab: "gantt" }) });
+  function ganttLanding(ctx, dept) {
+    const pages = root.MNP_GANTT_PAGES;
+    if (!pages?.render) return { html: `${viewHead(ctx)}${ctx.ui.card(ctx.ui.empty("หน้านี้ยังไม่พร้อม"))}` };
+    const built = pages.render(ctx, { dept, pageUrl: ctx.pageUrl });
+    return { html: `${viewHead(ctx)}${built.html}`, bind: built.bind };
+  }
+
   // def = { code, dept, route, label, icon, palette, landing(ctx), pages?, guest? }
   // code เช่น "FACTORY_SR" (ไม่ชนโมดูลอื่น) · dept = รหัสแผนกใน rules.PROCESS_FLOW · route = path ของหน้าแรก (#/sr) · icon = ชื่อไอคอนใน MNP_UI_ICONS
   // keep = ชื่อพารามิเตอร์ตัวกรองของโมดูลที่ ctx.pageUrl พาไปด้วย · menu[].owns = พารามิเตอร์ที่ทำให้หน้าเป็นของรายการเมนูนั้น
@@ -524,13 +534,14 @@
   function registerDeptModule(def) {
     const { code, dept, route, label, icon, palette, landing, pages = {}, flowNo, keep = [] } = def;
     // เมนูข้างของโมดูล: def.menu หรือของ landing (productionLanding) ไม่มี = "งานของฉัน" อันเดียว
-    const menu = Object.freeze([...(def.menu ?? landing?.menu ?? WORK_MENU)]);
+    const menu = Object.freeze([...(def.menu ?? landing?.menu ?? WORK_MENU), GANTT_ITEM]);
     if (!code || !dept || !route || !label || typeof landing !== "function") throw new Error("registerDeptModule: code, dept, route, label และ landing จำเป็น");
     const modules = (root.MNP_REQUEST_MODULES ??= {});
     if (modules[code]) throw new Error(`registerDeptModule: โมดูล ${code} ลงทะเบียนแล้ว`);
     const flow = flowNo ?? root.MNP_BOM_RULES?.PROCESS_FLOW?.find((entry) => entry.dept === dept)?.no;
     // guest(employee) = โหมดผู้เข้าชมของแผนกอื่น (ไม่อยู่ในเมนู เข้าทางลิงก์) · ไม่ให้ = เฉพาะผู้ที่เปิดโมดูลได้
     const factory = Object.freeze({ code, dept, route, label, icon, palette, menu, keep: Object.freeze([...keep]), guest: typeof def.guest === "function" ? def.guest : null });
+    const page = (ctx) => (ctx.view?.id === GANTT_ITEM.id ? ganttLanding(ctx, dept) : landing(ctx));
     const guarded = (page) => (params) => (!mayOpen(factory, state.employee) ? renderNotFound() : page(params));
     ROUTES.add(route);
     const extra = Object.fromEntries(Object.entries(pages).map(([path, page]) => { ROUTES.add(path); return [path, guarded(page)]; }));
@@ -538,7 +549,7 @@
       code, enabled: true, standalone: true, sandbox: true, label, palette, dept,
       navAllowed: (employee) => canOpenDeptModule(employee, dept, code),
       nav: [{ path: route, label, icon: iconHtml(icon), sandboxOnly: true, group: FACTORY_GROUP, ...(flow === undefined ? {} : { flowNo: flow }), subnav: (active) => deptSubnav(factory, active) }],
-      pages: { [route]: (params) => renderLanding(factory, params, landing), ...extra },
+      pages: { [route]: (params) => renderLanding(factory, params, page), ...extra },
     };
     return modules[code];
   }

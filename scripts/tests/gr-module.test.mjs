@@ -89,12 +89,13 @@ const dialog = (env, name, args) => env.context.MNP_BOM_DIALOGS[name](ctxOf(env)
 test("GR menu per user: staff see five pages, a GR head and the planner also see settings; PK and ST staff cannot open the module even by address", async () => {
   const staff = as("staff");
   await gr(staff);
-  assert.deepEqual(plain(navOf(staff, "FACTORY_GR").map((item) => [item.label, item.href])), [["งานของฉัน", "#/gr"], ["บันทึกผลรายวัน", "#/gr?tab=log"], ["ยางเส้นยาว", "#/gr?tab=rods"], ["ส่งให้ PK", "#/gr?tab=pk"], ["สรุปผล", "#/gr?tab=summary"]]);
+  assert.deepEqual(plain(navOf(staff, "FACTORY_GR").map((item) => [item.label, item.href])), [["งานของฉัน", "#/gr"], ["บันทึกผลรายวัน", "#/gr?tab=log"], ["ยางเส้นยาว", "#/gr?tab=rods"], ["ส่งให้ PK", "#/gr?tab=pk"], ["สรุปผล", "#/gr?tab=summary"], ["แผนผลิต", "#/gr?tab=gantt"]]);
   for (const who of ["head", "planner"]) {
     const env = as(who);
     await gr(env);
-    assert.deepEqual(navOf(env, "FACTORY_GR").map((item) => item.label).at(-1), "ตั้งค่าขั้นตอนและเป้า", who);
-    assert.equal(navOf(env, "FACTORY_GR").length, 6, who);
+    assert.deepEqual(navOf(env, "FACTORY_GR").map((item) => item.label).at(-2), "ตั้งค่าขั้นตอนและเป้า", who);
+    assert.deepEqual(navOf(env, "FACTORY_GR").map((item) => item.label).at(-1), "แผนผลิต", who);
+    assert.equal(navOf(env, "FACTORY_GR").length, 7, who);
   }
   const { modules } = staff;
   assert.equal(modules.FACTORY_GR.navAllowed(emp("GR")), true);
