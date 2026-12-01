@@ -38,7 +38,7 @@ test("every page is wrapped with the development banner and version tag, which t
   const html = pages.page("<p>x</p>");
   assert.match(html, /itar-dev-notice/);
   assert.match(html, /ระบบใบขอสิทธิ์ IT กำลังพัฒนาและทดสอบ ยังไม่เปิดใช้งานจริง/);
-  assert.match(html, /<p class="itar-version no-print"[^>]*>V1.02<\/p>/);
+  assert.match(html, /<p class="itar-version no-print"[^>]*>V1.03<\/p>/);
   assert.doesNotMatch(pages.page("<p>x</p>", { showDevNotice: false }), /itar-dev-notice/);
 });
 
@@ -74,14 +74,22 @@ test("lists link to the order detail, escape names and say who filed for whom", 
 test("the chooser form lists the three request types and hides the subject choice from ordinary employees", () => {
   const values = { type: "", mode: "self", pick: null, search: "", name_th: "", name_en: "", department_id: "", division: "" };
   const employee = pages.chooserForm({ role: { full_name: "มาลี", department: { name_th: "บัญชี" } }, values, search: { state: "idle", results: [] } });
-  assert.equal(count(employee, /name="request_type"/g), 3);
-  assert.match(employee, /ยกเลิกทั้งหมด \(ลาออก\/ย้าย\)/);
+  assert.equal(count(employee, /name="request_type"/g), 2, "an employee cannot file a revoke-all (IT only since 1/12/2026)");
+  assert.doesNotMatch(employee, /ยกเลิกทั้งหมด \(ลาออก\/ย้าย\)/);
   assert.doesNotMatch(employee, /name="subject_mode"/, "an ordinary employee can only file for themselves");
   assert.match(employee, /id="itar-next"/);
   const it = pages.chooserForm({ role: { is_it_admin: true }, values: { ...values, type: "new" }, search: { state: "idle", results: [] } });
   assert.equal(count(it, /name="subject_mode"/g), 3);
   assert.match(it, /name="division"/, "a new user needs the division");
-  assert.match(it, /name="name_en"/);
+  assert.equal(count(it, /name="request_type"/g), 3, "IT also sees the revoke-all type");
+  assert.match(it, /ยกเลิกทั้งหมด \(ลาออก\/ย้าย\)/);
+  // ใบขอใหม่: ชื่อ-นามสกุลไทยและอังกฤษ 4 ช่อง (บังคับ) แทนช่องชื่ออังกฤษช่องเดียว
+  for (const name of ["first_th", "last_th", "first_en", "last_en"]) assert.match(it, new RegExp(`name="${name}"`), name);
+  assert.doesNotMatch(it, /name="name_en"/, "the single English name field is gone for a new request");
+  assert.match(it, /itar-name-grid/);
+  const newSelf = pages.subjectBody({ role: { full_name: "มาลี" }, values: { ...values, type: "new", first_th: "สม<b>", last_th: "ใจดี", first_en: "Som", last_en: "Jai" } });
+  assert.match(newSelf, /value="สม&lt;b&gt;"/, "name values are escaped");
+  assert.equal(count(newSelf, /name="(first|last)_(th|en)"/g), 4);
   const lookups = pages.subjectBody({ role: { is_it_admin: true }, values: { ...values, type: "change", mode: "other" }, search: { state: "idle", searched: true, results: [{ key: "e:1", kind: "employee", id: "1", name: "สมชาย <i>", meta: "AC100" }] } });
   assert.match(lookups, /data-pick="e:1"/);
   assert.match(lookups, /สมชาย &lt;i&gt;/);
@@ -90,6 +98,10 @@ test("the chooser form lists the three request types and hides the subject choic
   assert.match(manual, /name="name_th"/);
   assert.match(manual, /<option value="d1">บัญชี \(ACC\)<\/option>/);
   assert.match(manual, /รับทราบด้วยกระดาษ/);
+  const manualNew = pages.subjectBody({ role: { is_it_admin: true }, values: { ...values, type: "new", mode: "manual" }, departments: [{ id: "d1", code: "ACC", name_th: "บัญชี" }] });
+  assert.equal(count(manualNew, /name="(first|last)_(th|en)"/g), 4, "a new person without an account also uses the four name fields");
+  assert.doesNotMatch(manualNew, /name="name_th"/);
+  assert.match(manualNew, /name="department_id"/);
 });
 
 test("the rights form for a linked change shows current rights, marks them, and offers closing the existing mail", () => {
@@ -146,7 +158,7 @@ test("the before/after table has a result column only after IT recorded the righ
 });
 
 test("the detail page shows the facts, the table, the history, and escapes everything from the database", () => {
-  const html = pages.detailPage(detailOf());
+  const html = pages.detailPage(detailOf(), { role: { is_it_admin: true } });
   assert.match(html, /<h1>IT08-01-26\/001<\/h1>/);
   assert.match(html, /ยังไม่ได้อนุมัติ: ผู้จัดการแผนก · ผู้อนุมัติขั้น IT/);
   assert.match(html, /ย้ายแผนก &lt;script&gt;x&lt;\/script&gt;/);
@@ -159,7 +171,10 @@ test("the detail page shows the facts, the table, the history, and escapes every
   assert.match(html, /ยื่นใบขอสิทธิ์/);
   assert.doesNotMatch(html, /id="attachment-gallery"/, "no files, no gallery");
   assert.doesNotMatch(html, /itar-apply-host|itar-ack-host|itar-print-host/, "the part-B placeholders are replaced by real cards");
-  assert.match(html, /id="itar-print-req"/, "the request form can always be printed");
+  assert.match(html, /id="itar-print-req"/, "IT can always print the request form");
+  // พิมพ์ได้เฉพาะ IT (เจ้าของสั่ง 1/12/2026): ผู้อื่นไม่มีปุ่มพิมพ์เลย
+  assert.doesNotMatch(pages.detailPage(detailOf()), /id="itar-print-req"|id="itar-print-title"/, "no role, no print card");
+  assert.doesNotMatch(pages.detailPage(detailOf(), { role: { is_dept_approver: true } }), /id="itar-print-req"/, "a department manager has no print button");
   assert.doesNotMatch(html, /type="password"|รหัสผ่าน/);
 });
 
@@ -219,4 +234,56 @@ test("settings, upload panel and error card render with their hooks", () => {
   assert.match(pages.purgeRow(), /id="itar-purge"/);
   assert.match(pages.head({ isTest: true }), /ทดสอบ/);
   assert.match(pages.head({}), /<h1>ใบขอสิทธิ์ IT<\/h1>/);
+});
+
+/* ---------- รอบที่ 1 หลังลองใช้งาน (1/12/2026) ---------- */
+test("my rights page: linked shows the facts and the rights read-only, with no button and no print link; not linked explains it", () => {
+  const view = model.myRightsView({
+    linked: true,
+    rights: { auth_id: "somchai.ka", name_th: "สมชาย <b>ใจดี</b>", department_code: "ACC", division: "office", status: "active", internet: true, granted_doc_no: "IT08-01-26/003", granted_on: "2026-11-26",
+      folders: [{ code: "ACC", name: "บัญชี", level: "R" }], programs: [], emails: [{ address: "s@x.test", kind: "internal" }] },
+  });
+  const html = pages.myRightsPage(view);
+  assert.match(html, /somchai\.ka/);
+  assert.match(html, /สมชาย &lt;b&gt;ใจดี&lt;\/b&gt;/, "the name is escaped");
+  assert.doesNotMatch(html, /<b>ใจดี/);
+  assert.match(html, /IT08-01-26\/003 · 26\/11\/2569/);
+  assert.match(html, /<strong>ACC<\/strong> บัญชี/);
+  assert.match(html, /s@x\.test/);
+  assert.doesNotMatch(html, /<button|<a |href=|type="password"|รหัสผ่าน/, "read only: no button, no link, no password");
+  const empty = pages.myRightsPage(model.myRightsView({ linked: false }));
+  assert.match(visibleText(empty), /ยังไม่พบสิทธิ์ของคุณในทะเบียน/);
+  assert.doesNotMatch(empty, /<button/);
+  const resigned = pages.myRightsPage(model.myRightsView({ linked: true, rights: { auth_id: "x.y", name_th: "ก", status: "resigned", folders: [], programs: [], emails: [] } }));
+  assert.match(visibleText(resigned), /ลาออกแล้ว/);
+});
+
+test("the tabs show 'สิทธิ์ของฉัน' only when the role says the function exists", () => {
+  assert.doesNotMatch(pages.tabs({}, "mine", {}), /สิทธิ์ของฉัน/);
+  const html = pages.tabs({ has_my_rights: true }, "rights", {});
+  assert.match(html, /href="#\/office\?module=access-request&amp;view=rights"[^>]*>สิทธิ์ของฉัน|aria-current="page"[^>]*href="#\/office\?module=access-request&amp;view=rights"/);
+  assert.equal(count(html, /aria-current="page"/g), 1);
+});
+
+test("the rights form says there are no folders in the register, with a link only for those who can open the register", () => {
+  const ctx = model.normalizeContext({ request_type: "new", linked: false, rights: null, catalog: { folders: [], programs: CATALOG.programs }, subject: { employee_id: "e1", name_th: "สมชาย", division: "office" } });
+  const plain = pages.rightsForm({ ctx, choices: model.initialChoices(ctx), reasonText: "", role: {} });
+  assert.match(visibleText(plain), /ยังไม่มีโฟลเดอร์ในทะเบียน/);
+  assert.match(visibleText(plain), /แจ้ง IT ให้เพิ่มโฟลเดอร์/);
+  assert.doesNotMatch(plain, /module=access&view=catalog/);
+  const registerAdmin = pages.rightsForm({ ctx, choices: model.initialChoices(ctx), reasonText: "", role: { is_it_admin: true, is_itas_admin: true } });
+  assert.match(registerAdmin, /href="#\/office\?module=access&amp;view=catalog"/);
+  assert.match(visibleText(registerAdmin), /ไปเพิ่มโฟลเดอร์ที่ทะเบียนสิทธิ์/);
+  const withFolders = pages.rightsForm({ ctx: context(), choices: model.initialChoices(context()), reasonText: "", role: { is_itas_admin: true } });
+  assert.doesNotMatch(visibleText(withFolders), /ยังไม่มีโฟลเดอร์ในทะเบียน/);
+});
+
+test("the apply page tells how the suggested Auth. Name is made and keeps what the module put in", () => {
+  const request = { id: "r1", doc_no: "IT08-01-26/005", request_type: "new", status: "in_progress", reason: "x", subject_name_th: "สมชาย ใจดี", subject_name_en: "Somchai Jaidee", subject_department_code: "ACC", subject_division: "office" };
+  const ctx = model.normalizeApplyContext({ request, can_apply: true, needs_new_user: true, needs_user_choice: false, items: [], suggested_users: [] });
+  const state = model.initialApplyState(ctx);
+  state.newUser.auth_id = "somchai.ja";
+  const html = pages.applyForm({ ctx, state, candidates: [] });
+  assert.match(html, /id="itar-new-auth"[^>]*value="somchai\.ja"/);
+  assert.match(visibleText(html), /ชื่อ\.นามสกุล 2 ตัวแรก/);
 });

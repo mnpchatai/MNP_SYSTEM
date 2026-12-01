@@ -9,7 +9,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(94);
+select plan(96);
 
 create function pg_temp.sub(n integer) returns text language sql as $$
   select format('{"sub":"3c400000-0000-0000-0000-%s","role":"authenticated"}', lpad(n::text, 12, '0')) $$;
@@ -226,32 +226,38 @@ select set_config('request.jwt.claims', '', true);
 select is(pg_temp.who(current_setting('t.o6'), '% ผู้ใช้รับทราบสิทธิ์แล้ว ใบจบงาน'), 'N-ADM', 'the requester is told that the request is finished');
 select is((select n.body from public.notifications n where n.action_url = '/office/access/' || current_setting('t.o6') and n.title like '% ผู้ใช้รับทราบสิทธิ์แล้ว%'), 'โดย ' || pg_temp.name('N-REQ2') || ' · ' || pg_temp.name('N-REQ2'), 'with the name of the person who acknowledged');
 
--- 6. ยกเลิกสิทธิ์ทั้งหมด (ผู้จัดการยื่น) -> แจ้งผู้ยื่นตอนจบ -------------------
+-- 6. ยกเลิกสิทธิ์ทั้งหมด (IT ที่ไม่ใช่ผู้อนุมัติยื่น) -> ผ่านขั้นแผนก -> แจ้งผู้ยื่นตอนจบ -------------------
 set local role authenticated;
-select set_config('request.jwt.claims', pg_temp.sub(2), true);
+select set_config('request.jwt.claims', pg_temp.sub(5), true);
 select set_config('t.o7', pg_temp.mk('revoke_all', 'พนักงานลาออก', '[]'::jsonb, jsonb_build_object('employee_id', current_setting('t.e_n_req'))), true);
 reset role;
 select set_config('request.jwt.claims', '', true);
-select is(pg_temp.who(current_setting('t.o7'), '% รอคุณอนุมัติ'), 'N-ADM', 'a revoke filed by the manager skips the department step: the IT approver is told');
+select is(pg_temp.who(current_setting('t.o7'), '% รอคุณอนุมัติ'), 'N-AMGR,N-MGR', 'a revoke filed by IT waits for the department step: both department approvers are told');
+set local role authenticated;
+select set_config('request.jwt.claims', pg_temp.sub(2), true);
+select lives_ok(format($$ select public.app_itar_approve('%s') $$, current_setting('t.o7')), 'the department manager approves the revoke');
+reset role;
+select set_config('request.jwt.claims', '', true);
+select is(pg_temp.who(current_setting('t.o7'), '% รอคุณอนุมัติ'), 'N-ADM,N-AMGR,N-MGR', 'then the IT approver is told too');
 set local role authenticated;
 select set_config('request.jwt.claims', pg_temp.sub(4), true);
 select lives_ok(format($$ select public.app_itar_approve('%s') $$, current_setting('t.o7')), 'the IT approver approves');
 select lives_ok(format($$ select public.app_itar_start('%s') $$, current_setting('t.o7')), 'takes the work');
 reset role;
 select set_config('request.jwt.claims', '', true);
-select is(pg_temp.who(current_setting('t.o7'), '% อนุมัติครบแล้ว'), 'N-MGR,N-REQ', 'fully approved: the manager who filed and the employee concerned are told');
+select is(pg_temp.who(current_setting('t.o7'), '% อนุมัติครบแล้ว'), 'N-ADM2,N-REQ', 'fully approved: the IT admin who filed and the employee concerned are told');
 set local role authenticated;
 select set_config('request.jwt.claims', pg_temp.sub(4), true);
 select lives_ok(format($$ select public.app_itar_apply('%s', '[]'::jsonb) $$, current_setting('t.o7')), 'IT revokes everything (finished at once)');
 reset role;
 select set_config('request.jwt.claims', '', true);
-select is(pg_temp.who(current_setting('t.o7'), '% ยกเลิกสิทธิ์ทั้งหมดเรียบร้อยแล้ว'), 'N-MGR', 'the manager who filed is told that it is done');
-select is(pg_temp.total(current_setting('t.o7')), 6, 'six notifications on this request: IT approver, two on approval, two other IT admins, the manager at the end');
+select is(pg_temp.who(current_setting('t.o7'), '% ยกเลิกสิทธิ์ทั้งหมดเรียบร้อยแล้ว'), 'N-ADM2', 'the IT admin who filed is told that it is done');
+select is(pg_temp.total(current_setting('t.o7')), 7, 'seven notifications on this request: two department approvers, the IT approver, two on approval, the other IT admin, the IT admin who filed at the end');
 
 -- 7. คนไม่มีบัญชี: รอใบรับทราบกระดาษ -> แจ้งผู้ยื่น (ถ้าไม่ใช่คนกด) -------------------
 set local role authenticated;
 select set_config('request.jwt.claims', pg_temp.sub(4), true);
-select set_config('t.o8', pg_temp.mk('new', 'ผู้รับเหมาเข้าทำงาน', '[{"kind":"folder","target":"NF","to":"R"}]'::jsonb, jsonb_build_object('name_th', 'สมศักดิ์ ผู้รับเหมา', 'department_id', current_setting('t.dept_znb'), 'division', 'factory')), true);
+select set_config('t.o8', pg_temp.mk('new', 'ผู้รับเหมาเข้าทำงาน', '[{"kind":"folder","target":"NF","to":"R"}]'::jsonb, jsonb_build_object('first_th', 'สมศักดิ์', 'last_th', 'ผู้รับเหมา', 'first_en', 'Somsak', 'last_en', 'Contractor', 'department_id', current_setting('t.dept_znb'), 'division', 'factory')), true);
 select set_config('request.jwt.claims', pg_temp.sub(6), true);
 select lives_ok(format($$ select public.app_itar_approve('%s') $$, current_setting('t.o8')), 'the head of IT approves');
 select set_config('request.jwt.claims', pg_temp.sub(5), true);
@@ -270,7 +276,7 @@ select count(set_config('t.n1', (select count(*)::text from public.notifications
 set local role authenticated;
 select set_config('request.jwt.claims', pg_temp.sub(9), true);
 select lives_ok($$ select public.app_sandbox_enter(current_setting('test.p_sbx_zn_staff')::uuid) $$, 'the admin enters the test mode as a requester persona');
-select set_config('t.t1', pg_temp.mk('revoke_all', 'ทดสอบ'), true);
+select set_config('t.t1', pg_temp.mk('change', 'ทดสอบ', '[{"kind":"internet","from":false,"to":true,"note":"ทดสอบ"}]'::jsonb), true);
 select lives_ok($$ select public.app_sandbox_enter(current_setting('test.p_sbx_zn_mgr')::uuid) $$, 'switching to the manager persona');
 select lives_ok(format($$ select public.app_itar_approve('%s') $$, current_setting('t.t1')), 'the persona manager approves');
 select lives_ok($$ select public.app_sandbox_enter(current_setting('test.p_sbx_it_admin')::uuid) $$, 'switching to the IT persona');
@@ -289,8 +295,8 @@ returns uuid[] language plpgsql security definer set search_path = '' as $$
 begin raise exception 'จำลองแจ้งเตือนล้มเหลว'; end $$;
 set local role authenticated;
 select set_config('request.jwt.claims', pg_temp.sub(8), true);
-select lives_ok($$ select pg_temp.mk('revoke_all', 'แจ้งเตือนล้ม') $$, 'filing still works when the notification code fails');
-select set_config('t.ov', pg_temp.mk('revoke_all', 'แจ้งเตือนล้มอีกใบ'), true);
+select lives_ok($$ select pg_temp.mk('change', 'แจ้งเตือนล้ม', '[{"kind":"internet","from":false,"to":true,"note":"ทดสอบ"}]'::jsonb) $$, 'filing still works when the notification code fails');
+select set_config('t.ov', pg_temp.mk('change', 'แจ้งเตือนล้มอีกใบ', '[{"kind":"internet","from":false,"to":true,"note":"ทดสอบ"}]'::jsonb), true);
 select set_config('request.jwt.claims', pg_temp.sub(2), true);
 select lives_ok(format($$ select public.app_itar_approve('%s') $$, current_setting('t.ov')), 'approving still works when the notification code fails');
 select is(public.app_itar_get_detail(current_setting('t.ov')::uuid) ->> 'status', 'pending_it_mgr', 'and the new status is saved');

@@ -20,9 +20,9 @@ begin
 exception when others then
   return sqlstate || ': ' || sqlerrm;
 end $$;
--- ใบยกเลิกสิทธิ์ทั้งหมดของตัวเอง (ไม่ต้องมีรายการสิทธิ์ จึงไม่ต้องพึ่งข้อมูลทะเบียน)
+-- ใบขอเปลี่ยนสิทธิ์ของตัวเอง (ขออินเทอร์เน็ต: ผู้ยื่นที่ยังไม่อยู่ในทะเบียนไม่ต้องส่งค่าเดิม จึงไม่ต้องพึ่งข้อมูลทะเบียน) · ยกเลิกทั้งหมดเฉพาะ IT ยื่นได้แล้ว
 create function pg_temp.new_req() returns text language sql as $$
-  select (select id::text from public.app_itar_create('revoke_all', 'ทดสอบไฟล์แนบ')) $$;
+  select (select id::text from public.app_itar_create('change', 'ทดสอบไฟล์แนบ', '[{"kind":"internet","to":true,"note":"ทดสอบ"}]'::jsonb)) $$;
 -- ชื่อไฟล์ <uuid>.<นามสกุล> จากเลขลำดับ (prefix p ทำให้แต่ละหมวดไม่ชนกัน)
 create function pg_temp.fn(p text, n integer, ext text default 'pdf') returns text language sql as $$
   select p || '0000-0000-0000-' || lpad(n::text, 12, '0') || '.' || ext $$;

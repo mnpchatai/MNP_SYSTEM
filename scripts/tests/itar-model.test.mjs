@@ -128,30 +128,57 @@ test("timeline labels, with an IT cancel shown as on behalf", () => {
 });
 
 /* ---------- ผู้รับสิทธิ์ ---------- */
-test("who may be chosen as the subject: employees only themselves, department managers only for revoke-all, IT anyone", () => {
+test("who may be chosen as the subject: employees and department managers only themselves, IT anyone", () => {
   const values = (role, type) => model.subjectModes(role, type).map((mode) => mode.value);
   assert.deepEqual(values({}, "change"), ["self"]);
   assert.deepEqual(values({ is_dept_approver: true }, "change"), ["self"]);
-  assert.deepEqual(values({ is_dept_approver: true }, "revoke_all"), ["self", "other"], "a manager files revoke-all for their people");
+  assert.deepEqual(values({ is_dept_approver: true }, "revoke_all"), ["self"], "a manager can no longer file a revoke-all for their people (IT only since 1/12/2026)");
   assert.deepEqual(values({ is_it_admin: true }, "new"), ["self", "other", "manual"]);
   assert.deepEqual(values({ is_it_admin: true }, "revoke_all"), ["self", "other"], "revoke-all needs someone in the register, so no free-typed person");
   assert.equal(model.subjectModeAllowed({}, "change", "other"), false);
+  assert.equal(model.subjectModeAllowed({ is_dept_approver: true }, "revoke_all", "other"), false);
+});
+
+test("the revoke-all type is offered only to IT; employees and managers keep new and change", () => {
+  const types = (role) => model.requestTypesFor(role).map((item) => item.value);
+  assert.deepEqual(types({}), ["new", "change"]);
+  assert.deepEqual(types({ is_dept_approver: true }), ["new", "change"]);
+  assert.deepEqual(types(null), ["new", "change"]);
+  assert.deepEqual(types({ is_it_admin: true }), ["new", "change", "revoke_all"]);
+  assert.ok(model.REQUEST_TYPES.some((item) => item.value === "revoke_all"), "the label of an old revoke-all request is still known");
 });
 
 test("subject params: self always names the employee, new adds the division, a picked user without an account goes by user id", () => {
   const role = { employee_id: "e-self" };
   assert.deepEqual(plain(model.subjectParams({ type: "change", mode: "self" }, role)), { employee_id: "e-self" });
-  assert.deepEqual(plain(model.subjectParams({ type: "new", mode: "self", division: "factory", name_en: " Somchai K " }, role)), { employee_id: "e-self", name_en: "Somchai K", division: "factory" });
+  assert.deepEqual(plain(model.subjectParams({ type: "new", mode: "self", division: "factory", first_th: " สมชาย ", last_th: "ใจดี", first_en: " Somchai ", last_en: "Jaidee" }, role)),
+    { employee_id: "e-self", first_th: "สมชาย", last_th: "ใจดี", first_en: "Somchai", last_en: "Jaidee", name_th: "สมชาย ใจดี", name_en: "Somchai Jaidee", division: "factory" },
+    "a new request sends the four names plus the composed full names (so an older database still files it)");
   assert.deepEqual(plain(model.subjectParams({ type: "revoke_all", mode: "other", pick: { kind: "employee", id: "e2" }, name_en: "ignored" }, role)), { employee_id: "e2" }, "name and division only matter for a new user");
   assert.deepEqual(plain(model.subjectParams({ type: "revoke_all", mode: "other", pick: { kind: "user", id: "u9" } }, role)), { user_id: "u9" });
-  assert.deepEqual(plain(model.subjectParams({ type: "new", mode: "manual", name_th: "คนนอก", name_en: "", department_id: "d1", division: "office" }, role)), { name_th: "คนนอก", department_id: "d1", division: "office" });
+  assert.deepEqual(plain(model.subjectParams({ type: "change", mode: "manual", name_th: "คนนอก", name_en: "", department_id: "d1", division: "office" }, role)), { name_th: "คนนอก", department_id: "d1", division: "office" });
+  assert.deepEqual(plain(model.subjectParams({ type: "new", mode: "manual", name_th: "ไม่ใช้", first_th: "ก", last_th: "ข", first_en: "A", last_en: "B", department_id: "d1", division: "office" }, role)),
+    { department_id: "d1", first_th: "ก", last_th: "ข", first_en: "A", last_en: "B", name_th: "ก ข", name_en: "A B", division: "office" }, "a new person without an account uses the four names, not the single name field");
 });
 
 test("subject problems are caught in Thai before the form context is requested", () => {
   const admin = { is_it_admin: true };
   assert.match(model.subjectProblem({ type: "", mode: "self" }, {}), /เลือกประเภทคำขอ/);
-  assert.match(model.subjectProblem({ type: "new", mode: "self" }, {}), /เลือกฝ่าย/);
-  assert.equal(model.subjectProblem({ type: "new", mode: "self", division: "office" }, {}), "");
+  const names = { first_th: "สมชาย", last_th: "ใจดี", first_en: "Somchai", last_en: "Jaidee" };
+  assert.match(model.subjectProblem({ type: "new", mode: "self", ...names }, {}), /เลือกฝ่าย/);
+  assert.equal(model.subjectProblem({ type: "new", mode: "self", division: "office", ...names }, {}), "");
+  for (const [key, label] of [["first_th", "ชื่อ \\(ไทย\\)"], ["last_th", "นามสกุล \\(ไทย\\)"], ["first_en", "ชื่อ \\(อังกฤษ\\)"], ["last_en", "นามสกุล \\(อังกฤษ\\)"]]) {
+    assert.match(model.subjectProblem({ type: "new", mode: "self", division: "office", ...names, [key]: "  " }, {}), new RegExp(`กรุณากรอก${label}`), `${key} is required`);
+    assert.equal(model.nameProblem({ ...names, [key]: "" })?.field, key, `the problem points at ${key}`);
+  }
+  assert.match(model.subjectProblem({ type: "new", mode: "self", division: "office", ...names, first_en: "Som2" }, {}), /ตัวอักษรอังกฤษ/);
+  assert.match(model.subjectProblem({ type: "new", mode: "self", division: "office", ...names, last_en: "ใจดี" }, {}), /ตัวอักษรอังกฤษ/);
+  assert.match(model.subjectProblem({ type: "new", mode: "self", division: "office", ...names, last_en: "O'Neil" }, {}), /ตัวอักษรอังกฤษ/);
+  assert.equal(model.subjectProblem({ type: "new", mode: "self", division: "office", ...names, first_en: "Mary-Ann", last_en: "De La Cruz Jr." }, {}), "", "letters, spaces, hyphens and dots are fine");
+  assert.match(model.subjectProblem({ type: "new", mode: "self", division: "office", ...names, first_th: "ก".repeat(81) }, {}), /ไม่เกิน 80/);
+  assert.equal(model.subjectProblem({ type: "change", mode: "self", first_th: "", first_en: "!!" }, {}), "", "only a new request checks the four names");
+  assert.match(model.subjectProblem({ type: "new", mode: "manual", division: "office", ...names }, { is_it_admin: true }), /เลือกแผนก/);
+  assert.equal(model.subjectProblem({ type: "new", mode: "manual", division: "office", department_id: "d1", ...names }, { is_it_admin: true }), "");
   assert.equal(model.subjectProblem({ type: "change", mode: "self" }, {}), "");
   assert.match(model.subjectProblem({ type: "change", mode: "other", pick: { id: "x" } }, {}), /ยื่นแทนผู้อื่นได้เฉพาะผู้ดูแลงาน IT/);
   assert.match(model.subjectProblem({ type: "change", mode: "other" }, admin), /ค้นหาและเลือก/);
@@ -481,4 +508,81 @@ test("development flag and version are plain constants the card can read", () =>
   assert.equal(model.IN_DEVELOPMENT, true);
   assert.match(model.MODULE_VERSION, /^\d+\.\d{2}$/);
   assert.match(model.VERSION_DATE, /^\d{4}-\d{2}-\d{2}$/);
+});
+
+/* ---------- รอบที่ 1 หลังลองใช้งาน (1/12/2026) ---------- */
+test("the version is 1.03 dated 2026-12-01", () => {
+  assert.equal(model.MODULE_VERSION, "1.03");
+  assert.equal(model.VERSION_DATE, "2026-12-01");
+});
+
+test("the 'my rights' tab shows only when the database has the function; every viewer may open it, nobody may print", () => {
+  const keys = (role) => model.visibleTabs(role).map((tab) => tab.key);
+  assert.deepEqual(keys({}), ["mine"], "no function in the database, no tab");
+  assert.deepEqual(keys({ has_my_rights: true }), ["mine", "rights"]);
+  assert.deepEqual(keys({ has_my_rights: true, is_dept_approver: true, is_it_admin: true }), ["mine", "rights", "approvals", "it", "settings"]);
+  assert.equal(model.readView(new URLSearchParams("view=rights")), "rights");
+  assert.equal(model.viewAllowed("rights", { has_my_rights: true }), true);
+  assert.equal(model.viewAllowed("rights", {}), false, "typing the address without the function sends the person back");
+  assert.equal(model.isTabView("rights"), true);
+  assert.equal(model.isTabView("order"), false);
+  assert.equal(model.accessUrl("rights"), "#/office?module=access-request&view=rights");
+});
+
+test("only IT can print: the print forms follow the role, not just what exists", () => {
+  assert.equal(model.canPrint({ is_it_admin: true }), true);
+  for (const role of [{}, null, { is_dept_approver: true }, { is_it_approver: true }, { is_it_viewer: true }]) assert.equal(model.canPrint(role), false);
+});
+
+test("my rights: not linked shows nothing; linked shows the register facts and the rights summary (no internal id, no secret)", () => {
+  assert.deepEqual({ ...model.myRightsView({ linked: false }) }, { linked: false });
+  assert.deepEqual({ ...model.myRightsView(null) }, { linked: false });
+  assert.deepEqual({ ...model.myRightsView({ linked: true, rights: null }) }, { linked: false });
+  const view = model.myRightsView({
+    linked: true,
+    rights: {
+      auth_id: "somchai.ka", name_th: "สมชาย ใจดี", name_en: "Somchai Jai", department_code: "ACC", division: "factory", status: "active", internet: true,
+      granted_doc_no: "IT08-01-26/003", granted_on: "2026-11-26",
+      folders: [{ code: "ACC", name: "บัญชี", level: "F" }], programs: [{ code: "IPRIME", name: "iPrime", note: null }], emails: [{ address: "s@x.test", kind: "internal" }],
+    },
+  });
+  assert.equal(view.linked, true);
+  assert.equal(view.authId, "somchai.ka");
+  assert.equal(view.name, "สมชาย ใจดี (Somchai Jai)");
+  assert.equal(view.division, "โรงงาน");
+  assert.equal(view.grantedOn, "26/11/2569", "dates are shown in the Buddhist era");
+  assert.equal(view.grantedDocNo, "IT08-01-26/003");
+  assert.equal(view.resigned, false);
+  assert.equal(view.summary.counts.folders, 1);
+  assert.equal(view.summary.internet, true);
+  assert.equal(model.myRightsView({ linked: true, rights: { auth_id: "x.y", status: "resigned", folders: [] } }).resigned, true);
+  assert.doesNotMatch(JSON.stringify(view), /password|user_id|secret/i);
+});
+
+test("the suggested Auth. Name is only taken in lower case; an empty answer means IT types it", () => {
+  assert.equal(model.suggestedAuthId({ auth_id: " Somchai.Ka " }), "somchai.ka");
+  assert.equal(model.suggestedAuthId({ auth_id: null }), "");
+  assert.equal(model.suggestedAuthId(null), "");
+  assert.match(model.AUTH_ID_RULE_HINT, /2 ตัวแรก/);
+});
+
+test("name parts: trimmed and squeezed, the English ones limited to letters, space, hyphen and dot", () => {
+  assert.deepEqual({ ...model.namePartsOf({ first_th: "  สมชาย  ", last_th: "ใจ   ดี", first_en: " Mary   Ann ", last_en: "X" }) }, { first_th: "สมชาย", last_th: "ใจ ดี", first_en: "Mary Ann", last_en: "X" });
+  assert.equal(model.nameProblem({ first_th: "ก", last_th: "ข", first_en: "A", last_en: "B" }), null);
+  assert.equal(model.nameProblem({ first_th: "ก", last_th: "ข", first_en: "A.", last_en: "B-C" }), null);
+  assert.equal(model.nameProblem({ first_th: "ก", last_th: "ข", first_en: ".A", last_en: "B" })?.field, "first_en", "must start with a letter");
+  assert.equal(model.nameProblem({ first_th: "ก", last_th: "ข", first_en: "A", last_en: "B_C" })?.field, "last_en");
+  assert.equal(model.MAX_NAME_PART, 80);
+});
+
+test("a new request shows the names the requester typed on step two (not the account name); other types are untouched", () => {
+  const values = { first_th: " สมชาย ", last_th: "ใจดี", first_en: "Somchai", last_en: "Jaidee" };
+  const ctx = { type: "new", subject: { employee_id: "e1", name_th: "ชื่อในบัญชี", department_name: "บัญชี" } };
+  const typed = model.withTypedNames(ctx, values);
+  assert.equal(typed.subject.name_th, "สมชาย ใจดี");
+  assert.equal(typed.subject.name_en, "Somchai Jaidee");
+  assert.equal(typed.subject.department_name, "บัญชี", "the rest of the subject is kept");
+  assert.equal(ctx.subject.name_th, "ชื่อในบัญชี", "the original is not mutated");
+  const change = { type: "change", subject: { name_th: "x" } };
+  assert.equal(model.withTypedNames(change, values), change);
 });

@@ -38,6 +38,24 @@
     if (error) throw error;
     return data;
   }
+  // แท็บ "สิทธิ์ของฉัน": true = ฐานข้อมูลมี app_itar_my_rights · false = ยังไม่มี (ซ่อนแท็บเงียบ ๆ) · null = ยังไม่รู้ (เช่น เน็ตหลุดตอนถาม) ลองใหม่หน้าถัดไป
+  let myRightsAvailable = null;
+  async function loadMyRights() {
+    try {
+      const data = await rpc("app_itar_my_rights");
+      myRightsAvailable = true;
+      return data;
+    } catch (error) {
+      if (model.isMissingFunction(error)) myRightsAvailable = false;
+      throw error;
+    }
+  }
+  async function checkMyRights() {
+    if (myRightsAvailable === null) {
+      try { await loadMyRights(); } catch (error) { if (!model.isMissingFunction(error)) console.error(error); }
+    }
+    return myRightsAvailable === true;
+  }
   // อ่านแบบไม่ทำให้หน้าล้ม (ตัวเลขบนแท็บ/การ์ดเป็นส่วนเสริม) ไม่สำเร็จ = null
   const attempt = (promise) => promise.then((value) => ({ value }), () => null);
 
@@ -145,6 +163,8 @@
     } catch (error) {
       return errorPage(error, version);
     }
+    // แท็บ "สิทธิ์ของฉัน" โผล่เมื่อฐานข้อมูลมีฟังก์ชันแล้ว (ถามครั้งเดียวต่อ session) · หน้าที่ไม่มีแท็บไม่ต้องถาม
+    role.has_my_rights = model.isTabView(view) ? await checkMyRights() : false;
     // แท็บที่ไม่มีสิทธิ์เห็น (พิมพ์ URL เอง) พากลับ "ใบของฉัน" ก่อนเรียกข้อมูลใด ๆ · หน้า "ปรับสิทธิ์ตามใบ" ของคนที่ไม่ใช่ผู้บันทึกทะเบียนพากลับหน้ารายละเอียดของใบนั้น
     if (!model.viewAllowed(view, role)) {
       const id = params.get("id");
@@ -155,7 +175,7 @@
       if (view === "new") return await renderNew(role, version);
       if (view === "order") return await renderOrder(params.get("id"), role, version);
       if (view === "apply") return await renderApply(params.get("id"), role, version);
-      if (view === "print") return await renderPrint(params.get("id"), params.get("form"), version);
+      if (view === "print") return await renderPrint(params.get("id"), params.get("form"), role, version);
       return await renderTab(view, role, version);
     } catch (error) {
       return errorPage(error, version);
@@ -171,6 +191,7 @@
       approvals: () => rpc("app_itar_list_pending_approvals"),
       it: () => rpc("app_itar_list_it"),
       settings: () => Promise.all([rpc("app_itar_list_staff"), rpc("app_itar_get_doc_counter")]),
+      rights: () => loadMyRights(),
     }[view];
     // ตัวเลขบนแท็บอื่นอ่านขนานไปด้วย ไม่รอและไม่ทำให้หน้าล้ม
     const [main, approvalsCount, itRows, mineRows] = await Promise.all([
@@ -193,6 +214,7 @@
     if (view === "mine") body = pages.mineList(main);
     else if (view === "approvals") body = pages.approvalsList(main);
     else if (view === "it") body = pages.itList(main);
+    else if (view === "rights") body = pages.myRightsPage(model.myRightsView(main));
     else body = pages.settingsPage({ staff: main[0], counter: main[1] });
     const html = pages.page(`${pages.head({ actions: pages.newButton(), isTest: Boolean(role.is_test) })}${pages.tabs(role, view, counts)}${body}${isSandbox() ? pages.purgeRow() : ""}`);
     if (!paint(html, TITLE, version)) return;
@@ -318,7 +340,7 @@
   // สถานะของหน้าอยู่ในตัวแปรของ renderNew (ไม่มีร่างบนเครื่อง: ฟอร์มนี้ยาว แต่สิทธิ์ปัจจุบันเปลี่ยนได้ ร่างเก่าจะไม่ตรงกับทะเบียน) · ออกจากหน้าตอนกรอกค้างจะมีกล่องถามก่อนเสมอ
   async function renderNew(role, version) {
     const ui = {
-      values: { type: "", mode: "self", pick: null, search: "", name_th: "", name_en: "", department_id: "", division: "" },
+      values: { type: "", mode: "self", pick: null, search: "", name_th: "", name_en: "", first_th: "", last_th: "", first_en: "", last_en: "", department_id: "", division: "" },
       search: { state: "idle", results: [], searched: false, message: "" },
       departments: [],
       ctx: null,
@@ -412,6 +434,7 @@
         const target = event.target;
         if (target?.name === "name_th") ui.values.name_th = target.value;
         else if (target?.name === "name_en") ui.values.name_en = target.value;
+        else if (model.NAME_PART_FIELDS.includes(target?.name)) ui.values[target.name] = target.value;
         else if (target?.name === "search") ui.values.search = target.value;
         if (target?.closest?.("[data-field]")) steps.clearFieldError(form, target.closest("[data-field]").dataset.field);
       });
@@ -433,12 +456,20 @@
         event.preventDefault();
         showMessage("");
         const problem = model.subjectProblem(ui.values, role);
-        if (problem) { showMessage(escapeHtml(problem)); return; }
+        if (problem) {
+          showMessage(escapeHtml(problem));
+          const field = ui.values.type === "new" ? model.nameProblem(ui.values)?.field : "";
+          if (field && model.nameProblem(ui.values)?.message === problem) {
+            steps.showFieldErrors(form, [{ name: field, message: problem }]);
+            form.querySelector(`[name="${field}"]`)?.focus?.({ preventScroll: true });
+          }
+          return;
+        }
         setFormBusy(form, true);
         try {
           const data = await rpc("app_itar_form_context", { p_request_type: ui.values.type, p_subject: model.subjectParams(ui.values, role) });
           if (!stillHere()) return;
-          ui.ctx = model.normalizeContext(data);
+          ui.ctx = model.withTypedNames(model.normalizeContext(data), ui.values);
           ui.choices = model.initialChoices(ui.ctx);
           ui.reason = "";
           drawRights();
@@ -452,7 +483,7 @@
     /* ---- ช่วงที่ 2 ---- */
     const changedCount = () => (ui.ctx ? model.buildItems(ui.ctx, ui.choices).items.length : 0);
     function drawRights(notice = "") {
-      if (!drawPage(pages.rightsForm({ ctx: ui.ctx, choices: ui.choices, reasonText: ui.reason }))) return;
+      if (!drawPage(pages.rightsForm({ ctx: ui.ctx, choices: ui.choices, reasonText: ui.reason, role }))) return;
       bindRights();
       if (notice) showMessage(escapeHtml(notice));
     }
@@ -578,7 +609,7 @@
           if (model.isStaleRights(error)) {
             const info = failure(error, { write: true });
             try {
-              const fresh = model.normalizeContext(await rpc("app_itar_form_context", { p_request_type: ui.values.type, p_subject: model.subjectParams(ui.values, role) }));
+              const fresh = model.withTypedNames(model.normalizeContext(await rpc("app_itar_form_context", { p_request_type: ui.values.type, p_subject: model.subjectParams(ui.values, role) })), ui.values);
               if (!stillHere()) return;
               ui.choices = model.carryChoices(ui.ctx, ui.choices, fresh);
               ui.ctx = fresh;
@@ -644,7 +675,7 @@
     }
     const back = backTarget();
     const draw = () => {
-      const html = pages.detailPage(detail, { back });
+      const html = pages.detailPage(detail, { back, role });
       if (!paint(html, TITLE, version, detail.doc_no)) return false;
       bindActions();
       bindInfoForm("ask");
@@ -913,7 +944,7 @@
       // ของค้างที่ยังไม่ส่ง: ตัดสินรายการแล้ว / เลือกผู้ใช้แล้ว / กรอกผู้ใช้ใหม่แล้ว · ส่งแล้วหรือกำลังส่งไม่นับ
       const dirty = () => !ui.submitted && !ui.submitting && (
         Object.values(ui.state.decisions).some((item) => item.decision !== "" || textFilled(item.reason))
-        || Boolean(ui.state.userId) || textFilled(ui.state.newUser.auth_id)
+        || Boolean(ui.state.userId) || (textFilled(ui.state.newUser.auth_id) && ui.state.newUser.auth_id !== ui.suggestedAuth)
       );
       unsavedProbe = () => (dirty() ? 1 : 0);
       bindFormCancel(form, { title: "ทิ้งการปรับสิทธิ์ที่กำลังทำ?", isDirty: dirty, onDiscard: () => { ui.submitted = true; unsavedProbe = null; } });
@@ -1027,13 +1058,29 @@
       });
     }
     const textFilled = (value) => String(value ?? "").trim() !== "";
+    // ใบขอใหม่: ให้ฐานข้อมูลเสนอ Auth. Name จากชื่ออังกฤษของใบ (เช็กซ้ำกับทะเบียนจริงแล้ว) IT แก้ได้ · ไม่มีคำแนะนำ/ฟังก์ชันยังไม่มี = IT พิมพ์เอง (เงียบ ๆ)
+    async function suggestAuthId() {
+      try {
+        const value = model.suggestedAuthId(await rpc("app_itar_suggest_auth_id", { p_request_id: id }));
+        if (!stillHere() || ui.submitted || !value || textFilled(ui.state.newUser.auth_id)) return;
+        ui.suggestedAuth = value;
+        ui.state.newUser.auth_id = value;
+        const input = document.querySelector("#itar-new-auth");
+        if (input && !input.value) input.value = value;
+      } catch (error) {
+        if (!model.isMissingFunction(error)) console.error(error);
+      }
+    }
     draw();
+    if (ui.ctx.needsNewUser) suggestAuthId();
   }
 
   /* ---------- ใบพิมพ์ A4 ---------- */
   // ข้อมูลทั้งหมดมาจาก app_itar_get_detail ที่เรียกครั้งเดียว (ไม่อ่านทะเบียนเพิ่ม) · ใบยังไม่บันทึกลงทะเบียนขอพิมพ์เอกสารชี้แจงสิทธิ์ = ได้ใบคำร้องแทน
-  async function renderPrint(id, formParam, version) {
+  async function renderPrint(id, formParam, role, version) {
     if (!model.isUuid(id)) return renderNotFound("ไม่พบรหัสใบขอสิทธิ์");
+    // ไม่เปิดช่องทางพิมพ์ให้ผู้ที่ไม่ใช่ผู้ดูแลงาน IT (พิมพ์ URL เองก็พากลับหน้าใบ) · ไม่ใช่ด่านความปลอดภัย ฐานข้อมูลยังคุมการมองเห็นใบ
+    if (!model.canPrint(role)) { navigate(model.accessUrl("order", { id })); return; }
     let detail;
     try {
       detail = await rpc("app_itar_get_detail", { p_request_id: id });

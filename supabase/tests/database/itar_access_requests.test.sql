@@ -12,7 +12,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(516);
+select plan(520);
 
 -- ตัวช่วย (ชั่วคราว) ---------------------------------------------------------
 create function pg_temp.sub(n integer) returns text language sql as $$
@@ -28,6 +28,9 @@ create function pg_temp.e(p_no text) returns uuid language sql as $$ select curr
 -- ยื่นใบ (คืน id เป็นข้อความ)
 create function pg_temp.mk(p_type text, p_reason text, p_items jsonb default '[]'::jsonb, p_subject jsonb default null) returns text language sql as $$
   select (select id::text from public.app_itar_create(p_type, p_reason, p_items, p_subject)) $$;
+-- ชื่อ 4 ช่องของใบขอใหม่ (บังคับตั้งแต่ 1/12/2026) · ต่อด้วย || '{...}' เพื่อเติมช่องอื่น
+create function pg_temp.nm() returns jsonb language sql as $$
+  select '{"first_th": "ทดสอบ", "last_th": "ผู้ใหม่", "first_en": "Test", "last_en": "Newcomer"}'::jsonb $$;
 create function pg_temp.st(p_id uuid) returns text language sql as $$ select public.app_itar_get_detail(p_id) ->> 'status' $$;
 create function pg_temp.acts(p_id uuid) returns text language sql as $$
   select string_agg(e ->> 'action', ',' order by (e ->> 'id')::bigint) from jsonb_array_elements(public.app_itar_get_detail(p_id) -> 'events') e $$;
@@ -69,7 +72,7 @@ select is((select count(*)::int from pg_trigger t join pg_class c on c.oid = t.t
 select ok((select bool_and(t = any (private.sandbox_unguarded_tables())) from unnest(array['itar_doc_counters', 'itar_requests', 'itar_events', 'itar_admin_log', 'itar_request_items', 'itar_item_results', 'itar_comments', 'itar_attachments']) t), 'the eight new tables are registered in private.sandbox_unguarded_tables()');
 select ok(array['itua_users', 'itua_acknowledgements', 'itrp_requests', 'itwo_work_orders', 'itas_assets', 'ncr_reports', 'audit_logs', 'sandbox_sessions', 'bom_gr_config', 'bom_order_requests', 'rf_chem_docs'] <@ private.sandbox_unguarded_tables(), 'sandbox_unguarded_tables still keeps the earlier names (itua, itrp, itwo, itas, BOM and central)');
 select is((select count(*)::int from unnest(private.sandbox_unguarded_tables()) t where t like 'itar\_%'), 8, 'exactly the 8 itar names were added');
-select is((select count(*)::int from pg_proc p where p.pronamespace = 'public'::regnamespace and (p.proname like 'app\_itar\_%' or p.proname = 'app_sandbox_purge_itar')), 26, 'the module exposes 25 app_itar RPCs + the purge');
+select is((select count(*)::int from pg_proc p where p.pronamespace = 'public'::regnamespace and (p.proname like 'app\_itar\_%' or p.proname = 'app_sandbox_purge_itar')), 28, 'the module exposes 27 app_itar RPCs + the purge');
 select ok((select bool_and(p.prosecdef and p.proconfig @> array['search_path=""']) from pg_proc p where p.pronamespace = 'public'::regnamespace and (p.proname like 'app\_itar\_%' or p.proname = 'app_sandbox_purge_itar')), 'every public itar function is SECURITY DEFINER with an empty search_path');
 select ok((select bool_and(p.proconfig @> array['search_path=""']) from pg_proc p where p.pronamespace = 'private'::regnamespace and p.proname like 'itar\_%' and p.prokind = 'f'), 'every private itar function has an empty search_path');
 select ok(not exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and (p.proname like 'app\_itar\_%' or p.proname = 'app_sandbox_purge_itar') and (has_function_privilege('anon', p.oid, 'execute') or not has_function_privilege('authenticated', p.oid, 'execute'))), 'every itar RPC is callable by authenticated and not by anon');
@@ -157,7 +160,11 @@ select is(pg_temp.try($$ select pg_temp.mk('foo', 'x') $$), '23514: กรุณ
 select is(pg_temp.try($$ select pg_temp.mk('change', '   ', '[{"kind":"internet","from":false,"to":true,"note":"x"}]'::jsonb) $$), '23514: กรุณาระบุเหตุผลที่ขอ', 'the overall reason is required');
 select is(pg_temp.try($$ select pg_temp.mk('change', repeat('ก', 2001), '[{"kind":"internet","from":false,"to":true,"note":"x"}]'::jsonb) $$), '23514: เหตุผลต้องไม่เกิน 2,000 ตัวอักษร', 'the reason is limited to 2,000 characters');
 select is(pg_temp.try($$ select pg_temp.mk('change', 'เหตุผล', '[]'::jsonb) $$), '23514: กรุณาเลือกสิทธิ์ที่ต้องการอย่างน้อยหนึ่งรายการ', 'a change needs at least one item');
+select is(pg_temp.try($$ select pg_temp.mk('revoke_all', 'เหตุผล') $$), '42501: ยกเลิกสิทธิ์ทั้งหมด (ลาออก/ย้าย) ยื่นได้เฉพาะผู้ดูแลงาน IT เท่านั้น', 'a plain employee cannot file a revoke_all, not even for himself');
+select is(pg_temp.try($$ select pg_temp.mk('revoke_all', 'เหตุผล', '[{"kind":"internet","from":true,"to":false}]'::jsonb) $$), '42501: ยกเลิกสิทธิ์ทั้งหมด (ลาออก/ย้าย) ยื่นได้เฉพาะผู้ดูแลงาน IT เท่านั้น', 'and the admin-only check comes before the item check');
+select set_config('request.jwt.claims', pg_temp.sub(5), true);
 select is(pg_temp.try($$ select pg_temp.mk('revoke_all', 'เหตุผล', '[{"kind":"internet","from":true,"to":false}]'::jsonb) $$), '23514: ประเภทยกเลิกสิทธิ์ทั้งหมดไม่ต้องระบุรายการสิทธิ์ (ระบบถอดสิทธิ์ทั้งหมดของผู้ใช้ให้)', 'revoke_all takes no items');
+select set_config('request.jwt.claims', pg_temp.sub(1), true);
 select is(pg_temp.try($$ select pg_temp.mk('change', 'เหตุผล', '{"kind":"internet"}'::jsonb) $$), '23514: รายการสิทธิ์ที่ขอต้องเป็นรูปแบบ array', 'items must be an array');
 select is(pg_temp.try($$ select pg_temp.mk('change', 'เหตุผล', '[{"kind":"bogus"}]'::jsonb) $$), '23514: รายการที่ 1: kind ต้องเป็น folder, internet, program หรือ email', 'an unknown item kind is refused');
 select is(pg_temp.try($$ select pg_temp.mk('change', 'เหตุผล', '[{"kind":"folder","target":"NOPE","from":null,"to":"R"}]'::jsonb) $$), '23514: ไม่พบโฟลเดอร์ NOPE', 'an unknown folder is refused');
@@ -175,15 +182,15 @@ select is(pg_temp.try($$ select pg_temp.mk('change', 'เหตุผล', '[{"k
 select is(pg_temp.try($$ select pg_temp.mk('change', 'เหตุผล', '[{"kind":"email","target":"new.int@itar.test","to":"add","email_kind":"internal"}]'::jsonb) $$), '23514: อีเมล new.int@itar.test: ผู้ใช้นี้มีอีเมลภายในที่ใช้งานอยู่แล้ว (มีได้ 1 ที่อยู่)', 'a second internal e-mail is refused');
 select is(pg_temp.try($$ select pg_temp.mk('change', 'เหตุผล', '[{"kind":"email","target":"nobody@itar.test","to":"close"}]'::jsonb) $$), '23514: อีเมล nobody@itar.test: ไม่พบอีเมลนี้ที่ใช้งานอยู่ของผู้ใช้', 'closing an e-mail the user does not have is refused');
 select is(pg_temp.try($$ select pg_temp.mk('change', 'เหตุผล', '[{"kind":"folder","target":"HR","from":null,"to":"R"},{"kind":"folder","target":"hr","from":null,"to":"F"}]'::jsonb) $$), '23514: โฟลเดอร์ HR ซ้ำกันในรายการเดียวกัน', 'the same folder twice in one request is refused');
-select is(pg_temp.try($$ select pg_temp.mk('new', 'เหตุผล', '[{"kind":"folder","target":"HR","to":"R"}]'::jsonb) $$), '23514: ผู้ใช้นี้มีอยู่ในทะเบียนสิทธิ์แล้ว กรุณาเลือกประเภท "เปลี่ยนแปลง" แทน', 'a new request for someone who is already in the register is refused');
-select is(pg_temp.try($$ select pg_temp.mk('change', 'เหตุผล', '[{"kind":"folder","target":"HR","from":null,"to":"R"}]'::jsonb, ('{"employee_id": "' || current_setting('t.e_ar_req2') || '"}')::jsonb) $$), '42501: ยื่นใบขอสิทธิ์แทนผู้อื่นได้เฉพาะผู้ดูแลงาน IT (ทุกประเภท) หรือผู้จัดการ/ผู้ช่วยผู้จัดการของแผนกนั้น (เฉพาะยกเลิกสิทธิ์ทั้งหมด)', 'a plain employee cannot file for a colleague');
-select is(pg_temp.try($$ select pg_temp.mk('revoke_all', 'เหตุผล', '[]'::jsonb, ('{"employee_id": "' || current_setting('t.e_ar_req2') || '"}')::jsonb) $$), '42501: ยื่นใบขอสิทธิ์แทนผู้อื่นได้เฉพาะผู้ดูแลงาน IT (ทุกประเภท) หรือผู้จัดการ/ผู้ช่วยผู้จัดการของแผนกนั้น (เฉพาะยกเลิกสิทธิ์ทั้งหมด)', 'a plain employee cannot revoke a colleague either');
-select is(pg_temp.try($$ select pg_temp.mk('change', 'เหตุผล', '[{"kind":"internet","from":false,"to":true,"note":"x"}]'::jsonb, ('{"name_th": "คนนอก", "department_id": "' || current_setting('t.dept_zrb') || '"}')::jsonb) $$), '42501: ยื่นใบขอสิทธิ์ให้คนที่ไม่มีบัญชีได้เฉพาะผู้ดูแลงาน IT (หรือผู้จัดการแผนกที่ยกเลิกสิทธิ์ทั้งหมดของผู้ใช้ในแผนกตัวเอง)', 'a plain employee cannot file for someone without an account');
+select is(pg_temp.try($$ select pg_temp.mk('new', 'เหตุผล', '[{"kind":"folder","target":"HR","to":"R"}]'::jsonb, pg_temp.nm() || jsonb_build_object('employee_id', current_setting('t.e_ar_req1'))) $$), '23514: ผู้ใช้นี้มีอยู่ในทะเบียนสิทธิ์แล้ว กรุณาเลือกประเภท "เปลี่ยนแปลง" แทน', 'a new request for someone who is already in the register is refused');
+select is(pg_temp.try($$ select pg_temp.mk('change', 'เหตุผล', '[{"kind":"folder","target":"HR","from":null,"to":"R"}]'::jsonb, ('{"employee_id": "' || current_setting('t.e_ar_req2') || '"}')::jsonb) $$), '42501: ยื่นใบขอสิทธิ์แทนผู้อื่นได้เฉพาะผู้ดูแลงาน IT', 'a plain employee cannot file for a colleague');
+select is(pg_temp.try($$ select pg_temp.mk('revoke_all', 'เหตุผล', '[]'::jsonb, ('{"employee_id": "' || current_setting('t.e_ar_req2') || '"}')::jsonb) $$), '42501: ยกเลิกสิทธิ์ทั้งหมด (ลาออก/ย้าย) ยื่นได้เฉพาะผู้ดูแลงาน IT เท่านั้น', 'a plain employee cannot revoke a colleague either');
+select is(pg_temp.try($$ select pg_temp.mk('change', 'เหตุผล', '[{"kind":"internet","from":false,"to":true,"note":"x"}]'::jsonb, ('{"name_th": "คนนอก", "department_id": "' || current_setting('t.dept_zrb') || '"}')::jsonb) $$), '42501: ยื่นใบขอสิทธิ์ให้คนที่ไม่มีบัญชีได้เฉพาะผู้ดูแลงาน IT', 'a plain employee cannot file for someone without an account');
 select is(pg_temp.try($$ select pg_temp.mk('change', 'เหตุผล', '[{"kind":"internet","from":false,"to":true,"note":"x"}]'::jsonb, '{"employee_id": "not-a-uuid"}'::jsonb) $$), '23514: รหัสผู้รับสิทธิ์หรือแผนกไม่ถูกต้อง', 'a malformed subject id is refused');
 select set_config('request.jwt.claims', pg_temp.sub(3), true);
-select is(pg_temp.try($$ select pg_temp.mk('change', 'เหตุผล', '[{"kind":"internet","from":false,"to":true,"note":"x"}]'::jsonb, ('{"employee_id": "' || current_setting('t.e_ar_req1') || '"}')::jsonb) $$), '42501: ยื่นใบขอสิทธิ์แทนผู้อื่นได้เฉพาะผู้ดูแลงาน IT (ทุกประเภท) หรือผู้จัดการ/ผู้ช่วยผู้จัดการของแผนกนั้น (เฉพาะยกเลิกสิทธิ์ทั้งหมด)', 'a department manager cannot file a change for a subordinate (revoke_all only)');
-select is(pg_temp.try($$ select pg_temp.mk('revoke_all', 'เหตุผล', '[]'::jsonb, ('{"employee_id": "' || current_setting('t.e_ar_req4') || '"}')::jsonb) $$), '42501: ยื่นใบขอสิทธิ์แทนผู้อื่นได้เฉพาะผู้ดูแลงาน IT (ทุกประเภท) หรือผู้จัดการ/ผู้ช่วยผู้จัดการของแผนกนั้น (เฉพาะยกเลิกสิทธิ์ทั้งหมด)', 'a department manager cannot revoke someone of another department');
-select is(pg_temp.try($$ select pg_temp.mk('revoke_all', 'เหตุผล', '[]'::jsonb, ('{"user_id": "' || current_setting('t.u_old') || '"}')::jsonb) $$), '42501: ยื่นใบขอสิทธิ์ให้คนที่ไม่มีบัญชีได้เฉพาะผู้ดูแลงาน IT (หรือผู้จัดการแผนกที่ยกเลิกสิทธิ์ทั้งหมดของผู้ใช้ในแผนกตัวเอง)', 'a department manager cannot revoke a register user of another department');
+select is(pg_temp.try($$ select pg_temp.mk('change', 'เหตุผล', '[{"kind":"internet","from":false,"to":true,"note":"x"}]'::jsonb, ('{"employee_id": "' || current_setting('t.e_ar_req1') || '"}')::jsonb) $$), '42501: ยื่นใบขอสิทธิ์แทนผู้อื่นได้เฉพาะผู้ดูแลงาน IT', 'a department manager cannot file a change for a subordinate (revoke_all only)');
+select is(pg_temp.try($$ select pg_temp.mk('revoke_all', 'เหตุผล', '[]'::jsonb, ('{"employee_id": "' || current_setting('t.e_ar_req4') || '"}')::jsonb) $$), '42501: ยกเลิกสิทธิ์ทั้งหมด (ลาออก/ย้าย) ยื่นได้เฉพาะผู้ดูแลงาน IT เท่านั้น', 'a department manager cannot file a revoke_all (not even for a colleague of the own department)');
+select is(pg_temp.try($$ select pg_temp.mk('revoke_all', 'เหตุผล', '[]'::jsonb, ('{"user_id": "' || current_setting('t.u_old') || '"}')::jsonb) $$), '42501: ยกเลิกสิทธิ์ทั้งหมด (ลาออก/ย้าย) ยื่นได้เฉพาะผู้ดูแลงาน IT เท่านั้น', 'nor for a register user of the own department');
 reset role;
 select set_config('request.jwt.claims', '', true);
 select is((select count(*)::int from public.itar_requests), 0, 'every refused request left nothing behind (no request, no document number used)');
@@ -199,15 +206,15 @@ select set_config('t.r1', pg_temp.mk('change', 'ย้ายงานไปท�
   {"kind":"internet","from":false,"to":true,"note":"ต้องค้นข้อมูลลูกค้า"},
   {"kind":"program","target":"IPRIME","from":false,"to":true},
   {"kind":"email","target":"req1.extra@itar.test","to":"add","email_kind":"extra"}]'::jsonb), true);
--- r2: MGRA (ผจก.ZRA) ยกเลิกสิทธิ์ทั้งหมดแทน REQ1 -> ข้ามขั้นแผนก
-select set_config('request.jwt.claims', pg_temp.sub(3), true);
+-- r2: ITONLY (ผู้ดูแลงาน IT ที่ไม่ใช่ผู้อนุมัติ) ยกเลิกสิทธิ์ทั้งหมดแทน REQ1 -> รอผู้จัดการแผนก ZRA (ผู้จัดการยื่นยกเลิกทั้งหมดไม่ได้แล้ว)
+select set_config('request.jwt.claims', pg_temp.sub(7), true);
 select set_config('t.r2', pg_temp.mk('revoke_all', 'พนักงานลาออก', '[]'::jsonb, ('{"employee_id": "' || current_setting('t.e_ar_req1') || '"}')::jsonb), true);
 -- r3: REQB (ZRB ไม่มีผจก.) ขอสิทธิ์ (ยังไม่ผูกทะเบียน -> ไม่รู้ค่าเดิม)
 select set_config('request.jwt.claims', pg_temp.sub(4), true);
 select set_config('t.r3', pg_temp.mk('change', 'ขอเพิ่มสิทธิ์', '[{"kind":"folder","target":"HR","to":"R"},{"kind":"program","target":"IPRIME","to":true}]'::jsonb), true);
 -- r4: REQIT (แผนก IT) ขอใหม่ (ผู้ใช้ยังไม่มีในทะเบียน)
 select set_config('request.jwt.claims', pg_temp.sub(8), true);
-select set_config('t.r4', pg_temp.mk('new', 'เข้าทำงานใหม่', '[{"kind":"folder","target":"ACC","to":"R"},{"kind":"internet","to":true,"note":"งานติดต่อลูกค้า"},{"kind":"email","target":"req.it@itar.test","to":"add","email_kind":"internal"}]'::jsonb, '{"division": "office"}'::jsonb), true);
+select set_config('t.r4', pg_temp.mk('new', 'เข้าทำงานใหม่', '[{"kind":"folder","target":"ACC","to":"R"},{"kind":"internet","to":true,"note":"งานติดต่อลูกค้า"},{"kind":"email","target":"req.it@itar.test","to":"add","email_kind":"internal"}]'::jsonb, pg_temp.nm() || jsonb_build_object('division', 'office', 'employee_id', current_setting('t.e_ar_reqit'))), true);
 -- r5: ADM (ผู้อนุมัติขั้น IT) ยื่นของตัวเอง -> ไม่อนุมัติในตัว รอหัวหน้า IT
 select set_config('request.jwt.claims', pg_temp.sub(5), true);
 select set_config('t.r5', pg_temp.mk('change', 'ผู้ดูแลระบบขอสิทธิ์ทดสอบ', '[{"kind":"folder","target":"ACC","to":"R"}]'::jsonb), true);
@@ -216,17 +223,17 @@ select set_config('t.r6', pg_temp.mk('change', 'ขอถอนโฟลเด�
 -- r7: ADM ยื่นแทนพนักงานที่มีบัญชีแต่ยังไม่ผูกทะเบียน (REQ2)
 select set_config('t.r7', pg_temp.mk('change', 'ขอสิทธิ์แทนพนักงาน', '[{"kind":"folder","target":"ACC","to":"R"}]'::jsonb, ('{"employee_id": "' || current_setting('t.e_ar_req2') || '"}')::jsonb), true);
 -- r8: ADM ยื่นขอใหม่แทนคนที่ไม่มีบัญชีเลย (ระบุชื่อ + แผนก + ฝ่าย)
-select set_config('t.r8', pg_temp.mk('new', 'ผู้รับเหมาเข้าทำงานชั่วคราว', '[{"kind":"internet","to":true,"note":"ติดต่อซัพพลายเออร์"}]'::jsonb, ('{"name_th": "สมชาย ผู้รับเหมา", "department_id": "' || current_setting('t.dept_zrb') || '", "division": "factory"}')::jsonb), true);
+select set_config('t.r8', pg_temp.mk('new', 'ผู้รับเหมาเข้าทำงานชั่วคราว', '[{"kind":"internet","to":true,"note":"ติดต่อซัพพลายเออร์"}]'::jsonb, pg_temp.nm() || jsonb_build_object('first_th', 'สมชาย', 'last_th', 'ผู้รับเหมา', 'first_en', 'Somchai', 'last_en', 'Contractor', 'department_id', current_setting('t.dept_zrb'), 'division', 'factory')), true);
 -- r9: ผู้จัดการ ZRA ยื่นของตัวเอง (ผู้จัดการแผนก = ผู้ยื่น) -> ข้ามขั้นแผนก
 select set_config('request.jwt.claims', pg_temp.sub(3), true);
-select set_config('t.r9', pg_temp.mk('new', 'ผู้จัดการขอสิทธิ์ใหม่', '[{"kind":"program","target":"POWERBI","to":true}]'::jsonb, '{"division": "manager"}'::jsonb), true);
+select set_config('t.r9', pg_temp.mk('new', 'ผู้จัดการขอสิทธิ์ใหม่', '[{"kind":"program","target":"POWERBI","to":true}]'::jsonb, pg_temp.nm() || jsonb_build_object('division', 'manager', 'employee_id', current_setting('t.e_ar_mgra'))), true);
 select set_config('request.jwt.claims', pg_temp.sub(5), true);
 select is(pg_temp.st(current_setting('t.r1')::uuid), 'pending_dept', 'a staff member of a department with a manager waits for the department step');
 select is(pg_temp.acts(current_setting('t.r1')::uuid), 'created', 'a normal request records only "created"');
 select is(pg_temp.doc(current_setting('t.r1')::uuid), 'IT08-01-' || pg_temp.yy() || '/001', 'document numbers run IT08-01-YY/NNN in order');
-select is(pg_temp.st(current_setting('t.r2')::uuid), 'pending_it_mgr', 'a manager revoking a subordinate skips the department step');
-select is(pg_temp.acts(current_setting('t.r2')::uuid), 'created,dept_approved', 'the department step is signed automatically in the requester name');
-select is(public.app_itar_get_detail(current_setting('t.r2')::uuid) -> 'events' -> 1 ->> 'actor_employee_no', 'AR-MGRA', 'the automatic department approval is signed by the manager who filed');
+select is(pg_temp.st(current_setting('t.r2')::uuid), 'pending_dept', 'a revoke filed by IT for a ZRA employee waits for the ZRA manager');
+select is(pg_temp.acts(current_setting('t.r2')::uuid), 'created', 'a revoke request records only "created" at filing');
+select is(public.app_itar_get_detail(current_setting('t.r2')::uuid) -> 'events' -> 0 ->> 'actor_employee_no', 'AR-ITONLY', 'the revoke request is signed by the IT admin who filed it');
 select is(public.app_itar_get_detail(current_setting('t.r2')::uuid) -> 'subject' ->> 'employee_no', 'AR-REQ1', 'the revoke request is about AR-REQ1');
 select is(public.app_itar_get_detail(current_setting('t.r2')::uuid) -> 'subject' ->> 'user_id', current_setting('t.u_req1'), 'the subject is linked to the register user through the employee');
 select is(pg_temp.st(current_setting('t.r3')::uuid), 'pending_it_mgr', 'a department without any manager goes straight to the IT approver');
@@ -247,17 +254,17 @@ select is(pg_temp.st(current_setting('t.r8')::uuid), 'pending_it_mgr', 'a reques
 select is(public.app_itar_get_detail(current_setting('t.r8')::uuid) -> 'subject' ->> 'division', 'factory', 'the division of a new person is kept');
 select is(pg_temp.st(current_setting('t.r9')::uuid), 'pending_it_mgr', 'a department manager filing for himself skips the department step');
 select is(pg_temp.acts(current_setting('t.r9')::uuid), 'created,dept_approved', 'and signs the department step automatically');
-select is(pg_temp.try($$ select pg_temp.mk('new', 'x', '[{"kind":"internet","to":true,"note":"x"}]'::jsonb) $$), '23514: กรุณาเลือกฝ่ายของผู้ใช้ใหม่ (สำนักงาน โรงงาน ผู้จัดการ หรือ สำนักงาน InDesign)', 'a new user needs a division');
-select is(pg_temp.try($$ select pg_temp.mk('new', 'x', '[{"kind":"internet","to":false}]'::jsonb, ('{"division": "office", "name_th": "x", "department_id": "' || current_setting('t.dept_zrb') || '"}')::jsonb) $$), '23514: อินเทอร์เน็ต: ขอสิทธิ์ใหม่เพิ่มสิทธิ์ได้อย่างเดียว', 'a new request can only add rights');
-select is(pg_temp.try($$ select pg_temp.mk('new', 'x', '[{"kind":"internet","to":true,"note":"x"}]'::jsonb, '{"name_th": "x", "division": "office"}'::jsonb) $$), '23514: กรุณาเลือกแผนกของผู้รับสิทธิ์', 'a person without an account needs a department');
+select is(pg_temp.try($$ select pg_temp.mk('new', 'x', '[{"kind":"internet","to":true,"note":"x"}]'::jsonb, pg_temp.nm() || jsonb_build_object('employee_id', current_setting('t.e_ar_req4'))) $$), '23514: กรุณาเลือกฝ่ายของผู้ใช้ใหม่ (สำนักงาน โรงงาน ผู้จัดการ หรือ สำนักงาน InDesign)', 'a new user needs a division');
+select is(pg_temp.try($$ select pg_temp.mk('new', 'x', '[{"kind":"internet","to":false}]'::jsonb, pg_temp.nm() || jsonb_build_object('division', 'office', 'department_id', current_setting('t.dept_zrb'))) $$), '23514: อินเทอร์เน็ต: ขอสิทธิ์ใหม่เพิ่มสิทธิ์ได้อย่างเดียว', 'a new request can only add rights');
+select is(pg_temp.try($$ select pg_temp.mk('new', 'x', '[{"kind":"internet","to":true,"note":"x"}]'::jsonb, pg_temp.nm() || '{"division": "office"}'::jsonb) $$), '23514: กรุณาเลือกแผนกของผู้รับสิทธิ์', 'a person without an account needs a department');
 select is(jsonb_array_length(public.app_itar_search_subjects('ar-req') -> 'employees'), 6, 'IT admin searching "ar-req" finds the six matching employees');
 select is(jsonb_array_length(public.app_itar_search_subjects('old.user') -> 'users'), 1, 'and the register user old.user');
 select is(pg_temp.try($$ select public.app_itar_search_subjects('x') $$), '23514: กรุณาพิมพ์คำค้นอย่างน้อย 2 ตัวอักษร', 'a one-letter search is refused');
 select set_config('request.jwt.claims', pg_temp.sub(3), true);
-select is(jsonb_array_length(public.app_itar_search_subjects('ar-req') -> 'employees'), 3, 'a department manager only finds employees of the own department');
-select is(jsonb_array_length(public.app_itar_search_subjects('old.user') -> 'users'), 0, 'and no register user of another department');
+select is(pg_temp.try($$ select public.app_itar_search_subjects('ar-req') $$), '42501: เฉพาะผู้ดูแลงาน IT เท่านั้นที่ค้นหาผู้รับสิทธิ์ได้', 'a department manager cannot search subjects any more (only IT files for others)');
+select is(pg_temp.try($$ select public.app_itar_search_subjects('old.user') $$), '42501: เฉพาะผู้ดูแลงาน IT เท่านั้นที่ค้นหาผู้รับสิทธิ์ได้', 'and no register user either');
 select set_config('request.jwt.claims', pg_temp.sub(1), true);
-select is(pg_temp.try($$ select public.app_itar_search_subjects('ar-req') $$), '42501: เฉพาะผู้ดูแลงาน IT หรือผู้จัดการ/ผู้ช่วยผู้จัดการแผนกเท่านั้นที่ค้นหาผู้รับสิทธิ์ได้', 'a plain employee cannot search subjects');
+select is(pg_temp.try($$ select public.app_itar_search_subjects('ar-req') $$), '42501: เฉพาะผู้ดูแลงาน IT เท่านั้นที่ค้นหาผู้รับสิทธิ์ได้', 'a plain employee cannot search subjects');
 
 -- 5. ฟอร์มยื่น (form_context) --------------------------------------------
 select is(public.app_itar_form_context('change') -> 'subject' ->> 'employee_id', current_setting('t.e_ar_req1'), 'the form context defaults to the caller as the subject');
@@ -269,7 +276,7 @@ select ok(public.app_itar_form_context('change') -> 'departments' is null or jso
 select is(pg_temp.try($$ select public.app_itar_form_context('new') $$), '23514: ผู้ใช้นี้มีอยู่ในทะเบียนสิทธิ์แล้ว กรุณาเลือกประเภท "เปลี่ยนแปลง" แทน', 'a linked employee cannot start a "new" form');
 select is(pg_temp.try($$ select public.app_itar_form_context('x') $$), '23514: ประเภทคำขอต้องเป็น new, change หรือ revoke_all', 'the form context checks the type');
 select is(public.app_itar_form_context('change', ('{"employee_id": "' || current_setting('t.e_ar_req1') || '"}')::jsonb) ->> 'linked', 'true', 'asking for oneself explicitly works too');
-select is(pg_temp.try($$ select public.app_itar_form_context('change', ('{"employee_id": "' || current_setting('t.e_ar_req2') || '"}')::jsonb) $$), '42501: ยื่นใบขอสิทธิ์แทนผู้อื่นได้เฉพาะผู้ดูแลงาน IT (ทุกประเภท) หรือผู้จัดการ/ผู้ช่วยผู้จัดการของแผนกนั้น (เฉพาะยกเลิกสิทธิ์ทั้งหมด)', 'a plain employee cannot read the rights of a colleague through the form context');
+select is(pg_temp.try($$ select public.app_itar_form_context('change', ('{"employee_id": "' || current_setting('t.e_ar_req2') || '"}')::jsonb) $$), '42501: ยื่นใบขอสิทธิ์แทนผู้อื่นได้เฉพาะผู้ดูแลงาน IT', 'a plain employee cannot read the rights of a colleague through the form context');
 select set_config('request.jwt.claims', pg_temp.sub(5), true);
 select ok(jsonb_array_length(public.app_itar_form_context('change') -> 'departments') >= 3, 'IT admin gets the department list for filing on behalf of a person without an account');
 select is(public.app_itar_form_context('change', ('{"user_id": "' || current_setting('t.u_old') || '"}')::jsonb) -> 'rights' ->> 'internet', 'true', 'IT admin sees the rights of a register user');
@@ -296,8 +303,8 @@ select is(pg_temp.st(current_setting('t.r5')::uuid), 'approved', 'the request is
 select is(public.app_itar_get_detail(current_setting('t.r5')::uuid) -> 'events' -> 2 ->> 'actor_employee_no', 'AR-HEAD', 'signed by the IT head, not by the requester');
 select is((select count(*)::int from public.app_itar_list_pending_approvals()), 2, 'the IT head still has r6 and r8 pending');
 select set_config('request.jwt.claims', pg_temp.sub(3), true);
-select is(public.app_itar_pending_count(), 2, 'the ZRA manager has r1 and r7 pending (not his own r9 nor the revoke he filed)');
-select is(pg_temp.try(format($$ select public.app_itar_approve('%s') $$, current_setting('t.r2'))), '42501: ไม่สามารถอนุมัติหรือไม่อนุมัติใบขอสิทธิ์ที่ตัวเองเป็นผู้ยื่นหรือผู้รับสิทธิ์ได้', 'the manager cannot approve the revoke request he filed');
+select is(public.app_itar_pending_count(), 3, 'the ZRA manager has r1, r7 and the revoke r2 pending (not his own r9)');
+select is(pg_temp.try(format($$ select public.app_itar_approve('%s') $$, current_setting('t.r9'))), '42501: ไม่สามารถอนุมัติหรือไม่อนุมัติใบขอสิทธิ์ที่ตัวเองเป็นผู้ยื่นหรือผู้รับสิทธิ์ได้', 'the manager cannot approve the request he filed for himself (r9)');
 select is(pg_temp.try(format($$ select public.app_itar_reject('%s', null) $$, current_setting('t.r1'))), '23514: กรุณาระบุเหตุผลที่ไม่อนุมัติ', 'rejecting needs a reason');
 select is(pg_temp.try(format($$ select public.app_itar_reject('%s', repeat('ก', 501)) $$, current_setting('t.r1'))), '23514: เหตุผลต้องไม่เกิน 500 ตัวอักษร', 'the rejection reason is limited');
 -- ถามผู้ยื่น: ผู้จัดการแผนกถามก่อนอนุมัติ
@@ -319,6 +326,8 @@ select is(jsonb_array_length(public.app_itar_get_detail(current_setting('t.r1'):
 select set_config('request.jwt.claims', pg_temp.sub(3), true);
 select lives_ok(format($$ select public.app_itar_approve('%s') $$, current_setting('t.r1')), 'the department manager approves r1');
 select is(pg_temp.st(current_setting('t.r1')::uuid), 'pending_it_mgr', 'r1 now waits for the IT approver');
+select lives_ok(format($$ select public.app_itar_approve('%s') $$, current_setting('t.r2')), 'the department manager approves the revoke r2 filed by IT');
+select is(pg_temp.acts(current_setting('t.r2')::uuid), 'created,dept_approved', 'r2 now waits for the IT approver');
 select lives_ok(format($$ select public.app_itar_reject('%s', 'ไม่จำเป็นต้องใช้โฟลเดอร์นี้') $$, current_setting('t.r7')), 'the department manager rejects r7 with a reason');
 select is(pg_temp.st(current_setting('t.r7')::uuid), 'rejected', 'a rejection ends the request at once');
 select is(pg_temp.acts(current_setting('t.r7')::uuid), 'created,dept_rejected', 'the rejection is recorded');
@@ -681,7 +690,7 @@ select is(pg_temp.try($$ select public.app_itar_list_it() $$), '42501: เฉพ
 select set_config('request.jwt.claims', pg_temp.sub(3), true);
 select is(pg_temp.st(current_setting('t.r7')::uuid), 'rejected', 'the department manager sees the requests of the own department');
 select is(pg_temp.try(format($$ select public.app_itar_get_detail('%s') $$, current_setting('t.r6'))), '42501: ไม่พบใบขอสิทธิ์นี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'but not those of another department');
-select is((select count(*)::int from public.app_itar_list_mine()), 2, 'his own list holds r2 (he filed) and r9 (his own new request)');
+select is((select count(*)::int from public.app_itar_list_mine()), 1, 'his own list holds only r9 (his own new request): he can no longer file a revoke_all');
 select is((select count(*)::int from public.app_itar_list_pending_approvals()), 0, 'nothing is waiting for him');
 select set_config('request.jwt.claims', pg_temp.sub(1), true);
 select is((select count(*)::int from public.app_itar_list_mine()), 2, 'REQ1 sees r1 (his own) and r2 (about him)');
@@ -691,7 +700,7 @@ select ok(public.app_itar_get_detail(current_setting('t.r1')::uuid)::text !~* '(
 select is(public.app_itar_get_detail(current_setting('t.r1')::uuid) -> 'policy' ->> 'version', 'IT08-01/1', 'the detail carries the policy version');
 select is(public.app_itar_my_role() ->> 'can_file_for_others', 'false', 'a plain employee cannot file for others');
 select set_config('request.jwt.claims', pg_temp.sub(3), true);
-select is(public.app_itar_my_role() ->> 'can_file_for_others', 'true', 'a department manager can (revoke_all)');
+select is(public.app_itar_my_role() ->> 'can_file_for_others', 'false', 'a department manager can no longer file for others (revoke_all is IT only)');
 select is(public.app_itar_my_role() ->> 'is_dept_approver', 'true', 'and is flagged as department approver');
 select set_config('request.jwt.claims', pg_temp.sub(5), true);
 select is((public.app_itar_my_role() ->> 'is_it_admin') || ',' || (public.app_itar_my_role() ->> 'is_it_approver') || ',' || (public.app_itar_my_role() ->> 'is_it_viewer') || ',' || (public.app_itar_my_role() ->> 'is_itas_admin'), 'true,true,false,true', 'the IT admin flags (admin, approver, not viewer, itas admin)');
@@ -751,7 +760,7 @@ select is(public.app_itar_my_role() ->> 'is_test', 'true', 'the module recognize
 select is(public.app_itar_my_role() ->> 'is_itas_admin', 'true', 'the IT admin persona is in itas_admins (test mode)');
 select lives_ok($$ select public.app_itua_save_folder('TF', 'โฟลเดอร์ทดสอบ', null, 10) $$, 'a test folder is created in the test register');
 select lives_ok($$ select public.app_sandbox_enter(current_setting('test.p_sbx_ar_staff')::uuid) $$, 'switching to the requester persona');
-select set_config('t.t1', pg_temp.mk('new', 'ทดลองในโหมดทดสอบ', '[{"kind":"folder","target":"TF","to":"R"}]'::jsonb, '{"division": "office"}'::jsonb), true);
+select set_config('t.t1', pg_temp.mk('new', 'ทดลองในโหมดทดสอบ', '[{"kind":"folder","target":"TF","to":"R"}]'::jsonb, pg_temp.nm() || jsonb_build_object('division', 'office', 'employee_id', current_setting('test.p_sbx_ar_staff'))), true);
 select is(pg_temp.doc(current_setting('t.t1')::uuid), 'TEST-IT08-01-' || pg_temp.yy() || '/001', 'a test request gets a TEST- number from its own counter');
 select is(public.app_itar_get_detail(current_setting('t.t1')::uuid) ->> 'is_test', 'true', 'the request is flagged as a test request');
 select is(pg_temp.st(current_setting('t.t1')::uuid), 'pending_dept', 'the test department manager persona is the approver of the department');

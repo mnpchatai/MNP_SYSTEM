@@ -161,6 +161,28 @@
     return `<div class="stack">${sections.join("")}</div>`;
   }
 
+  /* ---------- สิทธิ์ของฉัน (อ่านอย่างเดียว) ---------- */
+  // view = model.myRightsView(app_itar_my_rights) · ไม่มีปุ่มพิมพ์ ไม่มีรหัสผ่านหรือช่องลับ (ฐานข้อมูลไม่ส่งมา)
+  function myRightsPage(view) {
+    if (!view?.linked) {
+      return `<section class="card" aria-labelledby="itar-rights-title"><h2 id="itar-rights-title">สิทธิ์ของฉัน</h2>
+        <p class="muted">ยังไม่พบสิทธิ์ของคุณในทะเบียนสิทธิ์ผู้ใช้ (บัญชีของคุณยังไม่ได้ผูกกับผู้ใช้ในทะเบียน) ถ้าคุณมีสิทธิ์ใช้งานระบบอยู่แล้ว กรุณาแจ้ง IT เพื่อตรวจสอบ</p></section>`;
+    }
+    const facts = [
+      fact("Auth. Name", esc(view.authId)),
+      fact("ชื่อ", esc(view.name)),
+      fact("แผนก", esc(view.department || "—")),
+      fact("ฝ่าย", esc(view.division || "—")),
+      fact("สถานะ", view.resigned ? "ลาออกแล้ว (ไม่มีสิทธิ์ใช้งาน)" : "ใช้งานอยู่"),
+      fact("ให้สิทธิ์ล่าสุดตามใบ", esc([view.grantedDocNo, view.grantedOn].filter(Boolean).join(" · ") || "—")),
+    ].join("");
+    return `<section class="card itar-facts" aria-labelledby="itar-rights-title"><h2 id="itar-rights-title">สิทธิ์ของฉัน</h2>
+      <dl class="definition-grid">${facts}</dl></section>
+      <section class="card" aria-labelledby="itar-rights-list-title"><h2 id="itar-rights-list-title">สิทธิ์ที่ใช้อยู่ตอนนี้</h2>
+        ${rightsList(view.summary, { empty: "ยังไม่มีสิทธิ์ใดในทะเบียน" })}
+        <p class="muted small">ข้อมูลจากทะเบียนสิทธิ์ผู้ใช้ของ IT · ถ้าต้องการเปลี่ยนสิทธิ์ ให้ยื่นใบขอสิทธิ์ (ประเภท เปลี่ยนแปลง) · อ่านอย่างเดียว</p></section>`;
+  }
+
   /* ---------- ฟอร์มยื่นช่วงที่ 1: ประเภท + ผู้รับสิทธิ์ ---------- */
   function choiceGroup({ name, legend, options, value, required = false, field, withHint = false }) {
     return `<fieldset class="field" data-field="${field ?? name}">
@@ -174,13 +196,20 @@
   const nameEnField = ({ value }) => `<div class="field" data-field="name_en"><label for="itar-name-en">ชื่อ-นามสกุล (อังกฤษ) ใช้เป็นชื่อในทะเบียนสิทธิ์ (ไม่บังคับ)</label>
       <input class="input" id="itar-name-en" name="name_en" maxlength="${model.MAX_NAME}" autocomplete="off" value="${esc(value)}"></div>`;
 
+  // ชื่อ-นามสกุลไทยและอังกฤษ 4 ช่อง (เฉพาะใบขอใหม่ · บังคับครบ) ใช้สร้างชื่อบัญชีผู้ใช้ (Auth. Name) ตอน IT บันทึกลงทะเบียน
+  const nameField = (key, value) => `<div class="field" data-field="${key}"><label for="itar-${key.replace("_", "-")}">${esc(model.NAME_PART_LABELS[key])} ${REQUIRED}</label>
+        <input class="input" id="itar-${key.replace("_", "-")}" name="${key}" maxlength="${model.MAX_NAME_PART}" autocomplete="off"${key.endsWith("_en") ? ' autocapitalize="words" spellcheck="false" lang="en"' : ""} value="${esc(value)}"></div>`;
+  const nameParts = (values) => `<fieldset class="itar-fieldset itar-name-parts" data-field="name_parts"><legend>ชื่อผู้รับสิทธิ์ ${REQUIRED}</legend>
+      <p class="muted small">กรอกให้ครบทั้งไทยและอังกฤษ ระบบใช้ชื่ออังกฤษสร้างชื่อบัญชีผู้ใช้ (เช่น ชื่อ.นามสกุล) ชื่ออังกฤษใช้ได้เฉพาะตัวอักษรอังกฤษ ช่องว่าง ขีด (-) และจุด (.)</p>
+      <div class="itar-name-grid">${model.NAME_PART_FIELDS.map((key) => nameField(key, values[key])).join("")}</div></fieldset>`;
+
   // ส่วนที่เปลี่ยนตามโหมดผู้รับสิทธิ์ (วาดใหม่เมื่อเปลี่ยนโหมด/ประเภท/ผลค้นหา)
   //   values = ค่าที่กรอกไว้ { type, mode, pick, search, name_th, name_en, department_id, division }
   //   search = { state: "idle" | "loading" | "error", results: [{ key, kind, id, name, meta }], message } · departments = รายชื่อแผนกให้เลือก (โหมดกรอกเอง)
   function subjectBody({ role, values, search = { state: "idle", results: [] }, departments = [] }) {
     const type = values.type;
     const mode = values.mode || "self";
-    const extra = type === "new" ? `${divisionField({ type, value: values.division })}${nameEnField({ value: values.name_en })}` : "";
+    const extra = type === "new" ? `${nameParts(values)}${divisionField({ type, value: values.division })}` : "";
     if (mode === "self") {
       const who = [role?.full_name, role?.department?.name_th].filter(Boolean).join(" · ");
       return `<p class="muted small itar-subject-self">ผู้รับสิทธิ์: ${esc(who) || "ตัวคุณเอง"}</p>${extra}`;
@@ -200,9 +229,10 @@
           ${results}${picked}
         </div>${extra}`;
     }
-    // manual: ผู้รับสิทธิ์ที่ไม่มีบัญชีและไม่มีในทะเบียน (เฉพาะผู้ดูแลงาน IT)
-    return `<div class="field" data-field="name_th"><label for="itar-name-th">ชื่อ-นามสกุล (ไทย) ${REQUIRED}</label><input class="input" id="itar-name-th" name="name_th" maxlength="${model.MAX_NAME}" autocomplete="off" value="${esc(values.name_th)}"><small>กรอกชื่อไทยหรืออังกฤษอย่างน้อยหนึ่งอย่าง</small></div>
-      ${nameEnField({ value: values.name_en })}
+    // manual: ผู้รับสิทธิ์ที่ไม่มีบัญชีและไม่มีในทะเบียน (เฉพาะผู้ดูแลงาน IT) · ใบขอใหม่ใช้ชื่อ 4 ช่อง ประเภทอื่นใช้ช่องชื่อเดียวแบบเดิม
+    const manualNames = type === "new" ? nameParts(values) : `<div class="field" data-field="name_th"><label for="itar-name-th">ชื่อ-นามสกุล (ไทย) ${REQUIRED}</label><input class="input" id="itar-name-th" name="name_th" maxlength="${model.MAX_NAME}" autocomplete="off" value="${esc(values.name_th)}"><small>กรอกชื่อไทยหรืออังกฤษอย่างน้อยหนึ่งอย่าง</small></div>
+      ${nameEnField({ value: values.name_en })}`;
+    return `${manualNames}
       <div class="field" data-field="department_id"><label for="itar-department">แผนก ${REQUIRED}</label>
         <select class="select" id="itar-department" name="department_id"><option value="">— เลือกแผนก —</option>${departments.map((department) => `<option value="${esc(department.id)}"${String(department.id) === String(values.department_id ?? "") ? " selected" : ""}>${esc(department.name_th)}${department.code ? ` (${esc(department.code)})` : ""}</option>`).join("")}</select></div>
       ${divisionField({ type, value: values.division })}
@@ -219,7 +249,7 @@
     return `<section class="card form-card" id="itar-form-card"><div id="itar-message" role="status"></div>
       <form id="itar-chooser" class="itar-chooser" novalidate>
         <h2 class="itar-step-title">1. เลือกประเภทและผู้รับสิทธิ์</h2>
-        ${choiceGroup({ name: "request_type", field: "request_type", legend: "ประเภทคำขอ", options: model.REQUEST_TYPES, value: values.type, required: true, withHint: true })}
+        ${choiceGroup({ name: "request_type", field: "request_type", legend: "ประเภทคำขอ", options: model.requestTypesFor(role), value: values.type, required: true, withHint: true })}
         <div id="itar-mode-box">${modeBox({ role, values })}</div>
         <div id="itar-subject-body">${subjectBody({ role, values, search, departments })}</div>
         <div class="form-actions"><a class="btn secondary" href="${esc(model.accessUrl("mine"))}" data-form-cancel>ยกเลิก</a><button type="submit" class="btn is-primary" id="itar-next">ต่อไป · เลือกสิทธิ์ ›</button></div>
@@ -272,8 +302,13 @@
     </li>`;
   const emailAddRows = (adds, kinds) => adds.map((row, index) => emailAddRow(index, row, kinds)).join("");
 
+  // ทะเบียนสิทธิ์ยังไม่มีโฟลเดอร์ให้เลือก: บอกชัด ๆ และชี้ทางไปเพิ่ม (เฉพาะผู้ที่เข้าทะเบียนสิทธิ์ได้) ส่วนคนอื่นแจ้ง IT
+  const noFolders = (role) => `<p class="rf-callout is-warn" role="status">ยังไม่มีโฟลเดอร์ในทะเบียน${role?.is_itas_admin
+    ? ` · <a href="${esc(model.REGISTER_CATALOG_URL)}">ไปเพิ่มโฟลเดอร์ที่ทะเบียนสิทธิ์ › ตั้งค่า</a> แล้วกลับมายื่นใบนี้ใหม่`
+    : " · กรุณาแจ้ง IT ให้เพิ่มโฟลเดอร์ในทะเบียนสิทธิ์ก่อน (ยังขอสิทธิ์อินเทอร์เน็ต โปรแกรม และอีเมลได้ตามปกติ)"}</p>`;
+
   // ฟอร์มช่วงที่ 2 · ctx = model.normalizeContext · choices = model.initialChoices (หรือที่กู้) · reasonText = ค่าที่กรอกแล้ว
-  function rightsForm({ ctx, choices, reasonText = "" }) {
+  function rightsForm({ ctx, choices, reasonText = "", role = null }) {
     const type = ctx.type;
     const typeLabel = model.requestTypeLabel(type);
     const summary = model.rightsSummary(ctx.rights);
@@ -306,7 +341,7 @@
           ${changeLinked && summary ? `<p class="muted small">สถานะผู้ใช้ในทะเบียน: ${summary.status === "active" ? "ใช้งานอยู่" : esc(summary.status ?? "—")}</p>` : ""}
           <fieldset class="itar-fieldset"><legend>โฟลเดอร์แชร์</legend>
             <p class="muted small">${esc(model.LEVEL_HELP)}</p>
-            <div class="itar-right-list" id="itar-folders">${folders || '<p class="muted small">ไม่มีโฟลเดอร์ให้เลือก</p>'}</div>
+            <div class="itar-right-list" id="itar-folders">${folders || noFolders(role)}</div>
           </fieldset>
           <fieldset class="itar-fieldset"><legend>อินเทอร์เน็ต</legend>
             ${boolRow({
@@ -433,7 +468,9 @@
   }
 
   // พิมพ์: ใบคำร้องพิมพ์ได้เสมอ · เอกสารชี้แจงสิทธิ์พิมพ์ได้หลัง IT บันทึกลงทะเบียน (ใบยกเลิกทั้งหมดไม่มี)
-  function printCard(detail) {
+  // ปุ่มพิมพ์ใบ A4 มีเฉพาะผู้ดูแลงาน IT (เจ้าของสั่ง 1/12/2026 · ไม่เปิดช่องทางให้ผู้อื่น ไม่ใช่ด่านความปลอดภัย)
+  function printCard(detail, role) {
+    if (!model.canPrint(role)) return "";
     return `<section class="card itar-print-card" aria-labelledby="itar-print-title"><h2 id="itar-print-title">เอกสาร</h2><div class="action-panel-buttons">${model.printForms(detail).map((form) => `<a class="btn secondary" id="itar-print-${form}" href="${esc(model.printUrl(detail.id, form))}">${esc(model.PRINT_FORM_LABELS[form])}</a>`).join("")}</div></section>`;
   }
 
@@ -579,7 +616,7 @@
   }
 
   // ใบทั้งใบ · ปุ่มซ่อนตาม allowed_actions อยู่แล้ว (ฟอร์มถามวาดเฉพาะผู้ที่มีปุ่มนั้น)
-  function detailPage(detail, { back } = {}) {
+  function detailPage(detail, { back, role } = {}) {
     const buttons = model.actionButtons(detail.allowed_actions);
     const has = (action) => buttons.some((button) => button.action === action);
     const pending = has("provide_info") ? model.pendingQuestion(detail) : null;
@@ -600,7 +637,7 @@
           ${filesCard(detail)}
         </div>
         <aside class="stack">
-          ${printCard(detail)}
+          ${printCard(detail, role)}
           ${historyCard(detail.events ?? [], detail.requester)}
         </aside>
       </div>`);
@@ -657,7 +694,7 @@
     const newUserSection = ctx.needsNewUser
       ? `<fieldset class="itar-fieldset" data-field="auth_id"><legend>ผู้ใช้ใหม่ในทะเบียนสิทธิ์</legend>
           <p class="muted small">ใบขอใหม่ ระบบจะสร้างผู้ใช้ใหม่ในทะเบียนพร้อมสิทธิ์ที่บันทึก ชื่อ แผนก และฝ่ายมาจากใบ</p>
-          <div class="field"><label for="itar-new-auth">Auth. Name ${REQUIRED}</label><input class="input" id="itar-new-auth" name="new_auth_id" maxlength="60" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="เช่น somchai.k" value="${esc(state.newUser.auth_id)}"><small>ตัวอักษรอังกฤษ ตัวเลข . _ - (ระบบแปลงเป็นตัวพิมพ์เล็กให้)</small></div>
+          <div class="field"><label for="itar-new-auth">Auth. Name ${REQUIRED}</label><input class="input" id="itar-new-auth" name="new_auth_id" maxlength="60" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="เช่น somchai.k" value="${esc(state.newUser.auth_id)}"><small class="itar-auth-hint">${esc(model.AUTH_ID_RULE_HINT)}</small><small>ตัวอักษรอังกฤษ ตัวเลข . _ - (ระบบแปลงเป็นตัวพิมพ์เล็กให้)</small></div>
           <div class="field" data-field="new_user_name"><label for="itar-new-name-th">ชื่อ (ไทย)</label><input class="input" id="itar-new-name-th" name="new_name_th" maxlength="${model.MAX_NAME}" autocomplete="off" value="${esc(state.newUser.name_th)}"></div>
           <div class="field"><label for="itar-new-name-en">ชื่อ (อังกฤษ)</label><input class="input" id="itar-new-name-en" name="new_name_en" maxlength="${model.MAX_NAME}" autocomplete="off" value="${esc(state.newUser.name_en)}"></div>
         </fieldset>`
@@ -854,7 +891,7 @@
   const purgeRow = () => `<div class="itar-purge"><button type="button" class="btn danger small" id="itar-purge">ล้างข้อมูลใบขอสิทธิ์ทดสอบ</button></div>`;
 
   const api = {
-    head, newButton, tabs, page, errorCard, mineList, approvalsList, itList, chooserForm, modeBox, subjectBody, rightsForm, emailAddRow, emailAddRows, previewTable, rightsList,
+    myRightsPage, head, newButton, tabs, page, errorCard, mineList, approvalsList, itList, chooserForm, modeBox, subjectBody, rightsForm, emailAddRow, emailAddRows, previewTable, rightsList,
     uploadPanel, detailPage, detailHead, actionsCard, ackCard, paperCard, printCard, applyForm, userChoices, userSearchStatus, printRequestSheet, printRightsSheet, printPage, factsCard, itemsCard, afterCard, changeTable, askFormCard, answerCard, commentsCard, historyCard, filesCard,
     settingsPage, staffTable, docCounterCard, purgeRow, testTag, selectOptions, fileGrid,
   };

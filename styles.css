@@ -4419,6 +4419,9 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .itar-subject-box > div { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .itar-fieldset { margin: 0 0 18px; padding: 0; border: 0; min-width: 0; }
 .itar-fieldset > legend { margin: 0 0 8px; padding: 0; font-weight: 700; font-size: var(--text-ui); }
+/* ชื่อ-นามสกุลไทย/อังกฤษ 4 ช่องของใบขอใหม่: 2 คอลัมน์ จอแคบ 1 คอลัมน์ */
+.itar-name-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
+.itar-auth-hint { display: block; margin-bottom: 4px; }
 .itar-right-list { display: grid; gap: 0; border: 1px solid var(--line); border-radius: var(--radius-md); overflow: hidden; }
 .itar-right-row { padding: 8px 12px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 15rem); align-items: center; gap: 4px 12px; border-bottom: 1px solid var(--soft-line); background: var(--paper); }
 .itar-right-row:last-child { border-bottom: 0; }
@@ -4438,6 +4441,7 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 @media (max-width: 640px) {
   .itar-right-row { grid-template-columns: minmax(0, 1fr); }
   .itar-email-add { grid-template-columns: minmax(0, 1fr); }
+  .itar-name-grid { grid-template-columns: minmax(0, 1fr); }
   .itar-search-row { flex-direction: column; }
 }
 /* ตาราง ก่อน → หลัง (หน้ารายละเอียดและสรุปก่อนส่ง): จอแคบเรียงเป็นการ์ดต่อแถว */
