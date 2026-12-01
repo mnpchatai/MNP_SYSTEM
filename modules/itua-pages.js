@@ -48,8 +48,13 @@
   /* ---------- ตัวกรอง + ตารางผู้ใช้ ---------- */
   const option = (value, label, selected) => `<option value="${esc(value)}"${selected ? " selected" : ""}>${esc(label)}</option>`;
   // canOutput = ปุ่มพิมพ์/ส่งออก (ปิดไว้เมื่อไม่มีแถวตามตัวกรอง) · canAdd = ปุ่ม "+ เพิ่มผู้ใช้" (หน้ารายการเท่านั้น)
-  function toolbar({ filters = {}, departments = [], canAdd = false, hasRows = true } = {}) {
+  // linkFilter = แสดงตัวกรอง "บัญชีพนักงาน" (ผูกแล้ว/ยังไม่ผูก) · เปิดเฉพาะเมื่อโหลดรายชื่อพนักงานได้ (หน้ารายการเท่านั้น)
+  const LINK_FILTERS = Object.freeze([{ value: "unlinked", label: "ยังไม่ผูกบัญชีพนักงาน" }, { value: "linked", label: "ผูกบัญชีพนักงานแล้ว" }]);
+  function toolbar({ filters = {}, departments = [], canAdd = false, hasRows = true, linkFilter = false } = {}) {
     const dept = [option("", "ทุกแผนก", !filters.department), ...departments.map((code) => option(code, code, code === filters.department))].join("");
+    const linkSelect = linkFilter
+      ? `<div class="field itua-filter"><label class="sr-only" for="itua-link">กรองตามการผูกบัญชีพนักงาน</label><select class="select" id="itua-link">${[option("", "ทุกการผูกบัญชี", !filters.link), ...LINK_FILTERS.map((item) => option(item.value, item.label, item.value === filters.link))].join("")}</select></div>`
+      : "";
     const division = [option("", "ทุกฝ่าย", !filters.division), ...model.DIVISIONS.map((item) => option(item.value, item.label, item.value === filters.division))].join("");
     const status = [option("", "ทุกสถานะ", !filters.status), ...model.USER_STATUSES.map((item) => option(item.value, item.label, item.value === filters.status))].join("");
     return `<div class="itua-toolbar">
@@ -57,19 +62,27 @@
         <div class="field itua-filter"><label class="sr-only" for="itua-dept">กรองตามแผนก</label><select class="select" id="itua-dept">${dept}</select></div>
         <div class="field itua-filter"><label class="sr-only" for="itua-division">กรองตามฝ่าย</label><select class="select" id="itua-division">${division}</select></div>
         <div class="field itua-filter"><label class="sr-only" for="itua-status">กรองตามสถานะ</label><select class="select" id="itua-status">${status}</select></div>
+        ${linkSelect}
         <button type="button" class="btn secondary no-print" id="itua-print"${hasRows ? "" : " disabled"}>พิมพ์</button><button type="button" class="btn secondary no-print" id="itua-export"${hasRows ? "" : " disabled"}>ส่งออก Excel</button>
         ${canAdd ? '<button type="button" class="btn" id="itua-add">+ เพิ่มผู้ใช้</button>' : ""}
       </div>`;
   }
   const internetCell = (on) => (on ? '<span class="itua-yes" title="มีสิทธิ์อินเทอร์เน็ต">✓ มี</span>' : '<span class="muted">—</span>');
   // ตารางรวม: 1 แถวต่อผู้ใช้ · แถวกดเปิดหน้าต่อคน (ลิงก์ที่ Auth. Name) · มือถือแสดงเป็นการ์ดต่อแถว (data-label)
-  function userTable(rows) {
+  // employees = รายชื่อพนักงานจาก app_itua_employee_options (ไม่มี = null ไม่แสดงป้ายการผูกเลย) · ใต้ชื่อ: ยังไม่ผูก = ป้ายเตือน · ผูกแล้ว = รหัสพนักงาน
+  const linkNote = (link) => {
+    if (!link) return "";
+    return link.state === "linked"
+      ? `<br><small class="muted itua-emp-line" title="บัญชีพนักงานที่ผูก">บัญชี: ${esc(link.employee.employee_no)}</small>`
+      : '<br><span class="badge itua-unlinked" title="ยังไม่ได้ผูกกับบัญชีพนักงาน (หน้า &quot;สิทธิ์ของฉัน&quot; จะยังว่าง)">ยังไม่ผูกบัญชี</span>';
+  };
+  function userTable(rows, { employees = null } = {}) {
     if (!rows.length) return `<section class="card">${emptyBlock("ไม่พบผู้ใช้", 'ลองเปลี่ยนคำค้นหาหรือตัวกรอง หรือกด "+ เพิ่มผู้ใช้"')}</section>`;
     const body = rows.map((row) => {
       const sub = model.userSubName(row);
       return `<tr class="itua-row${row.status === "resigned" ? " is-resigned" : ""}" data-itua-row="${esc(row.id)}" tabindex="0">
         <td class="itua-mono" data-label="Auth. Name"><a href="${esc(model.userUrl(row.id))}">${esc(row.auth_id)}</a></td>
-        <td class="itua-text" data-label="ชื่อ">${esc(model.userName(row))}${sub ? `<br><small class="muted">${esc(sub)}</small>` : ""}</td>
+        <td class="itua-text" data-label="ชื่อ">${esc(model.userName(row))}${sub ? `<br><small class="muted">${esc(sub)}</small>` : ""}${linkNote(model.rowLink(row, employees))}</td>
         <td class="itua-nowrap" data-label="แผนก">${esc(row.department_code || "—")}</td>
         <td class="itua-nowrap" data-label="ฝ่าย">${esc(model.divisionLabel(row.division))}</td>
         <td class="itua-nowrap" data-label="อินเทอร์เน็ต">${internetCell(row.internet)}</td>
@@ -154,7 +167,16 @@
     return `<section class="card itua-card" aria-label="การรับทราบสิทธิ์"><h2>การรับทราบสิทธิ์ <span class="detail-section-count">${items.length}</span></h2><ul>${rows}</ul></section>`;
   }
   // detail = ผลของ app_itua_get_user · logHtml = historySection(...) ที่ module เตรียมให้ · state: loading ฯลฯ ไม่อยู่ที่นี่
-  function userBody({ detail, historyHtml }) {
+  // บัญชีพนักงานที่ผูก (เฉพาะเมื่อโหลดรายชื่อพนักงานได้ · ไม่มีรายชื่อ = ไม่แสดงช่องนี้เลย) + ปุ่มเปิดฟอร์มแก้ไขที่ช่องผูกบัญชี
+  function employeeFact(user, employees) {
+    if (!Array.isArray(employees)) return "";
+    const link = model.userLink(user, employees);
+    const text = link.state === "linked" ? esc(model.employeeDetailText(link.employee))
+      : link.state === "linked-unknown" ? "ผูกกับบัญชีพนักงานแล้ว (ไม่พบในรายชื่อพนักงานที่ใช้งาน)"
+        : '<span class="badge itua-unlinked">ยังไม่ผูก</span> <span class="muted small">หน้า "สิทธิ์ของฉัน" ของพนักงานจะว่างจนกว่าจะผูก</span>';
+    return `<div class="itua-fact-wide"><dt>บัญชีพนักงาน</dt><dd>${text} <button type="button" class="btn secondary small no-print" id="itua-link-employee">${link.state === "unlinked" ? "ผูกบัญชีพนักงาน" : "เปลี่ยนการผูก"}</button></dd></div>`;
+  }
+  function userBody({ detail, historyHtml, employees = null }) {
     const user = detail.user;
     const resigned = user.status !== "active";
     const remaining = model.holdingsOf(detail);
@@ -171,6 +193,7 @@
           ${fact("ชื่อ (อังกฤษ)", user.name_en)}${fact("แผนก", user.department_code)}${fact("ฝ่าย", model.divisionLabel(user.division))}
           ${fact("เลขใบที่ให้สิทธิ์", user.granted_doc_no, { mono: true })}${fact("วันที่ให้สิทธิ์", user.granted_on ? model.formatDate(user.granted_on) : "")}
           ${fact("อัปเดตล่าสุด", `${model.formatDateTime(user.updated_at)}${user.updated_by_employee_no ? ` · ${user.updated_by_employee_no}` : ""}`)}
+          ${employeeFact(user, employees)}
           ${user.note ? `<div class="itua-fact-wide"><dt>หมายเหตุ</dt><dd>${esc(user.note)}</dd></div>` : ""}
         </dl>
         <div class="itua-user-foot no-print"><button type="button" class="btn secondary" id="itua-edit-user">แก้ไขข้อมูลหลัก</button><button type="button" class="btn secondary" id="itua-change-status">${resigned ? "กลับมาใช้งาน" : "เปลี่ยนเป็นลาออก"}</button></div>
@@ -203,8 +226,31 @@
   const areaField = ({ name, label, value = "", required = false, hint = "", max = 0, rows = 3 }) => `<div class="field itua-wide" data-field="${esc(name)}"><label for="${fieldId(name)}">${esc(label)} ${required ? REQUIRED : ""}</label><textarea class="textarea" id="${fieldId(name)}" name="${esc(name)}" rows="${rows}"${max ? ` maxlength="${max}"` : ""}>${esc(value)}</textarea>${hint ? `<small>${esc(hint)}</small>` : ""}</div>`;
   const reasonField = (hint = "บันทึกไว้ในประวัติสำหรับ ISO (ลบ/แก้ไม่ได้)", { required = true } = {}) => areaField({ name: "reason", label: "เหตุผล", required, hint, max: 1000, rows: 2 });
 
-  // mode = add | edit · values = ข้อความต่อช่อง (model.userValuesFromUser / emptyUserValues)
-  function userForm({ mode = "add", values, user = null }) {
+  // ช่องเลือก "บัญชีพนักงานที่ผูก": ค้นหา (ไม่มี name จึงไม่นับเป็นข้อมูลที่พิมพ์ค้าง) + รายการเลือก name="employee_id" (ว่าง = ยังไม่ผูก/ยกเลิกการผูก)
+  // choices = model.employeeChoices · คนที่ผูกกับแถวอื่นแล้วเลือกไม่ได้ (disabled) และบอกว่าผูกกับใคร
+  const employeeOptionsHtml = (choices, selectedId = "") => [
+    option("", "— ยังไม่ผูกบัญชีพนักงาน —", !selectedId),
+    ...choices.map((choice) => `<option value="${esc(choice.value)}"${choice.value === selectedId ? " selected" : ""}${choice.disabled ? " disabled" : ""}>${esc(choice.label)}</option>`),
+  ].join("");
+  const suggestionHtml = (employee) => (employee
+    ? `<p class="itua-emp-suggest" role="status">แนะนำ: <strong>${esc(model.employeeDetailText(employee))}</strong> (ชื่อตรงกับทะเบียน) <button type="button" class="btn secondary small" id="itua-emp-suggest-apply" data-itua-emp-id="${esc(employee.id)}">เลือกคนนี้</button></p>`
+    : "");
+  // picker = { employees, userId, selectedId, suggestion } (เฉพาะฟอร์มแก้ไข และเฉพาะเมื่อโหลดรายชื่อพนักงานได้)
+  function employeePicker({ employees, userId, selectedId = "", suggestion = null }) {
+    const choices = model.employeeChoices({ employees, userId, selectedId });
+    return `<div class="field itua-wide itua-emp-picker" data-field="employee_id">
+        <label for="${fieldId("employee_id")}">บัญชีพนักงานที่ผูก</label>
+        <label class="sr-only" for="itua-emp-search">ค้นหาพนักงานด้วยรหัสหรือชื่อ</label>
+        <input class="input" id="itua-emp-search" type="search" autocomplete="off" placeholder="ค้นหาด้วยรหัสพนักงานหรือชื่อ" spellcheck="false">
+        <select class="select" id="${fieldId("employee_id")}" name="employee_id">${employeeOptionsHtml(choices, selectedId)}</select>
+        <div class="itua-emp-actions"><button type="button" class="btn secondary small" id="itua-emp-clear">ยกเลิกการผูก</button></div>
+        <div id="itua-emp-suggest">${suggestionHtml(suggestion)}</div>
+        <small>ผูกแล้วพนักงานคนนั้นจะเห็นสิทธิ์ของตัวเองในหน้า "สิทธิ์ของฉัน" · ผูกได้ 1 พนักงานต่อ 1 แถว (คนที่ผูกกับแถวอื่นแล้วเลือกไม่ได้) · ต้องระบุเหตุผลด้านล่างเมื่อเปลี่ยน</small>
+      </div>`;
+  }
+
+  // mode = add | edit · values = ข้อความต่อช่อง (model.userValuesFromUser / emptyUserValues) · picker = ดู employeePicker (ไม่ส่ง = ไม่แสดงช่องผูกบัญชี)
+  function userForm({ mode = "add", values, user = null, picker = null }) {
     const fields = model.USER_FIELDS.map((field) => {
       const value = values[field.key] ?? "";
       if (field.type === "division") {
@@ -219,7 +265,7 @@
       id: "itua-user-form",
       title: edit ? `แก้ไขข้อมูลหลัก ${user?.auth_id ?? ""}`.trim() : "เพิ่มผู้ใช้เข้าทะเบียน",
       submitLabel: edit ? "บันทึกการแก้ไข" : "เพิ่มผู้ใช้",
-      body: `<div class="itua-grid">${fields}</div>${edit ? `<div class="itua-grid">${reasonField("ต้องระบุทุกครั้งที่แก้ข้อมูลผู้ใช้ (บันทึกสำหรับ ISO)")}</div>` : '<p class="muted small">เพิ่มผู้ใช้ใหม่แล้วจึงกำหนดสิทธิ์โฟลเดอร์/อินเทอร์เน็ต/โปรแกรม และอีเมล ที่หน้าของผู้ใช้</p>'}`,
+      body: `<div class="itua-grid">${fields}${edit && picker ? employeePicker(picker) : ""}</div>${edit ? `<div class="itua-grid">${reasonField("ต้องระบุทุกครั้งที่แก้ข้อมูลผู้ใช้ (บันทึกสำหรับ ISO)")}</div>` : '<p class="muted small">เพิ่มผู้ใช้ใหม่แล้วจึงกำหนดสิทธิ์โฟลเดอร์/อินเทอร์เน็ต/โปรแกรม และอีเมล ที่หน้าของผู้ใช้</p>'}`,
     });
   }
   // เปลี่ยนสถานะ: remaining = model.holdingsOf(detail) (สิทธิ์ที่ยังถืออยู่ ใช้เตือนเมื่อเปลี่ยนเป็นลาออก)
@@ -350,7 +396,7 @@
     TITLE, head, page, pageShell, tabs, messageBox, errorCard, purgeRow, versionTag, devNotice, statusPill, levelPill,
     toolbar, userTable, listPanel, matrixTable,
     userBody, foldersSection, emailsSection, historySection, acknowledgementsSection,
-    formShell, userForm, statusForm, grantsForm, emailAddForm, emailCloseForm, catalogPage, catalogForm,
+    formShell, userForm, employeeOptionsHtml, suggestionHtml, statusForm, grantsForm, emailAddForm, emailCloseForm, catalogPage, catalogForm,
     printSheet,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

@@ -4301,6 +4301,13 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .itua-form :is(input, select, textarea), #itua-form-message { scroll-margin-top: 130px; }
 .itua-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0 16px; }
 .itua-grid .itua-wide { grid-column: 1 / -1; }
+/* ผูกบัญชีพนักงาน (itua 1.02): ป้าย "ยังไม่ผูกบัญชี" ในตาราง/หน้าต่อคน + ช่องเลือกพนักงานในฟอร์มแก้ไข */
+.badge.itua-unlinked { color: var(--warning-ink); background: var(--warning-soft); border: 1px solid var(--warning); white-space: nowrap; }
+.itua-emp-line { white-space: nowrap; }
+.itua-emp-picker .select, .itua-emp-picker .input { width: 100%; max-width: 560px; }
+.itua-emp-picker .input { margin-bottom: 6px; }
+.itua-emp-actions { margin: 6px 0 0; }
+.itua-emp-suggest { margin: 8px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .itua-group { margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-md); min-width: 0; }
 .itua-group legend { padding: 0 6px; font-weight: 700; }
 .itua-grant-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, 220px); align-items: center; gap: 6px 14px; margin-bottom: 10px; }
