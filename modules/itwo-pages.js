@@ -1,7 +1,7 @@
 // ใบสั่งงาน IT (IT01-FM06) — HTML ของหน้าต่าง ๆ เป็นสตริงล้วน ไม่มี DOM/Supabase (เทสต์ที่ scripts/tests/itwo-pages.test.mjs)
 // การเชื่อมต่อ (เรียก RPC ผูกปุ่ม กล่องยืนยัน) อยู่ที่ modules/module-itwo.js · ข้อมูลล้วน/กติกาอยู่ที่ modules/itwo-model.js
 //
-// หน้าตาใช้คอมโพเนนต์เดิมของ Pilot: หัวโมดูล .request-module-header (data-module="it") · แท็บ .view-tabs · ตาราง .register-table
+// หน้าตาใช้คอมโพเนนต์เดิมของ Pilot: หัวโมดูล .request-module-header (data-module = PALETTE ของโมดูลนี้) · แท็บ .view-tabs · ตาราง .register-table
 // (ผ่าน registerTableHtml ของ app.js ซึ่งมีเรียงคอลัมน์และการ์ดบนมือถือในตัว) · ไทม์ไลน์ .timeline · .definition-grid · ฟอร์มทีละขั้นของ MNP_FORM_STEPS
 // ไฟล์นี้โหลดก่อน app.js: helper ของ app.js (registerTableHtml ฯลฯ) อ้างตอนวาดหน้าเท่านั้น ในเทสต์ Node ถอยไปใช้ตัวสำรองที่เรียบกว่า
 (function (root) {
@@ -10,8 +10,8 @@
   const model = root.MNP_ITWO_MODEL;
   const esc = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
   const iconOf = (name) => root.MNP_UI_ICONS?.icon(name) ?? "";
-  const REQUIRED = '<span class="field-required">(จำเป็น)</span>';
-  const PALETTE = "it";
+  const REQUIRED = '<span class="field-required office-required"><span aria-hidden="true">*จำเป็น</span><span class="sr-only">(จำเป็น)</span></span>';
+  const PALETTE = "itwo";
 
   /* ---------- ตัวช่วยร่วม ---------- */
   // ตารางรายการ: ใช้ registerTableHtml ของ app.js ถ้ามี (เรียงคอลัมน์ + การ์ดมือถือ) ไม่มี (เทสต์) ใช้ตารางเรียบ ๆ ชุด class เดียวกัน

@@ -10,7 +10,7 @@
   const model = root.MNP_ITRP_MODEL;
   const itrpPages = () => root.MNP_ITRP_PAGES; // เรียกตอนวาดหน้า (ไฟล์นี้โหลดหลัง itrp-pages.js แต่เทสต์อาจโหลดทีหลัง)
   const esc = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
-  const REQUIRED = '<span class="field-required">(จำเป็น)</span>';
+  const REQUIRED = '<span class="field-required office-required"><span aria-hidden="true">*จำเป็น</span><span class="sr-only">(จำเป็น)</span></span>';
   const FORM_CODE = "IT01-FM02";
   const PRINT_TITLE = "ประวัติการซ่อมเครื่องคอมพิวเตอร์";
   const PRINT_SUBTITLE = "(Computer's Repair Record)";

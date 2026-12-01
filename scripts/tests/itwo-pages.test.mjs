@@ -155,7 +155,7 @@ test("the order form has the FM06 fields in order: two request types (no system 
   assert.match(html, /name="attachment_flag" value="no" checked/, "'ไม่มี' is the default");
   assert.match(html, /id="itwo-attachment-note-field" hidden/, "the note field starts hidden");
   assert.match(html, /id="itwo-misc-field" hidden/, "the misc text starts hidden");
-  assert.match(html, /<label for="itwo-misc-detail">ระบุว่างานอะไร <span class="field-required">\(จำเป็น\)<\/span><\/label><input class="input" id="itwo-misc-detail" name="misc_detail" maxlength="200"/);
+  assert.match(html, /<label for="itwo-misc-detail">ระบุว่างานอะไร <span class="field-required office-required"><span aria-hidden="true">\*จำเป็น<\/span><span class="sr-only">\(จำเป็น\)<\/span><\/span><\/label><input class="input" id="itwo-misc-detail" name="misc_detail" maxlength="200"/);
   // ช่องไฟล์: ซ่อนไว้จนเลือกเอกสารแนบ = "มี" · หลายไฟล์ · ชนิดที่ฐานข้อมูลรับ · ใช้ปุ่ม/ตัวอย่างไฟล์ที่เลือกของ Pilot (attachment-image/preview)
   assert.match(html, /id="itwo-files-field" hidden/);
   assert.match(html, /<input class="file-pick-input" id="itwo-files" name="itwo-files" type="file" multiple data-attachment-limit="per-file" accept="image\/\*,\.jpg,[^"]*\.docx[^"]*"/);

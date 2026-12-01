@@ -10,8 +10,8 @@
   const model = root.MNP_ITAR_MODEL;
   const esc = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
   const iconOf = (name) => root.MNP_UI_ICONS?.icon(name) ?? "";
-  const REQUIRED = '<span class="field-required">(จำเป็น)</span>';
-  const PALETTE = "it";
+  const REQUIRED = '<span class="field-required office-required"><span aria-hidden="true">*จำเป็น</span><span class="sr-only">(จำเป็น)</span></span>';
+  const PALETTE = "itar";
   const TITLE = "ใบขอสิทธิ์ IT";
   const FORM_TITLE = "ใบขอสิทธิ์ IT";
 
