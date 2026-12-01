@@ -4520,8 +4520,26 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     if (!mdrRows) {
       mdrRows = [];
       for (const test of globalThis.MNP_HARNESS_MDR_SEED ?? []) mdrAdd(test);
+      // ไฟล์กราฟ F2 ในโฟลเดอร์ตัวอย่าง: แนบกับผลที่ตรงกันด้วยกติกาเดียวกับ app_lab_mdr_attach_curves
+      for (const item of globalThis.MNP_HARNESS_MDR_CURVES ?? []) mdrAttachOne(item);
     }
     return mdrRows;
+  }
+  // แนบกราฟหนึ่งรายการ (ตรงกับ SQL: หาแถว F2 จากชื่อ + วันที่ + ID · มากกว่าหนึ่ง = ambiguous · มีกราฟแล้ว = already · สั้นกว่า Settime × 60 − 5 จุด = short
+  // |10 × max(กราฟตั้งแต่จุดต่ำสุดครั้งแรก) − MH| > 0.5 = mismatch · ไม่เขียนทับกราฟเดิม) คืนผลของรายการ
+  function mdrAttachOne(item) {
+    const matches = mdrRows.filter((row) => row.part === "F2" && row.name === item.name.trim() && row.test_date === item.test_date && row.machine_id === item.machine_id);
+    if (matches.length === 0) return "no_result";
+    if (matches.length > 1) return "ambiguous";
+    const [row] = matches;
+    let first = 0;
+    item.curve.forEach((value, at) => { if (value < item.curve[first]) first = at; });
+    const peak = item.curve.slice(first).reduce((best, value) => Math.max(best, value), -Infinity);
+    if (Array.isArray(row.curve)) return "already";
+    if (item.curve.length < row.set_minutes * 60 - 5) return "short";
+    if (Math.abs(10 * peak - row.mh) > 0.5) return "mismatch";
+    row.curve = clone(item.curve);
+    return "attached";
   }
   const MDR_RPC = {
     app_lab_mdr_upload({ p_tests }) {
@@ -4577,6 +4595,30 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       const curves = rows.filter((row) => kept.includes(row.test_date)).sort(order).slice(-1000)
         .map((row) => ({ id: row.id, test_date: row.test_date, curve: step === 1 ? row.curve : row.curve.filter((_, index) => index % step === 0) }));
       return { step, from: kept[0] ?? null, to: kept.at(-1) ?? null, truncated: kept.length < dates.length, curves };
+    },
+    // แนบกราฟของ F2 กับผลที่มีอยู่ (20270119010000_lab_mdr_attach_curves.sql): โครงสร้างผิด = ปฏิเสธทั้งชุด (details = ลำดับรายการ) นอกนั้นได้ผลต่อรายการ
+    // ผลต่อรายการคำนวณที่ mdrAttachOne
+    app_lab_mdr_attach_curves({ p_curves }) {
+      mdrTests();
+      if (!Array.isArray(p_curves) || p_curves.length < 1 || p_curves.length > 25) fail("LAB_MDR_INVALID_PAYLOAD");
+      const tomorrow = new Date(Date.now() + 24 * 3600 * 1000).toISOString().slice(0, 10);
+      p_curves.forEach((item, index) => {
+        const date = String(item?.test_date ?? "");
+        const valid = item !== null && typeof item === "object" && !Array.isArray(item)
+          && typeof item.name === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,38}F2$/.test(item.name.trim())
+          && /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(`${date}T00:00:00Z`)) && date >= "2000-01-01" && date <= tomorrow
+          && typeof item.machine_id === "string" && /^[A-Za-z0-9]{1,12}$/.test(item.machine_id)
+          && Array.isArray(item.curve) && item.curve.length >= 10 && item.curve.length <= 7201
+          && item.curve.every((value) => typeof value === "number" && value >= -100 && value <= 100000);
+        if (!valid) throw Object.assign(new Error("LAB_MDR_INVALID_CURVE"), { code: "LAB_MDR_INVALID_CURVE", details: String(index + 1) });
+      });
+      const counts = { attached: 0, already: 0, no_result: 0, ambiguous: 0, short: 0, mismatch: 0 };
+      const items = p_curves.map((item, index) => {
+        const outcome = mdrAttachOne(item);
+        counts[outcome] += 1;
+        return { index: index + 1, outcome };
+      });
+      return { received: p_curves.length, ...counts, items };
     },
   };
 

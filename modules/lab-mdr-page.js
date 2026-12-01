@@ -3,9 +3,11 @@
 //
 // สิทธิ์จริงอยู่ที่ RPC: app_lab_mdr_feed และ app_lab_mdr_curves ตรวจ private.can_access_lab ทุกครั้ง · app_lab_mdr_upload ตรวจ
 // private.can_write_lab (admin และบัญชี lab-only อัปโหลดได้ · ID ในรายชื่อ private.lab_access_employee_nos ดูได้อย่างเดียว)
+// ไฟล์กราฟของ F2 (`<ชื่อ>$<ID>.ini` ไม่มีหัวไฟล์) เลือกพร้อมไฟล์ผลได้ในครั้งเดียว: ส่งไฟล์ผลก่อน แล้วแนบกราฟกับผลที่มีอยู่ด้วย app_lab_mdr_attach_curves
+// (20270119010000 · ถ้าฐานข้อมูลยังไม่มีฟังก์ชันนี้ ไฟล์ผลยังบันทึกตามปกติและสรุปบอกว่ายังบันทึกกราฟไม่ได้)
 // ไม่มีรีเฟรชอัตโนมัติ: ข้อมูลเปลี่ยนเมื่อมีคนอัปโหลดเท่านั้น หน้านี้อ่านใหม่หลังอัปโหลดของตัวเองและทุกครั้งที่เปิดหน้า
 // เปลี่ยนสูตร = อ่านใหม่แล้ววาดเฉพาะเนื้อหา และแก้ URL ด้วย replaceState (ผลการอัปโหลดที่แสดงอยู่ไม่หาย)
-// เปลี่ยนช่วงวันของกราฟแรงบิด = อ่านเฉพาะกราฟ (app_lab_mdr_curves; วันเดียวของ feed ไม่ต้องอ่านซ้ำ) URL มี date= เมื่อแสดงวันเดียวที่ไม่ใช่วันล่าสุด
+// เปลี่ยนช่วงวันของกราฟแรงบิด = อ่านเฉพาะกราฟ (app_lab_mdr_curves; วันเดียวของ feed ไม่ต้องอ่านซ้ำ) URL มี date= เมื่อแสดงวันเดียวที่ต่างจากช่วงเริ่มต้น (F1 = วันล่าสุด · F2 = ทุกวัน)
 // ไฟล์นี้โหลดก่อน app.js — เรียก helper ของ app.js (state, sb, app, shell, bindShell, loadingShell, closePopup, friendlyError) เฉพาะตอนเปิดหน้า/ผู้ใช้กด
 (function registerLabMdrPage() {
   const model = window.MNP_LAB_MDR;
@@ -92,7 +94,7 @@
       zoomOwner = owner;
       trendZoom = { kind: "latest" };
       trendCondition = null;
-      curveZoom = route.date ? views.curveZoomFor(model.groupByDate(data.tests), route.date) : { kind: "latest" };
+      curveZoom = route.date ? views.curveZoomFor(model.groupByDate(data.tests), route.date) : views.curveDefaultZoom(route.part);
     }
     body.innerHTML = route.formula ? views.formulaBody(route, data, trendZoom, curveZoom, trendCondition) : views.overview(route.part, data.formulas, { canUpload: state.employee?.labWrite !== false });
     if (route.formula) bindFormula();
@@ -289,7 +291,7 @@
     };
   }
 
-  // กราฟแรงบิด (F1) + แถบช่วงวันของตัวเอง: วันล่าสุดวันเดียวเริ่มต้น (กราฟจาก feed ไม่ต้องอ่านซ้ำ) ช่วงอื่นอ่านจาก app_lab_mdr_curves แล้วจำไว้ในหน้า
+  // กราฟแรงบิด (F1 และ F2) + แถบช่วงวันของตัวเอง: วันล่าสุดวันเดียวเริ่มต้น (กราฟจาก feed ไม่ต้องอ่านซ้ำ) ช่วงอื่นอ่านจาก app_lab_mdr_curves แล้วจำไว้ในหน้า
   // หนึ่งวัน = สีและปุ่มเส้นต่อครั้ง ป้าย t90 ต่อครั้ง · หลายวัน = สีและปุ่มเส้นต่อวัน ป้าย t90 เฉลี่ยต่อวัน (views.curveView)
   // onDrawn(dates) = วันที่วาดอยู่จริงหลังอ่านกราฟ (ป้าย "ในกราฟแรงบิด" ของตาราง)
   function bindChart(plot, days, refreshTable, onDrawn) {
@@ -322,9 +324,10 @@
     const stale = () => self !== current || self.mine !== version;
     const datesNow = () => views.curveRangeDates(days, resolve(curveZoom));
 
-    // ลิงก์ของหน้า: วันเดียวที่ไม่ใช่ "วันล่าสุด" = date=วันนั้น นอกนั้นไม่มี date (ช่วงหลายวันไม่อยู่ใน URL)
+    // ลิงก์ของหน้า: วันเดียวที่ต่างจากช่วงเริ่มต้นของชุด (F1 = วันล่าสุด · F2 = ทุกวัน) = date=วันนั้น นอกนั้นไม่มี date (ช่วงหลายวันไม่อยู่ใน URL)
+    // F2 ที่เลือกวันล่าสุดวันเดียวจึงมี date= (เปิดลิงก์แล้วได้วันนั้น ไม่ใช่ทุกวัน)
     function syncUrl(dates) {
-      const date = dates.length === 1 && curveZoom.kind !== "latest" ? dates[0] : "";
+      const date = dates.length === 1 && curveZoom.kind !== views.curveDefaultZoom(route.part).kind ? dates[0] : "";
       lastRoute = { ...route, date };
       const next = model.routeUrl(lastRoute);
       if (location.hash !== next) history.replaceState(history.state, "", next);
@@ -348,7 +351,7 @@
       const dates = datesNow();
       if (when) when.textContent = views.curveWhen(dates);
       legend?.setAttribute("aria-label", views.legendLabel(dates));
-      plot.setAttribute("aria-label", views.plotLabel(dates));
+      plot.setAttribute("aria-label", views.plotLabel(dates, route.part));
       if (!dates.length) return;
       const key = `${dates[0]}|${dates.at(-1)}`;
       // นับคำขอก่อนเทียบกับช่วงที่วาดอยู่: กลับมาที่ช่วงเดิมระหว่างรออ่านช่วงอื่น = ยกเลิกคำขอนั้น (ผลที่มาทีหลังไม่วาดทับ)
@@ -391,7 +394,7 @@
       onDrawn([...new Set(view.series.map((item) => item.day))]);
       shownNote = entry.truncated
         ? `กราฟแสดงได้ไม่เกิน 1,000 ครั้ง — แสดงเฉพาะ ${model.formatDate(entry.from)} ถึง ${model.formatDate(entry.to)}`
-        : view.series.length ? "" : "ไม่มีกราฟแรงบิดในช่วงวันที่เลือก";
+        : views.curveNote(days, dates, view.series.length, route.part, { canUpload: state.employee?.labWrite !== false });
       if (note) note.textContent = shownNote;
       hide();
       width = 0;
@@ -404,7 +407,7 @@
       width = next;
       plot.classList.toggle("is-multi", view.multi);
       if (!view.series.length) { plot.innerHTML = ""; geometry = null; return; }
-      const chart = views.chartSvg(view.series, width);
+      const chart = views.chartSvg(view.series, width, route.part);
       geometry = chart.geometry;
       plot.innerHTML = chart.svg;
       applyVisibility();
@@ -540,40 +543,52 @@
   async function readFiles(files) {
     return Promise.all(files.map(async (file) => {
       const readable = /\.ini$/i.test(file.name) && file.size <= model.MAX_FILE_BYTES;
-      return { name: file.webkitRelativePath || file.name, size: file.size, text: readable ? await file.text() : null };
+      // modified = วันที่แก้ไขไฟล์ (ไฟล์กราฟ F2 ที่ไม่ได้อยู่ในโฟลเดอร์ชื่อวันที่ใช้วันนี้เป็นวันทดสอบ)
+      return { name: file.webkitRelativePath || file.name, size: file.size, modified: file.lastModified, text: readable ? await file.text() : null };
     }));
   }
 
-  // ส่งทีละชุดแยกตามชุดทดสอบ (นับเพิ่มใหม่ต่อชุดได้ตรง) · รายการที่ฐานข้อมูลปฏิเสธถูกย้ายไป "ข้าม" แล้วส่งชุดนั้นใหม่โดยไม่มีมัน
+  // ฐานข้อมูลยังไม่มีฟังก์ชัน (หน้าเว็บขึ้นก่อน migration): PostgREST ตอบ PGRST202 หรือ Postgres 42883
+  const isMissingRpc = (error) => error?.code === "PGRST202" || error?.code === "42883" || /could not find the function/i.test(String(error?.message ?? ""));
+  // ฐานข้อมูลปฏิเสธรายการที่ details = ลำดับ (นับจาก 1) ในชุด: ย้ายไฟล์นั้นไป "ข้าม" แล้วส่งชุดนั้นใหม่โดยไม่มีมัน
+  const rejectedIndex = (error, code, size) => (new RegExp(code).test(String(error?.message ?? "")) && Number(error.details) >= 1 && Number(error.details) <= size ? Number(error.details) - 1 : -1);
+
+  // ส่งไฟล์ผลทีละชุดแยกตามชุดทดสอบ (นับเพิ่มใหม่ต่อชุดได้ตรง) แล้วส่งไฟล์กราฟ F2 ทีละชุดเข้า app_lab_mdr_attach_curves (หลังไฟล์ผล: กราฟแนบกับผลที่มีอยู่)
+  // รายการที่ฐานข้อมูลปฏิเสธถูกย้ายไป "ข้าม" แล้วส่งชุดนั้นใหม่โดยไม่มีมัน
   async function upload(files, mine, denied, button) {
     const result = document.querySelector("#mdr-result");
     button.disabled = true;
     result.hidden = false;
     result.innerHTML = views.uploadProgress(0, files.length);
-    const summary = { added: { F1: 0, F2: 0 }, duplicates: 0, skipped: [], failed: null };
+    const summary = { added: { F1: 0, F2: 0 }, duplicates: 0, skipped: [], failed: null, curves: null };
     let done = 0;
+    let total = files.length;
     let accepted = [];
+    let curves = [];
     let skipped = [];
+    const progress = () => { if (mine === version) result.innerHTML = views.uploadProgress(done, total); };
     try {
       // อ่านไฟล์อยู่ในตัวจับ error ด้วย: อ่านจากไดรฟ์แชร์ไม่ได้ (เครือข่ายหลุด ไฟล์ถูกย้าย) ต้องบอกผู้ใช้ ไม่ค้างที่ "กำลังอัปโหลด"
-      ({ accepted, skipped } = model.classifyFiles(await readFiles(files)));
+      ({ accepted, skipped, curves } = model.classifyFiles(await readFiles(files)));
+      total = accepted.length + curves.length;
       for (const part of model.PARTS) {
         for (const batch of model.chunk(accepted.filter((item) => item.part === part.key))) {
           let pending = batch;
           while (pending.length) {
             if (mine !== version) return;
             const { data, error } = await sb.rpc("app_lab_mdr_upload", { p_tests: pending.map((item) => item.test) });
-            if (error && /LAB_MDR_INVALID_TEST/.test(String(error.message ?? "")) && Number(error.details) >= 1 && Number(error.details) <= pending.length) {
-              const bad = pending[Number(error.details) - 1];
-              skipped.push({ file: bad.file, reason: INVALID_TEST });
-              pending = pending.filter((item) => item !== bad);
+            const bad = rejectedIndex(error, "LAB_MDR_INVALID_TEST", pending.length);
+            if (bad >= 0) {
+              skipped.push({ file: pending[bad].file, reason: INVALID_TEST });
+              pending = pending.filter((_, index) => index !== bad);
+              total -= 1;
               continue;
             }
             if (error) throw error;
             summary.added[part.key] += Number(data?.inserted ?? 0);
             summary.duplicates += Number(data?.duplicates ?? 0);
             done += pending.length;
-            if (mine === version) result.innerHTML = views.uploadProgress(done, accepted.length);
+            progress();
             pending = [];
           }
         }
@@ -581,16 +596,58 @@
     } catch (error) {
       if (mine !== version) return;
       if (isDenied(error)) { denied(); return; }
-      summary.failed = accepted.length || skipped.length
+      summary.failed = accepted.length || skipped.length || curves.length
         ? `อัปโหลดไม่สำเร็จ ${accepted.length - done} ครั้ง: ${friendlyError(error)} — เลือกไฟล์ชุดเดิมอีกครั้งได้ ผลที่บันทึกแล้วจะไม่ซ้ำ`
         : `อ่านไฟล์ที่เลือกไม่สำเร็จ (${files.length} ไฟล์): ${friendlyError(error)} — ตรวจว่ายังเปิดโฟลเดอร์ได้ แล้วเลือกใหม่อีกครั้ง`;
     }
     if (mine !== version) return;
+    if (curves.length) {
+      summary.curves = { sent: curves.length, tally: model.newCurveTally(), unsupported: false, failed: null };
+      if (summary.failed) {
+        summary.curves.failed = `ยังไม่ได้แนบกราฟ ${curves.length} ไฟล์ เพราะอัปโหลดไฟล์ผลไม่สำเร็จ — เลือกไฟล์ชุดเดิมอีกครั้งได้`;
+      } else if (await attachCurves(curves, summary, skipped, () => { done += 1; progress(); }, mine, denied) === false) {
+        return;
+      }
+    }
     summary.skipped = model.groupSkipped(skipped);
     button.disabled = false;
     result.innerHTML = views.uploadResult(summary);
     result.querySelector("#mdr-result-close")?.addEventListener("click", () => { result.hidden = true; result.innerHTML = ""; });
-    if (summary.added.F1 + summary.added.F2 > 0 && lastRoute) await paint(lastRoute, mine, denied);
+    const attached = summary.curves?.tally.attached.length ?? 0;
+    if (summary.added.F1 + summary.added.F2 + attached > 0 && lastRoute) await paint(lastRoute, mine, denied);
+  }
+
+  // ไฟล์กราฟ F2 → app_lab_mdr_attach_curves ทีละชุด · ผลต่อไฟล์เก็บใน summary.curves.tally · คืน false เมื่อต้องหยุดทั้งหน้า (ออกจากหน้าแล้ว หรือไม่มีสิทธิ์)
+  // ไม่มีฟังก์ชันในฐานข้อมูล = บอกว่ายังบันทึกกราฟไม่ได้ (ไฟล์ผลที่ส่งไปแล้วไม่เสียหาย)
+  async function attachCurves(curves, summary, skipped, advance, mine, denied) {
+    const curveState = summary.curves;
+    try {
+      for (const batch of model.chunkCurves(curves)) {
+        let pending = batch;
+        while (pending.length) {
+          if (mine !== version) return false;
+          const { data, error } = await sb.rpc("app_lab_mdr_attach_curves", { p_curves: pending.map(model.curvePayload) });
+          if (error && isMissingRpc(error)) { curveState.unsupported = true; return true; }
+          const bad = rejectedIndex(error, "LAB_MDR_INVALID_CURVE", pending.length);
+          if (bad >= 0) {
+            skipped.push({ file: pending[bad].file, reason: INVALID_TEST });
+            pending = pending.filter((_, index) => index !== bad);
+            curveState.sent -= 1;
+            continue;
+          }
+          if (error) throw error;
+          model.tallyCurveOutcomes(curveState.tally, pending, data);
+          pending.forEach(advance);
+          pending = [];
+        }
+      }
+    } catch (error) {
+      if (mine !== version) return false;
+      if (isDenied(error)) { denied(); return false; }
+      const handled = Object.values(curveState.tally).reduce((sum, files) => sum + files.length, 0);
+      curveState.failed = `แนบกราฟไม่สำเร็จ ${curveState.sent - handled} ไฟล์: ${friendlyError(error)} — เลือกไฟล์ชุดเดิมอีกครั้งได้ กราฟที่แนบแล้วจะไม่ซ้ำ`;
+    }
+    return true;
   }
 
   window.MNP_LAB_MDR_PAGE = { open };
