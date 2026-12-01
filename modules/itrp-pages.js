@@ -515,7 +515,7 @@
     return `<li class="itrp-device-row" data-device-row>
         <div class="itrp-device-main">
           <span class="itrp-device-no" aria-hidden="true">${no}</span>
-          <input class="input itrp-device-code" name="device_code" list="itrp-device-codes" maxlength="${model.MAX_DEVICE_CODE}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="รหัสเครื่อง เช่น COM05" aria-label="รหัสเครื่อง แถวที่ ${no}" value="${esc(row.device_code)}">
+          <input class="input itrp-device-code" name="device_code" list="itrp-device-codes" data-focus maxlength="${model.MAX_DEVICE_CODE}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="${esc(model.DEVICE_CODE_PLACEHOLDER)}" aria-label="รหัสเครื่อง แถวที่ ${no}" value="${esc(row.device_code)}">
           <input class="input itrp-device-remark" name="device_remark" maxlength="${model.MAX_REMARK}" autocomplete="off" placeholder="ข้อเสนอแนะ (ไม่บังคับ)" aria-label="ข้อเสนอแนะ แถวที่ ${no}" value="${esc(row.remark)}">
           <button type="button" class="btn secondary small" data-device-remove aria-label="ลบแถวที่ ${no}">ลบ</button>
         </div>
@@ -527,17 +527,19 @@
         </details>
       </li>`;
   }
-  // ตัวเลือกรหัสเครื่องของ datalist (ฟอร์มส่งงาน / ฟอร์มลงประวัติย้อนหลัง) · เครื่องที่ยกเลิกการใช้งานแล้วมีหมายเหตุใน label · devices = ผลของ app_itrp_list_devices
+  // ตัวเลือกรหัสเครื่องของ datalist (ฟอร์มส่งงาน / ฟอร์มลงประวัติย้อนหลัง) · เครื่องที่ยกเลิกการใช้งานแล้วมีหมายเหตุใน label · devices = ผลของ app_itrp_device_suggestions (หรือ app_itrp_list_devices เมื่อฐานข้อมูลยังไม่มี)
   const codeOptions = (devices) => (Array.isArray(devices) ? devices : []).map((device) => `<option value="${esc(device.code)}" label="${esc(model.deviceOptionText(device))}"></option>`).join("");
-  // ตารางเครื่องที่ซ่อม: ต้องมีอย่างน้อย 1 เครื่อง หรือติ๊ก "งานนี้ไม่มีรหัสเครื่อง" (ติ๊กแล้วซ่อมตาราง ส่งรายการว่าง) · ช่องติ๊กอยู่ท้ายตารางเพื่อให้ช่องแรกที่โฟกัสเมื่อผิดคือรหัสเครื่องแถวแรก
+  // ตารางเครื่องที่ซ่อม: ต้องมีอย่างน้อย 1 เครื่อง หรือติ๊ก "งานนี้ไม่มีรหัสเครื่อง" (ติ๊กแล้วซ่อนตาราง ส่งรายการว่าง)
+  // ช่องติ๊กอยู่ใต้หัวข้อก่อนตาราง (เห็นทันทีบนมือถือ ไม่ต้องเลื่อนผ่านตาราง) · ช่องที่โฟกัสเมื่อผิดยังเป็นรหัสเครื่องแถวแรก (module-itrp.js สั่งโฟกัสเอง)
   const devicesEditor = (assetCode = "", requestedCodes = []) => `<div class="field itrp-devices" data-field="devices">
       <span class="field-label">เครื่อง / อุปกรณ์ที่ซ่อม ${REQUIRED}</span>
+      <small class="itrp-devices-help" id="itrp-devices-help">${esc(model.DEVICE_CODE_HELP)}</small>
+      <label class="itrp-choice itrp-no-device"><input type="checkbox" id="itrp-no-device" name="no_device"> <span>${esc(model.NO_DEVICE_LABEL)}</span></label>
       <div id="itrp-devices-wrap">
         <ul class="itrp-devices-list" id="itrp-devices-body">${model.initialDeviceRows(assetCode, requestedCodes).map((row, index) => deviceRow(index, row)).join("")}</ul>
         <datalist id="itrp-device-codes"></datalist>
-        <div class="itrp-parts-tools"><button type="button" class="btn secondary small" id="itrp-device-add">เพิ่มเครื่อง</button><small>ไม่เกิน ${model.MAX_DEVICES} เครื่อง · พิมพ์รหัสเองได้แม้ยังไม่มีในทะเบียน · ใช้เป็นประวัติการซ่อมของแต่ละเครื่อง</small></div>
+        <div class="itrp-parts-tools"><button type="button" class="btn secondary small" id="itrp-device-add">เพิ่มเครื่อง</button><small>ไม่เกิน ${model.MAX_DEVICES} เครื่อง · ใช้เป็นประวัติการซ่อมของแต่ละเครื่อง</small></div>
       </div>
-      <label class="itrp-choice itrp-no-device"><input type="checkbox" id="itrp-no-device" name="no_device"> <span>${esc(model.NO_DEVICE_LABEL)}</span></label>
     </div>`;
   const partsEditor = () => `<div class="field itrp-parts" data-field="parts">
       <span class="field-label">รายการอะไหล่ / วัสดุที่ใช้ (ถ้ามี)</span>

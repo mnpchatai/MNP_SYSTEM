@@ -41,6 +41,18 @@
   }
   // อ่านแบบไม่ทำให้หน้าล้ม (ตัวเลขบนแท็บ/การ์ดเป็นส่วนเสริม) ไม่สำเร็จ = null
   const attempt = (promise) => promise.then((value) => ({ value }), () => null);
+  // รายการแนะนำรหัสเครื่อง/อุปกรณ์ของช่องรหัส (datalist): app_itrp_device_suggestions รวมทะเบียนอุปกรณ์เต็ม + ทะเบียนอย่างย่อ + รหัสที่มีแต่ในประวัติ
+  // ฐานข้อมูลยังไม่มีฟังก์ชันนี้ (apply ไม่ทัน merge) = ใช้ app_itrp_list_devices เดิมแทนเงียบ ๆ · ผิดพลาดอย่างอื่น (สิทธิ์/เครือข่าย) = ไม่มีรายการ (null) ฟอร์มยังพิมพ์รหัสเองได้
+  async function loadDeviceSuggestions() {
+    try {
+      const list = await rpc("app_itrp_device_suggestions", {});
+      if (Array.isArray(list)) return list;
+    } catch (error) {
+      if (!model.isMissingFunction(error)) return null;
+    }
+    const legacy = await attempt(rpc("app_itrp_list_devices", {}));
+    return legacy && Array.isArray(legacy.value) ? legacy.value : null;
+  }
 
   // ข้อความข้อผิดพลาดภาษาไทยจาก RPC: ข้อความไทยของฐานข้อมูลส่งต่อตรง ๆ · ไม่ได้คำตอบ (เน็ตหลุด) = "ผลไม่แน่ชัด กรุณาตรวจรายการก่อนกดซ้ำ"
   // ข้อผิดพลาดที่ไม่ใช่ข้อความไทยของฐานข้อมูลส่งเข้า log ของ master (เหมือน friendlyError ของ app.js ที่ทำกับทุกที่)
@@ -686,10 +698,10 @@
     async function loadDeviceOptions() {
       if (deviceOptionsRequested) return;
       deviceOptionsRequested = true;
-      const result = await attempt(rpc("app_itrp_list_devices", {})); // ล้มเหลว (เช่น สิทธิ์/เครือข่าย) = ไม่มีรายการให้เลือก ฟอร์มยังใช้ได้
+      const suggestions = await loadDeviceSuggestions(); // ล้มเหลว (เช่น สิทธิ์/เครือข่าย) = ไม่มีรายการให้เลือก ฟอร์มยังใช้ได้
       const list = document.querySelector("#itrp-device-codes");
-      if (!result || !Array.isArray(result.value) || !list || list.isConnected === false) return;
-      list.innerHTML = pages.codeOptions(result.value);
+      if (!suggestions || !list || list.isConnected === false) return;
+      list.innerHTML = pages.codeOptions(suggestions);
     }
     function openComplete() {
       const card = document.querySelector("#itrp-complete-card");
@@ -1298,6 +1310,11 @@
     function openHistoryForm(options) { guardUnsaved(() => renderHistoryForm(options)); }
     function renderHistoryForm({ mode, entryId = null, values }) {
       showForm(historyPages.historyFormCard({ mode, values, deviceOptions: devices }));
+      // รายการแนะนำรหัสแบบเต็ม (รวมทะเบียนอุปกรณ์ทั้งหมด) ตามมาทีหลัง ไม่หน่วงการเปิดฟอร์ม · ฟอร์มปิดไปแล้ว/ออกจากหน้าแล้ว = ไม่เขียนทับ
+      loadDeviceSuggestions().then((suggestions) => {
+        const list = document.querySelector("#itrp-hist-code-list");
+        if (suggestions && list && list.isConnected !== false && stillHere()) list.innerHTML = pages.codeOptions(suggestions);
+      });
       const card = document.querySelector("#itrp-hist-form-card");
       const form = document.querySelector("#itrp-hist-form");
       const message = document.querySelector("#itrp-hist-form-message");
