@@ -128,9 +128,9 @@ select results_eq(
   'the changes are stored'
 );
 select is(
-  (select string_agg(code, ',' order by code collate "C") from public.machines
+  (select string_agg(code, ',' order by sort_order) from public.machines
      where department_id = (select id from dept_ids where label = 'zq1') and is_placeholder),
-  'ไม่มี,สร้างใหม่', 'turning on the repair flag adds the two placeholder machine options'
+  'สร้างใหม่,ไม่มี', 'turning on the repair flag adds the two placeholder machine options'
 );
 select is(
   (select count(*) from public.audit_logs where action = 'UPDATE_DEPARTMENT'
