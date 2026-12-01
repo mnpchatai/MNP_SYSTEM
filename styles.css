@@ -3980,6 +3980,10 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
   .lab-mdr .lab-step { width: 32px; }
   .lab-mdr .lab-range-btn { padding: 0 6px; font-size: var(--text-meta); }
   .lab-mdr-trend .lab-range-btn { padding: 0 3px; }
+  /* แถบเหนือกราฟ บรรทัดที่ 2 ของเส้น F2 (นาทีที่ 12:45 · แรงบิด 3,598.3 N.m · t90 5:13) วัดที่ 320px ต้องการ 292px แต่มีที่ 286px จึงตัด t90
+     ซ่อนคำว่า "แรงบิด" ด้วยสายตา (ยังอ่านออกเสียงได้ ค่ามีหน่วย N.m / dNm กำกับอยู่แล้ว) ได้ที่คืน = ความกว้างของคำ + ช่องไฟ 6px + ระยะหน้าค่า 4px · บรรทัด "เส้น N · แรงบิด min–max" ใช้กฎเดียวกัน */
+  .lab-mdr-strip .lab-mdr-narrow-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  .lab-mdr-strip .lab-mdr-narrow-label + b { margin-left: 0; }
 }
 
 /* ---------- ใบสั่งงาน IT (itwo) + ใบแจ้งซ่อม (itrp): ปรับตามความกว้างจอ/การซูม ----------

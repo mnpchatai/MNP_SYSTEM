@@ -666,6 +666,8 @@
 
   // โทรศัพท์: แถบเหนือกราฟ (ความสูงคงที่ ไม่ลอยทับเส้น) แสดงเส้นที่ชี้ ไม่มีเส้นที่ชี้ = คำแนะนำสั้น ๆ · ไม่แสดงรายการ t90 ของทุกครั้ง (สูงเกินแถบ)
   const STRIP_HINT = "แตะหรือชี้ที่เส้นเพื่อดูว่าเป็นครั้งไหน";
+  // "แรงบิด" ของแถบ: จอแคบกว่า 340px (320px) ซ่อนด้วย CSS (ยังอ่านออกเสียงได้) เพราะค่ามีหน่วย N.m / dNm กำกับอยู่แล้ว และบรรทัดที่ 2 ของเส้น F2 ไม่พอที่
+  const TORQUE_LABEL = `<span class="lab-mdr-narrow-label">แรงบิด</span>`;
   // เส้นที่ชี้ = สองบรรทัดเสมอ: ① สีเส้น · ID · วันที่ (หลายวันเท่านั้น) · เวลาทดสอบ ② เวลาที่ชี้ · แรงบิดพร้อมหน่วย · t90 (ถ้ามี)
   // "(นาที:วินาที)" ของเวลาที่ชี้อยู่ใน .lab-mdr-unit: จอแคบมากซ่อนด้วย CSS (ยังอ่านออกเสียงได้) คำอธิบายเต็มอยู่ที่ title ของแถว
   function stripHtml(pick, partKey = "F1", { multi = false } = {}) {
@@ -677,7 +679,7 @@
     const first = `<span class="lab-mdr-strip-line"><span class="lab-mdr-tip-row" style="--line-color:${item.color}"><span class="lab-mdr-swatch" aria-hidden="true"></span>ID ${esc(item.machineId)}</span>${when ? `<span class="lab-tip-when">${when}</span>` : ""}</span>`;
     const second = `<span class="lab-mdr-strip-line">`
       + row(`นาทีที่<span class="lab-mdr-unit"> (นาที:วินาที)</span>`, esc(model.formatClock(pick.second)), "เวลา (นาที:วินาที) นับจากเริ่มทดสอบ")
-      + row("แรงบิด", `${esc(model.formatTorque(pick.torque, partKey, partKey === "F2" ? 1 : 0))}${unit ? ` ${esc(unit)}` : ""}`)
+      + row(TORQUE_LABEL, `${esc(model.formatTorque(pick.torque, partKey, partKey === "F2" ? 1 : 0))}${unit ? ` ${esc(unit)}` : ""}`)
       + (Number.isFinite(item.t90) ? row("t90", esc(model.formatClock(item.t90)), "t90 (นาที:วินาที)") : "")
       + `</span>`;
     return first + second;
@@ -697,7 +699,7 @@
         const text = model.formatTorque(low, partKey, extra) === model.formatTorque(high, partKey, extra)
           ? model.formatTorque(low, partKey, extra)
           : `${model.formatTorque(low, partKey, extra)}–${model.formatTorque(high, partKey, extra)}`;
-        return row("แรงบิด", `${esc(text)}${unit ? ` ${esc(unit)}` : ""}`);
+        return row(TORQUE_LABEL, `${esc(text)}${unit ? ` ${esc(unit)}` : ""}`);
       })()
       : `<span class="lab-mdr-tip-row">ไม่มีเส้นถึงนาทีนี้</span>`;
     return `<span class="lab-mdr-strip-line">${row(`นาทีที่<span class="lab-mdr-unit"> (นาที:วินาที)</span>`, esc(model.formatClock(second)), "เวลา (นาที:วินาที) นับจากเริ่มทดสอบ")}</span>`

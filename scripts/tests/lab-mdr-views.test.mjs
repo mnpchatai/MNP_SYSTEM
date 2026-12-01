@@ -718,7 +718,13 @@ test("phone: styles.css keeps the phone rules inside max-width 640px and uses no
   // under 375px the step/zoom buttons narrow to 36px (still 40px tall) so the range switch and the four buttons share one row at 360px
   assert.match(css, /@media \(max-width: 374px\) \{\n  \.lab-mdr \.lab-step \{ width: 36px; \}\n\}/);
   // under 340px (320px): the range switch (124 / 127 px wide) did not fit the 112 px left of the buttons: buttons 32 px wide (4 × 32 + 3 × 2 = 134 px, 16 px less), tighter switch padding, 13px text
-  assert.match(css, /@media \(max-width: 339px\) \{\n  \.lab-mdr \.lab-step \{ width: 32px; \}\n  \.lab-mdr \.lab-range-btn \{ padding: 0 6px; font-size: var\(--text-meta\); \}\n  \.lab-mdr-trend \.lab-range-btn \{ padding: 0 3px; \}\n\}/);
+  assert.match(css, /@media \(max-width: 339px\) \{\n  \.lab-mdr \.lab-step \{ width: 32px; \}\n  \.lab-mdr \.lab-range-btn \{ padding: 0 6px; font-size: var\(--text-meta\); \}\n  \.lab-mdr-trend \.lab-range-btn \{ padding: 0 3px; \}\n/);
+  // and the strip's "แรงบิด" label is hidden by eye there (still read aloud): line 2 of an F2 pick needed 292 px of 286 px
+  const narrow = css.slice(css.indexOf("@media (max-width: 339px)"), css.indexOf("\n}\n", css.indexOf("@media (max-width: 339px)")));
+  assert.match(narrow, /\.lab-mdr-strip \.lab-mdr-narrow-label \{ position: absolute;[^}]*clip: rect\(0, 0, 0, 0\)/, "hidden by eye, still read aloud");
+  assert.match(narrow, /\.lab-mdr-narrow-label \+ b \{ margin-left: 0; \}/, "the value does not keep the gap that followed the label");
+  assert.equal(count(views.stripHtml({ item: { id: "1", day: "2026-11-02", color: "#4ea8ff", machineId: "1", time: "08:00", t90: 313 }, second: 765, torque: 3598.3 }, "F2"), /<span class="lab-mdr-narrow-label">แรงบิด<\/span><b>/g), 1, "the pick line carries the hideable label");
+  assert.equal(count(views.stripCursorHtml([{ id: "1", day: "2026-11-02", color: "#4ea8ff", machineId: "1", time: "08:00", t90: null, step: 1, curve: [1, 2, 3, 4] }], 2, "F2"), /<span class="lab-mdr-narrow-label">แรงบิด<\/span><b>/g), 1, "so does the keyboard line");
   assert.ok(css.indexOf("@media (max-width: 339px)") > css.indexOf("@media (max-width: 374px)"), "later than the 374px rule: wins at equal specificity");
   assert.equal((css.match(/ป้ายของเส้นที่ชี้: แถบความสูงคงที่/g) ?? []).length, 0, "the duplicated strip comment is gone");
   assert.match(block, /\.lab-mdr-key, \.lab-mdr-keys-toggle \{[^}]*min-height: 40px/);
