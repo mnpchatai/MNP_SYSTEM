@@ -9,6 +9,12 @@
 //   plans = ลำดับที่จัดไว้ งานด่วน ล็อกตำแหน่ง และ "เริ่มได้ไม่ก่อน" ต่องาน · queues = งานที่ยังไม่เริ่มของแต่ละแผนกตามลำดับที่ใช้จริง (private.gantt_queue): ฐานข้อมูลเป็นที่เดียวที่ตัดสินคิวที่รอทำ
 //   ทั้งสองเป็น null ได้ (ฐานข้อมูลก่อน migration / ยังโหลดไม่เสร็จ) = ลำดับตามกำหนดส่งแบบเฟส 1 · เครื่องนี้ไม่เก็บอะไร คำนวณใหม่ทุกครั้งที่วาด
 //   งานที่พักไว้ (hold) ไม่อยู่ในคิวตั้งแต่เฟส 2 (กติกาเจ้าของ 2026-12-01): วาดตามเวลาที่พร้อม ไม่ดันงานข้างหลัง
+// เฟส 3 (กลุ่มเครื่อง · RPC app_gantt_capacity ของ 20270115010000 · กติกาเจ้าของ 2026-12-01): input.capacity = app_gantt_capacity() หรือ null
+//   แผนกที่มีกลุ่มเครื่องที่เปิดใช้: แต่ละกลุ่มเป็น "ช่องทาง" (lane) ที่มีเครื่องเหมือนกัน N ตัว ทำได้พร้อมกัน N งาน (งานหนึ่งอยู่บนเครื่องเดียวตั้งแต่เริ่มจนเสร็จ ไม่แบ่ง)
+//   งาน → กลุ่ม: กลุ่มที่ตั้งให้งานนี้ (plans[].machineGroupId) → กลุ่มตั้งต้นของชิ้น (capacity.items) → ไม่มี = ช่องทาง "ยังไม่ระบุกลุ่มเครื่อง" 1 เครื่อง
+//   OT ของกลุ่ม (capacity.overtime) เพิ่มเวลาทำงานให้ทุกเครื่องในกลุ่ม (ดู modules/working-time.js) · ลำดับความสำคัญยังเป็นคิวของแผนก (queues / ทางสำรอง) เหมือนเฟส 2
+//   แผนกที่ไม่มีกลุ่มที่เปิดใช้ (หรือ capacity เป็น null) = ช่องทางเสมือน "ทั้งแผนก" 1 เครื่อง ไม่มี OT = ผลเท่าเฟส 2 ทุกประการ (มีเทสต์เทียบ)
+//   capacityLoad(result, input) = ภาระเทียบกำลังการผลิตต่อช่องทางต่อสัปดาห์ + คอขวด (มุมมอง "กำลังการผลิต")
 // โหลดหลัง modules/working-time.js และ modules/cost-rules.js · เทสต์ด้วย node --test (scripts/tests/production-schedule.test.mjs)
 (function (root) {
   const isNode = typeof module !== "undefined" && module.exports;
@@ -16,7 +22,7 @@
   const workingTime = isNode ? require("./working-time.js") : root.MNP_WORKING_TIME;
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const costRules = isNode ? require("./cost-rules.js") : root.MNP_COST_RULES;
-  const { HOUR_MS, HOURS_PER_DAY, holidaySetOf, nextWorkingInstant, addWorkingHours } = workingTime;
+  const { HOUR_MS, HOURS_PER_DAY, holidaySetOf, nextWorkingInstant, addWorkingHours, workingHoursBetween } = workingTime;
   const DAY_MS = 24 * HOUR_MS;
   const BANGKOK_OFFSET_MS = 7 * HOUR_MS;
 
@@ -126,6 +132,58 @@
     return out;
   }
   const NO_PLAN = Object.freeze({ rank: null, urgent: false, locked: false, startNotBefore: null });
+
+  // ---------- เฟส 3: กลุ่มเครื่อง (app_gantt_capacity) ----------
+  const LANE_ALL_NAME = "ทั้งแผนก"; // แผนกที่ไม่มีกลุ่มเครื่อง: คิวเดียวแบบเฟส 2
+  const LANE_NONE_NAME = "ยังไม่ระบุกลุ่มเครื่อง"; // งานที่ไม่มีกลุ่มในแผนกที่มีกลุ่มแล้ว: 1 เครื่อง
+  const MAX_GROUP_UNITS = 200;
+  // capacity = app_gantt_capacity() { groups, items, overtime } · plan = แถวแผน (machineGroupId ของงาน) → ตารางค้นหา
+  //   groups: เฉพาะที่เปิดใช้ (active ไม่ใช่ false) ของแผนกที่มีคิว · units = จำนวนเต็ม 1–200 (ผิด = 1) · เรียง sort (ไม่มี = ท้าย) → ชื่อ → id
+  //   items / overtime / machineGroupId ที่ชี้กลุ่มที่ปิดใช้ / ไม่รู้จัก / คนละแผนก ถูกข้าม (งานนั้นไปตามลำดับถัดไป)
+  function capacityIndex(capacity, plan) {
+    const groupsByDept = new Map();
+    const groupById = new Map();
+    const itemGroups = new Map(); // "แผนก\nรหัสชิ้น" → groupId
+    const overtime = new Map(); // groupId → Map วันที่ → ชั่วโมง
+    const overrides = new Map(); // jobId → groupId
+    // กลุ่มที่เปิดใช้ของแผนกนั้น · ไม่ใช่ = null
+    const groupOf = (dept, id) => {
+      const group = id === null || id === undefined ? null : groupById.get(String(id)) ?? null;
+      return group && group.dept === dept ? group : null;
+    };
+    const out = { groupsByDept, groupById, itemGroups, overtime, overrides, groupOf };
+    if (!capacity || typeof capacity !== "object") return out;
+    for (const row of arrayOf(capacity.groups)) {
+      if (!row || typeof row !== "object" || row.active === false || !QUEUE_DEPTS.includes(row.dept)) continue;
+      const id = row.id === null || row.id === undefined ? "" : String(row.id);
+      if (!id || groupById.has(id)) continue;
+      const units = Math.floor(Number(row.units));
+      const sort = row.sort === null || row.sort === undefined || row.sort === "" || !Number.isFinite(Number(row.sort)) ? null : Number(row.sort);
+      const group = { id, dept: row.dept, name: String(row.name ?? ""), units: units >= 1 ? Math.min(units, MAX_GROUP_UNITS) : 1, sort };
+      groupById.set(id, group);
+      if (!groupsByDept.has(group.dept)) groupsByDept.set(group.dept, []);
+      groupsByDept.get(group.dept).push(group);
+    }
+    for (const list of groupsByDept.values()) list.sort((a, b) => nullsLast(a.sort, b.sort) || compareText(a.name, b.name) || compareText(a.id, b.id));
+    for (const row of arrayOf(capacity.items)) {
+      const code = String(row?.itemCode ?? "");
+      if (code && groupOf(row.dept, row.groupId)) itemGroups.set(`${row.dept}\n${code}`, String(row.groupId));
+    }
+    for (const row of arrayOf(capacity.overtime)) {
+      const id = row?.groupId === null || row?.groupId === undefined ? "" : String(row.groupId);
+      const hours = Number(row?.hours);
+      if (!groupById.has(id) || !DATE_RE.test(String(row.date ?? "")) || !(hours > 0)) continue;
+      if (!overtime.has(id)) overtime.set(id, new Map());
+      overtime.get(id).set(String(row.date), hours);
+    }
+    if (groupById.size) {
+      for (const row of planRowsOf(plan)) {
+        if (!row || typeof row !== "object" || row.jobId === null || row.jobId === undefined || row.jobId === "") continue;
+        if (row.machineGroupId !== null && row.machineGroupId !== undefined && row.machineGroupId !== "") overrides.set(String(row.jobId), String(row.machineGroupId));
+      }
+    }
+    return out;
+  }
 
   // ---------- เวลาของงาน (ชั่วโมงทำงาน) ----------
   // ชุดตารางค้นหาที่สร้างครั้งเดียวต่อข้อมูล (หลายพันงานต้องไม่ไล่ทั้งรายการทุกงาน)
@@ -282,6 +340,8 @@
   //     ลำดับตั้งต้น = กำหนดส่งเข้าคลังของใบ → วันที่สั่ง → เลขใบ → เวลาสร้างงาน → id (ต้องตรงกับ private.gantt_queue ทุกข้อ รวมการตัดสินเมื่อเท่ากัน)
   //   วางทีละงาน: งานแรกตามลำดับที่ "เริ่มได้ไม่ก่อน" ไม่เกินเวลาที่คิวว่าง · ไม่มีเลย = งานที่วันเริ่มได้เร็วสุด (เท่ากัน = ตามลำดับ) · เริ่ม = ช้าสุดของ คิวว่าง / แผนกก่อนหน้าเสร็จ / 08:00 ของวันนั้น
   //   งานที่พักไว้ไม่อยู่ในคิว: เริ่มเมื่อพร้อม (ไม่ก่อนตอนนี้) และไม่ดันงานข้างหลัง · result.queues[แผนก] = งานที่รอทำตามลำดับ (= p_order ของ app_gantt_save)
+  // เฟส 3: capacity = app_gantt_capacity() หรือ null · คิวของแผนกยังเป็นลำดับความสำคัญ แต่เวลาวางแยกตามช่องทาง (กลุ่มเครื่อง) ดูหัวไฟล์
+  //   result.lanes = [{ id, dept, name, units, assigned, virtual }] · ช่วงของงานมี groupId / laneId / unit / workStart / readyAt (ดู jobStage)
   function buildSchedule(rawInput) {
     const input = rawInput ?? {};
     const now = msOf(input.now) ?? Date.now();
@@ -293,13 +353,39 @@
     const listed = new Map([...serverQueues].map(([dept, ids]) => [dept, new Set(ids)]));
     const rfOrders = Array.isArray(input.rfOrders) ? input.rfOrders : null; // WO ของ RubberFlow (ทางสำรอง: ตัดสินงาน RB ที่ผูก WO)
     const includeCompleted = input.includeCompleted === true;
-    const workFrom = (ms) => nextWorkingInstant(ms, holidays);
-    const addHours = (start, hours) => {
-      const end = addWorkingHours(start, hours, holidays);
+    // ot = OT ของช่องทาง (Map วันที่ → ชั่วโมง) · null = เวลาทำงานปกติ
+    const workFrom = (ms, ot = null) => nextWorkingInstant(ms, holidays, ot);
+    const addHours = (start, hours, ot = null) => {
+      const end = addWorkingHours(start, hours, holidays, ot);
       if (Number.isFinite(end)) return end;
       return Number.isFinite(start) ? start + BEYOND_SCAN_DAYS * DAY_MS : start; // ไกลเกินสแกน = ไกลมาก ไม่ใช่ศูนย์
     };
     const addDays = (start, days) => addHours(start, days * HOURS_PER_DAY);
+
+    // ช่องทาง (lane) ของแผนกที่มีคิว: กลุ่มเครื่องที่เปิดใช้ (units เครื่อง + OT) · แผนกไม่มีกลุ่ม = "ทั้งแผนก" · งานที่ไม่มีกลุ่มในแผนกที่มีกลุ่ม = "ยังไม่ระบุกลุ่มเครื่อง" (สร้างเมื่อมีงานใช้)
+    //   virtual = ไม่ใช่กลุ่มเครื่องจริง (1 เครื่อง ไม่มี OT) · assigned = false เฉพาะช่องทาง "ยังไม่ระบุกลุ่มเครื่อง"
+    const capacity = capacityIndex(input.capacity, input.plan);
+    const deptLanes = new Map(); // แผนก → ช่องทางของกลุ่ม (ตามลำดับ) หรือ [ทั้งแผนก]
+    const laneById = new Map();
+    const unassignedLanes = new Map(); // แผนก → ช่องทาง "ยังไม่ระบุกลุ่มเครื่อง" ที่มีงานใช้
+    for (const dept of QUEUE_DEPTS) {
+      const groups = capacity.groupsByDept.get(dept) ?? [];
+      const lanes = groups.length
+        ? groups.map((group) => ({ id: group.id, dept, name: group.name, units: group.units, assigned: true, virtual: false, groupId: group.id, ot: capacity.overtime.get(group.id) ?? null }))
+        : [{ id: `${dept}:all`, dept, name: LANE_ALL_NAME, units: 1, assigned: true, virtual: true, groupId: null, ot: null }];
+      deptLanes.set(dept, lanes);
+      for (const lane of lanes) laneById.set(lane.id, lane);
+    }
+    // ช่องทางของงานหนึ่ง (กติกาเจ้าของข้อ 3): กลุ่มที่ตั้งให้งาน → กลุ่มตั้งต้นของชิ้น → ยังไม่ระบุ · แผนกที่ไม่มีคิว = null
+    const laneOf = (job) => {
+      const dept = job.dept;
+      if (!QUEUE_DEPTS.includes(dept)) return null;
+      if (!capacity.groupsByDept.has(dept)) return deptLanes.get(dept)[0];
+      const group = capacity.groupOf(dept, capacity.overrides.get(String(job.id))) ?? capacity.groupOf(dept, capacity.itemGroups.get(`${dept}\n${String(job.itemCode ?? "")}`));
+      if (group) return laneById.get(group.id);
+      if (!unassignedLanes.has(dept)) unassignedLanes.set(dept, { id: `${dept}:none`, dept, name: LANE_NONE_NAME, units: 1, assigned: false, virtual: true, groupId: null, ot: null });
+      return unassignedLanes.get(dept);
+    };
 
     // ใบที่จัดตาราง: ปล่อยผลิต / กำลังผลิต (+ ปิดแล้วเมื่อขอ) เรียงตามวันส่งมอบคลัง (ไม่มี = ท้ายสุด) · ใบร่าง / ยกเลิก / ข้อมูลผิดข้าม
     const orders = arrayOf(input.orders).filter((order) => order && typeof order === "object" && order.id
@@ -322,7 +408,7 @@
       const started = !done && !hold && !inQueue && (queue !== null || isJobStarted(job, rfOrders, false));
       // คิวที่โหลดไว้ยังไม่รู้จักงานนี้ ทั้งที่ในหน้าไม่มีร่องรอยว่าเริ่ม (เช่น ใบเพิ่งปล่อยหลังโหลดแผน) = แผนที่โหลดไว้ตามไม่ทัน · งานที่ผูก WO ไม่นับ (หน้าไม่รู้สถานะ WO)
       if (started && queue !== null && job.externalRef == null && !isJobStarted(job, null, false)) planBehind = true;
-      const entry = { job, order, actual, hours: hoursOf(job), done, hold, inQueue, started, created: msOf(job.createdAt), plan: done ? NO_PLAN : plans.get(String(job.id)) ?? NO_PLAN };
+      const entry = { job, order, actual, hours: hoursOf(job), done, hold, inQueue, started, created: msOf(job.createdAt), plan: done ? NO_PLAN : plans.get(String(job.id)) ?? NO_PLAN, lane: laneOf(job) };
       if (!entriesByOrder.has(order.id)) entriesByOrder.set(order.id, []);
       entriesByOrder.get(order.id).push(entry);
     }
@@ -346,8 +432,11 @@
     // queueIndex = ลำดับแถวในคิวของแผนก (1 = หัวคิว รวมงานที่เริ่มแล้ว · ใช้เรียงแถว) · null = ไม่อยู่ในคิว (เสร็จ / พัก / แผนกที่ไม่มีคิว)
     // pendingIndex = ลำดับที่รอทำ (ตำแหน่งในบรรดางานที่ยังไม่เริ่ม 1..n · เลขเดียวกับประวัติการแก้และหน้าต่างแก้) · null = เริ่มแล้ว / ไม่อยู่ในคิว
     // rank / urgent / locked / startNotBefore = แผนที่จัดไว้ของงานที่ยังไม่เสร็จ · movable = งานที่ยังไม่เริ่มในคิว (ย้ายลำดับได้)
-    const jobStage = (entry, plannedStart, plannedFinish, queueIndex = null, pendingIndex = null) => {
-      const { job, actual, hours, plan } = entry;
+    // เฟส 3: laneId = ช่องทาง (result.lanes · null = แผนกที่ไม่มีคิว / ช่วงสังเคราะห์) · groupId = กลุ่มเครื่อง (null = ช่องทางเสมือน) · unit = เครื่องที่ 1..N ของกลุ่ม (null = ช่องทางเสมือน / เสร็จ / พัก)
+    //   workStart = เวลาที่เริ่มลงมือตามแผน (งานที่เริ่มแล้ว = เมื่อเครื่องรับงานต่อจากตอนนี้ · อื่น ๆ = plannedStart) · readyAt = เวลาที่เริ่มได้เร็วสุดถ้ามีเครื่องว่าง (แผนกก่อนหน้า / เริ่มได้ไม่ก่อน · null = เสร็จแล้ว)
+    //   workStart / readyAt ใช้แบ่งภาระงานลงสัปดาห์ใน capacityLoad
+    const jobStage = (entry, plannedStart, plannedFinish, queueIndex = null, pendingIndex = null, slot = {}) => {
+      const { job, actual, hours, plan, lane } = entry;
       const dueAt = msOf(job.dueAt);
       return {
         id: String(job.id), orderId: entry.order.id, dept: job.dept, itemCode: String(job.itemCode ?? ""), name: String(job.name ?? ""), kind: String(job.kind ?? ""), uom: String(job.uom ?? ""),
@@ -358,6 +447,8 @@
         lateDept: false, state: "todo",
         queueIndex, pendingIndex, rank: plan.rank, urgent: plan.urgent, locked: plan.locked, startNotBefore: plan.startNotBefore,
         movable: queueIndex !== null && !entry.done && !entry.hold && !entry.started,
+        groupId: lane?.groupId ?? null, laneId: lane?.id ?? null, unit: slot.unit ?? null,
+        workStart: slot.workStart ?? plannedStart, readyAt: entry.done ? null : slot.readyAt ?? plannedStart,
       };
     };
 
@@ -404,7 +495,9 @@
         let start = entry.started ? actual.start ?? now : workFrom(Math.max(now, readyOf(order.id, dept)));
         if (!Number.isFinite(start)) start = now;
         const finish = addHours(entry.started ? now : start, hours.hours);
-        addStage(order, jobStage(entry, start, Math.max(start, finish)));
+        let workStart = entry.started ? workFrom(now) : start;
+        if (!Number.isFinite(workStart)) workStart = start;
+        addStage(order, jobStage(entry, start, Math.max(start, finish), null, null, { workStart, readyAt: workStart }));
       }
     }
     function placeDept(dept) {
@@ -433,33 +526,68 @@
       }
       const order = [...started, ...waiting];
       const indexOf = new Map(order.map((entry, index) => [entry, index + 1]));
-      let free = workFrom(now); // เวลาที่คิวของแผนกว่าง
+      // ลำดับของคิว (queueIndex / pendingIndex) เป็นของทั้งแผนก · เวลาวางแยกตามช่องทาง: แต่ละช่องทางมีเครื่อง units ตัว แต่ละตัวมีเวลาที่ว่างของตัวเอง
+      //   ช่องทางเสมือน (ทั้งแผนก / ยังไม่ระบุกลุ่มเครื่อง) = 1 เครื่อง ไม่มี OT = คิวเดียวแบบเฟส 2 ทุกประการ
+      const freeTimes = new Map(); // laneId → [เวลาที่เครื่องแต่ละตัวว่าง]
+      const unitsOf = (lane) => {
+        if (!freeTimes.has(lane.id)) freeTimes.set(lane.id, new Array(lane.units).fill(workFrom(now, lane.ot)));
+        return freeTimes.get(lane.id);
+      };
+      // เครื่องที่ว่างเร็วสุด (เท่ากัน = เครื่องเลขน้อย)
+      const earliestUnit = (frees) => {
+        let best = 0;
+        for (let index = 1; index < frees.length; index += 1) if (frees[index] < frees[best]) best = index;
+        return best;
+      };
+      const unitNo = (lane, index) => (lane.virtual ? null : index + 1);
+      // งานที่เริ่มแล้ว (ตามเวลาเริ่มจริง): ได้เครื่องที่ว่างเร็วสุดของช่องทาง · เกินจำนวนเครื่อง = ต่อท้ายเครื่องที่ว่างเร็วสุด
       for (const entry of started) {
+        const { lane } = entry;
+        const frees = unitsOf(lane);
+        const unit = earliestUnit(frees);
         const start = entry.actual.start ?? now;
-        const finish = addHours(Math.max(now, free), entry.hours.hours);
-        free = Math.max(free, finish);
-        addStage(entry.order, jobStage(entry, start, Math.max(start, finish), indexOf.get(entry)));
+        const from = Math.max(now, frees[unit]);
+        const finish = addHours(from, entry.hours.hours, lane.ot);
+        frees[unit] = Math.max(frees[unit], finish);
+        let workStart = workFrom(from, lane.ot);
+        if (!Number.isFinite(workStart)) workStart = start;
+        let readyAt = workFrom(now, lane.ot);
+        if (!Number.isFinite(readyAt)) readyAt = workStart;
+        addStage(entry.order, jobStage(entry, start, Math.max(start, finish), indexOf.get(entry), null, { unit: unitNo(lane, unit), workStart, readyAt }));
       }
-      // งานที่ยังไม่เริ่ม: งานแรกตามลำดับที่ "เริ่มได้ไม่ก่อน" ถึงแล้ว ณ เวลาที่คิวว่าง · ไม่มี = งานที่วันเริ่มได้เร็วสุด
-      const remaining = order.slice(started.length);
-      while (remaining.length) {
-        let pick = remaining.findIndex((entry) => entry.plan.startNotBefore === null || entry.plan.startNotBefore <= free);
-        if (pick < 0) {
-          pick = 0;
-          for (let index = 1; index < remaining.length; index += 1) if (remaining[index].plan.startNotBefore < remaining[pick].plan.startNotBefore) pick = index;
+      // งานที่ยังไม่เริ่ม แยกตามช่องทาง (คงลำดับของคิว): ณ เวลาที่เครื่องตัวแรกของช่องทางว่าง เลือกงานแรกตามลำดับที่ "เริ่มได้ไม่ก่อน" ถึงแล้ว · ไม่มี = งานที่วันเริ่มได้เร็วสุด
+      const byLane = new Map();
+      for (const entry of order.slice(started.length)) {
+        if (!byLane.has(entry.lane.id)) byLane.set(entry.lane.id, []);
+        byLane.get(entry.lane.id).push(entry);
+      }
+      for (const remaining of byLane.values()) {
+        const { lane } = remaining[0];
+        const frees = unitsOf(lane);
+        while (remaining.length) {
+          const unit = earliestUnit(frees);
+          const free = frees[unit];
+          let pick = remaining.findIndex((entry) => entry.plan.startNotBefore === null || entry.plan.startNotBefore <= free);
+          if (pick < 0) {
+            pick = 0;
+            for (let index = 1; index < remaining.length; index += 1) if (remaining[index].plan.startNotBefore < remaining[pick].plan.startNotBefore) pick = index;
+          }
+          const [entry] = remaining.splice(pick, 1);
+          const ready = Math.max(readyOf(entry.order.id, dept), entry.plan.startNotBefore ?? -Infinity);
+          let start = workFrom(Math.max(free, ready), lane.ot);
+          if (!Number.isFinite(start)) start = now;
+          const finish = addHours(start, entry.hours.hours, lane.ot);
+          frees[unit] = Math.max(free, finish);
+          let readyAt = workFrom(ready, lane.ot);
+          if (!Number.isFinite(readyAt)) readyAt = start;
+          addStage(entry.order, jobStage(entry, start, Math.max(start, finish), indexOf.get(entry), pendingIndex.get(entry) ?? null, { unit: unitNo(lane, unit), workStart: start, readyAt }));
         }
-        const [entry] = remaining.splice(pick, 1);
-        let start = workFrom(Math.max(free, readyOf(entry.order.id, dept), entry.plan.startNotBefore ?? -Infinity));
-        if (!Number.isFinite(start)) start = now;
-        const finish = addHours(start, entry.hours.hours);
-        free = Math.max(free, finish);
-        addStage(entry.order, jobStage(entry, start, Math.max(start, finish), indexOf.get(entry), pendingIndex.get(entry) ?? null));
       }
-      // งานที่พักไว้: ไม่อยู่ในคิว เริ่มเมื่อพร้อม และไม่ขยับเวลาที่คิวว่าง
+      // งานที่พักไว้: ไม่อยู่ในคิว เริ่มเมื่อพร้อม (ตามเวลาทำงาน + OT ของช่องทางของมัน) และไม่ขยับเวลาที่เครื่องว่าง
       for (const entry of list.filter((item) => item.hold).sort(defaultCompare)) {
-        let start = workFrom(Math.max(now, readyOf(entry.order.id, dept)));
+        let start = workFrom(Math.max(now, readyOf(entry.order.id, dept)), entry.lane.ot);
         if (!Number.isFinite(start)) start = now;
-        const finish = addHours(start, entry.hours.hours);
+        const finish = addHours(start, entry.hours.hours, entry.lane.ot);
         addStage(entry.order, jobStage(entry, start, Math.max(start, finish)));
       }
     }
@@ -470,7 +598,8 @@
       status: done ? "done" : "todo", hold: false, done, qtyPlanned: 0, qtyDone: 0, qtyReject: 0, dueAt: null,
       plannedStart, plannedFinish, hours: HOURS_PER_DAY * FIXED_STAGE_DAYS[dept], source: "fixed", reason: "",
       actualStart: null, actualFinish: null, progress: done ? 1 : 0, lateDept: false, state: "todo",
-      queueIndex: null, pendingIndex: null, rank: null, urgent: false, locked: false, startNotBefore: null, movable: false, ...extra,
+      queueIndex: null, pendingIndex: null, rank: null, urgent: false, locked: false, startNotBefore: null, movable: false,
+      groupId: null, laneId: null, unit: null, workStart: plannedStart, readyAt: null, ...extra,
     });
 
     placeDept("ST");
@@ -568,6 +697,9 @@
     return {
       now, horizon: { start: start ?? now, end: end ?? now },
       stages, orders: orderRows, byDept, queues: Object.fromEntries(QUEUE_DEPTS.map((dept) => [dept, queueLists[dept] ?? []])), planBehind,
+      // ช่องทางทุกช่องของแผนกที่มีคิว ตามลำดับแผนก (QUEUE_DEPTS) → กลุ่มตามลำดับที่ตั้ง → "ยังไม่ระบุกลุ่มเครื่อง" (เมื่อมีงาน)
+      lanes: QUEUE_DEPTS.flatMap((dept) => [...deptLanes.get(dept), ...(unassignedLanes.has(dept) ? [unassignedLanes.get(dept)] : [])])
+        .map((lane) => ({ id: lane.id, dept: lane.dept, name: lane.name, units: lane.units, assigned: lane.assigned, virtual: lane.virtual })),
       counts: {
         stages: stages.length,
         standard: stages.filter((stage) => stage.source === "standard").length,
@@ -602,9 +734,141 @@
     return out.sort((a, b) => b.daysLater - a.daysLater || Number(b.becomesLate) - Number(a.becomesLate) || compareText(String(a.orderId), String(b.orderId)));
   }
 
+  // ---------- เฟส 3: ภาระเทียบกำลังการผลิต (มุมมอง "กำลังการผลิต") ----------
+  const WEEK_MS = 7 * DAY_MS;
+  const BOTTLENECK_WEEKS = 4; // คอขวด = 4 สัปดาห์นับจากสัปดาห์นี้
+  const MAX_LOAD_WEEKS = 53;
+  const THAI_MONTHS = Object.freeze(["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]);
+  const round = (value, places) => Math.round(value * 10 ** places) / 10 ** places;
+  // จันทร์ 00:00 เวลากรุงเทพของสัปดาห์ (จันทร์–อาทิตย์) ที่ ms อยู่ · 1970-01-01 เป็นวันพฤหัส จึง (วัน + 3) % 7 = 0 คือวันจันทร์
+  function weekStartOf(ms) {
+    const day = Math.floor((ms + BANGKOK_OFFSET_MS) / DAY_MS);
+    return (day - (((day + 3) % 7) + 7) % 7) * DAY_MS - BANGKOK_OFFSET_MS;
+  }
+  // "30 พ.ย.–6 ธ.ค." / "1–7 ธ.ค."
+  function weekLabel(start) {
+    const first = new Date(start + BANGKOK_OFFSET_MS);
+    const last = new Date(start + 6 * DAY_MS + BANGKOK_OFFSET_MS);
+    const sameMonth = first.getUTCMonth() === last.getUTCMonth();
+    return `${first.getUTCDate()}${sameMonth ? "" : ` ${THAI_MONTHS[first.getUTCMonth()]}`}–${last.getUTCDate()} ${THAI_MONTHS[last.getUTCMonth()]}`;
+  }
+
+  // ตารางภาระ (ค่าดิบ ไม่ปัด) ของทุกช่องทาง count สัปดาห์นับจาก first (จันทร์ 00:00)
+  //   กำลัง (availableHours) = เครื่อง × (เวลาทำงานปกติ + OT) ของสัปดาห์ นับเฉพาะเวลาตั้งแต่ตอนนี้ (เวลาที่ผ่านไปแล้วทำงานไม่ได้อีก)
+  //   ภาระ (loadHours) ของงานที่ยังไม่เสร็จ ไม่พัก ในช่องทาง แบ่งตามชั่วโมงทำงาน (+ OT ของช่องทาง):
+  //     ส่วนที่แผนทำทันกำหนด = ในสัปดาห์ที่วางแผนไว้ · ส่วนที่แผนเลื่อนไปหลังกำหนด = นับในสัปดาห์ของกำหนด (งานที่ต้องเสร็จในสัปดาห์นั้น) จึงเกิน 100% ได้
+  //     กำหนด = กำหนดของงาน → วันส่งมอบคลังของใบ (สิ้นวัน เดียวกับสถานะ "late") แต่ไม่ก่อน readyAt (งานที่พร้อมหลังกำหนดเพราะแผนกก่อนหน้า = ต้องทำทันทีที่พร้อม ไม่ใช่ภาระย้อนหลัง)
+  function loadGrid(result, input, first, count) {
+    const now = msOf(result?.now) ?? Date.now();
+    const holidays = holidaySetOf(input?.holidays);
+    const overtime = capacityIndex(input?.capacity, null).overtime;
+    const end = first + count * WEEK_MS;
+    const rows = [];
+    const byLane = new Map();
+    for (const lane of arrayOf(result?.lanes)) {
+      if (!lane || lane.id === null || lane.id === undefined) continue;
+      const ot = lane.virtual ? null : overtime.get(String(lane.id)) ?? null;
+      const units = Math.max(1, Math.floor(numOf(lane.units)) || 1);
+      const cells = [];
+      for (let index = 0; index < count; index += 1) {
+        const weekEnd = first + (index + 1) * WEEK_MS;
+        const open = Math.max(first + index * WEEK_MS, now);
+        const normal = open < weekEnd ? workingHoursBetween(open, weekEnd, holidays) : 0;
+        const withOt = open < weekEnd && ot ? workingHoursBetween(open, weekEnd, holidays, ot) : normal;
+        cells.push({ loadHours: 0, availableHours: units * withOt, otHours: withOt - normal, stageIds: [] });
+      }
+      const row = { laneId: String(lane.id), dept: String(lane.dept ?? ""), name: String(lane.name ?? ""), units, cells, ot };
+      rows.push(row);
+      byLane.set(row.laneId, row);
+    }
+    const whDue = new Map(arrayOf(result?.orders).map((row) => [row?.id, row?.whDue ?? null]));
+    const add = (row, index, hours, id) => {
+      if (index < 0 || index >= count || !(hours > 0)) return;
+      const cell = row.cells[index];
+      cell.loadHours += hours;
+      if (!cell.stageIds.includes(id)) cell.stageIds.push(id);
+    };
+    for (const stage of arrayOf(result?.stages)) {
+      if (!stage || stage.synthetic || stage.done || stage.hold || stage.laneId === null || stage.laneId === undefined) continue;
+      const row = byLane.get(String(stage.laneId));
+      const hours = numOf(stage.hours);
+      const workStart = msOf(stage.workStart) ?? msOf(stage.plannedStart);
+      const finish = msOf(stage.plannedFinish);
+      if (!row || !(hours > 0) || workStart === null || finish === null || finish <= workStart) continue;
+      const limit = stage.dueAt !== null && stage.dueAt !== undefined ? endOfBangkokDay(stage.dueAt) : endOfBangkokDay(whDue.get(stage.orderId) ?? null);
+      const due = Number.isFinite(limit) ? Math.max(limit, msOf(stage.readyAt) ?? workStart) : Infinity;
+      // ส่วนที่ทันกำหนด: ตามสัปดาห์ที่วางแผน
+      const cut = Math.min(finish, due);
+      if (cut > workStart && workStart < end && cut > first) {
+        const last = Math.min(count - 1, Math.floor((cut - first) / WEEK_MS));
+        for (let index = Math.max(0, Math.floor((workStart - first) / WEEK_MS)); index <= last; index += 1) {
+          const weekStart = first + index * WEEK_MS;
+          add(row, index, workingHoursBetween(Math.max(weekStart, workStart), Math.min(weekStart + WEEK_MS, cut), holidays, row.ot), stage.id);
+        }
+      }
+      // ส่วนที่แผนเลื่อนไปหลังกำหนด: ชั่วโมงที่ยังไม่ได้ทำ ณ กำหนด นับในสัปดาห์ของกำหนด (กำหนดก่อนสัปดาห์แรก = สัปดาห์แรก)
+      if (finish > due) {
+        const late = Math.max(0, hours - workingHoursBetween(workStart, due, holidays, row.ot));
+        add(row, Math.max(0, Math.floor((due - first) / WEEK_MS)), late, stage.id);
+      }
+    }
+    return rows;
+  }
+
+  // ภาระเทียบกำลังการผลิตต่อช่องทางต่อสัปดาห์ (กติกาเจ้าของข้อ 6) · result = buildSchedule(input) · input = ข้อมูลเดียวกัน (ใช้ holidays + capacity.overtime)
+  //   options.weeks = จำนวนสัปดาห์ (ค่าตั้งต้น 8, 1–53) · options.from = เวลาในสัปดาห์แรก (ค่าตั้งต้น = result.now)
+  // → { weeks: [{ start, end, label }], rows: [{ laneId, dept, name, units, cells: [{ loadHours, availableHours, otHours, pct, stageIds }] }], bottleneck }
+  //   start / end = จันทร์ 00:00 เวลากรุงเทพ (end ไม่รวม) · otHours = ชั่วโมง OT ของกลุ่มในสัปดาห์ (ต่อเครื่อง ไม่คูณจำนวนเครื่อง) · pct = ภาระ ÷ กำลัง × 100 (null = สัปดาห์นี้ไม่มีกำลังเหลือ)
+  //   stageIds = ช่วงที่มีภาระในช่องนั้น · ชั่วโมงปัด 2 ตำแหน่ง · pct ปัด 1 ตำแหน่ง
+  //   bottleneck = ช่องทางที่ภาระรวม ÷ กำลังรวม 4 สัปดาห์นับจากสัปดาห์นี้ (ของ result.now) สูงสุด (เท่ากัน = ชั่วโมงเกินกำลังมากกว่า) · ไม่มีภาระเลย = null
+  //     { laneId, pct, overloadHours = ผลรวมของชั่วโมงที่เกินกำลังในแต่ละสัปดาห์, otNeeded = overloadHours ÷ เครื่อง ปัดขึ้นทีละ 0.5 ชม. }
+  function capacityLoad(result, input, options = {}) {
+    const now = msOf(result?.now) ?? Date.now();
+    const from = msOf(options?.from) ?? now;
+    const wanted = Math.floor(Number(options?.weeks ?? 8));
+    const count = Number.isFinite(wanted) ? Math.min(MAX_LOAD_WEEKS, Math.max(1, wanted)) : 8;
+    const first = weekStartOf(from);
+    const grid = loadGrid(result, input, first, count);
+    const thisWeek = weekStartOf(now);
+    const recent = thisWeek === first && count >= BOTTLENECK_WEEKS ? grid : loadGrid(result, input, thisWeek, BOTTLENECK_WEEKS);
+
+    let bottleneck = null;
+    for (const row of recent) {
+      let load = 0;
+      let available = 0;
+      let over = 0;
+      for (const cell of row.cells.slice(0, BOTTLENECK_WEEKS)) {
+        load += cell.loadHours;
+        available += cell.availableHours;
+        over += Math.max(0, cell.loadHours - cell.availableHours);
+      }
+      if (!(load > 0) || !(available > 0)) continue;
+      const pct = (load / available) * 100;
+      if (bottleneck === null || pct > bottleneck.pct + 1e-9 || (Math.abs(pct - bottleneck.pct) <= 1e-9 && over > bottleneck.over)) bottleneck = { row, pct, over };
+    }
+
+    return {
+      weeks: Array.from({ length: count }, (_, index) => {
+        const start = first + index * WEEK_MS;
+        return { start, end: start + WEEK_MS, label: weekLabel(start) };
+      }),
+      rows: grid.map((row) => ({
+        laneId: row.laneId, dept: row.dept, name: row.name, units: row.units,
+        cells: row.cells.map((cell) => ({
+          loadHours: round(cell.loadHours, 2), availableHours: round(cell.availableHours, 2), otHours: round(cell.otHours, 2),
+          pct: cell.availableHours > 0 ? round((cell.loadHours / cell.availableHours) * 100, 1) : null, stageIds: cell.stageIds,
+        })),
+      })),
+      bottleneck: bottleneck && {
+        laneId: bottleneck.row.laneId, pct: round(bottleneck.pct, 1), overloadHours: round(bottleneck.over, 2),
+        otNeeded: Math.ceil(round(bottleneck.over / bottleneck.row.units, 2) * 2) / 2,
+      },
+    };
+  }
+
   const api = {
     QUEUE_DEPTS, PREDECESSORS, FIXED_STAGE_DAYS, RUBBER_REST_DAYS, FALLBACK_DAYS, STAGE_DEPTS,
-    endOfBangkokDay, jobHours, actualsOf, stageState, buildSchedule, isJobStarted, queueOrder, compareSchedules,
+    endOfBangkokDay, jobHours, actualsOf, stageState, buildSchedule, isJobStarted, queueOrder, compareSchedules, capacityLoad,
   };
   if (isNode) module.exports = api;
   else root.MNP_PRODUCTION_SCHEDULE = Object.freeze(api);

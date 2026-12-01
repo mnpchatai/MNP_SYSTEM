@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import test from "node:test";
 
@@ -445,9 +446,9 @@ test("order progress is sum(qtyDone) / sum(qtyPlanned) of its real jobs; horizon
 
 test("result shape of a stage and an order", () => {
   const result = P.buildSchedule(base({ orders: [order("O1", FAR)], jobs: [job("O1", "RB", "RBX", 25, { id: "rb", dueAt: at("2026-12-01T00:00:00") })] }));
-  // เฟส 2 เพิ่ม queueIndex / pendingIndex / rank / urgent / locked / startNotBefore / movable
-  const keys = ["actualFinish", "actualStart", "dept", "done", "dueAt", "hold", "hours", "id", "itemCode", "jobId", "kind", "lateDept", "locked", "movable", "name", "orderId",
-    "pendingIndex", "plannedFinish", "plannedStart", "progress", "qtyDone", "qtyPlanned", "qtyReject", "queueIndex", "rank", "reason", "source", "startNotBefore", "state", "status", "synthetic", "uom", "urgent"];
+  // เฟส 2 เพิ่ม queueIndex / pendingIndex / rank / urgent / locked / startNotBefore / movable · เฟส 3 เพิ่ม groupId / laneId / unit / workStart / readyAt
+  const keys = ["actualFinish", "actualStart", "dept", "done", "dueAt", "groupId", "hold", "hours", "id", "itemCode", "jobId", "kind", "laneId", "lateDept", "locked", "movable", "name", "orderId",
+    "pendingIndex", "plannedFinish", "plannedStart", "progress", "qtyDone", "qtyPlanned", "qtyReject", "queueIndex", "rank", "readyAt", "reason", "source", "startNotBefore", "state", "status", "synthetic", "unit", "uom", "urgent", "workStart"];
   assert.deepEqual(Object.keys(stageOf(result, "rb")).sort(), keys);
   assert.deepEqual(Object.keys(stageOf(result, "WH:O1")).sort(), keys, "synthetic stages have the same fields");
   assert.deepEqual(Object.keys(result.orders[0]).sort(), ["customer", "daysLate", "finish", "hasFallback", "id", "late", "no", "progress", "stageIds", "start", "status", "whDue"]);
@@ -716,4 +717,296 @@ test("fallback order (no server queue) equals private.gantt_queue: urgent first,
     jobs: [job("A", "GR", "SEY", 1, { id: "a1" }), job("B", "GR", "SEY", 1, { id: "b2", createdAt: null }), job("B", "GR", "SEY", 1, { id: "b9", createdAt: 5 }), job("B", "GR", "SEY", 1, { id: "b1", createdAt: 5 }), job("C", "GR", "SEY", 1, { id: "c1" })],
   }));
   assert.deepEqual(P.queueOrder(tie, "GR"), ["b1", "b9", "b2", "c1", "a1"], "order B before C by number, A (no order date) last; inside B created 5 before missing, then id");
+});
+
+// ---------- เฟส 3: กลุ่มเครื่อง (capacity = app_gantt_capacity()) · OT · ภาระเทียบกำลังการผลิต ----------
+// รูปแบบเดียวกับ app_gantt_capacity(): { groups, items, overtime, machines, rights }
+const capacity = (groups, items = [], overtime = []) => ({
+  groups: groups.map((group, index) => ({ id: group.id, dept: group.dept ?? "GR", name: group.name ?? `กลุ่ม ${group.id}`, units: group.units ?? 1, machineIds: [], active: group.active ?? true, sort: group.sort ?? index + 1 })),
+  items: items.map(([itemCode, groupId, dept = "GR"]) => ({ dept, itemCode, groupId })), overtime: overtime.map(([groupId, date, hours]) => ({ groupId, date, hours, reason: "เร่งงาน" })),
+  machines: [], rights: { pp: false, depts: [] },
+});
+const NEW_STAGE_KEYS = ["groupId", "laneId", "unit", "workStart", "readyAt"];
+// ผลแบบเฟส 2: ตัด result.lanes และช่องของเฟส 3 ในแต่ละช่วงออก
+const withoutKeys = (value, keys) => Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
+const phase2View = (result) => ({ ...withoutKeys(result, ["lanes"]), stages: result.stages.map((stage) => withoutKeys(stage, NEW_STAGE_KEYS)) });
+const canonical = (value) => JSON.stringify(value, (key, inner) => (inner && typeof inner === "object" && !Array.isArray(inner) ? Object.fromEntries(Object.keys(inner).sort().map((name) => [name, inner[name]])) : inner));
+const digest = (result) => createHash("sha256").update(canonical(phase2View(result))).digest("hex").slice(0, 16);
+// ชุดข้อมูลผสม: ทุกแผนก งานเริ่มแล้ว / พัก / เสร็จ / กำหนดของงาน / ลำดับที่จัด / งานด่วน / เริ่มได้ไม่ก่อน / วันหยุด
+function mixedFixture() {
+  const orders = [];
+  const jobs = [];
+  const plans = [];
+  for (let index = 0; index < 40; index += 1) {
+    orders.push(order(`R${String(index).padStart(2, "0")}`, index % 9 === 4 ? null : at("2026-11-26T00:00:00") + index * 64800000, { orderedAt: at("2026-11-01T09:00:00") + (index % 5) * 3600000 }));
+  }
+  const kinds = [["GR", "SEY", 90], ["PK", "FGX", 40], ["PT", "PTX", 60], ["BG", "BAGX", 8], ["RB", "RBX", 25], ["ST", "BOXP", 100], ["GR", "NOT", 10], ["GR", "SEX", 120]];
+  for (let index = 0; index < 240; index += 1) {
+    const [dept, itemCode, qty] = kinds[index % kinds.length];
+    const over = { id: `x${index}`, createdAt: index };
+    if (index % 13 === 5) Object.assign(over, { status: "done", qtyDone: qty, doneAt: at("2026-11-20T10:00:00") + index * 60000, reports: [{ at: at("2026-11-19T09:00:00"), good: qty }] });
+    else if (index % 11 === 3) over.status = "hold";
+    else if (index % 7 === 2) Object.assign(over, { status: "in_progress", qtyDone: Math.floor(qty / 3), reports: [{ at: at("2026-11-21T09:00:00") + index * 60000, good: 1 }] });
+    if (index % 17 === 0) over.dueAt = at("2026-11-27T00:00:00");
+    jobs.push(job(orders[index % 40].id, dept, itemCode, qty, over));
+    if (index % 5 === 1) plans.push(plan(`x${index}`, { dept, rank: ((index * 7) % 23) + 1 }));
+    if (index % 19 === 6) plans.push(plan(`x${index}`, { dept, urgent: true }));
+    if (index % 23 === 8) plans.push(plan(`x${index}`, { dept, startNotBefore: "2026-11-30" }));
+  }
+  return base({ orders, jobs, plan: plans, holidays: ["2026-11-25", "2026-12-05"] });
+}
+const serverQueueFixture = () => {
+  const input = mixedFixture();
+  const gr = input.jobs.filter((row) => row.dept === "GR" && !["done", "hold", "in_progress"].includes(row.status)).map((row) => row.id).reverse();
+  return { ...input, plan: { plans: input.plan, queues: { GR: gr, PK: [] } } };
+};
+
+test("phase 2 regression: without capacity the schedule equals phase 2 exactly (digests taken from the phase 2 engine, commit 53ea05f)", () => {
+  // ค่าแฮชคำนวณจาก modules/production-schedule.js ของเฟส 2 (ก่อนมีกลุ่มเครื่อง) บนชุดข้อมูลเดียวกัน · เปลี่ยนเมื่อพฤติกรรมของแผนกที่ไม่มีกลุ่มเปลี่ยนเท่านั้น
+  const golden = { mixed: "16cbf759419f8c8e", server: "cf31803b8991ab30", predecessors: "4fd84fa5b317a5e3" };
+  const predecessors = base({ orders: [order("O1", FAR)], jobs: [
+    job("O1", "RB", "RBX", 25, { id: "rb" }), job("O1", "ST", "BOXP", 100, { id: "st" }), job("O1", "GR", "SEX", 120, { id: "gr" }),
+    job("O1", "PT", "PTX", 160, { id: "pt" }), job("O1", "BG", "BAGX", 32, { id: "bg" }), job("O1", "PK", "FGX", 40, { id: "pk" }),
+  ] });
+  assert.equal(digest(P.buildSchedule(mixedFixture())), golden.mixed);
+  assert.equal(digest(P.buildSchedule(serverQueueFixture())), golden.server);
+  assert.equal(digest(P.buildSchedule(predecessors)), golden.predecessors);
+});
+
+test("phase 2 regression: capacity null, empty, only inactive groups, or groups of a department without jobs change nothing but the lanes", () => {
+  for (const make of [mixedFixture, serverQueueFixture]) {
+    const plain = P.buildSchedule(make());
+    const variants = [
+      null, {}, capacity([]),
+      capacity([{ id: "off-gr", units: 5, active: false }, { id: "off-rb", dept: "RB", units: 2, active: false }], [["SEY", "off-gr"]], [["off-gr", "2026-11-23", 6]]),
+    ];
+    for (const value of variants) assert.deepEqual(P.buildSchedule({ ...make(), capacity: value }), plain, JSON.stringify(value));
+    // กลุ่มของแผนกที่ไม่มีงานในชุดนี้ (ชื่อแผนกผิด = ไม่ใช่แผนกที่มีคิว) ไม่กระทบช่วงใด
+    const elsewhere = P.buildSchedule({ ...make(), capacity: capacity([{ id: "wh", dept: "WH", units: 3 }, { id: "st", dept: "ST", units: 2 }]) });
+    assert.deepEqual(elsewhere, plain);
+  }
+  const plain = P.buildSchedule(mixedFixture());
+  // ทุกแผนกที่มีคิวเป็นช่องทางเสมือน "ทั้งแผนก" 1 เครื่อง · ช่วงของแผนกที่มีคิวชี้ช่องทางนั้น ไม่มีกลุ่ม ไม่มีเลขเครื่อง
+  assert.deepEqual(plain.lanes, P.QUEUE_DEPTS.map((dept) => ({ id: `${dept}:all`, dept, name: "ทั้งแผนก", units: 1, assigned: true, virtual: true })));
+  for (const stage of plain.stages) {
+    assert.equal(stage.laneId, !stage.synthetic && P.QUEUE_DEPTS.includes(stage.dept) ? `${stage.dept}:all` : null, stage.id);
+    assert.deepEqual([stage.groupId, stage.unit], [null, null], stage.id);
+  }
+});
+
+test("machine groups: a group with N units runs N jobs at once, in queue order, on the earliest free unit", () => {
+  const orders = [1, 2, 3, 4, 5, 6].map((n) => order(`O${n}`, at(`2026-12-0${n}T00:00:00`)));
+  const jobs = [1, 2, 3, 4, 5, 6].map((n) => job(`O${n}`, "GR", "SEY", 240, { id: `g${n}` })); // 8 ชม. ต่องาน
+  const result = P.buildSchedule(base({ orders, jobs, capacity: capacity([{ id: "A", name: "เจียร์ออโต้", units: 3 }], [["SEY", "A"]]) }));
+  assert.deepEqual(["g1", "g2", "g3", "g4", "g5", "g6"].map((id) => [...span(result, id), stageOf(result, id).unit]), [
+    ["2026-11-23T08:00", "2026-11-23T17:00", 1], ["2026-11-23T08:00", "2026-11-23T17:00", 2], ["2026-11-23T08:00", "2026-11-23T17:00", 3],
+    ["2026-11-24T08:00", "2026-11-24T17:00", 1], ["2026-11-24T08:00", "2026-11-24T17:00", 2], ["2026-11-24T08:00", "2026-11-24T17:00", 3],
+  ]);
+  assert.ok(result.stages.filter((stage) => stage.dept === "GR").every((stage) => stage.groupId === "A" && stage.laneId === "A"));
+  assert.deepEqual(result.byDept.GR, ["g1", "g2", "g3", "g4", "g5", "g6"], "the department queue stays the priority");
+  assert.deepEqual(P.queueOrder(result, "GR"), ["g1", "g2", "g3", "g4", "g5", "g6"]);
+  assert.deepEqual(result.lanes, [
+    { id: "RB:all", dept: "RB", name: "ทั้งแผนก", units: 1, assigned: true, virtual: true },
+    { id: "A", dept: "GR", name: "เจียร์ออโต้", units: 3, assigned: true, virtual: false },
+    ...["PT", "BG", "PK"].map((dept) => ({ id: `${dept}:all`, dept, name: "ทั้งแผนก", units: 1, assigned: true, virtual: true })),
+  ]);
+  // PK ของใบรอ GR ของใบเดียวกัน (ไม่ใช่ GR ทั้งแผนก)
+  const withPk = P.buildSchedule(base({ orders, jobs: [...jobs, job("O1", "PK", "FGX", 10, { id: "k1" })], capacity: capacity([{ id: "A", units: 3 }], [["SEY", "A"]]) }));
+  assert.equal(show(stageOf(withPk, "k1").plannedStart), "2026-11-24T08:00");
+});
+
+test("machine groups: job override beats the item default, unknown / inactive / other-department groups are ignored, jobs without a group go to the unassigned lane", () => {
+  const orders = [1, 2, 3, 4].map((n) => order(`O${n}`, at(`2026-12-0${n}T00:00:00`)));
+  const jobs = [
+    job("O1", "GR", "SEY", 240, { id: "a1" }), job("O2", "GR", "SEY", 240, { id: "a2" }), // ค่าตั้งต้น A แต่ a2 ตั้งเป็น B
+    job("O3", "GR", "NOT", 10, { id: "n1" }), // ไม่มีกลุ่ม (เวลาสำรอง 16 ชม.)
+    job("O4", "GR", "SEX", 120, { id: "x1" }), // ค่าตั้งต้นชี้กลุ่มที่ปิดใช้ → ยังไม่ระบุ
+    job("O4", "GR", "SEY", 30, { id: "a3" }), // ตั้งเป็นกลุ่มของ RB → ไม่สน ใช้ค่าตั้งต้น A
+  ];
+  const cap = capacity([{ id: "A", units: 1 }, { id: "B", units: 1 }, { id: "OFF", active: false }, { id: "RBL", dept: "RB" }], [["SEY", "A"], ["SEX", "OFF"], ["NOT", "RBL"]]);
+  const plans = [plan("a2", { machineGroupId: "B" }), plan("a3", { machineGroupId: "RBL" }), plan("n1", { machineGroupId: "ghost" })];
+  const result = P.buildSchedule(base({ orders, jobs, capacity: cap, plan: plans }));
+  assert.deepEqual(["a1", "a2", "a3", "n1", "x1"].map((id) => [stageOf(result, id).laneId, stageOf(result, id).groupId, stageOf(result, id).unit]), [
+    ["A", "A", 1], ["B", "B", 1], ["A", "A", 1], ["GR:none", null, null], ["GR:none", null, null],
+  ]);
+  assert.deepEqual(span(result, "a1"), ["2026-11-23T08:00", "2026-11-23T17:00"]);
+  assert.deepEqual(span(result, "a2"), ["2026-11-23T08:00", "2026-11-23T17:00"], "B runs beside A");
+  assert.deepEqual(span(result, "a3"), ["2026-11-24T08:00", "2026-11-24T09:00"], "after a1 on A");
+  assert.deepEqual(span(result, "n1"), ["2026-11-23T08:00", "2026-11-24T17:00"], "the unassigned lane is one queue of its own");
+  assert.deepEqual(span(result, "x1"), ["2026-11-25T08:00", "2026-11-25T15:00"], "one job at a time in the unassigned lane (SEX = 6 h, lunch skipped)");
+  assert.deepEqual(result.lanes.filter((lane) => lane.dept === "GR"), [
+    { id: "A", dept: "GR", name: "กลุ่ม A", units: 1, assigned: true, virtual: false }, { id: "B", dept: "GR", name: "กลุ่ม B", units: 1, assigned: true, virtual: false },
+    { id: "GR:none", dept: "GR", name: "ยังไม่ระบุกลุ่มเครื่อง", units: 1, assigned: false, virtual: true },
+  ]);
+  assert.deepEqual(result.lanes.find((lane) => lane.dept === "RB"), { id: "RBL", dept: "RB", name: "กลุ่ม RBL", units: 1, assigned: true, virtual: false });
+  // ทุกงานมีกลุ่ม = ไม่มีช่องทาง "ยังไม่ระบุกลุ่มเครื่อง"
+  const allSet = P.buildSchedule(base({ orders, jobs: jobs.slice(0, 2), capacity: cap, plan: plans }));
+  assert.equal(allSet.lanes.some((lane) => lane.id === "GR:none"), false);
+  // กลุ่มเรียงตาม sort แล้วชื่อ · units ผิด = 1 · มากเกิน = 200
+  const sorted = P.buildSchedule(base({ capacity: { groups: [{ id: "z", dept: "PK", name: "ข", units: 0, sort: null }, { id: "y", dept: "PK", name: "ก", units: 999, sort: 2 }, { id: "w", dept: "PK", name: "ค", units: "x", sort: 2 }] } }));
+  assert.deepEqual(sorted.lanes.filter((lane) => lane.dept === "PK").map((lane) => [lane.id, lane.units]), [["y", 200], ["w", 1], ["z", 1]]);
+});
+
+test("machine groups: started jobs take units first (extra started jobs stack on the earliest free unit), start-not-before is judged per lane", () => {
+  const orders = [1, 2, 3, 4].map((n) => order(`O${n}`, at(`2026-12-0${n}T00:00:00`)));
+  const started = (n, day) => job(`O${n}`, "GR", "SEY", 240, { id: `s${n}`, status: "in_progress", reports: [{ at: at(`2026-11-${day}T09:00:00`), good: 0 }] });
+  const jobs = [started(1, 20), started(2, 21), started(3, 22), job("O4", "GR", "SEY", 240, { id: "p4" })];
+  const result = P.buildSchedule(base({ orders, jobs, capacity: capacity([{ id: "A", units: 2 }], [["SEY", "A"]]) }));
+  assert.deepEqual(["s1", "s2", "s3", "p4"].map((id) => [...span(result, id), show(stageOf(result, id).workStart), stageOf(result, id).unit]), [
+    ["2026-11-20T09:00", "2026-11-23T17:00", "2026-11-23T08:00", 1], ["2026-11-21T09:00", "2026-11-23T17:00", "2026-11-23T08:00", 2],
+    ["2026-11-22T09:00", "2026-11-24T17:00", "2026-11-24T08:00", 1], ["2026-11-24T08:00", "2026-11-24T17:00", "2026-11-24T08:00", 2],
+  ]);
+  assert.equal(stageOf(result, "s3").readyAt, at("2026-11-23T08:00:00"), "a started job could run from now");
+  // เริ่มได้ไม่ก่อน: เครื่องที่ว่างเร็วสุดรับงานแรกที่ถึงวันแล้ว
+  const snb = P.buildSchedule(base({ orders: fourOrders(), jobs: fourJobs().slice(0, 3), capacity: capacity([{ id: "A", units: 2 }], [["SEY", "A"]]), plan: [plan("g1", { startNotBefore: "2026-11-25" })] }));
+  assert.deepEqual(["g1", "g2", "g3"].map((id) => [...span(snb, id), stageOf(snb, id).unit]), [
+    ["2026-11-25T08:00", "2026-11-25T09:00", 1], ["2026-11-23T08:00", "2026-11-23T09:00", 1], ["2026-11-23T08:00", "2026-11-23T09:00", 2],
+  ]);
+  assert.equal(stageOf(snb, "g1").readyAt, at("2026-11-25T08:00:00"));
+});
+
+test("overtime: a group's OT adds working time to every unit (working day 17:00 + h, Sunday / holiday 08:00 first) and finishes jobs earlier", () => {
+  const orders = [order("O1", FAR), order("O2", FAR)];
+  const jobs = [job("O1", "GR", "SEY", 270, { id: "long" }), job("O2", "GR", "SEY", 30, { id: "next" })]; // 9 ชม. + 1 ชม.
+  const without = P.buildSchedule(base({ orders, jobs, capacity: capacity([{ id: "A" }], [["SEY", "A"]]) }));
+  assert.deepEqual(span(without, "long"), ["2026-11-23T08:00", "2026-11-24T09:00"]);
+  const ot = P.buildSchedule(base({ orders, jobs, capacity: capacity([{ id: "A" }], [["SEY", "A"]], [["A", "2026-11-23", 1.5]]) }));
+  assert.deepEqual(span(ot, "long"), ["2026-11-23T08:00", "2026-11-23T18:00"]);
+  assert.deepEqual(span(ot, "next"), ["2026-11-23T18:00", "2026-11-24T08:30"], "the last half hour of OT is used, the rest runs the next morning");
+  // OT ของกลุ่มอื่นไม่มีผล · OT วันอาทิตย์: งานที่ล้นวันเสาร์ทำต่อวันอาทิตย์ 08:00
+  const other = P.buildSchedule(base({ orders, jobs, capacity: capacity([{ id: "A" }, { id: "B" }], [["SEY", "A"]], [["B", "2026-11-23", 6]]) }));
+  assert.deepEqual(span(other, "long"), span(without, "long"));
+  const saturday = at("2026-11-28T08:00:00");
+  const sunday = P.buildSchedule(base({ now: saturday, orders, jobs, capacity: capacity([{ id: "A" }], [["SEY", "A"]], [["A", "2026-11-29", 6]]) }));
+  assert.deepEqual(span(sunday, "long"), ["2026-11-28T08:00", "2026-11-29T09:00"]);
+  // งานที่พักไว้ใช้ปฏิทิน OT ของช่องทางของมัน
+  const held = P.buildSchedule(base({ orders, jobs: [{ ...jobs[0], status: "hold" }], capacity: capacity([{ id: "A" }], [["SEY", "A"]], [["A", "2026-11-23", 1]]) }));
+  assert.deepEqual(span(held, "long"), ["2026-11-23T08:00", "2026-11-23T18:00"]);
+  assert.deepEqual([stageOf(held, "long").laneId, stageOf(held, "long").unit, stageOf(held, "long").queueIndex], ["A", null, null]);
+});
+
+test("capacityLoad: weeks Monday to Sunday in Bangkok, available = units x (working hours from now + OT), load split by planned working hours", () => {
+  const orders = [1, 2, 3, 4].map((n) => order(`O${n}`, FAR));
+  const jobs = [1, 2, 3, 4].map((n) => job(`O${n}`, "GR", "SEY", 240, { id: `g${n}` }));
+  const input = base({ orders, jobs, capacity: capacity([{ id: "A", units: 2 }], [["SEY", "A"]], [["A", "2026-11-24", 2], ["A", "2026-11-29", 4]]) });
+  const result = P.buildSchedule(input);
+  const load = P.capacityLoad(result, input);
+  assert.equal(load.weeks.length, 8);
+  assert.deepEqual(load.weeks.slice(0, 2), [
+    { start: at("2026-11-23T00:00:00"), end: at("2026-11-30T00:00:00"), label: "23–29 พ.ย." },
+    { start: at("2026-11-30T00:00:00"), end: at("2026-12-07T00:00:00"), label: "30 พ.ย.–6 ธ.ค." },
+  ]);
+  assert.deepEqual(load.rows.map((row) => row.laneId), result.lanes.map((lane) => lane.id));
+  const row = load.rows.find((item) => item.laneId === "A");
+  assert.deepEqual([row.dept, row.name, row.units], ["GR", "กลุ่ม A", 2]);
+  // 4 งาน × 8 ชม. ในสัปดาห์แรก · กำลัง = 2 เครื่อง × (48 + OT 6) = 108
+  assert.deepEqual(row.cells[0], { loadHours: 32, availableHours: 108, otHours: 6, pct: 29.6, stageIds: ["g1", "g2", "g3", "g4"] });
+  assert.deepEqual(row.cells[1], { loadHours: 0, availableHours: 96, otHours: 0, pct: 0, stageIds: [] });
+  assert.deepEqual(load.rows.find((item) => item.laneId === "PK:all").cells[0], { loadHours: 0, availableHours: 48, otHours: 0, pct: 0, stageIds: [] });
+  assert.deepEqual(load.bottleneck, { laneId: "A", pct: Math.round((32 / (108 + 96 * 3)) * 1000) / 10, overloadHours: 0, otNeeded: 0 });
+  // ตอนนี้วันพุธ: กำลังของสัปดาห์นี้นับจากตอนนี้ (พุธ–เสาร์ 32 ชม.) · weeks / from เลือกช่วงที่ดู
+  const wednesday = { ...input, now: at("2026-11-25T08:00:00") };
+  const later = P.capacityLoad(P.buildSchedule(wednesday), wednesday, { weeks: 2, from: at("2026-12-01T12:00:00") });
+  assert.deepEqual(later.weeks.map((week) => week.label), ["30 พ.ย.–6 ธ.ค.", "7–13 ธ.ค."]);
+  const current = P.capacityLoad(P.buildSchedule(wednesday), wednesday, { weeks: 1 });
+  assert.equal(current.rows.find((item) => item.laneId === "PK:all").cells[0].availableHours, 32);
+  assert.equal(current.rows.find((item) => item.laneId === "A").cells[0].availableHours, 2 * (32 + 4), "Sunday OT still ahead, Tuesday OT already past");
+  assert.ok(later.bottleneck && later.bottleneck.laneId === "A", "the bottleneck always looks at the 4 weeks from this week");
+  // งานที่ข้ามสัปดาห์: แบ่งตามชั่วโมงทำงาน · งานเริ่มแล้วนับเฉพาะเวลาที่เหลือ · งานพัก / เสร็จไม่นับ
+  const span2 = base({ now: at("2026-11-28T13:00:00"), orders: [order("O1", FAR), order("O2", FAR), order("O3", FAR)], jobs: [
+    job("O1", "PK", "FGX", 80, { id: "k1" }), // 8 ชม.: เสาร์ 13–17 (4) + จันทร์ 08–12 (4)
+    job("O2", "PK", "FGX", 40, { id: "k2", status: "hold" }),
+    job("O3", "PK", "FGX", 40, { id: "k3", status: "done", qtyDone: 40, doneAt: at("2026-11-27T10:00:00") }),
+  ] });
+  const split = P.capacityLoad(P.buildSchedule(span2), span2, { weeks: 2 }).rows.find((item) => item.laneId === "PK:all");
+  assert.deepEqual(split.cells.map((cell) => [cell.loadHours, cell.availableHours, cell.stageIds]), [[4, 4, ["k1"]], [4, 48, ["k1"]]]);
+  assert.equal(split.cells[0].pct, 100);
+});
+
+test("capacityLoad: work the plan pushes past its due counts in the week it is due (can exceed 100%); a job ready only after its due is not counted back in time", () => {
+  // 1 เครื่อง · 3 งาน งานละ 40 ชม. กำหนดของงาน = พุธ 25 พ.ย. · งานแรกทำทัน 24 ชม. ก่อนกำหนด ที่เหลือทั้งหมดต้องเสร็จในสัปดาห์แรก
+  const orders = [1, 2, 3].map((n) => order(`O${n}`, FAR));
+  const jobs = [1, 2, 3].map((n) => job(`O${n}`, "GR", "SEY", 1200, { id: `b${n}`, dueAt: at("2026-11-25T00:00:00") }));
+  const input = base({ orders, jobs, capacity: capacity([{ id: "B", units: 1 }], [["SEY", "B"]]) });
+  const result = P.buildSchedule(input);
+  assert.deepEqual(span(result, "b2"), ["2026-11-28T08:00", "2026-12-03T17:00"]);
+  const load = P.capacityLoad(result, input, { weeks: 4 });
+  const row = load.rows.find((item) => item.laneId === "B");
+  assert.deepEqual(row.cells.map((cell) => [cell.loadHours, cell.pct]), [[120, 250], [0, 0], [0, 0], [0, 0]]);
+  assert.deepEqual(row.cells[0].stageIds, ["b1", "b2", "b3"]);
+  assert.deepEqual(load.bottleneck, { laneId: "B", pct: 62.5, overloadHours: 72, otNeeded: 72 });
+  // ไม่มีกำหนด = ตามแผนเท่านั้น (ไม่เกิน 100%)
+  const noDue = base({ orders, jobs: jobs.map((row) => ({ ...row, dueAt: null })), capacity: input.capacity });
+  const flat = P.capacityLoad(P.buildSchedule(noDue), noDue, { weeks: 4 }).rows.find((item) => item.laneId === "B");
+  assert.deepEqual(flat.cells.map((cell) => cell.loadHours), [48, 48, 24, 0]);
+  // GR ที่พร้อมหลังกำหนด (กำหนดจันทร์ 23) เพราะรอ RB 40 ชม. → SR → พักยาง → QA: ไม่นับย้อนไปสัปดาห์ของกำหนด แต่นับในสัปดาห์ที่พร้อม (พฤหัส 3 ธ.ค.)
+  const waiting = base({ orders: [order("W1", FAR)], jobs: [job("W1", "RB", "RBX", 1000, { id: "rb" }), job("W1", "GR", "SEY", 30, { id: "gr", dueAt: at("2026-11-23T00:00:00") })], capacity: input.capacity });
+  const waited = P.buildSchedule(waiting);
+  assert.deepEqual(span(waited, "gr"), ["2026-12-03T08:00", "2026-12-03T09:00"]);
+  assert.equal(stageOf(waited, "gr").readyAt, at("2026-12-03T08:00:00"));
+  assert.equal(stageOf(waited, "gr").state, "risk");
+  const gr = P.capacityLoad(waited, waiting, { weeks: 2 }).rows.find((item) => item.laneId === "B");
+  assert.deepEqual(gr.cells.map((cell) => cell.loadHours), [0, 1]);
+});
+
+test("capacityLoad: the bottleneck is the highest 4-week load, ties go to more overload hours, OT needed = overload / units rounded up to 0.5 h, no load = null", () => {
+  const orders = [1, 2, 3].map((n) => order(`O${n}`, FAR));
+  // X: 96 ชม. ไม่มีกำหนด = 50% ไม่เกิน · Y: 72 ชม. กำหนดวันนี้ + 24 ชม. ไม่มีกำหนด = 50% และเกินกำลังสัปดาห์แรก 24 ชม.
+  const items = [["SEY", "X"], ["SEX", "Y"]];
+  const jobs = [
+    job("O1", "GR", "SEY", 2880, { id: "x1" }),
+    job("O2", "GR", "SEX", 1440, { id: "y1", dueAt: at("2026-11-23T00:00:00") }), job("O3", "GR", "SEX", 480, { id: "y2" }),
+  ];
+  const input = base({ orders, jobs, capacity: capacity([{ id: "X" }, { id: "Y" }], items) });
+  const load = P.capacityLoad(P.buildSchedule(input), input);
+  assert.deepEqual(["X", "Y"].map((id) => load.rows.find((row) => row.laneId === id).cells.slice(0, 4).map((cell) => cell.loadHours)), [[48, 48, 0, 0], [72, 24, 0, 0]]);
+  assert.deepEqual(load.bottleneck, { laneId: "Y", pct: 50, overloadHours: 24, otNeeded: 24 });
+  // 3 เครื่อง · 8 งาน งานละ 20 ชม. กำหนดวันนี้: 160 ชม. ในสัปดาห์แรก กำลัง 144 → เกิน 16 ÷ 3 = 5.33 → 5.5
+  const many = base({
+    orders: [order("M", FAR)], jobs: Array.from({ length: 8 }, (_, index) => job("M", "PK", "FGX", 200, { id: `m${index}`, dueAt: at("2026-11-23T00:00:00") })),
+    capacity: capacity([{ id: "PKL", dept: "PK", units: 3 }], [["FGX", "PKL", "PK"]]),
+  });
+  const packed = P.capacityLoad(P.buildSchedule(many), many);
+  assert.deepEqual(packed.rows.find((row) => row.laneId === "PKL").cells[0].loadHours, 160);
+  assert.deepEqual(packed.bottleneck, { laneId: "PKL", pct: Math.round((160 / (144 * 4)) * 1000) / 10, overloadHours: 16, otNeeded: 5.5 });
+  // ช่องทาง "ยังไม่ระบุกลุ่มเครื่อง" เป็นแถว 1 เครื่อง และเป็นคอขวดได้
+  const loose = base({ orders: [order("L", FAR)], jobs: [job("L", "GR", "NOT", 10, { id: "n1" })], capacity: capacity([{ id: "X", units: 4 }], items) });
+  const looseLoad = P.capacityLoad(P.buildSchedule(loose), loose, { weeks: 2 });
+  assert.deepEqual(looseLoad.rows.find((row) => row.laneId === "GR:none").cells.map((cell) => [cell.loadHours, cell.availableHours]), [[16, 48], [0, 48]]);
+  assert.equal(looseLoad.bottleneck.laneId, "GR:none");
+  assert.equal(P.capacityLoad(P.buildSchedule(base()), base()).bottleneck, null);
+  assert.doesNotThrow(() => P.capacityLoad(null, null));
+  assert.doesNotThrow(() => P.capacityLoad({ now: MON_8, lanes: [null, { id: "q", units: "x" }], stages: [null, { laneId: "q", hours: "x" }] }, { capacity: "bad" }, { weeks: "x", from: "bad" }));
+});
+
+test("machine groups performance: 900 jobs over three groups and the unassigned lane schedule quickly and no unit ever runs two jobs at once", () => {
+  const orders = [];
+  const jobs = [];
+  for (let index = 0; index < 200; index += 1) orders.push(order(`P${String(index).padStart(3, "0")}`, at("2026-12-01T00:00:00") + index * 86400000));
+  const items = [["SEY", "G1", 90], ["SEX", "G2", 120], ["FGX", "G3", 40], ["NOT", null, 10]];
+  for (let index = 0; index < 900; index += 1) {
+    const [itemCode, , qty] = items[index % items.length];
+    jobs.push(job(orders[index % 200].id, "GR", itemCode, qty, { id: `pg-${index}`, createdAt: index }));
+  }
+  const cap = capacity([{ id: "G1", units: 3 }, { id: "G2", units: 2 }, { id: "G3", units: 1 }], items.filter((row) => row[1]).map(([code, id]) => [code, id]), [["G1", "2026-11-24", 3], ["G2", "2026-11-29", 8]]);
+  const input = base({ orders, jobs, capacity: cap });
+  const started = Date.now();
+  const result = P.buildSchedule(input);
+  const load = P.capacityLoad(result, input, { weeks: 12 });
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 3000, `${elapsed} ms`);
+  const byUnit = new Map();
+  for (const stage of result.stages.filter((row) => row.dept === "GR")) {
+    const key = `${stage.laneId}#${stage.unit}`;
+    if (!byUnit.has(key)) byUnit.set(key, []);
+    byUnit.get(key).push(stage);
+  }
+  assert.deepEqual([...byUnit.keys()].sort(), ["G1#1", "G1#2", "G1#3", "G2#1", "G2#2", "G3#1", "GR:none#null"]);
+  for (const [key, list] of byUnit) {
+    list.sort((a, b) => a.plannedStart - b.plannedStart);
+    for (let index = 1; index < list.length; index += 1) assert.ok(list[index].plannedStart >= list[index - 1].plannedFinish, `${key} overlap at ${index}`);
+  }
+  assert.equal(load.rows.length, result.lanes.length);
+  assert.ok(load.rows.every((row) => row.cells.length === 12));
+  assert.ok(load.bottleneck !== null);
 });
