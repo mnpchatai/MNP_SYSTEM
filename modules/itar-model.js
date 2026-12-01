@@ -14,12 +14,14 @@
   const MAX_NOTE = 500; // หมายเหตุรายการ (เหตุผลขออินเทอร์เน็ต / ชื่อโปรแกรม "อื่นๆ")
   const MAX_ITEMS = 80; // รายการสิทธิ์ที่ขอต่อใบ · ตรงกับ app_itar_create
   const MAX_NAME = 200; // ชื่อไทย/อังกฤษของผู้รับสิทธิ์ที่ไม่มีบัญชี
+  const MAX_NAME_PART = 80; // ชื่อ/นามสกุลแต่ละช่องของใบขอใหม่ · ตรงกับ app_itar_create
+  const NAME_EN_PATTERN = /^[A-Za-z][A-Za-z .-]*$/; // ชื่อ/นามสกุลอังกฤษ: ตัวอักษรอังกฤษ ช่องว่าง ขีด จุด · ตรงกับ app_itar_create
   const MAX_EMAIL = 200;
   const MAX_FILES = 10; // ต่อหนึ่งครั้งที่ส่ง (ตอนยื่น หรือแต่ละข้อความถาม/ตอบ)
   const MAX_FILE_BYTES = 20 * 1024 * 1024; // ต่อไฟล์ ตรงกับ bucket
   // เลขเวอร์ชันของโมดูล (แสดงที่การ์ดและท้ายทุกหน้า) กติกาเดียวกับใบสั่งงาน/ใบแจ้งซ่อม: ย่อย +0.01 · ใหญ่ ขึ้นหลักหน่วย
-  const MODULE_VERSION = "1.02";
-  const VERSION_DATE = "2026-11-30";
+  const MODULE_VERSION = "1.03";
+  const VERSION_DATE = "2026-12-01";
   // ธง "กำลังพัฒนา" (จุดเดียว): true = การ์ดใบขอสิทธิ์ IT มีป้าย "กำลังพัฒนา" และทุกหน้ามีแถบข้อความว่ายังไม่เปิดใช้งานจริง · ถอดเมื่อเจ้าของสั่งเปิดใช้: เปลี่ยนเป็น false ที่นี่ที่เดียว
   const IN_DEVELOPMENT = true;
 
@@ -34,6 +36,9 @@
   ]);
   const labelOf = (list, value) => list.find((item) => item.value === value)?.label ?? value ?? "";
   const requestTypeLabel = (value) => labelOf(REQUEST_TYPES, value);
+  // ประเภทที่ผู้เรียกยื่นได้: "ยกเลิกทั้งหมด" (ลาออก/ย้าย) เฉพาะผู้ดูแลงาน IT (เจ้าของสั่ง 1/12/2026 · ฐานข้อมูลตรวจซ้ำที่ app_itar_create)
+  //   ส่วนปุ่ม "ยกเลิกใบขอสิทธิ์" (ถอนใบของตัวเองก่อนดำเนินการ) เป็นอีกเรื่องหนึ่ง ยังเป็นของผู้ยื่นทุกคน
+  const requestTypesFor = (role) => REQUEST_TYPES.filter((item) => item.value !== "revoke_all" || Boolean(role?.is_it_admin));
   // ฝ่ายของผู้ใช้ (ใช้ตอนขอใหม่) · ค่าตรงกับ itua_users.division
   const DIVISIONS = Object.freeze([
     { value: "office", label: "สำนักงาน" },
@@ -186,20 +191,22 @@
   const canApprove = (role) => Boolean(role?.is_dept_approver || role?.is_it_approver || isItViewer(role));
   function visibleTabs(role) {
     const tabs = [{ key: "mine", label: "ใบของฉัน" }];
+    if (role?.has_my_rights) tabs.push({ key: "rights", label: "สิทธิ์ของฉัน" });
     if (canApprove(role)) tabs.push({ key: "approvals", label: "รออนุมัติ" });
     if (canSeeAllOrders(role)) tabs.push({ key: "it", label: "งาน IT" });
     if (role?.is_it_admin) tabs.push({ key: "settings", label: "ตั้งค่า" });
     return tabs;
   }
   // apply = หน้า "ปรับสิทธิ์ตามใบ" (IT) · print = ใบพิมพ์ A4 (form=req ใบคำร้อง / form=page เอกสารชี้แจงสิทธิ์) ทั้งสองหน้ารับ id ของใบ
-  const VIEWS = Object.freeze(["mine", "approvals", "it", "settings", "new", "order", "apply", "print"]);
-  const TAB_VIEWS = Object.freeze(["mine", "approvals", "it", "settings"]);
+  const VIEWS = Object.freeze(["mine", "rights", "approvals", "it", "settings", "new", "order", "apply", "print"]);
+  const TAB_VIEWS = Object.freeze(["mine", "rights", "approvals", "it", "settings"]);
   function readView(params) {
     const view = params?.get?.("view") ?? "";
     if (view === "") return "mine";
     return VIEWS.includes(view) ? view : null;
   }
   // บันทึกลงทะเบียนได้: ต้องเป็นทั้งผู้ดูแลงาน IT และอยู่ในรายชื่อผู้บันทึกทะเบียนสิทธิ์ (ฐานข้อมูลตรวจซ้ำที่ RPC)
+  const isTabView = (view) => TAB_VIEWS.includes(view);
   const canApply = (role) => Boolean(role?.is_it_admin && role?.is_itas_admin);
   // หน้าแท็บที่ผู้ใช้ไม่มีสิทธิ์เห็น (พิมพ์ URL เอง) ให้กลับ "ใบของฉัน" · หน้า apply เฉพาะผู้บันทึกลงทะเบียน (คนอื่นพากลับหน้ารายละเอียดของใบ ที่ module-itar.js)
   const viewAllowed = (view, role) => (view === "apply" ? canApply(role) : !TAB_VIEWS.includes(view) || visibleTabs(role).some((tab) => tab.key === view));
@@ -390,14 +397,12 @@
 
   /* ---------- ผู้รับสิทธิ์ของใบที่กำลังยื่น ---------- */
   // โหมดเลือกผู้รับสิทธิ์: self = ตัวเอง · other = ค้นจากรายชื่อ · manual = คนที่ไม่มีบัญชีและไม่มีในทะเบียน (กรอกเอง · เฉพาะผู้ดูแลงาน IT)
-  // ผู้ดูแลงาน IT ยื่นแทนใครก็ได้ทุกประเภท · ผู้จัดการ/ผู้ช่วยแผนกยื่นแทนลูกน้องได้เฉพาะ "ยกเลิกทั้งหมด" (ตามสัญญา) · ฐานข้อมูลตรวจสิทธิ์จริงอีกครั้ง
+  // ยื่นแทนผู้อื่นได้เฉพาะผู้ดูแลงาน IT (ทุกประเภท) · ผู้จัดการ/ผู้ช่วยแผนกยื่นแทนไม่ได้แล้ว (เจ้าของสั่ง 1/12/2026)
   function subjectModes(role, type) {
     const modes = [{ value: "self", label: "ตัวฉันเอง" }];
     if (role?.is_it_admin) {
       modes.push({ value: "other", label: "คนอื่น (ค้นจากรายชื่อ)" });
       if (type !== "revoke_all") modes.push({ value: "manual", label: "คนที่ไม่มีบัญชีในระบบ (กรอกเอง)" });
-    } else if (role?.is_dept_approver && type === "revoke_all") {
-      modes.push({ value: "other", label: "ลูกน้องในแผนกของฉัน (ค้นจากรายชื่อ)" });
     }
     return modes;
   }
@@ -415,6 +420,25 @@
     }));
     return [...employees, ...users];
   }
+  // ใบขอใหม่ต้องกรอกชื่อ-นามสกุลไทยและอังกฤษครบ 4 ช่อง (ใช้สร้างชื่อบัญชีผู้ใช้ Auth. Name) · ช่องอังกฤษใช้ได้เฉพาะตัวอักษรอังกฤษ ช่องว่าง ขีด จุด
+  const NAME_PART_FIELDS = Object.freeze(["first_th", "last_th", "first_en", "last_en"]);
+  const NAME_PART_LABELS = Object.freeze({ first_th: "ชื่อ (ไทย)", last_th: "นามสกุล (ไทย)", first_en: "ชื่อ (อังกฤษ)", last_en: "นามสกุล (อังกฤษ)" });
+  const squash = (value) => textOf(String(value ?? "").replace(/\s+/g, " "));
+  function namePartsOf(values) {
+    return Object.fromEntries(NAME_PART_FIELDS.map((key) => [key, squash(values?.[key])]));
+  }
+  // → { field, message } ของช่องแรกที่ผิด หรือ null · ใช้ทั้งก่อนโหลดฟอร์มและทำให้หน้าเว็บขึ้นกรอบแดงตรงช่อง
+  function nameProblem(values) {
+    const parts = namePartsOf(values);
+    for (const key of NAME_PART_FIELDS) {
+      if (!parts[key]) return { field: key, message: `กรุณากรอก${NAME_PART_LABELS[key]} (ใบขอสิทธิ์ใหม่ต้องกรอกชื่อและนามสกุลทั้งไทยและอังกฤษ)` };
+      if (charCount(parts[key]) > MAX_NAME_PART) return { field: key, message: `${NAME_PART_LABELS[key]} ต้องไม่เกิน ${MAX_NAME_PART} ตัวอักษร` };
+    }
+    for (const key of ["first_en", "last_en"]) {
+      if (!NAME_EN_PATTERN.test(parts[key])) return { field: key, message: `${NAME_PART_LABELS[key]} ใช้ได้เฉพาะตัวอักษรอังกฤษ ช่องว่าง ขีด (-) และจุด (.)` };
+    }
+    return null;
+  }
   // ตรวจส่วนเลือกผู้รับสิทธิ์ก่อนโหลดฟอร์ม · values = { type, mode, pick, name_th, name_en, department_id, division } → ข้อความผิดข้อแรก หรือ ""
   function subjectProblem(values, role) {
     const type = values?.type;
@@ -422,13 +446,17 @@
     const mode = values?.mode || "self";
     if (!subjectModeAllowed(role, type, mode)) return "คุณยื่นใบขอสิทธิ์ให้ผู้รับสิทธิ์แบบนี้ไม่ได้ (ยื่นแทนผู้อื่นได้เฉพาะผู้ดูแลงาน IT)";
     if (mode === "other" && !values?.pick) return "กรุณาค้นหาและเลือกผู้รับสิทธิ์";
-    if (mode === "manual") {
+    // ใบขอใหม่ใช้ชื่อ 4 ช่อง (ทุกโหมด) · ประเภทอื่นที่กรอกคนไม่มีบัญชีเองยังใช้ช่องชื่อเดียวแบบเดิม
+    if (mode === "manual" && type !== "new") {
       if (!textOf(values?.name_th) && !textOf(values?.name_en)) return "กรุณาระบุชื่อผู้รับสิทธิ์ (ไทยหรืออังกฤษอย่างน้อยหนึ่ง)";
       if (charCount(values?.name_th) > MAX_NAME || charCount(values?.name_en) > MAX_NAME) return `ชื่อต้องไม่เกิน ${MAX_NAME} ตัวอักษร`;
-      if (!values?.department_id) return "กรุณาเลือกแผนกของผู้รับสิทธิ์";
     }
-    if (type === "new" && !DIVISIONS.some((item) => item.value === values?.division)) return "กรุณาเลือกฝ่ายของผู้ใช้ใหม่";
-    if (charCount(values?.name_en) > MAX_NAME) return `ชื่ออังกฤษต้องไม่เกิน ${MAX_NAME} ตัวอักษร`;
+    if (mode === "manual" && !values?.department_id) return "กรุณาเลือกแผนกของผู้รับสิทธิ์";
+    if (type === "new") {
+      const problem = nameProblem(values);
+      if (problem) return problem.message;
+      if (!DIVISIONS.some((item) => item.value === values?.division)) return "กรุณาเลือกฝ่ายของผู้ใช้ใหม่";
+    }
     return "";
   }
   // p_subject ของ app_itar_form_context / app_itar_create · ไม่ส่ง employee_id/user_id/ชื่อ = ฐานข้อมูลถือว่าเป็นตัวผู้ยื่นเอง
@@ -442,10 +470,18 @@
       if (values.pick?.kind === "user") subject.user_id = values.pick.id;
       else subject.employee_id = values.pick?.id;
     } else {
-      if (textOf(values.name_th)) subject.name_th = textOf(values.name_th);
+      if (type !== "new" && textOf(values.name_th)) subject.name_th = textOf(values.name_th);
       subject.department_id = values.department_id;
     }
-    if (textOf(values.name_en) && (type === "new" || mode === "manual")) subject.name_en = textOf(values.name_en);
+    if (type === "new") {
+      // ชื่อ 4 ช่องเป็นต้นทางของชื่อในทะเบียน · ส่ง name_th/name_en ที่ประกอบแล้วไปด้วย เผื่อฐานข้อมูลยังเป็นรุ่นก่อนหน้า (ยังไม่รู้จัก 4 ช่อง) ก็ยังยื่นได้
+      const parts = namePartsOf(values);
+      Object.assign(subject, parts);
+      subject.name_th = [parts.first_th, parts.last_th].filter(Boolean).join(" ");
+      subject.name_en = [parts.first_en, parts.last_en].filter(Boolean).join(" ");
+    } else if (textOf(values.name_en) && mode === "manual") {
+      subject.name_en = textOf(values.name_en);
+    }
     if (type === "new" || (mode === "manual" && values.division)) subject.division = values.division;
     return subject;
   }
@@ -708,6 +744,22 @@
       status: rights.status ?? null,
     };
   }
+  // สิทธิ์ปัจจุบันทั้งหมดของผู้เรียกจากทะเบียน (app_itar_my_rights) · ไม่ผูกทะเบียน = { linked: false } · ไม่มีรหัสผ่านหรือช่องลับใด ๆ (ฐานข้อมูลไม่ส่งมา)
+  function myRightsView(data) {
+    const rights = data?.rights;
+    if (!data?.linked || !rights) return { linked: false };
+    return {
+      linked: true,
+      authId: textOf(rights.auth_id),
+      name: subjectName(rights),
+      department: textOf(rights.department_code),
+      division: rights.division ? divisionLabel(rights.division) : "",
+      resigned: rights.status === "resigned",
+      grantedDocNo: textOf(rights.granted_doc_no),
+      grantedOn: rights.granted_on ? formatDate(rights.granted_on) : "",
+      summary: rightsSummary(rights),
+    };
+  }
   // ข้อความจำนวนสิทธิ์ที่จะถูกถอดเมื่อ "ยกเลิกทั้งหมด" เช่น "โฟลเดอร์ 3 · โปรแกรม 1 · อีเมล 1 · อินเทอร์เน็ต"
   function revokeText(summary) {
     if (!summary) return "จะถอดสิทธิ์โฟลเดอร์ อินเทอร์เน็ต โปรแกรม และปิดอีเมลทั้งหมดของผู้ใช้นี้ (IT ตรวจกับทะเบียนตอนบันทึก)";
@@ -896,6 +948,10 @@
   const MAX_DECISION_REASON = 500;
   const AUTH_ID_PATTERN = /^[a-z0-9]([a-z0-9._-]{0,58}[a-z0-9])?$/; // ตรงกับ itua_users.auth_id
   const normalizeAuthId = (value) => textOf(value).toLowerCase();
+  // กติกาที่ระบบใช้เสนอ Auth. Name ให้ใบขอใหม่ (แสดงใต้ช่อง · ตรงกับ app_itar_suggest_auth_id)
+  const AUTH_ID_RULE_HINT = "ระบบเสนอให้จากชื่ออังกฤษ: ชื่อ.นามสกุล 2 ตัวแรก (ตัวพิมพ์เล็ก) เช่น somchai.ka · ถ้าซ้ำกับคนในทะเบียนจะเพิ่มตัวอักษรของนามสกุลทีละตัว แก้เองได้";
+  // คำตอบของ app_itar_suggest_auth_id → ค่าที่จะเติมช่อง ("" = ไม่มีคำแนะนำ ให้ IT พิมพ์เอง)
+  const suggestedAuthId = (data) => normalizeAuthId(data?.auth_id);
   // สถานะของหน้า: decisions[item id] = { decision: "" | "applied" | "rejected", reason } · เลือกผู้ใช้ทะเบียน (userId) · ผู้ใช้ใหม่ · ผูกพนักงาน
   function initialApplyState(ctx) {
     return {
@@ -1032,6 +1088,11 @@
   const printForms = (detail) => (hasRightsDocument(detail) ? ["req", "page"] : ["req"]);
   const resolvePrintForm = (detail, requested) => (requested === "page" && hasRightsDocument(detail) ? "page" : "req");
   const PRINT_FORM_LABELS = Object.freeze({ req: "พิมพ์ใบคำร้อง (A4)", page: "พิมพ์เอกสารชี้แจงสิทธิ์ (A4)" });
+  // ใบพิมพ์ A4 (USER-REQ/USER-Page) พิมพ์ได้เฉพาะผู้ดูแลงาน IT: ผู้อื่นไม่มีปุ่มพิมพ์และเปิด view=print ตรง ๆ ก็พากลับหน้าใบ
+  //   (ข้อมูลในใบเป็นสิ่งที่ผู้มีสิทธิ์เห็นใบอยู่แล้ว ฐานข้อมูลยังคุมการมองเห็น · นี่คือการไม่เปิดช่องทางพิมพ์ ไม่ใช่ด่านความปลอดภัย)
+  const canPrint = (role) => Boolean(role?.is_it_admin);
+  // ทะเบียนสิทธิ์ผู้ใช้ (โมดูล itua) แท็บ "ตั้งค่า" ที่เพิ่มโฟลเดอร์/โปรแกรม · เห็นเฉพาะผู้อยู่ใน itas_admins
+  const REGISTER_CATALOG_URL = "#/office?module=access&view=catalog";
   const printUrl = (id, form = "req") => accessUrl("print", { id, form: form === "page" ? "page" : "" });
   const applyUrl = (id) => accessUrl("apply", { id });
   const SINGLE_CLICK_REMARK = "อนุมัติครั้งเดียว นับเป็นทั้งสองขั้น";
@@ -1181,6 +1242,7 @@
   }
 
   const api = {
+    myRightsView, canPrint, REGISTER_CATALOG_URL, isTabView, NAME_PART_FIELDS, NAME_PART_LABELS, MAX_NAME_PART, requestTypesFor, namePartsOf, nameProblem, AUTH_ID_RULE_HINT, suggestedAuthId,
     MODULE_VERSION, VERSION_DATE, IN_DEVELOPMENT, YEAR_OFFSET,
     MAX_REQUEST_REASON, MAX_REASON, MAX_REASON_ON_BEHALF, MAX_INFO_BODY, MAX_NOTE, MAX_ITEMS, MAX_NAME, MAX_EMAIL, MAX_FILES, MAX_FILE_BYTES,
     REQUEST_TYPES, DIVISIONS, LEVELS, LEVEL_HELP, EMAIL_KINDS, STATUS_LABELS, EVENT_LABELS, ACTION_BUTTONS, ACTION_ORDER, IT_GROUPS, INFO_STAGE_LABELS, CANCEL_ON_BEHALF,

@@ -88,11 +88,14 @@
         <div id="itua-table-host">${tableHtml}</div>
       </section>`;
 
+  // ปุ่มพาไปแท็บ "ตั้งค่า" เพื่อเพิ่มโฟลเดอร์ (ใช้เมื่อทะเบียนยังไม่มีโฟลเดอร์เลย · เจ้าของหาปุ่มเพิ่มโฟลเดอร์ไม่เจอ 1/12/2026)
+  const addFolderLink = () => `<p class="itua-empty-action"><a class="btn is-primary" id="itua-go-add-folder" href="${esc(model.catalogUrl())}">+ เพิ่มโฟลเดอร์ (ไปที่แท็บ "ตั้งค่า")</a></p>`;
+
   /* ---------- เมทริกซ์ ผู้ใช้ × โฟลเดอร์ ---------- */
   // หัวคอลัมน์ค้างด้านบน คอลัมน์ผู้ใช้ค้างซ้าย เลื่อนแนวนอน/แนวตั้งในกรอบของตัวเอง · ช่อง = R / F / ว่าง · ดูอย่างเดียว (แก้ที่หน้าต่อคน)
   function matrixTable({ rows, folders }) {
     if (!rows.length) return `<section class="card">${emptyBlock("ไม่พบผู้ใช้", "ลองเปลี่ยนคำค้นหาหรือตัวกรอง")}</section>`;
-    if (!folders.length) return `<section class="card">${emptyBlock("ยังไม่มีรายการโฟลเดอร์", 'เพิ่มโฟลเดอร์ได้ที่แท็บ "ตั้งค่า"')}</section>`;
+    if (!folders.length) return `<section class="card">${emptyBlock("ยังไม่มีรายการโฟลเดอร์", 'เพิ่มโฟลเดอร์ได้ที่แท็บ "ตั้งค่า"')}${addFolderLink()}</section>`;
     const heads = folders.map((folder) => `<th scope="col" class="itua-col" title="${esc([folder.name, folder.description].filter(Boolean).join(" — "))}"><span>${esc(folder.name || folder.code)}</span></th>`).join("");
     const body = rows.map((row) => `<tr class="${row.status === "resigned" ? "is-resigned" : ""}">
         <th scope="row" class="itua-sticky-col"><a href="${esc(model.userUrl(row.user_id))}"><span class="itua-mono">${esc(row.auth_id)}</span> <span class="itua-matrix-name">${esc(model.userName(row))}</span></a></th>
@@ -255,7 +258,7 @@
       title: `แก้ไขสิทธิ์ · ${user.auth_id}`,
       submitLabel: "บันทึกสิทธิ์",
       body: `${resignedNote}
-        <fieldset class="itua-group"><legend>โฟลเดอร์แชร์</legend>${folderRows || '<p class="muted">ยังไม่มีรายการโฟลเดอร์ (เพิ่มได้ที่แท็บ "ตั้งค่า")</p>'}</fieldset>
+        <fieldset class="itua-group"><legend>โฟลเดอร์แชร์</legend>${folderRows || `<p class="muted">ยังไม่มีรายการโฟลเดอร์ (เพิ่มได้ที่แท็บ "ตั้งค่า")</p>${addFolderLink()}`}</fieldset>
         <fieldset class="itua-group"><legend>อินเทอร์เน็ต</legend>${internet}</fieldset>
         <fieldset class="itua-group"><legend>โปรแกรม</legend>${programRows || '<p class="muted">ยังไม่มีรายการโปรแกรม</p>'}</fieldset>
         <div class="itua-grid">${reasonField("ต้องระบุเหตุผลที่เปลี่ยนสิทธิ์ (บันทึกสำหรับ ISO) · บันทึกทั้งชุดพร้อมกัน ถ้าข้อใดไม่ผ่านจะไม่เปลี่ยนอะไรเลย")}</div>`,
@@ -292,7 +295,8 @@
     const heads = ["รหัส", "ชื่อ", "ลำดับ", "ผู้มีสิทธิ์", "สถานะ", ""].map((label) => `<th scope="col">${esc(label)}</th>`).join("");
     const table = (rows, label) => (rows ? `<div class="table-wrap itua-scroll"><table class="itua-table itua-catalog-table" aria-label="${esc(label)}"><thead><tr>${heads}</tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="muted">ยังไม่มีรายการ</p>`);
     return `<section class="card itua-card" aria-labelledby="itua-folders-title">
-        <div class="itua-card-head"><h2 id="itua-folders-title">รายการโฟลเดอร์แชร์ <span class="detail-section-count">${folders.length}</span></h2><button type="button" class="btn" id="itua-add-folder">+ เพิ่มโฟลเดอร์</button></div>
+        <div class="itua-card-head"><h2 id="itua-folders-title">รายการโฟลเดอร์แชร์ <span class="detail-section-count">${folders.length}</span></h2><button type="button" class="btn${folders.length ? "" : " is-primary"}" id="itua-add-folder">+ เพิ่มโฟลเดอร์</button></div>
+        ${folders.length ? "" : '<p class="rf-callout is-warn" role="status">ยังไม่มีโฟลเดอร์ในทะเบียน กดปุ่ม "+ เพิ่มโฟลเดอร์" ด้านบนเพื่อเริ่ม (ใบขอสิทธิ์และเมทริกซ์จะเลือกโฟลเดอร์ได้หลังเพิ่ม)</p>'}
         <p class="muted small">ลบไม่ได้ (ปิดการใช้งานแทน) · รหัสแก้ไม่ได้หลังสร้าง · โฟลเดอร์ที่ปิดแล้วผู้ที่มีสิทธิ์อยู่ยังถืออยู่จนกว่าจะถอน</p>
         ${table(folderRows, "รายการโฟลเดอร์")}
       </section>
