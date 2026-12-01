@@ -316,7 +316,10 @@ test("F2 now has the torque chart, but its result files still need no curve", ()
   assert.equal(model.findPart("F2").hasCurve, true);
   assert.equal(model.findPart("F2").curveInFile, false);
   assert.equal(model.findPart("F1").curveInFile, true);
-  assert.equal(model.findPart("F2").curveScale, 10, "the curve files are one tenth of the header scale");
-  assert.equal(model.findPart("F1").curveScale, 1);
+  assert.equal(model.findPart("F2").curveUnit, "N.m", "the F2 chart is in N.m like the machine screen, at the file's values");
+  assert.equal(model.findPart("F1").curveUnit, "dNm");
+  assert.equal(model.findPart("F1").curveUnitNote, "", "only F2 needs the chart-versus-table note");
+  assert.match(model.findPart("F2").curveUnitNote, /N\.m.*ML\/MH.*10 เท่า/);
+  assert.equal("curveScale" in model.findPart("F2"), false, "no scaling of curve values");
   assert.equal(model.parseIni(iniText({ name: "A2004F2", rows: [], header: { MH: "34131.000", ML: "8444.000" } })).ok, true, "an F2 result file without a curve is still accepted");
 });

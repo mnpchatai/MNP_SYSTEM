@@ -7,7 +7,7 @@
 // (20270117010000 · ถ้าฐานข้อมูลยังไม่มีฟังก์ชันนี้ ไฟล์ผลยังบันทึกตามปกติและสรุปบอกว่ายังบันทึกกราฟไม่ได้)
 // ไม่มีรีเฟรชอัตโนมัติ: ข้อมูลเปลี่ยนเมื่อมีคนอัปโหลดเท่านั้น หน้านี้อ่านใหม่หลังอัปโหลดของตัวเองและทุกครั้งที่เปิดหน้า
 // เปลี่ยนสูตร = อ่านใหม่แล้ววาดเฉพาะเนื้อหา และแก้ URL ด้วย replaceState (ผลการอัปโหลดที่แสดงอยู่ไม่หาย)
-// เปลี่ยนช่วงวันของกราฟแรงบิด = อ่านเฉพาะกราฟ (app_lab_mdr_curves; วันเดียวของ feed ไม่ต้องอ่านซ้ำ) URL มี date= เมื่อแสดงวันเดียวที่ไม่ใช่วันล่าสุด
+// เปลี่ยนช่วงวันของกราฟแรงบิด = อ่านเฉพาะกราฟ (app_lab_mdr_curves; วันเดียวของ feed ไม่ต้องอ่านซ้ำ) URL มี date= เมื่อแสดงวันเดียวที่ต่างจากช่วงเริ่มต้น (F1 = วันล่าสุด · F2 = ทุกวัน)
 // ไฟล์นี้โหลดก่อน app.js — เรียก helper ของ app.js (state, sb, app, shell, bindShell, loadingShell, closePopup, friendlyError) เฉพาะตอนเปิดหน้า/ผู้ใช้กด
 (function registerLabMdrPage() {
   const model = window.MNP_LAB_MDR;
@@ -94,7 +94,7 @@
       zoomOwner = owner;
       trendZoom = { kind: "latest" };
       trendCondition = null;
-      curveZoom = route.date ? views.curveZoomFor(model.groupByDate(data.tests), route.date) : { kind: "latest" };
+      curveZoom = route.date ? views.curveZoomFor(model.groupByDate(data.tests), route.date) : views.curveDefaultZoom(route.part);
     }
     body.innerHTML = route.formula ? views.formulaBody(route, data, trendZoom, curveZoom, trendCondition) : views.overview(route.part, data.formulas, { canUpload: state.employee?.labWrite !== false });
     if (route.formula) bindFormula();
@@ -324,9 +324,10 @@
     const stale = () => self !== current || self.mine !== version;
     const datesNow = () => views.curveRangeDates(days, resolve(curveZoom));
 
-    // ลิงก์ของหน้า: วันเดียวที่ไม่ใช่ "วันล่าสุด" = date=วันนั้น นอกนั้นไม่มี date (ช่วงหลายวันไม่อยู่ใน URL)
+    // ลิงก์ของหน้า: วันเดียวที่ต่างจากช่วงเริ่มต้นของชุด (F1 = วันล่าสุด · F2 = ทุกวัน) = date=วันนั้น นอกนั้นไม่มี date (ช่วงหลายวันไม่อยู่ใน URL)
+    // F2 ที่เลือกวันล่าสุดวันเดียวจึงมี date= (เปิดลิงก์แล้วได้วันนั้น ไม่ใช่ทุกวัน)
     function syncUrl(dates) {
-      const date = dates.length === 1 && curveZoom.kind !== "latest" ? dates[0] : "";
+      const date = dates.length === 1 && curveZoom.kind !== views.curveDefaultZoom(route.part).kind ? dates[0] : "";
       lastRoute = { ...route, date };
       const next = model.routeUrl(lastRoute);
       if (location.hash !== next) history.replaceState(history.state, "", next);
@@ -387,7 +388,7 @@
       setBusy(false);
       shownKey = key;
       hidden.clear();
-      view = views.curveView(days, dates, entry.curves, entry.step, route.part);
+      view = views.curveView(days, dates, entry.curves, entry.step);
       if (legend) legend.innerHTML = view.legend;
       bindKeys();
       onDrawn([...new Set(view.series.map((item) => item.day))]);

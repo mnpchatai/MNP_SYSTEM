@@ -31,11 +31,15 @@
 
   // ชุดทดสอบ: ลำดับนี้ = ลำดับแท็บในหน้า · unit = หน่วยของ ML/MH (F2 เครื่องไม่ระบุหน่วย จึงไม่แสดง)
   // hasCurve = หน้าสูตรมีกราฟแรงบิด · curveInFile = กราฟมาในไฟล์ผล (F1 บังคับ) · F2 ไฟล์ผลไม่มีกราฟ กราฟมาทีหลังจากไฟล์กราฟแยก (แนบกับผลที่มีอยู่)
-  // curveScale = ตัวคูณค่ากราฟตอนแสดง: ไฟล์กราฟของ F2 เก็บค่า 1 ใน 10 ของหัวไฟล์ (MH = 10 × แรงบิดสูงสุดของกราฟ) คูณ 10 ให้แกนกราฟตรงกับคอลัมน์ ML/MH ของตารางในหน้าเดียวกัน
-  // ค่าในฐานข้อมูลเก็บตามไฟล์ ไม่คูณ (คูณที่เดียวคือตอนวาด: lab-mdr-views.js curveView)
+  // curveUnit = หน่วยแกนแรงบิดของกราฟ · curveUnitNote = คำอธิบายหน่วยของกราฟ (ไม่ว่าง = แสดงเป็น title ที่หัวกราฟ/ป้ายหน่วย)
+  // กราฟ F2 วาดตามค่าในไฟล์กราฟ (N.m ตรงกับหน้าจอเครื่อง) ส่วน ML/MH ในตารางเป็นค่าหัวไฟล์ผล ซึ่งเป็น 10 เท่าของกราฟ จึงบอกความต่างไว้ครั้งเดียว
+  // ค่าในฐานข้อมูลและที่วาดตรงตามไฟล์ ไม่แปลงค่า
   const PARTS = Object.freeze([
-    Object.freeze({ key: "F1", label: "ทดสอบการสุกของยาง", unit: "dNm", hasCurve: true, curveInFile: true, curveScale: 1 }),
-    Object.freeze({ key: "F2", label: "ทดสอบการพองตัวของยาง", unit: "", hasCurve: true, curveInFile: false, curveScale: 10 }),
+    Object.freeze({ key: "F1", label: "ทดสอบการสุกของยาง", unit: "dNm", hasCurve: true, curveInFile: true, curveUnit: "dNm", curveUnitNote: "" }),
+    Object.freeze({
+      key: "F2", label: "ทดสอบการพองตัวของยาง", unit: "", hasCurve: true, curveInFile: false, curveUnit: "N.m",
+      curveUnitNote: "กราฟแสดงแรงบิดเป็น N.m ตามไฟล์กราฟ ส่วน ML/MH ในตารางเป็นค่าจากไฟล์ผล ซึ่งเป็น 10 เท่าของกราฟ",
+    }),
   ]);
   const findPart = (key) => PARTS.find((part) => part.key === key) ?? null;
 

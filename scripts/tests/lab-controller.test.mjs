@@ -388,6 +388,51 @@ test("MDR torque chart: its own range bar (latest day by default), several days 
   assert.match(linked.element("#mdr-body").innerHTML, /data-show-date="2026-11-03"/, "the newest day offers its chart: the link's day is charted");
 });
 
+test("MDR torque chart default range: F2 opens on all days of the formula through the same curves RPC, F1 on the latest day; ?date= wins; the F2 note is a title", async () => {
+  const dates = ["2026-11-01", "2026-11-02", "2026-11-03"];
+  const rows = dates.map((date, d) => ({ id: d + 1, machine_id: "111", test_date: date, test_time: "08:00", temperature_c: 155, ml: 1, mh: 8, ts2_s: 30, t90_s: 160 + d }));
+  const curve = Array.from({ length: 361 }, (_, index) => Math.min(8, 1 + index * 0.02));
+  const feed = (date) => ({ formulas: [{ formula: "A2004", tests: 3, days: 3, last_date: "2026-11-03" }], tests: rows, curve_date: date,
+    curves: rows.filter((row) => row.test_date === date).map((row) => ({ id: row.id, curve })) });
+  const make = () => setup(async (name, args) => {
+    if (name === "app_lab_mdr_feed") return { data: feed(args.p_date || "2026-11-03"), error: null };
+    const inRange = rows.filter((row) => row.test_date >= args.p_from && row.test_date <= args.p_to);
+    return { data: { step: args.p_from === args.p_to ? 1 : 5, from: args.p_from, to: args.p_to, truncated: false, curves: inRange.map((row) => ({ id: row.id, curve })) }, error: null };
+  });
+  const curveCalls = (app) => app.calls.filter((call) => call.name === "app_lab_mdr_curves").map((call) => JSON.parse(JSON.stringify(call.args)));
+  const f2 = make();
+  const urls = [];
+  f2.context.history.replaceState = (_state, _title, url) => { urls.push(url); };
+  await f2.open("module=mdr&part=F2&formula=A2004");
+  await flush();
+  assert.deepEqual(curveCalls(f2), [{ p_part: "F2", p_formula: "A2004", p_from: "2026-11-01", p_to: "2026-11-03" }], "all days in one read of app_lab_mdr_curves");
+  assert.equal((f2.element("#mdr-legend").innerHTML.match(/data-day=/g) ?? []).length, 3, "a key per day");
+  const bar = f2.element("#mdr-curve-zoom");
+  assert.match(f2.element("#mdr-body").innerHTML, /data-range="all"/);
+  assert.equal(f2.element("#mdr-curve-when").textContent, "");
+  assert.match(f2.element("#mdr-body").innerHTML, /id="mdr-curve-title" title="กราฟแสดงแรงบิดเป็น N\.m/);
+  assert.match(f2.element("#mdr-plot").innerHTML, />N\.m</);
+  // the existing bar still switches range: "วันล่าสุด" = the newest day; the link then carries that day so a reload opens it, not all days
+  bar.listeners.click({ target: { closest: () => ({ dataset: { range: "latest" }, disabled: false }) } });
+  await flush();
+  assert.equal(urls.at(-1), "#/lab?module=mdr&part=F2&formula=A2004&date=2026-11-03");
+  assert.equal(curveCalls(f2).length, 1, "the newest day's curves came with the feed: no extra read");
+
+  const f1 = make();
+  await f1.open("module=mdr&part=F1&formula=A2004");
+  await flush();
+  assert.equal(curveCalls(f1).length, 0, "F1 opens on the latest day from the feed");
+  assert.equal((f1.element("#mdr-legend").innerHTML.match(/data-test=/g) ?? []).length, 1);
+  assert.doesNotMatch(f1.element("#mdr-body").innerHTML, /id="mdr-curve-title" title=/);
+
+  const dated = make();
+  await dated.open("module=mdr&part=F2&formula=A2004&date=2026-11-02");
+  await flush();
+  assert.equal(curveCalls(dated).length, 0, "a date in the link wins over the default: that one day, from the feed's own curves");
+  assert.match(dated.element("#mdr-curve-when").textContent, /2 พ\.ย\. 2569/);
+  assert.equal((dated.element("#mdr-legend").innerHTML.match(/data-test=/g) ?? []).length, 1);
+});
+
 test("MDR month pick (A): October with two test days shows those two days, the boxes keep October, and ‹ › keep the width", async () => {
   const dates = ["2026-10-27", "2026-10-28", "2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05"];
   const rows = dates.map((date, i) => ({ id: i + 1, machine_id: "111", test_date: date, test_time: "08:00", set_minutes: 30, temperature_c: 155, ml: 1, mh: 6 + i * 0.1, t90_s: 150 }));

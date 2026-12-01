@@ -356,7 +356,7 @@ test("F/G: many line keys fold behind one button, the t90 tooltip uses columns, 
 
 /* ---------- กราฟแรงบิดของ F2 ---------- */
 
-// ค่ากราฟของไฟล์กราฟ F2 เป็น 1 ใน 10 ของหัวไฟล์ (MH 34,131 ↔ ยอดกราฟ 3,413): ต้นกราฟพุ่ง 2,000 ลงต่ำสุด 844 ที่วินาที 5 แล้วขึ้นช้า ๆ ถึง 3,413
+// ค่ากราฟของไฟล์กราฟ F2 คือแรงบิด N.m (หัวไฟล์ผล MH 34,131 ↔ ยอดกราฟ 3,413): ต้นกราฟพุ่ง 2,000 ลงต่ำสุด 844 ที่วินาที 5 แล้วขึ้นช้า ๆ ถึง 3,413
 const f2Curve = Array.from({ length: 1801 }, (_, second) => (second < 5 ? 2000 - second * 250 : Math.min(3413, 844 + (second - 5) * 5)));
 const f2Tests = model.applyDisplayRules(model.normalizeTests([
   { id: 1, machine_id: "111", test_date: "2026-11-03", test_time: "15:12", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, t50_s: 61, t90_s: 261 },
@@ -364,25 +364,64 @@ const f2Tests = model.applyDisplayRules(model.normalizeTests([
   { id: 3, machine_id: "113", test_date: "2026-11-03", test_time: "16:30", set_minutes: 30, temperature_c: 155, ml: 6092, mh: 6097, t50_s: 1793, t90_s: 1797 },
 ]), "F2");
 
-test("F2 torque chart: curves are shown ten times the stored values so the axis agrees with ML/MH in the table", () => {
+test("F2 torque chart: curves are drawn at the file's values in N.m on a 0-5,000 axis; the table keeps the result-file ML/MH", () => {
   const days = model.groupByDate(f2Tests);
-  const view = views.curveView(days, ["2026-11-03"], [{ id: 1, curve: f2Curve }, { id: 2, curve: f2Curve }, { id: 3, curve: f2Curve }], 1, "F2");
+  const view = views.curveView(days, ["2026-11-03"], [{ id: 1, curve: f2Curve }, { id: 2, curve: f2Curve }, { id: 3, curve: f2Curve }], 1);
   assert.equal(view.series.length, 3, "a test that did not swell is still drawn");
-  assert.equal(view.series[0].curve[5], 8440, "844 stored, 8,440 shown = ML 8,444 of the table");
-  assert.equal(Math.max(...view.series[0].curve), 34130, "the peak lines up with MH 34,131");
-  assert.equal(f2Curve[5], 844, "the stored values are not changed");
-  assert.equal(views.curveView(days, ["2026-11-03"], [{ id: 1, curve: [1, 2] }], 1, "F1").series[0].curve[1], 2, "F1 is not scaled");
+  assert.equal(view.series[0].curve[5], 844, "file values, not multiplied");
+  assert.equal(Math.max(...view.series[0].curve), 3413);
+  assert.equal(views.curveView(days, ["2026-11-03"], [{ id: 1, curve: [1, 2] }], 1).series[0].curve[1], 2, "F1 is not changed either");
   assert.equal(view.series[2].t90, null, "no t90 for a test that did not swell, so no marker");
   const chart = views.chartSvg(view.series, 800, "F2");
   assert.equal(count(chart.svg, /class="lab-mdr-line"/g), 3);
   assert.equal(count(chart.svg, /class="lab-mdr-t90"/g), 2, "t90 marks only where the table has a t90");
-  assert.doesNotMatch(chart.svg, />dNm</, "F2 has no unit, like its table");
+  assert.match(chart.svg, /text-anchor="end">N\.m<title>[^<]*10 เท่า[^<]*<\/title><\/text>/, "the unit label carries the chart-versus-table note");
+  assert.doesNotMatch(chart.svg, />dNm</);
   assert.match(chart.svg, />นาที<\/text>/);
-  assert.match(chart.svg, /text-anchor="end">\d{1,3},000<\/text>/, "thousands separators like the table");
+  const ticks = [...chart.svg.matchAll(/class="lab-tick" x="[\d.]+" y="[\d.]+" text-anchor="end">([^<]+)<\/text>/g)].map((match) => match[1]);
+  assert.deepEqual(ticks, ["0", "1,000", "2,000", "3,000", "4,000", "5,000"], "0-5,000, thousands separators, no decimals");
   assert.equal(chart.geometry.left, 58, "room for the wider axis labels");
   assert.equal(views.chartSvg(view.series.slice(0, 1).map((item) => ({ ...item, curve: [1, 2, 3] })), 800).geometry.left, 46, "F1 axis is unchanged");
-  assert.doesNotMatch(views.plotLabel(["2026-11-03"], "F2"), /dNm/);
+  // t90 marker sits on its curve: the file value at the t90 second (261 s → 844 + 256 × 5 = 2,124 N.m) on the 0-5,000 axis
+  const markY = Number(chart.svg.match(/class="lab-mdr-t90" cx="[\d.]+" cy="([\d.]+)"/)[1]);
+  const plotH = chart.geometry.height - 22 - 34;
+  assert.ok(Math.abs(markY - (22 + plotH - (2124 / 5000) * plotH)) < 0.1, "the t90 marker is on the curve");
+  assert.match(views.plotLabel(["2026-11-03"], "F2"), /\(N\.m\)/);
+  assert.match(views.plotLabel(["2026-11-03"], "F2"), /ML\/MH ในตารางเป็นค่าจากไฟล์ผล/);
+  assert.doesNotMatch(views.plotLabel(["2026-11-03"], "F1"), /ML\/MH/);
   assert.match(views.plotLabel(["2026-11-03"], "F1"), /\(dNm\)/);
+  // the table keeps the result-file values (ten times the chart)
+  assert.match(views.resultsTable("F2", days, []), /<td class="num">8,444<\/td><td class="num">34,131<\/td>/);
+});
+
+test("F2 axis stays 0-5,000 until a curve goes above it, then grows by a round step; F1 axis is untouched", () => {
+  const axis = (peak, partKey = "F2") => {
+    const { svg } = views.chartSvg([{ id: "1", color: "#fff", curve: [0, peak / 2, peak], step: 1, t90: null }], 800, partKey);
+    return [...svg.matchAll(/class="lab-tick" x="[\d.]+" y="[\d.]+" text-anchor="end">([^<]+)<\/text>/g)].map((match) => match[1]);
+  };
+  assert.deepEqual(axis(100), ["0", "1,000", "2,000", "3,000", "4,000", "5,000"], "a small curve still gets the machine's 0-5,000");
+  assert.deepEqual(axis(5000), ["0", "1,000", "2,000", "3,000", "4,000", "5,000"], "exactly 5,000 does not grow");
+  assert.deepEqual(axis(5500), ["0", "2,000", "4,000", "6,000"], "above 5,000: a round step with room above the peak");
+  assert.deepEqual(axis(8200), ["0", "2,000", "4,000", "6,000", "8,000", "10,000"]);
+  assert.deepEqual(axis(8.2, "F1"), ["0", "2", "4", "6", "8", "10"], "F1 keeps fitting its own peak");
+  const f1 = views.chartSvg([{ id: "1", color: "#fff", curve: [0, 4, 8.2], step: 1, t90: null }], 800, "F1").svg;
+  assert.match(f1, /text-anchor="end">dNm<\/text>/, "F1 unit label as before, with no note");
+});
+
+test("the chart's default range: F2 opens on every day of the formula, F1 on the latest day; a date in the link wins", () => {
+  assert.deepEqual(views.curveDefaultZoom("F2"), { kind: "all" });
+  assert.deepEqual(views.curveDefaultZoom("F1"), { kind: "latest" });
+  const days = model.groupByDate(longRun);
+  const data = { formulas, tests: longRun, curveDate: "2026-11-09", curves: [] };
+  const f1 = views.formulaBody({ part: "F1", formula: "A2004" }, data);
+  const f2 = views.formulaBody({ part: "F2", formula: "A2004" }, data);
+  assert.match(f1, /id="mdr-curve-when"> · 9 พ\.ย\. 2569/, "F1: the latest day only, named in the heading");
+  assert.match(f2, /id="mdr-curve-when"><\/span>/, "F2: several days, so the dates are on the keys and not in the heading");
+  assert.equal(count(f1, /class="lab-mdr-day-flag"/g), 1, "F1: only the latest day is flagged as charted in the table");
+  assert.equal(count(f2, /class="lab-mdr-day-flag"/g), 30, "F2: every day the table lists (the trend's latest 30) is flagged as charted");
+  assert.match(views.formulaBody({ part: "F2", formula: "A2004" }, data, undefined, views.curveZoomFor(days, "2026-11-02")), /id="mdr-curve-when"> · 2 พ.ย. 2569/, "an explicit day wins over the default");
+  assert.match(f2, /<h2 class="lab-mdr-chart-title" id="mdr-curve-title" title="กราฟแสดงแรงบิดเป็น N\.m[^"]*10 เท่า[^"]*">/, "the note is a title on the heading");
+  assert.doesNotMatch(f1, /id="mdr-curve-title" title=/);
 });
 
 test("F2 page: the torque chart sits above the trend and the table; the first day's curves are drawn from the feed", () => {
@@ -390,7 +429,7 @@ test("F2 page: the torque chart sits above the trend and the table; the first da
   const page = views.formulaBody({ part: "F2", formula: "A2004" }, data);
   assert.ok(page.indexOf('id="mdr-plot"') < page.indexOf('id="mdr-trend"') && page.indexOf('id="mdr-trend"') < page.indexOf('id="mdr-table-scroll"'));
   assert.equal(count(page, /class="lab-mdr-key"/g), 2, "a key for each of the two tests that have a curve");
-  assert.match(page, /aria-label="กราฟแรงบิด ตามเวลา \(นาที\)/);
+  assert.match(page, /aria-label="กราฟแรงบิด \(N\.m\) ตามเวลา \(นาที\)/);
   assert.match(page, /data-show-date="2026-11-03"|lab-mdr-day-flag/, "the table keeps its chart flag/button per day");
   assert.match(page, />MH−ML</, "the trend and table stay as they were");
 });

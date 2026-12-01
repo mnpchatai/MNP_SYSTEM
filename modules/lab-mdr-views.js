@@ -2,8 +2,8 @@
 // เทสต์ที่ scripts/tests/lab-mdr-views.test.mjs · ข้อมูล/สถิติอยู่ที่ lab-mdr-model.js · การเชื่อมต่อ/เหตุการณ์อยู่ที่ lab-mdr-page.js
 //
 // หน้าเดียวต่อชุดทดสอบ (#/lab?module=mdr&part=F1|F2): หัวโมดูลสี + ปุ่มอัปโหลด → แท็บชุดทดสอบ → รายการสูตร หรือหน้าสูตร
-// หน้าสูตร: กราฟแรงบิดซ้อนกันทุกครั้งของช่วงวันที่เลือก (F1 และ F2 ใช้กราฟเดียวกัน เริ่มที่วันล่าสุดวันเดียวเหมือนหน้าจอเครื่อง) พร้อมแถบช่วงวันของตัวเอง
-// F2: กราฟมาจากไฟล์กราฟแยก (แนบทีหลัง) ครั้งที่ยังไม่มีกราฟอยู่ในตารางและกราฟแนวโน้มตามเดิม ค่ากราฟคูณ 10 ให้แกนตรงกับ ML/MH (model.PARTS curveScale)
+// หน้าสูตร: กราฟแรงบิดซ้อนกันทุกครั้งของช่วงวันที่เลือก (F1 และ F2 ใช้กราฟเดียวกัน F1 เริ่มที่วันล่าสุดวันเดียวเหมือนหน้าจอเครื่อง) พร้อมแถบช่วงวันของตัวเอง
+// F2: กราฟมาจากไฟล์กราฟแยก (แนบทีหลัง) ครั้งที่ยังไม่มีกราฟอยู่ในตารางและกราฟแนวโน้มตามเดิม วาดตามค่าในไฟล์ (N.m แกน 0–5,000 เหมือนหน้าจอเครื่อง) เปิดมาซ้อนทุกวันของสูตร
 // → กราฟแนวโน้มรายวัน (ทั้ง F1 และ F2) พร้อมแถบช่วงวันอีกอัน
 // → ตารางผลทุกครั้งของวันในช่วงนั้น แบ่งตามวันและเงื่อนไข (เวลาทดสอบ · อุณหภูมิ) มีแถว AVG และ SD ใต้แต่ละกลุ่ม
 // ค่า AVG/SD อยู่ในตารางที่เดียว (ไม่ซ้ำในหัวกราฟหรือสรุปแยก) กราฟไม่แสดงอุณหภูมิแม่พิมพ์ (T1/T2)
@@ -100,7 +100,7 @@
   // zoom = ช่วงที่เลือกของกราฟแนวโน้ม (ดู trendRange) ตารางแสดงเฉพาะวันในช่วงนั้น
   // curveZoom = ช่วงวันของกราฟแรงบิด F1 (ดู curveRange) วันในช่วงนั้นมีป้าย "ในกราฟแรงบิด" ในตาราง (หน้าเว็บแก้ป้ายตามวันที่วาดได้จริงหลังอ่านกราฟ)
   // condition = เงื่อนไขของกราฟแนวโน้ม (model.conditionKey) ไม่ระบุ/ไม่พบ = เงื่อนไขที่มีผลมากที่สุด
-  function formulaBody(route, data, zoom, curveZoom, condition = null) {
+  function formulaBody(route, data, zoom, curveZoom = curveDefaultZoom(route.part), condition = null) {
     const part = model.findPart(route.part);
     const days = model.groupByDate(data.tests);
     if (!days.length) {
@@ -127,8 +127,10 @@
   /* ---------- กราฟแรงบิด (F1) และช่วงวันของกราฟ ---------- */
   // หน่วยของช่วง = วันที่มีผลทดสอบ เหมือนกราฟแนวโน้ม · เริ่มที่วันล่าสุดวันเดียว (หน้าจอเครื่องของวันนี้) แคบสุด 1 วัน
   // หนึ่งวัน = หนึ่งเส้นต่อครั้ง สีต่อครั้ง ปุ่มเส้นต่อครั้ง (ID + เวลา) · หลายวัน = สีต่อวัน ปุ่มเส้นต่อวัน (วันที่ + จำนวนครั้ง) ป้าย = t90 เฉลี่ยของแต่ละวัน
+  // ช่วงเริ่มต้น: F1 = วันล่าสุดวันเดียว · F2 = ทุกวันของสูตรซ้อนกันเหมือนหน้าจอเครื่อง (ปุ่ม "ทั้งหมด") · ?date= ในลิงก์ชนะค่าเริ่มต้น (หน้าเว็บตั้งที่ lab-mdr-page.js)
   const CURVE_DEFAULT_DAYS = 1;
   const CURVE_MIN_DAYS = 1;
+  const curveDefaultZoom = (partKey) => (partKey === "F2" ? { kind: "all" } : { kind: "latest" });
   const curveRange = (zoom, days) => resolveRange(zoom, days, { latest: CURVE_DEFAULT_DAYS, min: CURVE_MIN_DAYS });
   // วันในช่วง เรียงเก่า → ใหม่ (ลำดับสีและปุ่มเส้นของหลายวัน)
   const curveRangeDates = (days, range) => oldestFirst(days).slice(range.start, range.end).map((day) => day.date);
@@ -174,10 +176,10 @@
       latestLabel: "วันล่าสุด",
       label: "ช่วงวันของกราฟแรงบิด",
     });
-    const ready = dates.length === 1 && dates[0] === data.curveDate ? curveView(days, dates, data.curves, 1, partKey) : null;
+    const ready = dates.length === 1 && dates[0] === data.curveDate ? curveView(days, dates, data.curves, 1) : null;    const unitNote = model.findPart(partKey)?.curveUnitNote ?? "";
     return `<section class="card lab-chart-card lab-mdr-chart" aria-labelledby="mdr-curve-title">
         <div class="lab-mdr-chart-head">
-          <h2 class="lab-mdr-chart-title" id="mdr-curve-title">กราฟแรงบิด<span class="lab-mdr-chart-when" id="mdr-curve-when">${esc(curveWhen(dates))}</span></h2>
+          <h2 class="lab-mdr-chart-title" id="mdr-curve-title"${unitNote ? ` title="${esc(unitNote)}"` : ""}>กราฟแรงบิด<span class="lab-mdr-chart-when" id="mdr-curve-when">${esc(curveWhen(dates))}</span></h2>
           ${bar}
           <div class="lab-mdr-legend" id="mdr-legend" role="group" aria-label="${esc(legendLabel(dates))}">${ready?.legend ?? ""}</div>
         </div>
@@ -204,19 +206,19 @@
   const curveWhen = (dates) => (dates.length === 1 ? ` · ${model.formatDate(dates[0])}` : "");
   const legendLabel = (dates) => (dates.length > 1 ? "แสดงหรือซ่อนเส้นของแต่ละวัน" : "แสดงหรือซ่อนเส้นของแต่ละครั้ง");
   function plotLabel(dates, partKey = "F1") {
-    const unit = model.findPart(partKey)?.unit ? ` (${model.findPart(partKey).unit})` : "";
-    if (dates.length > 1) return `กราฟแรงบิด${unit} ตามเวลา (นาที) ทุกครั้งของ ${dates.length} วัน ตั้งแต่ ${model.formatDate(dates[0])} ถึง ${model.formatDate(dates.at(-1))} สีตามวัน ชี้ที่กราฟหรือกดปุ่มลูกศรเพื่อดู t90 เฉลี่ยของแต่ละวัน`;
-    return `กราฟแรงบิด${unit} ตามเวลา (นาที) ทุกครั้งของวันที่ ${model.formatDate(dates[0] ?? "")} ชี้ที่กราฟหรือกดปุ่มลูกศรเพื่อดู t90 ของแต่ละครั้ง`;
+    const part = model.findPart(partKey);
+    const unit = part?.curveUnit ? ` (${part.curveUnit})` : "";
+    const note = part?.curveUnitNote ? ` ${part.curveUnitNote}` : "";
+    if (dates.length > 1) return `กราฟแรงบิด${unit} ตามเวลา (นาที) ทุกครั้งของ ${dates.length} วัน ตั้งแต่ ${model.formatDate(dates[0])} ถึง ${model.formatDate(dates.at(-1))} สีตามวัน ชี้ที่กราฟหรือกดปุ่มลูกศรเพื่อดู t90 เฉลี่ยของแต่ละวัน${note}`;
+    return `กราฟแรงบิด${unit} ตามเวลา (นาที) ทุกครั้งของวันที่ ${model.formatDate(dates[0] ?? "")} ชี้ที่กราฟหรือกดปุ่มลูกศรเพื่อดู t90 ของแต่ละครั้ง${note}`;
   }
 
   // เส้นของกราฟแรงบิดในช่วงวัน dates (เก่า → ใหม่) · curves = [{ id, curve }] จาก feed (ทุกวินาที) หรือ app_lab_mdr_curves (step วินาทีต่อจุด)
   // วันของแต่ละเส้นมาจากผลทดสอบ (days) ไม่ใช่จากกราฟ เส้นที่ไม่มีผลทดสอบคู่ หรืออยู่นอกช่วง ไม่วาด
   // คืน { multi, series: [{ id, day, color, curve, step, t90, machineId }], legend } ลำดับเส้น = ลำดับตาราง (วันเก่าก่อนเมื่อหลายวัน)
-  // ค่ากราฟคูณ model.PARTS curveScale ที่นี่ที่เดียว: ไฟล์กราฟ F2 เป็น 1 ใน 10 ของหัวไฟล์ (ML/MH ในตาราง) จึงคูณ 10 ให้แกนตรงกัน (F1 = 1 ไม่เปลี่ยน)
-  function curveView(days, dates, curves, step = 1, partKey = "F1") {
-    const scale = model.findPart(partKey)?.curveScale ?? 1;
-    const scaled = (curve) => (scale === 1 ? curve : curve.map((value) => value * scale));
-    const byId = new Map(curves.filter((item) => Array.isArray(item?.curve)).map((item) => [String(item.id), scaled(item.curve)]));
+  // ค่ากราฟตามไฟล์ทุกประการ ไม่แปลงค่า
+  function curveView(days, dates, curves, step = 1) {
+    const byId = new Map(curves.filter((item) => Array.isArray(item?.curve)).map((item) => [String(item.id), item.curve]));
     const multi = dates.length > 1;
     const series = [];
     const groups = [];
@@ -513,7 +515,9 @@
 
   // series = [{ id, day?, color, curve, step?, t90 }] · step = วินาทีต่อจุดของ curve (ไม่ระบุ = 1; กราฟหลายวันจากฐานข้อมูล = 5)
   // width = ความกว้างพื้นที่กราฟ (px) · คืน { svg, geometry } ให้ตัวชี้ค่าใช้ตำแหน่งเดียวกัน
-  // partKey = ชุดทดสอบ: F1 แกนเป็น dNm ทศนิยม · F2 ไม่มีหน่วย ค่าเป็นหลักพัน (ป้ายแกนกว้างกว่าและมีจุลภาคเหมือนตาราง)
+  // partKey = ชุดทดสอบ: F1 แกนเป็น dNm ทศนิยม · F2 แกนเป็น N.m ตามค่าในไฟล์กราฟ ค่าหลักพัน (ป้ายแกนกว้างกว่า มีจุลภาค ไม่มีทศนิยม)
+  // แกนแรงบิด F2 = 0–5,000 เหมือนหน้าจอเครื่อง ขยายเป็นขั้นกลม ๆ เมื่อมีเส้นเกิน 5,000
+  const F2_AXIS_MAX = 5000;
   function chartSvg(series, width, partKey = "F1") {
     const part = model.findPart(partKey);
     const thousands = part?.key === "F2";
@@ -524,8 +528,9 @@
     const every = (item) => (Number(item.step) >= 1 ? Number(item.step) : 1);
     const seconds = Math.max(60, ...series.map((item) => (item.curve.length - 1) * every(item)));
     const peak = Math.max(1, ...series.map((item) => Math.max(...item.curve)));
-    const yStep = niceStep(peak, 5);
-    const yMax = Math.ceil((peak * 1.04) / yStep) * yStep;
+    const fixedAxis = thousands && peak <= F2_AXIS_MAX;
+    const yStep = fixedAxis ? F2_AXIS_MAX / 5 : niceStep(peak, 5);
+    const yMax = fixedAxis ? F2_AXIS_MAX : Math.ceil((peak * 1.04) / yStep) * yStep;
     const minutes = seconds / 60;
     const xStep = niceStep(minutes, Math.max(3, Math.floor(plotW / 90)));
     const x = (second) => pad.left + (second / seconds) * plotW;
@@ -555,7 +560,7 @@
       ${grid.join("")}
       <line class="lab-axis" x1="${pad.left}" x2="${pad.left + plotW}" y1="${pad.top + plotH}" y2="${pad.top + plotH}"/>
       <text class="lab-tick lab-mdr-axis-name" x="${pad.left + plotW}" y="${height - 2}" text-anchor="end">นาที</text>
-      ${part?.unit ? `<text class="lab-tick lab-mdr-axis-name" x="${pad.left - 8}" y="${pad.top - 10}" text-anchor="end">${esc(part.unit)}</text>` : ""}
+      ${part?.curveUnit ? `<text class="lab-tick lab-mdr-axis-name" x="${pad.left - 8}" y="${pad.top - 10}" text-anchor="end">${esc(part.curveUnit)}${part.curveUnitNote ? `<title>${esc(part.curveUnitNote)}</title>` : ""}</text>` : ""}
       ${lines}
     </svg>`;
     return { svg, geometry: { width, height, left: pad.left, plotW, seconds } };
@@ -573,7 +578,7 @@
 
   const api = {
     LINE_COLORS, TREND_MODES, TREND_DEFAULT_DAYS, TREND_MIN_DAYS, trendModes, trendRange, trendCondition, rangeDays, formatMonth, rangeAnnouncement, trendCard, trendSvg, lineColor,
-    CURVE_DEFAULT_DAYS, CURVE_MIN_DAYS, KEYS_OPEN_MAX, TIP_ROWS, curveRange, curveRangeDates, curveZoomFor, toDayZoom, fromDayZoom, curveView, legendHtml, curveWhen, legendLabel, plotLabel, dayTipRows, dayTipHtml, curveNote,
+    CURVE_DEFAULT_DAYS, CURVE_MIN_DAYS, KEYS_OPEN_MAX, TIP_ROWS, curveDefaultZoom, curveRange, curveRangeDates, curveZoomFor, toDayZoom, fromDayZoom, curveView, legendHtml, curveWhen, legendLabel, plotLabel, dayTipRows, dayTipHtml, curveNote,
     page, partTabs, overview, formulaBody, resultsTable, uploadResult, uploadProgress, chartSvg, tipHtml, niceStep,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
