@@ -245,8 +245,9 @@
   // ใบถูกบันทึกแล้ว ไฟล์เป็นส่วนเสริม: ไฟล์ที่ล้มไม่ทำให้ใบหาย ลองซ้ำได้จากแผงความคืบหน้า (ตัวไฟล์อยู่ในหน่วยความจำของหน้านี้ จึงลองซ้ำได้จนกว่าจะออกจากหน้า
   // และต้องอยู่ในหน้าต่างแนบ 30 นาทีที่ฐานข้อมูลกำหนด) · ลองซ้ำใช้ path เดิม ไม่เกิดไฟล์ซ้ำ และข้ามขั้นที่สำเร็จแล้ว
   // host = element ที่แผงวาดทับ · version = รุ่นหน้า: ผู้ใช้ออกไปหน้าอื่นระหว่างอัปโหลด งานเดินต่อเงียบ ๆ แต่ไม่วาดทับหน้าอื่น
-  // commentId = id ข้อความถาม/ตอบ (ได้จาก request_info / provide_info) · ไม่ส่ง = ไฟล์ของใบ/รอบแก้ไข
-  async function attachFiles({ host, version, requestId, reworkId = null, commentId = null, files, isTest, heading, intro, continueLabel = "ไปที่ใบแจ้งซ่อม", onContinue }) {
+  // commentId = id ข้อความถาม/ตอบ (ได้จาก request_info / provide_info) · reportId = id บันทึกการซ่อมที่ได้จาก app_itrp_complete (ไฟล์ผลงานของ IT)
+  // ไม่ส่งทั้งสองตัว = ไฟล์ของใบ/รอบแก้ไข
+  async function attachFiles({ host, version, requestId, reworkId = null, commentId = null, reportId = null, files, isTest, heading, intro, continueLabel = "ไปที่ใบแจ้งซ่อม", onContinue }) {
     const bucket = sb.storage.from(model.fileBucket(isTest));
     const entries = model.makeUploadEntries(requestId, files, () => window.crypto.randomUUID());
     const stillHere = () => version === pageVersion && location.hash === pageHash;
@@ -256,7 +257,7 @@
       name: entry.file.name,
       size: entry.file.size,
       state: entry.registered ? "done" : entry === current ? "working" : entry.error ? "failed" : "waiting",
-      message: entry.error ? model.describeUploadError(entry.error, { comment: commentId !== null }).message : "",
+      message: entry.error ? model.describeUploadError(entry.error, { comment: commentId !== null, report: reportId !== null }).message : "",
     }));
     const draw = (busy) => {
       if (!stillHere() || host.isConnected === false) return false;
@@ -277,7 +278,12 @@
           const { error } = await bucket.upload(entry.path, typed, { upsert: false });
           if (error) throw error;
         },
-        register: (entry) => (commentId !== null
+        register: (entry) => (reportId !== null
+          ? rpc("app_itrp_add_report_attachment", {
+            p_request_id: requestId, p_report_id: reportId, p_storage_path: entry.path,
+            p_file_name: entry.file.name.slice(-200), p_mime_type: model.fileMime(entry.file), p_size_bytes: entry.file.size,
+          })
+          : commentId !== null
           ? rpc("app_itrp_add_comment_attachment", {
             p_request_id: requestId, p_comment_id: commentId, p_storage_path: entry.path,
             p_file_name: entry.file.name.slice(-200), p_mime_type: model.fileMime(entry.file), p_size_bytes: entry.file.size,
@@ -703,6 +709,20 @@
       if (!suggestions || !list || list.isConnected === false) return;
       list.innerHTML = pages.codeOptions(suggestions);
     }
+    // ฐานข้อมูลรองรับการแนบไฟล์ผลงานแล้วหรือยัง: เรียกลงทะเบียนด้วยบันทึกการซ่อมที่ไม่มีอยู่จริง (ไม่เขียนอะไร) ฟังก์ชันจริงตอบ "ไม่พบบันทึกการซ่อม" (ไม่ใช่ error แบบไม่มีฟังก์ชัน)
+    // ไม่มีฟังก์ชัน (เจ้าของ merge หน้าเว็บก่อน apply migration) = ซ่อนช่องแนบไฟล์เงียบ ๆ ส่งงานได้ตามเดิม · error อื่น (เน็ตหลุด ฯลฯ) นับว่ามี การแนบจริงจะแจ้งข้อผิดพลาดเอง
+    let reportFilesProbe = null;
+    function reportFilesAvailable() {
+      reportFilesProbe ??= rpc("app_itrp_add_report_attachment", {
+        p_request_id: detail.id, p_report_id: "00000000-0000-0000-0000-000000000000", p_storage_path: "", p_file_name: "", p_mime_type: "", p_size_bytes: 0,
+      }).then(() => true, (error) => !model.isMissingFunction(error));
+      return reportFilesProbe;
+    }
+    async function revealReportFiles() {
+      const available = await reportFilesAvailable();
+      const field = document.querySelector("#itrp-complete-files-field");
+      if (available && field && field.isConnected !== false) field.hidden = false;
+    }
     function openComplete() {
       const card = document.querySelector("#itrp-complete-card");
       if (!card) return;
@@ -710,6 +730,7 @@
       card.scrollIntoView?.({ block: "start", behavior: "smooth" });
       document.querySelector("#itrp-cause")?.focus({ preventScroll: true });
       loadDeviceOptions();
+      revealReportFiles();
     }
     function bindComplete() {
       const card = document.querySelector("#itrp-complete-card");
@@ -744,11 +765,13 @@
         note: row.querySelector('[name="part_note"]').value,
       }));
       // เครื่อง/อุปกรณ์ที่ซ่อม (แถวละเครื่อง) · ชื่อช่องตรงกับ model.normalizeDevices
+      // hint = ที่มาของแถวที่เติมให้ (เก็บใน data-hint ให้วาดแถวใหม่แล้วยังอยู่) ไม่ถูกส่งให้ฐานข้อมูล (model.normalizeDevices อ่านเฉพาะสี่ช่อง)
       const deviceRows = () => [...devicesBody.querySelectorAll("[data-device-row]")].map((row) => ({
         device_code: row.querySelector('[name="device_code"]').value,
         remark: row.querySelector('[name="device_remark"]').value,
         symptom_note: row.querySelector('[name="device_symptom"]').value,
         action_note: row.querySelector('[name="device_action"]').value,
+        hint: row.dataset?.hint ?? "",
       }));
       const DEVICE_INPUT_NAME = { device_code: "device_code", remark: "device_remark", symptom_note: "device_symptom", action_note: "device_action" };
       // เหมือน markInvalidParts: กรอบแดงเฉพาะช่องที่ผิดจริง (กลไกกลางตั้งไว้ที่ช่องแรกของตารางเสมอ) คืนช่องแรกที่ผิด
@@ -875,12 +898,21 @@
           return;
         }
         stepsApi.clearFieldErrors(form);
+        // ไฟล์ผลงาน (ไม่บังคับ): ตรวจก่อนส่งงาน กันส่งงานสำเร็จแล้วค่อยพบว่าไฟล์ผิด · ช่องยังซ่อนอยู่ (ฐานข้อมูลยังไม่รองรับ) = ไม่มีไฟล์
+        const filesInput = document.querySelector("#itrp-complete-files");
+        const filesField = document.querySelector("#itrp-complete-files-field");
+        const files = filesField && filesField.hidden === false && filesInput ? Array.from(filesInput.files ?? []) : []; // อ่านก่อน setFormBusy
+        if (files.length && filesInput.validationMessage) { showError(escapeHtml(model.FILES_PREPARING_MESSAGE)); return; } // ฟอร์ม novalidate: ยังแปลงรูปอยู่ (ดูฟอร์มแจ้งซ่อม)
+        const fileProblem = files.length ? model.validateFiles(files) : null;
+        if (fileProblem) { showError(escapeHtml(fileProblem)); return; }
         const spec = model.ACTION_BUTTONS.complete;
         if (!(await confirmDialog({ title: spec.confirmTitle, message: spec.confirmMessage, confirmLabel: spec.confirmLabel }))) return;
         busy = true;
         setFormBusy(form, true);
+        let reportId = null;
         try {
-          await rpc(spec.rpc, model.completeParams(detail.id, current, parts.rows, devices.rows));
+          const created = await rpc(spec.rpc, model.completeParams(detail.id, current, parts.rows, devices.rows));
+          reportId = typeof created === "string" ? created : (created?.id ?? null);
         } catch (error) {
           showError(escapeHtml(failure(error, { write: true }).message));
           busy = false;
@@ -889,7 +921,15 @@
         }
         // IT ส่งงาน = งานกลับไปหาผู้แจ้ง: บอกชื่อผู้แจ้ง (โหมดทดสอบบอกให้สลับบัญชีไปยืนยัน/ขอแก้ไข)
         showToast(model.completeToast(detail, Boolean(detail.is_test || role.is_test)));
-        await renderRoute();
+        // ส่งงานสำเร็จแล้วจึงอัปโหลดไฟล์ผลงาน (ใบจึงไม่ค้างครึ่งทาง): ไฟล์ที่ล้มลองซ้ำได้จากแผงความคืบหน้าภายใน 30 นาที
+        if (!files.length || !reportId) { await renderRoute(); return; }
+        await attachFiles({
+          host: card, version, requestId: detail.id, reportId, files, isTest: Boolean(detail.is_test || role.is_test),
+          heading: "ส่งงานแล้ว",
+          intro: "ส่งงานเรียบร้อยแล้ว ระบบกำลังแนบรูป/ไฟล์ผลงานให้ผู้แจ้ง ถ้าไฟล์ไหนแนบไม่สำเร็จลองใหม่ได้ภายใน 30 นาทีหลังส่งงาน (และก่อนผู้แจ้งตอบรับหรือขอแก้ไข)",
+          continueLabel: "กลับไปที่ใบแจ้งซ่อม",
+          onContinue: () => renderRoute(),
+        });
       });
     }
 
