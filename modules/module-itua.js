@@ -404,7 +404,7 @@
     const select = formEl()?.elements?.employee_id;
     if (!picker || !select) return;
     const selected = selectedId ?? String(select.value ?? "");
-    select.innerHTML = pages.employeeOptionsHtml(model.employeeChoices({ employees: ui.employees, userId: picker.userId, selectedId: selected, query }), selected);
+    select.innerHTML = pages.employeeOptionsHtml(model.employeeChoices({ employees: ui.employees, userId: picker.userId, selectedId: selected, query, keepId: picker.selectedId }), selected);
     select.value = selected;
   }
   function chooseEmployee(id) {

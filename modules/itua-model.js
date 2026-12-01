@@ -189,7 +189,7 @@
     if (Object.hasOwn(values, "employee_id") && textOf(values.employee_id) && !isUuid(textOf(values.employee_id))) add("employee_id", "บัญชีพนักงานที่เลือกไม่ถูกต้อง กรุณาเลือกใหม่");
     return errors;
   }
-  const sameStored =(stored, next) => (stored ?? null) === (next ?? null);
+  const sameStored = (stored, next) => (stored ?? null) === (next ?? null);
   // แก้: ส่งเฉพาะช่องที่ค่าเปลี่ยนจริง (ตัวเดียวกับที่ฐานข้อมูลเทียบ) + expected_updated_at + เหตุผล · เพิ่ม: ส่งช่องที่มีค่าทั้งหมด (ไม่ส่งเหตุผล ไม่ต้องใช้)
   function buildUserPayload({ original = null, values, reason = "", userId = null }) {
     const data = {};
@@ -232,17 +232,20 @@
     return matches.length === 1 ? matches[0] : null;
   }
   // ตัวเลือกในรายการเลือกพนักงาน: กรองตามคำค้น (รหัส/ชื่อ/แผนก) แต่แถวที่เลือกอยู่แสดงเสมอ · คนที่ผูกกับแถวอื่นแล้ว = disabled + หมายเหตุว่าผูกกับใคร
-  function employeeChoices({ employees, userId = "", selectedId = "", query = "" } = {}) {
+  // keepId = employee_id เดิมของแถว: ถ้าไม่อยู่ในรายชื่อ (พนักงานถูกลบ/คนละโหมด) ต้องมีตัวเลือกถือค่าเดิมไว้เสมอ ไม่งั้นรายการจะขึ้น "ยังไม่ผูก" แล้วการแก้ช่องอื่นจะล้างการผูกเงียบ ๆ
+  function employeeChoices({ employees, userId = "", selectedId = "", query = "", keepId = "" } = {}) {
     const needle = textOf(query).toLowerCase();
     const needleKey = nameKey(query);
     const rows = (Array.isArray(employees) ? employees : []).filter((employee) => employee.id === selectedId || !needle
       || [employee.employee_no, employee.full_name, employee.department_code, employee.department_name].some((value) => String(value ?? "").toLowerCase().includes(needle))
       || (needleKey && nameKey(employee.full_name).includes(needleKey)));
-    return rows.map((employee) => {
+    const known = (Array.isArray(employees) ? employees : []).some((employee) => employee.id === keepId);
+    const kept = keepId && !known ? [{ value: keepId, label: "บัญชีที่ไม่อยู่ในรายชื่อ (คงค่าเดิม)", disabled: false, takenBy: "" }] : [];
+    return kept.concat(rows.map((employee) => {
       const takenBy = employee.linked_user_id && employee.linked_user_id !== userId ? textOf(employee.linked_auth_id) || "ผู้ใช้อื่น" : "";
       const notes = [textOf(employee.department_code), employee.is_active === false ? "ปิดใช้งาน" : "", takenBy ? `ผูกกับ ${takenBy} แล้ว` : ""].filter(Boolean);
       return { value: employee.id, label: `${employeeLabel(employee)}${notes.length ? ` (${notes.join(" · ")})` : ""}`, disabled: Boolean(takenBy), takenBy };
-    });
+    }));
   }
   // ผู้ใช้ที่ผูกแล้วทั้งหมด (id ของแถวทะเบียน) จากรายชื่อพนักงาน · ใช้กรอง/ติดป้าย "ยังไม่ผูกบัญชี" ในตารางรวม (list_users ไม่ส่ง employee_id) · ไม่มีรายชื่อ = null
   function linkedUserIds(employees) {

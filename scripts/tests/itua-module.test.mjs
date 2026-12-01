@@ -762,3 +762,27 @@ test("the module only calls its own RPCs, keeps nothing on the device, and has n
   assert.doesNotMatch(source, /localStorage|sessionStorage|console\.|MNP_FORM_DRAFT|type="password"|data-mask/);
   assert.match(read("modules/module-itua.js"), /window\.MNP_ITUA = api/);
 });
+
+test("a stored link to an employee outside the list stays selected: editing another field keeps it, and only an explicit clear or change sends employee_id", async () => {
+  const GONE = "bbbb0000-0000-4000-8000-000000000009";
+  const handlers = { ...withEmployees(), app_itua_get_user: () => detailOf({ user: { employee_id: GONE } }), ...saveUserHandler };
+  const app = await world({ handlers });
+  await app.open(`module=access&user=${USER_ID}`);
+  await app.click("itua-edit-user");
+  const form = app.forms.get("itua-user-form");
+  assert.match(app.byId("itua-form-area").innerHTML, new RegExp(`<option value="${GONE}" selected>บัญชีที่ไม่อยู่ในรายชื่อ \\(คงค่าเดิม\\)</option>`));
+  assert.equal(form.elements.employee_id.value, GONE);
+  setValue(form, "note", "แก้หมายเหตุ");
+  setValue(form, "reason", "แก้หมายเหตุ");
+  await app.submit("itua-user-form");
+  assert.deepEqual(app.rpcCalls("app_itua_save_user")[0].p_data, { note: "แก้หมายเหตุ" }, "the link is not touched");
+  await app.click("itua-edit-user"); // ฟอร์มปิดหลังบันทึก: เปิดใหม่
+  const again = app.forms.get("itua-user-form");
+  app.typeEmployee("zzz");
+  assert.match(again.elements.employee_id.innerHTML, new RegExp(`value="${GONE}"`), "still there while searching");
+  await app.click("itua-emp-clear");
+  assert.match(again.elements.employee_id.innerHTML, new RegExp(`value="${GONE}"`), "and after clearing, so it can be restored");
+  setValue(again, "reason", "ยกเลิกการผูก");
+  await app.submit("itua-user-form");
+  assert.deepEqual(app.rpcCalls("app_itua_save_user").at(-1).p_data.employee_id, null, "an explicit clear sends null");
+});

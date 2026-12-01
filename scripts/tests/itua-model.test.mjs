@@ -453,3 +453,13 @@ test("the history shows the employee before → after when the names are known, 
 test("the module version is 1.02", () => {
   assert.equal(model.MODULE_VERSION, "1.02");
 });
+
+test("employeeChoices keeps the stored employee id as a selectable 'not in the list' option so editing other fields never drops the link", () => {
+  const GONE = "bbbb0000-0000-4000-8000-000000000009";
+  const choices = model.employeeChoices({ employees: EMPLOYEES, userId: ID, selectedId: GONE, keepId: GONE });
+  assert.deepEqual(choices[0], { value: GONE, label: "บัญชีที่ไม่อยู่ในรายชื่อ (คงค่าเดิม)", disabled: false, takenBy: "" });
+  assert.equal(choices.length, 4);
+  assert.equal(model.employeeChoices({ employees: EMPLOYEES, userId: ID, selectedId: EMP_C, keepId: GONE, query: "zzz" })[0].value, GONE, "kept even while searching and after choosing someone else");
+  assert.equal(model.employeeChoices({ employees: EMPLOYEES, userId: ID, selectedId: EMP_A, keepId: EMP_A }).length, 3, "a known id adds nothing");
+  assert.equal(model.employeeChoices({ employees: EMPLOYEES, userId: ID }).length, 3, "no stored id adds nothing");
+});

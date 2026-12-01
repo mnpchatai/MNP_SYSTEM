@@ -237,7 +237,7 @@
     : "");
   // picker = { employees, userId, selectedId, suggestion } (เฉพาะฟอร์มแก้ไข และเฉพาะเมื่อโหลดรายชื่อพนักงานได้)
   function employeePicker({ employees, userId, selectedId = "", suggestion = null }) {
-    const choices = model.employeeChoices({ employees, userId, selectedId });
+    const choices = model.employeeChoices({ employees, userId, selectedId, keepId: selectedId });
     return `<div class="field itua-wide itua-emp-picker" data-field="employee_id">
         <label for="${fieldId("employee_id")}">บัญชีพนักงานที่ผูก</label>
         <label class="sr-only" for="itua-emp-search">ค้นหาพนักงานด้วยรหัสหรือชื่อ</label>
