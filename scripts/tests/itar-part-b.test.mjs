@@ -242,14 +242,17 @@ test("the paper card follows allowed_actions, not has_account: attach and acknow
   assert.doesNotMatch(onlyAttach, /id="itar-paper-ack"/);
 });
 
+const IT_ROLE = { is_it_admin: true };
 test("the apply button appears only with the apply action, and the print buttons follow what exists", () => {
-  const html = pages.detailPage(DETAIL({ status: "in_progress", applied: null, applied_summary: null, allowed_actions: ["apply", "cancel"] }));
+  const html = pages.detailPage(DETAIL({ status: "in_progress", applied: null, applied_summary: null, allowed_actions: ["apply", "cancel"] }), { role: IT_ROLE });
   assert.deepEqual([...html.matchAll(/data-itar-action="([a-z_]+)"/g)].map((match) => match[1]), ["apply", "cancel"]);
   assert.match(html, /id="itar-print-req"/);
   assert.doesNotMatch(html, /id="itar-print-page"/, "no rights document before IT records the rights");
-  const done = pages.detailPage(DETAIL());
+  const done = pages.detailPage(DETAIL(), { role: IT_ROLE });
   assert.match(done, /id="itar-print-page"[^>]*href="#\/office\?module=access-request&amp;view=print&amp;id=[0-9a-f-]+&amp;form=page"/);
-  assert.doesNotMatch(pages.detailPage(DETAIL({ request_type: "revoke_all", items: [] })), /id="itar-print-page"/);
+  assert.doesNotMatch(pages.detailPage(DETAIL({ request_type: "revoke_all", items: [] }), { role: IT_ROLE }), /id="itar-print-page"/);
+  // พิมพ์ได้เฉพาะผู้ดูแลงาน IT: ผู้อื่นไม่มีปุ่มพิมพ์ใบหรือเอกสารชี้แจงสิทธิ์ในหน้าใบ
+  assert.doesNotMatch(pages.detailPage(DETAIL()), /id="itar-print-(req|page)"/);
 });
 
 /* ---------- ใบพิมพ์ ---------- */
@@ -434,7 +437,7 @@ test("the new RPC calls exist in the migration with the parameter names the page
 test("the module registers its home work under the card's code, handles apply and print routes, and never sends a password", () => {
   assert.match(moduleSource, /\(window\.MNP_OFFICE_HOME \?\?= \{\}\)\.IT_ACCESS_REQUEST = \{ label: "ใบขอสิทธิ์ IT", load: loadHome \};/);
   assert.match(moduleSource, /if \(view === "apply"\) return await renderApply\(params\.get\("id"\), role, version\);/);
-  assert.match(moduleSource, /if \(view === "print"\) return await renderPrint\(params\.get\("id"\), params\.get\("form"\), version\);/);
+  assert.match(moduleSource, /if \(view === "print"\) return await renderPrint\(params\.get\("id"\), params\.get\("form"\), role, version\);/);
   assert.match(moduleSource, /view === "apply" && model\.isUuid\(id\) \? model\.accessUrl\("order", \{ id \}\)/, "a non-register-admin is sent back to the request page");
   assert.match(moduleSource, /if \(spec\.opens === "apply"\) \{ navigate\(model\.applyUrl\(detail\.id\)\); return; \}/);
   // รายละเอียดใบรอรับทราบ: อ่านไม่ได้/ไม่ทันกรอบเวลา = ข้ามใบนั้น ไม่ทำให้ทั้งหน้าแรกล้ม · กรอบเวลาของตัวเองต้องสั้นกว่ากรอบ 3 วิของ office-home.js

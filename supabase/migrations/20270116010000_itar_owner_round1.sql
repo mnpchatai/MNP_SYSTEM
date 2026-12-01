@@ -39,7 +39,7 @@
 --
 -- ลำดับ deploy: หน้าเว็บรุ่นใหม่ทนกรณี RPC ยังไม่มี (ฟอร์มใบขอใหม่ส่ง name_th/name_en แบบเดิมไปด้วย · แท็บ "สิทธิ์ของฉัน" ซ่อนเงียบ ๆ · Auth. Name ไม่เติมให้) จึง merge ก่อนหรือหลัง apply ก็ไม่พัง
 --
--- Rollback: create or replace 6 ฟังก์ชันกลับเป็นนิยามของ 20270107010000 · drop function public.app_itar_suggest_auth_id(uuid), public.app_itar_my_rights(), private.itar_request_insert_guard() ·
+-- Rollback: create or replace 6 ฟังก์ชันกลับเป็นนิยามของ 20270107010000 · ลบฟังก์ชันใหม่ 3 ตัว (app_itar_suggest_auth_id, app_itar_my_rights, private.itar_request_insert_guard) ·
 --   drop trigger itar_requests_insert_guard · drop constraint itar_requests_subject_parts_ck · drop column ทั้ง 4 (ทำได้เฉพาะเมื่อยังไม่มีใบ new ที่ใช้คอลัมน์นี้ ไม่เช่นนั้นข้อมูลชื่อที่แยกไว้จะหาย — ชื่อเต็มยังอยู่ใน subject_name_*)
 -- ============================================================================
 

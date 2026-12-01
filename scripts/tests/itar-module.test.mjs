@@ -7,7 +7,8 @@ import test from "node:test";
 
 const require = createRequire(import.meta.url);
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8").split("\r\n").join("\n");
-const migration = read("supabase/migrations/20270107010000_itar_access_requests.sql");
+// ฟังก์ชันของโมดูลอยู่ใน migration ต้นทาง + migration รอบที่ 1 หลังลองใช้งาน (เพิ่ม app_itar_suggest_auth_id / app_itar_my_rights และแก้บางตัว)
+const migration = `${read("supabase/migrations/20270107010000_itar_access_requests.sql")}\n${read("supabase/migrations/20270116010000_itar_owner_round1.sql")}`;
 const moduleSource = read("modules/module-itar.js");
 const model = require("../../modules/itar-model.js");
 
@@ -77,5 +78,22 @@ test("index.html loads the three files model, pages, module in order, before app
   assert.ok(at("modules/itar-model.js") < at("modules/itar-pages.js") && at("modules/itar-pages.js") < at("modules/module-itar.js") && at("modules/module-itar.js") < at("app.js"));
   assert.ok(at("modules/module-office.js") < at("modules/module-itar.js"));
   assert.equal(new Set(scripts.map((script) => script.token)).size, 1, "one token for every script");
-  assert.equal(scripts[at("modules/module-itar.js")].token, "20261201gantt5");
+  assert.equal(scripts[at("modules/module-itar.js")].token, "20261201itarfix");
+});
+
+test("the round-1 pages tolerate a database that is not updated yet (1/12/2026): hidden tab, silent suggestion, old-style name fields still filed", () => {
+  // แท็บสิทธิ์ของฉัน: ถามครั้งเดียว ฐานข้อมูลยังไม่มีฟังก์ชัน = ซ่อนแท็บ (ไม่โชว์ error)
+  assert.ok(moduleSource.includes('role.has_my_rights = model.isTabView(view) ? await checkMyRights() : false;'));
+  assert.ok(moduleSource.includes('if (model.isMissingFunction(error)) myRightsAvailable = false;'));
+  // เสนอ Auth. Name: ไม่มีฟังก์ชัน/ล้ม = IT พิมพ์เอง · ค่าที่ระบบเติมเองไม่นับเป็นของที่กรอกค้าง
+  assert.ok(moduleSource.includes('rpc("app_itar_suggest_auth_id", { p_request_id: id })'));
+  assert.ok(moduleSource.includes('ui.state.newUser.auth_id !== ui.suggestedAuth'));
+  // ใบพิมพ์: ผู้ที่ไม่ใช่ผู้ดูแลงาน IT พากลับหน้าใบก่อนเรียกข้อมูล
+  const printStart = moduleSource.indexOf("async function renderPrint(");
+  assert.ok(printStart > 0);
+  const printBody = moduleSource.slice(printStart, printStart + 700);
+  assert.ok(printBody.indexOf("model.canPrint(role)") > 0 && printBody.indexOf("model.canPrint(role)") < printBody.indexOf("app_itar_get_detail"), "the role check comes before any data is read");
+  // ฟอร์มใบขอใหม่ส่งชื่อ 4 ช่องและชื่อเต็มแบบเดิมไปด้วย จึงยื่นได้ทั้งก่อนและหลัง apply migration
+  const params = model.subjectParams({ type: "new", mode: "self", division: "office", first_th: "ก", last_th: "ข", first_en: "A", last_en: "B" }, { employee_id: "e1" });
+  assert.deepEqual({ ...params }, { employee_id: "e1", first_th: "ก", last_th: "ข", first_en: "A", last_en: "B", name_th: "ก ข", name_en: "A B", division: "office" });
 });

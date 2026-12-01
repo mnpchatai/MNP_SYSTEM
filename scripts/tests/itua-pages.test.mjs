@@ -281,3 +281,15 @@ test("no page or form of this module ever renders a password field or a secret l
   assert.doesNotMatch(source, /type="password"|data-mask|secret|license|cipher/i);
   assert.doesNotMatch(source, /localStorage|sessionStorage|console\.|document\./);
 });
+
+test("an empty register offers a button straight to the settings tab, matrix and grants form alike (1/12/2026)", () => {
+  const html = pages.matrixTable({ rows: ROWS, folders: [] });
+  assert.match(html, /id="itua-go-add-folder"[^>]*href="#\/office\?module=access&amp;view=catalog"/);
+  assert.match(html, /\+ เพิ่มโฟลเดอร์/);
+  const catalogEmpty = pages.catalogPage({ catalog: { folders: [], programs: [] } });
+  assert.match(catalogEmpty, /class="btn is-primary" id="itua-add-folder"/, "the add button is the primary one while there is no folder");
+  assert.match(catalogEmpty, /ยังไม่มีโฟลเดอร์ในทะเบียน กดปุ่ม/);
+  const catalogFull = pages.catalogPage({ catalog: { folders: [{ id: "f1", code: "ACC", name: "บัญชี", sort: 10, is_active: true, holders: 0 }], programs: [] } });
+  assert.match(catalogFull, /class="btn" id="itua-add-folder"/);
+  assert.doesNotMatch(catalogFull, /ยังไม่มีโฟลเดอร์ในทะเบียน/);
+});

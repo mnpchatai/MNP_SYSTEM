@@ -183,9 +183,9 @@ test("an unknown route is not found; the module announces its card and its API i
   await app.open("module=access&view=nope");
   assert.equal(app.calls.notFound, 1);
   assert.deepEqual(app.calls.rpc, []);
-  assert.deepEqual({ ...app.context.window.MNP_OFFICE_CARDS.IT_USER_ACCESS }, { version: "1.00", inDevelopment: true });
+  assert.deepEqual({ ...app.context.window.MNP_OFFICE_CARDS.IT_USER_ACCESS }, { version: "1.01", inDevelopment: true });
   assert.equal(Object.isFrozen(app.itua), true);
-  assert.equal(app.itua.version, "1.00");
+  assert.equal(app.itua.version, "1.01");
   assert.equal(app.itua.inDevelopment, true);
 });
 
