@@ -11,7 +11,7 @@ migration: `supabase/migrations/20270107010000_itar_access_requests.sql` · ท�
 | บทบาท | ที่มา | ทำอะไรได้ |
 |---|---|---|
 | ผู้ยื่น | พนักงานที่ล็อกอินทุกคน | ยื่น **ของตัวเอง** (ทุกประเภท) · ตอบคำถาม · ยกเลิกใบตัวเองก่อน IT บันทึกลงทะเบียน · แนบไฟล์ตอนยื่น |
-| ผู้จัดการ/ผู้ช่วยผู้จัดการแผนก | `roles` = department_manager / assistant_department_manager | อนุมัติขั้นแผนกของแผนกผู้รับสิทธิ์ · ถามผู้ยื่น · **ยื่น `revoke_all` แทนลูกน้องในแผนกตัวเอง** (เฉพาะประเภทนี้) |
+| ผู้จัดการ/ผู้ช่วยผู้จัดการแผนก | `roles` = department_manager / assistant_department_manager | อนุมัติขั้นแผนกของแผนกผู้รับสิทธิ์ · ถามผู้ยื่น · ยื่นแทนใครไม่ได้ และยื่น `revoke_all` ไม่ได้ (ตั้งแต่ 1/12/2026 เฉพาะผู้ดูแลงาน IT) |
 | ผู้อนุมัติขั้น IT | `itwo_staff.is_it_approver` (IT3462) | อนุมัติขั้น IT · แผนกที่ไม่มีผู้จัดการ/ผู้ช่วย = กดครั้งเดียวนับสองขั้น |
 | หัวหน้า IT (ดูอย่างเดียว) | `itwo_staff.is_it_viewer` (FANG) | เห็นทุกใบ · **อนุมัติเฉพาะใบที่ผู้ยื่นหรือผู้รับสิทธิ์เป็นผู้อนุมัติขั้น IT เอง** (ทั้งสองขั้นถ้าแผนกไม่มีผู้จัดการ) |
 | ผู้ดูแลงาน IT | `itwo_staff.is_it_admin` | **ยื่นแทนใครก็ได้ (รวมคนที่ไม่มีบัญชี)** · กดรับงาน · ถามผู้ยื่น · ยกเลิกแทนผู้ยื่น (ก่อนบันทึกลงทะเบียน) · แนบรูปใบรับทราบกระดาษ + กด "รับทราบแล้ว (กระดาษ)" · ตั้งเลขเอกสารถัดไป |
@@ -35,7 +35,7 @@ migration: `supabase/migrations/20270107010000_itar_access_requests.sql` · ท�
 ## ผู้รับสิทธิ์ (subject) และการหาแผนก
 `p_subject` (jsonb ไม่บังคับ · ไม่ส่ง = ตัวผู้ยื่นเอง) ช่อง: `employee_id` (พนักงานที่มีบัญชี) · `user_id` (ผู้ใช้ในทะเบียนสิทธิ์ `itua_users`) · `name_th` / `name_en` / `department_id` / `division` (ผู้รับสิทธิ์ที่ไม่มีบัญชีและไม่มีในทะเบียน — เฉพาะ IT)
 - มีบัญชีพนักงาน → แผนก = แผนกของพนักงาน · ผูกผู้ใช้ทะเบียนอัตโนมัติถ้า `itua_users.employee_id` ตรง (ไม่ผูก = `subject_user_id` เป็น null: ยื่นได้เฉพาะ "to" ไม่รู้ค่าเดิม `from_known=false` ให้ IT เลือกผู้ใช้ตอน apply)
-- ผู้ใช้ทะเบียนที่ไม่มีบัญชี → แผนกจากรหัสแผนกของผู้ใช้ (`departments.code` ตรง) ไม่ตรงต้องส่ง `department_id` · ผู้จัดการแผนกยื่น `revoke_all` ได้เมื่อรหัสแผนกของผู้ใช้ตรงแผนกตัวเอง
+- ผู้ใช้ทะเบียนที่ไม่มีบัญชี → แผนกจากรหัสแผนกของผู้ใช้ (`departments.code` ตรง) ไม่ตรงต้องส่ง `department_id` · (เดิมผู้จัดการแผนกยื่น `revoke_all` ได้ ตั้งแต่ 1/12/2026 เลิกแล้ว ดู "รอบที่ 1 หลังลองใช้งาน")
 - `new`: ต้องระบุ `division` (`office` / `factory` / `manager` / `office_indesign`) · ผู้ใช้ที่มีในทะเบียนแล้วใช้ `new` ไม่ได้ · ผู้ใช้ทะเบียนที่ลาออกแล้วยื่น `change`/`revoke_all` ไม่ได้
 - ผู้รับสิทธิ์ที่ไม่มีบัญชี (`subject.has_account = false`) **หรือมีบัญชีแต่ถูกปิด/ลบภายหลัง** (ใบค้าง `awaiting_ack`) รับทราบด้วยกระดาษ (IT กดแทน + แนบรูปใบที่เซ็น ≥ 1 ไฟล์) · ผู้รับที่บัญชียังใช้งานอยู่ต้องกดรับทราบเองในระบบเท่านั้น · หน้าเว็บดูจาก `allowed_actions` (`acknowledge_paper`/`add_paper_attachment`) ไม่ใช้ `has_account` ตัดสิน · ประวัติ `acknowledged` ระบุว่าบัญชีถูกปิดแล้ว
 - ตอนยื่น เช็ก "อีเมลนี้ใช้อยู่ในทะเบียนแล้ว" (ขอ `add`) แบบทั้งทะเบียนเฉพาะผู้ดูแลงาน IT · พนักงานทั่วไปเช็กได้เฉพาะอีเมลของผู้รับสิทธิ์เอง (กันเดาว่ามีอีเมลใดในทะเบียน) · ตอน `app_itar_apply` เช็กทั้งทะเบียนเสมอ
@@ -71,8 +71,8 @@ migration: `supabase/migrations/20270107010000_itar_access_requests.sql` · ท�
 |---|---|---|
 | `app_itar_my_role()` | — | `{employee_id, employee_no, full_name, is_test, department, is_it_department, is_dept_approver, is_it_admin, is_it_approver, is_it_viewer, is_itas_admin, can_file_for_others}` |
 | `app_itar_form_context(p_request_type='change', p_subject=null)` | ประเภท + ผู้รับสิทธิ์ | `{request_type, subject {employee_id, user_id, name_th, name_en, department_id, department_code, department_name, division}, linked, rights (สิทธิ์ปัจจุบันของผู้รับสิทธิ์ หรือ null), catalog {folders[{code,name,description}], programs[{code,name}]} (เฉพาะที่เปิดใช้), departments[{id,code,name_th}] (เฉพาะ IT), policy {version,text}}` — ตรวจสิทธิ์ยื่นให้ผู้รับสิทธิ์คนนี้ด้วยกฎเดียวกับ create |
-| `app_itar_search_subjects(p_search)` | ≥ 2 ตัวอักษร | `{employees[{id, employee_no, full_name, department_id, department_name, user_id}], users[{id, auth_id, name_th, name_en, department_code, status, employee_id}]}` ≤ 20 ต่อกลุ่ม · IT เห็นทุกคน · ผจก.แผนกเห็นเฉพาะแผนกตัวเอง · `user_id` ของพนักงานและกลุ่ม `users` เปิดให้เฉพาะ `itas_admins` (และผู้ใช้แผนกตัวเองของผจก.) |
-| `app_itar_create(p_request_type, p_reason, p_items=[], p_subject=null)` | ดูด้านบน | `{id, doc_no}` (แถวเดียว) |
+| `app_itar_search_subjects(p_search)` | ≥ 2 ตัวอักษร | `{employees[{id, employee_no, full_name, department_id, department_name, user_id}], users[{id, auth_id, name_th, name_en, department_code, status, employee_id}]}` ≤ 20 ต่อกลุ่ม · เฉพาะผู้ดูแลงาน IT (ตั้งแต่ 1/12/2026 · ผจก.แผนกค้นไม่ได้แล้ว) เห็นทุกคน · `user_id` ของพนักงานและกลุ่ม `users` เปิดให้เฉพาะ `itas_admins` |
+| `app_itar_create(p_request_type, p_reason, p_items=[], p_subject=null)` | ดูด้านบน · ใบ `new` ต้องส่งชื่อ 4 ช่องใน `p_subject` · `revoke_all` เฉพาะผู้ดูแลงาน IT (ดูหัวข้อท้ายไฟล์) | `{id, doc_no}` (แถวเดียว) |
 
 ### อนุมัติ / ดำเนินการ
 | RPC | พารามิเตอร์ | หมายเหตุ |
@@ -163,3 +163,36 @@ action_url `/office/access/<uuid>` (**ขั้นที่ 5 เพิ่มเ
 - ใบ `revoke_all` ไม่มีรายการ แสดงสรุป "จะถอดสิทธิ์ทั้งหมด" จาก `form_context.rights` · detail หลัง apply ดู `applied_summary.before/after`
 - ใบพิมพ์ USER-REQ/USER-Page ใช้ข้อมูลจาก `app_itar_get_detail` (ไม่มีรหัสผ่านในข้อมูลนี้เลย) — ห้ามไปอ่านทะเบียนเพิ่ม
 - ผู้ที่ไม่เห็นใบได้ข้อความเดียวกับใบที่ไม่มีอยู่ (ไม่บอกสถานะ)
+
+## รอบที่ 1 หลังลองใช้งาน (1/12/2026 · migration `20270116010000_itar_owner_round1.sql` · itar 1.03)
+ฐานข้อมูลเป็นผู้ตัดสินทุกข้อ หน้าเว็บแค่ซ่อน/แสดงให้ตรง
+
+**A. ใบขอใหม่ (`new`) ต้องกรอกชื่อ 4 ช่อง** — ส่งใน `p_subject` ของ `app_itar_create`: `first_th` · `last_th` · `first_en` · `last_en` (บังคับครบทั้งสี่ · ว่าง = 23514)
+- ช่องอังกฤษ: ตัวอักษรอังกฤษ ช่องว่าง ขีด (-) จุด (.) เท่านั้น ขึ้นต้นด้วยตัวอักษร · ทุกช่อง ≤ 80 ตัวอักษร · ช่องว่างซ้ำถูกย่อเหลือหนึ่ง
+- ระบบประกอบ `subject_name_th` = "ชื่อ นามสกุล" และ `subject_name_en` ให้ (ใบพิมพ์/แจ้งเตือน/รายการยังใช้สองช่องนี้เหมือนเดิม) — ชื่อที่พิมพ์เป็นต้นทางเสมอ แม้ผู้รับสิทธิ์มีบัญชีพนักงาน
+- **ผู้ที่ไม่ใช่ IT ยื่น `new` ให้ตัวเองต้องส่ง `employee_id` ของตัวเองด้วย** (ถ้าส่งแต่ชื่อ ฐานข้อมูลถือว่าเป็นคนไม่มีบัญชี → เฉพาะ IT) · IT ยื่นให้คนไม่มีบัญชีส่งชื่อ 4 ช่อง + `department_id` + `division` (ไม่ต้องส่ง `name_th`/`name_en`)
+- ใบประเภทอื่นเก็บ 4 ช่องเป็น null (ส่งมาก็ไม่เก็บ) · ใบ `new` เก่าก่อน migration นี้เป็น null ทั้งสี่ (CHECK: ครบทั้งสี่หรือว่างทั้งสี่ · trigger ก่อน INSERT บังคับครบสำหรับใบ `new` ใหม่ · UPDATE สถานะของใบเก่าไม่ติด)
+- `app_itar_get_detail`: `subject` เพิ่ม `first_th` `last_th` `first_en` `last_en` (null ในใบเก่า/ประเภทอื่น) · คอลัมน์ 4 ช่องแก้ย้อนหลังไม่ได้ (trigger กัน)
+- ถ้าฐานข้อมูลยังเป็นรุ่นก่อนหน้า หน้าเว็บส่ง `name_th`/`name_en` ที่ประกอบแล้วไปด้วย จึงยื่นได้เหมือนเดิม
+
+**B. เสนอ Auth. Name — `app_itar_suggest_auth_id(p_request_id uuid)` → `{auth_id, first_en, last_en}`**
+- ผู้เรียก: ผู้ดูแลงาน IT ที่อยู่ใน `itas_admins` ของโหมดนั้น (คนเดียวกับที่ `app_itar_apply` อนุญาต · อื่น ๆ 42501) · ใบต้องเป็น `new` (อื่น 23514)
+- กติกา: ชื่ออังกฤษตัวเล็ก + "." + นามสกุลอังกฤษตัวเล็ก **2 ตัวแรก** · ซ้ำกับ `itua_users.auth_id` ของโหมดเดียวกัน (รวมคนที่ลาออก) → ขยายเป็น 3, 4, … ตัว → ครบนามสกุลแล้วยังซ้ำ → ต่อท้ายเลข 2, 3, … · ตัดทุกอักขระที่ไม่ใช่ a-z ก่อน (ช่องว่าง ขีด จุด) · ชื่อ/นามสกุลคนละ ≤ 25 ตัว
+- ใบเก่าที่ไม่มี 4 ช่อง: ตัดคำสุดท้ายของ `subject_name_en` เป็นนามสกุล · ไม่มีชื่ออังกฤษพอ = `auth_id: null` (IT พิมพ์เอง)
+- ไม่จองชื่อ (ถามซ้ำได้ผลเดิมจนกว่าทะเบียนเปลี่ยน) · `app_itar_apply` ไม่เปลี่ยน: ยังรับ `p_new_user.auth_id` ที่ IT ยืนยัน/แก้ · ด่านสุดท้ายยังเป็น regex + unique ของ `itua_users`
+
+**C. ยกเลิกสิทธิ์ทั้งหมด (`revoke_all`) เฉพาะผู้ดูแลงาน IT** (`itwo_staff.is_it_admin`)
+- `app_itar_create`, `app_itar_form_context` ปฏิเสธผู้อื่นทุกคนรวมผู้จัดการแผนกและยื่นให้ตัวเอง: 42501 "ยกเลิกสิทธิ์ทั้งหมด (ลาออก/ย้าย) ยื่นได้เฉพาะผู้ดูแลงาน IT เท่านั้น"
+- ผู้จัดการ/ผู้ช่วยแผนกยื่นแทนใครไม่ได้แล้ว: `can_file_for_others` ของ `app_itar_my_role` = เฉพาะผู้ดูแลงาน IT · `app_itar_search_subjects` เฉพาะผู้ดูแลงาน IT (42501 "เฉพาะผู้ดูแลงาน IT เท่านั้นที่ค้นหาผู้รับสิทธิ์ได้")
+- ปุ่ม "ยกเลิกใบขอสิทธิ์" (`app_itar_cancel` ถอนใบของตัวเอง) ไม่เกี่ยวและไม่เปลี่ยน · ใบ `revoke_all` เก่าที่ผู้จัดการแผนกเคยยื่นยังอ่าน/เดินต่อได้ตามปกติ
+- ขั้นอนุมัติของ `revoke_all` ที่ IT ยื่น: เป็นไปตามกติกาเดิมทุกข้อ (ผู้จัดการแผนกของผู้รับสิทธิ์อนุมัติก่อน แล้วผู้อนุมัติขั้น IT)
+
+**D. ใบพิมพ์เฉพาะ IT** (หน้าเว็บอย่างเดียว) — ปุ่มพิมพ์ USER-REQ/USER-Page และ `view=print` มีเฉพาะผู้ที่ `app_itar_my_role().is_it_admin` · เป็นการไม่เปิดช่องทาง ไม่ใช่ด่านความปลอดภัย (ผู้เห็นใบเห็นข้อมูลเดียวกันในหน้าใบอยู่แล้ว)
+
+**E. สิทธิ์ของฉัน — `app_itar_my_rights()` → `{linked: false}` หรือ `{linked: true, rights}`**
+- ไม่รับพารามิเตอร์ · หา `itua_users.employee_id` = ผู้เรียก ในโหมดเดียวกัน (โหมดทดสอบแยกจากของจริง) · ไม่ผูก = `{linked: false}`
+- `rights` = ชุดเดียวกับ `subject_rights` (`private.itar_subject_rights`) ตัด `user_id` ภายในออก: `auth_id, name_th, name_en, department_code, division, status, internet, granted_doc_no, granted_on, folders[{code,name,level,is_active}], programs[{code,name,note,is_active}], emails[{address,kind}]` (เฉพาะอีเมลที่ใช้งานอยู่) · **ไม่มีรหัสผ่าน/ช่องลับ/id ภายใน** (ทะเบียนไม่เก็บ)
+- ใครก็เรียกได้ (ได้เฉพาะของตัวเอง ผู้จัดการ/IT ก็เห็นแค่ของตัวเอง) · ผู้ใช้ทะเบียนที่นำเข้าจาก Excel ยังไม่ผูกพนักงาน → ว่างจนกว่า IT จะผูก (ตอนบันทึกใบด้วย `p_link_employee` หรือแก้ในทะเบียน)
+- หน้าเว็บ: แท็บ "สิทธิ์ของฉัน" โผล่เมื่อฐานข้อมูลมีฟังก์ชันนี้ (ตรวจครั้งเดียวต่อ session · PGRST202/42883 = ซ่อนแท็บเงียบ ๆ) · อ่านอย่างเดียว ไม่มีปุ่มพิมพ์
+
+**F. โฟลเดอร์ว่าง** (หน้าเว็บอย่างเดียว) — ฟอร์มยื่นที่ `catalog.folders` ว่างแสดง "ยังไม่มีโฟลเดอร์ในทะเบียน" (ผู้ที่ `is_itas_admin` ได้ลิงก์ไปทะเบียนสิทธิ์ › ตั้งค่า) · ทะเบียนสิทธิ์ (itua 1.01) เมทริกซ์/ฟอร์มแก้สิทธิ์ที่ไม่มีโฟลเดอร์มีปุ่ม "+ เพิ่มโฟลเดอร์" ไปแท็บ "ตั้งค่า" และแท็บตั้งค่าทำปุ่มเพิ่มโฟลเดอร์เป็นปุ่มหลักตอนยังว่าง
