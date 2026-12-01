@@ -241,7 +241,9 @@
       : series.map((item) => `<button type="button" class="lab-mdr-key" data-test="${esc(item.id)}" aria-pressed="true" style="--line-color:${item.color}">
         <span class="lab-mdr-swatch" aria-hidden="true"></span><span>ID ${esc(item.machineId)}</span><small>${esc(item.time)}</small>
       </button>`).join("");
-    return { multi, series, legend: fold ? legendHtml(keys, multi ? groups.length : series.length, multi) : keys };
+    // keys/count ให้หน้าวาดปุ่มเส้นใหม่เมื่อข้ามเส้นแบ่งโทรศัพท์ (หมุนจอ) โดยไม่อ่านกราฟซ้ำ
+    const count = multi ? groups.length : series.length;
+    return { multi, series, legend: fold ? legendHtml(keys, count, multi) : keys, keys, count };
   }
 
   // ปุ่มเส้นเกิน 8 ปุ่ม (วันละ 15 ครั้งเป็นปกติ) กินความสูงสามแถวเหนือกราฟ: พับไว้หลังปุ่มเดียว กดแล้วกางออก (ปุ่มเปิด/ปิดของเบราว์เซอร์ ไม่ใช่ popup)
@@ -663,7 +665,7 @@
   }
 
   // โทรศัพท์: แถบเหนือกราฟ (ความสูงคงที่ ไม่ลอยทับเส้น) แสดงเส้นที่ชี้ ไม่มีเส้นที่ชี้ = คำแนะนำสั้น ๆ · ไม่แสดงรายการ t90 ของทุกครั้ง (สูงเกินแถบ)
-  const STRIP_HINT = "แตะเส้นเพื่อดูว่าเป็นครั้งไหน";
+  const STRIP_HINT = "แตะหรือชี้ที่เส้นเพื่อดูว่าเป็นครั้งไหน";
   // เส้นที่ชี้ = สองบรรทัดเสมอ: ① สีเส้น · ID · วันที่ (หลายวันเท่านั้น) · เวลาทดสอบ ② เวลาที่ชี้ · แรงบิดพร้อมหน่วย · t90 (ถ้ามี)
   // "(นาที:วินาที)" ของเวลาที่ชี้อยู่ใน .lab-mdr-unit: จอแคบมากซ่อนด้วย CSS (ยังอ่านออกเสียงได้) คำอธิบายเต็มอยู่ที่ title ของแถว
   function stripHtml(pick, partKey = "F1", { multi = false } = {}) {
@@ -674,11 +676,32 @@
     const row = (label, value, title = "") => `<span class="lab-mdr-tip-row"${title ? ` title="${esc(title)}"` : ""}>${label}<b>${value}</b></span>`;
     const first = `<span class="lab-mdr-strip-line"><span class="lab-mdr-tip-row" style="--line-color:${item.color}"><span class="lab-mdr-swatch" aria-hidden="true"></span>ID ${esc(item.machineId)}</span>${when ? `<span class="lab-tip-when">${when}</span>` : ""}</span>`;
     const second = `<span class="lab-mdr-strip-line">`
-      + row(`เวลา<span class="lab-mdr-unit"> (นาที:วินาที)</span>`, esc(model.formatClock(pick.second)), "เวลา (นาที:วินาที) นับจากเริ่มทดสอบ")
+      + row(`นาทีที่<span class="lab-mdr-unit"> (นาที:วินาที)</span>`, esc(model.formatClock(pick.second)), "เวลา (นาที:วินาที) นับจากเริ่มทดสอบ")
       + row("แรงบิด", `${esc(model.formatTorque(pick.torque, partKey, partKey === "F2" ? 1 : 0))}${unit ? ` ${esc(unit)}` : ""}`)
       + (Number.isFinite(item.t90) ? row("t90", esc(model.formatClock(item.t90)), "t90 (นาที:วินาที)") : "")
       + `</span>`;
     return first + second;
+  }
+
+  // แป้นพิมพ์ชี้เวลาโดยไม่เลือกเส้น (ไม่มีตำแหน่งแนวตั้ง): สองบรรทัดเหมือนเส้นที่ชี้ ① นาทีที่ชี้ ② จำนวนเส้นที่แสดงอยู่ ณ วินาทีนั้น · ช่วงแรงบิดต่ำสุด–สูงสุดของเส้นเหล่านั้น
+  // series = เส้นที่ยังแสดงอยู่ · เส้นที่จบก่อนวินาทีนั้นไม่นับ · ไม่มีเส้นถึงวินาทีนั้น = บอกตรง ๆ ไม่แสดงช่วง
+  function stripCursorHtml(series, second, partKey = "F1") {
+    const unit = model.findPart(partKey)?.curveUnit ?? "";
+    const extra = partKey === "F2" ? 1 : 0;
+    const torques = series.map((item) => curveSample(item, second)).filter(Boolean).map((sample) => sample.torque);
+    const row = (label, value, title = "") => `<span class="lab-mdr-tip-row"${title ? ` title="${esc(title)}"` : ""}>${label}<b>${value}</b></span>`;
+    const range = torques.length
+      ? (() => {
+        const low = Math.min(...torques);
+        const high = Math.max(...torques);
+        const text = model.formatTorque(low, partKey, extra) === model.formatTorque(high, partKey, extra)
+          ? model.formatTorque(low, partKey, extra)
+          : `${model.formatTorque(low, partKey, extra)}–${model.formatTorque(high, partKey, extra)}`;
+        return row("แรงบิด", `${esc(text)}${unit ? ` ${esc(unit)}` : ""}`);
+      })()
+      : `<span class="lab-mdr-tip-row">ไม่มีเส้นถึงนาทีนี้</span>`;
+    return `<span class="lab-mdr-strip-line">${row(`นาทีที่<span class="lab-mdr-unit"> (นาที:วินาที)</span>`, esc(model.formatClock(second)), "เวลา (นาที:วินาที) นับจากเริ่มทดสอบ")}</span>`
+      + `<span class="lab-mdr-strip-line">${torques.length ? row("เส้น", String(torques.length), "จำนวนเส้นที่แสดงอยู่ ณ นาทีนี้") : ""}${range}</span>`;
   }
 
   // ป้ายตอนชี้กราฟ: t90 ของแต่ละครั้งที่แสดงอยู่ (ผู้ใช้ขอ 2026-11-23) ไม่ขึ้นกับตำแหน่งที่ชี้ จึงไม่มีเส้นตั้งและเวลาที่ชี้
@@ -694,7 +717,7 @@
   const api = {
     LINE_COLORS, TREND_MODES, TREND_DEFAULT_DAYS, TREND_MIN_DAYS, trendModes, trendRange, trendCondition, rangeDays, formatMonth, formatMonthShort, rangeAnnouncement, trendCard, trendSvg, lineColor,
     CURVE_DEFAULT_DAYS, CURVE_MIN_DAYS, KEYS_OPEN_MAX, TIP_ROWS, curveDefaultZoom, curveRange, curveRangeDates, curveZoomFor, toDayZoom, fromDayZoom, curveView, legendHtml, curveWhen, legendLabel, plotLabel, dayTipRows, dayTipHtml, curveNote,
-    page, partTabs, overview, formulaBody, resultsTable, uploadResult, uploadProgress, chartSvg, tipHtml, niceStep, PICK_RADIUS, TOUCH_PICK_RADIUS, pickRadius, PHONE_QUERY, plotPadding, phoneChartHeight, STRIP_HINT, stripHtml, curveSample, nearestCurve, pickTipHtml,
+    page, partTabs, overview, formulaBody, resultsTable, uploadResult, uploadProgress, chartSvg, tipHtml, niceStep, PICK_RADIUS, TOUCH_PICK_RADIUS, pickRadius, PHONE_QUERY, plotPadding, phoneChartHeight, STRIP_HINT, stripHtml, stripCursorHtml, curveSample, nearestCurve, pickTipHtml,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_LAB_MDR_VIEWS = api;

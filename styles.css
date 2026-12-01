@@ -3950,7 +3950,6 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
   .lab-mdr-key, .lab-mdr-keys-toggle { flex: 0 0 auto; min-height: 40px; padding: 0 12px; font-size: var(--text-ui); white-space: nowrap; }
   .lab-mdr-key small { display: inline; }
   .lab-mdr-keys { flex: 0 0 auto; flex-wrap: nowrap; }
-  /* ป้ายของเส้นที่ชี้: แถบความสูงคงที่เหนือกราฟ (กราฟไม่กระโดดตอนป้ายขึ้น) แทนป้ายลอยทับเส้น */
   /* ป้ายของเส้นที่ชี้: สองบรรทัดเสมอ (① สี · ID · วันที่ · เวลาทดสอบ ② เวลาที่ชี้ · แรงบิด · t90) ความสูงคงที่ ข้อความอยู่กึ่งกลางแนวตั้ง */
   .lab-mdr-strip:not(:empty) { height: 64px; padding: 6px 12px; display: flex; flex-direction: column; justify-content: center; gap: 4px; overflow: hidden; color: var(--ink); background: color-mix(in srgb, var(--line) 35%, transparent); border-block: 1px solid var(--line); font-size: var(--text-caption); line-height: 1.35; font-variant-numeric: tabular-nums; }
   .lab-mdr-strip-line { display: flex; align-items: center; gap: 4px 10px; white-space: nowrap; }
@@ -3973,6 +3972,14 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 /* จอแคบกว่า 375px (เช่น 360px): ปุ่มเลื่อน/ซูมกว้างลงเหลือ 36px (สูงยัง 40px) ให้ล่าสุด/ทั้งหมดกับปุ่มทั้งสี่อยู่แถวเดียวกันโดยไม่ตัดข้อความ */
 @media (max-width: 374px) {
   .lab-mdr .lab-step { width: 36px; }
+}
+/* จอแคบกว่า 340px (320px): แถวช่วงวันที่วัดได้ที่ 320px ใส่ช่อง ล่าสุด/ทั้งหมด ได้ 112px แต่ต้องการ 124px (การ์ดแรงบิด) และ 127px (การ์ดแนวโน้ม) "ทั้งหมด" ถูกตัด
+   ปุ่มเลื่อน/ซูมเหลือ 32px กว้าง (สูงยัง 40px): 4 × 32 + 3 × 2 = 134px แทน 4 × 36 + 3 × 2 = 150px ช่องซ้ายจึงกว้าง 112 + 16 = 128px
+   แรงบิด: ตัวอักษร 14 → 13px ข้อความ 89 → ~83px + padding 6 × 4 + เส้น 3 = ~110px · แนวโน้ม: ข้อความ 104px (13px อยู่แล้ว) + padding 3 × 4 + เส้น 3 = 119px · ทั้งคู่อยู่ใน 128px */
+@media (max-width: 339px) {
+  .lab-mdr .lab-step { width: 32px; }
+  .lab-mdr .lab-range-btn { padding: 0 6px; font-size: var(--text-meta); }
+  .lab-mdr-trend .lab-range-btn { padding: 0 3px; }
 }
 
 /* ---------- ใบสั่งงาน IT (itwo) + ใบแจ้งซ่อม (itrp): ปรับตามความกว้างจอ/การซูม ----------

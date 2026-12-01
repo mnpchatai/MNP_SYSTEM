@@ -778,16 +778,16 @@ test("MDR torque chart on a phone: the tooltip goes to the strip above the plot,
   wide.at(74, 114);
   assert.equal(wide.strip.innerHTML, "");
   assert.equal(wide.tip.hidden, false, "wide screens: the floating tooltip as before");
-  const { app, plot, strip, tip, lines, plotClasses, at } = await pickChart({ phone: true });
-  assert.match(strip.innerHTML, /^<span class="lab-mdr-strip-hint">แตะเส้นเพื่อดูว่าเป็นครั้งไหน<\/span>$/, "nothing picked: the hint, once");
+  const { app, plot, strip, tip, lines, plotClasses, key, at } = await pickChart({ phone: true });
+  assert.match(strip.innerHTML, /^<span class="lab-mdr-strip-hint">แตะหรือชี้ที่เส้นเพื่อดูว่าเป็นครั้งไหน<\/span>$/, "nothing picked: the hint, once");
   assert.match(app.element("#mdr-plot").innerHTML, /height="406"/, "the SVG follows the phone height (58% of 700)");
   // geometry at 592 px wide, 406 px tall: left 36, plotW 546, top 22, plotH 350, 1,800 s, yMax 10 → at 100 s: x 66.3 · fast line 5.00 → y 197 · slow line 3.00 → y 267
   at(66, 197, "touch");
   assert.ok(lines[1].classes.has("is-picked") && plotClasses.has("is-picking"));
   assert.match(strip.innerHTML, /ID 11&lt;2&gt;/);
-  assert.match(strip.innerHTML, /เวลา<span class="lab-mdr-unit"> \(นาที:วินาที\)<\/span><b>1:40<\/b>/);
+  assert.match(strip.innerHTML, /นาทีที่<span class="lab-mdr-unit"> \(นาที:วินาที\)<\/span><b>1:40<\/b>/);
   assert.equal(strip.innerHTML.split('class="lab-mdr-strip-line"').length - 1, 2, "a picked line is always two lines");
-  assert.doesNotMatch(strip.innerHTML, /แตะเส้น/, "the hint is gone while a line is picked");
+  assert.doesNotMatch(strip.innerHTML, /แตะหรือชี้/, "the hint is gone while a line is picked");
   assert.equal(tip.hidden, true, "nothing floats over the curves");
   at(66, 267, "touch");
   assert.ok(lines[0].classes.has("is-picked"));
@@ -796,7 +796,7 @@ test("MDR torque chart on a phone: the tooltip goes to the strip above the plot,
   // a tap away from every line (even for a finger) clears the pick and brings the hint back, not the t90 list
   plot.listeners.pointerdown({ clientX: 66, clientY: 40, pointerType: "touch" });
   assert.ok(!lines[0].classes.has("is-picked") && !lines[1].classes.has("is-picked") && !plotClasses.has("is-picking"));
-  assert.match(strip.innerHTML, /แตะเส้นเพื่อดูว่าเป็นครั้งไหน/);
+  assert.match(strip.innerHTML, /แตะหรือชี้ที่เส้นเพื่อดูว่าเป็นครั้งไหน/);
   assert.doesNotMatch(strip.innerHTML, /t90 \(นาที:วินาที\)/);
   assert.equal(tip.hidden, true);
   // lifting the finger keeps the pick (pointerleave only drops it for a mouse); a tap outside the chart drops it
@@ -805,10 +805,28 @@ test("MDR torque chart on a phone: the tooltip goes to the strip above the plot,
   assert.ok(lines[1].classes.has("is-picked"));
   [...(app.documentEvents.pointerdown ?? [])].forEach((fn) => fn({ target: app.element("#mdr-table-scroll") }));
   assert.ok(!lines[1].classes.has("is-picked"));
-  assert.match(strip.innerHTML, /แตะเส้นเพื่อดูว่าเป็นครั้งไหน/);
-  // the keyboard on a phone-sized window: no line is picked, so the hint (not the t90 list)
+  assert.match(strip.innerHTML, /แตะหรือชี้ที่เส้นเพื่อดูว่าเป็นครั้งไหน/);
+  // the keyboard on a phone-sized window (a desktop zoomed to 200%): no line is picked, but the strip is still useful, in the same two lines:
+  // the minute under the cursor, then how many curves are shown there and their torque range (never the t90 list)
   plot.listeners.keydown({ key: "ArrowRight", preventDefault() {} });
-  assert.match(strip.innerHTML, /แตะเส้นเพื่อดูว่าเป็นครั้งไหน/);
+  assert.equal(strip.innerHTML.split('class="lab-mdr-strip-line"').length - 1, 2, "two lines, as for a picked line");
+  assert.match(strip.innerHTML, /นาทีที่<span class="lab-mdr-unit"> \(นาที:วินาที\)<\/span><b>0:10<\/b>/, "the cursor moved 10 s");
+  assert.match(strip.innerHTML.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "), /เส้น 2 แรงบิด 1\.20–1\.40 dNm/, "both curves are shown; at 10 s: slow 1.20, fast 1.40");
+  assert.doesNotMatch(strip.innerHTML, /แตะหรือชี้|t90/, "no hint, no t90 list once the keyboard has moved the cursor");
+  assert.ok(!lines[0].classes.has("is-picked") && !lines[1].classes.has("is-picked"), "the keyboard picks no line");
+  assert.equal(tip.hidden, true, "nothing floats over the curves");
+  plot.listeners.keydown({ key: "PageUp", preventDefault() {} });
+  assert.match(strip.innerHTML, /<b>1:10<\/b>/, "PageUp moves a minute");
+  // hiding the fast curve with its key button: the summary follows the visible curves only
+  key.listeners.click();
+  assert.match(strip.innerHTML.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "), /เส้น 1 แรงบิด 2\.40 dNm/, "only the slow curve is left: one value, at 70 s slow = 2.40");
+  // Esc / a tap away drop the cursor: the hint is back, and a tap elsewhere is not treated as the keyboard
+  plot.listeners.keydown({ key: "Escape", preventDefault() {} });
+  assert.match(strip.innerHTML, /แตะหรือชี้ที่เส้นเพื่อดูว่าเป็นครั้งไหน/);
+  plot.listeners.keydown({ key: "ArrowRight", preventDefault() {} });
+  plot.listeners.pointerdown({ clientX: 66, clientY: 40, pointerType: "touch" });
+  assert.match(strip.innerHTML, /แตะหรือชี้ที่เส้นเพื่อดูว่าเป็นครั้งไหน/, "a finger away from every line after the keyboard: the hint, not the keyboard summary");
+  plot.listeners.pointerup({});
   // turned wide again: the strip empties
   app.context.window.matchMedia = () => ({ matches: false });
   plot.clientWidth = 700;
@@ -833,10 +851,10 @@ test("MDR torque chart on a phone: a finger picks within 40 screen px, a mouse s
   // dragging along the slow line: every move re-picks and the strip follows the second under the finger (1:40 → 4:37)
   at(66, 267, "touch");
   assert.ok(lines[0].classes.has("is-picked"));
-  assert.match(strip.innerHTML, /เวลา<span class="lab-mdr-unit"> \(นาที:วินาที\)<\/span><b>1:40<\/b>/);
+  assert.match(strip.innerHTML, /นาทีที่<span class="lab-mdr-unit"> \(นาที:วินาที\)<\/span><b>1:40<\/b>/);
   at(120, 143, "touch");
   assert.ok(lines[0].classes.has("is-picked"));
-  assert.match(strip.innerHTML, /เวลา<span class="lab-mdr-unit"> \(นาที:วินาที\)<\/span><b>4:37<\/b>/, "the drag moved the pick along the curve");
+  assert.match(strip.innerHTML, /นาทีที่<span class="lab-mdr-unit"> \(นาที:วินาที\)<\/span><b>4:37<\/b>/, "the drag moved the pick along the curve");
   plot.listeners.pointerleave({ pointerType: "touch" });
   // the SVG is shown at half its drawn size (296 px for 592 chart units): 40 screen px = 80 chart units
   svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 296, height: 203 });
@@ -846,4 +864,90 @@ test("MDR torque chart on a phone: a finger picks within 40 screen px, a mouse s
   assert.ok(lines[0].classes.has("is-picked"), "the radius follows the screen size, not the chart units");
   at(150, 11.5, "mouse");
   assert.ok(!lines[0].classes.has("is-picked"), "a mouse keeps 24 chart units");
+});
+
+test("MDR torque chart on a phone: a touch the browser cancels (a page scroll that started on the plot) puts back what was picked before it; a mouse and a finished touch do not", async () => {
+  const { app, plot, strip, lines, plotClasses, at } = await pickChart({ phone: true });
+  const text = () => strip.innerHTML.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  // geometry at 592 px wide, 406 px tall: at 100 s the fast line is y 197 and the slow line y 267
+  at(66, 197, "touch");
+  assert.ok(lines[1].classes.has("is-picked"));
+  plot.listeners.pointerup({ pointerType: "touch" });
+  // a finger lands on the slow line (picked at once), then the browser takes the gesture for a vertical scroll
+  plot.listeners.pointerdown({ clientX: 66, clientY: 267, pointerType: "touch" });
+  assert.ok(lines[0].classes.has("is-picked") && !lines[1].classes.has("is-picked"));
+  plot.listeners.pointercancel({ pointerType: "touch" });
+  assert.ok(lines[1].classes.has("is-picked") && !lines[0].classes.has("is-picked"), "the line that was picked before the touch is picked again");
+  assert.ok(plotClasses.has("is-picking"), "the other lines stay dimmed for that pick only");
+  assert.match(text(), /ID 11<2>|ID 11&lt;2&gt;/);
+  assert.match(strip.innerHTML, /<b>1:40<\/b>/, "at the same second as before");
+  plot.listeners.pointercancel({ pointerType: "touch" });
+  assert.ok(lines[1].classes.has("is-picked"), "a second cancel with nothing to put back changes nothing");
+  // nothing was picked before the touch: the cancel leaves nothing picked and the hint is back
+  [...(app.documentEvents.pointerdown ?? [])].forEach((fn) => fn({ target: app.element("#mdr-table-scroll") }));
+  assert.ok(!lines[1].classes.has("is-picked") && !plotClasses.has("is-picking"));
+  plot.listeners.pointerdown({ clientX: 66, clientY: 197, pointerType: "touch" });
+  assert.ok(lines[1].classes.has("is-picked") && plotClasses.has("is-picking"));
+  plot.listeners.pointercancel({ pointerType: "pen" });
+  assert.ok(!lines[0].classes.has("is-picked") && !lines[1].classes.has("is-picked") && !plotClasses.has("is-picking"), "no pick before, no pick after (a pen counts as a finger)");
+  assert.match(strip.innerHTML, /แตะหรือชี้ที่เส้นเพื่อดูว่าเป็นครั้งไหน/);
+  // a touch that ended normally keeps its pick even if a cancel arrives later; a mouse never restores
+  plot.listeners.pointerdown({ clientX: 66, clientY: 197, pointerType: "touch" });
+  plot.listeners.pointerup({ pointerType: "touch" });
+  plot.listeners.pointercancel({ pointerType: "touch" });
+  assert.ok(lines[1].classes.has("is-picked"), "pointerup finished the gesture");
+  plot.listeners.pointerdown({ clientX: 66, clientY: 267, pointerType: "mouse" });
+  plot.listeners.pointercancel({ pointerType: "mouse" });
+  assert.ok(lines[0].classes.has("is-picked"), "a mouse has no scroll gesture to cancel");
+  // a move that was waiting for its frame must not undo the restore
+  plot.listeners.pointerup({ pointerType: "mouse" });
+  plot.listeners.pointerdown({ clientX: 66, clientY: 197, pointerType: "touch" });
+  plot.listeners.pointermove({ clientX: 66, clientY: 267, pointerType: "touch" });
+  plot.listeners.pointercancel({ pointerType: "touch" });
+  assert.equal(app.pendingFrames(), 0, "the waiting move is dropped");
+  assert.ok(lines[0].classes.has("is-picked") && !lines[1].classes.has("is-picked"), "back to the slow line that was picked before");
+});
+
+test("MDR formula page: crossing the 640 px breakpoint repaints the month labels, the legend fold and the chart without another read, and the listener leaves with the page", async () => {
+  const rows = [
+    { id: 20, machine_id: "9", test_date: "2026-10-20", test_time: "08:00", set_minutes: 30, temperature_c: 155, ml: 1, mh: 8, t90_s: 160 },
+    ...Array.from({ length: 10 }, (_, index) => ({ id: index + 1, machine_id: String(100 + index), test_date: "2026-11-03", test_time: `0${index}:00`, set_minutes: 30, temperature_c: 155, ml: 1, mh: 8, t90_s: 160 })),
+  ];
+  const curve = Array.from({ length: 1801 }, (_, second) => Math.min(8, 1 + second * 0.02));
+  const app = setup(async () => ({ data: { formulas: [{ formula: "A2004" }], tests: rows, curve_date: "2026-11-03", curves: rows.slice(1).map((row) => ({ id: row.id, curve })) }, error: null }));
+  const mql = { matches: true, handlers: [], addEventListener(type, fn) { if (type === "change") this.handlers.push(fn); }, removeEventListener(type, fn) { this.handlers = this.handlers.filter((item) => item !== fn); } };
+  const fire = (matches) => { mql.matches = matches; [...mql.handlers].forEach((fn) => fn({ matches })); };
+  app.context.window.matchMedia = () => mql;
+  await app.open("module=mdr&part=F1&formula=A2004");
+  const from = app.element("#mdr-curve-month-from");
+  const trendFrom = app.element("#mdr-month-from");
+  const legend = app.element("#mdr-legend");
+  const plot = app.element("#mdr-plot");
+  assert.equal(mql.handlers.length, 1, "one listener for the page");
+  assert.match(from.innerHTML, /ต\.ค\. 69</, "phone: short month labels");
+  assert.match(trendFrom.innerHTML, /พ\.ย\. 69</);
+  assert.doesNotMatch(legend.innerHTML, /keys-toggle/, "phone: one row of chips, no fold");
+  assert.match(plot.innerHTML, /height="348"/, "phone: the chart height follows the screen (58% of the 600 px default)");
+  from.value = "2026-10"; // what the person picked stays picked
+  const reads = app.calls.length;
+  fire(false);
+  assert.match(from.innerHTML, /ต\.ค\. 2569</, "wide: long month labels");
+  assert.match(trendFrom.innerHTML, /พ\.ย\. 2569</);
+  assert.match(from.innerHTML, /<option value="2026-10" selected>/, "the picked month is still the selected one");
+  assert.match(legend.innerHTML, /keys-toggle/, "wide: ten keys fold behind one button");
+  assert.match(plot.innerHTML, /height="240"/, "wide: the chart is drawn again with the wide height");
+  assert.equal(app.element("#mdr-strip").innerHTML, "", "wide: no strip");
+  fire(true);
+  assert.match(from.innerHTML, /ต\.ค\. 69</, "and back");
+  assert.doesNotMatch(legend.innerHTML, /keys-toggle/);
+  assert.match(plot.innerHTML, /height="348"/);
+  assert.match(app.element("#mdr-strip").innerHTML, /แตะหรือชี้ที่เส้น/, "phone: the hint is back");
+  assert.equal(app.calls.length, reads, "no new read of the database");
+  // another formula in the same page replaces the page: its watcher replaces the old one
+  app.element("#mdr-formula").listeners.change({ target: { value: "A2004" } });
+  await flush();
+  await flush();
+  assert.equal(mql.handlers.length, 1, "the replaced page's listener is gone, the new one is there");
+  await app.open("module=mdr&part=F2"); // a page without charts
+  assert.equal(mql.handlers.length, 0, "leaving the page removes the listener");
 });

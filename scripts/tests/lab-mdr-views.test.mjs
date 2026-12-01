@@ -639,15 +639,31 @@ test("phone: the strip above the plot shows the picked line, otherwise only the 
   const lines = one.split('<span class="lab-mdr-strip-line">').slice(1);
   assert.equal(lines.length, 2, "two lines");
   assert.match(lines[0], /^<span class="lab-mdr-tip-row" style="--line-color:#4ea8ff"><span class="lab-mdr-swatch" aria-hidden="true"><\/span>ID 11&lt;b&gt;<\/span><span class="lab-tip-when">15:49<\/span><\/span>$/, "one day: no date on the strip");
-  assert.match(visibleText(lines[1]), /^ เวลา \(นาที:วินาที\) 2:35 แรงบิด 6\.79 dNm t90 2:57 $/, "time · torque · t90 in this order");
-  assert.match(lines[1], /<span class="lab-mdr-unit"> \(นาที:วินาที\)<\/span><b>2:35<\/b>/, "the minute:second clarification stays in the markup (phones hide it by CSS)");
+  assert.match(visibleText(lines[1]), /^ นาทีที่ \(นาที:วินาที\) 2:35 แรงบิด 6\.79 dNm t90 2:57 $/, "minute · torque · t90 in this order (นาทีที่, not เวลา: the test's clock time is on line 1)");
+  assert.match(lines[1], /นาทีที่<span class="lab-mdr-unit"> \(นาที:วินาที\)<\/span><b>2:35<\/b>/, "the minute:second clarification stays in the markup (phones hide it by CSS)");
   assert.match(lines[1], /title="เวลา \(นาที:วินาที\) นับจากเริ่มทดสอบ"/, "and in the row's title");
   const multi = views.stripHtml(pick, "F1", { multi: true }).split('<span class="lab-mdr-strip-line">').slice(1);
   assert.match(visibleText(multi[0]), /^ ID 11&lt;b&gt; 2 พ\.ย\. 2569 · 15:49 $/, "several days: the date joins line 1");
   assert.doesNotMatch(views.stripHtml({ ...pick, item: { ...item, t90: null } }, "F1"), /t90/, "no t90 in the line when the curve never reached 90%");
   assert.doesNotMatch(one, /lab-mdr-tip-rows|วันก่อนหน้า/, "no list");
   const hint = views.stripHtml(null, "F1", { multi: true });
-  assert.equal(visibleText(hint).trim(), "แตะเส้นเพื่อดูว่าเป็นครั้งไหน");
+  assert.equal(visibleText(hint).trim(), "แตะหรือชี้ที่เส้นเพื่อดูว่าเป็นครั้งไหน", "the hint fits a finger and a mouse");
+  // the keyboard moves the cursor without picking a line: two lines again, the minute under the cursor, then how many curves and their torque range there
+  const cursorItems = [
+    { id: "1", day: "2026-11-02", color: "#4ea8ff", machineId: "1", time: "08:00", t90: null, step: 1, curve: [1, 2, 3, 4] },
+    { id: "2", day: "2026-11-02", color: "#f59e0b", machineId: "2", time: "09:00", t90: null, step: 1, curve: [2, 5, 8, 9] },
+    { id: "3", day: "2026-11-02", color: "#22c55e", machineId: "3", time: "10:00", t90: null, step: 1, curve: [1, 1] },
+  ];
+  const keyboard = views.stripCursorHtml(cursorItems, 2, "F1").split('<span class="lab-mdr-strip-line">').slice(1);
+  assert.equal(keyboard.length, 2, "two lines, never a list");
+  assert.match(visibleText(keyboard[0]), /^ นาทีที่ \(นาที:วินาที\) 0:02 $/);
+  assert.match(visibleText(keyboard[1]), /^ เส้น 2 แรงบิด 3\.00–8\.00 dNm $/, "the line that ended before this second is not counted");
+  assert.match(keyboard[0], /<span class="lab-mdr-unit"> \(นาที:วินาที\)<\/span><b>0:02<\/b>/);
+  assert.match(visibleText(views.stripCursorHtml(cursorItems.slice(0, 1), 2, "F1")), /เส้น 1 แรงบิด 3\.00 dNm/, "one curve: a single value, not a range");
+  assert.match(visibleText(views.stripCursorHtml([], 2, "F1")), /นาทีที่ \(นาที:วินาที\) 0:02 ไม่มีเส้นถึงนาทีนี้/);
+  assert.match(visibleText(views.stripCursorHtml(cursorItems.slice(2), 3, "F1")), /ไม่มีเส้นถึงนาทีนี้/, "past the end of every shown curve");
+  assert.match(visibleText(views.stripCursorHtml([{ ...cursorItems[0], curve: [1234.56, 2000, 2345.67] }, { ...cursorItems[1], curve: [1, 1500.04, 1] }], 1, "F2")), /เส้น 2 แรงบิด 1,500\.0–2,000\.0 N\.m/, "F2 uses one decimal and the N.m unit");
+  assert.doesNotMatch(views.stripCursorHtml(cursorItems, 2, "F1"), /lab-mdr-tip-rows|t90/, "no t90 list");
   assert.equal(views.stripHtml(null), hint, "the hint is the same for one day and several days");
   assert.doesNotMatch(hint, /lab-mdr-tip-row|t90/);
   const card = views.formulaBody({ part: "F1", formula: "A2004", date: "" }, { formulas, tests, curveDate: "2026-11-03", curves: [{ id: 3, curve }] }, { kind: "latest" });
@@ -666,6 +682,10 @@ test("phone: the legend is one row of toggle chips (no fold) and the month label
   assert.equal(count(flat.legend, /<button type="button" class="lab-mdr-key" data-test=/g), 15);
   assert.equal(count(flat.legend, /aria-pressed="true"/g), 15, "the chips are still toggles");
   assert.equal(flat.series.length, folded.series.length);
+  // the page redraws the legend when the breakpoint is crossed (rotation) from these, without reading the curves again
+  assert.equal(folded.keys, flat.legend, "the unfolded buttons are available to both modes");
+  assert.equal(folded.count, 15);
+  assert.equal(views.legendHtml(folded.keys, folded.count, folded.multi), folded.legend);
   assert.equal(views.formatMonth("2026-10"), "ต.ค. 2569");
   assert.equal(views.formatMonthShort("2026-10"), "ต.ค. 69");
   assert.equal(views.formatMonthShort("2027-01"), "ม.ค. 70");
@@ -697,6 +717,10 @@ test("phone: styles.css keeps the phone rules inside max-width 640px and uses no
   assert.match(block, /\.lab-mdr-strip \.lab-mdr-unit \{ position: absolute;[^}]*clip: rect\(0, 0, 0, 0\)/, "hidden by eye, still read aloud");
   // under 375px the step/zoom buttons narrow to 36px (still 40px tall) so the range switch and the four buttons share one row at 360px
   assert.match(css, /@media \(max-width: 374px\) \{\n  \.lab-mdr \.lab-step \{ width: 36px; \}\n\}/);
+  // under 340px (320px): the range switch (124 / 127 px wide) did not fit the 112 px left of the buttons: buttons 32 px wide (4 × 32 + 3 × 2 = 134 px, 16 px less), tighter switch padding, 13px text
+  assert.match(css, /@media \(max-width: 339px\) \{\n  \.lab-mdr \.lab-step \{ width: 32px; \}\n  \.lab-mdr \.lab-range-btn \{ padding: 0 6px; font-size: var\(--text-meta\); \}\n  \.lab-mdr-trend \.lab-range-btn \{ padding: 0 3px; \}\n\}/);
+  assert.ok(css.indexOf("@media (max-width: 339px)") > css.indexOf("@media (max-width: 374px)"), "later than the 374px rule: wins at equal specificity");
+  assert.equal((css.match(/ป้ายของเส้นที่ชี้: แถบความสูงคงที่/g) ?? []).length, 0, "the duplicated strip comment is gone");
   assert.match(block, /\.lab-mdr-key, \.lab-mdr-keys-toggle \{[^}]*min-height: 40px/);
   const withoutMask = block.replace(/(-webkit-)?mask-image: [^;]*;/g, ""); // a mask only carries alpha, not a visible colour
   assert.doesNotMatch(withoutMask, /#[0-9a-fA-F]{3,8}\b|rgba?\(/, "colours come from the existing tokens");
