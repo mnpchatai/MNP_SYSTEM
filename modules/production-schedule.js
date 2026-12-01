@@ -5,6 +5,10 @@
 // - ลำดับ: ST / PT / BG ป้อน PK คู่ขนาน · RB → SR → พักยาง (วันปฏิทิน) → QA → GR → PK → WH (SR / QA / WH ไม่มีแถวใน jobs จึงเป็น "ช่วงสังเคราะห์" ต่อใบ)
 // - งานที่ยังไม่มีเวลามาตรฐาน (เป้า / สูตร) ใช้เวลาสำรอง FALLBACK_DAYS และเข้าคิวของแผนกเหมือนงานที่มีมาตรฐาน (กติกาเจ้าของ: แต่ละแผนกทำทีละงานต่อกัน เป็นคิวเดียว) · ค่าตั้งต้นทั้งหมดอยู่ในบล็อกค่าคงที่ข้างล่าง เฟสถัดไปจะให้เจ้าของแก้เองได้
 // - เฟส 1 ยังไม่อ่านข้อมูลจริงของ SR / QA / WH (คลังมีข้อมูลล็อตและการเคลื่อนไหวของยางเส้นยาว rodLots / rodMoves แล้ว แต่เฟสนี้ยังไม่ใช้): ช่วงสังเคราะห์คำนวณจากเวลา RB เสร็จจริง และทำเครื่องหมายเสร็จจากเวลาที่ผ่านไป / สถานะของงาน GR (ดู buildSchedule)
+// เฟส 2 (แก้แผน · RPC app_gantt_plan / app_gantt_rb_rates ของ 20270114010000): input.plan = { plans, queues } ของ app_gantt_plan (หรือแค่ plans) · input.rbRates = นาทีต่อ kg ของสูตรยาง (ทุกคนที่อ่าน BOM ได้)
+//   plans = ลำดับที่จัดไว้ งานด่วน ล็อกตำแหน่ง และ "เริ่มได้ไม่ก่อน" ต่องาน · queues = งานที่ยังไม่เริ่มของแต่ละแผนกตามลำดับที่ใช้จริง (private.gantt_queue): ฐานข้อมูลเป็นที่เดียวที่ตัดสินคิวที่รอทำ
+//   ทั้งสองเป็น null ได้ (ฐานข้อมูลก่อน migration / ยังโหลดไม่เสร็จ) = ลำดับตามกำหนดส่งแบบเฟส 1 · เครื่องนี้ไม่เก็บอะไร คำนวณใหม่ทุกครั้งที่วาด
+//   งานที่พักไว้ (hold) ไม่อยู่ในคิวตั้งแต่เฟส 2 (กติกาเจ้าของ 2026-12-01): วาดตามเวลาที่พร้อม ไม่ดันงานข้างหลัง
 // โหลดหลัง modules/working-time.js และ modules/cost-rules.js · เทสต์ด้วย node --test (scripts/tests/production-schedule.test.mjs)
 (function (root) {
   const isNode = typeof module !== "undefined" && module.exports;
@@ -51,12 +55,77 @@
   const numOf = (value) => (Number.isFinite(Number(value)) && value !== null && value !== "" ? Number(value) : 0);
   const minOf = (a, b) => (a === null ? b : b === null ? a : Math.min(a, b));
   const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  // ตัวเลขน้อยก่อน · null ท้ายสุด (เหมือน order by ... asc ของ Postgres)
+  const nullsLast = (a, b) => (a === b ? 0 : a === null ? 1 : b === null ? -1 : a - b);
   // สิ้นวัน (23:59:59.999 เวลากรุงเทพ) ของวันที่ ms ตกอยู่ · ไม่ใช่ตัวเลข = NaN
   function endOfBangkokDay(ms) {
     const value = msOf(ms);
     if (value === null) return NaN;
     return (Math.floor((value + BANGKOK_OFFSET_MS) / DAY_MS) + 1) * DAY_MS - 1 - BANGKOK_OFFSET_MS;
   }
+
+  // ---------- งานเริ่มแล้ว (กติกาเดียวกับฐานข้อมูล) ----------
+  // เงื่อนไขเดียวกับ private.gantt_job_started (20270114010000 · ฐานจาก private.bom_started_jobs และ startedJobs / woStarted ของ bom-actions.js): สถานะไม่ใช่ queued หรือมียอดดี / เสีย
+  //   หรือมีรายงานที่ไม่ใช่การพักงาน (kind ว่าง / ไม่ใช่ "hold" · คำตัดสิน 2026-12-01: งานที่พักก่อนลงมือแล้วกลับมารอคิว คืนที่เดิมและย้ายได้ · bom_started_jobs ยังนับทุกรายงาน)
+  //   หรือผูก WO ของ RubberFlow ที่เลย released ไปแล้ว / หา WO ไม่พบ (WO planned / released / cancelled ที่ชี้กลับมางานนี้ = ยังไม่เริ่ม)
+  //   rfOrders = รายการ WO ที่โหลดอยู่ · null = ไม่รู้: unknownWoStarted (ค่าตั้งต้น true เหมือน bom-actions) ตัดสินว่างานที่ผูก WO นับว่าเริ่มหรือไม่
+  //   buildSchedule ส่ง false (ทางสำรองเมื่อไม่มีคิวจากฐานข้อมูล = แบบเฟส 1: ไม่รู้สถานะ WO ก็ไม่นับการผูกว่าเริ่ม) · คิวจริงมาจาก app_gantt_plan().queues ซึ่งฐานข้อมูลตัดสินด้วย WO จริง
+  // งานที่เริ่มแล้วอยู่หน้าคิวและย้ายไม่ได้ · งานที่ยังไม่เริ่ม (ไม่พัก ไม่เสร็จ) ของใบที่ปล่อยผลิต = งานที่จัดลำดับได้
+  const WO_NOT_STARTED = Object.freeze(["planned", "released", "cancelled"]);
+  function isJobStarted(job, rfOrders = null, unknownWoStarted = true) {
+    if (!job || typeof job !== "object") return false;
+    if (String(job.status ?? "queued") !== "queued" || numOf(job.qtyDone) > 0 || numOf(job.qtyReject) > 0) return true;
+    if (arrayOf(job.reports).some((report) => report?.kind !== "hold")) return true; // ไม่มี kind ก็นับ (เหมือน ->> 'kind' is null ของ SQL)
+    const ref = job.externalRef;
+    if (ref === null || ref === undefined) return false;
+    if (!Array.isArray(rfOrders)) return unknownWoStarted !== false;
+    const wo = rfOrders.find((row) => row && row.id === ref?.woId && row.sourceJobId === job.id);
+    return !wo || !WO_NOT_STARTED.includes(wo.status);
+  }
+  const RB_MISSING = Object.freeze(["no-recipe", "no-standard", "no-weight"]);
+  // app_gantt_rb_rates() → { rates: Map compound → นาทีต่อ kg, missing: Map compound → เหตุผล } · ไม่ใช่วัตถุที่มี rates = null
+  function rbRateIndex(value) {
+    if (!value || typeof value !== "object" || !Array.isArray(value.rates)) return null;
+    const rates = new Map();
+    const missing = new Map();
+    for (const row of value.rates) if (row?.compound) rates.set(String(row.compound), Number(row.minutesPerKg));
+    for (const row of arrayOf(value.missing)) if (row?.compound && !rates.has(String(row.compound))) missing.set(String(row.compound), RB_MISSING.includes(row.reason) ? row.reason : "no-recipe");
+    return { rates, missing };
+  }
+  // วันที่ "เริ่มได้ไม่ก่อน" (YYYY-MM-DD) → 08:00 เวลากรุงเทพของวันนั้น (ms) · ไม่ใช่วันที่ = null
+  const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const startNotBeforeMs = (value) => (DATE_RE.test(String(value ?? "")) ? msOf(`${value}T08:00:00+07:00`) : null);
+  // input.plan = { plans, queues } ของ app_gantt_plan หรือแค่ plans (อาร์เรย์) → แถวแผน
+  const planRowsOf = (plan) => (Array.isArray(plan) ? plan : arrayOf(plan?.plans));
+  // คิวที่รอทำจากฐานข้อมูล (app_gantt_plan().queues) → Map แผนก → [jobId ตามลำดับ] เฉพาะแผนกที่ส่งมาเป็นอาร์เรย์ (ตัดค่าว่าง / ซ้ำ) · ไม่มี = Map ว่าง (ใช้ทางสำรอง)
+  function serverQueuesOf(plan) {
+    const out = new Map();
+    const queues = plan && typeof plan === "object" && !Array.isArray(plan) ? plan.queues : null;
+    if (!queues || typeof queues !== "object") return out;
+    for (const dept of QUEUE_DEPTS) {
+      if (!Array.isArray(queues[dept])) continue;
+      const ids = [];
+      const seen = new Set();
+      for (const value of queues[dept]) {
+        if (value === null || value === undefined || value === "" || seen.has(String(value))) continue;
+        seen.add(String(value));
+        ids.push(String(value));
+      }
+      out.set(dept, ids);
+    }
+    return out;
+  }
+  // แผนที่จัดไว้ (app_gantt_plan().plans) → Map jobId → { rank, urgent, locked, startNotBefore (ms) }
+  function planIndex(plan) {
+    const out = new Map();
+    for (const row of planRowsOf(plan)) {
+      if (!row || typeof row !== "object" || row.jobId === null || row.jobId === undefined || row.jobId === "") continue;
+      const rank = Number(row.rank);
+      out.set(String(row.jobId), { rank: row.rank !== null && Number.isInteger(rank) && rank > 0 ? rank : null, urgent: row.urgent === true, locked: row.locked === true, startNotBefore: startNotBeforeMs(row.startNotBefore) });
+    }
+    return out;
+  }
+  const NO_PLAN = Object.freeze({ rank: null, urgent: false, locked: false, startNotBefore: null });
 
   // ---------- เวลาของงาน (ชั่วโมงทำงาน) ----------
   // ชุดตารางค้นหาที่สร้างครั้งเดียวต่อข้อมูล (หลายพันงานต้องไม่ไล่ทั้งรายการทุกงาน)
@@ -69,6 +138,7 @@
     const recipeIds = new Map(arrayOf(input?.compounds).filter((row) => row?.code).map((row) => [row.code, String(row.recipeId ?? "").trim()]));
     const hasAccess = Array.isArray(input?.recipes) && Array.isArray(input?.standards); // null = บัญชีนี้อ่านสูตร / เวลามาตรฐานไม่ได้
     const recipeCache = new Map(); // recipeId → { recipe, batchKg, minutes } (หนึ่งสูตรคำนวณครั้งเดียว)
+    const rates = rbRateIndex(input?.rbRates); // null = ไม่มีนาทีต่อ kg จากฐานข้อมูล (ใช้ทางเดิม: สูตร + เวลามาตรฐาน)
     const itemOf = (code) => items.get(code) ?? null;
 
     // สูตรยาง → น้ำหนักต่อชุดผสม (batchKg ไม่ขึ้นกับราคา จึงส่งราคาว่าง) + นาทีมาตรฐานรวมทุกขั้นของรหัสสินค้าของสูตร ณ วันนี้
@@ -118,6 +188,19 @@
       }
 
       if (dept === "RB") {
+        if (rates) {
+          // นาทีต่อ kg จาก app_gantt_rb_rates (ไม่มีสูตร น้ำหนัก ราคา) · ชั่วโมง = จำนวน × kg ต่อหน่วย × นาทีต่อ kg ÷ 60 (= ชุดผสม × นาทีต่อชุด ÷ 60)
+          const item = itemOf(job?.itemCode);
+          const bom = boms.get(job?.itemCode) ?? null;
+          const compound = item ? costRules.rbCompoundOf(item, bom, itemOf) : "";
+          if (!compound) return fallback(job, "no-recipe");
+          if (!rates.rates.has(compound)) return fallback(job, rates.missing.get(compound) ?? "no-recipe");
+          const perKg = rates.rates.get(compound);
+          if (!(perKg > 0)) return fallback(job, "no-standard");
+          const kgPerUnit = costRules.rbKgPerUnit(item, bom);
+          if (kgPerUnit === null || !(kgPerUnit > 0)) return fallback(job, "no-weight");
+          return { hours: (qty * kgPerUnit * perKg) / 60, source: "standard", reason: "" };
+        }
         if (!hasAccess) return fallback(job, "no-access");
         const item = itemOf(job?.itemCode);
         const bom = boms.get(job?.itemCode) ?? null;
@@ -136,7 +219,7 @@
   }
 
   // เวลาที่ใช้ของงานหนึ่ง { hours, source: "standard" | "fallback" | "fixed", reason } · reason ว่างยกเว้นเมื่อใช้เวลาสำรอง ("no-target" | "no-standard" | "no-recipe" | "no-weight" | "no-access")
-  // input = { now, grConfig, grPlans, items, boms, compounds, recipes, standards } (รูปแบบเดียวกับ buildSchedule)
+  // input = { now, grConfig, grPlans, items, boms, compounds, recipes, standards, rbRates } (รูปแบบเดียวกับ buildSchedule) · มี rbRates = งาน RB ใช้นาทีต่อ kg จากฐานข้อมูลแทนสูตร + เวลามาตรฐาน
   function jobHours(job, input) {
     return hoursContext(input, msOf(input?.now) ?? Date.now())(job);
   }
@@ -185,22 +268,30 @@
   }
 
   // ---------- ตารางเวลา ----------
-  const orderCompare = (a, b) => {
-    const dueA = msOf(a.whDue);
-    const dueB = msOf(b.whDue);
-    if (dueA !== dueB) return dueA === null ? 1 : dueB === null ? -1 : dueA - dueB;
-    return (msOf(a.orderedAt) ?? 0) - (msOf(b.orderedAt) ?? 0) || compareText(String(a.id), String(b.id));
-  };
+  // ลำดับของใบ: วันส่งมอบคลัง → วันที่สั่ง (ไม่มี = ท้าย) → เลขใบ (เทียบรหัสอักขระ = collate "C")
+  const orderCompare = (a, b) => nullsLast(msOf(a.whDue), msOf(b.whDue)) || nullsLast(msOf(a.orderedAt), msOf(b.orderedAt)) || compareText(String(a.id), String(b.id));
 
   // input = { now, orders, jobs, holidays, grConfig, grPlans, grRecords, grHandovers, items, boms, compounds, recipes, standards, includeCompleted }
   //   orders / jobs = รูปแบบ store ของ BOM (camelCase) · grConfig = [{ dept, steps, targets }] (grConfig(data, dept) ของแต่ละแผนก) · boms = BOM ทั้งหมด (ใช้เฉพาะที่ approved)
   //   compounds = [{ code, recipeId }] · recipes / standards เป็น null ได้ (บัญชีที่อ่านไม่ได้ → งาน RB ใช้เวลาสำรอง "no-access")
+  //   plan = app_gantt_plan() ({ plans, queues }) หรือแค่ plans หรือ null · rbRates = app_gantt_rb_rates() หรือ null (ดูหัวไฟล์) · rfOrders = WO ของ RubberFlow ที่โหลดอยู่ หรือ null (ดู isJobStarted)
+  // คิวของแผนก RB / GR / PT / BG / PK: (ก) งานที่เริ่มแล้ว ตามเวลาเริ่มจริง (ข) งานที่รอทำ (ยังไม่เริ่ม)
+  //   มี plan.queues[แผนก] (ฐานข้อมูล · private.gantt_queue): งานที่รอทำ = id ในรายการนั้นตามลำดับพอดี · งานของแผนกที่ไม่เสร็จ ไม่พัก และไม่อยู่ในรายการ = เริ่มแล้ว
+  //     id ในรายการที่ข้อมูลในหน้านี้ไม่รู้จัก (ยังไม่ตามทัน) ไม่วาด แต่ยังนับลำดับ (pendingIndex = ตำแหน่งในรายการ เลขเดียวกับประวัติ)
+  //   ไม่มี (ทางสำรอง): งานด่วนก่อน แล้วงานอื่น · ในแต่ละกลุ่ม งานที่จัดลำดับไว้ (rank แล้วลำดับตั้งต้น) แทรกกับงานที่ยังไม่ถูกจัด (ลำดับตั้งต้น) แบบรวมสองรายการที่เรียงแล้ว
+  //     ลำดับตั้งต้น = กำหนดส่งเข้าคลังของใบ → วันที่สั่ง → เลขใบ → เวลาสร้างงาน → id (ต้องตรงกับ private.gantt_queue ทุกข้อ รวมการตัดสินเมื่อเท่ากัน)
+  //   วางทีละงาน: งานแรกตามลำดับที่ "เริ่มได้ไม่ก่อน" ไม่เกินเวลาที่คิวว่าง · ไม่มีเลย = งานที่วันเริ่มได้เร็วสุด (เท่ากัน = ตามลำดับ) · เริ่ม = ช้าสุดของ คิวว่าง / แผนกก่อนหน้าเสร็จ / 08:00 ของวันนั้น
+  //   งานที่พักไว้ไม่อยู่ในคิว: เริ่มเมื่อพร้อม (ไม่ก่อนตอนนี้) และไม่ดันงานข้างหลัง · result.queues[แผนก] = งานที่รอทำตามลำดับ (= p_order ของ app_gantt_save)
   function buildSchedule(rawInput) {
     const input = rawInput ?? {};
     const now = msOf(input.now) ?? Date.now();
     const holidays = holidaySetOf(input.holidays);
     const hoursOf = hoursContext(input, now);
     const firstTimes = firstRecordTimes(input);
+    const plans = planIndex(input.plan);
+    const serverQueues = serverQueuesOf(input.plan);
+    const listed = new Map([...serverQueues].map(([dept, ids]) => [dept, new Set(ids)]));
+    const rfOrders = Array.isArray(input.rfOrders) ? input.rfOrders : null; // WO ของ RubberFlow (ทางสำรอง: ตัดสินงาน RB ที่ผูก WO)
     const includeCompleted = input.includeCompleted === true;
     const workFrom = (ms) => nextWorkingInstant(ms, holidays);
     const addHours = (start, hours) => {
@@ -218,12 +309,20 @@
 
     // งานจริงของใบที่จัดตาราง (แถวที่ไม่มี id / แผนกที่ไม่มีตาราง / ยกเลิก ข้าม) · ผูกข้อมูลที่คำนวณครั้งเดียว
     const entriesByOrder = new Map();
+    let planBehind = false;
     for (const job of arrayOf(input.jobs)) {
       if (!job || typeof job !== "object" || !job.id || !orderById.has(job.orderId) || !JOB_DEPTS.includes(job.dept) || job.status === "cancelled") continue;
       const order = orderById.get(job.orderId);
       const actual = actualsFrom(job, firstTimes);
       const done = job.status === "done" || order.status === "completed"; // งานของใบที่ปิดแล้วนับว่าจบ (ไม่นับเป็นงานค้าง)
-      const entry = { job, order, actual, hours: hoursOf(job), done, started: !done && (actual.start !== null || job.status === "in_progress"), created: msOf(job.createdAt) ?? 0 };
+      // มีคิวจากฐานข้อมูล: อยู่ในรายการ = รอทำ · ไม่อยู่ (ไม่เสร็จ ไม่พัก) = เริ่มแล้ว · ไม่มี: เริ่มแล้วตาม isJobStarted (ไม่รู้สถานะ WO = ไม่นับการผูก) · งานพักแยกออก (ไม่อยู่ในคิว)
+      const queue = listed.get(job.dept) ?? null;
+      const inQueue = !done && queue !== null && queue.has(String(job.id));
+      const hold = !done && !inQueue && job.status === "hold";
+      const started = !done && !hold && !inQueue && (queue !== null || isJobStarted(job, rfOrders, false));
+      // คิวที่โหลดไว้ยังไม่รู้จักงานนี้ ทั้งที่ในหน้าไม่มีร่องรอยว่าเริ่ม (เช่น ใบเพิ่งปล่อยหลังโหลดแผน) = แผนที่โหลดไว้ตามไม่ทัน · งานที่ผูก WO ไม่นับ (หน้าไม่รู้สถานะ WO)
+      if (started && queue !== null && job.externalRef == null && !isJobStarted(job, null, false)) planBehind = true;
+      const entry = { job, order, actual, hours: hoursOf(job), done, hold, inQueue, started, created: msOf(job.createdAt), plan: done ? NO_PLAN : plans.get(String(job.id)) ?? NO_PLAN };
       if (!entriesByOrder.has(order.id)) entriesByOrder.set(order.id, []);
       entriesByOrder.get(order.id).push(entry);
     }
@@ -244,16 +343,21 @@
       return ready;
     };
 
-    const jobStage = (entry, plannedStart, plannedFinish) => {
-      const { job, actual, hours } = entry;
+    // queueIndex = ลำดับแถวในคิวของแผนก (1 = หัวคิว รวมงานที่เริ่มแล้ว · ใช้เรียงแถว) · null = ไม่อยู่ในคิว (เสร็จ / พัก / แผนกที่ไม่มีคิว)
+    // pendingIndex = ลำดับที่รอทำ (ตำแหน่งในบรรดางานที่ยังไม่เริ่ม 1..n · เลขเดียวกับประวัติการแก้และหน้าต่างแก้) · null = เริ่มแล้ว / ไม่อยู่ในคิว
+    // rank / urgent / locked / startNotBefore = แผนที่จัดไว้ของงานที่ยังไม่เสร็จ · movable = งานที่ยังไม่เริ่มในคิว (ย้ายลำดับได้)
+    const jobStage = (entry, plannedStart, plannedFinish, queueIndex = null, pendingIndex = null) => {
+      const { job, actual, hours, plan } = entry;
       const dueAt = msOf(job.dueAt);
       return {
         id: String(job.id), orderId: entry.order.id, dept: job.dept, itemCode: String(job.itemCode ?? ""), name: String(job.name ?? ""), kind: String(job.kind ?? ""), uom: String(job.uom ?? ""),
-        synthetic: false, jobId: String(job.id), status: String(job.status ?? ""), hold: job.status === "hold", done: entry.done,
+        synthetic: false, jobId: String(job.id), status: String(job.status ?? ""), hold: !entry.inQueue && job.status === "hold", done: entry.done,
         qtyPlanned: numOf(job.qtyPlanned), qtyDone: numOf(job.qtyDone), qtyReject: numOf(job.qtyReject), dueAt,
         plannedStart, plannedFinish, hours: hours.hours, source: hours.source, reason: hours.reason,
         actualStart: actual.start, actualFinish: actual.finish, progress: entry.done ? 1 : actual.progress,
         lateDept: false, state: "todo",
+        queueIndex, pendingIndex, rank: plan.rank, urgent: plan.urgent, locked: plan.locked, startNotBefore: plan.startNotBefore,
+        movable: queueIndex !== null && !entry.done && !entry.hold && !entry.started,
       };
     };
 
@@ -272,29 +376,91 @@
     // 2) งานที่ยังไม่เสร็จ: ตามแผนก ตามลำดับพึ่งพา (ST, RB, [SR, QA], GR, PT, BG, PK, [WH]) — แผนกถัดไปอ่านเวลาเสร็จของแผนกก่อนหน้า
     const pending = new Map(STAGE_DEPTS.map((dept) => [dept, []]));
     for (const entries of entriesByOrder.values()) for (const entry of entries) if (!entry.done) pending.get(entry.job.dept).push(entry);
+    const queueLists = {}; // แผนก → id ของงานที่รอทำตามลำดับ (result.queues)
 
-    function placeDept(dept) {
-      const queued = QUEUE_DEPTS.includes(dept); // กติกาเจ้าของ: แต่ละแผนกทำทีละงานต่อกัน (คิวเดียว) ทั้งงานที่มีและไม่มีเวลามาตรฐาน
-      const list = pending.get(dept);
-      // คิว: งานที่เริ่มแล้วก่อน (ตามเวลาเริ่ม) แล้วตามวันส่งมอบคลังของใบ → เวลาสร้างงาน → id · งานพักคงที่เดิมตามลำดับ (ติดธง hold)
-      list.sort((a, b) => (b.started - a.started)
-        || (a.started ? (a.actual.start ?? now) - (b.actual.start ?? now) : 0)
-        || rank.get(a.order.id) - rank.get(b.order.id) || a.created - b.created || compareText(String(a.job.id), String(b.job.id)));
-      let free = workFrom(now); // เวลาที่คิวของแผนกว่าง
+    // ลำดับตั้งต้น: ใบ (วันส่งมอบคลัง → วันที่สั่ง → เลขใบ ตาม orderCompare) → เวลาสร้างงาน (ไม่มี = ท้าย) → id
+    //   ต้องเท่ากับคีย์ตั้งต้นของ private.gantt_queue (wh_due, ordered_at, pi_no collate "C", bom_ms(created_at), job_no collate "C") และ ganttQueue ของ harness mock ทุกข้อ
+    const defaultCompare = (a, b) => rank.get(a.order.id) - rank.get(b.order.id) || nullsLast(a.created, b.created) || compareText(String(a.job.id), String(b.job.id));
+    // รวมงานที่จัดลำดับไว้ (ตาม rank แล้วลำดับตั้งต้น) กับงานที่ยังไม่ถูกจัด (ตามลำดับตั้งต้น): หยิบงานที่ยังไม่ถูกจัดเมื่อลำดับตั้งต้นของมันมาก่อนงานที่จัดไว้ตัวถัดไปเท่านั้น
+    //   (เหมือนการรวมของ private.gantt_queue · ใช้เฉพาะเมื่อไม่มีคิวจากฐานข้อมูล)
+    function mergeRanked(list) {
+      const ranked = list.filter((entry) => entry.plan.rank !== null).sort((a, b) => a.plan.rank - b.plan.rank || defaultCompare(a, b));
+      const loose = list.filter((entry) => entry.plan.rank === null).sort(defaultCompare);
+      const out = [];
+      let i = 0;
+      let j = 0;
+      while (i < ranked.length || j < loose.length) {
+        if (j >= loose.length) out.push(ranked[i++]);
+        else if (i >= ranked.length || defaultCompare(loose[j], ranked[i]) < 0) out.push(loose[j++]);
+        else out.push(ranked[i++]);
+      }
+      return out;
+    }
+    // ชุดเดิมของเฟส 1 สำหรับแผนกที่ไม่มีคิว (ST): เริ่มแล้ว = ตอนนี้ · ไม่เริ่ม = เมื่อแผนกก่อนหน้าพร้อม
+    function placeFree(list, dept) {
+      list.sort((a, b) => (b.started - a.started) || (a.started ? (a.actual.start ?? now) - (b.actual.start ?? now) : 0) || defaultCompare(a, b));
       for (const entry of list) {
         const { order, actual, hours } = entry;
-        let start;
-        let finish;
-        if (entry.started) {
-          start = actual.start ?? now;
-          finish = addHours(queued ? Math.max(now, free) : now, hours.hours);
-        } else {
-          start = workFrom(Math.max(queued ? free : now, readyOf(order.id, dept)));
-          if (!Number.isFinite(start)) start = now;
-          finish = addHours(start, hours.hours);
-        }
-        if (queued) free = Math.max(free, finish);
+        let start = entry.started ? actual.start ?? now : workFrom(Math.max(now, readyOf(order.id, dept)));
+        if (!Number.isFinite(start)) start = now;
+        const finish = addHours(entry.started ? now : start, hours.hours);
         addStage(order, jobStage(entry, start, Math.max(start, finish)));
+      }
+    }
+    function placeDept(dept) {
+      const list = pending.get(dept);
+      if (!QUEUE_DEPTS.includes(dept)) { placeFree(list, dept); return; }
+      // กติกาเจ้าของ: แต่ละแผนกทำทีละงานต่อกัน (คิวเดียว) ทั้งงานที่มีและไม่มีเวลามาตรฐาน
+      const started = list.filter((entry) => entry.started).sort((a, b) => (a.actual.start ?? now) - (b.actual.start ?? now) || defaultCompare(a, b));
+      // งานที่รอทำ: ตามรายการของฐานข้อมูล (ข้าม id ที่ไม่รู้จัก แต่นับตำแหน่ง) · ไม่มีรายการ = งานด่วนก่อน แล้วรวมลำดับที่จัดกับลำดับตั้งต้น
+      const pendingIndex = new Map();
+      let waiting;
+      if (serverQueues.has(dept)) {
+        const byId = new Map(list.filter((entry) => entry.inQueue).map((entry) => [String(entry.job.id), entry]));
+        waiting = [];
+        serverQueues.get(dept).forEach((id, index) => {
+          const entry = byId.get(id);
+          if (!entry) return;
+          waiting.push(entry);
+          pendingIndex.set(entry, index + 1);
+        });
+        queueLists[dept] = [...serverQueues.get(dept)];
+      } else {
+        const free = list.filter((entry) => !entry.started && !entry.hold);
+        waiting = [...mergeRanked(free.filter((entry) => entry.plan.urgent)), ...mergeRanked(free.filter((entry) => !entry.plan.urgent))];
+        waiting.forEach((entry, index) => pendingIndex.set(entry, index + 1));
+        queueLists[dept] = waiting.map((entry) => String(entry.job.id));
+      }
+      const order = [...started, ...waiting];
+      const indexOf = new Map(order.map((entry, index) => [entry, index + 1]));
+      let free = workFrom(now); // เวลาที่คิวของแผนกว่าง
+      for (const entry of started) {
+        const start = entry.actual.start ?? now;
+        const finish = addHours(Math.max(now, free), entry.hours.hours);
+        free = Math.max(free, finish);
+        addStage(entry.order, jobStage(entry, start, Math.max(start, finish), indexOf.get(entry)));
+      }
+      // งานที่ยังไม่เริ่ม: งานแรกตามลำดับที่ "เริ่มได้ไม่ก่อน" ถึงแล้ว ณ เวลาที่คิวว่าง · ไม่มี = งานที่วันเริ่มได้เร็วสุด
+      const remaining = order.slice(started.length);
+      while (remaining.length) {
+        let pick = remaining.findIndex((entry) => entry.plan.startNotBefore === null || entry.plan.startNotBefore <= free);
+        if (pick < 0) {
+          pick = 0;
+          for (let index = 1; index < remaining.length; index += 1) if (remaining[index].plan.startNotBefore < remaining[pick].plan.startNotBefore) pick = index;
+        }
+        const [entry] = remaining.splice(pick, 1);
+        let start = workFrom(Math.max(free, readyOf(entry.order.id, dept), entry.plan.startNotBefore ?? -Infinity));
+        if (!Number.isFinite(start)) start = now;
+        const finish = addHours(start, entry.hours.hours);
+        free = Math.max(free, finish);
+        addStage(entry.order, jobStage(entry, start, Math.max(start, finish), indexOf.get(entry), pendingIndex.get(entry) ?? null));
+      }
+      // งานที่พักไว้: ไม่อยู่ในคิว เริ่มเมื่อพร้อม และไม่ขยับเวลาที่คิวว่าง
+      for (const entry of list.filter((item) => item.hold).sort(defaultCompare)) {
+        let start = workFrom(Math.max(now, readyOf(entry.order.id, dept)));
+        if (!Number.isFinite(start)) start = now;
+        const finish = addHours(start, entry.hours.hours);
+        addStage(entry.order, jobStage(entry, start, Math.max(start, finish)));
       }
     }
 
@@ -303,7 +469,8 @@
       id: `${dept}:${order.id}`, orderId: order.id, dept, itemCode: "", name: SYNTHETIC_NAME[dept], kind: "", uom: "", synthetic: true, jobId: null,
       status: done ? "done" : "todo", hold: false, done, qtyPlanned: 0, qtyDone: 0, qtyReject: 0, dueAt: null,
       plannedStart, plannedFinish, hours: HOURS_PER_DAY * FIXED_STAGE_DAYS[dept], source: "fixed", reason: "",
-      actualStart: null, actualFinish: null, progress: done ? 1 : 0, lateDept: false, state: "todo", ...extra,
+      actualStart: null, actualFinish: null, progress: done ? 1 : 0, lateDept: false, state: "todo",
+      queueIndex: null, pendingIndex: null, rank: null, urgent: false, locked: false, startNotBefore: null, movable: false, ...extra,
     });
 
     placeDept("ST");
@@ -381,8 +548,10 @@
       });
     }
 
+    // ลำดับแถวต่อแผนก: ตามเวลาเริ่มตามแผน · แผนกที่มีคิว = งานที่เสร็จแล้ว (ตามเวลา) → คิว (ตาม queueIndex) → งานที่พักไว้ (นอกคิว ตามเวลา)
     const byDept = Object.fromEntries(STAGE_DEPTS.map((dept) => [dept, []]));
-    for (const stage of [...stages].sort((a, b) => a.plannedStart - b.plannedStart || compareText(a.id, b.id))) byDept[stage.dept].push(stage.id);
+    const band = (stage) => (stage.queueIndex !== null ? 1 : stage.hold && !stage.done && QUEUE_DEPTS.includes(stage.dept) ? 2 : 0);
+    for (const stage of [...stages].sort((a, b) => band(a) - band(b) || (band(a) === 1 ? a.queueIndex - b.queueIndex : 0) || a.plannedStart - b.plannedStart || compareText(a.id, b.id))) byDept[stage.dept].push(stage.id);
 
     let start = null;
     let end = null;
@@ -398,7 +567,7 @@
 
     return {
       now, horizon: { start: start ?? now, end: end ?? now },
-      stages, orders: orderRows, byDept,
+      stages, orders: orderRows, byDept, queues: Object.fromEntries(QUEUE_DEPTS.map((dept) => [dept, queueLists[dept] ?? []])), planBehind,
       counts: {
         stages: stages.length,
         standard: stages.filter((stage) => stage.source === "standard").length,
@@ -410,9 +579,32 @@
     };
   }
 
+  // ---------- เฟส 2: ลำดับคิวที่ส่งให้ฐานข้อมูล และผลของการแก้ ----------
+  // งานที่ยังไม่เริ่มของแผนกหนึ่งตามลำดับคิวปัจจุบัน (id ของงาน) = p_order ของ app_gantt_save
+  //   มีคิวจากฐานข้อมูล = รายการนั้นทั้งรายการ (รวม id ที่หน้านี้ยังไม่รู้จัก) ไม่ใช่รายการที่สร้างจากงานในหน้า
+  function queueOrder(schedule, dept) {
+    if (Array.isArray(schedule?.queues?.[dept])) return [...schedule.queues[dept]];
+    return arrayOf(schedule?.stages).filter((stage) => stage?.dept === dept && stage.movable && stage.queueIndex !== null)
+      .sort((a, b) => a.queueIndex - b.queueIndex).map((stage) => stage.jobId);
+  }
+  const bangkokDayIndex = (ms) => Math.floor((ms + BANGKOK_OFFSET_MS) / DAY_MS);
+  // เทียบแผนก่อน / หลังแก้: ใบที่เสร็จช้าลง (นับเป็นวันตามปฏิทินเวลากรุงเทพ) หรือกลายเป็นเลยกำหนดส่งเข้าคลัง → [{ orderId, daysLater, becomesLate, lateDays }] ช้าลงมากสุดก่อน
+  function compareSchedules(before, after) {
+    const old = new Map(arrayOf(before?.orders).map((row) => [row.id, row]));
+    const out = [];
+    for (const row of arrayOf(after?.orders)) {
+      const prev = old.get(row.id);
+      if (!prev || !Number.isFinite(row.finish) || !Number.isFinite(prev.finish)) continue;
+      const daysLater = row.finish > prev.finish ? Math.max(0, bangkokDayIndex(row.finish) - bangkokDayIndex(prev.finish)) : 0;
+      const becomesLate = row.late === true && prev.late !== true;
+      if (daysLater > 0 || becomesLate) out.push({ orderId: row.id, daysLater, becomesLate, lateDays: Math.max(0, numOf(row.daysLate)) });
+    }
+    return out.sort((a, b) => b.daysLater - a.daysLater || Number(b.becomesLate) - Number(a.becomesLate) || compareText(String(a.orderId), String(b.orderId)));
+  }
+
   const api = {
     QUEUE_DEPTS, PREDECESSORS, FIXED_STAGE_DAYS, RUBBER_REST_DAYS, FALLBACK_DAYS, STAGE_DEPTS,
-    endOfBangkokDay, jobHours, actualsOf, stageState, buildSchedule,
+    endOfBangkokDay, jobHours, actualsOf, stageState, buildSchedule, isJobStarted, queueOrder, compareSchedules,
   };
   if (isNode) module.exports = api;
   else root.MNP_PRODUCTION_SCHEDULE = Object.freeze(api);

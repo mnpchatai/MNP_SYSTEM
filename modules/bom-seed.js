@@ -367,7 +367,10 @@
     const parallel = open("DEMO-G03", "ลูกค้าสาธิต เกาหลี", "Korea", day(22), { PT: day(12), BG: day(12), PK: day(18) }, [[TP, 40], [HL, 6]], now - 2 * R.DAY);
     report(jobOf(parallel, "PT"), 0.5, 1);
     open("DEMO-G04", "ลูกค้าสาธิต เยอรมนี", "Germany", day(24), { RB: day(5), GR: day(9), PK: day(12) }, [[HL, 8]], now - 2 * R.DAY);
-    open("DEMO-G05", "ลูกค้าสาธิต สิงคโปร์", "Singapore", day(35), {}, [[TP, 25]], now - R.DAY);
+    const spare = open("DEMO-G05", "ลูกค้าสาธิต สิงคโปร์", "Singapore", day(35), {}, [[TP, 25]], now - R.DAY);
+    // เฟส 2: งาน GR หนึ่งงานพักไว้ (อยู่นอกคิว ไม่ดันงานข้างหลัง) ให้เห็นในคิวของ GR
+    const held = jobOf(spare, "GR", "SE-TP01-OR01-75-3-30");
+    if (held) A.setJobStatus(d, { jobId: held.id, status: "hold", reason: "รอแม่พิมพ์ตัดที่ส่งซ่อม" }, at(now - R.DAY / 2));
     const mixed = open("DEMO-G06", "ลูกค้าสาธิต อินโดนีเซีย", "Indonesia", day(20), { RB: day(3), PK: day(8) }, [[TP, 10], [HL, 4]], now - R.DAY);
     report(jobOf(mixed, "BG"), 0.3, 0);
   }
