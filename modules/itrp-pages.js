@@ -464,16 +464,19 @@
   // เนื้อหาของบันทึกการซ่อมหนึ่งชุด (ใช้ทั้งชุดล่าสุดและประวัติชุดก่อน) · duration = ผลของ model.repairDuration (เฉพาะชุดล่าสุด) หรือ null
   // ระยะเวลาซ่อม: work_minutes แสดงเฉพาะใบที่ส่งงาน/จบงานแล้ว (ดู model.workDuration) · นอกนั้นคำนวณจากเวลาเริ่ม/เสร็จเหมือนเดิม (note ว่าง)
   const workDuration = (detail) => model.workDuration(detail, holidays());
-  const reportBody = (view, duration = null) => `<dl class="definition-grid">
+  // ไฟล์ผลงานที่ IT แนบตอนส่งงาน (รูปย่อ/ดูขนาดใหญ่/ดาวน์โหลดแบบเดียวกับไฟล์อื่นของใบ) · ไม่มีไฟล์ = ไม่วาด
+  const reportFilesBlock = (files) => (files.length ? `<h3 class="itrp-subhead">รูป / ไฟล์ผลงาน <span class="detail-section-count">${files.length}</span></h3>${fileGrid(files)}` : "");
+  const reportBody = (view, duration = null, { showFiles = true } = {}) => `<dl class="definition-grid">
       ${fact("สาเหตุ", esc(view.cause), true)}
       ${fact("สรุปสาเหตุเกิดจาก", esc(view.causeKind))}
       ${fact("การตรวจซ่อม", esc(view.repairMethod))}
       ${fact("การซ่อม-แก้ไขที่เกิดขึ้น", esc(view.repairAction), true)}
       ${view.prPoNo ? fact("เอกสารอ้างอิง ใบ PR./PO.No.", esc(view.prPoNo)) : ""}
       ${duration ? fact(duration.note ? "ใช้เวลาทำงาน" : "รวมเวลาในการซ่อม", esc(duration.text) + (duration.note ? `<br><span class="muted small">${esc(duration.note)}</span>` : "")) : ""}
-    </dl>${devicesTable(view.devices ?? [])}${partsTable(view.parts)}`;
+    </dl>${devicesTable(view.devices ?? [])}${partsTable(view.parts)}${showFiles ? reportFilesBlock(view.files ?? []) : ""}`;
   // การ์ดบันทึกการซ่อมล่าสุด + ประวัติชุดก่อน (พับไว้) · ยังไม่เคยส่งงาน = ไม่วาดอะไร
-  function reportCards(detail) {
+  // skipLatestFiles = ไฟล์ผลงานของชุดล่าสุดถูกวาดเป็นการ์ด "ผลงานจาก IT" เหนือปุ่มแล้ว (ไม่วาดซ้ำ เพราะกล่องดูไฟล์หา tile ตาม id ตัวเดียว)
+  function reportCards(detail, { skipLatestFiles = false } = {}) {
     const { latest, earlier } = model.repairReports(detail);
     if (!latest && !earlier.length) return "";
     const latestView = model.reportView(latest);
@@ -486,9 +489,17 @@
         }).join("")}</details>`
       : "";
     return `<div class="stack">
-      ${latestView ? `<section class="card itrp-report" aria-labelledby="itrp-report-title"><h2 id="itrp-report-title">บันทึกการซ่อม (สำหรับแผนก IT)</h2>${reportBody(latestView, duration)}</section>` : ""}
+      ${latestView ? `<section class="card itrp-report" aria-labelledby="itrp-report-title"><h2 id="itrp-report-title">บันทึกการซ่อม (สำหรับแผนก IT)</h2>${reportBody(latestView, duration, { showFiles: !skipLatestFiles })}</section>` : ""}
       ${history}
     </div>`;
+  }
+
+  // การ์ด "ผลงานจาก IT": รูป/ไฟล์ที่ IT แนบตอนส่งงานครั้งล่าสุด วางใกล้ปุ่ม "ได้รับงานเรียบร้อยแล้ว / แก้ไขงาน" ให้ผู้แจ้งดูก่อนตัดสินใจ · ไม่มีไฟล์ = ไม่วาด
+  function resultFilesCard(detail) {
+    const files = model.reportFiles(model.repairReports(detail).latest);
+    if (!files.length) return "";
+    return `<section class="card itrp-result-files" aria-labelledby="itrp-result-files-title"><h2 id="itrp-result-files-title">ผลงานจาก IT <span class="detail-section-count">${files.length}</span></h2>
+      <p class="muted small">รูปและไฟล์ที่ IT แนบมาตอนส่งงาน ดูประกอบก่อนกดยืนยันรับงานหรือขอแก้ไข</p>${fileGrid(files)}</section>`;
   }
 
   // ป้ายช่องชื่อผู้ซ่อม/สถานที่ส่งซ่อม (spec = model.vendorField) · เปลี่ยนตามการตรวจซ่อมที่เลือก
@@ -512,10 +523,14 @@
   function deviceRow(index, row = {}) {
     const no = index + 1;
     const hasNotes = Boolean(String(row.symptom_note ?? "").trim() || String(row.action_note ?? "").trim());
-    return `<li class="itrp-device-row" data-device-row>
+    // hint = ที่มาของแถวที่เติมให้จากที่ผู้แจ้งระบุ (ไม่ส่งให้ฐานข้อมูล) · แถวที่มีที่มาแต่รหัสยังว่าง = ช่องรหัสบอกให้พิมพ์หรือลบแถว
+    const hint = String(row.hint ?? "").trim();
+    const placeholder = hint && !String(row.device_code ?? "").trim() ? "ผู้แจ้งไม่ได้ระบุรหัส พิมพ์รหัสหรือลบแถวนี้" : model.DEVICE_CODE_PLACEHOLDER;
+    return `<li class="itrp-device-row" data-device-row data-hint="${esc(hint)}">
+        ${hint ? `<small class="itrp-device-hint">${esc(hint)}</small>` : ""}
         <div class="itrp-device-main">
           <span class="itrp-device-no" aria-hidden="true">${no}</span>
-          <input class="input itrp-device-code" name="device_code" list="itrp-device-codes" data-focus maxlength="${model.MAX_DEVICE_CODE}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="${esc(model.DEVICE_CODE_PLACEHOLDER)}" aria-label="รหัสเครื่อง แถวที่ ${no}" value="${esc(row.device_code)}">
+          <input class="input itrp-device-code" name="device_code" list="itrp-device-codes" data-focus maxlength="${model.MAX_DEVICE_CODE}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="${esc(placeholder)}" aria-label="รหัสเครื่อง แถวที่ ${no}" value="${esc(row.device_code)}">
           <input class="input itrp-device-remark" name="device_remark" maxlength="${model.MAX_REMARK}" autocomplete="off" placeholder="ข้อเสนอแนะ (ไม่บังคับ)" aria-label="ข้อเสนอแนะ แถวที่ ${no}" value="${esc(row.remark)}">
           <button type="button" class="btn secondary small" data-device-remove aria-label="ลบแถวที่ ${no}">ลบ</button>
         </div>
@@ -531,12 +546,14 @@
   const codeOptions = (devices) => (Array.isArray(devices) ? devices : []).map((device) => `<option value="${esc(device.code)}" label="${esc(model.deviceOptionText(device))}"></option>`).join("");
   // ตารางเครื่องที่ซ่อม: ต้องมีอย่างน้อย 1 เครื่อง หรือติ๊ก "งานนี้ไม่มีรหัสเครื่อง" (ติ๊กแล้วซ่อนตาราง ส่งรายการว่าง)
   // ช่องติ๊กอยู่ใต้หัวข้อก่อนตาราง (เห็นทันทีบนมือถือ ไม่ต้องเลื่อนผ่านตาราง) · ช่องที่โฟกัสเมื่อผิดยังเป็นรหัสเครื่องแถวแรก (module-itrp.js สั่งโฟกัสเอง)
-  const devicesEditor = (assetCode = "", requestedCodes = []) => `<div class="field itrp-devices" data-field="devices">
+  // seeds = ผลของ model.completionDeviceSeeds (แถวตั้งต้น + ที่มา) · ไม่ส่ง = แถวตั้งต้นจากรหัสเครื่องเดี่ยว/รายการรหัส (ทางเดิม)
+  const devicesEditor = ({ assetCode = "", requestedCodes = [], seeds = null } = {}) => `<div class="field itrp-devices" data-field="devices">
       <span class="field-label">เครื่อง / อุปกรณ์ที่ซ่อม ${REQUIRED}</span>
       <small class="itrp-devices-help" id="itrp-devices-help">${esc(model.DEVICE_CODE_HELP)}</small>
+      ${seeds?.source ? `<small class="itrp-devices-seeded" id="itrp-devices-seeded">${esc(model.completionSeedNote(seeds.source))}</small>` : ""}
       <label class="itrp-choice itrp-no-device"><input type="checkbox" id="itrp-no-device" name="no_device"> <span>${esc(model.NO_DEVICE_LABEL)}</span></label>
       <div id="itrp-devices-wrap">
-        <ul class="itrp-devices-list" id="itrp-devices-body">${model.initialDeviceRows(assetCode, requestedCodes).map((row, index) => deviceRow(index, row)).join("")}</ul>
+        <ul class="itrp-devices-list" id="itrp-devices-body">${(seeds?.rows?.length ? seeds.rows : model.initialDeviceRows(assetCode, requestedCodes)).map((row, index) => deviceRow(index, row)).join("")}</ul>
         <datalist id="itrp-device-codes"></datalist>
         <div class="itrp-parts-tools"><button type="button" class="btn secondary small" id="itrp-device-add">เพิ่มเครื่อง</button><small>ไม่เกิน ${model.MAX_DEVICES} เครื่อง · ใช้เป็นประวัติการซ่อมของแต่ละเครื่อง</small></div>
       </div>
@@ -552,7 +569,8 @@
   // ชื่อผู้ซ่อม/สถานที่ส่งซ่อมใช้ช่องเดียว: ซ่อมภายในซ่อนช่อง · เรียกผู้ซ่อมภายนอกไม่บังคับ · ส่งซ่อมที่บังคับ (ป้ายช่องเปลี่ยนที่ module-itrp.js)
   // assetCode = รหัสเครื่องที่ผู้แจ้งกรอกไว้ในใบ (เติมให้แถวแรกของตารางเครื่อง แก้ได้)
   // requestedCodes = รหัสอุปกรณ์ที่ผู้แจ้งเลือกไว้ตอนแจ้ง (มี = เติมเป็นแถวเริ่มต้นแทนรหัสเครื่องเดี่ยว IT แก้/ลบได้)
-  function completeFormCard({ assetCode = "", requestedCodes = [] } = {}) {
+  // seeds = model.completionDeviceSeeds(detail) แถวตั้งต้นพร้อมที่มา (ใช้แทนสองตัวบน) · ช่องแนบไฟล์ผลงานซ่อนไว้จนหน้าเว็บยืนยันว่าฐานข้อมูลรองรับ (module-itrp.js)
+  function completeFormCard({ assetCode = "", requestedCodes = [], seeds = null } = {}) {
     return `<section class="card itrp-complete-card" id="itrp-complete-card" aria-labelledby="itrp-complete-title" hidden>
       <h2 id="itrp-complete-title">ส่งงาน · บันทึกการซ่อม (สำหรับแผนก IT)</h2>
       <p class="muted small">กรอกผลการซ่อมก่อนส่งใบกลับให้ผู้แจ้งตรวจ · ระบบบันทึกคุณเป็นช่างผู้ดำเนินการซ่อมพร้อมวันและเวลา</p>
@@ -565,8 +583,9 @@
         <div class="field" data-field="repair_vendor" id="itrp-vendor-field" hidden><label for="itrp-vendor" id="itrp-vendor-label">ชื่อผู้ซ่อม</label><input class="input" id="itrp-vendor" name="repair_vendor" maxlength="${model.MAX_NOTE}" autocomplete="off"></div>
         <div class="field" data-field="repair_action"><label for="itrp-repair-action">การซ่อม-แก้ไขที่เกิดขึ้น ${REQUIRED}</label><textarea class="textarea" id="itrp-repair-action" name="repair_action" rows="3" maxlength="${model.MAX_LONG_TEXT}"></textarea></div>
         <div class="field" data-field="pr_po_no"><label for="itrp-pr-po">เอกสารสำคัญอ้างอิง ใบ PR./PO.No. (ไม่บังคับ)</label><input class="input" id="itrp-pr-po" name="pr_po_no" maxlength="${model.MAX_PR_PO}" autocomplete="off"></div>
-        ${devicesEditor(assetCode, requestedCodes)}
+        ${devicesEditor({ assetCode, requestedCodes, seeds })}
         ${partsEditor()}
+        ${fileField({ id: "itrp-complete-files", field: "complete_files", label: "รูป / ไฟล์ผลงาน (ไม่บังคับ) · ผู้แจ้งจะเห็นก่อนยืนยันรับงาน", hidden: true })}
         <div class="form-actions"><button type="button" class="btn secondary" id="itrp-complete-cancel">ยกเลิก</button><button type="submit" class="btn is-primary">ส่งงาน</button></div>
       </form>
     </section>`;
@@ -773,13 +792,16 @@
     const comments = model.commentRows(detail);
     const hasFiles = model.allFiles(detail).length > 0;
     const requested = model.requestDevices(detail);
+    // ผู้ที่ตัดสินใจรับงาน/ขอแก้ไขได้ เห็นไฟล์ผลงานของ IT ใกล้ปุ่มนั้น (คนอื่นเห็นในการ์ดบันทึกการซ่อมตามปกติ)
+    const resultNearActions = (has("receive") || has("request_rework")) && model.reportFiles(model.repairReports(detail).latest).length > 0;
     return page(`${detailHead(detail, back)}
       <div class="detail-grid">
         <div class="stack"${hasFiles ? ' id="attachment-gallery"' : ""}>
           ${pending ? answerCard(pending) : ""}
           ${canDecide ? initialFilesCard(initialFiles(detail)) : ""}
+          ${resultNearActions ? resultFilesCard(detail) : ""}
           ${actionsCard(buttons)}
-          ${has("complete") ? completeFormCard({ assetCode: requested.isNew ? "" : detail.asset_code, requestedCodes: model.requestedDeviceCodes(detail) }) : ""}
+          ${has("complete") ? completeFormCard({ seeds: model.completionDeviceSeeds(detail) }) : ""}
           ${has("request_rework") ? reworkFormCard() : ""}
           ${has("request_info") ? askFormCard() : ""}
           <section class="card itrp-facts" aria-labelledby="itrp-facts-title"><h2 id="itrp-facts-title">ข้อมูลใบแจ้งซ่อม</h2>
@@ -793,7 +815,7 @@
               ${fact("อาการเสีย", esc(detail.symptom), true)}
             </dl>${requestedDevicesTable(requested)}
           </section>
-          ${reportCards(detail)}
+          ${reportCards(detail, { skipLatestFiles: resultNearActions })}
           ${partChangesPlaceholders()}
           ${commentsCard(comments, { pendingId: detail.info_pending?.comment_id ?? null, hideId: pending ? pending.commentId : null })}
           ${filesAndReworks(detail, { skipInitial: canDecide })}
@@ -920,6 +942,7 @@
           <tr><th scope="row">รวมเวลาในการซ่อม</th><td>${blank(duration?.text ?? "")}</td><th scope="row">ช่างผู้ดำเนินการซ่อม</th><td>${blank(detail.completed?.by ?? "")}</td></tr>
         </tbody></table>
         ${duration?.note ? `<p class="itrp-sheet-note">หมายเหตุ: รวมเวลาในการซ่อม ${esc(duration.note)}</p>` : ""}
+        ${report?.files?.length ? `<p class="itrp-sheet-note itrp-sheet-result-files">แนบรูป/ไฟล์ผลงานในระบบ ${esc(report.files.length)} ไฟล์ (ดูได้ในหน้ารายละเอียดใบ)</p>` : ""}
         <div class="itrp-outcome"><strong>สรุปผลการซ่อม</strong> <span class="itrp-outcome-item" data-outcome="complete">${box(outcome.complete)} ใช้งานได้สมบูรณ์</span> <span class="itrp-outcome-item" data-outcome="rework">${box(outcome.rework)} ส่งแก้ไข เลขที่ <span class="itrp-blank-line"></span></span></div>
         <div class="itrp-signs">
           ${signBox("delivered", "ส่งมอบงาน (แผนก IT)", sign.delivered)}
@@ -984,7 +1007,7 @@
   // ล้างข้อมูลใบแจ้งซ่อมทดสอบ: เฉพาะ admin ตัวจริงที่อยู่ในโหมดทดสอบ (state.sandbox ตั้งโดย app.js)
   const purgeRow = () => `<div class="itrp-purge"><button type="button" class="btn danger small" id="itrp-purge">ล้างข้อมูลใบแจ้งซ่อมทดสอบ</button></div>`;
 
-  const api = { head, newButton, tabs, page, errorCard, mineList, approvalsList, itList, orderForm, orderReview, hostStatus, pickTypes, devicePicker, requestedDevicesTable, uploadPanel, detailPage, detailHead, completeFormCard, partRow, deviceRow, devicesTable, codeOptions, vendorLabel, reworkFormCard, askFormCard, answerCard, commentsCard, reportCards, partsTable, printComments, reworkRoundsCard, filesAndReworks, historyCard, actionsCard, partChangesCard, partChangesLoadFailed, partChangeEditor, partChangesHistoryCard, spareOptions, printPartChanges, printSheet, printPage, settingsPage, staffTable, docCounterCard, purgeRow, testTag };
+  const api = { head, newButton, tabs, page, errorCard, mineList, approvalsList, itList, orderForm, orderReview, hostStatus, pickTypes, devicePicker, requestedDevicesTable, uploadPanel, detailPage, detailHead, completeFormCard, partRow, deviceRow, devicesTable, codeOptions, vendorLabel, reworkFormCard, askFormCard, answerCard, commentsCard, reportCards, resultFilesCard, partsTable, printComments, reworkRoundsCard, filesAndReworks, historyCard, actionsCard, partChangesCard, partChangesLoadFailed, partChangeEditor, partChangesHistoryCard, spareOptions, printPartChanges, printSheet, printPage, settingsPage, staffTable, docCounterCard, purgeRow, testTag };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_ITRP_PAGES = Object.freeze(api);
 })(typeof window !== "undefined" ? window : globalThis);

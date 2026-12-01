@@ -28,7 +28,7 @@ migration: `supabase/migrations/20261212010000_itrp_repair_requests.sql` + `2026
 | `itrp_admin_log` | ประวัติการตั้งเลขถัดไป (`doc_seq_set`) | ใช่ |
 | `itrp_reworks` | รอบขอแก้ไข (round_no, details, due_date, requested_by) | ใช่ |
 | `itrp_comments` | ถาม-ตอบ (kind question/answer, stage dept/it_mgr/it, body ≤2000, reply_to) | ใช่ |
-| `itrp_attachments` | ทะเบียนไฟล์แนบ (ผูกใบ + รอบแก้ไข หรือ ข้อความ อย่างใดอย่างหนึ่ง) | ใช่ |
+| `itrp_attachments` | ทะเบียนไฟล์แนบ (ผูกใบ + รอบแก้ไข หรือ ข้อความ หรือบันทึกการซ่อม อย่างใดอย่างหนึ่ง) | ใช่ |
 | `itrp_repair_reports` | บันทึกการซ่อม ("สำหรับแผนก IT") 1 ชุดต่อการส่งงาน 1 ครั้ง ผูก event completed | ใช่ |
 | `itrp_repair_parts` | รายการอะไหล่/วัสดุของบันทึกการซ่อม ≤10 แถว | ใช่ |
 
@@ -68,6 +68,7 @@ migration: `supabase/migrations/20261212010000_itrp_repair_requests.sql` + `2026
 | `app_itrp_provide_info(p_request_id, p_body)` | uuid, text บังคับ ≤2000 | `{comment_id}` · เฉพาะผู้แจ้ง · ใบกลับสถานะเดิม |
 | `app_itrp_add_attachment(p_request_id, p_rework_id, p_storage_path, p_file_name, p_mime_type, p_size_bytes)` | `p_rework_id` null = ไฟล์ตอนแจ้ง · ค่า mime/size ที่ส่งไม่ถูกเชื่อ (ใช้ค่าจาก Storage) | uuid ของทะเบียน · เฉพาะผู้แจ้ง · ตอนแจ้ง: ภายใน 30 นาทีหลังแจ้งและก่อนมีผู้อื่นอนุมัติจริง ≤10 ไฟล์ · รอบแก้ไข: รอบล่าสุดของตัวเอง ภายใน 30 นาที ≤10 ไฟล์ |
 | `app_itrp_add_comment_attachment(p_request_id, p_comment_id, p_storage_path, p_file_name, p_mime_type, p_size_bytes)` | comment_id จาก request_info/provide_info | uuid · เฉพาะผู้เขียนข้อความ ภายใน 30 นาที ≤10 ไฟล์ต่อข้อความ |
+| `app_itrp_add_report_attachment(p_request_id, p_report_id, p_storage_path, p_file_name, p_mime_type, p_size_bytes)` | p_report_id = uuid ที่ `app_itrp_complete` คืนมา (บันทึกการซ่อมชุดล่าสุดของใบเท่านั้น) · ค่า mime/size ที่ส่งไม่ถูกเชื่อ | uuid ของทะเบียน · **ไฟล์ผลงานที่ IT แนบตอนส่งงาน** (migration `20270120010000_itrp_completion_files.sql`) · เฉพาะผู้ดูแลงาน IT (it_admin) · เฉพาะตอนใบเป็น `it_closed` (ผู้แจ้งยังไม่ตอบรับ/ขอแก้ไข) ภายใน 30 นาทีหลังส่งงาน ≤10 ไฟล์ต่อการส่งงาน · path เดิมของบันทึกเดียวกันคืนทะเบียนเดิม (ลองใหม่ได้) · หน้าเว็บตรวจว่ามีฟังก์ชันนี้ก่อนแสดงช่องแนบไฟล์ (เรียกด้วย report id ศูนย์ ได้ "ไม่พบบันทึกการซ่อมนี้ในใบแจ้งซ่อม" = มีฟังก์ชัน) |
 | `app_itrp_set_next_doc_seq(p_next integer, p_year integer default null)` | 1–9999 · ปีนี้หรือปีหน้า (เวลาไทย) | jsonb `{year, next_seq, next_doc_no, is_test}` · เฉพาะ it_admin · เดินหน้าอย่างเดียว ตามโหมดของผู้เรียก (ตั้งเลขจริงต้องออกจากโหมดทดสอบก่อน) |
 | `app_sandbox_purge_itrp()` | — | jsonb `{deleted, files[]}` · เฉพาะ admin ที่อยู่ในโหมดทดสอบ · ลบเฉพาะแถว `is_test` ของ itrp · `files` = path ในบัคเก็ต `itrp-test-files` ที่ต้องลบผ่าน Storage API ต่อ (ลบไม่ครบ เรียกซ้ำได้รายการที่เหลือ) |
 
@@ -86,7 +87,7 @@ migration: `supabase/migrations/20261212010000_itrp_repair_requests.sql` + `2026
 - `approvals {dept, it_mgr}` แต่ละอัน `{by, at, reason}` หรือ null (event แรกของแต่ละขั้น) · **`approvals.dept` = ลายเซ็น "ลงชื่อผู้อนุมัติ" ของใบพิมพ์ · `approvals.it_mgr` = "รับทราบ ฝ่ายบริหาร"**
 - ข้อมูลช่องท้ายใบพิมพ์: `started {by, at}` (event started → "เริ่มดำเนินการซ่อม"), `completed {by, at}` (event completed ล่าสุด → "ซ่อมเสร็จ", ผู้กด = "ช่างผู้ดำเนินการซ่อม" และ "ส่งมอบงาน แผนก IT"), `received {by, at}` (ผู้แจ้งที่กดรับ → "รับมอบงาน"), รวมเวลาให้คำนวณจาก `started.at` ถึง `completed.at` ตอนแสดง · ยังไม่เกิด = null
 - `rework_open` boolean = มีการขอแก้ไขค้างอยู่ (ขอแก้ไขหลังส่งงานล่าสุดและ IT ยังไม่ส่งงานใหม่) → ติ๊ก "ส่งแก้ไข" · ติ๊ก "ใช้งานได้สมบูรณ์" เมื่อ `status = 'received'`
-- `repair_report` = บันทึกการซ่อมชุดล่าสุด (ใช้แสดง/พิมพ์) หรือ null ถ้ายังไม่เคยส่งงาน (แต่ละชุดมี `devices[]` = เครื่องที่ซ่อม `[{seq, device_code, symptom_note, action_note, remark}]`) · `repair_reports[]` ทุกชุดเรียงตามการส่งงาน (ชุดล่าสุดอยู่ท้ายสุด) ใช้เป็นประวัติ · แต่ละชุด `{id, completed_event_id, completed_at, completed_by_employee_no, completed_by_full_name, cause, cause_kind, cause_kind_note, repair_method, repair_vendor, repair_action, pr_po_no, parts[{line_no, item_name, quantity, price, note}]}` (quantity/price เป็นตัวเลขทศนิยม 2 ตำแหน่ง price เป็น null ได้)
+- `repair_report` = บันทึกการซ่อมชุดล่าสุด (ใช้แสดง/พิมพ์) หรือ null ถ้ายังไม่เคยส่งงาน (แต่ละชุดมี `attachments[]` = ไฟล์ผลงานที่ IT แนบตอนส่งงานรอบนั้น `[{id, storage_path, bucket, file_name, mime_type, size_bytes, created_at}]` เรียงตามเวลาแนบ ไม่มี = `[]` · และ `devices[]` = เครื่องที่ซ่อม `[{seq, device_code, symptom_note, action_note, remark}]`) · `repair_reports[]` ทุกชุดเรียงตามการส่งงาน (ชุดล่าสุดอยู่ท้ายสุด) ใช้เป็นประวัติ · แต่ละชุด `{id, completed_event_id, completed_at, completed_by_employee_no, completed_by_full_name, cause, cause_kind, cause_kind_note, repair_method, repair_vendor, repair_action, pr_po_no, parts[{line_no, item_name, quantity, price, note}]}` (quantity/price เป็นตัวเลขทศนิยม 2 ตำแหน่ง price เป็น null ได้)
 - `allowed_actions[]` ปุ่มที่ผู้ดูทำได้ตอนนี้: `cancel`, `approve`, `reject`, `start`, `complete`, `receive`, `request_rework`, `request_info`, `provide_info` (ใช้ตัวนี้ตัดสินปุ่ม ไม่ต้องคำนวณเอง · ไม่มี `edit_access`)
 
 ## ไฟล์แนบ (Storage)
@@ -94,6 +95,7 @@ migration: `supabase/migrations/20261212010000_itrp_repair_requests.sql` + `2026
 - path บังคับ `<request id>/<uuid ตัวพิมพ์เล็ก>.<นามสกุลพิมพ์เล็ก>` (ชื่อไฟล์เดิมเก็บในทะเบียน) · อัปโหลดด้วย `owner_id = auth.uid()` (supabase-js ทำให้) · ห่อ `new File([f], name, {type})` ให้ mimetype ตรงนามสกุล (ดู memory เรื่อง CSV บน Windows)
 - ลำดับ: อัปโหลดเข้า Storage → เรียก `add_attachment` / `add_comment_attachment` ลงทะเบียน (ลองใหม่ได้ path เดิมคืนทะเบียนเดิม) · อ่านผ่าน signed URL ตามสิทธิ์เห็นใบ · ไฟล์ของบัคเก็ตจริงลบ/แก้ไม่ได้
 - ใบทดสอบ (โหมดทดสอบ) ใช้บัคเก็ต `itrp-test-files` เท่านั้น
+- ไฟล์ผลงานของ IT (`add_report_attachment`): อัปโหลดหลังส่งงานสำเร็จ (นโยบาย Storage ให้ it_admin อัปโหลดใต้โฟลเดอร์ของใบได้เฉพาะตอน `it_closed` ภายใน 30 นาทีหลังส่งงาน) · `attachments[]` ของใบ (ระดับบนสุด) **ไม่รวม**ไฟล์ผลงาน (อยู่ใน `repair_report(s)[].attachments`) · ตาราง `itrp_attachments.report_id` อ้างบันทึกการซ่อม (ผูกได้อย่างใดอย่างหนึ่งจาก รอบแก้ไข/ข้อความ/บันทึกการซ่อม) · ล้างข้อมูลทดสอบลบไฟล์แนบก่อนบันทึกการซ่อม
 
 ## แจ้งเตือน
 trigger บน `itrp_events` เรียก `private.office_notify` (ชุดเหตุการณ์/ผู้รับเดียวกับใบสั่งงาน IT) · `action_url` = `/office/repair/<uuid ของใบ>` · หัวข้อ `ใบแจ้งซ่อม <doc_no> …` · ใบด่วนขึ้นหัว `🚨 [ด่วน] ` และแจ้ง it_admin ทันทีตอนแจ้ง · ใบทดสอบไม่ส่ง · started/received ไม่แจ้ง · ล้มเหลวแล้วการอนุมัติ/ส่งงานไม่ล้มตาม

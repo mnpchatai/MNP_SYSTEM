@@ -27,7 +27,7 @@
   // เลขเวอร์ชันของโมดูล (แสดงมุมขวาล่างทุกหน้า) รูปแบบ <ใหญ่>.<ย่อย 2 หลัก> · กติกาเดียวกับใบสั่งงาน IT (เจ้าของตัดสิน 20/11/2026)
   // อัปเดตย่อย (แก้คำ หน้าตา บั๊ก ช่องเล็ก ๆ) = +0.01 · อัปเดตใหญ่ (เปลี่ยนขั้นตอนงาน/สถานะ/ฟีเจอร์ใหม่ที่ผู้ใช้ต้องเรียนรู้) = ขึ้นหลักหน่วย .00
   // ถามเจ้าของทุกครั้งว่าเป็นอัปเดตย่อยหรือใหญ่ แล้วแก้ทั้งสองค่านี้ใน PR เดียวกับการเปลี่ยนแปลง (VERSION_DATE = วันที่ปล่อย YYYY-MM-DD)
-  const MODULE_VERSION = "2.05";
+  const MODULE_VERSION = "2.06";
   const VERSION_DATE = "2026-12-01";
   // ธง "กำลังพัฒนา" (จุดเดียว): true = การ์ดใบแจ้งซ่อม IT ในเมนูมีป้าย "กำลังพัฒนา" และทุกหน้าของโมดูลมีแถบข้อความว่ายังไม่เปิดใช้งานจริง
   // ป้ายกับแถบเป็นข้อความอย่างเดียว ไม่ปิดกั้นการกดเข้าหรือการใช้งาน · ถอดป้ายเมื่อเจ้าของสั่งเปิดใช้งานจริง: เปลี่ยนเป็น false ที่นี่ที่เดียว
@@ -130,8 +130,22 @@
       files: Array.isArray(comment.attachments) ? comment.attachments : [],
     }));
   }
-  // ไฟล์ทุกไฟล์ของใบ: ตอนแจ้ง + รอบแก้ไข + ข้อความถาม/ตอบ (เข้า gallery ตัวเดียวของหน้ารายละเอียด)
-  const allFiles = (detail) => [...(Array.isArray(detail?.attachments) ? detail.attachments : []), ...commentRows(detail).flatMap((comment) => comment.files)];
+  // ไฟล์ผลงานที่ IT แนบตอนส่งงาน (บันทึกการซ่อมหนึ่งชุด) · ฐานข้อมูลที่ยังไม่อัปเดตไม่มีคีย์ attachments = ว่าง
+  const reportFiles = (report) => (Array.isArray(report?.attachments) ? report.attachments : []);
+  // ไฟล์ผลงานของทุกบันทึกการซ่อมของใบ (ชุดล่าสุดอยู่ทั้งใน repair_report และ repair_reports จึงตัดซ้ำตาม id)
+  function allReportFiles(detail) {
+    const reports = [...(Array.isArray(detail?.repair_reports) ? detail.repair_reports : []), ...(detail?.repair_report ? [detail.repair_report] : [])];
+    const seen = new Set();
+    const files = [];
+    for (const file of reports.flatMap(reportFiles)) {
+      if (seen.has(String(file.id))) continue;
+      seen.add(String(file.id));
+      files.push(file);
+    }
+    return files;
+  }
+  // ไฟล์ทุกไฟล์ของใบ: ตอนแจ้ง + รอบแก้ไข + ข้อความถาม/ตอบ + ผลงานของ IT (เข้า gallery ตัวเดียวของหน้ารายละเอียด)
+  const allFiles = (detail) => [...(Array.isArray(detail?.attachments) ? detail.attachments : []), ...commentRows(detail).flatMap((comment) => comment.files), ...allReportFiles(detail)];
   // คำถามที่ค้างอยู่ + ไฟล์ของคำถามนั้น (ผู้แจ้งเห็นเด่น ๆ พร้อมฟอร์มตอบ) · ไม่มี = null
   function pendingQuestion(detail) {
     const pending = detail?.info_pending;
@@ -748,6 +762,8 @@
       })),
     };
   }
+  // ชื่ออุปกรณ์ของแถวหนึ่ง: ชนิด หรือ "อื่นๆ (ข้อความที่ระบุ)"
+  const requestDeviceText = (row) => (row.typeCode === "OTHER" ? `อื่นๆ${row.note ? ` (${row.note})` : ""}` : row.type);
   // รายการอุปกรณ์แบบกระชับ (ใบพิมพ์): "หน้าจอ MNT53 · เมาส์ · อื่นๆ (เครื่องสแกน SCN01)"
   function requestDevicesInline(detail) {
     return requestDevices(detail).rows.map((row) => {
@@ -843,6 +859,40 @@
     const seeds = Array.isArray(requestedCodes) && requestedCodes.length ? requestedCodes : [assetCode];
     return seeds.map((code) => ({ ...EMPTY_DEVICE_ROW, device_code: normalizeDeviceCode(code) }));
   };
+  // รายการเครื่องตั้งต้นของฟอร์มส่งงาน เติมให้ IT จากที่ผู้แจ้งระบุไว้ (IT แก้ เพิ่ม หรือลบได้) · คืน { rows: [{ ...แถวว่าง, device_code, hint }], source }
+  //   source = "previous" (ใบที่ผู้แจ้งขอแก้ไข: ใช้รายการเครื่องของการส่งงานครั้งก่อน) | "request" (จากตอนแจ้งซ่อม) | "" (ไม่มีอะไรให้เติม = แถวว่าง 1 แถว)
+  //   hint = ข้อความเล็กใต้หัวแถวบอกที่มา (ไม่ถูกส่งให้ฐานข้อมูล) · แถวที่ผู้แจ้งเลือกอุปกรณ์แต่ไม่ได้ระบุรหัส = แถวรหัสว่าง พร้อม hint บอกว่าเป็นอุปกรณ์อะไร
+  // ลำดับ: (1) ใบที่เคยส่งงานแล้วและมีเครื่องในบันทึกล่าสุด → ใช้ชุดนั้น (2) อุปกรณ์ที่ผู้แจ้งติ๊กและมีรหัส (3) ถ้าผู้แจ้งไม่ได้ติ๊กอุปกรณ์เลย → เครื่องหลักของใบ (host_code ใบแบบใหม่ / asset_code ใบแบบเก่า)
+  // แล้วต่อท้ายด้วยแถวรหัสว่างของอุปกรณ์ที่ไม่มีรหัส · ไม่เกิน MAX_DEVICES แถว รหัสซ้ำเหลือแถวเดียว
+  function completionDeviceSeeds(detail) {
+    const rows = [];
+    const add = (code, hint) => {
+      if (rows.length >= MAX_DEVICES) return;
+      const normalized = normalizeDeviceCode(code);
+      if (normalized && rows.some((row) => row.device_code === normalized)) return;
+      rows.push({ ...EMPTY_DEVICE_ROW, device_code: normalized, hint });
+    };
+    const previous = (reportView(repairReports(detail).latest)?.devices ?? []).filter((device) => normalizeDeviceCode(device.code));
+    if (previous.length) {
+      for (const device of previous) add(device.code, "จากการส่งงานครั้งก่อน");
+      return { rows, source: "previous" };
+    }
+    const info = requestDevices(detail);
+    const coded = info.rows.filter((row) => row.code);
+    for (const row of coded) add(row.code, `จากที่ผู้แจ้งระบุ · ${requestDeviceText(row)}`);
+    // ผู้แจ้งไม่ได้ติ๊กอุปกรณ์เลย (ใบแบบเก่า หรือมีแต่รหัสเครื่องเดี่ยว) → เติมเครื่องหลักของใบ · ติ๊กอุปกรณ์แล้วแต่ไม่มีรหัส = ไม่เติมรหัสคอมที่ไม่ได้เสีย (ได้แถวรหัสว่างของอุปกรณ์นั้นแทน)
+    if (!info.rows.length) {
+      const hostCode = textOf(detail?.host_code);
+      const main = hostCode || textOf(detail?.asset_code);
+      if (main) add(main, hostCode ? "จากที่ผู้แจ้งระบุ · เครื่องที่ผู้แจ้งเลือก" : "จากที่ผู้แจ้งระบุ · รหัสเครื่องที่ผู้แจ้งกรอก");
+    }
+    for (const row of info.rows.filter((item) => !item.code && item.typeCode !== "COMPUTER" && item.typeCode !== "LAPTOP")) add("", `ผู้แจ้งเลือก ${requestDeviceText(row)} แต่ไม่ได้ระบุรหัส`);
+    return { rows, source: rows.length ? "request" : "" };
+  }
+  // ข้อความบอกที่มาของรายการเครื่องที่เติมให้ (แสดงใต้หัวข้อ "เครื่อง / อุปกรณ์ที่ซ่อม") · ไม่มีที่มา = ว่าง
+  const completionSeedNote = (source) => (source === "previous"
+    ? "เติมรหัสเครื่องให้จากการส่งงานครั้งก่อนแล้ว · แก้ เพิ่ม หรือลบได้"
+    : source === "request" ? "เติมรหัสเครื่องให้จากที่ผู้แจ้งระบุตอนแจ้งซ่อมแล้ว · แก้ เพิ่ม หรือลบได้" : "");
   // ตรวจและเตรียมแถวเครื่องที่กรอก: rows = [{ device_code, remark, symptom_note, action_note }] (ข้อความจากช่องกรอก) · noDevice = ติ๊ก "งานนี้ไม่มีรหัสเครื่อง"
   // คืน { rows: แถวที่ส่งให้ฐานข้อมูล ([] เมื่อ noDevice) แถวว่างคงไว้ให้เลขแถวตรงกับจอ, errors: [ข้อความ], filled: จำนวนแถวที่มีข้อมูล,
   //       invalid: [{ row: ลำดับแถวเริ่มที่ 0, field: device_code|remark|symptom_note|action_note }] = ช่องที่ผิดจริง (ให้หน้าเว็บทำกรอบแดงถูกช่อง) }
@@ -942,6 +992,8 @@
       repairMethod: repairMethodText(report.repair_method, report.repair_vendor),
       repairAction: report.repair_action,
       prPoNo: report.pr_po_no ?? "",
+      // ไฟล์ผลงานที่ IT แนบตอนส่งงานรอบนี้ (เรียงตามเวลาแนบ ฐานข้อมูลเรียงมาแล้ว)
+      files: reportFiles(report),
       // เครื่อง/อุปกรณ์ที่ซ่อมในรอบนี้ (ไม่มีคีย์ devices = ฐานข้อมูลยังไม่ได้อัปเดต หรือไม่มีรหัสเครื่อง → ว่าง ไม่พัง)
       devices: (Array.isArray(report.devices) ? report.devices : []).slice().sort((a, b) => Number(a.seq) - Number(b.seq)).map((device) => ({
         seq: device.seq, code: device.device_code, symptom: device.symptom_note ?? "", action: device.action_note ?? "", remark: device.remark ?? "",
@@ -1309,10 +1361,12 @@
   // error ของการอัปโหลดไฟล์ขึ้น Storage (ข้อความอังกฤษของ Storage ไม่แสดงตรง ๆ) · ส่วน error ของ RPC ลงทะเบียนไฟล์ใช้ describeError ตามปกติ
   // 403 = policy ปฏิเสธ (หมดหน้าต่างแนบ 30 นาที / ไม่ใช่ผู้แจ้ง / มีผู้อนุมัติแล้ว) · 413 = ไฟล์ใหญ่เกิน · 415 = ชนิดไฟล์ไม่รับ
   // comment = ไฟล์ของข้อความถาม/ตอบ (หน้าต่าง 30 นาทีนับจากส่งข้อความ ไม่เกี่ยวกับการอนุมัติ)
-  function describeUploadError(error, { comment = false } = {}) {
+  // report = ไฟล์ผลงานที่ IT แนบตอนส่งงาน (หน้าต่าง 30 นาทีนับจากส่งงาน ปิดเมื่อผู้แจ้งตอบรับหรือขอแก้ไข)
+  function describeUploadError(error, { comment = false, report = false } = {}) {
     const status = String(error?.statusCode ?? error?.status ?? "");
     const message = String(error?.message ?? "");
     if (status === "403" || /row-level security|not authorized|unauthorized/i.test(message)) {
+      if (report) return { kind: "rejected", message: "อัปโหลดไฟล์ไม่ได้ อาจหมดเวลาแนบไฟล์แล้ว (แนบได้ภายใน 30 นาทีหลังส่งงาน) หรือผู้แจ้งตอบรับ/ขอแก้ไขงานไปแล้ว" };
       return { kind: "rejected", message: comment ? "อัปโหลดไฟล์ไม่ได้ อาจหมดเวลาแนบไฟล์แล้ว (แนบได้ภายใน 30 นาทีหลังส่งข้อความ) หรือใบนี้สิ้นสุดแล้ว" : "อัปโหลดไฟล์ไม่ได้ อาจหมดเวลาแนบไฟล์แล้ว (แนบได้ภายใน 30 นาที) หรือมีผู้อนุมัติใบนี้แล้ว" };
     }
     if (status === "413" || /too large|exceeded the maximum/i.test(message)) return { kind: "rejected", message: `ไฟล์ต้องมีขนาดไม่เกิน ${MAX_FILE_BYTES / 1048576} MB` };
@@ -1555,7 +1609,7 @@
     itGroupOf, groupItOrders, itActionableCount, awaitingMyReceiveCount, awaitingMyAnswerCount, mineWaiting, mineWaitingNote, waitingForMeCount, itApprovalProgress, CLOSED_STATUSES, openOrderCount, cardSummary,
     repairRules, createParams, legacyCreateParams, isMissingFunction, validateReason,
     MAX_REQUEST_DEVICES, PICK_TYPES, REQUEST_DEVICE_LABELS, requestDeviceLabel, hostTypeCode, normalizeLookup, hostConfirmText, rowsOfKey, isPicked, pickedRows, pickedCount, defaultPickRows, toggleType, setPickField, addPickRow, removePickRow,
-    pickerIssues, pickerProblem, pickerDevices, pickerSummary, pickerReviewRows, requestDevices, requestDevicesInline, requestedDeviceCodes, infoRules, infoParams,
+    pickerIssues, pickerProblem, pickerDevices, pickerSummary, pickerReviewRows, requestDevices, requestDevicesInline, requestedDeviceCodes, completionDeviceSeeds, completionSeedNote, reportFiles, allReportFiles, infoRules, infoParams,
     normalizeParts, EMPTY_DEVICE_ROW, NO_DEVICE_LABEL, NO_DEVICE_ERROR, DEVICE_CODE_HELP, DEVICE_CODE_PLACEHOLDER, normalizeDeviceCode, deviceCodeError, initialDeviceRows, normalizeDevices, deviceOptionText,
     completeRules, completeParams, vendorField, repairReports, reportView,
     DEVICE_KINDS, DEVICE_STATUSES, deviceKindLabel, deviceStatusLabel, HISTORY_SOURCE_LABELS, historySourceLabel, historyUrl, historyPrintUrl, MIN_HISTORY_DATE, DATE_INPUT_HINT, parseDateInput, normalizeDateField, dateInputText, MAX_DOC_NO, MAX_REPORTER, filterDevices, deviceHeader, historyRowsView,
