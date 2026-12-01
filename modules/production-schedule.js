@@ -395,6 +395,7 @@
 
     // งานจริงของใบที่จัดตาราง (แถวที่ไม่มี id / แผนกที่ไม่มีตาราง / ยกเลิก ข้าม) · ผูกข้อมูลที่คำนวณครั้งเดียว
     const entriesByOrder = new Map();
+    const openUnassigned = new Set();
     let planBehind = false;
     for (const job of arrayOf(input.jobs)) {
       if (!job || typeof job !== "object" || !job.id || !orderById.has(job.orderId) || !JOB_DEPTS.includes(job.dept) || job.status === "cancelled") continue;
@@ -409,6 +410,7 @@
       // คิวที่โหลดไว้ยังไม่รู้จักงานนี้ ทั้งที่ในหน้าไม่มีร่องรอยว่าเริ่ม (เช่น ใบเพิ่งปล่อยหลังโหลดแผน) = แผนที่โหลดไว้ตามไม่ทัน · งานที่ผูก WO ไม่นับ (หน้าไม่รู้สถานะ WO)
       if (started && queue !== null && job.externalRef == null && !isJobStarted(job, null, false)) planBehind = true;
       const entry = { job, order, actual, hours: hoursOf(job), done, hold, inQueue, started, created: msOf(job.createdAt), plan: done ? NO_PLAN : plans.get(String(job.id)) ?? NO_PLAN, lane: laneOf(job) };
+      if (!done && entry.lane && !entry.lane.assigned) openUnassigned.add(entry.lane.id); // ช่อง "ยังไม่ระบุ" แสดงเฉพาะเมื่อมีงานที่ยังไม่เสร็จ
       if (!entriesByOrder.has(order.id)) entriesByOrder.set(order.id, []);
       entriesByOrder.get(order.id).push(entry);
     }
@@ -698,7 +700,7 @@
       now, horizon: { start: start ?? now, end: end ?? now },
       stages, orders: orderRows, byDept, queues: Object.fromEntries(QUEUE_DEPTS.map((dept) => [dept, queueLists[dept] ?? []])), planBehind,
       // ช่องทางทุกช่องของแผนกที่มีคิว ตามลำดับแผนก (QUEUE_DEPTS) → กลุ่มตามลำดับที่ตั้ง → "ยังไม่ระบุกลุ่มเครื่อง" (เมื่อมีงาน)
-      lanes: QUEUE_DEPTS.flatMap((dept) => [...deptLanes.get(dept), ...(unassignedLanes.has(dept) ? [unassignedLanes.get(dept)] : [])])
+      lanes: QUEUE_DEPTS.flatMap((dept) => [...deptLanes.get(dept), ...(unassignedLanes.has(dept) && openUnassigned.has(`${dept}:none`) ? [unassignedLanes.get(dept)] : [])])
         .map((lane) => ({ id: lane.id, dept: lane.dept, name: lane.name, units: lane.units, assigned: lane.assigned, virtual: lane.virtual })),
       counts: {
         stages: stages.length,

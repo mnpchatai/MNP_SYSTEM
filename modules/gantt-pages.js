@@ -756,6 +756,8 @@
       const old = payload?.id ? arrayOf(cap?.groups).find((group) => group.id === payload.id) ?? null : null;
       if (payload?.id && !old) return capText("GANTT_INVALID");
       const dept = old?.dept ?? payload?.dept;
+      // เครื่องที่ทะเบียนเครื่องจักรปลดแล้ว (ไม่อยู่ใน machines ของแผนกนี้) ฐานข้อมูลไม่รับ: บอกก่อนถามเหตุผล
+      if (Array.isArray(cap?.machines) && machineIds.some((id) => !cap.machines.some((machine) => machine.id === id && machine.dept === dept))) return "เอาเครื่องที่ไม่อยู่ในทะเบียนแล้วออกจากกลุ่มก่อนบันทึก";
       const active = typeof payload?.active === "boolean" ? payload.active : old ? old.active !== false : true;
       if (active && arrayOf(cap?.groups).some((group) => group.dept === dept && group.active !== false && group.id !== payload?.id && String(group.name).toLowerCase() === name.toLowerCase())) return "แผนกนี้มีกลุ่มเครื่องชื่อนี้ที่เปิดใช้อยู่แล้ว";
       if (old) {

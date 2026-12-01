@@ -1107,6 +1107,7 @@ test("capacity settings: checks before asking for a reason (name, units, duplica
   assert.equal(problem("group", { id: "g1", dept: "GR", name: "เจียร์ออโต้", machineIds: ["m2", "m1"], units: 9, active: true }), "ไม่มีอะไรเปลี่ยนจากค่าเดิม");
   assert.equal(problem("group", { id: "g1", dept: "GR", name: "เจียร์ออโต้", machineIds: ["m1"], units: 9, active: true }), "");
   assert.equal(problem("group", { id: "g9", dept: "GR", name: "กลุ่มเก่า", machineIds: [], units: 1, active: true }), "", "re-opening a closed group");
+  assert.equal(problem("group", { id: "g1", dept: "GR", name: "เจียร์ออโต้ใหม่", machineIds: ["m1", "gone-id"], units: 2, active: true }), "เอาเครื่องที่ไม่อยู่ในทะเบียนแล้วออกจากกลุ่มก่อนบันทึก", "machines removed from the register are flagged before the reason");
   assert.equal(problem("item_group", { dept: "GR", itemCode: "SE-1", groupId: "g1" }), "ไม่มีอะไรเปลี่ยนจากค่าเดิม");
   assert.equal(problem("item_group", { dept: "GR", itemCode: "SE-9", groupId: null }), "ไม่มีอะไรเปลี่ยนจากค่าเดิม");
   assert.equal(problem("item_group", { dept: "GR", itemCode: "SE-1", groupId: null }), "");

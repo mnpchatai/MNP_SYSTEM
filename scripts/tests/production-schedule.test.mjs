@@ -842,6 +842,9 @@ test("machine groups: job override beats the item default, unknown / inactive / 
   // ทุกงานมีกลุ่ม = ไม่มีช่องทาง "ยังไม่ระบุกลุ่มเครื่อง"
   const allSet = P.buildSchedule(base({ orders, jobs: jobs.slice(0, 2), capacity: cap, plan: plans }));
   assert.equal(allSet.lanes.some((lane) => lane.id === "GR:none"), false);
+  // งานที่ไม่มีกลุ่มแต่เสร็จแล้วอย่างเดียว = ไม่มีช่องทาง "ยังไม่ระบุกลุ่มเครื่อง" (แถวว่าง)
+  const doneOnly = P.buildSchedule(base({ orders, jobs: [...jobs.slice(0, 2), job("O3", "GR", "NOT", 10, { id: "n1", status: "done", doneAt: "2026-11-20T10:00:00+07:00" })], capacity: cap, plan: plans }));
+  assert.equal(doneOnly.lanes.some((lane) => lane.id === "GR:none"), false);
   // กลุ่มเรียงตาม sort แล้วชื่อ · units ผิด = 1 · มากเกิน = 200
   const sorted = P.buildSchedule(base({ capacity: { groups: [{ id: "z", dept: "PK", name: "ข", units: 0, sort: null }, { id: "y", dept: "PK", name: "ก", units: 999, sort: 2 }, { id: "w", dept: "PK", name: "ค", units: "x", sort: 2 }] } }));
   assert.deepEqual(sorted.lanes.filter((lane) => lane.dept === "PK").map((lane) => [lane.id, lane.units]), [["y", 200], ["w", 1], ["z", 1]]);
