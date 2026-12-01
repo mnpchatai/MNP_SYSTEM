@@ -31,6 +31,10 @@
   // นับคำขอฟีด: เปลี่ยนสูตรเร็ว ๆ แล้วคำตอบของสูตรก่อนมาทีหลัง = ไม่วาดทับสูตรที่เลือกล่าสุด (แบบเดียวกับ request ของกราฟแรงบิด)
   let paintSeq = 0;
 
+  // โทรศัพท์ (จอกว้าง ≤ 640px: views.PHONE_QUERY ตรงกับ @media ใน styles.css): กราฟสูงตามจอ ป้ายอยู่ในแถบเหนือกราฟ ปุ่มเส้นเป็นแถวเลื่อน อ่านใหม่ทุกครั้งที่ใช้ (หมุนจอได้)
+  const isPhone = () => Boolean(window.matchMedia?.(views.PHONE_QUERY)?.matches);
+  const phoneShape = () => (isPhone() ? { height: views.phoneChartHeight(window.innerHeight) } : null);
+
   const isDenied = (error) => /NOT_AUTHORIZED|AUTH_REQUIRED|JWT expired/.test(String(error?.message ?? "")) || error?.code === "PGRST301";
 
   function dispose() {
@@ -173,8 +177,9 @@
       // วาดตัวเลือกเดือนครั้งเดียวต่อหน้า ไม่วาดทุกครั้งที่เลื่อน (ไม่ปิดตัวเลือกของระบบที่เปิดค้างอยู่)
       if (monthFrom && monthTo && !monthsPainted) {
         monthsPainted = true;
-        monthFrom.innerHTML = rangeKit.monthOptions(months, first, views.formatMonth);
-        monthTo.innerHTML = rangeKit.monthOptions(months, last, views.formatMonth);
+        const label = isPhone() ? views.formatMonthShort : views.formatMonth;
+        monthFrom.innerHTML = rangeKit.monthOptions(months, first, label);
+        monthTo.innerHTML = rangeKit.monthOptions(months, last, label);
       }
       if (monthFrom) monthFrom.value = first ?? "";
       if (monthTo) monthTo.value = last ?? "";
@@ -231,7 +236,7 @@
     const announcer = document.querySelector("#mdr-range-announce");
     const baseLabel = plot.getAttribute("aria-label");
     const resolve = (zoom) => views.trendRange(zoom, days);
-    let width = 0;
+    let shape = ""; // ขนาดที่วาดอยู่ (ความกว้าง + โหมดโทรศัพท์ + ความสูง): เปลี่ยนเมื่อไรวาดใหม่
 
     const bar = bindRangeBar({
       bar: document.querySelector("#mdr-zoom"), monthFrom: document.querySelector("#mdr-month-from"), monthTo: document.querySelector("#mdr-month-to"),
@@ -250,10 +255,12 @@
       const now = resolve(trendZoom);
       bar.paint();
       refreshTable();
-      const next = Math.floor(plot.clientWidth - 36);
-      if (next <= 0 || (next === width && !force)) return;
-      width = next;
-      const chart = views.trendSvg(days, shownMode(), width, partKey, now, condition());
+      const phone = phoneShape();
+      const width = Math.floor(plot.clientWidth - views.plotPadding(Boolean(phone)));
+      const next = `${width}|${phone?.height ?? ""}`;
+      if (width <= 0 || (next === shape && !force)) return;
+      shape = next;
+      const chart = views.trendSvg(days, shownMode(), width, partKey, now, condition(), phone);
       plot.innerHTML = chart.svg;
       if (note) note.textContent = chart.note;
       if (bandKey) bandKey.hidden = !chart.hasBand;
@@ -317,7 +324,8 @@
     let lineEls = []; // <g> ของแต่ละเส้น ลำดับเดียวกับ view.series (ย้ายลำดับใน DOM ได้ จึงไม่ใช้ querySelectorAll ลำดับ DOM)
     let picked = -1; // ลำดับใน view.series ของเส้นที่ชี้อยู่ · -1 = ไม่มี
     let pickedNext = null; // พี่น้องถัดไปของเส้นที่ชี้ ก่อนย้ายไปบนสุด (ไว้คืนที่เดิม)
-    let width = 0;
+    let shape = ""; // ขนาดที่วาดอยู่ (ความกว้าง + โหมดโทรศัพท์ + ความสูง): เปลี่ยนเมื่อไรวาดใหม่ · "" = บังคับวาดใหม่
+    const strip = document.querySelector("#mdr-strip"); // โทรศัพท์: แถบป้ายเหนือกราฟ (แทนป้ายลอยทับเส้น)
 
     const bar = bindRangeBar({
       bar: document.querySelector("#mdr-curve-zoom"), monthFrom: document.querySelector("#mdr-curve-month-from"), monthTo: document.querySelector("#mdr-curve-month-to"),
@@ -384,6 +392,7 @@
           plot.innerHTML = "";
           geometry = null;
           if (tip) tip.hidden = true;
+          paintStrip(null);
           if (note) note.textContent = `อ่านกราฟแรงบิดไม่สำเร็จ: ${friendlyError(error)}`;
           return;
         }
@@ -394,7 +403,7 @@
       setBusy(false);
       shownKey = key;
       hidden.clear();
-      view = views.curveView(days, dates, entry.curves, entry.step);
+      view = views.curveView(days, dates, entry.curves, entry.step, { fold: !isPhone() });
       if (legend) legend.innerHTML = view.legend;
       bindKeys();
       onDrawn([...new Set(view.series.map((item) => item.day))]);
@@ -403,14 +412,16 @@
         : views.curveNote(days, dates, view.series.length, route.part, { canUpload: state.employee?.labWrite !== false });
       if (note) note.textContent = shownNote;
       hide();
-      width = 0;
+      shape = "";
       draw();
     }
 
     function draw() {
-      const next = Math.floor(plot.clientWidth - 36); // ตรงกับ padding ซ้ายขวา 18px ของ .lab-plot
-      if (next <= 0 || next === width) return;
-      width = next;
+      const phone = phoneShape();
+      const width = Math.floor(plot.clientWidth - views.plotPadding(Boolean(phone))); // ตรงกับ padding ซ้ายขวาของ .lab-plot (18px ต่อข้าง · โทรศัพท์ 4px)
+      const next = `${width}|${phone?.height ?? ""}`;
+      if (width <= 0 || next === shape) return;
+      shape = next;
       plot.classList.toggle("is-multi", view.multi);
       // วาดใหม่ (เช่น หมุนจอ): ความกว้างและตำแหน่งบนจอเปลี่ยน จึงไม่ใช้พิกัดเมาส์/นิ้วเดิม · คืนเส้นที่ชี้ด้วยรหัสของครั้งทดสอบและวินาทีเดิม
       const keep = picked >= 0 ? view.series[picked]?.id ?? null : null;
@@ -419,13 +430,20 @@
       picked = -1; // SVG ใหม่: เส้นเดิมหายไปแล้ว ไม่ต้องคืนที่
       pickedNext = null;
       plot.classList.toggle("is-picking", false);
-      if (!view.series.length) { plot.innerHTML = ""; geometry = null; lineEls = []; return; }
-      const chart = views.chartSvg(view.series, width, route.part);
+      if (!view.series.length) { plot.innerHTML = ""; geometry = null; lineEls = []; paintStrip(null); return; }
+      const chart = views.chartSvg(view.series, width, route.part, phone);
       geometry = chart.geometry;
       plot.innerHTML = chart.svg;
       lineEls = [...plot.querySelectorAll(".lab-mdr-line")];
       applyVisibility();
+      paintStrip(null);
       if (cursor !== null) showAt(cursor, null, keep);
+    }
+
+    // โทรศัพท์: แถบเหนือกราฟแสดงเส้นที่ชี้ หรือคำแนะนำเมื่อไม่ได้ชี้เส้นใด · จอกว้าง/ไม่มีเส้น = แถบว่าง (CSS ซ่อน)
+    function paintStrip(found) {
+      if (!strip) return;
+      strip.innerHTML = isPhone() && view.series.length ? views.stripHtml(found, route.part, { multi: view.multi }) : "";
     }
 
     // ปุ่มเส้นของหนึ่งวัน = data-test (ต่อครั้ง) · หลายวัน = data-day (ต่อวัน) hidden เก็บค่าตามแบบที่แสดงอยู่
@@ -456,21 +474,24 @@
 
     // second = วินาทีที่ชี้ · y = ตำแหน่งแนวตั้งที่ชี้ (หน่วยของ geometry) ไม่ระบุ (แป้นพิมพ์) = ไม่เลือกเส้น แสดงป้ายแบบเดิม
     // keepId = คืนเส้นของครั้งทดสอบนี้ที่วินาทีนั้น (หลังวาดใหม่ ไม่มีตำแหน่งแนวตั้ง) ถ้าเส้นนั้นซ่อนอยู่หรือสั้นกว่าวินาทีนั้น = ไม่เลือกเส้น
-    function showAt(second, y = null, keepId = null) {
+    // radius = รัศมีหาเส้น (หน่วยของ geometry) · นิ้วใช้รัศมีใหญ่กว่าเมาส์ (views.pickRadius)
+    // โทรศัพท์: ป้ายอยู่ในแถบเหนือกราฟ (paintStrip) ไม่ลอยทับเส้น · ไม่มีเส้นที่ชี้ = คำแนะนำ ไม่ใช่รายการ t90
+    function showAt(second, y = null, keepId = null, radius = views.PICK_RADIUS) {
       if (!geometry || !tip) return;
       const inside = second >= 0 && second <= geometry.seconds;
       cursor = Math.max(0, Math.min(geometry.seconds, Math.round(second)));
       const px = geometry.left + (cursor / geometry.seconds) * geometry.plotW;
       const visible = view.series.filter((item) => !hidden.has(keyOf(item)));
-      if (!visible.length) { setPick(-1); tip.hidden = true; return; } // ซ่อนทุกเส้นแล้ว: ไม่มีอะไรให้แสดง
+      if (!visible.length) { setPick(-1); tip.hidden = true; paintStrip(null); return; } // ซ่อนทุกเส้นแล้ว: ไม่มีอะไรให้แสดง
       let found = null;
       if (keepId !== null) {
         const index = view.series.findIndex((item) => item.id === keepId);
         const item = view.series[index];
         const sample = item && !hidden.has(keyOf(item)) ? views.curveSample(item, cursor) : null;
         if (sample) found = { index, item, ...sample, distance: 0 };
-      } else if (inside && y !== null) found = views.nearestCurve(view.series, geometry, { second, y }, { isVisible: (item) => !hidden.has(keyOf(item)) });
+      } else if (inside && y !== null) found = views.nearestCurve(view.series, geometry, { second, y }, { isVisible: (item) => !hidden.has(keyOf(item)), radius });
       setPick(found ? found.index : -1);
+      if (isPhone()) { tip.hidden = true; paintStrip(found); return; }
       // ไม่มีเส้นในระยะ: ป้ายแสดง t90 ของเส้นที่แสดงอยู่ (ไม่ใช่แรงบิด ณ วินาทีที่ชี้) ตำแหน่งที่ชี้ใช้แค่วางป้ายข้างเมาส์
       if (found) tip.innerHTML = views.pickTipHtml(found, route.part, { multi: view.multi });
       else tip.innerHTML = view.multi
@@ -495,6 +516,7 @@
       pointer = null;
       setPick(-1);
       if (tip) tip.hidden = true;
+      paintStrip(null);
     }
 
     // ปุ่มเส้นที่พับไว้ (เกิน views.KEYS_OPEN_MAX): ปุ่มเปิด/ปิด และบอกจำนวนเส้นที่ซ่อนอยู่ขณะพับ
@@ -521,48 +543,52 @@
           applyVisibility();
           // เส้นที่ซ่อนแล้วเป็นเส้นที่ชี้ไม่ได้: showAt เลือกเส้นใหม่จากเส้นที่ยังแสดง (ตำแหน่งที่ชี้ล่าสุด) หรือไม่เลือกเลย
           if (cursor !== null) {
-            if (pointer) showAt(pointer.second, pointer.y); else showAt(cursor);
+            if (pointer) showAt(pointer.second, pointer.y, null, pointer.radius); else showAt(cursor);
           } else setPick(-1);
         });
         const hot = (on) => {
           plot.classList.toggle("is-focus", on);
           plot.querySelectorAll(`.lab-mdr-line[${attr}="${CSS.escape(id)}"]`).forEach((line) => line.classList.toggle("is-hot", on));
         };
-        key.addEventListener("pointerenter", () => hot(true));
+        // เน้นเส้นตอนชี้ปุ่ม = เมาส์เท่านั้น (นิ้วแตะปุ่มเพื่อเปิด/ปิดเส้น ไม่ให้เส้นอื่นจางไปชั่วขณะ)
+        key.addEventListener("pointerenter", (event) => { if (event?.pointerType !== "touch") hot(true); });
         key.addEventListener("pointerleave", () => hot(false));
         key.addEventListener("focus", () => hot(true));
         key.addEventListener("blur", () => hot(false));
       });
     }
 
-    // ตำแหน่งบนจอ → { second, y } ในหน่วยของ geometry (y = แนวตั้งของ SVG)
+    // ตำแหน่งบนจอ → { second, y, scale } ในหน่วยของ geometry (y = แนวตั้งของ SVG · scale = หน่วยกราฟต่อพิกเซลบนจอ เมื่อ SVG ถูกย่อ/ขยาย)
     function locate(clientX, clientY) {
       const box = plot.querySelector("svg")?.getBoundingClientRect();
       if (!box || !geometry || !box.width || !box.height) return null;
       const x = ((clientX - box.left) / box.width) * geometry.width;
-      return { second: ((x - geometry.left) / geometry.plotW) * geometry.seconds, y: ((clientY - box.top) / box.height) * geometry.height };
+      return { second: ((x - geometry.left) / geometry.plotW) * geometry.seconds, y: ((clientY - box.top) / box.height) * geometry.height, scale: geometry.width / box.width };
     }
-    const pointAt = (clientX, clientY) => {
+    const pointAt = (clientX, clientY, pointerType) => {
       const at = locate(clientX, clientY);
       if (!at) return;
-      pointer = at;
-      showAt(at.second, at.y);
+      const radius = views.pickRadius(pointerType, at.scale);
+      pointer = { second: at.second, y: at.y, radius };
+      showAt(at.second, at.y, null, radius);
     };
     // pointermove เกิดถี่กว่าเฟรม (กราฟมีได้ถึง 1,000 เส้น): หาเส้นที่ชี้อย่างมากหนึ่งครั้งต่อเฟรม ด้วยตำแหน่งล่าสุด
+    // นิ้วลากข้ามกราฟแนวนอน = pointermove ต่อเนื่อง (.lab-plot ตั้ง touch-action: pan-y: เบราว์เซอร์เลื่อนหน้าเฉพาะแนวตั้ง การลากแนวนอนมาถึงที่นี่)
     plot.addEventListener("pointermove", (event) => {
-      queued = { x: event.clientX, y: event.clientY };
+      queued = { x: event.clientX, y: event.clientY, type: event.pointerType };
       if (frame) return;
       frame = window.requestAnimationFrame(() => {
         frame = 0;
         const at = queued;
         queued = null;
-        if (at && !stale()) pointAt(at.x, at.y);
+        if (at && !stale()) pointAt(at.x, at.y, at.type);
       });
     });
     // แตะครั้งเดียวบน iPhone ไม่มี pointermove: pointerdown แสดงป้ายและเลือกเส้นทันที ไม่รอเฟรม (ป้ายหายเมื่อกราฟเสียโฟกัส กด Esc หรือแตะนอกกราฟ เหมือนเดิม)
+    // แตะที่ว่างห่างทุกเส้น = ไม่เลือกเส้น (เลือกเดิมหายไป)
     plot.addEventListener("pointerdown", (event) => {
       cancelFrame();
-      pointAt(event.clientX, event.clientY);
+      pointAt(event.clientX, event.clientY, event.pointerType);
     });
     plot.addEventListener("pointerleave", (event) => { if (event.pointerType === "mouse") hide(); });
     plot.addEventListener("keydown", (event) => {

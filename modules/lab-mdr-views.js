@@ -183,6 +183,7 @@
           ${bar}
           <div class="lab-mdr-legend" id="mdr-legend" role="group" aria-label="${esc(legendLabel(dates))}">${ready?.legend ?? ""}</div>
         </div>
+        <div class="lab-mdr-strip" id="mdr-strip"></div>
         <div class="lab-plot-wrap">
           <div class="lab-plot lab-mdr-plot" id="mdr-plot" tabindex="0" role="img" aria-label="${esc(plotLabel(dates, partKey))}"></div>
           <div class="lab-tip lab-mdr-tip" id="mdr-tip" hidden></div>
@@ -217,7 +218,8 @@
   // วันของแต่ละเส้นมาจากผลทดสอบ (days) ไม่ใช่จากกราฟ เส้นที่ไม่มีผลทดสอบคู่ หรืออยู่นอกช่วง ไม่วาด
   // คืน { multi, series: [{ id, day, color, curve, step, t90, machineId }], legend } ลำดับเส้น = ลำดับตาราง (วันเก่าก่อนเมื่อหลายวัน)
   // ค่ากราฟตามไฟล์ทุกประการ ไม่แปลงค่า
-  function curveView(days, dates, curves, step = 1) {
+  // fold = false (โทรศัพท์): ปุ่มเส้นทุกปุ่มอยู่ในแถวเลื่อนแนวนอนแถวเดียว ไม่พับไว้หลังปุ่มเปิด/ปิด
+  function curveView(days, dates, curves, step = 1, { fold = true } = {}) {
     const byId = new Map(curves.filter((item) => Array.isArray(item?.curve)).map((item) => [String(item.id), item.curve]));
     const multi = dates.length > 1;
     const series = [];
@@ -239,7 +241,7 @@
       : series.map((item) => `<button type="button" class="lab-mdr-key" data-test="${esc(item.id)}" aria-pressed="true" style="--line-color:${item.color}">
         <span class="lab-mdr-swatch" aria-hidden="true"></span><span>ID ${esc(item.machineId)}</span><small>${esc(item.time)}</small>
       </button>`).join("");
-    return { multi, series, legend: legendHtml(keys, multi ? groups.length : series.length, multi) };
+    return { multi, series, legend: fold ? legendHtml(keys, multi ? groups.length : series.length, multi) : keys };
   }
 
   // ปุ่มเส้นเกิน 8 ปุ่ม (วันละ 15 ครั้งเป็นปกติ) กินความสูงสามแถวเหนือกราฟ: พับไว้หลังปุ่มเดียว กดแล้วกางออก (ปุ่มเปิด/ปิดของเบราว์เซอร์ ไม่ใช่ popup)
@@ -421,6 +423,8 @@
   // วันในช่วง เรียงแบบเดียวกับ days (ล่าสุดก่อน) สำหรับตาราง
   const rangeDays = (days, range) => oldestFirst(oldestFirst(days).slice(range.start, range.end));
   const formatMonth = (month) => model.formatDate(`${month}-01`).replace(/^\d+ /, "");
+  // โทรศัพท์: ปี พ.ศ. 2 หลัก ("พ.ย. 69") ให้ช่องเดือนสองช่องกับปุ่มเลื่อน/ซูมอยู่แถวเดียวกันได้
+  const formatMonthShort = (month) => formatMonth(month).replace(/ (\d{2})(\d{2})$/, " $2");
   // ข้อความสำหรับโปรแกรมอ่านหน้าจอเมื่อช่วงเปลี่ยน (ข้อความล้วน)
   function rangeAnnouncement(days, range) {
     const shown = oldestFirst(days).slice(range.start, range.end);
@@ -432,7 +436,8 @@
   // condition = model.conditionKey ของครั้งที่นำมาวาด (ไม่ระบุ = ทุกครั้ง) · ผลต่างเวลาทดสอบ/อุณหภูมิไม่เฉลี่ยรวมกัน
   // แถบ = AVG ± 2SD ของทุกครั้งของสูตรในเงื่อนไขนั้น ไม่ขึ้นกับช่วงที่วาด (สถิติจากประวัติ ไม่ใช่สเปก) ต้องมีอย่างน้อย model.MIN_BAND_TESTS ครั้ง
   // จุดนอกแถบเป็นสามเหลี่ยมสีแดง · คืน { svg, note, height, hasBand }
-  function trendSvg(days, metricKey, width, partKey, range = null, condition = null) {
+  // phone = { height } จาก phoneChartHeight: กราฟสูงตามจอ และแกนตั้งแคบเท่าที่ป้ายต้องใช้ (ป้ายแกน ≥ 11px)
+  function trendSvg(days, metricKey, width, partKey, range = null, condition = null, phone = null) {
     const metric = model.METRICS.find((item) => item.key === metricKey);
     const kept = (test) => !condition || model.conditionKey(test) === condition;
     const withValues = (list) => list.map((day) => ({ date: day.date, points: day.tests.filter(kept).map((test) => ({ test, value: model.metricValue(test, metricKey) })).filter((point) => point.value !== null) }))
@@ -441,7 +446,7 @@
     const all = withValues(ordered);
     const series = range ? withValues(ordered.slice(range.start, range.end)) : all;
     // เตี้ยกว่ากราฟแรงบิด: ตารางผลรายครั้งใต้กราฟนี้ต้องเลื่อนถึงได้ไม่ไกล
-    const height = Math.round(Math.min(280, Math.max(180, width * 0.28)));
+    const height = phone ? Math.round(phone.height) : Math.round(Math.min(280, Math.max(180, width * 0.28)));
     // note = ข้อความใต้กราฟ (ช่วงปกติ หรือเหตุที่ไม่มี) อยู่นอก role="img" ของกราฟ โปรแกรมอ่านหน้าจอจึงอ่านได้
     if (!all.length) return { svg: "", note: `ไม่มีค่า ${metric.label} ในผล${condition ? "ของเงื่อนไขนี้" : "ของสูตรนี้"}`, height, hasBand: false };
     if (!series.length) return { svg: "", note: `ไม่มีค่า ${metric.label} ในช่วงวันที่เลือก`, height, hasBand: false };
@@ -455,7 +460,8 @@
     const low = hasBand ? Math.max(0, average - 2 * spread) : average;
     const high = hasBand ? average + 2 * spread : average;
     const isOut = (value) => hasBand && (value < low || value > high);
-    const pad = { left: 62, right: 16, top: 16, bottom: 34 };
+    const pad = phone ? { left: 50, right: 10, top: 16, bottom: 34 } : { left: 62, right: 16, top: 16, bottom: 34 };
+    const gutter = phone ? 6 : 8;
     const plotW = Math.max(120, width - pad.left - pad.right);
     const plotH = height - pad.top - pad.bottom;
     const min = Math.min(low, ...values);
@@ -472,7 +478,7 @@
     const label = (value) => model.formatMetric(metric, value, partKey);
     const parts = [];
     for (let value = yMin; value <= yMax + step / 1000; value += step) {
-      parts.push(`<line class="lab-grid" x1="${pad.left}" x2="${pad.left + plotW}" y1="${y(value).toFixed(1)}" y2="${y(value).toFixed(1)}"/><text class="lab-tick" x="${pad.left - 8}" y="${(y(value) + 4).toFixed(1)}" text-anchor="end">${esc(label(value))}</text>`);
+      parts.push(`<line class="lab-grid" x1="${pad.left}" x2="${pad.left + plotW}" y1="${y(value).toFixed(1)}" y2="${y(value).toFixed(1)}"/><text class="lab-tick" x="${pad.left - gutter}" y="${(y(value) + 4).toFixed(1)}" text-anchor="end">${esc(label(value))}</text>`);
     }
     if (hasBand) parts.push(`<rect class="lab-mdr-band" x="${pad.left}" width="${plotW}" y="${y(high).toFixed(1)}" height="${Math.max(0, y(low) - y(high)).toFixed(1)}"/>`);
     // ป้ายวันที่: จอแคบหรือหลายวัน แสดงทุก n วัน นับถอยจากวันล่าสุด (วันล่าสุดมีป้ายเสมอ และไม่มีป้ายสองอันชิดกัน)
@@ -518,11 +524,21 @@
   // partKey = ชุดทดสอบ: F1 แกนเป็น dNm ทศนิยม · F2 แกนเป็น N.m ตามค่าในไฟล์กราฟ ค่าหลักพัน (ป้ายแกนกว้างกว่า มีจุลภาค ไม่มีทศนิยม)
   // แกนแรงบิด F2 = 0–5,000 เหมือนหน้าจอเครื่อง ขยายเป็นขั้นกลม ๆ เมื่อมีเส้นเกิน 5,000
   const F2_AXIS_MAX = 5000;
-  function chartSvg(series, width, partKey = "F1") {
+
+  // โทรศัพท์ = จอกว้างไม่เกิน 640px (ค่าเดียวกับ @media ของ .lab-mdr-* ใน styles.css) · กราฟสูงตามจอ 58% ของความสูง ไม่ต่ำกว่า 320 ไม่สูงกว่า 460
+  // ช่องว่างซ้ายขวาในกรอบกราฟ (.lab-plot) บนโทรศัพท์ 4px ต่อข้าง (ที่อื่น 18px) ต้องตรงกับ styles.css
+  const PHONE_QUERY = "(max-width: 640px)";
+  const PLOT_PADDING = Object.freeze({ phone: 8, wide: 36 });
+  const plotPadding = (phone) => (phone ? PLOT_PADDING.phone : PLOT_PADDING.wide);
+  const phoneChartHeight = (viewportHeight) => Math.round(Math.min(460, Math.max(320, (Number.isFinite(viewportHeight) ? viewportHeight : 600) * 0.58)));
+
+  // phone = { height } จาก phoneChartHeight: กราฟสูงตามจอ ช่องป้ายแกนซ้ายแคบเท่าที่ป้ายต้องใช้ (ตัวอักษรของป้ายไม่เล็กลง)
+  function chartSvg(series, width, partKey = "F1", phone = null) {
     const part = model.findPart(partKey);
     const thousands = part?.key === "F2";
-    const height = Math.round(Math.min(340, Math.max(240, width * 0.38)));
-    const pad = { left: thousands ? 58 : 46, right: 14, top: 22, bottom: 34 };
+    const height = phone ? Math.round(phone.height) : Math.round(Math.min(340, Math.max(240, width * 0.38)));
+    const pad = phone ? { left: thousands ? 44 : 36, right: 10, top: 22, bottom: 34 } : { left: thousands ? 58 : 46, right: 14, top: 22, bottom: 34 };
+    const gutter = phone ? 6 : 8; // ระยะป้ายแกนถึงเส้นแกน
     const plotW = Math.max(120, width - pad.left - pad.right);
     const plotH = height - pad.top - pad.bottom;
     const every = (item) => (Number(item.step) >= 1 ? Number(item.step) : 1);
@@ -537,7 +553,7 @@
     const y = (torque) => pad.top + plotH - (Math.max(0, torque) / yMax) * plotH;
     const grid = [];
     for (let value = 0; value <= yMax + 1e-9; value += yStep) {
-      grid.push(`<line class="lab-grid" x1="${pad.left}" x2="${pad.left + plotW}" y1="${y(value).toFixed(1)}" y2="${y(value).toFixed(1)}"/><text class="lab-tick" x="${pad.left - 8}" y="${(y(value) + 4).toFixed(1)}" text-anchor="end">${thousands ? model.formatTorque(value, partKey) : +value.toFixed(2)}</text>`);
+      grid.push(`<line class="lab-grid" x1="${pad.left}" x2="${pad.left + plotW}" y1="${y(value).toFixed(1)}" y2="${y(value).toFixed(1)}"/><text class="lab-tick" x="${pad.left - gutter}" y="${(y(value) + 4).toFixed(1)}" text-anchor="end">${thousands ? model.formatTorque(value, partKey) : +value.toFixed(2)}</text>`);
     }
     for (let value = 0; value <= minutes + 1e-9; value += xStep) {
       grid.push(`<line class="lab-grid" y1="${pad.top}" y2="${pad.top + plotH}" x1="${x(value * 60).toFixed(1)}" x2="${x(value * 60).toFixed(1)}"/><text class="lab-tick" y="${pad.top + plotH + 18}" x="${x(value * 60).toFixed(1)}" text-anchor="middle">${+value.toFixed(2)}</text>`);
@@ -560,7 +576,7 @@
       ${grid.join("")}
       <line class="lab-axis" x1="${pad.left}" x2="${pad.left + plotW}" y1="${pad.top + plotH}" y2="${pad.top + plotH}"/>
       <text class="lab-tick lab-mdr-axis-name" x="${pad.left + plotW}" y="${height - 2}" text-anchor="end">นาที</text>
-      ${part?.curveUnit ? `<text class="lab-tick lab-mdr-axis-name" x="${pad.left - 8}" y="${pad.top - 10}" text-anchor="end">${esc(part.curveUnit)}${part.curveUnitNote ? `<title>${esc(part.curveUnitNote)}</title>` : ""}</text>` : ""}
+      ${part?.curveUnit ? `<text class="lab-tick lab-mdr-axis-name" x="${pad.left - gutter}" y="${pad.top - 10}" text-anchor="end">${esc(part.curveUnit)}${part.curveUnitNote ? `<title>${esc(part.curveUnitNote)}</title>` : ""}</text>` : ""}
       ${lines}
     </svg>`;
     // top/plotH/yMax = แกนตั้ง (ให้ nearestCurve แปลงแรงบิดเป็นตำแหน่ง y เหมือนที่วาด)
@@ -582,6 +598,13 @@
   // ดูเฉพาะช่วงที่ x อยู่ภายใน ±radius ของจุดที่ชี้ ไม่ใช้ DOM · เส้นที่จบก่อนช่วงนั้น ข้าม · ไกลเกิน radius ทุกเส้น = null
   // คืน { index, item, second, torque, distance } · second/torque = จุดข้อมูลที่ใกล้ที่สุดบนเส้นที่เลือก (กราฟหลายวันเว้นทุก step วินาที) · index = ลำดับใน series
   const PICK_RADIUS = 24;
+  // นิ้ว (และปากกา) แม่นน้อยกว่าเมาส์มาก: รัศมี 40 พิกเซลบนจอ · scale = หน่วยของกราฟต่อพิกเซลบนจอ (SVG ถูกย่อ/ขยายด้วย CSS = ความกว้างของ geometry ÷ ความกว้างบนจอ)
+  // เมาส์ใช้ PICK_RADIUS เดิมในหน่วยกราฟเหมือนเดิม
+  const TOUCH_PICK_RADIUS = 40;
+  function pickRadius(pointerType, scale = 1) {
+    if (pointerType !== "touch" && pointerType !== "pen") return PICK_RADIUS;
+    return TOUCH_PICK_RADIUS * (Number.isFinite(scale) && scale > 0 ? scale : 1);
+  }
   function nearestCurve(series, geometry, point, { isVisible = () => true, radius = PICK_RADIUS } = {}) {
     const { second, y } = point ?? {};
     if (!geometry || !Number.isFinite(second) || !Number.isFinite(y) || second < 0 || second > geometry.seconds) return null;
@@ -639,6 +662,25 @@
       + (Number.isFinite(item.t90) ? row("t90", esc(model.formatClock(item.t90))) : "");
   }
 
+  // โทรศัพท์: แถบเหนือกราฟ (ความสูงคงที่ ไม่ลอยทับเส้น) แสดงเส้นที่ชี้ ไม่มีเส้นที่ชี้ = คำแนะนำสั้น ๆ · ไม่แสดงรายการ t90 ของทุกครั้ง (สูงเกินแถบ)
+  const STRIP_HINT = "แตะเส้นเพื่อดูว่าเป็นครั้งไหน";
+  // เส้นที่ชี้ = สองบรรทัดเสมอ: ① สีเส้น · ID · วันที่ (หลายวันเท่านั้น) · เวลาทดสอบ ② เวลาที่ชี้ · แรงบิดพร้อมหน่วย · t90 (ถ้ามี)
+  // "(นาที:วินาที)" ของเวลาที่ชี้อยู่ใน .lab-mdr-unit: จอแคบมากซ่อนด้วย CSS (ยังอ่านออกเสียงได้) คำอธิบายเต็มอยู่ที่ title ของแถว
+  function stripHtml(pick, partKey = "F1", { multi = false } = {}) {
+    if (!pick) return `<span class="lab-mdr-strip-hint">${STRIP_HINT}</span>`;
+    const { item } = pick;
+    const unit = model.findPart(partKey)?.curveUnit ?? "";
+    const when = [multi ? model.formatDate(item.day) : "", item.time].filter(Boolean).map(esc).join(" · ");
+    const row = (label, value, title = "") => `<span class="lab-mdr-tip-row"${title ? ` title="${esc(title)}"` : ""}>${label}<b>${value}</b></span>`;
+    const first = `<span class="lab-mdr-strip-line"><span class="lab-mdr-tip-row" style="--line-color:${item.color}"><span class="lab-mdr-swatch" aria-hidden="true"></span>ID ${esc(item.machineId)}</span>${when ? `<span class="lab-tip-when">${when}</span>` : ""}</span>`;
+    const second = `<span class="lab-mdr-strip-line">`
+      + row(`เวลา<span class="lab-mdr-unit"> (นาที:วินาที)</span>`, esc(model.formatClock(pick.second)), "เวลา (นาที:วินาที) นับจากเริ่มทดสอบ")
+      + row("แรงบิด", `${esc(model.formatTorque(pick.torque, partKey, partKey === "F2" ? 1 : 0))}${unit ? ` ${esc(unit)}` : ""}`)
+      + (Number.isFinite(item.t90) ? row("t90", esc(model.formatClock(item.t90)), "t90 (นาที:วินาที)") : "")
+      + `</span>`;
+    return first + second;
+  }
+
   // ป้ายตอนชี้กราฟ: t90 ของแต่ละครั้งที่แสดงอยู่ (ผู้ใช้ขอ 2026-11-23) ไม่ขึ้นกับตำแหน่งที่ชี้ จึงไม่มีเส้นตั้งและเวลาที่ชี้
   // rows = [{ color, machineId, t90 }] · t90 = วินาที หรือ null (ไม่ถึง 90% ภายในเวลาทดสอบ)
   // ป้ายไม่สูงเกินกราฟ (สูงอย่างน้อย 240px): เกิน TIP_ROWS แถว (วันละ 15 ครั้ง) เรียงเป็นหลายคอลัมน์ เรียงลงก่อนแล้วขึ้นคอลัมน์ใหม่
@@ -650,9 +692,9 @@
   }
 
   const api = {
-    LINE_COLORS, TREND_MODES, TREND_DEFAULT_DAYS, TREND_MIN_DAYS, trendModes, trendRange, trendCondition, rangeDays, formatMonth, rangeAnnouncement, trendCard, trendSvg, lineColor,
+    LINE_COLORS, TREND_MODES, TREND_DEFAULT_DAYS, TREND_MIN_DAYS, trendModes, trendRange, trendCondition, rangeDays, formatMonth, formatMonthShort, rangeAnnouncement, trendCard, trendSvg, lineColor,
     CURVE_DEFAULT_DAYS, CURVE_MIN_DAYS, KEYS_OPEN_MAX, TIP_ROWS, curveDefaultZoom, curveRange, curveRangeDates, curveZoomFor, toDayZoom, fromDayZoom, curveView, legendHtml, curveWhen, legendLabel, plotLabel, dayTipRows, dayTipHtml, curveNote,
-    page, partTabs, overview, formulaBody, resultsTable, uploadResult, uploadProgress, chartSvg, tipHtml, niceStep, PICK_RADIUS, curveSample, nearestCurve, pickTipHtml,
+    page, partTabs, overview, formulaBody, resultsTable, uploadResult, uploadProgress, chartSvg, tipHtml, niceStep, PICK_RADIUS, TOUCH_PICK_RADIUS, pickRadius, PHONE_QUERY, plotPadding, phoneChartHeight, STRIP_HINT, stripHtml, curveSample, nearestCurve, pickTipHtml,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_LAB_MDR_VIEWS = api;

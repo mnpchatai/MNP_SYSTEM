@@ -641,7 +641,7 @@ test("MDR torque chart: pointing picks the nearest line (emphasis + its own tool
 
 // กราฟที่มีสองเส้น (id 1 ช้า · id 2 เร็ว) พร้อม SVG จำลอง · multi = ดูหลายวัน (id 1 = 2 พ.ย. · id 2 = 3 พ.ย.)
 // geometry ที่กว้าง 564 px: ซ้าย 46 · plotW 504 · 1,800 วินาที · บน 22 · plotH 184 · yMax 10 → ที่ 100 วินาที: x = 74 · เส้นช้า 3.00 → y 150.8 · เส้นเร็ว 5.00 → y 114
-async function pickChart({ multi = false } = {}) {
+async function pickChart({ multi = false, phone = false } = {}) {
   const rows = [
     { id: 1, machine_id: "111", test_date: multi ? "2026-11-02" : "2026-11-03", test_time: "08:00", set_minutes: 30, temperature_c: 155, ml: 1, mh: 8, t90_s: 160 },
     { id: 2, machine_id: "11<2>", test_date: "2026-11-03", test_time: "09:00", set_minutes: 30, temperature_c: 155, ml: 1, mh: 8, t90_s: null },
@@ -652,8 +652,9 @@ async function pickChart({ multi = false } = {}) {
   const app = setup(async (name) => (name === "app_lab_mdr_feed"
     ? { data: { formulas: [{ formula: "A2004" }], tests: rows, curve_date: "2026-11-03", curves: multi ? [{ id: 2, curve: fast }] : [{ id: 1, curve: slow }, { id: 2, curve: fast }] }, error: null }
     : { data: { step: 5, from: "2026-11-02", to: "2026-11-03", truncated: false, curves: [{ id: 1, curve: every5(slow) }, { id: 2, curve: every5(fast) }] }, error: null }));
+  if (phone) { app.context.window.matchMedia = () => ({ matches: true }); app.context.window.innerHeight = 700; } // a 700 px tall phone: the plot is 406 px tall, 592 px wide (600 − 2 × 4)
   await app.open("module=mdr&part=F1&formula=A2004");
-  const svg = { children: [], appendChild(node) { this.children = this.children.filter((item) => item !== node); this.children.push(node); }, insertBefore(node, ref) { this.children = this.children.filter((item) => item !== node); const at = ref ? this.children.indexOf(ref) : -1; if (at < 0) this.children.push(node); else this.children.splice(at, 0, node); }, getBoundingClientRect: () => ({ left: 0, top: 0, width: 564, height: 240 }) };
+  const svg = { children: [], appendChild(node) { this.children = this.children.filter((item) => item !== node); this.children.push(node); }, insertBefore(node, ref) { this.children = this.children.filter((item) => item !== node); const at = ref ? this.children.indexOf(ref) : -1; if (at < 0) this.children.push(node); else this.children.splice(at, 0, node); }, getBoundingClientRect: () => (phone ? { left: 0, top: 0, width: 592, height: 406 } : { left: 0, top: 0, width: 564, height: 240 }) };
   svg.moves = 0;
   const append = svg.appendChild;
   svg.appendChild = function (node) { svg.moves += 1; return append.call(this, node); }; // a pick change moves the line to the top: counts the class/DOM work
@@ -679,8 +680,8 @@ async function pickChart({ multi = false } = {}) {
   }
   await flush();
   await flush();
-  const move = (x, y) => plot.listeners.pointermove({ clientX: x, clientY: y });
-  return { app, plot, plotClasses, svg, lines, tip, key, fresh, move, at: (x, y) => { move(x, y); app.frame(); } };
+  const move = (x, y, pointerType) => plot.listeners.pointermove({ clientX: x, clientY: y, pointerType });
+  return { app, plot, plotClasses, svg, lines, tip, key, fresh, move, strip: app.element("#mdr-strip"), at: (x, y, pointerType) => { move(x, y, pointerType); app.frame(); } };
 }
 
 test("MDR torque chart: pointermove runs the pick at most once per animation frame with the latest position; a tap does not wait", async () => {
@@ -769,4 +770,80 @@ test("MDR torque chart: the picked line's tooltip shows the date only when sever
   assert.match(many.tip.innerHTML, /3 พ\.ย\. 2569 · 09:00/, "several days: date and test time");
   many.at(74, 150);
   assert.match(many.tip.innerHTML, /2 พ\.ย\. 2569 · 08:00/);
+});
+
+test("MDR torque chart on a phone: the tooltip goes to the strip above the plot, the hint shows only while nothing is picked, the floating tooltip stays hidden", async () => {
+  const wide = await pickChart();
+  assert.equal(wide.strip.innerHTML, "", "wide screens: the strip stays empty");
+  wide.at(74, 114);
+  assert.equal(wide.strip.innerHTML, "");
+  assert.equal(wide.tip.hidden, false, "wide screens: the floating tooltip as before");
+  const { app, plot, strip, tip, lines, plotClasses, at } = await pickChart({ phone: true });
+  assert.match(strip.innerHTML, /^<span class="lab-mdr-strip-hint">แตะเส้นเพื่อดูว่าเป็นครั้งไหน<\/span>$/, "nothing picked: the hint, once");
+  assert.match(app.element("#mdr-plot").innerHTML, /height="406"/, "the SVG follows the phone height (58% of 700)");
+  // geometry at 592 px wide, 406 px tall: left 36, plotW 546, top 22, plotH 350, 1,800 s, yMax 10 → at 100 s: x 66.3 · fast line 5.00 → y 197 · slow line 3.00 → y 267
+  at(66, 197, "touch");
+  assert.ok(lines[1].classes.has("is-picked") && plotClasses.has("is-picking"));
+  assert.match(strip.innerHTML, /ID 11&lt;2&gt;/);
+  assert.match(strip.innerHTML, /เวลา<span class="lab-mdr-unit"> \(นาที:วินาที\)<\/span><b>1:40<\/b>/);
+  assert.equal(strip.innerHTML.split('class="lab-mdr-strip-line"').length - 1, 2, "a picked line is always two lines");
+  assert.doesNotMatch(strip.innerHTML, /แตะเส้น/, "the hint is gone while a line is picked");
+  assert.equal(tip.hidden, true, "nothing floats over the curves");
+  at(66, 267, "touch");
+  assert.ok(lines[0].classes.has("is-picked"));
+  assert.match(strip.innerHTML, /ID 111/);
+  assert.match(strip.innerHTML, /t90<b>2:40<\/b>/);
+  // a tap away from every line (even for a finger) clears the pick and brings the hint back, not the t90 list
+  plot.listeners.pointerdown({ clientX: 66, clientY: 40, pointerType: "touch" });
+  assert.ok(!lines[0].classes.has("is-picked") && !lines[1].classes.has("is-picked") && !plotClasses.has("is-picking"));
+  assert.match(strip.innerHTML, /แตะเส้นเพื่อดูว่าเป็นครั้งไหน/);
+  assert.doesNotMatch(strip.innerHTML, /t90 \(นาที:วินาที\)/);
+  assert.equal(tip.hidden, true);
+  // lifting the finger keeps the pick (pointerleave only drops it for a mouse); a tap outside the chart drops it
+  at(66, 197, "touch");
+  plot.listeners.pointerleave({ pointerType: "touch" });
+  assert.ok(lines[1].classes.has("is-picked"));
+  [...(app.documentEvents.pointerdown ?? [])].forEach((fn) => fn({ target: app.element("#mdr-table-scroll") }));
+  assert.ok(!lines[1].classes.has("is-picked"));
+  assert.match(strip.innerHTML, /แตะเส้นเพื่อดูว่าเป็นครั้งไหน/);
+  // the keyboard on a phone-sized window: no line is picked, so the hint (not the t90 list)
+  plot.listeners.keydown({ key: "ArrowRight", preventDefault() {} });
+  assert.match(strip.innerHTML, /แตะเส้นเพื่อดูว่าเป็นครั้งไหน/);
+  // turned wide again: the strip empties
+  app.context.window.matchMedia = () => ({ matches: false });
+  plot.clientWidth = 700;
+  app.resize();
+  assert.equal(strip.innerHTML, "");
+});
+
+test("MDR torque chart on a phone: a finger picks within 40 screen px, a mouse still needs 24, and a dragged finger keeps updating the pick", async () => {
+  const { svg, strip, lines, at, plot } = await pickChart({ phone: true });
+  // both curves are flat at 8.0 after 350 s: y 92 from x 142 on; x 300 = 870 s. Distances below are straight down from that line
+  at(300, 92 + 35, "mouse");
+  assert.ok(!lines[0].classes.has("is-picked") && !lines[1].classes.has("is-picked"), "a mouse needs to be within 24 px");
+  at(300, 92 + 35, "touch");
+  assert.ok(lines[0].classes.has("is-picked"), "a finger reaches 40 px (identical lines: the first drawn)");
+  at(300, 40, "touch");
+  assert.ok(!lines[0].classes.has("is-picked"), "far from every line: nothing picked");
+  at(300, 92 + 39, "pen");
+  assert.ok(lines[0].classes.has("is-picked"), "a pen counts as a finger");
+  at(300, 40, "touch");
+  at(300, 92 + 43, "pen");
+  assert.ok(!lines[0].classes.has("is-picked"), "43 px is outside 40");
+  // dragging along the slow line: every move re-picks and the strip follows the second under the finger (1:40 → 4:37)
+  at(66, 267, "touch");
+  assert.ok(lines[0].classes.has("is-picked"));
+  assert.match(strip.innerHTML, /เวลา<span class="lab-mdr-unit"> \(นาที:วินาที\)<\/span><b>1:40<\/b>/);
+  at(120, 143, "touch");
+  assert.ok(lines[0].classes.has("is-picked"));
+  assert.match(strip.innerHTML, /เวลา<span class="lab-mdr-unit"> \(นาที:วินาที\)<\/span><b>4:37<\/b>/, "the drag moved the pick along the curve");
+  plot.listeners.pointerleave({ pointerType: "touch" });
+  // the SVG is shown at half its drawn size (296 px for 592 chart units): 40 screen px = 80 chart units
+  svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 296, height: 203 });
+  at(150, 3.5, "touch"); // chart y 7 = 85 units above the flat line: out of reach
+  assert.ok(!lines[0].classes.has("is-picked"));
+  at(150, 11.5, "touch"); // chart y 23 = 69 units (34.5 screen px) above the line
+  assert.ok(lines[0].classes.has("is-picked"), "the radius follows the screen size, not the chart units");
+  at(150, 11.5, "mouse");
+  assert.ok(!lines[0].classes.has("is-picked"), "a mouse keeps 24 chart units");
 });
