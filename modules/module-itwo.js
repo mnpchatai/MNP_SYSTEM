@@ -244,7 +244,7 @@
   // และต้องอยู่ในหน้าต่างแนบ 30 นาทีที่ฐานข้อมูลกำหนด) · ลองซ้ำใช้ path เดิม ไม่เกิดไฟล์ซ้ำ และข้ามขั้นที่สำเร็จแล้ว
   // host = element ที่แผงวาดทับ · version = รุ่นหน้า: ผู้ใช้ออกไปหน้าอื่นระหว่างอัปโหลด งานเดินต่อเงียบ ๆ แต่ไม่วาดทับหน้าอื่น
   // commentId = id ข้อความถาม/ตอบ (ได้จาก request_info / provide_info) · ไม่ส่ง = ไฟล์ของใบ/รอบแก้ไข
-  async function attachFiles({ host, version, workOrderId, reworkId = null, commentId = null, files, isTest, heading, intro, continueLabel = "ไปที่ใบสั่งงาน", onContinue }) {
+  async function attachFiles({ host, version, workOrderId, reworkId = null, commentId = null, files, isTest, heading, intro, continueLabel = "ไปที่ใบสั่งงาน", warnIfNoneAttached = false, onContinue }) {
     const bucket = sb.storage.from(model.fileBucket(isTest));
     const entries = model.makeUploadEntries(workOrderId, files, () => window.crypto.randomUUID());
     const stillHere = () => version === pageVersion && location.hash === pageHash;
@@ -299,7 +299,13 @@
       probe = () => entries.filter((entry) => !entry.registered).length;
       unsavedProbe = probe;
       document.querySelector("#itwo-upload-retry")?.addEventListener("click", () => run());
-      document.querySelector("#itwo-upload-continue")?.addEventListener("click", () => leave());
+      document.querySelector("#itwo-upload-continue")?.addEventListener("click", async () => {
+        // ใบถูกสร้างแล้ว จึงเตือนแต่ไม่บล็อก: ผู้แจ้งติ๊ก "มี" แต่ไม่มีไฟล์ใดแนบสำเร็จเลย ผู้อนุมัติจะไม่เห็นเอกสาร
+        if (warnIfNoneAttached && !entries.some((entry) => entry.registered)) {
+          if (!(await confirmDialog({ title: "ออกโดยไม่มีไฟล์แนบ?", message: model.NO_FILE_ATTACHED_WARNING, confirmLabel: "ออกโดยไม่มีไฟล์", danger: true }))) return;
+        }
+        leave();
+      });
     }
     await run();
   }
@@ -400,9 +406,11 @@
       onDiscard: () => { autosave.stop(); drafts.clear(); },
     });
 
+    // ค่าที่ใช้ตรวจ = ค่าในฟอร์ม + จำนวนไฟล์ที่เลือก (ไม่ใส่ใน currentValues เพราะ currentValues เป็นค่าที่บันทึกเป็นร่าง)
+    const checkValues = () => ({ ...currentValues(), attachment_files: String(chosenFiles().length || "") });
     const renderReview = () => { form.querySelector("#itwo-review").innerHTML = pages.orderReview(currentValues(), chosenFiles().map((file) => ({ name: file.name, size: file.size }))); };
     const stepper = stepsApi.bindStepper({
-      form, count: 3, rules: model.orderRules({ attachmentFlag: () => checked("attachment_flag") || "no", requestType: () => checked("request_type") }), values: currentValues, onReview: renderReview, scrollTarget: card,
+      form, count: 3, rules: model.orderRules({ attachmentFlag: () => checked("attachment_flag") || "no", requestType: () => checked("request_type") }), values: checkValues, onReview: renderReview, scrollTarget: card,
     });
     syncFields();
 
@@ -447,7 +455,7 @@
       const openOrder = () => navigate(model.workOrderUrl("order", { id: created.id }));
       if (!files.length) { openOrder(); return; }
       await attachFiles({
-        host: card, version, workOrderId: created.id, files, isTest: Boolean(role.is_test),
+        host: card, version, workOrderId: created.id, files, isTest: Boolean(role.is_test), warnIfNoneAttached: true,
         heading: `แจ้งงานแล้ว · เลขที่ ${created.doc_no}`,
         intro: "ใบสั่งงานถูกบันทึกแล้ว ระบบกำลังแนบไฟล์ให้ ถ้าไฟล์ไหนแนบไม่สำเร็จลองใหม่ได้ภายใน 30 นาทีหลังแจ้งงาน",
         onContinue: openOrder,

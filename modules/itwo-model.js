@@ -18,8 +18,8 @@
   // เลขเวอร์ชันของโมดูล (แสดงมุมขวาล่างทุกหน้า) รูปแบบ <ใหญ่>.<ย่อย 2 หลัก> · เจ้าของตัดสิน 20/11/2026
   // อัปเดตย่อย (แก้คำ หน้าตา บั๊ก ช่องเล็ก ๆ) = +0.01 · อัปเดตใหญ่ (เปลี่ยนขั้นตอนงาน/สถานะ/ฟีเจอร์ใหม่ที่ผู้ใช้ต้องเรียนรู้) = ขึ้นหลักหน่วย .00
   // ถามเจ้าของทุกครั้งว่าเป็นอัปเดตย่อยหรือใหญ่ แล้วแก้ทั้งสองค่านี้ใน PR เดียวกับการเปลี่ยนแปลง (VERSION_DATE = วันที่ปล่อย YYYY-MM-DD)
-  const MODULE_VERSION = "1.11";
-  const VERSION_DATE = "2026-11-30";
+  const MODULE_VERSION = "1.12";
+  const VERSION_DATE = "2026-12-01";
   const DURATION_NOTE = "งานออกแบบ 3–7 วันนับจากวันที่ได้ข้อมูลครบ · งานเบ็ดเตล็ดตามตกลง";
 
   // ตัวเลือกบนฟอร์มแจ้งงาน: ไม่มี "สิทธิ์ในระบบ" แล้ว (เจ้าของสั่ง 19/11/2026 จะแยกเป็นโมดูลขอสิทธิ์) · ใบเก่าที่เป็น system_access ยังแสดงชื่อได้ที่ LEGACY_REQUEST_TYPES
@@ -473,8 +473,12 @@
   }
 
   /* ---------- ฟอร์มแจ้งงาน ---------- */
+  const ATTACHMENT_FILES_REQUIRED_MESSAGE = "เลือก \"มี\" แล้ว กรุณาแนบไฟล์อย่างน้อย 1 ไฟล์ หรือเปลี่ยนเป็น \"ไม่มี\"";
+  // ผู้ใช้กดออกจากแผงอัปโหลดโดยยังไม่มีไฟล์ไหนแนบสำเร็จ (ใบถูกสร้างแล้ว จึงเตือนแต่ไม่บล็อก)
+  const NO_FILE_ATTACHED_WARNING = "ยังไม่มีไฟล์ใดแนบสำเร็จ ใบนี้จะไม่มีไฟล์แนบ ผู้อนุมัติจะไม่เห็นเอกสารที่คุณระบุว่ามี · ถ้าต้องการแนบ กลับไปกด \"ลองแนบไฟล์ที่ไม่สำเร็จอีกครั้ง\" ได้ภายใน 30 นาทีหลังแจ้งงาน";
   const EMPTY_ORDER_FORM = Object.freeze({ request_type: "", misc_detail: "", order_ref: "", attachment_flag: "no", attachment_note: "", details: "", needed_date: "", is_urgent: false });
   // กติกาตามรูปแบบของ MNP_FORM_STEPS (modules/form-steps.js): step 1 = งานอะไร · step 2 = ต้องการเมื่อไร
+  // attachment_files = จำนวนไฟล์ที่เลือกไว้ (หน้าฟอร์มใส่ให้ใน values · ไม่อยู่ในร่างที่บันทึก) บังคับเมื่อเลือก "มี" ไม่งั้นผู้อนุมัติเห็นใบที่บอกว่ามีเอกสารแต่ไม่มีไฟล์ให้ดู
   // required ของหมายเหตุเอกสารแนบ/งานเบ็ดเตล็ดเป็น getter เพราะขึ้นกับค่าที่เลือก ณ ตอนตรวจ · today() อ่านใหม่ทุกครั้ง ฟอร์มที่เปิดค้างข้ามเที่ยงคืนต้องไม่ปล่อยวันที่เมื่อวาน
   function orderRules({ today = () => todayBangkok(), attachmentFlag = () => "no", requestType = () => "" } = {}) {
     return [
@@ -485,6 +489,10 @@
         check: (value) => charCount(value) <= MAX_MISC_DETAIL, checkMessage: `งานเบ็ดเตล็ดต้องไม่เกิน ${MAX_MISC_DETAIL} ตัวอักษร`,
       },
       { name: "order_ref", step: 1, check: (value) => charCount(value) <= MAX_ORDER_REF, checkMessage: `ออเดอร์ต้องไม่เกิน ${MAX_ORDER_REF} ตัวอักษร` },
+      {
+        name: "attachment_files", step: 1, message: ATTACHMENT_FILES_REQUIRED_MESSAGE,
+        get required() { return attachmentFlag() === "yes"; },
+      },
       {
         name: "attachment_note", step: 1, message: "กรุณาระบุเอกสารแนบ (เมื่อเลือก \"อื่นๆ\")",
         get required() { return attachmentFlag() === "other"; },
@@ -765,7 +773,7 @@
   }
 
   const api = {
-    MODULE_VERSION, VERSION_DATE, YEAR_OFFSET, MAX_INFO_BODY, MAX_DETAILS, MAX_ORDER_REF, MAX_ATTACHMENT_NOTE, MAX_REASON, MAX_REASON_ON_BEHALF, CANCEL_ON_BEHALF, isCancelOnBehalf, cancelReasonSpec, MAX_MISC_DETAIL, MAX_FILES, MAX_FILE_BYTES, DURATION_NOTE,
+    ATTACHMENT_FILES_REQUIRED_MESSAGE, NO_FILE_ATTACHED_WARNING, MODULE_VERSION, VERSION_DATE, YEAR_OFFSET, MAX_INFO_BODY, MAX_DETAILS, MAX_ORDER_REF, MAX_ATTACHMENT_NOTE, MAX_REASON, MAX_REASON_ON_BEHALF, CANCEL_ON_BEHALF, isCancelOnBehalf, cancelReasonSpec, MAX_MISC_DETAIL, MAX_FILES, MAX_FILE_BYTES, DURATION_NOTE,
     REQUEST_TYPES, LEGACY_REQUEST_TYPES, ATTACHMENT_FLAGS, ACCESS_SYSTEMS, ACCESS_ACTIONS, FILE_MIME_BY_EXTENSION, FILE_ACCEPT, FILE_HINT, FILES_PREPARING_MESSAGE, EMPTY_REWORK_FORM, STATUS_LABELS, EVENT_LABELS, ACTION_BUTTONS, ACTION_ORDER, IT_GROUPS, EMPTY_ORDER_FORM, SIGNATURE_SLOTS, APPROVAL_STATE_LABELS,
     requestTypeLabel, printRequestTypes, requestTypeText, reworkTag, attachmentFlagLabel, accessSystemLabel, accessActionLabel, statusLabel, statusBadgeClass, myStatusLabel, isTestDoc, INFO_STAGE_LABELS, infoStageLabel, commentKindLabel, commentRows, allFiles, pendingQuestion, infoBadgeTitle,
     todayBangkok, formatDate, formatDateTime, formatDateOf, formatTimeOf, isRealDate, charCount, clip,

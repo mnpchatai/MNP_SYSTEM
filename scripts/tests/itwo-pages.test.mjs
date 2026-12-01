@@ -702,3 +702,33 @@ test("the detail page and the A4 sheet show the work time only when the order is
   assert.doesNotMatch(pages.detailPage(reopened), /ใช้เวลาทำงาน/);
   assert.doesNotMatch(pages.printSheet(reopened), /ใช้เวลาทำงาน/);
 });
+
+/* ---------- ไฟล์แนบสำหรับผู้อนุมัติ + เตือนเมื่อติ๊ก "มี" แต่ไม่มีไฟล์ ---------- */
+test("an approver sees the files card above the action buttons, once; other roles keep the old order", () => {
+  const withFile = { ...DETAIL, attachment_flag: "yes", attachment_note: null, attachments: [FILE("f1", "ต้นฉบับ.pdf"), FILE("f2", "รอบแก้.pdf", 1)], reworks: [ROUND(1, "แก้", "2026-12-10")] };
+  const approver = pages.detailPage({ ...withFile, allowed_actions: ["approve", "reject", "request_info"] });
+  assert.ok(approver.indexOf('id="itwo-files-title"') > -1 && approver.indexOf('id="itwo-files-title"') < approver.indexOf('id="itwo-actions-title"'), "files card is above the action card");
+  assert.ok(approver.indexOf('id="itwo-actions-title"') < approver.indexOf('id="itwo-facts-title"'));
+  assert.equal(count(approver, /id="itwo-files-title"/g), 1, "the card is not drawn twice");
+  assert.equal(count(approver, /data-attachment-open="f1"/g), 1);
+  assert.match(approver, /ประวัติการแก้ไขงาน/, "rework files stay in their own place");
+  // ผู้ที่ไม่มีปุ่มอนุมัติ: ไฟล์อยู่ที่เดิม (ใต้ข้อมูลใบสั่งงาน)
+  const it = pages.detailPage({ ...withFile, allowed_actions: ["start"] });
+  assert.ok(it.indexOf('id="itwo-files-title"') > it.indexOf('id="itwo-facts-title"'));
+  assert.equal(count(it, /id="itwo-files-title"/g), 1);
+  assert.equal(count(pages.detailPage({ ...withFile, allowed_actions: [] }), /id="itwo-files-title"/g), 1);
+});
+
+test("'has attachment' with no file at filing shows a yellow notice that mentions 'ถามผู้แจ้ง' only when the viewer has that button", () => {
+  const empty = { ...DETAIL, attachment_flag: "yes", attachment_note: null, attachments: [] };
+  const asker = pages.detailPage({ ...empty, allowed_actions: ["approve", "reject", "request_info"] });
+  assert.match(asker, /<div class="form-message warning itwo-file-missing" role="status">ผู้แจ้งระบุว่ามีเอกสารแนบ แต่ไม่มีไฟล์ในระบบ — กด "ถามผู้แจ้ง" เพื่อขอไฟล์<\/div>/);
+  const viewer = pages.detailPage({ ...empty, allowed_actions: ["approve", "reject"] });
+  assert.match(viewer, /itwo-file-missing[^>]*>ผู้แจ้งระบุว่ามีเอกสารแนบ แต่ไม่มีไฟล์ในระบบ<\/div>/);
+  assert.doesNotMatch(viewer, /กด "ถามผู้แจ้ง"/, "no hint about a button the viewer does not have");
+  // ไม่เตือน: มีไฟล์ตอนแจ้ง / เลือก ไม่มี / อื่นๆ / มีแต่ไฟล์ของรอบแก้ไขไม่นับเป็นไฟล์ตอนแจ้ง
+  assert.doesNotMatch(pages.detailPage({ ...empty, attachments: [FILE("f1", "a.pdf")] }), /itwo-file-missing/);
+  assert.doesNotMatch(pages.detailPage({ ...empty, attachment_flag: "no" }), /itwo-file-missing/);
+  assert.doesNotMatch(pages.detailPage({ ...empty, attachment_flag: "other", attachment_note: "สำเนา" }), /itwo-file-missing/);
+  assert.match(pages.detailPage({ ...empty, attachments: [FILE("f2", "รอบแก้.pdf", 1)], reworks: [ROUND(1, "แก้", "2026-12-10")] }), /itwo-file-missing/);
+});

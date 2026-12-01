@@ -416,12 +416,16 @@
 
   // บล็อกไฟล์ + รอบแก้ไข · ไม่มีไฟล์และไม่มีรอบแก้ไข = ไม่วาดอะไร
   // #attachment-gallery (app.js: hydrateAttachmentGallery / กล่องดูไฟล์ หา id นี้) อยู่ที่คอลัมน์หลักของ detailPage ตัวเดียว ครอบทั้งไฟล์ตอนแจ้ง รอบแก้ไข และไฟล์ของข้อความถาม-ตอบ
-  function filesAndReworks(detail) {
-    const initial = (detail.attachments ?? []).filter((file) => !file.rework_id);
+  // ไฟล์ที่แนบตอนแจ้ง (ไม่รวมรอบแก้ไข/ถาม-ตอบ) + การ์ด "ไฟล์แนบ" ของมัน
+  const initialFiles = (detail) => (detail.attachments ?? []).filter((file) => !file.rework_id);
+  const initialFilesCard = (initial) => (initial.length ? `<section class="card itrp-files" aria-labelledby="itrp-files-title"><h2 id="itrp-files-title">ไฟล์แนบ <span class="detail-section-count">${initial.length}</span></h2>${fileGrid(initial)}</section>` : "");
+  // skipInitial = การ์ดไฟล์ตอนแจ้งถูกวาดไปแล้วเหนือปุ่มอนุมัติ (ไม่วาดซ้ำ)
+  function filesAndReworks(detail, { skipInitial = false } = {}) {
+    const initial = skipInitial ? [] : initialFiles(detail);
     const rounds = model.reworkRounds(detail);
     if (!initial.length && !rounds.length) return "";
     return `<div class="stack">
-      ${initial.length ? `<section class="card itrp-files" aria-labelledby="itrp-files-title"><h2 id="itrp-files-title">ไฟล์แนบ <span class="detail-section-count">${initial.length}</span></h2>${fileGrid(initial)}</section>` : ""}
+      ${initialFilesCard(initial)}
       ${rounds.length ? reworkRoundsCard(rounds) : ""}
     </div>`;
   }
@@ -761,6 +765,8 @@
   function detailPage(detail, { back } = {}) {
     const buttons = model.actionButtons(detail.allowed_actions);
     const has = (action) => buttons.some((button) => button.action === action);
+    // ผู้อนุมัติ (มีปุ่มอนุมัติ/ไม่อนุมัติ) ต้องเห็นไฟล์แนบก่อนตัดสินใจ: ยกการ์ด "ไฟล์แนบ" ขึ้นเหนือการ์ดปุ่ม · บทบาทอื่นลำดับเดิมทุกอย่าง
+    const canDecide = has("approve") || has("reject");
     const pending = has("provide_info") ? model.pendingQuestion(detail) : null;
     const comments = model.commentRows(detail);
     const hasFiles = model.allFiles(detail).length > 0;
@@ -769,6 +775,7 @@
       <div class="detail-grid">
         <div class="stack"${hasFiles ? ' id="attachment-gallery"' : ""}>
           ${pending ? answerCard(pending) : ""}
+          ${canDecide ? initialFilesCard(initialFiles(detail)) : ""}
           ${actionsCard(buttons)}
           ${has("complete") ? completeFormCard({ assetCode: requested.isNew ? "" : detail.asset_code, requestedCodes: model.requestedDeviceCodes(detail) }) : ""}
           ${has("request_rework") ? reworkFormCard() : ""}
@@ -787,7 +794,7 @@
           ${reportCards(detail)}
           ${partChangesPlaceholders()}
           ${commentsCard(comments, { pendingId: detail.info_pending?.comment_id ?? null, hideId: pending ? pending.commentId : null })}
-          ${filesAndReworks(detail)}
+          ${filesAndReworks(detail, { skipInitial: canDecide })}
         </div>
         <aside class="stack">
           <section class="card itrp-print-card"><h2>เอกสาร</h2><div class="action-panel-buttons"><a class="btn secondary" id="itrp-print" href="${esc(model.repairUrl("print", { id: detail.id }))}">พิมพ์ใบแจ้งซ่อม (A4)</a></div></section>

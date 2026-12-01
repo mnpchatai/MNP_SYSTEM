@@ -350,14 +350,25 @@
 
   // บล็อกไฟล์ + รอบแก้ไข · ไม่มีไฟล์และไม่มีรอบแก้ไข = ไม่วาดอะไร
   // #attachment-gallery (app.js: hydrateAttachmentGallery / กล่องดูไฟล์ หา id นี้) อยู่ที่คอลัมน์หลักของ detailPage ตัวเดียว ครอบทั้งไฟล์ตอนแจ้ง รอบแก้ไข และไฟล์ของข้อความถาม-ตอบ
-  function filesAndReworks(detail) {
-    const initial = (detail.attachments ?? []).filter((file) => !file.rework_id);
+  // ไฟล์ที่แนบตอนแจ้ง (ไม่รวมรอบแก้ไข/ถาม-ตอบ)
+  const initialFiles = (detail) => (detail.attachments ?? []).filter((file) => !file.rework_id);
+  // การ์ด "ไฟล์แนบ" ของไฟล์ตอนแจ้ง · ไม่มีไฟล์ = ไม่วาด
+  const initialFilesCard = (initial) => (initial.length ? `<section class="card itwo-files" aria-labelledby="itwo-files-title"><h2 id="itwo-files-title">ไฟล์แนบ <span class="detail-section-count">${initial.length}</span></h2>${fileGrid(initial)}</section>` : "");
+  // skipInitial = การ์ดไฟล์ตอนแจ้งถูกวาดไปแล้วเหนือปุ่มอนุมัติ (ไม่วาดซ้ำ)
+  function filesAndReworks(detail, { skipInitial = false } = {}) {
+    const initial = skipInitial ? [] : initialFiles(detail);
     const rounds = model.reworkRounds(detail);
     if (!initial.length && !rounds.length) return "";
     return `<div class="stack">
-      ${initial.length ? `<section class="card itwo-files" aria-labelledby="itwo-files-title"><h2 id="itwo-files-title">ไฟล์แนบ <span class="detail-section-count">${initial.length}</span></h2>${fileGrid(initial)}</section>` : ""}
+      ${initialFilesCard(initial)}
       ${rounds.length ? reworkRoundsCard(rounds) : ""}
     </div>`;
+  }
+  // แถบเตือน: ผู้แจ้งติ๊ก "มี" เอกสารแนบ แต่ไม่มีไฟล์ตอนแจ้งในระบบเลย · canAsk = ผู้ดูมีปุ่ม "ถามผู้แจ้ง" (ไม่งั้นใช้ข้อความกลางๆ ไม่ชวนกดปุ่มที่ไม่มี)
+  function missingFilesNotice(detail, canAsk) {
+    if (detail.attachment_flag !== "yes" || initialFiles(detail).length) return "";
+    const advice = canAsk ? " — กด \"ถามผู้แจ้ง\" เพื่อขอไฟล์" : "";
+    return `<div class="form-message warning itwo-file-missing" role="status">ผู้แจ้งระบุว่ามีเอกสารแนบ แต่ไม่มีไฟล์ในระบบ${advice}</div>`;
   }
 
   // ฟอร์มขอแก้ไขงาน (ผู้แจ้ง ตอน IT ส่งงานแล้ว) ซ่อนไว้จนกดปุ่ม "แก้ไขงาน" · กรอก 3 อย่าง: รายละเอียด วันที่กำหนดเสร็จ ไฟล์ (ไม่บังคับ)
@@ -440,6 +451,9 @@
     const buttons = model.actionButtons(detail.allowed_actions);
     const canRework = buttons.some((button) => button.action === "request_rework");
     const canAsk = buttons.some((button) => button.action === "request_info");
+    // ผู้อนุมัติ (มีปุ่มอนุมัติ/ไม่อนุมัติ) ต้องเห็นไฟล์แนบก่อนตัดสินใจ: ยกการ์ด "ไฟล์แนบ" ขึ้นเหนือการ์ดปุ่ม · บทบาทอื่นลำดับเดิมทุกอย่าง
+    const canDecide = buttons.some((button) => button.action === "approve" || button.action === "reject");
+    const initial = initialFiles(detail);
     const pending = buttons.some((button) => button.action === "provide_info") ? model.pendingQuestion(detail) : null;
     const comments = model.commentRows(detail);
     const hasFiles = model.allFiles(detail).length > 0;
@@ -450,6 +464,8 @@
       <div class="detail-grid">
         <div class="stack"${hasFiles ? ' id="attachment-gallery"' : ""}>
           ${pending ? answerCard(pending) : ""}
+          ${missingFilesNotice(detail, canAsk)}
+          ${canDecide ? initialFilesCard(initial) : ""}
           ${actionsCard(buttons)}
           ${canRework ? reworkFormCard() : ""}
           ${canAsk ? askFormCard() : ""}
@@ -465,7 +481,7 @@
             ${workTimeBlock(detail)}
           </section>
           ${commentsCard(comments, { pendingId: detail.info_pending?.comment_id ?? null, hideId: pending ? pending.commentId : null })}
-          ${filesAndReworks(detail)}
+          ${filesAndReworks(detail, { skipInitial: canDecide })}
           ${legacyAccessSection(model.legacyAccessChanges(detail))}
         </div>
         <aside class="stack">
@@ -528,7 +544,7 @@
     const isTest = Boolean(detail.is_test) || model.isTestDoc(detail.doc_no);
     const attachmentChoices = model.ATTACHMENT_FLAGS.map((flag) => `<span class="itwo-choice-print">${box(detail.attachment_flag === flag.value)} ${esc(flag.label)}${flag.value === "other" && detail.attachment_flag === "other" && detail.attachment_note ? ` (${esc(detail.attachment_note)})` : ""}</span>`).join("");
     const typeChoices = model.printRequestTypes(detail.request_type).map((type) => `<span class="itwo-choice-print">${box(detail.request_type === type.value)} ${esc(type.label)}${type.value === "misc" && detail.request_type === "misc" && detail.misc_detail ? ` (ระบุ: ${esc(detail.misc_detail)})` : ""}</span>`).join("");
-    const initialFiles = (detail.attachments ?? []).filter((file) => !file.rework_id);
+    const sheetFiles = initialFiles(detail);
     const accessChanges = model.legacyAccessChanges(detail);
     const accessRows = model.accessPrintRows(accessChanges).map((row) => `<tr>
         <td>${row.showSystemLabel ? esc(row.systemLabel) : ""}</td>
@@ -552,7 +568,7 @@
           <tr><th scope="row">วันที่แจ้ง</th><td>${esc(model.formatDateOf(detail.created_at))}</td><th scope="row">เวลา</th><td>${esc(model.formatTimeOf(detail.created_at))}</td></tr>
           <tr><th scope="row">ประเภทคำขอ</th><td colspan="3">${typeChoices}</td></tr>
           <tr><th scope="row">ออเดอร์</th><td>${esc(detail.order_ref ?? "") || "—"}</td><th scope="row">เอกสารแนบ</th><td>${attachmentChoices}</td></tr>
-          ${initialFiles.length ? `<tr><th scope="row">ไฟล์แนบ</th><td colspan="3">${printFileList(initialFiles)}</td></tr>` : ""}
+          ${sheetFiles.length ? `<tr><th scope="row">ไฟล์แนบ</th><td colspan="3">${printFileList(sheetFiles)}</td></tr>` : ""}
           <tr><th scope="row">วันที่ต้องการงาน</th><td>${esc(model.formatDate(detail.needed_date))}</td><th scope="row">งานด่วน</th><td>${box(detail.is_urgent)} ด่วน</td></tr>
         </tbody></table>
         <div class="itwo-detail-row">

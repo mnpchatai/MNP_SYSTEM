@@ -3262,6 +3262,9 @@ table.bom-tree td.right { white-space: nowrap; }
 /* รุ่น 2: ป้ายงานแก้ไข · ไฟล์แนบ · ฟอร์มขอแก้ไขงาน · ความคืบหน้าอัปโหลด */
 .badge.itwo-rework-tag { color: var(--warning-ink); background: var(--warning-soft); border: 1px solid var(--warning); }
 .itwo-file-field .file-pick { justify-self: start; }
+.itwo-file-field .file-pick:has(+ .file-pick-input[aria-invalid="true"]) { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent); } /* เลือก "มี" แต่ยังไม่มีไฟล์ */
+.form-message.warning { color: var(--ink); background: var(--warning-soft); border: 1px solid var(--warning); }
+.itwo-file-missing { margin-bottom: 0; font-weight: 600; }
 .itwo-rework-round { padding: 12px 0; border-top: 1px solid var(--soft-line); }
 .itwo-rework-round:first-of-type { border-top: 0; padding-top: 0; }
 .itwo-rework-round h3 { margin: 0 0 6px; font-size: var(--text-ui); }
