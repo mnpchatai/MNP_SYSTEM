@@ -10,6 +10,8 @@
 --
 -- กติกา
 --   * ชื่อย่อ (code) 2–6 ตัว A-Z/0-9 ขึ้นต้นด้วยตัวอักษร ไม่ซ้ำ (ไม่สนตัวพิมพ์) · name_en ว่าง = ใช้ name_th
+--   * ปิดใช้งานไม่ได้เมื่อ: มีพนักงาน active / มีคำร้องเปิดบัญชีรออนุมัติ / เป็น request_types.owning_department_id ของประเภทที่ยังเปิดใช้งาน /
+--     มีใบที่ยังไม่จบอ้างแผนกอยู่ (requests, itwo_work_orders, itrp_requests, itar_requests) / รหัสแผนกอยู่ในรายการล็อกของระบบ
 --   * ชื่อย่อแก้ได้/ลบได้เฉพาะเมื่อ "ไม่มีการอ้างอิง" คือไม่มีแถวใดชี้มาที่แผนกนี้ทั้งทาง FK
 --     (ไล่จาก pg_constraint ทุกตาราง ตารางใหม่ในอนาคตนับให้อัตโนมัติ) และทางข้อความรหัสแผนกที่ไม่ใช่ FK
 --     (document_counters, itua_users, rf_labour_rates, private.department_notification_modules)
@@ -30,16 +32,34 @@
 --   private.department_system_codes(), private.department_ensure_repair_machines(uuid), private.department_require_admin(boolean);
 --   (แผนกที่เพิ่มด้วย RPC นี้ไม่ถูกลบ ถ้าต้องการให้ลบด้วย app_admin_delete_department ก่อน drop)
 
--- 1. รหัสแผนกที่โค้ดของระบบเขียนชื่อไว้ตรง ๆ (ล็อกไว้ แก้/ปิด/ลบไม่ได้) -----------------------------------------
---    ID/IT/QA/PP/FT/ST/MT ถูกอ้างในฟังก์ชัน SQL และหน้าเว็บ (ตัวกรองแจ้งเตือน ใบขอสิทธิ์ IT ใบ NCR ตารางผลิต)
---    RB/GR/PT/BG/PK เป็นแผนกผลิตของตารางผลิตและอัตราค่าแรง · เพิ่มรหัสใหม่ได้ด้วย migration ถัดไป
+-- 1. รหัสแผนกที่โค้ดของระบบเขียนชื่อไว้ตรง ๆ (ล็อกไว้ แก้ชื่อย่อ/ปิด/ลบไม่ได้) ---------------------------------------
+--    ไล่จาก grep ทั้ง repo (modules/, app.js, supabase/functions/, ฟังก์ชันปัจจุบันใน supabase/migrations/) ที่มีรหัสแผนกเป็นข้อความตรง ๆ
+--    แต่ละรหัสถูกอ้างที่ (ตัวอย่างหลัก ไม่ใช่ทุกจุด):
+--      AC AD BD EX HR MS PC SA SE SP  ตารางสำเนาถึงแผนกของฟอร์ม PP01-FM08 (CC_DEPARTMENT_GRID ใน modules/module-mg.js)
+--                                     · AD ยังเป็นแผนกแจ้งซ่อม MT (module-mt.js) · AC ใช้ใน modules/module-qc.js, qc-model.js
+--                                     · HR การ์ดระบบสำนักงาน (office-sections.js) · EX/SA ใน modules/bom-*.js, sa-pages.js
+--                                     · SE ใน private.bom_add_change_jobs / bom_save_items / bom_save_jobs และ modules/bom-*.js, module-bom.js
+--      BG GR PK PT RB                 แผนกผลิต: BOM (bom_*.dept / owner_dept เก็บรหัสเป็นข้อความ), ตารางผลิต (production-schedule.js, gantt-*.js),
+--                                     ต้นทุน (cost-*.js), RubberFlow (rubberflow-*.js), อัตราค่าแรง (rf_labour_rates) และแผนกแจ้งซ่อม MT
+--      ST WH SR                       คลัง: bom-*.js, module-st/wh/sr.js, rubberflow-*.js, แผนกแจ้งซ่อม MT, migration sync เครื่องจักร ST
+--      QA                             ใบ NCR (ฟังก์ชัน private ของ ncr_* ที่ตรวจ d.code = 'QA', modules/module-ncr.js), module-qa.js
+--      PP                             ตารางผลิต (ฟังก์ชัน private ใน 20261008010000_factory_gantt_schedule), bom-*.js, factory-kit.js
+--      FT                             ผู้ช่วยผู้จัดการโรงงาน (20261008010000), ตัวนับเลขที่ FT-MGMT, แผนกแจ้งซ่อม MT
+--      MT                             แผนกแจ้งซ่อม MT (module-mt.js), app.js
+--      ID                             ตัวกรองแจ้งเตือน private.department_notification_allowed, modules/department-access.js, notify-email
+--      IT                             ใบขอสิทธิ์ IT (ฟังก์ชัน private ของ itar_* ที่ตรวจ d.code = 'IT'), module-mg.js, itua
+--      MGT                            บัญชีทดสอบ (persona) ของโหมดทดสอบสร้างโดยอ้างรหัสนี้ (20261005030000, itwo)
+--    FIN OPS PUR ไม่ล็อก: พบเฉพาะข้อมูลตั้งต้น (seed) ไม่มีโค้ดอ้างรหัสตรง ๆ (แต่ถ้ามีข้อมูลใช้อยู่ก็ยังลบ/แก้ชื่อย่อไม่ได้ตามปกติ)
+--    ตารางที่เก็บรหัสเป็นข้อความโดยไม่มี FK (bom_* บางตาราง, rf_labour_rates, itua_users ฯลฯ) ปลอดภัยเพราะรหัสที่ถูกใช้จริงล้วนอยู่ในรายการล็อกนี้
+--    หรือถูกนับเป็นการอ้างอิงใน private.department_usage · พบรหัสใหม่ในโค้ดเมื่อไรให้เพิ่มที่นี่ด้วย migration ถัดไป
 create or replace function private.department_system_codes()
 returns text[]
 language sql
 immutable
 set search_path = ''
 as $$
-  select array['ID', 'IT', 'QA', 'PP', 'FT', 'ST', 'MT', 'RB', 'GR', 'PT', 'BG', 'PK']
+  select array['AC', 'AD', 'BD', 'BG', 'EX', 'FT', 'GR', 'HR', 'ID', 'IT', 'MGT', 'MS', 'MT',
+               'PC', 'PK', 'PP', 'PT', 'QA', 'RB', 'SA', 'SE', 'SP', 'SR', 'ST', 'WH']
 $$;
 revoke all on function private.department_system_codes() from public, anon, authenticated;
 
@@ -117,6 +137,16 @@ begin
   end loop;
 
   -- ตารางที่เก็บ "รหัสแผนก" เป็นข้อความโดยไม่มี FK (เปลี่ยนรหัสแล้วจะหลุดจากแผนกนี้)
+  -- ใบคำร้องที่ส่งสำเนาถึงแผนกนี้ (requests.cc_department_ids เป็น uuid[] ไม่มี FK)
+  select count(*) into v_count from public.requests r where p_department_id = any (r.cc_department_ids);
+  if v_count > 0 then
+    v_items := v_items || jsonb_build_array(jsonb_build_object('label', 'ใบคำร้องที่ส่งสำเนาถึงแผนกนี้', 'count', v_count));
+  end if;
+  -- ใบขอสิทธิ์ IT ที่ระบุแผนกของผู้ใช้เป็นรหัสข้อความ (ไม่มี FK)
+  select count(*) into v_count from public.itar_requests ir where upper(ir.subject_department_code) = v_code;
+  if v_count > 0 then
+    v_items := v_items || jsonb_build_array(jsonb_build_object('label', 'ใบขอสิทธิ์ IT (แผนกของผู้ใช้)', 'count', v_count));
+  end if;
   select count(*) into v_count from public.document_counters where department_code = v_code;
   if v_count > 0 then
     v_items := v_items || jsonb_build_array(jsonb_build_object('label', 'ตัวนับเลขที่เอกสาร', 'count', v_count));
@@ -164,6 +194,10 @@ declare
   v_usage_text text;
   v_active_employees integer;
   v_pending_requests integer;
+  v_owned_types integer;
+  v_open_docs jsonb := '[]'::jsonb;
+  v_open_text text;
+  v_count bigint;
   v_is_system boolean;
   v_code_locked text;
   v_delete_blocked text;
@@ -184,6 +218,34 @@ begin
   from public.account_requests ar
   where ar.department_id = p_department_id and ar.status = 'pending';
 
+  select count(*) into v_owned_types
+  from public.request_types rt
+  where rt.owning_department_id = p_department_id and rt.is_active;
+
+  -- ใบที่ยังไม่จบของแผนกนี้ (สถานะจบ: คำร้อง completed/rejected/cancelled/acknowledged · ใบสั่งงาน IT และใบแจ้งซ่อม IT received/rejected/cancelled ·
+  -- ใบขอสิทธิ์ IT done/rejected/cancelled) · ใช้ "ไม่ใช่สถานะจบ" เพื่อให้สถานะใหม่ที่เพิ่มภายหลังนับเป็นใบที่ยังเปิดอยู่ไว้ก่อน
+  select count(*) into v_count from public.requests r
+  where r.department_id = p_department_id and r.status::text not in ('completed', 'rejected', 'cancelled', 'acknowledged');
+  if v_count > 0 then
+    v_open_docs := v_open_docs || jsonb_build_array(jsonb_build_object('label', 'ใบคำร้อง', 'count', v_count));
+  end if;
+  select count(*) into v_count from public.itwo_work_orders w
+  where w.department_id = p_department_id and w.status not in ('received', 'rejected', 'cancelled');
+  if v_count > 0 then
+    v_open_docs := v_open_docs || jsonb_build_array(jsonb_build_object('label', 'ใบสั่งงาน IT', 'count', v_count));
+  end if;
+  select count(*) into v_count from public.itrp_requests t
+  where t.department_id = p_department_id and t.status not in ('received', 'rejected', 'cancelled');
+  if v_count > 0 then
+    v_open_docs := v_open_docs || jsonb_build_array(jsonb_build_object('label', 'ใบแจ้งซ่อม IT', 'count', v_count));
+  end if;
+  select count(*) into v_count from public.itar_requests a
+  where a.department_id = p_department_id and a.status not in ('done', 'rejected', 'cancelled');
+  if v_count > 0 then
+    v_open_docs := v_open_docs || jsonb_build_array(jsonb_build_object('label', 'ใบขอสิทธิ์ IT', 'count', v_count));
+  end if;
+  v_open_text := private.department_usage_text(v_open_docs);
+
   if v_is_system then
     v_code_locked := 'แก้ชื่อย่อไม่ได้ เพราะระบบใช้รหัส ' || v_dept.code || ' ในกติกาของระบบ';
     v_delete_blocked := 'ลบไม่ได้ เพราะระบบใช้รหัส ' || v_dept.code || ' ในกติกาของระบบ';
@@ -197,6 +259,10 @@ begin
       v_deactivate_blocked := 'ปิดใช้งานไม่ได้ เพราะยังมีพนักงานที่ใช้งานอยู่ ' || v_active_employees || ' คน (ย้ายแผนกหรือปิดบัญชีของเขาก่อน)';
     elsif v_pending_requests > 0 then
       v_deactivate_blocked := 'ปิดใช้งานไม่ได้ เพราะมีคำร้องเปิดบัญชีที่รออนุมัติ ' || v_pending_requests || ' รายการ';
+    elsif v_owned_types > 0 then
+      v_deactivate_blocked := 'ปิดใช้งานไม่ได้ เพราะเป็นแผนกเจ้าของประเภทคำร้องที่ยังเปิดใช้งานอยู่ ' || v_owned_types || ' ประเภท';
+    elsif jsonb_array_length(v_open_docs) > 0 then
+      v_deactivate_blocked := 'ปิดใช้งานไม่ได้ เพราะยังมีใบที่ยังไม่จบ: ' || v_open_text || ' (รอให้จบหรือยกเลิกก่อน)';
     end if;
   end if;
 

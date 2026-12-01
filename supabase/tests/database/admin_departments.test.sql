@@ -4,7 +4,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(52);
+select plan(63);
 
 insert into auth.users (id, email) values
   ('adda0000-0000-0000-0000-000000000001', 'dpadmin@example.com'),
@@ -300,6 +300,112 @@ select throws_ok(
 select throws_ok(
   $$ select public.app_admin_set_department_active((select id from public.app_admin_list_departments() where code = 'ID'), false) $$,
   '23503', null, 'a system-reserved code cannot be deactivated'
+);
+
+-- ---------- รหัสที่ระบบล็อก ----------
+reset role;
+select set_config('request.jwt.claims', '', true);
+select ok(
+  array['AC', 'AD', 'BD', 'BG', 'EX', 'FT', 'GR', 'HR', 'ID', 'IT', 'MGT', 'MS', 'MT',
+        'PC', 'PK', 'PP', 'PT', 'QA', 'RB', 'SA', 'SE', 'SP', 'SR', 'ST', 'WH'] <@ private.department_system_codes()
+  and array_length(private.department_system_codes(), 1) = 25,
+  'every department code that the code base hard-codes is locked (25 codes)'
+);
+select ok(
+  not (private.department_system_codes() && array['FIN', 'OPS', 'PUR']),
+  'codes that appear only in seed data are not locked'
+);
+
+-- ---------- โหมดทดสอบ: จัดการแผนกไม่ได้ ----------
+insert into public.employees (id, auth_user_id, employee_no, first_name, last_name, email, department_id, role_id, is_active, is_test)
+values ('adbb0000-0000-0000-0000-000000000009', null, 'DPSBX', 'ทดสอบ', 'โหมดทดสอบ', 'dpsbx@example.com',
+        '10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', false, true);
+insert into public.sandbox_sessions (admin_auth_user_id, admin_employee_id, persona_employee_id)
+values ('adda0000-0000-0000-0000-000000000001', 'adbb0000-0000-0000-0000-000000000001', 'adbb0000-0000-0000-0000-000000000009');
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"adda0000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+select throws_ok(
+  $$ select public.app_admin_save_department(null, 'ZQS', 'ทดสอบโหมดทดสอบ', null, false) $$,
+  '23514', null, 'writing a department while in sandbox mode is refused with a Thai message'
+);
+select lives_ok(
+  $$ select * from public.app_admin_list_departments() $$,
+  'the department list can still be read in sandbox mode'
+);
+reset role;
+select set_config('request.jwt.claims', '', true);
+delete from public.sandbox_sessions where admin_auth_user_id = 'adda0000-0000-0000-0000-000000000001';
+
+-- ---------- ข้อมูลอ้างอิงเพิ่มเติม: สำเนาถึงแผนก / รหัสข้อความของใบขอสิทธิ์ / ใบที่ยังไม่จบ / ประเภทคำร้อง ----------
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"adda0000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+insert into dept_ids values ('zq5', public.app_admin_save_department(null, 'ZQ5', 'แผนกถูกสำเนาถึง', 'Cc Target', false));
+insert into dept_ids values ('zq6', public.app_admin_save_department(null, 'ZQ6', 'แผนกมีใบค้าง', 'Open Doc', false));
+insert into dept_ids values ('zq7', public.app_admin_save_department(null, 'ZQ7', 'แผนกเจ้าของประเภท', 'Type Owner', false));
+insert into dept_ids values ('zq8', public.app_admin_save_department(null, 'ZQ8', 'แผนกในใบขอสิทธิ์', 'Itar Subject', false));
+insert into dept_ids values ('zq9', public.app_admin_save_department(null, 'ZQ9B', 'แผนกมีใบที่จบแล้ว', 'Closed Doc', false));
+reset role;
+select set_config('request.jwt.claims', '', true);
+
+insert into public.requests (id, request_no, request_type_id, requester_id, department_id, title, description, status, current_step, cc_department_ids)
+select x.id::uuid, x.no, t.id, 'adbb0000-0000-0000-0000-000000000001', x.dept, x.no, 'ข้อมูลจำลอง', x.status::public.request_status, 0, x.cc
+from (values
+  ('adcc0000-0000-0000-0000-000000000001', 'ZQ-CC', '10000000-0000-0000-0000-000000000001'::uuid, 'completed', array[(select id from dept_ids where label = 'zq5')]),
+  ('adcc0000-0000-0000-0000-000000000002', 'ZQ-OPEN', (select id from dept_ids where label = 'zq6'), 'in_progress', '{}'::uuid[]),
+  ('adcc0000-0000-0000-0000-000000000003', 'ZQ-DONE', (select id from dept_ids where label = 'zq9'), 'completed', '{}'::uuid[])
+) x(id, no, dept, status, cc) cross join public.request_types t where t.code = 'MT_REPAIR';
+
+insert into public.request_types (code, prefix, name_th, name_en, owning_department_id)
+values ('ZQT', 'ZQT', 'ประเภททดสอบ', 'Test Type', (select id from dept_ids where label = 'zq7'));
+
+insert into public.itar_requests (doc_no, doc_year, doc_seq, requester_id, request_type, reason, department_id, subject_name_th, subject_department_code)
+values ('ZQ-ITAR-1', 2099, 1, 'adbb0000-0000-0000-0000-000000000001', 'change', 'ทดสอบ',
+        '10000000-0000-0000-0000-000000000001', 'ผู้ใช้ทดสอบ', 'zq8');
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"adda0000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+select results_eq(
+  $$ select can_change_code, can_delete, delete_blocked_reason like '%ใบคำร้องที่ส่งสำเนาถึงแผนกนี้ 1%'
+       from public.app_admin_list_departments() where code = 'ZQ5' $$,
+  $$ values (false, false, true) $$,
+  'a request that copies to the department (cc_department_ids) counts as a reference'
+);
+select results_eq(
+  $$ select can_change_code, can_delete, delete_blocked_reason like '%ใบขอสิทธิ์ IT (แผนกของผู้ใช้) 1%'
+       from public.app_admin_list_departments() where code = 'ZQ8' $$,
+  $$ values (false, false, true) $$,
+  'an IT access request that stores the department code as text counts as a reference'
+);
+select results_eq(
+  $$ select can_deactivate, deactivate_blocked_reason like '%ใบที่ยังไม่จบ: ใบคำร้อง 1%'
+       from public.app_admin_list_departments() where code = 'ZQ6' $$,
+  $$ values (false, true) $$,
+  'a department with an unfinished request cannot be deactivated'
+);
+select throws_ok(
+  $$ select public.app_admin_set_department_active((select id from dept_ids where label = 'zq6'), false) $$,
+  '23503', null, 'deactivating a department with an unfinished request is refused'
+);
+select results_eq(
+  $$ select can_deactivate, can_delete from public.app_admin_list_departments() where code = 'ZQ9B' $$,
+  $$ values (true, false) $$,
+  'a department whose requests are all finished can be deactivated but not deleted'
+);
+select results_eq(
+  $$ select can_deactivate, deactivate_blocked_reason like '%ประเภทคำร้องที่ยังเปิดใช้งานอยู่ 1 ประเภท%'
+       from public.app_admin_list_departments() where code = 'ZQ7' $$,
+  $$ values (false, true) $$,
+  'the owning department of an active request type cannot be deactivated'
+);
+reset role;
+select set_config('request.jwt.claims', '', true);
+update public.request_types set is_active = false where code = 'ZQT';
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"adda0000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+select is(
+  (select can_deactivate from public.app_admin_list_departments() where code = 'ZQ7'),
+  true, 'once the request type is inactive the owning department can be deactivated'
 );
 
 -- ---------- สิทธิ์ฟังก์ชัน ----------
