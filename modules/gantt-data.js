@@ -1,5 +1,7 @@
-// แผนผลิต (Gantt เฟส 2) — ตัวโหลดแผนที่จัดไว้และตัวบันทึกการแก้ (RPC app_gantt_plan · app_gantt_rb_rates · app_gantt_save ของ 20270114010000) ไว้ในหน่วยความจำของหน้าเท่านั้น
+// แผนผลิต (Gantt เฟส 2–3) — ตัวโหลดแผนที่จัดไว้และตัวบันทึกการแก้ (RPC app_gantt_plan · app_gantt_rb_rates · app_gantt_save ของ 20270114010000) ไว้ในหน่วยความจำของหน้าเท่านั้น
 // plan() = { status, data: { versions, queues, plans, changes, rights } } · rates() = { status, data: { rates, missing } } · status: idle / loading / ready / unavailable / forbidden / error
+// เฟส 3 (20270115010000): capacity() = { status, data: { groups, items, overtime, machines, rights } } ของ app_gantt_capacity · saveCapacity(kind, payload, reason) = app_gantt_capacity_save
+//   ฐานข้อมูลยังไม่มี RPC = unavailable: หน้าไม่มีมุมมองกำลังการผลิตและการตั้งค่า เครื่องคำนวณได้ capacity = null (แบบเฟส 2) · save ส่งคีย์ machineGroup ใน patch ได้
 //   unavailable = ฐานข้อมูลยังไม่มี RPC (production ก่อน apply migration): หน้าแผนผลิตเป็นแบบเฟส 1 อ่านอย่างเดียว ไม่มีปุ่มแก้ ไม่มีข้อความเตือน
 //   forbidden = BOM_FORBIDDEN / BOM_TEST_MODE_ONLY · error = อื่น ๆ (หน้าบอกเบา ๆ ว่าใช้ลำดับตามกำหนดส่งแทน)
 // เปลี่ยนผู้ใช้ / บัญชีทดสอบ (state.employee.id) = ทิ้งข้อมูลที่ถือไว้ · สิทธิ์จริงตัดสินที่ฐานข้อมูล (rights ที่ RPC ส่งมาใช้แค่ซ่อน / แสดงปุ่ม)
@@ -10,7 +12,8 @@
   const MAX_AGE_MS = 60000; // เปิดหน้าอีกครั้งหลังเกินนี้ = โหลดใหม่ (คนอื่นแก้ได้)
   const REASON_MIN = 3;
   const REASON_MAX = 500;
-  const FIELDS = Object.freeze(["order", "start_not_before", "urgent", "locked"]);
+  const FIELDS = Object.freeze(["order", "start_not_before", "urgent", "locked", "machine_group", "group", "item_group", "overtime"]);
+  const CAPACITY_KINDS = Object.freeze(["group", "item_group", "overtime"]);
 
   // ---------- รหัสผิดพลาด → ข้อความสั้นภาษาไทย ----------
   const MESSAGES = Object.freeze({
@@ -23,11 +26,18 @@
     GANTT_NO_CHANGE: "ไม่มีอะไรเปลี่ยนจากแผนเดิม",
     GANTT_INVALID: "ข้อมูลการแก้ไม่ถูกต้อง โหลดหน้าใหม่แล้วลองอีกครั้ง",
   });
+  // ข้อความของกำลังการผลิต (รหัสเดียวกัน ความหมายต่างบริบท): สิทธิ์ของกลุ่มเครื่อง / OT · ข้อมูลผิด = ชื่อซ้ำ กลุ่มที่ปิดใช้ เครื่องของแผนกอื่น
+  const CAPACITY_MESSAGES = Object.freeze({
+    BOM_FORBIDDEN: "บัญชีนี้ไม่มีสิทธิ์ตั้งค่ากลุ่มเครื่องของแผนกนี้",
+    GANTT_INVALID: "ข้อมูลไม่ถูกต้อง (ชื่อกลุ่มซ้ำ กลุ่มถูกปิดใช้ หรือเครื่องไม่ใช่ของแผนกนี้) โหลดหน้าใหม่แล้วลองอีกครั้ง",
+    GANTT_NO_CHANGE: "ไม่มีอะไรเปลี่ยนจากค่าเดิม",
+  });
   const CODES = Object.keys(MESSAGES);
   const textOf = (error) => [error?.message, error?.details, error?.hint, error?.code].map((part) => String(part ?? "")).join(" ");
   // รหัสของฐานข้อมูลอยู่ใน error.message (หรือ details / hint) · ไม่รู้จัก = ""
   const errorCode = (error) => CODES.find((code) => textOf(error).includes(code)) ?? "";
   const errorText = (code) => MESSAGES[code] ?? "ติดต่อฐานข้อมูลไม่สำเร็จ ลองอีกครั้ง";
+  const capacityErrorText = (code) => CAPACITY_MESSAGES[code] ?? errorText(code);
   // RPC ยังไม่มีในฐานข้อมูล (PostgREST PGRST202 / Postgres 42883 / ไม่พบฟังก์ชัน)
   const isMissing = (error) => {
     const text = textOf(error);
@@ -39,6 +49,12 @@
   const arrayOf = (value) => (Array.isArray(value) ? value : []);
   const textOr = (value) => (value === null || value === undefined ? null : String(value));
   const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+  // รหัส (uuid ของกลุ่ม / เครื่อง) เป็นข้อความที่ไม่ว่าง · อื่น ๆ = null
+  const idOr = (value) => (typeof value === "string" && value.trim() ? value : typeof value === "number" && Number.isFinite(value) ? String(value) : null);
+  const rightsOf = (data) => {
+    const pp = data?.rights?.pp === true;
+    return { pp, depts: pp ? [...QUEUE_DEPTS] : arrayOf(data?.rights?.depts).map(String).filter((dept) => QUEUE_DEPTS.includes(dept)) };
+  };
   function normalizePlan(data) {
     const versions = Object.fromEntries(QUEUE_DEPTS.map((dept) => {
       const value = Number(data?.versions?.[dept] ?? 0);
@@ -49,18 +65,46 @@
       return {
         jobId: String(row.jobId), dept: String(row.dept ?? ""), rank: row.rank !== null && Number.isInteger(rank) && rank > 0 ? rank : null,
         startNotBefore: DATE_RE.test(String(row.startNotBefore ?? "")) ? String(row.startNotBefore) : null, urgent: row.urgent === true, locked: row.locked === true,
+        machineGroupId: idOr(row.machineGroupId),
       };
     });
     const changes = arrayOf(data?.changes).filter((row) => row && typeof row === "object" && FIELDS.includes(row.field)).map((row) => ({
       at: Number.isFinite(Date.parse(String(row.at ?? ""))) ? Date.parse(String(row.at)) : null, by: String(row.by ?? ""), dept: String(row.dept ?? ""),
       jobId: String(row.jobId ?? ""), orderId: String(row.orderId ?? ""), field: row.field, from: textOr(row.from), to: textOr(row.to), reason: String(row.reason ?? ""),
+      subject: row.subject === null || row.subject === undefined || row.subject === "" ? null : String(row.subject),
     }));
-    const pp = data?.rights?.pp === true;
-    const depts = pp ? [...QUEUE_DEPTS] : arrayOf(data?.rights?.depts).map(String).filter((dept) => QUEUE_DEPTS.includes(dept));
+    const { pp, depts } = rightsOf(data);
     // คิวที่รอทำของแต่ละแผนก (private.gantt_queue) ตามลำดับ · ฐานข้อมูลไม่ส่ง = null (หน้าไม่เปิดให้แก้ เพราะสร้าง p_order ที่ตรงกับฐานข้อมูลไม่ได้)
     const raw = data?.queues && typeof data.queues === "object" && !Array.isArray(data.queues) ? data.queues : null;
     const queues = raw ? Object.fromEntries(QUEUE_DEPTS.map((dept) => [dept, [...new Set(arrayOf(raw[dept]).filter((id) => id !== null && id !== undefined && id !== "").map(String))]])) : null;
     return { versions, queues, plans, changes, rights: { pp, depts } };
+  }
+  // กำลังการผลิต (app_gantt_capacity): กลุ่มเครื่อง (รวมที่ปิดใช้) · ค่าตั้งต้นของชิ้น · OT · เครื่องที่เลือกได้ (เฉพาะแผนกที่แก้ได้) · สิทธิ์
+  //   ทุกช่องตรวจรูป: แผนกต้องเป็นแผนกที่มีคิว · จำนวนเครื่องจำนวนเต็ม 1–200 · OT ทีละ 0.5 ชม. 0.5–8 · แถวที่ผิดรูปทิ้ง
+  function normalizeCapacity(data) {
+    const queueDept = (value) => (QUEUE_DEPTS.includes(String(value ?? "")) ? String(value) : null);
+    const seen = new Set();
+    const groups = arrayOf(data?.groups).filter((row) => row && typeof row === "object").map((row) => {
+      const id = idOr(row.id);
+      const dept = queueDept(row.dept);
+      const units = Number(row.units);
+      const sort = Number(row.sort);
+      const name = String(row.name ?? "").trim();
+      if (!id || !dept || !name || seen.has(id) || !Number.isInteger(units) || units < 1 || units > 200) return null;
+      seen.add(id);
+      return {
+        id, dept, name, units, machineIds: [...new Set(arrayOf(row.machineIds).map(idOr).filter(Boolean))], active: row.active !== false,
+        sort: row.sort !== null && row.sort !== undefined && Number.isInteger(sort) ? sort : null,
+      };
+    }).filter(Boolean);
+    const items = arrayOf(data?.items).filter((row) => row && queueDept(row.dept) && String(row.itemCode ?? "").trim() && idOr(row.groupId))
+      .map((row) => ({ dept: String(row.dept), itemCode: String(row.itemCode).trim(), groupId: idOr(row.groupId) }));
+    const overtime = arrayOf(data?.overtime).filter((row) => row && idOr(row.groupId) && DATE_RE.test(String(row.date ?? "")))
+      .map((row) => ({ groupId: idOr(row.groupId), date: String(row.date), hours: Number(row.hours), reason: String(row.reason ?? "") }))
+      .filter((row) => row.hours > 0 && row.hours <= 8 && Number.isInteger(row.hours * 2));
+    const machines = arrayOf(data?.machines).filter((row) => row && idOr(row.id) && queueDept(row.dept))
+      .map((row) => ({ id: idOr(row.id), code: String(row.code ?? ""), name: String(row.name ?? ""), dept: String(row.dept) }));
+    return { groups, items, overtime, machines, rights: rightsOf(data) };
   }
   function normalizeRates(data) {
     const rates = arrayOf(data?.rates).filter((row) => row?.compound && Number.isFinite(Number(row.minutesPerKg))).map((row) => ({ compound: String(row.compound), minutesPerKg: Number(row.minutesPerKg) }));
@@ -80,7 +124,8 @@
     let who = null;
     let planState = blank();
     let rateState = blank();
-    const inflight = { plan: null, rates: null };
+    let capState = blank();
+    const inflight = { plan: null, rates: null, capacity: null };
     function checkOwner() {
       let current = "";
       try { current = String(owner() ?? ""); } catch { current = ""; }
@@ -88,8 +133,10 @@
       who = current;
       planState = { ...blank(), version: planState.version + 1 };
       rateState = { ...blank(), version: rateState.version + 1 };
+      capState = { ...blank(), version: capState.version + 1 };
       inflight.plan = null;
       inflight.rates = null;
+      inflight.capacity = null;
     }
     async function call(name, args) {
       const result = await rpc(name, args);
@@ -116,6 +163,7 @@
     }
     const loadPlan = loader("plan", "app_gantt_plan", normalizePlan, () => planState, (next) => { planState = next; });
     const loadRates = loader("rates", "app_gantt_rb_rates", normalizeRates, () => rateState, (next) => { rateState = next; });
+    const loadCapacity = loader("capacity", "app_gantt_capacity", normalizeCapacity, () => capState, (next) => { capState = next; });
 
     // บันทึกการแก้หนึ่งครั้ง (คิวที่รอทำของแผนกจาก plan().data.queues ที่ย้ายงานหนึ่งแล้ว + ช่องที่เปลี่ยนของงานนั้น + เหตุผล) · คืน { ok: true, version } หรือ { ok: false, code, message }
     // สำเร็จหรือ GANTT_STALE (แผน / งานเปลี่ยนระหว่างนี้) = โหลดแผนใหม่ (รวมคิวใหม่) ก่อนคืน ผู้เรียกจึงวาดหน้าใหม่และสร้าง p_order จากคิวล่าสุดได้ทันที
@@ -137,17 +185,40 @@
         return { ok: false, code, message: errorText(code) };
       }
     }
+    // บันทึกกำลังการผลิตหนึ่งครั้ง (kind = group / item_group / overtime · payload ตาม app_gantt_capacity_save · เหตุผล 3–500) · คืน { ok: true } หรือ { ok: false, code, message }
+    //   สำเร็จ = ใช้กำลังการผลิตที่ RPC คืน (ล่าสุดหลังบันทึก) ทันที แล้วโหลดแผนใหม่ (ประวัติการแก้มีแถวใหม่) ก่อนคืน
+    async function saveCapacity(kind, payload, reason) {
+      checkOwner();
+      const text = cleanReason(reason);
+      if (!text) return { ok: false, code: "GANTT_REASON_REQUIRED", message: capacityErrorText("GANTT_REASON_REQUIRED") };
+      if (!CAPACITY_KINDS.includes(kind) || !payload || typeof payload !== "object" || Array.isArray(payload)) return { ok: false, code: "GANTT_INVALID", message: capacityErrorText("GANTT_INVALID") };
+      const version = capState.version;
+      try {
+        const data = await call("app_gantt_capacity_save", { p_kind: kind, p_payload: payload, p_reason: text });
+        if (capState.version === version) capState = { ...capState, status: "ready", error: null, at: now(), data: normalizeCapacity(data) };
+        await loadPlan({ force: true });
+        return { ok: true };
+      } catch (error) {
+        const code = errorCode(error);
+        return { ok: false, code, message: capacityErrorText(code) };
+      }
+    }
     return {
       plan: () => { checkOwner(); return planState; },
       rates: () => { checkOwner(); return rateState; },
+      capacity: () => { checkOwner(); return capState; },
       needsPlan: () => { checkOwner(); return !inflight.plan && stale(planState); },
       needsRates: () => { checkOwner(); return !inflight.rates && stale(rateState); },
-      loadPlan, loadRates, save,
+      needsCapacity: () => { checkOwner(); return !inflight.capacity && stale(capState); },
+      loadPlan, loadRates, loadCapacity, save, saveCapacity,
       reset: () => { who = "\u0000"; checkOwner(); },
     };
   }
 
-  const api = { QUEUE_DEPTS, MESSAGES, REASON_MIN, REASON_MAX, errorCode, errorText, isMissing, statusOf, normalizePlan, normalizeRates, cleanReason, createGanttData };
+  const api = {
+    QUEUE_DEPTS, MESSAGES, CAPACITY_MESSAGES, CAPACITY_KINDS, REASON_MIN, REASON_MAX, errorCode, errorText, capacityErrorText, isMissing, statusOf,
+    normalizePlan, normalizeRates, normalizeCapacity, cleanReason, createGanttData,
+  };
   if (isNode) { module.exports = api; return; }
   // ตัวที่หน้าใช้: sb / state เป็น global ของ app.js (อ้างตอนเรียกเท่านั้น)
   const shared = createGanttData({
