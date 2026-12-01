@@ -445,9 +445,9 @@ test("order progress is sum(qtyDone) / sum(qtyPlanned) of its real jobs; horizon
 
 test("result shape of a stage and an order", () => {
   const result = P.buildSchedule(base({ orders: [order("O1", FAR)], jobs: [job("O1", "RB", "RBX", 25, { id: "rb", dueAt: at("2026-12-01T00:00:00") })] }));
-  // เฟส 2 เพิ่ม queueIndex / rank / urgent / locked / startNotBefore / movable
+  // เฟส 2 เพิ่ม queueIndex / pendingIndex / rank / urgent / locked / startNotBefore / movable
   const keys = ["actualFinish", "actualStart", "dept", "done", "dueAt", "hold", "hours", "id", "itemCode", "jobId", "kind", "lateDept", "locked", "movable", "name", "orderId",
-    "plannedFinish", "plannedStart", "progress", "qtyDone", "qtyPlanned", "qtyReject", "queueIndex", "rank", "reason", "source", "startNotBefore", "state", "status", "synthetic", "uom", "urgent"];
+    "pendingIndex", "plannedFinish", "plannedStart", "progress", "qtyDone", "qtyPlanned", "qtyReject", "queueIndex", "rank", "reason", "source", "startNotBefore", "state", "status", "synthetic", "uom", "urgent"];
   assert.deepEqual(Object.keys(stageOf(result, "rb")).sort(), keys);
   assert.deepEqual(Object.keys(stageOf(result, "WH:O1")).sort(), keys, "synthetic stages have the same fields");
   assert.deepEqual(Object.keys(result.orders[0]).sort(), ["customer", "daysLate", "finish", "hasFallback", "id", "late", "no", "progress", "stageIds", "start", "status", "whDue"]);
@@ -625,11 +625,15 @@ test("isJobStarted is the same predicate as bom-actions startedJobs / woStarted 
   assert.equal(actions.helpers.startedJobs({ jobs: [heldOnly] }, { id: "O" }, null).length, 1, "bom-actions still counts it (orders, not the Gantt)");
   assert.equal(P.isJobStarted({ ...heldOnly, reports: [...heldOnly.reports, { at: 2, good: 1 }] }), true);
   assert.equal(P.isJobStarted({ ...heldOnly, reports: [{ at: 2, kind: "report" }] }), true);
-  // ในตาราง: งาน RB ที่ผูก WO ที่ยังไม่เริ่มอยู่ในคิวที่ย้ายได้เมื่อรู้รายการ WO
+  // ไม่รู้รายการ WO แต่บอกว่าไม่นับการผูก (ทางสำรองของตาราง) = ยังไม่เริ่ม
+  assert.equal(P.isJobStarted(row, null, false), false);
+  assert.equal(P.isJobStarted(row, [{ id: "WO-1", sourceJobId: "JOB", status: "in_progress" }], false), true, "a known WO still decides");
+  // ในตาราง (ทางสำรองเมื่อไม่มีคิวจากฐานข้อมูล): ไม่มีรายการ WO = แบบเฟส 1 ไม่นับการผูกว่าเริ่ม · มีรายการ = ตาม WO
   const orders = [order("O1", FAR)];
   const jobs = [job("O1", "RB", "RBX", 25, { id: "JOB", externalRef: { woId: "WO-1" } })];
-  assert.equal(stageOf(P.buildSchedule(base({ orders, jobs })), "JOB").movable, false);
+  assert.equal(stageOf(P.buildSchedule(base({ orders, jobs })), "JOB").movable, true, "without work orders the link is not counted (phase 1)");
   assert.equal(stageOf(P.buildSchedule(base({ orders, jobs, rfOrders: [{ id: "WO-1", sourceJobId: "JOB", status: "planned" }] })), "JOB").movable, true);
+  assert.equal(stageOf(P.buildSchedule(base({ orders, jobs, rfOrders: [{ id: "WO-1", sourceJobId: "JOB", status: "in_progress" }] })), "JOB").movable, false);
 });
 
 test("a job held before any real work and released back to queued returns to its old queue place and stays movable", () => {
@@ -658,4 +662,46 @@ test("compareSchedules lists orders that finish later (Bangkok calendar days) or
   assert.deepEqual(P.compareSchedules(before, before), [], "no change = nothing");
   assert.deepEqual(P.compareSchedules(after, before).map((row) => row.orderId), ["O2"], "the reverse change: O1 finishing earlier is not listed, O2 finishing later is");
   assert.deepEqual(P.compareSchedules(null, undefined), []);
+});
+
+// ---------- คิวที่รอทำจากฐานข้อมูล (app_gantt_plan().queues · private.gantt_queue) ----------
+test("server queues decide the pending jobs: listed ids are pending in that order, unlisted live jobs have started, unknown ids keep their number but are not drawn", () => {
+  const jobs = [...fourJobs(), job("O1", "GR", "SEY", 30, { id: "g5", externalRef: { woId: "WO-X" } })]; // g5 ผูก WO ที่หน้านี้ไม่รู้สถานะ
+  const server = { plans: [plan("g1", { rank: 9, urgent: true })], queues: { GR: ["g4", "zz", "g2", "g5", "g1", "g4"] } };
+  const result = P.buildSchedule(base({ orders: fourOrders(), jobs, plan: server }));
+  assert.deepEqual(P.queueOrder(result, "GR"), ["g4", "zz", "g2", "g5", "g1"], "p_order = the server list itself (duplicates dropped), unknown ids included");
+  assert.deepEqual(result.queues.GR, ["g4", "zz", "g2", "g5", "g1"]);
+  assert.deepEqual(result.byDept.GR, ["g3", "g4", "g2", "g5", "g1"], "the unlisted g3 has started and heads the queue; the order of the list is kept as sent");
+  assert.deepEqual(["g3", "g4", "g2", "g5", "g1"].map((id) => [stageOf(result, id).queueIndex, stageOf(result, id).pendingIndex, stageOf(result, id).movable]),
+    [[1, null, false], [2, 1, true], [3, 3, true], [4, 4, true], [5, 5, true]], "pendingIndex counts the unknown id like the history does");
+  assert.equal(stageOf(result, "g5").movable, true, "a job the server lists is pending even when the page knows nothing about its work order");
+  assert.equal(stageOf(result, "g1").urgent, true, "plan flags still come from the plan rows");
+  // แผนกที่ฐานข้อมูลไม่ส่งรายการ = ทางสำรอง · รายการว่าง = ทุกงานที่ไม่เสร็จ ไม่พัก ของแผนกนั้นเริ่มแล้ว
+  const empty = P.buildSchedule(base({ orders: fourOrders(), jobs: fourJobs(), plan: { plans: [], queues: { GR: [] } } }));
+  assert.ok(["g1", "g2", "g3", "g4"].every((id) => stageOf(empty, id).movable === false && stageOf(empty, id).pendingIndex === null));
+  const none = P.buildSchedule(base({ orders: fourOrders(), jobs: fourJobs(), plan: { plans: [], queues: { PK: [] } } }));
+  assert.deepEqual(P.queueOrder(none, "GR"), ["g1", "g2", "g3", "g4"]);
+  // งานที่พักในหน้านี้แต่ฐานข้อมูลบอกว่ารอทำ (ข้อมูลในหน้ายังไม่ตามทัน) = ตามฐานข้อมูล · งานที่พักและไม่อยู่ในรายการ = นอกคิว
+  const held = fourJobs().map((row) => (row.id === "g2" || row.id === "g3" ? { ...row, status: "hold" } : row));
+  const mixed = P.buildSchedule(base({ orders: fourOrders(), jobs: held, plan: { plans: [], queues: { GR: ["g2", "g1", "g4"] } } }));
+  assert.deepEqual([stageOf(mixed, "g2").movable, stageOf(mixed, "g2").hold, stageOf(mixed, "g3").hold, stageOf(mixed, "g3").queueIndex], [true, false, true, null]);
+});
+
+test("fallback order (no server queue) equals private.gantt_queue: urgent first, ranked jobs merge with unranked ones by the default key, equal ranks and missing dates fall back the same way", () => {
+  // ชุดเดียวกับข้อ 12 ของ supabase/tests/database/gantt_plan_edits.test.sql
+  const orders = [order("PI-1", at("2026-12-01T00:00:00")), order("PI-4", at("2026-12-02T00:00:00")), order("PI-2", at("2026-12-03T00:00:00")), order("PI-5", at("2026-12-04T00:00:00"))];
+  const pk = (id, orderId) => job(orderId, "PK", "FGX", 10, { id });
+  const jobs = [pk("KJ-1", "PI-1"), pk("KJ-5", "PI-1"), pk("KJ-7", "PI-1"), pk("KJ-3", "PI-4"), pk("KJ-2", "PI-2"), pk("KJ-4", "PI-5"), pk("KJ-6", "PI-5")];
+  const plans = [plan("KJ-4", { dept: "PK", rank: 1 }), plan("KJ-2", { dept: "PK", rank: 1 }), plan("KJ-7", { dept: "PK", rank: 3 }), plan("KJ-5", { dept: "PK", urgent: true }), plan("KJ-3", { dept: "PK", rank: 7, urgent: true })];
+  const result = P.buildSchedule(base({ orders, jobs, plan: plans }));
+  assert.deepEqual(P.queueOrder(result, "PK"), ["KJ-5", "KJ-3", "KJ-1", "KJ-2", "KJ-4", "KJ-7", "KJ-6"]);
+  assert.deepEqual(result.queues.PK, ["KJ-5", "KJ-3", "KJ-1", "KJ-2", "KJ-4", "KJ-7", "KJ-6"]);
+  assert.deepEqual(["KJ-5", "KJ-6"].map((id) => stageOf(result, id).pendingIndex), [1, 7]);
+  // ไม่มีแผน: วันส่งมอบคลัง → วันที่สั่ง (ไม่มี = ท้าย) → เลขใบ → เวลาสร้างงาน (ไม่มี = ท้าย) → id
+  const same = at("2026-12-01T00:00:00");
+  const tie = P.buildSchedule(base({
+    orders: [order("B", same), order("A", same, { orderedAt: null }), order("C", same)],
+    jobs: [job("A", "GR", "SEY", 1, { id: "a1" }), job("B", "GR", "SEY", 1, { id: "b2", createdAt: null }), job("B", "GR", "SEY", 1, { id: "b9", createdAt: 5 }), job("B", "GR", "SEY", 1, { id: "b1", createdAt: 5 }), job("C", "GR", "SEY", 1, { id: "c1" })],
+  }));
+  assert.deepEqual(P.queueOrder(tie, "GR"), ["b1", "b9", "b2", "c1", "a1"], "order B before C by number, A (no order date) last; inside B created 5 before missing, then id");
 });

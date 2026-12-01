@@ -1,5 +1,5 @@
 // แผนผลิต (Gantt เฟส 2) — ตัวโหลดแผนที่จัดไว้และตัวบันทึกการแก้ (RPC app_gantt_plan · app_gantt_rb_rates · app_gantt_save ของ 20270114010000) ไว้ในหน่วยความจำของหน้าเท่านั้น
-// plan() = { status, data: { versions, plans, changes, rights } } · rates() = { status, data: { rates, missing } } · status: idle / loading / ready / unavailable / forbidden / error
+// plan() = { status, data: { versions, queues, plans, changes, rights } } · rates() = { status, data: { rates, missing } } · status: idle / loading / ready / unavailable / forbidden / error
 //   unavailable = ฐานข้อมูลยังไม่มี RPC (production ก่อน apply migration): หน้าแผนผลิตเป็นแบบเฟส 1 อ่านอย่างเดียว ไม่มีปุ่มแก้ ไม่มีข้อความเตือน
 //   forbidden = BOM_FORBIDDEN / BOM_TEST_MODE_ONLY · error = อื่น ๆ (หน้าบอกเบา ๆ ว่าใช้ลำดับตามกำหนดส่งแทน)
 // เปลี่ยนผู้ใช้ / บัญชีทดสอบ (state.employee.id) = ทิ้งข้อมูลที่ถือไว้ · สิทธิ์จริงตัดสินที่ฐานข้อมูล (rights ที่ RPC ส่งมาใช้แค่ซ่อน / แสดงปุ่ม)
@@ -57,7 +57,10 @@
     }));
     const pp = data?.rights?.pp === true;
     const depts = pp ? [...QUEUE_DEPTS] : arrayOf(data?.rights?.depts).map(String).filter((dept) => QUEUE_DEPTS.includes(dept));
-    return { versions, plans, changes, rights: { pp, depts } };
+    // คิวที่รอทำของแต่ละแผนก (private.gantt_queue) ตามลำดับ · ฐานข้อมูลไม่ส่ง = null (หน้าไม่เปิดให้แก้ เพราะสร้าง p_order ที่ตรงกับฐานข้อมูลไม่ได้)
+    const raw = data?.queues && typeof data.queues === "object" && !Array.isArray(data.queues) ? data.queues : null;
+    const queues = raw ? Object.fromEntries(QUEUE_DEPTS.map((dept) => [dept, [...new Set(arrayOf(raw[dept]).filter((id) => id !== null && id !== undefined && id !== "").map(String))]])) : null;
+    return { versions, queues, plans, changes, rights: { pp, depts } };
   }
   function normalizeRates(data) {
     const rates = arrayOf(data?.rates).filter((row) => row?.compound && Number.isFinite(Number(row.minutesPerKg))).map((row) => ({ compound: String(row.compound), minutesPerKg: Number(row.minutesPerKg) }));
@@ -114,8 +117,8 @@
     const loadPlan = loader("plan", "app_gantt_plan", normalizePlan, () => planState, (next) => { planState = next; });
     const loadRates = loader("rates", "app_gantt_rb_rates", normalizeRates, () => rateState, (next) => { rateState = next; });
 
-    // บันทึกการแก้หนึ่งครั้ง (ลำดับเต็มของงานที่ยังไม่เริ่มของแผนก + ช่องที่เปลี่ยนของงานหนึ่ง + เหตุผล) · คืน { ok: true, version } หรือ { ok: false, code, message }
-    // สำเร็จหรือ GANTT_STALE (แผนเปลี่ยนระหว่างนี้) = โหลดแผนใหม่ก่อนคืน ผู้เรียกจึงวาดหน้าใหม่จากแผนล่าสุดได้ทันที
+    // บันทึกการแก้หนึ่งครั้ง (คิวที่รอทำของแผนกจาก plan().data.queues ที่ย้ายงานหนึ่งแล้ว + ช่องที่เปลี่ยนของงานนั้น + เหตุผล) · คืน { ok: true, version } หรือ { ok: false, code, message }
+    // สำเร็จหรือ GANTT_STALE (แผน / งานเปลี่ยนระหว่างนี้) = โหลดแผนใหม่ (รวมคิวใหม่) ก่อนคืน ผู้เรียกจึงวาดหน้าใหม่และสร้าง p_order จากคิวล่าสุดได้ทันที
     async function save({ dept, expectedVersion, order, jobId = null, patch = null, reason }) {
       checkOwner();
       const text = cleanReason(reason);

@@ -586,16 +586,21 @@ function queueData() {
   return { orders, jobs, items: [], boms: [], compounds: [], grConfig: [], grPlans: [], grRecords: [], grHandovers: [] };
 }
 const planRow = (jobId, over = {}) => ({ jobId, dept: "GR", rank: null, startNotBefore: null, urgent: false, locked: false, ...over });
-const scheduleFor = (data, plans) => P.buildSchedule({ ...G.engineInput({ data, rules, now: NOW, holidays: new Set(), plan: plans }) });
+// plan = แค่ plans (ทางสำรอง) หรือ { plans, queues } ของ app_gantt_plan (คิวที่รอทำจากฐานข้อมูล)
+const scheduleFor = (data, plan) => P.buildSchedule({ ...G.engineInput({ data, rules, now: NOW, holidays: new Set(), plan }) });
+// คิวที่ฐานข้อมูลจะส่งสำหรับ queueData() + plans (ทางสำรองของเครื่องคำนวณเท่ากับ private.gantt_queue)
+const serverQueues = (plans) => { const result = scheduleFor(queueData(), plans); return Object.fromEntries(ALL_DEPTS.map((dept) => [dept, P.queueOrder(result, dept)])); };
 // ตัวโหลดจำลอง (สถานะ ready) ที่หน้าอ่านผ่าน globalThis.MNP_GANTT_DATA
 function withPlan(planData, run, status = "ready") {
   const saved = globalThis.MNP_GANTT_DATA;
   globalThis.MNP_GANTT_DATA = { ...D, plan: () => ({ status, data: status === "ready" ? planData : null }), rates: () => ({ status, data: status === "ready" ? { rates: [], missing: [] } : null }), needsPlan: () => false, needsRates: () => false };
   try { return run(); } finally { if (saved === undefined) delete globalThis.MNP_GANTT_DATA; else globalThis.MNP_GANTT_DATA = saved; }
 }
-const planData = (plans, rights = { pp: true, depts: ALL_DEPTS }, changes = []) => ({ versions: { RB: 0, GR: 2, PT: 0, BG: 0, PK: 0 }, plans, changes, rights });
+const planData = (plans, rights = { pp: true, depts: ALL_DEPTS }, changes = [], queues = serverQueues(plans)) => ({ versions: { RB: 0, GR: 2, PT: 0, BG: 0, PK: 0 }, queues, plans, changes, rights });
 
-test("edit rights: the database rights and the client role rule must both agree; read-only staff and a missing plan get nothing", () => {
+test("edit rights: the database rights and the client role rule must both agree, and the database must send the department's queue; read-only staff and a missing plan get nothing", () => {
+  assert.deepEqual(G.editRights(planData([], undefined, [], null), USERS.pp, helpers), { pp: true, depts: [] }, "no server queue = nothing to build p_order from");
+  assert.deepEqual(G.editRights(planData([], undefined, [], { GR: ["J2"] }), USERS.pp, helpers), { pp: true, depts: ["GR"] });
   assert.deepEqual(G.editRights(planData([]), USERS.pp, helpers), { pp: true, depts: ALL_DEPTS });
   assert.deepEqual(G.editRights(planData([], { pp: false, depts: ["GR"] }), USERS.grHead, helpers), { pp: false, depts: ["GR"] });
   assert.deepEqual(G.editRights(planData([], { pp: false, depts: [] }), USERS.grStaff, helpers), { pp: false, depts: [] });
@@ -609,12 +614,12 @@ test("move buttons: started jobs never move, the first / last of a group cannot 
   const data = queueData();
   // ลำดับที่เก็บตรงกับที่ฐานข้อมูลเขียนตอนตั้งงานด่วน (งานด่วนลำดับ 1)
   const plans = [planRow("J5", { rank: 1, urgent: true }), planRow("J2", { rank: 2 }), planRow("J3", { rank: 3, locked: true }), planRow("J4", { rank: 4 })];
-  const result = scheduleFor(data, plans);
+  const result = scheduleFor(data, { plans, queues: { GR: ["J5", "J2", "J3", "J4"] } });
   const queues = new Map();
-  const edit = (pp) => ({ pp, depts: ["GR"], plans, queue: (dept) => { if (!queues.has(dept)) queues.set(dept, G.queueOf(result, dept)); return queues.get(dept); } });
+  const edit = (pp) => ({ pp, depts: ["GR"], plans, queue: (dept) => { if (!queues.has(dept)) queues.set(dept, G.queueOf(result, dept, plans)); return queues.get(dept); } });
   const stage = (id) => result.stages.find((item) => item.id === id);
-  assert.deepEqual(P.queueOrder(result, "GR"), ["J5", "J2", "J3", "J4"], "urgent first, then the ranked order");
-  assert.equal(G.queueOf(result, "GR").started, 1);
+  assert.deepEqual(P.queueOrder(result, "GR"), ["J5", "J2", "J3", "J4"], "the server queue: urgent first, then the ranked order");
+  assert.deepEqual(["J1", "J5", "J2", "J3", "J4"].map((id) => stage(id).pendingIndex), [null, 1, 2, 3, 4], "positions count only jobs not yet started");
   const pp = edit(true);
   assert.deepEqual(G.moveState(pp, stage("J1")), { show: false, up: false, down: false }, "started");
   assert.deepEqual(G.moveState(pp, stage("J5")), { show: true, up: false, down: false }, "the only urgent job: nothing to swap with");
@@ -624,34 +629,45 @@ test("move buttons: started jobs never move, the first / last of a group cannot 
   assert.deepEqual(G.moveState(head, stage("J3")), { show: false, up: false, down: false }, "a head gets no control on a locked job");
   assert.deepEqual(G.moveState(head, stage("J2")), { show: true, up: false, down: false }, "J2 cannot pass the locked J3");
   assert.deepEqual(G.moveState(head, stage("J4")), { show: true, up: false, down: false });
-  assert.equal(G.lockViolation(plans, G.queueOf(result, "GR"), ["J5", "J3", "J2", "J4"]), true);
-  assert.equal(G.lockViolation(plans, G.queueOf(result, "GR"), ["J2", "J5", "J3", "J4"]), false, "the locked job keeps its index among ranked jobs");
-  // งานใหม่ที่ยังไม่ถูกจัดไม่นับในกติกาล็อก (ฐานข้อมูลนับเฉพาะงานที่เคยมีลำดับ)
-  assert.equal(G.lockViolation(plans, { ...G.queueOf(result, "GR"), order: ["J5", "J2", "J9", "J3", "J4"] }, ["J9", "J5", "J2", "J3", "J4"]), false);
+  const queue = G.queueOf(result, "GR", plans);
+  assert.equal(G.lockViolation(queue, ["J5", "J3", "J2", "J4"]), true);
+  assert.equal(G.lockViolation(queue, ["J2", "J5", "J3", "J4"]), false, "the locked job keeps its index");
+  // งานใหม่ที่ยังไม่มีลำดับ (J9 ไม่มีแถวแผน) นับเหมือนงานอื่น: ย้ายมันข้ามงานที่ล็อกจนงานที่ล็อกเลื่อน = ผิดกติกา (ตรงกับ app_gantt_save)
+  const withNew = { ...queue, order: ["J5", "J2", "J3", "J9", "J4"] };
+  assert.equal(G.lockViolation(withNew, ["J5", "J9", "J2", "J3", "J4"]), true, "a new job moved in front of the locked one shifts it");
+  assert.equal(G.lockViolation(withNew, ["J5", "J2", "J3", "J4", "J9"]), false, "moving it behind the locked job does not");
+  assert.equal(queue.urgent("J5") && queue.locked("J3") && !queue.locked("J9"), true, "flags come from the plan rows, unknown ids are plain");
   assert.deepEqual(G.moveState(null, stage("J2")), { show: false, up: false, down: false }, "read-only");
 });
 
-test("proposal: a move sends the whole new order and lists the orders that finish later; a patch sends the engine order; nothing changed = null", () => {
+test("proposal: p_order is the server queue with only the edited job moved (unknown ids kept); positions are among jobs not yet started; nothing changed = null", () => {
   const data = queueData();
-  const input = G.engineInput({ data, rules, now: NOW, holidays: new Set(), plan: [] });
+  // คิวของฐานข้อมูลมี J9 ที่หน้านี้ยังไม่รู้จัก (ข้อมูลงานในหน้ายังไม่ตามทัน): p_order ต้องมี J9 เสมอ
+  const input = G.engineInput({ data, rules, now: NOW, holidays: new Set(), plan: { plans: [], queues: { GR: ["J2", "J3", "J9", "J4", "J5"] } } });
   const result = P.buildSchedule(input);
-  assert.deepEqual(P.queueOrder(result, "GR"), ["J2", "J3", "J4", "J5"]);
+  assert.deepEqual(P.queueOrder(result, "GR"), ["J2", "J3", "J9", "J4", "J5"]);
   const model = G.buildModel({ result, items: [], labels: LABELS, filters: filters("st=late,risk,progress,todo,done") });
   // J5 ขึ้นหัวคิว (ดัชนี 0): ใบ PI-Q2..Q4 เสร็จช้าลง
   const move = G.buildProposal({ input, result, plans: [], dept: "GR", jobId: "J5", kind: "move", value: 0 });
-  assert.deepEqual(move.order, ["J5", "J2", "J3", "J4"]);
+  assert.deepEqual(move.order, ["J5", "J2", "J3", "J9", "J4"], "built from the server queue, not from the jobs on the page");
   assert.equal(move.patch, null);
-  assert.deepEqual([move.from, move.to], [5, 2], "positions count the started job at the head");
+  assert.deepEqual([move.from, move.to], [5, 1], "positions among jobs not yet started, the same numbers the history writes");
+  assert.deepEqual(P.queueOrder(move.after, "GR"), move.order, "the preview schedule follows the proposed queue");
   assert.ok(move.impact.length >= 1 && move.impact.every((row) => row.orderId !== "PI-Q5"));
   const text = G.proposalText(move, model, LABELS);
-  assert.match(text.title, /^ย้าย SE-5 \(PI-Q5\) ในคิว .+ จากลำดับ 5 เป็น 2$/);
+  assert.match(text.title, /^ย้าย SE-5 \(PI-Q5\) ในคิว .+ จากลำดับที่รอทำ 5 เป็น 1$/);
   assert.ok(text.impact.every((line) => /^PI-Q\d · ลูกค้า \d: เสร็จช้าลง/.test(line)), text.impact.join("\n"));
   assert.equal(text.worse, true);
-  // ตั้งงานด่วน: ลำดับที่ส่ง = งานด่วนขึ้นหน้า
+  // ตั้งงานด่วน: งานนี้ไปท้ายกลุ่มงานด่วน (ที่นี่ = หัวคิว) งานอื่นคงลำดับ
   const urgent = G.buildProposal({ input, result, plans: [], dept: "GR", jobId: "J4", kind: "urgent", value: true });
   assert.deepEqual(urgent.patch, { urgent: true });
-  assert.deepEqual(urgent.order, ["J4", "J2", "J3", "J5"]);
-  assert.match(G.proposalText(urgent, model, LABELS).title, /^ตั้ง SE-4 \(PI-Q4\) เป็นงานด่วน · ลำดับ 4 → 2$/);
+  assert.deepEqual(urgent.order, ["J4", "J2", "J3", "J9", "J5"]);
+  assert.match(G.proposalText(urgent, model, LABELS).title, /^ตั้ง SE-4 \(PI-Q4\) เป็นงานด่วน · ลำดับที่รอทำ 4 → 1$/);
+  // ยกเลิกงานด่วน: งานนี้ไปหัวกลุ่มงานปกติ
+  const urgentPlans = [planRow("J3", { rank: 1, urgent: true }), planRow("J5", { rank: 2, urgent: true })];
+  const urgentInput = G.engineInput({ data, rules, now: NOW, holidays: new Set(), plan: { plans: urgentPlans, queues: { GR: ["J3", "J5", "J2", "J4"] } } });
+  const off = G.buildProposal({ input: urgentInput, result: P.buildSchedule(urgentInput), plans: urgentPlans, dept: "GR", jobId: "J3", kind: "urgent", value: false });
+  assert.deepEqual([off.order, off.from, off.to], [["J5", "J3", "J2", "J4"], 1, 2]);
   // วันที่เริ่มได้ไม่ก่อนที่ไม่กระทบใครเลย
   const later = G.buildProposal({ input, result, plans: [], dept: "GR", jobId: "J5", kind: "date", value: "2026-12-01" });
   assert.deepEqual(later.patch, { startNotBefore: "2026-12-01" });
@@ -680,6 +696,9 @@ test("html: PP and the GR head see move buttons (44 px on touch), lock / urgent 
   assert.match(pp, />ประวัติการแก้<\/button>/, "the history view is offered once the plan is loaded");
   const head = withPlan(planData(plans, { pp: false, depts: ["GR"] }), () => G.render(ctx(USERS.grHead), { dept: "GR" }).html);
   assert.doesNotMatch(head, /data-gantt-job="J3"/, "no controls on the PP-locked row for a head");
+  const noQueues = withPlan(planData(plans, undefined, [], null), () => G.render(ctx(USERS.pp), { dept: "GR" }).html);
+  assert.doesNotMatch(noQueues, /data-gantt-move|is-edit/, "a plan without the server queues is read-only");
+  assert.match(noQueues, /aria-label="ฝ่ายวางแผนล็อกตำแหน่ง"/, "but still shows the saved marks");
   const staff = withPlan(planData(plans, { pp: false, depts: [] }), () => G.render(ctx(USERS.grStaff), { dept: "GR" }).html);
   assert.doesNotMatch(staff, /data-gantt-move|data-gantt-drag|data-gantt-confirm-host|is-edit/);
   assert.match(staff, /aria-label="ฝ่ายวางแผนล็อกตำแหน่ง"/, "readers still see the marks");
@@ -704,12 +723,12 @@ test("html: PP and the GR head see move buttons (44 px on touch), lock / urgent 
 test("detail popup: editors get move-to, start-not-before and (PP only) urgent / lock toggles; a head on a locked job gets a note; readers get the plan line", () => {
   const data = queueData();
   const plans = [planRow("J2", { rank: 1, locked: true }), planRow("J3", { rank: 2, startNotBefore: "2026-12-03" }), planRow("J4", { rank: 3 }), planRow("J5", { rank: 4 })];
-  const result = scheduleFor(data, plans);
+  const result = scheduleFor(data, { plans, queues: serverQueues(plans) });
   const model = G.buildModel({ result, items: [], labels: LABELS, filters: filters("st=late,risk,progress,todo,done") });
   const stage = (id) => result.stages.find((item) => item.id === id);
-  const edit = (pp) => ({ pp, depts: ["GR"], plans, queue: (dept) => G.queueOf(result, dept) });
+  const edit = (pp) => ({ pp, depts: ["GR"], plans, queue: (dept) => G.queueOf(result, dept, plans) });
   const ppPanel = G.editPanelHtml(stage("J3"), edit(true), NOW);
-  assert.match(ppPanel, /ย้ายไปลำดับที่ \(2–5\)/);
+  assert.match(ppPanel, /ย้ายไปลำดับที่รอทำ \(1–4\)<\/span><input [^>]*value="2" data-gantt-pos/, "positions among jobs not yet started, as in the history");
   assert.match(ppPanel, /type="date" min="2025-11-30" max="2028-11-29" value="2026-12-03" data-gantt-snb/);
   assert.match(ppPanel, /data-gantt-act="date-clear"/);
   assert.match(ppPanel, /data-gantt-act="urgent" data-id="J3" aria-pressed="false"/);
@@ -721,12 +740,13 @@ test("detail popup: editors get move-to, start-not-before and (PP only) urgent /
   assert.equal(G.editPanelHtml(stage("J1"), edit(true), NOW), "", "started: nothing to edit");
   const row = model.groups.flatMap((group) => group.rows).find((item) => item.id === "J3");
   const reader = G.popupModel(row, model, LABELS, rules.UOMS, P.FALLBACK_DAYS);
-  assert.deepEqual(reader.lines.find(([label]) => label === "ลำดับในคิว"), ["ลำดับในคิว", "3 จาก 5"]);
+  assert.deepEqual(reader.lines.find(([label]) => label === "ลำดับที่รอทำ"), ["ลำดับที่รอทำ", "2 จาก 4"]);
   assert.deepEqual(reader.lines.find(([label]) => label === "แผนที่จัด"), ["แผนที่จัด", "เริ่มได้ไม่ก่อน 3 ธ.ค. 2569"]);
   const editor = G.popupModel(row, model, LABELS, rules.UOMS, P.FALLBACK_DAYS, { editing: true });
   assert.equal(editor.lines.find(([label]) => label === "แผนที่จัด"), undefined, "editors read it from their controls");
   const started = model.groups.flatMap((group) => group.rows).find((item) => item.id === "J1");
-  assert.deepEqual(G.popupModel(started, model, LABELS, rules.UOMS, P.FALLBACK_DAYS, { editing: true }).lines.find(([label]) => label === "ลำดับในคิว"), ["ลำดับในคิว", "1 จาก 5 · เริ่มแล้ว ย้ายไม่ได้"]);
+  assert.deepEqual(G.popupModel(started, model, LABELS, rules.UOMS, P.FALLBACK_DAYS, { editing: true }).lines.find(([label]) => label === "ลำดับที่รอทำ"), ["ลำดับที่รอทำ", "เริ่มแล้ว ย้ายไม่ได้"]);
+  assert.deepEqual(G.popupModel(started, model, LABELS, rules.UOMS, P.FALLBACK_DAYS).lines.find(([label]) => label === "ลำดับที่รอทำ"), ["ลำดับที่รอทำ", "เริ่มแล้ว"], "a started job has no waiting position");
   const html = G.popupHtml(editor, ppPanel);
   assert.match(html, /gantt-popup-list[\s\S]*gantt-edit/);
   assert.doesNotMatch(G.confirmHtml({ title: "<b>x</b>", impact: ["<i>"], worse: true }), /<b>|<i>/, "the confirm dialog escapes every value");
@@ -743,7 +763,7 @@ test("held rows sit outside the queue with a พักงาน badge for everyo
   const html = G.rowsHtml(model, { range: G.rangeOf(result.horizon, NOW), dayPx: 36, zoom: "day", holidays: new Set(), now: NOW }, LABELS, () => true);
   assert.match(html, /<span class="gantt-mark is-hold" title="พักงาน อยู่นอกคิวจนกว่าจะกลับมาทำต่อ">พักงาน<\/span>/);
   const row = model.groups.flatMap((group) => group.rows).find((item) => item.id === "J4");
-  assert.deepEqual(G.popupModel(row, model, LABELS, rules.UOMS, P.FALLBACK_DAYS).lines.find(([label]) => label === "ลำดับในคิว"), ["ลำดับในคิว", "พักงาน อยู่นอกคิวจนกว่าจะกลับมาทำต่อ"]);
+  assert.deepEqual(G.popupModel(row, model, LABELS, rules.UOMS, P.FALLBACK_DAYS).lines.find(([label]) => label === "ลำดับที่รอทำ"), ["ลำดับที่รอทำ", "พักงาน อยู่นอกคิวจนกว่าจะกลับมาทำต่อ"]);
 });
 
 test("history view: one entry per save (same time, person, department, reason), newest first, department filter and search, 50 at a time with a 'show more' link", () => {
@@ -764,8 +784,8 @@ test("history view: one entry per save (same time, person, department, reason), 
   assert.equal(G.historyModel(changes, { dept: "PK" }).total, 1);
   assert.equal(G.historyModel(changes, { q: "ปกรณ์" }).total, 1);
   assert.equal(G.historyModel(changes, { q: "se-2", jobs: queueData().jobs }).total, 62, "search matches the item code");
-  assert.equal(G.changeText(changes[1]), "ลำดับในคิว 4 → 1");
-  assert.equal(G.changeText(change(0, { from: null, to: "2" })), "ลำดับในคิว ยังไม่จัด → 2");
+  assert.equal(G.changeText(changes[1]), "ลำดับที่รอทำ 4 → 1");
+  assert.equal(G.changeText(change(0, { from: null, to: "2" })), "ลำดับที่รอทำ ยังไม่จัด → 2");
   assert.equal(G.changeText(changes[2]), "เริ่มได้ไม่ก่อน ไม่กำหนด → 3 ธ.ค. 2569");
   assert.equal(G.changeText(changes[0]), "ตั้งเป็นงานด่วน");
   assert.equal(G.changeText(change(0, { field: "locked", to: "false" })), "ปลดล็อกตำแหน่ง");
@@ -816,6 +836,7 @@ test("gantt-data: missing RPC and BOM_FORBIDDEN fall back quietly, other errors 
   await Promise.all([data.loadPlan(), data.loadRates()]);
   assert.deepEqual(data.plan().data, {
     versions: { RB: 0, GR: 6, PT: 0, BG: 0, PK: 0 },
+    queues: null,
     plans: [{ jobId: "J1", dept: "GR", rank: 2, startNotBefore: "2026-12-03", urgent: true, locked: false }],
     changes: [{ at: Date.parse("2026-11-30T02:00:00Z"), by: "ก", dept: "GR", jobId: "J1", orderId: "PI", field: "order", from: null, to: "2", reason: "r" }],
     rights: { pp: false, depts: ["GR"] },
@@ -838,5 +859,50 @@ test("gantt-data: missing RPC and BOM_FORBIDDEN fall back quietly, other errors 
     assert.ok(/[฀-๿]/.test(D.errorText(code)), `${code} has a Thai message`);
   }
   assert.equal(D.errorText(""), "ติดต่อฐานข้อมูลไม่สำเร็จ ลองอีกครั้ง");
+  // คิวที่รอทำ: ทุกแผนกมีอาร์เรย์ (ไม่ส่ง = ว่าง) · ตัดค่าว่าง / ซ้ำ · แผนกที่ไม่รู้จักทิ้ง · ไม่ใช่ object = null
+  assert.deepEqual(D.normalizePlan({ queues: { GR: ["J2", "J1", "J2", null, "", 7], XX: ["Z"] } }).queues, { RB: [], GR: ["J2", "J1", "7"], PT: [], BG: [], PK: [] });
+  assert.equal(D.normalizePlan({ queues: ["J1"] }).queues, null);
   assert.equal(D.statusOf({ message: "BOM_TEST_MODE_ONLY" }), "forbidden");
+});
+
+test("GANTT_STALE catch-up: only remote stores that are loaded are asked to catch up, then the page repaints once", async () => {
+  const saved = { BOM: globalThis.MNP_BOM, RF: globalThis.MNP_RUBBERFLOW, renderRoute: globalThis.renderRoute, currentRoute: globalThis.currentRoute, document: globalThis.document };
+  const calls = [];
+  let renders = 0;
+  const store = (name, over = {}) => ({ isRemote: () => true, status: () => "ready", catchUp: async () => { calls.push(name); return true; }, ...over });
+  globalThis.renderRoute = () => { renders += 1; };
+  globalThis.currentRoute = () => ({ path: "pp" });
+  globalThis.document = { querySelector: () => null };
+  try {
+    globalThis.MNP_BOM = { store: store("bom") };
+    globalThis.MNP_RUBBERFLOW = { store: store("rf", { status: () => "idle" }) };
+    G.catchUpStores("pp");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(calls, ["bom"], "the RubberFlow store that is not loaded is left alone");
+    assert.equal(renders, 1);
+    globalThis.MNP_RUBBERFLOW = { store: store("rf") };
+    globalThis.MNP_BOM = { store: store("bom", { isRemote: () => false }) };
+    G.catchUpStores("pp");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(calls, ["bom", "rf"], "a local (non-remote) BOM store has nothing to catch up");
+    delete globalThis.MNP_BOM;
+    delete globalThis.MNP_RUBBERFLOW;
+    assert.doesNotThrow(() => G.catchUpStores("pp"), "no stores = nothing to do");
+  } finally {
+    for (const [name, value] of [["MNP_BOM", saved.BOM], ["MNP_RUBBERFLOW", saved.RF], ["renderRoute", saved.renderRoute], ["currentRoute", saved.currentRoute], ["document", saved.document]]) {
+      if (value === undefined) delete globalThis[name]; else globalThis[name] = value;
+    }
+  }
+});
+
+test("the page no longer loads RubberFlow work orders to decide which RB jobs are pending: the server queue lists them", () => {
+  const source = fs.readFileSync("modules/gantt-pages.js", "utf8");
+  assert.doesNotMatch(source, /rfOrders|ensureLoaded\(\)\.then\(done/);
+  // งาน RB ที่ผูก WO และฐานข้อมูลบอกว่ารอทำ: ฝ่ายวางแผนได้ปุ่มเลื่อน แม้หน้านี้ไม่มีรายการ WO
+  const data = queueData();
+  data.orders.push({ id: "PI-R", customer: "ลูกค้า R", whDue: NOW + 9 * DAY, orderedAt: NOW - 5 * DAY, status: "released" });
+  for (const n of [1, 2]) data.jobs.push({ id: `R${n}`, orderId: "PI-R", dept: "RB", itemCode: `RB-${n}`, name: "", kind: "RB", uom: "rod", qtyPlanned: 10, qtyDone: 0, qtyReject: 0, status: "queued", dueAt: null, createdAt: NOW - 4 * DAY, reports: [], externalRef: { system: "rubberflow", woId: `WO-${n}` } });
+  const queues = { ...serverQueues([]), RB: ["R2", "R1"] };
+  const html = withPlan(planData([], undefined, [], queues), () => G.render({ ...ctxOf("st=late,risk,progress,todo,done", data), user: USERS.pp, helpers }, { dept: "RB" }).html);
+  assert.match(html, /data-gantt-job="R2" data-gantt-dept="RB"[\s\S]*data-gantt-job="R1" data-gantt-dept="RB"/, "drawn in the server order with move buttons");
 });

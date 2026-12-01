@@ -8,6 +8,8 @@
 //   ฝ่ายวางแผน (PP) แก้คิวทุกแผนก · ผู้จัดการแผนกแก้คิวของแผนกตัวเอง · คนอื่นอ่านอย่างเดียว (rights จากฐานข้อมูล ตรวจซ้ำด้วย canPlanOrders / isDeptHead ของ bom-actions ก่อนแสดงปุ่ม)
 //   มุมมองตามแผนก: ปุ่มเลื่อนขึ้น / ลง ต่อแถว (ทางหลัก ใช้ได้บนโทรศัพท์) + ลากบนจอที่ใช้เมาส์ · รายละเอียดงาน: เริ่มได้ไม่ก่อน · ย้ายไปลำดับที่ · งานด่วน / ล็อกตำแหน่ง (PP เท่านั้น)
 //   ทุกการแก้เปิดหน้าต่างยืนยันหนึ่งหน้าต่าง (data-popup): เหตุผล (จำเป็น) + ผลกระทบที่คำนวณจากแผนใหม่เทียบแผนเดิม แล้วบันทึกทั้งลำดับพร้อมเวอร์ชันที่คาดไว้
+//   คิวที่รอทำมาจากฐานข้อมูล (app_gantt_plan().queues): หน้าวาดตามคิวนั้น สร้าง p_order จากคิวนั้น (ย้ายเฉพาะงานที่แก้) และนับ "ลำดับที่รอทำ" เลขเดียวกับประวัติ
+//   ฐานข้อมูลไม่ส่งคิวของแผนกใด = ไม่เปิดให้แก้แผนกนั้น · ไม่ต้องโหลด WO ของ RubberFlow เพื่อรู้ว่างาน RB ไหนรอทำ
 //   มุมมองที่สาม "ประวัติการแก้" (gv=history) ทุกคนที่อ่านแผนได้เห็น · ฐานข้อมูลยังไม่มี RPC = หน้าเหมือนเฟส 1 ทุกประการ (ไม่มีปุ่มแก้ ไม่มีมุมมองประวัติ)
 // โหลดหลัง modules/production-schedule.js (ใช้ตอนวาด)
 (function (root) {
@@ -271,9 +273,9 @@
         groups.push({ id: `dept:${dept}`, kind: "dept", label: labels.dept?.[dept] ?? dept, rows: shown, count: shown.length, dept });
       }
     }
-    // จำนวนงานในคิวของแต่ละแผนก (รวมงานที่เริ่มแล้ว) ให้รายละเอียดบอก "ลำดับ n จาก N"
+    // จำนวนงานที่รอทำของแต่ละแผนก (ไม่รวมงานที่เริ่มแล้ว) ให้รายละเอียดบอก "ลำดับที่รอทำ n จาก N"
     const queueSize = {};
-    for (const stage of arrayOf(result?.stages)) if (Number.isInteger(stage.queueIndex)) queueSize[stage.dept] = Math.max(queueSize[stage.dept] ?? 0, stage.queueIndex);
+    for (const [dept, ids] of Object.entries(result?.queues ?? {})) if (Array.isArray(ids)) queueSize[dept] = ids.length;
     return { view: filters.view, groups, counts, rows: groups.reduce((sum, group) => sum + group.rows.length, 0), orderById, itemNames, stageById, queueSize };
   }
 
@@ -385,16 +387,17 @@
     const name = row.kind === "stage" ? (stage.synthetic ? stage.name : [stage.itemCode, model.itemNames.get(stage.itemCode)].filter(Boolean).join(" ")) : "";
     return { title, subtitle: name, lines, tone: row.state };
   }
-  // เฟส 2: ตำแหน่งในคิวของงานในแผนกที่มีคิว · แผนที่จัดไว้ (งานด่วน / ล็อก / เริ่มได้ไม่ก่อน) แสดงเป็นบรรทัดเฉพาะผู้อ่าน (ผู้แก้เห็นค่าในปุ่มของตัวเอง)
+  // เฟส 2: ลำดับที่รอทำ (ตำแหน่งในบรรดางานที่ยังไม่เริ่ม · เลขเดียวกับประวัติการแก้) ของงานในแผนกที่มีคิว · งานที่เริ่มแล้วไม่มีเลข
+  //   แผนที่จัดไว้ (งานด่วน / ล็อก / เริ่มได้ไม่ก่อน) แสดงเป็นบรรทัดเฉพาะผู้อ่าน (ผู้แก้เห็นค่าในปุ่มของตัวเอง)
+  const QUEUE_LABEL = "ลำดับที่รอทำ";
   function queueLines(stage, model, extra = {}) {
     if (!queueDepts().includes(stage.dept) || stage.done) return [];
     const lines = [];
-    if (stage.hold) lines.push(["ลำดับในคิว", "พักงาน อยู่นอกคิวจนกว่าจะกลับมาทำต่อ"]);
-    else if (Number.isInteger(stage.queueIndex)) {
+    if (stage.hold) lines.push([QUEUE_LABEL, "พักงาน อยู่นอกคิวจนกว่าจะกลับมาทำต่อ"]);
+    else if (Number.isInteger(stage.pendingIndex)) {
       const size = model.queueSize?.[stage.dept];
-      const where = `${stage.queueIndex}${size ? ` จาก ${size}` : ""}`;
-      lines.push(["ลำดับในคิว", extra.editing && !stage.movable ? `${where} · เริ่มแล้ว ย้ายไม่ได้` : where]);
-    }
+      lines.push([QUEUE_LABEL, `${stage.pendingIndex}${size ? ` จาก ${size}` : ""}`]);
+    } else if (Number.isInteger(stage.queueIndex)) lines.push([QUEUE_LABEL, extra.editing ? "เริ่มแล้ว ย้ายไม่ได้" : "เริ่มแล้ว"]);
     if (!extra.editing) {
       const marks = [stage.urgent ? "งานด่วน" : "", stage.locked ? "ฝ่ายวางแผนล็อกตำแหน่ง" : "", Number.isFinite(stage.startNotBefore) ? `เริ่มได้ไม่ก่อน ${fmtDate(stage.startNotBefore)}` : ""].filter(Boolean);
       if (marks.length) lines.push(["แผนที่จัด", marks.join(" · ")]);
@@ -405,7 +408,7 @@
   const popupHtml = (view, actionsHtml = "") => `<div class="gantt-popup-head"><div><strong>${esc(view.title)}</strong>${view.subtitle ? `<span class="gantt-popup-sub">${esc(view.subtitle)}</span>` : ""}</div><button type="button" class="gantt-popup-close" data-gantt-close aria-label="ปิดรายละเอียด">×</button></div><dl class="gantt-popup-list">${view.lines.map(([label, text]) => `<div><dt>${esc(label)}</dt><dd>${esc(text)}</dd></div>`).join("")}</dl>${actionsHtml}`;
 
   // ---------- ข้อมูลเข้าเครื่องคำนวณ ----------
-  // plan = app_gantt_plan().plans · rbRates = app_gantt_rb_rates() (เฟส 2 · null = แบบเฟส 1)
+  // plan = { plans, queues } ของ app_gantt_plan (หรือแค่ plans) · rbRates = app_gantt_rb_rates() (เฟส 2 · null = แบบเฟส 1)
   function engineInput({ data, rules, now, holidays, recipes = null, standards = null, plan = null, rbRates = null }) {
     const stepDepts = rules?.STEP_DEPTS ?? STEP_DEPTS_DEFAULT;
     const configs = stepDepts.map((dept) => (typeof rules?.grConfig === "function" ? rules.grConfig(data, dept) : { dept, steps: [], targets: [] }));
@@ -417,27 +420,29 @@
 
   // ---------- เฟส 2: สิทธิ์แก้ · คิว · แผนที่เสนอ · ผลกระทบ · ประวัติ (ส่วนล้าง ไม่แตะ DOM) ----------
   // แผนกที่บัญชีนี้แก้คิวได้: ฐานข้อมูลบอก (rights) และกติกาฝั่งหน้าเว็บต้องตรงกัน (ฝ่ายวางแผน = canPlanOrders · ผู้จัดการแผนก = isDeptHead ของแผนกนั้น) · ไม่ตรง = ไม่แสดงปุ่ม
+  //   และฐานข้อมูลต้องส่งคิวที่รอทำของแผนกนั้น (queues) มาด้วย: p_order สร้างจากคิวนั้นเท่านั้น
   function editRights(planData, user, helpers) {
     if (!planData?.rights || !user || !helpers) return { pp: false, depts: [] };
     const pp = planData.rights.pp === true && typeof helpers.canPlanOrders === "function" && helpers.canPlanOrders(user) === true;
     const granted = arrayOf(planData.rights.depts);
-    const depts = queueDepts().filter((dept) => granted.includes(dept) && (pp || (typeof helpers.isDeptHead === "function" && helpers.isDeptHead(user, dept) === true)));
+    const depts = queueDepts().filter((dept) => granted.includes(dept) && Array.isArray(planData.queues?.[dept]) && (pp || (typeof helpers.isDeptHead === "function" && helpers.isDeptHead(user, dept) === true)));
     return { pp, depts };
   }
-  // คิวของแผนกหนึ่ง: order = งานที่ยังไม่เริ่มตามลำดับ (p_order) · stages = jobId → ช่วงของงาน · started = จำนวนงานที่เริ่มแล้ว (หัวคิว ย้ายไม่ได้)
-  function queueOf(result, dept) {
+  // คิวของแผนกหนึ่ง: order = งานที่รอทำตามลำดับ (คิวของฐานข้อมูลเมื่อมี = p_order) · stages = jobId → ช่วงของงาน
+  //   urgent(id) / locked(id) = ธงจากแผนที่จัดไว้ (plans · งานที่หน้านี้ยังไม่รู้จักก็รู้ธง) · ไม่ส่ง plans = อ่านจากช่วงของงาน
+  function queueOf(result, dept, plans = null) {
     const own = arrayOf(result?.stages).filter((stage) => stage.dept === dept && !stage.synthetic);
-    return {
-      dept, order: engine().queueOrder(result, dept), stages: new Map(own.map((stage) => [stage.jobId, stage])),
-      started: own.filter((stage) => Number.isInteger(stage.queueIndex) && !stage.movable).length,
-    };
+    const stages = new Map(own.map((stage) => [stage.jobId, stage]));
+    const rows = Array.isArray(plans) ? new Map(plans.map((row) => [String(row.jobId), row])) : null;
+    const flag = (name) => (id) => (rows ? rows.get(id)?.[name] === true : stages.get(id)?.[name] === true);
+    return { dept, order: engine().queueOrder(result, dept), stages, urgent: flag("urgent"), locked: flag("locked") };
   }
   // ช่วงของกลุ่มเดียวกัน (งานด่วน / งานปกติ) ในลำดับ: ย้ายได้เฉพาะในกลุ่มของตัวเอง (งานด่วนอยู่หน้าคิวเสมอ)
   function groupRange(queue, jobId) {
-    const urgent = queue.stages.get(jobId)?.urgent === true;
+    const urgent = queue.urgent(jobId);
     let first = -1;
     let last = -1;
-    queue.order.forEach((id, index) => { if ((queue.stages.get(id)?.urgent === true) === urgent) { if (first < 0) first = index; last = index; } });
+    queue.order.forEach((id, index) => { if (queue.urgent(id) === urgent) { if (first < 0) first = index; last = index; } });
     return { first, last };
   }
   const moveOrder = (order, jobId, toIndex) => {
@@ -446,13 +451,11 @@
     next.splice(Math.max(0, Math.min(next.length, toIndex)), 0, jobId);
     return next;
   };
-  // กติกาของฐานข้อมูลสำหรับผู้จัดการแผนก: งานที่ล็อกไว้ต้องอยู่ลำดับเดิมในหมู่งานที่เคยถูกจัดลำดับแล้ว (เรียงตามลำดับเดิม) · true = ผิดกติกา (GANTT_LOCKED)
-  function lockViolation(plans, queue, nextOrder) {
-    const old = new Map(arrayOf(plans).map((row) => [String(row.jobId), row]));
-    const ranked = (id) => Number.isInteger(old.get(id)?.rank);
-    const before = queue.order.filter(ranked).sort((a, b) => old.get(a).rank - old.get(b).rank);
-    const after = arrayOf(nextOrder).filter(ranked);
-    return before.some((id, index) => old.get(id)?.locked === true && after.indexOf(id) !== index);
+  // กติกาของฐานข้อมูลสำหรับผู้จัดการแผนก (GANTT_LOCKED): งานที่ฝ่ายวางแผนล็อกทุกงานต้องอยู่ตำแหน่งเดิมในลำดับใหม่
+  //   (ย้ายงานที่ล็อกไม่ได้ และย้ายงานอื่นข้ามจนงานที่ล็อกเลื่อนไม่ได้ · รวมงานใหม่ที่ยังไม่มีลำดับ) · true = ผิดกติกา
+  function lockViolation(queue, nextOrder) {
+    const next = arrayOf(nextOrder);
+    return queue.order.some((id, index) => queue.locked(id) && next[index] !== id);
   }
   // ปุ่มเลื่อนของแถว: show = แสดงปุ่ม (งานที่ยังไม่เริ่มในแผนกที่แก้ได้ · ผู้จัดการแผนกไม่ได้ปุ่มของงานที่ฝ่ายวางแผนล็อก) · up / down = กดได้
   function moveState(edit, stage) {
@@ -463,7 +466,7 @@
     const index = queue.order.indexOf(stage.jobId);
     if (index < 0) return none;
     const range = groupRange(queue, stage.jobId);
-    const allowed = (to) => edit.pp || !lockViolation(edit.plans, queue, moveOrder(queue.order, stage.jobId, to));
+    const allowed = (to) => edit.pp || !lockViolation(queue, moveOrder(queue.order, stage.jobId, to));
     return { show: true, up: index > range.first && allowed(index - 1), down: index < range.last && allowed(index + 1) };
   }
   // แผนที่เสนอ: ลำดับใหม่ (order · ทุกงานได้ลำดับ 1..n ตามที่ฐานข้อมูลจะเขียน) + ช่องที่เปลี่ยนของงานหนึ่ง (patch)
@@ -477,27 +480,32 @@
   const PATCH_KEY = Object.freeze({ date: "startNotBefore", urgent: "urgent", locked: "locked" });
   // การแก้หนึ่งครั้ง → { dept, jobId, kind, value, order (p_order), patch, after (ตารางใหม่), impact, from, to } · ไม่เปลี่ยนอะไร / ข้อมูลผิด = null
   //   kind: "move" (value = ดัชนีใหม่ใน order) · "date" (value = "YYYY-MM-DD" หรือ null) · "urgent" / "locked" (value = true / false)
-  //   ลำดับที่ส่ง (p_order) ของการแก้ช่อง = ลำดับของงานหลังแก้ตามเครื่องคำนวณ (เช่น งานด่วนขึ้นหน้าคิว) · ผลกระทบ = compareSchedules(แผนเดิม, แผนใหม่)
+  //   p_order = คิวที่รอทำ (ของฐานข้อมูล) ที่ย้ายเฉพาะงานนี้: ย้าย = ไปที่ดัชนีใหม่ · ตั้ง / ยกเลิกงานด่วน = แยกงานด่วนขึ้นหน้าแบบคงลำดับเดิม (งานนี้ไปท้ายกลุ่มงานด่วน / หัวกลุ่มงานปกติ) · อื่น ๆ = เท่าเดิม
+  //   from / to = ลำดับที่รอทำ (1..n) ก่อน / หลัง เลขเดียวกับประวัติ · ผลกระทบ = compareSchedules(แผนเดิม, แผนใหม่)
   function buildProposal({ input, result, plans, dept, jobId, kind, value }) {
-    const queue = queueOf(result, dept);
+    const queue = queueOf(result, dept, plans);
     const from = queue.order.indexOf(jobId);
     const stage = queue.stages.get(jobId);
     if (from < 0 || !stage) return null;
-    let order = null;
+    let order;
     let patch = null;
     if (kind === "move") {
       const range = groupRange(queue, jobId);
       if (!Number.isInteger(value) || value === from || value < range.first || value > range.last) return null;
       order = moveOrder(queue.order, jobId, value);
     } else if (PATCH_KEY[kind]) {
-      const current = kind === "date" ? (Number.isFinite(stage.startNotBefore) ? dayKey(stage.startNotBefore) : null) : stage[kind] === true;
+      const current = kind === "date" ? (Number.isFinite(stage.startNotBefore) ? dayKey(stage.startNotBefore) : null) : queue[kind](jobId);
       const next = kind === "date" ? (value ? String(value) : null) : value === true;
       if (current === next) return null;
       patch = { [PATCH_KEY[kind]]: next };
+      const urgentOf = (id) => (kind === "urgent" && id === jobId ? next : queue.urgent(id));
+      order = kind === "urgent" ? [...queue.order.filter(urgentOf), ...queue.order.filter((id) => !urgentOf(id))] : [...queue.order];
     } else return null;
-    const after = engine().buildSchedule({ ...input, plan: proposePlan(plans, dept, order, jobId, patch) });
-    if (!order) order = engine().queueOrder(after, dept);
-    return { dept, jobId, kind, value, order, patch, after, impact: engine().compareSchedules(result, after), from: from + queue.started + 1, to: order.indexOf(jobId) + queue.started + 1 };
+    const rows = proposePlan(plans, dept, order, jobId, patch);
+    const base = input?.plan;
+    const queues = base && typeof base === "object" && !Array.isArray(base) && base.queues ? { ...base.queues, [dept]: order } : null;
+    const after = engine().buildSchedule({ ...input, plan: queues ? { plans: rows, queues } : rows });
+    return { dept, jobId, kind, value, order, patch, after, impact: engine().compareSchedules(result, after), from: from + 1, to: order.indexOf(jobId) + 1 };
   }
   const dateMs = (text) => (/^\d{4}-\d{2}-\d{2}$/.test(String(text ?? "")) ? Date.parse(`${text}T08:00:00+07:00`) : NaN);
   const dateText = (text) => (Number.isFinite(dateMs(text)) ? fmtDate(dateMs(text)) : "ไม่กำหนด");
@@ -507,9 +515,9 @@
     const order = model.orderById.get(stage?.orderId);
     const job = `${stage?.itemCode || proposal.jobId}${order?.no ? ` (${order.no})` : ""}`;
     const dept = labels.dept?.[proposal.dept] ?? proposal.dept;
-    const moved = proposal.to !== proposal.from ? ` · ลำดับ ${proposal.from} → ${proposal.to}` : "";
+    const moved = proposal.to !== proposal.from ? ` · ${QUEUE_LABEL} ${proposal.from} → ${proposal.to}` : "";
     let title;
-    if (proposal.kind === "move") title = `ย้าย ${job} ในคิว ${dept} จากลำดับ ${proposal.from} เป็น ${proposal.to}`;
+    if (proposal.kind === "move") title = `ย้าย ${job} ในคิว ${dept} จาก${QUEUE_LABEL} ${proposal.from} เป็น ${proposal.to}`;
     else if (proposal.kind === "date") title = proposal.value ? `ตั้งเริ่มได้ไม่ก่อน ${dateText(proposal.value)} ให้ ${job}${moved}` : `ล้างวันเริ่มได้ไม่ก่อนของ ${job}${moved}`;
     else if (proposal.kind === "urgent") title = proposal.value ? `ตั้ง ${job} เป็นงานด่วน${moved}` : `ยกเลิกงานด่วนของ ${job}${moved}`;
     else title = proposal.value ? `ล็อกตำแหน่งของ ${job} ในคิว ${dept}` : `ปลดล็อกตำแหน่งของ ${job} ในคิว ${dept}`;
@@ -525,7 +533,7 @@
 
   // ประวัติการแก้: รวมแถวของการบันทึกครั้งเดียวกัน (เวลา ผู้แก้ แผนก เหตุผลเดียวกัน) เป็นรายการเดียว · ล่าสุดก่อน · กรองแผนก + ค้นหา (ใบ งาน รหัสสินค้า ผู้แก้ เหตุผล)
   function changeText(change) {
-    if (change.field === "order") return `ลำดับในคิว ${change.from ?? "ยังไม่จัด"} → ${change.to ?? "-"}`;
+    if (change.field === "order") return `${QUEUE_LABEL} ${change.from ?? "ยังไม่จัด"} → ${change.to ?? "-"}`;
     if (change.field === "start_not_before") return `เริ่มได้ไม่ก่อน ${dateText(change.from)} → ${dateText(change.to)}`;
     if (change.field === "urgent") return change.to === "true" ? "ตั้งเป็นงานด่วน" : "ยกเลิกงานด่วน";
     return change.to === "true" ? "ล็อกตำแหน่ง" : "ปลดล็อกตำแหน่ง";
@@ -584,9 +592,10 @@
     const range = groupRange(queue, stage.jobId);
     const rows = [];
     if (range.last > range.first) {
-      const min = range.first + queue.started + 1;
-      const max = range.last + queue.started + 1;
-      rows.push(`<div class="gantt-edit-row"><label class="gantt-edit-field"><span>ย้ายไปลำดับที่ (${min}–${max})</span><input class="input" type="number" inputmode="numeric" min="${min}" max="${max}" step="1" value="${esc(stage.queueIndex)}" data-gantt-pos /></label><button type="button" class="btn rf-btn secondary" data-gantt-act="move" data-id="${id}">ย้าย</button></div>`);
+      // ลำดับที่รอทำ (1..n ในบรรดางานที่ยังไม่เริ่ม) เลขเดียวกับประวัติ · ย้ายได้เฉพาะในกลุ่มของตัวเอง (งานด่วน / งานปกติ)
+      const min = range.first + 1;
+      const max = range.last + 1;
+      rows.push(`<div class="gantt-edit-row"><label class="gantt-edit-field"><span>ย้ายไป${QUEUE_LABEL} (${min}–${max})</span><input class="input" type="number" inputmode="numeric" min="${min}" max="${max}" step="1" value="${esc(queue.order.indexOf(stage.jobId) + 1)}" data-gantt-pos /></label><button type="button" class="btn rf-btn secondary" data-gantt-act="move" data-id="${id}">ย้าย</button></div>`);
     }
     const date = Number.isFinite(stage.startNotBefore) ? dayKey(stage.startNotBefore) : "";
     const nowMs = Number.isFinite(now) ? now : Date.now();
@@ -766,20 +775,13 @@
       return { status: plan.status, data: plan.status === "ready" ? plan.data : null, rates: rates.status === "ready" ? rates.data : null, ratesStatus: rates.status };
     } catch { return none; }
   }
-  // WO ของ RubberFlow ที่โหลดอยู่ (store โหมดฐานข้อมูลที่พร้อมแล้ว) · null = ยังไม่รู้ · wanted = สั่งโหลดครั้งเดียวแล้ววาดใหม่ (ผู้แก้คิว RB)
-  let rfWaking = false;
-  function rfOrdersNow(routeKey, wanted) {
-    try {
-      const rf = root.MNP_RUBBERFLOW?.store;
-      if (!rf?.isRemote?.()) return null;
-      if (rf.status() === "ready") return Array.isArray(rf.data()?.orders) ? rf.data().orders : null;
-      if (wanted && rf.status() !== "error" && !rfWaking && typeof rf.ensureLoaded === "function") {
-        rfWaking = true;
-        const done = () => { rfWaking = false; repaintIfStill(routeKey); };
-        Promise.resolve(rf.ensureLoaded()).then(done, done);
-      }
-    } catch { /* ไม่มี RubberFlow */ }
-    return null;
+  // แผนเปลี่ยนระหว่างนี้ (GANTT_STALE): ให้ store ของ BOM (และ RubberFlow ถ้าโหลดอยู่) ดึงส่วนต่างล่าสุด แล้ววาดใหม่ · ข้อมูลงานในหน้าตามทันคิวใหม่ที่โหลดมา
+  function catchUpStores(routeKey) {
+    const stores = [root.MNP_BOM?.store, root.MNP_RUBBERFLOW?.store].filter((store) => {
+      try { return Boolean(store?.isRemote?.()) && store.status?.() === "ready" && typeof store.catchUp === "function"; } catch { return false; }
+    });
+    if (!stores.length) return;
+    Promise.allSettled(stores.map((store) => Promise.resolve().then(() => store.catchUp()))).then(() => repaintIfStill(routeKey));
   }
   const toast = (message, kind) => { try { if (typeof showToast === "function") showToast(message, kind); } catch { /* ไม่มีที่แสดง */ } };
 
@@ -801,19 +803,17 @@
     const { recipes, standards } = costInputs(needRb, routeKey);
     const plans = planInfo.data?.plans ?? null;
     const helpers = ctx.helpers ?? root.MNP_BOM_ACTIONS?.helpers ?? null;
-    const granted = editRights(planInfo.data, ctx.user ?? null, helpers);
-    // งาน RB ที่ผูก WO: "เริ่มแล้ว" ต้องรู้สถานะ WO (เหมือน private.bom_started_jobs) · ยังไม่มีรายการ WO = ไม่เปิดให้แก้คิว RB (ชุดงานที่ส่งจะไม่ตรงกับฐานข้อมูล) และสั่งโหลด
-    const linkedRb = arrayOf(data.jobs).some((job) => job?.dept === "RB" && job.externalRef);
-    const rfOrders = rfOrdersNow(routeKey, linkedRb && granted.depts.includes("RB"));
-    const rights = { ...granted, depts: granted.depts.filter((dept) => dept !== "RB" || !linkedRb || Array.isArray(rfOrders)) };
-    const input = { ...engineInput({ data, rules, now, holidays, recipes, standards, plan: plans, rbRates: planInfo.rates }), rfOrders };
+    // คิวที่รอทำมาจากฐานข้อมูล (queues): งานไหนรอทำ / เริ่มแล้ว (รวมงาน RB ที่ผูก WO) ตัดสินที่ฐานข้อมูล หน้าไม่ต้องโหลด WO ของ RubberFlow
+    const rights = editRights(planInfo.data, ctx.user ?? null, helpers);
+    const planInput = planInfo.data ? { plans: planInfo.data.plans, queues: planInfo.data.queues } : null;
+    const input = engineInput({ data, rules, now, holidays, recipes, standards, plan: planInput, rbRates: planInfo.rates });
     const result = engine().buildSchedule(input);
     const labels = { dept: rules.DEPT_LABEL ?? {} };
     const model = buildModel({ result, items: data.items, labels, filters });
     const urlFor = (over = {}) => pageUrl({ ...filters.raw, ...over });
     // ผู้แก้: เฉพาะมุมมองตามแผนก · queue(dept) คำนวณครั้งเดียวต่อแผนกต่อการวาด
     const queues = new Map();
-    const edit = filters.view === "dept" && rights.depts.length ? { pp: rights.pp, depts: rights.depts, plans: plans ?? [], queue: (dept) => { if (!queues.has(dept)) queues.set(dept, queueOf(result, dept)); return queues.get(dept); } } : null;
+    const edit = filters.view === "dept" && rights.depts.length ? { pp: rights.pp, depts: rights.depts, plans: plans ?? [], queue: (dept) => { if (!queues.has(dept)) queues.set(dept, queueOf(result, dept, plans ?? [])); return queues.get(dept); } } : null;
     // โหลดแผนที่จัดไว้ไม่สำเร็จ (ไม่ใช่ "ยังไม่มี RPC"): บอกเบา ๆ ว่าลำดับที่เห็นเป็นลำดับตั้งต้น
     const note = planInfo.status === "error" ? `<p class="gantt-note" role="status">โหลดลำดับคิวที่จัดไว้ไม่สำเร็จ แสดงลำดับตามกำหนดส่งเข้าคลังแทน</p>` : "";
 
@@ -951,9 +951,8 @@
         const act = button.getAttribute("data-gantt-act");
         if (act === "move") {
           const position = Number(panel.querySelector("[data-gantt-pos]")?.value);
-          const queue = edit.queue(stage.dept);
           if (!Number.isInteger(position)) { toast("กรอกลำดับเป็นตัวเลข", "error"); return; }
-          propose(stage, "move", position - queue.started - 1);
+          propose(stage, "move", position - 1); // ลำดับที่รอทำ 1..n → ดัชนีในคิวที่รอทำ
         } else if (act === "date") {
           const value = String(panel.querySelector("[data-gantt-snb]")?.value ?? "");
           if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < dayKey(now - 365 * DAY) || value > dayKey(now + 730 * DAY)) { toast("เลือกวันที่ภายใน 1 ปีก่อนถึง 2 ปีหลังวันนี้", "error"); return; }
@@ -961,15 +960,16 @@
         } else if (act === "date-clear") propose(stage, "date", null);
         else if (act === "urgent" || act === "locked") propose(stage, act, stage[act] !== true);
       }
-      // ตรวจก่อนเปิดหน้าต่างยืนยัน: ผู้จัดการแผนกย้ายงานที่ล็อก / ข้ามงานที่ล็อกไม่ได้ (ตรงกับ GANTT_LOCKED) · ย้ายได้เฉพาะในกลุ่มของตัวเอง
+      // ตรวจก่อนเปิดหน้าต่างยืนยัน (ตรงกับ app_gantt_save): ย้ายได้เฉพาะในกลุ่มของตัวเอง (GANTT_INVALID) · ผู้จัดการแผนกแก้งานที่ล็อกไม่ได้
+      //   และย้ายงานข้ามงานที่ล็อกจนมันเลื่อนไม่ได้ (GANTT_LOCKED)
       function propose(stage, kind, value) {
         if (!edit.depts.includes(stage.dept) || !stage.movable) return;
         const queue = edit.queue(stage.dept);
-        if (stage.locked && !edit.pp) { toast(messageOf("GANTT_LOCKED"), "error"); return; }
+        if (queue.locked(stage.jobId) && !edit.pp) { toast(messageOf("GANTT_LOCKED"), "error"); return; }
         if (kind === "move") {
           const range = groupRange(queue, stage.jobId);
-          if (value < range.first || value > range.last) { toast(stage.urgent ? "งานด่วนอยู่หน้าคิวเสมอ ย้ายได้เฉพาะในกลุ่มงานด่วน" : "งานด่วนอยู่หน้าคิวเสมอ ย้ายงานปกติขึ้นไปก่อนงานด่วนไม่ได้", "error"); return; }
-          if (!edit.pp && lockViolation(edit.plans, queue, moveOrder(queue.order, stage.jobId, value))) { toast(messageOf("GANTT_LOCKED"), "error"); return; }
+          if (value < range.first || value > range.last) { toast(queue.urgent(stage.jobId) ? "งานด่วนอยู่หน้าคิวเสมอ ย้ายได้เฉพาะในกลุ่มงานด่วน" : "งานด่วนอยู่หน้าคิวเสมอ ย้ายงานปกติขึ้นไปก่อนงานด่วนไม่ได้", "error"); return; }
+          if (!edit.pp && lockViolation(queue, moveOrder(queue.order, stage.jobId, value))) { toast(messageOf("GANTT_LOCKED"), "error"); return; }
         }
         const proposal = buildProposal({ input, result, plans: edit.plans, dept: stage.dept, jobId: stage.jobId, kind, value });
         if (!proposal) { toast(messageOf("GANTT_NO_CHANGE"), "error"); return; }
@@ -1009,6 +1009,7 @@
           if (!data?.save) { showError("บันทึกไม่ได้ในหน้านี้"); return; }
           buttons.forEach((button) => { button.disabled = true; });
           const saved = await data.save({
+            // order = คิวที่รอทำของฐานข้อมูลที่ย้ายเฉพาะงานนี้ (buildProposal) ไม่ใช่รายการงานในหน้า
             dept: proposal.dept, expectedVersion: planInfo.data?.versions?.[proposal.dept] ?? 0, order: proposal.order,
             // p_job_id = งานที่ผู้ใช้ย้าย / แก้เสมอ (ย้ายอย่างเดียวก็ส่ง patch ว่าง): ฐานข้อมูลเขียนประวัติ "order" แถวเดียวของงานนี้
             jobId: proposal.jobId, patch: proposal.patch, reason: clean,
@@ -1017,6 +1018,8 @@
             closeConfirm();
             toast(saved.ok ? "บันทึกแผนแล้ว" : saved.message, saved.ok ? undefined : "error");
             repaintIfStill(routeKey);
+            // แผนโหลดใหม่แล้ว (รวมคิวที่รอทำใหม่) · ข้อมูลงานในหน้าอาจเก่า: ให้ store ตามทันแล้ววาดอีกครั้ง
+            if (!saved.ok) catchUpStores(routeKey);
             return;
           }
           buttons.forEach((button) => { button.disabled = false; });
@@ -1133,7 +1136,7 @@
     dayStart, fmtDate, fmtDateTime, rangeOf, xOf, chartWidth, barGeometry, offRuns, headerCells, readFilters, deptParam, toggleStateParam, worstState, stateWords, sourceText,
     aggregateStages, buildModel, defaultOpen, rowLabel, rowLabelParts, rowTitle, popupModel, popupHtml, engineInput, rowsHtml, render, ppPage, rubberflowPage,
     HISTORY_PAGE, HISTORY_MAX, editRights, queueOf, groupRange, moveOrder, lockViolation, moveState, proposePlan, buildProposal, proposalText, changeText, historyModel,
-    marksHtml, movesHtml, editPanelHtml, confirmHtml, historyHtml, toolbarHtml,
+    marksHtml, movesHtml, editPanelHtml, confirmHtml, historyHtml, toolbarHtml, catchUpStores,
   };
   if (isNode) { module.exports = api; return; }
   root.MNP_GANTT_PAGES = Object.freeze(api);

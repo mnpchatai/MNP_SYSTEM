@@ -670,12 +670,18 @@ test("gantt phase 2: plan, RB rates and save follow the contract for PP, a depar
     for (const row of rates.rates) assert.deepEqual(Object.keys(row).sort(), ["compound", "minutesPerKg"]);
     for (const row of rates.missing) assert.ok(["no-recipe", "no-standard", "no-weight"].includes(row.reason));
 
-    // ลำดับปัจจุบันจากเครื่องคำนวณ (ชุดงานที่ยังไม่เริ่ม = ชุดของ mock)
-    const scheduleOf = (plan) => P.buildSchedule({ now: NOW, orders: master.orders, jobs: master.jobs, holidays: [], grConfig: ["GR", "PT", "BG", "PK"].map((dept) => R.grConfig(master, dept)), grPlans: master.grPlans, grRecords: master.grRecords, grHandovers: master.grHandovers, items: master.items, boms: master.boms, compounds: master.compounds, plan: plan.plans, rbRates: rates });
-    const order = P.queueOrder(scheduleOf(head), "GR");
+    // คิวที่รอทำ = queues ที่ mock ส่ง (private.gantt_queue) · เครื่องคำนวณวาดตามคิวนี้ และทางสำรอง (แค่ plans) ให้ลำดับเดียวกัน (กติกาเท่ากันรวมการตัดสินเมื่อเท่ากัน)
+    const scheduleOf = (plan) => P.buildSchedule({ now: NOW, orders: master.orders, jobs: master.jobs, holidays: [], grConfig: ["GR", "PT", "BG", "PK"].map((dept) => R.grConfig(master, dept)), grPlans: master.grPlans, grRecords: master.grRecords, grHandovers: master.grHandovers, items: master.items, boms: master.boms, compounds: master.compounds, plan, rbRates: rates });
+    assert.deepEqual(Object.keys(head.queues), ["RB", "GR", "PT", "BG", "PK"]);
+    const order = head.queues.GR;
+    assert.deepEqual(P.queueOrder(scheduleOf({ plans: head.plans, queues: head.queues }), "GR"), order, "the engine follows the server queue");
+    for (const dept of ["GR", "PT", "BG", "PK"]) assert.deepEqual(P.queueOrder(scheduleOf(head.plans), dept), head.queues[dept], `${dept}: the fallback order equals the mock queue`);
     const urgentId = planOf(head, "DEMO-G04").jobId;
     const lockedId = planOf(head, "DEMO-G02").jobId;
     assert.equal(order[0], urgentId, "the urgent job heads the pending queue");
+    const urgentRows = head.changes.filter((row) => row.jobId === urgentId);
+    assert.deepEqual(urgentRows.map((row) => row.field).sort(), ["order", "urgent"], "the demo urgent save moved the job to the front: an order row and an urgent row");
+    assert.equal(urgentRows.find((row) => row.field === "order").to, "1");
     const save = (args) => rpc("app_gantt_save", { p_dept: "GR", p_expected_version: 3, p_order: order, p_job_id: null, p_patch: null, p_reason: "ทดสอบการแก้แผน", ...args });
     const code = async (args) => (await save(args)).error?.message;
     const moved = (id, to) => { const next = order.filter((item) => item !== id); next.splice(to, 0, id); return next; };
@@ -692,15 +698,20 @@ test("gantt phase 2: plan, RB rates and save follow the contract for PP, a depar
     assert.equal(await code({ p_order: [...order, order[0]] }), "GANTT_STALE", "a duplicate");
     assert.equal(await code({ p_job_id: order[2] }), "GANTT_NO_CHANGE");
     assert.equal(await code({ p_patch: { startNotBefore: "2026-11-20" } }), "GANTT_INVALID", "a patch without a job");
-    // ย้ายงานท้ายคิวขึ้นหนึ่งลำดับ (ไม่ข้ามงานที่ล็อก): สำเร็จ · ประวัติแถว "order" เดียวของงานนั้น
+    assert.equal(await code({}), "GANTT_INVALID", "p_job_id is required, as in the database");
+    assert.equal(await code({ p_job_id: "  " }), "GANTT_INVALID", "a blank job is not a job");
+    assert.equal(await code({ p_job_id: lockedId, p_patch: { startNotBefore: null } }), "GANTT_NO_CHANGE", "an unchanged date on a locked job is no change, not a lock error");
     const last = order.length - 1;
     assert.ok(last - 1 > lockedAt, "the last two jobs are behind the locked one");
+    assert.equal(await code({ p_order: moved(order[last], last - 1), p_job_id: order[1] }), "GANTT_INVALID", "only the named job may move");
+    // ย้ายงานท้ายคิวขึ้นหนึ่งลำดับ (ไม่ข้ามงานที่ล็อก): สำเร็จ · ประวัติแถว "order" เดียวของงานนั้น (ลำดับที่รอทำเดิม → ใหม่)
     const ok = await save({ p_order: moved(order[last], last - 1), p_job_id: order[last] });
     assert.equal(ok.error, null);
     assert.deepEqual(ok.data, { version: 4 });
     const after = (await rpc("app_gantt_plan")).data;
+    assert.deepEqual(after.queues.GR, moved(order[last], last - 1), "the queue readers get is the saved order");
     const fresh = after.changes.filter((row) => row.reason === "ทดสอบการแก้แผน");
-    assert.deepEqual(fresh.map((row) => [row.jobId, row.field, row.to]), [[order[last], "order", String(last)]], "one order row, for the moved job only");
+    assert.deepEqual(fresh.map((row) => [row.jobId, row.field, row.from, row.to]), [[order[last], "order", String(last + 1), String(last)]], "one order row, for the moved job only");
     assert.equal(fresh[0].by, "วิไล หัวหน้าแปรรูป");
     assert.equal(await code({}), "GANTT_STALE", "the old version is stale now");
 
@@ -712,7 +723,7 @@ test("gantt phase 2: plan, RB rates and save follow the contract for PP, a depar
     await as("persona-pp");
     const pp = (await rpc("app_gantt_plan")).data;
     assert.deepEqual(pp.rights, { pp: true, depts: ["RB", "GR", "PT", "BG", "PK"] });
-    const ppOrder = P.queueOrder(scheduleOf(pp), "GR");
+    const ppOrder = pp.queues.GR;
     const live = (job) => ["released", "in_progress"].includes(master.orders.find((row) => row.id === job.orderId)?.status);
     const started = master.jobs.find((job) => job.dept === "GR" && job.status === "in_progress" && live(job));
     const ppSave = (args) => rpc("app_gantt_save", { p_dept: "GR", p_expected_version: 4, p_order: ppOrder, p_job_id: null, p_patch: null, p_reason: "ฝ่ายวางแผนปรับแผน", ...args });
@@ -721,11 +732,22 @@ test("gantt phase 2: plan, RB rates and save follow the contract for PP, a depar
     assert.equal((await ppSave({ p_job_id: ppOrder[3], p_patch: { colour: "red" } })).error?.message, "GANTT_INVALID");
     assert.equal((await ppSave({ p_job_id: ppOrder[3], p_patch: { startNotBefore: "2031-01-01" } })).error?.message, "GANTT_INVALID", "more than two years ahead");
     assert.equal((await ppSave({ p_job_id: ppOrder[3], p_patch: { urgent: "yes" } })).error?.message, "GANTT_INVALID");
+    const tail = ppOrder[ppOrder.length - 1];
+    assert.equal((await ppSave({ p_job_id: tail, p_patch: { urgent: true } })).error?.message, "GANTT_INVALID", "an urgent job left behind non-urgent jobs");
+    assert.equal((await ppSave({ p_order: [ppOrder[1], ppOrder[0], ...ppOrder.slice(2)], p_job_id: ppOrder[1] })).error?.message, "GANTT_INVALID", "a normal job in front of the urgent one");
     const flagged = await ppSave({ p_job_id: ppOrder[3], p_patch: { locked: true, startNotBefore: "2026-11-10" } });
     assert.equal(flagged.error, null);
     const done = (await rpc("app_gantt_plan")).data;
-    assert.deepEqual(done.changes.filter((row) => row.reason === "ฝ่ายวางแผนปรับแผน").map((row) => row.field).sort(), ["locked", "start_not_before"], "one row per changed field, no order row (rank unchanged)");
+    assert.deepEqual(done.changes.filter((row) => row.reason === "ฝ่ายวางแผนปรับแผน").map((row) => row.field).sort(), ["locked", "start_not_before"], "one row per changed field, no order row (position unchanged)");
     assert.equal(done.plans.find((row) => row.jobId === ppOrder[3]).locked, true);
+    // ตั้งงานด่วนพร้อมย้ายไปท้ายกลุ่มงานด่วน: แถว order + urgent · PP ย้ายข้ามงานที่ล็อกได้
+    const urgentOrder = [ppOrder[0], tail, ...ppOrder.slice(1, -1)];
+    const raised = await rpc("app_gantt_save", { p_dept: "GR", p_expected_version: 5, p_order: urgentOrder, p_job_id: tail, p_patch: { urgent: true }, p_reason: "ลูกค้าขอด่วน" });
+    assert.equal(raised.error, null);
+    const last2 = (await rpc("app_gantt_plan")).data;
+    assert.deepEqual(last2.queues.GR, urgentOrder);
+    assert.deepEqual(last2.changes.filter((row) => row.reason === "ลูกค้าขอด่วน").map((row) => [row.field, row.from, row.to]),
+      [["urgent", "false", "true"], ["order", String(ppOrder.length), "2"]], "newest first within a save, like seq desc in the database");
   } finally {
     for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
   }
