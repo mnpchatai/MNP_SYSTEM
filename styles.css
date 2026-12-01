@@ -128,6 +128,13 @@
 [data-module="id"], [data-dept-code="ID"], .nd .dpt-ID { --m50:#fdf4ff; --m100:#fae8ff; --m200:#f5d0fe; --m300:#f0abfc; --m400:#e879f9; --m500:#d946ef; --m600:#c026d3; --m700:#a21caf; --m800:#86198f; --m900:#701a75; --m950:#4a044e; --p:#fb7185; --p50:#fff1f2; }
 [data-module="sa"], [data-dept-code="SA"], .nd .dpt-SA { --m50:#fefce8; --m100:#fef9c3; --m200:#fef08a; --m300:#fde047; --m400:#facc15; --m500:#eab308; --m600:#ca8a04; --m700:#a16207; --m800:#854d0e; --m900:#713f12; --m950:#422006; --p:#38bdf8; --p50:#f0f9ff; }
 [data-module="cost"] { --m50:#f0fdf4; --m100:#dcfce7; --m200:#bbf7d0; --m300:#86efac; --m400:#4ade80; --m500:#22c55e; --m600:#16a34a; --m700:#15803d; --m800:#166534; --m900:#14532d; --m950:#052e16; --p:#fbbf24; --p50:#fffbeb; }
+/* จานสีประจำโมดูลของระบบสำนักงาน (เจ้าของสั่ง 2026-12-01: แต่ละโมดูลมีสีของตัวเอง ไม่ใช่น้ำเงินทั้งหมด) · ใช้เฉดชุดเดียวกับจานสีเดิมที่ตรวจ contrast แล้ว ตั้งชื่อใหม่เพื่อให้เปลี่ยนสีรายโมดูลได้โดยไม่กระทบโมดูลอื่น
+   itwo ใบสั่งงาน = น้ำเงิน · itrp ใบแจ้งซ่อม = ส้ม · itar ใบขอสิทธิ์ = ม่วง · itas ทะเบียนอุปกรณ์ = เขียวอมฟ้า · itua ทะเบียนสิทธิ์ = เขียว (HR ใช้ชมพู "pk" เดิม) */
+[data-module="itwo"] { --m50:#eff6ff; --m100:#dbeafe; --m200:#bfdbfe; --m300:#93c5fd; --m400:#60a5fa; --m500:#3b82f6; --m600:#2563eb; --m700:#1d4ed8; --m800:#1e40af; --m900:#1e3a8a; --m950:#172554; --p:#22d3ee; --p50:#ecfeff; }
+[data-module="itrp"] { --m50:#fff7ed; --m100:#ffedd5; --m200:#fed7aa; --m300:#fdba74; --m400:#fb923c; --m500:#f97316; --m600:#ea580c; --m700:#c2410c; --m800:#9a3412; --m900:#7c2d12; --m950:#431407; --p:#fbbf24; --p50:#fffbeb; }
+[data-module="itar"] { --m50:#f5f3ff; --m100:#ede9fe; --m200:#ddd6fe; --m300:#c4b5fd; --m400:#a78bfa; --m500:#8b5cf6; --m600:#7c3aed; --m700:#6d28d9; --m800:#5b21b6; --m900:#4c1d95; --m950:#2e1065; --p:#e879f9; --p50:#fdf4ff; }
+[data-module="itas"] { --m50:#f0fdfa; --m100:#ccfbf1; --m200:#99f6e4; --m300:#5eead4; --m400:#2dd4bf; --m500:#14b8a6; --m600:#0d9488; --m700:#0f766e; --m800:#115e59; --m900:#134e4a; --m950:#042f2e; --p:#38bdf8; --p50:#f0f9ff; }
+[data-module="itua"] { --m50:#ecfdf5; --m100:#d1fae5; --m200:#a7f3d0; --m300:#6ee7b7; --m400:#34d399; --m500:#10b981; --m600:#059669; --m700:#047857; --m800:#065f46; --m900:#064e3b; --m950:#022c22; --p:#a3e635; --p50:#f7fee7; }
 
 /* วิธีลงสีหนึ่งชุด ใช้ทุกพื้นผิว (การ์ดประเภท หัวโมดูล ชิปแผนก หัวส่วน NCR หัวตาราง แท็บ) — ค่าตามธีมผ่านตัวแปร --mod-* */
 :is([data-module], [data-dept-code]) {
@@ -3941,6 +3948,48 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
   .itrp-hist-layout { grid-template-columns: minmax(0, 1fr); }
   .itrp-hist-devices { max-height: 40vh; }
 }
+
+/* ---------- ระบบสำนักงานมีสีสัน (เจ้าของสั่ง 2026-12-01: "ดูจืด") ----------
+   ทุกกฎขึ้นต้นด้วย .office-page (หน้าเลือกระบบ + IT SUPPORT) หรือ .itwo-page / .itrp-page / .itar-page / .itas-page / .itua-page เท่านั้น
+   ไม่แตะหน้าของโมดูลอื่น · สีของแต่ละโมดูลมาจาก data-module (จานสี itwo/itrp/itar/itas/itua ด้านบน) ผ่านเฉด --m* และ --mod-* เดิม
+   ใบพิมพ์ A4 ไม่ใช้กฎกลุ่มนี้ (ใบพิมพ์อยู่ใน .itrp-sheet / .itwo-sheet และคงพื้นขาวตัวดำ) */
+/* ป้ายช่องบังคับ: "*จำเป็น" ตัวหนาสีแดง (ข้อความ "(จำเป็น)" ที่เครื่องอ่านหน้าจออ่านอยู่ใน .sr-only ในป้ายเดียวกัน) · --danger-ink อ่านออกทั้งธีมสว่าง (6.9:1 บนขาว) และธีมมืด */
+.field-required.office-required { margin-left: 2px; color: var(--danger-ink); font-size: var(--text-meta); font-weight: 800; white-space: nowrap; }
+/* หัวโมดูลและการ์ดเมนู: แสงขาวมุมขวาบน + เงาเข้มมุมซ้ายล่าง ให้พื้นสีมีมิติ (ธีมสว่างเท่านั้น · ธีมมืดมีแสงของตัวเองใน --mod-surface) · เงาเข้มมุมซ้ายล่างทำให้ตัวอักษรขาวอ่านชัดขึ้น ไม่ลดลง */
+:root:not([data-theme="dark"]) :is(.office-page, .itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) :is(.request-module-header, .type-card)::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(60% 130% at 100% 0%, rgba(255, 255, 255, .22), transparent 62%), radial-gradient(55% 110% at 0% 100%, rgba(0, 0, 0, .2), transparent 70%);
+}
+:is(.office-page, .itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) .request-module-header { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), var(--mod-shadow); }
+/* การ์ดเนื้อหา: เส้นสีโมดูลด้านบน · หัวส่วน (พับได้) และหัวขั้นของฟอร์มมีจุด/แถบสีโมดูล */
+:is(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) .card { box-shadow: inset 0 3px 0 0 var(--m500), var(--elev-1); }
+:root[data-theme="dark"] :is(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) .card { box-shadow: inset 0 3px 0 0 color-mix(in srgb, var(--m500) 80%, transparent), var(--elev-1); }
+:is(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) .detail-section > summary h2::before {
+  content: ""; width: 10px; height: 10px; flex: none; border-radius: 50%;
+  background: linear-gradient(135deg, var(--m400), var(--m700)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--m500) 22%, transparent);
+}
+:is(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) :is(.form-step-title, .itar-step-title) { padding-left: 12px; border-left: 4px solid var(--m500); border-radius: 2px; line-height: 1.35; }
+/* ปุ่มหลักใช้สีโมดูล (ปุ่มรอง/อนุมัติเขียว/ไม่อนุมัติแดง/เตือน คงสีเดิม) · ใช้ :where() ให้ความเฉพาะเจาะจงต่ำสุด: ปุ่มในหัวโมดูลยังใช้ --mod-cta/--mod-btn เดิมของ .request-module-header .btn (ชนะ) · m700→m800 ตัวขาวผ่าน 4.5:1 ทุกจานสี */
+:where(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) .btn:where(:not(.secondary, .success, .danger, .danger-solid, .warning)) {
+  color: #fff; background: linear-gradient(135deg, var(--m700), var(--m800)); border-color: var(--m800);
+  box-shadow: 0 6px 14px -9px color-mix(in srgb, var(--m800) 85%, transparent);
+}
+:where(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) .btn:where(:not(.secondary, .success, .danger, .danger-solid, .warning)):hover:not(:disabled) { background: linear-gradient(135deg, var(--m700), var(--m800)); border-color: var(--m800); filter: brightness(1.12); }
+/* ช่องกรอกที่โฟกัสอยู่ใช้สีโมดูล (ช่องที่ผิด aria-invalid ยังเป็นกรอบแดง) */
+:is(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) :is(.input, .select, .textarea):focus:not([aria-invalid="true"]) { border-color: var(--m500); box-shadow: 0 0 0 3px color-mix(in srgb, var(--m500) 24%, transparent); }
+/* เลขจำนวนบนแท็บ: สีโมดูล (ตัวแปรเดียวกับป้ายจำนวนของแท็บทั่วไป ตรวจ contrast แล้วทั้งสองธีม) · แท็บที่เลือกอยู่ใช้กฎเดิม */
+.view-tab :is(.itwo-tab-count, .itrp-tab-count, .itar-tab-count) { color: var(--mod-count-ink); background: var(--mod-count); }
+/* ทะเบียนอุปกรณ์: แถว/ป้ายของ "เครื่องคอม" ใช้สีโมดูลแทนน้ำเงินกลาง */
+.itas-page[data-module] { --itas-host: var(--m600); --itas-host-ink: var(--mod-link); }
+/* แท็บของทะเบียนสิทธิ์ผู้ใช้ (ขีดเส้นใต้): สีโมดูลแทนน้ำเงินกลาง */
+.itua-page .itua-tab:hover { color: var(--mod-link); }
+.itua-page .itua-tab.is-current { color: var(--mod-link); border-bottom-color: var(--m500); }
+/* ไทม์ไลน์: จุดและกล่องข้อความถามตอบเป็นสีโมดูล */
+:is(.itwo-page, .itrp-page, .itar-page) .timeline-item::before { background: var(--m600); }
+:is(.itwo-page, .itrp-page, .itar-page) .timeline-item .timeline-item-message { background: color-mix(in srgb, var(--m500) 10%, var(--paper)); }
+/* ป้ายสถานะ (ตัวทึบตัวขาว + สัญลักษณ์ ตามกติกาเดิม): เหลือง รออนุมัติ/ขอข้อมูล · ฟ้า อนุมัติแล้ว/กำลังทำ · ม่วง ส่งงานแล้วรอผู้แจ้งยืนยัน · เขียว จบ · เทา ยกเลิก · แดง ไม่อนุมัติ/ด่วน · สีทึบตัวขาวผ่าน 4.5:1 (ม่วง 7.0:1, เทา 5.8:1) */
+:is(.itwo-page, .itrp-page, .itar-page, .itua-page) .badge.pending_verify { background: #6d28d9; }
+:is(.itwo-page, .itrp-page, .itar-page, .itua-page) .badge.cancelled { background: #5b6678; }
 
 /* ---------- ทะเบียนอุปกรณ์ IT (itas) · modules/itas-pages.js ---------- */
 .badge.itas-test-tag { color: var(--warning-ink); background: var(--warning-soft); border: 1px solid var(--warning); }

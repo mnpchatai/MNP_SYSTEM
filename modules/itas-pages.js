@@ -1,6 +1,6 @@
 // ทะเบียนอุปกรณ์ IT (itas) — HTML ของหน้าต่าง ๆ เป็นสตริงล้วน ไม่มี DOM/Supabase/Web Crypto (เทสต์ที่ scripts/tests/itas-pages.test.mjs)
 // การเชื่อมต่อ (เรียก RPC ผูกปุ่ม ตู้เซฟ) อยู่ที่ modules/module-itas.js · ข้อมูลล้วน/กติกาอยู่ที่ modules/itas-model.js · เข้ารหัสอยู่ที่ modules/itas-vault.js
-// หน้าตาใช้คอมโพเนนต์เดิมของ Pilot: หัวโมดูล .request-module-header (data-module="it") · ฟอร์ม .field/.input · ปุ่ม .btn · ป้าย .badge · ตารางเลื่อนในกล่องของตัวเอง
+// หน้าตาใช้คอมโพเนนต์เดิมของ Pilot: หัวโมดูล .request-module-header (data-module = PALETTE ของโมดูลนี้) · ฟอร์ม .field/.input · ปุ่ม .btn · ป้าย .badge · ตารางเลื่อนในกล่องของตัวเอง
 //
 // กฎความปลอดภัยของไฟล์นี้: ทุกค่าที่แสดงผ่าน esc() · ไม่มีค่าลับ/รหัส/กุญแจในไฟล์นี้เลย (ช่องลับแสดงเป็น "••••" เท่านั้น ค่าที่ถอดแล้ว module ใส่ด้วย textContent)
 // ไม่ใส่ค่าที่ผู้ใช้พิมพ์ลงใน data-* attribute นอกจากรหัส/คีย์ของข้อมูลที่ไม่ลับ (รหัสชนิด key ของช่อง uuid)
@@ -10,8 +10,8 @@
   const model = root.MNP_ITAS_MODEL;
   const esc = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
   const iconOf = (name) => root.MNP_UI_ICONS?.icon(name) ?? "";
-  const REQUIRED = '<span class="field-required">(จำเป็น)</span>';
-  const PALETTE = "it";
+  const REQUIRED = '<span class="field-required office-required"><span aria-hidden="true">*จำเป็น</span><span class="sr-only">(จำเป็น)</span></span>';
+  const PALETTE = "itas";
   const TITLE = "ทะเบียนอุปกรณ์ IT";
   const MASK = "••••••••";
 

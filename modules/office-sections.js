@@ -53,16 +53,16 @@
   const ALLOW_ALL = () => true;
   const DEV_LABEL = "กำลังพัฒนา";
   // code = รหัสโมดูลที่ใช้ตัดสินสิทธิ์แผนก · ระบบที่มี cards ไม่มี code ของตัวเอง ดูจากการ์ดลูก
-  // palette = ชื่อจานสี (data-module ใน styles.css) ใช้จานสีที่มีอยู่แล้วทั้งหมด: IT = "it" เหมือนใบแจ้งซ่อม IT · HR = "pk" (ชุดเดียวกับคำร้อง HR)
+  // palette = ชื่อจานสี (data-module ใน styles.css) · แต่ละโมดูลมีสีของตัวเอง: ใบแจ้งซ่อม itrp = ส้ม · ใบสั่งงาน itwo = น้ำเงิน · ใบขอสิทธิ์ itar = ม่วง · ทะเบียนอุปกรณ์ itas = เขียวอมฟ้า · ทะเบียนสิทธิ์ itua = เขียว · ระบบ IT SUPPORT = "it" (น้ำเงินของแผนก IT) · HR = "pk" (ชมพู ชุดเดียวกับคำร้อง HR) — โมดูลต้องใช้ชื่อเดียวกับ PALETTE ใน itXX-pages.js
   // การ์ดภายใน IT SUPPORT · key ของการ์ดตรงกับค่า ?module= ของหน้าย่อย (repair / work-order)
   // IT_COMPUTER_REPAIR = ใบแจ้งซ่อม IT (ใบแจ้งซ่อมคอมพิวเตอร์ แทนการพาไปหน้าคำร้อง IT_REPAIR เดิม) อยู่ในรายการอนุญาตของแผนก ID
   // IT_WORK_ORDER = ใบสั่งงาน IT (ย้ายมาจากระบบ Work-Order เดิม) ยังไม่อยู่ในรายการอนุญาตของแผนกที่จำกัดโมดูลใด ๆ (แผนก ID จึงไม่เห็นการ์ดนี้)
   const IT_SUPPORT_CARDS = Object.freeze([
-    { key: "repair", label: "ใบแจ้งซ่อม IT", palette: "it", icon: "monitor", open: true, code: "IT_COMPUTER_REPAIR", action: "แจ้งซ่อมและติดตามใบแจ้งซ่อม →" },
-    { key: "work-order", label: "ใบสั่งงาน IT", palette: "it", icon: "clipboard-check", open: true, code: "IT_WORK_ORDER", action: "แจ้งงานและติดตามใบสั่งงาน →" },
-    { key: "access-request", label: "ใบขอสิทธิ์ IT", palette: "it", icon: "lock", open: true, code: "IT_ACCESS_REQUEST", action: "ขอสิทธิ์และติดตามใบขอสิทธิ์ →" },
-    { key: "assets", label: "ทะเบียนอุปกรณ์ IT", palette: "it", icon: "box", open: true, code: "IT_ASSET_REGISTER", action: "ดูและบันทึกทะเบียนอุปกรณ์ →" },
-    { key: "access", label: "ทะเบียนสิทธิ์ผู้ใช้", palette: "it", icon: "shield", open: true, code: "IT_USER_ACCESS", action: "ดูและบันทึกสิทธิ์ผู้ใช้ →" },
+    { key: "repair", label: "ใบแจ้งซ่อม IT", palette: "itrp", icon: "monitor", open: true, code: "IT_COMPUTER_REPAIR", action: "แจ้งซ่อมและติดตามใบแจ้งซ่อม →" },
+    { key: "work-order", label: "ใบสั่งงาน IT", palette: "itwo", icon: "clipboard-check", open: true, code: "IT_WORK_ORDER", action: "แจ้งงานและติดตามใบสั่งงาน →" },
+    { key: "access-request", label: "ใบขอสิทธิ์ IT", palette: "itar", icon: "lock", open: true, code: "IT_ACCESS_REQUEST", action: "ขอสิทธิ์และติดตามใบขอสิทธิ์ →" },
+    { key: "assets", label: "ทะเบียนอุปกรณ์ IT", palette: "itas", icon: "box", open: true, code: "IT_ASSET_REGISTER", action: "ดูและบันทึกทะเบียนอุปกรณ์ →" },
+    { key: "access", label: "ทะเบียนสิทธิ์ผู้ใช้", palette: "itua", icon: "shield", open: true, code: "IT_USER_ACCESS", action: "ดูและบันทึกสิทธิ์ผู้ใช้ →" },
   ].map((card) => Object.freeze({ ...card })));
   const SECTIONS = Object.freeze([
     { key: "it-support", label: "IT SUPPORT", palette: "it", icon: "wrench", open: true, action: "เปิดระบบ →", cards: IT_SUPPORT_CARDS },
@@ -132,7 +132,7 @@
 
   // หน้าแรกของระบบสำนักงาน (#/office): เลือกระบบ — ไม่มีข้อมูลจากฐานข้อมูล ชื่อ "ระบบสำนักงาน" อยู่ที่เมนูข้างแล้ว
   function chooserPage({ allowed = ALLOW_ALL } = {}) {
-    return `<div class="lab-page">
+    return `<div class="lab-page office-page">
       <div class="request-type-heading"><h1>เลือกระบบ</h1></div>
       <nav class="type-grid request-type-grid lab-module-grid" aria-label="เมนูระบบสำนักงาน">${visibleSections(allowed).map((section) => cardHtml({
         href: section.open ? sectionUrl(section.key) : "",
@@ -167,7 +167,7 @@
         badge2: declared?.waiting || "", version: declared?.version, title: declared?.title ?? "", inDevelopment: Boolean(declared?.inDevelopment),
       });
     });
-    return `<div class="lab-page">
+    return `<div class="lab-page office-page">
       ${moduleHead("it-support")}
       <nav class="type-grid request-type-grid lab-module-grid" aria-label="เมนู IT SUPPORT">${cards.join("")}</nav>
     </div>`;
@@ -175,7 +175,7 @@
 
   // ระบบที่ยังไม่เปิด (เข้าจาก URL ตรง ๆ): หน้าคงที่ ไม่มีคำขอไปฐานข้อมูล
   function notReadyPage(key) {
-    return `<div class="lab-page">
+    return `<div class="lab-page office-page">
       ${moduleHead(key, { open: false })}
       <section class="card">${emptyBlock("ระบบกำลังพัฒนา", { hint: "ยังไม่เปิดให้ใช้งาน" })}</section>
     </div>`;

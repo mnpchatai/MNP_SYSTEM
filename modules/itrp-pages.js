@@ -2,7 +2,7 @@
 // การเชื่อมต่อ (เรียก RPC ผูกปุ่ม กล่องยืนยัน) อยู่ที่ modules/module-itrp.js · ข้อมูลล้วน/กติกาอยู่ที่ modules/itrp-model.js
 // คัดโครงจากใบสั่งงาน IT (itwo-pages.js) แล้วปรับฟิลด์: ไม่มีวันที่ต้องการงาน/ออเดอร์/ส่วนสิทธิ์ · มีฟอร์มส่งงาน (บันทึกการซ่อม + ตารางอะไหล่) และใบพิมพ์ตามฟอร์มกระดาษ "ใบแจ้งซ่อมคอมพิวเตอร์"
 //
-// หน้าตาใช้คอมโพเนนต์เดิมของ Pilot: หัวโมดูล .request-module-header (data-module="it") · แท็บ .view-tabs · ตาราง .register-table
+// หน้าตาใช้คอมโพเนนต์เดิมของ Pilot: หัวโมดูล .request-module-header (data-module = PALETTE ของโมดูลนี้) · แท็บ .view-tabs · ตาราง .register-table
 // (ผ่าน registerTableHtml ของ app.js ซึ่งมีเรียงคอลัมน์และการ์ดบนมือถือในตัว) · ไทม์ไลน์ .timeline · .definition-grid · ฟอร์มทีละขั้นของ MNP_FORM_STEPS
 // ไฟล์นี้โหลดก่อน app.js: helper ของ app.js (registerTableHtml ฯลฯ) อ้างตอนวาดหน้าเท่านั้น ในเทสต์ Node ถอยไปใช้ตัวสำรองที่เรียบกว่า
 (function (root) {
@@ -13,8 +13,8 @@
   const iconOf = (name) => root.MNP_UI_ICONS?.icon(name) ?? "";
   // วันหยุดบริษัทที่ module-itrp.js โหลดไว้ก่อนวาดหน้า (เวลาซ่อมนับเฉพาะเวลาทำงาน)
   const holidays = () => root.MNP_WORKING_TIME?.holidays?.() ?? [];
-  const REQUIRED = '<span class="field-required">(จำเป็น)</span>';
-  const PALETTE = "it";
+  const REQUIRED = '<span class="field-required office-required"><span aria-hidden="true">*จำเป็น</span><span class="sr-only">(จำเป็น)</span></span>';
+  const PALETTE = "itrp";
   const TITLE = "ใบแจ้งซ่อม";
   const FORM_TITLE = "ใบแจ้งซ่อมคอมพิวเตอร์";
 
@@ -217,7 +217,7 @@
     return `<li class="itrp-pick-row" data-pick-row="${index}">
         ${showUse ? `<label class="itrp-pick-use"><input type="checkbox" data-pick-use="${index}"${row.on ? " checked" : ""} aria-label="${esc(label)} ${esc(row.code || "ไม่ระบุรหัส")} มีปัญหา"></label>` : ""}
         <div class="itrp-pick-fields">
-          ${isOther ? `<input class="input" data-pick-note="${index}" maxlength="${model.MAX_NOTE}" autocomplete="off" placeholder="ระบุอุปกรณ์ (จำเป็น) เช่น เครื่องสแกน" aria-label="ระบุอุปกรณ์อื่นๆ" value="${esc(row.note)}">` : ""}
+          ${isOther ? `<input class="input" data-pick-note="${index}" maxlength="${model.MAX_NOTE}" autocomplete="off" placeholder="ระบุอุปกรณ์ *จำเป็น เช่น เครื่องสแกน" aria-label="ระบุอุปกรณ์อื่นๆ" value="${esc(row.note)}">` : ""}
           <input class="input itrp-pick-code" data-pick-code="${index}" list="itrp-pick-codes-${esc(row.type_code)}" maxlength="${model.MAX_DEVICE_CODE}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="รหัส (ไม่ทราบเว้นว่างได้)" aria-label="รหัส ${esc(label)}" value="${esc(row.code)}">
           ${row.meta ? `<small class="muted itrp-pick-meta">${esc(row.meta)}</small>` : ""}
         </div>

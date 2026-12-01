@@ -70,13 +70,13 @@ test("IT SUPPORT shows the IT repair card, the IT work-order card, the access-re
   assert.match(page, /<h1>IT SUPPORT<\/h1>/);
   assert.match(page, /<a class="request-back-link" href="#\/office">‹ เลือกระบบ<\/a>/);
   assert.equal(count(page, /class="type-card request-type-card lab-module-card/g), 5);
-  assert.match(page, /<a class="type-card request-type-card lab-module-card" href="#\/office\?module=access-request" data-module="it"/);
+  assert.match(page, /<a class="type-card request-type-card lab-module-card" href="#\/office\?module=access-request" data-module="itar"/);
   assert.equal(count(visibleText(page), /ใบขอสิทธิ์ IT/g), 1);
   assert.ok(page.indexOf("module=work-order") < page.indexOf("module=access-request") && page.indexOf("module=access-request") < page.indexOf("module=assets"), "the access-request card sits right after the work order");
-  assert.match(page, /<a class="type-card request-type-card lab-module-card" href="#\/office\?module=assets" data-module="it"/);
-  assert.match(page, /<a class="type-card request-type-card lab-module-card" href="#\/office\?module=access" data-module="it"/);
-  assert.match(page, /<a class="type-card request-type-card lab-module-card" href="#\/office\?module=repair" data-module="it"/);
-  assert.match(page, /<a class="type-card request-type-card lab-module-card" href="#\/office\?module=work-order" data-module="it"/);
+  assert.match(page, /<a class="type-card request-type-card lab-module-card" href="#\/office\?module=assets" data-module="itas"/);
+  assert.match(page, /<a class="type-card request-type-card lab-module-card" href="#\/office\?module=access" data-module="itua"/);
+  assert.match(page, /<a class="type-card request-type-card lab-module-card" href="#\/office\?module=repair" data-module="itrp"/);
+  assert.match(page, /<a class="type-card request-type-card lab-module-card" href="#\/office\?module=work-order" data-module="itwo"/);
   assert.ok(page.indexOf("module=repair") < page.indexOf("module=work-order") && page.indexOf("module=work-order") < page.indexOf("module=assets") && page.indexOf("module=assets") < page.indexOf('module=access"'), "the repair card comes first, then the work order, the asset register and the user-access register last");
   assert.equal(count(visibleText(page), /ทะเบียนสิทธิ์ผู้ใช้/g), 1);
   assert.equal(count(visibleText(page), /ทะเบียนอุปกรณ์ IT/g), 1);

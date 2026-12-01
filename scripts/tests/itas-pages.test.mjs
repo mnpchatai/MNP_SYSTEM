@@ -34,7 +34,7 @@ test("head: one h1, back link to IT SUPPORT, test tag only in test mode, dev not
   assert.doesNotMatch(html, /itas-test-tag/);
   assert.match(pages.head({ isTest: true }), /<span class="badge itas-test-tag"[^>]*>ทดสอบ<\/span>/);
   assert.match(html, /กำลังพัฒนาและทดสอบ ยังไม่เปิดใช้งานจริง/);
-  assert.match(html, /<p class="itas-version no-print"[^>]*>V1.07<\/p>/);
+  assert.match(html, /<p class="itas-version no-print"[^>]*>V1.08<\/p>/);
 });
 
 test("vault bar: shows state for every status with the right buttons; test vault is labelled", () => {
@@ -288,7 +288,7 @@ test("main page layout: purge button only in test mode; error card; page wrapper
   assert.match(main, /id="itas-purge"/);
   assert.match(main, /id="itas-vault-bar-host"/);
   assert.match(main, /id="itas-vault-panel"/);
-  assert.match(main, /data-module="it"/);
+  assert.match(main, /data-module="itas"/);
   assert.doesNotMatch(pages.mainPage({ isTest: false, vault, content: "" }), /itas-purge/);
   assert.match(pages.errorCard("ข้อความ <b>"), /&lt;b&gt;/);
   assert.match(pages.errorCard("x", { retry: false }), /^((?!itas-retry).)*$/s);

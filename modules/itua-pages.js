@@ -1,6 +1,6 @@
 // ทะเบียนสิทธิ์ผู้ใช้ (itua) — HTML ของหน้าต่าง ๆ เป็นสตริงล้วน ไม่มี DOM/Supabase (เทสต์ที่ scripts/tests/itua-pages.test.mjs)
 // การเชื่อมต่อ (เรียก RPC ผูกปุ่ม พิมพ์ ส่งออก) อยู่ที่ modules/module-itua.js · ข้อมูลล้วน/กติกาอยู่ที่ modules/itua-model.js
-// หน้าตาใช้คอมโพเนนต์เดิมของ Pilot: หัวโมดูล .request-module-header (data-module="it") · ฟอร์ม .field/.input · ปุ่ม .btn · ป้าย .badge · ตารางเลื่อนในกล่องของตัวเอง
+// หน้าตาใช้คอมโพเนนต์เดิมของ Pilot: หัวโมดูล .request-module-header (data-module = PALETTE ของโมดูลนี้) · ฟอร์ม .field/.input · ปุ่ม .btn · ป้าย .badge · ตารางเลื่อนในกล่องของตัวเอง
 //
 // กฎความปลอดภัยของไฟล์นี้: ทุกค่าที่แสดงผ่าน esc() · ไม่มีช่องลับ/รหัสผ่านในโมดูลนี้เลย
 // ไม่ใส่ค่าที่ผู้ใช้พิมพ์ลงใน data-* attribute นอกจาก uuid และรหัส (โฟลเดอร์/โปรแกรม ที่ผ่าน esc แล้ว)
@@ -10,8 +10,8 @@
   const model = root.MNP_ITUA_MODEL;
   const esc = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
   const iconOf = (name) => root.MNP_UI_ICONS?.icon(name) ?? "";
-  const REQUIRED = '<span class="field-required">(จำเป็น)</span>';
-  const PALETTE = "it";
+  const REQUIRED = '<span class="field-required office-required"><span aria-hidden="true">*จำเป็น</span><span class="sr-only">(จำเป็น)</span></span>';
+  const PALETTE = "itua";
   const TITLE = "ทะเบียนสิทธิ์ผู้ใช้";
 
   const emptyBlock = (text, hint = "") => (typeof emptyState === "function"
@@ -296,7 +296,7 @@
       const disabled = !model.canAddProgram(formModel, item) && !item.current;
       const isOther = item.code === model.OTHER_PROGRAM;
       return `<div class="field itua-check" data-field="program:${esc(item.code)}"><label class="itua-check-label" for="${fieldId(`program:${item.code}`)}"><input type="checkbox" id="${fieldId(`program:${item.code}`)}" name="program:${esc(item.code)}"${state.on ? " checked" : ""}${disabled ? " disabled" : ""}> ${esc(item.name)}${item.isActive ? "" : ' <span class="badge cancelled">ปิดใช้งาน</span>'}</label>
-        <div class="itua-note-line" data-field="note:${esc(item.code)}"><label class="sr-only" for="${fieldId(`note:${item.code}`)}">หมายเหตุของ ${esc(item.name)}</label><input class="input" id="${fieldId(`note:${item.code}`)}" name="note:${esc(item.code)}" type="text" maxlength="500" autocomplete="off" placeholder="${isOther ? "ระบุว่าเป็นโปรแกรมอะไร (จำเป็น)" : "หมายเหตุ (ไม่บังคับ)"}" value="${esc(state.note)}"${disabled ? " disabled" : ""}></div></div>`;
+        <div class="itua-note-line" data-field="note:${esc(item.code)}"><label class="sr-only" for="${fieldId(`note:${item.code}`)}">หมายเหตุของ ${esc(item.name)}</label><input class="input" id="${fieldId(`note:${item.code}`)}" name="note:${esc(item.code)}" type="text" maxlength="500" autocomplete="off" placeholder="${isOther ? "ระบุว่าเป็นโปรแกรมอะไร *จำเป็น" : "หมายเหตุ (ไม่บังคับ)"}" value="${esc(state.note)}"${disabled ? " disabled" : ""}></div></div>`;
     }).join("");
     const resignedNote = formModel.resigned ? '<p class="rf-callout is-warn" role="status">ผู้ใช้นี้ลาออกแล้ว: ถอนสิทธิ์ได้อย่างเดียว (เพิ่มหรือเปลี่ยนไม่ได้)</p>' : "";
     return formShell({

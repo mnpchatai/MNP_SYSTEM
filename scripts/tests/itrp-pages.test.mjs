@@ -142,7 +142,7 @@ test("device types: ticking shows rows, several registered devices get a tick ea
   assert.match(html, /จอ Dell · P2419H/, "the register name/model sits under the code");
   assert.match(html, /<datalist id="itrp-pick-codes-MONITOR"><option value="MNT53"/);
   assert.match(html, /ไม่มีรายการในทะเบียน พิมพ์รหัสเอง ไม่ทราบเว้นว่างได้ IT จะเติมให้/, "printer has no registered device");
-  assert.match(html, /data-pick-note="\d+"[^>]*placeholder="ระบุอุปกรณ์ \(จำเป็น\)/, "other has a required text box");
+  assert.match(html, /data-pick-note="\d+"[^>]*placeholder="ระบุอุปกรณ์ \*จำเป็น/, "other has a required text box");
   assert.equal(count(html, /data-pick-add="/g), 4, "the computer cannot add a row; monitor, mouse, printer and other can");
   assert.doesNotMatch(html, /data-pick-remove/, "register rows cannot be removed");
   const added = pages.pickTypes({ host, picks: model.addPickRow(picks, "MOUSE") });
@@ -569,7 +569,7 @@ test("the IT complete form starts from the codes the requester picked", () => {
 
 test("the purge button and the version tag", () => {
   assert.match(pages.purgeRow(), /id="itrp-purge"[^>]*>ล้างข้อมูลใบแจ้งซ่อมทดสอบ</);
-  assert.match(pages.page("<p>x</p>"), /<p class="itrp-version no-print" title="[^"]*2.06[^"]*">V2.06<\/p>/);
+  assert.match(pages.page("<p>x</p>"), /<p class="itrp-version no-print" title="[^"]*2.07[^"]*">V2.07<\/p>/);
   assert.match(pages.errorCard("พัง <b>"), /พัง &lt;b&gt;/);
   assert.doesNotMatch(pages.errorCard("x", { retry: false }), /itrp-retry/);
 });

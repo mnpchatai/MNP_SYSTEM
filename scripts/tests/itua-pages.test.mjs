@@ -22,7 +22,7 @@ const ROWS = [
 /* ---------- เปลือกหน้า ---------- */
 test("the page shell has the dev notice, the version, the back link, the tabs and the two host areas; user pages have no tabs", () => {
   const html = pages.pageShell({ view: "matrix", body: "<p>BODY</p>" });
-  assert.match(html, /class="itua-page" data-module="it"/);
+  assert.match(html, /class="itua-page" data-module="itua"/);
   assert.match(html, /กำลังพัฒนาและทดสอบ ยังไม่เปิดใช้งานจริง/, "the development notice follows the model flag");
   assert.match(html, new RegExp(`V${model.MODULE_VERSION.replace(".", "\\.")}`));
   assert.match(html, /<a class="request-back-link" href="#\/office\?module=it-support">‹ IT SUPPORT<\/a>/);
@@ -203,7 +203,7 @@ test("the grants form has a level choice per folder, the internet box, a box and
   assert.match(html, /ปิดใช้งาน/);
   assert.match(html, /name="internet" checked/);
   assert.match(html, /name="program:OTHER" checked/);
-  assert.match(html, /name="note:OTHER"[^>]*placeholder="ระบุว่าเป็นโปรแกรมอะไร \(จำเป็น\)"/);
+  assert.match(html, /name="note:OTHER"[^>]*placeholder="ระบุว่าเป็นโปรแกรมอะไร \*จำเป็น"/);
   assert.match(html, /name="note:IPRIME"[^>]*placeholder="หมายเหตุ \(ไม่บังคับ\)"/);
   assert.match(html, /name="reason"/);
   assert.match(html, /บันทึกทั้งชุดพร้อมกัน/);
