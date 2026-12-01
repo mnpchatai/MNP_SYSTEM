@@ -558,7 +558,8 @@ test("the A4 sheet puts the host and a compact device list in the same row as be
 
 test("the IT complete form starts from the codes the requester picked", () => {
   const rows = (html) => [...html.matchAll(/name="device_code"[^>]*value="([^"]*)"/g)].map((match) => match[1]);
-  assert.deepEqual(rows(pages.detailPage(detail({ ...REQUESTED, allowed_actions: ["complete"] }))), ["MNT53", "SCN01"]);
+  // เมาส์ที่ผู้แจ้งเลือกแต่ไม่ได้ระบุรหัส = แถวรหัสว่าง (มีข้อความบอกว่าเป็นอุปกรณ์อะไร) ไม่ใช่หายไป
+  assert.deepEqual(rows(pages.detailPage(detail({ ...REQUESTED, allowed_actions: ["complete"] }))), ["MNT53", "SCN01", ""]);
   assert.deepEqual(rows(pages.detailPage(detail({ allowed_actions: ["complete"] }))), ["PC-001"], "an old request starts from the asset code as before");
   assert.deepEqual(rows(pages.completeFormCard({ assetCode: "COM24", requestedCodes: [] })), ["COM24"]);
   // ใบใหม่ที่ผู้แจ้งไม่มีรหัสอุปกรณ์เลย (เสียแค่จอที่ไม่ทราบรหัส): เริ่มว่าง ไม่เติมรหัสคอมลงแถว
@@ -568,7 +569,7 @@ test("the IT complete form starts from the codes the requester picked", () => {
 
 test("the purge button and the version tag", () => {
   assert.match(pages.purgeRow(), /id="itrp-purge"[^>]*>ล้างข้อมูลใบแจ้งซ่อมทดสอบ</);
-  assert.match(pages.page("<p>x</p>"), /<p class="itrp-version no-print" title="[^"]*2.05[^"]*">V2.05<\/p>/);
+  assert.match(pages.page("<p>x</p>"), /<p class="itrp-version no-print" title="[^"]*2.06[^"]*">V2.06<\/p>/);
   assert.match(pages.errorCard("พัง <b>"), /พัง &lt;b&gt;/);
   assert.doesNotMatch(pages.errorCard("x", { retry: false }), /itrp-retry/);
 });
@@ -607,4 +608,80 @@ test("an approver sees the files card above the action buttons, once; other role
   const it = pages.detailPage(detail({ status: "in_progress", attachments: files, allowed_actions: ["start", "request_info"] }));
   assert.ok(it.indexOf('id="itrp-files-title"') > it.indexOf('id="itrp-facts-title"'), "unchanged for non-approvers");
   assert.equal(count(it, /id="itrp-files-title"/g), 1);
+});
+
+/* ---------- ฟอร์มส่งงาน: เติมจากที่ผู้แจ้งระบุ + ไฟล์ผลงานของ IT ---------- */
+const FILE = (id, name = `${id}.jpg`, mime = "image/jpeg") => ({ id, storage_path: `${ID}/${id}.jpg`, bucket: "itrp-files", file_name: name, mime_type: mime, size_bytes: 2048, created_at: "2026-11-22T03:05:00Z" });
+
+test("the complete form says where each seeded row came from, labels a blank row for a device with no code, and escapes everything", () => {
+  const picked = { host_code: "COM24", devices: [
+    { seq: 1, type_code: "COMPUTER", device_code: "COM24", from_register: true, note: null },
+    { seq: 2, type_code: "MOUSE", device_code: null, from_register: false, note: null },
+    { seq: 3, type_code: "OTHER", device_code: XSS, from_register: false, note: XSS },
+  ], repair_report: null, repair_reports: [], allowed_actions: ["complete"] };
+  const html = pages.detailPage(detail(picked));
+  assert.match(html, /<small class="itrp-devices-seeded" id="itrp-devices-seeded">เติมรหัสเครื่องให้จากที่ผู้แจ้งระบุตอนแจ้งซ่อมแล้ว · แก้ เพิ่ม หรือลบได้<\/small>/);
+  assert.match(html, /<li class="itrp-device-row" data-device-row data-hint="จากที่ผู้แจ้งระบุ · คอมพิวเตอร์">\s*<small class="itrp-device-hint">จากที่ผู้แจ้งระบุ · คอมพิวเตอร์<\/small>/);
+  assert.match(html, /data-hint="ผู้แจ้งเลือก เมาส์ แต่ไม่ได้ระบุรหัส"/);
+  assert.match(html, /placeholder="ผู้แจ้งไม่ได้ระบุรหัส พิมพ์รหัสหรือลบแถวนี้"/, "a blank seeded row asks IT to type the code or remove the row");
+  assert.equal(count(html, /placeholder="ผู้แจ้งไม่ได้ระบุรหัส พิมพ์รหัสหรือลบแถวนี้"/g), 1, "only the row without a code asks for it");
+  assert.doesNotMatch(html, /<img/);
+  // ไม่มีอะไรให้เติม = แถวว่างแถวเดียวแบบเดิม ไม่มีข้อความที่มา
+  const none = pages.detailPage(detail({ asset_code: null, host_code: null, devices: [], repair_report: null, repair_reports: [], allowed_actions: ["complete"] }));
+  assert.doesNotMatch(none, /itrp-devices-seeded|itrp-device-hint/);
+  assert.equal(count(none, /data-device-row/g), 1);
+});
+
+test("the second complete form (after a rework) is seeded from the previous delivery instead of opening empty", () => {
+  const withDevices = { ...REPORT, devices: [{ seq: 1, device_code: "COM24", symptom_note: null, action_note: null, remark: null }, { seq: 2, device_code: "MNT53", symptom_note: "จอดับ", action_note: null, remark: null }] };
+  const html = pages.detailPage(detail({ status: "in_progress", repair_report: withDevices, repair_reports: [withDevices], allowed_actions: ["complete"] }));
+  assert.match(html, /id="itrp-devices-seeded">เติมรหัสเครื่องให้จากการส่งงานครั้งก่อนแล้ว/);
+  assert.deepEqual([...html.matchAll(/name="device_code"[^>]*value="([^"]*)"/g)].map((match) => match[1]), ["COM24", "MNT53"]);
+  assert.equal(count(html, /data-hint="จากการส่งงานครั้งก่อน"/g), 2);
+});
+
+test("the complete form has a result-file picker that stays hidden until the page confirms the database supports it", () => {
+  const html = pages.detailPage(detail({ status: "in_progress", repair_report: null, repair_reports: [], allowed_actions: ["complete"] }));
+  assert.match(html, /<div class="field itrp-file-field" data-field="complete_files" id="itrp-complete-files-field" hidden>/);
+  assert.match(html, /รูป \/ ไฟล์ผลงาน \(ไม่บังคับ\) · ผู้แจ้งจะเห็นก่อนยืนยันรับงาน/);
+  assert.match(html, /<input class="file-pick-input" id="itrp-complete-files" name="itrp-complete-files" type="file" multiple data-attachment-limit="per-file"/);
+  assert.match(html, /ถ่ายรูป \/ เลือกไฟล์/, "the same camera/file button as the filing form");
+  assert.ok(html.indexOf('id="itrp-complete-files"') > html.indexOf('id="itrp-parts-body"') && html.indexOf('id="itrp-complete-files"') < html.indexOf('id="itrp-complete-cancel"'), "after the parts table, before the buttons");
+});
+
+test("the requester sees the IT result files above the confirm / rework buttons, once; everybody else sees them in the repair report", () => {
+  const report = { ...REPORT, attachments: [FILE("f1", "หลังซ่อม.jpg"), FILE("f2", "ใบตรวจ.pdf", "application/pdf")] };
+  const shared = { repair_report: report, repair_reports: [EARLIER, report] };
+  const requester = pages.detailPage(detail({ ...shared, allowed_actions: ["receive", "request_rework"] }));
+  assert.match(requester, /<h2 id="itrp-result-files-title">ผลงานจาก IT <span class="detail-section-count">2<\/span><\/h2>/);
+  assert.ok(requester.indexOf('id="itrp-result-files-title"') < requester.indexOf('id="itrp-actions-title"'), "next to the buttons, above them");
+  assert.equal(count(requester, /data-attachment-open="f1"/g), 1, "no second tile for the same file (the gallery looks tiles up by id)");
+  assert.equal(count(requester, /data-attachment-open="f2"/g), 1);
+  assert.doesNotMatch(requester, /รูป \/ ไฟล์ผลงาน <span/, "the repair report card does not repeat the files");
+  assert.match(requester, /หลังซ่อม\.jpg/);
+  const it = pages.detailPage(detail({ ...shared, allowed_actions: ["request_info"] }));
+  assert.doesNotMatch(it, /itrp-result-files/);
+  assert.match(it, /<h3 class="itrp-subhead">รูป \/ ไฟล์ผลงาน <span class="detail-section-count">2<\/span><\/h3>/);
+  assert.equal(count(it, /data-attachment-open="f1"/g), 1);
+  // ผู้แจ้งที่ไม่มีปุ่ม (ใบจบแล้ว) ก็เห็นไฟล์ในการ์ดบันทึกการซ่อม
+  const closed = pages.detailPage(detail({ ...shared, status: "received", allowed_actions: [] }));
+  assert.equal(count(closed, /data-attachment-open="f2"/g), 1);
+  // ชุดก่อนหน้า (พับไว้ในประวัติ) แสดงไฟล์ของมันเอง ไม่ปนกับชุดล่าสุด
+  const earlier = { ...EARLIER, attachments: [FILE("f0", "รอบแรก.jpg")] };
+  const twoRounds = pages.detailPage(detail({ repair_report: report, repair_reports: [earlier, report], allowed_actions: ["receive"] }));
+  assert.equal(count(twoRounds, /data-attachment-open="f0"/g), 1);
+  assert.equal(count(twoRounds, /data-attachment-open="f1"/g), 1);
+  // ไม่มีไฟล์ผลงาน = ไม่มีการ์ด · ฐานข้อมูลเก่าไม่มีคีย์ attachments ก็ไม่พัง
+  assert.doesNotMatch(pages.detailPage(detail({ allowed_actions: ["receive", "request_rework"] })), /itrp-result-files|รูป \/ ไฟล์ผลงาน/);
+  assert.doesNotMatch(pages.detailPage(detail({ repair_report: { ...REPORT, attachments: undefined }, allowed_actions: ["receive"] })), /itrp-result-files/);
+  // ชื่อไฟล์เป็นข้อความอิสระ ต้อง escape
+  assert.doesNotMatch(pages.detailPage(detail({ repair_report: { ...REPORT, attachments: [FILE("fx", XSS)] }, allowed_actions: ["receive"] })), /<img src=x/);
+});
+
+test("the A4 sheet mentions how many result files are attached without printing them or adding a row", () => {
+  const withFiles = sheet({ repair_report: { ...REPORT, attachments: [FILE("f1"), FILE("f2")] } });
+  assert.match(withFiles, /<p class="itrp-sheet-note itrp-sheet-result-files">แนบรูป\/ไฟล์ผลงานในระบบ 2 ไฟล์ \(ดูได้ในหน้ารายละเอียดใบ\)<\/p>/);
+  assert.equal(count(withFiles, /<tr>/g), count(sheet({}), /<tr>/g), "no extra table row, so the form stays on one page");
+  assert.doesNotMatch(withFiles, /data-attachment|<img src="[^"]*f1/);
+  assert.doesNotMatch(sheet({}), /itrp-sheet-result-files/);
 });

@@ -100,7 +100,7 @@ test("status labels, badge classes and the requester's own wording", () => {
 });
 
 test("the module version is 2.02 and no text of this module says 'ใบสั่งงาน'", () => {
-  assert.equal(model.MODULE_VERSION, "2.05");
+  assert.equal(model.MODULE_VERSION, "2.06");
   assert.match(model.VERSION_DATE, /^\d{4}-\d{2}-\d{2}$/);
   for (const file of ["modules/itrp-model.js", "modules/itrp-pages.js", "modules/module-itrp.js"]) {
     // คอมเมนต์อ้างถึงใบสั่งงาน IT (โมดูลต้นแบบ) ได้ และหน้าตั้งค่ามีข้อความ 1 บรรทัดบอกว่าทีม IT แก้ที่ใบสั่งงาน IT · นอกนั้นข้อความที่ผู้ใช้เห็นต้องเป็น "ใบแจ้งซ่อม"
@@ -1060,4 +1060,76 @@ test("the IT head reads the repair history (read-only): tab and print are allowe
   assert.ok(model.visibleTabs({ is_it_viewer: true }).some((tab) => tab.key === "history"));
   assert.equal(model.viewAllowed("history-print", { is_it_viewer: true }), true);
   assert.equal(model.viewAllowed("history-print", {}), false);
+});
+
+/* ---------- ฟอร์มส่งงาน: เติมรายการเครื่องจากที่ผู้แจ้งระบุ + ไฟล์ผลงานของ IT ---------- */
+const seedView = (detail) => { const seeds = model.completionDeviceSeeds(detail); return { source: seeds.source, rows: plain(seeds.rows).map((row) => [row.device_code, row.hint]) }; };
+
+test("the send form is seeded with every device the requester ticked that has a code, plus a labelled blank row for each one without a code", () => {
+  const picked = { asset_code: "COM24", host_code: "COM24", devices: [
+    { seq: 1, type_code: "COMPUTER", device_code: "COM24", from_register: true, note: null },
+    { seq: 2, type_code: "MONITOR", device_code: "mnt53", from_register: true, note: null },
+    { seq: 3, type_code: "MOUSE", device_code: null, from_register: false, note: null },
+    { seq: 4, type_code: "OTHER", device_code: null, from_register: false, note: "เครื่องสแกน" },
+  ] };
+  assert.deepEqual(seedView(picked), { source: "request", rows: [
+    ["COM24", "จากที่ผู้แจ้งระบุ · คอมพิวเตอร์"], ["MNT53", "จากที่ผู้แจ้งระบุ · หน้าจอ"],
+    ["", "ผู้แจ้งเลือก เมาส์ แต่ไม่ได้ระบุรหัส"], ["", "ผู้แจ้งเลือก อื่นๆ (เครื่องสแกน) แต่ไม่ได้ระบุรหัส"],
+  ] });
+  // ฐานข้อมูลที่ยังไม่ส่ง hint ใด ๆ มา = ไม่พัง · แถวที่ได้ไม่มีฟิลด์เกินจากสี่ช่องของฟอร์ม + hint
+  assert.deepEqual(Object.keys(model.completionDeviceSeeds(picked).rows[0]).sort(), ["action_note", "device_code", "hint", "remark", "symptom_note"]);
+});
+
+test("a request with no ticked devices starts from its main machine: host_code of a new request, asset_code of an old one", () => {
+  assert.deepEqual(seedView({ asset_code: "COM24", host_code: "COM24", devices: [] }), { source: "request", rows: [["COM24", "จากที่ผู้แจ้งระบุ · เครื่องที่ผู้แจ้งเลือก"]] });
+  assert.deepEqual(seedView({ asset_code: " pc-001 ", host_code: null, devices: [] }), { source: "request", rows: [["PC-001", "จากที่ผู้แจ้งระบุ · รหัสเครื่องที่ผู้แจ้งกรอก"]] });
+  assert.deepEqual(seedView({ asset_code: "PC-001" }), { source: "request", rows: [["PC-001", "จากที่ผู้แจ้งระบุ · รหัสเครื่องที่ผู้แจ้งกรอก"]] }, "a response without the new keys");
+  assert.deepEqual(seedView({ asset_code: null, host_code: null, devices: [] }), { source: "", rows: [] }, "nothing to seed = the page keeps its one blank row");
+  assert.deepEqual(seedView(null), { source: "", rows: [] });
+  // ผู้แจ้งติ๊กแต่จอที่ไม่มีรหัส: ไม่เติมรหัสคอมที่ไม่ได้เสีย ได้แถวว่างของจอแทน
+  assert.deepEqual(seedView({ asset_code: "COM24", host_code: "COM24", devices: [{ seq: 1, type_code: "MONITOR", device_code: null, note: null }] }), { source: "request", rows: [["", "ผู้แจ้งเลือก หน้าจอ แต่ไม่ได้ระบุรหัส"]] });
+});
+
+test("after a rework the send form starts from the machines of the last delivery, and falls back to the request when that delivery listed none", () => {
+  const base = { asset_code: "PC-001", host_code: null, devices: [] };
+  const withReport = (devices) => ({ ...base, repair_report: { id: "r1", devices }, repair_reports: [{ id: "r1", devices }] });
+  assert.deepEqual(seedView(withReport([{ seq: 2, device_code: "MNT53" }, { seq: 1, device_code: "com24" }])), { source: "previous", rows: [["COM24", "จากการส่งงานครั้งก่อน"], ["MNT53", "จากการส่งงานครั้งก่อน"]] }, "the report view sorts by seq, then upper-cases");
+  assert.deepEqual(seedView(withReport([])), { source: "request", rows: [["PC-001", "จากที่ผู้แจ้งระบุ · รหัสเครื่องที่ผู้แจ้งกรอก"]] }, "a delivery without machines changes nothing");
+  assert.deepEqual(seedView({ ...base, repair_report: { id: "r1" } }), { source: "request", rows: [["PC-001", "จากที่ผู้แจ้งระบุ · รหัสเครื่องที่ผู้แจ้งกรอก"]] }, "an old report row without the devices key");
+});
+
+test("seeded rows never repeat a code and never exceed the machine limit", () => {
+  const many = { host_code: "COM1", devices: Array.from({ length: 14 }, (_, index) => ({ seq: index + 1, type_code: "MONITOR", device_code: `MNT${index + 1}`, note: null })) };
+  assert.equal(model.completionDeviceSeeds(many).rows.length, model.MAX_DEVICES);
+  assert.deepEqual(seedView({ devices: [{ seq: 1, type_code: "MONITOR", device_code: "mnt1" }, { seq: 2, type_code: "MONITOR", device_code: "MNT1" }] }).rows, [["MNT1", "จากที่ผู้แจ้งระบุ · หน้าจอ"]]);
+  // แถวที่เติมให้ผ่าน normalizeDevices ได้ทันที: แถวรหัสว่างที่ IT ไม่ได้กรอกถูกข้าม ไม่ทำให้ส่งงานไม่ผ่าน
+  const seeded = model.completionDeviceSeeds({ host_code: "COM1", devices: [{ seq: 1, type_code: "COMPUTER", device_code: "COM1" }, { seq: 2, type_code: "MOUSE", device_code: null }] });
+  const checked = model.normalizeDevices(seeded.rows);
+  assert.deepEqual(checked.errors, []);
+  assert.deepEqual(plain(checked.rows).map((row) => row.device_code), ["COM1", ""]);
+  assert.equal(checked.filled, 1);
+  assert.ok(!("hint" in checked.rows[0]), "the hint is never sent to the database");
+  assert.equal(model.completionSeedNote("request"), "เติมรหัสเครื่องให้จากที่ผู้แจ้งระบุตอนแจ้งซ่อมแล้ว · แก้ เพิ่ม หรือลบได้");
+  assert.equal(model.completionSeedNote("previous"), "เติมรหัสเครื่องให้จากการส่งงานครั้งก่อนแล้ว · แก้ เพิ่ม หรือลบได้");
+  assert.equal(model.completionSeedNote(""), "");
+});
+
+test("result files of the IT delivery: read per report, joined into the gallery list once, and tolerated when the database has no such key", () => {
+  const f0 = { id: "f0", file_name: "ก่อน.jpg", mime_type: "image/jpeg", size_bytes: 10, storage_path: "p/f0.jpg", bucket: "itrp-files" };
+  const f1 = { id: "f1", file_name: "หลัง.jpg", mime_type: "image/jpeg", size_bytes: 20, storage_path: "p/f1.jpg", bucket: "itrp-files" };
+  const detail = { attachments: [{ id: "a1" }], comments: [], repair_report: { id: "r2", attachments: [f1] }, repair_reports: [{ id: "r1", attachments: [f0] }, { id: "r2", attachments: [f1] }] };
+  assert.deepEqual(model.allFiles(detail).map((file) => file.id), ["a1", "f0", "f1"], "the latest report is in both keys but its file is listed once");
+  assert.deepEqual(model.reportFiles(detail.repair_report).map((file) => file.id), ["f1"]);
+  assert.deepEqual(model.reportFiles({ id: "r9" }), [], "an older database without the key");
+  assert.deepEqual(model.reportFiles(null), []);
+  assert.deepEqual(model.allFiles({ attachments: [], comments: [], repair_report: { id: "r9" }, repair_reports: [{ id: "r9" }] }), []);
+  assert.deepEqual(model.reportView(detail.repair_report).files.map((file) => file.id), ["f1"]);
+  assert.deepEqual(model.reportView({ id: "r9" }).files, []);
+});
+
+test("an upload that fails for a result file explains the 30 minute window that starts at delivery", () => {
+  const forbidden = { statusCode: "403", message: "new row violates row-level security policy" };
+  assert.match(model.describeUploadError(forbidden, { report: true }).message, /30 นาทีหลังส่งงาน.*ผู้แจ้งตอบรับ\/ขอแก้ไขงาน/);
+  assert.match(model.describeUploadError(forbidden).message, /30 นาที\) หรือมีผู้อนุมัติใบนี้แล้ว/, "the filing-time wording is unchanged");
+  assert.match(model.describeUploadError({ statusCode: "413", message: "too large" }, { report: true }).message, /20 MB/);
 });

@@ -65,7 +65,8 @@ function world({ role = ROLE_EMP, handlers = {}, draft = null, sandbox = false, 
     "#itrp-rework-card": () => host("#itrp-rework-card", { hidden: true }),
     "#itrp-ask-card": () => host("#itrp-ask-card", { hidden: true }),
     "#itrp-answer-card": () => host("#itrp-answer-card"),
-    "#itrp-complete-card": () => el({ hidden: true }),
+    "#itrp-complete-card": () => host("#itrp-complete-card", { hidden: true }),
+    "#itrp-complete-files-field": () => el({ hidden: true }),
     "#itrp-hist-devices": () => host("#itrp-hist-devices"),
     "#itrp-hist-panel": () => host("#itrp-hist-panel"),
     "#itrp-hist-forms": () => host("#itrp-hist-forms"),
@@ -278,7 +279,7 @@ const ROW = (id, status, extra = {}) => ({ id, doc_no: `IT01-26/${id}`, status, 
 /* ---------- ลงทะเบียนการ์ดและตัวเลขบนการ์ด ---------- */
 test("the module announces itself for the IT SUPPORT card with its own version", async () => {
   const w = world();
-  assert.equal(w.context.window.MNP_ITRP.version, "2.05");
+  assert.equal(w.context.window.MNP_ITRP.version, "2.06");
   assert.equal(w.context.window.MNP_OFFICE_CARDS.IT_COMPUTER_REPAIR, w.context.window.MNP_ITRP);
   assert.equal(typeof w.context.window.MNP_ITRP.loadCardSummary, "function");
   assert.equal(typeof w.context.window.MNP_ITRP.unsavedCount, "function");
@@ -2026,4 +2027,161 @@ test("home: only the lists the role allows are read, and a failing read rejects 
   const broken = world({ role: ROLE_EMP, handlers: { app_itrp_list_mine: () => { throw Object.assign(new Error("boom"), { code: "XX000" }); } } });
   const failed = await broken.context.window.MNP_OFFICE_HOME_RULES.collect(broken.context.window.MNP_OFFICE_HOME, { id: "x" });
   assert.deepEqual(JSON.parse(JSON.stringify(failed.failed)), [{ code: "IT_COMPUTER_REPAIR", label: "ใบแจ้งซ่อม IT" }]);
+});
+
+/* ---------- ส่งงาน: เติมรหัสเครื่อง + ไฟล์ผลงานของ IT ---------- */
+// ตัวตรวจว่าฐานข้อมูลมีฟังก์ชันแนบไฟล์ผลงานไหม (ใช้บันทึกการซ่อมที่ไม่มีอยู่จริง) = error 23514 แบบฟังก์ชันจริง · บันทึกจริง = คืน id ทะเบียน
+const ZERO_REPORT = "00000000-0000-0000-0000-000000000000";
+const reportFileHandler = ({ p_report_id }) => {
+  if (p_report_id === ZERO_REPORT) throw Object.assign(new Error("ไม่พบบันทึกการซ่อมนี้ในใบแจ้งซ่อม"), { code: "23514" });
+  return "att";
+};
+const IT_FILES = () => ({ role: ROLE_IT, handlers: { app_itrp_get_detail: IT_DETAIL, app_itrp_complete: () => "report-id", app_itrp_add_report_attachment: reportFileHandler } });
+const fileOf = (name, type = "image/jpeg") => new File(["x"], name, { type });
+const field = (w) => w.context.document.querySelector("#itrp-complete-files-field");
+const picker = (w) => w.context.document.querySelector("#itrp-complete-files");
+
+test("the result-file picker appears when the form opens only if the database has the registration function (a merge before apply must not break sending)", async () => {
+  const supported = world(IT_FILES());
+  await supported.open(`view=order&id=${ID}`);
+  assert.equal(field(supported).hidden, true, "hidden until the check answers");
+  assert.ok(!supported.names().includes("app_itrp_add_report_attachment"), "nothing is probed before the form opens");
+  await supported.click("complete");
+  assert.equal(field(supported).hidden, false);
+  const probe = supported.last("app_itrp_add_report_attachment").args;
+  assert.equal(probe.p_report_id, ZERO_REPORT, "the probe points at a report that cannot exist, so nothing is written");
+  assert.equal(supported.calls.rpc.filter((call) => call.name === "app_itrp_add_report_attachment").length, 1);
+  const old = world({ role: ROLE_IT, handlers: { app_itrp_get_detail: IT_DETAIL, app_itrp_complete: () => "report-id" } });
+  await old.open(`view=order&id=${ID}`);
+  await old.click("complete");
+  assert.equal(field(old).hidden, true, "no function on the database = no picker, silently");
+  assert.equal(old.calls.toasts.length, 0);
+});
+
+test("sending work with result files completes first, then uploads and registers each file on the new report", async () => {
+  const w = world(IT_FILES());
+  await w.open(`view=order&id=${ID}`);
+  await w.click("complete");
+  fillComplete(w);
+  picker(w).files = [fileOf("หลังซ่อม.jpg"), fileOf("ใบตรวจ.pdf", "application/pdf")];
+  assert.equal(w.context.window.MNP_ITRP.unsavedCount(), 1, "the typed form counts as unsaved");
+  await w.submit("#itrp-complete-form");
+  const names = w.names().filter((name) => name === "app_itrp_complete" || name === "app_itrp_add_report_attachment");
+  assert.deepEqual(names, ["app_itrp_add_report_attachment", "app_itrp_complete", "app_itrp_add_report_attachment", "app_itrp_add_report_attachment"], "probe, delivery, then one registration per file");
+  assert.deepEqual(w.calls.uploads.map((upload) => [upload.bucket, upload.name, upload.type]), [["itrp-files", "หลังซ่อม.jpg", "image/jpeg"], ["itrp-files", "ใบตรวจ.pdf", "application/pdf"]]);
+  assert.ok(w.calls.uploads.every((upload) => upload.options.upsert === false && upload.path.startsWith(`${ID}/`)));
+  const registered = w.calls.rpc.filter((call) => call.name === "app_itrp_add_report_attachment").slice(1);
+  assert.ok(registered.every((call) => call.args.p_request_id === ID && call.args.p_report_id === "report-id"), "files are tied to the report that complete just created");
+  assert.deepEqual(registered.map((call) => call.args.p_mime_type), ["image/jpeg", "application/pdf"]);
+  assert.ok(w.calls.toasts.some((toast) => toast.message === "ส่งกลับให้ สมหญิง ผู้แจ้ง ตรวจและยืนยันแล้ว"));
+  assert.ok(w.calls.toasts.some((toast) => toast.message === "แนบไฟล์ครบ 2 ไฟล์"));
+  assert.equal(w.calls.renderRoutes, 1, "the request is reloaded once everything is attached");
+});
+
+test("a test-mode delivery uploads result files to the test bucket", async () => {
+  const w = world({ ...IT_FILES(), role: { ...ROLE_IT, is_test: true }, sandbox: true });
+  await w.open(`view=order&id=${ID}`);
+  await w.click("complete");
+  fillComplete(w);
+  picker(w).files = [fileOf("t.jpg")];
+  await w.submit("#itrp-complete-form");
+  assert.deepEqual(w.calls.uploads.map((upload) => upload.bucket), ["itrp-test-files"]);
+});
+
+test("without the picker (hidden or no files chosen) the delivery is exactly what it was before", async () => {
+  const none = world(IT_FILES());
+  await none.open(`view=order&id=${ID}`);
+  await none.click("complete");
+  fillComplete(none);
+  await none.submit("#itrp-complete-form");
+  assert.equal(none.calls.uploads.length, 0);
+  assert.equal(none.calls.rpc.filter((call) => call.name === "app_itrp_add_report_attachment").length, 1, "only the probe");
+  assert.equal(none.calls.renderRoutes, 1);
+  // ช่องยังซ่อน (ฐานข้อมูลยังไม่มีฟังก์ชัน) แต่มีไฟล์ค้างในช่อง = ไม่เอาไปอัปโหลด และส่งงานได้ตามปกติ
+  const old = world({ role: ROLE_IT, handlers: { app_itrp_get_detail: IT_DETAIL, app_itrp_complete: () => "report-id" } });
+  await old.open(`view=order&id=${ID}`);
+  await old.click("complete");
+  fillComplete(old);
+  picker(old).files = [fileOf("x.jpg")];
+  await old.submit("#itrp-complete-form");
+  assert.equal(old.calls.uploads.length, 0);
+  assert.equal(old.last("app_itrp_complete").args.p_request_id, ID);
+  assert.equal(old.calls.renderRoutes, 1);
+});
+
+test("bad files stop the delivery before anything is sent (no half-finished request)", async () => {
+  const w = world(IT_FILES());
+  await w.open(`view=order&id=${ID}`);
+  await w.click("complete");
+  fillComplete(w);
+  picker(w).files = Array.from({ length: 11 }, (_, index) => fileOf(`f${index}.jpg`));
+  await w.submit("#itrp-complete-form");
+  assert.match(w.elements["#itrp-complete-message"].innerHTML, /ไม่เกิน 10 ไฟล์/);
+  assert.ok(!w.names().includes("app_itrp_complete"));
+  assert.equal(w.calls.confirms.length, 0);
+  picker(w).files = [fileOf("a.jpg")];
+  picker(w).validationMessage = "converting";
+  await w.submit("#itrp-complete-form");
+  assert.match(w.elements["#itrp-complete-message"].innerHTML, /กำลังเตรียมไฟล์/);
+  assert.ok(!w.names().includes("app_itrp_complete"));
+});
+
+test("a database error on the delivery uploads nothing and keeps the form", async () => {
+  const w = world(IT_FILES());
+  await w.open(`view=order&id=${ID}`);
+  await w.click("complete");
+  fillComplete(w);
+  picker(w).files = [fileOf("a.jpg")];
+  w.rpcFail.set("app_itrp_complete", Object.assign(new Error("ส่งงานไม่ได้ ต้องรอผู้จัดการแผนกอนุมัติก่อน"), { code: "23514" }));
+  await w.submit("#itrp-complete-form");
+  assert.equal(w.calls.uploads.length, 0);
+  assert.match(w.elements["#itrp-complete-message"].innerHTML, /ต้องรอผู้จัดการแผนกอนุมัติก่อน/);
+  assert.equal(w.calls.renderRoutes, 0);
+});
+
+test("a result file that fails to upload leaves the delivered request alone, shows the retry panel, and the retry finishes the job", async () => {
+  const w = world(IT_FILES());
+  await w.open(`view=order&id=${ID}`);
+  await w.click("complete");
+  fillComplete(w);
+  let failing = true;
+  w.fail.upload = () => (failing ? Object.assign(new Error("Failed to fetch"), { statusCode: "" }) : null);
+  picker(w).files = [fileOf("a.jpg")];
+  await w.submit("#itrp-complete-form");
+  assert.equal(w.calls.rpc.filter((call) => call.name === "app_itrp_complete").length, 1, "the delivery itself is done");
+  assert.match(w.screen, /แนบไม่สำเร็จ 1 จาก 1 ไฟล์/);
+  assert.match(w.screen, /ส่งงานเรียบร้อยแล้ว/);
+  assert.equal(w.calls.renderRoutes, 0, "the page waits for the IT admin instead of reloading over the retry panel");
+  assert.equal(w.context.window.MNP_ITRP.unsavedCount(), 1, "the unattached file counts as unsaved");
+  failing = false;
+  await w.elements["#itrp-upload-retry"].listeners.click[0]();
+  await flush();
+  assert.equal(w.calls.rpc.filter((call) => call.name === "app_itrp_complete").length, 1, "a retry never delivers again");
+  assert.equal(w.calls.rpc.filter((call) => call.name === "app_itrp_add_report_attachment").length, 2, "probe + the one registration");
+  assert.equal(w.calls.renderRoutes, 1);
+  assert.equal(w.context.window.MNP_ITRP.unsavedCount(), 0);
+});
+
+test("a registration refused by the database (window over, receipt confirmed) is explained with the report wording", async () => {
+  const w = world({ role: ROLE_IT, handlers: { ...IT_FILES().handlers, app_itrp_add_report_attachment: ({ p_report_id }) => {
+    if (p_report_id === ZERO_REPORT) throw Object.assign(new Error("ไม่พบบันทึกการซ่อมนี้ในใบแจ้งซ่อม"), { code: "23514" });
+    throw Object.assign(new Error("หมดเวลาแนบไฟล์แล้ว (แนบได้ภายใน 30 นาทีหลังส่งงาน)"), { code: "23514" });
+  } } });
+  await w.open(`view=order&id=${ID}`);
+  await w.click("complete");
+  fillComplete(w);
+  picker(w).files = [fileOf("a.jpg")];
+  await w.submit("#itrp-complete-form");
+  assert.match(w.screen, /หมดเวลาแนบไฟล์แล้ว \(แนบได้ภายใน 30 นาทีหลังส่งงาน\)/);
+  assert.match(w.screen, /แนบไม่สำเร็จ 1 จาก 1 ไฟล์/);
+});
+
+test("the result files of a delivered request reach the shared gallery so the requester can open them", async () => {
+  const report = { id: "r1", completed_at: "t", completed_by_full_name: "ช่าง", cause: "ก", cause_kind: "usage", repair_method: "internal", repair_action: "ข", parts: [], devices: [],
+    attachments: [{ id: "f1", storage_path: `${ID}/f1.jpg`, bucket: "itrp-files", file_name: "หลังซ่อม.jpg", mime_type: "image/jpeg", size_bytes: 10, created_at: "t" }] };
+  const w = world({ handlers: { app_itrp_get_detail: () => DETAIL({ status: "it_closed", repair_report: report, repair_reports: [report], allowed_actions: ["receive", "request_rework"] }) } });
+  await w.open(`view=order&id=${ID}`);
+  assert.match(w.html, /id="itrp-result-files-title">ผลงานจาก IT/);
+  assert.match(w.html, /id="attachment-gallery"/);
+  assert.deepEqual(w.calls.hydrated.map((call) => [call.bucket, call.files.map((file) => file.id)]), [["itrp-files", ["f1"]]]);
 });

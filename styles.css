@@ -3556,6 +3556,10 @@ table.bom-tree td.right { white-space: nowrap; }
 .itrp-device-note .textarea { font-weight: 400; }
 .itrp-no-device { margin: 6px 0 12px; }
 .itrp-devices-help { display: block; margin-top: 2px; color: var(--muted, inherit); }
+/* ข้อความบอกที่มาของแถวที่เติมให้จากที่ผู้แจ้งระบุ (itrp 2.06) + การ์ดผลงานจาก IT */
+.itrp-devices-seeded { display: block; margin-top: 2px; color: var(--primary-ink, inherit); font-weight: 700; }
+.itrp-device-hint { display: block; margin: 0 0 6px; color: var(--muted, inherit); font-size: var(--text-caption); }
+.itrp-result-files .attachment-grid { margin-top: 8px; }
 .itrp-subhead { margin: 16px 0 8px; font-size: var(--text-ui); }
 @media (max-width: 719px) {
   .itrp-device-main { grid-template-columns: 2em minmax(0, 1fr) auto; }
