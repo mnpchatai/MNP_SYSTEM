@@ -469,7 +469,7 @@
         try {
           const data = await rpc("app_itar_form_context", { p_request_type: ui.values.type, p_subject: model.subjectParams(ui.values, role) });
           if (!stillHere()) return;
-          ui.ctx = model.normalizeContext(data);
+          ui.ctx = model.withTypedNames(model.normalizeContext(data), ui.values);
           ui.choices = model.initialChoices(ui.ctx);
           ui.reason = "";
           drawRights();
@@ -609,7 +609,7 @@
           if (model.isStaleRights(error)) {
             const info = failure(error, { write: true });
             try {
-              const fresh = model.normalizeContext(await rpc("app_itar_form_context", { p_request_type: ui.values.type, p_subject: model.subjectParams(ui.values, role) }));
+              const fresh = model.withTypedNames(model.normalizeContext(await rpc("app_itar_form_context", { p_request_type: ui.values.type, p_subject: model.subjectParams(ui.values, role) })), ui.values);
               if (!stillHere()) return;
               ui.choices = model.carryChoices(ui.ctx, ui.choices, fresh);
               ui.ctx = fresh;

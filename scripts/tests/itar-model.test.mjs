@@ -574,3 +574,15 @@ test("name parts: trimmed and squeezed, the English ones limited to letters, spa
   assert.equal(model.nameProblem({ first_th: "ก", last_th: "ข", first_en: "A", last_en: "B_C" })?.field, "last_en");
   assert.equal(model.MAX_NAME_PART, 80);
 });
+
+test("a new request shows the names the requester typed on step two (not the account name); other types are untouched", () => {
+  const values = { first_th: " สมชาย ", last_th: "ใจดี", first_en: "Somchai", last_en: "Jaidee" };
+  const ctx = { type: "new", subject: { employee_id: "e1", name_th: "ชื่อในบัญชี", department_name: "บัญชี" } };
+  const typed = model.withTypedNames(ctx, values);
+  assert.equal(typed.subject.name_th, "สมชาย ใจดี");
+  assert.equal(typed.subject.name_en, "Somchai Jaidee");
+  assert.equal(typed.subject.department_name, "บัญชี", "the rest of the subject is kept");
+  assert.equal(ctx.subject.name_th, "ชื่อในบัญชี", "the original is not mutated");
+  const change = { type: "change", subject: { name_th: "x" } };
+  assert.equal(model.withTypedNames(change, values), change);
+});

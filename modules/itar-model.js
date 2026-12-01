@@ -439,6 +439,12 @@
     }
     return null;
   }
+  // ใบขอใหม่: ชื่อที่ผู้ยื่นพิมพ์เป็นต้นทางของชื่อในใบ (ฐานข้อมูลเก็บตามนี้) จึงให้ฟอร์มช่วงที่ 2 แสดงชื่อนี้ แม้ผู้รับสิทธิ์มีบัญชีพนักงานชื่ออื่น
+  function withTypedNames(ctx, values) {
+    if (ctx?.type !== "new") return ctx;
+    const parts = namePartsOf(values);
+    return { ...ctx, subject: { ...ctx.subject, name_th: [parts.first_th, parts.last_th].filter(Boolean).join(" "), name_en: [parts.first_en, parts.last_en].filter(Boolean).join(" ") } };
+  }
   // ตรวจส่วนเลือกผู้รับสิทธิ์ก่อนโหลดฟอร์ม · values = { type, mode, pick, name_th, name_en, department_id, division } → ข้อความผิดข้อแรก หรือ ""
   function subjectProblem(values, role) {
     const type = values?.type;
@@ -1242,7 +1248,7 @@
   }
 
   const api = {
-    myRightsView, canPrint, REGISTER_CATALOG_URL, isTabView, NAME_PART_FIELDS, NAME_PART_LABELS, MAX_NAME_PART, requestTypesFor, namePartsOf, nameProblem, AUTH_ID_RULE_HINT, suggestedAuthId,
+    myRightsView, canPrint, REGISTER_CATALOG_URL, isTabView, withTypedNames, NAME_PART_FIELDS, NAME_PART_LABELS, MAX_NAME_PART, requestTypesFor, namePartsOf, nameProblem, AUTH_ID_RULE_HINT, suggestedAuthId,
     MODULE_VERSION, VERSION_DATE, IN_DEVELOPMENT, YEAR_OFFSET,
     MAX_REQUEST_REASON, MAX_REASON, MAX_REASON_ON_BEHALF, MAX_INFO_BODY, MAX_NOTE, MAX_ITEMS, MAX_NAME, MAX_EMAIL, MAX_FILES, MAX_FILE_BYTES,
     REQUEST_TYPES, DIVISIONS, LEVELS, LEVEL_HELP, EMAIL_KINDS, STATUS_LABELS, EVENT_LABELS, ACTION_BUTTONS, ACTION_ORDER, IT_GROUPS, INFO_STAGE_LABELS, CANCEL_ON_BEHALF,
