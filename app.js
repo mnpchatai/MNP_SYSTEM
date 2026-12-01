@@ -6100,7 +6100,7 @@ function bindHolidayForms(params) {
 
 async function renderAdmin(params) {
   if (state.employee.role?.code !== "admin") return renderNotFound("หน้านี้สำหรับผู้ดูแลระบบเท่านั้น");
-  const tab = ["accounts", "credentials", "modules", "holidays", "sandbox"].includes(params.get("tab")) ? params.get("tab") : "requests";
+  const tab = ["accounts", "credentials", "modules", "holidays", "departments", "sandbox"].includes(params.get("tab")) ? params.get("tab") : "requests";
   state.adminTab = tab;
   loadingShell("admin", "ผู้ดูแลระบบ");
 
@@ -6257,11 +6257,13 @@ async function renderAdmin(params) {
       <a class="filter${tab === "credentials" ? " active" : ""}" href="#/admin?tab=credentials">คลัง ID/รหัสผ่าน</a>
       <a class="filter${tab === "modules" ? " active" : ""}" href="#/admin?tab=modules">สิทธิ์อนุมัติตามโมดูล</a>
       <a class="filter${tab === "holidays" ? " active" : ""}" href="#/admin?tab=holidays">วันหยุดบริษัท</a>
+      ${window.MNP_ADMIN_DEPARTMENTS && !window.MNP_ADMIN_DEPARTMENTS.isUnavailable() ? `<a class="filter${tab === "departments" ? " active" : ""}" href="#/admin?tab=departments">แผนก</a>` : ""}
       <a class="filter${tab === "sandbox" ? " active" : ""}" href="#/admin?tab=sandbox">ทดสอบระบบ</a>
     </div>
     ${tab === "requests" ? `<div class="stack">${requestCards}</div>` : ""}
     ${tab === "holidays" ? holidaysSectionHtml(holidays) : ""}
     ${tab === "sandbox" ? sandboxSectionHtml() : ""}
+    ${tab === "departments" ? `<div id="admin-departments"></div>` : ""}
     ${tab === "accounts" ? `<div class="stack">${accountCards}</div>` : ""}
     ${tab === "modules" ? `
       <section class="card">
@@ -6339,6 +6341,10 @@ async function renderAdmin(params) {
   renderEmailDispatchStatus();
   bindHolidayForms(params);
   bindSandboxPanel();
+  // แท็บแผนก (modules/admin-departments.js): เปลี่ยนแผนกแล้วล้างรายการแผนกที่หน้าลงทะเบียนจำไว้ (state.directory)
+  window.MNP_ADMIN_DEPARTMENTS?.mount(document.querySelector("#admin-departments"), {
+    sb, showToast, confirmDialog, friendlyError, onChanged: () => { state.directory = null; },
+  });
 
   document.querySelectorAll("[data-module-toggle]").forEach((checkbox) => checkbox.addEventListener("change", async () => {
     const employeeId = checkbox.dataset.employee;
