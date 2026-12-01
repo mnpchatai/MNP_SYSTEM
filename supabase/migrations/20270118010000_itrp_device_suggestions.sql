@@ -8,7 +8,8 @@
 --   public.app_itrp_device_suggestions() -> (code, label, source)
 --     รวม 3 แหล่ง (รหัสซ้ำเหลือแถวเดียว เลือกแหล่งที่ label ละเอียดกว่าก่อน):
 --       itas    = ทะเบียนอุปกรณ์เต็ม itas_assets ที่ยังไม่ยกเลิกใช้งาน · code = รหัสอุปกรณ์ (device_code) หรือถ้าไม่มีใช้เลขทะเบียน (reg_no)
---                 label = ชนิด (ตัดส่วนอังกฤษในวงเล็บ) · ชื่อ · รุ่น
+--                 label = ชนิด (ตัดส่วนอังกฤษในวงเล็บ) · ชื่อ · รุ่น · ถ้าแถวนี้ไม่มีทั้งชื่อและรุ่น (เช่น เครื่องคอมในทะเบียนเต็มส่วนใหญ่)
+--                 และรหัสเดียวกันอยู่ในทะเบียนอย่างย่อด้วย จะต่อชื่อ CPU ของทะเบียนอย่างย่อท้ายป้าย
 --       itrp    = ทะเบียนเครื่องอย่างย่อ itrp_devices ที่ยังไม่ยกเลิกใช้งาน · label = ชนิด · ชื่อ CPU
 --       history = รหัสที่มีประวัติการซ่อมแต่ไม่อยู่ในทะเบียนใดเลย (ทั้งสองทะเบียน ไม่ว่าสถานะใด) · label = "มีประวัติการซ่อม"
 --     โหมดจริง/ทดสอบแยกตามผู้เรียก (is_test) · เรียงตามรหัส · ไม่เกิน 3,000 แถว
@@ -63,6 +64,7 @@ begin
              nullif(btrim(split_part(t.name, ' (', 1)), ''),
              nullif(btrim(a.name), ''),
              case when a.model is distinct from a.name then nullif(btrim(a.model), '') end), 120) as l,
+           (nullif(btrim(a.name), '') is not null or nullif(btrim(a.model), '') is not null) as has_detail,
            row_number() over (partition by coalesce(a.device_code, a.reg_no) order by (a.device_code is not null) desc, a.id) as rn
     from public.itas_assets a
     join public.itas_types t on t.is_test = a.is_test and t.code = a.type_code
@@ -72,6 +74,7 @@ begin
   ),
   itrp_rows as (
     select d.code as c,
+           nullif(btrim(d.cpu_name), '') as cpu,
            left(concat_ws(' · ',
              case d.kind when 'computer' then 'คอมพิวเตอร์' when 'laptop' then 'โน้ตบุ๊ก' when 'monitor' then 'จอภาพ'
                          when 'printer' then 'เครื่องพิมพ์' when 'ups' then 'เครื่องสำรองไฟ' else 'อื่นๆ' end,
@@ -88,7 +91,12 @@ begin
                       where a.is_test = v_actor.is_test and (a.device_code = h.h_device_code or a.reg_no = h.h_device_code))
   ),
   merged as (
-    select i.c, i.l, 'itas'::text as s, 1 as prio from itas_rows i where i.rn = 1
+    -- ทะเบียนเต็มที่ไม่มีชื่อ/รุ่น แต่ทะเบียนอย่างย่อมีชื่อ CPU ของรหัสเดียวกัน → ต่อ CPU ท้ายป้าย (แหล่งยังเป็น itas)
+    select i.c,
+           case when i.has_detail or r.cpu is null then i.l else left(concat_ws(' · ', i.l, r.cpu), 120) end as l,
+           'itas'::text as s, 1 as prio
+    from itas_rows i left join itrp_rows r on r.c = i.c
+    where i.rn = 1
     union all
     select r.c, r.l, 'itrp'::text, 2 from itrp_rows r
     union all

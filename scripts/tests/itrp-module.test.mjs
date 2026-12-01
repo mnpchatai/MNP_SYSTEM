@@ -1372,6 +1372,16 @@ test("opening the back-dating form fills its code datalist with the full suggest
   assert.match(w.hosts["#itrp-hist-code-list"], /<option value="AP2026001" label="AP2026001 · อุปกรณ์เครือข่าย · AP ชั้น 2">/, "a device that is not in the short register is offered too");
 });
 
+test("the back-dating form reads the suggestions once per history tab however often it is opened", async () => {
+  const w = world({ role: ROLE_IT, handlers: historyHandlers({ app_itrp_device_suggestions: () => SUGGESTIONS }) });
+  await w.open("view=history&code=COM05");
+  w.context.document.querySelector("#itrp-hist-add-entry").listeners.click[0]();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  w.context.document.querySelector("#itrp-hist-add-entry").listeners.click[0]();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(w.names().filter((name) => name === "app_itrp_device_suggestions").length, 1, "opened twice, read once");
+});
+
 test("the IT admin back-dates a paper entry: validated on the page, then app_itrp_history_add with all eight fields, then the list and the machine reload", async () => {
   const added = [];
   const w = world({ role: ROLE_IT, handlers: historyHandlers({ app_itrp_history_add: (args) => { added.push(args); return 99; } }) });

@@ -8,7 +8,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(38);
+select plan(42);
 
 -- ตัวช่วย (ชั่วคราว): claims ของผู้ใช้ทดสอบเลขที่ n
 create function pg_temp.sub(n integer) returns text language sql as $$
@@ -70,8 +70,17 @@ select pg_temp.mk('NETWORK', '{"reg_no": "sg-ap2026001", "name": "AP ชั้�
 select pg_temp.mk('MONITOR', '{"device_code": "sg-mnt1", "reg_no": "sg-mnt-reg1", "name": "จอ 1", "model": "จอ 1"}'::jsonb);
 select pg_temp.mk('PRINTER', '{"device_code": "sg-prt1"}'::jsonb);
 select pg_temp.mk('MOUSE', '{"reg_no": "sg-regonly", "name": "เมาส์มีแต่เลขทะเบียน"}'::jsonb);
+-- คอมในทะเบียนเต็มที่ไม่มีชื่อ/รุ่น (เหมือนข้อมูลจริงส่วนใหญ่): SG-COM3 มี CPU ในทะเบียนย่อ → ต่อ CPU ท้ายป้าย · SG-COM4 ไม่มีในทะเบียนย่อ → ป้ายเป็นชนิดอย่างเดียว
+select pg_temp.mk('COMPUTER', '{"device_code": "sg-com3"}'::jsonb);
+select pg_temp.mk('COMPUTER', '{"device_code": "sg-com4"}'::jsonb);
+-- SG-COM5: ทะเบียนเต็มไม่มีชื่อ/รุ่น แต่ทะเบียนย่อไม่มี CPU → ไม่ต่อ · SG-COM6: ทะเบียนเต็มมีชื่อ ทะเบียนย่อมี CPU → ไม่ต่อ (ป้ายละเอียดอยู่แล้ว)
+select pg_temp.mk('COMPUTER', '{"device_code": "sg-com5"}'::jsonb);
+select pg_temp.mk('COMPUTER', '{"device_code": "sg-com6", "name": "คอมมีชื่อ"}'::jsonb);
 -- ทะเบียนอย่างย่อ itrp_devices: SG-COM1 ซ้ำกับทะเบียนเต็ม (ทะเบียนเต็มต้องชนะ), SG-LEG1 มีแต่ในทะเบียนย่อ, SG-OLDL เลิกใช้
 select public.app_itrp_save_device('SG-COM1', 'computer', 'ผู้ใช้เครื่องลับ1', 'แผนกลับ1', 'Intel Core i5', '12400', '2023-02-01', 'AS-SECRET-1', 'active', 'หมายเหตุลับ');
+select public.app_itrp_save_device('SG-COM3', 'computer', 'ผู้ใช้เครื่องลับ3', null, 'Intel Core i3', null, null, null, 'active', null);
+select public.app_itrp_save_device('SG-COM5', 'computer', null, null, null, null, null, null, 'active', null);
+select public.app_itrp_save_device('SG-COM6', 'computer', null, null, 'Intel Core i9', null, null, null, 'active', null);
 select public.app_itrp_save_device('SG-LEG1', 'printer', 'ผู้ใช้เครื่องลับ2', 'แผนกลับ2', 'Intel Core i7', null, null, null, 'active', null);
 select public.app_itrp_save_device('SG-LEG2', 'other', null, null, null, null, null, null, 'active', null);
 select public.app_itrp_save_device('SG-OLDL', 'computer', null, null, null, null, null, null, 'retired', null);
@@ -105,6 +114,10 @@ select throws_ok($$ select * from public.app_itrp_device_suggestions() $$, '4250
 -- 4. เนื้อหา (ผู้ดูแลงาน IT) ------------------------------------------------
 select set_config('request.jwt.claims', pg_temp.sub(3), true);
 select is(pg_temp.sg('SG-COM1'), 'SG-COM1=คอมพิวเตอร์ · คอมทดสอบ 1 · ModelX|itas', 'a code in both registers shows once, with the full register label (type, name, model) and source itas');
+select is(pg_temp.sg('SG-COM3'), 'SG-COM3=คอมพิวเตอร์ · Intel Core i3|itas', 'a full-register computer with no name or model gets the CPU name of the short register on its label');
+select is(pg_temp.sg('SG-COM4'), 'SG-COM4=คอมพิวเตอร์|itas', 'with no short-register row the label is just the type');
+select is(pg_temp.sg('SG-COM5'), 'SG-COM5=คอมพิวเตอร์|itas', 'a short-register row without a CPU name adds nothing');
+select is(pg_temp.sg('SG-COM6'), 'SG-COM6=คอมพิวเตอร์ · คอมมีชื่อ|itas', 'a label that already has a name is not extended with the CPU');
 select is(pg_temp.sg('SG-AP2026001'), 'SG-AP2026001=อุปกรณ์เครือข่าย · AP ชั้น 2 · AP-X|itas', 'a network device with only a register number is offered by that number');
 select is(pg_temp.sg('SG-MNT1'), 'SG-MNT1=จอภาพ · จอ 1|itas', 'the device code is used when both codes exist, and an identical model is not repeated');
 select is(pg_temp.sg('SG-MNT-REG1'), '-', 'the register number of a device that has a device code is not offered separately');
@@ -117,7 +130,7 @@ select is(pg_temp.sg('SG-OLDL'), '-', 'a retired short-register device is not of
 select is(pg_temp.sg('SG-HIST1'), 'SG-HIST1=มีประวัติการซ่อม|history', 'a code that only has repair history is offered once, labelled as such');
 select is((select count(*)::int from public.app_itrp_device_suggestions() s where s.code = 'SG-HIST1'), 1, 'two history rows of one code give one suggestion');
 select is((select count(*)::int from (select s.code from public.app_itrp_device_suggestions() s group by s.code having count(*) > 1) d), 0, 'no code appears twice');
-select is(pg_temp.sgo('SG-'), 'SG-AP2026001,SG-COM1,SG-HIST1,SG-LEG1,SG-LEG2,SG-MNT1,SG-PRT1,SG-REGONLY', 'the list is ordered by code');
+select is(pg_temp.sgo('SG-'), 'SG-AP2026001,SG-COM1,SG-COM3,SG-COM4,SG-COM5,SG-COM6,SG-HIST1,SG-LEG1,SG-LEG2,SG-MNT1,SG-PRT1,SG-REGONLY', 'the list is ordered by code');
 select ok(position('SERIAL-SECRET-9' in (select string_agg(s::text, '') from public.app_itrp_device_suggestions() s)) = 0
       and position('AUTHNAME-SECRET' in (select string_agg(s::text, '') from public.app_itrp_device_suggestions() s)) = 0
       and position('ห้องลับ' in (select string_agg(s::text, '') from public.app_itrp_device_suggestions() s)) = 0
@@ -130,7 +143,7 @@ select ok(position('สมชาย ลับสุดยอด' in (select stri
 select ok((select bool_and(s.code = upper(s.code) and char_length(s.label) between 1 and 120 and s.source in ('itas', 'itrp', 'history')) from public.app_itrp_device_suggestions() s), 'every row has an upper-case code, a short label and a known source');
 select is((select string_agg(distinct s.source, ',' order by s.source) from public.app_itrp_device_suggestions() s where s.code like 'SG-%'), 'history,itas,itrp', 'all three sources are present');
 select set_config('request.jwt.claims', pg_temp.sub(4), true);
-select is(pg_temp.sgo('SG-'), 'SG-AP2026001,SG-COM1,SG-HIST1,SG-LEG1,SG-LEG2,SG-MNT1,SG-PRT1,SG-REGONLY', 'the IT approver sees the same list');
+select is(pg_temp.sgo('SG-'), 'SG-AP2026001,SG-COM1,SG-COM3,SG-COM4,SG-COM5,SG-COM6,SG-HIST1,SG-LEG1,SG-LEG2,SG-MNT1,SG-PRT1,SG-REGONLY', 'the IT approver sees the same list');
 
 -- 5. โหมดทดสอบ: ผู้ใช้ persona เห็นเฉพาะข้อมูลโหมดทดสอบ ---------------------------
 reset role;

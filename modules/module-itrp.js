@@ -1213,6 +1213,7 @@
     const steps = window.MNP_FORM_STEPS;
     const stillHere = () => version === pageVersion && location.hash === pageHash;
     let devices = main.devices;
+    let suggestionsPromise = null; // รายการแนะนำรหัสของแท็บนี้ โหลดครั้งเดียวต่อการเปิดแท็บ (เปิดฟอร์มกี่ครั้งก็ไม่ยิงซ้ำ) · บันทึกเครื่อง/ประวัติแล้วล้างเพื่อโหลดใหม่
     let selectedCode = main.selected?.code ?? "";
     let panelData = main.selected?.data ?? null; // ผลล่าสุดของ app_itrp_device_history (ใช้ค่าตั้งต้นของฟอร์มแก้ข้อมูลเครื่อง/แก้รายการ)
     let loadSeq = 0; // ลำดับการเลือกเครื่อง: กดเร็วหลายเครื่อง คำตอบที่มาช้ากว่าห้ามวาดทับเครื่องที่เลือกทีหลัง
@@ -1253,6 +1254,7 @@
     }
     // หลังบันทึกใด ๆ: โหลดรายการเครื่อง (จำนวนรายการซ่อม/เครื่องใหม่) และประวัติของเครื่องที่เลือกใหม่
     async function refresh() {
+      suggestionsPromise = null;
       try {
         const list = await rpc("app_itrp_list_devices", {});
         if (!stillHere()) return;
@@ -1311,7 +1313,7 @@
     function renderHistoryForm({ mode, entryId = null, values }) {
       showForm(historyPages.historyFormCard({ mode, values, deviceOptions: devices }));
       // รายการแนะนำรหัสแบบเต็ม (รวมทะเบียนอุปกรณ์ทั้งหมด) ตามมาทีหลัง ไม่หน่วงการเปิดฟอร์ม · ฟอร์มปิดไปแล้ว/ออกจากหน้าแล้ว = ไม่เขียนทับ
-      loadDeviceSuggestions().then((suggestions) => {
+      (suggestionsPromise ??= loadDeviceSuggestions()).then((suggestions) => {
         const list = document.querySelector("#itrp-hist-code-list");
         if (suggestions && list && list.isConnected !== false && stillHere()) list.innerHTML = pages.codeOptions(suggestions);
       });
