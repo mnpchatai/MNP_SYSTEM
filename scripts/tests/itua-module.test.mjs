@@ -148,10 +148,11 @@ async function world({ allowed = true, accessStatus = "allowed", isTest = false,
   };
   const change = (id, value) => host.listeners.change[0]({ target: { id, value } });
   const typeSearch = (value) => host.listeners.input[0]({ target: { id: "itua-search", value } });
+  const typeEmployee = (value) => host.listeners.input[0]({ target: { id: "itua-emp-search", value } });
   const submit = async (formId) => { await host.listeners.submit[0]({ target: forms.get(formId), preventDefault() {} }); await tick(); };
   // ค่าที่โมดูลส่งมาสร้างในโลกของ vm (prototype คนละชุด) จึงแปลงผ่าน JSON ก่อนเทียบ
   const rpcCalls = (name) => calls.rpc.filter((call) => call.name === name).map((call) => (call.args === undefined ? undefined : JSON.parse(JSON.stringify(call.args))));
-  return { context, itua, calls, hosts, forms, db, open, click, clickRow, change, typeSearch, submit, rpcCalls, html: () => painted, byId, setHash: (value) => { hash = value; }, signOut: () => authListener?.("SIGNED_OUT"), sheets };
+  return { context, itua, calls, hosts, forms, db, open, click, clickRow, change, typeSearch, typeEmployee, submit, rpcCalls, html: () => painted, byId, setHash: (value) => { hash = value; }, signOut: () => authListener?.("SIGNED_OUT"), sheets };
 }
 const setValue = (form, name, value) => { form.elements[name].value = value; };
 
@@ -183,9 +184,9 @@ test("an unknown route is not found; the module announces its card and its API i
   await app.open("module=access&view=nope");
   assert.equal(app.calls.notFound, 1);
   assert.deepEqual(app.calls.rpc, []);
-  assert.deepEqual({ ...app.context.window.MNP_OFFICE_CARDS.IT_USER_ACCESS }, { version: "1.01", inDevelopment: true });
+  assert.deepEqual({ ...app.context.window.MNP_OFFICE_CARDS.IT_USER_ACCESS }, { version: "1.02", inDevelopment: true });
   assert.equal(Object.isFrozen(app.itua), true);
-  assert.equal(app.itua.version, "1.01");
+  assert.equal(app.itua.version, "1.02");
   assert.equal(app.itua.inDevelopment, true);
 });
 
@@ -592,6 +593,165 @@ test("signing out drops the loaded data (the next page loads it again)", async (
   assert.equal(app.rpcCalls("app_itua_list_users").length, 2);
 });
 
+/* ---------- ผูกบัญชีพนักงาน (employee_id) ---------- */
+const EMP_A = "aaaa0001-0000-4000-8000-000000000001";
+const EMP_B = "aaaa0002-0000-4000-8000-000000000002";
+const EMP_C = "aaaa0003-0000-4000-8000-000000000003";
+const EMPLOYEES = [
+  { id: EMP_A, employee_no: "T-001", full_name: "สมชาย ใจดี", department_code: "ACC", department_name: "บัญชี", is_active: true, linked_user_id: null, linked_auth_id: null },
+  { id: EMP_B, employee_no: "T-002", full_name: "มาลี รักดี", department_code: "IT", department_name: "ไอที", is_active: true, linked_user_id: OTHER_ID, linked_auth_id: "mali.p" },
+  { id: EMP_C, employee_no: "T-003", full_name: "วิชัย ทดสอบ", department_code: "PP", department_name: "ผลิต", is_active: true, linked_user_id: null, linked_auth_id: null },
+];
+const withEmployees = (employees = EMPLOYEES) => ({ app_itua_employee_options: () => ({ employees }) });
+const saveUserHandler = { app_itua_save_user: () => ({ user: detailOf().user, created: false, changed: true }) };
+
+test("the employee list is loaded once per page; an old database without the RPC (or a broken one) hides every linking feature and nothing else changes", async () => {
+  const old = await world();
+  await old.open();
+  assert.equal(old.rpcCalls("app_itua_employee_options").length, 1);
+  assert.doesNotMatch(old.html(), /itua-link"|ยังไม่ผูกบัญชี/, "no link filter and no badge");
+  await old.open(`module=access&user=${USER_ID}`);
+  assert.doesNotMatch(old.html(), /บัญชีพนักงาน/);
+  await old.click("itua-edit-user");
+  assert.equal(old.forms.get("itua-user-form").elements.employee_id, undefined, "the form has no link field");
+  assert.doesNotMatch(old.byId("itua-form-area").innerHTML, /itua-emp-search/);
+  const broken = await world({ handlers: { app_itua_employee_options: () => { throw Object.assign(new Error("boom"), { code: "XX000" }); }, ...saveUserHandler } });
+  await broken.open(`module=access&user=${USER_ID}`);
+  assert.match(broken.html(), /somchai\.k/, "the page still opens");
+  assert.doesNotMatch(broken.html(), /itua-link-employee/);
+  await broken.click("itua-edit-user");
+  const form = broken.forms.get("itua-user-form");
+  setValue(form, "name_th", "แก้ชื่อ");
+  setValue(form, "reason", "แก้ชื่อ");
+  await broken.submit("itua-user-form");
+  assert.deepEqual(broken.rpcCalls("app_itua_save_user"), [{ p_id: USER_ID, p_data: { name_th: "แก้ชื่อ" }, p_reason: "แก้ชื่อ", p_expected_updated_at: STAMP }], "no employee_id is sent (an existing link is never cleared by accident)");
+  const linkedOld = await world({ handlers: { app_itua_get_user: () => detailOf({ user: { employee_id: EMP_C } }), ...saveUserHandler } });
+  await linkedOld.open(`module=access&user=${USER_ID}`);
+  await linkedOld.click("itua-edit-user");
+  const linkedForm = linkedOld.forms.get("itua-user-form");
+  setValue(linkedForm, "note", "หมายเหตุใหม่");
+  setValue(linkedForm, "reason", "แก้หมายเหตุ");
+  await linkedOld.submit("itua-user-form");
+  assert.deepEqual(linkedOld.rpcCalls("app_itua_save_user")[0].p_data, { note: "หมายเหตุใหม่" }, "a linked user edited without the list never loses the link");
+});
+
+test("the list marks users without an employee account, filters by it, prints the filter, and keeps every other filter", async () => {
+  const app = await world({ handlers: withEmployees() });
+  await app.open();
+  assert.match(app.html(), /id="itua-link"/);
+  assert.match(app.html(), /ยังไม่ผูกบัญชี/, "somchai.k has no employee yet");
+  assert.match(app.html(), /บัญชี: T-002/, "mali.p shows the employee number");
+  assert.match(app.html(), /2 คน/);
+  await app.change("itua-link", "unlinked");
+  const table = app.hosts["itua-table-host"];
+  assert.match(table, /somchai\.k/);
+  assert.doesNotMatch(table, /mali\.p/);
+  assert.match(app.byId("itua-count").textContent, /แสดง 1 จาก 2 คน/);
+  await app.click("itua-print");
+  assert.match(app.calls.prints.at(-1).join(""), /บัญชีพนักงาน:<\/dt><dd>ยังไม่ผูก/);
+  await app.change("itua-link", "linked");
+  assert.match(app.hosts["itua-table-host"], /mali\.p/);
+  assert.doesNotMatch(app.hosts["itua-table-host"], /somchai\.k/);
+  await app.change("itua-link", "");
+  assert.match(app.hosts["itua-table-host"], /somchai\.k/);
+  assert.match(app.hosts["itua-table-host"], /mali\.p/);
+  // เมทริกซ์ไม่มีตัวกรองการผูก และไม่เอาตัวกรองนี้ไปใช้
+  await app.change("itua-link", "unlinked");
+  await app.open("module=access&view=matrix");
+  assert.doesNotMatch(app.html(), /id="itua-link"/);
+  assert.equal(app.rpcCalls("app_itua_employee_options").length, 1, "the matrix does not load the employee list");
+});
+
+test("a user page shows the linked employee (or 'not linked') with a button that opens the form on the link field", async () => {
+  const unlinked = await world({ handlers: withEmployees() });
+  await unlinked.open(`module=access&user=${USER_ID}`);
+  assert.match(unlinked.html(), /บัญชีพนักงาน/);
+  assert.match(unlinked.html(), /ยังไม่ผูก/);
+  assert.match(unlinked.html(), /id="itua-link-employee"[^>]*>ผูกบัญชีพนักงาน</);
+  const linked = await world({ handlers: { ...withEmployees(), app_itua_get_user: () => detailOf({ user: { employee_id: EMP_C } }) } });
+  await linked.open(`module=access&user=${USER_ID}`);
+  assert.match(linked.html(), /T-003 วิชัย ทดสอบ · ผลิต/);
+  assert.doesNotMatch(linked.html(), /หน้า "สิทธิ์ของฉัน" ของพนักงานจะว่าง/);
+  assert.match(linked.html(), />เปลี่ยนการผูก</);
+  const gone = await world({ handlers: { ...withEmployees(), app_itua_get_user: () => detailOf({ user: { employee_id: "bbbb0000-0000-4000-8000-000000000009" } }) } });
+  await gone.open(`module=access&user=${USER_ID}`);
+  assert.match(gone.html(), /ผูกกับบัญชีพนักงานแล้ว \(ไม่พบในรายชื่อพนักงานที่ใช้งาน\)/);
+  await unlinked.click("itua-link-employee");
+  assert.ok(unlinked.forms.get("itua-user-form").elements.employee_id, "the form opens with the link field");
+});
+
+test("linking: the form lists free employees, blocks the ones linked to another row, suggests the one whose name matches, and saves employee_id with a reason", async () => {
+  const app = await world({ handlers: { ...withEmployees(), ...saveUserHandler } });
+  await app.open(`module=access&user=${USER_ID}`);
+  await app.click("itua-edit-user");
+  const area = app.byId("itua-form-area").innerHTML;
+  assert.match(area, /บัญชีพนักงานที่ผูก/);
+  assert.match(area, new RegExp(`<option value="${EMP_A}">T-001 สมชาย ใจดี \\(ACC\\)</option>`));
+  assert.match(area, new RegExp(`<option value="${EMP_B}" disabled>T-002 มาลี รักดี \\(IT · ผูกกับ mali\\.p แล้ว\\)</option>`));
+  assert.match(area, /แนะนำ: <strong>T-001 สมชาย ใจดี · บัญชี<\/strong>/);
+  assert.match(area, new RegExp(`id="itua-emp-suggest-apply" data-itua-emp-id="${EMP_A}"`));
+  const form = app.forms.get("itua-user-form");
+  assert.equal(form.elements.employee_id.value, "", "nothing is chosen for the user");
+  // พิมพ์ค้นหา: เหลือเฉพาะที่ตรง
+  app.typeEmployee("วิชัย");
+  assert.match(form.elements.employee_id.innerHTML, /T-003/);
+  assert.doesNotMatch(form.elements.employee_id.innerHTML, /T-001|T-002/);
+  assert.match(form.elements.employee_id.innerHTML, /— ยังไม่ผูกบัญชีพนักงาน —/);
+  app.typeEmployee("t-00");
+  assert.match(form.elements.employee_id.innerHTML, /T-001[^]*T-002[^]*T-003/);
+  // กดเลือกคนที่แนะนำ → รายการเลือกคนนั้น ช่องค้นหาถูกล้าง
+  await app.click("itua-emp-suggest-apply", { ituaEmpId: EMP_A });
+  assert.equal(form.elements.employee_id.value, EMP_A);
+  assert.match(form.elements.employee_id.innerHTML, new RegExp(`<option value="${EMP_A}" selected>`));
+  await app.submit("itua-user-form");
+  assert.deepEqual(app.rpcCalls("app_itua_save_user"), [], "a reason is required for a link");
+  setValue(form, "reason", "ผูกบัญชีตามทะเบียน");
+  await app.submit("itua-user-form");
+  assert.deepEqual(app.rpcCalls("app_itua_save_user"), [{ p_id: USER_ID, p_data: { employee_id: EMP_A }, p_reason: "ผูกบัญชีตามทะเบียน", p_expected_updated_at: STAMP }]);
+  assert.equal(app.rpcCalls("app_itua_employee_options").length, 2, "the list is reloaded after saving (the link now shows)");
+});
+
+test("unlinking: the clear button sets null with a reason, and a refused link (someone else got it first) keeps the form open", async () => {
+  const taken = EMPLOYEES.map((item) => (item.id === EMP_C ? { ...item, linked_user_id: USER_ID, linked_auth_id: "somchai.k" } : item));
+  const app = await world({ handlers: { ...withEmployees(taken), app_itua_get_user: () => detailOf({ user: { employee_id: EMP_C } }), ...saveUserHandler } });
+  await app.open(`module=access&user=${USER_ID}`);
+  await app.click("itua-edit-user");
+  const form = app.forms.get("itua-user-form");
+  assert.equal(form.elements.employee_id.value, EMP_C, "the current link is preselected");
+  assert.doesNotMatch(app.byId("itua-form-area").innerHTML, /itua-emp-suggest-apply/, "no suggestion when already linked");
+  assert.match(app.byId("itua-form-area").innerHTML, new RegExp(`<option value="${EMP_C}" selected>T-003 วิชัย ทดสอบ \\(PP\\)</option>`), "linked to this row = selectable");
+  await app.submit("itua-user-form");
+  assert.deepEqual(app.rpcCalls("app_itua_save_user"), [], "nothing changed");
+  await app.click("itua-emp-clear");
+  assert.equal(form.elements.employee_id.value, "");
+  setValue(form, "reason", "ผูกผิดคน");
+  await app.submit("itua-user-form");
+  assert.deepEqual(app.rpcCalls("app_itua_save_user"), [{ p_id: USER_ID, p_data: { employee_id: null }, p_reason: "ผูกผิดคน", p_expected_updated_at: STAMP }]);
+  const refused = await world({ handlers: { ...withEmployees(), app_itua_save_user: () => { throw Object.assign(new Error("พนักงานคนนี้ถูกผูกกับผู้ใช้อื่นในทะเบียนแล้ว"), { code: "23514" }); } } });
+  await refused.open(`module=access&user=${USER_ID}`);
+  await refused.click("itua-edit-user");
+  const refusedForm = refused.forms.get("itua-user-form");
+  await refused.click("itua-emp-suggest-apply", { ituaEmpId: EMP_A });
+  setValue(refusedForm, "reason", "ผูกบัญชี");
+  await refused.submit("itua-user-form");
+  assert.match(refused.byId("itua-form-message").innerHTML, /ถูกผูกกับผู้ใช้อื่นในทะเบียนแล้ว/);
+  assert.equal(refused.forms.get("itua-user-form"), refusedForm, "the form stays open");
+});
+
+test("the history names the linked employee before → after (an id outside the list is said so; without the list it only says changed)", async () => {
+  const log = [
+    { id: 9, entity: "user", entity_id: USER_ID, entity_code: "somchai.k", action: "updated", reason: "ผูกบัญชี", actor_employee_no: "IT3462", actor_full_name: "ผู้ดูแล", old_values: { employee_id: null }, new_values: { employee_id: EMP_A }, created_at: STAMP },
+    { id: 10, entity: "user", entity_id: USER_ID, entity_code: "somchai.k", action: "updated", reason: "ย้าย", actor_employee_no: "IT3462", actor_full_name: "ผู้ดูแล", old_values: { employee_id: EMP_A }, new_values: { employee_id: "bbbb0000-0000-4000-8000-000000000009" }, created_at: STAMP },
+  ];
+  const withList = await world({ handlers: { ...withEmployees(), app_itua_get_user: () => detailOf({ log }) } });
+  await withList.open(`module=access&user=${USER_ID}`);
+  assert.match(withList.html(), /พนักงานที่ผูก: — → T-001 สมชาย ใจดี/);
+  assert.match(withList.html(), /พนักงานที่ผูก: T-001 สมชาย ใจดี → บัญชีพนักงานที่ไม่อยู่ในรายชื่อ/);
+  const noList = await world({ handlers: { app_itua_get_user: () => detailOf({ log }) } });
+  await noList.open(`module=access&user=${USER_ID}`);
+  assert.match(noList.html(), /พนักงานที่ผูก: เปลี่ยนแปลง/);
+});
+
 /* ---------- ขอบเขตของโมดูล ---------- */
 test("the module only calls its own RPCs, keeps nothing on the device, and has no console output or secret fields", () => {
   const source = read("modules/module-itua.js").replace(/\/\/.*$/gm, "");
@@ -601,4 +761,28 @@ test("the module only calls its own RPCs, keeps nothing on the device, and has n
   assert.doesNotMatch(source, /app_itas_|app_itwo_|app_itrp_/, "access comes from MNP_ITAS, not its RPCs");
   assert.doesNotMatch(source, /localStorage|sessionStorage|console\.|MNP_FORM_DRAFT|type="password"|data-mask/);
   assert.match(read("modules/module-itua.js"), /window\.MNP_ITUA = api/);
+});
+
+test("a stored link to an employee outside the list stays selected: editing another field keeps it, and only an explicit clear or change sends employee_id", async () => {
+  const GONE = "bbbb0000-0000-4000-8000-000000000009";
+  const handlers = { ...withEmployees(), app_itua_get_user: () => detailOf({ user: { employee_id: GONE } }), ...saveUserHandler };
+  const app = await world({ handlers });
+  await app.open(`module=access&user=${USER_ID}`);
+  await app.click("itua-edit-user");
+  const form = app.forms.get("itua-user-form");
+  assert.match(app.byId("itua-form-area").innerHTML, new RegExp(`<option value="${GONE}" selected>บัญชีที่ไม่อยู่ในรายชื่อ \\(คงค่าเดิม\\)</option>`));
+  assert.equal(form.elements.employee_id.value, GONE);
+  setValue(form, "note", "แก้หมายเหตุ");
+  setValue(form, "reason", "แก้หมายเหตุ");
+  await app.submit("itua-user-form");
+  assert.deepEqual(app.rpcCalls("app_itua_save_user")[0].p_data, { note: "แก้หมายเหตุ" }, "the link is not touched");
+  await app.click("itua-edit-user"); // ฟอร์มปิดหลังบันทึก: เปิดใหม่
+  const again = app.forms.get("itua-user-form");
+  app.typeEmployee("zzz");
+  assert.match(again.elements.employee_id.innerHTML, new RegExp(`value="${GONE}"`), "still there while searching");
+  await app.click("itua-emp-clear");
+  assert.match(again.elements.employee_id.innerHTML, new RegExp(`value="${GONE}"`), "and after clearing, so it can be restored");
+  setValue(again, "reason", "ยกเลิกการผูก");
+  await app.submit("itua-user-form");
+  assert.deepEqual(app.rpcCalls("app_itua_save_user").at(-1).p_data.employee_id, null, "an explicit clear sends null");
 });

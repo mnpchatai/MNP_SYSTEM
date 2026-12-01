@@ -293,3 +293,81 @@ test("an empty register offers a button straight to the settings tab, matrix and
   assert.match(catalogFull, /class="btn" id="itua-add-folder"/);
   assert.doesNotMatch(catalogFull, /ยังไม่มีโฟลเดอร์ในทะเบียน/);
 });
+
+/* ---------- ผูกบัญชีพนักงาน (employee_id) ---------- */
+const EMP_A = "aaaa0001-0000-4000-8000-000000000001";
+const EMP_B = "aaaa0002-0000-4000-8000-000000000002";
+const EMPLOYEES = [
+  { id: EMP_A, employee_no: "T-001", full_name: "สมชาย ใจดี", department_code: "ACC", department_name: "บัญชี", is_active: true, linked_user_id: null, linked_auth_id: null },
+  { id: EMP_B, employee_no: "T-002", full_name: `มาลี ${XSS}`, department_code: "IT", department_name: "ไอที", is_active: true, linked_user_id: "u2", linked_auth_id: "old.user" },
+];
+
+test("the toolbar shows the account-link filter only when asked, and keeps the chosen value", () => {
+  assert.doesNotMatch(pages.toolbar({ filters: {}, departments: [] }), /itua-link/);
+  const html = pages.toolbar({ filters: { link: "unlinked" }, departments: [], linkFilter: true });
+  assert.match(html, /<select class="select" id="itua-link">/);
+  assert.match(html, /<option value="unlinked" selected>ยังไม่ผูกบัญชีพนักงาน<\/option>/);
+  assert.match(html, /<option value="linked">ผูกบัญชีพนักงานแล้ว<\/option>/);
+  assert.match(html, /for="itua-link">กรองตามการผูกบัญชีพนักงาน</, "the filter has an accessible label");
+});
+
+test("the user table marks rows without an employee account and shows the number of linked ones (escaped); with no list it adds nothing", () => {
+  const plain = pages.userTable(ROWS);
+  assert.doesNotMatch(plain, /ยังไม่ผูกบัญชี|บัญชี: /);
+  assert.equal(pages.userTable(ROWS, { employees: null }), plain, "no list = the old table, byte for byte");
+  const html = pages.userTable(ROWS, { employees: EMPLOYEES });
+  assert.equal(count(html, /class="badge itua-unlinked"/g), 1, "only the unlinked row (somchai.k) has the badge");
+  assert.match(html, /บัญชี: T-002/);
+  const hostile = pages.userTable([{ ...ROWS[1], id: "u2" }], { employees: [{ ...EMPLOYEES[1], employee_no: XSS }] });
+  assert.doesNotMatch(hostile, /<img/);
+});
+
+test("the user page shows the linked employee or 'not linked' with a link button; hidden entirely without the employee list", () => {
+  const user = ROWS[0];
+  const detail = { user: { ...user, employee_id: null, updated_at: STAMP, status: "active" }, folders: [], emails: [], programs: [], log: [], acknowledgements: [] };
+  assert.doesNotMatch(pages.userBody({ detail }), /บัญชีพนักงาน|itua-link-employee/);
+  const unlinked = pages.userBody({ detail, employees: EMPLOYEES });
+  assert.match(unlinked, /<dt>บัญชีพนักงาน<\/dt>/);
+  assert.match(unlinked, /ยังไม่ผูก/);
+  assert.match(unlinked, /id="itua-link-employee"[^>]*>ผูกบัญชีพนักงาน</);
+  const linked = pages.userBody({ detail: { ...detail, user: { ...detail.user, employee_id: EMP_A } }, employees: EMPLOYEES });
+  assert.match(linked, /T-001 สมชาย ใจดี · บัญชี/);
+  assert.match(linked, />เปลี่ยนการผูก</);
+  assert.doesNotMatch(linked, /ยังไม่ผูก/);
+  const hostile = pages.userBody({ detail: { ...detail, user: { ...detail.user, employee_id: EMP_B } }, employees: EMPLOYEES });
+  assert.doesNotMatch(hostile, /<img/);
+  const unknown = pages.userBody({ detail: { ...detail, user: { ...detail.user, employee_id: "zzz" } }, employees: EMPLOYEES });
+  assert.match(unknown, /ผูกกับบัญชีพนักงานแล้ว \(ไม่พบในรายชื่อพนักงานที่ใช้งาน\)/);
+});
+
+test("the edit form has the link picker only when given one: search box (no name), select named employee_id, clear button, suggestion; the add form never has it", () => {
+  const values = model.userValuesFromUser({ auth_id: "somchai.k", name_th: "สมชาย ใจดี", division: "office" });
+  const user = { id: ID, auth_id: "somchai.k", name_th: "สมชาย ใจดี", employee_id: null };
+  const picker = { employees: EMPLOYEES, userId: ID, selectedId: "", suggestion: EMPLOYEES[0] };
+  const edit = pages.userForm({ mode: "edit", values, user, picker });
+  assert.match(edit, /บัญชีพนักงานที่ผูก/);
+  assert.match(edit, /<input class="input" id="itua-emp-search" type="search"/);
+  assert.doesNotMatch(edit, /id="itua-emp-search"[^>]*name=/, "the search box has no name, so it never counts as typed data");
+  assert.match(edit, /<select class="select" id="itua-f-employee_id" name="employee_id">/);
+  assert.match(edit, /<option value="" selected>— ยังไม่ผูกบัญชีพนักงาน —<\/option>/);
+  assert.match(edit, new RegExp(`<option value="${EMP_A}">T-001 สมชาย ใจดี \\(ACC\\)</option>`));
+  assert.match(edit, new RegExp(`<option value="${EMP_B}" disabled>`), "linked to another row: disabled");
+  assert.doesNotMatch(edit, /<img/, "an employee name is escaped");
+  assert.match(edit, /id="itua-emp-clear"/);
+  assert.match(edit, new RegExp(`id="itua-emp-suggest-apply" data-itua-emp-id="${EMP_A}"`));
+  assert.match(edit, /หน้า "สิทธิ์ของฉัน"/);
+  assert.match(edit, /name="reason"/, "the reason field is still there");
+  const chosen = pages.userForm({ mode: "edit", values, user, picker: { ...picker, selectedId: EMP_A, suggestion: null } });
+  assert.match(chosen, new RegExp(`<option value="${EMP_A}" selected>`));
+  assert.doesNotMatch(chosen, /itua-emp-suggest-apply/);
+  assert.doesNotMatch(pages.userForm({ mode: "edit", values, user }), /itua-emp-search|employee_id/, "no picker given: the old form");
+  assert.doesNotMatch(pages.userForm({ mode: "add", values: model.emptyUserValues(), picker }), /itua-emp-search|employee_id/, "adding a user never links");
+});
+
+test("employeeOptionsHtml escapes every label and marks the chosen value", () => {
+  const html = pages.employeeOptionsHtml(model.employeeChoices({ employees: EMPLOYEES, userId: ID, selectedId: EMP_A }), EMP_A);
+  assert.match(html, new RegExp(`<option value="${EMP_A}" selected>`));
+  assert.doesNotMatch(html, /<img/);
+  assert.match(html, /^<option value="">/);
+  assert.equal(pages.suggestionHtml(null), "");
+});

@@ -331,3 +331,135 @@ test("the model has no DOM, no Supabase, no storage and no secrets", () => {
   assert.doesNotMatch(source, /document\.|sb\.|localStorage|sessionStorage|console\./);
   assert.doesNotMatch(source, /password|secret|license|cipher/i);
 });
+
+/* ---------- ผูกบัญชีพนักงาน (employee_id) ---------- */
+const EMP_A = "aaaa0001-0000-4000-8000-000000000001";
+const EMP_B = "aaaa0002-0000-4000-8000-000000000002";
+const EMP_C = "aaaa0003-0000-4000-8000-000000000003";
+const EMP_OFF = "aaaa0004-0000-4000-8000-000000000004";
+const EMP_DUP1 = "aaaa0005-0000-4000-8000-000000000005";
+const EMP_DUP2 = "aaaa0006-0000-4000-8000-000000000006";
+const OTHER = "22222222-2222-4222-8222-222222222222";
+const employee = (over) => ({ id: EMP_A, employee_no: "T-001", full_name: "สมชาย ใจดี", department_code: "ACC", department_name: "บัญชี", is_active: true, linked_user_id: null, linked_auth_id: null, ...over });
+const EMPLOYEES = [
+  employee({}),
+  employee({ id: EMP_B, employee_no: "T-002", full_name: "มาลี รักดี", department_code: "IT", department_name: "ไอที", linked_user_id: OTHER, linked_auth_id: "mali.p" }),
+  employee({ id: EMP_C, employee_no: "T-003", full_name: "Wichai Test", department_code: "PP", department_name: "ผลิต" }),
+];
+
+test("nameKey drops titles, spaces, dots and case so Thai and English names compare fairly", () => {
+  assert.equal(model.nameKey("นางสาว สมหญิง  ใจดี"), "สมหญิงใจดี");
+  assert.equal(model.nameKey("นายสมชาย ใจดี"), "สมชายใจดี");
+  assert.equal(model.nameKey("คุณ สมศรี"), "สมศรี");
+  assert.equal(model.nameKey("Mr. Somchai   Jaidee"), "somchaijaidee");
+  assert.equal(model.nameKey("MRS Ann-Marie"), "annmarie");
+  assert.equal(model.nameKey("Missy Lee"), "missylee", "a name that merely starts with a title word is kept");
+  assert.equal(model.nameKey("   "), "");
+  assert.equal(model.nameKey(null), "");
+});
+
+test("suggestEmployee: exactly one free active employee with the same name (Thai or English, titles ignored) — never a guess", () => {
+  const user = { name_th: "นาย สมชาย ใจดี", name_en: null };
+  assert.equal(model.suggestEmployee(user, EMPLOYEES)?.id, EMP_A);
+  assert.equal(model.suggestEmployee({ name_th: null, name_en: "mr. wichai  test" }, EMPLOYEES)?.id, EMP_C, "an English name matches an English employee name");
+  assert.equal(model.suggestEmployee({ name_th: "มาลี รักดี" }, EMPLOYEES), null, "already linked to another row");
+  assert.equal(model.suggestEmployee({ name_th: "ไม่มีคนนี้" }, EMPLOYEES), null);
+  assert.equal(model.suggestEmployee({ name_th: "สมชาย ใจดี" }, [employee({ id: EMP_DUP1 }), employee({ id: EMP_DUP2, employee_no: "T-009" })]), null, "two people with the same name: no suggestion");
+  assert.equal(model.suggestEmployee({ name_th: "สมชาย ใจดี" }, [employee({ id: EMP_OFF, is_active: false })]), null, "an inactive employee is not suggested");
+  assert.equal(model.suggestEmployee({ name_th: "", name_en: "" }, EMPLOYEES), null);
+  assert.equal(model.suggestEmployee(user, null), null, "no list: nothing");
+  assert.equal(model.suggestEmployee({ name_th: "สมชาย ใจดี", name_en: "Wichai Test" }, EMPLOYEES), null, "Thai name matches one person and English another: ambiguous");
+});
+
+test("employeeChoices: searchable by number, name and department; the chosen one always stays; people linked elsewhere are disabled with a note", () => {
+  const all = model.employeeChoices({ employees: EMPLOYEES, userId: ID });
+  assert.deepEqual(all.map((item) => item.value), [EMP_A, EMP_B, EMP_C]);
+  assert.equal(all[0].label, "T-001 สมชาย ใจดี (ACC)");
+  assert.equal(all[0].disabled, false);
+  assert.equal(all[1].disabled, true);
+  assert.equal(all[1].label, "T-002 มาลี รักดี (IT · ผูกกับ mali.p แล้ว)");
+  assert.equal(all[1].takenBy, "mali.p");
+  assert.deepEqual(model.employeeChoices({ employees: EMPLOYEES, userId: ID, query: "t-003" }).map((item) => item.value), [EMP_C]);
+  assert.deepEqual(model.employeeChoices({ employees: EMPLOYEES, userId: ID, query: "นาย มาลี" }).map((item) => item.value), [EMP_B], "a title in the search is ignored");
+  assert.deepEqual(model.employeeChoices({ employees: EMPLOYEES, userId: ID, query: "acc" }).map((item) => item.value), [EMP_A], "department code");
+  assert.deepEqual(model.employeeChoices({ employees: EMPLOYEES, userId: ID, query: "ผลิต" }).map((item) => item.value), [EMP_C], "department name");
+  assert.deepEqual(model.employeeChoices({ employees: EMPLOYEES, userId: ID, query: "zzz", selectedId: EMP_B }).map((item) => item.value), [EMP_B], "the selected one is kept even when the search does not match");
+  assert.equal(model.employeeChoices({ employees: EMPLOYEES, userId: OTHER })[1].disabled, false, "linked to this very row: selectable");
+  const inactive = model.employeeChoices({ employees: [employee({ is_active: false, linked_user_id: ID, linked_auth_id: "somchai.k" })], userId: ID });
+  assert.equal(inactive[0].label, "T-001 สมชาย ใจดี (ACC · ปิดใช้งาน)");
+  assert.deepEqual(model.employeeChoices({ employees: null }), []);
+});
+
+test("linkedUserIds, rowLink and userLink read the link from the employee list; without the list they say nothing", () => {
+  assert.deepEqual([...model.linkedUserIds(EMPLOYEES)], [OTHER]);
+  assert.equal(model.linkedUserIds(null), null);
+  assert.deepEqual(model.rowLink({ id: OTHER }, EMPLOYEES), { state: "linked", employee: EMPLOYEES[1] });
+  assert.deepEqual(model.rowLink({ id: ID }, EMPLOYEES), { state: "unlinked" });
+  assert.equal(model.rowLink({ id: ID }, null), null);
+  assert.deepEqual(model.userLink({ employee_id: null }, EMPLOYEES), { state: "unlinked" });
+  assert.deepEqual(model.userLink({}, null), { state: "unlinked" }, "an unlinked row is known from the row itself");
+  assert.deepEqual(model.userLink({ employee_id: EMP_C }, EMPLOYEES), { state: "linked", employee: EMPLOYEES[2] });
+  assert.deepEqual(model.userLink({ employee_id: "zzz" }, EMPLOYEES), { state: "linked-unknown" });
+  assert.deepEqual(model.userLink({ employee_id: EMP_C }, null), { state: "linked-unknown" });
+  assert.equal(model.employeeDetailText(EMPLOYEES[0]), "T-001 สมชาย ใจดี · บัญชี");
+  assert.deepEqual(model.employeeNames(EMPLOYEES), { [EMP_A]: "T-001 สมชาย ใจดี", [EMP_B]: "T-002 มาลี รักดี", [EMP_C]: "T-003 Wichai Test" });
+  assert.equal(model.employeeNames(null), null);
+});
+
+test("filterUsers: the link filter needs the linked-ids set and never touches the other filters", () => {
+  const rows = [{ id: ID, auth_id: "a", status: "active", division: "office" }, { id: OTHER, auth_id: "b", status: "active", division: "office" }];
+  const linkedIds = new Set([OTHER]);
+  assert.deepEqual(model.filterUsers(rows, { link: "unlinked", linkedIds }).map((row) => row.auth_id), ["a"]);
+  assert.deepEqual(model.filterUsers(rows, { link: "linked", linkedIds }).map((row) => row.auth_id), ["b"]);
+  assert.equal(model.filterUsers(rows, { link: "unlinked" }).length, 2, "no set (list unavailable): not filtered");
+  assert.equal(model.filterUsers(rows, { link: "", linkedIds }).length, 2);
+  assert.deepEqual(model.filterUsers(rows, { link: "unlinked", linkedIds, query: "b" }), [], "combined with the other filters");
+  assert.deepEqual(model.printFilterItems({ link: "unlinked" }).at(-1), ["บัญชีพนักงาน", "ยังไม่ผูก"]);
+  assert.deepEqual(model.printFilterItems({ link: "linked" }).at(-1), ["บัญชีพนักงาน", "ผูกแล้ว"]);
+  assert.equal(model.printFilterItems({}).some(([label]) => label === "บัญชีพนักงาน"), false);
+});
+
+test("buildUserPayload sends employee_id only when the form has the field and the value changed; empty means unlink (null)", () => {
+  const original = { id: ID, updated_at: STAMP, auth_id: "somchai.k", name_th: "สมชาย", name_en: null, department_code: "ACC", division: "office", granted_doc_no: null, granted_on: null, note: null, employee_id: null };
+  const base = { ...model.userValuesFromUser(original) };
+  assert.deepEqual(model.buildUserPayload({ original, values: base, reason: "" }).p_data, {}, "no field in the form: nothing about employee_id");
+  assert.deepEqual(model.buildUserPayload({ original, values: { ...base, employee_id: "" }, reason: "x" }).p_data, {}, "still unlinked: unchanged");
+  assert.deepEqual(model.buildUserPayload({ original, values: { ...base, employee_id: ` ${EMP_A} ` }, reason: " ผูก " }), { p_id: ID, p_data: { employee_id: EMP_A }, p_reason: "ผูก", p_expected_updated_at: STAMP });
+  const linked = { ...original, employee_id: EMP_A };
+  assert.deepEqual(model.buildUserPayload({ original: linked, values: { ...base, employee_id: EMP_A }, reason: "" }).p_data, {}, "same employee: unchanged");
+  assert.deepEqual(model.buildUserPayload({ original: linked, values: { ...base, employee_id: "" }, reason: "ผูกผิดคน" }).p_data, { employee_id: null }, "empty = unlink");
+  assert.deepEqual(model.buildUserPayload({ original: linked, values: { ...base, employee_id: EMP_C, note: "ใหม่" }, reason: "ย้าย" }).p_data, { note: "ใหม่", employee_id: EMP_C }, "together with other fields");
+  assert.deepEqual(model.buildUserPayload({ original: linked, values: { ...base, note: "ใหม่" }, reason: "x" }).p_data, { note: "ใหม่" }, "a form without the field never clears the link");
+  assert.deepEqual(model.buildUserPayload({ original: null, values: { ...model.emptyUserValues(), auth_id: "a.b", name_th: "x", division: "office", employee_id: EMP_A }, userId: ID }).p_data, { auth_id: "a.b", name_th: "x", division: "office" }, "a new user is never linked on creation");
+});
+
+test("validateUser refuses an employee id that is not a uuid", () => {
+  const values = { ...model.userValuesFromUser({ auth_id: "a.b", name_th: "x", division: "office" }) };
+  assert.deepEqual(model.validateUser({ ...values, employee_id: "" }), []);
+  assert.deepEqual(model.validateUser({ ...values, employee_id: EMP_A }), []);
+  assert.deepEqual(model.validateUser({ ...values, employee_id: "not-a-uuid" }).map((item) => item.field), ["employee_id"]);
+  assert.deepEqual(model.validateUser(values), [], "no field in the form: nothing to check");
+});
+
+test("the history shows the employee before → after when the names are known, and only 'changed' when they are not", () => {
+  const entry = { entity: "user", action: "updated", old_values: { employee_id: EMP_A, note: "ก" }, new_values: { employee_id: null, note: "ข" } };
+  assert.ok(model.logLines(entry).includes("พนักงานที่ผูก: เปลี่ยนแปลง"));
+  const names = { employees: model.employeeNames(EMPLOYEES) };
+  assert.ok(model.logLines(entry, names).includes("พนักงานที่ผูก: T-001 สมชาย ใจดี → —"));
+  const unknown = { entity: "user", action: "updated", old_values: { employee_id: null }, new_values: { employee_id: "zzz" } };
+  assert.deepEqual(model.logLines(unknown, names), ["พนักงานที่ผูก: — → บัญชีพนักงานที่ไม่อยู่ในรายชื่อ"]);
+});
+
+test("the module version is 1.02", () => {
+  assert.equal(model.MODULE_VERSION, "1.02");
+});
+
+test("employeeChoices keeps the stored employee id as a selectable 'not in the list' option so editing other fields never drops the link", () => {
+  const GONE = "bbbb0000-0000-4000-8000-000000000009";
+  const choices = model.employeeChoices({ employees: EMPLOYEES, userId: ID, selectedId: GONE, keepId: GONE });
+  assert.deepEqual(choices[0], { value: GONE, label: "บัญชีที่ไม่อยู่ในรายชื่อ (คงค่าเดิม)", disabled: false, takenBy: "" });
+  assert.equal(choices.length, 4);
+  assert.equal(model.employeeChoices({ employees: EMPLOYEES, userId: ID, selectedId: EMP_C, keepId: GONE, query: "zzz" })[0].value, GONE, "kept even while searching and after choosing someone else");
+  assert.equal(model.employeeChoices({ employees: EMPLOYEES, userId: ID, selectedId: EMP_A, keepId: EMP_A }).length, 3, "a known id adds nothing");
+  assert.equal(model.employeeChoices({ employees: EMPLOYEES, userId: ID }).length, 3, "no stored id adds nothing");
+});
