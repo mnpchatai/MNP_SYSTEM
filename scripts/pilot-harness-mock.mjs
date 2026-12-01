@@ -622,7 +622,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     })),
   ];
   // ?rffix=1&as=persona-rbh (โหมดทดสอบ): เปิดเป็นบัญชีทดสอบนั้นทันที (สถานการณ์แก้ไข / ยกเลิกของ RubberFlow batch 1 · หัวหน้า RB เทียบกับพนักงาน RB)
-  let personaId = rfFix && sandbox && /^persona-[a-z0-9-]+$/.test(String(as ?? "")) ? String(as) : null;
+  // ?ganttdemo=1&as=persona-pp / persona-grh / persona-gr (แผนผลิตเฟส 2): ฝ่ายวางแผนแก้ทุกคิว · หัวหน้า GR แก้คิวของ GR · พนักงาน GR อ่านอย่างเดียว
+  let personaId = (rfFix || ganttDemo) && sandbox && /^persona-[a-z0-9-]+$/.test(String(as ?? "")) ? String(as) : null;
   if (personaId) { try { storage?.setItem?.(PERSONA_KEY, personaId); } catch { /* storage ปิดอยู่ */ } }
   function currentPersona() {
     if (personaId === null) { try { personaId = storage?.getItem?.(PERSONA_KEY) ?? "persona-1"; } catch { personaId = "persona-1"; } }
@@ -4579,8 +4580,196 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     },
   };
 
+  // ---- แผนผลิต เฟส 2 (20270114010000): app_gantt_plan / app_gantt_rb_rates / app_gantt_save ----
+  // ลำดับคิว · เริ่มได้ไม่ก่อน · งานด่วน · ล็อกตำแหน่ง ต่องาน (bom_job_plans) + เวอร์ชันต่อแผนก (bom_plan_queues) + ประวัติ (bom_plan_changes) เก็บใน storage คีย์ mnp-harness-gantt
+  // กติกาเดียวกับสัญญา: อ่าน = ผู้อ่าน BOM · แก้ = ฝ่ายวางแผน (bomCanPlanOrders) ทุกคิว หรือผู้จัดการแผนก (department_manager / assistant_department_manager) ของแผนกนั้น
+  //   ผู้จัดการแผนกตั้งงานด่วน / ล็อกไม่ได้ (BOM_FORBIDDEN) ย้ายงานที่ล็อก / ข้ามงานที่ล็อก หรือเปลี่ยนวันเริ่มของงานที่ล็อกไม่ได้ (GANTT_LOCKED) · เหตุผล 3–500 ตัวอักษร
+  //   เวอร์ชันไม่ตรง หรือ p_order ไม่ใช่ชุดงานที่ยังไม่เริ่มของแผนกพอดี = GANTT_STALE · ไม่มีอะไรเปลี่ยน = GANTT_NO_CHANGE
+  // ?ganttdemo=1: แผนสาธิตครั้งเดียว (คิว GR จัดไว้แล้ว · งานด่วน · งานที่ฝ่ายวางแผนล็อก · เริ่มได้ไม่ก่อน · ประวัติสองสามแถว) และนาทีต่อ kg สมมติของสูตรยางที่ยังไม่มีเวลามาตรฐาน
+  const GANTT_KEY = sandbox ? "mnp-harness-gantt" : "mnp-harness-gantt-real";
+  const GANTT_DEPTS = ["RB", "GR", "PT", "BG", "PK"];
+  const GANTT_FIELDS = ["startNotBefore", "urgent", "locked"];
+  // นาทีต่อ kg สมมติของชุดสาธิต (เฉพาะสูตรที่คำนวณจากเวลามาตรฐานไม่ได้ · DM03 เว้นไว้ให้เห็นงาน RB ที่ใช้ค่าตั้งต้น)
+  const GANTT_DEMO_RATES = { DM01: 2.4 };
+  let ganttStore = null;
+  function ganttPersist() {
+    try { storage?.setItem?.(GANTT_KEY, JSON.stringify(ganttStore)); } catch { warnOnce("gantt-storage", "[pilot harness] เก็บแผนผลิตลง storage ไม่ได้ ข้อมูลอยู่ในหน่วยความจำของหน้านี้เท่านั้น"); }
+  }
+  // เริ่มแล้วของแผนผลิต (private.gantt_job_started): เหมือน bomJobStarted แต่รายงานพักงาน (kind "hold") อย่างเดียวไม่นับ (คำตัดสิน 2026-12-01) · bomJobStarted ที่ส่วนอื่นใช้ไม่เปลี่ยน
+  const ganttStarted = (job) => job.status !== "queued" || Number(job.qtyDone) > 0 || Number(job.qtyReject) > 0 || (Array.isArray(job.reports) && job.reports.some((report) => report?.kind !== "hold"))
+    || (Boolean(job.externalRef) && (!bomRfWoOf(job) || RF_WO_STARTED.includes(bomRfWoOf(job).status)));
+  // งานที่ยังไม่เริ่มของแผนก (ชุดที่ p_order ต้องเท่ากันพอดี)
+  const ganttPending = (master, dept) => {
+    const live = new Set(master.orders.filter((order) => ["released", "in_progress"].includes(order.status)).map((order) => order.id));
+    return master.jobs.filter((job) => job.dept === dept && live.has(job.orderId) && !["cancelled", "done", "hold"].includes(job.status) && !ganttStarted(job));
+  };
+  const ganttIsHead = (actor, dept) => actor.dept === dept && ["department_manager", "assistant_department_manager"].includes(actor.role);
+  const ganttRights = (actor) => {
+    const pp = bomCanPlanOrders(actor);
+    return { pp, depts: pp ? [...GANTT_DEPTS] : GANTT_DEPTS.filter((dept) => ganttIsHead(actor, dept)) };
+  };
+  const ganttDayOk = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && costBangkokDay(Date.parse(value) + 7 * 3600000) === value
+    && value >= costBangkokDay(now() - 365 * DAY) && value <= costBangkokDay(now() + 730 * DAY);
+  function ganttLoad() {
+    if (!ganttStore) {
+      try { ganttStore = JSON.parse(storage?.getItem?.(GANTT_KEY) ?? "null"); } catch { ganttStore = null; }
+      if (!ganttStore || typeof ganttStore.plans !== "object" || !ganttStore.plans || !Array.isArray(ganttStore.changes)) ganttStore = { plans: {}, versions: {}, changes: [] };
+      if (!ganttStore.versions || typeof ganttStore.versions !== "object") ganttStore.versions = {};
+    }
+    if (ganttDemo && !ganttStore.seeded) ganttDemoSeed();
+    return ganttStore;
+  }
+  // แผนสาธิต (ครั้งเดียว · หลังชุดสาธิตของ BOM มีใบ DEMO-G แล้ว): คิว GR จัดตามลำดับตั้งต้น · งาน GR ของ DEMO-G04 ด่วน · ของ DEMO-G02 ล็อก · งานแรกของ DEMO-G06 เริ่มได้ไม่ก่อนอีก 6 วัน
+  function ganttDemoSeed() {
+    const master = bomLoad();
+    if (!master.orders.some((order) => order.id === "DEMO-G01")) return;
+    ganttStore.seeded = true;
+    const orderOf = new Map(master.orders.map((order) => [order.id, order]));
+    const due = (job) => Number(orderOf.get(job.orderId)?.whDue ?? Infinity);
+    const gr = ganttPending(master, "GR").sort((a, b) => due(a) - due(b) || Number(orderOf.get(a.orderId)?.orderedAt ?? 0) - Number(orderOf.get(b.orderId)?.orderedAt ?? 0)
+      || String(a.orderId).localeCompare(String(b.orderId)) || Number(a.createdAt ?? 0) - Number(b.createdAt ?? 0) || String(a.id).localeCompare(String(b.id)));
+    const find = (orderId) => gr.find((job) => job.orderId === orderId) ?? null;
+    const urgent = find("DEMO-G04");
+    const locked = find("DEMO-G02");
+    const dated = find("DEMO-G06");
+    const at = (days) => iso(startedAt - days * DAY);
+    const planner = "สมศรี วางแผน";
+    const head = "วิไล หัวหน้าแปรรูป";
+    const row = (job, field, from, to, reason, when, by) => ({ at: when, by, dept: "GR", jobId: job.id, orderId: job.orderId, field, from, to, reason });
+    // ลำดับที่เก็บตรงกับที่ฐานข้อมูลเขียนเมื่อฝ่ายวางแผนตั้งงานด่วน (งานด่วนขึ้นหน้าคิว แล้วตามลำดับตั้งต้น)
+    [...(urgent ? [urgent] : []), ...gr.filter((job) => job !== urgent)].forEach((job, index) => { ganttStore.plans[job.id] = { dept: "GR", rank: index + 1, startNotBefore: null, urgent: false, locked: false }; });
+    const changes = [];
+    if (gr.length) changes.push(row(gr[0], "order", null, "1", "จัดคิว GR ครั้งแรกตามกำหนดส่งเข้าคลัง (ข้อมูลสาธิต)", at(3), planner));
+    if (locked) { ganttStore.plans[locked.id].locked = true; changes.push(row(locked, "locked", "false", "true", "ลูกค้ายืนยันวันรับของแล้ว ห้ามเลื่อน (ข้อมูลสาธิต)", at(2), planner)); }
+    if (urgent) { ganttStore.plans[urgent.id].urgent = true; changes.push(row(urgent, "urgent", "false", "true", "ลูกค้าขอเลื่อนรับของเร็วขึ้น (ข้อมูลสาธิต)", at(1), planner)); }
+    if (dated) {
+      const date = costBangkokDay(startedAt + 6 * DAY);
+      ganttStore.plans[dated.id].startNotBefore = date;
+      changes.push(row(dated, "start_not_before", null, date, "รอผ้าตาข่ายเข้าคลังสัปดาห์หน้า (ข้อมูลสาธิต)", at(0.2), head));
+    }
+    ganttStore.changes = changes.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+    ganttStore.versions.GR = changes.length ? 3 : 0;
+    ganttPersist();
+  }
+  const ganttPlanOut = (actor) => {
+    const store = ganttLoad();
+    const master = bomLoad();
+    const exists = new Set(master.jobs.map((job) => job.id));
+    const plans = Object.entries(store.plans).filter(([jobId]) => exists.has(jobId))
+      .map(([jobId, row]) => ({ jobId, dept: row.dept, rank: Number.isInteger(row.rank) ? row.rank : null, startNotBefore: row.startNotBefore ?? null, urgent: row.urgent === true, locked: row.locked === true }));
+    const changes = [...store.changes].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, 500).map((row) => ({ at: row.at, by: row.by, dept: row.dept, jobId: row.jobId, orderId: row.orderId, field: row.field, from: row.from, to: row.to, reason: row.reason }));
+    return clone({ versions: Object.fromEntries(GANTT_DEPTS.map((dept) => [dept, Number(store.versions[dept] ?? 0)])), plans, changes, rights: ganttRights(actor) });
+  };
+  // นาทีต่อ kg ต่อสูตรยางของ BOM (ไม่ส่งสูตร น้ำหนัก ราคา) · ใช้กฎต้นทุนของหน้า (MNP_COST_RULES) เลือก revision / เวลามาตรฐานแบบเดียวกับฐานข้อมูล · ไม่มีกฎ = ทุกสูตร no-recipe
+  const ganttRates = () => {
+    const cost = globalThis.MNP_COST_RULES;
+    const at = now();
+    const recipes = cost ? costRfData().recipes ?? [] : [];
+    const standards = labourLoad().standards;
+    const rates = [];
+    const missing = [];
+    for (const compound of bomLoad().compounds) {
+      const recipeId = String(compound.recipeId ?? "").trim();
+      if (!compound.code || !recipeId) continue;
+      const recipe = cost ? cost.currentRevision(recipes, recipeId) : null;
+      if (!recipe) { missing.push({ compound: compound.code, reason: "no-recipe" }); continue; }
+      const batchKg = Number(cost.formulaCost(recipe, [], at).batchKg);
+      const standard = cost.standardAt(standards, recipe.productCode, at);
+      const minutes = standard ? Number(cost.standardMinutes(standard)) : 0;
+      if (!(batchKg > 0)) missing.push({ compound: compound.code, reason: "no-weight" });
+      else if (minutes > 0) rates.push({ compound: compound.code, minutesPerKg: Math.round((minutes / batchKg) * 10000) / 10000 });
+      else if (ganttDemo && GANTT_DEMO_RATES[compound.code]) rates.push({ compound: compound.code, minutesPerKg: GANTT_DEMO_RATES[compound.code] });
+      else missing.push({ compound: compound.code, reason: "no-standard" });
+    }
+    return { rates, missing };
+  };
+  function ganttSave({ p_dept, p_expected_version, p_order, p_job_id, p_patch, p_reason }) {
+    const actor = requireActor("BOM_FORBIDDEN");
+    // 1) แผนกและสิทธิ์
+    if (!GANTT_DEPTS.includes(p_dept)) fail("GANTT_INVALID");
+    const pp = bomCanPlanOrders(actor);
+    if (!pp && !ganttIsHead(actor, p_dept)) fail("BOM_FORBIDDEN");
+    // 2) เหตุผล
+    const reason = typeof p_reason === "string" ? p_reason.trim() : "";
+    if (reason.length < 3 || reason.length > 500) fail("GANTT_REASON_REQUIRED");
+    // 3) เวอร์ชันของคิว
+    const store = ganttLoad();
+    const version = Number(store.versions[p_dept] ?? 0);
+    if (!Number.isInteger(p_expected_version) || p_expected_version !== version) fail("GANTT_STALE");
+    // 4) ชุดงานที่ยังไม่เริ่มต้องเท่ากันพอดี
+    const master = bomLoad();
+    const pending = ganttPending(master, p_dept);
+    const pendingIds = new Set(pending.map((job) => job.id));
+    if (!Array.isArray(p_order) || p_order.some((id) => typeof id !== "string") || new Set(p_order).size !== p_order.length || p_order.length !== pendingIds.size || p_order.some((id) => !pendingIds.has(id))) fail("GANTT_STALE");
+    const patch = p_patch === null || p_patch === undefined ? {} : p_patch;
+    if (typeof patch !== "object" || Array.isArray(patch)) fail("GANTT_INVALID");
+    const keys = Object.keys(patch);
+    const old = (id) => store.plans[id] ?? { dept: p_dept, rank: null, startNotBefore: null, urgent: false, locked: false };
+    // 5) ผู้จัดการแผนก: ตั้งงานด่วน / ล็อกไม่ได้ · งานที่ล็อกคงลำดับเดิมในหมู่งานที่เคยจัดลำดับแล้ว · เปลี่ยนวันเริ่มของงานที่ล็อกไม่ได้
+    if (!pp) {
+      if (keys.includes("urgent") || keys.includes("locked")) fail("BOM_FORBIDDEN");
+      const ranked = (id) => Number.isInteger(old(id).rank);
+      const before = pending.map((job) => job.id).filter(ranked).sort((a, b) => old(a).rank - old(b).rank);
+      const after = p_order.filter(ranked);
+      if (before.some((id, index) => old(id).locked && after.indexOf(id) !== index)) fail("GANTT_LOCKED");
+      if (p_job_id !== null && p_job_id !== undefined && keys.includes("startNotBefore") && old(p_job_id).locked) fail("GANTT_LOCKED");
+    }
+    // 6) ช่องที่แก้ของงานหนึ่ง
+    if (p_job_id === null || p_job_id === undefined) {
+      if (keys.length) fail("GANTT_INVALID");
+    } else {
+      if (!pendingIds.has(p_job_id)) fail(master.jobs.some((job) => job.id === p_job_id && job.dept === p_dept) ? "GANTT_STARTED" : "GANTT_INVALID");
+      for (const key of keys) {
+        if (!GANTT_FIELDS.includes(key)) fail("GANTT_INVALID");
+        if (key === "startNotBefore" && patch[key] !== null && !ganttDayOk(patch[key])) fail("GANTT_INVALID");
+        if ((key === "urgent" || key === "locked") && typeof patch[key] !== "boolean") fail("GANTT_INVALID");
+      }
+    }
+    // 7–8) เขียนลำดับของทุกงาน + ช่องที่แก้ · ประวัติ: แถว "order" เดียวของงานที่ผู้ใช้ย้าย / แก้ (p_job_id · จากลำดับเดิมเป็นตำแหน่งใหม่) ไม่ใช่ทุกงานที่เลขลำดับขยับ + หนึ่งแถวต่อช่องที่เปลี่ยน
+    const job = (id) => master.jobs.find((row) => row.id === id);
+    const when = stamp();
+    const changes = [];
+    const note = (id, field, from, to) => changes.push({ at: when, actor: actor.id, by: actor.name, dept: p_dept, jobId: id, orderId: job(id)?.orderId ?? "", field, from, to, reason });
+    const next = { ...store.plans };
+    let renumbered = false;
+    p_order.forEach((id, index) => {
+      const row = { ...old(id), dept: p_dept };
+      if (row.rank !== index + 1) {
+        renumbered = true;
+        if (id === p_job_id) note(id, "order", row.rank === null ? null : String(row.rank), String(index + 1));
+      }
+      next[id] = { ...row, rank: index + 1 };
+    });
+    if (p_job_id !== null && p_job_id !== undefined) {
+      const row = next[p_job_id];
+      for (const key of keys) {
+        const value = patch[key];
+        if (row[key] === value) continue;
+        note(p_job_id, key === "startNotBefore" ? "start_not_before" : key, row[key] === null || row[key] === undefined ? null : String(row[key]), value === null ? null : String(value));
+        row[key] = value;
+      }
+    }
+    // 9) ต้องมีอย่างน้อยหนึ่งอย่างที่เปลี่ยน (ลำดับของงานใดก็ได้ หรือช่องที่แก้) · เวอร์ชัน + 1
+    if (!changes.length && !renumbered) fail("GANTT_NO_CHANGE");
+    store.plans = next;
+    store.changes = [...changes, ...store.changes];
+    store.versions[p_dept] = version + 1;
+    ganttPersist();
+    return { version: version + 1 };
+  }
+
   const RPC = {
     ...(itwoMock ? itwoMock.handlers : {}),
+    // แผนผลิต เฟส 2 (ดู ganttSave)
+    app_gantt_plan() {
+      const actor = requireActor("BOM_FORBIDDEN");
+      return ganttPlanOut(actor);
+    },
+    app_gantt_rb_rates() {
+      requireActor("BOM_FORBIDDEN");
+      return ganttRates();
+    },
+    app_gantt_save: (args) => ganttSave(args ?? {}),
     ...MDR_RPC,
     ...NCR_RPC,
     app_my_approval_modules: () => request_types.map(({ code }) => ({ code })),
@@ -4679,6 +4868,9 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       bomMaster.version = version; // ตัวนับไม่ถูกตั้งกลับ · epoch ใหม่บอก client เก่าให้โหลดทั้งชุด
       bomMaster.audit = [...audit, { at: iso(now()), user: bomActor().name, action: "ล้างข้อมูล BOM ทดสอบ", detail: `ลบ ${deleted} แถว`, entries: [] }];
       bomPersist();
+      // แผนผลิต (bom_job_plans / bom_plan_queues / bom_plan_changes) ล้างพร้อม BOM ทดสอบ
+      ganttStore = { plans: {}, versions: {}, changes: [], seeded: true };
+      ganttPersist();
       return { deleted };
     },
     app_rf_master() {

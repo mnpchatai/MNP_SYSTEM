@@ -20,7 +20,7 @@ select is((select count(*)::integer from pg_policy p where p.polrelid = 'public.
 select is((select count(*)::integer from pg_trigger g where not g.tgisinternal and g.tgrelid = 'public.rf_part_categories'::regclass
             and g.tgname = 'rf_part_categories_sandbox_scope'), 1,
   'the category table separates test data from real data by trigger');
-select is(cardinality(private.sandbox_unguarded_tables()), 110, 'sandbox_unguarded_tables has 110 names (109 earlier + rf_part_categories)');
+select is(cardinality(private.sandbox_unguarded_tables()), 113, 'sandbox_unguarded_tables has 113 names (109 earlier + rf_part_categories + bom_job_plans, bom_plan_queues and bom_plan_changes of 20270114010000)');
 select ok(array['rf_part_categories', 'rf_labour_rates', 'rf_station_standards', 'rf_material_prices', 'rf_chem_docs', 'itrp_request_devices', 'bom_gr_config']
           <@ private.sandbox_unguarded_tables(),
   'the new table is sandbox aware and the patched list keeps the tables of the earlier phases');

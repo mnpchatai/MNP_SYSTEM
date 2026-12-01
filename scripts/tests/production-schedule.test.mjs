@@ -191,15 +191,19 @@ test("queue: one queue per department ordered by whDue, started jobs first, miss
   assert.deepEqual(result.orders.map((row) => row.id), ["OE", "OL", "OS", "ON"]);
 });
 
-test("queue: ties on whDue go to orderedAt then id; a job on hold keeps its place and is flagged", () => {
+// เฟส 2 (กติกาเจ้าของ 2026-12-01): งานที่พักไว้ออกจากคิว ไม่ดันงานข้างหลัง (เฟส 1 คงที่เดิมในคิว) · แถวของงานพักอยู่ท้ายแผนก
+test("queue: ties on whDue go to orderedAt then id; a job on hold leaves the queue, is flagged and does not delay the jobs behind it", () => {
   const due = at("2026-12-10T00:00:00");
   const orders = [order("B", due, { orderedAt: at("2026-11-02T09:00:00") }), order("A", due, { orderedAt: at("2026-11-02T09:00:00") }), order("C", due, { orderedAt: at("2026-11-01T09:00:00") })];
   const jobs = [job("B", "GR", "SEY", 30, { id: "jb" }), job("A", "GR", "SEY", 30, { id: "ja", status: "hold" }), job("C", "GR", "SEY", 30, { id: "jc" })];
   const result = P.buildSchedule(base({ orders, jobs }));
-  assert.deepEqual(result.byDept.GR, ["jc", "ja", "jb"]);
+  assert.deepEqual(result.byDept.GR, ["jc", "jb", "ja"]);
   assert.equal(stageOf(result, "ja").hold, true);
   assert.equal(stageOf(result, "jb").hold, false);
-  assert.deepEqual(span(result, "ja"), ["2026-11-23T09:00", "2026-11-23T10:00"]);
+  assert.deepEqual(span(result, "jc"), ["2026-11-23T08:00", "2026-11-23T09:00"]);
+  assert.deepEqual(span(result, "jb"), ["2026-11-23T09:00", "2026-11-23T10:00"], "jb follows jc directly, the held job takes no queue time");
+  assert.deepEqual(span(result, "ja"), ["2026-11-23T08:00", "2026-11-23T09:00"], "held: drawn from when it is ready");
+  assert.deepEqual([stageOf(result, "ja").queueIndex, stageOf(result, "ja").movable], [null, false]);
 });
 
 test("queue: only released / in_progress orders are scheduled, draft / cancelled / completed are skipped", () => {
@@ -280,7 +284,8 @@ test("SR / QA exist only for orders with an RB job; SR / QA are done when RB is 
   assert.equal(stageOf(result, "QA:YES").state, "done");
   assert.deepEqual(span(result, "SR:YES"), ["2026-11-20T10:00", "2026-11-21T10:00"], "คำนวณจากเวลา RB เสร็จจริง");
   // GR ยังไม่เริ่ม: SR เสร็จตามเวลาที่ผ่านไปแล้ว (เวลาในอดีตตามจริงของ RB) ส่วน QA ยังรอพักยาง
-  const notStarted = P.buildSchedule(base({ orders: [order("YES", FAR)], jobs: [jobs[1], { ...jobs[2], status: "queued", reports: [] }] }));
+  // (เฟส 2: "เริ่มแล้ว" = กติกาเดียวกับฐานข้อมูล ยอดดี > 0 ก็นับว่าเริ่ม จึงตั้งยอดเป็น 0 ด้วย)
+  const notStarted = P.buildSchedule(base({ orders: [order("YES", FAR)], jobs: [jobs[1], { ...jobs[2], status: "queued", qtyDone: 0, reports: [] }] }));
   assert.equal(stageOf(notStarted, "SR:YES").done, true);
   assert.deepEqual(span(notStarted, "SR:YES"), ["2026-11-20T10:00", "2026-11-21T10:00"]);
   assert.equal(stageOf(notStarted, "QA:YES").done, false);
@@ -440,8 +445,11 @@ test("order progress is sum(qtyDone) / sum(qtyPlanned) of its real jobs; horizon
 
 test("result shape of a stage and an order", () => {
   const result = P.buildSchedule(base({ orders: [order("O1", FAR)], jobs: [job("O1", "RB", "RBX", 25, { id: "rb", dueAt: at("2026-12-01T00:00:00") })] }));
-  assert.deepEqual(Object.keys(stageOf(result, "rb")).sort(), ["actualFinish", "actualStart", "dept", "done", "dueAt", "hold", "hours", "id", "itemCode", "jobId", "kind", "lateDept", "name", "orderId",
-    "plannedFinish", "plannedStart", "progress", "qtyDone", "qtyPlanned", "qtyReject", "reason", "source", "state", "status", "synthetic", "uom"]);
+  // เฟส 2 เพิ่ม queueIndex / rank / urgent / locked / startNotBefore / movable
+  const keys = ["actualFinish", "actualStart", "dept", "done", "dueAt", "hold", "hours", "id", "itemCode", "jobId", "kind", "lateDept", "locked", "movable", "name", "orderId",
+    "plannedFinish", "plannedStart", "progress", "qtyDone", "qtyPlanned", "qtyReject", "queueIndex", "rank", "reason", "source", "startNotBefore", "state", "status", "synthetic", "uom", "urgent"];
+  assert.deepEqual(Object.keys(stageOf(result, "rb")).sort(), keys);
+  assert.deepEqual(Object.keys(stageOf(result, "WH:O1")).sort(), keys, "synthetic stages have the same fields");
   assert.deepEqual(Object.keys(result.orders[0]).sort(), ["customer", "daysLate", "finish", "hasFallback", "id", "late", "no", "progress", "stageIds", "start", "status", "whDue"]);
   assert.deepEqual(result.orders[0].stageIds, ["rb", "SR:O1", "QA:O1", "WH:O1"]);
   assert.equal(stageOf(result, "WH:O1").synthetic, true);
@@ -490,4 +498,164 @@ test("addWorkingHours agrees with the schedule: plannedFinish is the working-tim
   const result = P.buildSchedule(base({ orders: [order("O1", FAR)], jobs: [job("O1", "GR", "SEX", 120, { id: "g" })] }));
   const stage = stageOf(result, "g");
   assert.equal(WT.addWorkingHours(stage.plannedStart, stage.hours, []), stage.plannedFinish);
+});
+
+// ---------- เฟส 2: แผนที่จัดไว้ (plan) · นาทีต่อ kg ของ RB (rbRates) · ลำดับที่ส่งให้ฐานข้อมูล · ผลของการแก้ ----------
+const plan = (jobId, over = {}) => ({ jobId, dept: "GR", rank: null, startNotBefore: null, urgent: false, locked: false, ...over });
+// งาน GR 4 งาน งานละ 1 ชม. (SEY 30 ชิ้น ÷ 30 ชิ้น/ชม.) ใน 4 ใบ กำหนดส่ง O1 < O2 < O3 < O4
+const fourOrders = () => [1, 2, 3, 4].map((n) => order(`O${n}`, at(`2026-12-0${n}T00:00:00`)));
+const fourJobs = () => [1, 2, 3, 4].map((n) => job(`O${n}`, "GR", "SEY", 30, { id: `g${n}` }));
+
+test("plan null (database before the migration) keeps the phase 1 order; ranks equal to that order change nothing", () => {
+  const none = P.buildSchedule(base({ orders: fourOrders(), jobs: fourJobs() }));
+  const nulls = P.buildSchedule(base({ orders: fourOrders(), jobs: fourJobs(), plan: null, rbRates: null }));
+  assert.deepEqual(nulls, none);
+  assert.deepEqual(none.byDept.GR, ["g1", "g2", "g3", "g4"]);
+  const same = P.buildSchedule(base({ orders: fourOrders(), jobs: fourJobs(), plan: ["g1", "g2", "g3", "g4"].map((id, index) => plan(id, { rank: index + 1 })) }));
+  assert.deepEqual(same.stages.map((stage) => [stage.id, stage.plannedStart]), none.stages.map((stage) => [stage.id, stage.plannedStart]));
+  assert.deepEqual(none.stages.filter((stage) => !stage.synthetic).map((stage) => [stage.id, stage.queueIndex, stage.movable]), [["g1", 1, true], ["g2", 2, true], ["g3", 3, true], ["g4", 4, true]]);
+});
+
+test("manual ranks: ranked jobs keep their own order, new (unranked) jobs merge in by the default order", () => {
+  // จัดไว้ g4 → g2 · g1 / g3 ยังไม่ถูกจัด: g1 (O1) มาก่อนหัวของรายการที่จัด (g4 ของ O4) · g3 (O3) มาก่อน g4 แต่หลัง g1
+  const result = P.buildSchedule(base({ orders: fourOrders(), jobs: fourJobs(), plan: [plan("g4", { rank: 1 }), plan("g2", { rank: 2 })] }));
+  assert.deepEqual(P.queueOrder(result, "GR"), ["g1", "g3", "g4", "g2"]);
+  assert.deepEqual(result.byDept.GR, ["g1", "g3", "g4", "g2"]);
+  assert.deepEqual(span(result, "g4"), ["2026-11-23T10:00", "2026-11-23T11:00"]);
+  assert.deepEqual(["g1", "g2", "g3", "g4"].map((id) => stageOf(result, id).rank), [null, 2, null, 1]);
+  // จัดครบทุกงาน: ตามลำดับที่จัดเท่านั้น
+  const full = P.buildSchedule(base({ orders: fourOrders(), jobs: fourJobs(), plan: ["g3", "g1", "g4", "g2"].map((id, index) => plan(id, { rank: index + 1 })) }));
+  assert.deepEqual(P.queueOrder(full, "GR"), ["g3", "g1", "g4", "g2"]);
+  // แถวแผนที่ผิดรูป / งานที่ไม่มีอยู่ไม่ทำให้พัง
+  assert.doesNotThrow(() => P.buildSchedule(base({ orders: fourOrders(), jobs: fourJobs(), plan: [null, 3, { jobId: "" }, plan("zz", { rank: 1 }), plan("g2", { rank: "x" })] })));
+});
+
+test("urgent jobs go to the front of the queue, after jobs that already started; a started job never moves", () => {
+  const jobs = fourJobs();
+  jobs[2] = { ...jobs[2], status: "in_progress", qtyDone: 10, reports: [{ at: at("2026-11-22T09:00:00"), good: 10 }] }; // g3 เริ่มแล้ว (เหลือ 20 ชิ้น)
+  const result = P.buildSchedule(base({ orders: fourOrders(), jobs, plan: [plan("g4", { urgent: true }), plan("g3", { rank: 9 }), plan("g1", { rank: 1 }), plan("g2", { rank: 2 })] }));
+  assert.deepEqual(result.byDept.GR, ["g3", "g4", "g1", "g2"]);
+  assert.deepEqual(P.queueOrder(result, "GR"), ["g4", "g1", "g2"], "started jobs are not part of the order sent to the database");
+  assert.deepEqual(["g3", "g4", "g1", "g2"].map((id) => [stageOf(result, id).queueIndex, stageOf(result, id).movable, stageOf(result, id).urgent]), [[1, false, false], [2, true, true], [3, true, false], [4, true, false]]);
+  // งานที่เริ่มแล้วแต่มีธงล็อก / ลำดับท้ายในแผนก็ยังอยู่หน้าสุดตามเวลาเริ่ม
+  const locked = P.buildSchedule(base({ orders: fourOrders(), jobs, plan: [plan("g3", { locked: true, rank: 4 })] }));
+  assert.equal(locked.byDept.GR[0], "g3");
+});
+
+test("start-not-before: the first job whose date has come takes the free queue; when none has, the earliest date goes first at 08:00 Bangkok", () => {
+  // g1 เริ่มได้ไม่ก่อนพุธ 25 → g2 g3 g4 ทำก่อน (จันทร์ 08–11) แล้วคิวว่างจนพุธ 08:00 จึงเริ่ม g1
+  const result = P.buildSchedule(base({ orders: fourOrders(), jobs: fourJobs(), plan: [plan("g1", { startNotBefore: "2026-11-25" })] }));
+  assert.deepEqual(span(result, "g2"), ["2026-11-23T08:00", "2026-11-23T09:00"]);
+  assert.deepEqual(span(result, "g4"), ["2026-11-23T10:00", "2026-11-23T11:00"]);
+  assert.deepEqual(span(result, "g1"), ["2026-11-25T08:00", "2026-11-25T09:00"]);
+  assert.equal(stageOf(result, "g1").startNotBefore, at("2026-11-25T08:00:00"));
+  assert.equal(stageOf(result, "g1").queueIndex, 1, "the queue position is the priority, the bar shows when it can start");
+  // ทุกงานยังเริ่มไม่ได้: วันที่เร็วสุดก่อน (g3 อังคาร) · เท่ากัน = ตามลำดับ (g2 ก่อน g4 ซึ่งตรงกันคือพุธ)
+  const all = P.buildSchedule(base({ orders: fourOrders(), jobs: fourJobs(), plan: [plan("g1", { startNotBefore: "2026-11-26" }), plan("g2", { startNotBefore: "2026-11-25" }), plan("g3", { startNotBefore: "2026-11-24" }), plan("g4", { startNotBefore: "2026-11-25" })] }));
+  assert.deepEqual(span(all, "g3"), ["2026-11-24T08:00", "2026-11-24T09:00"]);
+  assert.deepEqual(span(all, "g2"), ["2026-11-25T08:00", "2026-11-25T09:00"]);
+  assert.deepEqual(span(all, "g4"), ["2026-11-25T09:00", "2026-11-25T10:00"]);
+  assert.deepEqual(span(all, "g1"), ["2026-11-26T08:00", "2026-11-26T09:00"]);
+  // วันที่ตกวันอาทิตย์ = เวลาทำงานถัดไป · วันที่ผ่านไปแล้วไม่มีผล
+  const sunday = P.buildSchedule(base({ orders: fourOrders(), jobs: fourJobs().slice(0, 1), plan: [plan("g1", { startNotBefore: "2026-11-29" })] }));
+  assert.deepEqual(span(sunday, "g1"), ["2026-11-30T08:00", "2026-11-30T09:00"]);
+  const past = P.buildSchedule(base({ orders: fourOrders(), jobs: fourJobs().slice(0, 1), plan: [plan("g1", { startNotBefore: "2026-11-01" })] }));
+  assert.deepEqual(span(past, "g1"), ["2026-11-23T08:00", "2026-11-23T09:00"]);
+});
+
+test("start-not-before still waits for the previous departments (readiness keeps the phase 1 rule)", () => {
+  // GR ของ O1 รอ RB + SR + พักยาง + QA · วันที่เริ่มได้ไม่ก่อนที่เร็วกว่านั้นไม่ทำให้เริ่มก่อน
+  const orders = [order("O1", FAR)];
+  const jobs = [job("O1", "RB", "RBX", 25, { id: "rb" }), job("O1", "GR", "SEY", 30, { id: "gr" })];
+  const plain = P.buildSchedule(base({ orders, jobs }));
+  const dated = P.buildSchedule(base({ orders, jobs, plan: [plan("gr", { startNotBefore: "2026-11-24" })] }));
+  assert.equal(stageOf(dated, "gr").plannedStart, stageOf(plain, "gr").plannedStart);
+  assert.ok(stageOf(dated, "gr").plannedStart >= stageOf(dated, "QA:O1").plannedFinish);
+});
+
+test("plan flags are reported on the stage; done stages carry none", () => {
+  const jobs = [...fourJobs().slice(0, 2), job("O3", "GR", "SEY", 30, { id: "gd", status: "done", qtyDone: 30, doneAt: at("2026-11-20T10:00:00") })];
+  const result = P.buildSchedule(base({ orders: fourOrders(), jobs, plan: [plan("g2", { rank: 1, locked: true, urgent: true, startNotBefore: "2026-11-24" }), plan("gd", { rank: 3, urgent: true })] }));
+  const g2 = stageOf(result, "g2");
+  assert.deepEqual([g2.rank, g2.locked, g2.urgent, g2.startNotBefore, g2.queueIndex, g2.movable], [1, true, true, at("2026-11-24T08:00:00"), 1, true]);
+  const gd = stageOf(result, "gd");
+  assert.deepEqual([gd.rank, gd.urgent, gd.queueIndex, gd.movable], [null, false, null, false]);
+  assert.equal(result.byDept.GR[0], "gd", "done rows come first in the department list, then the queue");
+});
+
+test("RB hours from app_gantt_rb_rates: qty x kg per unit x minutes per kg / 60, missing reasons, unknown compound = no-recipe, rates beat no-access", () => {
+  const rates = { rates: [{ compound: "CPX", minutesPerKg: 6 }, { compound: "CPS", minutesPerKg: 0 }], missing: [{ compound: "CPZ", reason: "no-standard" }, { compound: "CPQ", reason: "bogus" }] };
+  const hours = (code, over = {}) => P.jobHours(job("O", "RB", code, 50), base({ rbRates: rates, recipes: null, standards: null, ...over }));
+  assert.deepEqual(hours("RBX"), { hours: 2, source: "standard", reason: "" }, "50 × 0.4 kg × 6 min/kg ÷ 60 = 2 h, the same as 2 batches × 60 min");
+  assert.equal(hours("RBX").hours, P.jobHours(job("O", "RB", "RBX", 50), base()).hours, "identical to the recipe + standard path");
+  assert.equal(hours("RBNS").reason, "no-standard", "minutes per kg of 0");
+  assert.equal(hours("RBNL").reason, "no-standard", "the reason the database gave");
+  assert.equal(hours("RBNC").reason, "no-recipe", "no compound on the item");
+  assert.equal(hours("RBNW").reason, "no-weight");
+  assert.equal(hours("RBX", { rbRates: { rates: [], missing: [] } }).reason, "no-recipe", "compound absent from both lists");
+  assert.equal(hours("RBX", { rbRates: { rates: [], missing: [{ compound: "CPX", reason: "bogus" }] } }).reason, "no-recipe", "unknown reasons are not trusted");
+  assert.equal(hours("RBX", { rbRates: null }).reason, "no-access", "without rates the old path applies");
+  assert.equal(hours("RBX", { rbRates: { nope: true } }).reason, "no-access", "a malformed answer is ignored");
+});
+
+test("isJobStarted is the same predicate as bom-actions startedJobs / woStarted and private.bom_started_jobs (a linked WO counts only once it is past released or missing)", () => {
+  globalThis.MNP_BOM_RULES = bomRules;
+  const actions = require("../../modules/bom-actions.js");
+  const linked = { status: "queued", externalRef: { woId: "WO-1" } };
+  const cases = [
+    { status: "queued" }, { status: "in_progress" }, { status: "hold" }, { status: "done" }, { status: "queued", qtyDone: 1 }, { status: "queued", qtyReject: 2 },
+    { status: "queued", reports: [{ at: 1 }] }, linked, { status: "queued", qtyDone: 0, qtyReject: 0, reports: [] },
+  ];
+  const woLists = [null, [], ...["planned", "released", "cancelled", "in_progress", "on_hold", "completed"].map((status) => [{ id: "WO-1", sourceJobId: "JOB", status }]), [{ id: "WO-1", sourceJobId: "OTHER", status: "planned" }]];
+  for (const over of cases) {
+    for (const rfOrders of woLists) {
+      const row = { id: "JOB", orderId: "O", dept: "RB", qtyDone: 0, qtyReject: 0, reports: [], ...over };
+      assert.equal(P.isJobStarted(row, rfOrders), actions.helpers.startedJobs({ jobs: [row] }, { id: "O" }, rfOrders).length > 0, `${JSON.stringify(over)} with ${JSON.stringify(rfOrders)}`);
+    }
+  }
+  // WO planned / released ที่ชี้กลับมางานนี้ = ยังไม่เริ่ม (จัดลำดับได้) · ไม่รู้รายการ WO = ถือว่าเริ่มแล้ว
+  const row = { id: "JOB", status: "queued", qtyDone: 0, qtyReject: 0, reports: [], externalRef: { woId: "WO-1" } };
+  assert.equal(P.isJobStarted(row, [{ id: "WO-1", sourceJobId: "JOB", status: "released" }]), false);
+  assert.equal(P.isJobStarted(row, null), true);
+  assert.equal(P.isJobStarted(row, [{ id: "WO-1", sourceJobId: "JOB", status: "in_progress" }]), true);
+  assert.equal(P.isJobStarted(null), false);
+  // ต่างจาก bom_started_jobs โดยตั้งใจ (คำตัดสิน 2026-12-01 · private.gantt_job_started): รายงานพักงานอย่างเดียวไม่นับว่าเริ่ม · รายงานอื่น (มี / ไม่มี kind) นับ
+  const heldOnly = { id: "JOB", orderId: "O", status: "queued", qtyDone: 0, qtyReject: 0, reports: [{ at: 1, kind: "hold", note: "รอวัตถุดิบ" }] };
+  assert.equal(P.isJobStarted(heldOnly), false);
+  assert.equal(actions.helpers.startedJobs({ jobs: [heldOnly] }, { id: "O" }, null).length, 1, "bom-actions still counts it (orders, not the Gantt)");
+  assert.equal(P.isJobStarted({ ...heldOnly, reports: [...heldOnly.reports, { at: 2, good: 1 }] }), true);
+  assert.equal(P.isJobStarted({ ...heldOnly, reports: [{ at: 2, kind: "report" }] }), true);
+  // ในตาราง: งาน RB ที่ผูก WO ที่ยังไม่เริ่มอยู่ในคิวที่ย้ายได้เมื่อรู้รายการ WO
+  const orders = [order("O1", FAR)];
+  const jobs = [job("O1", "RB", "RBX", 25, { id: "JOB", externalRef: { woId: "WO-1" } })];
+  assert.equal(stageOf(P.buildSchedule(base({ orders, jobs })), "JOB").movable, false);
+  assert.equal(stageOf(P.buildSchedule(base({ orders, jobs, rfOrders: [{ id: "WO-1", sourceJobId: "JOB", status: "planned" }] })), "JOB").movable, true);
+});
+
+test("a job held before any real work and released back to queued returns to its old queue place and stays movable", () => {
+  const jobs = fourJobs();
+  jobs[1] = { ...jobs[1], reports: [{ at: at("2026-11-20T09:00:00"), kind: "hold", good: 0, reject: 0, note: "รอวัตถุดิบ" }] }; // g2 พักแล้วกลับมาเป็น queued
+  const ranks = [plan("g3", { rank: 1 }), plan("g2", { rank: 2 }), plan("g1", { rank: 3 }), plan("g4", { rank: 4 })];
+  const result = P.buildSchedule(base({ orders: fourOrders(), jobs, plan: ranks }));
+  assert.deepEqual(P.queueOrder(result, "GR"), ["g3", "g2", "g1", "g4"]);
+  assert.deepEqual([stageOf(result, "g2").queueIndex, stageOf(result, "g2").movable], [2, true]);
+  // ระหว่างที่ยังพักอยู่: นอกคิว
+  const held = P.buildSchedule(base({ orders: fourOrders(), jobs: jobs.map((row) => (row.id === "g2" ? { ...row, status: "hold" } : row)), plan: ranks }));
+  assert.deepEqual(P.queueOrder(held, "GR"), ["g3", "g1", "g4"]);
+});
+
+test("compareSchedules lists orders that finish later (Bangkok calendar days) or become late, worst first", () => {
+  const orders = [order("O1", at("2026-11-24T00:00:00")), order("O2", FAR), order("O3", FAR)];
+  const jobs = [job("O1", "GR", "SEY", 240, { id: "a" }), job("O2", "GR", "SEY", 240, { id: "b" }), job("O3", "GR", "SEY", 30, { id: "c" })];
+  const before = P.buildSchedule(base({ orders, jobs }));
+  // ย้าย b ไปหัวคิว: a (O1) เสร็จช้าลงและเลยกำหนด · c ทำหลังทั้งสองเหมือนเดิม (วันเสร็จไม่เปลี่ยน) จึงไม่อยู่ในรายการ
+  const after = P.buildSchedule(base({ orders, jobs, plan: [plan("b", { rank: 1 }), plan("a", { rank: 2 }), plan("c", { rank: 3 })] }));
+  const diff = P.compareSchedules(before, after);
+  assert.deepEqual(diff.map((row) => row.orderId), ["O1"]);
+  assert.ok(diff[0].daysLater >= 1);
+  assert.equal(diff[0].becomesLate, true);
+  assert.ok(diff[0].lateDays >= 1);
+  assert.deepEqual(P.compareSchedules(before, before), [], "no change = nothing");
+  assert.deepEqual(P.compareSchedules(after, before).map((row) => row.orderId), ["O2"], "the reverse change: O1 finishing earlier is not listed, O2 finishing later is");
+  assert.deepEqual(P.compareSchedules(null, undefined), []);
 });
