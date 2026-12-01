@@ -27,7 +27,7 @@
   // เลขเวอร์ชันของโมดูล (แสดงมุมขวาล่างทุกหน้า) รูปแบบ <ใหญ่>.<ย่อย 2 หลัก> · กติกาเดียวกับใบสั่งงาน IT (เจ้าของตัดสิน 20/11/2026)
   // อัปเดตย่อย (แก้คำ หน้าตา บั๊ก ช่องเล็ก ๆ) = +0.01 · อัปเดตใหญ่ (เปลี่ยนขั้นตอนงาน/สถานะ/ฟีเจอร์ใหม่ที่ผู้ใช้ต้องเรียนรู้) = ขึ้นหลักหน่วย .00
   // ถามเจ้าของทุกครั้งว่าเป็นอัปเดตย่อยหรือใหญ่ แล้วแก้ทั้งสองค่านี้ใน PR เดียวกับการเปลี่ยนแปลง (VERSION_DATE = วันที่ปล่อย YYYY-MM-DD)
-  const MODULE_VERSION = "2.04";
+  const MODULE_VERSION = "2.05";
   const VERSION_DATE = "2026-12-01";
   // ธง "กำลังพัฒนา" (จุดเดียว): true = การ์ดใบแจ้งซ่อม IT ในเมนูมีป้าย "กำลังพัฒนา" และทุกหน้าของโมดูลมีแถบข้อความว่ายังไม่เปิดใช้งานจริง
   // ป้ายกับแถบเป็นข้อความอย่างเดียว ไม่ปิดกั้นการกดเข้าหรือการใช้งาน · ถอดป้ายเมื่อเจ้าของสั่งเปิดใช้งานจริง: เปลี่ยนเป็น false ที่นี่ที่เดียว
@@ -824,6 +824,9 @@
   // ต้องมีอย่างน้อย 1 เครื่อง หรือติ๊ก "งานนี้ไม่มีรหัสเครื่อง" (ส่ง p_devices = [])
   const EMPTY_DEVICE_ROW = Object.freeze({ device_code: "", remark: "", symptom_note: "", action_note: "" });
   const NO_DEVICE_LABEL = "งานนี้ไม่มีรหัสเครื่อง (เช่น งานเครือข่าย)";
+  // ข้อความช่วยใต้หัวข้อ "เครื่อง / อุปกรณ์ที่ซ่อม" และตัวอย่างในช่องรหัส (พิมพ์เองได้เสมอ ไม่ต้องอยู่ในรายการแนะนำ)
+  const DEVICE_CODE_HELP = "พิมพ์รหัสเองได้ ไม่ต้องอยู่ในรายการ · เลือกจากรายการแนะนำเพื่อไม่ต้องพิมพ์";
+  const DEVICE_CODE_PLACEHOLDER = "รหัสเครื่อง เช่น COM05, AP2026001";
   const NO_DEVICE_ERROR = `กรุณาระบุรหัสเครื่องอย่างน้อย 1 เครื่อง หรือติ๊ก "${NO_DEVICE_LABEL}"`;
   // รหัสเครื่อง = ตัดช่องว่างหัวท้าย + ตัวพิมพ์ใหญ่ (ฐานข้อมูลทำเหมือนกัน จึงส่งตัวเล็กได้)
   const normalizeDeviceCode = (value) => textOf(value).toUpperCase();
@@ -873,8 +876,11 @@
     if (!filled && !errors.length) { errors.push(NO_DEVICE_ERROR); invalid.push({ row: 0, field: "device_code" }); }
     return { rows: sent, errors, filled, invalid };
   }
-  // รายการรหัสเครื่องให้เลือกใน datalist: "<รหัส> · <ผู้ใช้> · <แผนก>" (เครื่องที่ยกเลิกการใช้งานแล้วบอกไว้) · devices = ผลของ app_itrp_list_devices
-  const deviceOptionText = (device) => [device?.code, device?.user_name, device?.division, device?.status === "retired" ? "(ยกเลิกการใช้งานแล้ว)" : ""].filter(Boolean).join(" · ");
+  // รายการรหัสเครื่องให้เลือกใน datalist · devices = ผลของ app_itrp_device_suggestions ({ code, label, source }) → "<รหัส> · <ชนิด · ชื่อ/รุ่น>"
+  // (ฐานข้อมูลยังไม่มีฟังก์ชันนั้น = ผลของ app_itrp_list_devices แบบเดิม → "<รหัส> · <ผู้ใช้> · <แผนก>" เครื่องที่ยกเลิกการใช้งานแล้วบอกไว้)
+  const deviceOptionText = (device) => (device?.label !== undefined
+    ? [device?.code, device?.label].filter(Boolean).join(" · ")
+    : [device?.code, device?.user_name, device?.division, device?.status === "retired" ? "(ยกเลิกการใช้งานแล้ว)" : ""].filter(Boolean).join(" · "));
 
   // กติกาของช่องส่วน "สำหรับแผนก IT" (ข้อความผิดพลาดตรงกับ app_itrp_complete) · ลำดับตามบนจอ
   function completeRules({ causeKind = () => "", repairMethod = () => "" } = {}) {
@@ -1550,7 +1556,7 @@
     repairRules, createParams, legacyCreateParams, isMissingFunction, validateReason,
     MAX_REQUEST_DEVICES, PICK_TYPES, REQUEST_DEVICE_LABELS, requestDeviceLabel, hostTypeCode, normalizeLookup, hostConfirmText, rowsOfKey, isPicked, pickedRows, pickedCount, defaultPickRows, toggleType, setPickField, addPickRow, removePickRow,
     pickerIssues, pickerProblem, pickerDevices, pickerSummary, pickerReviewRows, requestDevices, requestDevicesInline, requestedDeviceCodes, infoRules, infoParams,
-    normalizeParts, EMPTY_DEVICE_ROW, NO_DEVICE_LABEL, NO_DEVICE_ERROR, normalizeDeviceCode, deviceCodeError, initialDeviceRows, normalizeDevices, deviceOptionText,
+    normalizeParts, EMPTY_DEVICE_ROW, NO_DEVICE_LABEL, NO_DEVICE_ERROR, DEVICE_CODE_HELP, DEVICE_CODE_PLACEHOLDER, normalizeDeviceCode, deviceCodeError, initialDeviceRows, normalizeDevices, deviceOptionText,
     completeRules, completeParams, vendorField, repairReports, reportView,
     DEVICE_KINDS, DEVICE_STATUSES, deviceKindLabel, deviceStatusLabel, HISTORY_SOURCE_LABELS, historySourceLabel, historyUrl, historyPrintUrl, MIN_HISTORY_DATE, DATE_INPUT_HINT, parseDateInput, normalizeDateField, dateInputText, MAX_DOC_NO, MAX_REPORTER, filterDevices, deviceHeader, historyRowsView,
     EMPTY_HISTORY_FORM, historyRules, historyParams, historyUpdateParams, historyFormValues, HISTORY_FIELDS, revisionsView, EMPTY_DEVICE_FORM, deviceFormValues, deviceRules, deviceParams,

@@ -264,7 +264,12 @@ test("the complete form has a devices section before the parts table: code rows 
   assert.match(html, /ไม่เกิน 10 เครื่อง/);
   assert.match(html, /id="itrp-no-device"[^>]*> <span>งานนี้ไม่มีรหัสเครื่อง \(เช่น งานเครือข่าย\)<\/span>/);
   assert.match(html, /id="itrp-devices-wrap"/);
-  assert.ok(html.indexOf('id="itrp-no-device"') > html.indexOf('id="itrp-device-add"'), "the tick sits under the table so the first focus on error is the first code input");
+  assert.ok(html.indexOf('id="itrp-no-device"') < html.indexOf('id="itrp-devices-body"'), "the tick sits under the heading, before the table, so a phone shows it without scrolling");
+  assert.ok(html.indexOf('id="itrp-no-device"') > html.indexOf('data-field="devices"') && html.indexOf('id="itrp-no-device"') < html.indexOf('id="itrp-devices-wrap"'), "the tick is outside the table wrapper, so ticking it can hide the table without hiding itself");
+  assert.match(html, /name="device_code" list="itrp-device-codes" data-focus/, "the error focus goes to the first code input, not to the tick above the table");
+  assert.match(html, /id="itrp-devices-help">พิมพ์รหัสเองได้ ไม่ต้องอยู่ในรายการ/, "the help line under the heading says a code can be typed freely");
+  assert.match(html, /placeholder="รหัสเครื่อง เช่น COM05, AP2026001"/, "the placeholder gives a computer and a network example");
+  assert.doesNotMatch(html, /พิมพ์รหัสเองได้แม้ยังไม่มีในทะเบียน/, "the old hint under the add button is gone (the help line replaces it)");
   assert.match(pages.completeFormCard(), /name="device_code"[^>]*value=""/);
   const noted = pages.deviceRow(1, { device_code: XSS, remark: XSS, symptom_note: "จอดับ", action_note: "" });
   assert.match(noted, /itrp-device-no" aria-hidden="true">2</);
@@ -272,6 +277,17 @@ test("the complete form has a devices section before the parts table: code rows 
   assert.doesNotMatch(noted, /<img/);
   assert.match(noted, /aria-label="รหัสเครื่อง แถวที่ 2"/);
   assert.match(noted, /data-device-remove aria-label="ลบแถวที่ 2"/);
+});
+
+test("codeOptions labels a suggestion row (code, label, source) with its type and name, and escapes everything", () => {
+  const html = pages.codeOptions([
+    { code: "AP2026001", label: "อุปกรณ์เครือข่าย · AP ชั้น 2", source: "itas" },
+    { code: "SG-X", label: "", source: "history" },
+    { code: XSS, label: XSS, source: "itas" },
+  ]);
+  assert.match(html, /<option value="AP2026001" label="AP2026001 · อุปกรณ์เครือข่าย · AP ชั้น 2"><\/option>/);
+  assert.match(html, /<option value="SG-X" label="SG-X"><\/option>/, "an empty label falls back to the code alone");
+  assert.doesNotMatch(html, /<img/);
 });
 
 test("codeOptions builds datalist options with the register details as the label", () => {
@@ -552,7 +568,7 @@ test("the IT complete form starts from the codes the requester picked", () => {
 
 test("the purge button and the version tag", () => {
   assert.match(pages.purgeRow(), /id="itrp-purge"[^>]*>ล้างข้อมูลใบแจ้งซ่อมทดสอบ</);
-  assert.match(pages.page("<p>x</p>"), /<p class="itrp-version no-print" title="[^"]*2.04[^"]*">V2.04<\/p>/);
+  assert.match(pages.page("<p>x</p>"), /<p class="itrp-version no-print" title="[^"]*2.05[^"]*">V2.05<\/p>/);
   assert.match(pages.errorCard("พัง <b>"), /พัง &lt;b&gt;/);
   assert.doesNotMatch(pages.errorCard("x", { retry: false }), /itrp-retry/);
 });

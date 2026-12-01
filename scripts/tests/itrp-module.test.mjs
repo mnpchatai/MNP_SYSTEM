@@ -70,6 +70,7 @@ function world({ role = ROLE_EMP, handlers = {}, draft = null, sandbox = false, 
     "#itrp-hist-panel": () => host("#itrp-hist-panel"),
     "#itrp-hist-forms": () => host("#itrp-hist-forms"),
     "#itrp-device-codes": () => host("#itrp-device-codes"),
+    "#itrp-hist-code-list": () => host("#itrp-hist-code-list"),
     "#itrp-partchg-apply": () => host("#itrp-partchg-apply", { hidden: true }),
     "#itrp-partchg-history": () => host("#itrp-partchg-history", { hidden: true }),
     "#itrp-hist-search": () => el({ value: "" }),
@@ -277,7 +278,7 @@ const ROW = (id, status, extra = {}) => ({ id, doc_no: `IT01-26/${id}`, status, 
 /* ---------- ลงทะเบียนการ์ดและตัวเลขบนการ์ด ---------- */
 test("the module announces itself for the IT SUPPORT card with its own version", async () => {
   const w = world();
-  assert.equal(w.context.window.MNP_ITRP.version, "2.04");
+  assert.equal(w.context.window.MNP_ITRP.version, "2.05");
   assert.equal(w.context.window.MNP_OFFICE_CARDS.IT_COMPUTER_REPAIR, w.context.window.MNP_ITRP);
   assert.equal(typeof w.context.window.MNP_ITRP.loadCardSummary, "function");
   assert.equal(typeof w.context.window.MNP_ITRP.unsavedCount, "function");
@@ -1204,6 +1205,46 @@ test("the unsaved probe ignores the prefilled code but counts an edited code or 
   assert.equal(w.context.window.MNP_ITRP.unsavedCount(), 1);
 });
 
+const SUGGESTIONS = [
+  { code: "AP2026001", label: "อุปกรณ์เครือข่าย · AP ชั้น 2", source: "itas" },
+  { code: "COM05", label: "คอมพิวเตอร์ · Intel Core i5", source: "itrp" },
+  { code: "OLD1", label: "มีประวัติการซ่อม", source: "history" },
+];
+test("the datalist uses the suggestions RPC (full register, labelled by type and name) and does not read the short register list at all", async () => {
+  const w = world({ role: ROLE_IT, handlers: { app_itrp_get_detail: IT_DETAIL, app_itrp_device_suggestions: () => SUGGESTIONS, app_itrp_list_devices: () => { throw new Error("the old list must not be needed"); } } });
+  await w.open(`view=order&id=${ID}`);
+  assert.ok(!w.names().includes("app_itrp_device_suggestions"), "nothing is read until the form is opened");
+  await w.click("complete");
+  await w.click("complete");
+  assert.equal(w.names().filter((name) => name === "app_itrp_device_suggestions").length, 1, "read once however often the form is opened");
+  assert.ok(!w.names().includes("app_itrp_list_devices"), "no fallback when the new function answers");
+  const options = w.hosts["#itrp-device-codes"];
+  assert.match(options, /<option value="AP2026001" label="AP2026001 · อุปกรณ์เครือข่าย · AP ชั้น 2">/, "a network device from the full register is suggested with what it is");
+  assert.match(options, /<option value="COM05" label="COM05 · คอมพิวเตอร์ · Intel Core i5">/);
+  assert.match(options, /<option value="OLD1" label="OLD1 · มีประวัติการซ่อม">/);
+});
+
+test("when the database does not have the suggestions function yet the datalist falls back silently to the old register list", async () => {
+  const w = world({ role: ROLE_IT, handlers: { app_itrp_get_detail: IT_DETAIL, app_itrp_list_devices: () => [{ code: "COM05", user_name: "สมชาย", division: "บัญชี", status: "active" }] } });
+  await w.open(`view=order&id=${ID}`);
+  await w.click("complete");
+  assert.deepEqual(w.names().filter((name) => /device_suggestions|list_devices/.test(name)), ["app_itrp_device_suggestions", "app_itrp_list_devices"], "tries the new function first, then the old one");
+  assert.match(w.hosts["#itrp-device-codes"], /<option value="COM05" label="COM05 · สมชาย · บัญชี">/, "old rows keep their old label (user, division)");
+  assert.equal(w.calls.toasts.some((toast) => toast.kind === "error"), false, "the fallback is silent");
+});
+
+test("a refused suggestions call (not a missing function) leaves the datalist empty without a second call, and the form still works", async () => {
+  const w = world({ role: ROLE_IT, handlers: { app_itrp_get_detail: IT_DETAIL, app_itrp_complete: () => "r", app_itrp_device_suggestions: () => { throw Object.assign(new Error("เฉพาะผู้ดูแลงาน IT และผู้อนุมัติขั้น IT เท่านั้นที่ดูทะเบียนเครื่องได้"), { code: "42501" }); } } });
+  await w.open(`view=order&id=${ID}`);
+  await w.click("complete");
+  assert.ok(!w.names().includes("app_itrp_list_devices"), "a permission error is not retried against the old function");
+  assert.equal(w.hosts["#itrp-device-codes"], undefined, "nothing was written to the datalist");
+  fillComplete(w);
+  await w.submit("#itrp-complete-form");
+  assert.equal(w.calls.rpc.filter((call) => call.name === "app_itrp_complete").length, 1, "the form still works");
+  assert.equal(w.calls.toasts.some((toast) => toast.kind === "error"), false, "a failed suggestions load is silent");
+});
+
 /* ---------- แท็บ "ประวัติการซ่อม" (FM02) ---------- */
 const DEVICE_COM05 = { id: 1, code: "COM05", kind: "computer", user_name: "สมชาย", division: "บัญชี", cpu_name: "Intel Core i5", cpu_model: "10400", started_on: "2023-04-01", asset_no: "AS-100", status: "active", note: "ตั้งโต๊ะ" };
 const DEVICES = [
@@ -1320,6 +1361,25 @@ test("the search box filters the list on every word and shows the count", async 
   search.value = "ไม่มีแน่นอน";
   search.listeners.input[0]();
   assert.match(w.hosts["#itrp-hist-devices"], /ไม่พบเครื่องที่ตรงกับคำค้น/);
+});
+
+test("opening the back-dating form fills its code datalist with the full suggestions without delaying the form", async () => {
+  const w = world({ role: ROLE_IT, handlers: historyHandlers({ app_itrp_device_suggestions: () => SUGGESTIONS }) });
+  await w.open("view=history&code=COM05");
+  w.context.document.querySelector("#itrp-hist-add-entry").listeners.click[0]();
+  assert.ok(w.context.document.querySelector("#itrp-hist-form"), "the form is there straight away");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.match(w.hosts["#itrp-hist-code-list"], /<option value="AP2026001" label="AP2026001 · อุปกรณ์เครือข่าย · AP ชั้น 2">/, "a device that is not in the short register is offered too");
+});
+
+test("the back-dating form reads the suggestions once per history tab however often it is opened", async () => {
+  const w = world({ role: ROLE_IT, handlers: historyHandlers({ app_itrp_device_suggestions: () => SUGGESTIONS }) });
+  await w.open("view=history&code=COM05");
+  w.context.document.querySelector("#itrp-hist-add-entry").listeners.click[0]();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  w.context.document.querySelector("#itrp-hist-add-entry").listeners.click[0]();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(w.names().filter((name) => name === "app_itrp_device_suggestions").length, 1, "opened twice, read once");
 });
 
 test("the IT admin back-dates a paper entry: validated on the page, then app_itrp_history_add with all eight fields, then the list and the machine reload", async () => {

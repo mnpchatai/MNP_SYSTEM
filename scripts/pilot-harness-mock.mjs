@@ -4596,7 +4596,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         .map((row) => ({ id: row.id, test_date: row.test_date, curve: step === 1 ? row.curve : row.curve.filter((_, index) => index % step === 0) }));
       return { step, from: kept[0] ?? null, to: kept.at(-1) ?? null, truncated: kept.length < dates.length, curves };
     },
-    // แนบกราฟของ F2 กับผลที่มีอยู่ (20270118010000_lab_mdr_attach_curves.sql): โครงสร้างผิด = ปฏิเสธทั้งชุด (details = ลำดับรายการ) นอกนั้นได้ผลต่อรายการ
+    // แนบกราฟของ F2 กับผลที่มีอยู่ (20270119010000_lab_mdr_attach_curves.sql): โครงสร้างผิด = ปฏิเสธทั้งชุด (details = ลำดับรายการ) นอกนั้นได้ผลต่อรายการ
     // ผลต่อรายการคำนวณที่ mdrAttachOne
     app_lab_mdr_attach_curves({ p_curves }) {
       mdrTests();
