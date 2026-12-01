@@ -687,6 +687,18 @@ test("server queues decide the pending jobs: listed ids are pending in that orde
   assert.deepEqual([stageOf(mixed, "g2").movable, stageOf(mixed, "g2").hold, stageOf(mixed, "g3").hold, stageOf(mixed, "g3").queueIndex], [true, false, true, null]);
 });
 
+test("planBehind: a job the loaded server queue does not list but that shows no sign of work in the page asks for a plan reload; WO-linked jobs never do", () => {
+  const all = P.buildSchedule(base({ orders: fourOrders(), jobs: fourJobs(), plan: { plans: [], queues: { GR: ["g1", "g2", "g3", "g4"] } } }));
+  assert.equal(all.planBehind, false);
+  const missing = P.buildSchedule(base({ orders: fourOrders(), jobs: fourJobs(), plan: { plans: [], queues: { GR: ["g1", "g2", "g4"] } } }));
+  assert.equal(missing.planBehind, true, "g3 was released after the plan was loaded");
+  const worked = fourJobs().map((row) => (row.id === "g3" ? { ...row, qtyDone: 5 } : row));
+  assert.equal(P.buildSchedule(base({ orders: fourOrders(), jobs: worked, plan: { plans: [], queues: { GR: ["g1", "g2", "g4"] } } })).planBehind, false, "g3 has work recorded: started, not behind");
+  const linked = fourJobs().map((row) => (row.id === "g3" ? { ...row, externalRef: { woId: "WO-X" } } : row));
+  assert.equal(P.buildSchedule(base({ orders: fourOrders(), jobs: linked, plan: { plans: [], queues: { GR: ["g1", "g2", "g4"] } } })).planBehind, false, "the page cannot judge a WO link");
+  assert.equal(P.buildSchedule(base({ orders: fourOrders(), jobs: fourJobs() })).planBehind, false, "no server plan = never behind");
+});
+
 test("fallback order (no server queue) equals private.gantt_queue: urgent first, ranked jobs merge with unranked ones by the default key, equal ranks and missing dates fall back the same way", () => {
   // ชุดเดียวกับข้อ 12 ของ supabase/tests/database/gantt_plan_edits.test.sql
   const orders = [order("PI-1", at("2026-12-01T00:00:00")), order("PI-4", at("2026-12-02T00:00:00")), order("PI-2", at("2026-12-03T00:00:00")), order("PI-5", at("2026-12-04T00:00:00"))];

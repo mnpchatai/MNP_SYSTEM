@@ -309,6 +309,7 @@
 
     // งานจริงของใบที่จัดตาราง (แถวที่ไม่มี id / แผนกที่ไม่มีตาราง / ยกเลิก ข้าม) · ผูกข้อมูลที่คำนวณครั้งเดียว
     const entriesByOrder = new Map();
+    let planBehind = false;
     for (const job of arrayOf(input.jobs)) {
       if (!job || typeof job !== "object" || !job.id || !orderById.has(job.orderId) || !JOB_DEPTS.includes(job.dept) || job.status === "cancelled") continue;
       const order = orderById.get(job.orderId);
@@ -319,6 +320,8 @@
       const inQueue = !done && queue !== null && queue.has(String(job.id));
       const hold = !done && !inQueue && job.status === "hold";
       const started = !done && !hold && !inQueue && (queue !== null || isJobStarted(job, rfOrders, false));
+      // คิวที่โหลดไว้ยังไม่รู้จักงานนี้ ทั้งที่ในหน้าไม่มีร่องรอยว่าเริ่ม (เช่น ใบเพิ่งปล่อยหลังโหลดแผน) = แผนที่โหลดไว้ตามไม่ทัน · งานที่ผูก WO ไม่นับ (หน้าไม่รู้สถานะ WO)
+      if (started && queue !== null && job.externalRef == null && !isJobStarted(job, null, false)) planBehind = true;
       const entry = { job, order, actual, hours: hoursOf(job), done, hold, inQueue, started, created: msOf(job.createdAt), plan: done ? NO_PLAN : plans.get(String(job.id)) ?? NO_PLAN };
       if (!entriesByOrder.has(order.id)) entriesByOrder.set(order.id, []);
       entriesByOrder.get(order.id).push(entry);
@@ -564,7 +567,7 @@
 
     return {
       now, horizon: { start: start ?? now, end: end ?? now },
-      stages, orders: orderRows, byDept, queues: Object.fromEntries(QUEUE_DEPTS.map((dept) => [dept, queueLists[dept] ?? []])),
+      stages, orders: orderRows, byDept, queues: Object.fromEntries(QUEUE_DEPTS.map((dept) => [dept, queueLists[dept] ?? []])), planBehind,
       counts: {
         stages: stages.length,
         standard: stages.filter((stage) => stage.source === "standard").length,

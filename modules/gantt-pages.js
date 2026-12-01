@@ -397,7 +397,7 @@
     else if (Number.isInteger(stage.pendingIndex)) {
       const size = model.queueSize?.[stage.dept];
       lines.push([QUEUE_LABEL, `${stage.pendingIndex}${size ? ` จาก ${size}` : ""}`]);
-    } else if (Number.isInteger(stage.queueIndex)) lines.push([QUEUE_LABEL, extra.editing ? "เริ่มแล้ว ย้ายไม่ได้" : "เริ่มแล้ว"]);
+    } else if (extra.editing && Number.isInteger(stage.queueIndex)) lines.push([QUEUE_LABEL, "เริ่มแล้ว ย้ายไม่ได้"]); // ผู้อ่านเห็นสถานะในบรรทัด "สถานะ" แล้ว · ผู้แก้ได้เหตุผลที่ไม่มีปุ่มย้าย
     if (!extra.editing) {
       const marks = [stage.urgent ? "งานด่วน" : "", stage.locked ? "ฝ่ายวางแผนล็อกตำแหน่ง" : "", Number.isFinite(stage.startNotBefore) ? `เริ่มได้ไม่ก่อน ${fmtDate(stage.startNotBefore)}` : ""].filter(Boolean);
       if (marks.length) lines.push(["แผนที่จัด", marks.join(" · ")]);
@@ -772,9 +772,10 @@
       if (D.needsRates()) D.loadRates().then(() => repaintIfStill(routeKey), () => {});
       const plan = D.plan();
       const rates = D.rates();
-      return { status: plan.status, data: plan.status === "ready" ? plan.data : null, rates: rates.status === "ready" ? rates.data : null, ratesStatus: rates.status };
+      return { status: plan.status, at: plan.status === "ready" ? plan.at : 0, data: plan.status === "ready" ? plan.data : null, rates: rates.status === "ready" ? rates.data : null, ratesStatus: rates.status };
     } catch { return none; }
   }
+  let lastBehindReload = 0;
   // แผนเปลี่ยนระหว่างนี้ (GANTT_STALE): ให้ store ของ BOM (และ RubberFlow ถ้าโหลดอยู่) ดึงส่วนต่างล่าสุด แล้ววาดใหม่ · ข้อมูลงานในหน้าตามทันคิวใหม่ที่โหลดมา
   function catchUpStores(routeKey) {
     const stores = [root.MNP_BOM?.store, root.MNP_RUBBERFLOW?.store].filter((store) => {
@@ -808,6 +809,11 @@
     const planInput = planInfo.data ? { plans: planInfo.data.plans, queues: planInfo.data.queues } : null;
     const input = engineInput({ data, rules, now, holidays, recipes, standards, plan: planInput, rbRates: planInfo.rates });
     const result = engine().buildSchedule(input);
+    // แผนที่โหลดไว้ไม่รู้จักงานใหม่ในหน้า: โหลดแผนใหม่ครั้งเดียวต่อชุดที่โหลด (กันวนซ้ำ) แล้ววาดใหม่
+    if (result.planBehind && planInfo.at && planInfo.at !== lastBehindReload) {
+      lastBehindReload = planInfo.at;
+      try { root.MNP_GANTT_DATA.loadPlan({ force: true }).then(() => repaintIfStill(routeKey), () => {}); } catch { /* ไม่มีที่โหลด */ }
+    }
     const labels = { dept: rules.DEPT_LABEL ?? {} };
     const model = buildModel({ result, items: data.items, labels, filters });
     const urlFor = (over = {}) => pageUrl({ ...filters.raw, ...over });

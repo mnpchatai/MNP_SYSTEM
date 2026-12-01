@@ -746,7 +746,7 @@ test("detail popup: editors get move-to, start-not-before and (PP only) urgent /
   assert.equal(editor.lines.find(([label]) => label === "แผนที่จัด"), undefined, "editors read it from their controls");
   const started = model.groups.flatMap((group) => group.rows).find((item) => item.id === "J1");
   assert.deepEqual(G.popupModel(started, model, LABELS, rules.UOMS, P.FALLBACK_DAYS, { editing: true }).lines.find(([label]) => label === "ลำดับที่รอทำ"), ["ลำดับที่รอทำ", "เริ่มแล้ว ย้ายไม่ได้"]);
-  assert.deepEqual(G.popupModel(started, model, LABELS, rules.UOMS, P.FALLBACK_DAYS).lines.find(([label]) => label === "ลำดับที่รอทำ"), ["ลำดับที่รอทำ", "เริ่มแล้ว"], "a started job has no waiting position");
+  assert.deepEqual(G.popupModel(started, model, LABELS, rules.UOMS, P.FALLBACK_DAYS).lines.find(([label]) => label === "ลำดับที่รอทำ"), undefined, "readers read the started state from the status line once, not again here");
   const html = G.popupHtml(editor, ppPanel);
   assert.match(html, /gantt-popup-list[\s\S]*gantt-edit/);
   assert.doesNotMatch(G.confirmHtml({ title: "<b>x</b>", impact: ["<i>"], worse: true }), /<b>|<i>/, "the confirm dialog escapes every value");
