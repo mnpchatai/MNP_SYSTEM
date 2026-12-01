@@ -311,7 +311,9 @@
     let request = 0;
     let geometry = null;
     let cursor = null; // วินาทีที่ชี้อยู่
-    let pointer = null; // ตำแหน่งเมาส์/นิ้วล่าสุด (clientX/clientY) ไว้หาเส้นที่ชี้อีกครั้งหลังวาดใหม่ · null = ไม่ได้ชี้ (แป้นพิมพ์)
+    let pointer = null; // ตำแหน่งเมาส์/นิ้วล่าสุดในหน่วยของ geometry ({ second, y }) ไว้หาเส้นที่ชี้อีกครั้งเมื่อซ่อน/แสดงเส้น · null = ไม่ได้ชี้ (แป้นพิมพ์) หรือหลังวาดใหม่ (geometry เปลี่ยน ค่าเก่าใช้ไม่ได้)
+    let frame = 0; // คำขอ animation frame ที่รออยู่ (pointermove รวมเป็นหนึ่งครั้งต่อเฟรม)
+    let queued = null; // ตำแหน่ง clientX/clientY ล่าสุดที่รอเฟรม
     let lineEls = []; // <g> ของแต่ละเส้น ลำดับเดียวกับ view.series (ย้ายลำดับใน DOM ได้ จึงไม่ใช้ querySelectorAll ลำดับ DOM)
     let picked = -1; // ลำดับใน view.series ของเส้นที่ชี้อยู่ · -1 = ไม่มี
     let pickedNext = null; // พี่น้องถัดไปของเส้นที่ชี้ ก่อนย้ายไปบนสุด (ไว้คืนที่เดิม)
@@ -410,6 +412,10 @@
       if (next <= 0 || next === width) return;
       width = next;
       plot.classList.toggle("is-multi", view.multi);
+      // วาดใหม่ (เช่น หมุนจอ): ความกว้างและตำแหน่งบนจอเปลี่ยน จึงไม่ใช้พิกัดเมาส์/นิ้วเดิม · คืนเส้นที่ชี้ด้วยรหัสของครั้งทดสอบและวินาทีเดิม
+      const keep = picked >= 0 ? view.series[picked]?.id ?? null : null;
+      cancelFrame();
+      pointer = null;
       picked = -1; // SVG ใหม่: เส้นเดิมหายไปแล้ว ไม่ต้องคืนที่
       pickedNext = null;
       plot.classList.toggle("is-picking", false);
@@ -419,10 +425,7 @@
       plot.innerHTML = chart.svg;
       lineEls = [...plot.querySelectorAll(".lab-mdr-line")];
       applyVisibility();
-      if (cursor !== null) {
-        const at = pointer && locate(pointer.x, pointer.y);
-        if (at) showAt(at.second, at.y); else showAt(cursor);
-      }
+      if (cursor !== null) showAt(cursor, null, keep);
     }
 
     // ปุ่มเส้นของหนึ่งวัน = data-test (ต่อครั้ง) · หลายวัน = data-day (ต่อวัน) hidden เก็บค่าตามแบบที่แสดงอยู่
@@ -452,17 +455,24 @@
     }
 
     // second = วินาทีที่ชี้ · y = ตำแหน่งแนวตั้งที่ชี้ (หน่วยของ geometry) ไม่ระบุ (แป้นพิมพ์) = ไม่เลือกเส้น แสดงป้ายแบบเดิม
-    function showAt(second, y = null) {
+    // keepId = คืนเส้นของครั้งทดสอบนี้ที่วินาทีนั้น (หลังวาดใหม่ ไม่มีตำแหน่งแนวตั้ง) ถ้าเส้นนั้นซ่อนอยู่หรือสั้นกว่าวินาทีนั้น = ไม่เลือกเส้น
+    function showAt(second, y = null, keepId = null) {
       if (!geometry || !tip) return;
       const inside = second >= 0 && second <= geometry.seconds;
       cursor = Math.max(0, Math.min(geometry.seconds, Math.round(second)));
       const px = geometry.left + (cursor / geometry.seconds) * geometry.plotW;
       const visible = view.series.filter((item) => !hidden.has(keyOf(item)));
       if (!visible.length) { setPick(-1); tip.hidden = true; return; } // ซ่อนทุกเส้นแล้ว: ไม่มีอะไรให้แสดง
-      const found = inside && y !== null ? views.nearestCurve(view.series, geometry, { second: cursor, y }, { isVisible: (item) => !hidden.has(keyOf(item)) }) : null;
+      let found = null;
+      if (keepId !== null) {
+        const index = view.series.findIndex((item) => item.id === keepId);
+        const item = view.series[index];
+        const sample = item && !hidden.has(keyOf(item)) ? views.curveSample(item, cursor) : null;
+        if (sample) found = { index, item, ...sample, distance: 0 };
+      } else if (inside && y !== null) found = views.nearestCurve(view.series, geometry, { second, y }, { isVisible: (item) => !hidden.has(keyOf(item)) });
       setPick(found ? found.index : -1);
       // ไม่มีเส้นในระยะ: ป้ายแสดง t90 ของเส้นที่แสดงอยู่ (ไม่ใช่แรงบิด ณ วินาทีที่ชี้) ตำแหน่งที่ชี้ใช้แค่วางป้ายข้างเมาส์
-      if (found) tip.innerHTML = views.pickTipHtml(found, route.part);
+      if (found) tip.innerHTML = views.pickTipHtml(found, route.part, { multi: view.multi });
       else tip.innerHTML = view.multi
         ? views.dayTipHtml(views.dayTipRows(visible))
         : views.tipHtml(visible.map((item) => ({ color: item.color, machineId: item.machineId, t90: item.t90 })));
@@ -473,7 +483,14 @@
       tip.style.top = "12px";
     }
 
+    function cancelFrame() {
+      if (frame) window.cancelAnimationFrame(frame);
+      frame = 0;
+      queued = null;
+    }
+
     function hide() {
+      cancelFrame(); // pointermove ที่รอเฟรมอยู่ ต้องไม่โผล่ป้ายกลับมาหลังซ่อน
       cursor = null;
       pointer = null;
       setPick(-1);
@@ -504,8 +521,7 @@
           applyVisibility();
           // เส้นที่ซ่อนแล้วเป็นเส้นที่ชี้ไม่ได้: showAt เลือกเส้นใหม่จากเส้นที่ยังแสดง (ตำแหน่งที่ชี้ล่าสุด) หรือไม่เลือกเลย
           if (cursor !== null) {
-            const at = pointer && locate(pointer.x, pointer.y);
-            if (at) showAt(at.second, at.y); else showAt(cursor);
+            if (pointer) showAt(pointer.second, pointer.y); else showAt(cursor);
           } else setPick(-1);
         });
         const hot = (on) => {
@@ -526,19 +542,33 @@
       const x = ((clientX - box.left) / box.width) * geometry.width;
       return { second: ((x - geometry.left) / geometry.plotW) * geometry.seconds, y: ((clientY - box.top) / box.height) * geometry.height };
     }
-    // แตะครั้งเดียวบน iPhone ไม่มี pointermove: pointerdown แสดงป้ายและเลือกเส้นด้วย (ป้ายหายเมื่อกราฟเสียโฟกัส กด Esc หรือแตะนอกกราฟ เหมือนเดิม)
-    const point = (event) => {
-      pointer = { x: event.clientX, y: event.clientY };
-      const at = locate(event.clientX, event.clientY);
-      if (at) showAt(at.second, at.y);
+    const pointAt = (clientX, clientY) => {
+      const at = locate(clientX, clientY);
+      if (!at) return;
+      pointer = at;
+      showAt(at.second, at.y);
     };
-    plot.addEventListener("pointermove", point);
-    plot.addEventListener("pointerdown", point);
+    // pointermove เกิดถี่กว่าเฟรม (กราฟมีได้ถึง 1,000 เส้น): หาเส้นที่ชี้อย่างมากหนึ่งครั้งต่อเฟรม ด้วยตำแหน่งล่าสุด
+    plot.addEventListener("pointermove", (event) => {
+      queued = { x: event.clientX, y: event.clientY };
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        const at = queued;
+        queued = null;
+        if (at && !stale()) pointAt(at.x, at.y);
+      });
+    });
+    // แตะครั้งเดียวบน iPhone ไม่มี pointermove: pointerdown แสดงป้ายและเลือกเส้นทันที ไม่รอเฟรม (ป้ายหายเมื่อกราฟเสียโฟกัส กด Esc หรือแตะนอกกราฟ เหมือนเดิม)
+    plot.addEventListener("pointerdown", (event) => {
+      cancelFrame();
+      pointAt(event.clientX, event.clientY);
+    });
     plot.addEventListener("pointerleave", (event) => { if (event.pointerType === "mouse") hide(); });
     plot.addEventListener("keydown", (event) => {
       const moves = { ArrowRight: 10, ArrowLeft: -10, PageUp: 60, PageDown: -60 };
       // แป้นพิมพ์ไม่มีตำแหน่งแนวตั้ง: ไม่เลือกเส้น (showAt ที่ไม่มี y) ป้ายเป็นแบบ t90 เดิม
-      if (event.key in moves || event.key === "Home" || event.key === "End") pointer = null;
+      if (event.key in moves || event.key === "Home" || event.key === "End") { cancelFrame(); pointer = null; }
       if (event.key in moves) showAt((cursor ?? 0) + moves[event.key]);
       else if (event.key === "Home") showAt(0);
       else if (event.key === "End") showAt(geometry?.seconds ?? 0);

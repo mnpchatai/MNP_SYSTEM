@@ -487,11 +487,12 @@ test("pointing at the chart picks the nearest visible curve by torque at the poi
   const { geometry } = views.chartSvg(series, 800);
   const y = (torque) => geometry.top + geometry.plotH - (torque / geometry.yMax) * geometry.plotH;
   // at 100 s: curve 1 = 2.0, curve 2 = 3.0, curve 3 = 2.0 (same as curve 1)
-  const hit = views.nearestCurve(series, geometry, { second: 100, y: y(2.9) });
-  assert.equal(hit.index, 1, "closest in y at that second");
-  assert.equal(hit.torque, 3);
+  assert.equal(views.nearestCurve(series, geometry, { second: 100, y: y(2.9) }).index, 1, "closest to the drawn line");
+  const hit = views.nearestCurve(series, geometry, { second: 100, y: y(3) });
+  assert.equal(hit.index, 1);
+  assert.equal(hit.torque, 3, "the reported sample is the nearest one on the picked curve");
   assert.equal(hit.second, 100);
-  assert.ok(hit.distance < 4);
+  assert.ok(hit.distance < 0.01, "on the line");
   assert.equal(views.nearestCurve(series, geometry, { second: 100, y: y(2.05) }).index, 0, "ties on identical curves keep the first drawn");
   // hidden lines are skipped
   assert.equal(views.nearestCurve(series, geometry, { second: 100, y: y(2.5) }, { isVisible: (item) => item.id !== "2" })?.index, 0);
@@ -528,19 +529,60 @@ test("pointing respects the sampling step of multi-day curves", () => {
   assert.equal(views.nearestCurve(series, geometry, { second: 63, y: y(130) }).second, 65, "63 s is nearer the sample at 65 s");
   // the second curve has 61 points = 300 s: skipped after that even though index 60 exists at 300 s
   assert.equal(views.nearestCurve(series, geometry, { second: 300, y: y(50) }).index, 1, "the last sample counts");
-  assert.equal(views.nearestCurve(series, geometry, { second: 305, y: y(50) }), null, "past the end of the short curve and far from the long one");
+  // distance is measured in pixels: 5 s past the end of the short curve is only ~2 px from its last sample, 100 s is ~40 px
+  assert.equal(views.nearestCurve(series, geometry, { second: 305, y: y(50) }).index, 1, "just past the end: still in the radius of the last sample");
+  assert.equal(views.nearestCurve(series, geometry, { second: 400, y: y(50) }), null, "well past the end of the short curve and far from the long one");
+  // the sample of the picked curve nearest the pointer is the one reported
+  assert.deepEqual(views.curveSample(series[0], 62), { second: 60, torque: 120 });
+  assert.deepEqual(views.curveSample(series[1], 300), { second: 300, torque: 50 });
+  assert.equal(views.curveSample(series[1], 305), null);
 });
 
-test("the picked line's tooltip: date, machine ID, time, pointed time, torque with the unit, t90 when present", () => {
+test("pointing measures the pixel distance to the drawn line, so a steep rise is picked from beside it", () => {
+  const level = (torque) => Array.from({ length: 1801 }, () => torque);
+  // F1 at 800 px: plotW 740 for 1,800 s (0.41 px/s), yMax 10 over plotH 248 (24.8 px per unit)
+  const flat = { id: "f", day: "2026-11-02", color: "#4ea8ff", curve: level(6), step: 1, t90: null, machineId: "1", time: "08:00" };
+  const steep = { id: "s", day: "2026-11-02", color: "#ff8a3d", curve: Array.from({ length: 1801 }, (_, second) => Math.min(8, second * 0.5)), step: 1, t90: null, machineId: "2", time: "09:00" }; // 0 → 8 in 16 s, then flat at 8
+  const series = [flat, steep];
+  const { geometry } = views.chartSvg(series, 800);
+  const y = (torque) => geometry.top + geometry.plotH - (torque / geometry.yMax) * geometry.plotH;
+  // pointer 24 s right of the steep line at torque 4 (~10 px): at that second the steep curve is already at 8, 99 px above the pointer
+  const side = views.nearestCurve(series, geometry, { second: 32, y: y(4) });
+  assert.equal(side.index, 1, "picked from beside the steep part");
+  assert.equal(side.second, 8);
+  assert.equal(side.torque, 4);
+  assert.ok(side.distance > 8 && side.distance < 11, `about 10 px, got ${side.distance}`);
+  // between two curves the geometrically nearer one wins, even where the other is nearer straight up and down:
+  // at 30 s the flat curve (6) is 12.4 px above the pointer, the steep one is 7.8 px away sideways
+  assert.equal(views.nearestCurve(series, geometry, { second: 30, y: y(5.5) }).index, 1);
+  // and two parallel flat curves 24.8 px apart: the nearer one wins on either side of the middle
+  const pair = [{ ...flat, curve: level(2) }, { ...flat, id: "g", curve: level(3) }];
+  assert.equal(views.nearestCurve(pair, geometry, { second: 600, y: y(2.5) + 5 }).index, 0);
+  assert.equal(views.nearestCurve(pair, geometry, { second: 600, y: y(2.5) - 5 }).index, 1);
+  // out of the radius (~40 px from the steep line, 50 px from the flat one): nothing; a bigger radius does pick
+  assert.equal(views.nearestCurve(series, geometry, { second: 105, y: y(4) }), null);
+  assert.equal(views.nearestCurve(series, geometry, { second: 105, y: y(4) }, { radius: 60 })?.index, 1);
+  // a hidden curve is never picked, however near; the other one is still found
+  assert.equal(views.nearestCurve(series, geometry, { second: 32, y: y(4) }, { isVisible: (item) => item.id !== "s" }), null);
+  assert.equal(views.nearestCurve(series, geometry, { second: 32, y: y(5.8) }, { isVisible: (item) => item.id !== "s" }).index, 0);
+});
+
+test("the picked line's tooltip: test time, machine ID, elapsed time, torque with the unit, t90 when present; the date only over several days", () => {
   const item = { id: "7", day: "2026-11-02", color: "#4ea8ff", machineId: "11<b>", time: "15:49", t90: 177 };
   const f1 = views.pickTipHtml({ item, second: 155, torque: 6.789 }, "F1");
-  assert.equal(visibleText(f1).trim(), "2 พ.ย. 2569 · 15:49 ID 11&lt;b&gt; เวลา 2:35 แรงบิด 6.79 dNm t90 2:57");
+  assert.equal(visibleText(f1).trim(), "15:49 ID 11&lt;b&gt; เวลา (นาที:วินาที) 2:35 แรงบิด 6.79 dNm t90 2:57", "one day: the date is in the card heading, not here");
+  assert.doesNotMatch(f1, /พ\.ย\./);
   assert.match(f1, /ID 11&lt;b&gt;/, "the machine ID is escaped");
   assert.doesNotMatch(f1, /<b>11/);
-  const f2 = views.pickTipHtml({ item: { ...item, t90: null, time: "" }, second: 65, torque: 1234.56 }, "F2");
-  assert.match(visibleText(f2), /^ ?2 พ\.ย\. 2569 ID 11&lt;b&gt; เวลา 1:05 แรงบิด 1,234\.6 N\.m $/);
+  assert.match(f1, /เวลา \(นาที:วินาที\)<b>2:35<\/b>/, "the elapsed time is labelled so 2:35 cannot be read as a clock time");
+  const multi = views.pickTipHtml({ item, second: 155, torque: 6.789 }, "F1", { multi: true });
+  assert.equal(visibleText(multi).trim(), "2 พ.ย. 2569 · 15:49 ID 11&lt;b&gt; เวลา (นาที:วินาที) 2:35 แรงบิด 6.79 dNm t90 2:57", "several days: the date comes first");
+  const f2 = views.pickTipHtml({ item: { ...item, t90: null, time: "" }, second: 65, torque: 1234.56 }, "F2", { multi: true });
+  assert.match(visibleText(f2), /^ ?2 พ\.ย\. 2569 ID 11&lt;b&gt; เวลา \(นาที:วินาที\) 1:05 แรงบิด 1,234\.6 N\.m $/);
   assert.doesNotMatch(f2, /t90/, "no t90: no t90 row");
   assert.doesNotMatch(f2, /·/, "no test time: no separator");
   assert.equal(count(f2, /N\.m/g), 1, "the unit appears once");
   assert.equal(count(f1, /dNm/g), 1);
+  const bare = views.pickTipHtml({ item: { ...item, t90: null, time: "" }, second: 65, torque: 1234.56 }, "F2");
+  assert.doesNotMatch(bare, /lab-tip-when/, "one day and no test time: no empty header line");
 });
