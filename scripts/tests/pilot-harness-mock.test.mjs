@@ -900,3 +900,30 @@ test("gantt phase 3: capacity read / save and the job machine group follow the c
     for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
   }
 });
+
+test("MDR F2 curves: the mock attaches a curve with the same outcomes as app_lab_mdr_attach_curves and never overwrites", async () => {
+  const keys = ["MNP_HARNESS_MDR_SEED", "MNP_HARNESS_MDR_CURVES"];
+  const saved = Object.fromEntries(keys.map((key) => [key, globalThis[key]]));
+  const result = (name, id, mh, setMinutes = 1) => ({ name, machine_id: id, test_date: "2026-11-03", test_time: "08:00", temperature_c: 155, set_minutes: setMinutes, ml: 400, mh, t90_s: 100, curve: null });
+  const curve = Array.from({ length: 61 }, (_, second) => (second < 5 ? 70 - 6 * second : 40 + (second - 5)));
+  const item = (name, id, values = curve) => ({ name, test_date: "2026-11-03", machine_id: id, curve: values });
+  try {
+    globalThis.MNP_HARNESS_MDR_SEED = [result("A2004F2", "111", 950), result("A2004F2", "112", 950), result("A2004F2", "113", 950, 5), result("A2004F2", "114", 999)];
+    globalThis.MNP_HARNESS_MDR_CURVES = [item("A2004F2", "112")]; // seeded from the sample folder
+    const { sb } = mock();
+    const attach = (items) => sb.rpc("app_lab_mdr_attach_curves", { p_curves: items });
+    const { data } = await attach([item("A2004F2", "111"), item("A2004F2", "112"), item("A2004F2", "113"), item("A2004F2", "114"), item("A2004F2", "999")]);
+    assert.deepEqual(data.items.map((entry) => entry.outcome), ["attached", "already", "short", "mismatch", "no_result"]);
+    assert.deepEqual([data.received, data.attached, data.already, data.short, data.mismatch, data.no_result, data.ambiguous], [5, 1, 1, 1, 1, 1, 0]);
+    const feed = (await sb.rpc("app_lab_mdr_feed", { p_part: "F2", p_formula: "A2004", p_date: "2026-11-03" })).data;
+    assert.equal(feed.curves.length, 2, "the seeded curve (112) and the attached one (111)");
+    assert.equal((await attach([item("A2004F2", "111", curve.map((value) => value + 1))])).data.items[0].outcome, "already", "a stored curve is not overwritten");
+    const bad = await attach([item("A2004F2", "111"), item("A2004F1", "111")]);
+    assert.equal(bad.error.message, "LAB_MDR_INVALID_CURVE");
+    assert.equal(bad.error.details, "2", "the index of the bad item, 1-based");
+    assert.equal((await attach([])).error.message, "LAB_MDR_INVALID_PAYLOAD");
+    assert.equal((await attach([item("A2004F2", "111", curve.slice(0, 9))])).error.message, "LAB_MDR_INVALID_CURVE");
+  } finally {
+    for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
+  }
+});

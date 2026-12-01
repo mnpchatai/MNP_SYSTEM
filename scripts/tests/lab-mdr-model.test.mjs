@@ -201,3 +201,122 @@ test("G: a curve shorter than the set time (machine stopped early) is skipped wi
   assert.equal(model.parseIni(iniText({ seconds: 295 })).ok, true, "up to 5 s short is still accepted");
   assert.equal(model.parseIni(iniText({ seconds: 300 })).ok, true);
 });
+
+/* ---------- ไฟล์กราฟของ F2 (ไม่มีหัวไฟล์) ---------- */
+
+// กราฟจำลองหน่วยเดียวกับไฟล์จริง (1 ใน 10 ของหัวไฟล์): ต้นกราฟพุ่ง 70 ลงต่ำสุด 40 ที่วินาที 5 แล้วขึ้น 1 ต่อวินาที (ถึง 95 ที่วินาที 60)
+const curveTorque = (second) => (second < 5 ? 70 - 6 * second : 40 + (second - 5));
+function curveText({ points = 61, rows = null } = {}) {
+  const data = rows ?? Array.from({ length: points }, (_, second) => `${Math.max(0, second - 1)} ${(second ? curveTorque(second - 1) : 0).toFixed(3)} ${second} ${curveTorque(second).toFixed(3)}`);
+  return `${data.join("\r\n")}\r\n`;
+}
+const local = (year, month, day, hour = 9) => new Date(year, month - 1, day, hour).getTime();
+const NOW = local(2026, 12, 1);
+
+test("a curve-only file is recognised by its first row; a result file with a header is not", () => {
+  assert.equal(model.looksLikeCurveFile(curveText()), true);
+  assert.equal(model.looksLikeCurveFile(`﻿${curveText()}`), true, "a byte-order mark does not hide it");
+  assert.equal(model.looksLikeCurveFile(iniText()), false);
+  assert.equal(model.looksLikeCurveFile(""), false);
+  assert.equal(model.looksLikeCurveFile("0 0.000 0"), false, "three numbers are not a curve row");
+});
+
+test("curve file: name and ID from the file name (IDs stay text), date from the folder, torque = 4th column, seconds must run 0, 1, 2, …", () => {
+  const parsed = model.parseCurveFile("MDRf2/2026-11-20/A2004F2$211.ini", curveText(), null, NOW);
+  assert.equal(parsed.ok, true);
+  assert.deepEqual({ ...parsed.item, curve: parsed.item.curve.length }, { name: "A2004F2", machine_id: "211", test_date: "2026-11-20", curve: 61 });
+  assert.equal(parsed.item.curve[0], 70);
+  assert.equal(parsed.item.curve[5], 40, "the 4th column, not the previous torque");
+  assert.equal(parsed.item.curve[60], 95);
+  assert.equal(model.parseCurveFile("2026-11-20/AF2$0000.ini", curveText(), null, NOW).item.machine_id, "0000", "leading zeros are kept");
+  assert.equal(model.parseCurveFile("2026-11-20\\A2004F2$211.ini", curveText(), null, NOW).item.test_date, "2026-11-20", "a Windows path works too");
+  assert.deepEqual(model.curvePayload({ file: "x", name: "A2004F2", machine_id: "211", test_date: "2026-11-20", curve: [1] }), { name: "A2004F2", test_date: "2026-11-20", machine_id: "211", curve: [1] }, "the file name is not sent");
+  const gap = curveText().replace(/\r\n5 [^\r]*\r\n/, "\r\n");
+  assert.equal(model.parseCurveFile("2026-11-20/A2004F2$211.ini", gap, null, NOW).reason, model.SKIP.badCurve, "a missing second is not silently shifted");
+});
+
+test("curve file date: the nearest folder that is a real date, else the file's modified date in local time, else skipped", () => {
+  assert.equal(model.curveDate("MDRf2/2026-11-01/2026-11-20/A2004F2$211.ini", null, NOW), "2026-11-20", "the nearest date folder");
+  assert.equal(model.curveDate("2026-11-20/sub/A2004F2$211.ini", null, NOW), "2026-11-20", "a date folder further up is used when the nearest folder is not a date");
+  assert.equal(model.curveDate("A2004F2$211.ini", local(2026, 11, 20, 23), NOW), "2026-11-20", "no folder: modified date (local time, late evening stays the same day)");
+  assert.equal(model.curveDate("MDRf2/A2004F2$211.ini", local(2026, 11, 3, 0), NOW), "2026-11-03", "a folder that is not a date does not block the fallback");
+  assert.equal(model.curveDate("2026-13-45/A2004F2$211.ini", local(2026, 11, 3), NOW), null, "a date-looking folder that is not a date: no guess");
+  assert.equal(model.curveDate("2026-02-30/A2004F2$211.ini", null, NOW), null, "30 February");
+  assert.equal(model.curveDate("1999-12-31/A2004F2$211.ini", null, NOW), null, "before the database range");
+  assert.equal(model.curveDate("2027-01-15/A2004F2$211.ini", null, NOW), null, "after tomorrow");
+  assert.equal(model.curveDate("A2004F2$211.ini", null, NOW), null, "nothing to take a date from");
+});
+
+test("classifyFiles sorts picked files into results, F2 curves and skipped files with a reason each; nothing is dropped silently", () => {
+  const files = [
+    { name: "MDRf2/2026-11-20/A2004F2$211.ini", size: 20000, text: curveText() },
+    { name: "MDRf2/2026-11-20/A2004F2$212.ini", size: 20000, text: curveText(), modified: local(2026, 11, 2) },
+    { name: "MDRf2/2026-11-20/copy/A2004F2$212.ini", size: 20000, text: curveText() },
+    { name: "MDRf2/2026-11-20/A$0003.ini", size: 20000, text: curveText() },
+    { name: "MDRf2/2026-11-20/B0005$0001.ini", size: 20000, text: curveText() },
+    { name: "MDRf2/2026-11-20/B0005F1$323.ini", size: 20000, text: curveText() },
+    { name: "MDRf2/2026-11-20/A2004F2.ini", size: 20000, text: curveText() },
+    { name: "MDRf2/2026-11-20/A2004F2$21 1.ini", size: 20000, text: curveText() },
+    { name: "MDRf2/2026-11-20/A2004F2$213.ini", size: 40, text: curveText({ points: 1 }) },
+    { name: "MDRf2/2026-11-20/A2004F2$214.ini", size: 40, text: curveText({ points: 9 }) },
+    { name: "MDRf2/2026-11-20/A2004F2$215.ini", size: 600000, text: curveText({ points: model.MAX_POINTS + 1 }) },
+    { name: "MDRf2/2026-11-20/A2004F2$216.ini", size: 5000, text: curveText({ rows: ["0 0.000 0 70.000", "0 70.000 1 abc", ...Array(10).fill("1 1.000 2 1.000")] }) },
+    { name: "MDRf2/2026-11-20/A2004F2$217.ini", size: model.MAX_FILE_BYTES + 1, text: null },
+    { name: "A2004F2$218.ini", size: 20000, text: curveText() },
+    { name: "A2004F1$111.ini", size: 70000, text: iniText({ id: "111", time: "15:49" }) },
+    { name: "notes.txt", size: 10, text: null },
+  ];
+  const { accepted, curves, skipped } = model.classifyFiles(files, NOW);
+  assert.deepEqual(accepted.map((item) => item.file), ["A2004F1$111.ini"], "result files behave as before");
+  assert.deepEqual(curves.map((item) => [item.file, item.name, item.machine_id, item.test_date]), [
+    ["MDRf2/2026-11-20/A2004F2$211.ini", "A2004F2", "211", "2026-11-20"],
+    ["MDRf2/2026-11-20/A2004F2$212.ini", "A2004F2", "212", "2026-11-20"],
+  ], "the folder date beats the modified date");
+  assert.equal(accepted.length + curves.length + skipped.length, files.length, "every picked file is accounted for");
+  const reasonOf = (suffix) => skipped.find((item) => item.file.endsWith(suffix))?.reason;
+  assert.equal(reasonOf("copy/A2004F2$212.ini"), model.SKIP.sameInBatch, "the same name + date + ID twice keeps the first");
+  assert.equal(reasonOf("A$0003.ini"), model.SKIP.curveNotF2);
+  assert.equal(reasonOf("B0005$0001.ini"), model.SKIP.curveNotF2);
+  assert.equal(reasonOf("B0005F1$323.ini"), model.SKIP.curveIsF1, "F1 curves come inside the result file");
+  assert.equal(reasonOf("2026-11-20/A2004F2.ini"), model.SKIP.curveNoId);
+  assert.equal(reasonOf("A2004F2$21 1.ini"), model.SKIP.curveNoId);
+  assert.equal(reasonOf("$213.ini"), model.SKIP.curveFewRows, "a 1-row file");
+  assert.equal(reasonOf("$214.ini"), model.SKIP.curveFewRows, "9 rows");
+  assert.equal(reasonOf("$215.ini"), model.SKIP.curveTooLong, "more than 7,201 rows");
+  assert.equal(reasonOf("$216.ini"), model.SKIP.badCurve, "a row that is not four numbers");
+  assert.equal(reasonOf("$217.ini"), model.SKIP.tooBig, "over the size limit");
+  assert.equal(reasonOf("A2004F2$218.ini"), model.SKIP.curveNoDate, "no date folder and no modified date to use");
+  assert.equal(reasonOf("notes.txt"), model.SKIP.notIni);
+  assert.equal(model.classifyFiles([{ name: "x.ini", size: 5, text: "" }]).curves.length, 0, "an empty file is not a curve");
+  const modifiedOnly = model.classifyFiles([{ name: "A2004F2$218.ini", size: 20000, text: curveText(), modified: local(2026, 11, 28) }], NOW);
+  assert.deepEqual(modifiedOnly.curves.map((item) => item.test_date), ["2026-11-28"], "without a date folder the modified date is used");
+});
+
+test("curve upload batches stay within 25 files and a point budget; the outcome of every file is counted once", () => {
+  const item = (index, points = 1801) => ({ file: `f${index}.ini`, name: "A2004F2", machine_id: String(index), test_date: "2026-11-20", curve: Array(points).fill(1) });
+  const many = Array.from({ length: 60 }, (_, index) => item(index));
+  const batches = model.chunkCurves(many);
+  assert.equal(batches.flat().length, 60, "no file is lost");
+  assert.ok(batches.every((batch) => batch.length <= model.CURVE_BATCH && (batch.length === 1 || batch.reduce((sum, entry) => sum + entry.curve.length, 0) <= model.CURVE_BATCH_POINTS)), "25 files and the point budget");
+  assert.ok(batches.length > 2, "30-minute curves need more than the 25-file split alone");
+  assert.equal(model.chunkCurves(Array.from({ length: 30 }, (_, index) => item(index, 20))).length, 2, "short curves: 25 per request");
+  assert.deepEqual(model.chunkCurves([item(1, 7201)]).map((batch) => batch.length), [1], "one big file still goes alone");
+  assert.deepEqual(model.chunkCurves([]), []);
+  const tally = model.newCurveTally();
+  const batch = [item(1, 10), item(2, 10), item(3, 10)];
+  model.tallyCurveOutcomes(tally, batch, { items: [{ index: 1, outcome: "attached" }, { index: 2, outcome: "no_result" }, { index: 3, outcome: "mismatch" }] });
+  assert.deepEqual(tally.attached, ["f1.ini"]);
+  assert.deepEqual(tally.no_result, ["f2.ini"]);
+  assert.deepEqual(tally.mismatch, ["f3.ini"]);
+  assert.throws(() => model.tallyCurveOutcomes(tally, batch, { items: [] }), /LAB_MDR_CURVE_RESPONSE/, "an answer that does not match the batch is an error, not a silent drop");
+  assert.throws(() => model.tallyCurveOutcomes(tally, [item(4, 10)], { items: [{ index: 1, outcome: "other" }] }), /LAB_MDR_CURVE_RESPONSE/);
+});
+
+test("F2 now has the torque chart, but its result files still need no curve", () => {
+  assert.equal(model.findPart("F2").hasCurve, true);
+  assert.equal(model.findPart("F2").curveInFile, false);
+  assert.equal(model.findPart("F1").curveInFile, true);
+  assert.equal(model.findPart("F2").curveScale, 10, "the curve files are one tenth of the header scale");
+  assert.equal(model.findPart("F1").curveScale, 1);
+  assert.equal(model.parseIni(iniText({ name: "A2004F2", rows: [], header: { MH: "34131.000", ML: "8444.000" } })).ok, true, "an F2 result file without a curve is still accepted");
+});

@@ -68,13 +68,14 @@ test("cure formula page: chart of the chosen day with a key per test, then one t
   assert.doesNotMatch(html, /T1|T2|°C<\/text>/, "die temperature curves are not shown");
 });
 
-test("swelling formula page: no chart, and columns that the machine never fills (ts2) are left out", () => {
+test("swelling formula page: the torque chart card (curves come from the separate curve files), and columns that the machine never fills (ts2) are left out", () => {
   const swelling = model.normalizeTests([
     { id: 9, machine_id: "111", test_date: "2026-11-03", test_time: "15:12", temperature_c: 155, ml: 8444, mh: 34131, ts2_s: null, t90_s: 261 },
     { id: 10, machine_id: "112", test_date: "2026-11-03", test_time: "15:49", temperature_c: 155, ml: 9170, mh: 32526, ts2_s: null, t90_s: 235 },
   ]);
   const html = views.formulaBody({ part: "F2", formula: "A2004" }, { formulas, tests: swelling, curveDate: null, curves: [] });
-  assert.doesNotMatch(html, /mdr-plot|mdr-date|mdr-curve-zoom/);
+  assert.match(html, /id="mdr-curve-zoom"[\s\S]*id="mdr-plot"[\s\S]*id="mdr-trend"/, "same torque chart and day-range bar as F1, above the trend");
+  assert.doesNotMatch(html, /mdr-date/);
   assert.doesNotMatch(html, />ts2/);
   assert.match(html, />MH</, "no unit for swelling values");
   assert.match(html, /34,131/);
@@ -172,7 +173,7 @@ test("trend range: the latest 30 test days by default, all, months, and the tabl
   assert.match(page, />ล่าสุด 30 วัน</);
   assert.match(page, />ทั้งหมด</);
   assert.match(page, /id="mdr-month-from" data-native-select/, "native month selects: tappable on iPhone, no app popup");
-  assert.equal(count(page, /class="lab-step" data-step="(back|forward|out|in)"/g), 4);
+  assert.equal(count(page, /class="lab-step" data-step="(back|forward|out|in)"/g), 8, "four buttons for the torque chart's bar and four for the trend's");
 });
 
 test("trend chart over a range: only the days in range are drawn, the normal band still comes from every test", () => {
@@ -351,4 +352,86 @@ test("F/G: many line keys fold behind one button, the t90 tooltip uses columns, 
   const colours = Array.from({ length: 40 }, (_, i) => views.lineColor(i));
   assert.equal(new Set(colours).size, 40, "40 days in a range: 40 different colours");
   assert.equal(views.lineColor(3), views.LINE_COLORS[3]);
+});
+
+/* ---------- กราฟแรงบิดของ F2 ---------- */
+
+// ค่ากราฟของไฟล์กราฟ F2 เป็น 1 ใน 10 ของหัวไฟล์ (MH 34,131 ↔ ยอดกราฟ 3,413): ต้นกราฟพุ่ง 2,000 ลงต่ำสุด 844 ที่วินาที 5 แล้วขึ้นช้า ๆ ถึง 3,413
+const f2Curve = Array.from({ length: 1801 }, (_, second) => (second < 5 ? 2000 - second * 250 : Math.min(3413, 844 + (second - 5) * 5)));
+const f2Tests = model.applyDisplayRules(model.normalizeTests([
+  { id: 1, machine_id: "111", test_date: "2026-11-03", test_time: "15:12", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, t50_s: 61, t90_s: 261 },
+  { id: 2, machine_id: "112", test_date: "2026-11-03", test_time: "15:49", set_minutes: 30, temperature_c: 155, ml: 9170, mh: 32526, t50_s: 70, t90_s: 235 },
+  { id: 3, machine_id: "113", test_date: "2026-11-03", test_time: "16:30", set_minutes: 30, temperature_c: 155, ml: 6092, mh: 6097, t50_s: 1793, t90_s: 1797 },
+]), "F2");
+
+test("F2 torque chart: curves are shown ten times the stored values so the axis agrees with ML/MH in the table", () => {
+  const days = model.groupByDate(f2Tests);
+  const view = views.curveView(days, ["2026-11-03"], [{ id: 1, curve: f2Curve }, { id: 2, curve: f2Curve }, { id: 3, curve: f2Curve }], 1, "F2");
+  assert.equal(view.series.length, 3, "a test that did not swell is still drawn");
+  assert.equal(view.series[0].curve[5], 8440, "844 stored, 8,440 shown = ML 8,444 of the table");
+  assert.equal(Math.max(...view.series[0].curve), 34130, "the peak lines up with MH 34,131");
+  assert.equal(f2Curve[5], 844, "the stored values are not changed");
+  assert.equal(views.curveView(days, ["2026-11-03"], [{ id: 1, curve: [1, 2] }], 1, "F1").series[0].curve[1], 2, "F1 is not scaled");
+  assert.equal(view.series[2].t90, null, "no t90 for a test that did not swell, so no marker");
+  const chart = views.chartSvg(view.series, 800, "F2");
+  assert.equal(count(chart.svg, /class="lab-mdr-line"/g), 3);
+  assert.equal(count(chart.svg, /class="lab-mdr-t90"/g), 2, "t90 marks only where the table has a t90");
+  assert.doesNotMatch(chart.svg, />dNm</, "F2 has no unit, like its table");
+  assert.match(chart.svg, />นาที<\/text>/);
+  assert.match(chart.svg, /text-anchor="end">\d{1,3},000<\/text>/, "thousands separators like the table");
+  assert.equal(chart.geometry.left, 58, "room for the wider axis labels");
+  assert.equal(views.chartSvg(view.series.slice(0, 1).map((item) => ({ ...item, curve: [1, 2, 3] })), 800).geometry.left, 46, "F1 axis is unchanged");
+  assert.doesNotMatch(views.plotLabel(["2026-11-03"], "F2"), /dNm/);
+  assert.match(views.plotLabel(["2026-11-03"], "F1"), /\(dNm\)/);
+});
+
+test("F2 page: the torque chart sits above the trend and the table; the first day's curves are drawn from the feed", () => {
+  const data = { formulas, tests: f2Tests, curveDate: "2026-11-03", curves: [{ id: 1, curve: f2Curve }, { id: 2, curve: f2Curve }] };
+  const page = views.formulaBody({ part: "F2", formula: "A2004" }, data);
+  assert.ok(page.indexOf('id="mdr-plot"') < page.indexOf('id="mdr-trend"') && page.indexOf('id="mdr-trend"') < page.indexOf('id="mdr-table-scroll"'));
+  assert.equal(count(page, /class="lab-mdr-key"/g), 2, "a key for each of the two tests that have a curve");
+  assert.match(page, /aria-label="กราฟแรงบิด ตามเวลา \(นาที\)/);
+  assert.match(page, /data-show-date="2026-11-03"|lab-mdr-day-flag/, "the table keeps its chart flag/button per day");
+  assert.match(page, />MH−ML</, "the trend and table stay as they were");
+});
+
+test("F2 chart note: says how many tests have a curve only when some do not; an empty state tells how to add them", () => {
+  const days = model.groupByDate(f2Tests);
+  const dates = ["2026-11-03"];
+  assert.equal(views.curveNote(days, dates, 3, "F2"), "", "all three have one: nothing to say");
+  assert.equal(views.curveNote(days, dates, 2, "F2"), "มีกราฟ 2 จาก 3 ครั้ง");
+  assert.equal(views.curveNote(days, dates, 0, "F2"), "ยังไม่มีกราฟของครั้งเหล่านี้ — อัปโหลดไฟล์กราฟ (โฟลเดอร์ MDRf2)");
+  assert.equal(views.curveNote(days, dates, 0, "F2", { canUpload: false }), "ยังไม่มีกราฟของครั้งเหล่านี้", "a view-only user is not told to upload");
+  assert.equal(views.curveNote(days, dates, 0, "F1"), "ไม่มีกราฟแรงบิดในช่วงวันที่เลือก", "F1 keeps its sentence");
+  assert.equal(views.curveNote(days, dates, 8, "F1"), "", "F1 with every curve: nothing");
+  assert.equal(views.curveNote(model.groupByDate(tests), ["2026-11-02", "2026-11-03"], 3, "F1"), "");
+});
+
+test("upload result with F2 curves: attached and already-there counts, the files that wait or do not agree are listed once, escaped", () => {
+  const tally = model.newCurveTally();
+  tally.attached.push("a.ini", "b.ini");
+  tally.already.push("c.ini");
+  tally.no_result.push("d$1.ini", "e<b>.ini");
+  tally.mismatch.push("f.ini");
+  tally.short.push("g.ini");
+  tally.ambiguous.push("h.ini");
+  const html = views.uploadResult({ added: { F1: 0, F2: 0 }, duplicates: 0, failed: null, skipped: [], curves: { sent: 8, tally, unsupported: false, failed: null } });
+  const text = visibleText(html);
+  assert.match(text, /แนบกราฟ 2 ครั้ง \(ทดสอบการพองตัวของยาง\)/);
+  assert.match(text, /มีกราฟอยู่แล้ว 1 ครั้ง — ไม่ได้บันทึกซ้ำ/);
+  assert.match(html, /<summary>กราฟที่ยังไม่ได้แนบ 5 ไฟล์<\/summary>/);
+  assert.match(html, /ยังไม่มีผลทดสอบของไฟล์นี้ อัปโหลดไฟล์ผลก่อน[^<]*<\/strong> · 2 ไฟล์<small>d\$1\.ini, e&lt;b&gt;\.ini<\/small>/);
+  assert.match(html, /กราฟไม่ตรงกับผลทดสอบ[^<]*<\/strong> · 1 ไฟล์<small>f\.ini<\/small>/);
+  assert.match(html, /กราฟสั้นกว่าเวลาทดสอบ/);
+  assert.match(html, /ชื่อ วันที่ และ ID เดียวกัน/);
+  assert.doesNotMatch(text, /เพิ่มผลใหม่ 0 ครั้ง/, "a pick of curve files only: no 'new results 0' line");
+  const both = visibleText(views.uploadResult({ added: { F1: 0, F2: 4 }, duplicates: 0, failed: null, skipped: [], curves: { sent: 1, tally: model.newCurveTally(), unsupported: false, failed: null } }));
+  assert.match(both, /เพิ่มผลใหม่ 4 ครั้ง[\s\S]*แนบกราฟ 0 ครั้ง/);
+  const old = views.uploadResult({ added: { F1: 0, F2: 2 }, duplicates: 0, failed: null, skipped: [], curves: { sent: 3, tally: model.newCurveTally(), unsupported: true, failed: null } });
+  assert.match(visibleText(old), /ยังบันทึกกราฟ F2 ไม่ได้ — ฐานข้อมูลยังไม่รองรับ \(ไฟล์กราฟ 3 ไฟล์ยังไม่ได้ส่ง ผลทดสอบบันทึกตามปกติ\)/, "an old database: results are saved, curves are reported, nothing vanishes");
+  assert.match(old, /เพิ่มผลใหม่ 2 ครั้ง/);
+  assert.doesNotMatch(old, /แนบกราฟ 0 ครั้ง/);
+  const failed = views.uploadResult({ added: { F1: 0, F2: 0 }, duplicates: 0, failed: null, skipped: [], curves: { sent: 2, tally: model.newCurveTally(), unsupported: false, failed: "แนบกราฟไม่สำเร็จ 2 ไฟล์: <i>" } });
+  assert.match(failed, /&lt;i&gt;/, "error text is escaped");
+  assert.doesNotMatch(views.uploadResult({ added: { F1: 1, F2: 0 }, duplicates: 0, failed: null, skipped: [] }), /แนบกราฟ|กราฟที่ยังไม่ได้แนบ/, "no curve files picked: the summary is as before");
 });

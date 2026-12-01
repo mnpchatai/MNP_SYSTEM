@@ -2,7 +2,8 @@
 // เทสต์ที่ scripts/tests/lab-mdr-views.test.mjs · ข้อมูล/สถิติอยู่ที่ lab-mdr-model.js · การเชื่อมต่อ/เหตุการณ์อยู่ที่ lab-mdr-page.js
 //
 // หน้าเดียวต่อชุดทดสอบ (#/lab?module=mdr&part=F1|F2): หัวโมดูลสี + ปุ่มอัปโหลด → แท็บชุดทดสอบ → รายการสูตร หรือหน้าสูตร
-// หน้าสูตร: กราฟแรงบิดซ้อนกันทุกครั้งของช่วงวันที่เลือก (F1 เท่านั้น เริ่มที่วันล่าสุดวันเดียวเหมือนหน้าจอเครื่อง) พร้อมแถบช่วงวันของตัวเอง
+// หน้าสูตร: กราฟแรงบิดซ้อนกันทุกครั้งของช่วงวันที่เลือก (F1 และ F2 ใช้กราฟเดียวกัน เริ่มที่วันล่าสุดวันเดียวเหมือนหน้าจอเครื่อง) พร้อมแถบช่วงวันของตัวเอง
+// F2: กราฟมาจากไฟล์กราฟแยก (แนบทีหลัง) ครั้งที่ยังไม่มีกราฟอยู่ในตารางและกราฟแนวโน้มตามเดิม ค่ากราฟคูณ 10 ให้แกนตรงกับ ML/MH (model.PARTS curveScale)
 // → กราฟแนวโน้มรายวัน (ทั้ง F1 และ F2) พร้อมแถบช่วงวันอีกอัน
 // → ตารางผลทุกครั้งของวันในช่วงนั้น แบ่งตามวันและเงื่อนไข (เวลาทดสอบ · อุณหภูมิ) มีแถว AVG และ SD ใต้แต่ละกลุ่ม
 // ค่า AVG/SD อยู่ในตารางที่เดียว (ไม่ซ้ำในหัวกราฟหรือสรุปแยก) กราฟไม่แสดงอุณหภูมิแม่พิมพ์ (T1/T2)
@@ -108,7 +109,7 @@
     const curveDates = part.hasCurve ? curveRangeDates(days, curveRange(curveZoom, days)) : [];
     const shownDays = rangeDays(days, trendRange(zoom, days));
     return `${formulaHead(route, data.formulas)}
-      ${part.hasCurve ? curveCard(days, curveDates, data) : ""}${trendCard(route, days, trendCondition(data.tests, condition))}
+      ${part.hasCurve ? curveCard(days, curveDates, data, route.part) : ""}${trendCard(route, days, trendCondition(data.tests, condition))}
       <section class="card flush lab-results-card" aria-labelledby="mdr-table-title">
         <div class="card-heading"><div class="lab-table-head"><h2 id="mdr-table-title" title="แสดงวันในช่วงเดียวกับกราฟแนวโน้ม (เลือกช่วงที่แถบของกราฟแนวโน้ม)">ผลทดสอบรายครั้ง<span class="sr-only"> ช่วงวันเดียวกับกราฟแนวโน้ม</span></h2></div></div>
         <div class="lab-table-scroll lab-mdr-scroll" id="mdr-table-scroll" tabindex="0" role="region" aria-labelledby="mdr-table-title">${resultsTable(route.part, shownDays, curveDates)}</div>
@@ -166,14 +167,14 @@
 
   // การ์ดกราฟแรงบิด: หัวการ์ด (ชื่อกราฟ + วันที่เมื่อแสดงวันเดียว) + แถบช่วงวันของกราฟนี้ → ปุ่มเส้น → กราฟ
   // ปุ่มเส้นและกราฟวาดที่ lab-mdr-page.js (กราฟหลายวันอ่านจาก app_lab_mdr_curves) · วันเดียวของ feed วาดปุ่มเส้นไว้เลย
-  function curveCard(days, dates, data) {
+  function curveCard(days, dates, data, partKey = "F1") {
     const bar = rangeKit.toolbar({
       ids: { bar: "mdr-curve-zoom", from: "mdr-curve-month-from", to: "mdr-curve-month-to" },
       titles: { latest: "วันล่าสุดที่มีผลทดสอบ", all: "ทุกวันที่มีผลทดสอบ" },
       latestLabel: "วันล่าสุด",
       label: "ช่วงวันของกราฟแรงบิด",
     });
-    const ready = dates.length === 1 && dates[0] === data.curveDate ? curveView(days, dates, data.curves) : null;
+    const ready = dates.length === 1 && dates[0] === data.curveDate ? curveView(days, dates, data.curves, 1, partKey) : null;
     return `<section class="card lab-chart-card lab-mdr-chart" aria-labelledby="mdr-curve-title">
         <div class="lab-mdr-chart-head">
           <h2 class="lab-mdr-chart-title" id="mdr-curve-title">กราฟแรงบิด<span class="lab-mdr-chart-when" id="mdr-curve-when">${esc(curveWhen(dates))}</span></h2>
@@ -181,7 +182,7 @@
           <div class="lab-mdr-legend" id="mdr-legend" role="group" aria-label="${esc(legendLabel(dates))}">${ready?.legend ?? ""}</div>
         </div>
         <div class="lab-plot-wrap">
-          <div class="lab-plot lab-mdr-plot" id="mdr-plot" tabindex="0" role="img" aria-label="${esc(plotLabel(dates))}"></div>
+          <div class="lab-plot lab-mdr-plot" id="mdr-plot" tabindex="0" role="img" aria-label="${esc(plotLabel(dates, partKey))}"></div>
           <div class="lab-tip lab-mdr-tip" id="mdr-tip" hidden></div>
         </div>
         <p class="lab-mdr-trend-note" id="mdr-curve-note" aria-live="polite"></p>
@@ -189,19 +190,33 @@
       </section>`;
   }
 
+  // ข้อความใต้กราฟแรงบิดของช่วงวัน dates: ทุกครั้งมีกราฟ = ไม่มีข้อความ · บางครั้งไม่มี (F2 ที่ยังไม่ได้อัปโหลดไฟล์กราฟ) = บอกจำนวนที่มี · ไม่มีเลย = บอกสั้น ๆ
+  // shown = จำนวนเส้นที่วาด · canUpload = false (บัญชีดูอย่างเดียว) ไม่บอกให้อัปโหลด
+  function curveNote(days, dates, shown, partKey = "F1", { canUpload = true } = {}) {
+    const total = days.filter((day) => dates.includes(day.date)).reduce((sum, day) => sum + day.tests.length, 0);
+    if (shown >= total && shown > 0) return "";
+    if (shown > 0) return `มีกราฟ ${shown} จาก ${total} ครั้ง`;
+    if (partKey === "F2") return canUpload ? "ยังไม่มีกราฟของครั้งเหล่านี้ — อัปโหลดไฟล์กราฟ (โฟลเดอร์ MDRf2)" : "ยังไม่มีกราฟของครั้งเหล่านี้";
+    return "ไม่มีกราฟแรงบิดในช่วงวันที่เลือก";
+  }
+
   // วันที่ในหัวการ์ดเฉพาะตอนแสดงวันเดียว (หลายวัน: วันที่อยู่บนปุ่มเส้นของแต่ละวันแล้ว ไม่ซ้ำ)
   const curveWhen = (dates) => (dates.length === 1 ? ` · ${model.formatDate(dates[0])}` : "");
   const legendLabel = (dates) => (dates.length > 1 ? "แสดงหรือซ่อนเส้นของแต่ละวัน" : "แสดงหรือซ่อนเส้นของแต่ละครั้ง");
-  function plotLabel(dates) {
-    if (dates.length > 1) return `กราฟแรงบิด (dNm) ตามเวลา (นาที) ทุกครั้งของ ${dates.length} วัน ตั้งแต่ ${model.formatDate(dates[0])} ถึง ${model.formatDate(dates.at(-1))} สีตามวัน ชี้ที่กราฟหรือกดปุ่มลูกศรเพื่อดู t90 เฉลี่ยของแต่ละวัน`;
-    return `กราฟแรงบิด (dNm) ตามเวลา (นาที) ทุกครั้งของวันที่ ${model.formatDate(dates[0] ?? "")} ชี้ที่กราฟหรือกดปุ่มลูกศรเพื่อดู t90 ของแต่ละครั้ง`;
+  function plotLabel(dates, partKey = "F1") {
+    const unit = model.findPart(partKey)?.unit ? ` (${model.findPart(partKey).unit})` : "";
+    if (dates.length > 1) return `กราฟแรงบิด${unit} ตามเวลา (นาที) ทุกครั้งของ ${dates.length} วัน ตั้งแต่ ${model.formatDate(dates[0])} ถึง ${model.formatDate(dates.at(-1))} สีตามวัน ชี้ที่กราฟหรือกดปุ่มลูกศรเพื่อดู t90 เฉลี่ยของแต่ละวัน`;
+    return `กราฟแรงบิด${unit} ตามเวลา (นาที) ทุกครั้งของวันที่ ${model.formatDate(dates[0] ?? "")} ชี้ที่กราฟหรือกดปุ่มลูกศรเพื่อดู t90 ของแต่ละครั้ง`;
   }
 
   // เส้นของกราฟแรงบิดในช่วงวัน dates (เก่า → ใหม่) · curves = [{ id, curve }] จาก feed (ทุกวินาที) หรือ app_lab_mdr_curves (step วินาทีต่อจุด)
   // วันของแต่ละเส้นมาจากผลทดสอบ (days) ไม่ใช่จากกราฟ เส้นที่ไม่มีผลทดสอบคู่ หรืออยู่นอกช่วง ไม่วาด
   // คืน { multi, series: [{ id, day, color, curve, step, t90, machineId }], legend } ลำดับเส้น = ลำดับตาราง (วันเก่าก่อนเมื่อหลายวัน)
-  function curveView(days, dates, curves, step = 1) {
-    const byId = new Map(curves.filter((item) => Array.isArray(item?.curve)).map((item) => [String(item.id), item.curve]));
+  // ค่ากราฟคูณ model.PARTS curveScale ที่นี่ที่เดียว: ไฟล์กราฟ F2 เป็น 1 ใน 10 ของหัวไฟล์ (ML/MH ในตาราง) จึงคูณ 10 ให้แกนตรงกัน (F1 = 1 ไม่เปลี่ยน)
+  function curveView(days, dates, curves, step = 1, partKey = "F1") {
+    const scale = model.findPart(partKey)?.curveScale ?? 1;
+    const scaled = (curve) => (scale === 1 ? curve : curve.map((value) => value * scale));
+    const byId = new Map(curves.filter((item) => Array.isArray(item?.curve)).map((item) => [String(item.id), scaled(item.curve)]));
     const multi = dates.length > 1;
     const series = [];
     const groups = [];
@@ -335,18 +350,45 @@
 
   /* ---------- ผลการอัปโหลด ---------- */
 
-  // summary = { added: {F1, F2}, duplicates, skipped: [{ reason, files }], failed: string|null }
+  // summary = { added: {F1, F2}, duplicates, skipped: [{ reason, files }], failed: string|null, curves?: { sent, tally, unsupported, failed } }
+  // curves = ผลการแนบไฟล์กราฟ F2 (ไม่มี = รอบนี้ไม่มีไฟล์กราฟ): sent = จำนวนไฟล์กราฟที่ส่งได้ · tally = model.newCurveTally() · unsupported = ฐานข้อมูลยังไม่มีฟังก์ชันแนบกราฟ
+  const listFiles = (files) => `${files.slice(0, 30).map(esc).join(", ")}${files.length > 30 ? ` และอีก ${files.length - 30} ไฟล์` : ""}`;
+  const CURVE_REASONS = Object.freeze([
+    Object.freeze({ key: "no_result", text: "ยังไม่มีผลทดสอบของไฟล์นี้ อัปโหลดไฟล์ผลก่อน แล้วอัปโหลดไฟล์กราฟอีกครั้ง" }),
+    Object.freeze({ key: "short", text: "กราฟสั้นกว่าเวลาทดสอบ (เครื่องหยุดก่อนครบเวลา)" }),
+    Object.freeze({ key: "mismatch", text: "กราฟไม่ตรงกับผลทดสอบ (ค่าสูงสุดของกราฟไม่ตรงกับ MH)" }),
+    Object.freeze({ key: "ambiguous", text: "มีผลทดสอบมากกว่าหนึ่งครั้งที่ชื่อ วันที่ และ ID เดียวกัน จึงไม่รู้ว่าแนบกับครั้งไหน" }),
+  ]);
+  function curveSummary(curves) {
+    if (!curves) return { lines: "", problems: "" };
+    const tally = curves.tally;
+    const lines = curves.unsupported
+      ? `<p class="lab-mdr-result-error">ยังบันทึกกราฟ F2 ไม่ได้ — ฐานข้อมูลยังไม่รองรับ (ไฟล์กราฟ ${curves.sent} ไฟล์ยังไม่ได้ส่ง ผลทดสอบบันทึกตามปกติ)</p>`
+      : [
+        `<p class="lab-mdr-result-main"><strong>แนบกราฟ ${tally.attached.length} ครั้ง</strong> <span>(${esc(model.findPart("F2").label)})</span></p>`,
+        tally.already.length > 0 ? `<p>มีกราฟอยู่แล้ว ${tally.already.length} ครั้ง — ไม่ได้บันทึกซ้ำ</p>` : "",
+        curves.failed ? `<p class="lab-mdr-result-error">${esc(curves.failed)}</p>` : "",
+      ].join("");
+    const groups = CURVE_REASONS.map((reason) => ({ reason: reason.text, files: tally[reason.key] })).filter((group) => group.files.length > 0);
+    const total = groups.reduce((sum, group) => sum + group.files.length, 0);
+    const problems = total > 0 ? `<details class="lab-mdr-skipped"><summary>กราฟที่ยังไม่ได้แนบ ${total} ไฟล์</summary><ul>${groups.map((group) => `<li><strong>${esc(group.reason)}</strong> · ${group.files.length} ไฟล์<small>${listFiles(group.files)}</small></li>`).join("")}</ul></details>` : "";
+    return { lines, problems };
+  }
   function uploadResult(summary) {
     const addedTotal = summary.added.F1 + summary.added.F2;
     const parts = model.PARTS.filter((part) => summary.added[part.key] > 0).map((part) => `${part.label} ${summary.added[part.key]}`).join(" · ");
     const skippedTotal = summary.skipped.reduce((sum, group) => sum + group.files.length, 0);
+    const curved = curveSummary(summary.curves);
+    // รอบที่เลือกแต่ไฟล์กราฟ: ไม่แสดง "เพิ่มผลใหม่ 0 ครั้ง" (ไม่เกี่ยวกับสิ่งที่เลือก)
+    const showAdded = !summary.curves || addedTotal > 0 || summary.duplicates > 0 || Boolean(summary.failed);
     const lines = [
-      `<p class="lab-mdr-result-main"><strong>เพิ่มผลใหม่ ${addedTotal} ครั้ง</strong>${parts ? ` <span>(${esc(parts)})</span>` : ""}</p>`,
+      showAdded ? `<p class="lab-mdr-result-main"><strong>เพิ่มผลใหม่ ${addedTotal} ครั้ง</strong>${parts ? ` <span>(${esc(parts)})</span>` : ""}</p>` : "",
       summary.duplicates > 0 ? `<p>มีอยู่แล้ว ${summary.duplicates} ครั้ง — ไม่ได้บันทึกซ้ำ</p>` : "",
       summary.failed ? `<p class="lab-mdr-result-error">${esc(summary.failed)}</p>` : "",
+      curved.lines,
     ].join("");
-    const skipped = skippedTotal > 0 ? `<details class="lab-mdr-skipped"><summary>ข้าม ${skippedTotal} ไฟล์</summary><ul>${summary.skipped.map((group) => `<li><strong>${esc(group.reason)}</strong> · ${group.files.length} ไฟล์<small>${group.files.slice(0, 30).map(esc).join(", ")}${group.files.length > 30 ? ` และอีก ${group.files.length - 30} ไฟล์` : ""}</small></li>`).join("")}</ul></details>` : "";
-    return `<div class="lab-mdr-result-body">${lines}${skipped}</div><button type="button" class="btn secondary small lab-mdr-result-close" id="mdr-result-close" aria-label="ปิดผลการอัปโหลด">ปิด</button>`;
+    const skipped = skippedTotal > 0 ? `<details class="lab-mdr-skipped"><summary>ข้าม ${skippedTotal} ไฟล์</summary><ul>${summary.skipped.map((group) => `<li><strong>${esc(group.reason)}</strong> · ${group.files.length} ไฟล์<small>${listFiles(group.files)}</small></li>`).join("")}</ul></details>` : "";
+    return `<div class="lab-mdr-result-body">${lines}${curved.problems}${skipped}</div><button type="button" class="btn secondary small lab-mdr-result-close" id="mdr-result-close" aria-label="ปิดผลการอัปโหลด">ปิด</button>`;
   }
 
   function uploadProgress(done, total) {
@@ -471,9 +513,12 @@
 
   // series = [{ id, day?, color, curve, step?, t90 }] · step = วินาทีต่อจุดของ curve (ไม่ระบุ = 1; กราฟหลายวันจากฐานข้อมูล = 5)
   // width = ความกว้างพื้นที่กราฟ (px) · คืน { svg, geometry } ให้ตัวชี้ค่าใช้ตำแหน่งเดียวกัน
-  function chartSvg(series, width) {
+  // partKey = ชุดทดสอบ: F1 แกนเป็น dNm ทศนิยม · F2 ไม่มีหน่วย ค่าเป็นหลักพัน (ป้ายแกนกว้างกว่าและมีจุลภาคเหมือนตาราง)
+  function chartSvg(series, width, partKey = "F1") {
+    const part = model.findPart(partKey);
+    const thousands = part?.key === "F2";
     const height = Math.round(Math.min(340, Math.max(240, width * 0.38)));
-    const pad = { left: 46, right: 14, top: 22, bottom: 34 };
+    const pad = { left: thousands ? 58 : 46, right: 14, top: 22, bottom: 34 };
     const plotW = Math.max(120, width - pad.left - pad.right);
     const plotH = height - pad.top - pad.bottom;
     const every = (item) => (Number(item.step) >= 1 ? Number(item.step) : 1);
@@ -487,7 +532,7 @@
     const y = (torque) => pad.top + plotH - (Math.max(0, torque) / yMax) * plotH;
     const grid = [];
     for (let value = 0; value <= yMax + 1e-9; value += yStep) {
-      grid.push(`<line class="lab-grid" x1="${pad.left}" x2="${pad.left + plotW}" y1="${y(value).toFixed(1)}" y2="${y(value).toFixed(1)}"/><text class="lab-tick" x="${pad.left - 8}" y="${(y(value) + 4).toFixed(1)}" text-anchor="end">${+value.toFixed(2)}</text>`);
+      grid.push(`<line class="lab-grid" x1="${pad.left}" x2="${pad.left + plotW}" y1="${y(value).toFixed(1)}" y2="${y(value).toFixed(1)}"/><text class="lab-tick" x="${pad.left - 8}" y="${(y(value) + 4).toFixed(1)}" text-anchor="end">${thousands ? model.formatTorque(value, partKey) : +value.toFixed(2)}</text>`);
     }
     for (let value = 0; value <= minutes + 1e-9; value += xStep) {
       grid.push(`<line class="lab-grid" y1="${pad.top}" y2="${pad.top + plotH}" x1="${x(value * 60).toFixed(1)}" x2="${x(value * 60).toFixed(1)}"/><text class="lab-tick" y="${pad.top + plotH + 18}" x="${x(value * 60).toFixed(1)}" text-anchor="middle">${+value.toFixed(2)}</text>`);
@@ -510,7 +555,7 @@
       ${grid.join("")}
       <line class="lab-axis" x1="${pad.left}" x2="${pad.left + plotW}" y1="${pad.top + plotH}" y2="${pad.top + plotH}"/>
       <text class="lab-tick lab-mdr-axis-name" x="${pad.left + plotW}" y="${height - 2}" text-anchor="end">นาที</text>
-      <text class="lab-tick lab-mdr-axis-name" x="${pad.left - 8}" y="${pad.top - 10}" text-anchor="end">dNm</text>
+      ${part?.unit ? `<text class="lab-tick lab-mdr-axis-name" x="${pad.left - 8}" y="${pad.top - 10}" text-anchor="end">${esc(part.unit)}</text>` : ""}
       ${lines}
     </svg>`;
     return { svg, geometry: { width, height, left: pad.left, plotW, seconds } };
@@ -528,7 +573,7 @@
 
   const api = {
     LINE_COLORS, TREND_MODES, TREND_DEFAULT_DAYS, TREND_MIN_DAYS, trendModes, trendRange, trendCondition, rangeDays, formatMonth, rangeAnnouncement, trendCard, trendSvg, lineColor,
-    CURVE_DEFAULT_DAYS, CURVE_MIN_DAYS, KEYS_OPEN_MAX, TIP_ROWS, curveRange, curveRangeDates, curveZoomFor, toDayZoom, fromDayZoom, curveView, legendHtml, curveWhen, legendLabel, plotLabel, dayTipRows, dayTipHtml,
+    CURVE_DEFAULT_DAYS, CURVE_MIN_DAYS, KEYS_OPEN_MAX, TIP_ROWS, curveRange, curveRangeDates, curveZoomFor, toDayZoom, fromDayZoom, curveView, legendHtml, curveWhen, legendLabel, plotLabel, dayTipRows, dayTipHtml, curveNote,
     page, partTabs, overview, formulaBody, resultsTable, uploadResult, uploadProgress, chartSvg, tipHtml, niceStep,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

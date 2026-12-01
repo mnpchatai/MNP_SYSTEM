@@ -9,7 +9,10 @@
 // F1: หัวไฟล์บางไฟล์ใส่ชื่อ T ผิดตำแหน่ง (T10 T30 T50 T90 ไม่มี T100 ทั้งที่ค่าจริงคือ T30 T50 T90 T100) จึงคำนวณจากกราฟ:
 //   ML/MH = แรงบิดต่ำสุด/สูงสุด, ts1/ts2 = วินาทีแรกหลังจุดต่ำสุดที่แรงบิด ≥ ML+1/ML+2 dNm, tx = วินาทีแรกหลังจุดต่ำสุดที่ ≥ ML + x%·(MH−ML)
 //   ตรวจกับไฟล์จริง 141 ไฟล์ (ส.ค.–พ.ย. 2569) ตรงกับค่าที่เครื่องแสดงทุกไฟล์ ยกเว้น 2 ค่าที่ต่างกัน 1 วินาที
-// F2: เครื่องบันทึกเฉพาะหัวไฟล์ (ไม่มีกราฟ ไม่มี TS) จึงใช้ค่าจากหัวไฟล์ เวลา 0:00 = ไม่ได้วัด และแก้ชื่อ T ที่เลื่อนแบบเดียวกัน
+// F2: ไฟล์ผลมีเฉพาะหัวไฟล์ (ไม่มีกราฟ ไม่มี TS) จึงใช้ค่าจากหัวไฟล์ เวลา 0:00 = ไม่ได้วัด และแก้ชื่อ T ที่เลื่อนแบบเดียวกัน
+// กราฟของ F2 อยู่อีกไฟล์ `<ชื่อ>$<ID>.ini` ในโฟลเดอร์ชื่อวันที่ (YYYY-MM-DD): ไม่มีหัวไฟล์ มีแต่แถว "วินาทีก่อน แรงบิดก่อน วินาที แรงบิด" ทุกวินาที
+//   ชื่อและ ID มาจากชื่อไฟล์ วันที่จากชื่อโฟลเดอร์ (ไม่มีโฟลเดอร์วันที่ = วันที่แก้ไขไฟล์) แรงบิด = คอลัมน์ที่ 4 · ค่าเป็น 1 ใน 10 ของหัวไฟล์
+//   classifyFiles คืนเป็น curves แยกจาก accepted แล้วหน้าเว็บส่งเข้า app_lab_mdr_attach_curves ซึ่งแนบกับแถวผล F2 ที่มีอยู่
 (function (root) {
   const MAX_FILE_BYTES = 1024 * 1024;
   const MAX_POINTS = 7201; // 120 นาที ทุก 1 วินาที (ตรงกับข้อจำกัดของฐานข้อมูล)
@@ -20,11 +23,19 @@
   const NO_SWELL_RISE = 0.01;
   const NO_SWELL_END_S = 10;
   const MIN_BAND_TESTS = 10; // ช่วงปกติ (AVG ± 2SD) ต้องมีผลอย่างน้อยเท่านี้ในเงื่อนไขเดียวกัน
+  const CURVE_BATCH = 25; // ไฟล์กราฟ F2 ต่อคำขอ (ฐานข้อมูลรับไม่เกิน 25)
+  const CURVE_BATCH_POINTS = 40000; // และจำนวนจุดรวมต่อคำขอ: กราฟ 30 นาที 1,801 จุดราว 13 KB ชุดละไม่เกิน ~300 KB
+  const CURVE_MIN_VALUE = -100; // ช่วงค่าแรงบิดที่ฐานข้อมูลรับ (app_lab_mdr_attach_curves)
+  const CURVE_MAX_VALUE = 100000;
+  const FIRST_TEST_DATE = "2000-01-01";
 
   // ชุดทดสอบ: ลำดับนี้ = ลำดับแท็บในหน้า · unit = หน่วยของ ML/MH (F2 เครื่องไม่ระบุหน่วย จึงไม่แสดง)
+  // hasCurve = หน้าสูตรมีกราฟแรงบิด · curveInFile = กราฟมาในไฟล์ผล (F1 บังคับ) · F2 ไฟล์ผลไม่มีกราฟ กราฟมาทีหลังจากไฟล์กราฟแยก (แนบกับผลที่มีอยู่)
+  // curveScale = ตัวคูณค่ากราฟตอนแสดง: ไฟล์กราฟของ F2 เก็บค่า 1 ใน 10 ของหัวไฟล์ (MH = 10 × แรงบิดสูงสุดของกราฟ) คูณ 10 ให้แกนกราฟตรงกับคอลัมน์ ML/MH ของตารางในหน้าเดียวกัน
+  // ค่าในฐานข้อมูลเก็บตามไฟล์ ไม่คูณ (คูณที่เดียวคือตอนวาด: lab-mdr-views.js curveView)
   const PARTS = Object.freeze([
-    Object.freeze({ key: "F1", label: "ทดสอบการสุกของยาง", unit: "dNm", hasCurve: true }),
-    Object.freeze({ key: "F2", label: "ทดสอบการพองตัวของยาง", unit: "", hasCurve: false }),
+    Object.freeze({ key: "F1", label: "ทดสอบการสุกของยาง", unit: "dNm", hasCurve: true, curveInFile: true, curveScale: 1 }),
+    Object.freeze({ key: "F2", label: "ทดสอบการพองตัวของยาง", unit: "", hasCurve: true, curveInFile: false, curveScale: 10 }),
   ]);
   const findPart = (key) => PARTS.find((part) => part.key === key) ?? null;
 
@@ -49,6 +60,11 @@
     curveTooLong: "กราฟยาวเกิน 120 นาที",
     curveTooShort: "กราฟสั้นกว่าเวลาทดสอบ (เครื่องหยุดก่อนครบเวลา)",
     sameInBatch: "ไฟล์ซ้ำกันในชุดที่เลือก",
+    curveNoId: "ชื่อไฟล์กราฟไม่มี $ID (ต้องเป็น ชื่อ$ID.ini)",
+    curveNotF2: "ไฟล์กราฟรับเฉพาะชื่อที่ลงท้ายด้วย F2",
+    curveIsF1: "กราฟของ F1 อยู่ในไฟล์ผลอยู่แล้ว ไม่ต้องอัปโหลดแยก",
+    curveFewRows: "ไฟล์กราฟมีน้อยกว่า 10 แถว",
+    curveNoDate: "ไม่พบวันที่ของไฟล์กราฟ (วางไฟล์ในโฟลเดอร์ที่ชื่อเป็นวันที่ เช่น 2026-11-20)",
   });
 
   const num = (value) => {
@@ -140,7 +156,7 @@
       if (curve.length < 10) return { ok: false, reason: SKIP.badCurve, name: named.name };
       values = cureFromCurve(curve);
     } else {
-      if (part.hasCurve) return { ok: false, reason: SKIP.noCurve, name: named.name };
+      if (part.curveInFile) return { ok: false, reason: SKIP.noCurve, name: named.name };
       const ml = num(header.ML);
       const mh = num(header.MH);
       if (ml === null || mh === null || ml < 0 || mh < ml) return { ok: false, reason: SKIP.badValues, name: named.name };
@@ -172,23 +188,127 @@
 
   const testKey = (test) => [test.name, test.test_date, test.test_time, test.machine_id].join("|");
 
-  // ไฟล์ที่ผู้ใช้เลือก [{ name, size, text }] → ไฟล์ที่ส่งได้ + ไฟล์ที่ข้ามพร้อมเหตุผล (ไม่มีไฟล์ใดหายเงียบ)
-  // text = null สำหรับไฟล์ที่ไม่ได้อ่าน (ไม่ใช่ .ini หรือใหญ่เกิน)
-  function classifyFiles(files) {
+  /* ---------- ไฟล์กราฟของ F2 (ไม่มีหัวไฟล์) ---------- */
+
+  const CURVE_ROW = /^(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(\d+)\s+(-?\d+(?:\.\d+)?)$/;
+  const withoutBom = (text) => String(text ?? "").replace(/^﻿/, "");
+  // ไฟล์กราฟ = บรรทัดแรกที่ไม่ว่างเป็นตัวเลขสี่ตัว (ไฟล์ผลขึ้นต้นด้วย "ID …" จึงไม่เข้าข่าย)
+  function looksLikeCurveFile(text) {
+    const first = withoutBom(text).split(/\r?\n/).find((line) => line.trim() !== "");
+    return first !== undefined && CURVE_ROW.test(first.trim());
+  }
+  const validDate = (date) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+    const parsed = new Date(`${date}T00:00:00Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+  };
+  const localDate = (ms) => {
+    const day = new Date(ms);
+    return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+  };
+  // วันที่ของไฟล์กราฟ: ชื่อโฟลเดอร์ที่เป็นวันที่ใกล้ไฟล์ที่สุด · ไม่มีโฟลเดอร์แบบนั้น = วันที่แก้ไขไฟล์ (เวลาท้องถิ่น) · ไม่ได้ทั้งคู่ = null
+  // วันที่ต้องอยู่ในช่วงที่ฐานข้อมูลรับ (2000-01-01 ถึงพรุ่งนี้)
+  function curveDate(path, modified, now = Date.now()) {
+    const inRange = (date) => validDate(date) && date >= FIRST_TEST_DATE && date <= localDate(now + 24 * 3600 * 1000);
+    const folders = String(path ?? "").split(/[\\/]/).slice(0, -1).reverse();
+    const hasDateFolder = folders.some((folder) => /^\d{4}-\d{2}-\d{2}$/.test(folder));
+    const fromFolder = folders.find((folder) => inRange(folder));
+    if (fromFolder) return fromFolder;
+    if (hasDateFolder) return null;
+    const fallback = Number.isFinite(modified) && modified > 0 ? localDate(modified) : "";
+    return inRange(fallback) ? fallback : null;
+  }
+
+  // ไฟล์กราฟหนึ่งไฟล์ → { ok: true, item: { name, machine_id, test_date, curve } } หรือ { ok: false, reason, name }
+  function parseCurveFile(path, text, modified = null, now = Date.now()) {
+    const base = String(path ?? "").split(/[\\/]/).at(-1) ?? "";
+    const named = /^(.*)\$([^$]*)\.ini$/i.exec(base);
+    const name = named ? named[1].trim() : "";
+    const id = named ? named[2].trim() : "";
+    if (!named || !/^[A-Za-z0-9]{1,12}$/.test(id) || !name) return { ok: false, reason: SKIP.curveNoId, name };
+    if (/F1$/.test(name)) return { ok: false, reason: SKIP.curveIsF1, name };
+    if (!/F2$/.test(name) || name.length <= 2) return { ok: false, reason: SKIP.curveNotF2, name };
+    if (!NAME_PATTERN.test(name)) return { ok: false, reason: SKIP.badName, name };
+    const curve = [];
+    for (const raw of withoutBom(text).split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      const cells = CURVE_ROW.exec(line);
+      // แถวที่ 3 = วินาที ต้องวิ่ง 0,1,2,… ไม่ข้ามไม่ซ้ำ (ไฟล์จริงทุกไฟล์เป็นแบบนี้) แถวที่ 4 = แรงบิด
+      if (!cells || Number(cells[3]) !== curve.length) return { ok: false, reason: SKIP.badCurve, name };
+      const torque = Number(cells[4]);
+      if (torque < CURVE_MIN_VALUE || torque > CURVE_MAX_VALUE) return { ok: false, reason: SKIP.badCurve, name };
+      if (curve.length >= MAX_POINTS) return { ok: false, reason: SKIP.curveTooLong, name };
+      curve.push(torque);
+    }
+    if (curve.length < 10) return { ok: false, reason: SKIP.curveFewRows, name };
+    const date = curveDate(path, modified, now);
+    if (!date) return { ok: false, reason: SKIP.curveNoDate, name };
+    return { ok: true, item: { name, machine_id: id, test_date: date, curve } };
+  }
+
+  // ไฟล์ที่ผู้ใช้เลือก [{ name, size, text, modified? }] → ไฟล์ผลที่ส่งได้ (accepted) + ไฟล์กราฟ F2 ที่ส่งได้ (curves) + ไฟล์ที่ข้ามพร้อมเหตุผล (ไม่มีไฟล์ใดหายเงียบ)
+  // text = null สำหรับไฟล์ที่ไม่ได้อ่าน (ไม่ใช่ .ini หรือใหญ่เกิน) · name = ชื่อไฟล์พร้อมโฟลเดอร์ (webkitRelativePath) · modified = เวลาแก้ไขไฟล์ (ms)
+  // curves = [{ file, name, machine_id, test_date, curve }] ส่งเป็นรายการของ app_lab_mdr_attach_curves ด้วย curvePayload
+  function classifyFiles(files, now = Date.now()) {
     const accepted = [];
+    const curves = [];
     const skipped = [];
     const seen = new Set();
+    const seenCurves = new Set();
     for (const file of files) {
       const fileName = String(file.name ?? "");
       if (!/\.ini$/i.test(fileName)) { skipped.push({ file: fileName, reason: SKIP.notIni }); continue; }
       if (file.size > MAX_FILE_BYTES || file.text === null) { skipped.push({ file: fileName, reason: SKIP.tooBig }); continue; }
+      if (looksLikeCurveFile(file.text)) {
+        const curve = parseCurveFile(fileName, file.text, file.modified, now);
+        if (!curve.ok) { skipped.push({ file: fileName, name: curve.name, reason: curve.reason }); continue; }
+        const curveKey = [curve.item.name, curve.item.test_date, curve.item.machine_id].join("|");
+        if (seenCurves.has(curveKey)) { skipped.push({ file: fileName, name: curve.item.name, reason: SKIP.sameInBatch }); continue; }
+        seenCurves.add(curveKey);
+        curves.push({ file: fileName, ...curve.item });
+        continue;
+      }
       const parsed = parseIni(file.text);
       if (!parsed.ok) { skipped.push({ file: fileName, name: parsed.name, reason: parsed.reason }); continue; }
       if (seen.has(parsed.key)) { skipped.push({ file: fileName, name: parsed.test.name, reason: SKIP.sameInBatch }); continue; }
       seen.add(parsed.key);
       accepted.push({ file: fileName, ...parsed });
     }
-    return { accepted, skipped };
+    return { accepted, skipped, curves };
+  }
+
+  // รายการที่ส่งเข้า app_lab_mdr_attach_curves (เฉพาะที่ฐานข้อมูลรู้จัก ไม่ส่งชื่อไฟล์)
+  const curvePayload = (item) => ({ name: item.name, test_date: item.test_date, machine_id: item.machine_id, curve: item.curve });
+
+  // แบ่งไฟล์กราฟเป็นชุด: ไม่เกิน CURVE_BATCH ไฟล์ และจำนวนจุดรวมไม่เกิน CURVE_BATCH_POINTS (ไฟล์เดียวเกินก็ส่งได้ชุดเดียว)
+  function chunkCurves(items) {
+    const out = [];
+    let batch = [];
+    let points = 0;
+    for (const item of items) {
+      if (batch.length && (batch.length >= CURVE_BATCH || points + item.curve.length > CURVE_BATCH_POINTS)) { out.push(batch); batch = []; points = 0; }
+      batch.push(item);
+      points += item.curve.length;
+    }
+    if (batch.length) out.push(batch);
+    return out;
+  }
+
+  // ผลต่อไฟล์ของ app_lab_mdr_attach_curves: attached = แนบแล้ว · already = มีกราฟอยู่แล้ว · no_result = ยังไม่มีผลทดสอบของไฟล์นี้
+  // ambiguous/short/mismatch = ไม่แนบเพราะกราฟไม่เข้ากับผล (หลายแถวตรงกัน, สั้นกว่าเวลาทดสอบ, MH ไม่ตรง)
+  const CURVE_OUTCOMES = Object.freeze(["attached", "already", "no_result", "ambiguous", "short", "mismatch"]);
+  const newCurveTally = () => Object.fromEntries(CURVE_OUTCOMES.map((key) => [key, []]));
+  // เพิ่มผลของหนึ่งชุด (batch = ไฟล์กราฟที่ส่ง, response = คำตอบของฐานข้อมูล) ลงใน tally: { outcome: [ชื่อไฟล์] } · คำตอบที่ไม่ตรงกับชุด = error
+  function tallyCurveOutcomes(tally, batch, response) {
+    const items = Array.isArray(response?.items) ? response.items : [];
+    if (items.length !== batch.length) throw new Error("LAB_MDR_CURVE_RESPONSE");
+    batch.forEach((entry, index) => {
+      const outcome = items[index]?.outcome;
+      if (!CURVE_OUTCOMES.includes(outcome)) throw new Error("LAB_MDR_CURVE_RESPONSE");
+      tally[outcome].push(entry.file);
+    });
+    return tally;
   }
 
   // เหตุผลที่ข้าม → [{ reason, files: [...] }] เรียงตามจำนวนมากไปน้อย
@@ -351,8 +471,9 @@
   }
 
   const api = {
-    MAX_FILE_BYTES, MAX_POINTS, UPLOAD_BATCH, CURVE_SLACK_S, NO_SWELL_RISE, NO_SWELL_END_S, MIN_BAND_TESTS, PARTS, METRICS, SKIP, findPart,
+    MAX_FILE_BYTES, MAX_POINTS, UPLOAD_BATCH, CURVE_BATCH, CURVE_BATCH_POINTS, CURVE_OUTCOMES, CURVE_SLACK_S, NO_SWELL_RISE, NO_SWELL_END_S, MIN_BAND_TESTS, PARTS, METRICS, SKIP, findPart,
     parseClock, splitName, cureFromCurve, parseIni, testKey, classifyFiles, groupSkipped, chunk,
+    looksLikeCurveFile, parseCurveFile, curveDate, curvePayload, chunkCurves, newCurveTally, tallyCurveOutcomes,
     mean, sampleSd, metricValue, summarize, groupByDate, hasMetric, normalizeTests, noSwell, applyDisplayRules,
     conditionKey, conditionsOf, formatCondition,
     formatClock, formatTorque, formatMetric, formatSd, formatDate, readRoute, routeUrl,

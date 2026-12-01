@@ -11,7 +11,7 @@
 import http from "node:http";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { dirname, extname, join, normalize, sep } from "node:path";
+import { dirname, extname, join, normalize, relative as relativePath, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mockSupabaseScript } from "./pilot-harness-mock.mjs";
 
@@ -29,11 +29,12 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 // ผลตั้งต้นของรายงานทดสอบ MDR (MNP LAB): MDR_SAMPLE_DIR=<โฟลเดอร์ที่มีโฟลเดอร์ของวัน เช่น MDRbbb> → อ่านทุกไฟล์ .ini ด้วยตัวอ่านเดียวกับหน้าเว็บ
 // (modules/lab-mdr-model.js) แล้วส่งให้ Supabase จำลองเป็น globalThis.MNP_HARNESS_MDR_SEED · ไม่ตั้ง = เริ่มว่าง (ลองอัปโหลดเองได้)
+// ไฟล์กราฟ F2 (`<ชื่อ>$<ID>.ini` ไม่มีหัวไฟล์) ได้วันที่จากชื่อโฟลเดอร์ใน path ที่ส่งให้ตัวอ่าน จึงส่ง path สัมพัทธ์ของแต่ละไฟล์ แล้วแนบกับผล F2 ที่ตรงกัน (MNP_HARNESS_MDR_CURVES)
 // ไฟล์จริงอยู่นอก repo เสมอ สคริปต์นี้อ่านอย่างเดียว
 let mdrSeed = null;
 async function mdrSeedScript() {
   const dir = process.env.MDR_SAMPLE_DIR;
-  if (!dir) return "globalThis.MNP_HARNESS_MDR_SEED = [];\n";
+  if (!dir) return "globalThis.MNP_HARNESS_MDR_SEED = [];\nglobalThis.MNP_HARNESS_MDR_CURVES = [];\n";
   if (!mdrSeed) {
     const model = createRequire(import.meta.url)("../modules/lab-mdr-model.js");
     const files = [];
@@ -44,14 +45,15 @@ async function mdrSeedScript() {
         else if (entry.isFile()) {
           const size = (await stat(full)).size;
           const readable = /\.ini$/i.test(entry.name) && size <= model.MAX_FILE_BYTES;
-          files.push({ name: entry.name, size, text: readable ? await readFile(full, "latin1") : null });
+          const modified = (await stat(full)).mtimeMs;
+          files.push({ name: relativePath(dir, full).split(sep).join("/"), size, modified, text: readable ? await readFile(full, "latin1") : null });
         }
       }
     };
     await walk(dir, 0);
-    const { accepted, skipped } = model.classifyFiles(files);
-    console.log(`Pilot harness: MDR seed ${accepted.length} tests from ${dir} (${skipped.length} files skipped)`);
-    mdrSeed = `globalThis.MNP_HARNESS_MDR_SEED = ${JSON.stringify(accepted.map((item) => item.test))};\n`;
+    const { accepted, curves, skipped } = model.classifyFiles(files);
+    console.log(`Pilot harness: MDR seed ${accepted.length} tests and ${curves.length} F2 curve files from ${dir} (${skipped.length} files skipped)`);
+    mdrSeed = `globalThis.MNP_HARNESS_MDR_SEED = ${JSON.stringify(accepted.map((item) => item.test))};\nglobalThis.MNP_HARNESS_MDR_CURVES = ${JSON.stringify(curves.map(model.curvePayload))};\n`;
   }
   return mdrSeed;
 }

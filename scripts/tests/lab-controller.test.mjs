@@ -265,7 +265,10 @@ test("the MDR module reads its own feed per test set, opens the formula page, an
     { id: 2, machine_id: "112", test_date: "2026-11-02", test_time: "16:21", temperature_c: 155, ml: 2.18, mh: 8.57, ts2_s: 39, t90_s: 166 },
   ] }, error: null };
   await app.open("module=mdr&part=F2&formula=A2004&date=2026-11-02");
-  assert.deepEqual(JSON.parse(JSON.stringify(app.calls.at(-1).args)), { p_part: "F2", p_formula: "A2004", p_date: "2026-11-02" });
+  const feedCalls = app.calls.filter((call) => call.name === "app_lab_mdr_feed");
+  assert.deepEqual(JSON.parse(JSON.stringify(feedCalls.at(-1).args)), { p_part: "F2", p_formula: "A2004", p_date: "2026-11-02" });
+  // F2 has the torque chart too: the day of ?date= is not the feed's curve day (null here), so its curves are read like F1's
+  assert.deepEqual(JSON.parse(JSON.stringify(app.calls.at(-1))), { name: "app_lab_mdr_curves", args: { p_part: "F2", p_formula: "A2004", p_from: "2026-11-02", p_to: "2026-11-02" } });
   assert.match(app.element("#mdr-body").innerHTML, /AVG/);
   response = { data: null, error: { message: "NOT_AUTHORIZED" } };
   await app.open("module=mdr");
