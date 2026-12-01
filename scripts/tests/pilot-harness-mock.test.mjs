@@ -923,6 +923,12 @@ test("MDR F2 curves: the mock attaches a curve with the same outcomes as app_lab
     assert.equal(bad.error.details, "2", "the index of the bad item, 1-based");
     assert.equal((await attach([])).error.message, "LAB_MDR_INVALID_PAYLOAD");
     assert.equal((await attach([item("A2004F2", "111", curve.slice(0, 9))])).error.message, "LAB_MDR_INVALID_CURVE");
+    // the MH tolerance is 0.5 header units (the curve peaks at 95 = 950): 0.4 and exactly 0.5 attach, 0.6 is a mismatch
+    globalThis.MNP_HARNESS_MDR_SEED = [result("B2F2", "1", 950.4), result("B2F2", "2", 950.5), result("B2F2", "3", 950.6)];
+    globalThis.MNP_HARNESS_MDR_CURVES = [];
+    const edge = mock().sb;
+    const outcomes = (await edge.rpc("app_lab_mdr_attach_curves", { p_curves: [item("B2F2", "1"), item("B2F2", "2"), item("B2F2", "3")] })).data.items.map((entry) => entry.outcome);
+    assert.deepEqual(outcomes, ["attached", "attached", "mismatch"]);
   } finally {
     for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
   }

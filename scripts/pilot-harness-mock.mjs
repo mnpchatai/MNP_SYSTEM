@@ -4526,7 +4526,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     return mdrRows;
   }
   // แนบกราฟหนึ่งรายการ (ตรงกับ SQL: หาแถว F2 จากชื่อ + วันที่ + ID · มากกว่าหนึ่ง = ambiguous · มีกราฟแล้ว = already · สั้นกว่า Settime × 60 − 5 จุด = short
-  // |10 × max(กราฟตั้งแต่จุดต่ำสุดครั้งแรก) − MH| > 1 = mismatch · ไม่เขียนทับกราฟเดิม) คืนผลของรายการ
+  // |10 × max(กราฟตั้งแต่จุดต่ำสุดครั้งแรก) − MH| > 0.5 = mismatch · ไม่เขียนทับกราฟเดิม) คืนผลของรายการ
   function mdrAttachOne(item) {
     const matches = mdrRows.filter((row) => row.part === "F2" && row.name === item.name.trim() && row.test_date === item.test_date && row.machine_id === item.machine_id);
     if (matches.length === 0) return "no_result";
@@ -4537,7 +4537,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     const peak = item.curve.slice(first).reduce((best, value) => Math.max(best, value), -Infinity);
     if (Array.isArray(row.curve)) return "already";
     if (item.curve.length < row.set_minutes * 60 - 5) return "short";
-    if (Math.abs(10 * peak - row.mh) > 1) return "mismatch";
+    if (Math.abs(10 * peak - row.mh) > 0.5) return "mismatch";
     row.curve = clone(item.curve);
     return "attached";
   }

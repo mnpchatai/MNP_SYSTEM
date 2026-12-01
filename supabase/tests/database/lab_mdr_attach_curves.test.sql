@@ -236,6 +236,22 @@ reset role;
 select is((select count(*) from public.audit_logs where action = 'LAB_MDR_ATTACH_CURVES'), 2::bigint,
   'calls that attach nothing write no audit row (one more only for the AF2 attach)');
 
+-- 7b. ขอบของความคลาดเคลื่อน 0.5 หน่วยของหัวไฟล์ (กราฟ a สูงสุด 95 = 950): ต่าง 0.4 และ 0.5 พอดีแนบ ต่าง 0.6 เป็น mismatch
+insert into public.lab_mdr_tests (test_name, formula, part, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh) values
+  ('BF2', 'B', 'F2', '120', '2026-11-03', '08:20', 155, 1, 400, 950.4),
+  ('BF2', 'B', 'F2', '121', '2026-11-03', '08:21', 155, 1, 400, 950.5),
+  ('BF2', 'B', 'F2', '122', '2026-11-03', '08:22', 155, 1, 400, 950.6);
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"86000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+select is((select jsonb_agg(i->>'outcome' order by (i->>'index')::int)
+           from jsonb_array_elements(public.app_lab_mdr_attach_curves(jsonb_build_array(
+             pg_temp.item('BF2', '2026-11-03', '120', (select a from cv_fixture)),
+             pg_temp.item('BF2', '2026-11-03', '121', (select a from cv_fixture)),
+             pg_temp.item('BF2', '2026-11-03', '122', (select a from cv_fixture))))->'items') i),
+  '["attached","attached","mismatch"]'::jsonb,
+  'the MH tolerance is 0.5: a difference of 0.4 or exactly 0.5 attaches, 0.6 is a mismatch');
+reset role;
+
 -- 8. admin ที่ปิดใช้งานแล้วเสียสิทธิ์ทันที ------------------------------------------------------
 update public.employees set is_active = false where id = '50000000-0000-0000-0000-000000000001';
 set local role authenticated;
