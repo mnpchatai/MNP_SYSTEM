@@ -1869,11 +1869,11 @@ test("v1.02: the status 'received' is labelled 'จบงานแล้ว' on 
 test("v1.02: the module announces its version for the card (the same value shown at the bottom of every page)", async () => {
   const w = world();
   assert.equal(w.context.window.MNP_ITWO.version, w.context.window.MNP_ITWO_MODEL.MODULE_VERSION);
-  assert.equal(w.context.window.MNP_ITWO.version, "1.11");
-  assert.equal(w.context.window.MNP_OFFICE_CARDS.IT_WORK_ORDER.version, "1.11", "announced to the office menu cards (central mechanism)");
+  assert.equal(w.context.window.MNP_ITWO.version, "1.12");
+  assert.equal(w.context.window.MNP_OFFICE_CARDS.IT_WORK_ORDER.version, "1.12", "announced to the office menu cards (central mechanism)");
   assert.equal(w.context.window.MNP_OFFICE_CARDS.IT_WORK_ORDER.loadCardSummary, w.context.window.MNP_ITWO.loadCardSummary);
   await w.open("");
-  assert.match(w.html, />V1.11</);
+  assert.match(w.html, />V1.12</);
 });
 
 /* ---------- งานบนหน้าแรก "งานของคุณวันนี้" (window.MNP_OFFICE_HOME → modules/office-home.js) ---------- */
@@ -1932,4 +1932,40 @@ test("home: a failing read is not hidden — load rejects so the home page can t
   w.rpcFail.set("app_itwo_my_role", new Error("no role"));
   const result = await w.context.window.MNP_OFFICE_HOME_RULES.collect(w.context.window.MNP_OFFICE_HOME, { id: "x" });
   assert.deepEqual(plain(result.failed), [{ code: "IT_WORK_ORDER", label: "ใบสั่งงาน IT" }]);
+});
+
+test("choosing 'มี' without a file does not send the order; the Thai message points at the file field; with a file it sends", async () => {
+  const w = world();
+  await w.open("view=new");
+  w.fill({ request_type: "design", attachment_flag: "yes", details: "ออกแบบ", needed_date: "2099-11-25", files: [] });
+  await w.submit();
+  await flush();
+  assert.deepEqual(w.names().filter((name) => name === "app_itwo_create"), [], "nothing is created");
+  assert.deepEqual(w.form.lastErrors.map((error) => [error.name, error.message]), [["attachment_files", "เลือก \"มี\" แล้ว กรุณาแนบไฟล์อย่างน้อย 1 ไฟล์ หรือเปลี่ยนเป็น \"ไม่มี\""]]);
+  // เปลี่ยนเป็น "ไม่มี" ส่งได้ · หรือเลือกไฟล์แล้วส่งได้
+  w.fill({ request_type: "design", attachment_flag: "no", details: "ออกแบบ", needed_date: "2099-11-25", files: [] });
+  await w.submit();
+  await flush();
+  assert.equal(w.names().filter((name) => name === "app_itwo_create").length, 1);
+});
+
+test("leaving the upload panel with no file attached asks first (the order already exists, so it never blocks); declining stays, confirming goes on", async () => {
+  const w = world();
+  await w.open("view=new");
+  w.fill({ request_type: "design", attachment_flag: "yes", details: "ออกแบบ", needed_date: "2099-11-25", files: [noFile("a.pdf")] });
+  const real = w.context.sb.rpc;
+  w.context.sb.rpc = async (name, args) => (name === "app_itwo_add_attachment"
+    ? { data: null, error: Object.assign(new Error("หมดเวลาแนบไฟล์แล้ว"), { code: "P0001" }) }
+    : real(name, args));
+  await w.submit();
+  await flush();
+  w.answers.confirm = false;
+  await w.elements["#itwo-upload-continue"].listeners.click[0]();
+  assert.equal(w.calls.confirms.length, 1);
+  assert.match(w.calls.confirms[0].message, /ใบนี้จะไม่มีไฟล์แนบ/);
+  assert.equal(w.hash, "", "declined: still on the panel");
+  w.answers.confirm = true;
+  await w.elements["#itwo-upload-continue"].listeners.click[0]();
+  assert.equal(w.calls.confirms.length, 2);
+  assert.match(w.hash, /view=order/, "confirmed: the order opens");
 });

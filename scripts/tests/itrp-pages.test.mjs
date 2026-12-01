@@ -552,7 +552,7 @@ test("the IT complete form starts from the codes the requester picked", () => {
 
 test("the purge button and the version tag", () => {
   assert.match(pages.purgeRow(), /id="itrp-purge"[^>]*>ล้างข้อมูลใบแจ้งซ่อมทดสอบ</);
-  assert.match(pages.page("<p>x</p>"), /<p class="itrp-version no-print" title="[^"]*2.03[^"]*">V2.03<\/p>/);
+  assert.match(pages.page("<p>x</p>"), /<p class="itrp-version no-print" title="[^"]*2.04[^"]*">V2.04<\/p>/);
   assert.match(pages.errorCard("พัง <b>"), /พัง &lt;b&gt;/);
   assert.doesNotMatch(pages.errorCard("x", { retry: false }), /itrp-retry/);
 });
@@ -580,4 +580,15 @@ test("the repair time shows the database work minutes when present (detail, repo
   assert.doesNotMatch(pages.detailPage(reopened), /ใช้เวลาทำงาน|1 วัน 3 ชม/);
   assert.doesNotMatch(sheet({ status: "in_progress", work_minutes: 660 }), /1 วัน 3 ชม|หมายเหตุ: รวมเวลาในการซ่อม/);
   assert.match(sheet({ status: "in_progress", work_minutes: 660 }), /รวมเวลาในการซ่อม<\/th><td>5 ชม\.<\/td>/);
+});
+
+test("an approver sees the files card above the action buttons, once; other roles keep the old order", () => {
+  const files = [{ id: "f1", rework_id: null, round_no: 0, file_name: "รูป.jpg", mime_type: "image/jpeg", size_bytes: 2048 }];
+  const approver = pages.detailPage(detail({ status: "pending_dept", attachments: files, allowed_actions: ["approve", "reject", "request_info"] }));
+  assert.ok(approver.indexOf('id="itrp-files-title"') > -1 && approver.indexOf('id="itrp-files-title"') < approver.indexOf('id="itrp-actions-title"'), "files card is above the action card");
+  assert.equal(count(approver, /id="itrp-files-title"/g), 1);
+  assert.equal(count(approver, /data-attachment-open="f1"/g), 1);
+  const it = pages.detailPage(detail({ status: "in_progress", attachments: files, allowed_actions: ["start", "request_info"] }));
+  assert.ok(it.indexOf('id="itrp-files-title"') > it.indexOf('id="itrp-facts-title"'), "unchanged for non-approvers");
+  assert.equal(count(it, /id="itrp-files-title"/g), 1);
 });
