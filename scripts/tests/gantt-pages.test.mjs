@@ -837,8 +837,8 @@ test("gantt-data: missing RPC and BOM_FORBIDDEN fall back quietly, other errors 
   assert.deepEqual(data.plan().data, {
     versions: { RB: 0, GR: 6, PT: 0, BG: 0, PK: 0 },
     queues: null,
-    plans: [{ jobId: "J1", dept: "GR", rank: 2, startNotBefore: "2026-12-03", urgent: true, locked: false }],
-    changes: [{ at: Date.parse("2026-11-30T02:00:00Z"), by: "ก", dept: "GR", jobId: "J1", orderId: "PI", field: "order", from: null, to: "2", reason: "r" }],
+    plans: [{ jobId: "J1", dept: "GR", rank: 2, startNotBefore: "2026-12-03", urgent: true, locked: false, machineGroupId: null }],
+    changes: [{ at: Date.parse("2026-11-30T02:00:00Z"), by: "ก", dept: "GR", jobId: "J1", orderId: "PI", field: "order", from: null, to: "2", reason: "r", subject: null }],
     rights: { pp: false, depts: ["GR"] },
   });
   assert.deepEqual(data.rates().data, { rates: [{ compound: "C1", minutesPerKg: 2.5 }], missing: [{ compound: "C2", reason: "no-standard" }] });
@@ -905,4 +905,385 @@ test("the page no longer loads RubberFlow work orders to decide which RB jobs ar
   const queues = { ...serverQueues([]), RB: ["R2", "R1"] };
   const html = withPlan(planData([], undefined, [], queues), () => G.render({ ...ctxOf("st=late,risk,progress,todo,done", data), user: USERS.pp, helpers }, { dept: "RB" }).html);
   assert.match(html, /data-gantt-job="R2" data-gantt-dept="RB"[\s\S]*data-gantt-job="R1" data-gantt-dept="RB"/, "drawn in the server order with move buttons");
+});
+// ---------- เฟส 3: กลุ่มเครื่อง · กำลังการผลิต · OT ----------
+// GR: เจียร์ออโต้ (2 เครื่อง) · เจียร์บอล (1 เครื่อง) · กลุ่มเก่าที่ปิดใช้ · ชิ้น SE-1 / SE-2 → เจียร์ออโต้ · SE-4 → เจียร์บอล · SE-5 ไม่ระบุ · J3 ตั้งกลุ่มเองเป็นเจียร์บอล
+const CAP_GROUPS = [
+  { id: "g1", dept: "GR", name: "เจียร์ออโต้", units: 2, machineIds: ["m1", "m2"], active: true, sort: 1 },
+  { id: "g2", dept: "GR", name: "เจียร์บอล", units: 1, machineIds: [], active: true, sort: 2 },
+  { id: "g9", dept: "GR", name: "กลุ่มเก่า", units: 1, machineIds: [], active: false, sort: 3 },
+];
+const capFixture = (over = {}) => ({
+  groups: CAP_GROUPS.map((group) => ({ ...group, machineIds: [...group.machineIds] })),
+  items: [{ dept: "GR", itemCode: "SE-1", groupId: "g1" }, { dept: "GR", itemCode: "SE-2", groupId: "g1" }, { dept: "GR", itemCode: "SE-4", groupId: "g2" }],
+  overtime: [], machines: [{ id: "m1", code: "GR-AG01", name: "เจียร์ออโต้ #1", dept: "GR" }, { id: "m2", code: "GR-AG02", name: "เจียร์ออโต้ #2", dept: "GR" }, { id: "m3", code: "GR-BC01", name: "เจียร์บอล #1", dept: "GR" }],
+  rights: { pp: true, depts: ALL_DEPTS }, ...over,
+});
+// ตัวโหลดจำลองที่มีทั้งแผนและกำลังการผลิต (capStatus ไม่ใช่ ready = ฐานข้อมูลยังไม่มี RPC / ไม่มีสิทธิ์)
+function withCapacity(planInfo, capData, run, capStatus = "ready") {
+  const saved = globalThis.MNP_GANTT_DATA;
+  globalThis.MNP_GANTT_DATA = {
+    ...D, plan: () => ({ status: "ready", data: planInfo }), rates: () => ({ status: "ready", data: { rates: [], missing: [] } }), needsPlan: () => false, needsRates: () => false,
+    capacity: () => ({ status: capStatus, data: capStatus === "ready" ? capData : null }), needsCapacity: () => false,
+  };
+  try { return run(); } finally { if (saved === undefined) delete globalThis.MNP_GANTT_DATA; else globalThis.MNP_GANTT_DATA = saved; }
+}
+const capPlans = () => [planRow("J3", { machineGroupId: "g2" })];
+
+test("phase 3 department view: a department with machine groups gets one sub-header per lane in engine order, phase 2 order inside a lane, and the bar popup names the lane once", () => {
+  const data = queueData();
+  const plans = capPlans();
+  const cap = capFixture();
+  const input = G.engineInput({ data, rules, now: NOW, holidays: new Set(), plan: { plans, queues: serverQueues(plans) }, capacity: cap });
+  const result = P.buildSchedule(input);
+  const lane = (id) => result.stages.find((item) => item.id === id).laneId;
+  assert.deepEqual(["J1", "J2", "J3", "J4", "J5"].map(lane), ["g1", "g1", "g2", "g2", "GR:none"], "job override → item default → unassigned");
+  const model = G.buildModel({ result, items: [], labels: LABELS, filters: filters("st=late,risk,progress,todo,done") });
+  const gr = model.groups.find((group) => group.dept === "GR");
+  assert.deepEqual(gr.lanes.map((section) => [section.lane.name, section.rows.map((row) => row.id)]), [["เจียร์ออโต้", ["J1", "J2"]], ["เจียร์บอล", ["J3", "J4"]], ["ยังไม่ระบุกลุ่มเครื่อง", ["J5"]]]);
+  assert.equal(model.groups.find((group) => group.dept === "PT"), undefined);
+  const html = withCapacity(planData(plans), cap, () => G.render({ ...ctxOf("st=late,risk,progress,todo,done", data), user: USERS.pp, helpers }, { dept: "GR" }).html);
+  assert.deepEqual([...html.matchAll(/<div class="gantt-row is-lane"><div class="gantt-label is-lane" title="([^"]*)"><span class="gantt-label-text">([^<]*)<\/span>(?:<span class="gantt-n">([^<]*)<\/span>)?/g)].map((match) => [match[2], match[3] ?? ""]),
+    [["เจียร์ออโต้", "2 เครื่อง"], ["เจียร์บอล", ""], ["ยังไม่ระบุกลุ่มเครื่อง", ""]], "lane name once, units only when more than one");
+  assert.match(html, /title="งานที่ยังไม่ระบุกลุ่มเครื่อง ทำทีละงาน"/);
+  const rowOf = (id) => model.groups.flatMap((group) => group.rows).find((row) => row.id === id);
+  const lines = (id) => G.popupModel(rowOf(id), model, LABELS, rules.UOMS, P.FALLBACK_DAYS).lines.filter(([label]) => label === "กลุ่มเครื่อง");
+  assert.match(lines("J2")[0][1], /^เจียร์ออโต้ · เครื่องที่ [12]$/, "a group with two units names the unit");
+  assert.deepEqual(lines("J3"), [["กลุ่มเครื่อง", "เจียร์บอล"]]);
+  assert.deepEqual(lines("J5"), [["กลุ่มเครื่อง", "ยังไม่ระบุกลุ่มเครื่อง"]]);
+  // แผนกที่ไม่มีกลุ่มเครื่อง (และไม่มีกำลังการผลิตเลย) = แบบเฟส 2 ทุกประการ: ไม่มีหัวกลุ่ม ไม่มีบรรทัดกลุ่มเครื่อง
+  const plain = scheduleFor(data, { plans: [], queues: serverQueues([]) });
+  const plainModel = G.buildModel({ result: plain, items: [], labels: LABELS, filters: filters("st=late,risk,progress,todo,done") });
+  assert.equal(plainModel.groups[0].lanes, undefined);
+  assert.equal(G.popupModel(plainModel.groups[0].rows[1], plainModel, LABELS, rules.UOMS, P.FALLBACK_DAYS).lines.some(([label]) => label === "กลุ่มเครื่อง"), false);
+  const phase2 = withPlan(planData([]), () => G.render({ ...ctxOf("st=late,risk,progress,todo,done", data), user: USERS.pp, helpers }, { dept: "GR" }).html);
+  assert.doesNotMatch(phase2, /is-lane|data-gantt-mg|กำลังการผลิต/, "no capacity loader = phase 2 page");
+});
+
+test("phase 3 editing: move buttons jump to the neighbour in the same machine group; the job panel offers the active groups and 'follow the item default'; the proposal sends machineGroup", () => {
+  const data = queueData();
+  const plans = capPlans();
+  const cap = capFixture();
+  const queues = serverQueues(plans);
+  const input = G.engineInput({ data, rules, now: NOW, holidays: new Set(), plan: { plans, queues }, capacity: cap });
+  const result = P.buildSchedule(input);
+  const model = G.buildModel({ result, items: [], labels: LABELS, filters: filters("st=late,risk,progress,todo,done") });
+  const stage = (id) => result.stages.find((item) => item.id === id);
+  const edit = (pp) => ({ pp, depts: ["GR"], plans, queue: (dept) => G.queueOf(result, dept, plans), laned: model.laned, groupsOf: (dept) => G.groupsOfDept(cap, dept), groupOf: (jobId) => plans.find((row) => row.jobId === jobId)?.machineGroupId ?? null, groupName: (id) => cap.groups.find((group) => group.id === id)?.name ?? "" });
+  assert.deepEqual(P.queueOrder(result, "GR"), ["J2", "J3", "J4", "J5"]);
+  assert.deepEqual(G.moveState(edit(true), stage("J2")), { show: true, up: false, down: false }, "J2 is alone among the pending jobs of its group");
+  const j4 = G.moveTargets(edit(true), stage("J4"));
+  assert.deepEqual([j4.up, j4.down], [1, null], "J4 goes up past J3 (same group), not past J2");
+  assert.deepEqual(G.moveState(edit(true), stage("J4")), { show: true, up: true, down: false });
+  const phase2Edit = { ...edit(true), laned: undefined };
+  assert.deepEqual([G.moveTargets(phase2Edit, stage("J4")).up, G.moveTargets(phase2Edit, stage("J4")).down], [1, 3], "without groups the neighbours are the plain queue");
+  const panel = G.editPanelHtml(stage("J3"), edit(false), NOW);
+  assert.match(panel, /<span>กลุ่มเครื่อง<\/span><select class="select" data-gantt-mg><option value="">ตามค่าตั้งต้นของชิ้น<\/option><option value="g1">เจียร์ออโต้<\/option><option value="g2" selected>เจียร์บอล<\/option><\/select><\/label><button type="button" class="btn rf-btn secondary" data-gantt-act="group" data-id="J3">/);
+  assert.doesNotMatch(panel, /กลุ่มเก่า/, "inactive groups are not offered");
+  assert.match(G.editPanelHtml(stage("J4"), edit(false), NOW), /<option value="" selected>ตามค่าตั้งต้นของชิ้น<\/option>/);
+  const stale = G.editPanelHtml(stage("J4"), { ...edit(true), groupOf: () => "g9" }, NOW);
+  assert.match(stale, /<option value="g9" selected>กลุ่มเก่า \(ปิดใช้\)<\/option>/, "a job still pointing at a closed group shows it as selected");
+  assert.doesNotMatch(G.editPanelHtml(stage("J4"), { ...edit(true), groupsOf: null }, NOW), /data-gantt-mg/, "no capacity data = no group select");
+  const locked = scheduleFor(data, { plans: [planRow("J4", { locked: true })], queues });
+  assert.doesNotMatch(G.editPanelHtml(locked.stages.find((item) => item.id === "J4"), { ...edit(false), queue: (dept) => G.queueOf(locked, dept, [planRow("J4", { locked: true })]) }, NOW), /data-gantt-mg/, "a head gets no group select on a PP-locked job (GANTT_LOCKED)");
+  // เลือกกลุ่มให้ J4: patch ของฐานข้อมูล = machineGroup · คิวไม่เปลี่ยน · แผนใหม่วาง J4 ในเจียร์ออโต้
+  const proposal = G.buildProposal({ input, result, plans, dept: "GR", jobId: "J4", kind: "group", value: "g1" });
+  assert.deepEqual(proposal.patch, { machineGroup: "g1" });
+  assert.deepEqual(proposal.order, queues.GR);
+  assert.equal(proposal.after.stages.find((item) => item.id === "J4").laneId, "g1");
+  assert.equal(G.proposalText(proposal, model, LABELS).title, "ให้ SE-4 (PI-Q4) ใช้กลุ่มเครื่อง เจียร์ออโต้");
+  const back = G.buildProposal({ input, result, plans, dept: "GR", jobId: "J3", kind: "group", value: null });
+  assert.deepEqual(back.patch, { machineGroup: null });
+  assert.equal(G.proposalText(back, model, LABELS).title, "ให้ SE-3 (PI-Q3) ใช้กลุ่มเครื่องตามค่าตั้งต้นของชิ้น");
+  assert.equal(G.buildProposal({ input, result, plans, dept: "GR", jobId: "J3", kind: "group", value: "g2" }), null, "the same group = no change");
+});
+
+// งาน GR 15 ใบ ใบละ 16 ชม. (ค่าตั้งต้น 2 วันทำการ) ทุกใบส่งเข้าคลังในอีก 3 วัน ทุกงานลงเจียร์บอล (1 เครื่อง) = เกินกำลังทั้ง 4 สัปดาห์
+function overloadData(count = 15) {
+  const orders = [];
+  const jobs = [];
+  for (let i = 1; i <= count; i += 1) {
+    const id = `PI-L${String(i).padStart(2, "0")}`;
+    orders.push({ id, customer: `ลูกค้า ${i}`, whDue: NOW + 3 * DAY, orderedAt: NOW - 5 * DAY, status: "released" });
+    jobs.push({ id: `L${i}`, orderId: id, dept: "GR", itemCode: "SE-4", name: "", kind: "SE", uom: "pcs", qtyPlanned: 100, qtyDone: 0, qtyReject: 0, status: "queued", dueAt: null, createdAt: NOW - 4 * DAY, reports: [] });
+  }
+  return { orders, jobs, items: [], boms: [], compounds: [], grConfig: [], grPlans: [], grRecords: [], grHandovers: [] };
+}
+
+test("capacity view: lanes × 8 weeks with coloured % cells, the bottleneck line only from 100 %, the load meaning in a tooltip, and the settings button for editors only", () => {
+  const data = overloadData();
+  const cap = capFixture();
+  const empty = { versions: { RB: 0, GR: 0, PT: 0, BG: 0, PK: 0 }, queues: null, plans: [], changes: [], rights: { pp: true, depts: ALL_DEPTS } };
+  const page = (user, query = "gv=capacity", capData = cap, status = "ready") => withCapacity(empty, capData, () => G.render({ ...ctxOf(query, data), user, helpers }, { dept: null }).html, status);
+  const pp = page(USERS.pp);
+  assert.match(pp, /<section class="gantt is-capacity" data-gantt-ui>/);
+  assert.match(pp, /aria-pressed="true" data-gantt-go="[^"]*gv=capacity[^"]*">กำลังการผลิต<\/button>/);
+  assert.doesNotMatch(pp, /gantt-chip|data-gantt-today|gantt-search/, "no zoom, today, search or state chips");
+  assert.match(pp, /data-gantt-cap-open aria-haspopup="dialog">[\s\S]*ตั้งค่ากลุ่มเครื่อง<\/button>/);
+  assert.match(pp, /data-gantt-cap-host/);
+  const line = (pp.match(/<p class="gantt-cap-bottleneck" role="status" title="[^"]+">[\s\S]*?<span>([^<]+)<\/span><\/p>/) ?? [])[1];
+  assert.match(line ?? "", /^คอขวด: GR · เจียร์บอล — \d+% ใน 4 สัปดาห์ · ต้องเพิ่ม OT ≈ [\d.,]+ ชม\.$/, line);
+  assert.equal((pp.match(/class="gantt-cap-bottleneck"/g) ?? []).length, 1, "one bottleneck line");
+  assert.match(pp, /<tr class="is-bottleneck"><th scope="row" class="gantt-cap-lane"><span class="gantt-cap-name">เจียร์บอล<\/span><\/th>/);
+  assert.match(pp, /class="gantt-cap-cell is-over" data-gantt-cap-cell data-lane="g2" data-week="0" aria-haspopup="dialog" aria-expanded="false"/);
+  assert.equal((pp.match(/<th scope="col"[^>]*>[^<]*<\/th>/g) ?? []).length, 8, "eight week columns");
+  assert.match(pp, /<th scope="col" class="is-now" title="สัปดาห์นี้">/);
+  assert.ok(pp.includes(`title="${G.LOAD_HELP}"`), "the load meaning is a tooltip");
+  assert.equal(pp.split(G.LOAD_HELP).length - 1, 2, "…in the title and the accessible name of one header, not as permanent text");
+  assert.match(pp, /<tr class="gantt-cap-dept"><th scope="rowgroup" colspan="9">/, "department sub-headers when all departments are shown");
+  assert.equal((pp.match(/<span class="gantt-cap-name">ทั้งแผนก<\/span>/g) ?? []).length, 4, "RB, PT, BG and PK without groups are one row each");
+  // ผู้อ่าน: ตารางเดียวกัน ไม่มีปุ่มตั้งค่า
+  const staff = page(USERS.grStaff);
+  assert.match(staff, /gantt-cap-bottleneck/);
+  assert.doesNotMatch(staff, /data-gantt-cap-open|data-gantt-cap-host/);
+  // หัวหน้า GR ได้ปุ่มตั้งค่า (เฉพาะ GR ในหน้าต่าง)
+  assert.match(page(USERS.grHead, "gv=capacity", capFixture({ rights: { pp: false, depts: ["GR"] } })), /data-gantt-cap-open/);
+  // กรองแผนก: เฉพาะแถวของแผนกนั้น ไม่มีหัวแผนก
+  const pt = page(USERS.pp, "gv=capacity&gd=PT");
+  assert.doesNotMatch(pt, /gantt-cap-dept|data-lane="g2"/);
+  assert.match(pt, /<p class="gantt-note" role="status">ไม่มีกลุ่มเครื่องที่งานเกินกำลังใน 4 สัปดาห์นี้<\/p>/, "below 100 %: one short line");
+  // ฐานข้อมูลยังไม่มี RPC / ไม่มีสิทธิ์ = ไม่มีมุมมองนี้ (URL ตรง ๆ ได้ข้อความเดียว)
+  for (const status of ["unavailable", "forbidden"]) {
+    const dept = page(USERS.pp, "", null, status);
+    assert.doesNotMatch(dept, />กำลังการผลิต<\/button>/, `${status}: no capacity view button`);
+    assert.match(page(USERS.pp, "gv=capacity", null, status), /<p class="gantt-empty" role="status">กำลังการผลิตยังไม่พร้อมใช้งาน<\/p>/);
+  }
+  assert.match(page(USERS.pp, "gv=capacity", null, "loading"), /กำลังโหลดกำลังการผลิต…/);
+  assert.equal(G.readFilters((name) => new URLSearchParams("gv=capacity").get(name)).view, "capacity");
+  assert.equal(G.readFilters((name) => new URLSearchParams("gv=capacity").get(name)).raw.gv, "capacity");
+});
+
+test("capacity model: rows follow the engine lanes, the filtered bottleneck falls back to the rows shown, tones and the bottleneck wording", () => {
+  const data = overloadData();
+  const cap = capFixture();
+  const input = G.engineInput({ data, rules, now: NOW, holidays: new Set(), plan: null, capacity: cap });
+  const result = P.buildSchedule(input);
+  const all = G.capacityModel({ result, input, filters: filters("gv=capacity") });
+  assert.equal(all.weeks.length, G.CAP_WEEKS);
+  assert.deepEqual(all.rows.map((row) => row.laneId), ["RB:all", "g1", "g2", "PT:all", "BG:all", "PK:all"], "real groups in order; the closed group is not a row; no unassigned lane when every job has a group");
+  assert.equal(all.bottleneck.laneId, "g2");
+  assert.ok(all.bottleneck.pct >= 100 && all.bottleneck.otNeeded > 0);
+  assert.equal(all.bottleneck.otNeeded % 0.5, 0, "OT needed in half hours");
+  const gr = G.capacityModel({ result, input, filters: filters("gv=capacity&gd=GR") });
+  assert.deepEqual(gr.depts.map((group) => group.dept), ["GR"]);
+  const pk = G.capacityModel({ result, input, filters: filters("gv=capacity&gd=PK") });
+  assert.equal(pk.bottleneck, null, "no load in PK = no bottleneck");
+  const own = G.bottleneckOf([{ laneId: "a", units: 2, cells: [{ loadHours: 50, availableHours: 40 }, { loadHours: 30, availableHours: 40 }, { loadHours: 0, availableHours: 40 }, { loadHours: 0, availableHours: 40 }, { loadHours: 999, availableHours: 1 }] }]);
+  assert.deepEqual(own, { laneId: "a", pct: 50, overloadHours: 10, otNeeded: 5 }, "only the first four weeks count");
+  assert.equal(G.capacityTone({ pct: 100, loadHours: 5 }), "over");
+  assert.equal(G.capacityTone({ pct: 85, loadHours: 5 }), "warn");
+  assert.equal(G.capacityTone({ pct: 84.9, loadHours: 5 }), "ok");
+  assert.equal(G.capacityTone({ pct: null, loadHours: 5 }), "over", "work but no capacity left this week");
+  assert.equal(G.capacityTone({ pct: 0, loadHours: 0 }), "none");
+  const row = { dept: "GR", name: "เจียร์ออโต้ 1 แกน" };
+  assert.equal(G.bottleneckText({ bottleneck: { pct: 128.4, otNeeded: 36, row } }), "คอขวด: GR · เจียร์ออโต้ 1 แกน — 128% ใน 4 สัปดาห์ · ต้องเพิ่ม OT ≈ 36 ชม.");
+  assert.equal(G.bottleneckText({ bottleneck: { pct: 99.9, otNeeded: 0, row } }), "");
+  assert.equal(G.bottleneckText({ bottleneck: null }), "");
+  // popup ของช่อง: ภาระเป็นชั่วโมง · OT ของสัปดาห์นั้น · งานที่มีภาระ
+  const model = G.buildModel({ result, items: [], labels: LABELS, filters: filters("gv=capacity") });
+  const g2 = all.rows.find((item) => item.laneId === "g2");
+  const otCap = capFixture({ overtime: [{ groupId: "g2", date: "2026-12-01", hours: 2, reason: "เร่งงาน" }, { groupId: "g2", date: "2026-12-09", hours: 3, reason: "" }] });
+  const view = G.capCellView(g2, 0, all, model, otCap, LABELS);
+  assert.equal(view.title, "เจียร์บอล");
+  assert.match(view.subtitle, /^GR .* · สัปดาห์ 30 พ\.ย\.–6 ธ\.ค\.$/);
+  assert.match(view.lines[0][1], /^[\d.,]+ ชม\. จากกำลัง [\d.,]+ ชม\. \(\d+%\)$/);
+  assert.deepEqual(view.lines.filter(([label]) => label === "OT"), [["OT", "1 ธ.ค. 2569 · 2 ชม. ต่อเครื่อง · เร่งงาน"]], "only this week's OT");
+  assert.ok(view.jobs.length > 0 && view.jobs.length <= 30);
+  assert.match(view.jobs[0].main, /^PI-L\d+ · SE-4$/);
+});
+
+test("capacity settings: checks before asking for a reason (name, units, duplicates, OT caps, no change), the preview capacity and the confirm titles", () => {
+  const cap = capFixture({ overtime: [{ groupId: "g2", date: "2026-12-02", hours: 2, reason: "r" }] });
+  const opts = { now: NOW, holidays: new Set(["2026-12-05"]) };
+  const problem = (kind, payload) => G.capacityChangeProblem(kind, payload, cap, opts);
+  assert.equal(problem("group", { dept: "GR", name: "  ", machineIds: [], units: 2 }), "ตั้งชื่อกลุ่มเครื่อง 1–80 ตัวอักษร");
+  assert.equal(problem("group", { dept: "GR", name: "x".repeat(81), machineIds: [], units: 2 }), "ตั้งชื่อกลุ่มเครื่อง 1–80 ตัวอักษร");
+  assert.equal(problem("group", { dept: "GR", name: "ใหม่", machineIds: [], units: 0 }), "จำนวนเครื่องต้องเป็นจำนวนเต็ม 1–200");
+  assert.equal(problem("group", { dept: "GR", name: "ใหม่", machineIds: [], units: 2.5 }), "จำนวนเครื่องต้องเป็นจำนวนเต็ม 1–200");
+  assert.equal(problem("group", { dept: "GR", name: "ใหม่", machineIds: ["m3"], units: 0 }), "", "picked machines set the count");
+  assert.equal(problem("group", { dept: "GR", name: "เจียร์บอล", machineIds: [], units: 1 }), "แผนกนี้มีกลุ่มเครื่องชื่อนี้ที่เปิดใช้อยู่แล้ว");
+  assert.equal(problem("group", { dept: "GR", name: "กลุ่มเก่า", machineIds: [], units: 1 }), "", "a closed group's name may be reused");
+  assert.equal(problem("group", { dept: "PT", name: "เจียร์บอล", machineIds: [], units: 1 }), "", "names are per department");
+  assert.equal(problem("group", { id: "g1", dept: "GR", name: "เจียร์ออโต้", machineIds: ["m2", "m1"], units: 9, active: true }), "ไม่มีอะไรเปลี่ยนจากค่าเดิม");
+  assert.equal(problem("group", { id: "g1", dept: "GR", name: "เจียร์ออโต้", machineIds: ["m1"], units: 9, active: true }), "");
+  assert.equal(problem("group", { id: "g9", dept: "GR", name: "กลุ่มเก่า", machineIds: [], units: 1, active: true }), "", "re-opening a closed group");
+  assert.equal(problem("item_group", { dept: "GR", itemCode: "SE-1", groupId: "g1" }), "ไม่มีอะไรเปลี่ยนจากค่าเดิม");
+  assert.equal(problem("item_group", { dept: "GR", itemCode: "SE-9", groupId: null }), "ไม่มีอะไรเปลี่ยนจากค่าเดิม");
+  assert.equal(problem("item_group", { dept: "GR", itemCode: "SE-1", groupId: null }), "");
+  // OT: วันทำงาน 6 ชม. · วันอาทิตย์ / วันหยุด 8 ชม. · ทีละ 0.5 · 7 วันก่อนถึง 1 ปีหลัง · 0 = ลบ · กลุ่มที่ปิดใช้ตั้งไม่ได้
+  assert.equal(problem("overtime", { groupId: "g1", date: "2026-12-01", hours: 6 }), "");
+  assert.match(problem("overtime", { groupId: "g1", date: "2026-12-01", hours: 6.5 }), /^วันทำงานตั้ง OT ได้ 0–6 ชม\./);
+  assert.match(problem("overtime", { groupId: "g1", date: "2026-12-01", hours: 1.25 }), /ทีละ 0\.5/);
+  assert.equal(problem("overtime", { groupId: "g1", date: "2026-12-06", hours: 8 }), "", "a sunday");
+  assert.equal(problem("overtime", { groupId: "g1", date: "2026-12-05", hours: 8 }), "", "a company holiday");
+  assert.match(problem("overtime", { groupId: "g1", date: "2026-12-06", hours: 8.5 }), /^วันอาทิตย์ \/ วันหยุดบริษัทตั้ง OT ได้ 0–8 ชม\./);
+  assert.equal(problem("overtime", { groupId: "g1", date: "2026-11-22", hours: 2 }), "เลือกวันที่ตั้งแต่ 7 วันก่อนถึง 1 ปีหลังวันนี้");
+  assert.equal(problem("overtime", { groupId: "g1", date: "2026-11-23", hours: 2 }), "");
+  assert.equal(problem("overtime", { groupId: "g1", date: "2026-02-30", hours: 2 }), "เลือกวันที่ตั้งแต่ 7 วันก่อนถึง 1 ปีหลังวันนี้");
+  assert.equal(problem("overtime", { groupId: "g1", date: "2026-12-01", hours: 0 }), "ไม่มีอะไรเปลี่ยนจากค่าเดิม");
+  assert.equal(problem("overtime", { groupId: "g2", date: "2026-12-02", hours: 2 }), "ไม่มีอะไรเปลี่ยนจากค่าเดิม");
+  assert.equal(problem("overtime", { groupId: "g2", date: "2026-12-02", hours: 0 }), "", "0 deletes");
+  assert.equal(problem("overtime", { groupId: "g9", date: "2026-12-02", hours: 2 }), "กลุ่มเครื่องที่ปิดใช้ตั้ง OT ไม่ได้");
+  assert.equal(problem("overtime", { groupId: "zz", date: "2026-12-02", hours: 2 }), "เลือกกลุ่มเครื่อง");
+  // กำลังการผลิตหลังแก้ (ไม่แตะของเดิม)
+  const added = G.applyCapacityChange(cap, "group", { dept: "GR", name: " ใหม่ ", machineIds: [], units: 3 });
+  assert.deepEqual(added.groups.at(-1), { id: "new:GR", dept: "GR", name: "ใหม่", machineIds: [], units: 3, active: true, sort: 4 });
+  assert.equal(cap.groups.length, 3);
+  assert.deepEqual(G.applyCapacityChange(cap, "group", { id: "g1", name: "ออโต้", machineIds: ["m1"], units: 9, active: false }).groups[0], { ...cap.groups[0], name: "ออโต้", machineIds: ["m1"], units: 1, active: false });
+  assert.deepEqual(G.applyCapacityChange(cap, "item_group", { dept: "GR", itemCode: "SE-1", groupId: null }).items.map((row) => row.itemCode), ["SE-2", "SE-4"]);
+  assert.deepEqual(G.applyCapacityChange(cap, "item_group", { dept: "GR", itemCode: "SE-5", groupId: "g2" }).items.at(-1), { dept: "GR", itemCode: "SE-5", groupId: "g2" });
+  assert.deepEqual(G.applyCapacityChange(cap, "overtime", { groupId: "g2", date: "2026-12-02", hours: 0 }).overtime, []);
+  assert.deepEqual(G.applyCapacityChange(cap, "overtime", { groupId: "g1", date: "2026-12-03", hours: 1.5 }).overtime.at(-1), { groupId: "g1", date: "2026-12-03", hours: 1.5, reason: "" });
+  // หัวข้อของหน้าต่างยืนยัน
+  const title = (kind, payload) => G.capacityChangeTitle(kind, payload, cap, LABELS);
+  assert.equal(title("group", { dept: "GR", name: "ใหม่", machineIds: ["m3"], units: 1 }), `เพิ่มกลุ่มเครื่อง ใหม่ (1 เครื่อง) ใน ${LABELS.dept.GR}`);
+  assert.equal(title("group", { id: "g1", name: "ออโต้", machineIds: [], units: 3, active: false }), "แก้กลุ่มเครื่อง เจียร์ออโต้: ชื่อเป็น ออโต้ · 2 → 3 เครื่อง · ปิดใช้");
+  assert.equal(title("group", { id: "g1", name: "เจียร์ออโต้", machineIds: ["m1", "m3"], units: 2 }), "แก้กลุ่มเครื่อง เจียร์ออโต้: เปลี่ยนเครื่องในกลุ่ม");
+  assert.equal(title("item_group", { dept: "GR", itemCode: "SE-5", groupId: "g2" }), "ตั้งค่าตั้งต้นของ SE-5 เป็นกลุ่มเครื่อง เจียร์บอล");
+  assert.equal(title("item_group", { dept: "GR", itemCode: "SE-1", groupId: null }), "ล้างค่าตั้งต้นกลุ่มเครื่องของ SE-1");
+  assert.equal(title("overtime", { groupId: "g2", date: "2026-12-02", hours: 3 }), "OT เจียร์บอล วันที่ 2 ธ.ค. 2569 2 → 3 ชม. ต่อเครื่อง");
+  assert.equal(title("overtime", { groupId: "g1", date: "2026-12-03", hours: 1.5 }), "OT เจียร์ออโต้ วันที่ 3 ธ.ค. 2569 1.5 ชม. ต่อเครื่อง");
+  assert.equal(title("overtime", { groupId: "g2", date: "2026-12-02", hours: 0 }), "ลบ OT ของ เจียร์บอล วันที่ 2 ธ.ค. 2569 (2 ชม.)");
+  // ผลกระทบ: ข้อความเดียวกับการแก้คิว
+  assert.deepEqual(G.impactText([], { orderById: new Map() }), { impact: ["ไม่มีใบไหนเสร็จช้าลง"], worse: false });
+});
+
+test("capacity settings html: one dialog per department with groups (machine checklist or a count), item defaults with search, OT with the caps in a tooltip; every value escaped", () => {
+  const cap = capFixture({ groups: [...capFixture().groups, { id: "g<x>", dept: "GR", name: "<b>ชื่อ</b>", units: 1, machineIds: [], active: true, sort: 9 }], overtime: [{ groupId: "g2", date: "2026-12-02", hours: 2, reason: "<i>เร่ง</i>" }, { groupId: "g2", date: "2026-11-01", hours: 2, reason: "เก่า" }] });
+  const base = { cap, dept: "GR", depts: ["GR"], labels: LABELS, form: null, itemQuery: "", itemCodes: ["SE-1", "SE-2", "SE-5"], itemNames: new Map([["SE-1", "ชิ้นหนึ่ง"]]), now: NOW, error: "", otDraft: null };
+  const html = G.capSettingsHtml(base);
+  assert.match(html, /<h2 class="gantt-confirm-title">ตั้งค่ากลุ่มเครื่อง · GR /, "one department: its name in the title, no tabs");
+  assert.doesNotMatch(html, /data-gantt-cap-dept/);
+  assert.doesNotMatch(html, /<b>|<i>/, "escaped");
+  assert.match(html, /<span class="gantt-cap-gname">เจียร์ออโต้<\/span><span class="gantt-cap-meta">2 เครื่อง<\/span><button [^>]*data-gantt-cap-edit="g1"/);
+  assert.match(html, /<span class="gantt-cap-meta">ปิดใช้<\/span>/);
+  assert.match(html, /data-gantt-cap-edit="">เพิ่มกลุ่มเครื่อง<\/button>/);
+  assert.match(html, /<select class="select" data-gantt-cap-item="SE-1" aria-label="กลุ่มเครื่องตั้งต้นของ SE-1"><option value="">ไม่ระบุ<\/option><option value="g1" selected>เจียร์ออโต้<\/option>/);
+  assert.match(html, /<span class="gantt-cap-code">SE-1<\/span><span class="gantt-label-sub">ชิ้นหนึ่ง<\/span>/);
+  assert.match(html, /data-gantt-cap-item="SE-5"[^>]*><option value="" selected>ไม่ระบุ<\/option>/);
+  assert.match(html, /title="วันทำงาน: OT ต่อจาก 17:00 ไม่เกิน 6 ชม\. · วันอาทิตย์ \/ วันหยุดบริษัท/, "OT caps in a tooltip");
+  assert.match(html, /type="date" min="2026-11-23" max="2027-12-01" value="2026-11-30" data-gantt-cap-ot-date/);
+  assert.match(html, /data-gantt-cap-ot-del="g2" data-date="2026-12-02"/);
+  assert.doesNotMatch(html, /data-date="2026-11-01"/, "OT older than a week cannot be changed and is not listed");
+  assert.doesNotMatch(html, /\sname="/, "no named fields (not an unsaved BOM form)");
+  // หลายแผนก (ฝ่ายวางแผน): ปุ่มแผนก · แผนกที่ยังไม่มีกลุ่ม = บรรทัดเดียว ไม่มีค่าตั้งต้น / OT
+  const pk = G.capSettingsHtml({ ...base, dept: "PK", depts: ALL_DEPTS });
+  assert.match(pk, /<button type="button" class="filter active" aria-pressed="true" data-gantt-cap-dept="PK">/);
+  assert.match(pk, /ยังไม่มีกลุ่มเครื่อง แผนกนี้ทำทีละงาน/);
+  assert.doesNotMatch(pk, /data-gantt-cap-q|data-gantt-cap-ot-group/);
+  // ฟอร์มกลุ่ม: เลือกเครื่องแล้ว = จำนวนถูกล็อก · ไม่เลือก = พิมพ์จำนวน · กลุ่มเดิมมีช่องเปิดใช้
+  const edit = G.capSettingsHtml({ ...base, form: { id: "g1", draft: null } });
+  assert.match(edit, /<input type="checkbox" value="m1" data-gantt-cap-machine checked \/>[\s\S]*value="m3" data-gantt-cap-machine \/>/);
+  assert.match(edit, /value="2" data-gantt-cap-units disabled/);
+  assert.match(edit, /data-gantt-cap-active checked/);
+  assert.doesNotMatch(edit, /data-gantt-cap-edit="">เพิ่มกลุ่มเครื่อง/, "one form at a time");
+  const fresh = G.capSettingsHtml({ ...base, form: { id: null, draft: { name: "ร่าง", machineIds: [], units: 4 } } });
+  assert.match(fresh, /value="ร่าง" data-gantt-cap-name/, "the draft survives a cancelled confirm");
+  assert.match(fresh, /value="4" data-gantt-cap-units title/);
+  assert.doesNotMatch(fresh, /data-gantt-cap-active/);
+  // ค้นหาชิ้น: แสดงไม่เกิน 60 + บอกจำนวน
+  const many = Array.from({ length: 75 }, (_, i) => `SE-${String(i).padStart(3, "0")}`);
+  const list = G.capItemsHtml({ ...base, itemCodes: many });
+  assert.equal((list.match(/data-gantt-cap-item=/g) ?? []).length, 60);
+  assert.match(list, /แสดง 60 จาก 75 รายการ พิมพ์รหัสเพื่อค้นหา/);
+  assert.equal((G.capItemsHtml({ ...base, itemCodes: many, itemQuery: "se-07" }).match(/data-gantt-cap-item=/g) ?? []).length, 5);
+  assert.match(G.capItemsHtml({ ...base, itemQuery: "zzz" }), /ไม่พบชิ้นที่ตรงกับคำค้น/);
+  // ชิ้นของแผนก: งานในหน้า + ที่ตั้งไว้แล้ว เรียงตามรหัส
+  assert.deepEqual(G.deptItemCodes(queueData(), {}, cap, "GR"), ["SE-1", "SE-2", "SE-3", "SE-4", "SE-5"]);
+  // กฎกลางของ popup: data-popup · ไม่ปิดจาก blur
+  const source = fs.readFileSync("modules/gantt-pages.js", "utf8");
+  assert.match(source, /popup\.className = "gantt-confirm gantt-cap-modal";\s*popup\.setAttribute\("data-popup", ""\)/);
+  assert.doesNotMatch(source, /addEventListener\(\s*["'](blur|focusout)["']/);
+  assert.match(fs.readFileSync("styles.css", "utf8"), /\.gantt-cap-table \.gantt-cap-lane \{ position: sticky; left: 0;/, "lane names stick while the table scrolls sideways");
+});
+
+test("capacity rights: database rights and the client role rule must agree", () => {
+  assert.deepEqual(G.capacityRights(capFixture(), USERS.pp, helpers), { pp: true, depts: ALL_DEPTS });
+  assert.deepEqual(G.capacityRights(capFixture({ rights: { pp: false, depts: ["GR"] } }), USERS.grHead, helpers), { pp: false, depts: ["GR"] });
+  assert.deepEqual(G.capacityRights(capFixture({ rights: { pp: true, depts: ALL_DEPTS } }), USERS.grHead, helpers), { pp: false, depts: ["GR"] }, "server says PP, client says GR head");
+  assert.deepEqual(G.capacityRights(capFixture({ rights: { pp: false, depts: ["GR"] } }), USERS.grStaff, helpers), { pp: false, depts: [] });
+  assert.deepEqual(G.capacityRights(null, USERS.pp, helpers), { pp: false, depts: [] });
+});
+
+test("history: machine group, group, item default and OT rows read as words; rows without a job show their subject (date in Thai) and are searchable", () => {
+  const row = (over) => ({ at: NOW, by: "สมศรี วางแผน", dept: "GR", jobId: "", orderId: "", from: null, to: null, reason: "เหตุผล", subject: null, ...over });
+  assert.equal(G.changeText(row({ field: "machine_group", jobId: "J2", from: null, to: "เจียร์บอล" })), "กลุ่มเครื่องของงาน ตามค่าตั้งต้นของชิ้น → เจียร์บอล");
+  assert.equal(G.changeText(row({ field: "machine_group", jobId: "J2", from: "เจียร์บอล", to: null })), "กลุ่มเครื่องของงาน เจียร์บอล → ตามค่าตั้งต้นของชิ้น");
+  assert.equal(G.changeText(row({ field: "group", to: "3 เครื่อง" })), "เพิ่มกลุ่มเครื่อง 3 เครื่อง");
+  assert.equal(G.changeText(row({ field: "group", from: "3 เครื่อง", to: "ปิดใช้" })), "กลุ่มเครื่อง 3 เครื่อง → ปิดใช้");
+  assert.equal(G.changeText(row({ field: "item_group", to: "เจียร์บอล" })), "ค่าตั้งต้นกลุ่มเครื่อง ไม่ระบุ → เจียร์บอล");
+  assert.equal(G.changeText(row({ field: "overtime", to: "2" })), "ตั้ง OT 2 ชม.");
+  assert.equal(G.changeText(row({ field: "overtime", from: "2", to: "7.5" })), "OT 2 → 7.5 ชม.");
+  assert.equal(G.changeText(row({ field: "overtime", from: "2" })), "ลบ OT 2 ชม.");
+  const changes = [
+    row({ field: "overtime", to: "2", subject: "เจียร์บอล · 2026-12-02", at: NOW - 1000 }),
+    row({ field: "item_group", to: "เจียร์บอล", subject: "SE-4", at: NOW - 2000 }),
+    row({ field: "machine_group", jobId: "J2", orderId: "PI-Q2", to: "เจียร์บอล", at: NOW - 3000 }),
+  ];
+  const page = withPlan(planData([], { pp: false, depts: [] }, D.normalizePlan({ changes: changes.map((item) => ({ ...item, at: new Date(item.at).toISOString() })) }).changes), () => G.render({ ...ctxOf("gv=history", queueData()), user: USERS.grStaff, helpers }, { dept: null }).html);
+  assert.match(page, /<span class="gantt-hist-job">เจียร์บอล · 2 ธ\.ค\. 2569<\/span> ตั้ง OT 2 ชม\./);
+  assert.match(page, /<span class="gantt-hist-job">SE-4<\/span> ค่าตั้งต้นกลุ่มเครื่อง ไม่ระบุ → เจียร์บอล/);
+  assert.match(page, /<span class="gantt-hist-job">PI-Q2 · SE-2<\/span> กลุ่มเครื่องของงาน ตามค่าตั้งต้นของชิ้น → เจียร์บอล/);
+  assert.equal(G.historyModel(changes, { q: "se-4" }).total, 1, "the subject is searchable");
+});
+
+test("gantt-data capacity: the loader has the same status model, normalizes every field, and saveCapacity checks the reason first, uses the returned capacity and reloads the plan", async () => {
+  const calls = [];
+  let mode = "missing";
+  const capacityAnswer = {
+    groups: [{ id: "g1", dept: "GR", name: " เจียร์ ", units: 3, machineIds: ["m1", "m1", null, 5], active: true, sort: 1 }, { id: "g2", dept: "QA", name: "x", units: 1 }, { id: "g3", dept: "GR", name: "y", units: 0 }, { id: "g4", dept: "RB", name: "z", units: 2, active: false, sort: null }],
+    items: [{ dept: "GR", itemCode: "SE-1", groupId: "g1" }, { dept: "GR", itemCode: "", groupId: "g1" }, { dept: "XX", itemCode: "A", groupId: "g1" }],
+    overtime: [{ groupId: "g1", date: "2026-12-02", hours: "2.5", reason: "r" }, { groupId: "g1", date: "2026-12-03", hours: 9 }, { groupId: "g1", date: "bad", hours: 1 }, { groupId: "g1", date: "2026-12-04", hours: 1.2 }],
+    machines: [{ id: "m1", code: "GR-1", name: "เครื่อง", dept: "GR" }, { id: "m2", code: "X", name: "x", dept: "MT" }],
+    rights: { pp: false, depts: ["GR", "QA"] },
+  };
+  const data = D.createGanttData({
+    rpc: async (name, args) => {
+      calls.push([name, args]);
+      if (mode === "missing") return { data: null, error: { code: "PGRST202", message: "Could not find the function public.app_gantt_capacity" } };
+      if (mode === "forbidden") return { data: null, error: { message: "BOM_FORBIDDEN" } };
+      if (name === "app_gantt_capacity_save" && mode === "invalid") return { data: null, error: { message: "GANTT_INVALID" } };
+      if (name === "app_gantt_plan") return { data: { plans: [], changes: [], rights: { pp: false, depts: [] } }, error: null };
+      return { data: name === "app_gantt_capacity_save" ? { ...capacityAnswer, groups: [...capacityAnswer.groups, { id: "g5", dept: "GR", name: "ใหม่", units: 1 }] } : capacityAnswer, error: null };
+    },
+    owner: () => mode,
+  });
+  await data.loadCapacity();
+  assert.equal(data.capacity().status, "unavailable");
+  assert.equal(data.needsCapacity(), false, "a missing RPC is not retried on every render");
+  mode = "forbidden";
+  await data.loadCapacity();
+  assert.equal(data.capacity().status, "forbidden");
+  mode = "ok";
+  await data.loadCapacity();
+  assert.deepEqual(data.capacity().data, {
+    groups: [{ id: "g1", dept: "GR", name: "เจียร์", units: 3, machineIds: ["m1", "5"], active: true, sort: 1 }, { id: "g4", dept: "RB", name: "z", units: 2, machineIds: [], active: false, sort: null }],
+    items: [{ dept: "GR", itemCode: "SE-1", groupId: "g1" }],
+    overtime: [{ groupId: "g1", date: "2026-12-02", hours: 2.5, reason: "r" }],
+    machines: [{ id: "m1", code: "GR-1", name: "เครื่อง", dept: "GR" }],
+    rights: { pp: false, depts: ["GR"] },
+  });
+  calls.length = 0;
+  assert.deepEqual(await data.saveCapacity("group", { dept: "GR", name: "ใหม่", units: 1 }, " ab "), { ok: false, code: "GANTT_REASON_REQUIRED", message: D.errorText("GANTT_REASON_REQUIRED") });
+  assert.deepEqual(await data.saveCapacity("bogus", {}, "เหตุผลยาวพอ"), { ok: false, code: "GANTT_INVALID", message: D.capacityErrorText("GANTT_INVALID") });
+  assert.equal(calls.length, 0, "nothing reaches the database");
+  assert.deepEqual(await data.saveCapacity("group", { dept: "GR", name: "ใหม่", units: 1 }, " เพิ่มเครื่องใหม่ "), { ok: true });
+  assert.deepEqual(calls.map(([name]) => name), ["app_gantt_capacity_save", "app_gantt_plan"]);
+  assert.deepEqual(calls[0][1], { p_kind: "group", p_payload: { dept: "GR", name: "ใหม่", units: 1 }, p_reason: "เพิ่มเครื่องใหม่" });
+  assert.ok(data.capacity().data.groups.some((group) => group.id === "g5"), "the returned capacity is used at once");
+  mode = "invalid";
+  const failed = await data.saveCapacity("overtime", { groupId: "g1", date: "2026-12-02", hours: 9 }, "เหตุผลยาวพอ");
+  assert.deepEqual([failed.ok, failed.code], [false, "GANTT_INVALID"]);
+  assert.match(failed.message, /ชื่อกลุ่มซ้ำ/);
+  assert.equal(D.capacityErrorText("BOM_FORBIDDEN"), "บัญชีนี้ไม่มีสิทธิ์ตั้งค่ากลุ่มเครื่องของแผนกนี้");
+  assert.equal(D.capacityErrorText("GANTT_STALE"), D.errorText("GANTT_STALE"));
+  // แผน: machineGroupId ของแถวแผน · subject ของประวัติ · field ใหม่
+  const plan = D.normalizePlan({ plans: [{ jobId: "J1", machineGroupId: "g1" }, { jobId: "J2", machineGroupId: "" }], changes: [{ at: "2026-11-30T02:00:00Z", field: "overtime", jobId: "", orderId: "", subject: "เจียร์ · 2026-12-02", to: "2" }, { field: "group", subject: "" }] });
+  assert.deepEqual(plan.plans.map((row) => row.machineGroupId), ["g1", null]);
+  assert.deepEqual(plan.changes.map((row) => [row.field, row.subject, row.jobId]), [["overtime", "เจียร์ · 2026-12-02", ""], ["group", null, ""]]);
+  // save ส่ง machineGroup ผ่าน p_patch ตามที่ได้
+  mode = "ok";
+  calls.length = 0;
+  await data.save({ dept: "GR", expectedVersion: 0, order: ["J1"], jobId: "J1", patch: { machineGroup: null }, reason: "ใช้ค่าตั้งต้น" });
+  assert.deepEqual(calls[0][1].p_patch, { machineGroup: null });
 });

@@ -752,3 +752,151 @@ test("gantt phase 2: plan, RB rates and save follow the contract for PP, a depar
     for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
   }
 });
+// แผนผลิต เฟส 3: app_gantt_capacity / app_gantt_capacity_save / machineGroup ของ app_gantt_save บังคับสัญญาเดียวกับ 20270115010000 (สิทธิ์ ลำดับตรวจ เพดาน OT ประวัติ)
+// และชุดสาธิต ?ganttdemo=1 มีกลุ่มเครื่อง ค่าตั้งต้นของชิ้น OT และคอขวดที่เกิน 100% ใน 4 สัปดาห์
+test("gantt phase 3: capacity read / save and the job machine group follow the contract; ?ganttdemo=1 seeds groups, item defaults, one OT row and a clear bottleneck", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const keys = ["MNP_BOM_RULES", "MNP_BOM_ACTIONS", "MNP_BOM_SEED", "MNP_RUBBERFLOW_RULES", "MNP_RUBBERFLOW_ACTIONS", "MNP_RUBBERFLOW_SEED", "MNP_COST_RULES"];
+  const saved = Object.fromEntries(keys.map((key) => [key, globalThis[key]]));
+  try {
+    globalThis.MNP_BOM_RULES = require("../../modules/bom-rules.js");
+    globalThis.MNP_RUBBERFLOW_RULES = require("../../modules/rubberflow-rules.js");
+    globalThis.MNP_BOM_ACTIONS = require("../../modules/bom-actions.js");
+    globalThis.MNP_BOM_SEED = require("../../modules/bom-seed.js");
+    globalThis.MNP_RUBBERFLOW_ACTIONS = require("../../modules/rubberflow-actions.js");
+    globalThis.MNP_RUBBERFLOW_SEED = require("../../modules/rubberflow-seed.js");
+    globalThis.MNP_COST_RULES = require("../../modules/cost-rules.js");
+    const P = require("../../modules/production-schedule.js");
+    const D = require("../../modules/gantt-data.js");
+    const R = globalThis.MNP_BOM_RULES;
+    const { client: sb } = createMockSupabase({ sandbox: true, ganttDemo: true, as: "persona-pp", now: () => NOW });
+    const rpc = async (name, args = {}) => sb.rpc(name, args);
+    const as = async (persona) => assert.equal((await rpc("app_sandbox_enter", { p_persona_id: persona })).error, null);
+    const day = (ms) => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
+
+    // ชุดสาธิต: GR สองกลุ่ม (3 + 2 เครื่อง) · RB สองกลุ่ม (1 + 1) · PK หนึ่งกลุ่ม · ค่าตั้งต้นของชิ้น · OT หนึ่งแถว · เครื่องทุกแผนกสำหรับฝ่ายวางแผน
+    const cap = (await rpc("app_gantt_capacity")).data;
+    const groupOf = (name) => cap.groups.find((group) => group.name === name);
+    assert.deepEqual(cap.groups.map((group) => [group.dept, group.name, group.units, group.active]), [
+      ["RB", "ไลน์อบ Oven", 1, true], ["RB", "ไลน์อบ HCM", 1, true], ["GR", "เจียร์ออโต้ 1 แกน", 3, true], ["GR", "เจียร์บอล-ถ้วย", 2, true], ["PK", "ไลน์บรรจุ", 1, true],
+    ], "sorted by department, then sort");
+    assert.deepEqual(groupOf("เจียร์ออโต้ 1 แกน").machineIds, ["m-gr-ag1", "m-gr-ag2", "m-gr-ag3"]);
+    assert.deepEqual(cap.rights, { pp: true, depts: ["RB", "GR", "PT", "BG", "PK"] });
+    assert.ok(cap.machines.some((row) => row.dept === "GR") && cap.machines.some((row) => row.dept === "RB") && cap.machines.some((row) => row.dept === "PK"));
+    for (const row of cap.machines) assert.deepEqual(Object.keys(row).sort(), ["code", "dept", "id", "name"]);
+    assert.equal(cap.overtime.length, 1);
+    assert.equal(cap.overtime[0].groupId, groupOf("เจียร์บอล-ถ้วย").id);
+    const master = (await rpc("app_bom_master")).data;
+    const demoGr = [...new Set(master.jobs.filter((job) => job.dept === "GR" && job.orderId.startsWith("DEMO-G")).map((job) => job.itemCode))];
+    const assigned = new Set(cap.items.filter((row) => row.dept === "GR").map((row) => row.itemCode));
+    assert.equal(demoGr.filter((code) => !assigned.has(code)).length, 1, "one GR item of the demo is left without a default");
+    assert.ok(cap.items.some((row) => row.dept === "RB"));
+    // ตารางภาระ: คอขวดเกิน 100% ใน 4 สัปดาห์
+    const plan = (await rpc("app_gantt_plan")).data;
+    const rates = (await rpc("app_gantt_rb_rates")).data;
+    const holidays = (await sb.from("company_holidays").select("holiday_date")).data.map((row) => row.holiday_date);
+    const input = { now: NOW, orders: master.orders, jobs: master.jobs, holidays, grConfig: ["GR", "PT", "BG", "PK"].map((dept) => R.grConfig(master, dept)), grPlans: master.grPlans, grRecords: master.grRecords, grHandovers: master.grHandovers, items: master.items, boms: master.boms, compounds: master.compounds, plan: { plans: plan.plans, queues: plan.queues }, rbRates: rates, capacity: D.normalizeCapacity(cap) };
+    const result = P.buildSchedule(input);
+    assert.ok(result.lanes.some((lane) => lane.id === "GR:none"), "the unassigned GR item has its own lane");
+    const load = P.capacityLoad(result, input);
+    assert.ok(load.bottleneck && load.bottleneck.pct >= 100, JSON.stringify(load.bottleneck));
+    assert.equal(result.lanes.find((lane) => lane.id === load.bottleneck.laneId)?.virtual, false, "the bottleneck is a real machine group");
+    assert.ok(plan.plans.every((row) => "machineGroupId" in row));
+    assert.ok(plan.changes.some((row) => row.field === "group" && row.jobId === "" && row.orderId === "" && row.subject === "เจียร์ออโต้ 1 แกน"), "history rows of the settings");
+    assert.ok(plan.changes.every((row) => "subject" in row));
+
+    const save = async (kind, payload, reason = "ทดสอบกำลังการผลิต") => (await rpc("app_gantt_capacity_save", { p_kind: kind, p_payload: payload, p_reason: reason }));
+    const code = async (...args) => (await save(...args)).error?.message;
+    // หัวหน้า GR: แผนก GR ได้ · RB ไม่ได้ · เครื่องที่เลือกได้เฉพาะ GR
+    await as("persona-grh");
+    const head = (await rpc("app_gantt_capacity")).data;
+    assert.deepEqual(head.rights, { pp: false, depts: ["GR"] });
+    assert.ok(head.machines.length && head.machines.every((row) => row.dept === "GR"));
+    assert.equal(await code("group", { dept: "RB", name: "ไลน์ใหม่", units: 1 }), "BOM_FORBIDDEN");
+    assert.equal(await code("overtime", { groupId: groupOf("ไลน์อบ Oven").id, date: day(NOW + 86400000), hours: 2 }), "BOM_FORBIDDEN", "OT of another department");
+    // ลำดับตรวจ: รูป / แผนก / กลุ่มที่อ้างผิดมาก่อนสิทธิ์และเหตุผล
+    assert.equal(await code("bogus", {}), "GANTT_INVALID");
+    assert.equal(await code("group", null), "GANTT_INVALID");
+    assert.equal(await code("group", { dept: "QA", name: "x", units: 1 }, ""), "GANTT_INVALID", "a department without a queue, before the reason");
+    assert.equal(await code("overtime", { groupId: "nope", date: "2026-11-04", hours: 1 }, ""), "GANTT_INVALID", "an unknown group, before the reason");
+    assert.equal(await code("group", { dept: "GR", name: "x", units: 1 }, " ab "), "GANTT_REASON_REQUIRED");
+    // ค่า
+    assert.equal(await code("group", { dept: "GR", name: "  ", units: 1 }), "GANTT_INVALID");
+    assert.equal(await code("group", { dept: "GR", name: "ใหม่", units: 0 }), "GANTT_INVALID");
+    assert.equal(await code("group", { dept: "GR", name: "ใหม่", units: 2.5 }), "GANTT_INVALID");
+    assert.equal(await code("group", { dept: "GR", name: "ใหม่", machineIds: ["m-rb-ov1"] }), "GANTT_INVALID", "a machine of another department");
+    assert.equal(await code("group", { dept: "GR", name: "ใหม่", machineIds: ["m-gr-ct1", "m-gr-ct1"] }), "GANTT_INVALID", "a machine twice");
+    assert.equal(await code("group", { dept: "GR", name: "เจียร์บอล-ถ้วย", units: 1 }), "GANTT_INVALID", "an active name twice (case-insensitive)");
+    assert.equal(await code("group", { id: groupOf("เจียร์ออโต้ 1 แกน").id, dept: "RB", name: "x", units: 1 }), "GANTT_INVALID", "the department of a group cannot change");
+    assert.equal(await code("group", { id: groupOf("เจียร์ออโต้ 1 แกน").id, name: "เจียร์ออโต้ 1 แกน", machineIds: ["m-gr-ag3", "m-gr-ag1", "m-gr-ag2"], units: 99 }), "GANTT_NO_CHANGE", "same machines in another order, units ignored");
+    // สร้างกลุ่มด้วยเครื่องที่เลือก: จำนวน = เครื่อง · ต่อท้ายแผนก · ประวัติ "group"
+    const created = await save("group", { dept: "GR", name: "ตัดชิ้น", machineIds: ["m-gr-ct1"], units: 50 }, "  เพิ่มเครื่องตัด  ");
+    assert.equal(created.error, null);
+    const cut = created.data.groups.find((group) => group.name === "ตัดชิ้น");
+    assert.deepEqual([cut.units, cut.active, cut.sort, cut.machineIds], [1, true, 3, ["m-gr-ct1"]]);
+    // ค่าตั้งต้นของชิ้น: กลุ่มต้องเปิดใช้และเป็นของแผนกเดียวกัน · เท่าเดิม = GANTT_NO_CHANGE
+    const item = demoGr.find((code) => !assigned.has(code));
+    assert.equal(await code("item_group", { dept: "GR", itemCode: item, groupId: groupOf("ไลน์อบ Oven").id }), "GANTT_INVALID", "a group of another department");
+    assert.equal(await code("item_group", { dept: "GR", itemCode: item, groupId: null }), "GANTT_NO_CHANGE");
+    assert.equal((await save("item_group", { dept: "GR", itemCode: item, groupId: cut.id })).error, null);
+    // ปิดกลุ่ม: ตั้ง OT ไม่ได้ · ใช้เป็นค่าตั้งต้นไม่ได้ · ชื่อใช้ซ้ำได้
+    assert.equal((await save("group", { id: cut.id, name: "ตัดชิ้น", machineIds: ["m-gr-ct1"], active: false })).error, null);
+    assert.equal(await code("overtime", { groupId: cut.id, date: day(NOW + 86400000), hours: 2 }), "GANTT_INVALID");
+    assert.equal(await code("item_group", { dept: "GR", itemCode: "SE-X", groupId: cut.id }), "GANTT_INVALID");
+    assert.equal(await code("item_group", { dept: "GR", itemCode: item, groupId: cut.id }), "GANTT_NO_CHANGE", "re-sending the old (now closed) group is no change");
+    assert.equal((await save("group", { dept: "GR", name: "ตัดชิ้น", units: 2 })).error, null, "the name of a closed group is free");
+    // OT: วันทำงาน ≤ 6 · วันอาทิตย์ / วันหยุด ≤ 8 · ทีละ 0.5 · 7 วันก่อนถึง 1 ปี · 0 = ลบ
+    const auto = groupOf("เจียร์ออโต้ 1 แกน").id;
+    // วันทำงานแรกหลังวันนี้ที่ไม่ใช่วันหยุดบริษัท (ชุดสาธิตมีวันหยุดข้างหน้า)
+    let weekday = day(NOW + 86400000);
+    for (let n = 2; new Date(`${weekday}T00:00:00Z`).getUTCDay() === 0 || holidays.includes(weekday); n += 1) weekday = day(NOW + n * 86400000);
+    const sunday = "2026-11-08"; // วันอาทิตย์
+    assert.equal(await code("overtime", { groupId: auto, date: weekday, hours: 6.5 }), "GANTT_INVALID");
+    assert.equal(await code("overtime", { groupId: auto, date: weekday, hours: 1.25 }), "GANTT_INVALID");
+    assert.equal(await code("overtime", { groupId: auto, date: sunday, hours: 8.5 }), "GANTT_INVALID");
+    assert.equal(await code("overtime", { groupId: auto, date: "2026-10-26", hours: 2 }), "GANTT_INVALID", "more than seven days ago");
+    assert.equal(await code("overtime", { groupId: auto, date: weekday, hours: 0 }), "GANTT_NO_CHANGE");
+    assert.equal((await save("overtime", { groupId: auto, date: sunday, hours: 8 })).error, null);
+    assert.equal((await save("overtime", { groupId: auto, date: weekday, hours: 6 })).error, null);
+    assert.equal(await code("overtime", { groupId: auto, date: weekday, hours: 6 }), "GANTT_NO_CHANGE");
+    assert.equal((await save("overtime", { groupId: auto, date: weekday, hours: 0 }, "ยกเลิก OT")).error, null);
+    const after = (await rpc("app_gantt_capacity")).data;
+    assert.deepEqual(after.overtime.filter((row) => row.groupId === auto).map((row) => [row.date, row.hours]), [[sunday, 8]]);
+    const history = (await rpc("app_gantt_plan")).data.changes;
+    const mine = history.filter((row) => row.by === "วิไล หัวหน้าแปรรูป" && row.jobId === "");
+    assert.deepEqual(mine.find((row) => row.reason === "เพิ่มเครื่องตัด"), { at: mine.find((row) => row.reason === "เพิ่มเครื่องตัด").at, by: "วิไล หัวหน้าแปรรูป", dept: "GR", jobId: "", orderId: "", field: "group", from: null, to: "1 เครื่อง", reason: "เพิ่มเครื่องตัด", subject: "ตัดชิ้น" });
+    assert.ok(mine.some((row) => row.field === "group" && row.from === "1 เครื่อง" && row.to === "ปิดใช้"));
+    assert.ok(mine.some((row) => row.field === "item_group" && row.subject === item && row.from === null && row.to === "ตัดชิ้น"));
+    assert.ok(mine.some((row) => row.field === "overtime" && row.subject === `เจียร์ออโต้ 1 แกน · ${weekday}` && row.from === "6" && row.to === null && row.reason === "ยกเลิก OT"));
+
+    // กลุ่มเครื่องของงาน (app_gantt_save · machineGroup): กลุ่มต้องเปิดใช้และอยู่แผนกเดียวกัน · หัวหน้าแผนกเปลี่ยนงานที่ล็อกไม่ได้ · ประวัติ = ชื่อกลุ่ม
+    const fresh = (await rpc("app_gantt_plan")).data;
+    const order = fresh.queues.GR;
+    const lockedId = fresh.plans.find((row) => row.locked && row.dept === "GR").jobId;
+    const free = order.find((id) => id !== lockedId && !fresh.plans.find((row) => row.jobId === id)?.urgent);
+    const jobSave = (args) => rpc("app_gantt_save", { p_dept: "GR", p_expected_version: fresh.versions.GR, p_order: order, p_job_id: free, p_patch: null, p_reason: "ย้ายไปเครื่องที่ว่าง", ...args });
+    assert.equal((await jobSave({ p_job_id: lockedId, p_patch: { machineGroup: auto } })).error?.message, "GANTT_LOCKED");
+    assert.equal((await jobSave({ p_patch: { machineGroup: groupOf("ไลน์อบ Oven").id } })).error?.message, "GANTT_INVALID", "a group of another department");
+    assert.equal((await jobSave({ p_patch: { machineGroup: cut.id } })).error?.message, "GANTT_INVALID", "a closed group");
+    assert.equal((await jobSave({ p_patch: { machineGroup: 5 } })).error?.message, "GANTT_INVALID");
+    assert.equal((await jobSave({ p_patch: { machineGroup: null } })).error?.message, "GANTT_NO_CHANGE", "already following the item default");
+    assert.equal((await jobSave({ p_patch: { machineGroup: auto } })).error, null);
+    const moved = (await rpc("app_gantt_plan")).data;
+    assert.equal(moved.plans.find((row) => row.jobId === free).machineGroupId, auto);
+    assert.deepEqual(moved.changes.filter((row) => row.reason === "ย้ายไปเครื่องที่ว่าง").map((row) => [row.jobId, row.field, row.from, row.to, row.subject]), [[free, "machine_group", null, "เจียร์ออโต้ 1 แกน", null]]);
+
+    // พนักงาน GR: อ่านได้ ไม่มีเครื่องให้เลือก แก้ไม่ได้
+    await as("persona-gr");
+    const staff = (await rpc("app_gantt_capacity")).data;
+    assert.deepEqual([staff.rights, staff.machines], [{ pp: false, depts: [] }, []]);
+    assert.ok(staff.groups.length >= 5);
+    assert.equal(await code("group", { dept: "GR", name: "x", units: 1 }), "BOM_FORBIDDEN", "no department at all comes first");
+    assert.equal(await code("bogus", {}), "BOM_FORBIDDEN");
+    // ฝ่ายวางแผน: ทุกแผนก
+    await as("persona-pp");
+    assert.equal((await save("group", { dept: "PT", name: "ฉีดแกน", units: 2 })).error, null);
+  } finally {
+    for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
+  }
+});
