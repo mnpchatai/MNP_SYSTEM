@@ -3831,6 +3831,10 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .lab-mdr-plot.is-focus .lab-mdr-line { opacity: .22; }
 .lab-mdr-plot.is-focus .lab-mdr-line.is-hot { opacity: 1; }
 .lab-mdr-plot.is-focus .lab-mdr-line.is-hot path { stroke-width: 3; }
+/* เส้นที่ชี้ด้วยเมาส์/นิ้ว (lab-mdr-page.js setPick): เส้นนั้นเข้มและหนา เส้นอื่นจาง */
+.lab-mdr-plot.is-picking .lab-mdr-line { opacity: .15; }
+.lab-mdr-plot.is-picking .lab-mdr-line.is-picked { opacity: 1; }
+.lab-mdr-plot.is-picking .lab-mdr-line.is-picked path { stroke-width: 3; }
 .lab-mdr-axis-name { font-weight: 700; }
 .lab-mdr-tip { min-width: 140px; }
 .lab-mdr-tip-row { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }

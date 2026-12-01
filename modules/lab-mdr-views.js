@@ -563,7 +563,46 @@
       ${part?.curveUnit ? `<text class="lab-tick lab-mdr-axis-name" x="${pad.left - 8}" y="${pad.top - 10}" text-anchor="end">${esc(part.curveUnit)}${part.curveUnitNote ? `<title>${esc(part.curveUnitNote)}</title>` : ""}</text>` : ""}
       ${lines}
     </svg>`;
-    return { svg, geometry: { width, height, left: pad.left, plotW, seconds } };
+    // top/plotH/yMax = แกนตั้ง (ให้ nearestCurve แปลงแรงบิดเป็นตำแหน่ง y เหมือนที่วาด)
+    return { svg, geometry: { width, height, left: pad.left, plotW, seconds, top: pad.top, plotH, yMax } };
+  }
+
+  // เส้นที่ใกล้ตำแหน่งที่ชี้ที่สุด: point = { second, y } (second = วินาทีที่ชี้, y = ตำแหน่งแนวตั้งในหน่วยเดียวกับ geometry) · isVisible(item) = เส้นที่ไม่ได้ซ่อนด้วยปุ่มเส้น
+  // อ่านจุดข้อมูลเดียวต่อเส้น (index = วินาที ÷ step) ไม่ใช้ DOM · เส้นที่สั้นกว่าวินาทีที่ชี้ ข้าม · ไกลเกิน radius ทุกเส้น = null
+  // คืน { index, item, second, torque, distance } · second = วินาทีของจุดข้อมูลที่อ่าน (กราฟหลายวันเว้นทุก step วินาที) · index = ลำดับใน series
+  const PICK_RADIUS = 24;
+  function nearestCurve(series, geometry, point, { isVisible = () => true, radius = PICK_RADIUS } = {}) {
+    const { second, y } = point ?? {};
+    if (!geometry || !Number.isFinite(second) || !Number.isFinite(y) || second < 0 || second > geometry.seconds) return null;
+    const scale = geometry.plotH / geometry.yMax;
+    const base = geometry.top + geometry.plotH;
+    let best = null;
+    for (let index = 0; index < series.length; index += 1) {
+      const item = series[index];
+      if (!isVisible(item)) continue;
+      const gap = Number(item.step) >= 1 ? Number(item.step) : 1;
+      const at = Math.round(second / gap);
+      if (at >= item.curve.length) continue;
+      const torque = Number(item.curve[at]);
+      if (!Number.isFinite(torque)) continue;
+      const distance = Math.abs(base - Math.max(0, torque) * scale - y);
+      if (distance <= radius && (!best || distance < best.distance)) best = { index, item, second: at * gap, torque, distance };
+    }
+    return best;
+  }
+
+  // ป้ายของเส้นที่ชี้ (เส้นเดียว): วันที่ · เวลาทดสอบ / ID ของเครื่อง / เวลาที่ชี้ / แรงบิด ณ วินาทีนั้นพร้อมหน่วยของกราฟ / t90 (ถ้ามี)
+  // F1 = dNm 2 ตำแหน่ง · F2 = N.m 1 ตำแหน่งมีจุลภาคหลักพัน (ชื่อสูตรและหน่วยอยู่ที่หัวการ์ด/แกนแล้ว จึงไม่ซ้ำในป้ายนอกจากหน่วยของค่าแรงบิด)
+  function pickTipHtml(pick, partKey = "F1") {
+    const { item } = pick;
+    const unit = model.findPart(partKey)?.curveUnit ?? "";
+    const when = [model.formatDate(item.day), item.time].filter(Boolean).map(esc).join(" · ");
+    const row = (label, value) => `<span class="lab-mdr-tip-row">${label}<b>${value}</b></span>`;
+    return `<span class="lab-tip-when">${when}</span>`
+      + `<span class="lab-mdr-tip-row" style="--line-color:${item.color}"><span class="lab-mdr-swatch" aria-hidden="true"></span>ID ${esc(item.machineId)}</span>`
+      + row("เวลา", esc(model.formatClock(pick.second)))
+      + row("แรงบิด", `${esc(model.formatTorque(pick.torque, partKey, partKey === "F2" ? 1 : 0))}${unit ? ` ${esc(unit)}` : ""}`)
+      + (Number.isFinite(item.t90) ? row("t90", esc(model.formatClock(item.t90))) : "");
   }
 
   // ป้ายตอนชี้กราฟ: t90 ของแต่ละครั้งที่แสดงอยู่ (ผู้ใช้ขอ 2026-11-23) ไม่ขึ้นกับตำแหน่งที่ชี้ จึงไม่มีเส้นตั้งและเวลาที่ชี้
@@ -579,7 +618,7 @@
   const api = {
     LINE_COLORS, TREND_MODES, TREND_DEFAULT_DAYS, TREND_MIN_DAYS, trendModes, trendRange, trendCondition, rangeDays, formatMonth, rangeAnnouncement, trendCard, trendSvg, lineColor,
     CURVE_DEFAULT_DAYS, CURVE_MIN_DAYS, KEYS_OPEN_MAX, TIP_ROWS, curveDefaultZoom, curveRange, curveRangeDates, curveZoomFor, toDayZoom, fromDayZoom, curveView, legendHtml, curveWhen, legendLabel, plotLabel, dayTipRows, dayTipHtml, curveNote,
-    page, partTabs, overview, formulaBody, resultsTable, uploadResult, uploadProgress, chartSvg, tipHtml, niceStep,
+    page, partTabs, overview, formulaBody, resultsTable, uploadResult, uploadProgress, chartSvg, tipHtml, niceStep, PICK_RADIUS, nearestCurve, pickTipHtml,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_LAB_MDR_VIEWS = api;

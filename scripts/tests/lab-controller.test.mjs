@@ -569,3 +569,64 @@ test("MDR torque chart: a tap anywhere outside the chart hides the t90 tooltip (
   [...taps()].forEach((fn) => fn({ target: app.element("#mdr-table-scroll") }));
   assert.equal(taps().length, 0, "after leaving the page the listener removes itself");
 });
+
+test("MDR torque chart: pointing picks the nearest line (emphasis + its own tooltip), and leaving, Esc or a tap outside drops it", async () => {
+  const rows = [
+    { id: 1, machine_id: "111", test_date: "2026-11-03", test_time: "08:00", set_minutes: 30, temperature_c: 155, ml: 1, mh: 8, t90_s: 160 },
+    { id: 2, machine_id: "11<2>", test_date: "2026-11-03", test_time: "09:00", set_minutes: 30, temperature_c: 155, ml: 1, mh: 8, t90_s: null },
+  ];
+  const slow = Array.from({ length: 1801 }, (_, second) => Math.min(8, 1 + second * 0.02)); // 100 s = 3.00
+  const fast = Array.from({ length: 1801 }, (_, second) => Math.min(8, 1 + second * 0.04)); // 100 s = 5.00
+  const app = setup(async () => ({ data: { formulas: [{ formula: "A2004" }], tests: rows, curve_date: "2026-11-03", curves: [{ id: 1, curve: slow }, { id: 2, curve: fast }] }, error: null }));
+  await app.open("module=mdr&part=F1&formula=A2004");
+  // a minimal SVG: two <g> lines in series order, a plot with the real class bookkeeping
+  const svg = { children: [], appendChild(node) { this.children = this.children.filter((item) => item !== node); this.children.push(node); }, insertBefore(node, ref) { this.children = this.children.filter((item) => item !== node); const at = ref ? this.children.indexOf(ref) : -1; if (at < 0) this.children.push(node); else this.children.splice(at, 0, node); }, getBoundingClientRect: () => ({ left: 0, top: 0, width: 564, height: 240 }) };
+  const makeLine = (id) => { const line = { id, classes: new Set(), dataset: { test: String(id) }, parentNode: svg, classList: { add: (name) => line.classes.add(name), remove: (name) => line.classes.delete(name), toggle: (name, on) => (on ? line.classes.add(name) : line.classes.delete(name)) } }; Object.defineProperty(line, "nextSibling", { get: () => svg.children[svg.children.indexOf(line) + 1] ?? null }); return line; };
+  const lines = [makeLine(1), makeLine(2)];
+  svg.children = [...lines];
+  const plot = app.element("#mdr-plot");
+  const plotClasses = new Set();
+  plot.classList = { toggle: (name, on) => (on ? plotClasses.add(name) : plotClasses.delete(name)) };
+  plot.querySelectorAll = (selector) => (selector === ".lab-mdr-line" ? svg.children.length ? lines : [] : []);
+  plot.querySelector = (selector) => (selector === "svg" ? svg : app.element(selector));
+  const tip = app.element("#mdr-tip");
+  tip.style = {};
+  app.element("#mdr-formula").listeners.change({ target: { value: "A2004" } }); // วาดใหม่ด้วย stub ข้างบน
+  await flush();
+  await flush();
+  // geometry at 564 px: left 46, plotW 504, 1,800 s, top 22, plotH 184, yMax 10 → at 100 s: x = 74, slow = 3.00 → y 150.8, fast = 5.00 → y 114
+  const at = (x, y, extra = {}) => plot.listeners.pointermove({ clientX: x, clientY: y, ...extra });
+  at(74, 118);
+  assert.ok(lines[1].classes.has("is-picked") && !lines[0].classes.has("is-picked"), "the fast line is the nearest");
+  assert.ok(plotClasses.has("is-picking"), "the others are dimmed through the plot class");
+  assert.equal(svg.children.at(-1), lines[1], "the picked line is drawn on top");
+  assert.match(tip.innerHTML, /ID 11&lt;2&gt;/);
+  assert.match(tip.innerHTML, /เวลา<b>1:40<\/b>/);
+  assert.match(tip.innerHTML, /แรงบิด<b>5\.00 dNm<\/b>/);
+  assert.doesNotMatch(tip.innerHTML, /t90/, "that test has no t90");
+  at(74, 150);
+  assert.ok(lines[0].classes.has("is-picked") && !lines[1].classes.has("is-picked"), "moving to the other line swaps the emphasis");
+  assert.deepEqual(svg.children, [lines[1], lines[0]], "the second line went back where it was (first), the picked one is on top");
+  assert.match(tip.innerHTML, /ID 111/);
+  assert.match(tip.innerHTML, /t90<b>2:40<\/b>/);
+  at(74, 30);
+  assert.ok(!lines[0].classes.has("is-picked") && !plotClasses.has("is-picking"), "nothing within 24 px: no pick");
+  assert.match(tip.innerHTML, /t90 \(นาที:วินาที\)/, "the usual t90 tooltip is shown");
+  assert.deepEqual(svg.children, lines);
+  at(74, 150);
+  plot.listeners.pointerleave({ pointerType: "mouse" });
+  assert.ok(!lines[0].classes.has("is-picked") && !plotClasses.has("is-picking") && tip.hidden, "leaving with the mouse drops the pick");
+  at(74, 150);
+  plot.listeners.keydown({ key: "Escape", preventDefault() {} });
+  assert.ok(!lines[0].classes.has("is-picked") && tip.hidden, "Esc drops the pick");
+  plot.listeners.pointerdown({ clientX: 74, clientY: 114, pointerType: "touch" });
+  assert.ok(lines[1].classes.has("is-picked"), "a tap picks too");
+  plot.listeners.pointerleave({ pointerType: "touch" });
+  assert.ok(lines[1].classes.has("is-picked"), "lifting a finger does not drop it");
+  [...(app.documentEvents.pointerdown ?? [])].forEach((fn) => fn({ target: app.element("#mdr-table-scroll") }));
+  assert.ok(!lines[1].classes.has("is-picked") && tip.hidden, "a tap outside the chart drops it");
+  plot.listeners.pointerdown({ clientX: 74, clientY: 114, pointerType: "touch" });
+  plot.listeners.keydown({ key: "ArrowRight", preventDefault() {} });
+  assert.ok(!lines[1].classes.has("is-picked"), "the keyboard moves the cursor without picking a line");
+  assert.match(tip.innerHTML, /t90 \(นาที:วินาที\)/);
+});
