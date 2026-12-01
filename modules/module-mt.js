@@ -41,6 +41,8 @@
   // แถว "ใบนี้" ใน popup ประวัติการซ่อมของเครื่อง ตั้งใน detailView และใช้ตอนกดการ์ดเครื่องจักรใน bindDetail
   let machineHistoryCurrent = null;
 
+  // แผนกที่ปุ่มแจ้งซ่อมมีมาแต่เดิม: กำหนดลำดับปุ่มและป้ายที่แสดง (ST แสดงเป็น "ST-WH") — ไม่ได้เป็นตัวกำหนดว่าแผนกไหนแจ้งซ่อมได้
+  // ตัวกำหนดคือฐานข้อมูล (departments.is_active + is_repair_site ที่ IT ติ๊กในหน้าผู้ดูแลระบบ) แผนกที่ไม่อยู่ในรายการนี้ต่อท้ายปุ่มอัตโนมัติ
   const REPAIR_DEPARTMENT_OPTIONS = [
     { sourceCode: "RB", displayCode: "RB", name: "ขึ้นรูปราง" },
     { sourceCode: "GR", displayCode: "GR", name: "แปรรูปราง" },
@@ -55,6 +57,26 @@
     { sourceCode: "AD", displayCode: "AD", name: "ธุรการสำนักงาน" },
     { sourceCode: "ID", displayCode: "ID", name: "Indesign" },
   ];
+
+  // แผนกที่ไม่มีปุ่มของตัวเอง เพราะรวมอยู่ในปุ่มอื่น: WH เป็นแผนกแยกใน DB (และติ๊ก is_repair_site) แต่งานแจ้งซ่อมไปอยู่ที่ปุ่ม ST-WH เหมือนชีตเดิม
+  const REPAIR_DEPARTMENTS_MERGED_INTO_OTHER_BUTTON = new Set(["WH"]);
+  // สีปุ่มของแผนกใหม่ (ไม่มีจานสีของตัวเองใน styles.css): ยืมจานสีที่ปุ่มเดิมยังไม่ใช้ก่อน (SA เหลือง, WH น้ำตาล) แล้ววนซ้ำ
+  const NEW_DEPARTMENT_PALETTE_CODES = ["SA", "WH", "QA", "BG", "PT", "PK", "SR", "ID"];
+
+  // แปลงแถว departments เป็นปุ่มแผนก: เรียงตามรายการเดิมก่อน แล้วต่อด้วยแผนกใหม่เรียงตามรหัส
+  // แผนกที่ปิดหรือเลิกเป็นแผนกแจ้งซ่อมจะไม่มีในผล (ใบเก่าที่อ้างแผนกนั้นยังแสดงชื่อได้จากข้อมูลของใบเอง)
+  function buildRepairDepartmentOptions(rows) {
+    const availableDepartments = new Map((rows ?? []).filter((item) => item.is_active !== false && item.is_repair_site !== false).map((item) => [item.code, item]));
+    const known = REPAIR_DEPARTMENT_OPTIONS
+      .map((option) => ({ ...availableDepartments.get(option.sourceCode), ...option, paletteCode: option.sourceCode }))
+      .filter((item) => item.id);
+    const knownCodes = new Set(REPAIR_DEPARTMENT_OPTIONS.map((option) => option.sourceCode));
+    const added = [...availableDepartments.values()]
+      .filter((item) => item.id && !knownCodes.has(item.code) && !REPAIR_DEPARTMENTS_MERGED_INTO_OTHER_BUTTON.has(item.code))
+      .sort((left, right) => (left.code < right.code ? -1 : left.code > right.code ? 1 : 0))
+      .map((item, index) => ({ ...item, sourceCode: item.code, displayCode: item.code, name: item.name_th || item.code, paletteCode: NEW_DEPARTMENT_PALETTE_CODES[index % NEW_DEPARTMENT_PALETTE_CODES.length] }));
+    return [...known, ...added];
+  }
 
   // ระบบเดิมแยกสถานะรออนุมัติ/ขอข้อมูลเพิ่มเป็นของ ผจก.โรงงาน กับ ผจก.ทั่วไป คนละตัว ส่วนที่นี่เก็บเป็น
   // pending_approval/more_info ตัวเดียวแล้วดูขั้นประกอบ — เติมชื่อขั้นต่อท้ายให้อ่านได้เหมือนกัน
@@ -399,14 +421,11 @@
     label: "ใบคำร้อง/แจ้งซ่อม MT",
     palette: "mt",
 
-    // แผนกที่แจ้งซ่อมได้ (เรียงตามลำดับที่ใช้ในฟอร์ม) — ใช้ทั้งฟอร์มสร้างคำร้องและตัวกรองแผนกในหน้ารายการ
+    // แผนกที่แจ้งซ่อมได้ (เรียงตามลำดับที่ใช้ในฟอร์ม) มาจากฐานข้อมูลทั้งหมด — อ่านล้มจะโยน error เหมือนเดิม เพราะปุ่มต้องใช้ id จาก DB รายการในโค้ดจึงใช้แทนไม่ได้ — ใช้ทั้งฟอร์มสร้างคำร้องและตัวกรองแผนกในหน้ารายการ
     async loadRepairDepartments(sb) {
       const { data, error } = await sb.from("departments").select("id,code,name_th").eq("is_active", true).eq("is_repair_site", true).order("code");
       if (error) throw error;
-      const availableDepartments = new Map((data ?? []).map((item) => [item.code, item]));
-      return REPAIR_DEPARTMENT_OPTIONS
-        .map((option) => ({ ...availableDepartments.get(option.sourceCode), ...option }))
-        .filter((item) => item.id);
+      return buildRepairDepartmentOptions(data);
     },
 
     // แผนกที่แจ้งซ่อมได้ + เครื่องจักร — โหลดครั้งเดียวต่อการเปิดหน้าสร้างคำร้อง
@@ -433,7 +452,7 @@
             <div class="field full" data-field="department_id">
               <span class="field-label" id="repair-department-label">แผนกที่แจ้ง <span class="field-required">(จำเป็น)</span></span>
               <input type="hidden" id="repair-department" name="department_id">
-              <div class="repair-department-grid" id="repair-department-picker" role="group" aria-labelledby="repair-department-label" data-invalid-target>${departments.map((item, index) => `<button type="button" class="repair-department-card" data-dept="${escapeHtml(item.id)}" data-dept-code="${escapeHtml(item.sourceCode)}" aria-pressed="false"${index === 0 ? " data-focus" : ""}><span class="repair-department-check">${uiIcon("check")}</span><strong>${escapeHtml(item.displayCode)}</strong><span>${escapeHtml(item.name)}</span></button>`).join("")}</div>
+              <div class="repair-department-grid" id="repair-department-picker" role="group" aria-labelledby="repair-department-label" data-invalid-target>${departments.map((item, index) => `<button type="button" class="repair-department-card" data-dept="${escapeHtml(item.id)}" data-dept-code="${escapeHtml(item.paletteCode ?? item.sourceCode)}" aria-pressed="false"${index === 0 ? " data-focus" : ""}><span class="repair-department-check">${uiIcon("check")}</span><strong>${escapeHtml(item.displayCode)}</strong><span>${escapeHtml(item.name)}</span></button>`).join("")}</div>
             </div>
             <div class="field full" data-field="machine_id">
               <label for="repair-machine-search">เครื่องจักร <span class="field-required">(จำเป็น)</span></label>
