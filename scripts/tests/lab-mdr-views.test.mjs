@@ -586,3 +586,149 @@ test("the picked line's tooltip: test time, machine ID, elapsed time, torque wit
   const bare = views.pickTipHtml({ item: { ...item, t90: null, time: "" }, second: 65, torque: 1234.56 }, "F2");
   assert.doesNotMatch(bare, /lab-tip-when/, "one day and no test time: no empty header line");
 });
+
+test("phone: the touch pick radius is 40 screen px converted to chart units, the mouse keeps 24 chart units", () => {
+  assert.equal(views.pickRadius("mouse", 2), views.PICK_RADIUS, "the mouse radius is not scaled");
+  assert.equal(views.pickRadius(undefined, 2), views.PICK_RADIUS);
+  assert.equal(views.pickRadius("touch"), 40);
+  assert.equal(views.pickRadius("pen", 1), 40);
+  assert.equal(views.pickRadius("touch", 1.5), 60, "an SVG drawn 564 wide but shown 376 wide: 40 screen px = 60 chart units");
+  assert.equal(views.pickRadius("touch", 0), 40, "a missing or zero scale falls back to 1");
+  assert.equal(views.pickRadius("touch", Number.NaN), 40);
+  const series = [{ id: "a", step: 1, curve: Array.from({ length: 1801 }, () => 4) }];
+  const { geometry } = views.chartSvg(series, 800);
+  const y = (torque) => geometry.top + geometry.plotH - (torque / geometry.yMax) * geometry.plotH;
+  const finger = { second: 100, y: y(4) + 35 };
+  assert.equal(views.nearestCurve(series, geometry, finger), null, "35 px away: outside the mouse radius");
+  assert.equal(views.nearestCurve(series, geometry, finger, { radius: views.pickRadius("touch", 1) })?.index, 0, "inside the finger radius");
+  assert.equal(views.nearestCurve(series, geometry, { second: 100, y: y(4) + 45 }, { radius: views.pickRadius("touch", 1) }), null, "45 px away: outside even for a finger");
+});
+
+test("phone: the plot is as tall as asked, the axis gutter is narrow, tick labels keep their class; wide screens are unchanged", () => {
+  const series = [{ id: "a", step: 1, curve: [0, 4, 8], t90: null }];
+  assert.equal(views.phoneChartHeight(667), 387);
+  assert.equal(views.phoneChartHeight(400), 320, "never below 320");
+  assert.equal(views.phoneChartHeight(1400), 460, "never above 460");
+  assert.equal(views.phoneChartHeight(Number.NaN), 348, "no viewport height: a middle value");
+  const phone = views.chartSvg(series, 367, "F1", { height: 387 });
+  assert.equal(phone.geometry.height, 387);
+  assert.match(phone.svg, /viewBox="0 0 367 387" width="367" height="387"/);
+  assert.equal(phone.geometry.left, 36, "F1 gutter fits 4 characters");
+  assert.equal(views.chartSvg(series, 367, "F2", { height: 387 }).geometry.left, 44, "F2 gutter fits 5,000");
+  assert.equal(phone.geometry.plotW, 367 - 36 - 10);
+  assert.ok(count(phone.svg, /class="lab-tick"/g) > 2, "tick labels use the .lab-tick class (never smaller than the caption size)");
+  const wide = views.chartSvg(series, 800, "F1");
+  assert.equal(wide.geometry.left, 46);
+  assert.equal(wide.geometry.height, 304, "wide: height from the width as before");
+  assert.equal(views.chartSvg(series, 800, "F1", null).svg, wide.svg, "no phone option = the same drawing");
+  assert.equal(views.plotPadding(true), 8);
+  assert.equal(views.plotPadding(false), 36);
+  // the trend plot follows the same height
+  const days = model.groupByDate(tests);
+  const trend = views.trendSvg(days, "delta", 367, "F1", null, null, { height: 387 });
+  assert.equal(trend.height, 387);
+  assert.match(trend.svg, /viewBox="0 0 367 387"/);
+  assert.equal(views.trendSvg(days, "delta", 700, "F1").height, 196, "wide trend: unchanged");
+});
+
+test("phone: the strip above the plot shows the picked line, otherwise only the hint (never the t90 list)", () => {
+  const item = { id: "7", day: "2026-11-02", color: "#4ea8ff", machineId: "11<b>", time: "15:49", t90: 177 };
+  const pick = { item, second: 155, torque: 6.789 };
+  // exactly two lines: 1 = swatch · ID · date (several days only) · test time, 2 = time under the finger · torque with unit · t90
+  const one = views.stripHtml(pick, "F1");
+  const lines = one.split('<span class="lab-mdr-strip-line">').slice(1);
+  assert.equal(lines.length, 2, "two lines");
+  assert.match(lines[0], /^<span class="lab-mdr-tip-row" style="--line-color:#4ea8ff"><span class="lab-mdr-swatch" aria-hidden="true"><\/span>ID 11&lt;b&gt;<\/span><span class="lab-tip-when">15:49<\/span><\/span>$/, "one day: no date on the strip");
+  assert.match(visibleText(lines[1]), /^ นาทีที่ \(นาที:วินาที\) 2:35 แรงบิด 6\.79 dNm t90 2:57 $/, "minute · torque · t90 in this order (นาทีที่, not เวลา: the test's clock time is on line 1)");
+  assert.match(lines[1], /นาทีที่<span class="lab-mdr-unit"> \(นาที:วินาที\)<\/span><b>2:35<\/b>/, "the minute:second clarification stays in the markup (phones hide it by CSS)");
+  assert.match(lines[1], /title="เวลา \(นาที:วินาที\) นับจากเริ่มทดสอบ"/, "and in the row's title");
+  const multi = views.stripHtml(pick, "F1", { multi: true }).split('<span class="lab-mdr-strip-line">').slice(1);
+  assert.match(visibleText(multi[0]), /^ ID 11&lt;b&gt; 2 พ\.ย\. 2569 · 15:49 $/, "several days: the date joins line 1");
+  assert.doesNotMatch(views.stripHtml({ ...pick, item: { ...item, t90: null } }, "F1"), /t90/, "no t90 in the line when the curve never reached 90%");
+  assert.doesNotMatch(one, /lab-mdr-tip-rows|วันก่อนหน้า/, "no list");
+  const hint = views.stripHtml(null, "F1", { multi: true });
+  assert.equal(visibleText(hint).trim(), "แตะหรือชี้ที่เส้นเพื่อดูว่าเป็นครั้งไหน", "the hint fits a finger and a mouse");
+  // the keyboard moves the cursor without picking a line: two lines again, the minute under the cursor, then how many curves and their torque range there
+  const cursorItems = [
+    { id: "1", day: "2026-11-02", color: "#4ea8ff", machineId: "1", time: "08:00", t90: null, step: 1, curve: [1, 2, 3, 4] },
+    { id: "2", day: "2026-11-02", color: "#f59e0b", machineId: "2", time: "09:00", t90: null, step: 1, curve: [2, 5, 8, 9] },
+    { id: "3", day: "2026-11-02", color: "#22c55e", machineId: "3", time: "10:00", t90: null, step: 1, curve: [1, 1] },
+  ];
+  const keyboard = views.stripCursorHtml(cursorItems, 2, "F1").split('<span class="lab-mdr-strip-line">').slice(1);
+  assert.equal(keyboard.length, 2, "two lines, never a list");
+  assert.match(visibleText(keyboard[0]), /^ นาทีที่ \(นาที:วินาที\) 0:02 $/);
+  assert.match(visibleText(keyboard[1]), /^ เส้น 2 แรงบิด 3\.00–8\.00 dNm $/, "the line that ended before this second is not counted");
+  assert.match(keyboard[0], /<span class="lab-mdr-unit"> \(นาที:วินาที\)<\/span><b>0:02<\/b>/);
+  assert.match(visibleText(views.stripCursorHtml(cursorItems.slice(0, 1), 2, "F1")), /เส้น 1 แรงบิด 3\.00 dNm/, "one curve: a single value, not a range");
+  assert.match(visibleText(views.stripCursorHtml([], 2, "F1")), /นาทีที่ \(นาที:วินาที\) 0:02 ไม่มีเส้นถึงนาทีนี้/);
+  assert.match(visibleText(views.stripCursorHtml(cursorItems.slice(2), 3, "F1")), /ไม่มีเส้นถึงนาทีนี้/, "past the end of every shown curve");
+  assert.match(visibleText(views.stripCursorHtml([{ ...cursorItems[0], curve: [1234.56, 2000, 2345.67] }, { ...cursorItems[1], curve: [1, 1500.04, 1] }], 1, "F2")), /เส้น 2 แรงบิด 1,500\.0–2,000\.0 N\.m/, "F2 uses one decimal and the N.m unit");
+  assert.doesNotMatch(views.stripCursorHtml(cursorItems, 2, "F1"), /lab-mdr-tip-rows|t90/, "no t90 list");
+  assert.equal(views.stripHtml(null), hint, "the hint is the same for one day and several days");
+  assert.doesNotMatch(hint, /lab-mdr-tip-row|t90/);
+  const card = views.formulaBody({ part: "F1", formula: "A2004", date: "" }, { formulas, tests, curveDate: "2026-11-03", curves: [{ id: 3, curve }] }, { kind: "latest" });
+  assert.equal(count(card, /id="mdr-strip"/g), 1, "one strip, empty until the page fills it (phones only)");
+  assert.match(card, /<div class="lab-mdr-strip" id="mdr-strip"><\/div>\s*<div class="lab-plot-wrap">/, "directly above the plot");
+  assert.equal(count(card, /id="mdr-tip"/g), 1, "the floating tooltip stays for wide screens");
+});
+
+test("phone: the legend is one row of toggle chips (no fold) and the month labels are short", () => {
+  const many = model.normalizeTests(Array.from({ length: 15 }, (_, i) => ({ id: i + 1, machine_id: String(200 + i), test_date: "2026-11-18", test_time: `${String(8 + Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`, set_minutes: 30, temperature_c: 155, ml: 2, mh: 8, t90_s: 150 })));
+  const curves = many.map((test) => ({ id: test.id, curve }));
+  const folded = views.curveView(model.groupByDate(many), ["2026-11-18"], curves);
+  const flat = views.curveView(model.groupByDate(many), ["2026-11-18"], curves, 1, { fold: false });
+  assert.match(folded.legend, /keys-toggle/, "wide screens keep the fold");
+  assert.doesNotMatch(flat.legend, /keys-toggle|lab-mdr-keys"/, "phone: no toggle button, no hidden box");
+  assert.equal(count(flat.legend, /<button type="button" class="lab-mdr-key" data-test=/g), 15);
+  assert.equal(count(flat.legend, /aria-pressed="true"/g), 15, "the chips are still toggles");
+  assert.equal(flat.series.length, folded.series.length);
+  // the page redraws the legend when the breakpoint is crossed (rotation) from these, without reading the curves again
+  assert.equal(folded.keys, flat.legend, "the unfolded buttons are available to both modes");
+  assert.equal(folded.count, 15);
+  assert.equal(views.legendHtml(folded.keys, folded.count, folded.multi), folded.legend);
+  assert.equal(views.formatMonth("2026-10"), "ต.ค. 2569");
+  assert.equal(views.formatMonthShort("2026-10"), "ต.ค. 69");
+  assert.equal(views.formatMonthShort("2027-01"), "ม.ค. 70");
+});
+
+test("phone: styles.css keeps the phone rules inside max-width 640px and uses no colour literals there", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../../styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const start = css.indexOf("@media (max-width: 640px) {\n  .lab-mdr-chart, .lab-mdr-trend");
+  assert.ok(start > 0, "the phone block exists");
+  const block = css.slice(start, css.indexOf("\n}\n", start));
+  assert.match(block, /\.lab-mdr \.lab-plot \{[^}]*touch-action: pan-y/, "vertical scrolling stays with the browser, horizontal drags reach the page");
+  assert.match(block, /\.lab-mdr-legend \{[^}]*flex-wrap: nowrap[^}]*overflow-x: auto[^}]*scrollbar-width: none[^}]*mask-image/);
+  assert.match(block, /\.lab-mdr \.lab-month\.select \{[^}]*font-size: 16px/, "16px stops iOS zoom on focus");
+  assert.match(block, /\.lab-mdr \.lab-step \{ width: 40px; height: 40px; \}/);
+  // header grid: ① title (trend: title + metric switch) ② range switch left + step/zoom buttons right ③ both month selects over the full row ④ legend / condition select
+  assert.match(block, /\.lab-mdr-chart-title \{ grid-area: 1 \/ 1 \/ 2 \/ -1;/);
+  assert.match(block, /#mdr-trend-title \{[^}]*position: static[^}]*grid-area: 1 \/ 1;/, "the trend card's heading is plain text on phones");
+  assert.match(block, /\.lab-mdr \.lab-ranges \{ grid-area: 2 \/ 1;/);
+  assert.match(block, /\.lab-mdr \.lab-steps \{ grid-area: 2 \/ 2;/);
+  assert.match(block, /\.lab-mdr \.lab-months \{ grid-area: 3 \/ 1 \/ 4 \/ -1;/, "the month selects share the whole row");
+  assert.match(block, /\.lab-mdr \.lab-month\.select \{ flex: 1 1 0; min-width: 0;/, "equal widths");
+  assert.match(block, /\.lab-mdr-chart-head > \.lab-mdr-legend \{ grid-area: 4 \/ 1 \/ 5 \/ -1;/);
+  assert.match(block, /\.lab-mdr-trend \.lab-seg \{ grid-area: 1 \/ 2;/);
+  assert.match(block, /\.lab-mdr-trend \.lab-mdr-cond \{ grid-area: 4 \/ 1 \/ 5 \/ -1;/);
+  // the strip: two lines, 64 px, text centred vertically
+  assert.match(block, /\.lab-mdr-strip:not\(:empty\) \{ height: 64px; padding: 6px 12px; display: flex; flex-direction: column; justify-content: center;/);
+  assert.match(block, /\.lab-mdr-strip-line \{ display: flex; align-items: center;[^}]*white-space: nowrap;/);
+  assert.match(block, /\.lab-mdr-strip \.lab-mdr-unit \{ position: absolute;[^}]*clip: rect\(0, 0, 0, 0\)/, "hidden by eye, still read aloud");
+  // under 375px the step/zoom buttons narrow to 36px (still 40px tall) so the range switch and the four buttons share one row at 360px
+  assert.match(css, /@media \(max-width: 374px\) \{\n  \.lab-mdr \.lab-step \{ width: 36px; \}\n\}/);
+  // under 340px (320px): the range switch (124 / 127 px wide) did not fit the 112 px left of the buttons: buttons 32 px wide (4 × 32 + 3 × 2 = 134 px, 16 px less), tighter switch padding, 13px text
+  assert.match(css, /@media \(max-width: 339px\) \{\n  \.lab-mdr \.lab-step \{ width: 32px; \}\n  \.lab-mdr \.lab-range-btn \{ padding: 0 6px; font-size: var\(--text-meta\); \}\n  \.lab-mdr-trend \.lab-range-btn \{ padding: 0 3px; \}\n/);
+  // and the strip's "แรงบิด" label is hidden by eye there (still read aloud): line 2 of an F2 pick needed 292 px of 286 px
+  const narrow = css.slice(css.indexOf("@media (max-width: 339px)"), css.indexOf("\n}\n", css.indexOf("@media (max-width: 339px)")));
+  assert.match(narrow, /\.lab-mdr-strip \.lab-mdr-narrow-label \{ position: absolute;[^}]*clip: rect\(0, 0, 0, 0\)/, "hidden by eye, still read aloud");
+  assert.match(narrow, /\.lab-mdr-narrow-label \+ b \{ margin-left: 0; \}/, "the value does not keep the gap that followed the label");
+  assert.equal(count(views.stripHtml({ item: { id: "1", day: "2026-11-02", color: "#4ea8ff", machineId: "1", time: "08:00", t90: 313 }, second: 765, torque: 3598.3 }, "F2"), /<span class="lab-mdr-narrow-label">แรงบิด<\/span><b>/g), 1, "the pick line carries the hideable label");
+  assert.equal(count(views.stripCursorHtml([{ id: "1", day: "2026-11-02", color: "#4ea8ff", machineId: "1", time: "08:00", t90: null, step: 1, curve: [1, 2, 3, 4] }], 2, "F2"), /<span class="lab-mdr-narrow-label">แรงบิด<\/span><b>/g), 1, "so does the keyboard line");
+  assert.ok(css.indexOf("@media (max-width: 339px)") > css.indexOf("@media (max-width: 374px)"), "later than the 374px rule: wins at equal specificity");
+  assert.equal((css.match(/ป้ายของเส้นที่ชี้: แถบความสูงคงที่/g) ?? []).length, 0, "the duplicated strip comment is gone");
+  assert.match(block, /\.lab-mdr-key, \.lab-mdr-keys-toggle \{[^}]*min-height: 40px/);
+  const withoutMask = block.replace(/(-webkit-)?mask-image: [^;]*;/g, ""); // a mask only carries alpha, not a visible colour
+  assert.doesNotMatch(withoutMask, /#[0-9a-fA-F]{3,8}\b|rgba?\(/, "colours come from the existing tokens");
+  assert.doesNotMatch(block, /\.lab-tick/, "tick labels keep the shared size (12px, never below 11px)");
+});
