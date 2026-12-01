@@ -102,7 +102,7 @@
           <input class="input" id="dept-name-en" name="name_en" maxlength="${NAME_MAX}" autocomplete="off" value="${escapeHtml(row && row.name_en !== row.name_th ? row.name_en : "")}">
           <small>เว้นว่างไว้ = ใช้ชื่อไทย</small></div>
         <div class="field"><label><input type="checkbox" name="is_repair_site"${row?.is_repair_site ? " checked" : ""}> รับแจ้งซ่อม MT</label>
-          <small>แผนกที่แจ้งซ่อมเครื่องจักรได้: เลขที่ใบแจ้งซ่อมขึ้นต้นด้วยชื่อย่อแผนก (เช่น ID001/26) และระบบเพิ่มตัวเลือกเครื่องจักร "สร้างใหม่" กับ "ไม่มี" ให้ · ปุ่มแผนกในฟอร์มแจ้งซ่อม MT มาจากรายการที่ตั้งไว้ในโค้ดของหน้านั้น แผนกใหม่ต้องให้ผู้พัฒนาเพิ่มปุ่มให้ด้วย</small></div>
+          <small>แผนกที่แจ้งซ่อมเครื่องจักรได้: เลขที่ใบแจ้งซ่อมขึ้นต้นด้วยชื่อย่อแผนก (เช่น ID001/26) และระบบเพิ่มตัวเลือกเครื่องจักร "สร้างใหม่" กับ "ไม่มี" ให้ · ฟอร์มแจ้งซ่อม MT จะแสดงปุ่มของแผนกนี้เองเมื่อบันทึก (เปิดฟอร์มใหม่อีกครั้ง) ปิดการใช้งานแผนกหรือเอาติ๊กออกแล้วปุ่มจะหายไป (ใบเก่ายังอยู่ครบ)</small></div>
         <div class="form-actions"><button class="btn" type="submit">${editing ? "บันทึกการแก้ไข" : "เพิ่มแผนก"}</button></div>
       </form>
     </section>`;
