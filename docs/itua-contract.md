@@ -43,7 +43,7 @@ migration: `supabase/migrations/20270105010000_itua_user_access_register.sql` ·
 - `source_request_id` / `source_doc_no`: เตรียมไว้ให้ใบขอสิทธิ์ (ขั้นที่ 4) **รอบนี้เป็น null เสมอ** — trigger ไม่อ่านค่าจากผู้เรียก (ปลอมไม่ได้) ขั้นที่ 4 ต้องเพิ่มกลไกที่พิสูจน์ได้ (แบบ `itas.change_batch` ของ `itrp_itas_part_changes`)
 - การเปลี่ยนสิทธิ์หนึ่งชุดทำให้เกิด log หนึ่งแถวต่อรายการ (โฟลเดอร์/โปรแกรมแต่ละตัว + แถวผู้ใช้เมื่อ `internet` เปลี่ยน) เรียงตาม `id`
 
-## RPC (12)
+## RPC (13)
 ### อ่าน
 | RPC | พารามิเตอร์ | คืน |
 |---|---|---|
@@ -51,6 +51,7 @@ migration: `supabase/migrations/20270105010000_itua_user_access_register.sql` ·
 | `app_itua_get_user(p_id, p_log_limit=200)` | uuid, 1–500 | `{user, folders[{folder_id, code, name, is_active, level, updated_at}], emails[{id, address, kind, status, created_at, updated_at}] (ใช้งานอยู่ก่อน ภายในก่อน), programs[{program_id, code, name, is_active, note, updated_at}], log[{id, entity, entity_id, entity_code, action, reason, actor_employee_no, actor_full_name, old_values, new_values, source_request_id, source_doc_no, created_at}] (ใหม่สุดก่อน), acknowledgements[{id, request_id, acknowledged_by_employee_no, acknowledged_by_full_name, acknowledged_at, snapshot, policy_version}] (≤20 ใหม่สุดก่อน)}` |
 | `app_itua_matrix` | ตัวกรองและ paging เหมือน `list_users` | `{folders[{id, code, name, description, sort}] (เฉพาะที่ใช้งานอยู่), total, rows[{user_id, auth_id, name_th, name_en, department_code, division, status, internet, levels: {รหัสโฟลเดอร์: 'R'|'F'}}]}` · `levels` ไม่มีคีย์ = ไม่มีสิทธิ์ |
 | `app_itua_list_catalog()` | — | `{folders[{id, code, name, description, sort, is_active, grant_count, updated_at}], programs[{id, code, name, sort, is_active, grant_count, updated_at}]}` รวมที่ปิดใช้งาน เรียงตาม `sort` |
+| `app_itua_employee_options()` | — | `{employees[{id, employee_no, full_name, department_code, department_name, is_active, linked_user_id, linked_auth_id}]}` · รายชื่อพนักงานให้ IT เลือกผูกกับผู้ใช้ในทะเบียน (`employee_id` ของ `app_itua_save_user`; `null` = ยกเลิกการผูก) · เฉพาะ itas_admins · เฉพาะพนักงานของโหมดเดียวกับผู้เรียกที่ไม่ถูกลบ (ปิดใช้งานแล้วแสดงเฉพาะที่ยังถูกผูกอยู่) · `linked_*` = แถวทะเบียนที่ผูกอยู่แล้ว (null = ว่าง) · ไม่คืนอีเมล/เบอร์/ตำแหน่ง · เรียงตามรหัสพนักงาน · migration `20270117010000_itua_employee_options.sql` (หน้าเว็บ itua 1.02 ทนกรณียังไม่มีฟังก์ชันนี้: ซ่อนช่องผูกบัญชี) |
 
 ### เขียน (ทุกตัวลง `itua_log` โดย trigger)
 | RPC | พารามิเตอร์ | คืน / กติกา |

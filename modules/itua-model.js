@@ -8,7 +8,7 @@
 
   const YEAR_OFFSET = 543;
   // เลขเวอร์ชันของโมดูล (ป้ายบนการ์ด + มุมขวาล่างทุกหน้า) รูปแบบ <ใหญ่>.<ย่อย 2 หลัก> · กติกาเดียวกับใบสั่งงาน/ใบแจ้งซ่อม/ทะเบียนอุปกรณ์ (ถามเจ้าของก่อนเปลี่ยนทุกครั้ง)
-  const MODULE_VERSION = "1.01";
+  const MODULE_VERSION = "1.02";
   const VERSION_DATE = "2026-12-01";
   // ธง "กำลังพัฒนา" (จุดเดียว): true = การ์ดมีป้าย "กำลังพัฒนา" และทุกหน้าของโมดูลมีแถบข้อความว่ายังไม่เปิดใช้งานจริง · ถอดเมื่อเจ้าของสั่ง
   const IN_DEVELOPMENT = true;
@@ -113,12 +113,15 @@
   const sortedUnique = (values) => [...new Set(values.map(textOf).filter(Boolean))].sort((a, b) => a.localeCompare(b, "th"));
   const departmentOptions = (rows) => sortedUnique((Array.isArray(rows) ? rows : []).map((row) => row.department_code));
   // กรองฝั่งเบราว์เซอร์จากรายการที่โหลดมาทั้งหมด (ผู้ใช้ไม่กี่สิบคน) · ค้นไม่สนตัวพิมพ์ใหญ่เล็ก ใน Auth. Name / ชื่อ / แผนก / อีเมลภายใน (รายการนี้ไม่มีอีเมลอื่น ๆ)
-  function filterUsers(rows, { query = "", department = "", division = "", status = "" } = {}) {
+  // link = "unlinked" (ยังไม่ผูกบัญชีพนักงาน) | "linked" (ผูกแล้ว) · ใช้ได้เมื่อส่ง linkedIds (Set ของ id ผู้ใช้ที่ผูกแล้ว จาก linkedUserIds) เท่านั้น ไม่ส่ง = ไม่กรองตามการผูก
+  function filterUsers(rows, { query = "", department = "", division = "", status = "", link = "", linkedIds = null } = {}) {
     const needle = textOf(query).toLowerCase();
     return (Array.isArray(rows) ? rows : []).filter((row) => {
       if (department && textOf(row.department_code) !== department) return false;
       if (division && row.division !== division) return false;
       if (status && row.status !== status) return false;
+      if (linkedIds instanceof Set && link === "unlinked" && linkedIds.has(row.id)) return false;
+      if (linkedIds instanceof Set && link === "linked" && !linkedIds.has(row.id)) return false;
       if (!needle) return true;
       return [row.auth_id, row.name_th, row.name_en, row.department_code, row.internal_email].some((value) => String(value ?? "").toLowerCase().includes(needle));
     });
@@ -183,6 +186,7 @@
         else if (!dateInRange(iso)) add(field.key, `${field.label} ต้องอยู่ระหว่างปี ค.ศ. 1990–2100`);
       }
     }
+    if (Object.hasOwn(values, "employee_id") && textOf(values.employee_id) && !isUuid(textOf(values.employee_id))) add("employee_id", "บัญชีพนักงานที่เลือกไม่ถูกต้อง กรุณาเลือกใหม่");
     return errors;
   }
   const sameStored = (stored, next) => (stored ?? null) === (next ?? null);
@@ -193,6 +197,11 @@
       const next = normalizeUserValue(field, values[field.key]);
       if (original ? !sameStored(normalizeUserValue(field, field.type === "date" ? dateInputText(original[field.key]) : original[field.key]), next) : next !== null) data[field.key] = next;
     }
+    // บัญชีพนักงานที่ผูก (employee_id): ส่งเฉพาะเมื่อฟอร์มมีช่องนี้ (values มีคีย์ employee_id) และค่าเปลี่ยนจริง · ว่าง = ยกเลิกการผูก (null)
+    if (original && Object.hasOwn(values, "employee_id")) {
+      const next = textOf(values.employee_id) || null;
+      if ((original.employee_id ?? null) !== next) data.employee_id = next;
+    }
     if (!original) return { p_id: userId, p_data: data, p_reason: null, p_expected_updated_at: null };
     return { p_id: original.id, p_data: data, p_reason: textOf(reason) || null, p_expected_updated_at: original.updated_at };
   }
@@ -200,6 +209,65 @@
   // บันทึกซ้ำด้วย id เดิมหลังเน็ตหลุด: ครั้งแรกสำเร็จไปแล้ว → "ผู้ใช้นี้มีอยู่แล้ว…" ให้หน้าเว็บโหลดแถวมาต่อ
   const isAlreadyExists = (error) => String(error?.code ?? "") === "23514" && /มีอยู่แล้ว/.test(String(error?.message ?? ""));
   const reasonProblem = (reason, label = "เหตุผล") => (textOf(reason) ? (charCount(reason) > 1000 ? `${label}ยาวเกิน 1,000 ตัวอักษร` : "") : `กรุณาระบุ${label} (บันทึกสำหรับ ISO)`);
+
+  /* ---------- ผูกบัญชีพนักงาน (itua_users.employee_id) ---------- */
+  // รายชื่อพนักงานมาจาก app_itua_employee_options: [{id, employee_no, full_name, department_code, department_name, is_active, linked_user_id, linked_auth_id}]
+  // ไม่มีรายชื่อ (RPC ยังไม่มีบนฐานข้อมูล/โหลดไม่สำเร็จ) = ส่ง employees เป็น null: หน้าเว็บซ่อนช่องผูกและป้ายทั้งหมด ส่วนที่เหลือใช้ได้ปกติ
+  const THAI_TITLE = /^(นางสาว|น\.ส\.|นส\.|นาง|นาย|คุณ|ด\.ช\.|ด\.ญ\.|ดช\.|ดญ\.)/;
+  const EN_TITLE = /^(mister|miss|mrs|mr|ms)(?=[\s.])\.?/;
+  // กุญแจเทียบชื่อ: ตัวพิมพ์เล็ก ตัดคำนำหน้า (นาย/นาง/นางสาว/คุณ/Mr/Mrs/Ms) แล้วตัดช่องว่าง จุด ขีด ออกทั้งหมด · ว่าง = ไม่ใช้เทียบ
+  function nameKey(text) {
+    let value = textOf(text).normalize("NFC").toLowerCase();
+    value = value.replace(EN_TITLE, "").trim().replace(THAI_TITLE, "");
+    return value.replace(/[\s.,\-​]+/g, "");
+  }
+  const employeeLabel = (employee) => [textOf(employee?.employee_no), textOf(employee?.full_name)].filter(Boolean).join(" ");
+  const employeeDetailText = (employee) => [employeeLabel(employee), textOf(employee?.department_name || employee?.department_code)].filter(Boolean).join(" · ");
+  // แนะนำพนักงานให้ผู้ใช้ที่ยังไม่ผูก: ชื่อไทยหรือชื่ออังกฤษของทะเบียน (ตัดคำนำหน้า/ช่องว่าง) ตรงกับชื่อ-นามสกุลของพนักงานที่ยังใช้งานและยังไม่ถูกผูกกับแถวใด
+  // เพียงคนเดียวเท่านั้น (ตรงหลายคน/ไม่ตรงเลย = ไม่แนะนำ) · แนะนำเฉย ๆ ไม่เลือกให้เอง
+  function suggestEmployee(user, employees) {
+    const keys = new Set([user?.name_th, user?.name_en].map(nameKey).filter(Boolean));
+    if (!keys.size || !Array.isArray(employees)) return null;
+    const matches = employees.filter((employee) => employee.is_active !== false && !employee.linked_user_id && keys.has(nameKey(employee.full_name)));
+    return matches.length === 1 ? matches[0] : null;
+  }
+  // ตัวเลือกในรายการเลือกพนักงาน: กรองตามคำค้น (รหัส/ชื่อ/แผนก) แต่แถวที่เลือกอยู่แสดงเสมอ · คนที่ผูกกับแถวอื่นแล้ว = disabled + หมายเหตุว่าผูกกับใคร
+  // keepId = employee_id เดิมของแถว: ถ้าไม่อยู่ในรายชื่อ (พนักงานถูกลบ/คนละโหมด) ต้องมีตัวเลือกถือค่าเดิมไว้เสมอ ไม่งั้นรายการจะขึ้น "ยังไม่ผูก" แล้วการแก้ช่องอื่นจะล้างการผูกเงียบ ๆ
+  function employeeChoices({ employees, userId = "", selectedId = "", query = "", keepId = "" } = {}) {
+    const needle = textOf(query).toLowerCase();
+    const needleKey = nameKey(query);
+    const rows = (Array.isArray(employees) ? employees : []).filter((employee) => employee.id === selectedId || !needle
+      || [employee.employee_no, employee.full_name, employee.department_code, employee.department_name].some((value) => String(value ?? "").toLowerCase().includes(needle))
+      || (needleKey && nameKey(employee.full_name).includes(needleKey)));
+    const known = (Array.isArray(employees) ? employees : []).some((employee) => employee.id === keepId);
+    const kept = keepId && !known ? [{ value: keepId, label: "บัญชีที่ไม่อยู่ในรายชื่อ (คงค่าเดิม)", disabled: false, takenBy: "" }] : [];
+    return kept.concat(rows.map((employee) => {
+      const takenBy = employee.linked_user_id && employee.linked_user_id !== userId ? textOf(employee.linked_auth_id) || "ผู้ใช้อื่น" : "";
+      const notes = [textOf(employee.department_code), employee.is_active === false ? "ปิดใช้งาน" : "", takenBy ? `ผูกกับ ${takenBy} แล้ว` : ""].filter(Boolean);
+      return { value: employee.id, label: `${employeeLabel(employee)}${notes.length ? ` (${notes.join(" · ")})` : ""}`, disabled: Boolean(takenBy), takenBy };
+    }));
+  }
+  // ผู้ใช้ที่ผูกแล้วทั้งหมด (id ของแถวทะเบียน) จากรายชื่อพนักงาน · ใช้กรอง/ติดป้าย "ยังไม่ผูกบัญชี" ในตารางรวม (list_users ไม่ส่ง employee_id) · ไม่มีรายชื่อ = null
+  function linkedUserIds(employees) {
+    if (!Array.isArray(employees)) return null;
+    return new Set(employees.map((employee) => employee.linked_user_id).filter(Boolean));
+  }
+  // ข้อมูลแสดงในตารางรวม: { state: "linked", employee } | { state: "unlinked" } · ไม่มีรายชื่อ = null (ไม่แสดงอะไร)
+  function rowLink(row, employees) {
+    if (!Array.isArray(employees)) return null;
+    const employee = employees.find((item) => item.linked_user_id === row?.id);
+    return employee ? { state: "linked", employee } : { state: "unlinked" };
+  }
+  // ข้อมูลแสดงในหน้าต่อคน (ใช้ employee_id จริงของแถวเป็นตัวตัดสินว่าผูกหรือไม่ รายชื่อใช้หาชื่อ) · state: unlinked | linked (พบชื่อ) | linked-unknown (ผูกแล้วแต่ไม่พบในรายชื่อ)
+  function userLink(user, employees) {
+    if (!user?.employee_id) return { state: "unlinked" };
+    const employee = Array.isArray(employees) ? employees.find((item) => item.id === user.employee_id) : null;
+    return employee ? { state: "linked", employee } : { state: "linked-unknown" };
+  }
+  // พจนานุกรม id พนักงาน -> ป้ายชื่อ ไว้แปลงประวัติ · ไม่มีรายชื่อ = null (ประวัติแสดงแค่ "เปลี่ยนแปลง" แบบเดิม)
+  function employeeNames(employees) {
+    return Array.isArray(employees) ? Object.fromEntries(employees.map((employee) => [employee.id, employeeLabel(employee)])) : null;
+  }
 
   /* ---------- สถานะ (ใช้งาน/ลาออก) ---------- */
   // สิทธิ์ที่ผู้ใช้ยังถืออยู่ (จากข้อมูลที่โหลดมาแล้ว) ไว้เตือนก่อนเปลี่ยนเป็นลาออก · ระบบไม่ถอดสิทธิ์ให้เอง
@@ -347,6 +415,12 @@
   }
   const ACTION_LABELS = Object.freeze({ created: "เพิ่ม", updated: "แก้ไข", deleted: "ถอน" });
   // names = { folders: { รหัส: ชื่อ }, programs: { รหัส: ชื่อ } } ใช้แปลงรหัสในประวัติเป็นชื่อที่อ่านง่าย (ไม่พบ = ใช้รหัส)
+  // พนักงานที่ผูก: มีรายชื่อ (names.employees) = แสดง รหัส ชื่อ ก่อน → หลัง · ไม่พบในรายชื่อ = "บัญชีพนักงานที่ไม่อยู่ในรายชื่อ" · ไม่มีรายชื่อ = "เปลี่ยนแปลง" เฉย ๆ
+  function employeeLogLine(label, from, to, employeeNames) {
+    if (!employeeNames) return `${label}: เปลี่ยนแปลง`;
+    const text = (id) => (!id ? "—" : employeeNames[id] || "บัญชีพนักงานที่ไม่อยู่ในรายชื่อ");
+    return `${label}: ${text(from)} → ${text(to)}`;
+  }
   function logLines(entry, names = {}) {
     const oldV = entry?.old_values ?? {};
     const newV = entry?.new_values ?? {};
@@ -355,7 +429,7 @@
       case "user":
         if (entry.action === "created") return ["เพิ่มผู้ใช้เข้าทะเบียน"];
         return LOG_USER_FIELDS.filter(([key]) => (oldV[key] ?? null) !== (newV[key] ?? null))
-          .map(([key, label]) => (key === "employee_id" ? `${label}: เปลี่ยนแปลง` : `${label}: ${logValue(key, oldV[key])} → ${logValue(key, newV[key])}`));
+          .map(([key, label]) => (key === "employee_id" ? employeeLogLine(label, oldV[key], newV[key], names.employees) : `${label}: ${logValue(key, oldV[key])} → ${logValue(key, newV[key])}`));
       case "folder_grant": {
         const name = names.folders?.[code] || code || "โฟลเดอร์";
         if (entry.action === "created") return [`เพิ่มสิทธิ์โฟลเดอร์ ${name} ระดับ ${newV.level}`];
@@ -391,8 +465,9 @@
 
   /* ---------- พิมพ์ A4 แนวนอน + ส่งออก CSV ---------- */
   // ไม่มีช่องลับในตารางของโมดูลนี้เลย · ใบพิมพ์/CSV ใช้เฉพาะข้อมูลทะเบียนสิทธิ์ที่แสดงบนหน้าจอ
-  function printFilterItems({ query = "", department = "", division = "", status = "" } = {}) {
+  function printFilterItems({ query = "", department = "", division = "", status = "", link = "" } = {}) {
     const items = [["แผนก", department || "ทุกแผนก"], ["ฝ่าย", division ? divisionLabel(division) : "ทุกฝ่าย"], ["สถานะ", status ? statusLabel(status) : "ทุกสถานะ"]];
+    if (link === "unlinked" || link === "linked") items.push(["บัญชีพนักงาน", link === "unlinked" ? "ยังไม่ผูก" : "ผูกแล้ว"]);
     if (textOf(query)) items.push(["ค้นหา", textOf(query)]);
     return items;
   }
@@ -481,6 +556,7 @@
     divisionLabel, statusLabel, statusTone, emailKindLabel,
     formatDate, formatDateTime, parseDateInput, dateInputText, isRealDate, dateTimeText,
     userName, userSubName, departmentOptions, filterUsers, countText, folderSummaryText, levelCounts, levelOf,
+    nameKey, employeeLabel, employeeDetailText, suggestEmployee, employeeChoices, linkedUserIds, rowLink, userLink, employeeNames,
     emptyUserValues, userValuesFromUser, normalizeUserValue, validateUser, buildUserPayload, payloadIsEmpty, isAlreadyExists, reasonProblem,
     holdingsOf, hasHoldings, holdingsText,
     grantFormModel, folderOptions, canAddProgram, canAddInternet, currentGrantState, buildGrantChanges, validateGrants, grantParams,

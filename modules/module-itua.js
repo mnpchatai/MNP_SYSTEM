@@ -10,6 +10,8 @@
 //   ใช้ผลตรวจสิทธิ์ของ window.MNP_ITAS (app_itas_my_access ตัวเดียวกัน เก็บผลชุดเดียว ไม่ยิง RPC ซ้ำ) · ไม่มี MNP_ITAS = ถือว่าไม่มีสิทธิ์
 // ข้อมูลล้วนอยู่ที่ itua-model.js · HTML อยู่ที่ itua-pages.js · ไฟล์นี้ดูแลเฉพาะการเรียก RPC และผูกเหตุการณ์
 // โมดูลนี้ไม่มีช่องลับ (รหัสผ่าน/License) และไม่เก็บอะไรลงเครื่อง (ไม่มี localStorage / ร่างอัตโนมัติ)
+// ผูกบัญชีพนักงาน (1.02): ฟอร์มแก้ไขมีช่องเลือกพนักงาน (employee_id) + แนะนำคนที่ชื่อตรง · ตารางรวมติดป้าย "ยังไม่ผูกบัญชี" + ตัวกรอง · หน้าต่อคนแสดงบัญชีที่ผูก
+//   รายชื่อมาจาก app_itua_employee_options (migration 20270117010000) · ยังไม่มีฟังก์ชันนี้บนฐานข้อมูล/โหลดไม่ได้ = ซ่อนทุกอย่างข้างบนเงียบ ๆ หน้าเดิมใช้ได้ปกติ
 // ไฟล์นี้โหลดก่อน app.js (ดู index.html) เรียก helper ของ app.js (state, sb, app, shell, bindShell, loadingShell, renderNotFound, showToast, confirmDialog,
 // setFormBusy, setButtonBusy, renderRoute, go) ได้เพราะถูกเรียกหลัง app.js โหลดเสร็จ
 (function registerItuaModule() {
@@ -68,7 +70,7 @@
 
   // route = ผลของ model.readRoute · list/matrix/catalog/detail/catalog = ข้อมูลที่โหลดล่าสุดของแต่ละหน้า
   function resetUi() {
-    ui = { context: contextKey(), route: null, filters: { query: "", department: "", division: "", status: "" }, list: null, matrix: null, catalog: null, detail: null, form: null, isTest: false };
+    ui = { context: contextKey(), route: null, filters: { query: "", department: "", division: "", status: "", link: "" }, list: null, matrix: null, catalog: null, detail: null, employees: null, form: null, isTest: false };
   }
   const stale = (version) => version !== pageVersion || location.hash !== pageHash;
 
@@ -121,10 +123,23 @@
   }
 
   /* ---------- โหลดข้อมูล / วาดเนื้อหา ---------- */
+  // รายชื่อพนักงานสำหรับผูกบัญชี (app_itua_employee_options): โหลดไม่ได้ (ฐานข้อมูลยังไม่มีฟังก์ชันนี้ หรือล้มชั่วคราว) ต้องไม่ทำให้หน้าพัง
+  // คืน null = ซ่อนทุกอย่างที่เกี่ยวกับการผูกบัญชี (ช่องในฟอร์ม ป้ายในตาราง ตัวกรอง) หน้าเดิมใช้ได้ปกติ · ไม่ใช่ "ยังไม่มีฟังก์ชัน" = ส่งเข้า log เหมือน error อื่น
+  async function loadEmployeeOptions() {
+    try {
+      const data = await rpc("app_itua_employee_options");
+      return Array.isArray(data?.employees) ? data.employees : null;
+    } catch (error) {
+      if (model.describeError(error).kind !== "missing") failure(error);
+      return null;
+    }
+  }
   async function loadRouteData(route) {
+    ui.employees = null;
     if (route.view === "list") {
-      const data = await rpc("app_itua_list_users", { p_limit: model.MAX_LISTED, p_offset: 0 });
+      const [data, employees] = await Promise.all([rpc("app_itua_list_users", { p_limit: model.MAX_LISTED, p_offset: 0 }), loadEmployeeOptions()]);
       ui.list = { rows: Array.isArray(data?.items) ? data.items : [], total: Number.isFinite(data?.total) ? data.total : 0 };
+      ui.employees = employees;
     } else if (route.view === "matrix") {
       const data = await rpc("app_itua_matrix", { p_limit: model.MAX_LISTED, p_offset: 0 });
       ui.matrix = { rows: Array.isArray(data?.rows) ? data.rows : [], folders: Array.isArray(data?.folders) ? data.folders : [], total: Number.isFinite(data?.total) ? data.total : 0 };
@@ -132,27 +147,32 @@
       ui.catalog = await rpc("app_itua_list_catalog");
     } else {
       // หน้าต่อคน: ข้อมูลคน + รายการโฟลเดอร์/โปรแกรม (ใช้แปลงรหัสในประวัติเป็นชื่อ และเป็นตัวเลือกในฟอร์มสิทธิ์)
-      const [detail, catalog] = await Promise.all([rpc("app_itua_get_user", { p_id: route.id, p_log_limit: LOG_LIMIT }), rpc("app_itua_list_catalog")]);
+      const [detail, catalog, employees] = await Promise.all([rpc("app_itua_get_user", { p_id: route.id, p_log_limit: LOG_LIMIT }), rpc("app_itua_list_catalog"), loadEmployeeOptions()]);
       if (!detail?.user) throw Object.assign(new Error("ไม่พบผู้ใช้นี้"), { message: "ไม่พบผู้ใช้นี้" });
       ui.detail = detail;
       ui.catalog = catalog;
+      ui.employees = employees;
     }
   }
   const catalogNames = () => ({
     folders: Object.fromEntries((ui.catalog?.folders ?? []).map((item) => [item.code, item.name])),
     programs: Object.fromEntries((ui.catalog?.programs ?? []).map((item) => [item.code, item.name])),
+    employees: model.employeeNames(ui.employees),
   });
+  // ตัวกรองที่ใช้จริง: ตัวกรอง "การผูกบัญชีพนักงาน" ใช้เฉพาะหน้ารายการที่โหลดรายชื่อพนักงานได้ (หน้าอื่น/โหลดไม่ได้ = ไม่กรองและไม่ขึ้นในใบพิมพ์)
+  const linkFilterOn = () => ui.route?.view === "list" && Array.isArray(ui.employees);
+  const effectiveFilters = () => ({ ...ui.filters, link: linkFilterOn() ? ui.filters.link : "", linkedIds: linkFilterOn() ? model.linkedUserIds(ui.employees) : null });
   // แถวตามตัวกรอง (รายการ/เมทริกซ์ใช้ตัวกรองชุดเดียวกัน ค้างไว้ตอนย้อนกลับจากหน้าต่อคน)
-  const filteredRows = () => (ui.route?.view === "matrix" ? model.filterUsers(ui.matrix?.rows ?? [], ui.filters) : model.filterUsers(ui.list?.rows ?? [], ui.filters));
+  const filteredRows = () => (ui.route?.view === "matrix" ? model.filterUsers(ui.matrix?.rows ?? [], effectiveFilters()) : model.filterUsers(ui.list?.rows ?? [], effectiveFilters()));
   const sourceRows = () => (ui.route?.view === "matrix" ? ui.matrix?.rows ?? [] : ui.list?.rows ?? []);
   const totalCount = () => (ui.route?.view === "matrix" ? ui.matrix?.total : ui.list?.total) ?? sourceRows().length;
   const truncatedNotice = () => (totalCount() > sourceRows().length ? `มี ${totalCount()} คน แต่โหลดมาแสดงได้ ${sourceRows().length} คนแรก` : "");
   function tableHtml(rows) {
-    return ui.route?.view === "matrix" ? pages.matrixTable({ rows, folders: ui.matrix?.folders ?? [] }) : pages.userTable(rows);
+    return ui.route?.view === "matrix" ? pages.matrixTable({ rows, folders: ui.matrix?.folders ?? [] }) : pages.userTable(rows, { employees: ui.employees });
   }
   function listBodyHtml(route) {
     const rows = filteredRows();
-    const toolbar = pages.toolbar({ filters: ui.filters, departments: model.departmentOptions(sourceRows()), canAdd: route.view === "list", hasRows: rows.length > 0 });
+    const toolbar = pages.toolbar({ filters: ui.filters, departments: model.departmentOptions(sourceRows()), canAdd: route.view === "list", hasRows: rows.length > 0, linkFilter: linkFilterOn() });
     return pages.listPanel({
       title: route.view === "matrix" ? "เมทริกซ์สิทธิ์ผู้ใช้ × โฟลเดอร์" : "ผู้ใช้ในทะเบียน",
       toolbarHtml: toolbar,
@@ -162,7 +182,7 @@
   }
   function bodyHtml(route) {
     if (route.view === "catalog") return pages.catalogPage({ catalog: ui.catalog });
-    if (route.view === "user") return pages.userBody({ detail: ui.detail, historyHtml: pages.historySection(model.logView(ui.detail, catalogNames()), { limit: LOG_LIMIT }) });
+    if (route.view === "user") return pages.userBody({ detail: ui.detail, employees: ui.employees, historyHtml: pages.historySection(model.logView(ui.detail, catalogNames()), { limit: LOG_LIMIT }) });
     return listBodyHtml(route);
   }
   // โหลดข้อมูลของหน้านี้ใหม่แล้ววาดเฉพาะเนื้อหา (ช่องฟอร์มอยู่นอกส่วนนี้ จึงไม่ถูกลบ) · ใช้หลังบันทึกสำเร็จ
@@ -219,6 +239,9 @@
     "itua-form-back": () => (ui?.form?.submitting ? undefined : closeForm()),
     "itua-form-cancel": () => (ui?.form?.submitting ? undefined : closeForm()),
     "itua-edit-user": () => openUserForm("edit"),
+    "itua-link-employee": () => openUserForm("edit", { focusPicker: true }),
+    "itua-emp-clear": () => chooseEmployee(""),
+    "itua-emp-suggest-apply": (button) => chooseEmployee(button.dataset.ituaEmpId ?? ""),
     "itua-change-status": () => openStatusForm(),
     "itua-edit-grants": () => openGrantsForm(),
     "itua-add-email": () => openEmailAddForm(),
@@ -242,9 +265,11 @@
   }
   function onInput(event) {
     if (event.target.id === "itua-search") { ui.filters.query = event.target.value; updateTable(); }
+    else if (event.target.id === "itua-emp-search") renderEmployeeSelect({ query: event.target.value });
   }
   function onChange(event) {
     const id = event.target.id;
+    if (id === "itua-link") { ui.filters.link = event.target.value; updateTable(); return; }
     if (id === "itua-dept") { ui.filters.department = event.target.value; updateTable(); }
     else if (id === "itua-division") { ui.filters.division = event.target.value; updateTable(); }
     else if (id === "itua-status") { ui.filters.status = event.target.value; updateTable(); }
@@ -358,14 +383,40 @@
   }
 
   /* ---------- แก้ไขข้อมูลหลัก / เพิ่มผู้ใช้ ---------- */
-  async function openUserForm(mode) {
+  async function openUserForm(mode, { focusPicker = false } = {}) {
     if (!(await confirmDiscard())) return;
     const user = mode === "edit" ? ui.detail?.user : null;
     if (mode === "edit" && !user) return;
     const values = mode === "edit" ? model.userValuesFromUser(user) : model.emptyUserValues();
-    mountForm(pages.userForm({ mode, values, user }), { formId: "itua-user-form", context: { mode, original: user, draftId: mode === "add" ? newUuid() : null }, reopen: () => openUserForm(mode) });
+    // ช่องผูกบัญชีพนักงาน: เฉพาะฟอร์มแก้ไข และเฉพาะเมื่อโหลดรายชื่อพนักงานได้ (ไม่มี = ไม่มีช่องนี้ ฟอร์มทำงานแบบเดิม)
+    const picker = mode === "edit" && Array.isArray(ui.employees)
+      ? { employees: ui.employees, userId: user.id, selectedId: user.employee_id ?? "", suggestion: user.employee_id ? null : model.suggestEmployee(user, ui.employees) }
+      : null;
+    mountForm(pages.userForm({ mode, values, user, picker }), { formId: "itua-user-form", context: { mode, original: user, draftId: mode === "add" ? newUuid() : null, picker }, reopen: () => openUserForm(mode, { focusPicker }) });
+    if (focusPicker && picker) {
+      byId("itua-emp-search")?.scrollIntoView?.({ block: "center" });
+      byId("itua-emp-search")?.focus?.();
+    }
   }
-  const readUserValues = (form) => Object.fromEntries(model.USER_FIELDS.map((field) => [field.key, readText(form, field.key)]));
+  // วาดตัวเลือกในรายการพนักงานใหม่ตามคำค้น (คงตัวที่เลือกอยู่ไว้เสมอ) · ใช้ตอนพิมพ์ค้นหา/กดเลือกคนที่แนะนำ/กดยกเลิกการผูก
+  function renderEmployeeSelect({ query = "", selectedId = null } = {}) {
+    const picker = ui?.form?.context?.picker;
+    const select = formEl()?.elements?.employee_id;
+    if (!picker || !select) return;
+    const selected = selectedId ?? String(select.value ?? "");
+    select.innerHTML = pages.employeeOptionsHtml(model.employeeChoices({ employees: ui.employees, userId: picker.userId, selectedId: selected, query, keepId: picker.selectedId }), selected);
+    select.value = selected;
+  }
+  function chooseEmployee(id) {
+    const search = byId("itua-emp-search");
+    if (search) search.value = "";
+    renderEmployeeSelect({ query: "", selectedId: id });
+  }
+  const readUserValues = (form) => {
+    const values = Object.fromEntries(model.USER_FIELDS.map((field) => [field.key, readText(form, field.key)]));
+    if (form.elements?.employee_id) values.employee_id = readText(form, "employee_id"); // มีเฉพาะเมื่อฟอร์มมีช่องผูกบัญชี (ไม่มี = ไม่ส่ง employee_id ไม่เผลอยกเลิกการผูก)
+    return values;
+  };
   async function submitUser(form) {
     const state0 = beginSubmit(form);
     if (!state0) return;
@@ -576,7 +627,7 @@
     printSheet(pages.printSheet({
       title: matrix ? "เมทริกซ์สิทธิ์ผู้ใช้ × โฟลเดอร์" : TITLE,
       view: matrix ? model.matrixPrint({ rows, folders: ui.matrix?.folders ?? [] }) : model.listPrint(rows),
-      filters: model.printFilterItems(ui.filters),
+      filters: model.printFilterItems(effectiveFilters()),
       countText: `${rows.length} คน`,
       printedAt: model.dateTimeText(new Date()),
       isTest: ui.isTest,
