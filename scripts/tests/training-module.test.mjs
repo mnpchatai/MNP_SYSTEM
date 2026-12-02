@@ -151,6 +151,14 @@ test("the module registers a standalone sidebar entry for every signed-in employ
   assert.equal(typeof entry.pages.training, "function");
 });
 
+test("clearing an answer empties the fields instead of resetting to the answer the form was drawn with", () => {
+  const source = read("modules/module-training.js");
+  assert.ok(!source.includes("form.reset()"));
+  assert.ok(source.includes('field.value = ""'));
+  assert.ok(source.includes("box.checked = false"));
+  assert.ok(!source.includes("window.confirm("), "uses the shared confirmDialog");
+});
+
 test("lab-only accounts and the ID department see the training menu", () => {
   const labOnly = require("../../modules/lab-only-access.js");
   const dept = require("../../modules/department-access.js");
