@@ -206,6 +206,47 @@
     return { perFile: input?.dataset?.attachmentLimit === ATTACHMENT_LIMIT_PER_FILE };
   }
 
+  // ---- แนบหลายครั้งแบบสะสม (ช่องที่ใส่ data-attachment-accumulate) ----
+  // ปัญหาเดิม: ช่อง <input type="file" multiple> ของเบราว์เซอร์ "แทนที่" ชุดไฟล์ทุกครั้งที่เลือกใหม่ (เลือกรูปที่ 2 แล้วรูปที่ 1 หาย)
+  // ช่องที่ใส่ data-attachment-accumulate จึงต่อไฟล์ใหม่ท้ายชุดเดิม ไม่ใส่ซ้ำ (ชื่อ+ขนาด+วันแก้ไขเดียวกัน) และไม่เกิน MAX_BATCH_FILES
+  // ไม่ใส่ attribute นี้ = ทำงานเหมือนเดิมทุกอย่าง (หน้าของโมดูลอื่นไม่เปลี่ยน)
+  const ATTACHMENT_ACCUMULATE_ATTRIBUTE = "data-attachment-accumulate";
+  const FILES_CHANGED_EVENT = "mnp:files-changed"; // ชื่อเดียวกับที่ removeSelectedFile ยิง (ปุ่มอัปโหลดใน app.js ฟังชื่อนี้)
+
+  // กุญแจระบุไฟล์ที่เลือกซ้ำ: ใช้ไฟล์ "ต้นฉบับ" ที่ผู้ใช้เลือก (ไฟล์ที่ระบบแปลงเป็น JPG แล้วชื่อ/ขนาดเปลี่ยน แต่กุญแจยังเป็นของต้นฉบับ)
+  function fileKey(file) {
+    return `${file?.name ?? ""}|${file?.size ?? 0}|${file?.lastModified ?? 0}`;
+  }
+
+  // รวมไฟล์ที่เลือกใหม่ (incoming) เข้ากับชุดเดิม (entries = [{ key, file }]) · คืนชุดใหม่ + รายการที่เพิ่ม + จำนวนซ้ำ + จำนวนที่เกินเพดานแล้วถูกตัด
+  // ไม่แก้ entries เดิม (ผู้เรียกเอาชุดใหม่ไปใช้เอง) ไฟล์ที่ซ้ำกันเองภายในการเลือกครั้งเดียวก็นับเป็นซ้ำ
+  function mergeSelection(entries, incoming, maxFiles = MAX_BATCH_FILES) {
+    const keys = new Set(entries.map((entry) => entry.key));
+    const next = entries.slice();
+    const added = [];
+    let duplicates = 0;
+    let dropped = 0;
+    for (const file of Array.from(incoming ?? [])) {
+      const key = fileKey(file);
+      if (keys.has(key)) { duplicates += 1; continue; }
+      if (next.length >= maxFiles) { dropped += 1; continue; }
+      keys.add(key);
+      const entry = { key, file };
+      next.push(entry);
+      added.push(entry);
+    }
+    return { entries: next, added, duplicates, dropped };
+  }
+
+  // ข้อความสรุปของช่องแบบสะสม: "เลือก N/10 ไฟล์ · รวม X MB" (นับเทียบเพดานจำนวนไฟล์ให้ผู้ใช้เห็นว่าเหลือที่อีกเท่าไร)
+  function describeAccumulated(files, options = {}) {
+    const total = files.reduce((sum, file) => sum + (file?.size ?? 0), 0);
+    const sizeText = (total / 1048576).toFixed(1);
+    return options.perFile
+      ? `เลือก ${files.length}/${MAX_BATCH_FILES} ไฟล์ · รวม ${sizeText} MB`
+      : `เลือก ${files.length}/${MAX_BATCH_FILES} ไฟล์ · รวม ${sizeText} จาก ${MAX_BATCH_BYTES / 1048576} MB`;
+  }
+
   // ---- ส่วนที่ต้องใช้เบราว์เซอร์ ----
 
   const ownScript = typeof document !== "undefined" ? document.currentScript : null;
@@ -442,6 +483,25 @@
     node.hidden = !text;
   }
 
+  // สถานะของช่องแบบสะสม: entries = [{ key, file }] ตามลำดับเดียวกับ input.files · pending = จำนวนชุดที่ยังเตรียมไม่เสร็จ · queue = คิวเตรียมไฟล์ทีละชุด
+  const accumulatedInputs = new WeakMap();
+  function accumulationOf(input) {
+    let state = accumulatedInputs.get(input);
+    if (!state) {
+      state = { entries: [], pending: 0, queue: Promise.resolve() };
+      accumulatedInputs.set(input, state);
+    }
+    return state;
+  }
+  const isAccumulating = (input) => Boolean(input?.multiple && input.hasAttribute?.(ATTACHMENT_ACCUMULATE_ATTRIBUTE));
+
+  // เขียนชุดไฟล์กลับลง input.files (เบราว์เซอร์แทนที่ชุดทุกครั้งที่เลือกใหม่ เราจึงเขียนชุดสะสมคืนเอง)
+  function writeInputFiles(input, files) {
+    const transfer = new DataTransfer();
+    files.forEach((file) => transfer.items.add(file));
+    input.files = transfer.files;
+  }
+
   // ลบไฟล์หนึ่งไฟล์ (ตามลำดับใน input.files) ออกจากชุดที่เลือก — ใช้กับปุ่ม × ในตัวอย่าง (modules/attachment-preview.js)
   // เขียนชุดที่เหลือกลับลง input.files (ไฟล์ที่ผู้ใช้ลบจึงไม่ถูกส่งจริง ไม่ใช่แค่หายจากหน้าจอ) และปรับข้อความสรุปใต้ช่อง
   // คืนไฟล์ที่เหลือ ไม่เรียก onSelection: ตัวอย่างลบกระเบื้องของไฟล์นั้นเอง ไม่ต้องวาดทั้งชุดใหม่ (ไม่ถอดรหัสรูปซ้ำ)
@@ -453,8 +513,15 @@
     const transfer = new DataTransfer();
     files.forEach((file) => transfer.items.add(file));
     input.files = transfer.files;
-    input.setCustomValidity("");
-    if (files.length && input.multiple) showStatus(input, "done", describeBatch(files, files, limitOptionsOf(input)));
+    // ช่องแบบสะสม: ชุดที่จำไว้ต้องตามลำดับเดียวกับ input.files เสมอ (ไม่งั้นไฟล์ที่ลบแล้วจะกลับมาตอนเลือกครั้งถัดไป)
+    const accumulated = accumulatedInputs.get(input);
+    if (accumulated) {
+      if (accumulated.entries.length === files.length + 1) accumulated.entries.splice(index, 1);
+      else accumulated.entries = [];
+    }
+    // ยังเตรียมไฟล์ค้างอยู่ (ช่องแบบสะสม) ให้ตัวเตรียมไฟล์เป็นคนปลดล็อกการส่งฟอร์มเอง
+    if (!accumulated || accumulated.pending === 0) input.setCustomValidity("");
+    if (files.length && input.multiple) showStatus(input, "done", accumulated ? describeAccumulated(files, limitOptionsOf(input)) : describeBatch(files, files, limitOptionsOf(input)));
     else showStatus(input, "idle", "");
     // ไม่ยิง change (จะเตรียมรูปและวาดตัวอย่างใหม่ทั้งชุด) แต่บอกผู้ฟังว่าชุดไฟล์เปลี่ยน เช่น ปุ่มอัปโหลดใน app.js
     input.dispatchEvent(new Event("mnp:files-changed", { bubbles: true }));
@@ -468,10 +535,77 @@
     // onSelection(input, files): ไฟล์ที่เตรียมแล้วและจะถูกส่งจริง ([] = ไม่มีไฟล์/เลือกใหม่/ผิดพลาด) ใช้แสดงตัวอย่างก่อนอัปโหลด
     const onSelection = options.onSelection ?? (() => {});
     const latest = new WeakMap();
+
+    // ช่องแบบสะสม (data-attachment-accumulate): ไฟล์ที่เลือกครั้งใหม่ต่อท้ายชุดเดิม ไม่แทนที่ (ดู mergeSelection)
+    // ตอนที่ change ยิงมา input.files มีแค่ไฟล์ที่เพิ่งเลือก ชุดสะสมอยู่ใน accumulationOf(input) เราเขียนกลับลง input.files เอง
+    // รวมชุดแบบ synchronous ทันที (ไฟล์ที่ยังไม่เตรียมก็อยู่ในชุดแล้ว) แล้วเตรียมไฟล์ใหม่ทีละชุดตามคิว จึงเลือกต่อเนื่องหลายครั้งได้โดยไม่ทับกัน
+    const handleAccumulating = (input) => {
+      const state = accumulationOf(input);
+      const limit = limitOptionsOf(input);
+      const incoming = Array.from(input.files ?? []);
+      // กดยกเลิกหน้าต่างเลือกไฟล์: บางเบราว์เซอร์ล้างรายการแล้วยิง change มาด้วย → คืนชุดเดิม ไม่ให้ไฟล์ที่เลือกไว้หาย
+      if (!incoming.length) {
+        if (state.entries.length) writeInputFiles(input, state.entries.map((entry) => entry.file));
+        return;
+      }
+      const merged = mergeSelection(state.entries, incoming, MAX_BATCH_FILES);
+      state.entries = merged.entries;
+      writeInputFiles(input, state.entries.map((entry) => entry.file));
+      const notes = [];
+      if (merged.duplicates) notes.push(`ข้ามไฟล์ซ้ำ ${merged.duplicates} ไฟล์`);
+      if (merged.dropped) {
+        const message = `แนบได้ไม่เกิน ${MAX_BATCH_FILES} ไฟล์ ตัดไฟล์ส่วนเกิน ${merged.dropped} ไฟล์ออก`;
+        notes.push(message);
+        notify(message, "error");
+      }
+      const withNotes = (text) => [text, ...notes].join(" · ");
+      if (!merged.added.length) {
+        if (state.pending === 0) showStatus(input, merged.dropped ? "error" : "done", withNotes(describeAccumulated(state.entries.map((entry) => entry.file), limit)));
+        return;
+      }
+      const batch = merged.added;
+      state.pending += 1;
+      input.setCustomValidity(MESSAGES.preparing); // กันกดส่งฟอร์มระหว่างแปลง (ดูช่องไฟล์เดียวด้านล่าง)
+      showStatus(input, "busy", MESSAGES.preparing);
+      state.queue = state.queue.then(async () => {
+        let failure = null;
+        try {
+          const onProgress = (done, total) => { if (total > 1) showStatus(input, "busy", `${MESSAGES.preparing} (${done}/${total})`); };
+          const prepared = await normalizeAttachments(batch.map((entry) => entry.file), { ...options, ...limit, onProgress });
+          batch.forEach((entry, index) => { entry.file = prepared[index]; });
+          // ช่องที่ใช้เพดานขนาดรวม ต้องตรวจทั้งชุดสะสม ไม่ใช่เฉพาะชุดที่เพิ่งเลือก
+          const batchError = checkBatch(state.entries.map((entry) => entry.file), limit);
+          if (batchError) throw new Error(batchError);
+        } catch (error) {
+          failure = error instanceof Error && error.message ? error.message : MESSAGES.convertFailed;
+          // ทิ้งเฉพาะชุดที่เพิ่งเลือกซึ่งเตรียมไม่ได้ ไฟล์ที่แนบไว้ก่อนหน้ายังอยู่ครบ
+          state.entries = state.entries.filter((entry) => !batch.includes(entry));
+        }
+        state.pending -= 1;
+        const files = state.entries.map((entry) => entry.file);
+        writeInputFiles(input, files);
+        if (state.pending === 0) {
+          input.setCustomValidity("");
+          if (failure) showStatus(input, "error", files.length ? `${failure} · ${describeAccumulated(files, limit)}` : failure);
+          else showStatus(input, "done", withNotes(describeAccumulated(files, limit)));
+        }
+        if (failure) notify(failure, "error");
+        onSelection(input, files);
+        input.dispatchEvent(new Event(FILES_CHANGED_EVENT, { bubbles: true }));
+      });
+    };
+    // ฟอร์ม reset ล้างช่องไฟล์เอง ต้องล้างชุดสะสมตามไปด้วย
+    document.addEventListener("reset", (event) => {
+      const form = event.target;
+      if (typeof form?.querySelectorAll !== "function") return;
+      form.querySelectorAll(`input[type="file"][${ATTACHMENT_ACCUMULATE_ATTRIBUTE}]`).forEach((input) => accumulatedInputs.delete(input));
+    }, true);
+
     document.addEventListener("change", async (event) => {
       const input = event.target;
       if (!(input instanceof HTMLInputElement) || input.type !== "file") return;
       if (input.hasAttribute("data-attachment-skip")) return; // ไม่ใช่ไฟล์แนบ หน้าของช่องนั้นจัดการไฟล์เอง (ดูหัวไฟล์)
+      if (isAccumulating(input)) { handleAccumulating(input); return; }
       const originals = Array.from(input.files ?? []);
       const sequence = (latest.get(input) ?? 0) + 1;
       latest.set(input, sequence);
@@ -520,6 +654,7 @@
     SAFE_BYTES, COMPRESS_BYTES, MAX_EDGE, MAX_FILE_BYTES, MAX_BATCH_FILES, MAX_BATCH_BYTES, MESSAGES, HINT, HINT_SHORT, ATTACHMENT_LIMIT_PER_FILE,
     sniffImageType, detectImageKind, planAction, fitWithin, jpegName, withExtension,
     checkBatch, describeBatch, createThumbnail,
+    ATTACHMENT_ACCUMULATE_ATTRIBUTE, fileKey, mergeSelection, describeAccumulated,
     THUMBNAIL_SUFFIX, THUMBNAIL_EDGE, MAX_THUMBNAIL_BYTES, thumbnailPath, dataUrlToBlob, createUploadThumbnail,
     normalizeAttachment, normalizeAttachments, bindFileInputs, removeSelectedFile,
   };

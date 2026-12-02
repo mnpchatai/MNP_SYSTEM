@@ -322,3 +322,128 @@ test("createUploadThumbnail renders PDFs through the given renderer and never th
   assert.equal(await createUploadThumbnail(pdf, { renderPdf: async () => { throw new Error("broken pdf"); } }), null);
   assert.equal(await createUploadThumbnail({ name: "งบ.xlsx", type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), null);
 });
+
+// ---- แนบหลายครั้งแบบสะสม (data-attachment-accumulate) ----
+
+test("mergeSelection appends new files, skips duplicates (name+size+lastModified) and cuts the excess beyond 10 files", () => {
+  const make = (name, size = 10, lastModified = 1) => new File([new Uint8Array(size)], name, { type: "application/pdf", lastModified });
+  const first = attachmentImage.mergeSelection([], [make("a.pdf")]);
+  assert.deepEqual(first.entries.map((entry) => entry.file.name), ["a.pdf"]);
+  assert.equal(first.added.length, 1);
+  const second = attachmentImage.mergeSelection(first.entries, [make("b.pdf"), make("a.pdf")]);
+  assert.deepEqual(second.entries.map((entry) => entry.file.name), ["a.pdf", "b.pdf"], "the second pick is appended, not replaced");
+  assert.equal(second.duplicates, 1, "the same name+size+lastModified is not added twice");
+  assert.equal(attachmentImage.mergeSelection(second.entries, [make("a.pdf", 11)]).added.length, 1, "a different size is a different file");
+  assert.equal(attachmentImage.mergeSelection(second.entries, [make("a.pdf", 10, 2)]).added.length, 1, "a different lastModified is a different file");
+  assert.equal(second.entries.length, 2, "the previous entries array is not modified");
+  const many = Array.from({ length: 12 }, (_, index) => make(`f${index}.pdf`));
+  const capped = attachmentImage.mergeSelection(second.entries, many);
+  assert.equal(capped.entries.length, MAX_BATCH_FILES);
+  assert.equal(capped.dropped, 4, "2 existing + 8 of the 12 new ones = 10, the other 4 are cut");
+  assert.equal(capped.entries[2].file.name, "f0.pdf", "the first files of the new pick are kept");
+});
+
+test("describeAccumulated shows N/10 files and the total size", () => {
+  const files = [pdfFile("a.pdf", 1 * MB), pdfFile("b.pdf", 2 * MB)];
+  assert.equal(attachmentImage.describeAccumulated(files, { perFile: true }), "เลือก 2/10 ไฟล์ · รวม 3.0 MB");
+  assert.equal(attachmentImage.describeAccumulated(files), "เลือก 2/10 ไฟล์ · รวม 3.0 จาก 20 MB");
+});
+
+test("an input marked data-attachment-accumulate keeps earlier files across picks, ignores repeats, caps at 10, supports removing one file, and plain inputs still replace", async () => {
+  class FakeInput {
+    constructor(attributes) {
+      this.attributes = new Set(attributes);
+      this.type = "file";
+      this.multiple = true;
+      this.files = [];
+      this.dataset = { attachmentLimit: "per-file" };
+      this.nextElementSibling = null;
+      this.validity = "";
+    }
+    hasAttribute(name) { return this.attributes.has(name); }
+    setCustomValidity(text) { this.validity = text; }
+    dispatchEvent() {}
+    insertAdjacentElement(_where, node) { this.nextElementSibling = node; }
+  }
+  class FakeDataTransfer {
+    constructor() { this.list = []; this.items = { add: (file) => this.list.push(file) }; }
+    get files() { return this.list; }
+  }
+  const handlers = {};
+  const saved = { document: globalThis.document, HTMLInputElement: globalThis.HTMLInputElement, DataTransfer: globalThis.DataTransfer, Event: globalThis.Event };
+  globalThis.HTMLInputElement = FakeInput;
+  globalThis.DataTransfer = FakeDataTransfer;
+  globalThis.document = {
+    addEventListener(type, handler) { handlers[type] = handler; },
+    createElement: () => ({ classList: { contains: () => false, toggle() {} }, setAttribute() {}, className: "", textContent: "", hidden: false }),
+  };
+  try {
+    const notices = [];
+    const selections = [];
+    attachmentImage.bindFileInputs({ notify: (message) => notices.push(message), onSelection: (_input, files) => selections.push(files.map((file) => file.name)) });
+    // รอจนเตรียมไฟล์ทุกชุดเสร็จ (ช่องปลดล็อกการส่งฟอร์มเมื่อไม่มีชุดค้าง)
+    const settle = async (input) => { for (let attempt = 0; attempt < 200 && input.validity !== ""; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 1)); };
+    // เลียนเบราว์เซอร์: เลือกใหม่แล้ว input.files มีแค่ไฟล์ที่เพิ่งเลือก แล้วยิง change
+    const pick = async (input, files) => { input.files = files; await handlers.change({ target: input }); await settle(input); };
+    const names = (input) => Array.from(input.files).map((file) => file.name);
+    const file = (name, size = 1000, lastModified = 1) => new File([new Uint8Array(size)], name, { type: "application/pdf", lastModified });
+
+    const input = new FakeInput(["data-attachment-accumulate"]);
+    await pick(input, [file("one.pdf")]);
+    await pick(input, [file("two.pdf")]);
+    assert.deepEqual(names(input), ["one.pdf", "two.pdf"], "the second pick does not replace the first");
+    assert.equal(input.nextElementSibling.textContent, "เลือก 2/10 ไฟล์ · รวม 0.0 MB");
+    assert.deepEqual(selections.at(-1), ["one.pdf", "two.pdf"], "the preview is drawn with the whole accumulated set");
+
+    await pick(input, [file("two.pdf")]);
+    assert.deepEqual(names(input), ["one.pdf", "two.pdf"], "picking the same file again does not add it twice");
+    assert.match(input.nextElementSibling.textContent, /ข้ามไฟล์ซ้ำ 1 ไฟล์/);
+
+    input.files = []; // กดยกเลิกหน้าต่างเลือกไฟล์ (Chrome ล้างรายการแล้วยิง change)
+    await handlers.change({ target: input });
+    assert.deepEqual(names(input), ["one.pdf", "two.pdf"], "cancelling the picker keeps the earlier files");
+
+    attachmentImage.removeSelectedFile(input, 0);
+    assert.deepEqual(names(input), ["two.pdf"], "the × button removes just that file");
+    await pick(input, [file("three.pdf")]);
+    assert.deepEqual(names(input), ["two.pdf", "three.pdf"], "a removed file does not come back on the next pick");
+
+    await pick(input, Array.from({ length: 12 }, (_, index) => file(`bulk${index}.pdf`)));
+    assert.equal(input.files.length, MAX_BATCH_FILES, "never more than 10 files");
+    assert.deepEqual(names(input).slice(0, 2), ["two.pdf", "three.pdf"]);
+    assert.ok(notices.some((message) => message.includes("ตัดไฟล์ส่วนเกิน 4 ไฟล์")), "tells the user about the cut files");
+
+    // ชุดที่เตรียมไม่ได้ (เกิน 20 MB ต่อไฟล์) ถูกทิ้งทั้งชุด แต่ไฟล์ที่แนบไว้ก่อนหน้าไม่หาย
+    const keep = new FakeInput(["data-attachment-accumulate"]);
+    await pick(keep, [file("ok.pdf")]);
+    await pick(keep, [file("huge.pdf", 20 * MB + 1)]);
+    assert.deepEqual(names(keep), ["ok.pdf"]);
+    assert.match(keep.nextElementSibling.textContent, /huge\.pdf/);
+
+    // ช่องที่ไม่ใส่ attribute ยังแทนที่ชุดเดิมเหมือนเดิม
+    const plain = new FakeInput([]);
+    await pick(plain, [file("a.pdf")]);
+    await pick(plain, [file("b.pdf")]);
+    assert.deepEqual(names(plain), ["b.pdf"], "without the attribute the old replace behaviour stays");
+
+    // เลือกสองครั้งติดกันโดยไม่รอเตรียมเสร็จ ก็ไม่ทับกัน
+    const quick = new FakeInput(["data-attachment-accumulate"]);
+    quick.files = [file("q1.pdf")];
+    const firstPick = handlers.change({ target: quick });
+    quick.files = [file("q2.pdf")];
+    const secondPick = handlers.change({ target: quick });
+    await Promise.all([firstPick, secondPick]);
+    await settle(quick);
+    assert.deepEqual(names(quick), ["q1.pdf", "q2.pdf"]);
+
+    // ฟอร์ม reset ล้างชุดสะสม
+    handlers.reset({ target: { querySelectorAll: () => [quick] } });
+    await pick(quick, [file("after-reset.pdf")]);
+    assert.deepEqual(names(quick), ["after-reset.pdf"]);
+  } finally {
+    globalThis.document = saved.document;
+    globalThis.HTMLInputElement = saved.HTMLInputElement;
+    globalThis.DataTransfer = saved.DataTransfer;
+    delete globalThis.__mnpAttachmentImageBound;
+  }
+});

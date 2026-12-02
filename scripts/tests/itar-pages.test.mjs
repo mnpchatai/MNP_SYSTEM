@@ -38,7 +38,7 @@ test("every page is wrapped with the development banner and version tag, which t
   const html = pages.page("<p>x</p>");
   assert.match(html, /itar-dev-notice/);
   assert.match(html, /ระบบใบขอสิทธิ์ IT กำลังพัฒนาและทดสอบ ยังไม่เปิดใช้งานจริง/);
-  assert.match(html, /<p class="itar-version no-print"[^>]*>V1.04<\/p>/);
+  assert.match(html, /<p class="itar-version no-print"[^>]*>V1.05<\/p>/);
   assert.doesNotMatch(pages.page("<p>x</p>", { showDevNotice: false }), /itar-dev-notice/);
 });
 
@@ -115,7 +115,7 @@ test("the rights form for a linked change shows current rights, marks them, and 
   assert.match(html, /ปิด somchai@mnp\.test/, "an existing address can be closed");
   assert.match(html, /id="itar-email-add"/);
   assert.match(html, /name="reason"/);
-  assert.match(html, /id="itar-files"[^>]*multiple/);
+  assert.match(html, /id="itar-files"[^>]*multiple[^>]*data-attachment-accumulate/);
   assert.match(html, /id="itar-preview"/);
   assert.match(html, /data-note-for="internet" hidden/, "the internet reason appears only when asking for it");
   assert.match(html, /R = เปิดดูได้อย่างเดียว/, "the R/F explanation is shown");
