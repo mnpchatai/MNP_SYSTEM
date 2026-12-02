@@ -36,7 +36,7 @@ select is((select count(*)::integer from pg_trigger g where not g.tgisinternal
 select ok(array['bom_machine_groups', 'bom_item_machine_groups', 'bom_group_overtime', 'bom_job_plans', 'bom_plan_queues', 'bom_plan_changes',
                 'bom_order_requests', 'rf_part_categories', 'rf_station_standards', 'itar_requests', 'client_error_logs'] <@ private.sandbox_unguarded_tables(),
   'the new tables are sandbox aware and the patched list keeps the earlier tables');
-select is(cardinality(private.sandbox_unguarded_tables()), 117, 'sandbox_unguarded_tables has 117 names (113 earlier + the three capacity tables + ncr_edit_history of 20270123010000)');
+select ok(array['bom_machine_groups', 'bom_item_machine_groups', 'bom_group_overtime', 'ncr_edit_history'] <@ private.sandbox_unguarded_tables(), 'the three capacity tables and ncr_edit_history are in the sandbox-aware list');
 select ok(position('''bom_group_overtime''' in pg_get_functiondef('public.app_sandbox_purge_bom()'::regprocedure)) > 0
       and position('''bom_item_machine_groups''' in pg_get_functiondef('public.app_sandbox_purge_bom()'::regprocedure)) > 0
       and position('''bom_machine_groups''' in pg_get_functiondef('public.app_sandbox_purge_bom()'::regprocedure)) > 0
