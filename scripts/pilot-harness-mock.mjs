@@ -624,6 +624,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   ];
   // ?rffix=1&as=persona-rbh (โหมดทดสอบ): เปิดเป็นบัญชีทดสอบนั้นทันที (สถานการณ์แก้ไข / ยกเลิกของ RubberFlow batch 1 · หัวหน้า RB เทียบกับพนักงาน RB)
   // ?ganttdemo=1&as=persona-pp / persona-grh / persona-gr (แผนผลิตเฟส 2): ฝ่ายวางแผนแก้ทุกคิว · หัวหน้า GR แก้คิวของ GR · พนักงาน GR อ่านอย่างเดียว
+  //   เฟส 3.1 (20270126010000): as=persona-grh ตั้งค่ากลุ่มเครื่อง / OT ของ GR และเปลี่ยนกลุ่มเครื่องของงาน GR ที่ฝ่ายวางแผนล็อกได้ · as=persona-pp เห็นกำลังการผลิตอย่างเดียว
+  //   as=persona-fm (ผู้จัดการโรงงาน) / persona-afm (ผู้ช่วย) แก้เรื่องเครื่องจักรทุกแผนกและจัดคิวทุกแผนก · as=persona-gm (ผู้จัดการทั่วไป) จัดคิวได้ แก้เรื่องเครื่องจักรไม่ได้
   let personaId = (rfFix || ganttDemo) && sandbox && /^persona-[a-z0-9-]+$/.test(String(as ?? "")) ? String(as) : null;
   if (personaId) { try { storage?.setItem?.(PERSONA_KEY, personaId); } catch { /* storage ปิดอยู่ */ } }
   function currentPersona() {
@@ -4816,9 +4818,19 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     return out;
   }
   const ganttIsHead = (actor, dept) => actor.dept === dept && ["department_manager", "assistant_department_manager"].includes(actor.role);
+  // เฟส 3.1 (private.gantt_machine_writer): ผู้แก้กลุ่มเครื่อง ค่าตั้งต้นของชิ้น OT และกลุ่มเครื่องของงาน = หัวหน้าแผนกนั้น หรือ factory_manager / assistant_factory_manager / admin
+  //   ฝ่ายวางแผน (แผนก PP) และ general_manager ไม่ใช่ (ยังจัดคิว ตั้งด่วน ล็อกได้)
+  const GANTT_MACHINE_ROLES = ["factory_manager", "assistant_factory_manager", "admin"];
+  const ganttMachineWriter = (actor, dept) => GANTT_DEPTS.includes(dept) && (ganttIsHead(actor, dept) || GANTT_MACHINE_ROLES.includes(actor.role));
+  // สิทธิ์ของ app_gantt_plan: pp / depts = จัดคิว · machineDepts = แผนกที่เปลี่ยนกลุ่มเครื่องของงานได้
   const ganttRights = (actor) => {
     const pp = bomCanPlanOrders(actor);
-    return { pp, depts: pp ? [...GANTT_DEPTS] : GANTT_DEPTS.filter((dept) => ganttIsHead(actor, dept)) };
+    return { pp, depts: pp ? [...GANTT_DEPTS] : GANTT_DEPTS.filter((dept) => ganttIsHead(actor, dept)), machineDepts: GANTT_DEPTS.filter((dept) => ganttMachineWriter(actor, dept)) };
+  };
+  // สิทธิ์ของ app_gantt_capacity: depts = แผนกที่ตั้งค่ากลุ่มเครื่องได้ · all = ทุกแผนก · pp = สิทธิ์จัดคิว (บอกไว้เฉย ๆ)
+  const ganttCapacityRights = (actor) => {
+    const depts = GANTT_DEPTS.filter((dept) => ganttMachineWriter(actor, dept));
+    return { pp: bomCanPlanOrders(actor), all: depts.length === GANTT_DEPTS.length, depts };
   };
   const ganttDayOk = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && costBangkokDay(Date.parse(value) + 7 * 3600000) === value
     && value >= costBangkokDay(now() - 365 * DAY) && value <= costBangkokDay(now() + 730 * DAY);
@@ -4930,6 +4942,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     if (typeof patch !== "object" || Array.isArray(patch)) fail("GANTT_INVALID");
     const keys = Object.keys(patch);
     if (!pp && (keys.includes("urgent") || keys.includes("locked"))) fail("BOM_FORBIDDEN");
+    // เฟส 3.1: คีย์ machineGroup (แม้ค่าเท่าเดิม) = ผู้แก้กลุ่มเครื่องของแผนกนี้เท่านั้น
+    if (keys.includes("machineGroup") && !ganttMachineWriter(actor, p_dept)) fail("BOM_FORBIDDEN");
     // 6) งานที่แก้ต้องอยู่ใน Q · ย้ายได้เฉพาะงานนี้
     const oldPos = q.indexOf(jobId);
     if (oldPos < 0) fail(master.jobs.some((job) => job.id === jobId && job.dept === p_dept) ? "GANTT_STARTED" : "GANTT_INVALID");
@@ -4956,9 +4970,9 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       if (!urgentOf(id)) seenNormal = true;
       else if (seenNormal) fail("GANTT_INVALID");
     }
-    // 9) ผู้จัดการแผนก: งานที่ล็อกย้าย / แก้วันไม่ได้ · งานที่ล็อกอื่นต้องอยู่ตำแหน่งเดิม
+    // 9) ผู้จัดการแผนก: งานที่ล็อกย้าย / แก้วันไม่ได้ (กลุ่มเครื่องเปลี่ยนได้ · เฟส 3.1) · งานที่ล็อกอื่นต้องอยู่ตำแหน่งเดิม
     if (!pp) {
-      if (old.locked === true && (newPos !== oldPos || changed.includes("startNotBefore") || changed.includes("machineGroup"))) fail("GANTT_LOCKED");
+      if (old.locked === true && (newPos !== oldPos || changed.includes("startNotBefore"))) fail("GANTT_LOCKED");
       if (q.some((id, index) => id !== jobId && ganttPlanOf(store.plans, id).locked === true && order[index] !== id)) fail("GANTT_LOCKED");
     }
     // 10) ต้องมีการเปลี่ยนจริง (เลื่อนเลขของงานอื่นอย่างเดียวไม่นับ)
@@ -5015,7 +5029,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   const ganttCodeCompare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   const ganttCapacityOut = (actor) => {
     const store = ganttLoad();
-    const rights = ganttRights(actor);
+    const rights = ganttCapacityRights(actor);
     const deptRank = (dept) => GANTT_DEPTS.indexOf(dept);
     const since = costBangkokDay(now() - 35 * DAY);
     const groups = [...store.groups].sort((a, b) => deptRank(a.dept) - deptRank(b.dept) || a.sort - b.sort || ganttCodeCompare(a.name, b.name) || ganttCodeCompare(a.id, b.id))
@@ -5031,9 +5045,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   const ganttControl = /[\u0000-\u001f\u007f]/;
   function ganttCapacitySave({ p_kind, p_payload, p_reason }) {
     const actor = requireActor("BOM_FORBIDDEN");
-    // 1) ต้องแก้ได้อย่างน้อยหนึ่งแผนก
-    const pp = bomCanPlanOrders(actor);
-    if (!pp && !GANTT_DEPTS.some((dept) => ganttIsHead(actor, dept))) fail("BOM_FORBIDDEN");
+    // 1) ต้องแก้กลุ่มเครื่องได้อย่างน้อยหนึ่งแผนก (เฟส 3.1: ไม่ใช่ฝ่ายวางแผน)
+    if (!GANTT_DEPTS.some((dept) => ganttMachineWriter(actor, dept))) fail("BOM_FORBIDDEN");
     const store = ganttLoad();
     // 2) ชนิด / รูปของ payload / แผนก / กลุ่มที่อ้าง
     const kind = typeof p_kind === "string" ? p_kind : "";
@@ -5056,8 +5069,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       dept = group.dept;
     }
     if (!GANTT_DEPTS.includes(dept)) fail("GANTT_INVALID");
-    // 3) สิทธิ์ของแผนกนั้น แล้วเหตุผล
-    if (!pp && !ganttIsHead(actor, dept)) fail("BOM_FORBIDDEN");
+    // 3) สิทธิ์กลุ่มเครื่องของแผนกนั้น แล้วเหตุผล
+    if (!ganttMachineWriter(actor, dept)) fail("BOM_FORBIDDEN");
     const reason = typeof p_reason === "string" ? p_reason.trim() : "";
     if (reason.length < 3 || reason.length > 500) fail("GANTT_REASON_REQUIRED");
     // 4) ค่าและการเขียน · ประวัติของแถวที่ไม่ใช่งาน: jobId / orderId = "" และมี subject

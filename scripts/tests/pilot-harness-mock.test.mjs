@@ -728,7 +728,7 @@ test("gantt phase 2: plan, RB rates and save follow the contract for PP, a depar
     const as = async (persona) => assert.equal((await rpc("app_sandbox_enter", { p_persona_id: persona })).error, null);
     const master = (await rpc("app_bom_master")).data;
     const head = (await rpc("app_gantt_plan")).data;
-    assert.deepEqual(head.rights, { pp: false, depts: ["GR"] }, "opened directly as the GR head");
+    assert.deepEqual(head.rights, { pp: false, depts: ["GR"], machineDepts: ["GR"] }, "opened directly as the GR head");
     assert.equal(head.versions.GR, 3);
     assert.deepEqual(Object.keys(head.versions), ["RB", "GR", "PT", "BG", "PK"]);
     const planOf = (plan, orderId) => plan.plans.find((row) => master.jobs.find((job) => job.id === row.jobId)?.orderId === orderId && row.dept === "GR");
@@ -790,12 +790,12 @@ test("gantt phase 2: plan, RB rates and save follow the contract for PP, a depar
 
     // พนักงาน GR: อ่านได้ ไม่มีสิทธิ์แก้
     await as("persona-gr");
-    assert.deepEqual((await rpc("app_gantt_plan")).data.rights, { pp: false, depts: [] });
+    assert.deepEqual((await rpc("app_gantt_plan")).data.rights, { pp: false, depts: [], machineDepts: [] });
     assert.equal(await code({ p_expected_version: 4 }), "BOM_FORBIDDEN");
     // ฝ่ายวางแผน: ทุกคิว · ตั้งงานด่วน / ล็อกได้ · งานที่เริ่มแล้ว = GANTT_STARTED · ช่องที่ไม่รู้จัก / วันที่ผิด = GANTT_INVALID
     await as("persona-pp");
     const pp = (await rpc("app_gantt_plan")).data;
-    assert.deepEqual(pp.rights, { pp: true, depts: ["RB", "GR", "PT", "BG", "PK"] });
+    assert.deepEqual(pp.rights, { pp: true, depts: ["RB", "GR", "PT", "BG", "PK"], machineDepts: [] }, "the planner orders every queue and no job machine group (phase 3.1)");
     const ppOrder = pp.queues.GR;
     const live = (job) => ["released", "in_progress"].includes(master.orders.find((row) => row.id === job.orderId)?.status);
     const started = master.jobs.find((job) => job.dept === "GR" && job.status === "in_progress" && live(job));
@@ -855,9 +855,16 @@ test("gantt phase 3: capacity read / save and the job machine group follow the c
       ["RB", "ไลน์อบ Oven", 1, true], ["RB", "ไลน์อบ HCM", 1, true], ["GR", "เจียร์ออโต้ 1 แกน", 3, true], ["GR", "เจียร์บอล-ถ้วย", 2, true], ["PK", "ไลน์บรรจุ", 1, true],
     ], "sorted by department, then sort");
     assert.deepEqual(groupOf("เจียร์ออโต้ 1 แกน").machineIds, ["m-gr-ag1", "m-gr-ag2", "m-gr-ag3"]);
-    assert.deepEqual(cap.rights, { pp: true, depts: ["RB", "GR", "PT", "BG", "PK"] });
-    assert.ok(cap.machines.some((row) => row.dept === "GR") && cap.machines.some((row) => row.dept === "RB") && cap.machines.some((row) => row.dept === "PK"));
-    for (const row of cap.machines) assert.deepEqual(Object.keys(row).sort(), ["code", "dept", "id", "name"]);
+    // เฟส 3.1: ฝ่ายวางแผนเห็นกำลังการผลิตทั้งหมด แต่ไม่แก้เรื่องเครื่องจักร (ไม่มีรายการเครื่องให้เลือก)
+    assert.deepEqual([cap.rights, cap.machines], [{ pp: true, all: false, depts: [] }, []]);
+    // ผู้จัดการโรงงาน: ทุกแผนก · เครื่องของทุกแผนกที่มีคิว
+    await as("persona-fm");
+    const fmCap = (await rpc("app_gantt_capacity")).data;
+    assert.deepEqual(fmCap.rights, { pp: true, all: true, depts: ["RB", "GR", "PT", "BG", "PK"] });
+    assert.ok(fmCap.machines.some((row) => row.dept === "GR") && fmCap.machines.some((row) => row.dept === "RB") && fmCap.machines.some((row) => row.dept === "PK"));
+    for (const row of fmCap.machines) assert.deepEqual(Object.keys(row).sort(), ["code", "dept", "id", "name"]);
+    assert.deepEqual((await rpc("app_gantt_plan")).data.rights.machineDepts, ["RB", "GR", "PT", "BG", "PK"]);
+    await as("persona-pp");
     assert.equal(cap.overtime.length, 1);
     assert.equal(cap.overtime[0].groupId, groupOf("เจียร์บอล-ถ้วย").id);
     const master = (await rpc("app_bom_master")).data;
@@ -884,7 +891,7 @@ test("gantt phase 3: capacity read / save and the job machine group follow the c
     // หัวหน้า GR: แผนก GR ได้ · RB ไม่ได้ · เครื่องที่เลือกได้เฉพาะ GR
     await as("persona-grh");
     const head = (await rpc("app_gantt_capacity")).data;
-    assert.deepEqual(head.rights, { pp: false, depts: ["GR"] });
+    assert.deepEqual(head.rights, { pp: false, all: false, depts: ["GR"] });
     assert.ok(head.machines.length && head.machines.every((row) => row.dept === "GR"));
     assert.equal(await code("group", { dept: "RB", name: "ไลน์ใหม่", units: 1 }), "BOM_FORBIDDEN");
     assert.equal(await code("overtime", { groupId: groupOf("ไลน์อบ Oven").id, date: day(NOW + 86400000), hours: 2 }), "BOM_FORBIDDEN", "OT of another department");
@@ -949,7 +956,6 @@ test("gantt phase 3: capacity read / save and the job machine group follow the c
     const lockedId = fresh.plans.find((row) => row.locked && row.dept === "GR").jobId;
     const free = order.find((id) => id !== lockedId && !fresh.plans.find((row) => row.jobId === id)?.urgent);
     const jobSave = (args) => rpc("app_gantt_save", { p_dept: "GR", p_expected_version: fresh.versions.GR, p_order: order, p_job_id: free, p_patch: null, p_reason: "ย้ายไปเครื่องที่ว่าง", ...args });
-    assert.equal((await jobSave({ p_job_id: lockedId, p_patch: { machineGroup: auto } })).error?.message, "GANTT_LOCKED");
     assert.equal((await jobSave({ p_patch: { machineGroup: groupOf("ไลน์อบ Oven").id } })).error?.message, "GANTT_INVALID", "a group of another department");
     assert.equal((await jobSave({ p_patch: { machineGroup: cut.id } })).error?.message, "GANTT_INVALID", "a closed group");
     assert.equal((await jobSave({ p_patch: { machineGroup: 5 } })).error?.message, "GANTT_INVALID");
@@ -958,17 +964,49 @@ test("gantt phase 3: capacity read / save and the job machine group follow the c
     const moved = (await rpc("app_gantt_plan")).data;
     assert.equal(moved.plans.find((row) => row.jobId === free).machineGroupId, auto);
     assert.deepEqual(moved.changes.filter((row) => row.reason === "ย้ายไปเครื่องที่ว่าง").map((row) => [row.jobId, row.field, row.from, row.to, row.subject]), [[free, "machine_group", null, "เจียร์ออโต้ 1 แกน", null]]);
+    // เฟส 3.1: ล็อกของฝ่ายวางแผนคุมตำแหน่งในคิวเท่านั้น · หัวหน้าแผนกเปลี่ยนกลุ่มเครื่องของงานที่ล็อกได้ (มีเหตุผล มีประวัติ) แต่ยังย้ายมันไม่ได้
+    const lockedOrder = moved.queues.GR;
+    const lockedAt = lockedOrder.indexOf(lockedId);
+    const lockedDown = [...lockedOrder.slice(0, lockedAt), lockedOrder[lockedAt + 1], lockedId, ...lockedOrder.slice(lockedAt + 2)];
+    const lockedSave = (args) => rpc("app_gantt_save", { p_dept: "GR", p_expected_version: moved.versions.GR, p_order: lockedOrder, p_job_id: lockedId, p_patch: { machineGroup: auto }, p_reason: "เครื่องเสีย ย้ายกลุ่ม", ...args });
+    assert.equal((await lockedSave({ p_order: lockedDown })).error?.message, "GANTT_LOCKED", "a group change that also moves the locked job is refused");
+    assert.equal((await lockedSave({ p_patch: { machineGroup: auto, startNotBefore: "2026-11-20" } })).error?.message, "GANTT_LOCKED", "so is one that changes its start date");
+    assert.equal((await lockedSave({})).error, null, "the head changes the machine group of the PP-locked job without approval");
+    const relocked = (await rpc("app_gantt_plan")).data;
+    assert.deepEqual([relocked.plans.find((row) => row.jobId === lockedId).locked, relocked.plans.find((row) => row.jobId === lockedId).machineGroupId], [true, auto], "the lock stays");
+    assert.deepEqual(relocked.queues.GR, lockedOrder, "and so does the queue");
+    assert.deepEqual(relocked.changes.filter((row) => row.reason === "เครื่องเสีย ย้ายกลุ่ม").map((row) => [row.jobId, row.field, row.to, row.by]), [[lockedId, "machine_group", "เจียร์ออโต้ 1 แกน", "วิไล หัวหน้าแปรรูป"]]);
 
     // พนักงาน GR: อ่านได้ ไม่มีเครื่องให้เลือก แก้ไม่ได้
     await as("persona-gr");
     const staff = (await rpc("app_gantt_capacity")).data;
-    assert.deepEqual([staff.rights, staff.machines], [{ pp: false, depts: [] }, []]);
+    assert.deepEqual([staff.rights, staff.machines], [{ pp: false, all: false, depts: [] }, []]);
     assert.ok(staff.groups.length >= 5);
     assert.equal(await code("group", { dept: "GR", name: "x", units: 1 }), "BOM_FORBIDDEN", "no department at all comes first");
     assert.equal(await code("bogus", {}), "BOM_FORBIDDEN");
-    // ฝ่ายวางแผน: ทุกแผนก
+    // ฝ่ายวางแผน (เฟส 3.1): ไม่แก้เรื่องเครื่องจักร · สิทธิ์ตรวจก่อนรูปของ payload · ยังล็อกตำแหน่งได้
     await as("persona-pp");
+    assert.equal(await code("group", { dept: "PT", name: "ฉีดแกน", units: 2 }), "BOM_FORBIDDEN");
+    assert.equal(await code("item_group", { dept: "GR", itemCode: item, groupId: auto }), "BOM_FORBIDDEN");
+    assert.equal(await code("overtime", { groupId: auto, date: weekday, hours: 2 }), "BOM_FORBIDDEN");
+    assert.equal(await code("bogus", {}), "BOM_FORBIDDEN");
+    const ppPlan = (await rpc("app_gantt_plan")).data;
+    const ppJob = (args) => rpc("app_gantt_save", { p_dept: "GR", p_expected_version: ppPlan.versions.GR, p_order: ppPlan.queues.GR, p_job_id: free, p_patch: null, p_reason: "ฝ่ายวางแผนปรับแผน", ...args });
+    assert.equal((await ppJob({ p_patch: { machineGroup: null } })).error?.message, "BOM_FORBIDDEN", "the planner cannot send machineGroup, even unchanged");
+    assert.equal((await ppJob({ p_patch: { locked: true } })).error, null, "but still locks a queue position");
+    // ผู้จัดการทั่วไป: จัดคิวได้ ไม่แก้เรื่องเครื่องจักร
+    await as("persona-gm");
+    assert.deepEqual((await rpc("app_gantt_capacity")).data.rights, { pp: true, all: false, depts: [] });
+    assert.equal(await code("group", { dept: "PT", name: "ฉีดแกน", units: 2 }), "BOM_FORBIDDEN");
+    // ผู้จัดการโรงงาน / ผู้ช่วย: ทุกแผนก
+    await as("persona-fm");
     assert.equal((await save("group", { dept: "PT", name: "ฉีดแกน", units: 2 })).error, null);
+    const fmPlan = (await rpc("app_gantt_plan")).data;
+    assert.equal((await rpc("app_gantt_save", { p_dept: "GR", p_expected_version: fmPlan.versions.GR, p_order: fmPlan.queues.GR, p_job_id: free, p_patch: { machineGroup: null }, p_reason: "กลับไปตามค่าตั้งต้น" })).error, null,
+      "the factory manager sets the group of a job");
+    await as("persona-afm");
+    assert.deepEqual((await rpc("app_gantt_capacity")).data.rights.depts, ["RB", "GR", "PT", "BG", "PK"]);
+    assert.equal((await save("overtime", { groupId: auto, date: weekday, hours: 1.5 })).error, null, "the assistant factory manager adds overtime");
   } finally {
     for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
   }

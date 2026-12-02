@@ -13,8 +13,11 @@
 //   มุมมองที่สาม "ประวัติการแก้" (gv=history) ทุกคนที่อ่านแผนได้เห็น · ฐานข้อมูลยังไม่มี RPC = หน้าเหมือนเฟส 1 ทุกประการ (ไม่มีปุ่มแก้ ไม่มีมุมมองประวัติ)
 // เฟส 3 (กลุ่มเครื่อง · modules/gantt-data.js → app_gantt_capacity / app_gantt_capacity_save ของ 20270115010000):
 //   มุมมองที่สี่ "กำลังการผลิต" (gv=capacity) ทุกคนที่อ่านแผนได้เห็น: บรรทัดคอขวด (เฉพาะเมื่อเกิน 100%) + ตารางกลุ่มเครื่อง × สัปดาห์ (แตะช่อง = งานและ OT ของสัปดาห์นั้น)
-//   ฝ่ายวางแผน / ผู้จัดการแผนก (แผนกตัวเอง) ตั้งค่ากลุ่มเครื่อง ค่าตั้งต้นของชิ้น และ OT ในหน้าต่างเดียว (data-popup) · ทุกการบันทึกถามเหตุผลและแสดงผลกระทบแบบเดียวกับเฟส 2
-//   รายละเอียดงาน: เลือกกลุ่มเครื่องของงาน ("ตามค่าตั้งต้นของชิ้น" = null) · มุมมองตามแผนก: แผนกที่มีกลุ่มเครื่องแยกแถวตามกลุ่ม (ในกลุ่มคงลำดับคิวของเฟส 2)
+//   ผู้จัดการแผนก (แผนกตัวเอง) และผู้จัดการโรงงาน / ผู้ช่วยผู้จัดการโรงงาน / admin (ทุกแผนก) ตั้งค่ากลุ่มเครื่อง ค่าตั้งต้นของชิ้น และ OT ในหน้าต่างเดียว (data-popup)
+//     ทุกการบันทึกถามเหตุผลและแสดงผลกระทบแบบเดียวกับเฟส 2 · ฝ่ายวางแผนเห็นมุมมองนี้อย่างเดียว (เฟส 3.1 · 20270126010000: เรื่องเครื่องจักรเป็นของผู้จัดการแผนก)
+//   รายละเอียดงาน: เลือกกลุ่มเครื่องของงาน ("ตามค่าตั้งต้นของชิ้น" = null) เฉพาะผู้แก้กลุ่มเครื่องของแผนกนั้น (rights.machineDepts + canEditMachines)
+//     งานที่ฝ่ายวางแผนล็อก: ผู้จัดการแผนกยังเปลี่ยนกลุ่มเครื่องได้ (ล็อกคุมตำแหน่งในคิวเท่านั้น)
+//   มุมมองตามแผนก: แผนกที่มีกลุ่มเครื่องแยกแถวตามกลุ่ม (ในกลุ่มคงลำดับคิวของเฟส 2)
 //     ปุ่มเลื่อนของแผนกนั้นข้ามไปก่อน / หลังงานที่ติดกันในกลุ่มเดียวกัน (ลำดับคิวยังเป็นของทั้งแผนก)
 //   ฐานข้อมูลยังไม่มี RPC = ไม่มีมุมมองกำลังการผลิตและการตั้งค่า เครื่องคำนวณได้ capacity = null (แบบเฟส 2)
 // โหลดหลัง modules/production-schedule.js (ใช้ตอนวาด)
@@ -449,12 +452,16 @@
   // ---------- เฟส 2: สิทธิ์แก้ · คิว · แผนที่เสนอ · ผลกระทบ · ประวัติ (ส่วนล้าง ไม่แตะ DOM) ----------
   // แผนกที่บัญชีนี้แก้คิวได้: ฐานข้อมูลบอก (rights) และกติกาฝั่งหน้าเว็บต้องตรงกัน (ฝ่ายวางแผน = canPlanOrders · ผู้จัดการแผนก = isDeptHead ของแผนกนั้น) · ไม่ตรง = ไม่แสดงปุ่ม
   //   และฐานข้อมูลต้องส่งคิวที่รอทำของแผนกนั้น (queues) มาด้วย: p_order สร้างจากคิวนั้นเท่านั้น
+  //   machineDepts (เฟส 3.1) = แผนกที่เปลี่ยนกลุ่มเครื่องของงานได้: ในบรรดา depts ที่ฐานข้อมูลบอก (rights.machineDepts) และ canEditMachines ตรงกัน
+  //     ฐานข้อมูลเก่าไม่ส่ง machineDepts = ไม่มีแผนก (ไม่มีช่องเลือกกลุ่มเครื่อง)
   function editRights(planData, user, helpers) {
-    if (!planData?.rights || !user || !helpers) return { pp: false, depts: [] };
+    if (!planData?.rights || !user || !helpers) return { pp: false, depts: [], machineDepts: [] };
     const pp = planData.rights.pp === true && typeof helpers.canPlanOrders === "function" && helpers.canPlanOrders(user) === true;
     const granted = arrayOf(planData.rights.depts);
     const depts = queueDepts().filter((dept) => granted.includes(dept) && Array.isArray(planData.queues?.[dept]) && (pp || (typeof helpers.isDeptHead === "function" && helpers.isDeptHead(user, dept) === true)));
-    return { pp, depts };
+    const machine = arrayOf(planData.rights.machineDepts);
+    const machineDepts = depts.filter((dept) => machine.includes(dept) && typeof helpers.canEditMachines === "function" && helpers.canEditMachines(user, dept) === true);
+    return { pp, depts, machineDepts };
   }
   // คิวของแผนกหนึ่ง: order = งานที่รอทำตามลำดับ (คิวของฐานข้อมูลเมื่อมี = p_order) · stages = jobId → ช่วงของงาน
   //   urgent(id) / locked(id) = ธงจากแผนที่จัดไว้ (plans · งานที่หน้านี้ยังไม่รู้จักก็รู้ธง) · ไม่ส่ง plans = อ่านจากช่วงของงาน
@@ -634,12 +641,12 @@
   const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
   const capText = (code) => (nodeData ?? root.MNP_GANTT_DATA)?.capacityErrorText?.(code) ?? messageOf(code);
 
-  // แผนกที่บัญชีนี้ตั้งค่ากลุ่มเครื่องได้: ฐานข้อมูลบอก (app_gantt_capacity().rights) และกติกาฝั่งหน้าเว็บต้องตรงกัน (ฝ่ายวางแผน / ผู้จัดการแผนกของแผนกนั้น)
+  // แผนกที่บัญชีนี้ตั้งค่ากลุ่มเครื่องได้: ฐานข้อมูลบอก (app_gantt_capacity().rights.depts) และกติกาฝั่งหน้าเว็บต้องตรงกัน
+  //   (canEditMachines: ผู้จัดการแผนกของแผนกนั้น หรือผู้จัดการโรงงาน / ผู้ช่วย / admin · ฝ่ายวางแผนไม่ได้แม้ฐานข้อมูลเก่ายังให้)
   function capacityRights(capData, user, helpers) {
-    if (!capData?.rights || !user || !helpers) return { pp: false, depts: [] };
-    const pp = capData.rights.pp === true && typeof helpers.canPlanOrders === "function" && helpers.canPlanOrders(user) === true;
+    if (!capData?.rights || !user || typeof helpers?.canEditMachines !== "function") return { depts: [] };
     const granted = arrayOf(capData.rights.depts);
-    return { pp, depts: queueDepts().filter((dept) => granted.includes(dept) && (pp || (typeof helpers.isDeptHead === "function" && helpers.isDeptHead(user, dept) === true))) };
+    return { depts: queueDepts().filter((dept) => granted.includes(dept) && helpers.canEditMachines(user, dept) === true) };
   }
   // กลุ่มเครื่องของแผนก เรียงแบบเดียวกับเครื่องคำนวณ (sort → ชื่อ → id) · all = รวมที่ปิดใช้
   const textCompare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -939,12 +946,25 @@
     const button = (dir, label, glyph, ok) => `<button type="button" class="gantt-move" data-gantt-move="${dir}" data-id="${esc(stage.jobId)}" aria-label="${esc(`${label} ${name}`)}" title="${esc(label)}"${ok ? "" : " disabled"}>${glyph}</button>`;
     return `<span class="gantt-moves"><span class="gantt-grip" data-gantt-drag title="ลากเพื่อย้ายลำดับ" aria-hidden="true">${GRIP}</span>${button("up", "เลื่อนขึ้นหนึ่งลำดับ", ARROW_UP, state.up)}${button("down", "เลื่อนลงหนึ่งลำดับ", ARROW_DOWN, state.down)}</span>`;
   }
-  // ส่วนแก้แผนในรายละเอียดของงาน (ผู้ที่แก้คิวของแผนกนี้ได้ · งานที่ยังไม่เริ่ม): ย้ายไปลำดับที่ · เริ่มได้ไม่ก่อน · งานด่วน / ล็อกตำแหน่ง (ฝ่ายวางแผนเท่านั้น)
+  // ส่วนแก้แผนในรายละเอียดของงาน (ผู้ที่แก้คิวของแผนกนี้ได้ · งานที่ยังไม่เริ่ม): ย้ายไปลำดับที่ · เริ่มได้ไม่ก่อน · กลุ่มเครื่อง (ผู้แก้กลุ่มเครื่องของแผนก)
+  //   · งานด่วน / ล็อกตำแหน่ง (ฝ่ายวางแผนเท่านั้น) · งานที่ฝ่ายวางแผนล็อก: ผู้จัดการแผนกได้ข้อความล็อก + กลุ่มเครื่อง (ไม่มีช่องย้าย / วันเริ่ม)
   // ไม่ใช้ id (popup ของหลายแท่งอยู่ใน DOM พร้อมกัน): label ครอบช่องเอง · ทุกค่าผ่าน esc
   function editPanelHtml(stage, edit, now) {
     if (!edit || !stage || stage.synthetic || !stage.movable || !edit.depts.includes(stage.dept)) return "";
     const id = esc(stage.jobId);
-    if (stage.locked && !edit.pp) return `<div class="gantt-edit"><p class="gantt-edit-note">${icon("lock")} ฝ่ายวางแผนล็อกตำแหน่งงานนี้ไว้ ผู้จัดการแผนกย้ายหรือเปลี่ยนวันเริ่มไม่ได้</p></div>`;
+    // เฟส 3: กลุ่มเครื่องของงาน (แผนกที่มีกลุ่มที่เปิดใช้ · เฟส 3.1: ผู้แก้กลุ่มเครื่องของแผนกนี้เท่านั้น) · ค่าที่ชี้กลุ่มที่ปิดใช้แล้วแสดงเป็นตัวเลือกที่เลือกอยู่พร้อม "(ปิดใช้)"
+    const groups = arrayOf(edit.machineDepts).includes(stage.dept) && typeof edit.groupsOf === "function" ? edit.groupsOf(stage.dept) : [];
+    let groupRow = "";
+    if (groups.length) {
+      const current = typeof edit.groupOf === "function" ? edit.groupOf(stage.jobId) : null;
+      const options = [`<option value=""${current ? "" : " selected"}>${DEFAULT_GROUP_TEXT}</option>`, ...groups.map((group) => `<option value="${esc(group.id)}"${group.id === current ? " selected" : ""}>${esc(group.name)}</option>`)];
+      if (current && !groups.some((group) => group.id === current)) options.push(`<option value="${esc(current)}" selected>${esc(edit.groupName?.(current) || "กลุ่มเดิม")} (ปิดใช้)</option>`);
+      groupRow = `<div class="gantt-edit-row"><label class="gantt-edit-field"><span>กลุ่มเครื่อง</span><select class="select" data-gantt-mg>${options.join("")}</select></label><button type="button" class="btn rf-btn secondary" data-gantt-act="group" data-id="${id}">ตั้งกลุ่ม</button></div>`;
+    }
+    if (stage.locked && !edit.pp) {
+      const note = `<p class="gantt-edit-note">${icon("lock")} ฝ่ายวางแผนล็อกตำแหน่งงานนี้ไว้ ผู้จัดการแผนกย้ายหรือเปลี่ยนวันเริ่มไม่ได้</p>`;
+      return groupRow ? `<div class="gantt-edit" role="group" aria-label="แก้แผนของงานนี้">${note}${groupRow}</div>` : `<div class="gantt-edit">${note}</div>`;
+    }
     const queue = edit.queue(stage.dept);
     const range = groupRange(queue, stage.jobId);
     const rows = [];
@@ -957,14 +977,7 @@
     const date = Number.isFinite(stage.startNotBefore) ? dayKey(stage.startNotBefore) : "";
     const nowMs = Number.isFinite(now) ? now : Date.now();
     rows.push(`<div class="gantt-edit-row"><label class="gantt-edit-field"><span>เริ่มได้ไม่ก่อน</span><input class="input" type="date" min="${dayKey(nowMs - 365 * DAY)}" max="${dayKey(nowMs + 730 * DAY)}" value="${esc(date)}" data-gantt-snb /></label><button type="button" class="btn rf-btn secondary" data-gantt-act="date" data-id="${id}">ตั้งวันที่</button>${date ? `<button type="button" class="btn rf-btn secondary" data-gantt-act="date-clear" data-id="${id}">ล้างวันที่</button>` : ""}</div>`);
-    // เฟส 3: กลุ่มเครื่องของงาน (แผนกที่มีกลุ่มที่เปิดใช้) · ค่าที่ชี้กลุ่มที่ปิดใช้แล้วแสดงเป็นตัวเลือกที่เลือกอยู่พร้อม "(ปิดใช้)"
-    const groups = typeof edit.groupsOf === "function" ? edit.groupsOf(stage.dept) : [];
-    if (groups.length) {
-      const current = typeof edit.groupOf === "function" ? edit.groupOf(stage.jobId) : null;
-      const options = [`<option value=""${current ? "" : " selected"}>${DEFAULT_GROUP_TEXT}</option>`, ...groups.map((group) => `<option value="${esc(group.id)}"${group.id === current ? " selected" : ""}>${esc(group.name)}</option>`)];
-      if (current && !groups.some((group) => group.id === current)) options.push(`<option value="${esc(current)}" selected>${esc(edit.groupName?.(current) || "กลุ่มเดิม")} (ปิดใช้)</option>`);
-      rows.push(`<div class="gantt-edit-row"><label class="gantt-edit-field"><span>กลุ่มเครื่อง</span><select class="select" data-gantt-mg>${options.join("")}</select></label><button type="button" class="btn rf-btn secondary" data-gantt-act="group" data-id="${id}">ตั้งกลุ่ม</button></div>`);
-    }
+    if (groupRow) rows.push(groupRow);
     if (edit.pp) {
       const toggle = (act, label, on, glyph) => `<button type="button" class="btn rf-btn secondary gantt-toggle-btn" data-gantt-act="${act}" data-id="${id}" aria-pressed="${on ? "true" : "false"}">${glyph}${esc(label)}</button>`;
       rows.push(`<div class="gantt-edit-row">${toggle("urgent", "งานด่วน", stage.urgent, icon("flag"))}${toggle("locked", "ล็อกตำแหน่ง", stage.locked, icon("lock"))}</div>`);
@@ -1218,7 +1231,7 @@
     const capData = capInfo.data;
     const planRows = new Map(arrayOf(plans).map((row) => [String(row.jobId), row]));
     const edit = filters.view === "dept" && rights.depts.length ? {
-      pp: rights.pp, depts: rights.depts, plans: plans ?? [], queue: (dept) => { if (!queues.has(dept)) queues.set(dept, queueOf(result, dept, plans ?? [])); return queues.get(dept); },
+      pp: rights.pp, depts: rights.depts, machineDepts: rights.machineDepts, plans: plans ?? [], queue: (dept) => { if (!queues.has(dept)) queues.set(dept, queueOf(result, dept, plans ?? [])); return queues.get(dept); },
       laned: model.laned, groupsOf: capData ? (dept) => groupsOfDept(capData, dept) : null, groupOf: (jobId) => planRows.get(String(jobId))?.machineGroupId ?? null,
       groupName: (id) => String(arrayOf(capData?.groups).find((group) => group.id === id)?.name ?? ""),
     } : null;
@@ -1386,12 +1399,13 @@
         else if (act === "urgent" || act === "locked") propose(stage, act, stage[act] !== true);
         else if (act === "group") propose(stage, "group", String(panel.querySelector("[data-gantt-mg]")?.value ?? "") || null);
       }
-      // ตรวจก่อนเปิดหน้าต่างยืนยัน (ตรงกับ app_gantt_save): ย้ายได้เฉพาะในกลุ่มของตัวเอง (GANTT_INVALID) · ผู้จัดการแผนกแก้งานที่ล็อกไม่ได้
-      //   และย้ายงานข้ามงานที่ล็อกจนมันเลื่อนไม่ได้ (GANTT_LOCKED)
+      // ตรวจก่อนเปิดหน้าต่างยืนยัน (ตรงกับ app_gantt_save): ย้ายได้เฉพาะในกลุ่มของตัวเอง (GANTT_INVALID) · ผู้จัดการแผนกย้าย / แก้วันเริ่มของงานที่ล็อกไม่ได้
+      //   และย้ายงานข้ามงานที่ล็อกจนมันเลื่อนไม่ได้ (GANTT_LOCKED) · กลุ่มเครื่องของงาน = ผู้แก้กลุ่มเครื่องของแผนกเท่านั้น (เปลี่ยนได้แม้งานถูกล็อก)
       function propose(stage, kind, value) {
         if (!edit.depts.includes(stage.dept) || !stage.movable) return;
+        if (kind === "group" && !arrayOf(edit.machineDepts).includes(stage.dept)) return;
         const queue = edit.queue(stage.dept);
-        if (queue.locked(stage.jobId) && !edit.pp) { toast(messageOf("GANTT_LOCKED"), "error"); return; }
+        if (kind !== "group" && queue.locked(stage.jobId) && !edit.pp) { toast(messageOf("GANTT_LOCKED"), "error"); return; }
         if (kind === "move") {
           const range = groupRange(queue, stage.jobId);
           if (value < range.first || value > range.last) { toast(queue.urgent(stage.jobId) ? "งานด่วนอยู่หน้าคิวเสมอ ย้ายได้เฉพาะในกลุ่มงานด่วน" : "งานด่วนอยู่หน้าคิวเสมอ ย้ายงานปกติขึ้นไปก่อนงานด่วนไม่ได้", "error"); return; }
@@ -1449,7 +1463,8 @@
             return;
           }
           buttons.forEach((button) => { button.disabled = false; });
-          showError(saved.message);
+          // กลุ่มเครื่องของงานที่ฐานข้อมูลปฏิเสธสิทธิ์ = ข้อความของสิทธิ์กลุ่มเครื่อง
+          showError(proposal.kind === "group" && saved.code === "BOM_FORBIDDEN" ? capText(saved.code) : saved.message);
         });
         reason?.focus?.();
       }
