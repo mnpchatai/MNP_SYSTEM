@@ -131,9 +131,9 @@ select throws_ok($$ select public.app_training_submit('ncr', 'rb-diameter', '"te
 select throws_ok($$ select public.app_training_review_list('ncr') $$, 'NOT_AUTHORIZED', 'a trainee cannot list everyone''s answers');
 select throws_ok(format('select public.app_training_review_detail(%L)', current_setting('test.s1')), 'NOT_AUTHORIZED', 'nor open one in review mode');
 select throws_ok(format('select public.app_training_comment(%L, %L)', current_setting('test.s1'), 'ดีมาก'), 'NOT_AUTHORIZED', 'nor comment, even on their own answer');
-select throws_ok($$ select * from public.training_submissions $$, '42501', 'nor read the table directly');
+select throws_ok($$ select * from public.training_submissions $$, '42501', null, 'nor read the table directly');
 select throws_ok($$ insert into public.training_comments (submission_id, author_id, body) values (current_setting('test.s1')::uuid, '7a000000-0000-0000-0000-000000000101', 'แอบเขียน') $$,
-  '42501', 'nor write a comment row directly');
+  '42501', null, 'nor write a comment row directly');
 
 -- 4. ผู้ฝึก GR: เห็นเฉพาะของตนเอง --------------------------------------------------------------------------------
 select tr_t.as_user('7a000000-0000-0000-0000-000000000002');
