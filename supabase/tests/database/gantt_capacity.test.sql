@@ -1,7 +1,8 @@
 -- แผนผลิต (Gantt) เฟส 3 (20270115010000_gantt_capacity.sql)
---   app_gantt_capacity (ผู้อ่าน BOM · เครื่องเฉพาะแผนกที่แก้ได้) · app_gantt_capacity_save (group / item_group / overtime · ฝ่ายวางแผนทุกแผนก · หัวหน้าแผนกของตัวเอง)
+--   app_gantt_capacity (ผู้อ่าน BOM · เครื่องเฉพาะแผนกที่แก้ได้) · app_gantt_capacity_save (group / item_group / overtime · หัวหน้าแผนกของตัวเอง ·
+--   ผู้จัดการโรงงานทุกแผนก ตั้งแต่ 20270123010000_gantt_machine_rights.sql ฝ่ายวางแผนแก้ไม่ได้ · ตารางสิทธิ์ครบชุดอยู่ใน gantt_machine_rights.test.sql)
 --   app_gantt_save คีย์ machineGroup · app_gantt_plan machineGroupId / subject
---   ตรวจทั้งฝั่งอนุญาตและปฏิเสธ: โครงสร้าง / สิทธิ์ตาราง / lab-only / โหมดทดสอบ · ผู้อ่าน · พนักงาน · หัวหน้าแผนก (แผนกตัวเอง) · ฝ่ายวางแผน
+--   ตรวจทั้งฝั่งอนุญาตและปฏิเสธ: โครงสร้าง / สิทธิ์ตาราง / lab-only / โหมดทดสอบ · ผู้อ่าน · พนักงาน · หัวหน้าแผนก (แผนกตัวเอง) · ผู้จัดการโรงงาน · ฝ่ายวางแผน
 --   · เครื่องของแผนกอื่น / ปิดใช้ / placeholder · ชื่อซ้ำ · จำนวนเครื่อง · ปิดใช้กลุ่ม · ค่าตั้งต้นของชิ้น · OT (วันทำงาน / อาทิตย์ / วันหยุด / ช่วงวันที่ / ทีละ 0.5)
 --   · กลุ่มเครื่องของงาน (แผนก / ปิดใช้ / งานที่เริ่มแล้ว / งานที่ล็อก) · ประวัติ · การล้างข้อมูลทดสอบ
 -- ข้อควรระวัง: ถ้าอ่านตารางตรงในนาม authenticated จะเกิด 42501 และทำให้ทั้งไฟล์ล้ม ("No plan found") อ่านตารางด้วย reset role เท่านั้น
@@ -235,19 +236,19 @@ select throws_ok($$ select public.app_gantt_capacity() $$, 'BOM_FORBIDDEN', 'a n
 select throws_ok($$ select gc_t.csave('group', '{"dept":"GR","name":"ฝ่ายขาย","units":1}'::jsonb) $$, 'BOM_FORBIDDEN', 'nor save it');
 
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
-select is(public.app_gantt_capacity(), '{"groups":[],"items":[],"overtime":[],"machines":[],"rights":{"pp":false,"depts":[]}}'::jsonb,
+select is(public.app_gantt_capacity(), '{"groups":[],"items":[],"overtime":[],"machines":[],"rights":{"pp":false,"all":false,"depts":[]}}'::jsonb,
   'GR staff read empty capacity with no machines and no right to edit; the real group is not listed');
 select throws_ok($$ select gc_t.csave('group', '{"dept":"GR","name":"พนักงาน","units":1}'::jsonb) $$, 'BOM_FORBIDDEN', 'GR staff cannot create a group');
 select throws_ok($$ select gc_t.ot(gen_random_uuid()::text, gc_t.day(1), 2) $$, 'BOM_FORBIDDEN', 'nor add overtime');
 
 select public.app_sandbox_enter(current_setting('test.p_sbx_pk_mgr')::uuid);
-select is(public.app_gantt_capacity() -> 'rights', '{"pp":false,"depts":["PK"]}'::jsonb, 'the PK manager may edit PK only');
+select is(public.app_gantt_capacity() -> 'rights', '{"pp":false,"all":false,"depts":["PK"]}'::jsonb, 'the PK manager may edit PK only');
 select ok(not exists (select 1 from jsonb_array_elements(public.app_gantt_capacity() -> 'machines') m where m ->> 'dept' <> 'PK'),
   'and gets PK machines only');
 
 -- 5. หัวหน้าแผนก GR ------------------------------------------------------------------------------------
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
-select is(public.app_gantt_capacity() -> 'rights', '{"pp":false,"depts":["GR"]}'::jsonb, 'the GR assistant manager may edit GR only');
+select is(public.app_gantt_capacity() -> 'rights', '{"pp":false,"all":false,"depts":["GR"]}'::jsonb, 'the GR assistant manager may edit GR only');
 select is((select string_agg(m ->> 'code', ',' order by m ->> 'code') from jsonb_array_elements(public.app_gantt_capacity() -> 'machines') m where m ->> 'code' like 'ZZGC-%'),
   'ZZGC-GR-1,ZZGC-GR-2,ZZGC-GR-3', 'the GR head gets active GR machines only (no inactive, placeholder, RB or MT machine)');
 select ok(not exists (select 1 from jsonb_array_elements(public.app_gantt_capacity() -> 'machines') m where m ->> 'dept' <> 'GR'),
@@ -396,16 +397,16 @@ select is(gc_t.hist('overtime'),
   || 'เจียร์ออโต้ · ' || current_setting('test.workday') || ':4>null',
   'overtime history: group and date, then the hours before and after');
 
--- 6. ฝ่ายวางแผน: ทุกแผนก · ปิดใช้กลุ่ม ----------------------------------------------------------------------
-select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
-select is(public.app_gantt_capacity() -> 'rights', '{"pp":true,"depts":["RB","GR","PT","BG","PK"]}'::jsonb, 'the planner may edit every department');
+-- 6. ผู้จัดการโรงงาน: ทุกแผนก · ปิดใช้กลุ่ม (ฝ่ายวางแผนไม่แก้กลุ่มเครื่องตั้งแต่ 20270123010000) ------------------------------
+select public.app_sandbox_enter(current_setting('test.p_sbx_ft_fm')::uuid);
+select is(public.app_gantt_capacity() -> 'rights', '{"pp":true,"all":true,"depts":["RB","GR","PT","BG","PK"]}'::jsonb, 'the factory manager may edit every department');
 select is((select string_agg(m ->> 'code', ',' order by m ->> 'code') from jsonb_array_elements(public.app_gantt_capacity() -> 'machines') m where m ->> 'code' like 'ZZGC-%'),
-  'ZZGC-GR-1,ZZGC-GR-2,ZZGC-GR-3,ZZGC-RB-1', 'the planner gets the active machines of every department with a queue (not MT)');
+  'ZZGC-GR-1,ZZGC-GR-2,ZZGC-GR-3,ZZGC-RB-1', 'the factory manager gets the active machines of every department with a queue (not MT)');
 select ok(not exists (select 1 from jsonb_array_elements(public.app_gantt_capacity() -> 'machines') m where m ->> 'dept' not in ('RB', 'GR', 'PT', 'BG', 'PK')),
   'no machine of another department is listed');
 select ok(gc_t.csave('group', jsonb_build_object('dept', 'RB', 'name', 'ไลน์อบ Oven', 'machineIds', jsonb_build_array(current_setting('test.m_rb1'))), 'ตั้งไลน์อบ')
             -> 'groups' @> '[{"dept":"RB","name":"ไลน์อบ Oven","units":1,"sort":1}]'::jsonb,
-  'the planner creates an RB group');
+  'the factory manager creates an RB group');
 select set_config('test.g_oven', gc_t.grp('ไลน์อบ Oven') ->> 'id', true);
 select is((select string_agg((g ->> 'dept') || ':' || (g ->> 'name'), ',' order by e.ord) from jsonb_array_elements(public.app_gantt_capacity() -> 'groups') with ordinality as e(g, ord)),
   'RB:ไลน์อบ Oven,GR:เจียร์ออโต้,GR:เจียร์บอล-ถ้วย', 'groups come in department order, then sort; the real group is not listed');
@@ -413,7 +414,7 @@ select throws_ok($$ select gc_t.csave('item_group', jsonb_build_object('dept', '
   'an item default must use a group of the same department');
 select ok(gc_t.csave('group', jsonb_build_object('id', current_setting('test.g_ball'), 'name', 'เจียร์บอล-ถ้วย', 'units', 3, 'active', false), 'เครื่องย้ายไปไลน์อื่น')
             -> 'groups' @> jsonb_build_array(jsonb_build_object('id', current_setting('test.g_ball'), 'active', false, 'units', 3)),
-  'the planner deactivates a group; it stays listed');
+  'the factory manager deactivates a group; it stays listed');
 select throws_ok($$ select gc_t.csave('item_group', jsonb_build_object('dept', 'GR', 'itemCode', 'GC-I3', 'groupId', current_setting('test.g_ball'))) $$, 'GANTT_INVALID',
   'an inactive group cannot become an item default');
 select throws_ok($$ select gc_t.ot(current_setting('test.g_ball'), current_setting('test.workday'), 2) $$, 'GANTT_INVALID', 'nor get overtime');
@@ -449,17 +450,17 @@ select throws_ok($$ select gc_t.save('GR', 'CJ-3', jsonb_build_object('machineGr
 select throws_ok($$ select gc_t.save('RB', 'CR-1', jsonb_build_object('machineGroup', current_setting('test.g_oven'))) $$, 'BOM_FORBIDDEN', 'the GR head cannot set an RB job');
 select is(gc_t.ver('GR'), 1::bigint, 'the refused saves did not move the version');
 
+select public.app_sandbox_enter(current_setting('test.p_sbx_ft_fm')::uuid);
+select is(gc_t.save('RB', 'CR-1', jsonb_build_object('machineGroup', current_setting('test.g_oven')), 'อบในไลน์ Oven'), '{"version":1}'::jsonb, 'the factory manager sets an RB job');
 select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
-select is(gc_t.save('RB', 'CR-1', jsonb_build_object('machineGroup', current_setting('test.g_oven')), 'อบในไลน์ Oven'), '{"version":1}'::jsonb, 'the planner sets an RB job');
 select is(gc_t.save('GR', 'CJ-2', '{"locked":true}'::jsonb, 'ล็อกตามวันส่ง'), '{"version":2}'::jsonb, 'the planner locks CJ-2');
+select throws_ok($$ select gc_t.save('GR', 'CJ-2', jsonb_build_object('machineGroup', current_setting('test.g_auto'))) $$, 'BOM_FORBIDDEN',
+  'the planner cannot change the machine group of a job (20270123010000)');
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
-select throws_ok($$ select gc_t.save('GR', 'CJ-2', jsonb_build_object('machineGroup', current_setting('test.g_auto'))) $$, 'GANTT_LOCKED',
-  'the head cannot change the machine group of a job the planner locked');
 select is(gc_t.save('GR', 'CJ-1', '{"machineGroup":null}'::jsonb, 'กลับไปตามค่าตั้งต้น'), '{"version":3}'::jsonb, 'the head clears the group of an unlocked job');
 select is(gc_t.plan('CJ-1') -> 'machineGroupId', 'null'::jsonb, 'the job follows the item default again');
-select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
 select is(gc_t.save('GR', 'CJ-2', jsonb_build_object('machineGroup', current_setting('test.g_auto')), 'ล็อกแล้วแต่ย้ายเครื่อง'), '{"version":4}'::jsonb,
-  'the planner may set the group of a locked job');
+  'the head may set the group of a job the planner locked (the lock guards the queue position only)');
 select is(gc_t.hist('machine_group'), 'CJ-1:null>เจียร์ออโต้,CR-1:null>ไลน์อบ Oven,CJ-1:เจียร์ออโต้>null,CJ-2:null>เจียร์ออโต้',
   'each accepted change of a job group writes one row');
 

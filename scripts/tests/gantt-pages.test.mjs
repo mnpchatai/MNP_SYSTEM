@@ -572,6 +572,11 @@ const USERS = {
   pp: { id: "u-pp", role: "planner", dept: "PK", roleCode: "staff", name: "ฝ่ายวางแผน" },
   grHead: { id: "u-grh", role: "gr", dept: "GR", roleCode: "assistant_department_manager", name: "หัวหน้า GR" },
   grStaff: { id: "u-gr", role: "gr", dept: "GR", roleCode: "staff", name: "พนักงาน GR" },
+  // เฟส 3.1: ผู้แก้เรื่องเครื่องจักรทุกแผนก (ผู้จัดการโรงงาน / ผู้ช่วย / admin) และผู้จัดการทั่วไป (จัดคิวได้ แก้เรื่องเครื่องจักรไม่ได้)
+  fm: { id: "u-fm", role: "manager", dept: "FM", roleCode: "factory_manager", name: "ผู้จัดการโรงงาน" },
+  afm: { id: "u-afm", role: "manager", dept: "AF", roleCode: "assistant_factory_manager", name: "ผู้ช่วยผู้จัดการโรงงาน" },
+  admin: { id: "u-admin", role: "admin", dept: "AD", roleCode: "admin", name: "ผู้ดูแลระบบ" },
+  gm: { id: "u-gm", role: "manager", dept: "GM", roleCode: "general_manager", name: "ผู้จัดการทั่วไป" },
 };
 const ALL_DEPTS = ["RB", "GR", "PT", "BG", "PK"];
 // 5 ใบ งาน GR ใบละงาน (ใบแรกเริ่มแล้ว) · กำหนดส่งเรียงตามเลขใบ
@@ -599,15 +604,39 @@ function withPlan(planData, run, status = "ready") {
 const planData = (plans, rights = { pp: true, depts: ALL_DEPTS }, changes = [], queues = serverQueues(plans)) => ({ versions: { RB: 0, GR: 2, PT: 0, BG: 0, PK: 0 }, queues, plans, changes, rights });
 
 test("edit rights: the database rights and the client role rule must both agree, and the database must send the department's queue; read-only staff and a missing plan get nothing", () => {
-  assert.deepEqual(G.editRights(planData([], undefined, [], null), USERS.pp, helpers), { pp: true, depts: [] }, "no server queue = nothing to build p_order from");
-  assert.deepEqual(G.editRights(planData([], undefined, [], { GR: ["J2"] }), USERS.pp, helpers), { pp: true, depts: ["GR"] });
-  assert.deepEqual(G.editRights(planData([]), USERS.pp, helpers), { pp: true, depts: ALL_DEPTS });
-  assert.deepEqual(G.editRights(planData([], { pp: false, depts: ["GR"] }), USERS.grHead, helpers), { pp: false, depts: ["GR"] });
-  assert.deepEqual(G.editRights(planData([], { pp: false, depts: [] }), USERS.grStaff, helpers), { pp: false, depts: [] });
-  assert.deepEqual(G.editRights(planData([], { pp: true, depts: ALL_DEPTS }), USERS.grHead, helpers), { pp: false, depts: ["GR"] }, "server says PP but the client role is a GR head: own department only");
-  assert.deepEqual(G.editRights(planData([], { pp: false, depts: ["GR"] }), USERS.grStaff, helpers), { pp: false, depts: [] }, "server grants GR but the client says staff");
-  assert.deepEqual(G.editRights(null, USERS.pp, helpers), { pp: false, depts: [] }, "RPC missing / forbidden = phase 1 read-only");
-  assert.deepEqual(G.editRights(planData([]), null, helpers), { pp: false, depts: [] });
+  assert.deepEqual(G.editRights(planData([], undefined, [], null), USERS.pp, helpers), { pp: true, depts: [], machineDepts: [] }, "no server queue = nothing to build p_order from");
+  assert.deepEqual(G.editRights(planData([], undefined, [], { GR: ["J2"] }), USERS.pp, helpers), { pp: true, depts: ["GR"], machineDepts: [] });
+  assert.deepEqual(G.editRights(planData([]), USERS.pp, helpers), { pp: true, depts: ALL_DEPTS, machineDepts: [] });
+  assert.deepEqual(G.editRights(planData([], { pp: false, depts: ["GR"] }), USERS.grHead, helpers), { pp: false, depts: ["GR"], machineDepts: [] }, "an old database sends no machineDepts: no job group select");
+  assert.deepEqual(G.editRights(planData([], { pp: false, depts: [] }), USERS.grStaff, helpers), { pp: false, depts: [], machineDepts: [] });
+  assert.deepEqual(G.editRights(planData([], { pp: true, depts: ALL_DEPTS }), USERS.grHead, helpers), { pp: false, depts: ["GR"], machineDepts: [] }, "server says PP but the client role is a GR head: own department only");
+  assert.deepEqual(G.editRights(planData([], { pp: false, depts: ["GR"] }), USERS.grStaff, helpers), { pp: false, depts: [], machineDepts: [] }, "server grants GR but the client says staff");
+  assert.deepEqual(G.editRights(null, USERS.pp, helpers), { pp: false, depts: [], machineDepts: [] }, "RPC missing / forbidden = phase 1 read-only");
+  assert.deepEqual(G.editRights(planData([]), null, helpers), { pp: false, depts: [], machineDepts: [] });
+});
+
+test("phase 3.1 machine rights: canEditMachines = own-department head, factory manager, assistant or admin; job group rights need the database and the client rule, inside the queue departments", () => {
+  const can = (user) => ALL_DEPTS.filter((dept) => helpers.canEditMachines(user, dept));
+  assert.deepEqual(can(USERS.grHead), ["GR"], "a head: own department only");
+  for (const who of ["fm", "afm", "admin"]) assert.deepEqual(can(USERS[who]), ALL_DEPTS, `${who}: every department`);
+  for (const who of ["pp", "gm", "grStaff"]) assert.deepEqual(can(USERS[who]), [], `${who}: no machine matter`);
+  assert.equal(helpers.canEditMachines(null, "GR"), false);
+  assert.equal(helpers.canEditMachines(USERS.fm, ""), false, "no department = no right");
+  // บทบาทสาธิตในเครื่อง (ไม่มี roleCode): admin และ manager ทุกแผนก · หัวหน้าแผนก = manager ของแผนกนั้น
+  assert.deepEqual(can({ role: "manager", dept: "GR" }), ALL_DEPTS);
+  assert.deepEqual(can({ role: "planner", dept: "PK" }), []);
+  const every = { pp: true, depts: ALL_DEPTS, machineDepts: ALL_DEPTS };
+  assert.deepEqual(G.editRights(planData([], every), USERS.fm, helpers), { pp: true, depts: ALL_DEPTS, machineDepts: ALL_DEPTS }, "the factory manager orders queues and sets job groups everywhere");
+  assert.deepEqual(G.editRights(planData([], every), USERS.afm, helpers).machineDepts, ALL_DEPTS);
+  assert.deepEqual(G.editRights(planData([], every), USERS.admin, helpers).machineDepts, ALL_DEPTS);
+  assert.deepEqual(G.editRights(planData([], every), USERS.pp, helpers), { pp: true, depts: ALL_DEPTS, machineDepts: [] }, "the planner never gets the job group select, even if the server said so");
+  assert.deepEqual(G.editRights(planData([], every), USERS.gm, helpers), { pp: true, depts: ALL_DEPTS, machineDepts: [] }, "the general manager orders queues only");
+  assert.deepEqual(G.editRights(planData([], { pp: false, depts: ["GR"], machineDepts: ["GR"] }), USERS.grHead, helpers), { pp: false, depts: ["GR"], machineDepts: ["GR"] });
+  assert.deepEqual(G.editRights(planData([], { pp: false, depts: ["GR"], machineDepts: ["GR", "RB"] }), USERS.grHead, helpers).machineDepts, ["GR"], "never outside the queue departments the head may edit");
+  assert.deepEqual(G.editRights(planData([], every, [], { GR: ["J2"] }), USERS.fm, helpers).machineDepts, ["GR"], "a department without a server queue gets no job group select");
+  // ตัวโหลด: machineDepts ตามที่ฐานข้อมูลส่ง (กรองแผนกที่ไม่มีคิว) · ฐานเก่าไม่ส่ง = []
+  assert.deepEqual(D.normalizePlan({ rights: { pp: false, depts: ["GR"], machineDepts: ["GR", "QA"] } }).rights, { pp: false, depts: ["GR"], machineDepts: ["GR"] });
+  assert.deepEqual(D.normalizePlan({ rights: { pp: true, depts: [] } }).rights, { pp: true, depts: ALL_DEPTS, machineDepts: [] });
 });
 
 test("move buttons: started jobs never move, the first / last of a group cannot go further, urgent jobs stay in their group, a head gets no buttons on a locked job and cannot pass it", () => {
@@ -839,7 +868,7 @@ test("gantt-data: missing RPC and BOM_FORBIDDEN fall back quietly, other errors 
     queues: null,
     plans: [{ jobId: "J1", dept: "GR", rank: 2, startNotBefore: "2026-12-03", urgent: true, locked: false, machineGroupId: null }],
     changes: [{ at: Date.parse("2026-11-30T02:00:00Z"), by: "ก", dept: "GR", jobId: "J1", orderId: "PI", field: "order", from: null, to: "2", reason: "r", subject: null }],
-    rights: { pp: false, depts: ["GR"] },
+    rights: { pp: false, depts: ["GR"], machineDepts: [] },
   });
   assert.deepEqual(data.rates().data, { rates: [{ compound: "C1", minutesPerKg: 2.5 }], missing: [{ compound: "C2", reason: "no-standard" }] });
   calls.length = 0;
@@ -917,7 +946,7 @@ const capFixture = (over = {}) => ({
   groups: CAP_GROUPS.map((group) => ({ ...group, machineIds: [...group.machineIds] })),
   items: [{ dept: "GR", itemCode: "SE-1", groupId: "g1" }, { dept: "GR", itemCode: "SE-2", groupId: "g1" }, { dept: "GR", itemCode: "SE-4", groupId: "g2" }],
   overtime: [], machines: [{ id: "m1", code: "GR-AG01", name: "เจียร์ออโต้ #1", dept: "GR" }, { id: "m2", code: "GR-AG02", name: "เจียร์ออโต้ #2", dept: "GR" }, { id: "m3", code: "GR-BC01", name: "เจียร์บอล #1", dept: "GR" }],
-  rights: { pp: true, depts: ALL_DEPTS }, ...over,
+  rights: { pp: true, all: true, depts: ALL_DEPTS }, ...over,
 });
 // ตัวโหลดจำลองที่มีทั้งแผนและกำลังการผลิต (capStatus ไม่ใช่ ready = ฐานข้อมูลยังไม่มี RPC / ไม่มีสิทธิ์)
 function withCapacity(planInfo, capData, run, capStatus = "ready") {
@@ -969,7 +998,7 @@ test("phase 3 editing: move buttons jump to the neighbour in the same machine gr
   const result = P.buildSchedule(input);
   const model = G.buildModel({ result, items: [], labels: LABELS, filters: filters("st=late,risk,progress,todo,done") });
   const stage = (id) => result.stages.find((item) => item.id === id);
-  const edit = (pp) => ({ pp, depts: ["GR"], plans, queue: (dept) => G.queueOf(result, dept, plans), laned: model.laned, groupsOf: (dept) => G.groupsOfDept(cap, dept), groupOf: (jobId) => plans.find((row) => row.jobId === jobId)?.machineGroupId ?? null, groupName: (id) => cap.groups.find((group) => group.id === id)?.name ?? "" });
+  const edit = (pp, machineDepts = ["GR"]) => ({ pp, depts: ["GR"], machineDepts, plans, queue: (dept) => G.queueOf(result, dept, plans), laned: model.laned, groupsOf: (dept) => G.groupsOfDept(cap, dept), groupOf: (jobId) => plans.find((row) => row.jobId === jobId)?.machineGroupId ?? null, groupName: (id) => cap.groups.find((group) => group.id === id)?.name ?? "" });
   assert.deepEqual(P.queueOrder(result, "GR"), ["J2", "J3", "J4", "J5"]);
   assert.deepEqual(G.moveState(edit(true), stage("J2")), { show: true, up: false, down: false }, "J2 is alone among the pending jobs of its group");
   const j4 = G.moveTargets(edit(true), stage("J4"));
@@ -985,7 +1014,21 @@ test("phase 3 editing: move buttons jump to the neighbour in the same machine gr
   assert.match(stale, /<option value="g9" selected>กลุ่มเก่า \(ปิดใช้\)<\/option>/, "a job still pointing at a closed group shows it as selected");
   assert.doesNotMatch(G.editPanelHtml(stage("J4"), { ...edit(true), groupsOf: null }, NOW), /data-gantt-mg/, "no capacity data = no group select");
   const locked = scheduleFor(data, { plans: [planRow("J4", { locked: true })], queues });
-  assert.doesNotMatch(G.editPanelHtml(locked.stages.find((item) => item.id === "J4"), { ...edit(false), queue: (dept) => G.queueOf(locked, dept, [planRow("J4", { locked: true })]) }, NOW), /data-gantt-mg/, "a head gets no group select on a PP-locked job (GANTT_LOCKED)");
+  // เฟส 3.1: ล็อกของฝ่ายวางแผนคุมตำแหน่งในคิวเท่านั้น · หัวหน้าแผนกได้ข้อความล็อก + กลุ่มเครื่อง (ไม่มีช่องย้าย / วันเริ่ม / ด่วน / ล็อก)
+  const lockedJ4 = locked.stages.find((item) => item.id === "J4");
+  const lockedEdit = { ...edit(false), queue: (dept) => G.queueOf(locked, dept, [planRow("J4", { locked: true })]) };
+  const lockedPanel = G.editPanelHtml(lockedJ4, lockedEdit, NOW);
+  assert.match(lockedPanel, /^<div class="gantt-edit" role="group" aria-label="แก้แผนของงานนี้"><p class="gantt-edit-note">[\s\S]*ฝ่ายวางแผนล็อกตำแหน่งงานนี้ไว้ ผู้จัดการแผนกย้ายหรือเปลี่ยนวันเริ่มไม่ได้<\/p><div class="gantt-edit-row">[\s\S]*data-gantt-mg[\s\S]*data-gantt-act="group" data-id="J4"/,
+    "a head keeps the lock note and still gets the group select on a PP-locked job");
+  assert.doesNotMatch(lockedPanel, /data-gantt-pos|data-gantt-snb|data-gantt-act="(urgent|locked|move|date)"/, "but no move, date, urgent or lock control");
+  const lockedNoMachine = G.editPanelHtml(lockedJ4, { ...lockedEdit, machineDepts: [] }, NOW);
+  assert.match(lockedNoMachine, /^<div class="gantt-edit"><p class="gantt-edit-note">[\s\S]*<\/p><\/div>$/, "without the machine right only the lock note is left");
+  // ฝ่ายวางแผน: ปุ่มของคิวครบ ไม่มีกลุ่มเครื่อง · ผู้จัดการโรงงาน (pp + ผู้แก้กลุ่มเครื่อง): ทั้งสองอย่าง
+  const ppPanel = G.editPanelHtml(stage("J3"), edit(true, []), NOW);
+  assert.match(ppPanel, /data-gantt-pos[\s\S]*data-gantt-snb[\s\S]*data-gantt-act="locked"/);
+  assert.doesNotMatch(ppPanel, /data-gantt-mg/, "the planner never gets the group select");
+  assert.match(G.editPanelHtml(stage("J3"), edit(true), NOW), /data-gantt-pos[\s\S]*data-gantt-mg[\s\S]*data-gantt-act="locked"/, "the factory manager gets the queue controls and the group select");
+  assert.match(G.editPanelHtml(lockedJ4, { ...lockedEdit, pp: true }, NOW), /data-gantt-pos|data-gantt-snb/, "a planner-level user still moves a locked job");
   // เลือกกลุ่มให้ J4: patch ของฐานข้อมูล = machineGroup · คิวไม่เปลี่ยน · แผนใหม่วาง J4 ในเจียร์ออโต้
   const proposal = G.buildProposal({ input, result, plans, dept: "GR", jobId: "J4", kind: "group", value: "g1" });
   assert.deepEqual(proposal.patch, { machineGroup: "g1" });
@@ -1015,29 +1058,36 @@ test("capacity view: lanes × 8 weeks with coloured % cells, the bottleneck line
   const cap = capFixture();
   const empty = { versions: { RB: 0, GR: 0, PT: 0, BG: 0, PK: 0 }, queues: null, plans: [], changes: [], rights: { pp: true, depts: ALL_DEPTS } };
   const page = (user, query = "gv=capacity", capData = cap, status = "ready") => withCapacity(empty, capData, () => G.render({ ...ctxOf(query, data), user, helpers }, { dept: null }).html, status);
-  const pp = page(USERS.pp);
-  assert.match(pp, /<section class="gantt is-capacity" data-gantt-ui>/);
-  assert.match(pp, /aria-pressed="true" data-gantt-go="[^"]*gv=capacity[^"]*">กำลังการผลิต<\/button>/);
-  assert.doesNotMatch(pp, /gantt-chip|data-gantt-today|gantt-search/, "no zoom, today, search or state chips");
-  assert.match(pp, /data-gantt-cap-open aria-haspopup="dialog">[\s\S]*ตั้งค่ากลุ่มเครื่อง<\/button>/);
-  assert.match(pp, /data-gantt-cap-host/);
-  const line = (pp.match(/<p class="gantt-cap-bottleneck" role="status" title="[^"]+">[\s\S]*?<span>([^<]+)<\/span><\/p>/) ?? [])[1];
+  const fm = page(USERS.fm); // ผู้จัดการโรงงาน = ผู้ตั้งค่ากลุ่มเครื่องทุกแผนก
+  assert.match(fm, /<section class="gantt is-capacity" data-gantt-ui>/);
+  assert.match(fm, /aria-pressed="true" data-gantt-go="[^"]*gv=capacity[^"]*">กำลังการผลิต<\/button>/);
+  assert.doesNotMatch(fm, /gantt-chip|data-gantt-today|gantt-search/, "no zoom, today, search or state chips");
+  assert.match(fm, /data-gantt-cap-open aria-haspopup="dialog">[\s\S]*ตั้งค่ากลุ่มเครื่อง<\/button>/);
+  assert.match(fm, /data-gantt-cap-host/);
+  const line = (fm.match(/<p class="gantt-cap-bottleneck" role="status" title="[^"]+">[\s\S]*?<span>([^<]+)<\/span><\/p>/) ?? [])[1];
   assert.match(line ?? "", /^คอขวด: GR · เจียร์บอล — \d+% ใน 4 สัปดาห์ · ต้องเพิ่ม OT ≈ [\d.,]+ ชม\.$/, line);
-  assert.equal((pp.match(/class="gantt-cap-bottleneck"/g) ?? []).length, 1, "one bottleneck line");
-  assert.match(pp, /<tr class="is-bottleneck"><th scope="row" class="gantt-cap-lane"><span class="gantt-cap-name">เจียร์บอล<\/span><\/th>/);
-  assert.match(pp, /class="gantt-cap-cell is-over" data-gantt-cap-cell data-lane="g2" data-week="0" aria-haspopup="dialog" aria-expanded="false"/);
-  assert.equal((pp.match(/<th scope="col"[^>]*>[^<]*<\/th>/g) ?? []).length, 8, "eight week columns");
-  assert.match(pp, /<th scope="col" class="is-now" title="สัปดาห์นี้">/);
-  assert.ok(pp.includes(`title="${G.LOAD_HELP}"`), "the load meaning is a tooltip");
-  assert.equal(pp.split(G.LOAD_HELP).length - 1, 2, "…in the title and the accessible name of one header, not as permanent text");
-  assert.match(pp, /<tr class="gantt-cap-dept"><th scope="rowgroup" colspan="9">/, "department sub-headers when all departments are shown");
-  assert.equal((pp.match(/<span class="gantt-cap-name">ทั้งแผนก<\/span>/g) ?? []).length, 4, "RB, PT, BG and PK without groups are one row each");
+  assert.equal((fm.match(/class="gantt-cap-bottleneck"/g) ?? []).length, 1, "one bottleneck line");
+  assert.match(fm, /<tr class="is-bottleneck"><th scope="row" class="gantt-cap-lane"><span class="gantt-cap-name">เจียร์บอล<\/span><\/th>/);
+  assert.match(fm, /class="gantt-cap-cell is-over" data-gantt-cap-cell data-lane="g2" data-week="0" aria-haspopup="dialog" aria-expanded="false"/);
+  assert.equal((fm.match(/<th scope="col"[^>]*>[^<]*<\/th>/g) ?? []).length, 8, "eight week columns");
+  assert.match(fm, /<th scope="col" class="is-now" title="สัปดาห์นี้">/);
+  assert.ok(fm.includes(`title="${G.LOAD_HELP}"`), "the load meaning is a tooltip");
+  assert.equal(fm.split(G.LOAD_HELP).length - 1, 2, "…in the title and the accessible name of one header, not as permanent text");
+  assert.match(fm, /<tr class="gantt-cap-dept"><th scope="rowgroup" colspan="9">/, "department sub-headers when all departments are shown");
+  assert.equal((fm.match(/<span class="gantt-cap-name">ทั้งแผนก<\/span>/g) ?? []).length, 4, "RB, PT, BG and PK without groups are one row each");
   // ผู้อ่าน: ตารางเดียวกัน ไม่มีปุ่มตั้งค่า
   const staff = page(USERS.grStaff);
   assert.match(staff, /gantt-cap-bottleneck/);
   assert.doesNotMatch(staff, /data-gantt-cap-open|data-gantt-cap-host/);
+  // ฝ่ายวางแผน (เฟส 3.1): ตารางเดียวกัน อ่านอย่างเดียว · ฐานข้อมูลเก่าที่ยังให้สิทธิ์ทุกแผนกก็ไม่แสดงปุ่ม (canEditMachines)
+  for (const rights of [{ pp: true, all: false, depts: [] }, { pp: true, depts: ALL_DEPTS }]) {
+    const pp = page(USERS.pp, "gv=capacity", capFixture({ rights }));
+    assert.match(pp, /gantt-cap-bottleneck/);
+    assert.doesNotMatch(pp, /data-gantt-cap-open|data-gantt-cap-host/, "the planner reads capacity without the settings button");
+  }
+  assert.doesNotMatch(page(USERS.gm), /data-gantt-cap-open/, "the general manager has no settings button either");
   // หัวหน้า GR ได้ปุ่มตั้งค่า (เฉพาะ GR ในหน้าต่าง)
-  assert.match(page(USERS.grHead, "gv=capacity", capFixture({ rights: { pp: false, depts: ["GR"] } })), /data-gantt-cap-open/);
+  assert.match(page(USERS.grHead, "gv=capacity", capFixture({ rights: { pp: false, all: false, depts: ["GR"] } })), /data-gantt-cap-open/);
   // กรองแผนก: เฉพาะแถวของแผนกนั้น ไม่มีหัวแผนก
   const pt = page(USERS.pp, "gv=capacity&gd=PT");
   assert.doesNotMatch(pt, /gantt-cap-dept|data-lane="g2"/);
@@ -1198,12 +1248,21 @@ test("capacity settings html: one dialog per department with groups (machine che
   assert.match(fs.readFileSync("styles.css", "utf8"), /\.gantt-cap-table \.gantt-cap-lane \{ position: sticky; left: 0;/, "lane names stick while the table scrolls sideways");
 });
 
-test("capacity rights: database rights and the client role rule must agree", () => {
-  assert.deepEqual(G.capacityRights(capFixture(), USERS.pp, helpers), { pp: true, depts: ALL_DEPTS });
-  assert.deepEqual(G.capacityRights(capFixture({ rights: { pp: false, depts: ["GR"] } }), USERS.grHead, helpers), { pp: false, depts: ["GR"] });
-  assert.deepEqual(G.capacityRights(capFixture({ rights: { pp: true, depts: ALL_DEPTS } }), USERS.grHead, helpers), { pp: false, depts: ["GR"] }, "server says PP, client says GR head");
-  assert.deepEqual(G.capacityRights(capFixture({ rights: { pp: false, depts: ["GR"] } }), USERS.grStaff, helpers), { pp: false, depts: [] });
-  assert.deepEqual(G.capacityRights(null, USERS.pp, helpers), { pp: false, depts: [] });
+test("capacity rights (phase 3.1): database rights and canEditMachines must agree; the planner and the general manager never edit machine matters", () => {
+  for (const who of ["fm", "afm", "admin"]) assert.deepEqual(G.capacityRights(capFixture(), USERS[who], helpers), { depts: ALL_DEPTS }, `${who}: every department`);
+  assert.deepEqual(G.capacityRights(capFixture({ rights: { pp: false, all: false, depts: ["GR"] } }), USERS.grHead, helpers), { depts: ["GR"] });
+  assert.deepEqual(G.capacityRights(capFixture({ rights: { pp: true, all: true, depts: ALL_DEPTS } }), USERS.grHead, helpers), { depts: ["GR"] }, "server says every department, client says GR head");
+  assert.deepEqual(G.capacityRights(capFixture({ rights: { pp: false, all: false, depts: ["GR"] } }), USERS.grStaff, helpers), { depts: [] });
+  assert.deepEqual(G.capacityRights(capFixture({ rights: { pp: true, all: false, depts: [] } }), USERS.pp, helpers), { depts: [] }, "the planner: no department");
+  assert.deepEqual(G.capacityRights(capFixture({ rights: { pp: true, depts: ALL_DEPTS } }), USERS.pp, helpers), { depts: [] }, "an old database still granting the planner: the client rule says no");
+  assert.deepEqual(G.capacityRights(capFixture({ rights: { pp: true, depts: ALL_DEPTS } }), USERS.fm, helpers), { depts: ALL_DEPTS }, "an old database and the factory manager: every department as before");
+  assert.deepEqual(G.capacityRights(capFixture(), USERS.gm, helpers), { depts: [] }, "the general manager: no department");
+  assert.deepEqual(G.capacityRights(null, USERS.fm, helpers), { depts: [] });
+  assert.deepEqual(G.capacityRights(capFixture(), null, helpers), { depts: [] });
+  // ตัวโหลด: depts ตามที่ฐานข้อมูลส่ง (ไม่ขยายจาก pp) · all = ทุกแผนก
+  assert.deepEqual(D.normalizeCapacity({ rights: { pp: true, all: false, depts: [] } }).rights, { pp: true, all: false, depts: [] }, "pp alone no longer means every department");
+  assert.deepEqual(D.normalizeCapacity({ rights: { pp: true, all: true, depts: ["GR"] } }).rights, { pp: true, all: true, depts: ALL_DEPTS });
+  assert.deepEqual(D.normalizeCapacity({ rights: { pp: false, depts: ["GR", "QA"] } }).rights, { pp: false, all: false, depts: ["GR"] });
 });
 
 test("history: machine group, group, item default and OT rows read as words; rows without a job show their subject (date in Thai) and are searchable", () => {
@@ -1262,7 +1321,7 @@ test("gantt-data capacity: the loader has the same status model, normalizes ever
     items: [{ dept: "GR", itemCode: "SE-1", groupId: "g1" }],
     overtime: [{ groupId: "g1", date: "2026-12-02", hours: 2.5, reason: "r" }],
     machines: [{ id: "m1", code: "GR-1", name: "เครื่อง", dept: "GR" }],
-    rights: { pp: false, depts: ["GR"] },
+    rights: { pp: false, all: false, depts: ["GR"] },
   });
   calls.length = 0;
   assert.deepEqual(await data.saveCapacity("group", { dept: "GR", name: "ใหม่", units: 1 }, " ab "), { ok: false, code: "GANTT_REASON_REQUIRED", message: D.errorText("GANTT_REASON_REQUIRED") });

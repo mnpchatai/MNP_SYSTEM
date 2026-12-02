@@ -2,6 +2,8 @@
 // plan() = { status, data: { versions, queues, plans, changes, rights } } · rates() = { status, data: { rates, missing } } · status: idle / loading / ready / unavailable / forbidden / error
 // เฟส 3 (20270115010000): capacity() = { status, data: { groups, items, overtime, machines, rights } } ของ app_gantt_capacity · saveCapacity(kind, payload, reason) = app_gantt_capacity_save
 //   ฐานข้อมูลยังไม่มี RPC = unavailable: หน้าไม่มีมุมมองกำลังการผลิตและการตั้งค่า เครื่องคำนวณได้ capacity = null (แบบเฟส 2) · save ส่งคีย์ machineGroup ใน patch ได้
+// เฟส 3.1 (20270123010000): เรื่องเครื่องจักร (กลุ่มเครื่อง ค่าตั้งต้นของชิ้น OT กลุ่มเครื่องของงาน) เป็นของผู้จัดการแผนก (แผนกตัวเอง) และผู้จัดการโรงงาน / ผู้ช่วย / admin
+//   plan().data.rights.machineDepts = แผนกที่เปลี่ยนกลุ่มเครื่องของงานได้ · capacity().data.rights = { pp, all, depts } (depts ตามที่ฐานข้อมูลส่ง ไม่ขยายจาก pp)
 //   unavailable = ฐานข้อมูลยังไม่มี RPC (production ก่อน apply migration): หน้าแผนผลิตเป็นแบบเฟส 1 อ่านอย่างเดียว ไม่มีปุ่มแก้ ไม่มีข้อความเตือน
 //   forbidden = BOM_FORBIDDEN / BOM_TEST_MODE_ONLY · error = อื่น ๆ (หน้าบอกเบา ๆ ว่าใช้ลำดับตามกำหนดส่งแทน)
 // เปลี่ยนผู้ใช้ / บัญชีทดสอบ (state.employee.id) = ทิ้งข้อมูลที่ถือไว้ · สิทธิ์จริงตัดสินที่ฐานข้อมูล (rights ที่ RPC ส่งมาใช้แค่ซ่อน / แสดงปุ่ม)
@@ -51,9 +53,18 @@
   const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
   // รหัส (uuid ของกลุ่ม / เครื่อง) เป็นข้อความที่ไม่ว่าง · อื่น ๆ = null
   const idOr = (value) => (typeof value === "string" && value.trim() ? value : typeof value === "number" && Number.isFinite(value) ? String(value) : null);
+  const deptsOf = (value) => arrayOf(value).map(String).filter((dept) => QUEUE_DEPTS.includes(dept));
+  // สิทธิ์ของแผน (app_gantt_plan): pp = จัดคิว ตั้งด่วน ล็อกได้ทุกแผนก · depts = แผนกที่จัดคิวได้ (pp = ทุกแผนก)
+  //   machineDepts (20270123010000) = แผนกที่เปลี่ยนกลุ่มเครื่องของงานได้ · ฐานเก่าไม่ส่ง = [] (ไม่มีช่องเลือกกลุ่มเครื่อง)
   const rightsOf = (data) => {
     const pp = data?.rights?.pp === true;
-    return { pp, depts: pp ? [...QUEUE_DEPTS] : arrayOf(data?.rights?.depts).map(String).filter((dept) => QUEUE_DEPTS.includes(dept)) };
+    return { pp, depts: pp ? [...QUEUE_DEPTS] : deptsOf(data?.rights?.depts), machineDepts: deptsOf(data?.rights?.machineDepts) };
+  };
+  // สิทธิ์ของกำลังการผลิต (app_gantt_capacity): depts = แผนกที่ตั้งค่ากลุ่มเครื่อง ค่าตั้งต้นของชิ้น และ OT ได้ตามที่ฐานข้อมูลส่ง (ไม่ขยายจาก pp:
+  //   ฝ่ายวางแผนไม่แก้เรื่องเครื่องจักรตั้งแต่ 20270123010000) · all = ทุกแผนก (ผู้จัดการโรงงาน / ผู้ช่วย / admin) · pp = สิทธิ์จัดคิว (บอกไว้เฉย ๆ)
+  const capacityRightsOf = (data) => {
+    const all = data?.rights?.all === true;
+    return { pp: data?.rights?.pp === true, all, depts: all ? [...QUEUE_DEPTS] : deptsOf(data?.rights?.depts) };
   };
   function normalizePlan(data) {
     const versions = Object.fromEntries(QUEUE_DEPTS.map((dept) => {
@@ -73,11 +84,11 @@
       jobId: String(row.jobId ?? ""), orderId: String(row.orderId ?? ""), field: row.field, from: textOr(row.from), to: textOr(row.to), reason: String(row.reason ?? ""),
       subject: row.subject === null || row.subject === undefined || row.subject === "" ? null : String(row.subject),
     }));
-    const { pp, depts } = rightsOf(data);
+    const rights = rightsOf(data);
     // คิวที่รอทำของแต่ละแผนก (private.gantt_queue) ตามลำดับ · ฐานข้อมูลไม่ส่ง = null (หน้าไม่เปิดให้แก้ เพราะสร้าง p_order ที่ตรงกับฐานข้อมูลไม่ได้)
     const raw = data?.queues && typeof data.queues === "object" && !Array.isArray(data.queues) ? data.queues : null;
     const queues = raw ? Object.fromEntries(QUEUE_DEPTS.map((dept) => [dept, [...new Set(arrayOf(raw[dept]).filter((id) => id !== null && id !== undefined && id !== "").map(String))]])) : null;
-    return { versions, queues, plans, changes, rights: { pp, depts } };
+    return { versions, queues, plans, changes, rights };
   }
   // กำลังการผลิต (app_gantt_capacity): กลุ่มเครื่อง (รวมที่ปิดใช้) · ค่าตั้งต้นของชิ้น · OT · เครื่องที่เลือกได้ (เฉพาะแผนกที่แก้ได้) · สิทธิ์
   //   ทุกช่องตรวจรูป: แผนกต้องเป็นแผนกที่มีคิว · จำนวนเครื่องจำนวนเต็ม 1–200 · OT ทีละ 0.5 ชม. 0.5–8 · แถวที่ผิดรูปทิ้ง
@@ -104,7 +115,7 @@
       .filter((row) => row.hours > 0 && row.hours <= 8 && Number.isInteger(row.hours * 2));
     const machines = arrayOf(data?.machines).filter((row) => row && idOr(row.id) && queueDept(row.dept))
       .map((row) => ({ id: idOr(row.id), code: String(row.code ?? ""), name: String(row.name ?? ""), dept: String(row.dept) }));
-    return { groups, items, overtime, machines, rights: rightsOf(data) };
+    return { groups, items, overtime, machines, rights: capacityRightsOf(data) };
   }
   function normalizeRates(data) {
     const rates = arrayOf(data?.rates).filter((row) => row?.compound && Number.isFinite(Number(row.minutesPerKg))).map((row) => ({ compound: String(row.compound), minutesPerKg: Number(row.minutesPerKg) }));
