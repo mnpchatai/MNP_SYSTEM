@@ -186,7 +186,7 @@
   const fileField = ({ id, field, label = "ไฟล์แนบ", hidden = false }) => `<div class="field itwo-file-field" data-field="${esc(field)}" id="${esc(id)}-field"${hidden ? " hidden" : ""}>
         <span class="field-label">${esc(label)}</span>
         <label class="btn secondary file-pick" for="${esc(id)}" title="${esc(model.FILE_HINT)}">${iconOf("camera")} ถ่ายรูป / เลือกไฟล์</label>
-        <input class="file-pick-input" id="${esc(id)}" name="${esc(id)}" type="file" multiple data-attachment-limit="per-file" accept="${esc(model.FILE_ACCEPT)}">
+        <input class="file-pick-input" id="${esc(id)}" name="${esc(id)}" type="file" multiple data-attachment-limit="per-file" data-attachment-accumulate accept="${esc(model.FILE_ACCEPT)}">
         <small>${esc(model.FILE_HINT)}</small>
       </div>`;
 

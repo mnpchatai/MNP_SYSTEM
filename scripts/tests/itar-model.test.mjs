@@ -512,7 +512,7 @@ test("development flag and version are plain constants the card can read", () =>
 
 /* ---------- รอบที่ 1 หลังลองใช้งาน (1/12/2026) ---------- */
 test("the version is 1.03 dated 2026-12-01", () => {
-  assert.equal(model.MODULE_VERSION, "1.04");
+  assert.equal(model.MODULE_VERSION, "1.05");
   assert.equal(model.VERSION_DATE, "2026-12-01");
 });
 

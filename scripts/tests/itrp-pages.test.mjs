@@ -87,7 +87,7 @@ test("the repair form has the paper form's fields and none of the work order's",
   assert.equal(count(html, /name="repair_target" value=/g), 3);
   assert.match(html, /name="is_urgent"/);
   assert.match(html, /id="itrp-files"[^>]*multiple/);
-  assert.match(html, /data-attachment-limit="per-file"/);
+  assert.match(html, /data-attachment-limit="per-file" data-attachment-accumulate/);
   assert.match(html, /id="itrp-kind-note-field" hidden/);
   assert.match(html, /id="itrp-target-note-field" hidden/);
   assert.match(html, /ผู้แจ้ง สมชาย · การตลาด/);
@@ -569,7 +569,7 @@ test("the IT complete form starts from the codes the requester picked", () => {
 
 test("the purge button and the version tag", () => {
   assert.match(pages.purgeRow(), /id="itrp-purge"[^>]*>ล้างข้อมูลใบแจ้งซ่อมทดสอบ</);
-  assert.match(pages.page("<p>x</p>"), /<p class="itrp-version no-print" title="[^"]*2.07[^"]*">V2.07<\/p>/);
+  assert.match(pages.page("<p>x</p>"), /<p class="itrp-version no-print" title="[^"]*2.08[^"]*">V2.08<\/p>/);
   assert.match(pages.errorCard("พัง <b>"), /พัง &lt;b&gt;/);
   assert.doesNotMatch(pages.errorCard("x", { retry: false }), /itrp-retry/);
 });
@@ -644,7 +644,7 @@ test("the complete form has a result-file picker that stays hidden until the pag
   const html = pages.detailPage(detail({ status: "in_progress", repair_report: null, repair_reports: [], allowed_actions: ["complete"] }));
   assert.match(html, /<div class="field itrp-file-field" data-field="complete_files" id="itrp-complete-files-field" hidden>/);
   assert.match(html, /รูป \/ ไฟล์ผลงาน \(ไม่บังคับ\) · ผู้แจ้งจะเห็นก่อนยืนยันรับงาน/);
-  assert.match(html, /<input class="file-pick-input" id="itrp-complete-files" name="itrp-complete-files" type="file" multiple data-attachment-limit="per-file"/);
+  assert.match(html, /<input class="file-pick-input" id="itrp-complete-files" name="itrp-complete-files" type="file" multiple data-attachment-limit="per-file" data-attachment-accumulate/);
   assert.match(html, /ถ่ายรูป \/ เลือกไฟล์/, "the same camera/file button as the filing form");
   assert.ok(html.indexOf('id="itrp-complete-files"') > html.indexOf('id="itrp-parts-body"') && html.indexOf('id="itrp-complete-files"') < html.indexOf('id="itrp-complete-cancel"'), "after the parts table, before the buttons");
 });
