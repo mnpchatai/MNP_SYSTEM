@@ -4,10 +4,12 @@
 --   2) กลุ่ม qa / qa_managers / responsible_managers / factory / general_manager ไม่มีบัญชี lab-only และผู้ใช้ปกติยังอยู่ในกลุ่มเดิม
 --   3) หลังการกระทำที่แจ้ง qa และ qa_managers บัญชี lab-only ไม่มีแจ้งเตือนของ NCR ผู้ใช้ปกติแผนก QA ได้รับตามปกติ
 --   4) ตัวเตือนงานค้าง (private.pending_work_items) และงานค้างรวม (app_master_pending_work) ไม่มีรายการ NCR ของบัญชี lab-only
+--   5) private.employee_supervisors ไม่คืนบัญชี lab-only (ไล่ไประดับถัดไปแทน) และสำเนา escalation ไม่ถึงบัญชี lab-only
+--   6) private.ncr_responder_valid ปฏิเสธบัญชี lab-only: ระบุเป็นผู้ตอบด้วย app_ncr_dispose / app_ncr_assign_responder ไม่ได้
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(19);
+select plan(31);
 
 -- 1. สิทธิ์ของฟังก์ชัน ------------------------------------------------------------------------------
 select ok(
@@ -181,6 +183,90 @@ select ok(
   'the master pending-work list names the normal QA manager as holder of the NCR and no lab-only account'
 );
 reset role;
+
+-- 5. หัวหน้า (private.employee_supervisors) -------------------------------------------------------------
+select set_eq(
+  $$ select employee_id from private.employee_supervisors('7e200000-0000-0000-0000-000000000105') $$,
+  array['7e200000-0000-0000-0000-000000000106'::uuid],
+  'a QA staff member without manager_id escalates to the normal QA manager only, not to the lab-only QA manager'
+);
+-- ผจก. RB ปกติถูกปิดบัญชี เหลือแต่ ผจก. RB ที่เป็น lab-only จึงไล่ขึ้นไปผจก.โรงงาน
+update public.employees set is_active = false where id = '7e200000-0000-0000-0000-000000000103';
+select set_eq(
+  $$ select employee_id from private.employee_supervisors('7e200000-0000-0000-0000-000000000102') $$,
+  array['7e200000-0000-0000-0000-000000000104'::uuid],
+  'when the only department manager left is a lab-only account the search moves up to the factory manager'
+);
+update public.employees set is_active = true where id = '7e200000-0000-0000-0000-000000000103';
+-- manager_id ที่ตั้งไว้เป็นบัญชี lab-only: ไม่ใช้ ไล่ตามตำแหน่งแทน
+update public.employees set manager_id = '7e200000-0000-0000-0000-000000000108' where id = '7e200000-0000-0000-0000-000000000102';
+select set_eq(
+  $$ select employee_id from private.employee_supervisors('7e200000-0000-0000-0000-000000000102') $$,
+  array['7e200000-0000-0000-0000-000000000103'::uuid],
+  'a manager_id that points to a lab-only account is skipped and the department manager is used'
+);
+update public.employees set manager_id = null where id = '7e200000-0000-0000-0000-000000000102';
+
+-- 6. ผู้ตอบที่ระบุ (private.ncr_responder_valid) --------------------------------------------------------
+select ok(
+  private.ncr_responder_valid('7e200000-0000-0000-0000-000000000102', (select id from public.departments where code = 'RB'), false),
+  'a normal employee of the department is a valid designated responder'
+);
+select ok(
+  not private.ncr_responder_valid('7e200000-0000-0000-0000-000000000108', (select id from public.departments where code = 'RB'), false),
+  'a lab-only account of the department is not a valid designated responder'
+);
+-- NCR B: ออกใบแล้วรอผจก.โรงงานพิจารณา
+create function public.tst_ncr_issue(p_name text) returns uuid language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.tst_act(1);
+  return (public.app_ncr_issue(p_name, 100, 10, 'ท่อน', 'in_process', 'DIM', 'รูในใหญ่เกินสเปค 10±0.5mm วัดได้ 11.2mm',
+    'P-100', 'ลูกค้า ก', 'C-1', 'PO-1', 'LOT-1', 20, 2) ->> 'id')::uuid;
+end;
+$$;
+select set_config('test.ncr_b', public.tst_ncr_issue('NCRAL_B')::text, true);
+set local role authenticated;
+select public.tst_act(4);
+select throws_ok(
+  $$ select public.app_ncr_dispose(current_setting('test.ncr_b')::uuid, array['sort'], array[(select id from public.departments where code = 'RB')],
+       null, array['7e200000-0000-0000-0000-000000000108']::uuid[]) $$,
+  'INVALID_RESPONDER',
+  'the factory manager cannot name a lab-only account as the responder when disposing'
+);
+select lives_ok(
+  $$ select public.app_ncr_dispose(current_setting('test.ncr_b')::uuid, array['sort'], array[(select id from public.departments where code = 'RB')],
+       null, array['7e200000-0000-0000-0000-000000000102']::uuid[]) $$,
+  'the factory manager can name a normal employee as the responder'
+);
+select throws_ok(
+  $$ select public.app_ncr_assign_responder(current_setting('test.ncr_b')::uuid, (select id from public.departments where code = 'RB'),
+       '7e200000-0000-0000-0000-000000000108') $$,
+  'INVALID_RESPONDER',
+  'the factory manager cannot change the responder to a lab-only account'
+);
+reset role;
+
+-- 7. สำเนาเตือนหัวหน้า (escalation): ผู้ถือคือผู้ตอบที่ระบุ (พนักงาน RB) หัวหน้าตามตำแหน่งคือ ผจก. RB ปกติ ไม่ใช่ ผจก. RB ที่เป็น lab-only
+select ok(
+  private.send_pending_work_reminders('2030-01-07 08:30+07') > 0,
+  'the 08:30 reminder run sends reminders'
+);
+select ok(
+  private.send_pending_work_escalations('2030-01-07 10:30+07') > 0,
+  'the 10:30 run escalates what is still pending'
+);
+select ok(
+  exists (select 1 from public.notifications n, jsonb_array_elements(n.digest) e
+          where n.recipient_id = '7e200000-0000-0000-0000-000000000103' and n.kind = 'escalation'
+            and e ->> 'item_id' = current_setting('test.ncr_b')),
+  'the normal department manager gets the escalation for the employee''s pending NCR'
+);
+select is(
+  (select count(*)::int from public.notifications n
+   where n.kind = 'escalation' and n.recipient_id in ('7e200000-0000-0000-0000-000000000107', '7e200000-0000-0000-0000-000000000108')),
+  0,
+  'no escalation notification exists for the lab-only accounts'
+);
 
 -- 6. ปฏิเสธ -------------------------------------------------------------------------------------------
 set local role anon;

@@ -397,6 +397,7 @@ select lives_ok(
 );
 
 -- 4.4.1 V: รอแผนกตอบ มี followed_up_at แต่ไม่มีแถว followup_return / edit_reopen_response -> บังคับบันทึกเหมือนเดิม
+reset role;
 select is(
   (select count(*)::int from public.ncr_status_history
    where ncr_id = current_setting('test.ncr_v')::uuid and action in ('followup_return', 'edit_reopen_response')),
