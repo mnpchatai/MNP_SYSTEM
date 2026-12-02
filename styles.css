@@ -4986,6 +4986,42 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
   100% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--m600, var(--primary)) 24%, transparent), 0 0 0 0 transparent; }
 }
 
+/* อบรมการทำงาน (#/training · modules/training-pages.js) — ใช้การ์ด/ฟอร์มของหน้า NCR อยู่แล้ว ที่นี่มีแค่รายการใบฝึก แถวผลตรวจ และหน้าพิมพ์ */
+.training-card h2 { margin: 0 0 12px; }
+.training-whys { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
+.training-root { margin: 12px 0 0; }
+.training-examples th[scope="row"] { white-space: nowrap; }
+.training-case-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.training-case-list a { padding: 12px 14px; display: grid; gap: 2px; color: inherit; background: var(--paper); border: 1px solid var(--line); border-left: 5px solid var(--m500, var(--primary)); border-radius: var(--radius-md); text-decoration: none; }
+.training-case-list a:hover { border-color: color-mix(in srgb, var(--primary) 40%, var(--line)); }
+.training-case-list a:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.training-case-list .badge { justify-self: start; }
+.training-dept-tabs { margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 6px; }
+.training-dept-tabs a { min-width: 52px; min-height: 44px; padding: 0 12px; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: 999px; text-decoration: none; }
+.training-dept-tabs a:hover { border-color: #f59e0b; }
+.training-dept-tabs a[aria-current="true"] { color: #fff; background: #b45309; border-color: #b45309; }
+.training-dept-tabs a:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.training-dept-name { margin: 0 0 10px; font-size: 1rem; }
+.training-page .training-case-list { --m500: #f59e0b; }
+.training-checks { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.training-check-row { padding: 10px 12px; display: grid; gap: 6px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.training-check-row .badge { justify-self: start; }
+.training-check-tick { min-height: 44px; display: flex; align-items: center; gap: 10px; font-weight: 600; cursor: pointer; }
+.training-check-tick input { width: 18px; height: 18px; margin: 0; flex: none; }
+.training-check-tick:has(input:disabled) { cursor: default; font-weight: 500; }
+@media (max-width: 760px) {
+  .training-examples thead { display: none; }
+  .training-examples tr, .training-examples th, .training-examples td { display: block; }
+  .training-examples tr { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .training-examples th[scope="row"], .training-examples td { padding: 4px 0; border: 0; }
+  .training-examples td::before { content: attr(data-label); display: block; color: var(--muted); font-size: var(--text-caption); font-weight: 700; }
+}
+@media print {
+  body:has(.training-sheet) :is(.sidebar, .topbar, .mobile-nav-toggle, .nav-backdrop, .sandbox-banner, .push-prompt, .skip-link, .offline-banner, .update-banner, .toast, .install-banner, .no-print) { display: none !important; }
+  .training-sheet .detail-grid { display: block; }
+  .training-sheet textarea { min-height: 45mm; }
+}
+
 /* ---------- ระบบสำนักงาน: ฟอนต์ Kanit + หน้าเลือกระบบ (เจ้าของสั่ง 2026-12-02) ----------
    Kanit ใช้เฉพาะภายในหน้าของระบบสำนักงาน (.office-page = หน้าเลือกระบบ/ไอทีซัพพอร์ต · .itwo-page / .itrp-page / .itar-page / .itas-page / .itua-page) และหน้าแรกด้านล่าง
    เมนูข้าง หัวหน้าเว็บ และหน้าของโมดูลอื่นยังเป็น Anuphan · ใบพิมพ์ A4 (.itwo-sheet / .itrp-sheet / .itas-sheet / .itua-sheet) คงฟอนต์เดิมทั้งบนจอและตอนพิมพ์
