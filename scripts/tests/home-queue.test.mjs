@@ -122,3 +122,10 @@ test("a step's waiting time starts when it reached the user, not when the reques
   assert.equal(queue.stepArrivedAt({ fallback: "2026-11-01T02:00:00Z", previousActedAt: ["not a date", null] }), "2026-11-01T02:00:00Z");
   assert.equal(queue.stepArrivedAt({}), null);
 });
+
+test("waitingTier colours the age chip: under 2 days neutral, 2-4 yellow, 5 or more red, unreadable values neutral", () => {
+  const rules = queue;
+  assert.equal(rules.WARN_DAYS, 2);
+  assert.equal(rules.LATE_DAYS, 5);
+  for (const [days, tier] of [[0, "fresh"], [1, "fresh"], [2, "warn"], [4, "warn"], [5, "late"], [30, "late"], [-3, "fresh"], [null, "fresh"], [undefined, "fresh"], ["x", "fresh"]]) assert.equal(rules.waitingTier(days), tier, String(days));
+});

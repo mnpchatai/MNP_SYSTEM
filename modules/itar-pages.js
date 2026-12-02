@@ -41,7 +41,7 @@
   const orderHref = (id) => model.accessUrl("order", { id });
 
   /* ---------- หัวหน้า ---------- */
-  function head({ title = TITLE, back = { href: "#/office?module=it-support", label: "‹ IT SUPPORT" }, actions = "", isTest = false } = {}) {
+  function head({ title = TITLE, back = { href: "#/office?module=it-support", label: "‹ ไอทีซัพพอร์ต (IT)" }, actions = "", isTest = false } = {}) {
     return `${back ? `<a class="request-back-link" href="${esc(back.href)}">${esc(back.label)}</a>` : ""}
       <div class="page-heading request-module-header itar-head" data-module="${PALETTE}">
         <div class="request-module-title"><span class="type-card-badge">${iconOf("lock")}</span><h1>${esc(title)}</h1>${testTag(isTest)}</div>

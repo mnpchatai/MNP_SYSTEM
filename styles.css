@@ -17,6 +17,80 @@
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
+/* Kanit (Cadson Demak, SIL OFL 1.1, fonts/OFL-Kanit.txt) ใช้เฉพาะระบบสำนักงานกับหน้าแรก (ดูท้ายไฟล์ --office-font) · ไฟล์ static ต่อน้ำหนัก 400/500/600/700 แยกชุดไทย/ละติน โหลดเฉพาะชุดที่หน้าใช้จริง
+   โฮสต์เองใน fonts/ เพราะ CSP ของ index.html กำหนด font-src 'self' (ห้ามโหลดจาก Google Fonts) */
+@font-face {
+  font-family: "Kanit";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/kanit-thai-400.woff2") format("woff2");
+  unicode-range: U+02D7, U+0303, U+0331, U+0E01-0E5B, U+200C-200D, U+25CC;
+}
+
+@font-face {
+  font-family: "Kanit";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/kanit-thai-500.woff2") format("woff2");
+  unicode-range: U+02D7, U+0303, U+0331, U+0E01-0E5B, U+200C-200D, U+25CC;
+}
+
+@font-face {
+  font-family: "Kanit";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/kanit-thai-600.woff2") format("woff2");
+  unicode-range: U+02D7, U+0303, U+0331, U+0E01-0E5B, U+200C-200D, U+25CC;
+}
+
+@font-face {
+  font-family: "Kanit";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/kanit-thai-700.woff2") format("woff2");
+  unicode-range: U+02D7, U+0303, U+0331, U+0E01-0E5B, U+200C-200D, U+25CC;
+}
+
+@font-face {
+  font-family: "Kanit";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/kanit-latin-400.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Kanit";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/kanit-latin-500.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Kanit";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/kanit-latin-600.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Kanit";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/kanit-latin-700.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
   color-scheme: light;
   /* สเกลตัวอักษร: caption ต่ำสุดสำหรับข้อความไทย ห้ามเล็กกว่านี้ */
@@ -134,6 +208,8 @@
 [data-module="itrp"] { --m50:#fff7ed; --m100:#ffedd5; --m200:#fed7aa; --m300:#fdba74; --m400:#fb923c; --m500:#f97316; --m600:#ea580c; --m700:#c2410c; --m800:#9a3412; --m900:#7c2d12; --m950:#431407; --p:#fbbf24; --p50:#fffbeb; }
 [data-module="itar"] { --m50:#f5f3ff; --m100:#ede9fe; --m200:#ddd6fe; --m300:#c4b5fd; --m400:#a78bfa; --m500:#8b5cf6; --m600:#7c3aed; --m700:#6d28d9; --m800:#5b21b6; --m900:#4c1d95; --m950:#2e1065; --p:#e879f9; --p50:#fdf4ff; }
 [data-module="itas"] { --m50:#f0fdfa; --m100:#ccfbf1; --m200:#99f6e4; --m300:#5eead4; --m400:#2dd4bf; --m500:#14b8a6; --m600:#0d9488; --m700:#0f766e; --m800:#115e59; --m900:#134e4a; --m950:#042f2e; --p:#38bdf8; --p50:#f0f9ff; }
+/* ธุรการ (AD) ในหน้าเลือกระบบสำนักงาน = เหลืองอำพัน (เฉดชุดเดียวกับจานสี ncr ที่ตรวจ contrast แล้ว ตั้งชื่อ adm แยกเพื่อให้โมดูลธุรการเปลี่ยนสีทีหลังได้โดยไม่กระทบ NCR) */
+[data-module="adm"] { --m50:#fffbeb; --m100:#fef3c7; --m200:#fde68a; --m300:#fcd34d; --m400:#fbbf24; --m500:#f59e0b; --m600:#d97706; --m700:#b45309; --m800:#92400e; --m900:#78350f; --m950:#451a03; --p:#f97316; --p50:#fff7ed; }
 [data-module="itua"] { --m50:#ecfdf5; --m100:#d1fae5; --m200:#a7f3d0; --m300:#6ee7b7; --m400:#34d399; --m500:#10b981; --m600:#059669; --m700:#047857; --m800:#065f46; --m900:#064e3b; --m950:#022c22; --p:#a3e635; --p50:#f7fee7; }
 
 /* วิธีลงสีหนึ่งชุด ใช้ทุกพื้นผิว (การ์ดประเภท หัวโมดูล ชิปแผนก หัวส่วน NCR หัวตาราง แท็บ) — ค่าตามธีมผ่านตัวแปร --mod-* */
@@ -4885,3 +4961,75 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .gantt-cap-check { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; }
 .gantt-cap-add { justify-self: start; }
 @media (pointer: coarse) { .gantt-cap-machine, .gantt-cap-check { min-height: 44px; } .gantt-cap-row .btn, .gantt-cap-row .select, .gantt-cap-sec .input, .gantt-cap-sec .select { min-height: 44px; } }
+
+/* ---------- ระบบสำนักงาน: ฟอนต์ Kanit + หน้าเลือกระบบ (เจ้าของสั่ง 2026-12-02) ----------
+   Kanit ใช้เฉพาะภายในหน้าของระบบสำนักงาน (.office-page = หน้าเลือกระบบ/ไอทีซัพพอร์ต · .itwo-page / .itrp-page / .itar-page / .itas-page / .itua-page) และหน้าแรกด้านล่าง
+   เมนูข้าง หัวหน้าเว็บ และหน้าของโมดูลอื่นยังเป็น Anuphan · ใบพิมพ์ A4 (.itwo-sheet / .itrp-sheet / .itas-sheet / .itua-sheet) คงฟอนต์เดิมทั้งบนจอและตอนพิมพ์
+   ไม่มีไฟล์ฟอนต์ให้เบราว์เซอร์โหลดนอกหน้าเหล่านี้ (@font-face โหลดเมื่อมีข้อความที่ใช้ฟอนต์นั้นจริงเท่านั้น) · ทุกกฎในบล็อกนี้ขึ้นต้นด้วยคลาสของหน้าเหล่านี้ */
+:root {
+  --office-font: "Kanit", "Anuphan", "Leelawadee UI", "Noto Sans Thai", Tahoma, system-ui, sans-serif;
+  --office-sheet-font: "Anuphan", "Leelawadee UI", "Noto Sans Thai", Tahoma, system-ui, sans-serif;
+}
+:is(.office-page, .itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) { font-family: var(--office-font); }
+:is(.itwo-sheet, .itrp-sheet, .itas-sheet, .itua-sheet) { font-family: var(--office-sheet-font); }
+/* หน้าเลือกระบบ: การ์ดสูงขึ้น ไม่แบน ตัวชื่อใหญ่และหนา (หน้าไอทีซัพพอร์ตใช้การ์ดขนาดเดิม) */
+.office-chooser-page .request-type-heading h1 { font-weight: 700; }
+.office-chooser-page .type-grid.office-chooser-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 22px; }
+.office-chooser-page .office-chooser-grid .type-card { min-height: 224px; padding: 26px; border-radius: 22px; }
+.office-chooser-page .office-chooser-grid .type-card-badge { width: 54px; height: 54px; border-radius: 16px; }
+.office-chooser-page .office-chooser-grid .type-card-badge svg { width: 28px; height: 28px; }
+.office-chooser-page .office-chooser-grid .type-card-body strong { font-size: clamp(22px, 1.4vw + 15px, 28px); font-weight: 700; line-height: 1.25; letter-spacing: 0; }
+.office-chooser-page .office-chooser-grid .type-card-body small { margin-top: 8px; font-size: var(--text-ui); font-weight: 500; }
+.office-chooser-page .office-chooser-grid .type-card-wm { width: 156px; height: 156px; right: -24px; bottom: -30px; }
+.office-chooser-page .office-chooser-grid .request-type-count { padding: 5px 13px; font-size: var(--text-meta); font-weight: 600; }
+@media (max-width: 540px) {
+  .office-chooser-page .office-chooser-grid .type-card { min-height: 184px; padding: 20px; }
+  .office-chooser-page .office-chooser-grid .type-card-badge { width: 48px; height: 48px; }
+}
+
+/* ---------- หน้าแรก "งานของคุณวันนี้" มีสีสัน (เจ้าของสั่ง 2026-12-02) ----------
+   เปลี่ยนแค่หน้าตา: ลำดับ ข้อมูล ลิงก์ ปุ่ม และคีย์ลัดของคิวเหมือนเดิมทุกอย่าง · ทุกกฎขึ้นต้นด้วย .home-heading / .home-queue / .home-mine (มีเฉพาะหน้าแรก)
+   ส่วนหัว = พื้นอ่อนสีฟ้า · "ต้องจัดการ" = การ์ดแถบส้ม (ดึงความสนใจ) · "ใบของฉันที่ยังไม่จบ" = การ์ดแถบฟ้า · แถวมีแถบสีซ้ายตามโมดูล (data-module บนแถว: ใบสั่งงานน้ำเงิน ใบแจ้งซ่อมส้ม ใบขอสิทธิ์ม่วง คำร้องเดิมตามจานสีของเขา)
+   ชิปงาน: ต้องตัดสินใจ (อนุมัติ/รับทราบ) = เหลืองอำพัน · ลงมือทำ (เริ่มงาน/ส่งงาน/ตอบ) = ฟ้า · "ค้าง N วัน": ปกติ = เทา · ตั้งแต่ 2 วัน = เหลือง · ตั้งแต่ 5 วัน = แดง (data-age จาก MNP_HOME_QUEUE.waitingTier) */
+:is(.home-heading, .home-queue, .home-mine, .home-heading ~ .empty-state) { font-family: var(--office-font); }
+.home-heading { align-items: center; padding: 22px 26px; border: 1px solid color-mix(in srgb, var(--primary) 20%, var(--line)); border-radius: var(--radius-lg); background: radial-gradient(60% 180% at 100% 0%, color-mix(in srgb, var(--primary) 16%, transparent), transparent 62%), linear-gradient(135deg, color-mix(in srgb, var(--primary) 8%, var(--paper)), var(--paper) 70%); box-shadow: var(--elev-1); }
+.home-heading h1 { margin: 0 0 8px; font-weight: 700; }
+.home-heading p { display: inline-flex; align-items: center; margin: 0; padding: 3px 14px; color: var(--primary-ink); background: color-mix(in srgb, var(--primary) 11%, var(--paper)); border: 1px solid color-mix(in srgb, var(--primary) 24%, transparent); border-radius: var(--radius-pill); font-size: var(--text-meta); font-weight: 600; }
+.home-heading .home-create { box-shadow: 0 10px 20px -12px color-mix(in srgb, var(--primary) 85%, transparent); }
+.home-mine { --home-500: #3b82f6; --home-700: #1d4ed8; --home-ink: #1e3a8a; }
+.home-queue { --home-500: #f97316; --home-700: #c2410c; --home-ink: #7c2d12; }
+:root[data-theme="dark"] .home-mine { --home-ink: #bfdbfe; }
+:root[data-theme="dark"] .home-queue { --home-ink: #fed7aa; }
+.home-queue, .home-mine { padding-bottom: 18px; background: var(--paper); border: 1px solid color-mix(in srgb, var(--home-500) 28%, var(--line)); border-radius: var(--radius-lg); box-shadow: var(--elev-1); }
+.home-queue > .home-section-head, .home-mine > .home-section-head { margin: 0 0 16px; padding: 14px 20px; border-top: 4px solid var(--home-500); border-bottom: 1px solid color-mix(in srgb, var(--home-500) 22%, var(--line)); border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0; background: linear-gradient(90deg, color-mix(in srgb, var(--home-500) 15%, var(--paper)), color-mix(in srgb, var(--home-500) 4%, var(--paper))); }
+.home-queue > :not(.home-section-head), .home-mine > :not(.home-section-head) { margin-inline: 18px; }
+.home-queue .home-section-head h2, .home-mine .home-section-head h2 { color: var(--home-ink); font-weight: 700; }
+.home-queue .home-section-head .detail-section-count, .home-mine .home-section-head .detail-section-count { padding: 2px 11px; color: #fff; background: var(--home-700); font-size: var(--text-meta); font-weight: 700; }
+/* แถวงาน: แถบสีโมดูลทางซ้าย + พื้นอ่อนอมสีโมดูล · แถวที่เปิดอยู่ในคิวอนุมัติเน้นด้วยกรอบสีโมดูล */
+.home-queue .queue-item[data-module], .home-mine .home-mine-row[data-module] { border-left: 5px solid var(--m500); background: linear-gradient(90deg, color-mix(in srgb, var(--m500) 8%, var(--paper)), var(--paper) 60%); }
+.home-queue .queue-item.is-selected[data-module] { border-color: var(--m500); background: color-mix(in srgb, var(--m500) 9%, var(--paper)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--m500) 35%, transparent), var(--elev-2); }
+.home-queue .queue-item .queue-item-task { color: var(--primary-ink); background: var(--primary-soft); border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent); }
+.home-queue .queue-item .queue-item-task.is-decide { color: var(--warning-ink); background: var(--warning-soft); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
+.home-queue .queue-item .queue-item-age { padding: 2px 10px; color: var(--muted); background: var(--shell); border: 1px solid var(--line); border-radius: var(--radius-pill); font-size: var(--text-caption); font-weight: 700; }
+.home-queue .queue-item .queue-item-age[data-age="warn"] { color: var(--warning-ink); background: var(--warning-soft); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
+.home-queue .queue-item .queue-item-age[data-age="late"] { color: var(--danger-ink); background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.home-queue .queue-item-title, .home-mine .home-mine-row strong { font-weight: 600; }
+/* ใบของฉัน: แถบขั้นตอนใช้สีโมดูลที่ขั้นปัจจุบัน (ขั้นที่ผ่านแล้วยังเขียว) */
+.home-mine .home-mine-row .progress-dot { height: 6px; }
+.home-mine .home-mine-row .progress-dot.current { background: var(--m500); box-shadow: 0 0 0 2px color-mix(in srgb, var(--m500) 24%, transparent); }
+.home-mine .home-mine-row .progress-caption:not(.warning):not(.danger) { color: var(--m800); font-weight: 600; }
+:root[data-theme="dark"] .home-mine .home-mine-row .progress-caption:not(.warning):not(.danger) { color: var(--m200); }
+/* สถานะว่าง: ไอคอนในวงกลมสีอ่อน (ไม่มีงานค้าง = เขียว · ไม่มีใบที่แจ้ง = ฟ้า) */
+.home-queue .queue-empty, .home-mine .home-empty { display: flex; align-items: center; gap: 14px; padding: 16px 18px; color: var(--muted); border-radius: var(--radius-md); font-weight: 600; }
+.home-queue .queue-empty { background: color-mix(in srgb, var(--success) 7%, var(--paper)); border: 1px dashed color-mix(in srgb, var(--success) 42%, var(--line)); }
+.home-mine .home-empty { background: color-mix(in srgb, var(--primary) 6%, var(--paper)); border: 1px dashed color-mix(in srgb, var(--primary) 38%, var(--line)); }
+.home-queue .queue-empty .ui-icon, .home-mine .home-empty .ui-icon { width: 40px; height: 40px; flex: none; padding: 9px; border-radius: 50%; stroke-width: 2.2; }
+.home-queue .queue-empty .ui-icon { color: var(--success-ink); background: color-mix(in srgb, var(--success) 16%, var(--paper)); }
+.home-mine .home-empty .ui-icon { color: var(--primary-ink); background: color-mix(in srgb, var(--primary) 14%, var(--paper)); }
+.home-heading ~ .empty-state { padding: 46px 20px; background: var(--paper); border: 1px dashed color-mix(in srgb, var(--primary) 36%, var(--line)); border-radius: var(--radius-lg); }
+.home-heading ~ .empty-state .ui-icon { color: var(--primary-ink); background: color-mix(in srgb, var(--primary) 12%, var(--paper)); border-color: color-mix(in srgb, var(--primary) 30%, transparent); }
+@media (max-width: 760px) {
+  .home-heading { padding: 16px 18px; }
+  .home-queue > .home-section-head, .home-mine > .home-section-head { padding: 12px 14px; }
+  .home-queue > :not(.home-section-head), .home-mine > :not(.home-section-head) { margin-inline: 12px; }
+}

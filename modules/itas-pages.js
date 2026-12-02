@@ -30,7 +30,7 @@
 
   /* ---------- หัวหน้า / เปลือกหน้า ---------- */
   function head({ title = TITLE, isTest = false, actions = "" } = {}) {
-    return `<a class="request-back-link" href="#/office?module=it-support">‹ IT SUPPORT</a>
+    return `<a class="request-back-link" href="#/office?module=it-support">‹ ไอทีซัพพอร์ต (IT)</a>
       <div class="page-heading request-module-header itas-head" data-module="${PALETTE}">
         <div class="request-module-title"><span class="type-card-badge">${iconOf("box")}</span><h1>${esc(title)}</h1>${testTag(isTest)}</div>
         ${actions ? `<div class="request-create-entry">${actions}</div>` : ""}

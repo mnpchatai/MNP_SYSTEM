@@ -30,11 +30,11 @@ test("head: one h1, back link to IT SUPPORT, test tag only in test mode, dev not
   const html = pages.page(pages.head({ isTest: false }));
   assert.equal(count(html, /<h1>/g), 1);
   assert.match(html, /<h1>ทะเบียนอุปกรณ์ IT<\/h1>/);
-  assert.match(html, /href="#\/office\?module=it-support">‹ IT SUPPORT</);
+  assert.match(html, /href="#\/office\?module=it-support">‹ ไอทีซัพพอร์ต \(IT\)</);
   assert.doesNotMatch(html, /itas-test-tag/);
   assert.match(pages.head({ isTest: true }), /<span class="badge itas-test-tag"[^>]*>ทดสอบ<\/span>/);
   assert.match(html, /กำลังพัฒนาและทดสอบ ยังไม่เปิดใช้งานจริง/);
-  assert.match(html, /<p class="itas-version no-print"[^>]*>V1.08<\/p>/);
+  assert.match(html, /<p class="itas-version no-print"[^>]*>V1.09<\/p>/);
 });
 
 test("vault bar: shows state for every status with the right buttons; test vault is labelled", () => {
