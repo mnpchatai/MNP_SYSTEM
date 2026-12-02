@@ -20,7 +20,7 @@
   const MAX_FILES = 10; // ต่อหนึ่งครั้งที่ส่ง (ตอนยื่น หรือแต่ละข้อความถาม/ตอบ)
   const MAX_FILE_BYTES = 20 * 1024 * 1024; // ต่อไฟล์ ตรงกับ bucket
   // เลขเวอร์ชันของโมดูล (แสดงที่การ์ดและท้ายทุกหน้า) กติกาเดียวกับใบสั่งงาน/ใบแจ้งซ่อม: ย่อย +0.01 · ใหญ่ ขึ้นหลักหน่วย
-  const MODULE_VERSION = "1.06";
+  const MODULE_VERSION = "1.07";
   const VERSION_DATE = "2026-12-02";
   // ธง "กำลังพัฒนา" (จุดเดียว): true = การ์ดใบขอสิทธิ์ IT มีป้าย "กำลังพัฒนา" และทุกหน้ามีแถบข้อความว่ายังไม่เปิดใช้งานจริง · ถอดเมื่อเจ้าของสั่งเปิดใช้: เปลี่ยนเป็น false ที่นี่ที่เดียว
   const IN_DEVELOPMENT = true;
@@ -1139,13 +1139,29 @@
   // ขั้นของแถบ "ไปถึงไหนแล้ว" ของใบขอสิทธิ์ (รูปแบบเดียวกับ PROGRESS_STAGES ของ office-home.js แต่ขั้นท้ายเป็น รอรับทราบ → จบ · แต่ละโมดูลส่ง stages ของตัวเองให้แถว mine ได้)
   // "submitted" ไม่ใช่สถานะจริง ใช้เป็นชื่อกันไม่ให้ขั้นแรกไปตรงกับสถานะใด
   const HOME_STAGES = Object.freeze([
-    Object.freeze({ statuses: Object.freeze(["submitted"]), label: "ยื่นใบขอสิทธิ์" }),
-    Object.freeze({ statuses: Object.freeze(["pending_dept"]), label: "ผู้จัดการแผนก" }),
-    Object.freeze({ statuses: Object.freeze(["pending_it_mgr"]), label: "ผู้อนุมัติ IT" }),
-    Object.freeze({ statuses: Object.freeze(["approved", "in_progress"]), label: "IT ดำเนินการ" }),
-    Object.freeze({ statuses: Object.freeze(["awaiting_ack"]), label: "รอรับทราบ" }),
-    Object.freeze({ statuses: Object.freeze(["done"]), label: "จบงาน" }),
+    Object.freeze({ statuses: Object.freeze(["submitted"]), label: "ยื่นใบขอสิทธิ์", short: "ยื่นใบ" }),
+    Object.freeze({ statuses: Object.freeze(["pending_dept"]), label: "ผู้จัดการแผนก", short: "อนุมัติแผนก" }),
+    Object.freeze({ statuses: Object.freeze(["pending_it_mgr"]), label: "ผู้อนุมัติ IT", short: "อนุมัติ IT" }),
+    Object.freeze({ statuses: Object.freeze(["approved", "in_progress"]), label: "IT ดำเนินการ", short: "ปรับสิทธิ์" }),
+    Object.freeze({ statuses: Object.freeze(["awaiting_ack"]), label: "รอรับทราบ", short: "รับทราบ" }),
+    Object.freeze({ statuses: Object.freeze(["done"]), label: "จบงาน", short: "จบงาน" }),
   ]);
+  // "ตอนนี้รอใคร" ของใบขอสิทธิ์ (ข้อความต่อจากป้าย "รอ" ใน "งานที่กำลังติดตาม") · ผู้ถามคือผู้จัดการแผนก / ผู้อนุมัติขั้น IT / IT
+  const HOME_ASKED_BY = Object.freeze({ dept: "ผู้จัดการแผนกถาม", it_mgr: "ผู้อนุมัติขั้น IT ถาม", it: "IT ถาม" });
+  const HOME_WAITING_TEXT = Object.freeze({
+    pending_dept: "ผู้จัดการแผนกอนุมัติ",
+    pending_it_mgr: "ผู้อนุมัติขั้น IT อนุมัติ",
+    approved: "IT รับงาน (อนุมัติครบแล้ว)",
+    in_progress: "IT บันทึกสิทธิ์ลงทะเบียน",
+    awaiting_ack: "ผู้รับสิทธิ์รับทราบสิทธิ์ใหม่",
+  });
+  function trackWaiting(row) {
+    if (row?.status === "need_info") {
+      const asker = HOME_ASKED_BY[row.info_stage];
+      return asker ? `ผู้ยื่นตอบคำถาม (${asker})` : "ผู้ยื่นตอบคำถาม";
+    }
+    return HOME_WAITING_TEXT[row?.status] ?? "";
+  }
   // ใบที่รอผู้ยื่นตอบค้างอยู่ที่ขั้นที่ถามมา: ดูจากสถานะที่ใบจะกลับไป ไม่มี = ดูจากขั้นของผู้ถาม
   const HOME_INFO_STAGE_STATUS = Object.freeze({ dept: "pending_dept", it_mgr: "pending_it_mgr", it: "in_progress" });
   function homeProgressStatus(row) {
@@ -1195,9 +1211,13 @@
       .map((row) => ({
         id: row.id, at: row.created_at, docNo: row.doc_no, typeCode: HOME_TYPE_CODE, typeName: HOME_TYPE_NAME, title: homeTitle(row),
         href: accessUrl("order", { id: row.id }), urgent: false, progressStatus: homeProgressStatus(row), stages: HOME_STAGES, label: myStatusLabel(row.status, row),
+        // แถบขั้นตอนของเรา (modules/office-stepper.js) · โหลดไม่ขึ้น = null → แถวใช้แถบเดิมของระบบเพื่อน
+        step: globalThis.MNP_OFFICE_STEPPER?.compute?.({ stages: HOME_STAGES, status: homeProgressStatus(row), needInfo: row.status === "need_info", requesterWord: "คุณ" }) ?? null,
       }));
     return { tasks, mine: mineOpen };
   }
+  // ที่มาของ "งานที่กำลังติดตาม" (office-home.js buildTrack) ของใบขอสิทธิ์ · ผู้ดูแลงาน IT เท่านั้น · waitingOf = trackWaiting
+  const homeTrackSource = Object.freeze({ code: HOME_TYPE_CODE, typeName: HOME_TYPE_NAME, urlOf: (id) => accessUrl("order", { id }), titleOf: homeTitle });
 
   /* ---------- ข้อผิดพลาด ---------- */
   // error จาก PostgREST/Postgres ที่แปลว่า "ไม่มีฟังก์ชันนี้ในฐานข้อมูล" (เจ้าของ merge หน้าเว็บก่อน apply migration) ไม่ใช่ข้อผิดพลาดของข้อมูล
@@ -1262,7 +1282,7 @@
     normalizeAuthId, applyProblems, applyParams, applyCounts, applyConfirmMessage, staleApplyMessage,
     policyOf, rightsAfter, paperFileCount, paperAckProblem, paperAckParams,
     hasRightsDocument, printForms, resolvePrintForm, printUrl, applyUrl, requestSignoffs, rightsDocumentSignoffs, SINGLE_CLICK_REMARK, SELF_APPROVED_REMARK,
-    homeProgressStatus, homeTitle, homeWork, cancelReasonSpec, countsAsBothSteps, confirmMessageFor, BOTH_STEPS_NOTE, answerToast, pendingStepLabel,
+    homeProgressStatus, homeTitle, homeWork, homeTrackSource, trackWaiting, cancelReasonSpec, countsAsBothSteps, confirmMessageFor, BOTH_STEPS_NOTE, answerToast, pendingStepLabel,
     eventLabel, eventLabelFor, CANCELLED_ON_BEHALF_LABEL, approvalSummary,
     subjectName, filedForOther, itGroupOf, groupItOrders, itActionableCount, awaitingMyAckCount, awaitingMyAnswerCount, mineWaiting, mineWaitingNote, waitingForMeCount, itApprovalProgress,
     CLOSED_STATUSES, openOrderCount, cardSummary,
