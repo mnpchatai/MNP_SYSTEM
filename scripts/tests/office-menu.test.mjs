@@ -20,24 +20,32 @@ const visibleText = (html) => html.replace(/<[^>]+>/g, " ");
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 /* ---------- หน้าเลือกระบบ (ชั้นที่ 1) ---------- */
-test("the office chooser has IT SUPPORT and HR in that order, and each names an existing palette", () => {
-  assert.deepEqual(sections.SECTIONS.map((section) => [section.key, section.label]), [["it-support", "IT SUPPORT"], ["hr", "HR"]]);
+test("the office chooser has IT support, HR and administration (AD) in that order with their Thai names, and each names an existing palette", () => {
+  assert.deepEqual(sections.SECTIONS.map((section) => [section.key, section.label]), [["it-support", "ไอทีซัพพอร์ต (IT)"], ["hr", "ทรัพยากรบุคคล (HR)"], ["ad", "ธุรการ (AD)"]]);
   const css = read("styles.css");
   for (const section of sections.SECTIONS) assert.ok(css.includes(`[data-module="${section.palette}"]`), `${section.key} palette exists`);
   for (const card of sections.IT_SUPPORT_CARDS) assert.ok(css.includes(`[data-module="${card.palette}"]`));
   assert.ok(Object.isFrozen(sections.SECTIONS));
 });
 
-test("IT SUPPORT is a link and HR is a plain card saying the system is under development", () => {
+test("IT support is a link, HR is a plain card saying the system is under development, and AD is a plain card saying coming soon", () => {
   const page = sections.chooserPage();
   assert.match(page, /<h1>เลือกระบบ<\/h1>/);
-  assert.equal(count(page, /class="type-card request-type-card lab-module-card/g), 2);
+  assert.equal(count(page, /class="type-card request-type-card lab-module-card/g), 3);
   assert.match(page, /<a class="type-card request-type-card lab-module-card" href="#\/office\?module=it-support" data-module="it"/);
   assert.doesNotMatch(page, /href="#\/office\?module=hr"/, "HR cannot be opened");
   assert.match(page, /<div class="type-card request-type-card lab-module-card is-off" data-module="pk">/);
   assert.equal(count(visibleText(page), /ระบบกำลังพัฒนา/g), 1, "the status is said once");
-  assert.equal(count(visibleText(page), /IT SUPPORT/g), 1);
-  assert.equal(count(visibleText(page), /HR/g), 1);
+  assert.equal(count(visibleText(page), /ไอทีซัพพอร์ต \(IT\)/g), 1);
+  assert.equal(count(visibleText(page), /ทรัพยากรบุคคล \(HR\)/g), 1);
+  // ธุรการ (AD): ไม่เป็นลิงก์ ป้าย "เร็วๆ นี้" สีเหลืองอำพันของตัวเอง (adm) · ชื่อเดิมของระบบ (IT SUPPORT / HR เฉย ๆ) ไม่ขึ้นหน้าจออีก
+  assert.doesNotMatch(page, /href="#\/office\?module=ad"/, "AD cannot be opened yet");
+  assert.match(page, /<div class="type-card request-type-card lab-module-card is-off" data-module="adm">/);
+  assert.equal(count(visibleText(page), /ธุรการ \(AD\)/g), 1);
+  assert.equal(count(visibleText(page), /เร็วๆ นี้/g), 1);
+  assert.doesNotMatch(visibleText(page), /IT SUPPORT/);
+  assert.match(page, /class="lab-page office-page office-chooser-page"/, "the taller cards apply to the chooser only");
+  assert.match(page, /class="type-grid request-type-grid lab-module-grid office-chooser-grid"/);
   assert.doesNotMatch(page, /style="|aria-disabled/);
 });
 
@@ -47,6 +55,7 @@ test("?module= selects the system: none is the chooser, unknown values are not f
   assert.equal(sections.readSection(null), sections.HOME);
   assert.equal(sections.readSection(params("module=it-support")), "it-support");
   assert.equal(sections.readSection(params("module=hr")), "hr");
+  assert.equal(sections.readSection(params("module=ad")), "ad");
   for (const key of ["IT-SUPPORT", "it", "REPAIR", "constructor", "__proto__"]) assert.equal(sections.readSection(params(`module=${key}`)), null);
   // หน้าย่อยของ IT SUPPORT: ใบแจ้งซ่อม IT (itrp) กับใบสั่งงาน IT (itwo)
   assert.equal(sections.readSection(params("module=repair")), "repair");
@@ -62,12 +71,21 @@ test("the HR page opened by URL is a static not-ready page", () => {
   assert.match(page, /<a class="request-back-link" href="#\/office">‹ เลือกระบบ<\/a>/);
   assert.match(page, /lab-module-header is-off" data-module="pk"/);
   assert.equal(count(visibleText(page), /ระบบกำลังพัฒนา/g), 1);
+  assert.match(page, /<h1>ทรัพยากรบุคคล \(HR\)<\/h1>/);
+});
+
+test("the AD page opened by URL is the same static not-ready page, in its own colour", () => {
+  const page = sections.notReadyPage("ad");
+  assert.match(page, /<a class="request-back-link" href="#\/office">‹ เลือกระบบ<\/a>/);
+  assert.match(page, /lab-module-header is-off" data-module="adm"/);
+  assert.match(page, /<h1>ธุรการ \(AD\)<\/h1>/);
+  assert.equal(count(visibleText(page), /ระบบกำลังพัฒนา/g), 1);
 });
 
 /* ---------- IT SUPPORT (ชั้นที่ 2) ---------- */
 test("IT SUPPORT shows the IT repair card, the IT work-order card, the access-request card, the asset-register card and the user-access card, all as links to their own pages", () => {
   const page = sections.itSupportPage();
-  assert.match(page, /<h1>IT SUPPORT<\/h1>/);
+  assert.match(page, /<h1>ไอทีซัพพอร์ต \(IT\)<\/h1>/);
   assert.match(page, /<a class="request-back-link" href="#\/office">‹ เลือกระบบ<\/a>/);
   assert.equal(count(page, /class="type-card request-type-card lab-module-card/g), 5);
   assert.match(page, /<a class="type-card request-type-card lab-module-card" href="#\/office\?module=access-request" data-module="itar"/);
@@ -282,7 +300,7 @@ test("opening IT SUPPORT paints the two cards with their own links, the repair c
   assert.match(app.painted.html, /href="#\/office\?module=work-order"/);
   assert.doesNotMatch(app.painted.html, /#\/requests|กำลังย้ายระบบ/);
   assert.equal(app.painted.active, "office");
-  assert.equal(app.painted.title, "IT SUPPORT");
+  assert.equal(app.painted.title, "ไอทีซัพพอร์ต (IT)");
 });
 
 test("a card whose module is in development shows the 'กำลังพัฒนา' tag next to the count and version, and is still a link", () => {
@@ -360,6 +378,8 @@ test("every card has its own module code, and the IT SUPPORT hub has none of its
   assert.deepEqual(sections.IT_SUPPORT_CARDS.map((card) => [card.key, card.code]), [["repair", "IT_COMPUTER_REPAIR"], ["work-order", "IT_WORK_ORDER"], ["access-request", "IT_ACCESS_REQUEST"], ["assets", "IT_ASSET_REGISTER"], ["access", "IT_USER_ACCESS"]]);
   const hr = sections.SECTIONS.find((section) => section.key === "hr");
   assert.equal(hr.code, "HR");
+  const ad = sections.SECTIONS.find((section) => section.key === "ad");
+  assert.equal(ad.code, "AD", "AD is filtered by department with its own module code, like HR");
   const hub = sections.SECTIONS.find((section) => section.key === "it-support");
   assert.equal(hub.code, undefined);
   assert.equal(hub.cards, sections.IT_SUPPORT_CARDS);
@@ -367,18 +387,19 @@ test("every card has its own module code, and the IT SUPPORT hub has none of its
 
 test("an unrestricted department sees every system and every card, exactly as before", () => {
   const allowed = allowedFor(mt);
-  assert.deepEqual(sections.visibleSections(allowed).map((section) => section.key), ["it-support", "hr"]);
+  assert.deepEqual(sections.visibleSections(allowed).map((section) => section.key), ["it-support", "hr", "ad"]);
   assert.deepEqual(sections.visibleCards(allowed).map((card) => card.key), ["repair", "work-order", "access-request", "assets", "access"]);
   assert.equal(sections.hasVisibleSection(allowed), true);
   assert.equal(sections.chooserPage({ allowed }), sections.chooserPage(), "no allowed callback = the same page");
   assert.equal(sections.itSupportPage({ allowed }), sections.itSupportPage());
-  assert.equal(count(sections.chooserPage({ allowed }), /class="type-card request-type-card lab-module-card/g), 2);
+  assert.equal(count(sections.chooserPage({ allowed }), /class="type-card request-type-card lab-module-card/g), 3);
 });
 
 test("department ID sees the office menu and only IT SUPPORT, and in it only the IT repair card", () => {
   const allowed = allowedFor(indesign);
   assert.equal(departmentAccess.moduleAllowed(indesign, "OFFICE"), true, "OFFICE stays in the allowlist only to open the menu and hub");
   assert.equal(departmentAccess.moduleAllowed(indesign, "HR"), false);
+  assert.equal(departmentAccess.moduleAllowed(indesign, "AD"), false, "AD is not in department ID's allowlist, like HR");
   assert.equal(departmentAccess.moduleAllowed(indesign, "IT_WORK_ORDER"), false);
   assert.equal(departmentAccess.routeAllowed(indesign, "office", "OFFICE"), true, "the hub page opens");
   assert.equal(sections.hasVisibleSection(allowed), true, "the menu is shown");
@@ -388,7 +409,7 @@ test("department ID sees the office menu and only IT SUPPORT, and in it only the
   const chooser = sections.chooserPage({ allowed });
   assert.equal(count(chooser, /class="type-card request-type-card lab-module-card/g), 1);
   assert.match(chooser, /href="#\/office\?module=it-support"/);
-  assert.doesNotMatch(visibleText(chooser), /HR/);
+  assert.doesNotMatch(visibleText(chooser), /HR|AD/);
   assert.doesNotMatch(chooser, /ระบบกำลังพัฒนา/);
 
   const hub = sections.itSupportPage({ modules: { IT_COMPUTER_REPAIR: { version: "1.00", openCount: 2 } }, allowed });
@@ -416,7 +437,7 @@ test("department ID in the real module: menu shown, hub shows only IT SUPPORT, t
 
   await app.open("");
   assert.deepEqual(app.painted.went, []);
-  assert.match(app.painted.html, /IT SUPPORT/);
+  assert.match(app.painted.html, /ไอทีซัพพอร์ต \(IT\)/);
   assert.doesNotMatch(app.painted.html, /HR/);
 
   await app.open("module=it-support");
@@ -452,7 +473,7 @@ test("a department that may open nothing in the office has no menu entry and is 
 test("other departments still see the whole office menu through the real module", async () => {
   const app = setup({ employee: mt });
   await app.open("");
-  assert.match(app.painted.html, /IT SUPPORT/);
+  assert.match(app.painted.html, /ไอทีซัพพอร์ต \(IT\)/);
   assert.match(app.painted.html, /HR/);
   assert.deepEqual(app.painted.went, []);
   await app.open("module=hr");
@@ -530,7 +551,7 @@ test("in test mode the work-order pages open normally and an HR page sends the a
   await sandbox.open("module=work-order");
   assert.equal(sandbox.painted.itwoRendered.length, 1);
   assert.deepEqual(sandbox.painted.went, []);
-  // หน้าเลือกระบบ/IT SUPPORT/HR ในโหมดทดสอบไม่มีอะไรให้เปิดนอกจากใบสั่งงาน IT → พากลับหน้าเลือกระบบ (office) ไม่ใช่ dashboard
+  // หน้าเลือกระบบ/ไอทีซัพพอร์ต \(IT\)/HR ในโหมดทดสอบไม่มีอะไรให้เปิดนอกจากใบสั่งงาน IT → พากลับหน้าเลือกระบบ (office) ไม่ใช่ dashboard
   await sandbox.open("module=hr");
   assert.deepEqual(sandbox.painted.went, ["office"]);
   assert.deepEqual(sandbox.queries, [], "the repair type is never looked up in test mode");
@@ -549,7 +570,7 @@ test("in test mode the repair and work-order pages open normally, and IT SUPPORT
   assert.deepEqual(sandbox.queries, []);
 
   await sandbox.open("");
-  assert.match(visibleText(sandbox.painted.html), /IT SUPPORT/);
+  assert.match(visibleText(sandbox.painted.html), /ไอทีซัพพอร์ต \(IT\)/);
   assert.doesNotMatch(visibleText(sandbox.painted.html), /HR/);
   assert.equal(count(sandbox.painted.html, /class="type-card request-type-card lab-module-card/g), 1);
   assert.deepEqual(sandbox.queries, []);
@@ -859,7 +880,7 @@ test("the chooser waits for the access answer only when the asset register would
   const allowed = setup({ employee: mt, itas: { allowed: true }, deptAllowed: onlyAssets });
   await allowed.open("");
   assert.equal(allowed.itasState.resolves, 1);
-  assert.match(allowed.painted.html, /IT SUPPORT/, "the answer decides whether there is any system to show");
+  assert.match(allowed.painted.html, /ไอทีซัพพอร์ต \(IT\)/, "the answer decides whether there is any system to show");
   assert.deepEqual(allowed.painted.went, []);
   const denied = setup({ employee: mt, itas: { allowed: false }, deptAllowed: onlyAssets });
   await denied.open("");

@@ -38,7 +38,7 @@ test("every page is wrapped with the development banner and version tag, which t
   const html = pages.page("<p>x</p>");
   assert.match(html, /itar-dev-notice/);
   assert.match(html, /ระบบใบขอสิทธิ์ IT กำลังพัฒนาและทดสอบ ยังไม่เปิดใช้งานจริง/);
-  assert.match(html, /<p class="itar-version no-print"[^>]*>V1.05<\/p>/);
+  assert.match(html, /<p class="itar-version no-print"[^>]*>V1.06<\/p>/);
   assert.doesNotMatch(pages.page("<p>x</p>", { showDevNotice: false }), /itar-dev-notice/);
 });
 

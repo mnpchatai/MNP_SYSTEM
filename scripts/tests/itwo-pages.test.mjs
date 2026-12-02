@@ -23,7 +23,7 @@ test("the page head has one h1, a back link to IT SUPPORT, the new-order button,
   const head = pages.head({ actions: pages.newButton() });
   assert.equal(count(head, /<h1>/g), 1);
   assert.match(head, /<h1>ใบสั่งงาน IT<\/h1>/);
-  assert.match(head, /href="#\/office\?module=it-support">‹ IT SUPPORT</);
+  assert.match(head, /href="#\/office\?module=it-support">‹ ไอทีซัพพอร์ต \(IT\)</);
   assert.match(head, /href="#\/office\?module=work-order&amp;view=new"[^>]*>.*แจ้งงานใหม่/s);
   assert.doesNotMatch(head, /itwo-test-tag/);
   assert.match(pages.head({ isTest: true }), /<span class="badge itwo-test-tag"[^>]*>ทดสอบ<\/span>/);

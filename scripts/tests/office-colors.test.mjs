@@ -85,7 +85,7 @@ test("the new rules only reach the office pages (office menu or one of the five 
 
 test("the menu pages carry the office-page class so the card glow stays out of the LAB and request pages", () => {
   const sections = require("../../modules/office-sections.js");
-  assert.match(sections.chooserPage({}), /^<div class="lab-page office-page">/);
+  assert.match(sections.chooserPage({}), /^<div class="lab-page office-page office-chooser-page">/);
   assert.match(sections.itSupportPage({}), /^<div class="lab-page office-page">/);
   assert.match(sections.notReadyPage("hr"), /^<div class="lab-page office-page">/);
   assert.doesNotMatch(read("modules/lab-sections.js"), /office-page/);
