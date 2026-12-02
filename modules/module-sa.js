@@ -4,5 +4,6 @@
 (function registerSaModule() {
   const F = window.MNP_FACTORY;
   const pages = window.MNP_SA_PAGES;
-  F.registerDeptModule({ code: "FACTORY_SA", dept: "SA", route: "sa", label: "ฝ่ายขาย (SA)", icon: "tag", palette: "sa", flowNo: 1, menu: pages.MENU, keep: pages.KEEP, landing: pages.landing });
+  // ไม่มีเมนูแผนผลิต (gantt: false · กติกาเจ้าของ 2026-12-02): ฝ่ายขายเห็นวันเสร็จคาดการณ์ของแต่ละใบในหน้าใบของฝ่ายขายแทน
+  F.registerDeptModule({ code: "FACTORY_SA", dept: "SA", route: "sa", label: "ฝ่ายขาย (SA)", icon: "tag", palette: "sa", flowNo: 1, menu: pages.MENU, keep: pages.KEEP, landing: pages.landing, gantt: false });
 })();

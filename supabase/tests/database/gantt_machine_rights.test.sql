@@ -1,8 +1,9 @@
 -- แผนผลิต (Gantt) เฟส 3.1 (20270126010000_gantt_machine_rights.sql): เรื่องเครื่องจักรเป็นของหัวหน้าแผนก ไม่ใช่ฝ่ายวางแผน
 --   ผู้แก้กลุ่มเครื่องของแผนก D (private.gantt_machine_writer) = หัวหน้าแผนก D หรือ factory_manager / assistant_factory_manager / admin
+--   + general_manager ตั้งแต่เฟส 4 M1 (20270127010000_gantt_phase4_m1.sql)
 --   เรื่องเครื่องจักร = กลุ่มเครื่อง · ค่าตั้งต้นของชิ้น · OT (app_gantt_capacity_save) · กลุ่มเครื่องของงาน (machineGroup ของ app_gantt_save)
 --   ตรวจทั้งฝั่งอนุญาตและปฏิเสธต่อบทบาท: หัวหน้าแผนก (แผนกตัวเอง / แผนกอื่น) · พนักงานฝ่ายวางแผน · ผู้จัดการโรงงาน · ผู้ช่วยผู้จัดการโรงงาน · admin
---   · ผู้จัดการทั่วไป (ไม่ใช่ผู้แก้เครื่องจักร แต่ยังจัดคิว / ล็อกได้) · พนักงาน · งานที่ฝ่ายวางแผนล็อก (หัวหน้าแผนกเปลี่ยนกลุ่มได้ ย้าย / แก้วันเริ่มไม่ได้)
+--   · ผู้จัดการทั่วไป (เฟส 4 M1: ผู้แก้เครื่องจักรทุกแผนก และยังจัดคิว / ล็อกได้) · พนักงาน · งานที่ฝ่ายวางแผนล็อก (หัวหน้าแผนกเปลี่ยนกลุ่มได้ ย้าย / แก้วันเริ่มไม่ได้)
 --   · งานที่เริ่มแล้ว · รูปของ rights ใน app_gantt_capacity / app_gantt_plan · ตัวช่วยที่ client เรียกไม่ได้
 -- ข้อควรระวัง: ถ้าอ่านตารางตรงในนาม authenticated จะเกิด 42501 และทำให้ทั้งไฟล์ล้ม ("No plan found") อ่านตารางด้วย reset role เท่านั้น
 begin;
@@ -50,8 +51,8 @@ select is((select string_agg(v.no || ':' || u.dept, ',' order by v.ord, u.ord)
            cross join unnest(array['RB', 'GR', 'PT', 'BG', 'PK', 'ST']) with ordinality as u(dept, ord)
            where private.gantt_machine_writer(gm_t.emp(v.no), u.dept)),
   'SBX-GR-AMGR:GR,SBX-PK-MGR:PK,SBX-FT-FM:RB,SBX-FT-FM:GR,SBX-FT-FM:PT,SBX-FT-FM:BG,SBX-FT-FM:PK,SBX-FT-AFM:RB,SBX-FT-AFM:GR,SBX-FT-AFM:PT,SBX-FT-AFM:BG,SBX-FT-AFM:PK,'
-  || 'SBX-ADMIN-GMR:RB,SBX-ADMIN-GMR:GR,SBX-ADMIN-GMR:PT,SBX-ADMIN-GMR:BG,SBX-ADMIN-GMR:PK',
-  'machine writers: a head for the own department only · factory manager, assistant and admin for every department with a queue · general manager, planner and staff for none · no one for ST');
+  || 'SBX-ADMIN-GMR:RB,SBX-ADMIN-GMR:GR,SBX-ADMIN-GMR:PT,SBX-ADMIN-GMR:BG,SBX-ADMIN-GMR:PK,SBX-MGT-GM:RB,SBX-MGT-GM:GR,SBX-MGT-GM:PT,SBX-MGT-GM:BG,SBX-MGT-GM:PK',
+  'machine writers: a head for the own department only · factory manager, assistant, general manager (phase 4 M1) and admin for every department with a queue · planner and staff for none · no one for ST');
 select ok(not private.gantt_machine_writer(null::public.employees, 'GR') and not private.gantt_machine_writer(gm_t.emp('SBX-FT-FM'), null),
   'no actor or no department is never a machine writer');
 select ok(private.bom_can_plan_orders(gm_t.emp('SBX-PP-STAFF')) and private.bom_can_plan_orders(gm_t.emp('SBX-MGT-GM'))
@@ -202,19 +203,26 @@ select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
 select is(public.app_gantt_capacity() -> 'rights', '{"pp":false,"all":false,"depts":[]}'::jsonb, 'GR staff edit no machine matter');
 select is(public.app_gantt_plan() -> 'rights', '{"pp":false,"depts":[],"machineDepts":[]}'::jsonb, 'and no queue');
 select throws_ok($$ select gm_t.csave('group', '{"dept":"GR","name":"พนักงานตั้ง","units":1}'::jsonb) $$, 'BOM_FORBIDDEN', 'GR staff cannot create a group');
+select throws_ok($$ select gm_t.csave('item_group', jsonb_build_object('dept', 'GR', 'itemCode', 'GM-I3', 'groupId', current_setting('test.g_a'))) $$, 'BOM_FORBIDDEN',
+  'nor set an item default');
 select throws_ok($$ select gm_t.ot(current_setting('test.g_a'), 3) $$, 'BOM_FORBIDDEN', 'nor add overtime');
 select throws_ok($$ select gm_t.save('GR', 'MJ-4', jsonb_build_object('machineGroup', current_setting('test.g_a'))) $$, 'BOM_FORBIDDEN', 'nor set the group of a job');
 
--- 7. ผู้จัดการทั่วไป: จัดคิว / ล็อกได้ทุกแผนก ไม่แตะเครื่องจักร (ไม่อยู่ในรายชื่อของเจ้าของ) --------------------------------
+-- 7. ผู้จัดการทั่วไป (เฟส 4 M1 · 20270127010000): เครื่องจักรทุกแผนก + จัดคิว / ล็อกได้ทุกแผนก ---------------------------------
 select public.app_sandbox_enter(current_setting('test.p_sbx_mgt_gm')::uuid);
-select is(public.app_gantt_capacity() -> 'rights', '{"pp":true,"all":false,"depts":[]}'::jsonb, 'the general manager edits no machine matter');
-select is(public.app_gantt_plan() -> 'rights', '{"pp":true,"depts":["RB","GR","PT","BG","PK"],"machineDepts":[]}'::jsonb, 'but plans every queue');
-select throws_ok($$ select gm_t.csave('group', '{"dept":"RB","name":"ผู้จัดการทั่วไปตั้ง","units":1}'::jsonb) $$, 'BOM_FORBIDDEN', 'the general manager cannot create a group');
-select throws_ok($$ select gm_t.csave('item_group', jsonb_build_object('dept', 'RB', 'itemCode', 'GM-I4', 'groupId', current_setting('test.g_rb'))) $$, 'BOM_FORBIDDEN',
-  'nor set an item default');
-select throws_ok($$ select gm_t.ot(current_setting('test.g_rb'), 2) $$, 'BOM_FORBIDDEN', 'nor add overtime');
-select throws_ok($$ select gm_t.save('RB', 'MR-1', jsonb_build_object('machineGroup', current_setting('test.g_rb'))) $$, 'BOM_FORBIDDEN', 'nor set the group of a job');
-select is(gm_t.save('RB', 'MR-1', '{"urgent":true}'::jsonb, 'ลูกค้าเร่งของ'), '{"version":1}'::jsonb, 'the general manager still marks a job urgent');
+select is(public.app_gantt_capacity() -> 'rights', '{"pp":true,"all":true,"depts":["RB","GR","PT","BG","PK"]}'::jsonb, 'the general manager edits machine matters of every department');
+select is(gm_t.zz_machines(), 'ZZGM-GR-1,ZZGM-RB-1', 'and picks from the machines of every department');
+select is(public.app_gantt_plan() -> 'rights', '{"pp":true,"depts":["RB","GR","PT","BG","PK"],"machineDepts":["RB","GR","PT","BG","PK"]}'::jsonb,
+  'plan rights: every queue and every job group');
+select ok(gm_t.csave('group', '{"dept":"RB","name":"ผู้จัดการทั่วไปตั้ง","units":1}'::jsonb, 'เพิ่มไลน์อบสำรอง') -> 'groups' @> '[{"dept":"RB","name":"ผู้จัดการทั่วไปตั้ง","units":1}]'::jsonb,
+  'the general manager creates an RB group');
+select ok(gm_t.csave('item_group', jsonb_build_object('dept', 'PK', 'itemCode', 'GM-I1', 'groupId', current_setting('test.g_pk')), 'ชิ้นนี้บรรจุโต๊ะนี้') -> 'items'
+            @> jsonb_build_array(jsonb_build_object('dept', 'PK', 'itemCode', 'GM-I1', 'groupId', current_setting('test.g_pk'))),
+  'sets a PK item default');
+select ok(gm_t.ot(current_setting('test.g_b'), 1) -> 'overtime' @> jsonb_build_array(jsonb_build_object('groupId', current_setting('test.g_b'), 'hours', 1)),
+  'adds overtime to a GR group');
+select is(gm_t.save('GR', 'MJ-4', jsonb_build_object('machineGroup', current_setting('test.g_a')), 'ตามแบบงาน'), '{"version":4}'::jsonb, 'sets the group of a GR job');
+select is(gm_t.save('RB', 'MR-1', '{"urgent":true}'::jsonb, 'ลูกค้าเร่งของ'), '{"version":1}'::jsonb, 'and still marks a job urgent');
 
 -- 8. ผู้จัดการโรงงาน: เครื่องจักรทุกแผนก + คิวทุกแผนก -----------------------------------------------------------------
 select public.app_sandbox_enter(current_setting('test.p_sbx_ft_fm')::uuid);
@@ -231,8 +239,8 @@ select ok(gm_t.csave('item_group', jsonb_build_object('dept', 'RB', 'itemCode', 
 select ok(gm_t.ot(current_setting('test.g_rb'), 1.5) -> 'overtime' @> jsonb_build_array(jsonb_build_object('groupId', current_setting('test.g_rb'), 'hours', 1.5)),
   'adds overtime to an RB group');
 select is(gm_t.save('RB', 'MR-1', jsonb_build_object('machineGroup', current_setting('test.g_rb')), 'อบไลน์นี้'), '{"version":2}'::jsonb, 'sets the group of an RB job');
-select is(gm_t.save('GR', 'MJ-4', jsonb_build_object('machineGroup', current_setting('test.g_b')), 'ตามแบบงาน'), '{"version":4}'::jsonb, 'and of a GR job');
-select is(gm_t.save('GR', 'MJ-4', '{"locked":true}'::jsonb, 'ล็อกตามวันส่ง'), '{"version":5}'::jsonb, 'and still locks a queue position');
+select is(gm_t.save('GR', 'MJ-4', jsonb_build_object('machineGroup', current_setting('test.g_b')), 'ตามแบบงาน'), '{"version":5}'::jsonb, 'and of a GR job');
+select is(gm_t.save('GR', 'MJ-4', '{"locked":true}'::jsonb, 'ล็อกตามวันส่ง'), '{"version":6}'::jsonb, 'and still locks a queue position');
 select throws_ok($$ select gm_t.save('GR', 'MJ-3', jsonb_build_object('machineGroup', current_setting('test.g_a'))) $$, 'GANTT_STARTED', 'a started job cannot get a group from anyone');
 
 -- 9. ผู้ช่วยผู้จัดการโรงงาน และ admin: เครื่องจักรทุกแผนก -------------------------------------------------------------------
@@ -246,7 +254,7 @@ select ok(gm_t.csave('item_group', jsonb_build_object('dept', 'GR', 'itemCode', 
   'sets a GR item default');
 select ok(gm_t.ot(current_setting('test.g_pk'), 2.5) -> 'overtime' @> jsonb_build_array(jsonb_build_object('groupId', current_setting('test.g_pk'), 'hours', 2.5)),
   'changes PK overtime');
-select is(gm_t.save('GR', 'MJ-1', '{"machineGroup":null}'::jsonb, 'กลับไปตามค่าตั้งต้น'), '{"version":6}'::jsonb, 'and clears the group of a GR job');
+select is(gm_t.save('GR', 'MJ-1', '{"machineGroup":null}'::jsonb, 'กลับไปตามค่าตั้งต้น'), '{"version":7}'::jsonb, 'and clears the group of a GR job');
 
 select public.app_sandbox_enter(current_setting('test.p_sbx_admin_gmr')::uuid);
 select is(public.app_gantt_capacity() -> 'rights', '{"pp":true,"all":true,"depts":["RB","GR","PT","BG","PK"]}'::jsonb, 'admin edits machine matters of every department');
@@ -254,13 +262,18 @@ select is(public.app_gantt_plan() -> 'rights' -> 'machineDepts', '["RB","GR","PT
 select ok(gm_t.csave('group', jsonb_build_object('id', current_setting('test.g_a'), 'name', 'เจียร์สิทธิ์ A', 'units', 3), 'เพิ่มเครื่องที่สาม') -> 'groups'
             @> jsonb_build_array(jsonb_build_object('id', current_setting('test.g_a'), 'units', 3)),
   'admin edits a GR group');
-select is(gm_t.save('GR', 'MJ-1', jsonb_build_object('machineGroup', current_setting('test.g_a')), 'ตามแบบงาน'), '{"version":7}'::jsonb, 'and sets the group of a GR job');
+select is(gm_t.save('GR', 'MJ-1', jsonb_build_object('machineGroup', current_setting('test.g_a')), 'ตามแบบงาน'), '{"version":8}'::jsonb, 'and sets the group of a GR job');
+select ok(gm_t.csave('item_group', jsonb_build_object('dept', 'GR', 'itemCode', 'GM-I3', 'groupId', current_setting('test.g_a')), 'ชิ้นนี้เจียร์ A') -> 'items'
+            @> jsonb_build_array(jsonb_build_object('dept', 'GR', 'itemCode', 'GM-I3', 'groupId', current_setting('test.g_a'))),
+  'admin sets a GR item default');
+select ok(gm_t.ot(current_setting('test.g_rb'), 3) -> 'overtime' @> jsonb_build_array(jsonb_build_object('groupId', current_setting('test.g_rb'), 'hours', 3)),
+  'and changes RB overtime');
 
 -- 10. ประวัติรวม ---------------------------------------------------------------------------------------------------
-select is(gm_t.hist('machine_group'), 'MJ-2:null>เจียร์สิทธิ์ B,MJ-1:null>เจียร์สิทธิ์ A,MR-1:null>ไลน์อบสิทธิ์,MJ-4:null>เจียร์สิทธิ์ B,MJ-1:เจียร์สิทธิ์ A>null,MJ-1:null>เจียร์สิทธิ์ A',
+select is(gm_t.hist('machine_group'), 'MJ-2:null>เจียร์สิทธิ์ B,MJ-1:null>เจียร์สิทธิ์ A,MJ-4:null>เจียร์สิทธิ์ A,MR-1:null>ไลน์อบสิทธิ์,MJ-4:เจียร์สิทธิ์ A>เจียร์สิทธิ์ B,MJ-1:เจียร์สิทธิ์ A>null,MJ-1:null>เจียร์สิทธิ์ A',
   'one job group history row per accepted change, none for the refused ones');
-select is((select count(*)::integer from jsonb_array_elements(public.app_gantt_plan() -> 'changes') c where c ->> 'field' in ('group', 'item_group', 'overtime')), 11,
-  'capacity history: 4 groups (GR head, factory manager, assistant, admin) + 3 item defaults + 4 overtime rows (GR head, PK head, factory manager, assistant)');
+select is((select count(*)::integer from jsonb_array_elements(public.app_gantt_plan() -> 'changes') c where c ->> 'field' in ('group', 'item_group', 'overtime')), 16,
+  'capacity history: 5 groups (GR head, general manager, factory manager, assistant, admin) + 5 item defaults (GR head, general manager, factory manager, assistant, admin) + 6 overtime rows (GR head, PK head, general manager, factory manager, assistant, admin)');
 
 select * from finish();
 rollback;

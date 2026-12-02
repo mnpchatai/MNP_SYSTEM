@@ -4835,6 +4835,11 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .gantt-bar.is-fallback { border-style: dashed; background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--gb) 32%, transparent) 0 4px, transparent 4px 8px); }
 .gantt-bar.is-fallback .gantt-fill { background: repeating-linear-gradient(135deg, var(--gb) 0 4px, color-mix(in srgb, var(--gb) 55%, var(--paper)) 4px 8px); }
 .gantt-bar.is-hold { outline: 2px dotted var(--warning); outline-offset: 1px; }
+/* เฟส 4 M1: วัตถุดิบไม่พอ (เตือนเท่านั้น) = ป้าย "!" ท้ายแท่ง สีของแท่งยังเป็นสถานะเดิม · ชิปกรองใช้ป้ายเดียวกัน */
+.gantt-short, .gantt-short-dot { display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--danger-strong); color: #fff; font-weight: 800; line-height: 1; }
+.gantt-short { position: absolute; top: 50%; right: 2px; width: 14px; height: 14px; margin-top: -7px; font-size: 10px; box-shadow: 0 0 0 1.5px var(--paper); }
+.gantt-short-dot { flex: none; width: 14px; height: 14px; font-size: 10px; }
+.gantt-chip.is-short { --gb: var(--danger-strong); }
 .gantt-rest { position: absolute; top: 10px; bottom: 10px; border: 1px dashed color-mix(in srgb, var(--primary) 45%, transparent); border-radius: 4px; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--primary) 22%, transparent) 0 3px, transparent 3px 6px); }
 .gantt-actual { position: absolute; z-index: 1; bottom: 1px; height: 3px; border-radius: 2px; background: var(--ink); opacity: .65; }
 .gantt-due { position: absolute; z-index: 1; top: 3px; bottom: 3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--warning-ink); }
