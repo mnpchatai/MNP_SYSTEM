@@ -175,9 +175,9 @@ test("collect gathers every registered module in parallel, skips the departments
 });
 
 test("collect never rejects: no registry, empty result, or a module that never answers (timeout) leaves the rest of the home page alone", async () => {
-  assert.deepEqual(await rules.collect(undefined, {}), { tasks: [], mine: [], failed: [] });
-  assert.deepEqual(await rules.collect({}, {}), { tasks: [], mine: [], failed: [] });
-  assert.deepEqual(await rules.collect({ A: { label: "A", load: async () => null } }, {}), { tasks: [], mine: [], failed: [] });
+  assert.deepEqual(await rules.collect(undefined, {}), { tasks: [], mine: [], track: [], failed: [] });
+  assert.deepEqual(await rules.collect({}, {}), { tasks: [], mine: [], track: [], failed: [] });
+  assert.deepEqual(await rules.collect({ A: { label: "A", load: async () => null } }, {}), { tasks: [], mine: [], track: [], failed: [] });
   const slow = { SLOW: { label: "ช้า", load: () => new Promise(() => {}) }, OK: { label: "ปกติ", load: async () => ({ tasks: [task("ok")], mine: [] }) } };
   const result = await rules.collect(slow, {}, { timeoutMs: 20 });
   assert.deepEqual(ids(result.tasks), ["ok"]);
@@ -222,7 +222,7 @@ test("index.html loads office-home.js before app.js with the same cache token as
   assert.ok(position("modules/office-home.js") >= 0, "office-home.js is loaded");
   assert.ok(position("modules/office-home.js") < position("app.js"), "before app.js");
   assert.equal(new Set(scripts.map((script) => script.token)).size, 1, "one token for every script");
-  assert.equal(scripts[0].token, "20261202ncrfix");
+  assert.equal(scripts[0].token, "20261202hometrack3");
 });
 
 test("each office module announces its home work under the same code as its card, and the department rule keeps the work-order module away from department ID", () => {
@@ -242,7 +242,7 @@ test("each office module announces its home work under the same code as its card
 test("if office-home.js fails to load, the home page and the next-item panel skip office work instead of throwing", () => {
   const app = read("app.js");
   // loader: ไม่มี collect = ผลว่างทันที (ไม่เรียก property ของ undefined)
-  assert.ok(app.includes('if (typeof rules?.collect !== "function") return { tasks: [], mine: [], failed: [] };'));
+  assert.ok(app.includes('if (typeof rules?.collect !== "function") return { tasks: [], mine: [], track: [], failed: [] };'));
   assert.ok(app.includes("window.MNP_OFFICE_HOME_RULES?.queueItem ?? (() => null)).filter(Boolean)"));
   assert.ok(app.includes('window.MNP_OFFICE_HOME_RULES?.mineRowHtml?.(row, { escapeHtml, requestTypeIcon, requestPalette, progressTracker }) ?? ""'));
   assert.ok(!app.includes("window.MNP_OFFICE_HOME_RULES.queueItem") && !app.includes("window.MNP_OFFICE_HOME_RULES.collect") && !app.includes("window.MNP_OFFICE_HOME_RULES.mineRowHtml"), "every use is guarded");
@@ -252,8 +252,8 @@ test("if office-home.js fails to load, the home page and the next-item panel ski
   assert.ok(body, "loadOfficeHome found");
   const run = new Function("window", "deptModuleAllowed", "employee", `return (async () => {${body}})();`);
   return Promise.all([
-    run({}, () => true, {}).then((result) => assert.deepEqual(result, { tasks: [], mine: [], failed: [] })),
-    run({ MNP_OFFICE_HOME_RULES: {} }, () => true, {}).then((result) => assert.deepEqual(result, { tasks: [], mine: [], failed: [] })),
+    run({}, () => true, {}).then((result) => assert.deepEqual(result, { tasks: [], mine: [], track: [], failed: [] })),
+    run({ MNP_OFFICE_HOME_RULES: {} }, () => true, {}).then((result) => assert.deepEqual(result, { tasks: [], mine: [], track: [], failed: [] })),
   ]);
 });
 

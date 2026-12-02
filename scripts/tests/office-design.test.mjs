@@ -29,7 +29,7 @@ test("Kanit is used only inside the office pages and the home page; the A4 sheet
   assert.match(css, /:is\(\.office-page, \.itwo-page, \.itrp-page, \.itar-page, \.itas-page, \.itua-page\) \{ font-family: var\(--office-font\); \}/);
   assert.match(css, /:is\(\.itwo-sheet, \.itrp-sheet, \.itas-sheet, \.itua-sheet\) \{ font-family: var\(--office-sheet-font\); \}/);
   assert.match(css, /--office-sheet-font: "Anuphan",/);
-  assert.match(css, /:is\(\.home-heading, \.home-queue, \.home-mine, \.home-heading ~ \.empty-state\) \{ font-family: var\(--office-font\); \}/);
+  assert.match(css, /:is\(\.home-heading, \.home-queue, \.home-mine, \.home-track, \.home-heading ~ \.empty-state\) \{ font-family: var\(--office-font\); \}/);
   // body ยังเป็น Anuphan และไม่มีกฎ Kanit ที่ไม่ได้ขึ้นต้นด้วยคลาสของหน้าเหล่านี้
   assert.match(css, /\nbody \{[^}]*font-family: "Anuphan"/);
   const users = [...cssNoComments.matchAll(/([^{}]+)\{[^{}]*font-family: var\(--office-font\)[^{}]*\}/g)].map((match) => match[1].trim().replace(/\s+/g, " "));
@@ -107,7 +107,8 @@ test("the home page keeps its structure and data: same sections, order, links an
   const dashboard = app.slice(app.indexOf("async function renderDashboard"), app.indexOf("function formatTimeOnly"));
   assert.match(dashboard, /<h1>งานของคุณวันนี้<\/h1><p>\$\{formatDate\(new Date\(\), false\)\}<\/p>/);
   assert.match(dashboard, /<a class="btn home-create\$\{items\.length \? "" : " is-wide"\}" href="#\/new">/);
-  assert.match(dashboard, /items\.length \? `\$\{queueSection\}\$\{mineSection\}` : `\$\{mineSection\}\$\{queueSection\}`/, "the order rule is unchanged");
+  // งานที่กำลังติดตาม (เฉพาะผู้ดูแลงาน IT) แทรกระหว่างต้องจัดการกับใบของฉัน · ไม่มีส่วนติดตามก็เรียงเหมือนเดิม
+  assert.match(dashboard, /items\.length \|\| trackSection \? `\$\{queueSection\}\$\{trackSection\}\$\{mineSection\}` : `\$\{mineSection\}\$\{queueSection\}`/, "the order rule: queue, tracking (only when there are rows), mine");
   assert.match(dashboard, /<h2 id="home-queue-title">ต้องจัดการ/);
   assert.match(dashboard, /<h2 id="home-mine-title">ใบของฉันที่ยังไม่จบ/);
   assert.match(dashboard, /<span>ไม่มีงานค้าง งานที่ส่งมาถึงคุณจะแสดงที่นี่<\/span>/);
