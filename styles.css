@@ -5006,15 +5006,34 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .training-checks { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
 .training-check-row { padding: 10px 12px; display: grid; gap: 6px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-md); }
 .training-check-row .badge { justify-self: start; }
-.training-check-tick { min-height: 44px; display: flex; align-items: center; gap: 10px; font-weight: 600; cursor: pointer; }
-.training-check-tick input { width: 18px; height: 18px; margin: 0; flex: none; }
-.training-check-tick:has(input:disabled) { cursor: default; font-weight: 500; }
+.training-check-label { font-weight: 600; }
+/* คำตอบที่ส่งแล้ว (ผู้ฝึก) และความเห็นของผู้ตรวจ */
+.training-case-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.training-sent-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.training-sent { padding: 10px 12px; display: grid; gap: 8px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.training-sent.is-new { border-color: var(--success-strong); box-shadow: 0 0 0 2px color-mix(in srgb, var(--success-strong) 20%, transparent); }
+.training-sent-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.training-sent summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
+.training-sent summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.training-comments { margin: 0 0 12px; padding: 0; list-style: none; display: grid; gap: 8px; }
+.training-comments li { padding: 8px 12px; background: var(--warning-soft); border-left: 4px solid var(--warning-strong); border-radius: var(--radius-md); }
+.training-comments p { margin: 0 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* หน้าผู้ตรวจ */
+.training-review-filters { margin-bottom: 12px; }
+.training-review-table caption { padding-bottom: 8px; text-align: left; font-size: var(--text-caption); }
+.training-review-table td a { font-weight: 600; }
+.training-review-who { margin: 0 0 12px; }
 @media (max-width: 760px) {
   .training-examples thead { display: none; }
   .training-examples tr, .training-examples th, .training-examples td { display: block; }
   .training-examples tr { padding: 10px 0; border-bottom: 1px solid var(--line); }
   .training-examples th[scope="row"], .training-examples td { padding: 4px 0; border: 0; }
   .training-examples td::before { content: attr(data-label); display: block; color: var(--muted); font-size: var(--text-caption); font-weight: 700; }
+  .training-review-table thead { display: none; }
+  .training-review-table tr, .training-review-table td { display: block; }
+  .training-review-table tr { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .training-review-table td { padding: 3px 0; border: 0; }
+  .training-review-table td::before { content: attr(data-label); display: block; color: var(--muted); font-size: var(--text-caption); font-weight: 700; }
 }
 @media print {
   body:has(.training-sheet) :is(.sidebar, .topbar, .mobile-nav-toggle, .nav-backdrop, .sandbox-banner, .push-prompt, .skip-link, .offline-banner, .update-banner, .toast, .install-banner, .no-print) { display: none !important; }

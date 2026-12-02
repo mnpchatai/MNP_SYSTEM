@@ -1,16 +1,16 @@
-// อบรมการทำงาน › การตอบ NCR — เนื้อหาบทเรียน ใบ NCR จำลอง คำตอบตัวอย่าง และตัวตรวจคำตอบเบื้องต้น (ข้อมูลล้วน ไม่มี DOM/Supabase)
-// เทสต์ที่ scripts/tests/training-module.test.mjs · HTML อยู่ที่ modules/training-pages.js · การเชื่อมต่อเมนูอยู่ที่ modules/module-training.js
+// อบรมการทำงาน › การตอบ NCR — เนื้อหาบทเรียน ใบ NCR จำลอง คำตอบตัวอย่าง ตัวตรวจคำตอบเบื้องต้น และตัวตรวจก่อนส่ง (ข้อมูลล้วน ไม่มี DOM/Supabase)
+// เทสต์ที่ scripts/tests/training-module.test.mjs · HTML อยู่ที่ modules/training-pages.js · การเชื่อมต่อและการส่งคำตอบอยู่ที่ modules/module-training.js
 //
-// ทุกอย่างอยู่ในหน้าเว็บอย่างเดียว: ไม่บันทึกคำตอบ ไม่เรียก RPC ไม่ใช้เลข NCR จริงหรือเลขทดสอบ (TEST-QA…)
-// ใบจำลองแยกตามแผนก RB GR PT BG PK ใช้เลข "ฝึก-<แผนก>-01…" รหัสสินค้า TR-… และไม่มีชื่อลูกค้า/บุคคลจริง
+// ไม่ใช้เลข NCR จริงหรือเลขทดสอบ (TEST-QA…): ใบจำลองแยกตามแผนก RB GR PT BG PK ใช้เลข "ฝึก-<แผนก>-01…" รหัสสินค้า TR-… และไม่มีชื่อลูกค้า/บุคคลจริง
+// คำตอบที่ส่งเก็บในฐานข้อมูลด้วย id ของใบ (case_id) เท่านั้น (20270128010000_training_submissions.sql) — เปลี่ยน id ของใบที่มีอยู่แล้ว = คำตอบเก่าหาใบไม่เจอ
 //
 // ช่องของฟอร์มฝึกตรงกับฟอร์มตอบ NCR จริง (responseFieldsHtml ใน modules/module-ncr.js → RPC app_ncr_respond):
 //   causes (เกิดจาก 4M+E เลือกได้หลายข้อ อย่างน้อย 1) · root_cause (สาเหตุของปัญหา ≥ 5 ตัวอักษร)
 //   correction (แนวทางการแก้ไขปัญหา ≥ 5) · prevention (แนวทางการป้องกันไม่ให้เกิดซ้ำ ถ้ามี ≥ 5)
-// CAUSES ต้องตรงกับ CAUSES ใน module-ncr.js (เทสต์ตรวจให้) ถ้าฟอร์มจริงเปลี่ยนหมวด ต้องเปลี่ยนที่นี่ด้วย
+// CAUSES ต้องตรงกับ CAUSES ใน module-ncr.js และรายการหมวดใน app_training_submit (เทสต์ตรวจให้)
 //
-// ตัวตรวจ (reviewAnswer) ดูแค่คำที่เขียน: ความยาวขั้นต่ำเดียวกับฟอร์มจริง ความคล้ายกับอาการ/ระหว่างช่อง และคำสำคัญ
-// ไม่ใช่การให้คะแนน ผลเป็น "ผ่านเบื้องต้น / ควรทบทวน / ยังไม่ได้เขียน / ตรวจเอง" แล้วผู้ฝึกติ๊กตรวจเองเทียบกับคำตอบตัวอย่าง
+// ตัวตรวจ (reviewAnswer) ดูแค่คำที่เขียน ไม่ใช่การให้คะแนน ผลเป็น "ผ่านเบื้องต้น / ควรทบทวน / ยังไม่ได้เขียน / ตรวจเอง"
+// แสดงเฉพาะผู้ตรวจ (เจ้าของระบบกำหนด 2026-12-02: ผู้ฝึกไม่เห็นเกณฑ์ตรวจและคำตอบตัวอย่าง เห็นแค่ "ส่งแล้ว" และความเห็นของผู้ตรวจ)
 (function (root) {
   const CAUSES = Object.freeze({ man: "บุคลากร", machine: "เครื่องจักร", material: "วัตถุดิบ", method: "วิธีการ", measure: "การวัด", environment: "สิ่งแวดล้อม", other: "อื่น ๆ" });
   // แหล่งที่พบ: ชุดเดียวกับใบ QA02-FM01 (SOURCES ใน module-ncr.js) ใช้เฉพาะค่าที่ใบจำลองใช้
@@ -380,11 +380,34 @@
     return counts;
   }
 
+  // ตรวจก่อนส่งด้วยกติกาเดียวกับ app_training_submit (และ app_ncr_respond): คืน [{ name, message }] ว่าง = ส่งได้
+  // ตัดช่องว่างทุกชนิดก่อนนับ (ฐานข้อมูลตัด space/tab/ขึ้นบรรทัด) หน้าเว็บจึงเข้มกว่าหรือเท่ากับฐานข้อมูลเสมอ
+  const MAX_TEXT = 5000;
+  function validateAnswer(answer) {
+    const errors = [];
+    const causes = Array.isArray(answer?.causes) ? answer.causes.filter((code) => Object.hasOwn(CAUSES, code)) : [];
+    if (!causes.length) errors.push({ name: "causes", message: "เลือกอย่างน้อย 1 หมวด" });
+    const length = (value) => clean(value).length;
+    const between = (value) => length(value) >= MIN_TEXT && length(value) <= MAX_TEXT;
+    const rule = `${MIN_TEXT}–${MAX_TEXT.toLocaleString("en-US")} ตัวอักษร`;
+    if (!between(answer?.root_cause)) errors.push({ name: "root_cause", message: `เขียนสาเหตุของปัญหา ${rule}` });
+    if (!between(answer?.correction)) errors.push({ name: "correction", message: `เขียนแนวทางการแก้ไขปัญหา ${rule}` });
+    if (length(answer?.prevention) && !between(answer?.prevention)) errors.push({ name: "prevention", message: `ถ้าเขียนแนวทางการป้องกัน ต้องมี ${rule} (หรือเว้นว่าง)` });
+    return errors;
+  }
+  // ค่าที่ส่งให้ app_training_submit (ตัดช่องว่างหัวท้าย · ป้องกันว่าง = null)
+  const answerPayload = (answer) => ({
+    causes: [...new Set((answer?.causes ?? []).filter((code) => Object.hasOwn(CAUSES, code)))],
+    root_cause: clean(answer?.root_cause),
+    correction: clean(answer?.correction),
+    prevention: clean(answer?.prevention) || null,
+  });
+
   const TOPICS = Object.freeze([
     Object.freeze({ key: "ncr", label: "การตอบ NCR", palette: "ncr", icon: "clipboard-check", action: "บทเรียนและฝึกตอบใบจำลอง →" }),
   ]);
 
-  const api = { CAUSES, SOURCES, MIN_TEXT, LESSON_FIELDS, FIVE_WHY_EXAMPLE, EXAMPLES, DEPARTMENTS, CASES, TOPICS, STATUS, STATUS_LABELS, findCase, findDept, casesOf, overlap, reviewAnswer, tally };
+  const api = { CAUSES, SOURCES, MIN_TEXT, LESSON_FIELDS, FIVE_WHY_EXAMPLE, EXAMPLES, DEPARTMENTS, CASES, TOPICS, STATUS, STATUS_LABELS, findCase, findDept, casesOf, overlap, reviewAnswer, tally, validateAnswer, answerPayload, MAX_TEXT };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_TRAINING_NCR = api;
 })(typeof window !== "undefined" ? window : globalThis);
