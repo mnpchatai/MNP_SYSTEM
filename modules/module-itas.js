@@ -1188,7 +1188,9 @@
     }
   }
 
-  const api = Object.freeze({ render, resolveAccess, hasAccess, accessStatus, unsavedCount, version: model.MODULE_VERSION, inDevelopment: model.IN_DEVELOPMENT });
+  // isVaultUnlocked: ตู้เซฟปลดล็อกอยู่หรือไม่ — app.js ใช้ตัดสินว่าอย่ารีโหลดเงียบเพื่ออัปเดต (รีโหลด = ล็อกตู้เซฟกลางคัน)
+  const isVaultUnlocked = () => vault.status() === "unlocked";
+  const api = Object.freeze({ render, resolveAccess, hasAccess, accessStatus, unsavedCount, isVaultUnlocked, version: model.MODULE_VERSION, inDevelopment: model.IN_DEVELOPMENT });
   window.MNP_ITAS = api;
   // ประกาศตัวเองให้การ์ดในเมนู "ระบบสำนักงาน" (วิธีเพิ่มโมดูลใหม่ดูที่หัวไฟล์ modules/office-sections.js) key = รหัสโมดูลของการ์ด · ไม่มีตัวเลขงานค้าง
   (window.MNP_OFFICE_CARDS ??= {})[model.ASSET_CODE] = { version: model.MODULE_VERSION, inDevelopment: model.IN_DEVELOPMENT };
