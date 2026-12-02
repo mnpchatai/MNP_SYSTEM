@@ -32,11 +32,18 @@ test("the practice form uses the field names and labels of the real response for
   assert.equal(content.MIN_TEXT, 5, "same minimum as app_ncr_respond");
 });
 
-test("there are 4–6 mock cases with unique ids, mock numbers and complete model answers", () => {
-  assert.ok(content.CASES.length >= 4 && content.CASES.length <= 6);
+test("every department RB, GR, PT, BG and PK has its own mock cases", () => {
+  assert.deepEqual(content.DEPARTMENTS.map((item) => item.code), ["RB", "GR", "PT", "BG", "PK"]);
+  for (const dept of content.DEPARTMENTS) assert.ok(content.casesOf(dept.code).length >= 3, `${dept.code} has at least 3 cases`);
+  assert.ok(content.CASES.every((item) => content.findDept(item.dept)), "every case belongs to a known department");
+  assert.equal(content.findDept("QA"), null);
+});
+
+test("mock cases have unique ids, mock numbers and complete model answers", () => {
   assert.equal(new Set(content.CASES.map((item) => item.id)).size, content.CASES.length);
+  assert.equal(new Set(content.CASES.map((item) => item.no)).size, content.CASES.length);
   for (const item of content.CASES) {
-    assert.match(item.no, /^ฝึก-\d{2}$/, "mock number, never a real or TEST NCR number");
+    assert.match(item.no, new RegExp(`^ฝึก-${item.dept}-\\d{2}$`), "mock number, never a real or TEST NCR number");
     assert.ok(Object.hasOwn(content.SOURCES, item.source), `${item.id} source`);
     assert.ok(item.qty.defect <= item.qty.sampled && item.qty.sampled <= item.qty.total, `${item.id} quantities`);
     assert.ok(item.model.causes.length > 0 && item.model.causes.every((code) => Object.hasOwn(content.CAUSES, code)), `${item.id} causes`);
@@ -96,18 +103,36 @@ test("overlap compares Thai text by character pairs and ignores spacing", () => 
 });
 
 test("the route reader accepts only known topics and cases", () => {
-  assert.deepEqual(pages.readRoute(params("")), { topic: null, caseId: null });
-  assert.deepEqual(pages.readRoute(params("topic=ncr")), { topic: "ncr", caseId: null });
-  assert.deepEqual(pages.readRoute(params("topic=ncr&case=flash")), { topic: "ncr", caseId: "flash" });
+  assert.deepEqual(pages.readRoute(params("")), { topic: null, caseId: null, dept: null });
+  assert.deepEqual(pages.readRoute(params("topic=ncr")), { topic: "ncr", caseId: null, dept: null });
+  assert.deepEqual(pages.readRoute(params("topic=ncr&dept=GR")), { topic: "ncr", caseId: null, dept: "GR" });
+  assert.deepEqual(pages.readRoute(params("topic=ncr&case=gr-adhesion")), { topic: "ncr", caseId: "gr-adhesion", dept: null });
   assert.equal(pages.readRoute(params("topic=hr")), null);
   assert.equal(pages.readRoute(params("topic=ncr&case=nope")), null);
-  assert.equal(pages.readRoute(params("case=flash")), null);
+  assert.equal(pages.readRoute(params("topic=ncr&dept=QA")), null);
+  assert.equal(pages.readRoute(params("topic=ncr&dept=GR&case=gr-adhesion")), null);
+  assert.equal(pages.readRoute(params("case=gr-adhesion")), null);
+  assert.equal(pages.readRoute(params("dept=GR")), null);
 });
 
-test("pages link every case and escape what the trainee typed", () => {
-  const topic = pages.ncrTopicPage({ done: new Set(["flash"]) });
-  for (const item of content.CASES) assert.ok(topic.includes(`href="#/training?topic=ncr&amp;case=${item.id}"`), item.id);
-  assert.equal((topic.match(/ตรวจแล้ว/g) ?? []).length, 1);
+test("the case list shows one department at a time, with a tab for each department", () => {
+  for (const dept of content.DEPARTMENTS) {
+    const topic = pages.ncrTopicPage({ done: new Set(["gr-adhesion"]), dept: dept.code });
+    for (const item of content.CASES) {
+      assert.equal(topic.includes(`href="#/training?topic=ncr&amp;case=${item.id}"`), item.dept === dept.code, `${dept.code}: ${item.id}`);
+    }
+    for (const other of content.DEPARTMENTS) assert.ok(topic.includes(`href="#/training?topic=ncr&amp;dept=${other.code}"`), `tab ${other.code}`);
+    assert.equal((topic.match(/aria-current="page"/g) ?? []).length, 1);
+    assert.ok(topic.includes(`href="#/training?topic=ncr&amp;dept=${dept.code}" aria-current="page"`));
+    assert.equal((topic.match(/ตรวจแล้ว/g) ?? []).length, dept.code === "GR" ? 1 : 0);
+  }
+  assert.ok(pages.ncrTopicPage().includes('dept=RB" aria-current="page"'), "no department = the first one");
+  const sheet = pages.casePage(content.findCase("bg-zipper"));
+  assert.ok(sheet.includes('href="#/training?topic=ncr&amp;dept=BG"'), "back link returns to the case's department");
+  assert.ok(sheet.includes("เย็บจักร (BG)"));
+});
+
+test("pages escape what the trainee typed", () => {
   assert.ok(pages.chooserPage().includes('href="#/training?topic=ncr"'));
   const hostile = '<img src=x onerror=alert(1)>';
   const html = pages.casePage(content.CASES[0], { answer: { root_cause: hostile, correction: hostile, prevention: hostile, causes: ["machine"] } });
@@ -140,6 +165,7 @@ test("the training files store nothing and call no database", () => {
 test("the module registers a standalone sidebar entry for every signed-in employee, sandbox included", () => {
   const window = { MNP_TRAINING_NCR: content, MNP_TRAINING_PAGES: pages, MNP_UI_ICONS: { icon: () => "<svg></svg>" } };
   vm.runInNewContext(read("modules/module-training.js"), { window, document: {}, console });
+  assert.ok(read("modules/module-training.js").includes("route.dept ?? ownDept()"), "the case list opens on the employee's own department");
   const entry = window.MNP_REQUEST_MODULES.TRAINING;
   assert.equal(entry.code, "TRAINING");
   assert.equal(entry.standalone, true);

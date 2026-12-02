@@ -3,7 +3,7 @@
 //
 // URL (path เดียว #/training เหมือน #/office):
 //   #/training                    = เลือกหัวข้อ (ตอนนี้มีหัวข้อเดียว: การตอบ NCR)
-//   #/training?topic=ncr          = บทเรียน + รายการใบจำลอง
+//   #/training?topic=ncr[&dept=RB] = บทเรียน + รายการใบจำลองของแผนก (RB GR PT BG PK · ไม่ระบุ = แผนกของผู้ใช้ ถ้าไม่ใช่ 5 แผนกนี้ = RB)
 //   #/training?topic=ncr&case=<id> = ฝึกตอบใบจำลอง (หน้าตาเหมือนส่วนที่ 1 และฟอร์มส่วนที่ 3 ของใบ NCR จริง)
 //
 // หน้าตาใช้คลาสที่มีอยู่แล้ว: การ์ดเลือกหัวข้อ = .type-card .lab-module-card (เหมือนหน้าเลือกระบบของระบบสำนักงาน)
@@ -17,17 +17,20 @@
   const PATH = "training";
   const number = (value) => Number(value).toLocaleString("th-TH");
 
-  const topicUrl = (key) => `#/${PATH}?topic=${encodeURIComponent(key)}`;
+  const topicUrl = (key, dept = "") => `#/${PATH}?topic=${encodeURIComponent(key)}${dept ? `&dept=${encodeURIComponent(dept)}` : ""}`;
   const caseUrl = (id) => `#/${PATH}?topic=ncr&case=${encodeURIComponent(id)}`;
 
-  // อ่าน URL: { topic: null | "ncr", caseId: null | id } · ค่าที่ไม่มีจริง = null (หน้า "ไม่พบ")
+  // อ่าน URL: { topic: null | "ncr", caseId: null | id, dept: null | รหัสแผนก } · ค่าที่ไม่มีจริง = null (หน้า "ไม่พบ")
+  // dept ใช้กับหน้าบทเรียนเท่านั้น (เลือกแท็บแผนกของรายการใบจำลอง) · หน้าฝึกตอบรู้แผนกจากใบเอง
   function readRoute(params) {
     const topic = params?.get?.("topic") || "";
     const caseId = params?.get?.("case") || "";
-    if (!topic) return caseId ? null : { topic: null, caseId: null };
+    const dept = params?.get?.("dept") || "";
+    if (!topic) return caseId || dept ? null : { topic: null, caseId: null, dept: null };
     if (!content.TOPICS.some((item) => item.key === topic)) return null;
-    if (!caseId) return { topic, caseId: null };
-    return content.findCase(caseId) ? { topic, caseId } : null;
+    if (dept && (caseId || !content.findDept(dept))) return null;
+    if (!caseId) return { topic, caseId: null, dept: dept || null };
+    return content.findCase(caseId) ? { topic, caseId, dept: null } : null;
   }
 
   function topicCard(topic) {
@@ -86,10 +89,18 @@
   }
 
   // done = Set ของ id ใบที่ผู้ฝึกกดตรวจแล้วในรอบนี้ (อยู่ในหน่วยความจำของหน้าเท่านั้น)
-  function caseListHtml(done = new Set()) {
+  // ใบจำลองแยกตามแผนก (แต่ละแผนกเจอปัญหาไม่เหมือนกัน) · แท็บเป็นลิงก์ ?dept= เพื่อให้ลิงก์ส่งต่อและปุ่มย้อนกลับใช้ได้
+  function deptTabsHtml(selected) {
+    return `<nav class="training-dept-tabs" aria-label="แผนก">${content.DEPARTMENTS.map((item) => `<a href="${esc(topicUrl("ncr", item.code))}"${item.code === selected ? ' aria-current="page"' : ""} title="${esc(item.label)} · ${content.casesOf(item.code).length} ใบ">${esc(item.code)}</a>`).join("")}</nav>`;
+  }
+
+  function caseListHtml(done = new Set(), dept = content.DEPARTMENTS[0].code) {
+    const current = content.findDept(dept) ?? content.DEPARTMENTS[0];
     return `<section class="card training-card" aria-labelledby="training-cases-title">
       <h2 id="training-cases-title">ฝึกตอบใบจำลอง</h2>
-      <ul class="training-case-list">${content.CASES.map((item) => `<li><a href="${esc(caseUrl(item.id))}">
+      ${deptTabsHtml(current.code)}
+      <h3 class="training-dept-name">แผนก${esc(current.label)}</h3>
+      <ul class="training-case-list">${content.casesOf(current.code).map((item) => `<li><a href="${esc(caseUrl(item.id))}">
           <span class="request-no">${esc(item.no)}</span>
           <strong>${esc(item.defect)}</strong>
           <small class="muted">${esc(item.product)}</small>
@@ -98,7 +109,7 @@
     </section>`;
   }
 
-  function ncrTopicPage({ done = new Set() } = {}) {
+  function ncrTopicPage({ done = new Set(), dept } = {}) {
     return `<div class="lab-page training-page">
       ${topicHead()}
       <div class="page-heading request-module-header lab-module-header" data-module="ncr">
@@ -106,7 +117,7 @@
       </div>
       <div class="detail-grid training-grid">
         <div class="stack">${lessonFieldsHtml()}${fiveWhyHtml()}${examplesHtml()}</div>
-        <aside class="stack">${caseListHtml(done)}</aside>
+        <aside class="stack">${caseListHtml(done, dept)}</aside>
       </div>
     </div>`;
   }
@@ -136,7 +147,7 @@
   const ngPercent = (qty) => (qty.sampled > 0 ? `${(qty.defect / qty.sampled * 100).toLocaleString("th-TH", { maximumFractionDigits: 1 })}%` : "—");
 
   function caseHeadHtml(item) {
-    const facts = [["ข้อบกพร่อง", item.defect], ["แหล่งที่พบ", content.SOURCES[item.source] ?? item.source], ["%NG จากการสุ่ม", ngPercent(item.qty)]];
+    const facts = [["ข้อบกพร่อง", item.defect], ["แผนกที่ตอบ", content.findDept(item.dept)?.label ?? item.dept], ["แหล่งที่พบ", content.SOURCES[item.source] ?? item.source], ["%NG จากการสุ่ม", ngPercent(item.qty)]];
     return `<header class="request-detail-head request-module-header ncr-detail-head" data-module="ncr">
         <div class="request-detail-kicker"><span class="eyebrow"><span class="nowrap">ใบจำลองสำหรับฝึก</span><span class="eyebrow-sep"> · </span><span class="nowrap">${esc(item.no)}</span></span></div>
         <h1>${esc(item.product)}</h1>
@@ -217,7 +228,7 @@
 
   function casePage(caseItem, { answer = {}, review = null, ticks = new Set() } = {}) {
     return `<div class="lab-page training-page training-sheet">
-      ${topicHead({ href: topicUrl("ncr"), label: "การตอบ NCR" })}
+      ${topicHead({ href: topicUrl("ncr", caseItem.dept), label: "การตอบ NCR" })}
       ${caseHeadHtml(caseItem)}
       <div class="detail-grid ncr-detail-grid training-grid">
         <div class="stack">${casePartOneHtml(caseItem)}${answerFormHtml(answer)}</div>

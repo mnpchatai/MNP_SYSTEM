@@ -4991,6 +4991,12 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .training-case-list a:hover { border-color: color-mix(in srgb, var(--primary) 40%, var(--line)); }
 .training-case-list a:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .training-case-list .badge { justify-self: start; }
+.training-dept-tabs { margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 6px; }
+.training-dept-tabs a { min-width: 52px; min-height: 40px; padding: 0 12px; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: 999px; text-decoration: none; }
+.training-dept-tabs a:hover { border-color: #f59e0b; }
+.training-dept-tabs a[aria-current="page"] { color: #fff; background: #b45309; border-color: #b45309; }
+.training-dept-tabs a:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.training-dept-name { margin: 0 0 10px; font-size: 1rem; }
 .training-page .training-case-list { --m500: #f59e0b; }
 .training-checks { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
 .training-check-row { padding: 10px 12px; display: grid; gap: 6px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-md); }

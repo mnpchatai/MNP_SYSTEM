@@ -95,12 +95,18 @@
     });
   }
 
+  // แท็บแผนกเริ่มที่แผนกของผู้ใช้ ถ้าเป็นหนึ่งใน 5 แผนกที่มีใบจำลอง (RB GR PT BG PK) · แผนกอื่นเริ่มที่แผนกแรก
+  function ownDept() {
+    const code = (typeof state === "object" ? state?.employee?.department?.code : "") ?? "";
+    return content.findDept(code) ? code : content.DEPARTMENTS[0].code;
+  }
+
   function renderTraining(params) {
     forgetOtherUser();
     const route = pages.readRoute(params);
     if (!route) return renderNotFound();
     if (!route.topic) return paint(pages.chooserPage(), TITLE);
-    if (!route.caseId) return paint(pages.ncrTopicPage({ done: doneIds() }), "การตอบ NCR");
+    if (!route.caseId) return paint(pages.ncrTopicPage({ done: doneIds(), dept: route.dept ?? ownDept() }), "การตอบ NCR");
     const caseItem = content.findCase(route.caseId);
     paint(pages.casePage(caseItem, sessionOf(caseItem.id)), `${caseItem.no} · ฝึกตอบ NCR`);
     bindCase(caseItem);
