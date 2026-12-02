@@ -57,7 +57,8 @@
 
     // รีโหลดเงียบถ้าผ่านทุกเงื่อนไข · คืน true ถ้าสั่งรีโหลดแล้ว
     function tryReloadSilently() {
-      if (!latestSeen || !isSafeToReload() || wasTried(latestSeen)) return false;
+      // เช็กซ้ำตอนนี้: แท็บอาจถูกซ่อนระหว่างรอ fetch (มือถือเปิดกล้อง) จึงห้ามรีโหลดเด็ดขาด
+      if (!latestSeen || isHidden() || !isSafeToReload() || wasTried(latestSeen)) return false;
       if (markTried(latestSeen)) return false;
       reload();
       return true;
@@ -76,7 +77,9 @@
       if (!latest || !appVersion || latest === appVersion) return;
       latestSeen = latest;
       if (autoReload) {
-        if (!markTried(latest)) return reload();
+        // ตอนเปิดหน้า: รีโหลดเฉพาะเมื่อผู้ใช้ยังไม่แตะอะไร/ไม่มีงานค้าง (กันกำลังพิมพ์ username/รหัสผ่านระหว่างรอ fetch) และแท็บยังมองเห็น
+        // ถ้าข้ามเพราะเหตุเหล่านี้ ยังไม่จด markTried เพื่อให้จังหวะเปลี่ยนหน้าลองได้อีกครั้ง
+        if (!interacted && !isHidden() && isSafeToReload() && !markTried(latest)) return reload();
       } else if (silent && !interacted && tryReloadSilently()) {
         return;
       }

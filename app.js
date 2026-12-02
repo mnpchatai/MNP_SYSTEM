@@ -107,13 +107,38 @@ function reloadForUpdate() {
   reloadingForUpdate = true;
   location.reload();
 }
+// งานค้างที่ต้องไม่รีโหลดเงียบ: ตัวนับของโมดูลสำนักงาน (leaveWarningPending) + โมดูลของเพื่อนที่มีสัญญาณของตัวเอง
+// (BOM/หน้าแผนกของ factory-kit: กำลังแก้ฟอร์ม/เปิด dialog/ช่องกรอกค้าง · RubberFlow กำลังแก้) + ตู้เซฟทะเบียนอุปกรณ์ IT ที่ปลดล็อกอยู่ (รีโหลด = ล็อกตู้เซฟกลางคัน)
+// ส่วนที่ไม่มีสัญญาณของตัวเอง (เช่น แผนผัง Gantt) ครอบด้วยการตรวจ DOM ใน isPageBusy (popup/dialog เปิดอยู่ ปุ่ม aria-busy ช่องกรอกค้าง)
+function hasWorkInProgress() {
+  return leaveWarningPending()
+    || Boolean(window.MNP_BOM?.isEditing?.())
+    || Boolean(window.MNP_BOM?.hasUnsavedInput?.())
+    || Boolean(window.MNP_RUBBERFLOW?.isEditing?.())
+    || Boolean(window.MNP_ITAS?.isVaultUnlocked?.());
+}
 // ผู้ใช้กดปุ่มเอง: มีงานค้างหรือกำลังส่งอยู่ต้องถามก่อน (เดิมรีโหลดทันที ข้อความที่พิมพ์ค้างหาย)
 async function confirmUpdateReload() {
   if (leaveWarningPending()) return confirmLeave();
-  if (window.MNP_SAFE_UPDATE?.isPageBusy(document)) {
+  if (hasWorkInProgress() || window.MNP_SAFE_UPDATE?.isPageBusy(document)) {
     return confirmDialog({ title: "ยังมีรายการที่กำลังทำอยู่", message: "โหลดใหม่ตอนนี้อาจทำให้สิ่งที่กำลังส่งหรือกรอกไว้หาย", confirmLabel: "โหลดใหม่เลย", cancelLabel: "รอก่อน", danger: true });
   }
   return true;
+}
+const hasUpdateBanner = () => Boolean(document.querySelector(".update-banner"));
+async function fetchLatestAppVersion() {
+  const html = await (await fetch("./index.html", { cache: "no-store" })).text();
+  return html.match(/app\.js\?v=([\w-]+)/)?.[1] ?? null;
+}
+function showUpdateBanner() {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "update-banner";
+  button.textContent = "มีระบบเวอร์ชันใหม่ · แตะเพื่อโหลด";
+  button.addEventListener("click", async () => {
+    if (await confirmUpdateReload()) reloadForUpdate();
+  });
+  document.body.append(button);
 }
 const safeUpdater = window.MNP_SAFE_UPDATE?.createSafeUpdater({
   appVersion: APP_VERSION,
@@ -121,26 +146,31 @@ const safeUpdater = window.MNP_SAFE_UPDATE?.createSafeUpdater({
   storage: window.sessionStorage,
   reloadKey: VERSION_RELOAD_KEY,
   isHidden: () => document.hidden,
-  hasBanner: () => Boolean(document.querySelector(".update-banner")),
-  fetchLatest: async () => {
-    const html = await (await fetch("./index.html", { cache: "no-store" })).text();
-    return html.match(/app\.js\?v=([\w-]+)/)?.[1] ?? null;
-  },
-  // leaveWarningPending ครอบข้อความ/ไฟล์ค้างของทุกโมดูลสำนักงาน · ส่วนที่กำลังส่ง/หน้าต่างเปิดอยู่/ช่องค้างอื่นๆ ตรวจเพิ่มใน isPageBusy
-  hasUnsavedWork: () => leaveWarningPending(),
+  hasBanner: hasUpdateBanner,
+  fetchLatest: fetchLatestAppVersion,
+  // ส่วนที่กำลังส่ง/หน้าต่างเปิดอยู่/ช่องค้างอื่นๆ ตรวจเพิ่มใน isPageBusy ของ safe-update.js
+  hasUnsavedWork: hasWorkInProgress,
   reload: reloadForUpdate,
-  showBanner: () => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "update-banner";
-    button.textContent = "มีระบบเวอร์ชันใหม่ · แตะเพื่อโหลด";
-    button.addEventListener("click", async () => {
-      if (await confirmUpdateReload()) reloadForUpdate();
-    });
-    document.body.append(button);
-  },
+  showBanner: showUpdateBanner,
 });
-const checkForNewVersion = (options) => safeUpdater?.check(options);
+// สำรอง: ถ้า modules/safe-update.js โหลดไม่ขึ้น ยังต้องมีปุ่มอัปเดตแบบเดิม (ไม่รีโหลดเอง กดแล้วถามถ้ามีงานค้าง) ไม่ให้ปุ่มหายเงียบ
+let lastFallbackVersionCheck = 0;
+async function checkForNewVersionFallback() {
+  if (document.hidden || Date.now() - lastFallbackVersionCheck < 60 * 1000 || hasUpdateBanner()) return;
+  lastFallbackVersionCheck = Date.now();
+  try {
+    const latest = await fetchLatestAppVersion();
+    if (latest && APP_VERSION && latest !== APP_VERSION) showUpdateBanner();
+  } catch {
+    // ออฟไลน์/เครือข่ายสะดุด — รอเช็กรอบถัดไป
+  }
+}
+const checkForNewVersion = (options) => (safeUpdater ? safeUpdater.check(options) : checkForNewVersionFallback());
+if (!safeUpdater) {
+  document.addEventListener("visibilitychange", () => checkForNewVersionFallback());
+  window.addEventListener("hashchange", () => checkForNewVersionFallback());
+  window.setInterval(() => checkForNewVersionFallback(), 5 * 60 * 1000);
+}
 document.addEventListener("visibilitychange", () => safeUpdater?.onVisibilityChange());
 window.addEventListener("hashchange", () => safeUpdater?.onHashChange());
 // แตะ/พิมพ์ = ผู้ใช้กำลังใช้หน้าอยู่ ห้ามรีโหลดเงียบตอนกลับมาจากพื้นหลัง

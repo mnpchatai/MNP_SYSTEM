@@ -35,7 +35,7 @@ function setup({ appVersion = "old", latest = "new", doc = fakeDoc(), unsaved = 
     now: () => env.clock,
     isHidden: () => env.hidden,
     hasBanner: () => env.banner,
-    fetchLatest: async () => { log.fetches += 1; if (env.latest instanceof Error) throw env.latest; return env.latest; },
+    fetchLatest: async () => { log.fetches += 1; env.duringFetch?.(); if (env.latest instanceof Error) throw env.latest; return env.latest; },
     hasUnsavedWork: () => env.unsaved,
     reload: () => { log.reloads += 1; },
     showBanner: () => { log.banners += 1; env.banner = true; },
@@ -246,6 +246,85 @@ test("checks are at least 60 seconds apart", async () => {
 
 test("polling interval is 5 minutes", () => {
   assert.equal(POLL_MS, 5 * 60 * 1000);
+});
+
+test("the tab turning hidden while the version fetch is in flight (phone opens the camera) never reloads, whatever the trigger", async () => {
+  // เปลี่ยนหน้า → เช็ก → ซ่อนระหว่างรอ fetch
+  const a = setup();
+  a.env.duringFetch = () => { a.env.hidden = true; };
+  a.updater.onHashChange();
+  await settle();
+  assert.equal(a.log.reloads, 0);
+  // ตอนเปิดหน้าครั้งแรก (autoReload)
+  const b = setup();
+  b.env.duringFetch = () => { b.env.hidden = true; };
+  await b.updater.check({ autoReload: true });
+  assert.equal(b.log.reloads, 0);
+  // กลับจากซ่อนนาน → เช็ก → ซ่อนอีกระหว่าง fetch
+  const c = setup();
+  c.env.hidden = true;
+  c.updater.onVisibilityChange();
+  advance(c.env, LONG_HIDDEN_MS + 1000);
+  c.env.hidden = false;
+  c.env.duringFetch = () => { c.env.hidden = true; };
+  c.updater.onVisibilityChange();
+  await settle();
+  assert.equal(c.log.reloads, 0);
+  // รู้รุ่นใหม่อยู่แล้ว แต่ตอนสั่งรีโหลดแท็บซ่อนอยู่
+  const d = setup();
+  await d.updater.check();
+  d.env.hidden = true;
+  d.updater.onHashChange();
+  assert.equal(d.log.reloads, 0);
+});
+
+test("first page load: no automatic reload if the user already touched the page or there is unsaved work; the version is not marked tried so a page change may still update", async () => {
+  const touched = setup();
+  touched.updater.noteInteraction(); // พิมพ์ username/รหัสผ่านระหว่างรอ fetch
+  await touched.updater.check({ autoReload: true });
+  assert.deepEqual([touched.log.reloads, touched.log.banners], [0, 1]);
+  assert.equal(touched.env.store.has("tried"), false);
+  const unsaved = setup({ unsaved: true });
+  await unsaved.updater.check({ autoReload: true });
+  assert.deepEqual([unsaved.log.reloads, unsaved.log.banners], [0, 1]);
+  const typed = setup({ doc: fakeDoc({ fields: [{ value: "it3462", defaultValue: "" }] }) });
+  await typed.updater.check({ autoReload: true });
+  assert.deepEqual([typed.log.reloads, typed.log.banners], [0, 1]);
+  // ผู้ใช้เปลี่ยนหน้าภายหลังโดยไม่มีงานค้าง → รีโหลดได้ (ยังไม่เคยลองรุ่นนี้)
+  touched.updater.onHashChange();
+  assert.equal(touched.log.reloads, 1);
+});
+
+// ---------- งานค้างของโมดูลเพื่อน + ตู้เซฟ ----------
+// ดึง hasWorkInProgress จริงจาก app.js มารันกับ window จำลอง (ไม่ต้องโหลด app.js ทั้งไฟล์)
+function loadHasWorkInProgress(win, leavePending = false) {
+  const source = app.match(/function hasWorkInProgress\(\) \{[\s\S]*?\r?\n\}\r?\n/)?.[0];
+  assert.ok(source, "hasWorkInProgress exists in app.js");
+  return new Function("window", "leaveWarningPending", `${source}; return hasWorkInProgress;`)(win, () => leavePending);
+}
+
+test("hasWorkInProgress folds in the office counters, BOM/RubberFlow editing signals and the unlocked IT vault", () => {
+  assert.equal(loadHasWorkInProgress({})(), false);
+  assert.equal(loadHasWorkInProgress({}, true)(), true, "leaveWarningPending (office modules, attachments, typed text)");
+  assert.equal(loadHasWorkInProgress({ MNP_BOM: { isEditing: () => true, hasUnsavedInput: () => false } })(), true, "BOM / department pages editing");
+  assert.equal(loadHasWorkInProgress({ MNP_BOM: { isEditing: () => false, hasUnsavedInput: () => true } })(), true, "BOM typed-but-unsaved input");
+  assert.equal(loadHasWorkInProgress({ MNP_RUBBERFLOW: { isEditing: () => true } })(), true, "RubberFlow editing");
+  assert.equal(loadHasWorkInProgress({ MNP_ITAS: { isVaultUnlocked: () => true } })(), true, "unlocked vault is never reloaded silently");
+  assert.equal(loadHasWorkInProgress({ MNP_ITAS: { isVaultUnlocked: () => false }, MNP_BOM: { isEditing: () => false, hasUnsavedInput: () => false }, MNP_RUBBERFLOW: { isEditing: () => false } })(), false);
+});
+
+test("module-itas exposes isVaultUnlocked from the vault status, and app.js passes hasWorkInProgress to the updater", () => {
+  assert.match(read("modules/module-itas.js"), /const isVaultUnlocked = \(\) => vault\.status\(\) === "unlocked";/);
+  assert.match(read("modules/module-itas.js"), /unsavedCount, isVaultUnlocked, version:/);
+  assert.match(app, /hasUnsavedWork: hasWorkInProgress,/);
+});
+
+test("app.js keeps the old update button when safe-update.js is missing (no silent reload, still asks before reloading with work pending)", () => {
+  assert.match(app, /const checkForNewVersion = \(options\) => \(safeUpdater \? safeUpdater\.check\(options\) : checkForNewVersionFallback\(\)\);/);
+  assert.match(app, /if \(!safeUpdater\) \{\s*document\.addEventListener\("visibilitychange", \(\) => checkForNewVersionFallback\(\)\);/);
+  const fallback = app.match(/async function checkForNewVersionFallback\(\) \{[\s\S]*?\r?\n\}\r?\n/)[0];
+  assert.match(fallback, /showUpdateBanner\(\)/);
+  assert.doesNotMatch(fallback, /reload/, "the fallback never reloads by itself");
 });
 
 // ---------- การต่อสายใน app.js / index.html ----------
