@@ -9,6 +9,7 @@
 // หน้าตาใช้คลาสที่มีอยู่แล้ว: การ์ดเลือกหัวข้อ = .type-card .lab-module-card (เหมือนหน้าเลือกระบบของระบบสำนักงาน)
 // ใบจำลอง = .ncr-detail-part / .ncr-fact / .ncr-checks ของหน้า NCR · ไม่มีระบบดีไซน์ใหม่ เพิ่มเฉพาะ CSS พิมพ์และแถวผลตรวจท้าย styles.css
 (function (root) {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const content = root.MNP_TRAINING_NCR ?? (typeof require === "function" ? require("./training-ncr.js") : null);
   const esc = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
   const iconOf = (name) => root.MNP_UI_ICONS?.icon(name) ?? "";
