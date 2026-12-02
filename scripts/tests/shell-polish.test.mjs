@@ -489,7 +489,7 @@ test("round 25: hint hides behind its error, min-length counter, save-and-leave 
   field.value = "ใบมีดสึก";
   context.fn(field);
   assert.equal(hint.textContent, "อย่างน้อย 5 ตัวอักษร", "back to the plain hint once the minimum is met");
-  for (const [file, pattern] of [["app.js", /id="decision-comment"[^>]*data-min-length=/], ["modules/module-mt.js", /id="finish-cause"[^>]*data-min-length="3"/], ["modules/module-ncr.js", /id="ncr-root-cause"[^>]*data-min-length="5"/], ["modules/module-ncr.js", /id="ncr-correction"[^>]*data-min-length="5"/]]) assert.match(read(file), pattern, file);
+  for (const [file, pattern] of [["app.js", /id="decision-comment"[^>]*data-min-length=/], ["modules/module-mt.js", /id="finish-cause"[^>]*data-min-length="3"/], ["modules/module-ncr.js", /id="\$\{idPrefix\}-root-cause"[^>]*data-min-length="5"/], ["modules/module-ncr.js", /id="\$\{idPrefix\}-correction"[^>]*data-min-length="5"/]]) assert.match(read(file), pattern, file);
   // บันทึกไว้ทำต่อแล้วออก
   assert.match(app, /extraLabel: "บันทึกไว้ทำต่อแล้วออก"/);
   assert.match(app, /return choice === "extra" \? finishForm\.saveForLater\(\{ rerender: false \}\) : choice;/);
