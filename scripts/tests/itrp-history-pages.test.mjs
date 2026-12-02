@@ -255,5 +255,6 @@ test("index.html loads the history pages after itrp-pages.js and before module-i
   assert.ok(at("itrp-model.js") > 0 && at("itrp-model.js") < at("itrp-pages.js") && at("itrp-pages.js") < at("itrp-history-pages.js") && at("itrp-history-pages.js") < at("module-itrp.js"));
   const versions = new Set([...html.matchAll(/(?:modules\/[\w-]+\.js|app\.js|styles\.css)\?v=([\w-]+)/g)].map((match) => match[1]));
   assert.equal(versions.size, 1, "every ?v= is the same");
-  assert.ok(read("package.json").includes("scripts/tests/itrp-history-pages.test.mjs"), "this test file is in test:unit");
+  // test:unit รันทุกไฟล์ scripts/tests/*.test.mjs ด้วย glob จึงไม่ต้องเพิ่มชื่อไฟล์ใน package.json
+  assert.ok(read("package.json").includes("scripts/tests/*.test.mjs"), "this test file is picked up by the test:unit glob");
 });
