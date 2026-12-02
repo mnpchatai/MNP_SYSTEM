@@ -920,8 +920,12 @@
   // หลัง QA ปิดประเด็นแล้ว (ไม่ใช่รอ QA ติดตาม) แนวทางป้องกันต้องมีเสมอ — ตรงกับ NCR_EDIT_PREVENTION_REQUIRED
   const editResponseFormHtml = (ncr) => editFormShell(3, ncr, responseFieldsHtml(ncr, { idPrefix: "ncr-edit3", editing: true }), ncr.status === "awaiting_followup" ? "" : ' data-prevention-required="true"');
 
-  // ใบที่ QA ส่งกลับ (รอแผนกตอบ) ต้องมีบันทึกเหตุผลที่ส่งกลับเสมอ — ตรงกับ NCR_RETURN_NOTE_REQUIRED
-  const editFollowupFormHtml = (ncr) => editFormShell(4, ncr, `<div class="field" data-field="followup_note"><label for="ncr-edit4-note">บันทึกการติดตาม${ncr.status === "awaiting_response" ? ` ${REQUIRED}` : ""}</label><input class="input" id="ncr-edit4-note" name="followup_note" maxlength="2000" value="${escapeHtml(ncr.followup_note ?? "")}"></div>`, ncr.status === "awaiting_response" ? ' data-note-required="true"' : "");
+  // ใบที่ QA ส่งกลับ (รอแผนกตอบ) ต้องมีบันทึกเหตุผลที่ส่งกลับเสมอ — ตรงกับ NCR_RETURN_NOTE_REQUIRED แต่ใบที่รอแผนกตอบเพราะ ผจก.โรงงานเปลี่ยนแผนกไม่บังคับ
+  // (ดูแถวล่าสุดของ followup_return / edit_reopen_response ในประวัติสถานะ)
+  function editFollowupFormHtml(ncr, statusHistory) {
+    const required = window.MNP_NCR_SECTION_EDIT.followupNoteRequired(ncr, statusHistory);
+    return editFormShell(4, ncr, `<div class="field" data-field="followup_note"><label for="ncr-edit4-note">บันทึกการติดตาม${required ? ` ${REQUIRED}` : ""}</label><input class="input" id="ncr-edit4-note" name="followup_note" maxlength="2000" value="${escapeHtml(ncr.followup_note ?? "")}"></div>`, required ? ' data-note-required="true"' : "");
+  }
 
   // พนักงานที่ใช้ระบุชื่อผู้รับผิดชอบและเลือกเป็นผู้ตอบ — เฉพาะที่ยังใช้งานอยู่ (RLS ซ่อนคนที่ปิดบัญชีแล้วอยู่แล้ว) พร้อมบทบาทและแผนก
   async function loadNcrStaff() {
@@ -1075,7 +1079,7 @@
       1: canEdit(1) && defectTypes ? editReportFormHtml(ncr, defectTypes) : "",
       2: canEdit(2) ? editDispositionFormHtml(ncr, departments) : "",
       3: canEdit(3) ? editResponseFormHtml(ncr) : "",
-      4: canEdit(4) ? editFollowupFormHtml(ncr) : "",
+      4: canEdit(4) ? editFollowupFormHtml(ncr, historyResult.data ?? []) : "",
     };
     const infoRequests = infoResult.data ?? [];
     const forms = actionForms(ncr, employee, departments, infoRequests.find((request) => !request.answered_at) ?? null, staff);

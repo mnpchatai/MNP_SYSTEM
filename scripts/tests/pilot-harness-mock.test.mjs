@@ -304,6 +304,13 @@ test("?ncr=1 edit RPCs follow the database rules: reason, version, no-change, si
   const { data: after } = await as("e9").sb.from("ncr_status_history").select("*").eq("ncr_id", id).order("id");
   assert.deepEqual(after.slice(-2).map((item) => item.action), ["edit_section2", "edit_reopen_response"], "no signature was left to reset");
   assert.equal((await as("e9").sb.rpc("app_ncr_edit_response", { p_ncr_id: id, p_expected_updated_at: current.updated_at, p_reason: "แก้คำตอบ", p_causes: ["machine"], p_root_cause: "ก", p_correction: "ข", p_prevention: null, p_correction_due: current.issue_date, p_prevention_due: current.issue_date })).error.message, "NCR_EDIT_NOT_AVAILABLE");
+  // ส่วนที่ 4: ใบที่รอแผนกตอบเพราะ ผจก.โรงงานเปลี่ยนแผนก (edit_reopen_response ล่าสุด) ไม่บังคับบันทึก · หลัง QA ส่งกลับ (followup_return ล่าสุด) บังคับอีกครั้ง
+  const followupNote = async (note) => (await as("e3").sb.rpc("app_ncr_edit_followup", { p_ncr_id: id, p_expected_updated_at: (await row()).updated_at, p_reason: "แก้บันทึก", p_note: note })).error?.message ?? "ok";
+  assert.equal(await followupNote(null), "ok", "a blank note is allowed while the departments changed");
+  assert.equal(await step("e9", "app_ncr_respond", { p_causes: ["machine"], p_root_cause: "แม่พิมพ์สึกอีก", p_correction: "เปลี่ยนแม่พิมพ์ใหม่", p_prevention: "ตรวจแม่พิมพ์ทุกกะ" }), null);
+  assert.equal(await step("e3", "app_ncr_followup", { p_result: "return", p_note: "ผลวัดยังไม่ครบ" }), null);
+  assert.equal(await followupNote(null), "NCR_RETURN_NOTE_REQUIRED", "a return by QA after the reopen requires the note again");
+  assert.equal(await followupNote("ผลวัดยังไม่ครบ เพิ่มรูปถ่าย"), "ok");
 
   // รอข้อมูลเพิ่มเติม (QA045/26): แก้ได้เฉพาะส่วนที่ 3 ล้างลายเซ็นแต่สถานะและคำขอข้อมูลไม่เปลี่ยน
   const info = "ncr-QA045-26";

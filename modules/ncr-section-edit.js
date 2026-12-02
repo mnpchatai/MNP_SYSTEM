@@ -53,6 +53,14 @@
 
   // แก้แล้วลายเซ็นถูกล้างและเริ่มลงนามใหม่หรือไม่ (ตรงกับ private.ncr_edit_after): มีลายเซ็นอยู่ (สถานะไม่เปลี่ยน คำขอข้อมูลที่ค้างยังเปิดอยู่)
   const resetsSignoff = (ncr) => Boolean(ncr?.signoff_qa_at || ncr?.signoff_factory_at || ncr?.signoff_gm_at);
+  // บันทึกการติดตามของส่วนที่ 4 บังคับหรือไม่ (ตรงกับ app_ncr_edit_followup): ใบรอแผนกตอบเพราะ QA ส่งกลับต้องมีบันทึกเหตุผล
+  // แต่ใบที่รอแผนกตอบเพราะ ผจก.โรงงานเปลี่ยนแผนก (action edit_reopen_response) ไม่บังคับ — ดูแถวล่าสุดของสองการกระทำนี้ใน ncr_status_history
+  // (statusHistory เรียงตาม id จากน้อยไปมาก) · ไม่พบแถวทั้งสองแบบ = บังคับ (เหมือนฐานข้อมูล)
+  function followupNoteRequired(ncr, statusHistory) {
+    if (ncr?.status !== "awaiting_response") return false;
+    const latest = [...(statusHistory ?? [])].reverse().find((row) => row.action === "followup_return" || row.action === "edit_reopen_response");
+    return latest?.action !== "edit_reopen_response";
+  }
   // เปลี่ยนชุดแผนกที่รับผิดชอบหรือไม่ (เทียบเป็นชุด ไม่สนลำดับ)
   function departmentsChanged(ncr, selectedIds) {
     const current = new Set((ncr?.ncr_responsibilities ?? []).map((item) => item.department_id));
@@ -134,7 +142,7 @@
   }
 
   root.MNP_NCR_SECTION_EDIT = Object.freeze({
-    SECTION_FIELDS, canEditSection, editableSections, canRespond, resetsSignoff, departmentsChanged, reopensResponse, confirmMessage,
+    SECTION_FIELDS, canEditSection, editableSections, canRespond, resetsSignoff, followupNoteRequired, departmentsChanged, reopensResponse, confirmMessage,
     formatValue, groupEdits, timeline, diffHtml, MAX_VALUE_LENGTH,
   });
 })(typeof window === "undefined" ? globalThis : window);
