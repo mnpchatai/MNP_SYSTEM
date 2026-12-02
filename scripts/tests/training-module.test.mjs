@@ -303,7 +303,7 @@ test("the module registers a standalone sidebar entry for every signed-in employ
 });
 
 // เปิดหน้าใน vm: sb จำลองตอบ RPC ได้ (ไม่ส่ง = ไม่มี sb เหมือนยังไม่ล็อกอิน) · คืน { app, calls, page }
-function openTraining({ employee = { id: "e1", department: { code: "GR" }, role: { code: "employee" } }, query = "topic=ncr", answers = {} } = {}) {
+function openTraining({ employee = { id: "e1", department: { code: "GR" }, role: { code: "staff" } }, query = "topic=ncr", answers = {} } = {}) {
   const app = { innerHTML: "" };
   const calls = [];
   const window = { MNP_TRAINING_NCR: content, MNP_TRAINING_PAGES: pages, MNP_UI_ICONS: { icon: () => "" }, MNP_LAB_ONLY: require("../../modules/lab-only-access.js") };
@@ -331,7 +331,7 @@ test("an answer that arrives after the user left for another module does not pai
 
 test("the case list opens on the employee's own department, or RB for other departments", async () => {
   const tab = async (department, query = "topic=ncr") => {
-    const view = openTraining({ employee: { id: "e1", department, role: { code: "employee" } }, answers: { app_training_my_submissions: [] } });
+    const view = openTraining({ employee: { id: "e1", department, role: { code: "staff" } }, answers: { app_training_my_submissions: [] } });
     const html = await view.run(query);
     return html.match(/dept=([A-Z]+)" aria-current="true"/)?.[1] ?? html;
   };
@@ -352,7 +352,7 @@ test("the review pages are for the four reviewer roles only, and lab-only accoun
     assert.ok(html.includes("ตรวจคำตอบของพนักงาน") && html.includes("หนึ่ง (E1)"), role);
     assert.ok((await view.run("topic=ncr")).includes("view=review"), `${role} gets the link`);
   }
-  for (const employee of [{ id: "t1", role: { code: "department_manager" } }, { id: "t2", role: { code: "employee" } }, { id: "l1", role: { code: "admin" }, labOnly: true }]) {
+  for (const employee of [{ id: "t1", role: { code: "department_manager" } }, { id: "t2", role: { code: "staff" } }, { id: "l1", role: { code: "admin" }, labOnly: true }]) {
     const view = openTraining({ employee, answers: { app_training_review_list: rows, app_training_my_submissions: [] } });
     assert.equal(await view.run("topic=ncr&view=review"), "not-found", employee.labOnly ? "lab-only admin" : employee.role.code);
     assert.ok(!view.calls.some(([name]) => name === "app_training_review_list"), "no review call for a non-reviewer");
@@ -391,7 +391,7 @@ test("lab-only accounts and the ID department see the training menu", () => {
   const dept = require("../../modules/department-access.js");
   assert.equal(labOnly.routeAllowed("training"), true);
   assert.equal(labOnly.moduleAllowed("TRAINING"), true);
-  const indesign = { department: { code: "ID" }, role: { code: "employee" } };
+  const indesign = { department: { code: "ID" }, role: { code: "staff" } };
   assert.equal(dept.moduleAllowed(indesign, "TRAINING"), true);
   assert.equal(dept.routeAllowed(indesign, "training", "TRAINING"), true);
 });
