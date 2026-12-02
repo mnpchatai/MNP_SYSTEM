@@ -91,7 +91,7 @@
   // done = Set ของ id ใบที่ผู้ฝึกกดตรวจแล้วในรอบนี้ (อยู่ในหน่วยความจำของหน้าเท่านั้น)
   // ใบจำลองแยกตามแผนก (แต่ละแผนกเจอปัญหาไม่เหมือนกัน) · แท็บเป็นลิงก์ ?dept= เพื่อให้ลิงก์ส่งต่อและปุ่มย้อนกลับใช้ได้
   function deptTabsHtml(selected) {
-    return `<nav class="training-dept-tabs" aria-label="แผนก">${content.DEPARTMENTS.map((item) => `<a href="${esc(topicUrl("ncr", item.code))}"${item.code === selected ? ' aria-current="page"' : ""} title="${esc(item.label)} · ${content.casesOf(item.code).length} ใบ">${esc(item.code)}</a>`).join("")}</nav>`;
+    return `<nav class="training-dept-tabs" aria-label="แผนก">${content.DEPARTMENTS.map((item) => `<a href="${esc(topicUrl("ncr", item.code))}"${item.code === selected ? ' aria-current="true"' : ""} title="${esc(item.label)} · ${content.casesOf(item.code).length} ใบ">${esc(item.code)}</a>`).join("")}</nav>`;
   }
 
   function caseListHtml(done = new Set(), dept = content.DEPARTMENTS[0].code) {

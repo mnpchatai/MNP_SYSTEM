@@ -122,11 +122,11 @@ test("the case list shows one department at a time, with a tab for each departme
       assert.equal(topic.includes(`href="#/training?topic=ncr&amp;case=${item.id}"`), item.dept === dept.code, `${dept.code}: ${item.id}`);
     }
     for (const other of content.DEPARTMENTS) assert.ok(topic.includes(`href="#/training?topic=ncr&amp;dept=${other.code}"`), `tab ${other.code}`);
-    assert.equal((topic.match(/aria-current="page"/g) ?? []).length, 1);
-    assert.ok(topic.includes(`href="#/training?topic=ncr&amp;dept=${dept.code}" aria-current="page"`));
+    assert.equal((topic.match(/aria-current="true"/g) ?? []).length, 1);
+    assert.ok(topic.includes(`href="#/training?topic=ncr&amp;dept=${dept.code}" aria-current="true"`));
     assert.equal((topic.match(/ตรวจแล้ว/g) ?? []).length, dept.code === "GR" ? 1 : 0);
   }
-  assert.ok(pages.ncrTopicPage().includes('dept=RB" aria-current="page"'), "no department = the first one");
+  assert.ok(pages.ncrTopicPage().includes('dept=RB" aria-current="true"'), "no department = the first one");
   const sheet = pages.casePage(content.findCase("bg-zipper"));
   assert.ok(sheet.includes('href="#/training?topic=ncr&amp;dept=BG"'), "back link returns to the case's department");
   assert.ok(sheet.includes("เย็บจักร (BG)"));
@@ -165,7 +165,6 @@ test("the training files store nothing and call no database", () => {
 test("the module registers a standalone sidebar entry for every signed-in employee, sandbox included", () => {
   const window = { MNP_TRAINING_NCR: content, MNP_TRAINING_PAGES: pages, MNP_UI_ICONS: { icon: () => "<svg></svg>" } };
   vm.runInNewContext(read("modules/module-training.js"), { window, document: {}, console });
-  assert.ok(read("modules/module-training.js").includes("route.dept ?? ownDept()"), "the case list opens on the employee's own department");
   const entry = window.MNP_REQUEST_MODULES.TRAINING;
   assert.equal(entry.code, "TRAINING");
   assert.equal(entry.standalone, true);
@@ -175,6 +174,24 @@ test("the module registers a standalone sidebar entry for every signed-in employ
   assert.equal(entry.navAllowed(null), false);
   assert.deepEqual(JSON.parse(JSON.stringify(entry.nav.map((item) => [item.path, item.label]))), [["training", "อบรมการทำงาน"]]);
   assert.equal(typeof entry.pages.training, "function");
+});
+
+test("the case list opens on the employee's own department, or RB for other departments", () => {
+  const open = (department, query = "topic=ncr") => {
+    const app = { innerHTML: "" };
+    const window = { MNP_TRAINING_NCR: content, MNP_TRAINING_PAGES: pages, MNP_UI_ICONS: { icon: () => "" } };
+    const context = { window, document: {}, console, app, state: { employee: { id: "e1", department } }, shell: (html) => html, bindShell: () => {}, renderNotFound: () => { app.innerHTML = "not-found"; } };
+    vm.runInNewContext(read("modules/module-training.js"), context);
+    window.MNP_REQUEST_MODULES.TRAINING.pages.training(new URLSearchParams(query));
+    return app.innerHTML.match(/dept=([A-Z]+)" aria-current="true"/)?.[1] ?? app.innerHTML;
+  };
+  assert.equal(open({ code: "GR" }), "GR");
+  assert.equal(open({ code: "PK" }), "PK");
+  assert.equal(open({ code: "ID" }), "RB");
+  assert.equal(open(null), "RB");
+  assert.equal(open({ code: "GR" }, "topic=ncr&dept=BG"), "BG", "a chosen tab wins over the own department");
+  assert.equal(open({ code: "GR" }, "topic=ncr&dept=rb"), "not-found", "department codes are upper case");
+  assert.equal(open({ code: "GR" }, "topic=ncr&dept="), "GR", "an empty dept means none");
 });
 
 test("clearing an answer empties the fields instead of resetting to the answer the form was drawn with", () => {
