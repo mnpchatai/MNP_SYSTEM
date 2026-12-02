@@ -105,8 +105,10 @@
     && (ncr.ncr_responsibilities ?? []).some((item) => item.department_id === employee.department_id && (!item.responder_id || item.responder_id === employee.id));
   const ROLE_LABELS = { staff: "พนักงาน", department_manager: "ผู้จัดการแผนก", assistant_department_manager: "ผู้ช่วยผู้จัดการแผนก" };
   // ผู้ที่ระบุเป็นผู้ตอบของแผนกหนึ่งได้ (staff = loadNcrStaff()) เรียงตามชื่อ
+  // บัญชีที่เห็นเฉพาะ MNP LAB ไม่ใช่ผู้รับผิดชอบ/ผู้ตอบของ NCR (ตรงกับ private.ncr_audience และ private.ncr_responder_valid, migration 20270125010000)
+  const isLabOnlyPerson = (person) => window.MNP_LAB_ONLY?.isLabOnlyEmployeeNo(person?.employee_no) === true;
   const responderCandidates = (staff, departmentId) => staff
-    .filter((person) => person.department_id === departmentId && isResponderRole(person))
+    .filter((person) => !isLabOnlyPerson(person) && person.department_id === departmentId && isResponderRole(person))
     .sort((a, b) => `${a.first_name} ${a.last_name}`.localeCompare(`${b.first_name} ${b.last_name}`, "th"));
   const personLabel = (person) => `${person.first_name} ${person.last_name} · ${ROLE_LABELS[roleCode(person)] ?? ""}`.trim();
   const todayBangkok = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
@@ -933,7 +935,7 @@
     if (state.employee?.isSandbox) return [...(state.sandbox?.personas ?? [])];
     const [{ data, error }, { data: roles, error: rolesError }] = await Promise.all([
       sb.from("employees")
-        .select("id,first_name,last_name,department_id,acting_role_id,role:roles(code),department:departments(code)")
+        .select("id,employee_no,first_name,last_name,department_id,acting_role_id,role:roles(code),department:departments(code)")
         .eq("is_active", true),
       sb.from("roles").select("id,code"),
     ]);
@@ -941,7 +943,7 @@
     if (rolesError) throw rolesError;
     // บทบาทหลักในการทำงานของบัญชี admin — embed ไม่ได้เพราะ acting_role_id ตั้งใจไม่มี foreign key ไป roles (migration 20261003010000)
     const roleById = new Map((roles ?? []).map((role) => [role.id, role]));
-    return (data ?? []).map((person) => ({ ...person, actingRole: roleById.get(person.acting_role_id) ?? null }));
+    return (data ?? []).filter((person) => !isLabOnlyPerson(person)).map((person) => ({ ...person, actingRole: roleById.get(person.acting_role_id) ?? null }));
   }
 
   const MAX_NAMES = 3;
@@ -954,7 +956,8 @@
   // ใครต้องทำอะไรในสถานะปัจจุบัน — ใช้ทั้งในหน้ารายละเอียด (waitingText) และทะเบียน NCR (statusBadgeHtml)
   // ผู้รับผิดชอบตรงกับผู้ที่ฐานข้อมูลส่งแจ้งเตือน/อนุญาตให้ทำขั้นนั้น (private.ncr_audience และ RPC ของแต่ละขั้น)
   // staff = ผลของ loadNcrStaff() ถ้าไม่ส่งมา (หรือหาคนไม่เจอ) จะแสดงเฉพาะตำแหน่ง/แผนก
-  function waitingOn(ncr, staff = []) {
+  function waitingOn(ncr, allStaff = []) {
+    const staff = allStaff.filter((person) => !isLabOnlyPerson(person));
     const hasRole = (person, codes) => codes.includes(relation(person.role)?.code);
     const respondersOf = (departmentId) => staff.filter((person) => person.department_id === departmentId && isResponderRole(person));
     const qaStaff = staff.filter((person) => relation(person.department)?.code === "QA");

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 
-const { HOME, isLabOnly, routeAllowed, moduleAllowed } = createRequire(import.meta.url)("../../modules/lab-only-access.js");
+const { HOME, EMPLOYEE_NOS, isLabOnly, isLabOnlyEmployeeNo, routeAllowed, moduleAllowed } = createRequire(import.meta.url)("../../modules/lab-only-access.js");
 
 test("only an explicit true flag from the database marks a lab-only account", () => {
   assert.equal(isLabOnly({ labOnly: true }), true);
@@ -29,4 +30,20 @@ test("the sidebar keeps only the MNP LAB module", () => {
   for (const code of ["MT_REPAIR", "NCR_CAR", "IT_REPAIR", "MANAGEMENT", "FACTORY", undefined, null, ""]) {
     assert.equal(moduleAllowed(code), false, `${code} must be hidden`);
   }
+});
+
+test("the NCR page hides lab-only accounts by the same employee numbers the database uses", () => {
+  // รายชื่อใน modules/lab-only-access.js ต้องตรงกับนิยามล่าสุดของ private.lab_only_employee_nos() ใน supabase/migrations
+  const dir = new URL("../../supabase/migrations/", import.meta.url);
+  const definitions = fs.readdirSync(dir).filter((name) => name.endsWith(".sql")).sort()
+    .flatMap((name) => [...fs.readFileSync(new URL(name, dir), "utf8").matchAll(/create or replace function private\.lab_only_employee_nos\(\)[\s\S]*?array\[([^\]]*)\]/g)]
+      .map((match) => [...match[1].matchAll(/'([^']+)'/g)].map((item) => item[1])));
+  assert.ok(definitions.length > 0, "the migration defining the list is found");
+  assert.deepEqual([...EMPLOYEE_NOS].sort(), [...definitions.at(-1)].sort());
+});
+
+test("an employee number is lab-only when it is in the list, ignoring case", () => {
+  assert.equal(isLabOnlyEmployeeNo("MNPLAB001"), true);
+  assert.equal(isLabOnlyEmployeeNo("mnplab002"), true);
+  for (const value of ["MNPLAB003", "MNP001", "", null, undefined]) assert.equal(isLabOnlyEmployeeNo(value), false);
 });

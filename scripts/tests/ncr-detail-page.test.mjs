@@ -6,7 +6,7 @@ import vm from "node:vm";
 // โหลด modules/module-ncr.js พร้อม ncr-costs.js / ncr-loss-form.js เข้า context จำลองที่มีฟังก์ชันของ app.js แบบ stub
 // แล้ววาดหน้ารายละเอียด NCR ของพนักงานจริง (ไม่ใช่โหมดทดสอบ) ตรวจ HTML: การ์ดส่วนที่ 1–4 แบบใหม่ และใครเห็นฟอร์มความสูญเสีย
 // (ต้องตรงกับ private.can_edit_ncr_losses — ฐานข้อมูลเป็นตัวตัดสินสิทธิ์จริง ดู supabase/tests/database/ncr_loss_editors_same_in_all_modes.test.sql)
-const FILES = ["modules/form-steps.js", "modules/ncr-costs.js", "modules/ncr-loss-form.js", "modules/ncr-section-edit.js", "modules/module-ncr.js"];
+const FILES = ["modules/lab-only-access.js", "modules/form-steps.js", "modules/ncr-costs.js", "modules/ncr-loss-form.js", "modules/ncr-section-edit.js", "modules/module-ncr.js"];
 
 const escapeHtml = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
 const employee = (id, deptId, deptCode, roleCode, isSandbox = false) => ({ id, department_id: deptId, department: { code: deptCode }, role: { code: roleCode }, isSandbox });
@@ -1091,4 +1091,33 @@ test("the edit errors and history labels are in Thai, and a locked NCR no longer
     assert.match(messages[code] ?? "", /[ก-๙]/, `${code} has a Thai message`);
   }
   assert.doesNotMatch(messages.NCR_LOCKED, /ความสูญเสีย/);
+});
+
+// บัญชี lab-only (MNPLAB001/002) ไม่ได้รับแจ้งเตือนและเลือกเป็นผู้ตอบไม่ได้ (migration 20270125010000) หน้าเว็บต้องไม่ระบุชื่อหรือให้เลือกบัญชีนี้
+const LAB_STAFF = [
+  { id: "q1", employee_no: "NCR-QA-S", first_name: "คิว", last_name: "ปกติ", department_id: "dept-qa", acting_role_id: null, role: { code: "department_manager" }, department: { code: "QA" } },
+  { id: "l1", employee_no: "MNPLAB001", first_name: "แล็บ", last_name: "หนึ่ง", department_id: "dept-qa", acting_role_id: null, role: { code: "department_manager" }, department: { code: "QA" } },
+  { id: "r1", employee_no: "NCR-RB-S", first_name: "อาร์", last_name: "ปกติ", department_id: "dept-rb", acting_role_id: null, role: { code: "staff" }, department: { code: "RB" } },
+  { id: "l2", employee_no: "MNPLAB002", first_name: "แล็บ", last_name: "สอง", department_id: "dept-rb", acting_role_id: null, role: { code: "department_manager" }, department: { code: "RB" } },
+];
+
+test("the waiting text does not name lab-only accounts", async () => {
+  const viewer = employee("emp-pk", "dept-pk", "PK", "staff");
+  const tables = { roles: [], employees: LAB_STAFF };
+  const followup = await renderFor(viewer, { status: "awaiting_followup", responded_at: "2026-10-04", root_cause: "เครื่องสึก", prevention: "ซ่อมบำรุง" }, { tables });
+  assert.match(followup, /แผนก QA \(คิว ปกติ\)/);
+  assert.doesNotMatch(followup, /แล็บ/);
+  const response = await renderFor(viewer, { status: "awaiting_response", ncr_responsibilities: [{ share: 100, department_id: "dept-rb", department: { code: "RB", name_th: "ขึ้นรูปยาง" } }] }, { tables });
+  assert.match(response, /RB \(อาร์ ปกติ\)/);
+  assert.doesNotMatch(response, /แล็บ/);
+});
+
+test("the factory manager cannot pick a lab-only account as the designated responder", async () => {
+  const factoryManager = employee("e1", "dept-ft", "FT", "factory_manager");
+  const tables = { roles: [], employees: LAB_STAFF };
+  const html = await renderFor(factoryManager, { status: "awaiting_disposition", ncr_responsibilities: [] }, { tables });
+  assert.doesNotMatch(html, /แล็บ/);
+  const assign = await renderFor(factoryManager, { status: "awaiting_response", ncr_responsibilities: [{ share: 100, department_id: "dept-rb", department: { code: "RB", name_th: "ขึ้นรูปยาง" } }] }, { tables });
+  assert.match(assign, /อาร์ ปกติ/);
+  assert.doesNotMatch(assign, /แล็บ/);
 });

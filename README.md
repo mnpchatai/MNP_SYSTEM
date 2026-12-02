@@ -196,7 +196,10 @@ Dashboard MT (`#/mt-dashboard`): ช่อง “รอใคร” ในตา
   `lab_only_no_access` (ยกเว้น `roles`/`departments` ที่ใช้แสดงโปรไฟล์ และ `employees` ที่เห็นได้เฉพาะแถวของตนเอง); ไฟล์ใน Storage ทุก bucket
   ยกเว้น `employee-photos` ถูกปิด หน้าเว็บทำตาม (`modules/lab-only-access.js`): แถบข้างเหลือ MNP LAB / ข้อมูลส่วนตัว / ออกจากระบบ
   ล็อกอินแล้วเข้า `#/lab` ทุกที่อยู่อื่นพากลับ `#/lab` ไม่โหลดการแจ้งเตือนหรือข้อมูลโมดูลอื่น แต่นั่นเป็น UX — ถ้าหน้าเว็บถูกเลี่ยง ฐานข้อมูลยังปฏิเสธ
-  - **เพิ่ม/เปลี่ยน ID**: `create or replace private.lab_only_employee_nos()` ใน migration ใหม่ เว็บไม่ต้องแก้
+  - **เพิ่ม/เปลี่ยน ID**: `create or replace private.lab_only_employee_nos()` ใน migration ใหม่ และแก้ `EMPLOYEE_NOS` ใน `modules/lab-only-access.js` ให้ตรงกัน
+    (หน้าเว็บใช้ซ่อนบัญชีเหล่านี้จากรายชื่อผู้รับผิดชอบ/ผู้ตอบของหน้า NCR เท่านั้น ส่วนสิทธิ์ของบัญชีที่ล็อกอินยังมาจาก `app_lab_only`; `scripts/tests/lab-only-access.test.mjs` ไม่ผ่านถ้ารายชื่อสองที่ไม่ตรงกัน)
+  - **ผู้รับแจ้งเตือน/ผู้ตอบ NCR**: บัญชีเหล่านี้ไม่อยู่ในผู้รับของ `private.ncr_audience` ไม่ถูกส่งสำเนาเตือนงานค้าง (`private.employee_supervisors`)
+    และระบุเป็นผู้ตอบไม่ได้ (`private.ncr_responder_valid`) ตาม migration `20270125010000_ncr_audience_excludes_lab_only.sql`
   - **ข้อควรระวัง**: ถ้า admin อนุมัติคำร้องเปลี่ยน ID ของบัญชีเหล่านี้เป็น ID อื่น บัญชีนั้นจะพ้นข้อจำกัด
   - **ถ้ามี migration เก่ากว่าถูก apply ทับภายหลัง** (`create or replace` ฟังก์ชันที่มีด่านอยู่แล้ว ทำให้ด่านหายเงียบ ๆ บนฐานข้อมูลนั้น — production
     มีนิยามฟังก์ชันที่เลื่อนจากรีโพอยู่แล้วหลายตัว) ให้รัน `select private.lab_only_guard_functions();` (เติมเฉพาะที่ขาด คืนจำนวนที่เติม รันซ้ำได้ รองรับนิยามแบบ CRLF)
