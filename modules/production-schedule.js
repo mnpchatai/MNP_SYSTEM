@@ -747,6 +747,9 @@
   //   งานที่พัก (hold) ไม่ทำเครื่องหมาย (ไม่อยู่ในคิว ยังไม่รู้ว่าจะทำเมื่อไร) แต่ความต้องการของมันยังนับตามเวลาที่วาด (ไม่ตัดของให้ใคร)
   const notStartedStage = (stage) => !stage.synthetic && !stage.done && stage.status === "queued" && stage.actualStart === null
     && numOf(stage.qtyDone) === 0 && numOf(stage.qtyReject) === 0;
+  // งานที่ลงมือแล้ว (เวลาเริ่มจริง ยอดดี / เสีย หรือสถานะอื่นนอกจากรอคิว / พัก) = รับของก่อนงานที่ยังไม่เริ่มทุกงาน · งานที่พักโดยยังไม่ลงมือ = ตามเวลาที่วาดเหมือนงานที่ยังไม่เริ่ม
+  const startedStage = (stage) => stage.actualStart !== null || numOf(stage.qtyDone) > 0 || numOf(stage.qtyReject) > 0
+    || !["queued", "hold"].includes(stage.status);
   // ความต้องการชิ้นส่วนซื้อ (ST · kind PURCHASED) ของทุกงานที่ยังไม่เสร็จในตาราง: เหลือ = qtyPlanned − qtyDone (กติกาเดียวกับ partLeft ของ bom-rules:
   //   qtyDone ของงาน ST = ยอดที่เบิกจ่ายไปแล้ว ซึ่งตัดออกจากสต็อกแล้ว จึงไม่นับซ้ำ) · ใบในตาราง = ใบที่ปล่อยผลิต / กำลังผลิต (เท่า PART_OPEN_ORDER)
   function partNeeds(result) {
@@ -759,7 +762,7 @@
   //   sources = [{ kind ("part" | "chemical" | ...), onHand: [{code, qty}] | null, needs: [{jobId, code, name, uom, qty}] }]
   //     onHand = ของในมือตอนนี้ (ไม่นับของที่สั่งซื้อไว้ / ยังไม่รับ) · null หรือ [] = ไม่มีข้อมูล (อ่านไม่ได้ / ยังโหลดไม่เสร็จ) → แหล่งนั้นไม่ทำเครื่องหมายเลย
   //       มีรายการแต่ไม่มีรหัสนั้น = 0 (เหมือน partNeeds / chemicalNeeds) · needs = ที่ยังต้องใช้ (ส่วนที่เบิก / ชั่งไปแล้วต้องหักออกก่อนส่งมา)
-  //   ลำดับรับของต่อ (kind, code): ความต้องการที่ไม่มีงานในตาราง (เช่น WO ที่ไม่ผูกงาน) ก่อน → งานที่เริ่มแล้ว → งานที่ยังไม่เริ่ม ตาม plannedStart แล้ว id
+  //   ลำดับรับของต่อ (kind, code): ความต้องการที่ไม่มีงานในตาราง (เช่น WO ที่ไม่ผูกงาน) ก่อน → งานที่ลงมือแล้ว → งานที่ยังไม่ลงมือ (รอคิวหรือพัก) ตาม plannedStart แล้ว id
   //     (งานที่เริ่มเร็วกว่าได้ของก่อน · ความต้องการหลายบรรทัดของงานเดียวรหัสเดียวรวมกัน)
   //   คืน { [stage.id]: [{kind, code, name, uom, need, available, short}] } เฉพาะงานที่ยังไม่เริ่มที่ short > 0 · available = ที่เหลือให้งานนี้หลังงานก่อนหน้า (ไม่ติดลบ)
   //   ปัด 3 ตำแหน่ง · ไม่เลื่อนวันของงานใด
@@ -790,14 +793,14 @@
         else rows.set(key, { jobId, code, name: String(need?.name ?? ""), uom: String(need?.uom ?? ""), qty, stage: jobId ? stageById.get(jobId) ?? null : null });
       }
       for (const [code, rows] of byCode) {
-        const tier = (row) => (!row.stage ? 0 : notStartedStage(row.stage) ? 2 : 1);
+        const tier = (row) => (!row.stage ? 0 : startedStage(row.stage) ? 1 : 2);
         const ordered = [...rows.values()].sort((a, b) => tier(a) - tier(b)
           || nullsLast(Number.isFinite(a.stage?.plannedStart) ? a.stage.plannedStart : null, Number.isFinite(b.stage?.plannedStart) ? b.stage.plannedStart : null)
           || compareText(a.jobId, b.jobId));
         let available = left.get(code) ?? 0;
         for (const row of ordered) {
           const short = row.qty - available;
-          if (tier(row) === 2 && round3(short) > 0) {
+          if (row.stage && notStartedStage(row.stage) && round3(short) > 0) {
             (out[row.stage.id] ??= []).push({ kind, code, name: row.name, uom: row.uom, need: round3(row.qty), available: round3(Math.max(0, available)), short: round3(short) });
           }
           available = Math.max(0, available - row.qty);

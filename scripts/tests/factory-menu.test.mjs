@@ -2076,6 +2076,11 @@ test("SA pages: work (unsent drafts with the send button, notices and planning's
   assert.match(work, /ใบร่างที่ยังไม่ส่งให้ฝ่ายวางแผน \(1\)/);
   assert.match(work, /SA-T-2/);
   assert.doesNotMatch(work, />SA-T-1</, "a sent order is not in the unsent drafts");
+  // เฟส 4 M1: ตารางใบร่างไม่มีคอลัมน์เสร็จคาดการณ์ (ใบร่างไม่อยู่ในแผน ค่าเป็น "-" เสมอ)
+  const draftsCard = work.slice(work.indexOf("ใบร่างที่ยังไม่ส่งให้ฝ่ายวางแผน"), work.indexOf("แจ้งฝ่ายวางแผนและผลการตัดสิน"));
+  assert.ok(draftsCard.includes("SA-T-2") && draftsCard.includes(">กำหนดส่งคลัง</th>"), "the slice is the drafts table");
+  assert.doesNotMatch(draftsCard, /เสร็จคาดการณ์/, "the drafts table has no estimated finish column");
+  assert.equal((draftsCard.match(/<th\b/g) ?? []).length, (draftsCard.match(/<tr class="row-link">[\s\S]*?<\/tr>/)?.[0].match(/<td\b/g) ?? []).length, "header and cells line up");
   assert.match(work, /data-rf-action="sendOrderToPlanning" data-rf-args="\{&quot;orderId&quot;:&quot;SA-T-2&quot;\}"/);
   assert.match(work, /แจ้งฝ่ายวางแผนและผลการตัดสิน/);
   assert.match(work, /ฝ่ายขายแก้ใบ/);

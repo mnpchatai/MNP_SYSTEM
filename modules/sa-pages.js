@@ -76,17 +76,19 @@
     : "-");
 
   // ---------- ตารางใบ ----------
-  function orderRows(ctx, orders, { send = false } = {}) {
+  // withForecast = false: ตารางใบร่าง (ยังไม่อยู่ในแผน ไม่มีวันคาดการณ์เสมอ) ไม่มีคอลัมน์นี้ (คู่กับ DRAFT_HEAD)
+  function orderRows(ctx, orders, { send = false, withForecast = true } = {}) {
     const { ui, rules } = ctx;
-    const forecast = forecastOf(ctx);
+    const forecast = withForecast ? forecastOf(ctx) : null;
     return orders.map((order) => {
       const href = saUrl({ order: order.id });
       const action = send && ctx.helpers.canSell(ctx.user) ? ui.button("ส่งให้ฝ่ายวางแผน", { action: "sendOrderToPlanning", args: { orderId: order.id }, className: "small", confirmText: sendConfirm(ctx, order), ariaLabel: `ส่งใบ ${order.id} ให้ฝ่ายวางแผน` }) : "";
-      const expected = forecastFor(ctx, forecast, order);
-      return `<tr class="row-link"><td>${ui.link(order.id, href, "rf-mono row-link-main")}<div class="small muted">${esc(order.customer)}</div></td><td class="small">${esc(itemsText(ctx, order).slice(0, 80))}</td><td class="nowrap${!expected && dueLate(ctx, order) ? " bom-job-late" : ""}">${esc(rules.fmtDate(order.whDue))}</td><td class="nowrap">${forecastHtml(ctx, expected)}</td><td>${statusBadge(ctx, order)}</td><td class="small muted">${esc(order.createdBy ?? "")}</td>${send !== null ? `<td class="nowrap">${action}</td>` : ""}</tr>`;
+      const expected = withForecast ? forecastFor(ctx, forecast, order) : null;
+      return `<tr class="row-link"><td>${ui.link(order.id, href, "rf-mono row-link-main")}<div class="small muted">${esc(order.customer)}</div></td><td class="small">${esc(itemsText(ctx, order).slice(0, 80))}</td><td class="nowrap${!expected && dueLate(ctx, order) ? " bom-job-late" : ""}">${esc(rules.fmtDate(order.whDue))}</td>${withForecast ? `<td class="nowrap">${forecastHtml(ctx, expected)}</td>` : ""}<td>${statusBadge(ctx, order)}</td><td class="small muted">${esc(order.createdBy ?? "")}</td>${send !== null ? `<td class="nowrap">${action}</td>` : ""}</tr>`;
     });
   }
   const HEAD = ["เลข PI / ลูกค้า", "สินค้า", "กำหนดส่งคลัง", { label: "เสร็จคาดการณ์", title: "วันที่ใบนี้น่าจะเสร็จตามแผนผลิตตอนนี้ (คำนวณจากคิวและกำลังการผลิต ไม่ใช่วันที่สัญญา)" }, "สถานะ", "ผู้ออกใบ"];
+  const DRAFT_HEAD = HEAD.filter((cell) => typeof cell === "string");
   const sendConfirm = (_ctx, order) => `ส่งใบ ${order.id} ให้ฝ่ายวางแผน? ฝ่ายวางแผนจะคำนวณวัตถุดิบและปล่อยผลิต · หลังส่งแล้วยังแก้และยกเลิกใบได้ (ฝ่ายวางแผนได้รับแจ้ง)`;
 
   // ---------- งานของฉัน ----------
@@ -98,7 +100,7 @@
       .filter((row) => (row.status === "open" && !ctx.helpers.staleChangeNotice?.(ctx.data, row)) || ctx.now - (Number(row.decidedAt) || 0) < 14 * DAY).sort((a, b) => (a.status === "open" ? 0 : 1) - (b.status === "open" ? 0 : 1) || (Number(b.requestedAt) || 0) - (Number(a.requestedAt) || 0));
     const soon = mine.filter((order) => !["completed", "cancelled"].includes(order.status) && !ctx.helpers.salesCancelled(order) && !isUnsent(ctx, order) && Number(order.whDue) < ctx.now + 7 * DAY).sort((a, b) => a.whDue - b.whDue);
     const sections = [];
-    if (drafts.length) sections.push(ui.card(ui.table([...HEAD, ""], orderRows(ctx, drafts, { send: true })), { title: esc(`ใบร่างที่ยังไม่ส่งให้ฝ่ายวางแผน (${drafts.length})`), flush: true }));
+    if (drafts.length) sections.push(ui.card(ui.table([...DRAFT_HEAD, ""], orderRows(ctx, drafts, { send: true, withForecast: false })), { title: esc(`ใบร่างที่ยังไม่ส่งให้ฝ่ายวางแผน (${drafts.length})`), flush: true }));
     if (notices.length) sections.push(ui.card(ui.table(["ใบ", "เรื่อง", "รายละเอียด", "ฝ่ายวางแผน"], notices.map((row) => noticeRow(ctx, row)), { emptyText: "" }), { title: esc("แจ้งฝ่ายวางแผนและผลการตัดสิน"), flush: true }));
     if (soon.length) sections.push(ui.card(ui.table(HEAD, orderRows(ctx, soon, { send: null })), { title: esc(`ใบใกล้ถึงกำหนดส่งคลัง (ภายใน 7 วัน หรือเลยกำหนด · ${soon.length})`), flush: true }));
     const body = sections.length ? sections.join("") : ui.card(ui.empty("ไม่มีงานค้าง ออกใบสั่งผลิตใหม่ได้ที่เมนู ออกใบสั่งผลิต", ui.link("ออกใบสั่งผลิต", saUrl({ tab: "new" }), "btn rf-btn")));

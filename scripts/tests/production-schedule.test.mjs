@@ -1066,3 +1066,20 @@ test("materialShortages: needs without a job in the schedule (an unlinked WO) ar
   const enough = P.materialShortages(result, [{ kind: "chemical", onHand: [{ code: "M1", qty: 100 }], needs: [{ jobId: "A", code: "M1", qty: 3 }] }]);
   assert.deepEqual(enough, {});
 });
+
+test("materialShortages: a held job that has not started takes stock at its drawn start like a queued job, so an earlier queued job is not falsely short", () => {
+  // A (รอคิว) วาดก่อน H (พัก ยังไม่ลงมือ) · ของ 3 พอให้ A ครบ · H ได้ไม่ครบแต่ไม่ทำเครื่องหมาย (งานพัก) · B ที่ตามหลังได้ 0
+  const result = { stages: [
+    shortStage("H", { status: "hold", hold: true, plannedStart: MON_8 + 3600000 }),
+    shortStage("A", { plannedStart: MON_8 }),
+    shortStage("B", { plannedStart: MON_8 + 7200000 }),
+  ] };
+  const needs = [{ jobId: "H", code: "M1", qty: 2 }, { jobId: "A", code: "M1", qty: 3 }, { jobId: "B", code: "M1", qty: 1 }];
+  const marks = P.materialShortages(result, [{ kind: "chemical", onHand: [{ code: "M1", qty: 3 }], needs }]);
+  assert.deepEqual(Object.keys(marks), ["B"], "A is covered, the held job is never marked");
+  assert.deepEqual(marks.B[0], { kind: "chemical", code: "M1", name: "", uom: "", need: 1, available: 0, short: 1 });
+  // งานพักที่ลงมือแล้ว (มีเวลาเริ่มจริง) รับก่อนงานที่ยังไม่เริ่ม
+  const startedHold = { stages: [shortStage("H", { status: "hold", hold: true, actualStart: MON_8 - 3600000, plannedStart: MON_8 + 3600000 }), shortStage("A", { plannedStart: MON_8 })] };
+  const startedMarks = P.materialShortages(startedHold, [{ kind: "chemical", onHand: [{ code: "M1", qty: 3 }], needs: needs.slice(0, 2) }]);
+  assert.deepEqual(startedMarks.A?.[0], { kind: "chemical", code: "M1", name: "", uom: "", need: 3, available: 1, short: 2 });
+});

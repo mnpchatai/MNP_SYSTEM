@@ -1173,6 +1173,9 @@
     try {
       if (typeof renderRoute !== "function" || routeKeyNow() !== key) return;
       if (typeof document !== "undefined" && document.querySelector?.("[data-gantt-ui] [data-popup]:not([hidden])")) return; // กำลังดูรายละเอียดอยู่ ไม่วาดทับ
+      // เฟส 4 M1: หน้าฝ่ายขายก็มาถึงที่นี่ (orderForecast) · ฟอร์มที่พิมพ์ค้างหรือ dialog ที่เปิดอยู่ไม่ถูกวาดทับ (กติกาเดียวกับ repaint ของ factory-kit) วันคาดการณ์ใหม่แสดงเมื่อหน้าวาดครั้งถัดไป
+      if (root.MNP_BOM?.isEditing?.()) return;
+      if (typeof document !== "undefined" && document.querySelector?.("dialog[open]")) return;
       renderRoute();
     } catch { /* ออกจากหน้าแล้ว */ }
   }

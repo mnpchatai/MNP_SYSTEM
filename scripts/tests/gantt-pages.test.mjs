@@ -462,6 +462,40 @@ test("async data (holidays, cost data) arriving later repaints the page only whe
   }
 });
 
+test("phase 4 M1: late data reached from the SA pages (orderForecast) never repaints over an open dialog or a form being typed", async () => {
+  const saved = { renderRoute: globalThis.renderRoute, currentRoute: globalThis.currentRoute, document: globalThis.document, W: globalThis.MNP_WORKING_TIME, BOM: globalThis.MNP_BOM };
+  let renders = 0;
+  let dialogOpen = true;
+  let editing = false;
+  let holidaySize = 1;
+  globalThis.renderRoute = () => { renders += 1; };
+  globalThis.currentRoute = () => ({ path: "sa" });
+  globalThis.document = { querySelector: (selector) => (dialogOpen && selector === "dialog[open]" ? {} : null) };
+  globalThis.MNP_BOM = { isEditing: () => editing };
+  globalThis.MNP_WORKING_TIME = { holidays: () => new Set(), loadHolidays: async () => new Set(Array.from({ length: holidaySize }, (_, index) => `2026-12-0${index + 1}`)) };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  try {
+    G.orderForecast(ctxOf("", fixtureData(2)));
+    await settle();
+    assert.equal(renders, 0, "an open dialog (the cancel-reason dialog on #/sa?order=…) is not wiped");
+    dialogOpen = false;
+    editing = true;
+    holidaySize = 2;
+    G.orderForecast(ctxOf("", fixtureData(2)));
+    await settle();
+    assert.equal(renders, 0, "a form being typed (MNP_BOM.isEditing) is not wiped");
+    editing = false;
+    holidaySize = 3;
+    G.orderForecast(ctxOf("", fixtureData(2)));
+    await settle();
+    assert.equal(renders, 1, "with nothing open the page repaints with the new data");
+  } finally {
+    for (const [name, value] of [["renderRoute", saved.renderRoute], ["currentRoute", saved.currentRoute], ["document", saved.document], ["MNP_WORKING_TIME", saved.W], ["MNP_BOM", saved.BOM]]) {
+      if (value === undefined) delete globalThis[name]; else globalThis[name] = value;
+    }
+  }
+});
+
 // ---------- DOM จำลองเล็กๆ: popup / เลื่อน / คลิกที่ bind ผูก ----------
 function fakeDom() {
   const make = (tag = "div") => {
