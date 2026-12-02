@@ -2076,6 +2076,11 @@ test("SA pages: work (unsent drafts with the send button, notices and planning's
   assert.match(work, /ใบร่างที่ยังไม่ส่งให้ฝ่ายวางแผน \(1\)/);
   assert.match(work, /SA-T-2/);
   assert.doesNotMatch(work, />SA-T-1</, "a sent order is not in the unsent drafts");
+  // เฟส 4 M1: ตารางใบร่างไม่มีคอลัมน์เสร็จคาดการณ์ (ใบร่างไม่อยู่ในแผน ค่าเป็น "-" เสมอ)
+  const draftsCard = work.slice(work.indexOf("ใบร่างที่ยังไม่ส่งให้ฝ่ายวางแผน"), work.indexOf("แจ้งฝ่ายวางแผนและผลการตัดสิน"));
+  assert.ok(draftsCard.includes("SA-T-2") && draftsCard.includes(">กำหนดส่งคลัง</th>"), "the slice is the drafts table");
+  assert.doesNotMatch(draftsCard, /เสร็จคาดการณ์/, "the drafts table has no estimated finish column");
+  assert.equal((draftsCard.match(/<th\b/g) ?? []).length, (draftsCard.match(/<tr class="row-link">[\s\S]*?<\/tr>/)?.[0].match(/<td\b/g) ?? []).length, "header and cells line up");
   assert.match(work, /data-rf-action="sendOrderToPlanning" data-rf-args="\{&quot;orderId&quot;:&quot;SA-T-2&quot;\}"/);
   assert.match(work, /แจ้งฝ่ายวางแผนและผลการตัดสิน/);
   assert.match(work, /ฝ่ายขายแก้ใบ/);
@@ -2108,9 +2113,15 @@ test("SA pages: work (unsent drafts with the send button, notices and planning's
   const pending = await env.open("FACTORY_SA", "tab=orders&st=sales_pending");
   assert.match(pending, />SA-T-5</);
   assert.doesNotMatch(pending, />SA-T-4</);
+  // เฟส 4 M1: วันเสร็จคาดการณ์ (เครื่องคำนวณแผนผลิต) · ใบร่าง = "-" · ไม่มี undefined / NaN
+  assert.match(list, /<th class="" title="วันที่ใบนี้น่าจะเสร็จตามแผนผลิตตอนนี้[^"]*">เสร็จคาดการณ์<\/th>/);
+  assert.match(list, />SA-T-2<[\s\S]*?<td class="nowrap">-<\/td>/, "a draft has no estimate");
+  assert.doesNotMatch(list, /undefined|NaN/);
   // ปล่อยแล้วยังไม่เริ่มงาน: แก้ได้ (ใบกลับไปให้ฝ่ายวางแผนปล่อยผลิตใหม่) · ยกเลิกได้ · ไม่มีปุ่มขอ
   const tracked = withNoise(await env.open("FACTORY_SA", "order=SA-T-3"), "order");
   assert.match(tracked, /ความคืบหน้ารายแผนก/);
+  assert.match(tracked, /<dt>วันเสร็จคาดการณ์<\/dt><dd><span[^>]*>\d{1,2} \S+ \d{4}<\/span>/, "a released order shows its estimated finish");
+  assert.doesNotMatch(tracked, /undefined|NaN/);
   assert.match(tracked, /WH รับแล้ว/);
   assert.match(tracked, /data-rf-open="saOrderHeader"/);
   assert.match(tracked, /data-rf-action="removeOrderItem"[^>]*data-rf-confirm="[^"]*กลับไปให้ฝ่ายวางแผนปล่อยผลิตใหม่/);
@@ -2132,6 +2143,7 @@ test("SA pages: work (unsent drafts with the send button, notices and planning's
   assert.doesNotMatch(cancelled, /data-rf-open="saOrderHeader"|data-rf-open="saCancel"/);
   // ใบร่างที่ยังไม่ส่ง: ส่ง · ยกเลิก
   const draft = await env.open("FACTORY_SA", "order=SA-T-2");
+  assert.doesNotMatch(draft, /วันเสร็จคาดการณ์/, "a draft has no estimated finish row");
   assert.match(draft, /data-rf-action="sendOrderToPlanning"/);
   assert.match(draft, /data-rf-open="saCancel"/);
   assert.match(draft, /ยังไม่มีงานรายแผนก|ใบร่าง ยังไม่ส่งให้ฝ่ายวางแผน/);
@@ -2144,7 +2156,7 @@ test("SA pages: work (unsent drafts with the send button, notices and planning's
   assert.match(customers, /ลูกค้าสาธิต ระยอง/);
   // เมนูข้าง: ตัวเลขตามใบร่างที่ยังไม่ส่ง
   const item = env.modules.FACTORY_SA.nav[0];
-  assert.deepEqual(plain(navOf(env, "FACTORY_SA").items.map((entry) => entry.label)), ["งานของฉัน", "ออกใบสั่งผลิต", "ใบของฝ่ายขาย", "ทะเบียนลูกค้า", "แผนผลิต"]);
+  assert.deepEqual(plain(navOf(env, "FACTORY_SA").items.map((entry) => entry.label)), ["งานของฉัน", "ออกใบสั่งผลิต", "ใบของฝ่ายขาย", "ทะเบียนลูกค้า"], "no แผนผลิต for sales (phase 4 M1)");
   assert.equal(item.path, "sa");
   // GR head / other departments cannot open it
   env.setEmployee(emp("GR", "department_manager"));
@@ -2431,12 +2443,11 @@ test("SR: an order sales cancelled mid-way and awaiting planning's choice has no
   assert.match(cardOf(await env.open("FACTORY_SR")), /data-rf-open="rodIssue"/, "once decided it is no longer 'pending'");
 });
 
-// แผนผลิต (Gantt เฟส 1 · modules/gantt-pages.js): รายการสุดท้ายของเมนูข้างทุกโมดูลแผนก · เมนู PP · เมนู RubberFlow · อยู่หลังประตูเดียวกับหน้าอื่นของโมดูล
-test("แผนผลิต: every department module ends its side menu with it and draws the read-only chart with its own department as the default; sales opens all departments", async () => {
+// แผนผลิต (Gantt เฟส 1 · modules/gantt-pages.js): รายการสุดท้ายของเมนูข้างทุกโมดูลแผนก (ยกเว้นฝ่ายขาย · เฟส 4 M1) · เมนู PP · เมนู RubberFlow · อยู่หลังประตูเดียวกับหน้าอื่นของโมดูล
+test("แผนผลิต: every production department module ends its side menu with it and draws the read-only chart with its own department as the default; sales has no chart", async () => {
   const env = load({ employee: emp("PP", "admin") });
   env.store.setUser("B03");
-  const all = [...ALL_DEPTS, "FACTORY_SA"];
-  for (const code of all) {
+  for (const code of ALL_DEPTS) {
     const route = env.modules[code].nav[0].path;
     const dept = env.modules[code].dept;
     const html = await env.open(code, "tab=gantt");
@@ -2445,11 +2456,14 @@ test("แผนผลิต: every department module ends its side menu with it 
     assert.match(html, /class="gantt-bar |class="gantt-empty"/, "bars, or the one plain empty line when the department has nothing open");
     const items = navOf(env, code).items;
     assert.deepEqual(plain(items.at(-1)), { label: "แผนผลิต", href: `#/${route}?tab=gantt`, active: true, current: true, count: 0 }, `${code}: last item, marked on its own page`);
-    if (code === "FACTORY_SA") assert.match(html, /<option value="" selected>ทุกแผนก<\/option>/, "sales has no production stage: all departments");
-    else assert.ok(html.includes(`<option value="${dept}" selected>`), `${code} defaults to its own department`);
+    assert.ok(html.includes(`<option value="${dept}" selected>`), `${code} defaults to its own department`);
     // หน้าอื่นของโมดูลไม่เปลี่ยน: หน้าแรกยังเป็น "งานของฉัน"
     assert.equal(h1Of(await env.open(code)), "งานของฉัน");
   }
+  // ฝ่ายขาย (เฟส 4 M1): ไม่มีรายการในเมนู และ ?tab=gantt เปิดหน้าแรกของโมดูลแทนแผนผัง
+  assert.ok(!navOf(env, "FACTORY_SA").items.some((entry) => entry.label === "แผนผลิต"), "sales has no แผนผลิต menu item");
+  const sales = await env.open("FACTORY_SA", "tab=gantt");
+  assert.doesNotMatch(sales, /data-gantt-ui/, "sales never gets the chart, even by URL");
   // เปิดจากแผนกเอง: GR เห็นแผนผังที่ตัวกรองเป็น GR · "ทุกแผนก" ใช้ gd=all และแสดงได้ทุกแผนก
   const gr = load({ employee: emp("GR") });
   gr.store.setUser("B05");
@@ -2463,11 +2477,17 @@ test("แผนผลิต: every department module ends its side menu with it 
   assert.doesNotMatch(own, /data-rf-form|data-rf-action|data-rf-open/);
 });
 
-test("แผนผลิต: the PP menu has it for every BOM role (no other page opens up) and #/pp?p=gantt draws it; RubberFlow has it for every role that opens the module and draws it for RB", async () => {
+test("แผนผลิต: the PP menu has it for every BOM role except sales (no other page opens up) and #/pp?p=gantt draws it; RubberFlow has it for every role that opens the module and draws it for RB", async () => {
   const env = load({ employee: emp("PP", "admin") });
   const bomStore = env.context.MNP_BOM_STORE;
   for (const user of env.store.data().users) {
     env.store.setUser(user.id);
+    if (user.role === "sa") {
+      // ฝ่ายขาย (เฟส 4 M1): ไม่ได้หน้าแผนผลิต · เห็นวันเสร็จคาดการณ์ในหน้าใบของตัวเองแทน
+      assert.equal(bomStore.canSee(user, "gantt"), false, "sales cannot open the chart");
+      assert.doesNotMatch(env.modules.BOM.nav[0].subnav("pp"), /href="#\/pp\?p=gantt"/, "sales has no chart in the PP menu");
+      continue;
+    }
     assert.equal(bomStore.canSee(user, "gantt"), true, `${user.role} can open the chart`);
     assert.match(env.modules.BOM.nav[0].subnav("pp"), /href="#\/pp\?p=gantt"[^>]*>[\s\S]*?<span class="rf-nav-text">แผนผลิต<\/span>/, `${user.role} sees it in the PP menu`);
   }

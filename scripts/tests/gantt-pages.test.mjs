@@ -462,6 +462,40 @@ test("async data (holidays, cost data) arriving later repaints the page only whe
   }
 });
 
+test("phase 4 M1: late data reached from the SA pages (orderForecast) never repaints over an open dialog or a form being typed", async () => {
+  const saved = { renderRoute: globalThis.renderRoute, currentRoute: globalThis.currentRoute, document: globalThis.document, W: globalThis.MNP_WORKING_TIME, BOM: globalThis.MNP_BOM };
+  let renders = 0;
+  let dialogOpen = true;
+  let editing = false;
+  let holidaySize = 1;
+  globalThis.renderRoute = () => { renders += 1; };
+  globalThis.currentRoute = () => ({ path: "sa" });
+  globalThis.document = { querySelector: (selector) => (dialogOpen && selector === "dialog[open]" ? {} : null) };
+  globalThis.MNP_BOM = { isEditing: () => editing };
+  globalThis.MNP_WORKING_TIME = { holidays: () => new Set(), loadHolidays: async () => new Set(Array.from({ length: holidaySize }, (_, index) => `2026-12-0${index + 1}`)) };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  try {
+    G.orderForecast(ctxOf("", fixtureData(2)));
+    await settle();
+    assert.equal(renders, 0, "an open dialog (the cancel-reason dialog on #/sa?order=…) is not wiped");
+    dialogOpen = false;
+    editing = true;
+    holidaySize = 2;
+    G.orderForecast(ctxOf("", fixtureData(2)));
+    await settle();
+    assert.equal(renders, 0, "a form being typed (MNP_BOM.isEditing) is not wiped");
+    editing = false;
+    holidaySize = 3;
+    G.orderForecast(ctxOf("", fixtureData(2)));
+    await settle();
+    assert.equal(renders, 1, "with nothing open the page repaints with the new data");
+  } finally {
+    for (const [name, value] of [["renderRoute", saved.renderRoute], ["currentRoute", saved.currentRoute], ["document", saved.document], ["MNP_WORKING_TIME", saved.W], ["MNP_BOM", saved.BOM]]) {
+      if (value === undefined) delete globalThis[name]; else globalThis[name] = value;
+    }
+  }
+});
+
 // ---------- DOM จำลองเล็กๆ: popup / เลื่อน / คลิกที่ bind ผูก ----------
 function fakeDom() {
   const make = (tag = "div") => {
@@ -572,7 +606,7 @@ const USERS = {
   pp: { id: "u-pp", role: "planner", dept: "PK", roleCode: "staff", name: "ฝ่ายวางแผน" },
   grHead: { id: "u-grh", role: "gr", dept: "GR", roleCode: "assistant_department_manager", name: "หัวหน้า GR" },
   grStaff: { id: "u-gr", role: "gr", dept: "GR", roleCode: "staff", name: "พนักงาน GR" },
-  // เฟส 3.1: ผู้แก้เรื่องเครื่องจักรทุกแผนก (ผู้จัดการโรงงาน / ผู้ช่วย / admin) และผู้จัดการทั่วไป (จัดคิวได้ แก้เรื่องเครื่องจักรไม่ได้)
+  // เฟส 3.1: ผู้แก้เรื่องเครื่องจักรทุกแผนก (ผู้จัดการโรงงาน / ผู้ช่วย / admin) · ผู้จัดการทั่วไปจัดคิวได้ และแก้เรื่องเครื่องจักรได้ตั้งแต่เฟส 4 M1
   fm: { id: "u-fm", role: "manager", dept: "FM", roleCode: "factory_manager", name: "ผู้จัดการโรงงาน" },
   afm: { id: "u-afm", role: "manager", dept: "AF", roleCode: "assistant_factory_manager", name: "ผู้ช่วยผู้จัดการโรงงาน" },
   admin: { id: "u-admin", role: "admin", dept: "AD", roleCode: "admin", name: "ผู้ดูแลระบบ" },
@@ -615,11 +649,11 @@ test("edit rights: the database rights and the client role rule must both agree,
   assert.deepEqual(G.editRights(planData([]), null, helpers), { pp: false, depts: [], machineDepts: [] });
 });
 
-test("phase 3.1 machine rights: canEditMachines = own-department head, factory manager, assistant or admin; job group rights need the database and the client rule, inside the queue departments", () => {
+test("phase 3.1 machine rights: canEditMachines = own-department head, factory manager, assistant, general manager (phase 4 M1) or admin; job group rights need the database and the client rule, inside the queue departments", () => {
   const can = (user) => ALL_DEPTS.filter((dept) => helpers.canEditMachines(user, dept));
   assert.deepEqual(can(USERS.grHead), ["GR"], "a head: own department only");
-  for (const who of ["fm", "afm", "admin"]) assert.deepEqual(can(USERS[who]), ALL_DEPTS, `${who}: every department`);
-  for (const who of ["pp", "gm", "grStaff"]) assert.deepEqual(can(USERS[who]), [], `${who}: no machine matter`);
+  for (const who of ["fm", "afm", "gm", "admin"]) assert.deepEqual(can(USERS[who]), ALL_DEPTS, `${who}: every department`);
+  for (const who of ["pp", "grStaff"]) assert.deepEqual(can(USERS[who]), [], `${who}: no machine matter`);
   assert.equal(helpers.canEditMachines(null, "GR"), false);
   assert.equal(helpers.canEditMachines(USERS.fm, ""), false, "no department = no right");
   // บทบาทสาธิตในเครื่อง (ไม่มี roleCode): admin และ manager ทุกแผนก · หัวหน้าแผนก = manager ของแผนกนั้น
@@ -630,7 +664,8 @@ test("phase 3.1 machine rights: canEditMachines = own-department head, factory m
   assert.deepEqual(G.editRights(planData([], every), USERS.afm, helpers).machineDepts, ALL_DEPTS);
   assert.deepEqual(G.editRights(planData([], every), USERS.admin, helpers).machineDepts, ALL_DEPTS);
   assert.deepEqual(G.editRights(planData([], every), USERS.pp, helpers), { pp: true, depts: ALL_DEPTS, machineDepts: [] }, "the planner never gets the job group select, even if the server said so");
-  assert.deepEqual(G.editRights(planData([], every), USERS.gm, helpers), { pp: true, depts: ALL_DEPTS, machineDepts: [] }, "the general manager orders queues only");
+  assert.deepEqual(G.editRights(planData([], every), USERS.gm, helpers), { pp: true, depts: ALL_DEPTS, machineDepts: ALL_DEPTS }, "the general manager orders queues and sets job groups everywhere (phase 4 M1)");
+  assert.deepEqual(G.editRights(planData([], { pp: true, depts: ALL_DEPTS, machineDepts: [] }), USERS.gm, helpers).machineDepts, [], "a phase 3.1 database gives the general manager no job group select");
   assert.deepEqual(G.editRights(planData([], { pp: false, depts: ["GR"], machineDepts: ["GR"] }), USERS.grHead, helpers), { pp: false, depts: ["GR"], machineDepts: ["GR"] });
   assert.deepEqual(G.editRights(planData([], { pp: false, depts: ["GR"], machineDepts: ["GR", "RB"] }), USERS.grHead, helpers).machineDepts, ["GR"], "never outside the queue departments the head may edit");
   assert.deepEqual(G.editRights(planData([], every, [], { GR: ["J2"] }), USERS.fm, helpers).machineDepts, ["GR"], "a department without a server queue gets no job group select");
@@ -1085,7 +1120,8 @@ test("capacity view: lanes × 8 weeks with coloured % cells, the bottleneck line
     assert.match(pp, /gantt-cap-bottleneck/);
     assert.doesNotMatch(pp, /data-gantt-cap-open|data-gantt-cap-host/, "the planner reads capacity without the settings button");
   }
-  assert.doesNotMatch(page(USERS.gm), /data-gantt-cap-open/, "the general manager has no settings button either");
+  assert.match(page(USERS.gm), /data-gantt-cap-open/, "the general manager sets machine matters (phase 4 M1)");
+  assert.doesNotMatch(page(USERS.gm, "gv=capacity", capFixture({ rights: { pp: true, all: false, depts: [] } })), /data-gantt-cap-open/, "but not while the database (phase 3.1) still says no");
   // หัวหน้า GR ได้ปุ่มตั้งค่า (เฉพาะ GR ในหน้าต่าง)
   assert.match(page(USERS.grHead, "gv=capacity", capFixture({ rights: { pp: false, all: false, depts: ["GR"] } })), /data-gantt-cap-open/);
   // กรองแผนก: เฉพาะแถวของแผนกนั้น ไม่มีหัวแผนก
@@ -1248,15 +1284,15 @@ test("capacity settings html: one dialog per department with groups (machine che
   assert.match(fs.readFileSync("styles.css", "utf8"), /\.gantt-cap-table \.gantt-cap-lane \{ position: sticky; left: 0;/, "lane names stick while the table scrolls sideways");
 });
 
-test("capacity rights (phase 3.1): database rights and canEditMachines must agree; the planner and the general manager never edit machine matters", () => {
-  for (const who of ["fm", "afm", "admin"]) assert.deepEqual(G.capacityRights(capFixture(), USERS[who], helpers), { depts: ALL_DEPTS }, `${who}: every department`);
+test("capacity rights (phase 3.1, general manager from phase 4 M1): database rights and canEditMachines must agree; the planner never edits machine matters", () => {
+  for (const who of ["fm", "afm", "gm", "admin"]) assert.deepEqual(G.capacityRights(capFixture(), USERS[who], helpers), { depts: ALL_DEPTS }, `${who}: every department`);
   assert.deepEqual(G.capacityRights(capFixture({ rights: { pp: false, all: false, depts: ["GR"] } }), USERS.grHead, helpers), { depts: ["GR"] });
   assert.deepEqual(G.capacityRights(capFixture({ rights: { pp: true, all: true, depts: ALL_DEPTS } }), USERS.grHead, helpers), { depts: ["GR"] }, "server says every department, client says GR head");
   assert.deepEqual(G.capacityRights(capFixture({ rights: { pp: false, all: false, depts: ["GR"] } }), USERS.grStaff, helpers), { depts: [] });
   assert.deepEqual(G.capacityRights(capFixture({ rights: { pp: true, all: false, depts: [] } }), USERS.pp, helpers), { depts: [] }, "the planner: no department");
   assert.deepEqual(G.capacityRights(capFixture({ rights: { pp: true, depts: ALL_DEPTS } }), USERS.pp, helpers), { depts: [] }, "an old database still granting the planner: the client rule says no");
   assert.deepEqual(G.capacityRights(capFixture({ rights: { pp: true, depts: ALL_DEPTS } }), USERS.fm, helpers), { depts: ALL_DEPTS }, "an old database and the factory manager: every department as before");
-  assert.deepEqual(G.capacityRights(capFixture(), USERS.gm, helpers), { depts: [] }, "the general manager: no department");
+  assert.deepEqual(G.capacityRights(capFixture({ rights: { pp: true, all: false, depts: [] } }), USERS.gm, helpers), { depts: [] }, "the general manager on a phase 3.1 database: no department");
   assert.deepEqual(G.capacityRights(null, USERS.fm, helpers), { depts: [] });
   assert.deepEqual(G.capacityRights(capFixture(), null, helpers), { depts: [] });
   // ตัวโหลด: depts ตามที่ฐานข้อมูลส่ง (ไม่ขยายจาก pp) · all = ทุกแผนก
@@ -1346,4 +1382,87 @@ test("gantt-data capacity: the loader has the same status model, normalizes ever
   calls.length = 0;
   await data.save({ dept: "GR", expectedVersion: 0, order: ["J1"], jobId: "J1", patch: { machineGroup: null }, reason: "ใช้ค่าตั้งต้น" });
   assert.deepEqual(calls[0][1].p_patch, { machineGroup: null });
+});
+
+// ---------- เฟส 4 M1: วัตถุดิบไม่พอ (เตือนเท่านั้น) · วันเสร็จคาดการณ์ของใบ ----------
+const RF = require("../../modules/rubberflow-rules.js");
+function partShortData() {
+  const orders = [1, 2].map((i) => ({ id: `PI-S${i}`, customer: `ลูกค้า ${i}`, whDue: NOW + (5 + i) * DAY, orderedAt: NOW - 5 * DAY, status: "released" }));
+  const jobs = [1, 2].map((i) => ({ id: `S${i}`, orderId: `PI-S${i}`, dept: "ST", itemCode: "P-BOX", name: "กล่อง", kind: "PURCHASED", uom: "pcs", qtyPlanned: 5, qtyDone: 0, qtyReject: 0, status: "queued", dueAt: null, createdAt: NOW - 4 * DAY, reports: [] }));
+  return { orders, jobs, items: [], boms: [], compounds: [], grConfig: [], grPlans: [], grRecords: [], grHandovers: [], stock: [{ itemCode: "P-BOX", qty: 6, safetyQty: 0 }] };
+}
+
+test("material shortage: a bought part goes to the job that starts first; the short job gets a bar mark, a chip and popup lines; gs=1 shows only short jobs; dates do not move", () => {
+  const data = partShortData();
+  const result = scheduleFor(data, null);
+  const marks = P.materialShortages(result, G.shortageSources({ result, data, now: NOW }));
+  assert.deepEqual(Object.keys(marks), ["S2"], "same start: S1 (by id) takes 5 of the 6, S2 is short");
+  assert.deepEqual(marks.S2, [{ kind: "part", code: "P-BOX", name: "กล่อง", uom: "pcs", need: 5, available: 1, short: 4 }]);
+  const html = G.render({ ...ctxOf("gd=ST", data), user: USERS.grStaff, helpers }, { dept: null }).html;
+  assert.match(html, /class="gantt-bar is-todo is-short" data-gantt-bar="stage" data-id="S2"[^>]*aria-label="[^"]*วัตถุดิบไม่พอ"/, "the short job is marked and says so to a screen reader");
+  assert.doesNotMatch(html, /is-short" data-gantt-bar="stage" data-id="S1"/);
+  assert.match(html, /class="filter gantt-chip is-short" aria-pressed="false" data-gantt-go="[^"]*gs=1[^"]*"[^>]*>.*วัตถุดิบไม่พอ <span class="gantt-count">1<\/span>/);
+  const only = G.render({ ...ctxOf("gd=ST&gs=1", data), user: USERS.grStaff, helpers }, { dept: null }).html;
+  assert.match(only, /data-id="S2"/);
+  assert.doesNotMatch(only, /data-id="S1"/, "gs=1 hides jobs with enough material");
+  assert.match(only, /class="filter gantt-chip is-short active" aria-pressed="true"/);
+  // popup: หนึ่งบรรทัดต่อรหัส
+  const model = G.buildModel({ result, items: [], labels: LABELS, filters: filters("gd=ST"), shortages: marks });
+  const row = model.groups.flatMap((group) => group.rows).find((item) => item.id === "S2");
+  const view = G.popupModel(row, model, LABELS, rules.UOMS, P.FALLBACK_DAYS);
+  assert.ok(view.lines.some(([label]) => label === G.SHORT_LABEL));
+  const line = view.lines.find(([label]) => label.startsWith("P-BOX"));
+  assert.match(line[1], /^ต้องใช้ 5 .* · มีให้งานนี้ 1 .* · ขาด 4 /);
+  // ไม่มีงานที่ขาด = ไม่มีชิป · ไม่มีรายการสต็อก = ไม่มีเครื่องหมาย
+  const enough = { ...data, stock: [{ itemCode: "P-BOX", qty: 10 }] };
+  assert.doesNotMatch(G.render({ ...ctxOf("gd=ST", enough), user: USERS.grStaff, helpers }, { dept: null }).html, /is-short/);
+  assert.doesNotMatch(G.render({ ...ctxOf("gd=ST", { ...data, stock: [] }), user: USERS.grStaff, helpers }, { dept: null }).html, /is-short/);
+  assert.deepEqual(scheduleFor(data, null).stages.map((item) => [item.id, item.plannedStart, item.plannedFinish]), result.stages.map((item) => [item.id, item.plannedStart, item.plannedFinish]));
+});
+
+test("material shortage: RB chemicals come from the WO still to weigh (requisitions being weighed are held), a job without a WO uses its approved recipe, no RubberFlow data = no source", () => {
+  const recipe = { id: "R1", revision: 1, status: "approved", batchKg: 10, items: [{ materialCode: "M1", phr: 100 }] };
+  const data = {
+    jobs: [
+      { id: "RB1", orderId: "PI-1", dept: "RB", itemCode: "ROD", qtyPlanned: 50, qtyDone: 0, status: "queued", externalRef: { woId: "WO1" } },
+      { id: "RB2", orderId: "PI-2", dept: "RB", itemCode: "ROD", qtyPlanned: 10, qtyDone: 0, status: "queued", externalRef: null },
+    ],
+    items: [{ code: "ROD", uom: "rod", rubber: { compound: "C1", kgPerRoll: 0.5 } }],
+    compounds: [{ code: "C1", recipeId: "R1" }],
+    boms: [],
+  };
+  const rfData = {
+    orders: [{ id: "WO1", status: "released", recipeId: "R1", recipeRevision: 1, targetKg: 20, sourceJobId: "RB1" }],
+    recipes: [recipe],
+    requisitions: [{ id: "Q9", orderId: "WO-OTHER", status: "weighing", lines: [{ materialCode: "M1", targetKg: 3, actualKg: null, lotNo: "L1" }] }],
+    materialLots: [{ lotNo: "L1", materialCode: "M1", qtyKg: 15, rbKg: 5, status: "available", expiry: NOW + 100 * DAY }, { lotNo: "L2", materialCode: "M1", qtyKg: 50, rbKg: 0, status: "hold", expiry: NOW + 100 * DAY }],
+    materials: [{ code: "M1", name: "สาร 1" }],
+  };
+  const result = { stages: [
+    { id: "RB1", jobId: "RB1", dept: "RB", synthetic: false, done: false, status: "queued", qtyDone: 0, qtyReject: 0, actualStart: null, plannedStart: NOW },
+    { id: "RB2", jobId: "RB2", dept: "RB", synthetic: false, done: false, status: "queued", qtyDone: 0, qtyReject: 0, actualStart: null, plannedStart: NOW + DAY },
+  ] };
+  const source = G.chemicalSource({ result, data, helpers, rf: { data: rfData, remote: true }, rfRules: RF, now: NOW });
+  assert.deepEqual(source.onHand, [{ code: "M1", qty: 17 }], "15 + 5 usable, minus 3 being weighed; the held lot counts zero");
+  // RB1: WO1 ต้องใช้ 20 kg · RB2: ไม่มี WO → 10 rod × 0.5 kg เผื่อ 5% = 5.25 kg → 1 batch × 10 kg
+  assert.deepEqual(source.needs.map((need) => [need.jobId, need.code, need.qty]), [["RB1", "M1", 20], ["RB2", "M1", 10]]);
+  const marks = P.materialShortages(result, [source]);
+  assert.deepEqual(marks.RB1, [{ kind: "chemical", code: "M1", name: "สาร 1", uom: "kg", need: 20, available: 17, short: 3 }]);
+  assert.deepEqual(marks.RB2, [{ kind: "chemical", code: "M1", name: "สาร 1", uom: "kg", need: 10, available: 0, short: 10 }]);
+  assert.equal(G.chemicalSource({ result, data, helpers, rf: null, rfRules: RF, now: NOW }), null, "no RubberFlow data (no right / not loaded): no chemical marks");
+  assert.equal(G.chemicalSource({ result, data, helpers, rf: { data: { ...rfData, materialLots: [] }, remote: true }, rfRules: RF, now: NOW }), null);
+  // WO ที่ผูกแต่หาไม่พบ = ไม่เดา
+  const lost = G.chemicalSource({ result, data, helpers, rf: { data: { ...rfData, orders: [] }, remote: true }, rfRules: RF, now: NOW });
+  assert.deepEqual(lost.needs.map((need) => need.jobId), ["RB2"]);
+});
+
+test("order forecast (SA): the order finish, late flag and days late of the schedule the Gantt draws; orders not scheduled have none", () => {
+  const data = queueData();
+  data.orders.push({ id: "PI-DRAFT", customer: "ร่าง", whDue: NOW + DAY, orderedAt: NOW, status: "draft" });
+  const forecast = G.orderForecast(ctxOf("", data));
+  const result = scheduleFor(data, null);
+  assert.ok(forecast instanceof Map);
+  for (const row of result.orders) assert.deepEqual(forecast.get(row.id), { finish: row.finish, late: row.late === true, daysLate: Math.max(0, Number(row.daysLate) || 0) });
+  assert.equal(forecast.has("PI-DRAFT"), false);
+  assert.equal(G.orderForecast(ctxOf("", data)), forecast, "remembered while nothing changes");
 });

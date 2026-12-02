@@ -501,6 +501,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   const JOB_DEPTS = ["PK", "GR", "RB", "PT", "BG", "ST"];
   let bomMaster = null;
   // ?ganttdemo=1 (แผนผลิต · modules/gantt-pages.js) ใช้ชุดสาธิตเดียวกับ ?bomdemo=1 บวกใบสาธิตแผนผลิต (buildSeed { gantt: true }) และวันหยุดบริษัทข้างหน้า 3 วัน · ?bomdemo=1 อย่างเดียวได้ชุดเดิมทุกประการ
+  //   เฟส 4 M1: บวกใบสาธิตของฝ่ายขาย (buildSeed { sales: true }) โดย DEMO-SA-03 กำหนดส่งคลังอีก 3 วัน (ใบที่เริ่มแล้ว จึงคาดว่าเสร็จหลังกำหนด = เห็นเครื่องหมายช้าที่วันเสร็จคาดการณ์ในหน้าฝ่ายขาย)
+  //   และของซื้อ P-BOX-01 ในมือ 5 กล่องที่หลายใบต้องใช้ (งานของซื้อที่วัตถุดิบไม่พอบนแผนผัง) · สารเคมีที่ไม่พอ ดู rfGanttShortage
   const bomSeeded = bomDemo || ganttDemo;
   let bomDemoDone = !bomSeeded; // ?bomdemo=1 / ?ganttdemo=1 ดู bomDemoSeed
   // รหัสรอบข้อมูล (bom_master_state.epoch): เปลี่ยนเฉพาะตอนล้างข้อมูลทดสอบ · ตัวนับ version ไม่ถูกตั้งกลับ
@@ -524,14 +526,15 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   function bomDemoSeed() {
     if (bomDemoDone) return;
     // ?ganttdemo=1 บนเบราว์เซอร์ที่เคยเปิดชุดสาธิตอื่นไว้ (ยังไม่มีใบสาธิตแผนผลิต): เริ่มชุดสาธิตใหม่ให้ครบ (ฐานข้อมูลจำลองของ harness เท่านั้น)
-    const reseed = ganttDemo && bomMaster.items.length > 0 && !bomMaster.orders.some((order) => order.id === "DEMO-G01");
+    const reseed = ganttDemo && bomMaster.items.length > 0 && !["DEMO-G01", "DEMO-SA-03"].every((id) => bomMaster.orders.some((order) => order.id === id));
     if (bomMaster.items.length && !reseed) { bomDemoDone = true; return; }
     const seedApi = globalThis.MNP_BOM_SEED;
     if (!seedApi?.buildSeed || !globalThis.MNP_BOM_RULES || !globalThis.MNP_BOM_ACTIONS) return;
     bomDemoDone = true;
     let demo = null;
-    try { demo = seedApi.buildSeed(startedAt, { costTargets: true, ...(ganttDemo ? { gantt: true } : {}) }); } catch { demo = null; }
+    try { demo = seedApi.buildSeed(startedAt, { costTargets: true, ...(ganttDemo ? { gantt: true, sales: true } : {}) }); } catch { demo = null; }
     if (!demo) return;
+    if (ganttDemo) for (const order of demo.orders ?? []) if (order.id === "DEMO-SA-03") order.whDue = startedAt + 3 * DAY;
     if (reseed) bomMaster = freshBom();
     bomMaster.version += 1;
     for (const list of BOM_LISTS) {
@@ -2720,11 +2723,13 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   }
   // ?rfdemo=1: ฐานว่าง (ยังไม่มีวัตถุดิบและสูตร) = ใส่ชุดสาธิตของ RubberFlow ครั้งเดียว ทุกระเบียนเป็นรุ่น 1 · ชุดสาธิตโหลดทีหลังสคริปต์นี้ จึงลองใหม่จนกว่าจะมี
   // ?rffix=1 ใช้ชุดสาธิตเดียวกัน: มีล็อตที่แก้ / ยกเลิกได้ ล็อตที่ยกเลิกไม่ได้เพราะใบส่งมอบใช้อยู่ ใบส่งมอบที่รอรับมอบ และใบเบิกที่จ่ายแล้วรอผสม (rfFixScenario เติมถ้าขาด)
-  let rfDemoDone = !(rfDemo || rfFix);
+  // ?ganttdemo=1 ใช้ชุดสาธิตเดียวกัน (สารเคมีของงาน RB บนแผนผัง) แล้วทำให้สารเร่ง TMTD ในมือไม่พอ (rfGanttShortage)
+  let rfDemoDone = !(rfDemo || rfFix || ganttDemo);
   function rfDemoSeed() {
     if (rfDemoDone) return;
     if (rfMaster.materials.length || rfMaster.recipes.length) {
       rfDemoDone = true;
+      rfGanttShortage();
       // ชุดสาธิตที่เก็บไว้ก่อนเฟส 2: สูตรสาธิต DEMO-W01 ยังไม่มีรหัสสินค้า (เวลามาตรฐานผูกกับรหัสสินค้า) → ใส่รหัสสินค้าสาธิตให้ครั้งเดียว
       const stale = rfMaster.recipes.filter((recipe) => recipe.id === "DEMO-W01" && !recipe.productCode);
       if (stale.length) { for (const recipe of stale) recipe.productCode = "DEMO-P01"; rfPersist(); }
@@ -2743,6 +2748,21 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     }
     for (const lot of rfMaster.materialLots) if (lot && typeof lot.rbKg !== "number") lot.rbKg = 0;
     for (const requisition of rfMaster.requisitions) if (requisition && requisition.store !== "RB" && requisition.store !== "ST") requisition.store = "ST";
+    rfPersist();
+    rfGanttShortage();
+  }
+  // ?ganttdemo=1 (แผนผลิต เฟส 4 M1): สารเร่ง TMTD ในมือเหลือ 2.8 kg (ล็อตแรก · ล็อตอื่นว่าง) = งาน RB ที่เริ่มทีหลังในแผนได้ไม่ครบ (เครื่องหมายวัตถุดิบไม่พอ) · ครั้งเดียวต่อชุดข้อมูล (ตัวเลขสมมติ)
+  function rfGanttShortage() {
+    if (!ganttDemo || rfMaster.ganttShortSeeded) return;
+    const lots = rfMaster.materialLots.filter((lot) => lot?.materialCode === "TMTD").sort(rfSorter("materialLots"));
+    if (!lots.length) return;
+    rfMaster.version += 1;
+    lots.forEach((lot, index) => {
+      lot.qtyKg = index === 0 ? 2.8 : 0;
+      lot.rbKg = 0;
+      rfMaster.versions.materialLots[RF_ID.materialLots(lot)] = rfMaster.version;
+    });
+    rfMaster.ganttShortSeeded = true;
     rfPersist();
   }
   function rfPersist() {
@@ -4819,8 +4839,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   }
   const ganttIsHead = (actor, dept) => actor.dept === dept && ["department_manager", "assistant_department_manager"].includes(actor.role);
   // เฟส 3.1 (private.gantt_machine_writer): ผู้แก้กลุ่มเครื่อง ค่าตั้งต้นของชิ้น OT และกลุ่มเครื่องของงาน = หัวหน้าแผนกนั้น หรือ factory_manager / assistant_factory_manager / admin
-  //   ฝ่ายวางแผน (แผนก PP) และ general_manager ไม่ใช่ (ยังจัดคิว ตั้งด่วน ล็อกได้)
-  const GANTT_MACHINE_ROLES = ["factory_manager", "assistant_factory_manager", "admin"];
+  //   + general_manager ตั้งแต่เฟส 4 M1 (20270127010000) · ฝ่ายวางแผน (แผนก PP) ไม่ใช่ (ยังจัดคิว ตั้งด่วน ล็อกได้)
+  const GANTT_MACHINE_ROLES = ["factory_manager", "assistant_factory_manager", "general_manager", "admin"];
   const ganttMachineWriter = (actor, dept) => GANTT_DEPTS.includes(dept) && (ganttIsHead(actor, dept) || GANTT_MACHINE_ROLES.includes(actor.role));
   // สิทธิ์ของ app_gantt_plan: pp / depts = จัดคิว · machineDepts = แผนกที่เปลี่ยนกลุ่มเครื่องของงานได้
   const ganttRights = (actor) => {
@@ -4884,6 +4904,13 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     ganttStore.versions.GR = saves;
     ganttPersist();
   }
+  // เฟส 4 M1 (20270127010000): app_gantt_plan / app_gantt_capacity / app_gantt_rb_rates อ่านได้เมื่อเป็นผู้อ่าน BOM (private.bom_can_read) หรือฝ่ายขาย (private.bom_can_sell)
+  //   ตรวจทั้งในโหมดทดสอบ (เหมือนฐานข้อมูล) · ฝ่ายขายอย่างเดียว = ไม่มีประวัติ (changes []) เหตุผลของ OT รายการเครื่อง และสิทธิ์แก้
+  const ganttReadActor = () => {
+    const actor = requireActor("BOM_FORBIDDEN");
+    if (!bomCanRead(actor) && !bomCanSell(actor)) fail("BOM_FORBIDDEN");
+    return actor;
+  };
   const ganttPlanOut = (actor) => {
     const store = ganttLoad();
     const master = bomLoad();
@@ -4892,7 +4919,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       .map(([jobId, row]) => ({ jobId, dept: row.dept, rank: Number.isInteger(row.rank) ? row.rank : null, startNotBefore: row.startNotBefore ?? null, urgent: row.urgent === true, locked: row.locked === true, machineGroupId: row.machineGroupId ?? null }));
     const changes = [...store.changes].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, 500).map((row) => ({ at: row.at, by: row.by, dept: row.dept, jobId: row.jobId, orderId: row.orderId, field: row.field, from: row.from, to: row.to, reason: row.reason, subject: row.subject ?? null }));
     const queues = Object.fromEntries(GANTT_DEPTS.map((dept) => [dept, ganttQueue(master, dept, store.plans).map((job) => job.id)]));
-    return clone({ versions: Object.fromEntries(GANTT_DEPTS.map((dept) => [dept, Number(store.versions[dept] ?? 0)])), queues, plans, changes, rights: ganttRights(actor) });
+    const reader = bomCanRead(actor);
+    return clone({ versions: Object.fromEntries(GANTT_DEPTS.map((dept) => [dept, Number(store.versions[dept] ?? 0)])), queues, plans, changes: reader ? changes : [], rights: reader ? ganttRights(actor) : { pp: false, depts: [], machineDepts: [] } });
   };
   // นาทีต่อ kg ต่อสูตรยางของ BOM (ไม่ส่งสูตร น้ำหนัก ราคา) · ใช้กฎต้นทุนของหน้า (MNP_COST_RULES) เลือก revision / เวลามาตรฐานแบบเดียวกับฐานข้อมูล · ไม่มีกฎ = ทุกสูตร no-recipe
   const ganttRates = () => {
@@ -5029,14 +5057,15 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   const ganttCodeCompare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   const ganttCapacityOut = (actor) => {
     const store = ganttLoad();
-    const rights = ganttCapacityRights(actor);
+    const reader = bomCanRead(actor);
+    const rights = reader ? ganttCapacityRights(actor) : { pp: false, all: false, depts: [] };
     const deptRank = (dept) => GANTT_DEPTS.indexOf(dept);
     const since = costBangkokDay(now() - 35 * DAY);
     const groups = [...store.groups].sort((a, b) => deptRank(a.dept) - deptRank(b.dept) || a.sort - b.sort || ganttCodeCompare(a.name, b.name) || ganttCodeCompare(a.id, b.id))
       .map((row) => ({ id: row.id, dept: row.dept, name: row.name, units: row.units, machineIds: [...row.machineIds], active: row.active, sort: row.sort }));
     const items = [...store.items].sort((a, b) => deptRank(a.dept) - deptRank(b.dept) || ganttCodeCompare(a.itemCode, b.itemCode)).map((row) => ({ dept: row.dept, itemCode: row.itemCode, groupId: row.groupId }));
     const overtime = store.overtime.filter((row) => row.date >= since).sort((a, b) => ganttCodeCompare(a.date, b.date) || ganttCodeCompare(a.groupId, b.groupId))
-      .map((row) => ({ groupId: row.groupId, date: row.date, hours: row.hours, reason: row.reason }));
+      .map((row) => ({ groupId: row.groupId, date: row.date, hours: row.hours, ...(reader ? { reason: row.reason } : {}) }));
     const machines = ganttMachines().filter((row) => rights.depts.includes(row.dept))
       .sort((a, b) => rights.depts.indexOf(a.dept) - rights.depts.indexOf(b.dept) || a.sort - b.sort || ganttCodeCompare(a.code, b.code))
       .map((row) => ({ id: row.id, code: row.code, name: row.name, dept: row.dept }));
@@ -5192,17 +5221,17 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     ...(itwoMock ? itwoMock.handlers : {}),
     // แผนผลิต เฟส 2 (ดู ganttSave)
     app_gantt_plan() {
-      const actor = requireActor("BOM_FORBIDDEN");
+      const actor = ganttReadActor();
       return ganttPlanOut(actor);
     },
     app_gantt_rb_rates() {
-      requireActor("BOM_FORBIDDEN");
+      ganttReadActor();
       return ganttRates();
     },
     app_gantt_save: (args) => ganttSave(args ?? {}),
     // แผนผลิต เฟส 3 (ดู ganttCapacitySave)
     app_gantt_capacity() {
-      const actor = requireActor("BOM_FORBIDDEN");
+      const actor = ganttReadActor();
       return ganttCapacityOut(actor);
     },
     app_gantt_capacity_save: (args) => ganttCapacitySave(args ?? {}),

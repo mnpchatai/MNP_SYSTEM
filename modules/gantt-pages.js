@@ -20,6 +20,12 @@
 //   มุมมองตามแผนก: แผนกที่มีกลุ่มเครื่องแยกแถวตามกลุ่ม (ในกลุ่มคงลำดับคิวของเฟส 2)
 //     ปุ่มเลื่อนของแผนกนั้นข้ามไปก่อน / หลังงานที่ติดกันในกลุ่มเดียวกัน (ลำดับคิวยังเป็นของทั้งแผนก)
 //   ฐานข้อมูลยังไม่มี RPC = ไม่มีมุมมองกำลังการผลิตและการตั้งค่า เครื่องคำนวณได้ capacity = null (แบบเฟส 2)
+// เฟส 4 M1 (กติกาเจ้าของ 2026-12-02 · 20270127010000_gantt_phase4_m1.sql):
+//   วัตถุดิบไม่พอ = คำเตือนเท่านั้น ไม่เลื่อนวัน: เครื่องหมายบนแท่งของงานที่ยังไม่เริ่มที่ของในมือไม่พอ (จัดให้งานที่เริ่มก่อนตามแผนก่อน · ไม่นับของที่สั่งซื้อไว้)
+//     ชิป "วัตถุดิบไม่พอ" (gs=1 กรองเฉพาะงานเหล่านั้น) · รายละเอียดงานบอกรหัส ต้องใช้ · มีให้งานนี้ · ขาด
+//     ชิ้นส่วนซื้อจาก data.stock ของ BOM · สารเคมีของงาน RB จากข้อมูล RubberFlow ที่บัญชีนี้อ่านได้ (ไม่มีข้อมูล / ไม่มีสิทธิ์ = ไม่มีเครื่องหมายของวัตถุดิบนั้น)
+//   orderForecast(ctx) = วันเสร็จคาดการณ์ของใบสำหรับหน้าฝ่ายขาย (modules/sa-pages.js) · ฝ่ายขายไม่ได้หน้าแผนผลิต (factory-kit: gantt: false)
+//   ผู้จัดการทั่วไปเป็นผู้แก้เรื่องเครื่องจักรทุกแผนก (rights จากฐานข้อมูล + canEditMachines)
 // โหลดหลัง modules/production-schedule.js (ใช้ตอนวาด)
 (function (root) {
   const isNode = typeof module !== "undefined" && module.exports;
@@ -60,6 +66,10 @@
   // no-access: งานนั้นอาจมีเวลามาตรฐานอยู่จริง แต่บัญชีนี้อ่านไม่ได้ จึงเป็นการประมาณ ไม่ใช่ "ยังไม่มี"
   const ESTIMATE_NOTE = "ประมาณจากค่าตั้งต้น";
   const NO_ACCESS_TAIL = "แผนของ RB และแผนกถัดไปอาจต่างจากที่ฝ่ายวางแผนเห็น";
+  // เฟส 4 M1: วัตถุดิบไม่พอ (เตือนเท่านั้น ไม่เลื่อนวัน)
+  const SHORT_LABEL = "วัตถุดิบไม่พอ";
+  const SHORT_HELP = "ของในมือ (ไม่นับของที่สั่งซื้อไว้) ไม่พอเมื่อจัดให้งานที่เริ่มก่อนตามแผน · เตือนเท่านั้น วันในแผนไม่เลื่อน";
+  const SHORT_LINES_MAX = 8;
   const isNoAccess = (stage) => stage?.source === "fallback" && stage.reason === "no-access";
   const FALLBACK_DAYS_DEFAULT = 2;
   const STEP_DEPTS_DEFAULT = Object.freeze(["GR", "PT", "BG", "PK"]);
@@ -180,7 +190,9 @@
     // gn = จำนวนแถวประวัติที่แสดง (ทีละ HISTORY_PAGE ไม่เกิน HISTORY_MAX)
     const gnRaw = Number(get("gn"));
     const shown = Number.isInteger(gnRaw) && gnRaw > HISTORY_PAGE ? Math.min(HISTORY_MAX, gnRaw) : HISTORY_PAGE;
-    return { view, zoom, dept, defaultDept, states, q, shown, raw: { gv: view === "dept" ? null : view, gz: zoom === "week" ? "week" : null, gd: gd === "all" || depts.includes(gd) ? gd : null, st: sameList(canonicalStates(states), DEFAULT_STATES) ? null : st, q: q || null, gn: shown > HISTORY_PAGE ? String(shown) : null } };
+    // gs=1 (เฟส 4 M1) = แสดงเฉพาะงานที่วัตถุดิบไม่พอ
+    const short = get("gs") === "1";
+    return { view, zoom, dept, defaultDept, states, q, shown, short, raw: { gv: view === "dept" ? null : view, gz: zoom === "week" ? "week" : null, gd: gd === "all" || depts.includes(gd) ? gd : null, st: sameList(canonicalStates(states), DEFAULT_STATES) ? null : st, q: q || null, gn: shown > HISTORY_PAGE ? String(shown) : null, gs: short ? "1" : null } };
   }
   // ค่า gd ของแผนกที่เลือก: ตรงกับแผนกตั้งต้น = ไม่ใส่ · ทุกแผนกในโมดูลที่มีแผนกตั้งต้น = "all"
   const deptParam = (value, defaultDept) => (value === defaultDept ? null : value === "" ? "all" : value);
@@ -252,14 +264,24 @@
   // สร้างโมเดลของมุมมอง: คืน { view, groups, counts, rows }
   //   groups[] = { id, kind: "dept" | "order", label, rows[], count, order? (มุมมองใบ) }
   //   counts = จำนวนแถวลูกต่อสถานะ (หลังค้นหา + แผนก ก่อนกรองสถานะ) · rows = จำนวนแถวลูกที่แสดงทั้งหมด
-  function buildModel({ result, items = [], labels = {}, filters }) {
+  //   เฟส 4 M1: shortages = materialShortages ของเครื่องคำนวณ ({ [stage.id]: [...] } · null = ไม่มีข้อมูล) · แถวได้ short = รายการที่ขาดของงานในแถว
+  //     shortCount = จำนวนงานที่วัตถุดิบไม่พอ (หลังค้นหา + แผนก ก่อนกรองสถานะ) · filters.short = แสดงเฉพาะงานเหล่านั้น
+  function buildModel({ result, items = [], labels = {}, filters, shortages = null }) {
     const itemNames = new Map(arrayOf(items).filter((item) => item?.code).map((item) => [item.code, String(item.name ?? "")]));
     const orderById = new Map(arrayOf(result?.orders).map((order) => [order.id, order]));
     const stageById = new Map(arrayOf(result?.stages).map((stage) => [stage.id, stage]));
     const depts = stageDepts();
-    const base = arrayOf(result?.stages).filter((stage) => (!filters.dept || stage.dept === filters.dept) && matchesQuery(stage, orderById.get(stage.orderId), itemNames.get(stage.itemCode) ?? "", filters.q));
+    const shortOf = (stage) => arrayOf(shortages?.[stage?.id]);
+    const found = arrayOf(result?.stages).filter((stage) => (!filters.dept || stage.dept === filters.dept) && matchesQuery(stage, orderById.get(stage.orderId), itemNames.get(stage.itemCode) ?? "", filters.q));
+    const shortCount = found.filter((stage) => shortOf(stage).length).length;
+    const base = filters.short ? found.filter((stage) => shortOf(stage).length) : found;
     const baseIds = new Set(base.map((stage) => stage.id));
     const counts = Object.fromEntries(STATES.map((id) => [id, 0]));
+    // short = รายการที่ขาดของทุกงานในแถว · shortJobs = จำนวนงานในแถวที่ขาด (แถวรวมของมุมมองใบ)
+    const withShort = (row) => {
+      const lists = row.stages.map(shortOf).filter((list) => list.length);
+      return lists.length ? { ...row, short: lists.flat(), shortJobs: lists.length } : row;
+    };
     const groups = [];
     const wanted = (row) => filters.states.has(row.state);
     // เฟส 3: ช่องทาง (กลุ่มเครื่อง) ของเครื่องคำนวณ · laned = แผนกที่มีกลุ่มเครื่องจริง (มุมมองตามแผนกแยกแถวตามกลุ่ม · รายละเอียดบอกกลุ่ม)
@@ -268,7 +290,7 @@
     if (filters.view === "order") {
       for (const order of arrayOf(result?.orders)) {
         const mine = arrayOf(order.stageIds).map((id) => stageById.get(id)).filter((stage) => stage && baseIds.has(stage.id));
-        const rows = depts.map((dept) => [dept, mine.filter((stage) => stage.dept === dept)]).filter(([, list]) => list.length).map(([dept, list]) => aggregateStages(list, dept, order));
+        const rows = depts.map((dept) => [dept, mine.filter((stage) => stage.dept === dept)]).filter(([, list]) => list.length).map(([dept, list]) => withShort(aggregateStages(list, dept, order)));
         for (const row of rows) counts[row.state] += 1;
         const shown = rows.filter(wanted);
         if (!shown.length) continue;
@@ -278,7 +300,7 @@
     } else {
       for (const dept of depts) {
         const ids = arrayOf(result?.byDept?.[dept]);
-        const rows = ids.filter((id) => baseIds.has(id)).map((id) => stageRow(stageById.get(id)));
+        const rows = ids.filter((id) => baseIds.has(id)).map((id) => withShort(stageRow(stageById.get(id))));
         for (const row of rows) counts[row.state] += 1;
         const shown = rows.filter(wanted);
         if (!shown.length) continue;
@@ -290,7 +312,7 @@
     // จำนวนงานที่รอทำของแต่ละแผนก (ไม่รวมงานที่เริ่มแล้ว) ให้รายละเอียดบอก "ลำดับที่รอทำ n จาก N"
     const queueSize = {};
     for (const [dept, ids] of Object.entries(result?.queues ?? {})) if (Array.isArray(ids)) queueSize[dept] = ids.length;
-    return { view: filters.view, groups, counts, rows: groups.reduce((sum, group) => sum + group.rows.length, 0), orderById, itemNames, stageById, queueSize, laneById, laned };
+    return { view: filters.view, groups, counts, shortCount, rows: groups.reduce((sum, group) => sum + group.rows.length, 0), orderById, itemNames, stageById, queueSize, laneById, laned };
   }
   // แถวของแผนกที่มีกลุ่มเครื่อง → [{ lane, rows }] ตามลำดับช่องทางของเครื่องคำนวณ (ในช่องทางคงลำดับเดิม) · ช่องทางที่ไม่มีแถวที่แสดงไม่วาด
   function laneSections(rows, lanes) {
@@ -415,8 +437,24 @@
       lines.push(["เวลาแผน", sourceText(stage, fallbackDays)]);
     }
     if (row.kind === "stage" && !stage.synthetic) lines.push(...queueLines(stage, model, extra));
+    lines.push(...shortLines(row, uoms));
     const name = row.kind === "stage" ? (stage.synthetic ? stage.name : [stage.itemCode, model.itemNames.get(stage.itemCode)].filter(Boolean).join(" ")) : "";
     return { title, subtitle: name, lines, tone: row.state };
+  }
+  const fmtAmount = (value) => (Number.isFinite(Number(value)) ? Number(value).toLocaleString("th-TH", { maximumFractionDigits: 3 }) : "0");
+  // เฟส 4 M1: วัตถุดิบไม่พอ · แถวงาน = หนึ่งบรรทัดต่อรหัส (รหัส ชื่อ: ต้องใช้ · มีให้งานนี้ · ขาด) ไม่เกิน SHORT_LINES_MAX · แถวรวมของมุมมองใบ = จำนวนงานที่ขาด
+  function shortLines(row, uoms) {
+    const list = arrayOf(row?.short);
+    if (!list.length) return [];
+    if (row.kind === "agg") return [[SHORT_LABEL, `${row.shortJobs ?? 1} งานจาก ${row.count} · ${SHORT_HELP}`]];
+    const lines = [[SHORT_LABEL, SHORT_HELP]];
+    for (const item of list.slice(0, SHORT_LINES_MAX)) {
+      const unit = item.kind === "part" ? uomText(item.uom, uoms) : String(item.uom ?? "");
+      const tail = unit ? ` ${unit}` : "";
+      lines.push([[item.code, item.name].filter(Boolean).join(" "), `ต้องใช้ ${fmtAmount(item.need)}${tail} · มีให้งานนี้ ${fmtAmount(item.available)}${tail} · ขาด ${fmtAmount(item.short)}${tail}`]);
+    }
+    if (list.length > SHORT_LINES_MAX) lines.push(["", `และอีก ${list.length - SHORT_LINES_MAX} รายการ`]);
+    return lines;
   }
   // เฟส 2: ลำดับที่รอทำ (ตำแหน่งในบรรดางานที่ยังไม่เริ่ม · เลขเดียวกับประวัติการแก้) ของงานในแผนกที่มีคิว · งานที่เริ่มแล้วไม่มีเลข
   //   แผนที่จัดไว้ (งานด่วน / ล็อก / เริ่มได้ไม่ก่อน) แสดงเป็นบรรทัดเฉพาะผู้อ่าน (ผู้แก้เห็นค่าในปุ่มของตัวเอง)
@@ -642,7 +680,7 @@
   const capText = (code) => (nodeData ?? root.MNP_GANTT_DATA)?.capacityErrorText?.(code) ?? messageOf(code);
 
   // แผนกที่บัญชีนี้ตั้งค่ากลุ่มเครื่องได้: ฐานข้อมูลบอก (app_gantt_capacity().rights.depts) และกติกาฝั่งหน้าเว็บต้องตรงกัน
-  //   (canEditMachines: ผู้จัดการแผนกของแผนกนั้น หรือผู้จัดการโรงงาน / ผู้ช่วย / admin · ฝ่ายวางแผนไม่ได้แม้ฐานข้อมูลเก่ายังให้)
+  //   (canEditMachines: ผู้จัดการแผนกของแผนกนั้น หรือผู้จัดการโรงงาน / ผู้ช่วย / ผู้จัดการทั่วไป / admin · ฝ่ายวางแผนไม่ได้แม้ฐานข้อมูลเก่ายังให้)
   function capacityRights(capData, user, helpers) {
     if (!capData?.rights || !user || typeof helpers?.canEditMachines !== "function") return { depts: [] };
     const granted = arrayOf(capData.rights.depts);
@@ -1006,13 +1044,16 @@
     const more = history.more ? `<button type="button" class="btn rf-btn secondary gantt-hist-next" data-gantt-go="${esc(urlFor({ gn: String(Math.min(HISTORY_MAX, filters.shown + HISTORY_PAGE)) }))}">แสดงเพิ่ม (${history.total - history.entries.length})</button>` : "";
     return `<ol class="gantt-history" aria-label="ประวัติการแก้แผน ล่าสุดก่อน">${history.entries.map(item).join("")}</ol>${more}`;
   }
-  const stateClass = (row) => `is-${row.state}${row.source === "fallback" ? " is-fallback" : ""}${row.hold ? " is-hold" : ""}`;
+  const stateClass = (row) => `is-${row.state}${row.source === "fallback" ? " is-fallback" : ""}${row.hold ? " is-hold" : ""}${row.short?.length ? " is-short" : ""}`;
   const barItem = (row, geometry, model, labels, kind) => {
     const fill = row.progress > 0 && row.state !== "todo" && kind !== "order" ? `<span class="gantt-fill" style="width:${Math.round(Math.min(1, row.progress) * 100)}%"></span>` : "";
-    const name = kind === "order" ? `${model.orderById.get(row.orderId)?.no ?? ""} ทั้งใบ ${fmtShort(row.start)} ถึง ${fmtShort(row.finish)}` : barName(row, model, labels);
-    const title = kind === "order" ? `${rowTitle({ ...row, kind: "stage", stages: [row.stages[0]] }, model, labels)} · ${fmtDate(row.start)} – ${fmtDate(row.finish)}` : barTitle(row, model, labels);
+    // เฟส 4 M1: งานที่วัตถุดิบไม่พอ = เครื่องหมายบนแท่ง + คำต่อท้ายชื่อที่อ่านออกเสียง / title (สีแท่งยังเป็นสถานะเดิม)
+    const short = kind !== "order" && row.short?.length ? SHORT_LABEL : "";
+    const name = kind === "order" ? `${model.orderById.get(row.orderId)?.no ?? ""} ทั้งใบ ${fmtShort(row.start)} ถึง ${fmtShort(row.finish)}` : `${barName(row, model, labels)}${short ? ` ${short}` : ""}`;
+    const title = kind === "order" ? `${rowTitle({ ...row, kind: "stage", stages: [row.stages[0]] }, model, labels)} · ${fmtDate(row.start)} – ${fmtDate(row.finish)}` : `${barTitle(row, model, labels)}${short ? ` · ${short}` : ""}`;
     const dataAttrs = kind === "order" ? `data-gantt-bar="order" data-id="${esc(row.orderId)}"` : kind === "agg" ? `data-gantt-bar="agg" data-id="${esc(row.orderId)}" data-dept="${esc(row.dept)}"` : `data-gantt-bar="stage" data-id="${esc(row.id)}"`;
-    return `<span class="gantt-bar-wrap" style="left:${px(geometry.left)};width:${px(geometry.width)}"><button type="button" class="gantt-bar ${kind === "order" ? `is-span ${stateClass({ ...row, source: "standard", hold: false })}` : stateClass(row)}" ${dataAttrs} aria-expanded="false" aria-haspopup="dialog" aria-label="${esc(name)}" title="${esc(title)}">${fill}</button></span>`;
+    const mark = short ? `<span class="gantt-short" aria-hidden="true">!</span>` : "";
+    return `<span class="gantt-bar-wrap" style="left:${px(geometry.left)};width:${px(geometry.width)}"><button type="button" class="gantt-bar ${kind === "order" ? `is-span ${stateClass({ ...row, source: "standard", hold: false, short: null })}` : stateClass(row)}" ${dataAttrs} aria-expanded="false" aria-haspopup="dialog" aria-label="${esc(name)}" title="${esc(title)}">${fill}${mark}</button></span>`;
   };
   function trackHtml(row, layout, model, labels) {
     const { range, dayPx } = layout;
@@ -1111,7 +1152,10 @@
     if (history) return `<div class="gantt-toolbar">${views}${search}${deptSelect}</div>`;
     if (capacity) return `<div class="gantt-toolbar">${views}${deptSelect}${options.capEdit ? `<button type="button" class="btn rf-btn secondary gantt-cap-open" data-gantt-cap-open aria-haspopup="dialog">${icon("settings")}ตั้งค่ากลุ่มเครื่อง</button>` : ""}</div>`;
     const chips = group("สถานะ", STATES.map((id) => `<button type="button" class="filter gantt-chip is-${id}${filters.states.has(id) ? " active" : ""}" aria-pressed="${filters.states.has(id)}" data-gantt-go="${esc(urlFor({ st: toggleStateParam(filters.states, id) }))}"><i class="gantt-dot" aria-hidden="true"></i>${esc(STATE_LABEL[id])} <span class="gantt-count">${counts[id]}</span></button>`));
-    return `<div class="gantt-toolbar">${views}${zooms}<button type="button" class="btn rf-btn secondary" data-gantt-today title="เลื่อนไปที่วันนี้">วันนี้</button>${search}${deptSelect}${chips}</div>`;
+    // เฟส 4 M1: ชิปวัตถุดิบไม่พอ (มีงานที่ขาด หรือกรองอยู่) · กด = แสดงเฉพาะงานเหล่านั้น / กลับมาทุกงาน
+    const shortCount = Number(counts.short) || 0;
+    const shortChip = shortCount > 0 || filters.short ? `<button type="button" class="filter gantt-chip is-short${filters.short ? " active" : ""}" aria-pressed="${filters.short ? "true" : "false"}" data-gantt-go="${esc(urlFor({ gs: filters.short ? null : "1" }))}" title="${esc(SHORT_HELP)}"><span class="gantt-short-dot" aria-hidden="true">!</span>${esc(SHORT_LABEL)} <span class="gantt-count">${shortCount}</span></button>` : "";
+    return `<div class="gantt-toolbar">${views}${zooms}<button type="button" class="btn rf-btn secondary" data-gantt-today title="เลื่อนไปที่วันนี้">วันนี้</button>${search}${deptSelect}${chips}${shortChip}</div>`;
   }
 
   // ---------- สถานะของหน้า (อยู่ได้ข้ามการวาดใหม่ของเส้นทางเดียวกัน) ----------
@@ -1129,6 +1173,9 @@
     try {
       if (typeof renderRoute !== "function" || routeKeyNow() !== key) return;
       if (typeof document !== "undefined" && document.querySelector?.("[data-gantt-ui] [data-popup]:not([hidden])")) return; // กำลังดูรายละเอียดอยู่ ไม่วาดทับ
+      // เฟส 4 M1: หน้าฝ่ายขายก็มาถึงที่นี่ (orderForecast) · ฟอร์มที่พิมพ์ค้างหรือ dialog ที่เปิดอยู่ไม่ถูกวาดทับ (กติกาเดียวกับ repaint ของ factory-kit) วันคาดการณ์ใหม่แสดงเมื่อหน้าวาดครั้งถัดไป
+      if (root.MNP_BOM?.isEditing?.()) return;
+      if (typeof document !== "undefined" && document.querySelector?.("dialog[open]")) return;
       renderRoute();
     } catch { /* ออกจากหน้าแล้ว */ }
   }
@@ -1193,6 +1240,131 @@
   }
   const toast = (message, kind) => { try { if (typeof showToast === "function") showToast(message, kind); } catch { /* ไม่มีที่แสดง */ } };
 
+  // ---------- เฟส 4 M1: แหล่งของวัตถุดิบ (คำเตือนวัตถุดิบไม่พอ · ไม่เลื่อนวัน) ----------
+  // ชิ้นส่วนซื้อ: ความต้องการ = engine.partNeeds (งาน ST kind PURCHASED: qtyPlanned − qtyDone) · ของในมือ = data.stock[].qty ของ BOM (ไม่นับใบสั่งซื้อ)
+  //   ไม่มีรายการสต็อกเลย (อ่านไม่ได้ / ยังไม่มีข้อมูล) = ไม่มีแหล่งนี้
+  function partSource(result, data) {
+    const stock = arrayOf(data?.stock);
+    if (!stock.length) return null;
+    return { kind: "part", onHand: stock.map((row) => ({ code: String(row?.itemCode ?? ""), qty: num(row?.qty) })), needs: engine().partNeeds(result) };
+  }
+  // สารเคมีของงาน RB (rf = ข้อมูลของ RubberFlow ที่โหลดแล้ว { data, remote } · rfRules = modules/rubberflow-rules.js) · ไม่มีข้อมูล / ไม่มีล็อต = ไม่มีแหล่งนี้
+  //   ของในมือ = ล็อตที่ไม่กักกัน ไม่หมดอายุ ของคลัง ST + คลัง RB − ที่ใบเบิกกำลังชั่งจองไว้ (กติกาเดียวกับ chemicalNeeds · ไม่นับใบสั่งซื้อ)
+  //   ความต้องการต่องาน = ส่วนที่ยังไม่ได้เบิกของ WO ที่ผูกงานนั้น (chemicalNeeds ของ WO เดียว: ชั่ง / เบิกแล้วไม่นับซ้ำ)
+  //     งานที่ยังไม่มี WO = WO ชั่วคราวจากสูตรที่อนุมัติของสูตรยางบนเส้นยาง × helpers.rbJobKg เผื่อ 5% (เหมือนหน้าเคมีของใบร่าง) · คำนวณไม่ได้ = ไม่นับ
+  //     งานที่ผูก WO ที่หาไม่พบ = ไม่เดา · WO อื่นที่ยังเปิดและไม่ผูกงานในตาราง = ความต้องการที่ได้ของก่อน (materialShortages)
+  function chemicalSource({ result, data, helpers, rf, rfRules, now }) {
+    const rfData = rf?.data;
+    if (!rfData || typeof rfRules?.chemicalNeeds !== "function" || !arrayOf(rfData.materialLots).length) return null;
+    const remote = rf.remote !== false;
+    const lotKg = typeof rfRules.lotKg === "function" ? rfRules.lotKg : (lot, store) => num(store === "RB" ? lot?.rbKg : lot?.qtyKg);
+    const onHand = new Map();
+    const add = (code, kg) => { if (code) onHand.set(code, (onHand.get(code) ?? 0) + kg); };
+    for (const lot of arrayOf(rfData.materialLots)) add(String(lot?.materialCode ?? ""), lot?.status !== "hold" && lot?.expiry > now ? lotKg(lot, "ST") + lotKg(lot, "RB") : 0);
+    for (const requisition of arrayOf(rfData.requisitions)) {
+      if (requisition?.status !== "weighing") continue;
+      for (const line of arrayOf(requisition.lines)) if (!remote || line?.actualKg === null || line?.actualKg === undefined) add(String(line?.materialCode ?? ""), -num(line?.targetKg));
+    }
+    const names = new Map(arrayOf(rfData.materials).map((row) => [String(row?.code ?? ""), String(row?.name ?? "")]));
+    const recipes = arrayOf(rfData.recipes);
+    const requisitionsOf = new Map();
+    for (const requisition of arrayOf(rfData.requisitions)) {
+      const key = String(requisition?.orderId ?? "");
+      if (!requisitionsOf.has(key)) requisitionsOf.set(key, []);
+      requisitionsOf.get(key).push(requisition);
+    }
+    const needsOf = (wo, jobId) => {
+      try {
+        const out = rfRules.chemicalNeeds({ orders: [wo], recipes, requisitions: requisitionsOf.get(String(wo.id)) ?? [], materialLots: [], purchaseOrders: [], materials: [] }, [wo.id], now, { remote });
+        return arrayOf(out?.rows).map((row) => ({ jobId, code: String(row.materialCode ?? ""), name: names.get(String(row.materialCode ?? "")) ?? "", uom: "kg", qty: num(row.needKg) }));
+      } catch { return []; }
+    };
+    const wos = arrayOf(rfData.orders);
+    const jobsById = new Map(arrayOf(data?.jobs).map((job) => [String(job?.id), job]));
+    const itemsByCode = new Map(arrayOf(data?.items).map((item) => [item?.code, item]));
+    const compounds = new Map(arrayOf(data?.compounds).map((row) => [row?.code, row]));
+    const needs = [];
+    const used = new Set();
+    for (const stage of arrayOf(result?.stages)) {
+      if (!stage || stage.synthetic || stage.done || stage.dept !== "RB") continue;
+      const job = jobsById.get(String(stage.jobId));
+      if (!job) continue;
+      const woId = job.externalRef?.woId;
+      if (woId) {
+        const wo = wos.find((row) => row?.id === woId && row?.sourceJobId === job.id);
+        if (wo) { used.add(wo.id); needs.push(...needsOf(wo, stage.jobId)); }
+        continue;
+      }
+      const item = itemsByCode.get(job.itemCode);
+      const compound = item?.rubber?.compound ? compounds.get(item.rubber.compound) : null;
+      const recipe = compound?.recipeId && typeof rfRules.currentRecipe === "function" ? rfRules.currentRecipe(recipes, compound.recipeId) : null;
+      const qty = Math.max(0, num(job.qtyPlanned) - num(job.qtyDone));
+      if (!recipe || recipe.status !== "approved" || !(qty > 0) || typeof helpers?.rbJobKg !== "function") continue;
+      let kg = 0;
+      // rbJobKg คิดจากจำนวนที่ยังเหลือ (qtyPlanned − qtyDone) เอง
+      try { kg = num(helpers.rbJobKg(job, item, { scrapPct: 5, bom: helpers.approvedBomOf?.(data, item.code) ?? null })); } catch { kg = 0; }
+      if (kg > 0) needs.push(...needsOf({ id: `GANTT:${job.id}`, status: "planned", recipeId: recipe.id, recipeRevision: recipe.revision, targetQty: qty, targetKg: kg, uom: job.uom }, stage.jobId));
+    }
+    const open = Array.isArray(rfRules.OPEN_ORDER) ? rfRules.OPEN_ORDER : ["planned", "released", "in_progress", "on_hold"];
+    for (const wo of wos) if (wo && !used.has(wo.id) && open.includes(wo.status)) needs.push(...needsOf(wo, null));
+    return { kind: "chemical", onHand: [...onHand].map(([code, qty]) => ({ code, qty })), needs };
+  }
+  // แหล่งทั้งหมดของหน้า → { [stage.id]: [...] } (engine.materialShortages) · แหล่งที่ไม่มีข้อมูลถูกข้าม
+  function shortageSources({ result, data, helpers = null, rf = null, rfRules = null, now = Date.now() }) {
+    return [partSource(result, data), chemicalSource({ result, data, helpers, rf, rfRules, now })].filter(Boolean);
+  }
+  // ข้อมูลของ RubberFlow สำหรับเคมี: ผ่าน ctx.rubberflow() ของ BOM (ผู้ที่ใช้ RubberFlow ได้เท่านั้น) หรือโมดูล RubberFlow เอง · ยังไม่โหลด = สั่งโหลดครั้งเดียวแล้ววาดใหม่
+  //   wanted = มีงาน RB ที่ยังไม่เสร็จ · ไม่มีสิทธิ์ / โหลดไม่สำเร็จ = null (ไม่มีเครื่องหมายเคมี)
+  let rfWaking = false;
+  function rubberflowInputs(ctx, routeKey, wanted) {
+    if (!wanted) return null;
+    let rf = null;
+    try { rf = typeof ctx?.rubberflow === "function" ? ctx.rubberflow() : root.MNP_RUBBERFLOW ?? null; } catch { rf = null; }
+    const store = rf?.store;
+    if (!store || typeof store.data !== "function") return null;
+    try {
+      const remote = Boolean(store.isRemote?.());
+      if (remote && store.status?.() !== "ready") {
+        if (store.status?.() === "idle" && !rfWaking && typeof store.ensureLoaded === "function") {
+          rfWaking = true;
+          const done = () => { rfWaking = false; repaintIfStill(routeKey); };
+          Promise.resolve(store.ensureLoaded()).then(done, done);
+        }
+        return null;
+      }
+      return { data: store.data(), remote };
+    } catch { return null; }
+  }
+
+  // ---------- เฟส 4 M1: วันเสร็จคาดการณ์ของใบ (หน้าฝ่ายขาย) ----------
+  // orderForecast(ctx) = Map(order.id → { finish, late, daysLate }) จากเครื่องคำนวณตัวเดียวกับหน้าแผนผลิต (คิว / กลุ่มเครื่อง / นาทีต่อ kg จาก RPC ที่ฝ่ายขายอ่านได้ตั้งแต่ 20270127010000)
+  //   ฐานข้อมูลยังไม่ให้ฝ่ายขายอ่าน (BOM_FORBIDDEN) หรือยังโหลดไม่เสร็จ = ลำดับตามกำหนดส่งแบบเฟส 1 (ยังคาดการณ์ได้ แต่อาจต่างจากที่ฝ่ายวางแผนเห็น)
+  //   ไม่อ่านสูตร / เวลามาตรฐาน / ต้นทุน (ฝ่ายขายไม่มีสิทธิ์) · ใบที่ไม่อยู่ในตาราง (ร่าง ยกเลิก ปิดแล้ว) ไม่มีค่า · จำผลไว้จนข้อมูลเปลี่ยนหรือผ่านไป 1 นาที
+  const forecastMemo = { key: null, value: new Map() };
+  function orderForecast(ctx) {
+    const data = ctx?.data ?? {};
+    const rules = ctx?.rules ?? root.MNP_BOM_RULES ?? {};
+    const now = Number.isFinite(ctx?.now) ? ctx.now : Date.now();
+    const routeKey = routeKeyNow();
+    const holidays = holidaysNow(routeKey);
+    const planInfo = planInputs(routeKey);
+    const capInfo = capacityInputs(routeKey);
+    const minute = Math.floor(now / 60000);
+    const key = [data, planInfo.data, planInfo.rates, capInfo.data, holidays.size, minute];
+    if (forecastMemo.key && forecastMemo.key.every((value, index) => value === key[index])) return forecastMemo.value;
+    const out = new Map();
+    try {
+      const planInput = planInfo.data ? { plans: planInfo.data.plans, queues: planInfo.data.queues } : null;
+      const result = engine().buildSchedule(engineInput({ data, rules, now, holidays, plan: planInput, rbRates: planInfo.rates, capacity: capInfo.data }));
+      for (const row of arrayOf(result?.orders)) {
+        if (Number.isFinite(row?.finish)) out.set(row.id, { finish: row.finish, late: row.late === true, daysLate: Math.max(0, num(row.daysLate)) });
+      }
+    } catch { /* ข้อมูลไม่ครบ: ไม่มีวันคาดการณ์ */ }
+    forecastMemo.key = key;
+    forecastMemo.value = out;
+    return out;
+  }
+
   // ---------- หน้า ----------
   // ctx = { data, rules, now, params, ui?, pageUrl, user?, helpers? } · options = { dept?, pageUrl? } · คืน { html, bind(node) }
   // user / helpers (ctx ของ BOM) ใช้ตัดสินว่าแสดงปุ่มแก้หรือไม่ · ไม่มี = อ่านอย่างเดียว
@@ -1223,7 +1395,15 @@
       try { root.MNP_GANTT_DATA.loadPlan({ force: true }).then(() => repaintIfStill(routeKey), () => {}); } catch { /* ไม่มีที่โหลด */ }
     }
     const labels = { dept: rules.DEPT_LABEL ?? {} };
-    const model = buildModel({ result, items: data.items, labels, filters });
+    // เฟส 4 M1: วัตถุดิบไม่พอ (มุมมองตามแผนก / ตามใบ) · เคมีต้องมีข้อมูล RubberFlow ที่บัญชีนี้อ่านได้
+    let shortages = null;
+    if (filters.view === "dept" || filters.view === "order") {
+      try {
+        const rf = rubberflowInputs(ctx, routeKey, result.stages.some((stage) => stage.dept === "RB" && !stage.done && !stage.synthetic));
+        shortages = engine().materialShortages(result, shortageSources({ result, data, helpers, rf, rfRules: root.MNP_RUBBERFLOW_RULES ?? null, now }));
+      } catch { shortages = null; }
+    }
+    const model = buildModel({ result, items: data.items, labels, filters, shortages });
     const urlFor = (over = {}) => pageUrl({ ...filters.raw, ...over });
     // ผู้แก้: เฉพาะมุมมองตามแผนก · queue(dept) คำนวณครั้งเดียวต่อแผนกต่อการวาด
     const queues = new Map();
@@ -1239,7 +1419,7 @@
     const note = planInfo.status === "error" ? `<p class="gantt-note" role="status">โหลดลำดับคิวที่จัดไว้ไม่สำเร็จ แสดงลำดับตามกำหนดส่งเข้าคลังแทน</p>` : "";
 
     const capRights = capacityRights(capData, ctx.user ?? null, helpers);
-    const toolbar = toolbarHtml(filters, model.counts, urlFor, labels, { history: Boolean(planInfo.data), capacity: Boolean(capData), capEdit: capRights.depts.length > 0 });
+    const toolbar = toolbarHtml(filters, { ...model.counts, short: model.shortCount }, urlFor, labels, { history: Boolean(planInfo.data), capacity: Boolean(capData), capEdit: capRights.depts.length > 0 });
     // เฟส 3: มุมมองกำลังการผลิต (ทุกคนที่อ่านแผนได้) · ตั้งค่าเฉพาะผู้มีสิทธิ์ (host ของหน้าต่างตั้งค่า)
     if (filters.view === "capacity") {
       const capModel = capData ? capacityModel({ result, input, filters }) : null;
@@ -1799,6 +1979,7 @@
     aggregateStages, buildModel, defaultOpen, rowLabel, rowLabelParts, rowTitle, popupModel, popupHtml, engineInput, rowsHtml, render, ppPage, rubberflowPage,
     HISTORY_PAGE, HISTORY_MAX, editRights, queueOf, groupRange, moveOrder, lockViolation, moveState, proposePlan, buildProposal, proposalText, changeText, historyModel,
     marksHtml, movesHtml, editPanelHtml, confirmHtml, historyHtml, toolbarHtml, catchUpStores,
+    SHORT_LABEL, SHORT_HELP, shortLines, partSource, chemicalSource, shortageSources, orderForecast,
     CAP_WEEKS, LOAD_HELP, NO_OVERLOAD_TEXT, laneText, laneSections, moveTargets, impactText, capacityRights, groupsOfDept, bottleneckOf, capacityModel, capacityTone, bottleneckText,
     capCellView, capacityBodyHtml, deptItemCodes, applyCapacityChange, capacityChangeProblem, capacityChangeTitle, capSettingsHtml, capItemsHtml, bindCapacity, capacitySettings,
   };

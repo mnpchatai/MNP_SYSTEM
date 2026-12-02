@@ -15,6 +15,11 @@
 //   OT ของกลุ่ม (capacity.overtime) เพิ่มเวลาทำงานให้ทุกเครื่องในกลุ่ม (ดู modules/working-time.js) · ลำดับความสำคัญยังเป็นคิวของแผนก (queues / ทางสำรอง) เหมือนเฟส 2
 //   แผนกที่ไม่มีกลุ่มที่เปิดใช้ (หรือ capacity เป็น null) = ช่องทางเสมือน "ทั้งแผนก" 1 เครื่อง ไม่มี OT = ผลเท่าเฟส 2 ทุกประการ (มีเทสต์เทียบ)
 //   capacityLoad(result, input) = ภาระเทียบกำลังการผลิตต่อช่องทางต่อสัปดาห์ + คอขวด (มุมมอง "กำลังการผลิต")
+// เฟส 4 M1 (กติกาเจ้าของ 2026-12-02): วัตถุดิบไม่พอเป็นคำเตือนเท่านั้น ไม่เลื่อนวัน · materialShortages(result, sources) จัดสรรของในมือ (ไม่นับของที่สั่งไว้)
+//   ให้งานตามเวลาเริ่มตามแผนทุกงานที่ใช้รหัสเดียวกัน แล้วบอกงานที่ยังไม่เริ่มที่ได้ไม่ครบ · ข้อมูลที่ใช้:
+//   ชิ้นส่วนซื้อ = partNeeds(result) (งาน ST kind PURCHASED: qtyPlanned − qtyDone) เทียบ data.stock[].qty ของ BOM
+//   สารเคมีของงาน RB = ความต้องการที่เหลือของ WO (chemicalNeeds ของ rubberflow-rules: ชั่งแล้วไม่นับ) เทียบล็อตที่ไม่พัก / ไม่หมดอายุของคลัง ST + RB
+//     หักที่ใบเบิกกำลังชั่งจองไว้ (หน้าแผนผลิตเป็นผู้สร้างแหล่งนี้ · ไม่มีสิทธิ์อ่าน / ไม่มีข้อมูล = ไม่มีเครื่องหมายของแหล่งนั้น)
 // โหลดหลัง modules/working-time.js และ modules/cost-rules.js · เทสต์ด้วย node --test (scripts/tests/production-schedule.test.mjs)
 (function (root) {
   const isNode = typeof module !== "undefined" && module.exports;
@@ -736,6 +741,76 @@
     return out.sort((a, b) => b.daysLater - a.daysLater || Number(b.becomesLate) - Number(a.becomesLate) || compareText(String(a.orderId), String(b.orderId)));
   }
 
+  // ---------- เฟส 4 M1: วัตถุดิบไม่พอ (เตือนอย่างเดียว ไม่เลื่อนวัน) ----------
+  const round3 = (value) => Math.round(value * 1000) / 1000;
+  // งานที่ยังไม่เริ่ม (เป้าหมายของเครื่องหมาย): งานจริง ไม่เสร็จ สถานะ queued ไม่มีเวลาเริ่มจริง ไม่มียอดดี / เสีย
+  //   งานที่พัก (hold) ไม่ทำเครื่องหมาย (ไม่อยู่ในคิว ยังไม่รู้ว่าจะทำเมื่อไร) แต่ความต้องการของมันยังนับตามเวลาที่วาด (ไม่ตัดของให้ใคร)
+  const notStartedStage = (stage) => !stage.synthetic && !stage.done && stage.status === "queued" && stage.actualStart === null
+    && numOf(stage.qtyDone) === 0 && numOf(stage.qtyReject) === 0;
+  // งานที่ลงมือแล้ว (เวลาเริ่มจริง ยอดดี / เสีย หรือสถานะอื่นนอกจากรอคิว / พัก) = รับของก่อนงานที่ยังไม่เริ่มทุกงาน · งานที่พักโดยยังไม่ลงมือ = ตามเวลาที่วาดเหมือนงานที่ยังไม่เริ่ม
+  const startedStage = (stage) => stage.actualStart !== null || numOf(stage.qtyDone) > 0 || numOf(stage.qtyReject) > 0
+    || !["queued", "hold"].includes(stage.status);
+  // ความต้องการชิ้นส่วนซื้อ (ST · kind PURCHASED) ของทุกงานที่ยังไม่เสร็จในตาราง: เหลือ = qtyPlanned − qtyDone (กติกาเดียวกับ partLeft ของ bom-rules:
+  //   qtyDone ของงาน ST = ยอดที่เบิกจ่ายไปแล้ว ซึ่งตัดออกจากสต็อกแล้ว จึงไม่นับซ้ำ) · ใบในตาราง = ใบที่ปล่อยผลิต / กำลังผลิต (เท่า PART_OPEN_ORDER)
+  function partNeeds(result) {
+    return arrayOf(result?.stages)
+      .filter((stage) => stage && !stage.synthetic && !stage.done && stage.dept === "ST" && stage.kind === "PURCHASED" && stage.itemCode)
+      .map((stage) => ({ jobId: stage.jobId, code: stage.itemCode, name: stage.name, uom: stage.uom, qty: Math.max(0, numOf(stage.qtyPlanned) - numOf(stage.qtyDone)) }))
+      .filter((need) => need.qty > 0);
+  }
+  // จัดสรรของที่มีอยู่ให้งานตามเวลาเริ่มตามแผน แล้วบอกงานที่ยังไม่เริ่มที่ได้ไม่ครบ
+  //   sources = [{ kind ("part" | "chemical" | ...), onHand: [{code, qty}] | null, needs: [{jobId, code, name, uom, qty}] }]
+  //     onHand = ของในมือตอนนี้ (ไม่นับของที่สั่งซื้อไว้ / ยังไม่รับ) · null หรือ [] = ไม่มีข้อมูล (อ่านไม่ได้ / ยังโหลดไม่เสร็จ) → แหล่งนั้นไม่ทำเครื่องหมายเลย
+  //       มีรายการแต่ไม่มีรหัสนั้น = 0 (เหมือน partNeeds / chemicalNeeds) · needs = ที่ยังต้องใช้ (ส่วนที่เบิก / ชั่งไปแล้วต้องหักออกก่อนส่งมา)
+  //   ลำดับรับของต่อ (kind, code): ความต้องการที่ไม่มีงานในตาราง (เช่น WO ที่ไม่ผูกงาน) ก่อน → งานที่ลงมือแล้ว → งานที่ยังไม่ลงมือ (รอคิวหรือพัก) ตาม plannedStart แล้ว id
+  //     (งานที่เริ่มเร็วกว่าได้ของก่อน · ความต้องการหลายบรรทัดของงานเดียวรหัสเดียวรวมกัน)
+  //   คืน { [stage.id]: [{kind, code, name, uom, need, available, short}] } เฉพาะงานที่ยังไม่เริ่มที่ short > 0 · available = ที่เหลือให้งานนี้หลังงานก่อนหน้า (ไม่ติดลบ)
+  //   ปัด 3 ตำแหน่ง · ไม่เลื่อนวันของงานใด
+  function materialShortages(result, sources) {
+    const stageById = new Map(arrayOf(result?.stages).filter((stage) => stage && !stage.synthetic).map((stage) => [String(stage.jobId ?? stage.id), stage]));
+    const out = {};
+    for (const source of arrayOf(sources)) {
+      const onHandRows = arrayOf(source?.onHand);
+      if (!onHandRows.length) continue;
+      const kind = String(source?.kind ?? "");
+      const left = new Map();
+      for (const row of onHandRows) {
+        const code = String(row?.code ?? "");
+        if (code) left.set(code, (left.get(code) ?? 0) + Math.max(0, numOf(row?.qty)));
+      }
+      // รวมต่อ (code, jobId)
+      const byCode = new Map();
+      for (const need of arrayOf(source?.needs)) {
+        const code = String(need?.code ?? "");
+        const qty = numOf(need?.qty);
+        if (!code || !(qty > 0)) continue;
+        const jobId = need?.jobId === null || need?.jobId === undefined ? "" : String(need.jobId);
+        if (!byCode.has(code)) byCode.set(code, new Map());
+        const rows = byCode.get(code);
+        const key = jobId || `__unlinked:${rows.size}`;
+        const prev = rows.get(key);
+        if (prev) prev.qty += qty;
+        else rows.set(key, { jobId, code, name: String(need?.name ?? ""), uom: String(need?.uom ?? ""), qty, stage: jobId ? stageById.get(jobId) ?? null : null });
+      }
+      for (const [code, rows] of byCode) {
+        const tier = (row) => (!row.stage ? 0 : startedStage(row.stage) ? 1 : 2);
+        const ordered = [...rows.values()].sort((a, b) => tier(a) - tier(b)
+          || nullsLast(Number.isFinite(a.stage?.plannedStart) ? a.stage.plannedStart : null, Number.isFinite(b.stage?.plannedStart) ? b.stage.plannedStart : null)
+          || compareText(a.jobId, b.jobId));
+        let available = left.get(code) ?? 0;
+        for (const row of ordered) {
+          const short = row.qty - available;
+          if (row.stage && notStartedStage(row.stage) && round3(short) > 0) {
+            (out[row.stage.id] ??= []).push({ kind, code, name: row.name, uom: row.uom, need: round3(row.qty), available: round3(Math.max(0, available)), short: round3(short) });
+          }
+          available = Math.max(0, available - row.qty);
+        }
+      }
+    }
+    for (const list of Object.values(out)) list.sort((a, b) => compareText(a.kind, b.kind) || compareText(a.code, b.code));
+    return out;
+  }
+
   // ---------- เฟส 3: ภาระเทียบกำลังการผลิต (มุมมอง "กำลังการผลิต") ----------
   const WEEK_MS = 7 * DAY_MS;
   const BOTTLENECK_WEEKS = 4; // คอขวด = 4 สัปดาห์นับจากสัปดาห์นี้
@@ -871,6 +946,7 @@
   const api = {
     QUEUE_DEPTS, PREDECESSORS, FIXED_STAGE_DAYS, RUBBER_REST_DAYS, FALLBACK_DAYS, STAGE_DEPTS,
     endOfBangkokDay, jobHours, actualsOf, stageState, buildSchedule, isJobStarted, queueOrder, compareSchedules, capacityLoad,
+    partNeeds, materialShortages,
   };
   if (isNode) module.exports = api;
   else root.MNP_PRODUCTION_SCHEDULE = Object.freeze(api);

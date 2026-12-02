@@ -231,9 +231,11 @@ select throws_ok($$ select public.app_gantt_capacity_save('group', '{"dept":"GR"
   'nor save it');
 
 -- 4. ผู้อ่าน / ผู้ที่แก้ไม่ได้ (โหมดทดสอบ) -----------------------------------------------------------------
+-- ฝ่ายขาย (เฟส 4 M1 · 20270127010000): อ่านกำลังการผลิตเพื่อวันเสร็จคาดการณ์ ไม่มีรายการเครื่อง ไม่มีสิทธิ์แก้
 select public.app_sandbox_enter(current_setting('test.p_sbx_sa_staff')::uuid);
-select throws_ok($$ select public.app_gantt_capacity() $$, 'BOM_FORBIDDEN', 'a non-reader (SA staff) cannot read capacity');
-select throws_ok($$ select gc_t.csave('group', '{"dept":"GR","name":"ฝ่ายขาย","units":1}'::jsonb) $$, 'BOM_FORBIDDEN', 'nor save it');
+select is(public.app_gantt_capacity(), '{"groups":[],"items":[],"overtime":[],"machines":[],"rights":{"pp":false,"all":false,"depts":[]}}'::jsonb,
+  'SA staff read capacity with no machines and no right to edit');
+select throws_ok($$ select gc_t.csave('group', '{"dept":"GR","name":"ฝ่ายขาย","units":1}'::jsonb) $$, 'BOM_FORBIDDEN', 'but SA staff cannot save it');
 
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
 select is(public.app_gantt_capacity(), '{"groups":[],"items":[],"overtime":[],"machines":[],"rights":{"pp":false,"all":false,"depts":[]}}'::jsonb,
