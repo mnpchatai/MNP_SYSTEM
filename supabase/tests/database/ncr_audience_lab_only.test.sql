@@ -9,7 +9,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(31);
+select plan(33);
 
 -- 1. สิทธิ์ของฟังก์ชัน ------------------------------------------------------------------------------
 select ok(
@@ -21,6 +21,16 @@ select ok(
   (select p.prosecdef and p.proconfig = array['search_path=""']
    from pg_proc p where p.oid = 'private.ncr_audience(uuid, text)'::regprocedure),
   'ncr_audience stays security definer with an empty search_path'
+);
+select ok(
+  not has_function_privilege('anon', 'private.employee_supervisors(uuid)', 'execute')
+    and not has_function_privilege('authenticated', 'private.employee_supervisors(uuid)', 'execute'),
+  'employee_supervisors stays non-executable by anon and signed-in users'
+);
+select ok(
+  (select p.prosecdef and p.proconfig = array['search_path=""']
+   from pg_proc p where p.oid = 'private.employee_supervisors(uuid)'::regprocedure),
+  'employee_supervisors stays security definer with an empty search_path'
 );
 
 -- 2. ผู้ใช้ทดสอบ ------------------------------------------------------------------------------------
