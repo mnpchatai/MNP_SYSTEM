@@ -86,47 +86,66 @@ function closePopupsOutside(event) {
 document.addEventListener("pointerdown", closePopupsOutside);
 document.addEventListener("focusin", closePopupsOutside);
 
-// แท็บที่เปิดค้างไว้ก่อน deploy จะรันโค้ดเก่าไปเรื่อยๆ จนกว่าจะรีเฟรช — ทุกครั้งที่กลับมาที่แท็บหรือเปลี่ยนหน้า
-// (เว้นช่วงอย่างน้อย 1 นาที) อ่าน ?v= ของ app.js จาก index.html ล่าสุดแบบไม่ใช้ cache ถ้าไม่ตรงกับที่รันอยู่
-// ให้ขึ้นปุ่มให้ผู้ใช้กดโหลดเอง ไม่รีโหลดอัตโนมัติ เพื่อไม่ให้ข้อมูลที่กรอกค้างไว้หาย
+// แท็บที่เปิดค้างไว้ก่อน deploy จะรันโค้ดเก่าไปเรื่อยๆ จนกว่าจะรีเฟรช — อ่าน ?v= ของ app.js จาก index.html ล่าสุดแบบไม่ใช้ cache แล้วเทียบกับที่รันอยู่
+// อัปเดตอัตโนมัติแบบปลอดภัย (ตัดสินใน modules/safe-update.js, ทดสอบใน scripts/tests/safe-update.test.mjs):
+//  - เช็กเมื่อกลับมาที่แท็บ/เปลี่ยนหน้า (เว้นอย่างน้อย 1 นาที) และเช็กเป็นระยะทุก 5 นาทีขณะแท็บมองเห็น
+//  - พบรุ่นใหม่: ขึ้นปุ่ม "มีระบบเวอร์ชันใหม่" แต่รีโหลดเงียบให้เองเฉพาะตอนผู้ใช้เปลี่ยนหน้า (หรือกลับมาหลังออกไปนาน
+//    โดยยังไม่แตะหน้าจอ) และเมื่อ "ไม่มีงานค้าง" = ไม่มีข้อความ/ไฟล์ที่ยังไม่ส่ง ไม่มีฟอร์มหรือปุ่มกำลังส่ง ไม่มีหน้าต่างยืนยันเปิดอยู่
+//  - ไม่รีโหลดตอนแท็บถูกซ่อน เพราะมือถือซ่อนแท็บตอนเปิดกล้อง/ตัวเลือกไฟล์ (รีโหลดตอนนั้นรูปที่ถ่ายจะหาย)
+//  - รีโหลดอัตโนมัติไม่เกิน 1 ครั้งต่อรุ่นต่อ session (จำใน sessionStorage กันวน) ถ้ายังได้รุ่นเดิมให้ขึ้นปุ่มแทน
+//  - กดปุ่มเองขณะมีงานค้าง: ถามยืนยันก่อน ไม่ทิ้งข้อมูลเงียบๆ
 // ยกเว้นตอนเปิดหน้าครั้งแรก: มือถือมักเปิดจาก index.html ที่ cache ไว้ (หน้าเก่า) ขณะที่ยังไม่มีข้อมูลที่กรอก
-// จึงเช็กทันทีและรีโหลดให้เองหนึ่งครั้งต่อเวอร์ชัน (จำใน sessionStorage กันวนซ้ำ) ถ้ายังไม่ตรงค่อยขึ้นปุ่ม
+// จึงเช็กทันทีและรีโหลดให้เองหนึ่งครั้งต่อเวอร์ชัน ถ้ายังไม่ตรงค่อยขึ้นปุ่ม
 // ธงเสียงแจ้งเตือนของบริษัท (sounds/notify.mp3): เจ้าของสั่งปิด 25/11/2026 เพราะเจ้านายไม่ชอบเสียงนี้
 // false = ไม่เล่นเสียงบริษัททุกกรณี (Push, รอบถามยังไม่อ่าน) และตอบ sw.js ว่าไม่เล่นเอง → แจ้งเตือนไม่ถูกทำเป็น silent
 // ระบบปฏิบัติการจึงดังด้วยเสียงปกติของอุปกรณ์ทั้งตอนเปิดแอปอยู่และตอนปิด · เปิดกลับ = เปลี่ยนเป็น true (ไฟล์เสียงและโค้ดเล่นเสียงยังอยู่ครบ)
 const COMPANY_NOTIFY_SOUND_ENABLED = false;
 const APP_VERSION = new URL(document.querySelector('script[src*="app.js"]').src).searchParams.get("v");
 const VERSION_RELOAD_KEY = "mnp-version-reload";
-let lastVersionCheck = 0;
-async function checkForNewVersion({ autoReload } = {}) {
-  if (document.hidden || Date.now() - lastVersionCheck < 60 * 1000 || document.querySelector(".update-banner")) return;
-  lastVersionCheck = Date.now();
-  try {
+let reloadingForUpdate = false; // รีโหลดเพราะอัปเดตเอง (ผู้ใช้ยืนยันแล้ว/ไม่มีงานค้าง) ไม่ต้องให้ beforeunload ถามซ้ำ
+function reloadForUpdate() {
+  reloadingForUpdate = true;
+  location.reload();
+}
+// ผู้ใช้กดปุ่มเอง: มีงานค้างหรือกำลังส่งอยู่ต้องถามก่อน (เดิมรีโหลดทันที ข้อความที่พิมพ์ค้างหาย)
+async function confirmUpdateReload() {
+  if (leaveWarningPending()) return confirmLeave();
+  if (window.MNP_SAFE_UPDATE?.isPageBusy(document)) {
+    return confirmDialog({ title: "ยังมีรายการที่กำลังทำอยู่", message: "โหลดใหม่ตอนนี้อาจทำให้สิ่งที่กำลังส่งหรือกรอกไว้หาย", confirmLabel: "โหลดใหม่เลย", cancelLabel: "รอก่อน", danger: true });
+  }
+  return true;
+}
+const safeUpdater = window.MNP_SAFE_UPDATE?.createSafeUpdater({
+  appVersion: APP_VERSION,
+  doc: document,
+  storage: window.sessionStorage,
+  reloadKey: VERSION_RELOAD_KEY,
+  isHidden: () => document.hidden,
+  hasBanner: () => Boolean(document.querySelector(".update-banner")),
+  fetchLatest: async () => {
     const html = await (await fetch("./index.html", { cache: "no-store" })).text();
-    const latest = html.match(/app\.js\?v=([\w-]+)/)?.[1];
-    if (!latest || !APP_VERSION || latest === APP_VERSION) return;
-    if (autoReload) {
-      let alreadyTried = false;
-      try {
-        alreadyTried = sessionStorage.getItem(VERSION_RELOAD_KEY) === latest;
-        sessionStorage.setItem(VERSION_RELOAD_KEY, latest);
-      } catch {
-        alreadyTried = true; // อ่าน/เขียน sessionStorage ไม่ได้ (โหมดส่วนตัว) — ไม่เสี่ยงรีโหลดวน ให้ขึ้นปุ่มแทน
-      }
-      if (!alreadyTried) return location.reload();
-    }
+    return html.match(/app\.js\?v=([\w-]+)/)?.[1] ?? null;
+  },
+  // leaveWarningPending ครอบข้อความ/ไฟล์ค้างของทุกโมดูลสำนักงาน · ส่วนที่กำลังส่ง/หน้าต่างเปิดอยู่/ช่องค้างอื่นๆ ตรวจเพิ่มใน isPageBusy
+  hasUnsavedWork: () => leaveWarningPending(),
+  reload: reloadForUpdate,
+  showBanner: () => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "update-banner";
     button.textContent = "มีระบบเวอร์ชันใหม่ · แตะเพื่อโหลด";
-    button.addEventListener("click", () => location.reload());
+    button.addEventListener("click", async () => {
+      if (await confirmUpdateReload()) reloadForUpdate();
+    });
     document.body.append(button);
-  } catch {
-    // ออฟไลน์/เครือข่ายสะดุด — รอเช็กรอบถัดไป
-  }
-}
-document.addEventListener("visibilitychange", () => checkForNewVersion());
-window.addEventListener("hashchange", () => checkForNewVersion());
+  },
+});
+const checkForNewVersion = (options) => safeUpdater?.check(options);
+document.addEventListener("visibilitychange", () => safeUpdater?.onVisibilityChange());
+window.addEventListener("hashchange", () => safeUpdater?.onHashChange());
+// แตะ/พิมพ์ = ผู้ใช้กำลังใช้หน้าอยู่ ห้ามรีโหลดเงียบตอนกลับมาจากพื้นหลัง
+["pointerdown", "keydown", "touchstart"].forEach((type) => document.addEventListener(type, () => safeUpdater?.noteInteraction(), { capture: true, passive: true }));
+window.setInterval(() => safeUpdater?.onPoll(), window.MNP_SAFE_UPDATE?.POLL_MS ?? 5 * 60 * 1000);
 
 // ลิงก์กลับของหน้ารายละเอียด: เปิดมาจากหน้าหลักหรือการแจ้งเตือนกลับไปที่นั่น นอกนั้นกลับทะเบียนของโมดูล
 // (จำหน้าก่อนหน้าก่อนตัวจัดเส้นทางวาดหน้า เพราะลงทะเบียนก่อน)
@@ -1275,7 +1294,7 @@ window.navigation?.addEventListener("navigate", (event) => {
   });
 });
 window.addEventListener("beforeunload", (event) => {
-  if (!leaveWarningPending()) return;
+  if (reloadingForUpdate || !leaveWarningPending()) return;
   event.preventDefault();
   event.returnValue = "";
 });
