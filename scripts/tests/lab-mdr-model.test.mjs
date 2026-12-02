@@ -323,3 +323,41 @@ test("F2 now has the torque chart, but its result files still need no curve", ()
   assert.equal("curveScale" in model.findPart("F2"), false, "no scaling of curve values");
   assert.equal(model.parseIni(iniText({ name: "A2004F2", rows: [], header: { MH: "34131.000", ML: "8444.000" } })).ok, true, "an F2 result file without a curve is still accepted");
 });
+
+test("start torque: the first column, always shown; numbers from the feed (text or number), a missing key is no value; AVG/SD over the rows that have one", () => {
+  const start = model.METRICS[0];
+  assert.deepEqual([start.key, start.label, start.kind, start.always], ["start_torque", "แรงบิดเริ่มต้น", "torque", true], "first, before ML");
+  assert.ok(model.METRICS.slice(1).every((metric) => !metric.always), "the other columns still hide when empty");
+  const rows = model.normalizeTests([
+    { id: 1, machine_id: "111", test_date: "2026-11-05", test_time: "08:10", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, start_torque: "775.5" },
+    { id: 2, machine_id: "112", test_date: "2026-11-05", test_time: "08:20", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, start_torque: 1224.5 },
+    { id: 3, machine_id: "113", test_date: "2026-11-05", test_time: "08:30", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, start_torque: null },
+    { id: 4, machine_id: "114", test_date: "2026-11-05", test_time: "08:40", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131 },
+    { id: 5, machine_id: "115", test_date: "2026-11-05", test_time: "08:50", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, start_torque: 0 },
+  ]);
+  assert.deepEqual(rows.map((row) => row.start_torque), [775.5, 1224.5, null, null, 0], "text becomes a number, null and a missing key stay no value, 0 is a value");
+  assert.deepEqual(rows.map((row) => model.metricValue(row, "start_torque")), [775.5, 1224.5, null, null, 0]);
+  const stats = model.groupByDate(rows)[0].groups[0].stats.start_torque;
+  assert.equal(stats.n, 3, "rows without a value are left out, not counted as zero");
+  assert.ok(Math.abs(stats.avg - 666.6666667) < 1e-6);
+  assert.ok(Math.abs(stats.sd - 619.46233) < 1e-4);
+  assert.equal(model.groupByDate(model.normalizeTests([rows[2]]))[0].groups[0].stats.start_torque.avg, null, "no value at all: no AVG");
+  assert.equal(model.hasMetric(model.groupByDate(model.normalizeTests([rows[3]])), "start_torque"), false);
+});
+
+test("start torque: F1 shows 2 decimals, F2 one decimal with thousands separators (the chart's format); SD one more decimal; ML/MH of F2 stay whole", () => {
+  const start = model.METRICS[0];
+  const mh = model.METRICS.find((metric) => metric.key === "mh");
+  assert.equal(model.formatMetric(start, 0.256, "F1"), "0.26");
+  assert.equal(model.formatMetric(start, 775.5, "F2"), "775.5");
+  assert.equal(model.formatMetric(start, 1234.56, "F2"), "1,234.6");
+  assert.equal(model.formatMetric(start, 0, "F2"), "0.0");
+  assert.equal(model.formatMetric(start, null, "F2"), "–");
+  assert.equal(model.formatStartTorque(1234.56, "F2"), "1,234.6", "the chart tooltip uses the same text as the table");
+  assert.equal(model.formatStartTorque(0.256, "F1"), "0.26");
+  assert.equal(model.formatStartTorque(undefined, "F2"), "–");
+  assert.equal(model.formatSd(start, 0.0757, "F1"), "0.076", "as ML/MH of F1");
+  assert.equal(model.formatSd(start, 12.345, "F2"), "12.35", "one decimal more than the values (F2: 2)");
+  assert.equal(model.formatMetric(mh, 34131.4, "F2"), "34,131", "ML/MH of F2 are not changed");
+  assert.equal(model.formatSd(mh, 12.345, "F2"), "12.3");
+});

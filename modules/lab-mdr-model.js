@@ -44,7 +44,10 @@
   const findPart = (key) => PARTS.find((part) => part.key === key) ?? null;
 
   // ค่าที่สรุป AVG/SD ต่อวัน (ตามที่ห้อง LAB ใช้) kind: torque = ตัวเลข, time = วินาที (แสดง m:ss)
+  // start_torque = แรงบิดที่วินาทีที่ 0 ของกราฟ (feed ส่งมาจากสมาชิกตัวแรกของ curve) ค่าเป็นหน่วยของกราฟ (PARTS.curveUnit) ไม่ใช่ของ ML/MH
+  // always = คอลัมน์แสดงเสมอ (ไม่มีค่า = "–") · fine = F2 แสดงทศนิยมหนึ่งตำแหน่งเหมือนกราฟ (ML/MH ของ F2 เป็นจำนวนเต็ม)
   const METRICS = Object.freeze([
+    Object.freeze({ key: "start_torque", label: "แรงบิดเริ่มต้น", kind: "torque", always: true, fine: true }),
     Object.freeze({ key: "ml", label: "ML", kind: "torque" }),
     Object.freeze({ key: "mh", label: "MH", kind: "torque" }),
     Object.freeze({ key: "delta", label: "MH−ML", kind: "torque" }),
@@ -416,7 +419,8 @@
 
   // ฟีดจากฐานข้อมูล → ตัวเลขเป็น number (numeric ของ Postgres อาจมาเป็นข้อความ)
   function normalizeTests(rows) {
-    const numeric = ["temperature_c", "set_minutes", "ml", "mh", "ts1_s", "ts2_s", "t50_s", "t90_s", "vc1", "vc2"];
+    // start_torque: feed รุ่นเก่า (ก่อน 20270122010000) ไม่มีคีย์นี้ = ไม่มีค่า
+    const numeric = ["temperature_c", "set_minutes", "ml", "mh", "ts1_s", "ts2_s", "t50_s", "t90_s", "vc1", "vc2", "start_torque"];
     return (Array.isArray(rows) ? rows : []).map((row) => {
       const test = { ...row, machine_id: String(row.machine_id ?? ""), test_date: String(row.test_date ?? ""), test_time: String(row.test_time ?? "").slice(0, 5) };
       for (const key of numeric) test[key] = num(row[key]);
@@ -437,14 +441,18 @@
     const digits = (partKey === "F2" ? 0 : 2) + extra;
     return value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
   }
+  // ค่าที่ fine (แรงบิดเริ่มต้น): F2 เพิ่มทศนิยมหนึ่งตำแหน่งให้เท่ากราฟ (F1 2 ตำแหน่งอยู่แล้ว)
+  const extraDigits = (metric, partKey) => (metric.fine && partKey === "F2" ? 1 : 0);
   function formatMetric(metric, value, partKey) {
-    return metric.kind === "time" ? formatClock(value) : formatTorque(value, partKey);
+    return metric.kind === "time" ? formatClock(value) : formatTorque(value, partKey, extraDigits(metric, partKey));
   }
   // SD ของเวลาเป็นวินาที (ทศนิยม 1 ตำแหน่ง) เพราะ m:ss ปัดจนเห็นแต่ 0:00–0:05
   function formatSd(metric, value, partKey) {
     if (value === null || value === undefined || !Number.isFinite(value)) return "–";
-    return metric.kind === "time" ? `${value.toFixed(1)} วิ` : formatTorque(value, partKey, 1);
+    return metric.kind === "time" ? `${value.toFixed(1)} วิ` : formatTorque(value, partKey, 1 + extraDigits(metric, partKey));
   }
+  // แรงบิดเริ่มต้นของกราฟ (ป้ายตอนชี้เส้น): รูปแบบเดียวกับคอลัมน์ในตาราง = F1 2 ตำแหน่ง · F2 1 ตำแหน่งมีจุลภาคหลักพัน
+  const formatStartTorque = (value, partKey) => formatMetric(METRICS[0], value, partKey);
 
   const THAI_MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
   // วันที่ไทยแบบย่อ (พ.ศ.) เหมือนหน้าอื่นของ LAB: 2026-11-02 → 2 พ.ย. 2569
@@ -480,7 +488,7 @@
     looksLikeCurveFile, parseCurveFile, curveDate, curvePayload, chunkCurves, newCurveTally, tallyCurveOutcomes,
     mean, sampleSd, metricValue, summarize, groupByDate, hasMetric, normalizeTests, noSwell, applyDisplayRules,
     conditionKey, conditionsOf, formatCondition,
-    formatClock, formatTorque, formatMetric, formatSd, formatDate, readRoute, routeUrl,
+    formatClock, formatTorque, formatMetric, formatSd, formatStartTorque, formatDate, readRoute, routeUrl,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_LAB_MDR = api;
