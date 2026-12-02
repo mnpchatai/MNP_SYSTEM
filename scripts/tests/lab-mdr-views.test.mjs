@@ -732,3 +732,97 @@ test("phone: styles.css keeps the phone rules inside max-width 640px and uses no
   assert.doesNotMatch(withoutMask, /#[0-9a-fA-F]{3,8}\b|rgba?\(/, "colours come from the existing tokens");
   assert.doesNotMatch(block, /\.lab-tick/, "tick labels keep the shared size (12px, never below 11px)");
 });
+
+test("start torque in the results table: a column before ML with the chart unit, F1 2 decimals, F2 1 decimal, a dash without a value, AVG/SD over the rows that have one", () => {
+  const f1 = model.normalizeTests([
+    { id: 1, machine_id: "111", test_date: "2026-11-02", test_time: "15:49", set_minutes: 30, temperature_c: 155, ml: 2.18, mh: 8.69, t90_s: 177, start_torque: 0.25 },
+    { id: 2, machine_id: "112", test_date: "2026-11-02", test_time: "16:21", set_minutes: 30, temperature_c: 155, ml: 2.18, mh: 8.57, t90_s: 166, start_torque: 0.35 },
+  ]);
+  const html = views.resultsTable("F1", model.groupByDate(f1), []);
+  const heads = [...html.matchAll(/<th scope="col"[^>]*>([^<]*)<\/th>/g)].map((match) => match[1]);
+  assert.deepEqual(heads.slice(0, 4), ["ID", "เวลา", "แรงบิดเริ่มต้น (dNm)", "ML (dNm)"], "before ML, unit in the header like the other columns");
+  assert.match(html, /<th scope="col" class="num" title="แรงบิดที่วินาทีที่ 0 ของกราฟ">แรงบิดเริ่มต้น \(dNm\)<\/th>/, "F1: the explanation is in title only, the visible text stays the accessible name");
+  assert.doesNotMatch(html, /aria-label=/, "no aria-label replaces the header name");
+  assert.doesNotMatch(visibleText(html), /วินาทีที่ 0 ของกราฟ/, "no permanent explanation text");
+  assert.match(html, /<td>15:49<\/td><td class="num">0\.25<\/td><td class="num">2\.18<\/td>/, "F1 value with 2 decimals, in front of ML");
+  assert.match(html, /<td class="num">0\.30<\/td>/, "AVG");
+  assert.match(html, /<td class="num">0\.071<\/td>/, "SD with one more decimal, as ML");
+
+  const f2 = model.applyDisplayRules(model.normalizeTests([
+    { id: 1, machine_id: "111", test_date: "2026-11-05", test_time: "08:10", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, t50_s: 61, t90_s: 261, start_torque: 775.5 },
+    { id: 2, machine_id: "112", test_date: "2026-11-05", test_time: "08:20", set_minutes: 30, temperature_c: 155, ml: 6092, mh: 6097, t50_s: 1793, t90_s: 1797, start_torque: 1224.5 },
+    { id: 3, machine_id: "113", test_date: "2026-11-05", test_time: "08:30", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, t50_s: 61, t90_s: 261, start_torque: null },
+  ]), "F2");
+  const f2Html = views.resultsTable("F2", model.groupByDate(f2), []);
+  assert.match(f2Html, /<th scope="col" class="num" title="แรงบิดที่วินาทีที่ 0 ของกราฟ กราฟแสดงแรงบิดเป็น N\.m[^"]*10 เท่าของกราฟ">แรงบิดเริ่มต้น \(N\.m\)<\/th><th scope="col" class="num">ML<\/th>/,
+    "F2: N.m in the header, the unit note reused in the title; ML/MH keep their header with no unit");
+  assert.match(f2Html, /<td class="num">775\.5<\/td><td class="num">8,444<\/td><td class="num">34,131<\/td>/, "F2: 1 decimal; ML/MH are the result-file values, unchanged");
+  assert.match(f2Html, /<td>08:20<\/td><td class="num">1,224\.5<\/td><td class="num">6,092<\/td>/, "thousands separator");
+  assert.match(f2Html, /<td>08:30<\/td><td class="num">–<\/td><td class="num">8,444<\/td>/, "a test without a curve yet: a dash");
+  assert.match(f2Html, /<td class="num">1,000\.0<\/td>/, "AVG of the two rows that have a value (not of three)");
+  assert.match(f2Html, /<td class="num">317\.49<\/td>/, "SD of those two, one decimal more");
+  assert.equal(f2[1].no_swell, true);
+  assert.equal(f2[1].start_torque, 1224.5, "a test that did not swell keeps its start torque (only t50/t90 are left out)");
+  assert.equal(count(f2Html, /title="แรงบิดที่วินาทีที่ 0 ของกราฟ/g), 1, "the explanation is on the header only");
+});
+
+test("start torque: a feed without the key (migration not applied, or no curve attached yet) hides the column like any empty column and does not break", () => {
+  const old = model.normalizeTests([
+    { id: 1, machine_id: "111", test_date: "2026-11-02", test_time: "15:49", set_minutes: 30, temperature_c: 155, ml: 2.18, mh: 8.69, t90_s: 177 },
+    { id: 2, machine_id: "112", test_date: "2026-11-02", test_time: "16:21", set_minutes: 30, temperature_c: 155, ml: 2.18, mh: 8.57, t90_s: 166 },
+  ]);
+  const html = views.resultsTable("F1", model.groupByDate(old), []);
+  assert.doesNotMatch(html, /แรงบิดเริ่มต้น/, "no value in any shown row: no column");
+  const heads = [...html.matchAll(/<th scope="col"[^>]*>([^<]*)<\/th>/g)].map((match) => match[1]);
+  assert.deepEqual(heads.slice(0, 3), ["ID", "เวลา", "ML (dNm)"], "ML is the first value column");
+  const rows = html.split("<tr").filter((row) => /<th scope="row"/.test(row));
+  assert.equal(rows.length, 4, "two tests + AVG + SD");
+  const headCells = count(html.slice(html.indexOf("<thead>"), html.indexOf("</thead>")), /<th /g);
+  assert.ok(rows.every((row) => count(row, /<t[dh][ >]/g) === headCells), "every row has one cell per header");
+  assert.doesNotMatch(html, /NaN|undefined|null/);
+});
+
+test("start torque in the picked line tooltip and the phone strip: the picked curve's first value, labelled เริ่มต้น, shown once", () => {
+  const f2Item = { id: "7", day: "2026-11-02", color: "#4ea8ff", machineId: "301", time: "08:20", t90: 261, step: 1, curve: [775.5, 700, 650, 3598.3] };
+  const f2Pick = { item: f2Item, second: 765, torque: 3598.3 };
+  const tip = views.pickTipHtml(f2Pick, "F2");
+  assert.equal(visibleText(tip).trim(), "08:20 ID 301 เวลา (นาที:วินาที) 12:45 แรงบิด 3,598.3 N.m เริ่มต้น 775.5 N.m t90 4:21", "F2: after the torque at the pointer, before t90");
+  assert.equal(count(tip, /เริ่มต้น/g), 1);
+  const f1Tip = views.pickTipHtml({ item: { ...f2Item, curve: [0.256, 1, 2, 6.789] }, second: 3, torque: 6.789 }, "F1");
+  assert.match(visibleText(f1Tip), /แรงบิด 6\.79 dNm เริ่มต้น 0\.26 dNm/, "F1: 2 decimals");
+  assert.match(visibleText(views.pickTipHtml({ item: { ...f2Item, curve: [0, 5, 6] }, second: 1, torque: 5 }, "F2")), /เริ่มต้น 0\.0 N\.m/, "a start torque of 0 is a value");
+  // a multi-day curve is sampled (step 5) but its first point is still second 0
+  assert.match(visibleText(views.pickTipHtml({ item: { ...f2Item, step: 5 }, second: 5, torque: 700 }, "F2", { multi: true })), /เริ่มต้น 775\.5 N\.m/);
+  for (const curve of [undefined, [], [null, 1, 2], ["", 1, 2], [Number.NaN, 1]]) {
+    assert.doesNotMatch(views.pickTipHtml({ item: { ...f2Item, curve }, second: 1, torque: 1 }, "F2"), /เริ่มต้น/, "no first value: no row, no dash");
+    assert.doesNotMatch(views.stripHtml({ item: { ...f2Item, curve }, second: 1, torque: 1 }, "F2"), /เริ่มต้น/);
+  }
+
+  const strip = views.stripHtml(f2Pick, "F2").split('<span class="lab-mdr-strip-line">').slice(1);
+  assert.equal(strip.length, 2, "still two lines");
+  assert.match(visibleText(strip[0]), /^ ID 301 08:20 เริ่มต้น 775\.5 N\.m $/, "line 1: ID, test time, then the start torque");
+  assert.match(strip[0], /<span class="lab-mdr-tip-row" title="แรงบิดเริ่มต้น \(วินาทีที่ 0 ของกราฟ\)">เริ่มต้น<b>775\.5<span class="lab-mdr-start-unit"> N\.m<\/span><\/b><\/span><\/span>$/, "the unit can be hidden on the narrowest phones");
+  assert.match(visibleText(strip[1]), /^ นาทีที่ \(นาที:วินาที\) 12:45 แรงบิด 3,598\.3 N\.m t90 4:21 $/, "line 2 is unchanged");
+  assert.equal(count(visibleText(views.stripHtml(f2Pick, "F2")), /เริ่มต้น/g), 1, "once (the row title is not visible text)");
+  const multi = views.stripHtml(f2Pick, "F2", { multi: true }).split('<span class="lab-mdr-strip-line">').slice(1);
+  assert.match(visibleText(multi[0]), /^ ID 301 2 พ\.ย\. 2569 · 08:20 เริ่มต้น 775\.5 N\.m $/, "several days: the date joins line 1, the text is unchanged");
+  assert.match(multi[0], /<span class="lab-tip-when">2 พ\.ย\. <span class="lab-mdr-year">2569<\/span> · 08:20<\/span>/, "the year can be hidden on narrow phones");
+  assert.equal(views.stripHtml(f2Pick, "F2").includes("lab-mdr-year"), false, "one day: no date, no year");
+  assert.match(visibleText(views.stripHtml({ item: { ...f2Item, time: "", curve: [775.5, 1] }, second: 1, torque: 1 }, "F2")), /^ ID 301 เริ่มต้น 775\.5 N\.m /, "no test time: the start torque still follows the ID");
+  // the keyboard summary strip does not get the value (no line is picked)
+  assert.doesNotMatch(views.stripCursorHtml([f2Item], 2, "F2"), /เริ่มต้น/);
+});
+
+test("start torque on the phone strip: styles.css hides the year under 380px and the unit and extra gap under 340px (by eye only)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../../styles.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const year = css.indexOf("@media (max-width: 379px) {\n  .lab-mdr-strip .lab-mdr-year {");
+  assert.ok(year > 0, "the year rule exists");
+  assert.match(css.slice(year, css.indexOf("\n}\n", year)), /\.lab-mdr-year \{ position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect\(0, 0, 0, 0\); white-space: nowrap; \}/, "hidden by eye, still read aloud");
+  const narrowStart = css.indexOf("@media (max-width: 339px)");
+  const narrow = css.slice(narrowStart, css.indexOf("\n}\n", narrowStart));
+  assert.match(narrow, /\.lab-mdr-strip-line \{ column-gap: 6px; \}/);
+  assert.match(narrow, /\.lab-mdr-strip \.lab-mdr-start-unit \{ position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect\(0, 0, 0, 0\); white-space: nowrap; \}/);
+  assert.ok(narrowStart > css.indexOf("@media (max-width: 640px) {\n  .lab-mdr-chart, .lab-mdr-trend"), "after the phone block: wins at equal specificity");
+  assert.ok(css.includes("@media (max-width: 374px) {\n  .lab-mdr .lab-step { width: 36px; }\n}"), "the 374px step rule is untouched");
+});

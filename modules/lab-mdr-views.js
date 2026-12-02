@@ -313,12 +313,20 @@
     const part = model.findPart(partKey);
     // ครั้งที่ยางไม่พองตัว: คอลัมน์ t90 คงไว้แม้ทุกครั้งไม่นับ (เห็น "–" พร้อมเหตุผล ไม่ใช่คอลัมน์หายไปเฉย ๆ)
     const noSwell = days.some((day) => day.tests.some((test) => test.no_swell));
+    // แรงบิดเริ่มต้นเหมือนคอลัมน์อื่น: ไม่มีค่าเลย (feed รุ่นเก่า / F2 ที่ยังไม่แนบกราฟ) = ไม่แสดงคอลัมน์ ส่วนแถวที่ไม่มีค่าในคอลัมน์ที่แสดงเป็น "–"
     const metrics = model.METRICS.filter((metric) => model.hasMetric(days, metric.key) || (noSwell && metric.key === "t90_s"));
     const unit = part.unit ? ` (${part.unit})` : "";
     const conditions = model.conditionsOf(days.flatMap((day) => day.tests));
     const oneCondition = conditions.length === 1;
     const showResult = days.some((day) => day.tests.some((test) => notOk(test.result)));
-    const head = `<tr><th scope="col" class="sticky">ID</th><th scope="col">เวลา</th>${metrics.map((metric) => `<th scope="col" class="num">${esc(metric.label)}${metric.kind === "time" ? " (นาที:วินาที)" : esc(unit)}</th>`).join("")}${showResult ? `<th scope="col">ผลของเครื่อง (Result)</th>` : ""}</tr>`;
+    // หัวคอลัมน์: เวลา = (นาที:วินาที) · แรงบิดเริ่มต้น = หน่วยของกราฟ (F2 เป็น N.m ต่างจาก ML/MH ที่เป็นค่าไฟล์ผล 10 เท่า) คำอธิบายอยู่ที่ title ไม่ใช่ข้อความถาวร (ข้อความหัวคอลัมน์ยังเป็นชื่อที่โปรแกรมอ่านหน้าจอใช้)
+    const headCell = (metric) => {
+      if (metric.key !== START_KEY) return `<th scope="col" class="num">${esc(metric.label)}${metric.kind === "time" ? " (นาที:วินาที)" : esc(unit)}</th>`;
+      const text = `${metric.label}${part.curveUnit ? ` (${part.curveUnit})` : ""}`;
+      const note = [START_NOTE, part.curveUnitNote].filter(Boolean).join(" ");
+      return `<th scope="col" class="num" title="${esc(note)}">${esc(text)}</th>`;
+    };
+    const head = `<tr><th scope="col" class="sticky">ID</th><th scope="col">เวลา</th>${metrics.map(headCell).join("")}${showResult ? `<th scope="col">ผลของเครื่อง (Result)</th>` : ""}</tr>`;
     const span = 2 + metrics.length + (showResult ? 1 : 0);
     const cell = (metric, test) => {
       const value = model.metricValue(test, metric.key);
@@ -353,6 +361,8 @@
   // ผลของเครื่องที่ควรเห็น: มีค่าและไม่ใช่ OK
   const notOk = (value) => value !== null && value !== undefined && String(value).trim() !== "" && String(value).trim().toUpperCase() !== "OK";
   const NO_SWELL_NOTE = "ยางไม่พองตัว: MH−ML น้อยกว่า 1% ของ ML หรือ t90 ถึงเวลาจบการทดสอบ";
+  const START_KEY = "start_torque";
+  const START_NOTE = "แรงบิดที่วินาทีที่ 0 ของกราฟ";
 
   /* ---------- ผลการอัปโหลด ---------- */
 
@@ -652,15 +662,26 @@
   // ป้ายของเส้นที่ชี้ (เส้นเดียว): วันที่ (เฉพาะกราฟหลายวัน: วันเดียวมีวันที่ที่หัวการ์ดแล้ว) · เวลาทดสอบ / ID ของเครื่อง / เวลาที่ชี้ / แรงบิด ณ วินาทีนั้นพร้อมหน่วยของกราฟ / t90 (ถ้ามี)
   // เวลาที่ชี้เป็นนาที:วินาทีนับจากเริ่มทดสอบ (ป้ายบอกหน่วยเหมือนป้าย t90) ไม่ให้อ่านปนกับเวลาทดสอบที่เป็นนาฬิกา
   // F1 = dNm 2 ตำแหน่ง · F2 = N.m 1 ตำแหน่งมีจุลภาคหลักพัน (ชื่อสูตรและหน่วยอยู่ที่หัวการ์ด/แกนแล้ว จึงไม่ซ้ำในป้ายนอกจากหน่วยของค่าแรงบิด)
+  // แรงบิดเริ่มต้นของเส้น = จุดแรกของกราฟที่วาด (วินาทีที่ 0 ทั้งกราฟวันเดียวและกราฟหลายวันที่สุ่มทุก step วินาที) · "" เมื่อไม่มีค่า
+  // narrowUnit = หน่วยอยู่ใน .lab-mdr-start-unit (แถบโทรศัพท์: จอแคบมากซ่อนด้วย CSS ยังอ่านออกเสียงได้)
+  const startTorqueText = (item, partKey, { narrowUnit = false } = {}) => {
+    const value = Array.isArray(item.curve) && item.curve.length > 0 && item.curve[0] !== null && item.curve[0] !== "" ? Number(item.curve[0]) : Number.NaN;
+    if (!Number.isFinite(value)) return "";
+    const unit = model.findPart(partKey)?.curveUnit ?? "";
+    const unitText = unit ? (narrowUnit ? `<span class="lab-mdr-start-unit"> ${esc(unit)}</span>` : ` ${esc(unit)}`) : "";
+    return `${esc(model.formatStartTorque(value, partKey))}${unitText}`;
+  };
   function pickTipHtml(pick, partKey = "F1", { multi = false } = {}) {
     const { item } = pick;
     const unit = model.findPart(partKey)?.curveUnit ?? "";
     const when = [multi ? model.formatDate(item.day) : "", item.time].filter(Boolean).map(esc).join(" · ");
     const row = (label, value) => `<span class="lab-mdr-tip-row">${label}<b>${value}</b></span>`;
+    const start = startTorqueText(item, partKey);
     return (when ? `<span class="lab-tip-when">${when}</span>` : "")
       + `<span class="lab-mdr-tip-row" style="--line-color:${item.color}"><span class="lab-mdr-swatch" aria-hidden="true"></span>ID ${esc(item.machineId)}</span>`
       + row("เวลา (นาที:วินาที)", esc(model.formatClock(pick.second)))
       + row("แรงบิด", `${esc(model.formatTorque(pick.torque, partKey, partKey === "F2" ? 1 : 0))}${unit ? ` ${esc(unit)}` : ""}`)
+      + (start ? row("เริ่มต้น", start) : "")
       + (Number.isFinite(item.t90) ? row("t90", esc(model.formatClock(item.t90))) : "");
   }
 
@@ -674,9 +695,12 @@
     if (!pick) return `<span class="lab-mdr-strip-hint">${STRIP_HINT}</span>`;
     const { item } = pick;
     const unit = model.findPart(partKey)?.curveUnit ?? "";
-    const when = [multi ? model.formatDate(item.day) : "", item.time].filter(Boolean).map(esc).join(" · ");
+    // ปี พ.ศ. ของวันที่ (หลายวัน) อยู่ใน .lab-mdr-year: จอแคบกว่า 375px ซ่อนด้วย CSS (ยังอ่านออกเสียงได้) เพื่อให้บรรทัดที่ 1 พอที่กับแรงบิดเริ่มต้น
+    const day = multi ? esc(model.formatDate(item.day)).replace(/ (\d{4})$/, ' <span class="lab-mdr-year">$1</span>') : "";
+    const when = [day, item.time ? esc(item.time) : ""].filter(Boolean).join(" · ");
     const row = (label, value, title = "") => `<span class="lab-mdr-tip-row"${title ? ` title="${esc(title)}"` : ""}>${label}<b>${value}</b></span>`;
-    const first = `<span class="lab-mdr-strip-line"><span class="lab-mdr-tip-row" style="--line-color:${item.color}"><span class="lab-mdr-swatch" aria-hidden="true"></span>ID ${esc(item.machineId)}</span>${when ? `<span class="lab-tip-when">${when}</span>` : ""}</span>`;
+    const start = startTorqueText(item, partKey, { narrowUnit: true });
+    const first = `<span class="lab-mdr-strip-line"><span class="lab-mdr-tip-row" style="--line-color:${item.color}"><span class="lab-mdr-swatch" aria-hidden="true"></span>ID ${esc(item.machineId)}</span>${when ? `<span class="lab-tip-when">${when}</span>` : ""}${start ? row("เริ่มต้น", start, "แรงบิดเริ่มต้น (วินาทีที่ 0 ของกราฟ)") : ""}</span>`;
     const second = `<span class="lab-mdr-strip-line">`
       + row(`นาทีที่<span class="lab-mdr-unit"> (นาที:วินาที)</span>`, esc(model.formatClock(pick.second)), "เวลา (นาที:วินาที) นับจากเริ่มทดสอบ")
       + row(TORQUE_LABEL, `${esc(model.formatTorque(pick.torque, partKey, partKey === "F2" ? 1 : 0))}${unit ? ` ${esc(unit)}` : ""}`)

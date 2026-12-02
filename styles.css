@@ -3980,6 +3980,12 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 @media (max-width: 374px) {
   .lab-mdr .lab-step { width: 36px; }
 }
+/* แถบเหนือกราฟ บรรทัดที่ 1 ของกราฟหลายวัน = ● ID 301 (54px) · วันที่ "12 พ.ย. 2569 · 15:49" (131px) · "เริ่มต้น" (33px) + ค่า "1,234.5 N.m" (85px) ช่องไฟระหว่างรายการ 10px และในรายการ 6 + 4px
+   รวม 54 + 10 + 131 + 10 + 33 + 6 + 4 + 85 = 333px (ค่าประมาณจากความกว้างตัวอักษร ยังไม่ได้วัดบนจอจริง) ที่มี 286px (320px) / 326px (360px) / 341px (375px)
+   ซ่อนปี พ.ศ. ของวันที่ (" 2569" ~35px) ด้วยสายตา (ยังอ่านออกเสียงได้) ที่จอกว้างไม่เกิน 379px: 375px เหลือ 298px จากที่ 341px (ว่าง 43px) · 360px ว่าง 28px */
+@media (max-width: 379px) {
+  .lab-mdr-strip .lab-mdr-year { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+}
 /* จอแคบกว่า 340px (320px): แถวช่วงวันที่วัดได้ที่ 320px ใส่ช่อง ล่าสุด/ทั้งหมด ได้ 112px แต่ต้องการ 124px (การ์ดแรงบิด) และ 127px (การ์ดแนวโน้ม) "ทั้งหมด" ถูกตัด
    ปุ่มเลื่อน/ซูมเหลือ 32px กว้าง (สูงยัง 40px): 4 × 32 + 3 × 2 = 134px แทน 4 × 36 + 3 × 2 = 150px ช่องซ้ายจึงกว้าง 112 + 16 = 128px
    แรงบิด: ตัวอักษร 14 → 13px ข้อความ 89 → ~83px + padding 6 × 4 + เส้น 3 = ~110px · แนวโน้ม: ข้อความ 104px (13px อยู่แล้ว) + padding 3 × 4 + เส้น 3 = 119px · ทั้งคู่อยู่ใน 128px */
@@ -3991,6 +3997,10 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
      ซ่อนคำว่า "แรงบิด" ด้วยสายตา (ยังอ่านออกเสียงได้ ค่ามีหน่วย N.m / dNm กำกับอยู่แล้ว) ได้ที่คืน = ความกว้างของคำ + ช่องไฟ 6px + ระยะหน้าค่า 4px · บรรทัด "เส้น N · แรงบิด min–max" ใช้กฎเดียวกัน */
   .lab-mdr-strip .lab-mdr-narrow-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
   .lab-mdr-strip .lab-mdr-narrow-label + b { margin-left: 0; }
+  /* บรรทัดที่ 1 ของกราฟหลายวันที่ 320px: ปีซ่อนแล้ว (298px) ยังเกิน 286px จึงลดช่องไฟระหว่างรายการ 10 → 6px (ประหยัด 8px) และซ่อนหน่วยของแรงบิดเริ่มต้น " N.m" (~30px)
+     ด้วยสายตา (ยังอ่านออกเสียงได้ หน่วยเดียวกับแรงบิดในบรรทัดที่ 2) เหลือ 298 - 8 - 30 = 260px จากที่ 286px · คำว่า "เริ่มต้น" ยังเห็นอยู่ ไม่มีคำนี้ค่าท้ายบรรทัดจะอ่านไม่ออกว่าเป็นค่าอะไร */
+  .lab-mdr-strip-line { column-gap: 6px; }
+  .lab-mdr-strip .lab-mdr-start-unit { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 }
 
 /* ---------- ใบสั่งงาน IT (itwo) + ใบแจ้งซ่อม (itrp): ปรับตามความกว้างจอ/การซูม ----------

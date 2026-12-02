@@ -4570,7 +4570,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       const curveDate = mine.length ? (dates.includes(p_date) ? p_date : dates.at(-1)) : null;
       const order = (a, b) => (a.test_time < b.test_time ? -1 : a.test_time > b.test_time ? 1 : a.machine_id < b.machine_id ? -1 : 1);
       const tests = [...mine].sort((a, b) => (a.test_date !== b.test_date ? (a.test_date < b.test_date ? 1 : -1) : order(a, b)))
-        .map(({ id, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, ts1_s, ts2_s, t50_s, t90_s, vc1, vc2, result }) => ({ id, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, ts1_s, ts2_s, t50_s, t90_s, vc1, vc2, result }));
+        // start_torque = จุดแรกของกราฟ (วินาทีที่ 0) · แถวที่ไม่มีกราฟ = null (20270122010000_lab_mdr_start_torque.sql)
+        .map(({ id, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, ts1_s, ts2_s, t50_s, t90_s, vc1, vc2, result, curve }) => ({ id, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, ts1_s, ts2_s, t50_s, t90_s, vc1, vc2, result, start_torque: Array.isArray(curve) && curve.length > 0 ? curve[0] : null }));
       const curves = mine.filter((row) => row.test_date === curveDate && Array.isArray(row.curve)).sort(order).map((row) => ({ id: row.id, curve: row.curve }));
       return { formulas, tests, curve_date: curveDate, curves };
     },

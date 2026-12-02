@@ -933,3 +933,24 @@ test("MDR F2 curves: the mock attaches a curve with the same outcomes as app_lab
     for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
   }
 });
+
+test("MDR start torque: the mock feed sends the first value of each test's curve as start_torque, null without a curve (like app_lab_mdr_feed)", async () => {
+  const keys = ["MNP_HARNESS_MDR_SEED", "MNP_HARNESS_MDR_CURVES"];
+  const saved = Object.fromEntries(keys.map((key) => [key, globalThis[key]]));
+  const base = { test_date: "2026-11-03", test_time: "08:00", temperature_c: 155, set_minutes: 1, ml: 400, mh: 950, t90_s: 100 };
+  try {
+    globalThis.MNP_HARNESS_MDR_SEED = [
+      { ...base, name: "A2004F2", machine_id: "111", curve: null },
+      { ...base, name: "A2004F2", machine_id: "112", curve: [775.5, 700, 650, 600, 650, 700, 800, 900, 1000, 1100] },
+      { ...base, name: "A2004F2", machine_id: "113", curve: [0, 100, 200, 300, 400, 500, 600, 700, 800, 900] },
+    ];
+    globalThis.MNP_HARNESS_MDR_CURVES = [];
+    const { sb } = mock();
+    const { data } = await sb.rpc("app_lab_mdr_feed", { p_part: "F2", p_formula: "A2004", p_date: "2026-11-03" });
+    const byId = Object.fromEntries(data.tests.map((row) => [row.machine_id, row.start_torque]));
+    assert.deepEqual(byId, { 111: null, 112: 775.5, 113: 0 }, "no curve = null, a stored curve = its first value, 0 stays 0");
+    assert.ok(data.tests.every((row) => "start_torque" in row && "t90_s" in row && "machine_id" in row), "the key is added next to the existing ones");
+  } finally {
+    for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
+  }
+});
