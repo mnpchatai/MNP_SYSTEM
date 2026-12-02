@@ -17,16 +17,18 @@ test("a lab-only account lands on MNP LAB", () => {
   assert.equal(routeAllowed(HOME), true);
 });
 
-test("a lab-only account may open only MNP LAB and its own profile", () => {
+test("a lab-only account may open only MNP LAB, its own profile and the work training", () => {
   assert.equal(routeAllowed("profile"), true);
+  assert.equal(routeAllowed("training"), true, "อบรมการทำงาน is for every employee and calls no database");
   for (const path of ["dashboard", "requests", "request", "new", "repair/new", "approvals", "notifications", "admin",
     "ncr", "ncr-dashboard", "mt-dashboard", "factory", "factory-bom", "it", "mg", "", "lab/extra", "LAB", "unknown"]) {
     assert.equal(routeAllowed(path), false, `${path} must be redirected`);
   }
 });
 
-test("the sidebar keeps only the MNP LAB module", () => {
+test("the sidebar keeps only the MNP LAB and work training modules", () => {
   assert.equal(moduleAllowed("MNP_LAB"), true);
+  assert.equal(moduleAllowed("TRAINING"), true);
   for (const code of ["MT_REPAIR", "NCR_CAR", "IT_REPAIR", "MANAGEMENT", "FACTORY", undefined, null, ""]) {
     assert.equal(moduleAllowed(code), false, `${code} must be hidden`);
   }

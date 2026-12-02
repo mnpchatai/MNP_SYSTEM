@@ -19,6 +19,8 @@ test("only the ID (Indesign) department is restricted, admins included", () => {
 test("Indesign sees only the MT and IT repair modules, and modules added later stay hidden", () => {
   assert.equal(moduleAllowed(indesign, "MT_REPAIR"), true);
   assert.equal(moduleAllowed(indesign, "IT_REPAIR"), true);
+  assert.equal(moduleAllowed(indesign, "TRAINING"), true, "อบรมการทำงาน is open to every department");
+  assert.equal(routeAllowed(indesign, "training", "TRAINING"), true);
   for (const code of ["MANAGEMENT", "NCR_CAR", "MNP_LAB", "QC", "MASTER", "RUBBERFLOW", "BOM", "SOME_NEW_MODULE", undefined, null, ""]) {
     assert.equal(moduleAllowed(indesign, code), false, `${code} must be hidden`);
   }
