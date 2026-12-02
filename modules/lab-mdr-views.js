@@ -313,18 +313,18 @@
     const part = model.findPart(partKey);
     // ครั้งที่ยางไม่พองตัว: คอลัมน์ t90 คงไว้แม้ทุกครั้งไม่นับ (เห็น "–" พร้อมเหตุผล ไม่ใช่คอลัมน์หายไปเฉย ๆ)
     const noSwell = days.some((day) => day.tests.some((test) => test.no_swell));
-    // แรงบิดเริ่มต้น (always) แสดงเสมอ แม้ยังไม่มีค่า (feed รุ่นเก่า / F2 ที่ยังไม่แนบกราฟ = "–")
-    const metrics = model.METRICS.filter((metric) => metric.always || model.hasMetric(days, metric.key) || (noSwell && metric.key === "t90_s"));
+    // แรงบิดเริ่มต้นเหมือนคอลัมน์อื่น: ไม่มีค่าเลย (feed รุ่นเก่า / F2 ที่ยังไม่แนบกราฟ) = ไม่แสดงคอลัมน์ ส่วนแถวที่ไม่มีค่าในคอลัมน์ที่แสดงเป็น "–"
+    const metrics = model.METRICS.filter((metric) => model.hasMetric(days, metric.key) || (noSwell && metric.key === "t90_s"));
     const unit = part.unit ? ` (${part.unit})` : "";
     const conditions = model.conditionsOf(days.flatMap((day) => day.tests));
     const oneCondition = conditions.length === 1;
     const showResult = days.some((day) => day.tests.some((test) => notOk(test.result)));
-    // หัวคอลัมน์: เวลา = (นาที:วินาที) · แรงบิดเริ่มต้น = หน่วยของกราฟ (F2 เป็น N.m ต่างจาก ML/MH ที่เป็นค่าไฟล์ผล 10 เท่า) คำอธิบายอยู่ที่ title/aria-label ไม่ใช่ข้อความถาวร
+    // หัวคอลัมน์: เวลา = (นาที:วินาที) · แรงบิดเริ่มต้น = หน่วยของกราฟ (F2 เป็น N.m ต่างจาก ML/MH ที่เป็นค่าไฟล์ผล 10 เท่า) คำอธิบายอยู่ที่ title ไม่ใช่ข้อความถาวร (ข้อความหัวคอลัมน์ยังเป็นชื่อที่โปรแกรมอ่านหน้าจอใช้)
     const headCell = (metric) => {
       if (metric.key !== START_KEY) return `<th scope="col" class="num">${esc(metric.label)}${metric.kind === "time" ? " (นาที:วินาที)" : esc(unit)}</th>`;
       const text = `${metric.label}${part.curveUnit ? ` (${part.curveUnit})` : ""}`;
       const note = [START_NOTE, part.curveUnitNote].filter(Boolean).join(" ");
-      return `<th scope="col" class="num" title="${esc(note)}" aria-label="${esc(`${text} ${note}`)}">${esc(text)}</th>`;
+      return `<th scope="col" class="num" title="${esc(note)}">${esc(text)}</th>`;
     };
     const head = `<tr><th scope="col" class="sticky">ID</th><th scope="col">เวลา</th>${metrics.map(headCell).join("")}${showResult ? `<th scope="col">ผลของเครื่อง (Result)</th>` : ""}</tr>`;
     const span = 2 + metrics.length + (showResult ? 1 : 0);

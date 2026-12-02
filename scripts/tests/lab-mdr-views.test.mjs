@@ -741,7 +741,8 @@ test("start torque in the results table: a column before ML with the chart unit,
   const html = views.resultsTable("F1", model.groupByDate(f1), []);
   const heads = [...html.matchAll(/<th scope="col"[^>]*>([^<]*)<\/th>/g)].map((match) => match[1]);
   assert.deepEqual(heads.slice(0, 4), ["ID", "เวลา", "แรงบิดเริ่มต้น (dNm)", "ML (dNm)"], "before ML, unit in the header like the other columns");
-  assert.match(html, /<th scope="col" class="num" title="แรงบิดที่วินาทีที่ 0 ของกราฟ" aria-label="แรงบิดเริ่มต้น \(dNm\) แรงบิดที่วินาทีที่ 0 ของกราฟ">แรงบิดเริ่มต้น \(dNm\)<\/th>/, "F1: the explanation is in title/aria-label only");
+  assert.match(html, /<th scope="col" class="num" title="แรงบิดที่วินาทีที่ 0 ของกราฟ">แรงบิดเริ่มต้น \(dNm\)<\/th>/, "F1: the explanation is in title only, the visible text stays the accessible name");
+  assert.doesNotMatch(html, /aria-label=/, "no aria-label replaces the header name");
   assert.doesNotMatch(visibleText(html), /วินาทีที่ 0 ของกราฟ/, "no permanent explanation text");
   assert.match(html, /<td>15:49<\/td><td class="num">0\.25<\/td><td class="num">2\.18<\/td>/, "F1 value with 2 decimals, in front of ML");
   assert.match(html, /<td class="num">0\.30<\/td>/, "AVG");
@@ -753,8 +754,8 @@ test("start torque in the results table: a column before ML with the chart unit,
     { id: 3, machine_id: "113", test_date: "2026-11-05", test_time: "08:30", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, t50_s: 61, t90_s: 261, start_torque: null },
   ]), "F2");
   const f2Html = views.resultsTable("F2", model.groupByDate(f2), []);
-  assert.match(f2Html, /<th scope="col" class="num" title="แรงบิดที่วินาทีที่ 0 ของกราฟ กราฟแสดงแรงบิดเป็น N\.m[^"]*10 เท่าของกราฟ" aria-label="แรงบิดเริ่มต้น \(N\.m\) แรงบิดที่วินาทีที่ 0 ของกราฟ กราฟแสดงแรงบิดเป็น N\.m[^"]*ML\/MH[^"]*10 เท่าของกราฟ">แรงบิดเริ่มต้น \(N\.m\)<\/th><th scope="col" class="num">ML<\/th>/,
-    "F2: N.m in the header, the unit note reused in title/aria-label; ML/MH keep their header with no unit");
+  assert.match(f2Html, /<th scope="col" class="num" title="แรงบิดที่วินาทีที่ 0 ของกราฟ กราฟแสดงแรงบิดเป็น N\.m[^"]*10 เท่าของกราฟ">แรงบิดเริ่มต้น \(N\.m\)<\/th><th scope="col" class="num">ML<\/th>/,
+    "F2: N.m in the header, the unit note reused in the title; ML/MH keep their header with no unit");
   assert.match(f2Html, /<td class="num">775\.5<\/td><td class="num">8,444<\/td><td class="num">34,131<\/td>/, "F2: 1 decimal; ML/MH are the result-file values, unchanged");
   assert.match(f2Html, /<td>08:20<\/td><td class="num">1,224\.5<\/td><td class="num">6,092<\/td>/, "thousands separator");
   assert.match(f2Html, /<td>08:30<\/td><td class="num">–<\/td><td class="num">8,444<\/td>/, "a test without a curve yet: a dash");
@@ -765,16 +766,17 @@ test("start torque in the results table: a column before ML with the chart unit,
   assert.equal(count(f2Html, /title="แรงบิดที่วินาทีที่ 0 ของกราฟ/g), 1, "the explanation is on the header only");
 });
 
-test("start torque: a feed without the key (migration not applied) shows the column with a dash everywhere and does not break", () => {
+test("start torque: a feed without the key (migration not applied, or no curve attached yet) hides the column like any empty column and does not break", () => {
   const old = model.normalizeTests([
     { id: 1, machine_id: "111", test_date: "2026-11-02", test_time: "15:49", set_minutes: 30, temperature_c: 155, ml: 2.18, mh: 8.69, t90_s: 177 },
     { id: 2, machine_id: "112", test_date: "2026-11-02", test_time: "16:21", set_minutes: 30, temperature_c: 155, ml: 2.18, mh: 8.57, t90_s: 166 },
   ]);
   const html = views.resultsTable("F1", model.groupByDate(old), []);
-  assert.match(html, /แรงบิดเริ่มต้น \(dNm\)/, "the column is still there");
+  assert.doesNotMatch(html, /แรงบิดเริ่มต้น/, "no value in any shown row: no column");
+  const heads = [...html.matchAll(/<th scope="col"[^>]*>([^<]*)<\/th>/g)].map((match) => match[1]);
+  assert.deepEqual(heads.slice(0, 3), ["ID", "เวลา", "ML (dNm)"], "ML is the first value column");
   const rows = html.split("<tr").filter((row) => /<th scope="row"/.test(row));
   assert.equal(rows.length, 4, "two tests + AVG + SD");
-  assert.ok(rows.every((row) => /<td[^>]*>[^<]*<\/td><td class="num">–<\/td><td class="num">/.test(row)), "a dash in the first value column of every row, AVG and SD included");
   const headCells = count(html.slice(html.indexOf("<thead>"), html.indexOf("</thead>")), /<th /g);
   assert.ok(rows.every((row) => count(row, /<t[dh][ >]/g) === headCells), "every row has one cell per header");
   assert.doesNotMatch(html, /NaN|undefined|null/);

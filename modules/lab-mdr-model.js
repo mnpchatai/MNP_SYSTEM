@@ -45,9 +45,9 @@
 
   // ค่าที่สรุป AVG/SD ต่อวัน (ตามที่ห้อง LAB ใช้) kind: torque = ตัวเลข, time = วินาที (แสดง m:ss)
   // start_torque = แรงบิดที่วินาทีที่ 0 ของกราฟ (feed ส่งมาจากสมาชิกตัวแรกของ curve) ค่าเป็นหน่วยของกราฟ (PARTS.curveUnit) ไม่ใช่ของ ML/MH
-  // always = คอลัมน์แสดงเสมอ (ไม่มีค่า = "–") · fine = F2 แสดงทศนิยมหนึ่งตำแหน่งเหมือนกราฟ (ML/MH ของ F2 เป็นจำนวนเต็ม)
+  // ไม่มีค่าเลยในครั้งที่แสดง = ไม่แสดงคอลัมน์ (เหมือนคอลัมน์อื่น) · fine = F2 แสดงทศนิยมหนึ่งตำแหน่งเหมือนกราฟ (ML/MH ของ F2 เป็นจำนวนเต็ม)
   const METRICS = Object.freeze([
-    Object.freeze({ key: "start_torque", label: "แรงบิดเริ่มต้น", kind: "torque", always: true, fine: true }),
+    Object.freeze({ key: "start_torque", label: "แรงบิดเริ่มต้น", kind: "torque", fine: true }),
     Object.freeze({ key: "ml", label: "ML", kind: "torque" }),
     Object.freeze({ key: "mh", label: "MH", kind: "torque" }),
     Object.freeze({ key: "delta", label: "MH−ML", kind: "torque" }),

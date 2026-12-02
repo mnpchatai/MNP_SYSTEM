@@ -324,10 +324,10 @@ test("F2 now has the torque chart, but its result files still need no curve", ()
   assert.equal(model.parseIni(iniText({ name: "A2004F2", rows: [], header: { MH: "34131.000", ML: "8444.000" } })).ok, true, "an F2 result file without a curve is still accepted");
 });
 
-test("start torque: the first column, always shown; numbers from the feed (text or number), a missing key is no value; AVG/SD over the rows that have one", () => {
+test("start torque: the first column, hidden when empty like the others; numbers from the feed (text or number), a missing key is no value; AVG/SD over the rows that have one", () => {
   const start = model.METRICS[0];
-  assert.deepEqual([start.key, start.label, start.kind, start.always], ["start_torque", "แรงบิดเริ่มต้น", "torque", true], "first, before ML");
-  assert.ok(model.METRICS.slice(1).every((metric) => !metric.always), "the other columns still hide when empty");
+  assert.deepEqual([start.key, start.label, start.kind], ["start_torque", "แรงบิดเริ่มต้น", "torque"], "first, before ML");
+  assert.ok(model.METRICS.every((metric) => !("always" in metric)), "no column is forced to show");
   const rows = model.normalizeTests([
     { id: 1, machine_id: "111", test_date: "2026-11-05", test_time: "08:10", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, start_torque: "775.5" },
     { id: 2, machine_id: "112", test_date: "2026-11-05", test_time: "08:20", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, start_torque: 1224.5 },
