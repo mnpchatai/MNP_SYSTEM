@@ -337,7 +337,7 @@ test("app.js: the update button asks first when there is unsaved work, and silen
 });
 
 test("app.js: unsaved work comes from the existing leaveWarningPending, the page-load check and pageshow check are kept, polling every 5 minutes", () => {
-  assert.match(app, /hasUnsavedWork: \(\) => leaveWarningPending\(\)/);
+  assert.match(app, /function hasWorkInProgress\(\) \{\s*return leaveWarningPending\(\)/);
   assert.match(app, /checkForNewVersion\(\{ autoReload: true \}\)/);
   assert.match(app, /if \(event\.persisted\) checkForNewVersion\(\)/);
   assert.match(app, /window\.setInterval\(\(\) => safeUpdater\?\.onPoll\(\), window\.MNP_SAFE_UPDATE\?\.POLL_MS \?\? 5 \* 60 \* 1000\)/);
