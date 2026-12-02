@@ -5079,7 +5079,7 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .home-mine .otrack-step.is-todo .otrack-name, .home-track .otrack-step.is-todo .otrack-name { color: var(--quiet); }
 :root[data-theme="dark"] .home-mine .otrack-step.is-current .otrack-name, :root[data-theme="dark"] .home-track .otrack-step.is-current .otrack-name { color: var(--m200, var(--primary-ink)); }
 .home-mine .otrack-badges, .home-track .otrack-badges { display: flex; flex-direction: column; align-items: center; gap: 3px; }
-.home-mine .otrack-badge, .home-track .otrack-badge { padding: 1px 9px; color: var(--muted); background: var(--shell); border: 1px solid var(--line); border-radius: var(--radius-pill); font-size: var(--text-caption); font-weight: 700; line-height: 1.5; }
+.home-mine .otrack-badge, .home-track .otrack-badge { white-space: nowrap; padding: 1px 9px; color: var(--muted); background: var(--shell); border: 1px solid var(--line); border-radius: var(--radius-pill); font-size: var(--text-caption); font-weight: 700; line-height: 1.5; }
 .home-mine .otrack-badge[data-kind="info"], .home-track .otrack-badge[data-kind="info"] { color: var(--warning-ink); background: var(--warning-soft); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
 .home-mine .otrack-badge[data-kind="rework"], .home-track .otrack-badge[data-kind="rework"] { color: #9a3412; background: #ffedd5; border-color: #fdba74; }
 :root[data-theme="dark"] .home-mine .otrack-badge[data-kind="rework"], :root[data-theme="dark"] .home-track .otrack-badge[data-kind="rework"] { color: #fed7aa; background: color-mix(in srgb, #f97316 22%, var(--paper)); border-color: color-mix(in srgb, #f97316 55%, transparent); }
