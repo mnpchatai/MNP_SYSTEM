@@ -6,7 +6,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(39);
+select plan(46);
 
 -- 1. สิทธิ์ของฟังก์ชันที่ถูกแทนที่ ---------------------------------------------------------------
 select ok(
@@ -128,16 +128,27 @@ end;
 $$;
 
 
--- (บัญชี lab-only 113 เป็น ผจก. QA ในข้อมูลทดสอบ จึงอยู่ในกลุ่ม qa_managers ตามเดิมของ private.ncr_audience ซึ่งไม่ใช่เรื่องของ migration นี้ การนับผู้รับแจ้งเตือนจึงไม่รวมบัญชีนั้น)
+-- (บัญชี lab-only 113 เป็น ผจก. QA ในข้อมูลทดสอบ ปัจจุบัน private.ncr_audience ไม่คืนบัญชี lab-only แล้ว (20270125010000) เงื่อนไข recipient_id <> 113 ในการนับผู้รับด้านล่างจึงเป็นแค่ความระมัดระวังซ้ำ)
 -- 2. ใบทดสอบ -------------------------------------------------------------------------------------------
 -- P: รอข้อมูลเพิ่มเติมที่ ผจก.โรงงานขอ (ลายเซ็น QA ยังอยู่ ไม่มีใครแก้) · Q: เหมือน P แต่แผนกแก้ส่วนที่ 3 ระหว่างรอ (ลายเซ็นถูกล้าง)
 -- R: ผจก. QA ขอข้อมูลตั้งแต่ขั้นแรก (ยังไม่มีลายเซ็น) · X: QA ส่งกลับ · Y: ผจก.โรงงานเปลี่ยนแผนก · Z: ส่งกลับ ปิดประเด็น แล้วเปลี่ยนแผนก
+-- W: ผจก.ทั่วไปขอข้อมูลหลัง QA และ ผจก.โรงงานลงนามแล้ว (ขั้น gm) · V: รอแผนกตอบ มี followed_up_at แต่ไม่มีประวัติ followup_return / edit_reopen_response
 select set_config('test.ncr_p', public.tst_ncr_to('NCRF_P', 'info')::text, true);
 select set_config('test.ncr_q', public.tst_ncr_to('NCRF_Q', 'info')::text, true);
 select set_config('test.ncr_r', public.tst_ncr_to('NCRF_R', 'signoff')::text, true);
 select set_config('test.ncr_x', public.tst_ncr_to('NCRF_X', 'followup')::text, true);
 select set_config('test.ncr_y', public.tst_ncr_to('NCRF_Y', 'signed_qa')::text, true);
 select set_config('test.ncr_z', public.tst_ncr_to('NCRF_Z', 'followup')::text, true);
+select set_config('test.ncr_w', public.tst_ncr_to('NCRF_W', 'signed_qa')::text, true);
+select set_config('test.ncr_v', public.tst_ncr_to('NCRF_V', 'response')::text, true);
+
+-- W: ผจก.โรงงานลงนามต่อ แล้ว ผจก.ทั่วไปขอข้อมูลเพิ่มเติม (ขั้น gm)
+select public.tst_act(6);
+select public.app_ncr_signoff(current_setting('test.ncr_w')::uuid);
+select public.tst_act(9);
+select public.app_ncr_request_info(current_setting('test.ncr_w')::uuid, 'ขอผลวัดเพิ่มเติมของล็อตนี้');
+-- V: สร้างสถานะตรง ๆ ในนามเจ้าของฐานข้อมูล (RPC ปกติไม่พาใบมาถึงสถานะนี้) ใบรอแผนกตอบ มี followed_up_at แต่ไม่มีประวัติส่งกลับ
+update public.ncr_reports set followed_up_at = now() where id = current_setting('test.ncr_v')::uuid;
 
 select public.tst_act(8);
 select public.app_ncr_request_info(current_setting('test.ncr_r')::uuid, 'ขอผลวัดเพิ่มเติมของล็อตนี้');
@@ -252,6 +263,33 @@ select is(
   'Q: the person who answered is not notified'
 );
 
+-- 3.5 ผจก.ทั่วไปขอข้อมูล (W): QA และ ผจก.โรงงานลงนามแล้ว แผนกแก้ส่วนที่ 3 (ลายเซ็นถูกล้างทั้งหมด) แล้วตอบ
+select is(
+  (select step from public.ncr_info_requests where ncr_id = current_setting('test.ncr_w')::uuid),
+  'gm',
+  'W: the general manager asked for the information at the last step'
+);
+set local role authenticated;
+select public.tst_act(3);
+select lives_ok(
+  $$ select public.tst_edit3(current_setting('test.ncr_w')::uuid, 'แก้สาเหตุให้ถูกต้อง', '{"root_cause":"อุณหภูมิอบไม่คงที่และขั้นตอนตั้งเครื่องไม่ชัด"}') $$,
+  'W: the department edits its answer while the general manager request is open'
+);
+select lives_ok(
+  $$ select public.app_ncr_answer_info(current_setting('test.ncr_w')::uuid, 'ส่งผลวัดเพิ่มเติมของล็อตนี้แล้ว') $$,
+  'W: the department answers the general manager request'
+);
+reset role;
+select results_eq(
+  $$ select recipient_id::text, title from public.notifications
+     where action_url = '/ncr/' || current_setting('test.ncr_w') and title like 'NCR ได้รับข้อมูลเพิ่มเติมแล้ว%'
+       and recipient_id::text like '7e100000-%' order by recipient_id $$,
+  $$ values ('7e100000-0000-0000-0000-000000000108'::text, 'NCR ได้รับข้อมูลเพิ่มเติมแล้ว รอลงนามต่อ'::text),
+            ('7e100000-0000-0000-0000-000000000109'::text, 'NCR ได้รับข้อมูลเพิ่มเติมแล้ว (ลายเซ็นถูกล้างจากการแก้ไข เริ่มลงนามใหม่ที่ ผจก.แผนก QA)'::text),
+            ('7e100000-0000-0000-0000-000000000112'::text, 'NCR ได้รับข้อมูลเพิ่มเติมแล้ว รอลงนามต่อ'::text) $$,
+  'W: the QA managers where signing restarts get the usual title and the general manager who asked is told the signatures were cleared'
+);
+
 -- 4. app_ncr_edit_followup ------------------------------------------------------------------------------
 -- 4.1 X: QA ส่งกลับ (followup_return) -> ต้องมีบันทึก
 set local role authenticated;
@@ -356,6 +394,25 @@ select public.tst_act(7);
 select lives_ok(
   $$ select public.app_ncr_edit_followup(current_setting('test.ncr_z')::uuid, public.tst_v(current_setting('test.ncr_z')::uuid), 'ลบบันทึกที่ไม่ใช้แล้ว', null) $$,
   'Z: the latest of the two actions is the reopen, so a blank note is accepted'
+);
+
+-- 4.4.1 V: รอแผนกตอบ มี followed_up_at แต่ไม่มีแถว followup_return / edit_reopen_response -> บังคับบันทึกเหมือนเดิม
+select is(
+  (select count(*)::int from public.ncr_status_history
+   where ncr_id = current_setting('test.ncr_v')::uuid and action in ('followup_return', 'edit_reopen_response')),
+  0,
+  'V: the history has neither a QA return nor a reopen by edit'
+);
+set local role authenticated;
+select public.tst_act(7);
+select throws_ok(
+  $$ select public.app_ncr_edit_followup(current_setting('test.ncr_v')::uuid, public.tst_v(current_setting('test.ncr_v')::uuid), 'ลบบันทึกที่ไม่ต้องการ', null) $$,
+  'NCR_RETURN_NOTE_REQUIRED',
+  'V: without a return or reopen row in the history a blank note is still rejected'
+);
+select lives_ok(
+  $$ select public.app_ncr_edit_followup(current_setting('test.ncr_v')::uuid, public.tst_v(current_setting('test.ncr_v')::uuid), 'ระบุเหตุผลให้ชัดเจน', 'ข้อมูลไม่ครบ ให้เพิ่มผลวัดและรูปถ่าย') $$,
+  'V: a note of three characters or more is accepted'
 );
 
 -- 4.5 ปฏิเสธที่เหลือ: ผู้ที่ไม่ใช่ QA · บัญชี lab-only · anon
