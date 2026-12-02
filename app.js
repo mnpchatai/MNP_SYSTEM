@@ -2597,9 +2597,9 @@ async function renderDashboard(params = new URLSearchParams()) {
   const mine = (mineResult.data ?? [])
     .map((row) => ({ ...row, request_type: relation(row.request_type) }))
     .filter((row) => deptModuleAllowed(row.request_type?.code) && !queuedIds.has(row.id) && !(requestModule(row.request_type?.code)?.endsAtDecision && row.status === "approved"))
-    .map((row) => ({ at: row.created_at, html: `<li><a class="home-mine-row" href="#/request?id=${encodeURIComponent(row.id)}"><span class="home-mine-head"><span class="queue-item-icon" data-module="${requestPalette(row.request_type?.code)}" aria-hidden="true">${requestTypeIcon(row.request_type?.code)}</span><span class="request-no">${escapeHtml(row.request_no)}</span></span><strong>${escapeHtml(row.title)}</strong>${progressTracker(row.status, Boolean(row.request_type?.uses_repair_workflow), { typeCode: row.request_type?.code })}</a></li>` }))
+    .map((row) => ({ at: row.created_at, html: `<li><a class="home-mine-row" data-module="${requestPalette(row.request_type?.code)}" href="#/request?id=${encodeURIComponent(row.id)}"><span class="home-mine-head"><span class="queue-item-icon" data-module="${requestPalette(row.request_type?.code)}" aria-hidden="true">${requestTypeIcon(row.request_type?.code)}</span><span class="request-no">${escapeHtml(row.request_no)}</span></span><strong>${escapeHtml(row.title)}</strong>${progressTracker(row.status, Boolean(row.request_type?.uses_repair_workflow), { typeCode: row.request_type?.code })}</a></li>` }))
     // NCR ที่ฉันออกและยังไม่ปิด (ใบที่ถึงขั้นของฉันอยู่ในคิว "ต้องจัดการ" แล้ว) เรียงรวมกับคำร้อง ใบใหม่ก่อน
-    .concat(ncrItems.mine.map((ncr) => ({ at: ncr.created_at, html: `<li><a class="home-mine-row" href="${escapeHtml(ncrHref(ncr))}"><span class="home-mine-head"><span class="queue-item-icon" data-module="ncr" aria-hidden="true">${requestTypeIcon("NCR_CAR")}</span><span class="request-no">${escapeHtml(ncr.ncr_no)}</span></span><strong>${escapeHtml(ncr.product_name)}</strong>${progressTracker(ncr.status, false, { stages: ncrHome.PROGRESS_STAGES, label: ncrHome.statusLabel(ncr) })}</a></li>` })))
+    .concat(ncrItems.mine.map((ncr) => ({ at: ncr.created_at, html: `<li><a class="home-mine-row" data-module="ncr" href="${escapeHtml(ncrHref(ncr))}"><span class="home-mine-head"><span class="queue-item-icon" data-module="ncr" aria-hidden="true">${requestTypeIcon("NCR_CAR")}</span><span class="request-no">${escapeHtml(ncr.ncr_no)}</span></span><strong>${escapeHtml(ncr.product_name)}</strong>${progressTracker(ncr.status, false, { stages: ncrHome.PROGRESS_STAGES, label: ncrHome.statusLabel(ncr) })}</a></li>` })))
     // ใบของระบบสำนักงานที่ฉันแจ้งและยังไม่จบ (ใบที่ถึงขั้นของฉันอยู่ในคิว "ต้องจัดการ" แล้ว) แถวหน้าตาเดียวกัน พร้อมแถบขั้นตอนของโมดูลนั้น
     .concat(officeItems.mine.map((row) => ({ at: row.at, html: window.MNP_OFFICE_HOME_RULES?.mineRowHtml?.(row, { escapeHtml, requestTypeIcon, requestPalette, progressTracker }) ?? "" })))
     .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
@@ -2624,12 +2624,12 @@ async function renderDashboard(params = new URLSearchParams()) {
       <section class="card action-panel queue-bulk" id="queue-bulk" aria-label="อนุมัติหลายรายการ" hidden>
         <p class="queue-bulk-text" id="queue-bulk-text" role="status" tabindex="-1" hidden></p>
         <div class="action-panel-buttons" id="queue-bulk-buttons">${QUEUE_BULK_IDLE_BUTTONS}</div>
-      </section>` : `<p class="queue-empty">ไม่มีงานค้าง งานที่ส่งมาถึงคุณจะแสดงที่นี่</p>`}
+      </section>` : `<p class="queue-empty">${uiIcon("check")}<span>ไม่มีงานค้าง งานที่ส่งมาถึงคุณจะแสดงที่นี่</span></p>`}
     </section>` : "";
   const mineSection = `
     <section class="home-mine" aria-labelledby="home-mine-title">
       <div class="home-section-head"><h2 id="home-mine-title">ใบของฉันที่ยังไม่จบ${mine.length ? ` <span class="detail-section-count">${mine.length}</span>` : ""}</h2><a class="link-button" href="${escapeHtml(window.MNP_REQUEST_CENTER.overviewUrl())}">ดูคำร้องทั้งหมด</a></div>
-      ${mine.length ? `<ul class="home-mine-list" role="list">${mine.map((row) => row.html).join("")}</ul>` : `<p class="muted">ไม่มีใบที่คุณแจ้งค้างอยู่</p>`}
+      ${mine.length ? `<ul class="home-mine-list" role="list">${mine.map((row) => row.html).join("")}</ul>` : `<p class="muted home-empty">${uiIcon("inbox")}<span>ไม่มีใบที่คุณแจ้งค้างอยู่</span></p>`}
     </section>`;
   const nothingAtAll = !showQueue && !mine.length;
   const content = `
@@ -2658,25 +2658,28 @@ function homeQueueItemHtml(item, { selected, directory, hidden }) {
   // งานระบบสำนักงานส่งผู้แจ้ง · แผนกมาเอง (item.meta จากฐานข้อมูล escape ตอนวาดด้านล่าง)
   const meta = item.kind === "approval" ? `โดย ${personName(directory, request.requester_id)}` : item.kind === "office" ? item.meta ?? "" : "";
   // แถวระบบสำนักงานส่ง waitingDays มาเอง (นับเฉพาะวันทำงาน ไม่รวมอาทิตย์/วันหยุดบริษัท) · แถวของเพื่อนนับตามปฏิทินเหมือนเดิม
-  const age = rules.waitingLabel(item.waitingDays ?? rules.waitingDays(item.createdAt));
+  const waitedDays = item.waitingDays ?? rules.waitingDays(item.createdAt);
+  const age = rules.waitingLabel(waitedDays);
+  // จานสีของแถว: งานสำนักงานส่ง palette ของโมดูลมาเอง (ใบสั่งงาน/ใบแจ้งซ่อม/ใบขอสิทธิ์แต่ละใบสีต่างกัน) · แถวของระบบเดิมใช้ตามประเภทคำร้องเหมือนเดิม
+  const palette = escapeHtml(item.palette ?? requestPalette(type?.code));
   // ทุกแถวบอกว่าต้องทำอะไร: ชิปสีโมดูลของใบท้ายบรรทัดเลขที่ (ไม่เบียดชื่อเรื่อง) · งานที่ลงมือในหน้าของใบเองมีลูกศร (พาไปหน้านั้น)
   // แถวอนุมัติเปิดในคิวจึงไม่มีลูกศร
-  const chip = `<span class="queue-item-task${item.kind === "approval" ? " is-decide" : ""}" data-module="${requestPalette(type?.code)}">${escapeHtml(queueTaskLabel(item))}</span>`;
-  const head = `<span class="queue-item-icon" data-module="${requestPalette(type?.code)}" title="${escapeHtml(type?.name_th ?? "")}" aria-hidden="true">${requestTypeIcon(type?.code)}</span>
+  const chip = `<span class="queue-item-task${item.kind === "approval" ? " is-decide" : ""}" data-module="${palette}">${escapeHtml(queueTaskLabel(item))}</span>`;
+  const head = `<span class="queue-item-icon" data-module="${palette}" title="${escapeHtml(type?.name_th ?? "")}" aria-hidden="true">${requestTypeIcon(type?.code)}</span>
     <span class="queue-item-copy">
-      <span class="queue-item-top"><span class="request-no">${escapeHtml(request.request_no)}</span>${type?.name_th ? `<span class="sr-only">${escapeHtml(type.name_th)}</span>` : ""}${flag ? `<span class="badge urgent-flag">${escapeHtml(flag)}</span>` : ""}<span class="queue-item-due">${chip}<span class="queue-item-age">${escapeHtml(age)}</span></span></span>
+      <span class="queue-item-top"><span class="request-no">${escapeHtml(request.request_no)}</span>${type?.name_th ? `<span class="sr-only">${escapeHtml(type.name_th)}</span>` : ""}${flag ? `<span class="badge urgent-flag">${escapeHtml(flag)}</span>` : ""}<span class="queue-item-due">${chip}<span class="queue-item-age" data-age="${rules.waitingTier(waitedDays)}">${escapeHtml(age)}</span></span></span>
       <strong class="queue-item-title">${keepCodesTogether(escapeHtml(request.title))}</strong>
       ${meta ? `<span class="queue-item-meta">${escapeHtml(meta)}</span>` : ""}
     </span>`;
   const hiddenAttr = hidden ? " hidden" : "";
   // งานที่ต้องลงมือในหน้าของใบเอง (งานซ่อม, ขั้นของ NCR): แถวเป็นลิงก์ไปหน้านั้น ไม่มีแถบตัดสินใจในคิว
   if (item.kind === "repair" || item.kind === "ncr" || item.kind === "office") {
-    return `<li class="queue-item is-task"${hiddenAttr}><a class="queue-item-main" href="${escapeHtml(item.href ?? `#/request?id=${encodeURIComponent(item.id)}`)}">${head}</a></li>`;
+    return `<li class="queue-item is-task" data-module="${palette}"${hiddenAttr}><a class="queue-item-main" href="${escapeHtml(item.href ?? `#/request?id=${encodeURIComponent(item.id)}`)}">${head}</a></li>`;
   }
   const check = isOwnApprovalStep(item.step)
     ? `<label class="queue-item-check"><input type="checkbox" class="queue-select" value="${escapeHtml(item.step.id)}" aria-label="เลือก ${escapeHtml(request.request_no)} เพื่อตัดสินหลายรายการ"></label>`
     : "";
-  return `<li class="queue-item${selected ? " is-selected" : ""}" data-request-id="${escapeHtml(item.id)}"${hiddenAttr}>${check}<button type="button" class="queue-item-main" aria-expanded="${selected}">${head}</button><div class="queue-item-slot"></div></li>`;
+  return `<li class="queue-item${selected ? " is-selected" : ""}" data-request-id="${escapeHtml(item.id)}" data-module="${palette}"${hiddenAttr}>${check}<button type="button" class="queue-item-main" aria-expanded="${selected}">${head}</button><div class="queue-item-slot"></div></li>`;
 }
 
 // แถวในรายการแสดงเลขที่ ประเภท ผู้แจ้ง และค้างกี่วันอยู่แล้ว จึงไม่ซ้ำในส่วนที่เปิด

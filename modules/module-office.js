@@ -1,9 +1,9 @@
 // โมดูล "ระบบสำนักงาน" ของ Pilot Web (#/office) — เมนูซ้ายต่อจาก MNP LAB
-// เปิดแล้วเจอการ์ด IT SUPPORT กับ HR · IT SUPPORT มีใบแจ้งซ่อม IT (หน้าจริงอยู่ที่ modules/module-itrp.js) กับใบสั่งงาน IT (modules/module-itwo.js) · HR ยังไม่เปิด
+// เปิดแล้วเจอการ์ด ไอทีซัพพอร์ต (IT) กับ HR กับ ธุรการ (AD) (HR/AD ยังไม่เปิด) · ไอทีซัพพอร์ต (IT) มีใบแจ้งซ่อม IT (หน้าจริงอยู่ที่ modules/module-itrp.js) กับใบสั่งงาน IT (modules/module-itwo.js) · HR ยังไม่เปิด
 // รายการ ลำดับ และ HTML ของหน้าอยู่ที่ office-sections.js ไฟล์นี้ดูแลเฉพาะการเชื่อมต่อ: ลงทะเบียนเมนู สิทธิ์ และข้อมูลบนการ์ด
 //
 // เป็นโมดูลแยก (standalone: true) เหมือน MNP LAB: มีเมนูของตัวเอง ไม่อยู่ในศูนย์คำร้อง
-// โหมดทดสอบ (sandbox: true): เปิดเฉพาะเส้นทาง ระบบสำนักงาน › IT SUPPORT › ใบแจ้งซ่อม IT / ใบสั่งงาน IT เท่านั้น (modeAllowed ด้านล่างซ่อน HR ในโหมดนี้ตามเดิม)
+// โหมดทดสอบ (sandbox: true): เปิดเฉพาะเส้นทาง ระบบสำนักงาน › ไอทีซัพพอร์ต (IT) › ใบแจ้งซ่อม IT / ใบสั่งงาน IT เท่านั้น (modeAllowed ด้านล่างซ่อน HR ในโหมดนี้ตามเดิม)
 // บัญชี lab-only ไม่เห็นเมนู (modules/lab-only-access.js ไม่มีรหัส OFFICE) และแผนกที่จำกัดโมดูลต้องมี OFFICE ในรายการอนุญาต (modules/department-access.js)
 // OFFICE ในรายการอนุญาตแค่เปิดเมนู/หน้า hub ให้เข้าได้ — แต่ละการ์ดกรองตามรหัสโมดูลของตัวเอง (IT_COMPUTER_REPAIR, IT_WORK_ORDER, HR) ด้วย deptModuleAllowed
 // แผนกที่ไม่เหลือการ์ดใดเลยไม่เห็นเมนู และเข้า URL ของระบบที่ไม่มีสิทธิ์ (เช่น ?module=hr) ถูกพากลับหน้าหลักเหมือนหน้าของโมดูลอื่น
@@ -74,7 +74,7 @@
     if (!section) return renderNotFound(); // ?module= ที่ไม่มีจริง = URL ที่ไม่มีอยู่
     // สิทธิ์ทะเบียนอุปกรณ์ IT ตรวจที่ฐานข้อมูล (app_itas_my_access) · เรียกเฉพาะหน้าที่เกี่ยวกับการ์ดนี้ และเฉพาะแผนกที่การ์ดนี้ไม่ถูกจำกัดไว้ · ผลเก็บไว้ในโมดูล itas (ต่อผู้ใช้/โหมด/persona 10 นาที ล้างเมื่อออกจากระบบ) ไม่ยิงซ้ำทุกครั้งที่เปิดเมนู
     // หน้าทะเบียน (ASSETS) และหน้าที่ทะเบียนเป็นการ์ดเดียวที่แผนกนี้มี ต้องรู้ผลก่อนตัดสินว่าเปิดได้ไหม จึงรอ (ส่วนใหญ่มีผลเก็บไว้แล้ว ไม่เสียเวลา)
-    // หน้า IT SUPPORT ที่มีการ์ดอื่นอยู่แล้วไม่รอก่อนวาด: ขอสิทธิ์ขนานกับการโหลดตัวเลขบนการ์ด · หน้าเลือกระบบไม่แสดงการ์ดทะเบียน จึงไม่ต้องขอเลยถ้ามีระบบอื่นให้เห็น
+    // หน้า ไอทีซัพพอร์ต (IT) ที่มีการ์ดอื่นอยู่แล้วไม่รอก่อนวาด: ขอสิทธิ์ขนานกับการโหลดตัวเลขบนการ์ด · หน้าเลือกระบบไม่แสดงการ์ดทะเบียน จึงไม่ต้องขอเลยถ้ามีระบบอื่นให้เห็น
     const itas = window.MNP_ITAS;
     const assetCheckAllowed = deptModuleAllowed(sections.ASSET_CODE) || deptModuleAllowed(sections.ACCESS_CODE);
     const assetDecidesPage = assetCheckAllowed && sections.visibleSections((code) => !isGated(code) && modeAllowed(code)).length === 0;
@@ -89,7 +89,7 @@
     // ตรวจสิทธิ์ไม่ได้ชั่วคราว (เน็ตหลุด) ที่หน้าทะเบียน: ให้โมดูลแสดง "ตรวจสิทธิ์ไม่ได้ ลองใหม่" แทนการเด้งกลับเงียบ ๆ (ไม่มีสิทธิ์จริง = เด้งตามเดิมข้างล่าง)
     if (gatedPage && assetCheckAllowed && itas?.accessStatus?.() === "error") return (section === sections.ACCESS ? window.MNP_ITUA : itas).render(params);
     // ระบบที่แผนกนี้ไม่มีสิทธิ์ (หรือไม่เหลือระบบใดเลย) พากลับหน้าหลักเหมือน routeAllowed ของหน้าโมดูลอื่น ก่อนเรียกข้อมูลใด ๆ
-    // หน้าใบแจ้งซ่อม IT / ใบสั่งงาน IT (ย่อยของ IT SUPPORT) ดูจากรหัสโมดูล IT_COMPUTER_REPAIR / IT_WORK_ORDER ของมันเอง · โหมดทดสอบพากลับหน้าเลือกระบบ (หน้าหลักไม่อยู่ในโหมดนี้)
+    // หน้าใบแจ้งซ่อม IT / ใบสั่งงาน IT (ย่อยของ ไอทีซัพพอร์ต (IT)) ดูจากรหัสโมดูล IT_COMPUTER_REPAIR / IT_WORK_ORDER ของมันเอง · โหมดทดสอบพากลับหน้าเลือกระบบ (หน้าหลักไม่อยู่ในโหมดนี้)
     const visible = sections.visibleSections(modeAllowed);
     const hidden = section === sections.HOME ? visible.length === 0
       : section === sections.WORK_ORDER ? !sections.workOrderVisible(modeAllowed)
@@ -113,7 +113,7 @@
       // ข้อมูลบนการ์ดของโมดูลที่ประกาศตัวเองไว้ (เลขเวอร์ชัน จำนวนที่ยังไม่จบ ป้ายรอง) ถ้าอ่านไม่ได้การ์ดยังกดเข้าได้ ไม่ทำให้หน้าล้ม
       const modules = await loadDeclaredCards();
       if (accessCheck) await accessCheck; // ขอสิทธิ์ไปพร้อมกับตัวเลขบนการ์ด ไม่ต่อคิวกัน (paint ตรวจรุ่นหน้าให้อยู่แล้ว)
-      return paint(sections.itSupportPage({ modules, allowed: modeAllowed }), "IT SUPPORT", version);
+      return paint(sections.itSupportPage({ modules, allowed: modeAllowed }), "ไอทีซัพพอร์ต (IT)", version);
     }
     return paint(sections.notReadyPage(section), TITLE, version);
   }
@@ -127,7 +127,7 @@
     palette: "st",
     // โหมดทดสอบ: เห็นเมนูนี้เพื่อเข้าใบสั่งงาน IT เท่านั้น (route ที่ไม่ใช่ใบสั่งงาน IT พากลับหน้าเลือกระบบใน renderOffice)
     sandbox: true,
-    // ผู้ใช้ที่ล็อกอินแล้วเห็นเมนูนี้ เมื่อมีระบบในเมนูให้เห็นอย่างน้อย 1 ระบบตามสิทธิ์แผนก (แผนก ID เหลือ IT SUPPORT)
+    // ผู้ใช้ที่ล็อกอินแล้วเห็นเมนูนี้ เมื่อมีระบบในเมนูให้เห็นอย่างน้อย 1 ระบบตามสิทธิ์แผนก (แผนก ID เหลือ ไอทีซัพพอร์ต (IT))
     // การซ่อนตามบัญชี lab-only ทำที่ requestModuleNavLinks ของ app.js
     navAllowed: (employee) => Boolean(employee) && sections.hasVisibleSection(modeAllowed),
     nav: [{ path: PATH, label: TITLE, icon: NAV_ICON }],

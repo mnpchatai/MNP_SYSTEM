@@ -451,7 +451,7 @@ test("the history shows the employee before → after when the names are known, 
 });
 
 test("the module version is 1.02", () => {
-  assert.equal(model.MODULE_VERSION, "1.03");
+  assert.equal(model.MODULE_VERSION, "1.04");
 });
 
 test("employeeChoices keeps the stored employee id as a selectable 'not in the list' option so editing other fields never drops the link", () => {

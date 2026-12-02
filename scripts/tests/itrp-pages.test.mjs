@@ -25,7 +25,7 @@ test("the page head has one h1, a back link to IT SUPPORT, the new button, and t
   const head = pages.head({ actions: pages.newButton() });
   assert.equal(count(head, /<h1>/g), 1);
   assert.match(head, /<h1>ใบแจ้งซ่อม<\/h1>/);
-  assert.match(head, /href="#\/office\?module=it-support">‹ IT SUPPORT</);
+  assert.match(head, /href="#\/office\?module=it-support">‹ ไอทีซัพพอร์ต \(IT\)</);
   assert.match(head, /href="#\/office\?module=repair&amp;view=new"[^>]*>.*แจ้งซ่อมใหม่/s);
   assert.doesNotMatch(head, /itrp-test-tag/);
   assert.match(pages.head({ isTest: true }), /<span class="badge itrp-test-tag"[^>]*>ทดสอบ<\/span>/);
@@ -569,7 +569,7 @@ test("the IT complete form starts from the codes the requester picked", () => {
 
 test("the purge button and the version tag", () => {
   assert.match(pages.purgeRow(), /id="itrp-purge"[^>]*>ล้างข้อมูลใบแจ้งซ่อมทดสอบ</);
-  assert.match(pages.page("<p>x</p>"), /<p class="itrp-version no-print" title="[^"]*2.08[^"]*">V2.08<\/p>/);
+  assert.match(pages.page("<p>x</p>"), /<p class="itrp-version no-print" title="[^"]*2.09[^"]*">V2.09<\/p>/);
   assert.match(pages.errorCard("พัง <b>"), /พัง &lt;b&gt;/);
   assert.doesNotMatch(pages.errorCard("x", { retry: false }), /itrp-retry/);
 });

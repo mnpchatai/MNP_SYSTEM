@@ -22,8 +22,8 @@
   const levelPill = (level) => `<span class="itua-level is-${esc(String(level).toLowerCase())}" title="${esc(level === "F" ? "สิทธิ์เต็ม (F)" : "อ่านอย่างเดียว (R)")}">${esc(level)}</span>`;
 
   /* ---------- หัวหน้า / เปลือกหน้า ---------- */
-  // backHref/backLabel: ค่าเริ่มต้นย้อนกลับไป IT SUPPORT · หน้าต่อคนย้อนไปรายการผู้ใช้
-  function head({ title = TITLE, isTest = false, backHref = "#/office?module=it-support", backLabel = "‹ IT SUPPORT" } = {}) {
+  // backHref/backLabel: ค่าเริ่มต้นย้อนกลับไป ไอทีซัพพอร์ต (IT) · หน้าต่อคนย้อนไปรายการผู้ใช้
+  function head({ title = TITLE, isTest = false, backHref = "#/office?module=it-support", backLabel = "‹ ไอทีซัพพอร์ต (IT)" } = {}) {
     return `<a class="request-back-link" href="${esc(backHref)}">${esc(backLabel)}</a>
       <div class="page-heading request-module-header itua-head" data-module="${PALETTE}">
         <div class="request-module-title"><span class="type-card-badge">${iconOf("shield")}</span><h1>${esc(title)}</h1>${testTag(isTest)}</div>

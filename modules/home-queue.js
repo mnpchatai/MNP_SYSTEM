@@ -41,6 +41,17 @@
     return days <= 0 ? "ถึงวันนี้" : `ค้าง ${days} วัน`;
   }
 
+  // ระดับความค้างสำหรับลงสีชิป "ค้าง N วัน" บนหน้าหลัก (หน้าตาอย่างเดียว ไม่กระทบการเรียงหรือข้อความ)
+  // fresh = ยังไม่ถึง 2 วัน (สีกลาง) · warn = 2–4 วัน (เหลือง) · late = 5 วันขึ้นไป (แดง)
+  // งานสำนักงานส่งจำนวน "วันทำงาน" มา (ไม่นับอาทิตย์/วันหยุด) คำร้องของระบบเดิมนับวันปฏิทิน เกณฑ์เดียวกัน
+  const WARN_DAYS = 2;
+  const LATE_DAYS = 5;
+  function waitingTier(days) {
+    const value = Number(days);
+    if (!Number.isFinite(value) || value < WARN_DAYS) return "fresh";
+    return value >= LATE_DAYS ? "late" : "warn";
+  }
+
   function pickSelection(ids, { requested = null, current = null } = {}) {
     if (requested && ids.includes(requested)) return requested;
     if (current && ids.includes(current)) return current;
@@ -54,5 +65,5 @@
     return ids[Math.min(ids.length - 1, Math.max(0, index + delta))];
   }
 
-  root.MNP_HOME_QUEUE = Object.freeze({ priorityRank, sortQueue, waitingDays, stepArrivedAt, waitingLabel, pickSelection, stepSelection });
+  root.MNP_HOME_QUEUE = Object.freeze({ WARN_DAYS, LATE_DAYS, priorityRank, sortQueue, waitingDays, stepArrivedAt, waitingLabel, waitingTier, pickSelection, stepSelection });
 })(typeof window !== "undefined" ? window : globalThis);
