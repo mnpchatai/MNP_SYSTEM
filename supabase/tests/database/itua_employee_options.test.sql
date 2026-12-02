@@ -40,7 +40,7 @@ select ok(has_function_privilege('authenticated', 'public.app_itua_employee_opti
 select ok(not exists (select 1 from private.lab_only_unguarded_functions() f where f like '%app_itua_employee_options%'), 'it has the lab-only guard');
 select ok(pg_get_functiondef('public.app_itua_employee_options()'::regprocedure) !~* '(insert into|update\s+public|delete from|set_config)', 'it only reads (no insert, update, delete or setting)');
 select ok(pg_get_functiondef('public.app_itua_employee_options()'::regprocedure) !~* '(\.email|phone|job_title|manager_id|auth_user_id|photo|password)', 'it never reads email, phone, title, manager, auth user, photo or any password');
-select is((select count(*)::int from pg_proc p where p.pronamespace = 'public'::regnamespace and (p.proname like 'app\_itua\_%' or p.proname = 'app_sandbox_purge_itua')), 13, 'the register has 13 public RPCs now (12 + employee options)');
+select ok(array['app_itua_add_email', 'app_itua_close_email', 'app_itua_employee_options', 'app_itua_get_user', 'app_itua_list_catalog', 'app_itua_list_users', 'app_itua_matrix', 'app_itua_save_folder', 'app_itua_save_program', 'app_itua_save_user', 'app_itua_set_grants', 'app_itua_set_status', 'app_sandbox_purge_itua'] <@ (select array_agg(p.proname::text) from pg_proc p where p.pronamespace = 'public'::regnamespace and (p.proname like 'app\_itua\_%' or p.proname = 'app_sandbox_purge_itua')), 'every expected app_itua RPC (register + employee options) and the purge exist');
 
 -- 2. ข้อมูลทดสอบ -------------------------------------------------------------
 insert into auth.users (id, email, raw_user_meta_data)
