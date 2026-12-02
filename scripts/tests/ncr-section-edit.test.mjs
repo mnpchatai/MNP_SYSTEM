@@ -169,3 +169,15 @@ test("index.html loads the edit helper before the NCR module with the shared cac
   assert.ok(at("modules/module-ncr.js") < at("app.js"));
   assert.equal(new Set(scripts.map((script) => script.token)).size, 1);
 });
+
+test("part 4 note: required only when QA sent the NCR back, not when the factory manager changed the departments", () => {
+  const waiting = { ...NCR, status: "awaiting_response" };
+  const row = (id, action) => ({ id, action });
+  assert.equal(EDIT.followupNoteRequired(waiting, [row(1, "respond"), row(2, "followup_return")]), true, "QA returned it");
+  assert.equal(EDIT.followupNoteRequired(waiting, [row(1, "followup_return"), row(2, "edit_reopen_response")]), false, "the departments changed after the return");
+  assert.equal(EDIT.followupNoteRequired(waiting, [row(1, "edit_reopen_response"), row(2, "respond"), row(3, "followup_return")]), true, "QA returned it again after the reopen");
+  assert.equal(EDIT.followupNoteRequired(waiting, [row(1, "followup_return"), row(2, "followup_close"), row(3, "edit_section2"), row(4, "edit_reopen_response")]), false, "other actions in between do not matter");
+  assert.equal(EDIT.followupNoteRequired(waiting, []), true, "no history row: required, like the database");
+  assert.equal(EDIT.followupNoteRequired(waiting, undefined), true);
+  assert.equal(EDIT.followupNoteRequired({ ...NCR, status: "awaiting_signoff" }, [row(1, "followup_return")]), false, "only an NCR waiting for the departments needs it");
+});

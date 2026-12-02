@@ -936,6 +936,12 @@ test("the edit forms start hidden, carry the current values and a required reaso
   assert.match(followup, /name="followup_note" maxlength="2000" value="ติดตามแล้ว"/);
   assert.doesNotMatch(followup, /data-note-required/);
   assert.match(await renderFor(QA_STAFF, { ...SIGNING, status: "awaiting_response" }, { tables }), /data-edit-form="4" data-note-required="true"/, "a returned NCR keeps the reason it was sent back for");
+  const history = (...actions) => ({ ...tables, ncr_status_history: actions.map((action, index) => ({ id: index + 1, action, from_status: null, to_status: "awaiting_response", note: null, changed_by: "emp-reporter", changed_at: `2026-10-0${index + 1}T01:00:00+00:00` })) });
+  const reopened = await renderFor(QA_STAFF, { ...SIGNING, status: "awaiting_response" }, { tables: history("followup_return", "edit_reopen_response") });
+  assert.match(reopened, /data-edit-form="4" hidden/, "the departments changed after the return: the note is optional");
+  assert.doesNotMatch(reopened, /data-note-required/);
+  assert.doesNotMatch(reopened.slice(reopened.indexOf('data-field="followup_note"'), reopened.indexOf('data-field="followup_note"') + 200), /field-required/, "and the label does not mark it required");
+  assert.match(await renderFor(QA_STAFF, { ...SIGNING, status: "awaiting_response" }, { tables: history("edit_reopen_response", "followup_return") }), /data-note-required="true"/, "QA returned it again after the departments changed");
 });
 
 test("the history card shows each edit once: the reason in the note, then the changed fields as old → new, escaped and shortened", async () => {

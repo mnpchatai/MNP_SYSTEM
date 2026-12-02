@@ -4529,7 +4529,9 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       build(row) {
         if (String(args.p_note ?? "").length > 2000) fail("INVALID_NOTE");
         const note = textOrNull(args.p_note);
-        if (row.status === "awaiting_response" && (note ?? "").length < 3) fail("NCR_RETURN_NOTE_REQUIRED");
+        // ใบรอแผนกตอบเพราะ QA ส่งกลับต้องมีบันทึก · เพราะ ผจก.โรงงานเปลี่ยนแผนก (edit_reopen_response ล่าสุด) ไม่บังคับ
+        const lastReason = [...db.ncr_status_history].reverse().find((item) => item.ncr_id === row.id && ["followup_return", "edit_reopen_response"].includes(item.action));
+        if (row.status === "awaiting_response" && lastReason?.action !== "edit_reopen_response" && (note ?? "").length < 3) fail("NCR_RETURN_NOTE_REQUIRED");
         return { pairs: [["followup_note", row.followup_note ?? null, note]], patch: { followup_note: note } };
       },
     }),
