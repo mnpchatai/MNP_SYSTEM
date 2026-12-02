@@ -5217,6 +5217,130 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     ganttPersist();
   }
 
+  // ---- อบรมการทำงาน (20270128010000_training_submissions.sql): คำตอบฝึกตอบ NCR + ความเห็นของผู้ตรวจ ----
+  // เก็บลง storage (คีย์เดียวทุกโหมด) เพื่อให้สลับผู้ใช้ด้วย ?real= แล้วเห็นข้อมูลเดียวกัน: ?real=rb = ผู้ฝึก RB · ?real=fm / gm = ผู้ตรวจ
+  // ผู้ใช้จำลองทุก ?real= เป็นแถว e1 เดียวกัน ผู้ส่งจึงถูกแยกด้วย "e1:<real>" (ฐานข้อมูลจริงใช้ employees.id)
+  // ผู้ตรวจ = admin / factory_manager / assistant_factory_manager / general_manager (private.training_reviewer_id) · โหมดทดสอบ = SANDBOX_MODULE_UNSUPPORTED
+  const TRAINING_KEY = "mnp-harness-training";
+  const TRAINING_CAUSES = ["man", "machine", "material", "method", "measure", "environment", "other"];
+  const TRAINING_REVIEWERS = ["admin", "factory_manager", "assistant_factory_manager", "general_manager"];
+  let trainingStore = null;
+  // id เป็น uuid เหมือนฐานข้อมูล (หน้าเว็บรับ ?sub= เฉพาะ uuid) · สุ่มใหม่ทุกครั้ง เพราะ storage อยู่ข้ามการโหลดหน้าแต่ตัวนับ seq เริ่มใหม่
+  const trainingId = () => (globalThis.crypto?.randomUUID?.() ?? `00000000-0000-4000-8000-${String(Date.now() % 1e12).padStart(12, "0")}`);
+  const demoId = (n) => `7a1d0000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  function trainingLoad() {
+    if (!trainingStore) {
+      try { trainingStore = JSON.parse(storage?.getItem?.(TRAINING_KEY) ?? "null"); } catch { trainingStore = null; }
+      if (!trainingStore || !Array.isArray(trainingStore.submissions) || !Array.isArray(trainingStore.comments)) {
+        // ชุดสาธิต: พนักงานจริงสมมติ 3 คนส่งคำตอบไว้แล้ว (คนแรกส่งใบเดิม 2 ครั้ง ครั้งแรกมีความเห็นของผู้จัดการโรงงาน)
+        const people = [
+          ["demo-gr", "วิไล", "แปรรูปดี", "GR", "ฝ่ายผลิต GR"], ["demo-rb", "สมศักดิ์", "ขึ้นรูปยาง", "RB", "ฝ่ายผลิต RB"], ["demo-pk", "อรุณ", "บรรจุดี", "PK", "ฝ่ายผลิต PK"],
+        ];
+        const at = (hours) => iso(startedAt - hours * 3600000);
+        const row = (id, person, case_id, hours, causes, root_cause, correction, prevention) => {
+          const [employee_id, first, last, code, name] = people.find(([key]) => key === person);
+          return { id, employee_id, employee_no: employee_id.toUpperCase(), employee_name: `${first} ${last}`, department_code: code, department_name: name, case_id, created_at: at(hours), causes, root_cause, correction, prevention };
+        };
+        trainingStore = {
+          submissions: [
+            row(demoId(1), "demo-gr", "gr-cut-length", 30, ["man"], "พนักงานไม่ระวังตอนตัด", "จะระมัดระวังมากขึ้น", null),
+            row(demoId(2), "demo-gr", "gr-cut-length", 5, ["machine", "method"], "ใบมีดตัดทื่อเพราะไม่มีรอบเปลี่ยนใบมีด จึงตัดเฉือนและยางยืดก่อนขาด", "กักล็อต วัดความยาว 100% แยกชิ้นสั้นให้ QA ตัดสิน เปลี่ยนใบมีด", "MT เปลี่ยนใบมีดทุก 8 ชั่วโมงการตัด หัวหน้า GR วัดชิ้นแรกทุกกะ"),
+            row(demoId(3), "demo-rb", "rb-diameter", 3, ["machine"], "รูหัวดายสึกเพราะแผน PM นับเป็นเดือน", "กักล็อตและวัดขนาด 100%", "บันทึกชั่วโมงฉีดทุกหัวดาย"),
+            row(demoId(4), "demo-pk", "pk-mixed-label", 1, ["method", "man"], "พิมพ์ป้ายล่วงหน้าหลายล็อตวางรวมกันบนโต๊ะ", "เปิดกล่องตรวจป้ายทุกกล่องของสองล็อต", "พิมพ์ป้ายทีละล็อตที่เครื่อง หัวหน้า PK สแกนเทียบใบสั่งทุกพาเลท"),
+          ],
+          comments: [
+            { id: demoId(101), submission_id: demoId(1), author_name: "ศิริพร วงศ์ใหญ่", body: "สาเหตุยังจบที่ \"คนไม่ระวัง\" ลองถามทำไมต่อว่าทำไมใบมีดถึงตัดไม่ขาด\nการแก้ไขต้องบอกว่าทำอะไรกับของที่ตัดไปแล้ว", created_at: at(20) },
+          ],
+        };
+      }
+    }
+    return trainingStore;
+  }
+  function trainingPersist() {
+    try { storage?.setItem?.(TRAINING_KEY, JSON.stringify(trainingStore)); } catch { warnOnce("training-storage", "[pilot harness] เก็บคำตอบอบรมลง storage ไม่ได้ ข้อมูลอยู่ในหน่วยความจำของหน้านี้เท่านั้น"); }
+  }
+  const trainingActor = () => {
+    if (sandbox) fail("SANDBOX_MODULE_UNSUPPORTED");
+    if (ME.is_active === false) fail("NOT_AUTHORIZED");
+    const me = expand("employees", ME);
+    return {
+      id: `${ME.id}:${String(real ?? "").toLowerCase()}`, name: `${me.first_name ?? ""} ${me.last_name ?? ""}`.trim(), no: ME.employee_no,
+      role: me.role?.code ?? "", deptCode: me.department?.code ?? null, deptName: me.department?.name_th ?? null,
+    };
+  };
+  const trainingReviewer = () => {
+    const actor = trainingActor();
+    if (!TRAINING_REVIEWERS.includes(actor.role)) fail("NOT_AUTHORIZED");
+    return actor;
+  };
+  const trainingComments = (id) => trainingLoad().comments.filter((item) => item.submission_id === id)
+    .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0))
+    .map(({ id: commentId, body, created_at, author_name }) => ({ id: commentId, body, created_at, author_name }));
+  const trainingNewest = (rows) => [...rows].sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0));
+  const trainingText = (value) => (typeof value === "string" ? value.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "") : null);
+  const TRAINING_RPC = {
+    app_training_submit({ p_topic, p_case_id, p_answer }) {
+      const actor = trainingActor();
+      if (p_topic !== "ncr" || !/^[a-z]{2}-[a-z0-9-]{1,40}$/.test(String(p_case_id ?? ""))) fail("TRAINING_INVALID_CASE");
+      if (!p_answer || typeof p_answer !== "object" || Array.isArray(p_answer)) fail("TRAINING_INVALID_ANSWER");
+      if (!Array.isArray(p_answer.causes) || p_answer.causes.some((code) => typeof code !== "string")) fail("TRAINING_CAUSES_REQUIRED");
+      const causes = [...new Set(p_answer.causes)].sort();
+      if (!causes.length || causes.some((code) => !TRAINING_CAUSES.includes(code))) fail("TRAINING_CAUSES_REQUIRED");
+      const root = trainingText(p_answer.root_cause);
+      if (root === null || root.length < 5 || root.length > 5000) fail("TRAINING_ROOT_CAUSE_REQUIRED");
+      const correction = trainingText(p_answer.correction);
+      if (correction === null || correction.length < 5 || correction.length > 5000) fail("TRAINING_CORRECTION_REQUIRED");
+      if (p_answer.prevention !== undefined && p_answer.prevention !== null && typeof p_answer.prevention !== "string") fail("TRAINING_PREVENTION_INVALID");
+      const prevention = trainingText(p_answer.prevention ?? "") || null;
+      if (prevention && (prevention.length < 5 || prevention.length > 5000)) fail("TRAINING_PREVENTION_INVALID");
+      const store = trainingLoad();
+      const recent = store.submissions.find((row) => row.employee_id === actor.id && row.case_id === p_case_id && Date.parse(row.created_at) > now() - 30000
+        && JSON.stringify([row.causes, row.root_cause, row.correction, row.prevention]) === JSON.stringify([causes, root, correction, prevention]));
+      if (recent) return { id: recent.id, created_at: recent.created_at };
+      const row = {
+        id: trainingId(), employee_id: actor.id, employee_no: actor.no, employee_name: actor.name, department_code: actor.deptCode, department_name: actor.deptName,
+        case_id: p_case_id, created_at: stamp(), causes, root_cause: root, correction, prevention,
+      };
+      store.submissions.push(row);
+      trainingPersist();
+      return { id: row.id, created_at: row.created_at };
+    },
+    app_training_my_submissions({ p_topic }) {
+      const actor = trainingActor();
+      if (p_topic !== "ncr") fail("TRAINING_INVALID_CASE");
+      return trainingNewest(trainingLoad().submissions.filter((row) => row.employee_id === actor.id))
+        .map(({ id, case_id, created_at, causes, root_cause, correction, prevention }) => ({ id, case_id, created_at, causes, root_cause, correction, prevention, comments: trainingComments(id) }));
+    },
+    app_training_review_list({ p_topic }) {
+      trainingReviewer();
+      if (p_topic !== "ncr") fail("TRAINING_INVALID_CASE");
+      const store = trainingLoad();
+      return trainingNewest(store.submissions).slice(0, 2000).map(({ id, case_id, created_at, employee_id, employee_no, employee_name, department_code, department_name }) => ({
+        id, case_id, created_at, employee_id, employee_no, employee_name, department_code, department_name,
+        comment_count: store.comments.filter((item) => item.submission_id === id).length,
+      }));
+    },
+    app_training_review_detail({ p_submission_id }) {
+      trainingReviewer();
+      const store = trainingLoad();
+      const row = store.submissions.find((item) => item.id === p_submission_id);
+      if (!row) fail("TRAINING_NOT_FOUND");
+      const same = store.submissions.filter((item) => item.employee_id === row.employee_id && item.case_id === row.case_id)
+        .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
+      return { ...row, topic: "ncr", attempt: same.findIndex((item) => item.id === row.id) + 1, attempts: same.length, comments: trainingComments(row.id) };
+    },
+    app_training_comment({ p_submission_id, p_body }) {
+      const actor = trainingReviewer();
+      const body = trainingText(p_body ?? "") ?? "";
+      if (body.length < 2 || body.length > 2000) fail("TRAINING_COMMENT_INVALID");
+      const store = trainingLoad();
+      if (!store.submissions.some((item) => item.id === p_submission_id)) fail("TRAINING_NOT_FOUND");
+      store.comments.push({ id: trainingId(), submission_id: p_submission_id, author_name: actor.name, body, created_at: stamp() });
+      trainingPersist();
+      return trainingComments(p_submission_id);
+    },
+  };
+
   const RPC = {
     ...(itwoMock ? itwoMock.handlers : {}),
     // แผนผลิต เฟส 2 (ดู ganttSave)
@@ -5236,6 +5360,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     },
     app_gantt_capacity_save: (args) => ganttCapacitySave(args ?? {}),
     ...MDR_RPC,
+    ...TRAINING_RPC,
     ...NCR_RPC,
     app_my_approval_modules: () => request_types.map(({ code }) => ({ code })),
     app_lab_access: () => false,
