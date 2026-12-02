@@ -1720,6 +1720,15 @@ a.machine-history-no:hover { text-decoration: underline; }
 .ncr-detail-part .ncr-part-heading h2 { color: inherit; font-size: var(--text-title); line-height: 1.55; overflow-wrap: anywhere; }
 .ncr-part-eyebrow { display: block; margin-bottom: 2px; color: var(--mod-on-soft); font-size: var(--text-caption); font-weight: 600; }
 .ncr-part-heading p { margin: 3px 0 0; color: var(--mod-on-soft); font-size: var(--text-caption); line-height: 1.6; }
+.ncr-part-edit { flex: 0 0 auto; margin-inline-start: auto; align-self: center; }
+/* แก้ไขส่วนที่ 1–4: ฟอร์มซ่อนอยู่ท้ายการ์ด เปิดด้วยปุ่มในหัวการ์ด · ประวัติ ช่อง เดิม → ใหม่ ในการ์ดประวัติเอกสาร */
+.ncr-edit-form { display: grid; gap: 16px; margin: 0 28px 28px; padding: 20px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--ncr-part-tint); }
+.ncr-edit-form[hidden] { display: none; }
+.ncr-edit-diff { display: grid; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; font-size: var(--text-caption); line-height: 1.5; }
+.ncr-edit-diff li { overflow-wrap: anywhere; }
+.ncr-edit-field { font-weight: 600; }
+.ncr-edit-old { color: var(--muted); text-decoration: line-through; }
+.ncr-edit-new { color: var(--ink); }
 .ncr-detail-part .definition-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 24px 40px;
@@ -1767,12 +1776,15 @@ a.machine-history-no:hover { text-decoration: underline; }
   .ncr-part-number { flex-basis: 42px; height: 48px; border-radius: var(--radius-md); font-size: var(--text-heading); }
   .ncr-detail-part .ncr-part-heading h2 { font-size: var(--text-title); }
   .ncr-detail-part .definition-grid { grid-template-columns: minmax(0, 1fr); gap: 22px; padding: 22px 20px; }
+  .ncr-edit-form { margin: 0 16px 20px; padding: 16px; }
+  .ncr-part-heading { flex-wrap: wrap; }
   .ncr-detail-part .definition.full { padding: 16px; }
   .ncr-detail-part .definition dd { font-size: var(--text-ui); }
   .ncr-quantity-values { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 16px; }
   .ncr-detail-part .ncr-quantity-values dd { font-size: var(--text-page); }
 }
 @media print {
+  .ncr-part-edit, .ncr-edit-form { display: none !important; }
   .ncr-detail-part, :root[data-theme="dark"] .ncr-detail-part, .ncr-detail-part .definition, .ncr-part-heading, .ncr-part-number { background: white; box-shadow: none; color: black; }
   .ncr-detail-part .definition.full { background: white; }
   .ncr-detail-part .definition dt, .ncr-part-eyebrow, .ncr-part-heading p { color: black; }

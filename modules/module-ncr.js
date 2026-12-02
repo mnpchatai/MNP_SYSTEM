@@ -43,7 +43,13 @@
   const ERROR_MESSAGES = {
     NCR_NOT_FOUND: "ไม่พบ NCR นี้ หรือคุณไม่มีสิทธิ์เปิดดู",
     NCR_RETURN_NOTE_REQUIRED: "กรุณาระบุเหตุผลที่ส่งกลับให้แผนกแก้ไขคำตอบ",
-    NCR_LOCKED: "NCR นี้ปิดหรือยกเลิกแล้ว แก้ไขความสูญเสียไม่ได้",
+    NCR_LOCKED: "NCR นี้ปิดหรือยกเลิกแล้ว แก้ไขไม่ได้",
+    NCR_EDIT_REASON_REQUIRED: "กรุณาระบุเหตุผลการแก้ไข อย่างน้อย 3 ตัวอักษร",
+    NCR_EDIT_NO_CHANGE: "ไม่มีช่องไหนเปลี่ยนจากค่าเดิม",
+    NCR_EDIT_CONFLICT: "มีผู้อื่นแก้ NCR ใบนี้ไปแล้ว กรุณาโหลดหน้าใหม่แล้วแก้ไขอีกครั้ง",
+    NCR_EDIT_NOT_AVAILABLE: "ส่วนนี้ยังแก้ไขไม่ได้ในสถานะปัจจุบัน ให้ใช้ฟอร์มของขั้นตอนตามปกติ",
+    NCR_EDIT_PREVENTION_REQUIRED: "ลบแนวทางป้องกันไม่ได้ เพราะ QA ปิดประเด็นไปแล้ว",
+    OUTCOME_EXCEEDS_LOT: "ผลดำเนินการจริงที่บันทึกไว้เกินจำนวนทั้งหมดที่แก้ กรุณาแก้ผลดำเนินการให้ตรงก่อน หรือใส่จำนวนทั้งหมดให้ไม่ต่ำกว่าผลดำเนินการ",
     LOSS_ESTIMATE_ONLY: "ผู้ตอบใส่และแก้ได้เฉพาะยอดประมาณการ ยืนยันยอดโดยผู้จัดการโรงงาน ผู้ช่วยผู้จัดการโรงงาน ผู้จัดการทั่วไป หรือผู้จัดการ/ผู้ช่วยผู้จัดการแผนก QA",
     INVALID_PRODUCT_NAME: "กรุณากรอกชื่อสินค้า/วัตถุดิบ 2–300 ตัวอักษร",
     INVALID_NCR_DESCRIPTION: "รายละเอียดปัญหาต้องมี 10–5,000 ตัวอักษร",
@@ -268,8 +274,8 @@
     return `<div class="ncr-checks">${Object.entries(options).map(([value, label]) => `<label class="ncr-check"><input type="checkbox" name="${name}" value="${escapeHtml(value)}"${selected.includes(value) ? " checked" : ""}><span>${escapeHtml(label)}</span></label>`).join("")}</div>`;
   }
 
-  function radiosHtml(name, options) {
-    return `<div class="ncr-checks">${Object.entries(options).map(([value, label]) => `<label class="ncr-check"><input type="radio" name="${name}" value="${escapeHtml(value)}" required><span>${escapeHtml(label)}</span></label>`).join("")}</div>`;
+  function radiosHtml(name, options, selected = "") {
+    return `<div class="ncr-checks">${Object.entries(options).map(([value, label]) => `<label class="ncr-check"><input type="radio" name="${name}" value="${escapeHtml(value)}"${value === selected ? " checked" : ""} required><span>${escapeHtml(label)}</span></label>`).join("")}</div>`;
   }
 
   function showFormError(form, error) {
@@ -286,6 +292,7 @@
   const textOf = (form, name) => optionalText(form, name) ?? "";
   const pickedOf = (form, name) => checkedValues(form, name).join(",");
   const needText = (name, message, minLength) => ({ name, required: true, minLength, message });
+  const EDIT_REASON_RULE = needText("edit_reason", "เขียนเหตุผลการแก้ไขอย่างน้อย 3 ตัวอักษร", 3);
   const ACTION_CHECKS = {
     // app_ncr_dispose: วิธีจัดการ ≥ 1 และแผนก ≥ 1
     dispose: {
@@ -319,6 +326,39 @@
     request_info: { read: (form) => ({ note: textOf(form, "note") }), rules: () => [needText("note", "เขียนข้อมูลที่ต้องการอย่างน้อย 5 ตัวอักษร", 5)] },
     answer_info: { read: (form) => ({ note: textOf(form, "note") }), rules: () => [needText("note", "เขียนข้อมูลที่ตอบอย่างน้อย 5 ตัวอักษร", 5)] },
     cancel: { read: (form) => ({ reason: textOf(form, "reason") }), rules: () => [needText("reason", "เขียนเหตุผลอย่างน้อย 5 ตัวอักษร", 5)] },
+    // แก้ไขส่วนที่ 1–4: ช่องของส่วนนั้นตามกติกาของ RPC ที่ฟอร์มปกติใช้ (app_ncr_issue / dispose / respond / followup) + เหตุผลการแก้ไข
+    edit_section1: {
+      read: (form) => ({ ...Object.fromEntries(ISSUE_FIELDS.map((name) => [name, textOf(form, name)])), source: pickedOf(form, "source"), edit_reason: textOf(form, "edit_reason") }),
+      rules: () => [...ISSUE_RULES, EDIT_REASON_RULE],
+    },
+    edit_section2: {
+      read: (form) => ({ dispositions: pickedOf(form, "dispositions"), department_ids: pickedOf(form, "department_ids"), edit_reason: textOf(form, "edit_reason") }),
+      rules: () => [
+        { name: "dispositions", required: true, message: "เลือกวิธีจัดการอย่างน้อย 1 วิธี" },
+        { name: "department_ids", required: true, message: "เลือกแผนกที่รับผิดชอบอย่างน้อย 1 แผนก" },
+        EDIT_REASON_RULE,
+      ],
+    },
+    edit_section3: {
+      read: (form) => ({ causes: pickedOf(form, "causes"), root_cause: textOf(form, "root_cause"), correction: textOf(form, "correction"), prevention: textOf(form, "prevention"),
+        correction_due: textOf(form, "correction_due"), prevention_due: textOf(form, "prevention_due"), prevention_required: form.dataset?.preventionRequired === "true" ? "1" : "", edit_reason: textOf(form, "edit_reason") }),
+      rules: (values) => [
+        { name: "causes", required: true, message: "เลือกสาเหตุ (4M+E) อย่างน้อย 1 ข้อ" },
+        needText("root_cause", "เขียนสาเหตุของปัญหาอย่างน้อย 5 ตัวอักษร", 5),
+        needText("correction", "เขียนแนวทางการแก้ไขปัญหาอย่างน้อย 5 ตัวอักษร", 5),
+        { name: "correction_due", required: true, message: "เลือกกำหนดแก้ไข" },
+        { name: "prevention", required: Boolean(values.prevention_required), minLength: 5, message: values.prevention_required ? "QA ปิดประเด็นไปแล้ว ต้องมีแนวทางป้องกันอย่างน้อย 5 ตัวอักษร" : "แนวทางการป้องกันต้องมีอย่างน้อย 5 ตัวอักษร (หรือเว้นว่างไว้)" },
+        { name: "prevention_due", required: true, message: "เลือกกำหนดส่งแนวทางป้องกัน" },
+        EDIT_REASON_RULE,
+      ],
+    },
+    edit_section4: {
+      read: (form) => ({ followup_note: textOf(form, "followup_note"), note_required: form.dataset?.noteRequired === "true" ? "1" : "", edit_reason: textOf(form, "edit_reason") }),
+      rules: (values) => [
+        ...(values.note_required ? [needText("followup_note", "ใบที่ส่งกลับต้องมีบันทึกอย่างน้อย 3 ตัวอักษร", 3)] : []),
+        EDIT_REASON_RULE,
+      ],
+    },
   };
   const actionErrors = (action, form) => {
     // ฟอร์มบันทึกความสูญเสียมีช่องตามประเภท/ส่วนประกอบ (ncr-loss-form.js) จึงตรวจเองด้วย MNP_FORM_STEPS.validate เช่นกัน
@@ -376,6 +416,17 @@
     if (!positive(values.qty_total)) return true;
     return Boolean(number) && number.raw <= total.raw && number.stored <= total.stored;
   };
+  // ช่องของส่วนที่ 1 ที่ใช้ร่วมกันระหว่างฟอร์มออก NCR และฟอร์มแก้ไขส่วนที่ 1 (idPrefix แยก id ไม่ให้ชนกัน)
+  const fieldId = (idPrefix, name) => `${idPrefix}-${name.replaceAll("_", "-")}`;
+  const textFieldHtml = (name, label, { required = false, max = 100, type = "text", value = null, idPrefix = "ncr" } = {}) => {
+    const numeric = type === "number";
+    const valueAttr = value === null || value === undefined ? "" : ` value="${escapeHtml(value)}"`;
+    return `<div class="field" data-field="${name}"><label for="${fieldId(idPrefix, name)}">${escapeHtml(label)}${required ? ` ${REQUIRED}` : ""}</label><input class="input" id="${fieldId(idPrefix, name)}" name="${name}"${numeric ? ' type="number" min="0" step="any" inputmode="decimal"' : ` maxlength="${max}"`}${valueAttr}></div>`;
+  };
+  const unitFieldHtml = (selected = "", idPrefix = "ncr") => `<div class="field" data-field="unit"><label for="${idPrefix}-unit">หน่วย ${REQUIRED}</label><select class="select" id="${idPrefix}-unit" name="unit"><option value="">— เลือก —</option>${UNITS.map((unit) => `<option${unit === selected ? " selected" : ""}>${escapeHtml(unit)}</option>`).join("")}</select></div>`;
+  const defectTypeFieldHtml = (defectTypes, selected = "", idPrefix = "ncr") => `<div class="field" data-field="defect_type"><label for="${idPrefix}-defect-type">ประเภทข้อบกพร่อง ${REQUIRED}</label><select class="select" id="${idPrefix}-defect-type" name="defect_type"><option value="">— เลือก —</option>${defectTypes.map((type) => `<option value="${escapeHtml(type.code)}"${type.code === selected ? " selected" : ""}>${escapeHtml(type.name_th)}</option>`).join("")}</select>${defectTypes.length ? "" : '<small class="field-hint is-warning">ยังไม่มีประเภทข้อบกพร่องในระบบ จึงออก NCR ไม่ได้ แจ้งฝ่าย QA หรือผู้ดูแลระบบให้เพิ่มก่อน</small>'}</div>`;
+  const sourceFieldHtml = (selected = "") => `<fieldset class="field full ncr-fieldset" data-field="source"><legend>แหล่งที่พบ ${REQUIRED}</legend>${radiosHtml("source", SOURCES, selected)}</fieldset>`;
+  const descriptionFieldHtml = (value = "", idPrefix = "ncr") => `<div class="field full" data-field="description"><label for="${idPrefix}-description">รายละเอียด (ปัญหา สเปค และค่าที่วัดได้จริง) ${REQUIRED}</label><textarea class="textarea" id="${idPrefix}-description" name="description" maxlength="5000" rows="4">${escapeHtml(value)}</textarea></div>`;
   const ISSUE_RULES = [
     { name: "product_name", step: 1, required: true, minLength: 2, message: "กรุณาใส่ชื่อสินค้า/วัตถุดิบ อย่างน้อย 2 ตัวอักษร" },
     // จำนวน: กติกาเดียวกับ app_ncr_issue (20261002020000_ncr_phase1.sql) ผิดแล้วรู้ในช่องนั้น ไม่ต้องรอฐานข้อมูลปฏิเสธทั้งใบ
@@ -392,10 +443,7 @@
   const ISSUE_FIELDS = ["product_code", "product_name", "customer_name", "customer_code", "po_no", "lot_no", "qty_total", "qty_sampled", "qty_defect", "qty_returned", "unit", "defect_type", "description"];
 
   function issueFormHtml(defectTypes, employee) {
-    const text = (name, label, { required = false, max = 100, type = "text" } = {}) => {
-      const numeric = type === "number";
-      return `<div class="field" data-field="${name}"><label for="ncr-${name.replaceAll("_", "-")}">${escapeHtml(label)}${required ? ` ${REQUIRED}` : ""}</label><input class="input" id="ncr-${name.replaceAll("_", "-")}" name="${name}"${numeric ? ' type="number" min="0" step="any" inputmode="decimal"' : ` maxlength="${max}"`}></div>`;
-    };
+    const text = textFieldHtml;
     return `
       <section class="card ncr-card form-card" id="ncr-issue-card"><div class="ncr-form-message"></div>
       <div class="draft-banner" id="ncr-issue-draft" role="region" aria-label="ร่างที่ค้างอยู่" hidden></div>
@@ -420,10 +468,10 @@
             ${text("qty_sampled", "จำนวนสุ่ม", { type: "number" })}
             ${text("qty_defect", "จำนวนที่พบปัญหา", { required: true, type: "number" })}
             ${text("qty_returned", "จำนวนที่ส่งคืน", { type: "number" })}
-            <div class="field" data-field="unit"><label for="ncr-unit">หน่วย ${REQUIRED}</label><select class="select" id="ncr-unit" name="unit"><option value="">— เลือก —</option>${UNITS.map((unit) => `<option>${escapeHtml(unit)}</option>`).join("")}</select></div>
-            <div class="field" data-field="defect_type"><label for="ncr-defect-type">ประเภทข้อบกพร่อง ${REQUIRED}</label><select class="select" id="ncr-defect-type" name="defect_type"><option value="">— เลือก —</option>${defectTypes.map((type) => `<option value="${escapeHtml(type.code)}">${escapeHtml(type.name_th)}</option>`).join("")}</select>${defectTypes.length ? "" : '<small class="field-hint is-warning">ยังไม่มีประเภทข้อบกพร่องในระบบ จึงออก NCR ไม่ได้ แจ้งฝ่าย QA หรือผู้ดูแลระบบให้เพิ่มก่อน</small>'}</div>
-            <fieldset class="field full ncr-fieldset" data-field="source"><legend>แหล่งที่พบ ${REQUIRED}</legend>${radiosHtml("source", SOURCES)}</fieldset>
-            <div class="field full" data-field="description"><label for="ncr-description">รายละเอียด (ปัญหา สเปค และค่าที่วัดได้จริง) ${REQUIRED}</label><textarea class="textarea" id="ncr-description" name="description" maxlength="5000" rows="4"></textarea></div>
+            ${unitFieldHtml()}
+            ${defectTypeFieldHtml(defectTypes)}
+            ${sourceFieldHtml()}
+            ${descriptionFieldHtml()}
           </div>
         </fieldset>
         <fieldset class="form-step" data-step="3">
@@ -726,6 +774,20 @@
     return `<select class="select" id="${escapeHtml(id)}" name="responder"${disabled ? " disabled" : ""}><option value="">ไม่ระบุ — ทุกคนในแผนกตอบได้</option>${options.join("")}</select>`;
   }
 
+  // ช่องของส่วนที่ 3 ใช้ร่วมกันระหว่างฟอร์มตอบ NCR และฟอร์มแก้ไขส่วนที่ 3 (แก้ไขมีกำหนดเสร็จทั้งสองวันเพิ่ม และบอกว่าลบแนวทางป้องกันได้เมื่อไร)
+  function responseFieldsHtml(ncr, { idPrefix = "ncr", editing = false } = {}) {
+    const dateField = (name, label, value) => `<div class="field" data-field="${name}"><label for="${idPrefix}-${name.replaceAll("_", "-")}">${label} ${REQUIRED}</label><input class="input" type="date" id="${idPrefix}-${name.replaceAll("_", "-")}" name="${name}" value="${escapeHtml(value ?? "")}"></div>`;
+    const preventionHint = editing ? "ลบได้เฉพาะตอนรอ QA ติดตาม (หลัง QA ปิดประเด็นต้องมีแนวทางป้องกันเสมอ)" : "ส่งภายหลังได้หลังวิเคราะห์เสร็จ";
+    return `<fieldset class="field ncr-fieldset" data-field="causes"><legend>เกิดจาก (4M+E) ${REQUIRED}</legend>${checksHtml("causes", CAUSES, ncr.causes ?? [])}</fieldset>
+        <div class="field" data-field="root_cause"><label for="${idPrefix}-root-cause">สาเหตุของปัญหา ${REQUIRED}</label><textarea class="textarea" id="${idPrefix}-root-cause" name="root_cause" maxlength="5000" data-min-length="5">${escapeHtml(ncr.root_cause ?? "")}</textarea><small>อย่างน้อย 5 ตัวอักษร</small></div>
+        <div class="form-grid">
+          <div class="field full" data-field="correction"><label for="${idPrefix}-correction">แนวทางการแก้ไขปัญหา ${REQUIRED}</label><textarea class="textarea" id="${idPrefix}-correction" name="correction" maxlength="5000" data-min-length="5">${escapeHtml(ncr.correction ?? "")}</textarea><small>อย่างน้อย 5 ตัวอักษร</small></div>
+          ${editing ? dateField("correction_due", "กำหนดแก้ไข", ncr.correction_due) : ""}
+          <div class="field full" data-field="prevention"><label for="${idPrefix}-prevention">แนวทางการป้องกันไม่ให้เกิดซ้ำ (ถ้ามี)</label><textarea class="textarea" id="${idPrefix}-prevention" name="prevention" maxlength="5000">${escapeHtml(ncr.prevention ?? "")}</textarea><small>${preventionHint}</small></div>
+          ${editing ? dateField("prevention_due", "กำหนดส่งแนวทางป้องกัน", ncr.prevention_due) : ""}
+        </div>`;
+  }
+
   function actionForms(ncr, employee, departments, openInfoRequest = null, staff = []) {
     const forms = [];
     const respondable = canRespond(ncr, employee);
@@ -752,13 +814,7 @@
       forms.push(`<form class="ncr-action" data-action="respond" novalidate><div class="ncr-form-message"></div>
         <h3>ส่วนที่ 3 — ตอบ NCR</h3>
         ${responseDueNote(ncr)}
-        <fieldset class="field ncr-fieldset" data-field="causes"><legend>เกิดจาก (4M+E) ${REQUIRED}</legend>${checksHtml("causes", CAUSES, ncr.causes ?? [])}</fieldset>
-        <div class="field" data-field="root_cause"><label for="ncr-root-cause">สาเหตุของปัญหา ${REQUIRED}</label><textarea class="textarea" id="ncr-root-cause" name="root_cause" maxlength="5000" data-min-length="5">${escapeHtml(ncr.root_cause ?? "")}</textarea><small>อย่างน้อย 5 ตัวอักษร</small></div>
-        <div class="form-grid">
-          <div class="field full" data-field="correction"><label for="ncr-correction">แนวทางการแก้ไขปัญหา ${REQUIRED}</label><textarea class="textarea" id="ncr-correction" name="correction" maxlength="5000" data-min-length="5">${escapeHtml(ncr.correction ?? "")}</textarea><small>อย่างน้อย 5 ตัวอักษร</small></div>
-
-          <div class="field full" data-field="prevention"><label for="ncr-prevention">แนวทางการป้องกันไม่ให้เกิดซ้ำ (ถ้ามี)</label><textarea class="textarea" id="ncr-prevention" name="prevention" maxlength="5000">${escapeHtml(ncr.prevention ?? "")}</textarea><small>ส่งภายหลังได้หลังวิเคราะห์เสร็จ</small></div>
-        </div>
+        ${responseFieldsHtml(ncr)}
         ${evidenceFieldHtml("ncr-respond-evidence", "แนบหลักฐาน (ถ้ามี) เช่น รูปหลังแก้ไข เอกสาร WI ที่ปรับ", { hint: false })}
         <div class="form-actions"><button class="btn" type="submit">ส่งคำตอบ</button></div></form>`);
     }
@@ -809,6 +865,63 @@
     }
     return forms;
   }
+
+  // ---- แก้ไขส่วนที่ 1–4 ที่กรอกไปแล้ว (ฟอร์มซ่อนอยู่ในการ์ดของส่วนนั้น เปิดด้วยปุ่ม "แก้ไข") ----
+  // ใช้ช่องชุดเดียวกับฟอร์มของขั้นตอนปกติ (ออก NCR · พิจารณา · ตอบ · ติดตาม) ใส่ค่าปัจจุบันไว้ให้ และต้องระบุเหตุผลการแก้ไขทุกครั้ง
+  // ส่งเวอร์ชัน (ncr.updated_at) ที่เห็นตอนเปิดหน้าไปกับ RPC ถ้ามีผู้อื่นแก้ไปก่อนจะได้ NCR_EDIT_CONFLICT (ดู app_ncr_edit_* ใน migration 20270123010000)
+  const EDIT_SECTION_ACTIONS = Object.freeze({ 1: "edit_section1", 2: "edit_section2", 3: "edit_section3", 4: "edit_section4" });
+  const EDIT_REASON_MAX = 1000;
+
+  function editFormShell(section, ncr, fieldsHtml, attrs = "") {
+    return `<form class="ncr-action ncr-edit-form" data-action="${EDIT_SECTION_ACTIONS[section]}" data-edit-form="${section}"${attrs} hidden novalidate><div class="ncr-form-message"></div>
+        ${fieldsHtml}
+        <div class="field full" data-field="edit_reason"><label for="ncr-edit${section}-reason">เหตุผลการแก้ไข ${REQUIRED}</label><input class="input" id="ncr-edit${section}-reason" name="edit_reason" maxlength="${EDIT_REASON_MAX}" autocomplete="off"></div>
+        <div class="form-actions"><button class="btn" type="submit">บันทึกการแก้ไข</button><button class="btn secondary" type="button" data-edit-cancel="${section}">ยกเลิก</button></div></form>`;
+  }
+
+  function editReportFormHtml(ncr, defectTypes) {
+    const idPrefix = "ncr-edit1";
+    const text = (name, label, options = {}) => textFieldHtml(name, label, { idPrefix, value: ncr[name], ...options });
+    const currentType = relation(ncr.defect_type);
+    // ประเภทที่ใบใช้อยู่แต่ถูกปิดใช้งานแล้วยังเลือกค้างไว้ได้ (ฐานข้อมูลอนุญาตเฉพาะค่าเดิมของใบ)
+    const types = currentType?.code && !defectTypes.some((type) => type.code === currentType.code)
+      ? [{ code: currentType.code, name_th: `${currentType.name_th} (ปิดใช้งานแล้ว)` }, ...defectTypes] : defectTypes;
+    return editFormShell(1, ncr, `<div class="form-grid">
+          ${text("product_code", "รหัสสินค้า/วัตถุดิบ")}
+          ${text("product_name", "ชื่อสินค้า/วัตถุดิบ", { required: true, max: 300 })}
+          ${text("customer_name", "ชื่อลูกค้า/พ่อค้า", { max: 200 })}
+          ${text("customer_code", "รหัสลูกค้า", { max: 50 })}
+          ${text("po_no", "เลขที่ใบสั่งซื้อ/ใบส่งของ")}
+          ${text("lot_no", "ล็อต")}
+          ${text("qty_total", "จำนวนทั้งหมด", { required: true, type: "number" })}
+          ${text("qty_sampled", "จำนวนสุ่ม", { type: "number" })}
+          ${text("qty_defect", "จำนวนที่พบปัญหา", { required: true, type: "number" })}
+          ${text("qty_returned", "จำนวนที่ส่งคืน", { type: "number" })}
+          ${unitFieldHtml(ncr.unit ?? "", idPrefix)}
+          ${defectTypeFieldHtml(types, currentType?.code ?? "", idPrefix)}
+          ${sourceFieldHtml(ncr.source ?? "")}
+          ${descriptionFieldHtml(ncr.description ?? "", idPrefix)}
+        </div>`);
+  }
+
+  // departments = แผนกที่เปิดใช้งานทั้งหมด · แผนกที่ใบรับผิดชอบอยู่แล้วแต่ปิดใช้งานไปแล้วยังติ๊กค้างไว้ได้
+  function editDispositionFormHtml(ncr, departments) {
+    const chosen = new Set((ncr.ncr_responsibilities ?? []).map((item) => item.department_id));
+    const listed = new Set(departments.map((department) => department.id));
+    const extra = (ncr.ncr_responsibilities ?? []).filter((item) => !listed.has(item.department_id))
+      .map((item) => ({ id: item.department_id, code: relation(item.department)?.code ?? "", name_th: relation(item.department)?.name_th ?? "" }));
+    return editFormShell(2, ncr, `<fieldset class="field ncr-fieldset" data-field="dispositions"><legend>วิธีจัดการ ${REQUIRED}</legend>${checksHtml("dispositions", DISPOSITIONS, ncr.dispositions ?? [])}</fieldset>
+        <fieldset class="field ncr-fieldset" data-field="department_ids"><legend>แผนกที่รับผิดชอบ ${REQUIRED} <small class="muted">(เลือกได้หลายแผนก ระบบแบ่งสัดส่วนเท่ากันให้)</small></legend>
+          <div class="ncr-checks">${[...departments, ...extra].map((department) => `<label class="ncr-check"><input type="checkbox" name="department_ids" value="${escapeHtml(department.id)}"${chosen.has(department.id) ? " checked" : ""}><span>${escapeHtml(department.code)} · ${escapeHtml(department.name_th)}</span></label>`).join("")}</div>
+        </fieldset>
+        <div class="field" data-field="note"><label for="ncr-edit2-note">หมายเหตุ</label><input class="input" id="ncr-edit2-note" name="note" maxlength="1000" value="${escapeHtml(ncr.disposition_note ?? "")}"></div>`);
+  }
+
+  // หลัง QA ปิดประเด็นแล้ว (ไม่ใช่รอ QA ติดตาม) แนวทางป้องกันต้องมีเสมอ — ตรงกับ NCR_EDIT_PREVENTION_REQUIRED
+  const editResponseFormHtml = (ncr) => editFormShell(3, ncr, responseFieldsHtml(ncr, { idPrefix: "ncr-edit3", editing: true }), ncr.status === "awaiting_followup" ? "" : ' data-prevention-required="true"');
+
+  // ใบที่ QA ส่งกลับ (รอแผนกตอบ) ต้องมีบันทึกเหตุผลที่ส่งกลับเสมอ — ตรงกับ NCR_RETURN_NOTE_REQUIRED
+  const editFollowupFormHtml = (ncr) => editFormShell(4, ncr, `<div class="field" data-field="followup_note"><label for="ncr-edit4-note">บันทึกการติดตาม${ncr.status === "awaiting_response" ? ` ${REQUIRED}` : ""}</label><input class="input" id="ncr-edit4-note" name="followup_note" maxlength="2000" value="${escapeHtml(ncr.followup_note ?? "")}"></div>`, ncr.status === "awaiting_response" ? ' data-note-required="true"' : "");
 
   // พนักงานที่ใช้ระบุชื่อผู้รับผิดชอบและเลือกเป็นผู้ตอบ — เฉพาะที่ยังใช้งานอยู่ (RLS ซ่อนคนที่ปิดบัญชีแล้วอยู่แล้ว) พร้อมบทบาทและแผนก
   async function loadNcrStaff() {
@@ -914,13 +1027,15 @@
     followup_return: "QA ส่งกลับให้แก้ไขคำตอบ", signoff_qa: "ผู้จัดการแผนก QA ลงนาม", signoff_factory: "ผู้จัดการโรงงานลงนาม",
     signoff_gm: "ผู้จัดการทั่วไปลงนาม", request_info: "ผู้ลงนามขอข้อมูลเพิ่มเติม", answer_info: "แผนกให้ข้อมูลเพิ่มเติม", assign_responder: "ผู้จัดการโรงงานระบุผู้ตอบ", cancel: "ยกเลิก NCR", attachment: "แนบไฟล์หลักฐาน",
     loss_record: "บันทึก/แก้ไขความสูญเสีย", outcome_record: "บันทึกผลดำเนินการจริง", cost_review: "สรุปการประเมินความสูญเสีย",
+    edit_section1: "แก้ไขส่วนที่ 1 (ผู้รายงาน)", edit_section2: "แก้ไขส่วนที่ 2 (ความเห็นผู้บริหารโรงงาน)", edit_section3: "แก้ไขส่วนที่ 3 (คำตอบของแผนก)", edit_section4: "แก้ไขส่วนที่ 4 (การติดตาม)",
+    signoff_reset: "ล้างลายเซ็น เริ่มลงนามใหม่", edit_reopen_response: "ส่งกลับให้แผนกตอบใหม่ (แผนกที่รับผิดชอบเปลี่ยน)",
   };
 
   async function renderDetail(id) {
     loadingShell("ncr", "NCR");
     const employee = state.employee;
-    const [ncrResult, lossResult, historyResult, attachmentResult, directory, outcomeResult, staff, infoResult] = await Promise.all([
-      sb.from("ncr_reports").select("*,defect_type:ncr_defect_types(name_th),reporter_department:departments!ncr_reports_reporter_department_id_fkey(code),ncr_responsibilities(share,department_id,responder_id,department:departments(code,name_th))").eq("id", id).maybeSingle(),
+    const [ncrResult, lossResult, historyResult, attachmentResult, directory, outcomeResult, staff, infoResult, editResult] = await Promise.all([
+      sb.from("ncr_reports").select("*,defect_type:ncr_defect_types(code,name_th),reporter_department:departments!ncr_reports_reporter_department_id_fkey(code),ncr_responsibilities(share,department_id,responder_id,department:departments(code,name_th))").eq("id", id).maybeSingle(),
       sb.from("ncr_losses").select("*").eq("ncr_id", id).order("recorded_at"),
       sb.from("ncr_status_history").select("*").eq("ncr_id", id).order("id"),
       sb.from("ncr_attachments").select("*").eq("ncr_id", id).order("created_at"),
@@ -929,6 +1044,8 @@
       loadNcrStaff().catch(() => []),
       // ถ้าฐานข้อมูลยังไม่มีตารางนี้ (ยังไม่ได้ push migration) ก็แสดงใบตามปกติ ไม่ให้หน้าทั้งหน้าพัง
       sb.from("ncr_info_requests").select("*").eq("ncr_id", id).order("requested_at").then((result) => (result.error ? { data: [] } : result)),
+      // เช่นเดียวกัน: ฐานข้อมูลที่ยังไม่มีตารางประวัติการแก้ไข (migration 20270123010000) ไม่แสดงปุ่ม "แก้ไข" และไม่แสดงประวัติ ใบอื่นทุกอย่างแสดงตามปกติ
+      sb.from("ncr_edit_history").select("*").eq("ncr_id", id).order("id").then((result) => (result.error ? { data: [], error: result.error } : result), (error) => ({ data: [], error })),
     ]);
     if (ncrResult.error) throw ncrResult.error;
     if (lossResult.error) throw lossResult.error;
@@ -943,12 +1060,23 @@
       return;
     }
     ncr.outcome = outcomeResult.data;
+    const SECTION_EDIT = window.MNP_NCR_SECTION_EDIT;
+    const editSupported = !editResult.error;
+    const canEdit = (section) => editSupported && SECTION_EDIT.canEditSection(section, ncr, employee);
     let departments = [];
-    if (ncr.status === "awaiting_disposition" && roleCode(employee) === "factory_manager") {
+    if ((ncr.status === "awaiting_disposition" && roleCode(employee) === "factory_manager") || canEdit(2)) {
       const { data, error } = await sb.from("departments").select("id,code,name_th").eq("is_active", true).order("code");
       if (error) throw error;
       departments = data ?? [];
     }
+    // ประเภทข้อบกพร่องของฟอร์มแก้ไขส่วนที่ 1: โหลดไม่ได้ = ไม่เปิดฟอร์มนั้น (ดีกว่าเปิดฟอร์มที่เลือกประเภทไม่ได้)
+    const defectTypes = canEdit(1) ? await loadDefectTypes().catch(() => null) : null;
+    const editForms = {
+      1: canEdit(1) && defectTypes ? editReportFormHtml(ncr, defectTypes) : "",
+      2: canEdit(2) ? editDispositionFormHtml(ncr, departments) : "",
+      3: canEdit(3) ? editResponseFormHtml(ncr) : "",
+      4: canEdit(4) ? editFollowupFormHtml(ncr) : "",
+    };
     const infoRequests = infoResult.data ?? [];
     const forms = actionForms(ncr, employee, departments, infoRequests.find((request) => !request.answered_at) ?? null, staff);
     const waiting = waitingText(ncr, staff);
@@ -975,6 +1103,8 @@
       .map((item) => `${relation(item.department)?.code ?? ""}: ${personName(directory, item.responder_id)}`).join(" · "));
     const ng = ncr.qty_sampled ? (Number(ncr.qty_defect) / Number(ncr.qty_sampled)) * 100 : null;
     const signoff = (by, at) => (at ? `✓ ${escapeHtml(personName(directory, by))} · ${formatDate(at)}` : "—");
+    // ปุ่ม "แก้ไข" อยู่ในหัวการ์ดของส่วนนั้น เปิดฟอร์มที่ซ่อนอยู่ท้ายการ์ด (editForms) เห็นเฉพาะผู้ที่แก้ส่วนนั้นได้
+    const editButton = (number) => (editForms[number] ? `<button class="btn secondary small ncr-part-edit" type="button" data-edit-open="${number}" aria-expanded="false" aria-label="แก้ไขส่วนที่ ${number}">แก้ไข</button>` : "");
     const partOpening = (number, title, description) => `<section class="card ncr-card ncr-detail-part ncr-detail-part--${number}" data-module="ncr" aria-labelledby="ncr-part-${number}-title">
           <header class="ncr-part-heading">
             <span class="ncr-part-number" aria-hidden="true">0${number}</span>
@@ -982,6 +1112,7 @@
               <h2 id="ncr-part-${number}-title"><span class="ncr-part-eyebrow">ส่วนที่ ${number}</span> ${escapeHtml(title)}</h2>
               <p>${escapeHtml(description)}</p>
             </div>
+            ${editButton(number)}
           </header><dl class="definition-grid">`;
     const partIcons = {
       calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M16 3v4M8 3v4M3 11h18"/>',
@@ -1022,7 +1153,7 @@
         ${partField("ใบสั่งซื้อ/ใบส่งของ · ล็อต", `${escapeHtml(ncr.po_no ?? "—")} · ${escapeHtml(ncr.lot_no ?? "—")}`)}
         ${quantities}
         ${briefInAction ? "" : partField("รายละเอียด (ปัญหา สเปค และค่าที่วัดได้จริง)", escapeHtml(ncr.description || "—"), true)}
-      </dl></section>
+      </dl>${editForms[1]}</section>
 `;
     const part2 = `
       ${partOpening(2, "ฝ่ายบริหารโรงงานพิจารณา", "แนวทางจัดการ ผู้รับผิดชอบ และกำหนดตอบ")}
@@ -1032,7 +1163,7 @@
         ${partField("ผู้พิจารณา", ncr.disposed_at ? `${escapeHtml(personName(directory, ncr.disposed_by))} · ${formatDate(ncr.disposed_at)}` : "—", false, "person")}
         ${dueInForm || waitingSaysDue ? "" : partField("กำหนดตอบ", formatDate(ncr.response_due), false, "calendar")}
         ${ncr.disposition_note ? partField("หมายเหตุ", escapeHtml(ncr.disposition_note), true) : ""}
-      </dl></section>
+      </dl>${editForms[2]}</section>
 `;
     const part3 = `
       ${partOpening(3, "ผู้รับเรื่องดำเนินการ", "วิเคราะห์สาเหตุ แก้ไข และป้องกันการเกิดซ้ำ")}
@@ -1041,7 +1172,7 @@
         ${partField("สาเหตุของปัญหา", escapeHtml(ncr.root_cause ?? "—"), false, "inspect", true)}
         ${partField("แนวทางแก้ไข · กำหนดเสร็จ", `${escapeHtml(ncr.correction ?? "—")} · ${formatDate(ncr.correction_due)}`, false, "action", true)}
         ${partField("แนวทางป้องกัน · กำหนดเสร็จ", `${escapeHtml(ncr.prevention ?? (ncr.prevention_due ? "ยังไม่ส่ง" : "—"))} · ${formatDate(ncr.prevention_due)}`, false, "shield", true)}
-      </dl></section>
+      </dl>${editForms[3]}</section>
 `;
     const part4 = `
       ${partOpening(4, "การตรวจติดตาม", "ผลการติดตาม การลงนาม และการปิด NCR")}
@@ -1051,7 +1182,7 @@
         ${partField("ผู้จัดการโรงงาน", signoff(ncr.signoff_factory_by, ncr.signoff_factory_at), false, "action")}
         ${partField("ผู้จัดการทั่วไป", signoff(ncr.signoff_gm_by, ncr.signoff_gm_at), false, "action")}
         ${partField("วันที่ปิด", formatDate(ncr.closed_at), false, "calendar")}
-      </dl></section>
+      </dl>${editForms[4]}</section>
 `;
     // คำขอข้อมูลเพิ่มเติมจากผู้ลงนามและคำตอบของแผนก — อ่านได้ทุกคนที่เห็นใบนี้ (คำขอที่ยังไม่ตอบขึ้นก่อน)
     const infoSection = infoRequests.length ? `
@@ -1071,12 +1202,16 @@
       </section>
 `;
     // การ์ดประวัติเอกสารชิ้นเดียวกับหน้าคำร้อง/MT (historyCardHtml ใน app.js) แถวเดียวกัน: เหตุการณ์ · ผู้ทำ · หมายเหตุ · เวลา
-    const historySection = historyCardHtml((historyResult.data ?? []).map((item) => {
-      const actionLabel = HISTORY_LABELS[item.action] ?? item.action;
+    // การแก้ไขส่วนที่ 1–4 แสดงใต้แถว edit_sectionN ของครั้งนั้น (เหตุผลอยู่ในหมายเหตุของแถวแล้ว): ช่อง เดิม → ใหม่
+    const diffContext = { escapeHtml, formatDate, formatQty, labels: { source: SOURCES, dispositions: DISPOSITIONS, causes: CAUSES } };
+    const historySection = historyCardHtml(SECTION_EDIT.timeline(historyResult.data ?? [], editSupported ? editResult.data ?? [] : []).map(({ item: found, group }) => {
+      // กลุ่มแก้ไขที่หาแถวประวัติคู่ไม่เจอยังแสดงเป็นรายการของตัวเอง ไม่ทิ้งประวัติ
+      const item = found ?? { action: "edit_section", from_status: null, to_status: null, note: group.reason, changed_by: group.edited_by, changed_at: group.edited_at };
+      const actionLabel = HISTORY_LABELS[item.action] ?? (item.action === "edit_section" ? "แก้ไขข้อมูล NCR" : item.action);
       const statusChanged = item.to_status && item.to_status !== item.from_status;
       const heading = statusChanged ? STATUS_LABELS[item.to_status] ?? item.to_status : actionLabel;
       const detail = statusChanged && !actionLabel.startsWith(heading) ? `${actionLabel} · ${personName(directory, item.changed_by)}` : personName(directory, item.changed_by);
-      return `<div class="timeline-item"><strong>${escapeHtml(heading)}</strong><p class="timeline-item-detail">${escapeHtml(detail)}</p>${item.note ? `<p class="timeline-item-message">${escapeHtml(item.note)}</p>` : ""}<time class="timeline-item-time" datetime="${escapeHtml(item.changed_at)}">${formatDate(item.changed_at, true)}</time></div>`;
+      return `<div class="timeline-item"><strong>${escapeHtml(heading)}</strong><p class="timeline-item-detail">${escapeHtml(detail)}</p>${item.note ? `<p class="timeline-item-message">${escapeHtml(item.note)}</p>` : ""}${group ? SECTION_EDIT.diffHtml(group, diffContext) : ""}<time class="timeline-item-time" datetime="${escapeHtml(item.changed_at)}">${formatDate(item.changed_at, true)}</time></div>`;
     }).join(""));
     // ส่วนที่ 3 และ 4 ยังว่างจนกว่าจะถึงขั้นของมัน ไม่แสดงบล็อกที่มีแต่ "—" (ฟอร์มของขั้นนั้นอยู่ที่ "สิ่งที่คุณต้องดำเนินการ" แล้ว)
     const part3Filled = Boolean(ncr.responded_at || ncr.root_cause || ncr.correction || ncr.prevention);
@@ -1163,8 +1298,60 @@
         return sb.rpc("app_ncr_review_costs", { p_ncr_id: ncr.id, p_reviewed: review.reviewed, p_note: review.note });
       },
       add_loss: (form) => sb.rpc("app_ncr_record_loss", { p_ncr_id: ncr.id, p_entry: window.MNP_NCR_LOSS_UI.readEntry(form), p_loss_id: optionalText(form, "loss_id") }),
+      // แก้ไขส่วนที่ 1–4: ส่งค่าของทั้งส่วนที่ฟอร์มมี (ฐานข้อมูลหาช่องที่เปลี่ยนเอง) พร้อมเหตุผลและเวอร์ชันที่เห็นตอนเปิดหน้า
+      edit_section1: (form) => editRpc("app_ncr_edit_report", {
+        p_ncr_id: ncr.id,
+        p_expected_updated_at: ncr.updated_at,
+        p_reason: optionalText(form, "edit_reason") ?? "",
+        p_product_code: optionalText(form, "product_code"),
+        p_product_name: optionalText(form, "product_name") ?? "",
+        p_customer_name: optionalText(form, "customer_name"),
+        p_customer_code: optionalText(form, "customer_code"),
+        p_po_no: optionalText(form, "po_no"),
+        p_lot_no: optionalText(form, "lot_no"),
+        p_qty_total: optionalNumber(form, "qty_total"),
+        p_qty_sampled: optionalNumber(form, "qty_sampled"),
+        p_qty_defect: optionalNumber(form, "qty_defect"),
+        p_qty_returned: optionalNumber(form, "qty_returned"),
+        p_unit: optionalText(form, "unit") ?? "",
+        p_source: checkedValues(form, "source")[0] ?? "",
+        p_defect_type_code: optionalText(form, "defect_type") ?? "",
+        p_description: optionalText(form, "description") ?? "",
+      }),
+      edit_section2: (form) => editRpc("app_ncr_edit_disposition", {
+        p_ncr_id: ncr.id,
+        p_expected_updated_at: ncr.updated_at,
+        p_reason: optionalText(form, "edit_reason") ?? "",
+        p_dispositions: checkedValues(form, "dispositions"),
+        p_note: optionalText(form, "note"),
+        p_department_ids: checkedValues(form, "department_ids"),
+      }),
+      edit_section3: (form) => editRpc("app_ncr_edit_response", {
+        p_ncr_id: ncr.id,
+        p_expected_updated_at: ncr.updated_at,
+        p_reason: optionalText(form, "edit_reason") ?? "",
+        p_causes: checkedValues(form, "causes"),
+        p_root_cause: optionalText(form, "root_cause") ?? "",
+        p_correction: optionalText(form, "correction") ?? "",
+        p_prevention: optionalText(form, "prevention"),
+        p_correction_due: optionalText(form, "correction_due"),
+        p_prevention_due: optionalText(form, "prevention_due"),
+      }),
+      edit_section4: (form) => editRpc("app_ncr_edit_followup", {
+        p_ncr_id: ncr.id,
+        p_expected_updated_at: ncr.updated_at,
+        p_reason: optionalText(form, "edit_reason") ?? "",
+        p_note: optionalText(form, "followup_note"),
+      }),
     };
-    const doneMessages = { attach: "แนบไฟล์แล้ว", dispose: "ส่งให้แผนกที่รับผิดชอบแล้ว", assign_responder: "บันทึกผู้ตอบของแผนกแล้ว", respond: "ส่งคำตอบแล้ว", submit_prevention: "ส่งแนวทางป้องกันแล้ว", followup: "บันทึกผลการติดตามแล้ว", signoff: "ลงนามแล้ว", request_info: "ส่งคำขอข้อมูลเพิ่มเติมแล้ว", answer_info: "ส่งข้อมูลเพิ่มเติมแล้ว กลับไปรอลงนาม", review_costs: "บันทึกสรุปการประเมินแล้ว", cancel: "ยกเลิก NCR แล้ว", add_loss: "บันทึกความสูญเสียแล้ว" };
+    // ข้อความหลังแก้ไข: บอกผลข้างเคียงที่ฐานข้อมูลทำให้ (ล้างลายเซ็น / ส่งกลับให้แผนกตอบใหม่)
+    const editRpc = async (name, args) => {
+      const result = await sb.rpc(name, args);
+      if (result.error) return result;
+      const effects = [result.data?.reopened ? "ส่งกลับให้แผนกตอบใหม่" : "", result.data?.signoff_reset ? "ล้างลายเซ็นแล้ว เริ่มลงนามใหม่" : ""].filter(Boolean);
+      return { ...result, message: ["บันทึกการแก้ไขแล้ว", ...effects].join(" · ") };
+    };
+    const doneMessages = { attach: "แนบไฟล์แล้ว", dispose: "ส่งให้แผนกที่รับผิดชอบแล้ว", assign_responder: "บันทึกผู้ตอบของแผนกแล้ว", respond: "ส่งคำตอบแล้ว", submit_prevention: "ส่งแนวทางป้องกันแล้ว", followup: "บันทึกผลการติดตามแล้ว", signoff: "ลงนามแล้ว", request_info: "ส่งคำขอข้อมูลเพิ่มเติมแล้ว", answer_info: "ส่งข้อมูลเพิ่มเติมแล้ว กลับไปรอลงนาม", review_costs: "บันทึกสรุปการประเมินแล้ว", cancel: "ยกเลิก NCR แล้ว", add_loss: "บันทึกความสูญเสียแล้ว", edit_section1: "บันทึกการแก้ไขแล้ว", edit_section2: "บันทึกการแก้ไขแล้ว", edit_section3: "บันทึกการแก้ไขแล้ว", edit_section4: "บันทึกการแก้ไขแล้ว" };
 
     // ช่องผู้ตอบของแผนกในฟอร์มพิจารณา: โผล่และใช้งานได้เมื่อติ๊กแผนกนั้น (แผนกที่เอาติ๊กออกถูกล้างค่า ไม่ส่งไปกับฟอร์ม)
     document.querySelectorAll('form[data-action="dispose"]').forEach((form) => {
@@ -1177,6 +1364,24 @@
       });
       form.querySelectorAll('input[name="department_ids"]').forEach((box) => box.addEventListener("change", sync));
     });
+
+    // ปุ่ม "แก้ไข" ในหัวการ์ดเปิด/ปิดฟอร์มแก้ไขของส่วนนั้น (ยกเลิก = ปิดและคืนค่าเดิมในฟอร์ม ไม่ส่งอะไร)
+    const toggleEditForm = (section, open) => {
+      const form = document.querySelector(`form[data-edit-form="${section}"]`);
+      const opener = document.querySelector(`[data-edit-open="${section}"]`);
+      if (!form) return;
+      if (!open) {
+        form.reset();
+        window.MNP_FORM_STEPS.clearFieldErrors(form);
+        form.querySelector(".ncr-form-message")?.replaceChildren();
+      }
+      form.hidden = !open;
+      if (opener) { opener.hidden = open; opener.setAttribute("aria-expanded", String(open)); }
+      if (open) form.querySelector("input:not([type=hidden]):not([type=checkbox]):not([type=radio]), textarea, select")?.focus();
+      else opener?.focus();
+    };
+    document.querySelectorAll("[data-edit-open]").forEach((button) => button.addEventListener("click", () => toggleEditForm(button.dataset.editOpen, true)));
+    document.querySelectorAll("[data-edit-cancel]").forEach((button) => button.addEventListener("click", () => toggleEditForm(button.dataset.editCancel, false)));
 
     document.querySelectorAll("form.ncr-action").forEach((form) => clearActionErrorOnEdit(form));
     const stepDrafts = new Map([...document.querySelectorAll("form.ncr-action")].map((form) => [form, bindStepDraft(form, ncr.id, state.employee?.id, { updatedAt: ncr.updated_at ?? null })]));
@@ -1191,6 +1396,12 @@
       }
       window.MNP_FORM_STEPS.clearFieldErrors(form);
       if (action === "cancel" && !(await confirmDialog({ title: `ยืนยันยกเลิก ${ncr.ncr_no}?`, confirmLabel: "ยกเลิก NCR", cancelLabel: "ไม่ยกเลิก", danger: true }))) return;
+      // แก้ไขระหว่างลงนาม หรือเปลี่ยนแผนกหลังแผนกตอบแล้ว มีผลล้างข้อมูล: ให้ยืนยันก่อน (ผลจริงเป็นของฐานข้อมูล)
+      if (form.dataset.editForm) {
+        const section = Number(form.dataset.editForm);
+        const warning = window.MNP_NCR_SECTION_EDIT.confirmMessage(section, ncr, { departmentIds: section === 2 ? checkedValues(form, "department_ids") : null });
+        if (warning && !(await confirmDialog({ title: `ยืนยันแก้ไข ${ncr.ncr_no}?`, message: warning, confirmLabel: "แก้ไขต่อ", cancelLabel: "ยังไม่แก้ไข", danger: true }))) return;
+      }
       let evidences;
       try {
         evidences = evidencesOf(form);

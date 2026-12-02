@@ -6,7 +6,7 @@ import vm from "node:vm";
 // โหลด modules/module-ncr.js พร้อม ncr-costs.js / ncr-loss-form.js เข้า context จำลองที่มีฟังก์ชันของ app.js แบบ stub
 // แล้ววาดหน้ารายละเอียด NCR ของพนักงานจริง (ไม่ใช่โหมดทดสอบ) ตรวจ HTML: การ์ดส่วนที่ 1–4 แบบใหม่ และใครเห็นฟอร์มความสูญเสีย
 // (ต้องตรงกับ private.can_edit_ncr_losses — ฐานข้อมูลเป็นตัวตัดสินสิทธิ์จริง ดู supabase/tests/database/ncr_loss_editors_same_in_all_modes.test.sql)
-const FILES = ["modules/form-steps.js", "modules/ncr-costs.js", "modules/ncr-loss-form.js", "modules/module-ncr.js"];
+const FILES = ["modules/form-steps.js", "modules/ncr-costs.js", "modules/ncr-loss-form.js", "modules/ncr-section-edit.js", "modules/module-ncr.js"];
 
 const escapeHtml = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
 const employee = (id, deptId, deptCode, roleCode, isSandbox = false) => ({ id, department_id: deptId, department: { code: deptCode }, role: { code: roleCode }, isSandbox });
@@ -26,12 +26,13 @@ async function renderPage(viewer, overrides = {}, options = {}) {
   const report = { ...NCR, ...overrides };
   const app = { innerHTML: "" };
   const rpcCalls = [];
+  const confirms = [];
   const forms = options.forms ?? [];
   const query = (table) => {
     const builder = {
       select: () => builder, eq: () => builder, order: () => builder, in: () => builder, lt: () => builder, is: () => builder, limit: () => builder,
       maybeSingle: async () => ({ data: table === "ncr_reports" ? report : null, error: null }),
-      then: (resolve, reject) => Promise.resolve({ data: options.tables?.[table] ?? [], error: null }).then(resolve, reject),
+      then: (resolve, reject) => Promise.resolve(options.errorTables?.includes(table) ? { data: null, error: { message: `relation "${table}" does not exist` } } : { data: options.tables?.[table] ?? [], error: null }).then(resolve, reject),
     };
     return builder;
   };
@@ -54,7 +55,7 @@ async function renderPage(viewer, overrides = {}, options = {}) {
     registerNoHtml: (number, href) => `<a href="${href}">${number}</a>`, registerSubHtml: (text) => `<span class="register-sub">${text}</span>`, uiIcon: () => "", registerSubjectHtml: (main, href, secondary) => `${main}|${secondary}`,
     hrefSelectHtml: ({ options, value }) => `<select>${options.map((option) => `<option data-href="${option.href}"${option.value === value ? " selected" : ""}>${option.label}</option>`).join("")}</select>`, uiIcon: () => "",
     FormData: class { constructor(form) { this.form = form; } get(name) { return this.form.fields?.[name] ?? null; } },
-    confirmDialog: async () => true,
+    confirmDialog: async (dialog) => { confirms.push(dialog); return options.confirmResult ?? true; },
     document: {
       // MNP_FORM_STEPS.showFieldErrors สร้างข้อความผิดด้วย createElement
       createElement: () => ({ dataset: {} }),
@@ -69,7 +70,7 @@ async function renderPage(viewer, overrides = {}, options = {}) {
   vm.createContext(context);
   for (const file of FILES) vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
   await context.window.MNP_REQUEST_MODULES.NCR_CAR.pages.ncr(options.params ?? new URLSearchParams({ id: report.id }));
-  return { html: app.innerHTML, rpcCalls, context };
+  return { html: app.innerHTML, rpcCalls, confirms, context };
 }
 
 const renderFor = async (viewer, overrides = {}, options = {}) => (await renderPage(viewer, overrides, options)).html;
@@ -851,4 +852,237 @@ test("long step forms keep a local draft: respond, submit prevention and answer 
   corrupt.elements[2].value = "เริ่มใหม่";
   corrupt.listeners.input.forEach((handler) => handler({}));
   assert.equal(JSON.parse(memory.get(key)).values.root_cause, "เริ่มใหม่", "autosave keeps working after a corrupt draft");
+});
+
+// ---- แก้ไขส่วนที่ 1–4 ที่กรอกไปแล้ว (modules/ncr-section-edit.js · RPC app_ncr_edit_* ใน migration 20270123010000) ----
+// ปุ่ม "แก้ไข" ซ่อน/แสดงตามกฎเดียวกับ RPC (ฐานข้อมูลตัดสินสิทธิ์จริง: supabase/tests/database/ncr_section_edits.test.sql)
+const VERSION = "2026-10-09T01:02:03.456789+00:00";
+const SIGNING = {
+  status: "awaiting_signoff", updated_at: VERSION, disposed_at: "2026-10-02", responded_at: "2026-10-04", followed_up_at: "2026-10-08", signoff_qa_at: "2026-10-09", signoff_qa_by: "qm",
+  prevention: "ซ่อมบำรุง", correction_due: "2026-10-06", prevention_due: "2026-10-13", ncr_responsibilities: [responsibility("dept-rb", "RB")],
+};
+const REPORTER = employee("emp-reporter", "dept-pk", "PK", "staff");
+const sectionsOf = (html) => [...html.matchAll(/data-edit-open="(\d)"/g)].map((match) => Number(match[1]));
+
+test("the edit button of each part shows only to the people the edit RPCs allow, and only while the NCR is open", async () => {
+  const defectTypes = [{ code: "DIM", name_th: "ขนาดไม่ได้สเปค" }];
+  const tables = { ncr_defect_types: defectTypes, departments: DEPARTMENTS };
+  const sections = async (viewer, overrides) => sectionsOf(await renderFor(viewer, { ...SIGNING, ...overrides }, { tables }));
+  assert.deepEqual(await sections(REPORTER), [1], "the reporter edits part 1 only");
+  assert.deepEqual(await sections(QA_MANAGER), [1, 4], "a QA manager edits the report and the follow-up");
+  assert.deepEqual(await sections(employee("qa-am", "dept-qa", "QA", "assistant_department_manager")), [1, 4], "so does a QA assistant manager");
+  assert.deepEqual(await sections(QA_STAFF), [4], "QA staff edits the follow-up only, not the report");
+  assert.deepEqual(await sections(FACTORY_MANAGER), [2], "the factory manager edits the disposition");
+  assert.deepEqual(await sections(RB_STAFF_1), [3], "an eligible member of the responsible department edits the answer");
+  assert.deepEqual(await sections(RB_MANAGER), [3]);
+  assert.deepEqual(await sections(PK_STAFF), [], "an unrelated employee sees no edit button");
+  assert.deepEqual(await sections(GENERAL_MANAGER), [], "the general manager has no part to edit");
+  for (const status of ["closed", "cancelled"]) {
+    for (const viewer of [REPORTER, QA_MANAGER, FACTORY_MANAGER, RB_STAFF_1]) assert.deepEqual(await sections(viewer, { status }), [], `${status}: locked for everyone`);
+  }
+  // ผู้ตอบที่ระบุไว้ — คนอื่นในแผนกเดียวกันแก้คำตอบไม่ได้
+  const named = { ncr_responsibilities: [responsibility("dept-rb", "RB", "s2")] };
+  assert.deepEqual(await sections(RB_STAFF_1, named), []);
+  assert.deepEqual(await sections(RB_STAFF_2, named), [3]);
+});
+
+test("a part that has not been filled in yet, or that QA sent back, is not editable: the normal form is used", async () => {
+  const sections = async (viewer, overrides) => sectionsOf(await renderFor(viewer, { ...SIGNING, ...overrides }, { tables: { ncr_defect_types: [{ code: "DIM", name_th: "x" }], departments: DEPARTMENTS } }));
+  assert.deepEqual(await sections(FACTORY_MANAGER, { status: "awaiting_disposition", disposed_at: null }), [], "part 2 before the decision");
+  assert.deepEqual(await sections(REPORTER, { status: "awaiting_disposition", disposed_at: null }), [1], "part 1 is editable from the start");
+  assert.deepEqual(await sections(RB_STAFF_1, { status: "awaiting_response", responded_at: null }), [], "part 3 before the first answer");
+  assert.deepEqual(await sections(RB_STAFF_1, { status: "awaiting_response" }), [], "an answer that QA sent back is replaced with the respond form");
+  assert.deepEqual(await sections(QA_STAFF, { status: "awaiting_followup", followed_up_at: null }), [], "part 4 before the follow-up");
+  assert.deepEqual(await sections(QA_STAFF, { status: "awaiting_followup" }), [], "while QA still has to follow up, the follow-up form is used");
+  assert.deepEqual(await sections(QA_STAFF, { status: "awaiting_response" }), [4], "the note of a returned NCR can be clarified");
+  assert.deepEqual(await sections(RB_STAFF_1, { status: "awaiting_followup" }), [3]);
+  assert.deepEqual(await sections(RB_STAFF_1, { status: "awaiting_info" }), [3]);
+  // รอข้อมูลเพิ่มเติม: ส่วนที่ 3 ส่วนเดียว คนที่มีสิทธิ์ของส่วนอื่นก็ไม่เห็นปุ่ม
+  for (const viewer of [REPORTER, QA_MANAGER, QA_STAFF, FACTORY_MANAGER]) assert.deepEqual(await sections(viewer, { status: "awaiting_info" }), [], "awaiting_info: only part 3 can be edited");
+});
+
+test("against a database without ncr_edit_history there is no edit button, and the page still draws", async () => {
+  const html = await renderFor(REPORTER, SIGNING, { errorTables: ["ncr_edit_history"] });
+  assert.deepEqual(sectionsOf(html), []);
+  assert.doesNotMatch(html, /data-edit-form=/);
+  assert.match(html, /ncr-detail-part--1/);
+});
+
+test("the edit forms start hidden, carry the current values and a required reason, and never join the action panel", async () => {
+  const tables = { ncr_defect_types: [{ code: "DIM", name_th: "ขนาดไม่ได้สเปค" }, { code: "SURF", name_th: "ผิวไม่สมบูรณ์" }], departments: DEPARTMENTS };
+  const overrides = { ...SIGNING, defect_type: { code: "SURF", name_th: "ผิวไม่สมบูรณ์" }, unit: "ชิ้น", qty_total: 100, customer_name: "ลูกค้า \"A\" <b>", description: "รูในใหญ่เกินสเปค 10±0.5mm วัดได้ 11.2mm" };
+  const report = await renderFor(REPORTER, overrides, { tables });
+  assert.match(report, /<form class="ncr-action ncr-edit-form" data-action="edit_section1" data-edit-form="1" hidden novalidate>/);
+  assert.match(report, /name="product_name" maxlength="300" value="ท่อยาง"/);
+  assert.match(report, /name="customer_name" maxlength="200" value="ลูกค้า &quot;A&quot; &lt;b&gt;"/, "values are escaped inside attributes");
+  assert.match(report, /<option value="SURF" selected>/, "the current defect type is selected");
+  assert.match(report, /<option selected>ชิ้น<\/option>/, "the current unit is selected");
+  assert.match(report, /name="source" value="in_process" checked/, "the current source is ticked");
+  assert.doesNotMatch(report, /name="issue_date"/, "the issue date is not editable");
+  assert.match(report, /<label for="ncr-edit1-reason">เหตุผลการแก้ไข <span class="field-required">\(จำเป็น\)<\/span><\/label><input class="input" id="ncr-edit1-reason" name="edit_reason" maxlength="1000"/);
+  assert.doesNotMatch(report, /ncr-actions/, "edit forms live in the part card, not in 'what you must do'");
+  const disposition = await renderFor(FACTORY_MANAGER, { ...SIGNING, dispositions: ["sort", "scrap"], disposition_note: "คัดแยก" }, { tables });
+  assert.match(disposition, /name="dispositions" value="scrap" checked/);
+  assert.match(disposition, /name="department_ids" value="dept-rb" checked/);
+  assert.doesNotMatch(disposition, /name="department_ids" value="dept-gr" checked/);
+  assert.match(disposition, /name="note" maxlength="1000" value="คัดแยก"/);
+  const answer = await renderFor(RB_STAFF_1, SIGNING, { tables });
+  assert.match(answer, /name="causes" value="machine" checked/);
+  assert.match(answer, /name="correction_due" value="2026-10-06"/);
+  assert.match(answer, /name="prevention_due" value="2026-10-13"/);
+  assert.match(answer, /data-edit-form="3" data-prevention-required="true" hidden/, "after QA closed the issue the prevention cannot be removed");
+  assert.doesNotMatch(await renderFor(RB_STAFF_1, { ...SIGNING, status: "awaiting_followup" }, { tables }), /data-prevention-required/, "while QA has not closed it, the prevention may be removed");
+  const followup = await renderFor(QA_STAFF, { ...SIGNING, followup_note: "ติดตามแล้ว" }, { tables });
+  assert.match(followup, /name="followup_note" maxlength="2000" value="ติดตามแล้ว"/);
+  assert.doesNotMatch(followup, /data-note-required/);
+  assert.match(await renderFor(QA_STAFF, { ...SIGNING, status: "awaiting_response" }, { tables }), /data-edit-form="4" data-note-required="true"/, "a returned NCR keeps the reason it was sent back for");
+});
+
+test("the history card shows each edit once: the reason in the note, then the changed fields as old → new, escaped and shortened", async () => {
+  const long = "ข".repeat(120);
+  const at = "2026-10-09T01:00:00.123456+00:00";
+  const tables = {
+    ncr_status_history: [
+      { id: 1, action: "issue", from_status: null, to_status: "awaiting_disposition", note: null, changed_by: "emp-reporter", changed_at: "2026-10-01T01:00:00+00:00" },
+      { id: 2, action: "edit_section1", from_status: "awaiting_signoff", to_status: "awaiting_signoff", note: "พิมพ์ชื่อสินค้าผิด", changed_by: "emp-reporter", changed_at: at },
+      { id: 3, action: "signoff_reset", from_status: "awaiting_signoff", to_status: "awaiting_signoff", note: null, changed_by: "emp-reporter", changed_at: at },
+    ],
+    ncr_edit_history: [
+      { id: 12, ncr_id: "ncr-1", section: 1, field: "qty_defect", old_value: 10, new_value: 12, reason: "พิมพ์ชื่อสินค้าผิด", edited_by: "emp-reporter", edited_at: at },
+      { id: 11, ncr_id: "ncr-1", section: 1, field: "product_name", old_value: "<script>alert(1)</script>", new_value: long, reason: "พิมพ์ชื่อสินค้าผิด", edited_by: "emp-reporter", edited_at: at },
+      { id: 13, ncr_id: "ncr-1", section: 1, field: "source", old_value: "incoming", new_value: "in_process", reason: "พิมพ์ชื่อสินค้าผิด", edited_by: "emp-reporter", edited_at: at },
+      { id: 14, ncr_id: "ncr-1", section: 1, field: "customer_name", old_value: "ลูกค้า ก", new_value: null, reason: "พิมพ์ชื่อสินค้าผิด", edited_by: "emp-reporter", edited_at: at },
+    ],
+  };
+  const html = await renderFor(QA_STAFF, SIGNING, { tables });
+  const history = html.slice(html.indexOf('class="card detail-history"'));
+  assert.equal((history.match(/พิมพ์ชื่อสินค้าผิด/g) ?? []).length, 1, "the reason appears once, in the note of the edit row");
+  assert.match(history, /<strong>แก้ไขส่วนที่ 1 \(ผู้รายงาน\)<\/strong>/);
+  assert.match(history, /<strong>ล้างลายเซ็น เริ่มลงนามใหม่<\/strong>/, "the signature reset is its own row without a diff");
+  assert.equal((history.match(/ncr-edit-diff/g) ?? []).length, 1, "the diff hangs under the edit row only");
+  assert.ok(history.indexOf("ชื่อสินค้า/วัตถุดิบ") < history.indexOf("จำนวนที่พบปัญหา") && history.indexOf("จำนวนที่พบปัญหา") < history.indexOf("แหล่งที่พบ"), "fields follow the order of the form, not the order they were stored");
+  assert.match(history, /<span class="ncr-edit-field">จำนวนที่พบปัญหา<\/span> <span class="ncr-edit-old" title="10">10<\/span>.*<span class="ncr-edit-new" title="12">12<\/span>/);
+  assert.match(history, /<span class="ncr-edit-old" title="รับเข้า \(In-Coming\)">รับเข้า \(In-Coming\)<\/span>.*<span class="ncr-edit-new" title="ระหว่างผลิต \(In-Process\)">/, "codes are shown with their Thai labels");
+  assert.match(history, /<span class="ncr-edit-field">ลูกค้า\/พ่อค้า<\/span> <span class="ncr-edit-old" title="ลูกค้า ก">ลูกค้า ก<\/span>.*<span class="ncr-edit-new" title="—">—<\/span>/, "a cleared field shows a dash");
+  assert.doesNotMatch(history, /<script>alert/, "values are escaped");
+  assert.match(history, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(history, new RegExp(`title="${long}">ข{59}…</span>`), "a long value is cut with the full text in the title");
+});
+
+test("a history row of an edit whose status row is missing is still listed, not dropped", async () => {
+  const at = "2026-10-09T01:00:00+00:00";
+  const html = await renderFor(QA_STAFF, SIGNING, { tables: {
+    ncr_status_history: [{ id: 1, action: "issue", from_status: null, to_status: "awaiting_disposition", note: null, changed_by: "emp-reporter", changed_at: "2026-10-01T01:00:00+00:00" }],
+    ncr_edit_history: [{ id: 1, ncr_id: "ncr-1", section: 4, field: "followup_note", old_value: null, new_value: "ผลดี", reason: "เพิ่มผลตรวจ", edited_by: "q1", edited_at: at }],
+  } });
+  assert.match(html, /<strong>แก้ไขข้อมูล NCR<\/strong>/);
+  assert.match(html, /เพิ่มผลตรวจ/);
+  assert.match(html, /<span class="ncr-edit-field">บันทึกการติดตาม<\/span>/);
+});
+
+test("saving an edit sends the whole part with the reason and the version the page was opened with", async () => {
+  const send = async (viewer, action, section, fields, checked = {}, overrides = {}, dataset = {}) => {
+    const form = fakeForm(action, { dataset: { editForm: String(section), ...dataset }, fields, checked });
+    const { rpcCalls, confirms } = await renderPage(viewer, { ...SIGNING, ...overrides }, { forms: [form], tables: { ncr_defect_types: [{ code: "DIM", name_th: "x" }], departments: DEPARTMENTS } });
+    await form.submit({ preventDefault() {} });
+    return { calls: rpcCalls.filter((call) => NCR_RPC.test(call.name)), confirms, form };
+  };
+  const report = await send(REPORTER, "edit_section1", 1, {
+    product_code: "P-1", product_name: "ท่อยางใหม่", customer_name: "", customer_code: "", po_no: "PO-9", lot_no: "L-1",
+    qty_total: "100", qty_sampled: "20", qty_defect: "12", qty_returned: "", unit: "ท่อน", defect_type: "DIM", description: "รูในใหญ่เกินสเปค 10±0.5mm วัดได้ 11.2mm", edit_reason: "พิมพ์ชื่อสินค้าผิด",
+  }, { source: ["in_process"] });
+  assert.deepEqual(report.calls, [{ name: "app_ncr_edit_report", args: {
+    p_ncr_id: "ncr-1", p_expected_updated_at: VERSION, p_reason: "พิมพ์ชื่อสินค้าผิด", p_product_code: "P-1", p_product_name: "ท่อยางใหม่",
+    p_customer_name: null, p_customer_code: null, p_po_no: "PO-9", p_lot_no: "L-1", p_qty_total: 100, p_qty_sampled: 20, p_qty_defect: 12, p_qty_returned: null,
+    p_unit: "ท่อน", p_source: "in_process", p_defect_type_code: "DIM", p_description: "รูในใหญ่เกินสเปค 10±0.5mm วัดได้ 11.2mm",
+  } }]);
+  const disposition = await send(FACTORY_MANAGER, "edit_section2", 2, { note: "", edit_reason: "เพิ่มวิธีทิ้ง" }, { dispositions: ["sort", "scrap"], department_ids: ["dept-rb"] });
+  assert.deepEqual(disposition.calls[0], { name: "app_ncr_edit_disposition", args: { p_ncr_id: "ncr-1", p_expected_updated_at: VERSION, p_reason: "เพิ่มวิธีทิ้ง", p_dispositions: ["sort", "scrap"], p_note: null, p_department_ids: ["dept-rb"] } });
+  const answer = await send(RB_STAFF_1, "edit_section3", 3, {
+    root_cause: "อุณหภูมิอบไม่คงที่", correction: "ปรับตั้งเครื่อง", prevention: "", correction_due: "2026-10-06", prevention_due: "2026-10-13", edit_reason: "ตรวจซ้ำแล้วพบสาเหตุใหม่",
+  }, { causes: ["machine", "method"] }, { status: "awaiting_followup", signoff_qa_at: null });
+  assert.deepEqual(answer.calls[0], { name: "app_ncr_edit_response", args: {
+    p_ncr_id: "ncr-1", p_expected_updated_at: VERSION, p_reason: "ตรวจซ้ำแล้วพบสาเหตุใหม่", p_causes: ["machine", "method"], p_root_cause: "อุณหภูมิอบไม่คงที่", p_correction: "ปรับตั้งเครื่อง",
+    p_prevention: null, p_correction_due: "2026-10-06", p_prevention_due: "2026-10-13",
+  } }, "an empty prevention is sent as null (allowed only while QA has not closed the issue)");
+  const note = await send(QA_STAFF, "edit_section4", 4, { followup_note: " ผลวัดผ่าน ", edit_reason: "เพิ่มผลตรวจ" });
+  assert.deepEqual(note.calls[0], { name: "app_ncr_edit_followup", args: { p_ncr_id: "ncr-1", p_expected_updated_at: VERSION, p_reason: "เพิ่มผลตรวจ", p_note: "ผลวัดผ่าน" } });
+});
+
+test("an edit without a reason, or with a field the normal form would reject, sends nothing and says which field", async () => {
+  const send = async (viewer, action, section, fields, checked = {}, overrides = {}, dataset = {}) => {
+    const form = fakeForm(action, { dataset: { editForm: String(section), ...dataset }, fields, checked });
+    const { rpcCalls } = await renderPage(viewer, { ...SIGNING, ...overrides }, { forms: [form], tables: { ncr_defect_types: [{ code: "DIM", name_th: "x" }], departments: DEPARTMENTS } });
+    await form.submit({ preventDefault() {} });
+    return { calls: rpcCalls.filter((call) => NCR_RPC.test(call.name)), shown: form.shown };
+  };
+  const complete = { product_name: "ท่อยาง", qty_total: "100", qty_defect: "12", unit: "ท่อน", defect_type: "DIM", description: "รูในใหญ่เกินสเปค 10±0.5mm วัดได้ 11.2mm" };
+  const noReason = await send(REPORTER, "edit_section1", 1, { ...complete, edit_reason: " a " }, { source: ["in_process"] });
+  assert.deepEqual(noReason.calls, []);
+  assert.deepEqual(Object.keys(noReason.shown), ["edit_reason"], "only the reason is missing");
+  assert.match(noReason.shown.edit_reason, /อย่างน้อย 3 ตัวอักษร/);
+  const bad = await send(REPORTER, "edit_section1", 1, { ...complete, qty_defect: "500", edit_reason: "แก้จำนวน" }, { source: ["in_process"] });
+  assert.deepEqual(bad.calls, []);
+  assert.deepEqual(Object.keys(bad.shown), ["qty_defect"], "the same quantity rules as the issue form");
+  const noDepartment = await send(FACTORY_MANAGER, "edit_section2", 2, { edit_reason: "เปลี่ยนแผนก" }, { dispositions: ["sort"] });
+  assert.deepEqual(Object.keys(noDepartment.shown), ["department_ids"]);
+  const prevention = await send(RB_STAFF_1, "edit_section3", 3, {
+    root_cause: "อุณหภูมิอบไม่คงที่", correction: "ปรับตั้งเครื่อง", prevention: "", correction_due: "2026-10-06", prevention_due: "", edit_reason: "ตรวจซ้ำ",
+  }, { causes: ["machine"] }, {}, { preventionRequired: "true" });
+  assert.deepEqual(Object.keys(prevention.shown), ["prevention", "prevention_due"], "after QA closed the issue the prevention and its due date are required");
+  const returned = await send(QA_STAFF, "edit_section4", 4, { followup_note: "", edit_reason: "ล้างบันทึก" }, {}, { status: "awaiting_response" }, { noteRequired: "true" });
+  assert.deepEqual(Object.keys(returned.shown), ["followup_note"], "a returned NCR must keep the reason it was returned for");
+  const cleared = await send(QA_STAFF, "edit_section4", 4, { followup_note: "", edit_reason: "ล้างบันทึก" });
+  assert.equal(cleared.calls.length, 1, "any other NCR may clear the note");
+});
+
+test("editing while signatures exist, or changing departments after the answer, asks first and explains what will be cleared", async () => {
+  const send = async (viewer, action, section, fields, checked, overrides, options = {}) => {
+    const form = fakeForm(action, { dataset: { editForm: String(section) }, fields, checked });
+    const { rpcCalls, confirms } = await renderPage(viewer, overrides, { forms: [form], tables: { ncr_defect_types: [{ code: "DIM", name_th: "x" }], departments: DEPARTMENTS }, ...options });
+    await form.submit({ preventDefault() {} });
+    return { calls: rpcCalls.filter((call) => NCR_RPC.test(call.name)), confirms };
+  };
+  const note = { followup_note: "ผลดี", edit_reason: "เพิ่มผลตรวจ" };
+  const signed = await send(QA_STAFF, "edit_section4", 4, note, {}, SIGNING);
+  assert.equal(signed.confirms.length, 1);
+  assert.match(signed.confirms[0].message, /ลายเซ็นที่ลงนามไว้ทั้งหมดจะถูกล้าง/);
+  assert.doesNotMatch(signed.confirms[0].message, /ส่งกลับให้แผนกตอบใหม่/);
+  assert.equal(signed.calls.length, 1, "confirmed: the edit goes through");
+  const declined = await send(QA_STAFF, "edit_section4", 4, note, {}, SIGNING, { confirmResult: false });
+  assert.deepEqual(declined.calls, [], "declined: nothing is sent");
+  const waiting = await send(RB_STAFF_1, "edit_section3", 3, { root_cause: "อุณหภูมิอบไม่คงที่", correction: "ปรับตั้งเครื่อง", prevention: "ซ่อมบำรุง", correction_due: "2026-10-06", prevention_due: "2026-10-13", edit_reason: "ตรวจซ้ำ" }, { causes: ["machine"] }, { ...SIGNING, status: "awaiting_info" });
+  assert.equal(waiting.confirms.length, 1, "waiting for information with a signature on it: the signature will be cleared");
+  assert.match(waiting.confirms[0].message, /ลายเซ็น/);
+  const waitingUnsigned = await send(RB_STAFF_1, "edit_section3", 3, { root_cause: "อุณหภูมิอบไม่คงที่", correction: "ปรับตั้งเครื่อง", prevention: "ซ่อมบำรุง", correction_due: "2026-10-06", prevention_due: "2026-10-13", edit_reason: "ตรวจซ้ำ" }, { causes: ["machine"] }, { ...SIGNING, status: "awaiting_info", signoff_qa_at: null });
+  assert.deepEqual(waitingUnsigned.confirms, [], "waiting for information and nothing signed: nothing to warn about");
+  assert.equal(waitingUnsigned.calls.length, 1);
+  const unsigned = await send(QA_STAFF, "edit_section4", 4, note, {}, { ...SIGNING, signoff_qa_at: null });
+  assert.deepEqual(unsigned.confirms, [], "nobody has signed: nothing to warn about");
+  assert.equal(unsigned.calls.length, 1);
+  const early = await send(QA_STAFF, "edit_section4", 4, note, {}, { ...SIGNING, status: "awaiting_response", signoff_qa_at: null });
+  assert.deepEqual(early.confirms, []);
+  // ส่วนที่ 2: เปลี่ยนชุดแผนกหลังแผนกตอบแล้ว = ล้างคำตอบ ส่งกลับให้ตอบใหม่
+  const unsignedResponded = { ...SIGNING, status: "awaiting_followup", signoff_qa_at: null, followed_up_at: null };
+  const fields = { edit_reason: "ให้ GR ร่วมรับผิดชอบ" };
+  const added = await send(FACTORY_MANAGER, "edit_section2", 2, fields, { dispositions: ["sort"], department_ids: ["dept-rb", "dept-gr"] }, unsignedResponded);
+  assert.equal(added.confirms.length, 1);
+  assert.match(added.confirms[0].message, /ส่วนที่ 3\) จะถูกล้าง.*ส่งกลับให้แผนกตอบใหม่ภายใน 5 วัน/);
+  assert.doesNotMatch(added.confirms[0].message, /ส่วนที่ 4/, "the follow-up result is kept");
+  assert.doesNotMatch(added.confirms[0].message, /ลายเซ็น/, "no signatures in that state");
+  const same = await send(FACTORY_MANAGER, "edit_section2", 2, fields, { dispositions: ["sort", "scrap"], department_ids: ["dept-rb"] }, unsignedResponded);
+  assert.deepEqual(same.confirms, [], "the same departments keep the answer: no warning");
+  const both = await send(FACTORY_MANAGER, "edit_section2", 2, fields, { dispositions: ["sort"], department_ids: ["dept-gr"] }, SIGNING);
+  assert.match(both.confirms[0].message, /ส่งกลับให้แผนกตอบใหม่.*ลายเซ็น/, "both warnings together");
+  const beforeAnswer = await send(FACTORY_MANAGER, "edit_section2", 2, fields, { dispositions: ["sort"], department_ids: ["dept-rb", "dept-gr"] }, { ...unsignedResponded, status: "awaiting_response", responded_at: null, followed_up_at: null });
+  assert.deepEqual(beforeAnswer.confirms, [], "no answer yet: adding a department clears nothing");
+});
+
+test("the edit errors and history labels are in Thai, and a locked NCR no longer talks about losses only", async () => {
+  const { context } = await renderPage(REPORTER, SIGNING);
+  const messages = context.window.MNP_REQUEST_MODULES.NCR_CAR.errorMessages;
+  for (const code of ["NCR_EDIT_REASON_REQUIRED", "NCR_EDIT_NO_CHANGE", "NCR_EDIT_CONFLICT", "NCR_EDIT_NOT_AVAILABLE", "NCR_EDIT_PREVENTION_REQUIRED", "OUTCOME_EXCEEDS_LOT", "NCR_LOCKED"]) {
+    assert.match(messages[code] ?? "", /[ก-๙]/, `${code} has a Thai message`);
+  }
+  assert.doesNotMatch(messages.NCR_LOCKED, /ความสูญเสีย/);
 });
