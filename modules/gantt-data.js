@@ -2,7 +2,7 @@
 // plan() = { status, data: { versions, queues, plans, changes, rights } } · rates() = { status, data: { rates, missing } } · status: idle / loading / ready / unavailable / forbidden / error
 // เฟส 3 (20270115010000): capacity() = { status, data: { groups, items, overtime, machines, rights } } ของ app_gantt_capacity · saveCapacity(kind, payload, reason) = app_gantt_capacity_save
 //   ฐานข้อมูลยังไม่มี RPC = unavailable: หน้าไม่มีมุมมองกำลังการผลิตและการตั้งค่า เครื่องคำนวณได้ capacity = null (แบบเฟส 2) · save ส่งคีย์ machineGroup ใน patch ได้
-// เฟส 3.1 (20270123010000): เรื่องเครื่องจักร (กลุ่มเครื่อง ค่าตั้งต้นของชิ้น OT กลุ่มเครื่องของงาน) เป็นของผู้จัดการแผนก (แผนกตัวเอง) และผู้จัดการโรงงาน / ผู้ช่วย / admin
+// เฟส 3.1 (20270126010000): เรื่องเครื่องจักร (กลุ่มเครื่อง ค่าตั้งต้นของชิ้น OT กลุ่มเครื่องของงาน) เป็นของผู้จัดการแผนก (แผนกตัวเอง) และผู้จัดการโรงงาน / ผู้ช่วย / admin
 //   plan().data.rights.machineDepts = แผนกที่เปลี่ยนกลุ่มเครื่องของงานได้ · capacity().data.rights = { pp, all, depts } (depts ตามที่ฐานข้อมูลส่ง ไม่ขยายจาก pp)
 //   unavailable = ฐานข้อมูลยังไม่มี RPC (production ก่อน apply migration): หน้าแผนผลิตเป็นแบบเฟส 1 อ่านอย่างเดียว ไม่มีปุ่มแก้ ไม่มีข้อความเตือน
 //   forbidden = BOM_FORBIDDEN / BOM_TEST_MODE_ONLY · error = อื่น ๆ (หน้าบอกเบา ๆ ว่าใช้ลำดับตามกำหนดส่งแทน)
@@ -55,13 +55,13 @@
   const idOr = (value) => (typeof value === "string" && value.trim() ? value : typeof value === "number" && Number.isFinite(value) ? String(value) : null);
   const deptsOf = (value) => arrayOf(value).map(String).filter((dept) => QUEUE_DEPTS.includes(dept));
   // สิทธิ์ของแผน (app_gantt_plan): pp = จัดคิว ตั้งด่วน ล็อกได้ทุกแผนก · depts = แผนกที่จัดคิวได้ (pp = ทุกแผนก)
-  //   machineDepts (20270123010000) = แผนกที่เปลี่ยนกลุ่มเครื่องของงานได้ · ฐานเก่าไม่ส่ง = [] (ไม่มีช่องเลือกกลุ่มเครื่อง)
+  //   machineDepts (20270126010000) = แผนกที่เปลี่ยนกลุ่มเครื่องของงานได้ · ฐานเก่าไม่ส่ง = [] (ไม่มีช่องเลือกกลุ่มเครื่อง)
   const rightsOf = (data) => {
     const pp = data?.rights?.pp === true;
     return { pp, depts: pp ? [...QUEUE_DEPTS] : deptsOf(data?.rights?.depts), machineDepts: deptsOf(data?.rights?.machineDepts) };
   };
   // สิทธิ์ของกำลังการผลิต (app_gantt_capacity): depts = แผนกที่ตั้งค่ากลุ่มเครื่อง ค่าตั้งต้นของชิ้น และ OT ได้ตามที่ฐานข้อมูลส่ง (ไม่ขยายจาก pp:
-  //   ฝ่ายวางแผนไม่แก้เรื่องเครื่องจักรตั้งแต่ 20270123010000) · all = ทุกแผนก (ผู้จัดการโรงงาน / ผู้ช่วย / admin) · pp = สิทธิ์จัดคิว (บอกไว้เฉย ๆ)
+  //   ฝ่ายวางแผนไม่แก้เรื่องเครื่องจักรตั้งแต่ 20270126010000) · all = ทุกแผนก (ผู้จัดการโรงงาน / ผู้ช่วย / admin) · pp = สิทธิ์จัดคิว (บอกไว้เฉย ๆ)
   const capacityRightsOf = (data) => {
     const all = data?.rights?.all === true;
     return { pp: data?.rights?.pp === true, all, depts: all ? [...QUEUE_DEPTS] : deptsOf(data?.rights?.depts) };

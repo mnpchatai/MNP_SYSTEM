@@ -1,6 +1,6 @@
 -- แผนผลิต (Gantt) เฟส 3 (20270115010000_gantt_capacity.sql)
 --   app_gantt_capacity (ผู้อ่าน BOM · เครื่องเฉพาะแผนกที่แก้ได้) · app_gantt_capacity_save (group / item_group / overtime · หัวหน้าแผนกของตัวเอง ·
---   ผู้จัดการโรงงานทุกแผนก ตั้งแต่ 20270123010000_gantt_machine_rights.sql ฝ่ายวางแผนแก้ไม่ได้ · ตารางสิทธิ์ครบชุดอยู่ใน gantt_machine_rights.test.sql)
+--   ผู้จัดการโรงงานทุกแผนก ตั้งแต่ 20270126010000_gantt_machine_rights.sql ฝ่ายวางแผนแก้ไม่ได้ · ตารางสิทธิ์ครบชุดอยู่ใน gantt_machine_rights.test.sql)
 --   app_gantt_save คีย์ machineGroup · app_gantt_plan machineGroupId / subject
 --   ตรวจทั้งฝั่งอนุญาตและปฏิเสธ: โครงสร้าง / สิทธิ์ตาราง / lab-only / โหมดทดสอบ · ผู้อ่าน · พนักงาน · หัวหน้าแผนก (แผนกตัวเอง) · ผู้จัดการโรงงาน · ฝ่ายวางแผน
 --   · เครื่องของแผนกอื่น / ปิดใช้ / placeholder · ชื่อซ้ำ · จำนวนเครื่อง · ปิดใช้กลุ่ม · ค่าตั้งต้นของชิ้น · OT (วันทำงาน / อาทิตย์ / วันหยุด / ช่วงวันที่ / ทีละ 0.5)
@@ -36,7 +36,7 @@ select is((select count(*)::integer from pg_trigger g where not g.tgisinternal
 select ok(array['bom_machine_groups', 'bom_item_machine_groups', 'bom_group_overtime', 'bom_job_plans', 'bom_plan_queues', 'bom_plan_changes',
                 'bom_order_requests', 'rf_part_categories', 'rf_station_standards', 'itar_requests', 'client_error_logs'] <@ private.sandbox_unguarded_tables(),
   'the new tables are sandbox aware and the patched list keeps the earlier tables');
-select is(cardinality(private.sandbox_unguarded_tables()), 116, 'sandbox_unguarded_tables has 116 names (113 earlier + the three capacity tables)');
+select is(cardinality(private.sandbox_unguarded_tables()), 117, 'sandbox_unguarded_tables has 117 names (113 earlier + the three capacity tables + ncr_edit_history of 20270123010000)');
 select ok(position('''bom_group_overtime''' in pg_get_functiondef('public.app_sandbox_purge_bom()'::regprocedure)) > 0
       and position('''bom_item_machine_groups''' in pg_get_functiondef('public.app_sandbox_purge_bom()'::regprocedure)) > 0
       and position('''bom_machine_groups''' in pg_get_functiondef('public.app_sandbox_purge_bom()'::regprocedure)) > 0
@@ -397,7 +397,7 @@ select is(gc_t.hist('overtime'),
   || 'เจียร์ออโต้ · ' || current_setting('test.workday') || ':4>null',
   'overtime history: group and date, then the hours before and after');
 
--- 6. ผู้จัดการโรงงาน: ทุกแผนก · ปิดใช้กลุ่ม (ฝ่ายวางแผนไม่แก้กลุ่มเครื่องตั้งแต่ 20270123010000) ------------------------------
+-- 6. ผู้จัดการโรงงาน: ทุกแผนก · ปิดใช้กลุ่ม (ฝ่ายวางแผนไม่แก้กลุ่มเครื่องตั้งแต่ 20270126010000) ------------------------------
 select public.app_sandbox_enter(current_setting('test.p_sbx_ft_fm')::uuid);
 select is(public.app_gantt_capacity() -> 'rights', '{"pp":true,"all":true,"depts":["RB","GR","PT","BG","PK"]}'::jsonb, 'the factory manager may edit every department');
 select is((select string_agg(m ->> 'code', ',' order by m ->> 'code') from jsonb_array_elements(public.app_gantt_capacity() -> 'machines') m where m ->> 'code' like 'ZZGC-%'),
@@ -455,7 +455,7 @@ select is(gc_t.save('RB', 'CR-1', jsonb_build_object('machineGroup', current_set
 select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
 select is(gc_t.save('GR', 'CJ-2', '{"locked":true}'::jsonb, 'ล็อกตามวันส่ง'), '{"version":2}'::jsonb, 'the planner locks CJ-2');
 select throws_ok($$ select gc_t.save('GR', 'CJ-2', jsonb_build_object('machineGroup', current_setting('test.g_auto'))) $$, 'BOM_FORBIDDEN',
-  'the planner cannot change the machine group of a job (20270123010000)');
+  'the planner cannot change the machine group of a job (20270126010000)');
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
 select is(gc_t.save('GR', 'CJ-1', '{"machineGroup":null}'::jsonb, 'กลับไปตามค่าตั้งต้น'), '{"version":3}'::jsonb, 'the head clears the group of an unlocked job');
 select is(gc_t.plan('CJ-1') -> 'machineGroupId', 'null'::jsonb, 'the job follows the item default again');

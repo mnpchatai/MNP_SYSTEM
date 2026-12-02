@@ -36,7 +36,7 @@ select is((select count(*)::integer from pg_trigger g where not g.tgisinternal
 select ok(array['bom_job_plans', 'bom_plan_queues', 'bom_plan_changes', 'bom_order_requests', 'bom_gr_handovers', 'rf_part_categories', 'rf_station_standards',
                 'itrp_request_devices', 'itar_requests', 'client_error_logs'] <@ private.sandbox_unguarded_tables(),
   'the new tables are sandbox aware and the patched list keeps the earlier tables');
-select is(cardinality(private.sandbox_unguarded_tables()), 116, 'sandbox_unguarded_tables has 116 names (110 earlier + the three plan tables + the three capacity tables of 20270115010000)');
+select is(cardinality(private.sandbox_unguarded_tables()), 117, 'sandbox_unguarded_tables has 117 names (110 earlier + the three plan tables + the three capacity tables of 20270115010000 + ncr_edit_history of 20270123010000)');
 select ok(position('bom_plan_changes' in pg_get_functiondef('public.app_sandbox_purge_bom()'::regprocedure)) > 0
       and position('bom_job_plans' in pg_get_functiondef('public.app_sandbox_purge_bom()'::regprocedure)) > 0
       and position('bom_plan_queues' in pg_get_functiondef('public.app_sandbox_purge_bom()'::regprocedure)) > 0
@@ -260,7 +260,7 @@ select is(public.app_gantt_plan() -> 'rights', '{"pp":false,"depts":["GR"],"mach
 select public.app_sandbox_enter(current_setting('test.p_sbx_pk_mgr')::uuid);
 select is(public.app_gantt_plan() -> 'rights', '{"pp":false,"depts":["PK"],"machineDepts":["PK"]}'::jsonb, 'the PK manager may edit the PK queue and the PK machine groups only');
 select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
-select is(public.app_gantt_plan() -> 'rights', '{"pp":true,"depts":["RB","GR","PT","BG","PK"],"machineDepts":[]}'::jsonb, 'the planner may edit every queue and no machine group (20270123010000)');
+select is(public.app_gantt_plan() -> 'rights', '{"pp":true,"depts":["RB","GR","PT","BG","PK"],"machineDepts":[]}'::jsonb, 'the planner may edit every queue and no machine group (20270126010000)');
 select is(public.app_gantt_rb_rates(), current_setting('test.rates')::jsonb, 'every reader gets the same RB rates');
 
 -- 5. ฝ่ายวางแผนบันทึก ---------------------------------------------------------------------------------

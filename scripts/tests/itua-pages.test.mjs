@@ -25,7 +25,7 @@ test("the page shell has the dev notice, the version, the back link, the tabs an
   assert.match(html, /class="itua-page" data-module="itua"/);
   assert.match(html, /กำลังพัฒนาและทดสอบ ยังไม่เปิดใช้งานจริง/, "the development notice follows the model flag");
   assert.match(html, new RegExp(`V${model.MODULE_VERSION.replace(".", "\\.")}`));
-  assert.match(html, /<a class="request-back-link" href="#\/office\?module=it-support">‹ IT SUPPORT<\/a>/);
+  assert.match(html, /<a class="request-back-link" href="#\/office\?module=it-support">‹ ไอทีซัพพอร์ต \(IT\)<\/a>/);
   assert.equal(count(html, /class="itua-tab[ "]/g), 3);
   assert.match(html, /href="#\/office\?module=access&amp;view=matrix"[^>]*aria-current="page"|aria-current="page"[^>]*>เมทริกซ์สิทธิ์/);
   assert.equal(count(html, /aria-current="page"/g), 1);

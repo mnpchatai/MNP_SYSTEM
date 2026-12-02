@@ -2,17 +2,17 @@
 // เทสต์ที่ scripts/tests/office-menu.test.mjs · การเชื่อมต่อ (เมนู สิทธิ์ ดึงข้อมูล) อยู่ที่ modules/module-office.js
 //
 // โครง 2 ชั้นใต้ #/office (path เดียว เหมือน MNP LAB ใต้ #/lab):
-//   #/office                    = หน้าเลือกระบบ: IT SUPPORT · HR (HR ยังไม่เปิด การ์ดไม่เป็นลิงก์)
-//   #/office?module=it-support  = IT SUPPORT: ใบแจ้งซ่อม IT (โมดูล itrp) · ใบสั่งงาน IT (ลิงก์ไปหน้าของโมดูล)
+//   #/office                    = หน้าเลือกระบบ: ไอทีซัพพอร์ต (IT) · ทรัพยากรบุคคล (HR) · ธุรการ (AD) (HR กับ AD ยังไม่เปิด การ์ดไม่เป็นลิงก์) · key/รหัสภายในยังเป็น it-support / hr / ad (ห้ามเปลี่ยนตามชื่อ: ใช้ใน URL และสิทธิ์แผนก)
+//   #/office?module=it-support  = ไอทีซัพพอร์ต (IT): ใบแจ้งซ่อม IT (โมดูล itrp) · ใบสั่งงาน IT (ลิงก์ไปหน้าของโมดูล)
 //   #/office?module=repair      = ใบแจ้งซ่อม IT (ใบแจ้งซ่อมคอมพิวเตอร์) หน้าจริงอยู่ที่ modules/module-itrp.js · ที่นี่รู้แค่ว่าเป็นหน้าย่อยของ IT SUPPORT และสิทธิ์แผนก (IT_COMPUTER_REPAIR)
 //   #/office?module=work-order  = ใบสั่งงาน IT (IT01-FM06) หน้าจริงอยู่ที่ modules/module-itwo.js · ที่นี่รู้แค่ว่าเป็นหน้าย่อยของ IT SUPPORT และสิทธิ์แผนก (IT_WORK_ORDER)
 //   #/office?module=access-request = ใบขอสิทธิ์ IT (IT01-FM08 โมดูล itar) หน้าจริงอยู่ที่ modules/module-itar.js · ที่นี่รู้แค่ว่าเป็นหน้าย่อยของ IT SUPPORT และสิทธิ์แผนก (IT_ACCESS_REQUEST) · ไม่ใช่ทะเบียนสิทธิ์ (?module=access ของ IT)
 //   #/office?module=assets      = ทะเบียนอุปกรณ์ IT (โมดูล itas) หน้าจริงอยู่ที่ modules/module-itas.js · การ์ดแสดงเฉพาะผู้อยู่ใน allowlist ของโมดูล (app_itas_my_access) รหัสโมดูลคือ IT_ASSET_REGISTER
 //   #/office?module=access      = ทะเบียนสิทธิ์ผู้ใช้ (โมดูล itua) หน้าจริงอยู่ที่ modules/module-itua.js · สิทธิ์ใช้ allowlist เดียวกับทะเบียนอุปกรณ์ IT (itas_admins ผ่าน app_itas_my_access) รหัสโมดูลคือ IT_USER_ACCESS
-//   #/office?module=hr          = หน้า "ระบบกำลังพัฒนา" (เปิดได้จาก URL ตรง ๆ เท่านั้น)
+//   #/office?module=hr / ad     = หน้า "ระบบกำลังพัฒนา" (เปิดได้จาก URL ตรง ๆ เท่านั้น)
 //
 // สิทธิ์แผนก: ทุกการ์ดมีรหัสโมดูลของตัวเอง และกรองด้วย allowed(code) (= deptModuleAllowed ของ app.js ซึ่งอ่านรายการที่อนุญาตจาก department-access.js)
-// ระบบที่มีการ์ดลูก (IT SUPPORT) แสดงเมื่อมีการ์ดลูกอย่างน้อย 1 ใบที่ผู้ใช้เห็น · ไม่มีระบบเหลือเลย = ไม่แสดงเมนู "ระบบสำนักงาน"
+// ระบบที่มีการ์ดลูก (ไอทีซัพพอร์ต) แสดงเมื่อมีการ์ดลูกอย่างน้อย 1 ใบที่ผู้ใช้เห็น · ไม่มีระบบเหลือเลย = ไม่แสดงเมนู "ระบบสำนักงาน"
 // เป็น UX ล้วน สิทธิ์จริงยังตัดสินที่ฐานข้อมูล
 //
 // โมดูลใหม่ในระบบสำนักงาน "ประกาศ" ตัวเองเพื่อให้การ์ดแสดงเลขเวอร์ชันและจำนวนงานค้างเหมือนกันทุกโมดูล (ไม่ประกาศ = การ์ดไม่แสดงป้ายเหล่านี้):
@@ -53,7 +53,7 @@
   const ALLOW_ALL = () => true;
   const DEV_LABEL = "กำลังพัฒนา";
   // code = รหัสโมดูลที่ใช้ตัดสินสิทธิ์แผนก · ระบบที่มี cards ไม่มี code ของตัวเอง ดูจากการ์ดลูก
-  // palette = ชื่อจานสี (data-module ใน styles.css) · แต่ละโมดูลมีสีของตัวเอง: ใบแจ้งซ่อม itrp = ส้ม · ใบสั่งงาน itwo = น้ำเงิน · ใบขอสิทธิ์ itar = ม่วง · ทะเบียนอุปกรณ์ itas = เขียวอมฟ้า · ทะเบียนสิทธิ์ itua = เขียว · ระบบ IT SUPPORT = "it" (น้ำเงินของแผนก IT) · HR = "pk" (ชมพู ชุดเดียวกับคำร้อง HR) — โมดูลต้องใช้ชื่อเดียวกับ PALETTE ใน itXX-pages.js
+  // palette = ชื่อจานสี (data-module ใน styles.css) · แต่ละโมดูลมีสีของตัวเอง: ใบแจ้งซ่อม itrp = ส้ม · ใบสั่งงาน itwo = น้ำเงิน · ใบขอสิทธิ์ itar = ม่วง · ทะเบียนอุปกรณ์ itas = เขียวอมฟ้า · ทะเบียนสิทธิ์ itua = เขียว · ระบบไอทีซัพพอร์ต = "it" (น้ำเงินของแผนก IT) · HR = "pk" (ชมพู ชุดเดียวกับคำร้อง HR) · ธุรการ (AD) = "adm" (เหลืองอำพัน ไม่ซ้ำน้ำเงิน/ชมพูในหน้าเลือกระบบ) — โมดูลต้องใช้ชื่อเดียวกับ PALETTE ใน itXX-pages.js
   // การ์ดภายใน IT SUPPORT · key ของการ์ดตรงกับค่า ?module= ของหน้าย่อย (repair / work-order)
   // IT_COMPUTER_REPAIR = ใบแจ้งซ่อม IT (ใบแจ้งซ่อมคอมพิวเตอร์ แทนการพาไปหน้าคำร้อง IT_REPAIR เดิม) อยู่ในรายการอนุญาตของแผนก ID
   // IT_WORK_ORDER = ใบสั่งงาน IT (ย้ายมาจากระบบ Work-Order เดิม) ยังไม่อยู่ในรายการอนุญาตของแผนกที่จำกัดโมดูลใด ๆ (แผนก ID จึงไม่เห็นการ์ดนี้)
@@ -64,9 +64,11 @@
     { key: "assets", label: "ทะเบียนอุปกรณ์ IT", palette: "itas", icon: "box", open: true, code: "IT_ASSET_REGISTER", action: "ดูและบันทึกทะเบียนอุปกรณ์ →" },
     { key: "access", label: "ทะเบียนสิทธิ์ผู้ใช้", palette: "itua", icon: "shield", open: true, code: "IT_USER_ACCESS", action: "ดูและบันทึกสิทธิ์ผู้ใช้ →" },
   ].map((card) => Object.freeze({ ...card })));
+  // label = ชื่อที่ผู้ใช้เห็น (key/code เป็นรหัสภายใน ห้ามเปลี่ยนตามชื่อ) · ธุรการ (AD) ยังไม่เปิด แบบเดียวกับ HR (การ์ดเฉย ๆ ป้าย "เร็วๆ นี้" · เข้าจาก URL ตรง ๆ ได้หน้า "ระบบกำลังพัฒนา") และกรองตามแผนกด้วยรหัสโมดูล AD เหมือนที่ HR ใช้รหัส HR
   const SECTIONS = Object.freeze([
-    { key: "it-support", label: "IT SUPPORT", palette: "it", icon: "wrench", open: true, action: "เปิดระบบ →", cards: IT_SUPPORT_CARDS },
-    { key: "hr", label: "HR", palette: "pk", icon: "user", open: false, code: "HR", badge: "ระบบกำลังพัฒนา" },
+    { key: "it-support", label: "ไอทีซัพพอร์ต (IT)", palette: "it", icon: "wrench", open: true, action: "เปิดระบบ →", cards: IT_SUPPORT_CARDS },
+    { key: "hr", label: "ทรัพยากรบุคคล (HR)", palette: "pk", icon: "user", open: false, code: "HR", badge: "ระบบกำลังพัฒนา" },
+    { key: "ad", label: "ธุรการ (AD)", palette: "adm", icon: "clipboard", open: false, code: "AD", badge: "เร็วๆ นี้" },
   ].map((section) => Object.freeze({ ...section })));
 
   const visibleCards = (allowed = ALLOW_ALL) => IT_SUPPORT_CARDS.filter((card) => allowed(card.code));
@@ -132,9 +134,10 @@
 
   // หน้าแรกของระบบสำนักงาน (#/office): เลือกระบบ — ไม่มีข้อมูลจากฐานข้อมูล ชื่อ "ระบบสำนักงาน" อยู่ที่เมนูข้างแล้ว
   function chooserPage({ allowed = ALLOW_ALL } = {}) {
-    return `<div class="lab-page office-page">
+    // office-chooser-page / office-chooser-grid = การ์ดสูงขึ้น ตัวชื่อใหญ่ขึ้น (เฉพาะหน้าเลือกระบบ ไม่กระทบหน้าไอทีซัพพอร์ต) · CSS อยู่ท้าย styles.css
+    return `<div class="lab-page office-page office-chooser-page">
       <div class="request-type-heading"><h1>เลือกระบบ</h1></div>
-      <nav class="type-grid request-type-grid lab-module-grid" aria-label="เมนูระบบสำนักงาน">${visibleSections(allowed).map((section) => cardHtml({
+      <nav class="type-grid request-type-grid lab-module-grid office-chooser-grid" aria-label="เมนูระบบสำนักงาน">${visibleSections(allowed).map((section) => cardHtml({
         href: section.open ? sectionUrl(section.key) : "",
         label: section.label, palette: section.palette, icon: section.icon, action: section.action, badge: section.badge,
       })).join("")}</nav>
@@ -154,7 +157,7 @@
   // ป้ายหลักของการ์ด: จำนวนเอกสารที่ยังไม่จบ · นับไม่ได้ = "ดูสถานะ" (ไม่แสดงเลขที่ไม่แน่ใจ)
   const openBadge = (openCount) => (Number.isFinite(openCount) ? `${openCount} ยังไม่จบ` : "ดูสถานะ");
 
-  // หน้าของ IT SUPPORT · การ์ดที่แผนกไม่มีสิทธิ์ไม่แสดง (กรองด้วย allowed)
+  // หน้าของไอทีซัพพอร์ต (IT) · การ์ดที่แผนกไม่มีสิทธิ์ไม่แสดง (กรองด้วย allowed)
   // modules = { <รหัสโมดูลของการ์ด>: { version, openCount, waiting, title } } ข้อมูลจากโมดูลที่ประกาศตัวเองไว้ (แต่ละโมดูลนับแยกกัน) · การ์ดที่ไม่มีรายการใน modules ไม่แสดงป้ายใด ๆ
   //   inDevelopment = true แสดงป้าย "กำลังพัฒนา" บนการ์ด (ยังกดเข้าได้) · version = เลขเวอร์ชัน (ป้าย V…) · openCount: number = "N ยังไม่จบ" · null = นับไม่ได้ ("ดูสถานะ") · undefined = โมดูลไม่นับ (ไม่แสดงป้ายหลัก)
   //   waiting = ป้ายรอง เช่น "1 รอคุณ" (ว่าง = ไม่มี) · title = คำอธิบายตัวเลขเมื่อชี้การ์ด · การ์ดเป็นลิงก์เสมอเมื่อแผนกมีสิทธิ์
@@ -169,7 +172,7 @@
     });
     return `<div class="lab-page office-page">
       ${moduleHead("it-support")}
-      <nav class="type-grid request-type-grid lab-module-grid" aria-label="เมนู IT SUPPORT">${cards.join("")}</nav>
+      <nav class="type-grid request-type-grid lab-module-grid" aria-label="เมนูไอทีซัพพอร์ต (IT)">${cards.join("")}</nav>
     </div>`;
   }
 

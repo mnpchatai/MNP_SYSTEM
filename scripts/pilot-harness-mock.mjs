@@ -94,7 +94,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     roles, departments, machines, employees, request_types,
     requests: [], approval_steps: [], request_status_history: [], request_attachments: [], request_technicians: [],
     request_verifications: [], request_comments: [], request_progress_steps: [], request_expected_date_changes: [], notifications: [],
-    company_holidays: [], ncr_reports: [], ncr_defect_types: [], ncr_losses: [], ncr_outcomes: [],
+    company_holidays: [], ncr_reports: [], ncr_edit_history: [], ncr_defect_types: [], ncr_losses: [], ncr_outcomes: [],
   };
   // รูปแนบตัวอย่างเป็น SVG ใน data: URL (CSP ของ index.html อนุญาต img-src data:) ไฟล์ที่อัปโหลดจริงในหน้าได้ blob: URL ของไฟล์นั้น
   const files = new Map();
@@ -240,7 +240,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   // ---- สถานการณ์ NCR (?ncr=1): NCR ครบทุกขั้นของ workflow และทุกบทบาท เก็บลง storage (คีย์ mnp-harness-ncr) ----
   // แถว ncr_reports เก็บความสัมพันธ์ที่หน้าเว็บ embed (ncr_responsibilities, defect_type, reporter_department) ไว้ในตัว
   const NCR_KEY = "mnp-harness-ncr";
-  const NCR_TABLES = ["ncr_reports", "ncr_status_history", "ncr_info_requests"];
+  const NCR_TABLES = ["ncr_reports", "ncr_status_history", "ncr_info_requests", "ncr_edit_history"];
   const bangkokDate = (ms) => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
   const addDays = (date, days) => { const value = new Date(`${date}T00:00:00Z`); value.setUTCDate(value.getUTCDate() + days); return value.toISOString().slice(0, 10); };
   const deptCode = (id) => departments.find((row) => row.id === id)?.code ?? null;
@@ -257,7 +257,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         id: `ncr-${no.replace("/", "-")}`, ncr_no: no, form_code: "QA02-FM01", status, is_test: false, product_name: product, product_code: null, customer_name: null, po_no: null, lot_no: null,
         reporter_id: reporter, reporter_department_id: reporterRow.department_id, reporter_department: { code: deptCode(reporterRow.department_id) },
         issue_date, response_due: addDays(issue_date, 5), unit: "ชิ้น", source: "in_process", qty_total: 200, qty_sampled: 50, qty_defect: 12, qty_returned: 0,
-        defect_type_id: "dt-dimension", defect_type: { name_th: "ขนาดผิด" }, description: `${product} ไม่ได้ตามสเปค พบระหว่างตรวจในกระบวนการ`,
+        defect_type_id: "dt-dimension", defect_type: { code: "dimension", name_th: "ขนาดผิด" }, description: `${product} ไม่ได้ตามสเปค พบระหว่างตรวจในกระบวนการ`,
         dispositions: [], disposition_note: null, disposed_by: null, disposed_at: null, causes: [], root_cause: null, correction: null, correction_due: null,
         prevention: null, prevention_due: null, responded_by: null, responded_at: null, followup_note: null, followed_up_by: null, followed_up_at: null,
         signoff_qa_by: null, signoff_qa_at: null, signoff_factory_by: null, signoff_factory_at: null, signoff_gm_by: null, signoff_gm_at: null, closed_at: null,
@@ -286,6 +286,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     return {
       ncr_reports: rows,
       ncr_status_history: rows.map((row, index) => ({ id: index + 1, ncr_id: row.id, from_status: null, to_status: "awaiting_disposition", action: "issue", note: null, changed_by: row.reporter_id, changed_at: row.created_at })),
+      ncr_edit_history: [],
       ncr_info_requests: [{ id: "info-1", ncr_id: "ncr-QA045-26", step: "factory", request_note: "ขอผลวัดความหนืดของล็อตที่ผลิตหลังปรับแก้", requested_by: "e5", requested_at: ago(2), answer_note: null, answered_by: null, answered_at: null }],
     };
   }
@@ -623,7 +624,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   ];
   // ?rffix=1&as=persona-rbh (โหมดทดสอบ): เปิดเป็นบัญชีทดสอบนั้นทันที (สถานการณ์แก้ไข / ยกเลิกของ RubberFlow batch 1 · หัวหน้า RB เทียบกับพนักงาน RB)
   // ?ganttdemo=1&as=persona-pp / persona-grh / persona-gr (แผนผลิตเฟส 2): ฝ่ายวางแผนแก้ทุกคิว · หัวหน้า GR แก้คิวของ GR · พนักงาน GR อ่านอย่างเดียว
-  //   เฟส 3.1 (20270123010000): as=persona-grh ตั้งค่ากลุ่มเครื่อง / OT ของ GR และเปลี่ยนกลุ่มเครื่องของงาน GR ที่ฝ่ายวางแผนล็อกได้ · as=persona-pp เห็นกำลังการผลิตอย่างเดียว
+  //   เฟส 3.1 (20270126010000): as=persona-grh ตั้งค่ากลุ่มเครื่อง / OT ของ GR และเปลี่ยนกลุ่มเครื่องของงาน GR ที่ฝ่ายวางแผนล็อกได้ · as=persona-pp เห็นกำลังการผลิตอย่างเดียว
   //   as=persona-fm (ผู้จัดการโรงงาน) / persona-afm (ผู้ช่วย) แก้เรื่องเครื่องจักรทุกแผนกและจัดคิวทุกแผนก · as=persona-gm (ผู้จัดการทั่วไป) จัดคิวได้ แก้เรื่องเครื่องจักรไม่ได้
   let personaId = (rfFix || ganttDemo) && sandbox && /^persona-[a-z0-9-]+$/.test(String(as ?? "")) ? String(as) : null;
   if (personaId) { try { storage?.setItem?.(PERSONA_KEY, personaId); } catch { /* storage ปิดอยู่ */ } }
@@ -4306,6 +4307,60 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     ncrPersist();
     return row.id;
   }
+  // ---- แก้ไขส่วนที่ 1–4 (app_ncr_edit_* ใน migration 20270123010000): กติกาเดียวกับฐานข้อมูล — เหตุผล เวอร์ชัน (updated_at) ไม่มีการเปลี่ยน ล้างลายเซ็น
+  // (สถานะคงเดิม คำขอข้อมูลของ awaiting_info ยังเปิด) · รอข้อมูลเพิ่มเติมแก้ได้เฉพาะส่วนที่ 3 · เปลี่ยนแผนกหลังแผนกตอบ = ล้างส่วนที่ 3 ส่วนที่ 4 คงไว้
+  const NCR_UNITS = ["ชุด", "ชิ้น", "เซต", "ม้วน", "เส้น", "กก.", "ท่อน", "เมตร", "ลูก", "ใบ", "รายการ"];
+  const NCR_SOURCES = ["incoming", "in_process", "final_fg", "customer_reject", "other"];
+  const NCR_DISPOSITIONS = ["return", "accept", "reproduce", "exchange", "repair", "sort", "scrap", "sell", "other"];
+  const NCR_CAUSES = ["man", "machine", "material", "method", "measure", "environment", "other"];
+  const sameJson = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const sortedSet = (list) => [...new Set(list ?? [])].sort();
+  const textOrNull = (value) => String(value ?? "").trim() || null;
+  // fields = { ชื่อช่อง: [ค่าเดิม, ค่าใหม่] } ใส่เฉพาะช่องที่ต่างกัน · patch = ค่าที่จะเขียนลงใบ
+  function ncrEdit(section, id, expected, reason, { allowed, available, build }) {
+    if (!ncr) fail("NOT_AUTHORIZED");
+    const row = db.ncr_reports.find((item) => item.id === id) ?? fail("NCR_NOT_FOUND");
+    if (!allowed(row)) fail("NOT_AUTHORIZED");
+    if (["closed", "cancelled"].includes(row.status)) fail("NCR_LOCKED");
+    const why = String(reason ?? "").trim();
+    if (why.length < 3 || why.length > 1000) fail("NCR_EDIT_REASON_REQUIRED");
+    if (expected !== row.updated_at) fail("NCR_EDIT_CONFLICT");
+    if (!available(row)) fail("NCR_EDIT_NOT_AVAILABLE");
+    const { pairs, patch = {}, responsibilities = null } = build(row);
+    const fields = pairs.filter(([, before, after]) => !sameJson(before, after));
+    if (!fields.length) fail("NCR_EDIT_NO_CHANGE");
+    const at = stamp();
+    const previous = row.status;
+    const log = (action, from, to, note = null) => db.ncr_status_history.push({ id: db.ncr_status_history.length + 1, ncr_id: row.id, from_status: from, to_status: to, action, note, changed_by: ME_ID, changed_at: at });
+    const write = (sectionNo, [field, before, after]) => db.ncr_edit_history.push({ id: db.ncr_edit_history.length + 1, ncr_id: row.id, section: sectionNo, field, old_value: before ?? null, new_value: after ?? null, reason: why, edited_by: ME_ID, edited_at: at });
+    fields.forEach((entry) => write(section, entry));
+    // เปลี่ยนชุดแผนกหลังแผนกตอบแล้ว: ล้างคำตอบส่วนที่ 3 (เก็บค่าเดิมในประวัติ) ผลติดตามส่วนที่ 4 คงไว้
+    const reopened = section === 2 && Boolean(responsibilities) && Boolean(row.responded_at)
+      && !sameJson(sortedSet(row.ncr_responsibilities.map((item) => item.department_id)), sortedSet(responsibilities.map((item) => item.department_id)));
+    Object.assign(row, patch);
+    if (responsibilities && !sameJson(sortedSet(row.ncr_responsibilities.map((item) => item.department_id)), sortedSet(responsibilities.map((item) => item.department_id)))) {
+      row.ncr_responsibilities = responsibilities;
+    }
+    if (reopened) {
+      const cleared = { causes: [], root_cause: null, correction: null, correction_due: null, prevention: null, prevention_due: null };
+      Object.entries(cleared).map(([field, after]) => [field, row[field], after]).filter(([, before, after]) => !sameJson(before, after)).forEach((entry) => write(3, entry));
+      Object.assign(row, cleared, { responded_by: null, responded_at: null, status: "awaiting_response", response_due: addDays(bangkokDate(now()), 5) });
+    }
+    log(`edit_section${section}`, previous, previous, why);
+    const signed = ["qa", "factory", "gm"].some((step) => row[`signoff_${step}_at`]);
+    if (signed) {
+      for (const step of ["qa", "factory", "gm"]) Object.assign(row, { [`signoff_${step}_by`]: null, [`signoff_${step}_at`]: null });
+      log("signoff_reset", previous, previous);
+    }
+    if (reopened) log("edit_reopen_response", previous, "awaiting_response");
+    row.updated_at = at;
+    ncrPersist();
+    return { id: row.id, changed: fields.length, signoff_reset: signed, reopened };
+  }
+  const ncrOutcomeFloor = (row) => {
+    const outcome = (db.ncr_outcomes ?? []).find((item) => item.ncr_id === row.id);
+    return outcome ? { sorted: Number(outcome.qty_sorted ?? 0), handled: ["qty_repaired", "qty_scrapped", "qty_returned", "qty_accepted"].reduce((sum, key) => sum + Number(outcome[key] ?? 0), 0) } : null;
+  };
   const NCR_RPC = {
     app_ncr_issue(args) {
       if (!ncr) fail("NOT_AUTHORIZED");
@@ -4317,7 +4372,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         ...ncrSeed().ncr_reports[0], id, ncr_no, status: "awaiting_disposition", reporter_id: ME_ID, reporter_department_id: ME.department_id, reporter_department: { code: deptCode(ME.department_id) },
         issue_date, response_due: addDays(issue_date, 5), product_name: args.p_product_name, product_code: args.p_product_code ?? null, customer_name: args.p_customer_name ?? null,
         po_no: args.p_po_no ?? null, lot_no: args.p_lot_no ?? null, unit: args.p_unit, source: args.p_source, qty_total: args.p_qty_total, qty_sampled: args.p_qty_sampled ?? null,
-        qty_defect: args.p_qty_defect, qty_returned: args.p_qty_returned ?? null, defect_type_id: defect.id, defect_type: { name_th: defect.name_th }, description: args.p_description,
+        qty_defect: args.p_qty_defect, qty_returned: args.p_qty_returned ?? null, defect_type_id: defect.id, defect_type: { code: defect.code, name_th: defect.name_th }, description: args.p_description,
         created_at: stamp(), updated_at: stamp(),
       });
       db.ncr_status_history.push({ id: db.ncr_status_history.length + 1, ncr_id: id, from_status: null, to_status: "awaiting_disposition", action: "issue", note: null, changed_by: ME_ID, changed_at: stamp() });
@@ -4399,6 +4454,87 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         if (String(p_note ?? "").trim().length < 5) fail("INVALID_INFO_ANSWER");
         const open = db.ncr_info_requests.find((item) => item.ncr_id === row.id && !item.answered_at);
         if (open) Object.assign(open, { answer_note: p_note.trim(), answered_by: ME_ID, answered_at: stamp() });
+      },
+    }),
+    app_ncr_edit_report: (args) => ncrEdit(1, args.p_ncr_id, args.p_expected_updated_at, args.p_reason, {
+      allowed: (row) => row.reporter_id === ME_ID || (ncrIsQa(ME) && ncrIsManager(ME)),
+      available: (row) => row.status !== "awaiting_info",
+      build(row) {
+        const name = String(args.p_product_name ?? "").trim();
+        if (name.length < 2 || name.length > 300) fail("INVALID_PRODUCT_NAME");
+        const description = String(args.p_description ?? "").trim();
+        if (description.length < 10 || description.length > 5000) fail("INVALID_NCR_DESCRIPTION");
+        const total = args.p_qty_total;
+        const sampled = args.p_qty_sampled ?? null;
+        const defect = args.p_qty_defect;
+        const returned = args.p_qty_returned ?? null;
+        if (!(total > 0) || !(defect > 0) || defect > total || (sampled !== null && (!(sampled > 0) || sampled > total)) || (returned !== null && (returned < 0 || returned > total))) fail("INVALID_QUANTITY");
+        if (!NCR_UNITS.includes(args.p_unit)) fail("INVALID_UNIT");
+        if (!NCR_SOURCES.includes(args.p_source)) fail("INVALID_SOURCE");
+        const type = NCR_DEFECT_TYPES.find((item) => item.code === args.p_defect_type_code) ?? fail("INVALID_DEFECT_TYPE");
+        const floor = ncrOutcomeFloor(row);
+        if (floor && (floor.sorted > total || floor.handled > total)) fail("OUTCOME_EXCEEDS_LOT");
+        const next = {
+          product_code: textOrNull(args.p_product_code), product_name: name, customer_name: textOrNull(args.p_customer_name), customer_code: textOrNull(args.p_customer_code),
+          po_no: textOrNull(args.p_po_no), lot_no: textOrNull(args.p_lot_no), qty_total: total, qty_sampled: sampled, qty_defect: defect, qty_returned: returned,
+          unit: args.p_unit, source: args.p_source, description,
+        };
+        const pairs = Object.entries(next).map(([field, after]) => [field, row[field] ?? null, after]);
+        // ประเภทข้อบกพร่องเทียบด้วยรหัส เก็บชื่อไว้แสดง
+        pairs.push(["defect_type", row.defect_type?.code ? { code: row.defect_type.code, name: row.defect_type.name_th } : null, { code: type.code, name: type.name_th }]);
+        return { pairs, patch: { ...next, defect_type_id: type.id, defect_type: { code: type.code, name_th: type.name_th } } };
+      },
+    }),
+    app_ncr_edit_disposition: (args) => ncrEdit(2, args.p_ncr_id, args.p_expected_updated_at, args.p_reason, {
+      allowed: () => roleOf(ME) === "factory_manager",
+      available: (row) => !["awaiting_disposition", "awaiting_info"].includes(row.status) && Boolean(row.disposed_at),
+      build(row) {
+        const dispositions = sortedSet(args.p_dispositions);
+        if (!dispositions.length || !dispositions.every((item) => NCR_DISPOSITIONS.includes(item))) fail("INVALID_DISPOSITION");
+        const note = textOrNull(args.p_note);
+        if (String(args.p_note ?? "").length > 1000) fail("INVALID_NOTE");
+        const ids = args.p_department_ids ?? [];
+        const current = row.ncr_responsibilities.map((item) => item.department_id);
+        if (!ids.length || ids.length > 10 || new Set(ids).size !== ids.length || !ids.every((departmentId) => current.includes(departmentId) || departments.find((item) => item.id === departmentId && item.is_active !== false))) fail("INVALID_RESPONSIBILITIES");
+        const share = Math.round(10000 / ids.length) / 10000;
+        const next = ids.map((departmentId, index) => responsibility(departmentId, row.ncr_responsibilities.find((item) => item.department_id === departmentId)?.responder_id ?? null,
+          index === ids.length - 1 ? Math.round((1 - share * (ids.length - 1)) * 10000) / 10000 : share));
+        const codes = (list) => list.map((item) => deptCode(item.department_id ?? item)).sort();
+        return {
+          pairs: [["dispositions", sortedSet(row.dispositions), dispositions], ["disposition_note", row.disposition_note ?? null, note], ["departments", codes(row.ncr_responsibilities), codes(next)]],
+          patch: { dispositions, disposition_note: note }, responsibilities: next,
+        };
+      },
+    }),
+    app_ncr_edit_response: (args) => ncrEdit(3, args.p_ncr_id, args.p_expected_updated_at, args.p_reason, {
+      allowed: (row) => ncrCanRespond(row, ME),
+      available: (row) => Boolean(row.responded_at) && ["awaiting_followup", "awaiting_signoff", "awaiting_info"].includes(row.status),
+      build(row) {
+        const causes = sortedSet(args.p_causes);
+        if (!causes.length || !causes.every((item) => NCR_CAUSES.includes(item))) fail("INVALID_CAUSES");
+        const root = String(args.p_root_cause ?? "").trim();
+        if (root.length < 5 || root.length > 5000) fail("INVALID_ROOT_CAUSE");
+        const correction = String(args.p_correction ?? "").trim();
+        if (correction.length < 5 || correction.length > 5000) fail("INVALID_CORRECTION");
+        const prevention = textOrNull(args.p_prevention);
+        if (prevention !== null && (prevention.length < 5 || prevention.length > 5000)) fail("INVALID_PREVENTION");
+        if (prevention === null && row.status !== "awaiting_followup") fail("NCR_EDIT_PREVENTION_REQUIRED");
+        const dueOk = (value) => Boolean(value) && value >= row.issue_date && value <= addDays(bangkokDate(now()), 3650);
+        if (!dueOk(args.p_correction_due) || !dueOk(args.p_prevention_due)) fail("INVALID_DUE_DATE");
+        const next = { causes, root_cause: root, correction, correction_due: args.p_correction_due, prevention, prevention_due: args.p_prevention_due };
+        return { pairs: Object.entries(next).map(([field, after]) => [field, field === "causes" ? sortedSet(row.causes) : row[field] ?? null, after]), patch: next };
+      },
+    }),
+    app_ncr_edit_followup: (args) => ncrEdit(4, args.p_ncr_id, args.p_expected_updated_at, args.p_reason, {
+      allowed: () => ncrIsQa(ME),
+      available: (row) => Boolean(row.followed_up_at) && !["awaiting_followup", "awaiting_info"].includes(row.status),
+      build(row) {
+        if (String(args.p_note ?? "").length > 2000) fail("INVALID_NOTE");
+        const note = textOrNull(args.p_note);
+        // ใบรอแผนกตอบเพราะ QA ส่งกลับต้องมีบันทึก · เพราะ ผจก.โรงงานเปลี่ยนแผนก (edit_reopen_response ล่าสุด) ไม่บังคับ
+        const lastReason = [...db.ncr_status_history].reverse().find((item) => item.ncr_id === row.id && ["followup_return", "edit_reopen_response"].includes(item.action));
+        if (row.status === "awaiting_response" && lastReason?.action !== "edit_reopen_response" && (note ?? "").length < 3) fail("NCR_RETURN_NOTE_REQUIRED");
+        return { pairs: [["followup_note", row.followup_note ?? null, note]], patch: { followup_note: note } };
       },
     }),
     app_ncr_cancel: ({ p_ncr_id, p_reason }) => ncrStep(p_ncr_id, {

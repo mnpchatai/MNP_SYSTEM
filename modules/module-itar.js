@@ -145,7 +145,11 @@
     const itPromise = hasItWork ? rpc("app_itar_list_it") : Promise.resolve([]);
     const paperPromise = itPromise.then((rows) => (hasItWork ? loadPaperAckIds(rows) : []), () => []);
     const [mine, approvals, it, paperAckIds] = await Promise.all([minePromise, approvalsPromise, itPromise, paperPromise]);
-    return model.homeWork({ role, approvals, it, mine, paperAckIds });
+    const work = model.homeWork({ role, approvals, it, mine, paperAckIds });
+    // งานที่กำลังติดตาม (ผู้ดูแลงาน IT): ใบที่ยังไม่จบในรายการงาน IT ที่ไม่อยู่ในคิว "ต้องจัดการ" และไม่ใช่ใบของฉันที่แสดงอยู่แล้ว · office-home.js ไม่โหลด = ไม่มีส่วนนี้ (ไม่ทำให้งานอื่นล้ม)
+    const taken = new Set([...work.tasks, ...work.mine].map((row) => String(row.id)));
+    const track = window.MNP_OFFICE_HOME_RULES?.buildTrack?.({ role, it, takenIds: taken, source: model.homeTrackSource, stages: model.HOME_STAGES, waitingOf: model.trackWaiting, requesterWord: "ผู้ยื่น" }) ?? [];
+    return { ...work, track };
   }
 
   /* ---------- เส้นทาง ---------- */

@@ -2248,7 +2248,7 @@
   // ทุก action คืน request = แถวคำขอเดียวที่ store ส่งในส่วน section (GR_ACTIONS ของ bom-store.js) · ฝั่งนี้เขียนผลล่วงหน้า (แถวและยอดของงาน) ให้หน้าแสดงทันที ฐานข้อมูลคำนวณจริงในธุรกรรมเดียวกัน
   const DEPT_HEAD_ROLES = Object.freeze(["department_manager", "assistant_department_manager"]);
   const isDeptHead = (user, dept) => Boolean(user) && user.dept === dept && (user.roleCode ? DEPT_HEAD_ROLES.includes(user.roleCode) : user.role === "manager");
-  // เรื่องเครื่องจักรของแผนผลิต (กลุ่มเครื่อง ค่าตั้งต้นของชิ้น OT กลุ่มเครื่องของงาน · 20270123010000_gantt_machine_rights.sql = private.gantt_machine_writer):
+  // เรื่องเครื่องจักรของแผนผลิต (กลุ่มเครื่อง ค่าตั้งต้นของชิ้น OT กลุ่มเครื่องของงาน · 20270126010000_gantt_machine_rights.sql = private.gantt_machine_writer):
   //   ผู้จัดการแผนกของแผนกนั้น หรือผู้จัดการโรงงาน / ผู้ช่วยผู้จัดการโรงงาน / admin ทุกแผนก · ฝ่ายวางแผนและผู้จัดการทั่วไปไม่ได้
   //   บทบาทสาธิตในเครื่องที่ไม่มี roleCode: admin และ manager (= ผู้จัดการโรงงาน) ทุกแผนก
   const MACHINE_ROLES = Object.freeze(["factory_manager", "assistant_factory_manager", "admin"]);

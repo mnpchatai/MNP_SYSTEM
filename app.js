@@ -2534,7 +2534,7 @@ function ncrHomeModule() {
 async function loadOfficeHome(employee) {
   const rules = window.MNP_OFFICE_HOME_RULES;
   // modules/office-home.js โหลดไม่ขึ้น (แคชเก่า/เครือข่าย): ข้ามงานสำนักงานเงียบ ๆ หน้าหลักและแผง "งานถัดไป" ของส่วนอื่นยังขึ้นตามปกติ
-  if (typeof rules?.collect !== "function") return { tasks: [], mine: [], failed: [] };
+  if (typeof rules?.collect !== "function") return { tasks: [], mine: [], track: [], failed: [] };
   // วันหยุดบริษัทโหลดขนานกับงาน (ไม่ throw, เกิน 1.5 วิ = นับเฉพาะวันอาทิตย์) ใช้นับ "ค้าง N วัน" ใน queueItem
   const [result] = await Promise.all([rules.collect(window.MNP_OFFICE_HOME, employee, { isAllowed: deptModuleAllowed }), rules.preloadHolidays?.(window.MNP_WORKING_TIME, sb)]);
   return result;
@@ -2597,13 +2597,18 @@ async function renderDashboard(params = new URLSearchParams()) {
   const mine = (mineResult.data ?? [])
     .map((row) => ({ ...row, request_type: relation(row.request_type) }))
     .filter((row) => deptModuleAllowed(row.request_type?.code) && !queuedIds.has(row.id) && !(requestModule(row.request_type?.code)?.endsAtDecision && row.status === "approved"))
-    .map((row) => ({ at: row.created_at, html: `<li><a class="home-mine-row" href="#/request?id=${encodeURIComponent(row.id)}"><span class="home-mine-head"><span class="queue-item-icon" data-module="${requestPalette(row.request_type?.code)}" aria-hidden="true">${requestTypeIcon(row.request_type?.code)}</span><span class="request-no">${escapeHtml(row.request_no)}</span></span><strong>${escapeHtml(row.title)}</strong>${progressTracker(row.status, Boolean(row.request_type?.uses_repair_workflow), { typeCode: row.request_type?.code })}</a></li>` }))
+    .map((row) => ({ at: row.created_at, html: `<li><a class="home-mine-row" data-module="${requestPalette(row.request_type?.code)}" href="#/request?id=${encodeURIComponent(row.id)}"><span class="home-mine-head"><span class="queue-item-icon" data-module="${requestPalette(row.request_type?.code)}" aria-hidden="true">${requestTypeIcon(row.request_type?.code)}</span><span class="request-no">${escapeHtml(row.request_no)}</span></span><strong>${escapeHtml(row.title)}</strong>${progressTracker(row.status, Boolean(row.request_type?.uses_repair_workflow), { typeCode: row.request_type?.code })}</a></li>` }))
     // NCR ที่ฉันออกและยังไม่ปิด (ใบที่ถึงขั้นของฉันอยู่ในคิว "ต้องจัดการ" แล้ว) เรียงรวมกับคำร้อง ใบใหม่ก่อน
-    .concat(ncrItems.mine.map((ncr) => ({ at: ncr.created_at, html: `<li><a class="home-mine-row" href="${escapeHtml(ncrHref(ncr))}"><span class="home-mine-head"><span class="queue-item-icon" data-module="ncr" aria-hidden="true">${requestTypeIcon("NCR_CAR")}</span><span class="request-no">${escapeHtml(ncr.ncr_no)}</span></span><strong>${escapeHtml(ncr.product_name)}</strong>${progressTracker(ncr.status, false, { stages: ncrHome.PROGRESS_STAGES, label: ncrHome.statusLabel(ncr) })}</a></li>` })))
+    .concat(ncrItems.mine.map((ncr) => ({ at: ncr.created_at, html: `<li><a class="home-mine-row" data-module="ncr" href="${escapeHtml(ncrHref(ncr))}"><span class="home-mine-head"><span class="queue-item-icon" data-module="ncr" aria-hidden="true">${requestTypeIcon("NCR_CAR")}</span><span class="request-no">${escapeHtml(ncr.ncr_no)}</span></span><strong>${escapeHtml(ncr.product_name)}</strong>${progressTracker(ncr.status, false, { stages: ncrHome.PROGRESS_STAGES, label: ncrHome.statusLabel(ncr) })}</a></li>` })))
     // ใบของระบบสำนักงานที่ฉันแจ้งและยังไม่จบ (ใบที่ถึงขั้นของฉันอยู่ในคิว "ต้องจัดการ" แล้ว) แถวหน้าตาเดียวกัน พร้อมแถบขั้นตอนของโมดูลนั้น
     .concat(officeItems.mine.map((row) => ({ at: row.at, html: window.MNP_OFFICE_HOME_RULES?.mineRowHtml?.(row, { escapeHtml, requestTypeIcon, requestPalette, progressTracker }) ?? "" })))
     .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
     .slice(0, HOME_QUEUE_PAGE);
+  // งานที่กำลังติดตาม (เฉพาะผู้ดูแลงาน IT): ใบที่ยังไม่จบในมือ IT แต่ไม่ได้รอ IT แล้ว (รอผู้แจ้งตอบ/ยืนยัน/รออนุมัติ) พร้อมแถบขั้นตอน · ไม่มี = ไม่แสดงส่วนนี้
+  const trackRows = officeItems.track ?? [];
+  const trackHtml = trackRows.slice(0, HOME_QUEUE_PAGE)
+    .map((row) => window.MNP_OFFICE_HOME_RULES?.trackRowHtml?.(row, { escapeHtml, requestTypeIcon, requestPalette, waitingLabel: rules.waitingLabel, waitingTier: rules.waitingTier }) ?? "")
+    .join("");
   const showQueue = items.length > 0 || recent.length > 0 || hasApprovalDuty(employee);
   // ใบที่เปิดอยู่ต้องมองเห็นเสมอ แม้อยู่เกินหน้าแรก (เช่นเปิดจากลิงก์ในอีเมล)
   const selectedIndex = items.findIndex((item) => item.id === selectedId);
@@ -2624,17 +2629,23 @@ async function renderDashboard(params = new URLSearchParams()) {
       <section class="card action-panel queue-bulk" id="queue-bulk" aria-label="อนุมัติหลายรายการ" hidden>
         <p class="queue-bulk-text" id="queue-bulk-text" role="status" tabindex="-1" hidden></p>
         <div class="action-panel-buttons" id="queue-bulk-buttons">${QUEUE_BULK_IDLE_BUTTONS}</div>
-      </section>` : `<p class="queue-empty">ไม่มีงานค้าง งานที่ส่งมาถึงคุณจะแสดงที่นี่</p>`}
+      </section>` : `<p class="queue-empty">${uiIcon("check")}<span>ไม่มีงานค้าง งานที่ส่งมาถึงคุณจะแสดงที่นี่</span></p>`}
     </section>` : "";
   const mineSection = `
     <section class="home-mine" aria-labelledby="home-mine-title">
       <div class="home-section-head"><h2 id="home-mine-title">ใบของฉันที่ยังไม่จบ${mine.length ? ` <span class="detail-section-count">${mine.length}</span>` : ""}</h2><a class="link-button" href="${escapeHtml(window.MNP_REQUEST_CENTER.overviewUrl())}">ดูคำร้องทั้งหมด</a></div>
-      ${mine.length ? `<ul class="home-mine-list" role="list">${mine.map((row) => row.html).join("")}</ul>` : `<p class="muted">ไม่มีใบที่คุณแจ้งค้างอยู่</p>`}
+      ${mine.length ? `<ul class="home-mine-list" role="list">${mine.map((row) => row.html).join("")}</ul>` : `<p class="muted home-empty">${uiIcon("inbox")}<span>ไม่มีใบที่คุณแจ้งค้างอยู่</span></p>`}
     </section>`;
-  const nothingAtAll = !showQueue && !mine.length;
+  const trackSection = trackHtml ? `
+    <section class="home-track" aria-labelledby="home-track-title">
+      <div class="home-section-head"><h2 id="home-track-title">งานที่กำลังติดตาม <span class="detail-section-count">${trackRows.length}</span></h2><span class="home-section-hint">ใบที่ IT ดูแลอยู่ และตอนนี้รอคนอื่น</span></div>
+      <ul class="home-track-list" role="list">${trackHtml}</ul>
+      ${trackRows.length > HOME_QUEUE_PAGE ? `<p class="muted home-track-more">แสดง ${HOME_QUEUE_PAGE} ใบแรก · ใบที่เหลือดูได้ที่หน้างาน IT ของแต่ละระบบ</p>` : ""}
+    </section>` : "";
+  const nothingAtAll = !showQueue && !mine.length && !trackSection;
   const content = `
     <div class="page-heading home-heading"><div><h1>งานของคุณวันนี้</h1><p>${formatDate(new Date(), false)}</p></div><a class="btn home-create${items.length ? "" : " is-wide"}" href="#/new"><span class="plus-icon" aria-hidden="true"></span> สร้างคำร้อง</a></div>
-    ${nothingAtAll ? emptyState("ยังไม่มีคำร้อง", { hint: "แจ้งซ่อม แจ้ง NCR หรือส่งคำร้องถึงฝ่ายบริหารได้จากปุ่มสร้างคำร้อง", action: { href: "#/new", label: "สร้างคำร้องแรก" } }) : items.length ? `${queueSection}${mineSection}` : `${mineSection}${queueSection}`}`;
+    ${nothingAtAll ? emptyState("ยังไม่มีคำร้อง", { hint: "แจ้งซ่อม แจ้ง NCR หรือส่งคำร้องถึงฝ่ายบริหารได้จากปุ่มสร้างคำร้อง", action: { href: "#/new", label: "สร้างคำร้องแรก" } }) : items.length || trackSection ? `${queueSection}${trackSection}${mineSection}` : `${mineSection}${queueSection}`}`;
   app.innerHTML = shell(content, "dashboard", "หน้าหลัก");
   bindShell();
   homeQueueState.ctx = { items, directory, employee };
@@ -2658,25 +2669,28 @@ function homeQueueItemHtml(item, { selected, directory, hidden }) {
   // งานระบบสำนักงานส่งผู้แจ้ง · แผนกมาเอง (item.meta จากฐานข้อมูล escape ตอนวาดด้านล่าง)
   const meta = item.kind === "approval" ? `โดย ${personName(directory, request.requester_id)}` : item.kind === "office" ? item.meta ?? "" : "";
   // แถวระบบสำนักงานส่ง waitingDays มาเอง (นับเฉพาะวันทำงาน ไม่รวมอาทิตย์/วันหยุดบริษัท) · แถวของเพื่อนนับตามปฏิทินเหมือนเดิม
-  const age = rules.waitingLabel(item.waitingDays ?? rules.waitingDays(item.createdAt));
+  const waitedDays = item.waitingDays ?? rules.waitingDays(item.createdAt);
+  const age = rules.waitingLabel(waitedDays);
+  // จานสีของแถว: งานสำนักงานส่ง palette ของโมดูลมาเอง (ใบสั่งงาน/ใบแจ้งซ่อม/ใบขอสิทธิ์แต่ละใบสีต่างกัน) · แถวของระบบเดิมใช้ตามประเภทคำร้องเหมือนเดิม
+  const palette = escapeHtml(item.palette ?? requestPalette(type?.code));
   // ทุกแถวบอกว่าต้องทำอะไร: ชิปสีโมดูลของใบท้ายบรรทัดเลขที่ (ไม่เบียดชื่อเรื่อง) · งานที่ลงมือในหน้าของใบเองมีลูกศร (พาไปหน้านั้น)
   // แถวอนุมัติเปิดในคิวจึงไม่มีลูกศร
-  const chip = `<span class="queue-item-task${item.kind === "approval" ? " is-decide" : ""}" data-module="${requestPalette(type?.code)}">${escapeHtml(queueTaskLabel(item))}</span>`;
-  const head = `<span class="queue-item-icon" data-module="${requestPalette(type?.code)}" title="${escapeHtml(type?.name_th ?? "")}" aria-hidden="true">${requestTypeIcon(type?.code)}</span>
+  const chip = `<span class="queue-item-task${item.kind === "approval" ? " is-decide" : ""}" data-module="${palette}">${escapeHtml(queueTaskLabel(item))}</span>`;
+  const head = `<span class="queue-item-icon" data-module="${palette}" title="${escapeHtml(type?.name_th ?? "")}" aria-hidden="true">${requestTypeIcon(type?.code)}</span>
     <span class="queue-item-copy">
-      <span class="queue-item-top"><span class="request-no">${escapeHtml(request.request_no)}</span>${type?.name_th ? `<span class="sr-only">${escapeHtml(type.name_th)}</span>` : ""}${flag ? `<span class="badge urgent-flag">${escapeHtml(flag)}</span>` : ""}<span class="queue-item-due">${chip}<span class="queue-item-age">${escapeHtml(age)}</span></span></span>
+      <span class="queue-item-top"><span class="request-no">${escapeHtml(request.request_no)}</span>${type?.name_th ? `<span class="sr-only">${escapeHtml(type.name_th)}</span>` : ""}${flag ? `<span class="badge urgent-flag">${escapeHtml(flag)}</span>` : ""}<span class="queue-item-due">${chip}<span class="queue-item-age" data-age="${rules.waitingTier(waitedDays)}">${escapeHtml(age)}</span></span></span>
       <strong class="queue-item-title">${keepCodesTogether(escapeHtml(request.title))}</strong>
       ${meta ? `<span class="queue-item-meta">${escapeHtml(meta)}</span>` : ""}
     </span>`;
   const hiddenAttr = hidden ? " hidden" : "";
   // งานที่ต้องลงมือในหน้าของใบเอง (งานซ่อม, ขั้นของ NCR): แถวเป็นลิงก์ไปหน้านั้น ไม่มีแถบตัดสินใจในคิว
   if (item.kind === "repair" || item.kind === "ncr" || item.kind === "office") {
-    return `<li class="queue-item is-task"${hiddenAttr}><a class="queue-item-main" href="${escapeHtml(item.href ?? `#/request?id=${encodeURIComponent(item.id)}`)}">${head}</a></li>`;
+    return `<li class="queue-item is-task" data-module="${palette}"${hiddenAttr}><a class="queue-item-main" href="${escapeHtml(item.href ?? `#/request?id=${encodeURIComponent(item.id)}`)}">${head}</a></li>`;
   }
   const check = isOwnApprovalStep(item.step)
     ? `<label class="queue-item-check"><input type="checkbox" class="queue-select" value="${escapeHtml(item.step.id)}" aria-label="เลือก ${escapeHtml(request.request_no)} เพื่อตัดสินหลายรายการ"></label>`
     : "";
-  return `<li class="queue-item${selected ? " is-selected" : ""}" data-request-id="${escapeHtml(item.id)}"${hiddenAttr}>${check}<button type="button" class="queue-item-main" aria-expanded="${selected}">${head}</button><div class="queue-item-slot"></div></li>`;
+  return `<li class="queue-item${selected ? " is-selected" : ""}" data-request-id="${escapeHtml(item.id)}" data-module="${palette}"${hiddenAttr}>${check}<button type="button" class="queue-item-main" aria-expanded="${selected}">${head}</button><div class="queue-item-slot"></div></li>`;
 }
 
 // แถวในรายการแสดงเลขที่ ประเภท ผู้แจ้ง และค้างกี่วันอยู่แล้ว จึงไม่ซ้ำในส่วนที่เปิด

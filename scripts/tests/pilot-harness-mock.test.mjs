@@ -261,6 +261,79 @@ test("?ncr=1 has only NCRs, one per step, and each role moves an NCR to the next
   assert.equal(mock({ as: "e5" }).db.employees.find((row) => row.id === "e1").auth_user_id, "u1", "?as= only applies to the NCR scenario");
 });
 
+test("?ncr=1 edit RPCs follow the database rules: reason, version, no-change, signature reset, awaiting_info only part 3, departments change keeps part 4", async () => {
+  const store = new Map();
+  const storage = { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)) };
+  const as = (id) => mock({ ncr: true, as: id, storage });
+  const id = "ncr-QA060-26";
+  const row = async () => (await as("e5").sb.from("ncr_reports").select("*").eq("id", id).maybeSingle()).data;
+  const step = async (who, name, args) => (await as(who).sb.rpc(name, { p_ncr_id: id, ...args })).error?.message ?? null;
+  assert.equal(await step("e5", "app_ncr_dispose", { p_dispositions: ["sort"], p_department_ids: ["dep-rb"] }), null);
+  assert.equal(await step("e9", "app_ncr_respond", { p_causes: ["machine"], p_root_cause: "แม่พิมพ์สึก", p_correction: "เปลี่ยนแม่พิมพ์", p_prevention: "ตรวจแม่พิมพ์ทุกกะ" }), null);
+  assert.equal(await step("e3", "app_ncr_followup", { p_result: "close", p_note: "ติดตามแล้ว" }), null);
+  assert.equal(await step("e11", "app_ncr_signoff", {}), null);
+  const report = async (who, version, over = {}) => {
+    const current = await row();
+    return as(who).sb.rpc("app_ncr_edit_report", {
+      p_ncr_id: id, p_expected_updated_at: version ?? current.updated_at, p_reason: "พิมพ์ชื่อสินค้าผิด", p_product_code: null, p_product_name: current.product_name, p_customer_name: null, p_customer_code: null,
+      p_po_no: null, p_lot_no: null, p_qty_total: current.qty_total, p_qty_sampled: current.qty_sampled, p_qty_defect: current.qty_defect, p_qty_returned: current.qty_returned,
+      p_unit: current.unit, p_source: current.source, p_defect_type_code: current.defect_type.code, p_description: current.description, ...over,
+    });
+  };
+  assert.equal((await report("e3", null, { p_product_name: "ปะเก็นใหม่" })).error.message, "NOT_AUTHORIZED", "only the reporter or a QA manager edits part 1");
+  assert.equal((await report("e9", null, { p_reason: "ab", p_product_name: "ปะเก็นใหม่" })).error.message, "NCR_EDIT_REASON_REQUIRED");
+  assert.equal((await report("e9", "2000-01-01T00:00:00.000Z", { p_product_name: "ปะเก็นใหม่" })).error.message, "NCR_EDIT_CONFLICT");
+  assert.equal((await report("e9")).error.message, "NCR_EDIT_NO_CHANGE");
+  const done = (await report("e9", null, { p_product_name: "ปะเก็นยางใหม่", p_defect_type_code: "bubble" })).data;
+  assert.deepEqual([done.changed, done.signoff_reset, done.reopened], [2, true, false]);
+  let current = await row();
+  assert.equal(current.status, "awaiting_signoff");
+  assert.equal(current.signoff_qa_at, null, "the QA signature is cleared and the status stays");
+  const { data: edits } = await as("e9").sb.from("ncr_edit_history").select("*").eq("ncr_id", id).order("id");
+  assert.deepEqual(edits.map((item) => [item.section, item.field, item.reason]), [[1, "product_name", "พิมพ์ชื่อสินค้าผิด"], [1, "defect_type", "พิมพ์ชื่อสินค้าผิด"]]);
+  assert.deepEqual(edits[1].new_value, { code: "bubble", name: "ฟองอากาศ/ผิวไม่เรียบ" }, "defect types are compared by code and kept with their name");
+  const { data: history } = await as("e9").sb.from("ncr_status_history").select("*").eq("ncr_id", id).order("id");
+  assert.deepEqual(history.slice(-2).map((item) => [item.action, item.note, item.changed_at === edits[0].edited_at]), [["edit_section1", "พิมพ์ชื่อสินค้าผิด", true], ["signoff_reset", null, true]], "the timeline can match an edit row to its status row");
+  // ส่วนที่ 2: เปลี่ยนแผนกหลังตอบแล้ว = ล้างส่วนที่ 3 ส่วนที่ 4 คงไว้ ใบกลับไปรอแผนกตอบ
+  const disposition = async (who, departmentIds) => (await as(who).sb.rpc("app_ncr_edit_disposition", { p_ncr_id: id, p_expected_updated_at: (await row()).updated_at, p_reason: "ให้ MT ร่วมรับผิดชอบ", p_dispositions: ["sort"], p_note: null, p_department_ids: departmentIds })).error?.message ?? "ok";
+  assert.equal(await disposition("e9", ["dep-rb", "dep-mt"]), "NOT_AUTHORIZED");
+  assert.equal(await disposition("e5", ["dep-rb", "dep-mt"]), "ok");
+  current = await row();
+  assert.deepEqual([current.status, current.root_cause, current.responded_at, current.followup_note, Boolean(current.followed_up_at)], ["awaiting_response", null, null, "ติดตามแล้ว", true]);
+  assert.deepEqual(current.ncr_responsibilities.map((item) => [item.department.code, item.share]), [["RB", 0.5], ["MT", 0.5]]);
+  const { data: after } = await as("e9").sb.from("ncr_status_history").select("*").eq("ncr_id", id).order("id");
+  assert.deepEqual(after.slice(-2).map((item) => item.action), ["edit_section2", "edit_reopen_response"], "no signature was left to reset");
+  assert.equal((await as("e9").sb.rpc("app_ncr_edit_response", { p_ncr_id: id, p_expected_updated_at: current.updated_at, p_reason: "แก้คำตอบ", p_causes: ["machine"], p_root_cause: "ก", p_correction: "ข", p_prevention: null, p_correction_due: current.issue_date, p_prevention_due: current.issue_date })).error.message, "NCR_EDIT_NOT_AVAILABLE");
+  // ส่วนที่ 4: ใบที่รอแผนกตอบเพราะ ผจก.โรงงานเปลี่ยนแผนก (edit_reopen_response ล่าสุด) ไม่บังคับบันทึก · หลัง QA ส่งกลับ (followup_return ล่าสุด) บังคับอีกครั้ง
+  const followupNote = async (note) => (await as("e3").sb.rpc("app_ncr_edit_followup", { p_ncr_id: id, p_expected_updated_at: (await row()).updated_at, p_reason: "แก้บันทึก", p_note: note })).error?.message ?? "ok";
+  assert.equal(await followupNote(null), "ok", "a blank note is allowed while the departments changed");
+  assert.equal(await step("e9", "app_ncr_respond", { p_causes: ["machine"], p_root_cause: "แม่พิมพ์สึกอีก", p_correction: "เปลี่ยนแม่พิมพ์ใหม่", p_prevention: "ตรวจแม่พิมพ์ทุกกะ" }), null);
+  assert.equal(await step("e3", "app_ncr_followup", { p_result: "return", p_note: "ผลวัดยังไม่ครบ" }), null);
+  assert.equal(await followupNote(null), "NCR_RETURN_NOTE_REQUIRED", "a return by QA after the reopen requires the note again");
+  assert.equal(await followupNote("ผลวัดยังไม่ครบ เพิ่มรูปถ่าย"), "ok");
+
+  // รอข้อมูลเพิ่มเติม (QA045/26): แก้ได้เฉพาะส่วนที่ 3 ล้างลายเซ็นแต่สถานะและคำขอข้อมูลไม่เปลี่ยน
+  const info = "ncr-QA045-26";
+  const infoRow = async () => (await as("e5").sb.from("ncr_reports").select("*").eq("id", info).maybeSingle()).data;
+  let waiting = await infoRow();
+  assert.equal(waiting.status, "awaiting_info");
+  const reporterEdit = await as("e9").sb.rpc("app_ncr_edit_followup", { p_ncr_id: info, p_expected_updated_at: waiting.updated_at, p_reason: "แก้บันทึก", p_note: "ใหม่" });
+  assert.equal(reporterEdit.error.message, "NOT_AUTHORIZED");
+  const qaEdit = await as("e11").sb.rpc("app_ncr_edit_followup", { p_ncr_id: info, p_expected_updated_at: waiting.updated_at, p_reason: "แก้บันทึก", p_note: "ใหม่" });
+  assert.equal(qaEdit.error.message, "NCR_EDIT_NOT_AVAILABLE", "QA cannot edit part 4 while the NCR waits for information");
+  const answer = await as("e9").sb.rpc("app_ncr_edit_response", {
+    p_ncr_id: info, p_expected_updated_at: waiting.updated_at, p_reason: "ตรวจซ้ำพบสาเหตุเพิ่ม", p_causes: ["machine", "method"], p_root_cause: waiting.root_cause, p_correction: waiting.correction,
+    p_prevention: waiting.prevention, p_correction_due: waiting.correction_due, p_prevention_due: waiting.prevention_due,
+  });
+  assert.equal(answer.error, null);
+  waiting = await infoRow();
+  assert.equal(waiting.status, "awaiting_info", "the status does not change");
+  assert.equal([waiting.signoff_qa_at, waiting.signoff_factory_at, waiting.signoff_gm_at].filter(Boolean).length, 0);
+  assert.equal((await as("e5").sb.from("ncr_info_requests").select("*").eq("ncr_id", info)).data.filter((item) => !item.answered_at).length, 1, "the open request stays open");
+  assert.equal(await (async () => (await as("e9").sb.rpc("app_ncr_answer_info", { p_ncr_id: info, p_note: "แนบผลวัดแล้ว" })).error?.message ?? null)(), null);
+  assert.equal((await infoRow()).status, "awaiting_signoff");
+});
+
 // ราคาวัตถุดิบ (เคมี + ของซื้อ) และต้นทุนการผลิต (app_rf_prices / app_rf_price_save / app_rf_cost_data): สิทธิ์ตามแผนก/ตำแหน่งของบัญชีทดสอบ · ตรวจข้อมูลเหมือนฐานข้อมูล · ราคาสาธิตและประวัติ
 test("cost RPCs: permissions follow the acting persona, prices are append-only history, validation answers RF_INVALID_PRICE", async () => {
   const { client: sb, rf, bom } = createMockSupabase({ sandbox: true, now: () => NOW });

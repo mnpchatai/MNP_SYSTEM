@@ -121,7 +121,7 @@ test("a task becomes a queue row the same shape as the NCR row, link only (kind 
   assert.deepEqual({ ...shape, request: { ...item.request, request_type: { ...item.request.request_type } } }, {
     kind: "office", id: "id-1", href: task.href, task: "รออนุมัติ", flag: "ด่วน", meta: "สมหญิง · การตลาด",
     request: { request_no: "IT06-26/080", title: "ออกแบบกล่อง", request_type: { code: "IT_WORK_ORDER", name_th: "ใบสั่งงาน IT" } },
-    priority: "urgent", createdAt: "2026-11-27T01:00:00Z",
+    priority: "urgent", palette: "itwo", createdAt: "2026-11-27T01:00:00Z",
   });
   const normal = rules.queueItem({ ...task, urgent: false, meta: undefined });
   assert.equal(normal.flag, null);
@@ -175,9 +175,9 @@ test("collect gathers every registered module in parallel, skips the departments
 });
 
 test("collect never rejects: no registry, empty result, or a module that never answers (timeout) leaves the rest of the home page alone", async () => {
-  assert.deepEqual(await rules.collect(undefined, {}), { tasks: [], mine: [], failed: [] });
-  assert.deepEqual(await rules.collect({}, {}), { tasks: [], mine: [], failed: [] });
-  assert.deepEqual(await rules.collect({ A: { label: "A", load: async () => null } }, {}), { tasks: [], mine: [], failed: [] });
+  assert.deepEqual(await rules.collect(undefined, {}), { tasks: [], mine: [], track: [], failed: [] });
+  assert.deepEqual(await rules.collect({}, {}), { tasks: [], mine: [], track: [], failed: [] });
+  assert.deepEqual(await rules.collect({ A: { label: "A", load: async () => null } }, {}), { tasks: [], mine: [], track: [], failed: [] });
   const slow = { SLOW: { label: "ช้า", load: () => new Promise(() => {}) }, OK: { label: "ปกติ", load: async () => ({ tasks: [task("ok")], mine: [] }) } };
   const result = await rules.collect(slow, {}, { timeoutMs: 20 });
   assert.deepEqual(ids(result.tasks), ["ok"]);
@@ -222,7 +222,7 @@ test("index.html loads office-home.js before app.js with the same cache token as
   assert.ok(position("modules/office-home.js") >= 0, "office-home.js is loaded");
   assert.ok(position("modules/office-home.js") < position("app.js"), "before app.js");
   assert.equal(new Set(scripts.map((script) => script.token)).size, 1, "one token for every script");
-  assert.equal(scripts[0].token, "20261202gantt6");
+  assert.equal(scripts[0].token, "20261202gantt7");
 });
 
 test("each office module announces its home work under the same code as its card, and the department rule keeps the work-order module away from department ID", () => {
@@ -242,7 +242,7 @@ test("each office module announces its home work under the same code as its card
 test("if office-home.js fails to load, the home page and the next-item panel skip office work instead of throwing", () => {
   const app = read("app.js");
   // loader: ไม่มี collect = ผลว่างทันที (ไม่เรียก property ของ undefined)
-  assert.ok(app.includes('if (typeof rules?.collect !== "function") return { tasks: [], mine: [], failed: [] };'));
+  assert.ok(app.includes('if (typeof rules?.collect !== "function") return { tasks: [], mine: [], track: [], failed: [] };'));
   assert.ok(app.includes("window.MNP_OFFICE_HOME_RULES?.queueItem ?? (() => null)).filter(Boolean)"));
   assert.ok(app.includes('window.MNP_OFFICE_HOME_RULES?.mineRowHtml?.(row, { escapeHtml, requestTypeIcon, requestPalette, progressTracker }) ?? ""'));
   assert.ok(!app.includes("window.MNP_OFFICE_HOME_RULES.queueItem") && !app.includes("window.MNP_OFFICE_HOME_RULES.collect") && !app.includes("window.MNP_OFFICE_HOME_RULES.mineRowHtml"), "every use is guarded");
@@ -252,8 +252,8 @@ test("if office-home.js fails to load, the home page and the next-item panel ski
   assert.ok(body, "loadOfficeHome found");
   const run = new Function("window", "deptModuleAllowed", "employee", `return (async () => {${body}})();`);
   return Promise.all([
-    run({}, () => true, {}).then((result) => assert.deepEqual(result, { tasks: [], mine: [], failed: [] })),
-    run({ MNP_OFFICE_HOME_RULES: {} }, () => true, {}).then((result) => assert.deepEqual(result, { tasks: [], mine: [], failed: [] })),
+    run({}, () => true, {}).then((result) => assert.deepEqual(result, { tasks: [], mine: [], track: [], failed: [] })),
+    run({ MNP_OFFICE_HOME_RULES: {} }, () => true, {}).then((result) => assert.deepEqual(result, { tasks: [], mine: [], track: [], failed: [] })),
   ]);
 });
 
@@ -373,6 +373,21 @@ test("preloadHolidays never throws and does not wait longer than the timeout", a
 
 test("app.js uses the office waitingDays when present and loads holidays alongside the office work", () => {
   const app = read("app.js");
-  assert.ok(app.includes("rules.waitingLabel(item.waitingDays ?? rules.waitingDays(item.createdAt))"));
+  assert.ok(app.includes("const waitedDays = item.waitingDays ?? rules.waitingDays(item.createdAt);"));
+  assert.ok(app.includes("const age = rules.waitingLabel(waitedDays);"));
   assert.ok(app.includes("rules.preloadHolidays?.(window.MNP_WORKING_TIME, sb)"));
+});
+
+/* ---------- หน้าตาของหน้าแรก (2026-12-02): จานสีต่อโมดูล ---------- */
+test("office rows take their own module palette (work order blue, repair orange, access request violet), unknown codes fall back to the caller's own", () => {
+  assert.deepEqual({ ...rules.OFFICE_PALETTES }, { IT_WORK_ORDER: "itwo", IT_COMPUTER_REPAIR: "itrp", IT_ACCESS_REQUEST: "itar" });
+  assert.equal(rules.paletteOf("IT_WORK_ORDER"), "itwo");
+  assert.equal(rules.paletteOf("X"), null);
+  for (const [code, palette] of Object.entries(rules.OFFICE_PALETTES)) assert.equal(rules.queueItem(task("p", { typeCode: code })).palette, palette);
+  assert.equal(rules.queueItem(task("p")).palette, null, "a future module without a palette entry: app.js falls back to requestPalette");
+  const deps = { escapeHtml: (value) => String(value ?? ""), requestTypeIcon: () => "", requestPalette: () => "it", progressTracker: () => "" };
+  const html = rules.mineRowHtml(mineRow("m", { typeCode: "IT_COMPUTER_REPAIR" }), deps);
+  assert.match(html, /<a class="home-mine-row" data-module="itrp" href=/);
+  assert.match(html, /class="queue-item-icon" data-module="itrp"/);
+  assert.match(rules.mineRowHtml(mineRow("m", { typeCode: "FUTURE" }), deps), /data-module="it"/, "unknown code keeps requestPalette");
 });

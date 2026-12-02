@@ -10,6 +10,8 @@
 //       stageSince = เวลาที่ใบมาถึงขั้นที่รอผู้ใช้ (ใช้นับ "ค้าง N วัน") · ไม่ส่ง = นับจาก createdAt
 //   - mine = ใบที่ผู้ใช้แจ้งเองและยังไม่จบ (ไม่ซ้ำกับ tasks) ขึ้น "ใบของฉันที่ยังไม่จบ" พร้อมแถบขั้นตอน
 //       { id, at, docNo, typeCode, typeName, title, href, urgent, progressStatus, stages, label }
+//   - track = (เฉพาะผู้ดูแลงาน IT) ใบที่ยังไม่จบในมือ IT แต่ไม่อยู่ใน tasks แล้ว (รอผู้แจ้งตอบ รอผู้แจ้งยืนยัน รออนุมัติ …) ขึ้น "งานที่กำลังติดตาม" ให้เห็นว่ารอใครอยู่ + แถบขั้นตอน
+//       { id, docNo, typeCode, typeName, title, href, urgent, createdAt, stageSince, meta, waiting, step }  (สร้างด้วย buildTrack · ไม่ส่ง = ไม่มีส่วนนี้)
 //   - โมดูลที่ลำดับขั้นเหมือนใบสั่งงาน IT เรียก MNP_OFFICE_HOME_RULES.build(...) ได้เลย (ใช้ model ของตัวเองเลือกงาน ไม่ต้องเขียนกติกาซ้ำ)
 // ข้อความทุกช่องมาจากฐานข้อมูล: ตอนวาด HTML (mineRowHtml ใน app.js ผ่าน deps.escapeHtml, queue ผ่าน homeQueueItemHtml) ต้อง escape เสมอ
 (function (root) {
@@ -22,13 +24,14 @@
 
   // ขั้นของแถบ "ไปถึงไหนแล้ว" (รูปแบบเดียวกับ progressTracker ของ app.js: { statuses, label }) · แจ้งงาน → ผู้จัดการแผนก → ผู้อนุมัติ IT → IT ดำเนินการ → รอยืนยัน → จบ
   // "submitted" ไม่ใช่สถานะจริง (ขั้นแรกผ่านแล้วเสมอเมื่อมีใบ) ใช้เป็นชื่อกันไม่ให้ขั้นนี้ไปตรงกับสถานะใด
+  // label = ชื่อเต็มที่ progressTracker ของระบบเพื่อนใช้ · short = ชื่อสั้นใต้จุดของแถบขั้นตอนของเรา (modules/office-stepper.js)
   const PROGRESS_STAGES = Object.freeze([
-    Object.freeze({ statuses: Object.freeze(["submitted"]), label: "แจ้งงาน" }),
-    Object.freeze({ statuses: Object.freeze(["pending_dept"]), label: "ผู้จัดการแผนก" }),
-    Object.freeze({ statuses: Object.freeze(["pending_it_mgr"]), label: "ผู้อนุมัติ IT" }),
-    Object.freeze({ statuses: Object.freeze(["approved", "in_progress"]), label: "IT ดำเนินการ" }),
-    Object.freeze({ statuses: Object.freeze(["it_closed"]), label: "รอยืนยัน" }),
-    Object.freeze({ statuses: Object.freeze(["received"]), label: "จบงาน" }),
+    Object.freeze({ statuses: Object.freeze(["submitted"]), label: "แจ้งงาน", short: "แจ้งงาน" }),
+    Object.freeze({ statuses: Object.freeze(["pending_dept"]), label: "ผู้จัดการแผนก", short: "อนุมัติแผนก" }),
+    Object.freeze({ statuses: Object.freeze(["pending_it_mgr"]), label: "ผู้อนุมัติ IT", short: "อนุมัติ IT" }),
+    Object.freeze({ statuses: Object.freeze(["approved", "in_progress"]), label: "IT ดำเนินการ", short: "กำลังทำ" }),
+    Object.freeze({ statuses: Object.freeze(["it_closed"]), label: "รอยืนยัน", short: "ส่งงาน" }),
+    Object.freeze({ statuses: Object.freeze(["received"]), label: "จบงาน", short: "จบงาน" }),
   ]);
   // ใบที่รอผู้แจ้งตอบ (need_info) ค้างอยู่ที่ขั้นที่ถามมา: ดูจากสถานะที่ใบจะกลับไป ไม่มี = ดูจากขั้นของผู้ถาม
   const INFO_STAGE_STATUS = Object.freeze({ dept: "pending_dept", it_mgr: "pending_it_mgr", it: "in_progress" });
@@ -48,6 +51,73 @@
     if (group === "to_start") return row.status === "approved" ? "เริ่มงาน" : "เริ่มงานก่อนอนุมัติ";
     if (group === "in_progress") return Number(row.rework_round) > 0 ? `แก้ไขงานครั้งที่ ${Number(row.rework_round)}` : "ส่งงาน";
     return null;
+  }
+
+  // ใบที่จบแล้วของทุกโมดูล (ใบขอสิทธิ์จบที่ done) ไม่ขึ้น "งานที่กำลังติดตาม"
+  const FINISHED_STATUSES = Object.freeze([...CLOSED_STATUSES, "done"]);
+  // คำว่า "ตอนนี้รอใคร" ของใบสั่งงาน IT / ใบแจ้งซ่อม IT (โมดูลที่คำเรียกต่างกันส่ง waitingOf ของตัวเองมา)
+  const ASKED_BY = Object.freeze({ dept: "ผู้จัดการแผนกถาม", it_mgr: "ผู้อนุมัติขั้น IT ถาม", it: "IT ถาม" });
+  const WAITING_TEXT = Object.freeze({
+    pending_dept: "ผู้จัดการแผนกอนุมัติ",
+    pending_it_mgr: "ผู้อนุมัติขั้น IT อนุมัติ",
+    approved: "IT เริ่มงาน (อนุมัติครบแล้ว)",
+    in_progress: "IT ดำเนินการ",
+    it_closed: "ผู้แจ้งยืนยันรับงาน (IT ส่งงานแล้ว)",
+  });
+  // ข้อความต่อจากป้าย "รอ" เช่น "ผู้แจ้งตอบคำถามของ IT"
+  function defaultWaiting(row) {
+    if (row?.status === "need_info") {
+      const asker = ASKED_BY[row.info_stage];
+      return asker ? `ผู้แจ้งตอบคำถาม (${asker})` : "ผู้แจ้งตอบคำถาม";
+    }
+    return WAITING_TEXT[row?.status] ?? "";
+  }
+
+  // "งานที่กำลังติดตาม" ของผู้ดูแลงาน IT: ใบที่ยังไม่จบในรายการงาน IT แต่ไม่ได้อยู่ในคิว "ต้องจัดการ" (หรือ "ใบของฉัน") แล้ว
+  //   เช่น รอผู้แจ้งตอบ · ส่งงานแล้วรอผู้แจ้งยืนยัน · งานปกติที่ยังรออนุมัติ · (ใบขอสิทธิ์) รอผู้รับสิทธิ์รับทราบ
+  // เฉพาะ is_it_admin (หัวหน้า IT ที่ดูอย่างเดียวไม่มีส่วนนี้ · ผู้แจ้งมี "ใบของฉัน" อยู่แล้ว) · takenIds = id ที่ถูกแสดงที่อื่นแล้ว (กันซ้ำ)
+  //   waitingOf(row) = ข้อความที่ต่อจากป้าย "รอ" · requesterWord = คำเรียกผู้แจ้งในป้าย "รอ…ตอบ" · metaOf(row) = บรรทัดย่อยใต้ชื่อเรื่อง
+  // เรียง: งานด่วนก่อน แล้วใบที่ค้างอยู่ที่ขั้นนี้นานที่สุดก่อน (เหมือนคิวต้องจัดการ)
+  function buildTrack({ role, it, takenIds = new Set(), source, stages = PROGRESS_STAGES, waitingOf = defaultWaiting, requesterWord = "ผู้แจ้ง", metaOf }) {
+    if (!role?.is_it_admin) return [];
+    const compute = root.MNP_OFFICE_STEPPER?.compute;
+    const rows = [];
+    for (const row of list(it)) {
+      if (row?.id === null || row?.id === undefined || FINISHED_STATUSES.includes(row.status) || takenIds.has(String(row.id))) continue;
+      rows.push({
+        id: row.id,
+        docNo: row.doc_no,
+        typeCode: source.code,
+        typeName: source.typeName,
+        title: source.titleOf(row),
+        href: source.urlOf(row.id),
+        urgent: Boolean(row.is_urgent),
+        createdAt: row.created_at,
+        stageSince: row.stage_since ?? null,
+        meta: metaOf ? metaOf(row) : joinMeta(row.requester_full_name ?? row.requester_name, row.department_name),
+        waiting: waitingOf(row) ?? "",
+        step: typeof compute === "function"
+          ? compute({
+            stages,
+            status: progressStatusOf(row),
+            needInfo: row.status === "need_info",
+            reworkRound: row.rework_round,
+            flags: { dept: row.has_dept_approved, itMgr: row.has_it_mgr_approved },
+            requesterWord,
+          })
+          : null,
+      });
+    }
+    return sortTrack(rows);
+  }
+
+  // งานด่วนก่อน แล้วค้างที่ขั้นนี้นานก่อน (stageSince ไม่มี = วันที่แจ้ง)
+  function sortTrack(rows) {
+    const since = (row) => {
+      const ms = Date.parse(row.stageSince ?? row.createdAt ?? "");
+      return Number.isFinite(ms) ? ms : Number.MAX_SAFE_INTEGER;
+    };
+    return [...rows].sort((a, b) => Number(Boolean(b.urgent)) - Number(Boolean(a.urgent)) || since(a) - since(b));
   }
 
   // เลือกงานของผู้ใช้จากรายการที่ RPC ส่งมา
@@ -108,10 +178,13 @@
         urgent: Boolean(row.is_urgent),
         progressStatus: progressStatusOf(row),
         stages: PROGRESS_STAGES,
+        // แถบขั้นตอนของเรา (modules/office-stepper.js) · โหลดไม่ขึ้น = null → mineRowHtml ใช้แถบเดิมของระบบเพื่อนแทน
+        step: root.MNP_OFFICE_STEPPER?.compute?.({ stages: PROGRESS_STAGES, status: progressStatusOf(row), needInfo: row.status === "need_info", reworkRound: row.rework_round, requesterWord: "คุณ" }) ?? null,
         // ป้ายสถานะภาษาไทยจาก model (รอคุณตอบ ฯลฯ) + งานแก้ไข "แก้ไขครั้งที่ N · กำหนด …" ถ้ามี
         label: [model.myStatusLabel(row.status), model.reworkTag(row.rework_round, row.rework_due_date)].filter(Boolean).join(" · "),
       }));
-    return { tasks, mine: mineOpen };
+    const track = buildTrack({ role, it, takenIds: new Set([...taken, ...mineOpen.map((row) => String(row.id))]), source });
+    return { tasks, mine: mineOpen, track };
   }
 
   // งานของหน้าแรกจากทุกโมดูลที่ลงทะเบียนไว้ (แผนกที่ไม่ได้สิทธิ์โมดูลนั้นไม่ถูกเรียก) · ไม่ throw เสมอ
@@ -132,6 +205,7 @@
     }));
     const tasks = [];
     const mine = [];
+    const track = [];
     const failed = [];
     for (const result of settled) {
       if (result.error) {
@@ -141,8 +215,9 @@
       // ลิงก์ต้องเป็นหน้าในแอป (#/…) เท่านั้น · แถวที่ไม่มี id/ลิงก์ที่ผิดรูปไม่ขึ้นหน้าแรก
       tasks.push(...list(result.value?.tasks).filter((task) => task?.id && typeof task.href === "string" && task.href.startsWith("#/")));
       mine.push(...list(result.value?.mine).filter((row) => row?.id && typeof row.href === "string" && row.href.startsWith("#/")));
+      track.push(...list(result.value?.track).filter((row) => row?.id && typeof row.href === "string" && row.href.startsWith("#/")));
     }
-    return { tasks, mine, failed };
+    return { tasks, mine, track: sortTrack(track), failed };
   }
 
   // ---- "ค้าง N วัน" ของแถวงานสำนักงาน: นับเฉพาะวันทำงาน (ตามเวลาไทย) ----
@@ -191,6 +266,11 @@
     }
   }
 
+  // จานสีของแถวงานสำนักงานบนหน้าแรก (ค่า data-module ใน styles.css เดียวกับการ์ดของโมดูลนั้น): ใบสั่งงาน = น้ำเงิน · ใบแจ้งซ่อม = ส้ม · ใบขอสิทธิ์ = ม่วง
+  // ไม่ใช้ requestPalette ของ app.js เพราะรหัสโมดูลสำนักงานไม่อยู่ในตารางนั้น (ตกกลับเป็นน้ำเงินของ "it" ทุกแถว) · รหัสที่ไม่รู้จัก = null ให้ผู้เรียกใช้ค่าเดิมของตัวเอง
+  const OFFICE_PALETTES = Object.freeze({ IT_WORK_ORDER: "itwo", IT_COMPUTER_REPAIR: "itrp", IT_ACCESS_REQUEST: "itar" });
+  const paletteOf = (typeCode) => OFFICE_PALETTES[typeCode] ?? null;
+
   // งานของคิว "ต้องจัดการ" ในรูปเดียวกับแถว NCR ของ homeQueueItems (kind "office" = ลิงก์ไปหน้าของใบอย่างเดียว ไม่มีแถบตัดสินใจ/คีย์ลัด A/R)
   function queueItem(task) {
     return {
@@ -202,6 +282,7 @@
       meta: task.meta ?? "",
       request: { request_no: task.docNo, title: task.title, request_type: { code: task.typeCode, name_th: task.typeName } },
       priority: task.urgent ? "urgent" : null,
+      palette: paletteOf(task.typeCode),
       createdAt: task.createdAt,
       // ค้างกี่วันนับเฉพาะวันทำงาน (ไม่รวมอาทิตย์/วันหยุดบริษัท) · app.js ใช้ค่านี้แทนการนับตามปฏิทิน
       // นับจากเวลาที่ใบมาถึงขั้นนี้ (stageSince) ไม่ใช่วันที่แจ้ง · ไม่มี/อ่านไม่ได้ = วันที่แจ้ง (createdAt)
@@ -210,11 +291,28 @@
   }
 
   // แถวใน "ใบของฉันที่ยังไม่จบ" หน้าตาเดียวกับแถวคำร้อง (home-mine-row) · deps ส่งมาจาก app.js: escapeHtml, requestTypeIcon, requestPalette, progressTracker
+  // แถบขั้นตอนของเรา (จุด) แทนแถบของระบบเพื่อน · ไม่มี step (office-stepper.js โหลดไม่ขึ้น/สถานะไม่อยู่ในลำดับขั้น) = ใช้ progressTracker เดิม
   function mineRowHtml(row, deps) {
     const { escapeHtml, requestTypeIcon, requestPalette, progressTracker } = deps;
     const urgent = row.urgent ? '<span class="badge urgent-flag">ด่วน</span>' : "";
-    return `<li><a class="home-mine-row" href="${escapeHtml(row.href)}"><span class="home-mine-head"><span class="queue-item-icon" data-module="${escapeHtml(requestPalette(row.typeCode))}" title="${escapeHtml(row.typeName)}" aria-hidden="true">${requestTypeIcon(row.typeCode)}</span><span class="request-no">${escapeHtml(row.docNo)}</span>${urgent}</span><strong>${escapeHtml(row.title)}</strong>${progressTracker(row.progressStatus, false, { stages: row.stages, label: row.label })}</a></li>`;
+    const palette = paletteOf(row.typeCode) ?? requestPalette(row.typeCode);
+    const stepper = row.step ? root.MNP_OFFICE_STEPPER?.html?.(row.step, escapeHtml) ?? "" : "";
+    const progress = stepper
+      ? `${stepper}${row.label ? `<span class="home-mine-state">${escapeHtml(row.label)}</span>` : ""}`
+      : progressTracker(row.progressStatus, false, { stages: row.stages, label: row.label });
+    return `<li><a class="home-mine-row" data-module="${escapeHtml(palette)}" href="${escapeHtml(row.href)}"><span class="home-mine-head"><span class="queue-item-icon" data-module="${escapeHtml(palette)}" title="${escapeHtml(row.typeName)}" aria-hidden="true">${requestTypeIcon(row.typeCode)}</span><span class="request-no">${escapeHtml(row.docNo)}</span>${urgent}</span><strong>${escapeHtml(row.title)}</strong>${progress}</a></li>`;
   }
 
-  root.MNP_OFFICE_HOME_RULES = Object.freeze({ LOAD_TIMEOUT_MS, PROGRESS_STAGES, progressStatusOf, itTaskLabel, build, collect, queueItem, mineRowHtml, workingDaysWaited, preloadHolidays });
+  // แถวใน "งานที่กำลังติดตาม": หัวแถว (เลขที่ ด่วน ค้าง N วันทำงาน) · ชื่อเรื่อง · ผู้แจ้ง/แผนก · "รอใคร" · แถบขั้นตอน
+  // deps จาก app.js: escapeHtml, requestTypeIcon, requestPalette, waitingLabel, waitingTier (MNP_HOME_QUEUE) · ค้างกี่วันนับวันทำงานจากเวลาที่ใบมาถึงขั้นนี้ เหมือนแถวใน "ต้องจัดการ"
+  function trackRowHtml(row, deps) {
+    const { escapeHtml, requestTypeIcon, requestPalette, waitingLabel, waitingTier } = deps;
+    const urgent = row.urgent ? '<span class="badge urgent-flag">ด่วน</span>' : "";
+    const palette = paletteOf(row.typeCode) ?? requestPalette(row.typeCode);
+    const days = workingDaysWaited(row.stageSince ?? row.createdAt, Date.now(), root.MNP_WORKING_TIME?.holidays?.());
+    const stepper = row.step ? root.MNP_OFFICE_STEPPER?.html?.(row.step, escapeHtml) ?? "" : "";
+    return `<li><a class="home-track-row" data-module="${escapeHtml(palette)}" href="${escapeHtml(row.href)}"><span class="home-track-head"><span class="queue-item-icon" data-module="${escapeHtml(palette)}" title="${escapeHtml(row.typeName)}" aria-hidden="true">${requestTypeIcon(row.typeCode)}</span><span class="request-no">${escapeHtml(row.docNo)}</span>${urgent}<span class="home-track-age" data-age="${escapeHtml(waitingTier(days))}">${escapeHtml(waitingLabel(days))}</span></span><strong>${escapeHtml(row.title)}</strong>${row.meta ? `<span class="home-track-meta">${escapeHtml(row.meta)}</span>` : ""}${row.waiting ? `<span class="home-track-wait"><span class="home-track-wait-tag">รอ</span>${escapeHtml(row.waiting)}</span>` : ""}${stepper}</a></li>`;
+  }
+
+  root.MNP_OFFICE_HOME_RULES = Object.freeze({ LOAD_TIMEOUT_MS, OFFICE_PALETTES, paletteOf, PROGRESS_STAGES, progressStatusOf, itTaskLabel, build, buildTrack, sortTrack, defaultWaiting, collect, queueItem, mineRowHtml, trackRowHtml, workingDaysWaited, preloadHolidays });
 })(typeof window !== "undefined" ? window : globalThis);
