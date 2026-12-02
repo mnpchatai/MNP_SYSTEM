@@ -51,6 +51,14 @@ test("part 4: QA staff after the follow-up, not while QA still has to follow up"
   assert.deepEqual(sections(qa, { status: "awaiting_response" }), [4], "the note of a returned NCR");
 });
 
+test("while the NCR waits for information only part 3 can be edited", () => {
+  const waiting = { status: "awaiting_info" };
+  assert.deepEqual(sections(person("rep", "d-pk", "PK", "staff"), waiting), []);
+  assert.deepEqual(sections(person("qm", "d-qa", "QA", "department_manager"), waiting), []);
+  assert.deepEqual(sections(person("fm", "d-ft", "FT", "factory_manager"), waiting), []);
+  assert.deepEqual(sections(person("s1", "d-rb", "RB", "staff"), waiting), [3]);
+});
+
 test("closed and cancelled NCRs are locked for everyone, and bad input shows nothing", () => {
   for (const status of ["closed", "cancelled"]) {
     for (const employee of [person("rep", "d-pk", "PK", "staff"), person("qm", "d-qa", "QA", "department_manager"), person("fm", "d-ft", "FT", "factory_manager"), person("s1", "d-rb", "RB", "staff")]) {
@@ -65,7 +73,8 @@ test("closed and cancelled NCRs are locked for everyone, and bad input shows not
 test("what an edit will clear is told before saving", () => {
   assert.equal(EDIT.resetsSignoff({ status: "awaiting_signoff", signoff_qa_at: "2026-10-09" }), true);
   assert.equal(EDIT.resetsSignoff({ status: "awaiting_signoff" }), false, "nobody has signed yet");
-  assert.equal(EDIT.resetsSignoff({ status: "awaiting_info" }), true, "an open information request is closed too");
+  assert.equal(EDIT.resetsSignoff({ status: "awaiting_info" }), false, "waiting for information alone clears nothing: the request stays open");
+  assert.equal(EDIT.resetsSignoff({ status: "awaiting_info", signoff_factory_at: "2026-10-09" }), true);
   assert.equal(EDIT.resetsSignoff({ status: "awaiting_followup" }), false);
   assert.equal(EDIT.departmentsChanged(NCR, ["d-rb"]), false);
   assert.equal(EDIT.departmentsChanged(NCR, ["d-rb", "d-gr"]), true);
@@ -89,6 +98,9 @@ test("values read as people write them: labels, dates, quantities, lists, dashes
   assert.equal(EDIT.formatValue("dispositions", ["sort", "scrap"], ctx), "คัดแยก, ทิ้ง");
   assert.equal(EDIT.formatValue("causes", ["machine"], ctx), "เครื่องจักร");
   assert.equal(EDIT.formatValue("departments", ["GR", "RB"], ctx), "GR + RB");
+  assert.equal(EDIT.formatValue("defect_type", { code: "DIM", name: "ขนาดไม่ได้สเปค" }, ctx), "ขนาดไม่ได้สเปค", "defect types are stored as code + name and shown by name");
+  assert.equal(EDIT.formatValue("defect_type", { code: "DIM" }, ctx), "DIM");
+  assert.equal(EDIT.formatValue("defect_type", "ชื่อเดิม", ctx), "ชื่อเดิม");
   assert.equal(EDIT.formatValue("correction_due", "2026-10-06", ctx), "d:2026-10-06");
   assert.equal(EDIT.formatValue("qty_defect", "12.000", ctx), "q:12");
   for (const empty of [null, undefined, "", []]) assert.equal(EDIT.formatValue("root_cause", empty, ctx), "—");
@@ -141,6 +153,10 @@ test("the diff is escaped, short and carries the full values in titles", () => {
   assert.match(html, new RegExp(`title="${"ก".repeat(100)}">ก{${EDIT.MAX_VALUE_LENGTH - 1}}…<`));
   assert.match(html, /<span class="ncr-edit-field">unknown_field<\/span>/, "a field the page does not know keeps its code");
   assert.match(html, /\{&quot;a&quot;:1\}/);
+  // ไม่ส่ง escapeHtml มา ก็ต้อง escape เอง (ไม่ปล่อยค่าดิบลง HTML)
+  const bare = EDIT.diffHtml(group, { labels });
+  assert.doesNotMatch(bare, /<img/);
+  assert.match(bare, /&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;/);
   assert.equal(EDIT.diffHtml({ rows: [] }, ctx), "");
   assert.equal(EDIT.diffHtml(null, ctx), "");
 });

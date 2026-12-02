@@ -1,17 +1,17 @@
 -- ทดสอบ 20270123010000_ncr_section_edits.sql
 --   ผู้รับผิดชอบแต่ละส่วนแก้ข้อมูลส่วนที่ 1–4 ของ NCR ได้ พร้อมประวัติการแก้ไขรายช่อง
 --   1) โครงสร้างและสิทธิ์ของตาราง/RPC
---   2) ส่วนที่ 1: ผู้ออกใบ หรือ ผจก./ผช.ผจก. แผนก QA · เหตุผล เวอร์ชัน ไม่มีการเปลี่ยน ค่าที่ไม่ถูกต้อง · ล้างลายเซ็น
+--   2) ส่วนที่ 1: ผู้ออกใบ หรือ ผจก./ผช.ผจก. แผนก QA · เหตุผล เวอร์ชัน ไม่มีการเปลี่ยน ค่าที่ไม่ถูกต้อง · ผลดำเนินการจริงไม่เกินจำนวนทั้งหมด · ล้างลายเซ็น
 --   3) ส่วนที่ 2: ผจก.โรงงาน · แก้ความเห็น · เปลี่ยนแผนกก่อน/หลังแผนกตอบ (ส่งกลับให้ตอบใหม่ ล้างคำตอบ)
---   4) ส่วนที่ 3: ผู้ที่ตอบได้ · ปิดคำขอข้อมูลที่ค้างเมื่อแก้ระหว่างรอข้อมูลเพิ่มเติม · แนวทางป้องกันห้ามว่างหลัง QA ปิดประเด็น
+--   4) ส่วนที่ 3: ผู้ที่ตอบได้ · ระหว่างรอข้อมูลเพิ่มเติมแก้ได้ส่วนนี้ส่วนเดียว (ล้างลายเซ็น คำขอยังเปิด) · แนวทางป้องกันห้ามว่างหลัง QA ปิดประเด็น
 --   5) ส่วนที่ 4: พนักงาน QA · ใบที่ QA ส่งกลับ
 --   6) ใบที่ปิด/ยกเลิกถูกล็อก · ไม่พบใบ
---   7) RLS/grants ของประวัติการแก้ไข และ audit
+--   7) RLS/grants ของประวัติการแก้ไข · audit · ด่าน lab-only · ล้าง audit ของใบทดสอบ
 --   8) โหมดทดสอบ (ใบทดสอบกับใบจริงไม่ข้ามกัน)
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(153);
+select plan(180);
 
 -- 1. โครงสร้าง ------------------------------------------------------------------
 select ok(
@@ -28,8 +28,8 @@ select ok(
   'signed-in users may only read the edit history; anon cannot read it and nobody writes it directly'
 );
 select ok(
-  not has_function_privilege('anon', 'public.app_ncr_edit_report(uuid, timestamptz, text, date, text, text, text, text, text, text, numeric, numeric, numeric, numeric, text, text, text, text)', 'execute')
-    and has_function_privilege('authenticated', 'public.app_ncr_edit_report(uuid, timestamptz, text, date, text, text, text, text, text, text, numeric, numeric, numeric, numeric, text, text, text, text)', 'execute')
+  not has_function_privilege('anon', 'public.app_ncr_edit_report(uuid, timestamptz, text, text, text, text, text, text, text, numeric, numeric, numeric, numeric, text, text, text, text)', 'execute')
+    and has_function_privilege('authenticated', 'public.app_ncr_edit_report(uuid, timestamptz, text, text, text, text, text, text, text, numeric, numeric, numeric, numeric, text, text, text, text)', 'execute')
     and not has_function_privilege('anon', 'public.app_ncr_edit_disposition(uuid, timestamptz, text, text[], text, uuid[])', 'execute')
     and has_function_privilege('authenticated', 'public.app_ncr_edit_disposition(uuid, timestamptz, text, text[], text, uuid[])', 'execute')
     and not has_function_privilege('anon', 'public.app_ncr_edit_response(uuid, timestamptz, text, text[], text, text, text, date, date)', 'execute')
@@ -52,7 +52,7 @@ select ok(
 
 -- 2. ผู้ใช้ทดสอบ ------------------------------------------------------------------
 -- 1 พนักงาน PK (ผู้ออกใบ) · 2 พนักงาน PK อีกคน · 3 พนักงาน RB · 4 ผจก. RB · 5 พนักงาน GR · 6 ผจก.โรงงาน
--- 7 พนักงาน QA · 8 ผจก. QA · 9 ผจก.ทั่วไป · 10 admin · 11 พนักงาน PP · 12 ผช.ผจก. QA
+-- 7 พนักงาน QA · 8 ผจก. QA · 9 ผจก.ทั่วไป · 10 admin · 11 พนักงาน PP · 12 ผช.ผจก. QA · 13 บัญชี lab-only (MNPLAB001)
 select count(set_config('test.p_' || lower(replace(employee_no, '-', '_')), id::text, true)) from public.employees where is_test;
 
 insert into auth.users (id, email, raw_user_meta_data) values
@@ -67,7 +67,8 @@ insert into auth.users (id, email, raw_user_meta_data) values
   ('7e100000-0000-0000-0000-000000000009', 'ncre-gm@mnp.local', '{}'::jsonb),
   ('7e100000-0000-0000-0000-000000000010', 'ncre-admin@mnp.local', '{}'::jsonb),
   ('7e100000-0000-0000-0000-000000000011', 'ncre-pp-s@mnp.local', '{}'::jsonb),
-  ('7e100000-0000-0000-0000-000000000012', 'ncre-qa-am@mnp.local', '{}'::jsonb);
+  ('7e100000-0000-0000-0000-000000000012', 'ncre-qa-am@mnp.local', '{}'::jsonb),
+  ('7e100000-0000-0000-0000-000000000013', 'mnplab001-ncre@pilot.mnp.local', '{}'::jsonb);
 
 insert into public.employees (id, employee_no, first_name, last_name, email, department_id, role_id, auth_user_id) values
   ('7e100000-0000-0000-0000-000000000101', 'NCRE-PK-S1', 'ทดสอบ', 'ผู้ออกใบ PK', 'ncre-pk-s1@mnp.local',
@@ -93,7 +94,10 @@ insert into public.employees (id, employee_no, first_name, last_name, email, dep
   ('7e100000-0000-0000-0000-000000000111', 'NCRE-PP-S', 'ทดสอบ', 'พนักงาน PP', 'ncre-pp-s@mnp.local',
    (select id from public.departments where code = 'PP'), (select id from public.roles where code = 'staff'), '7e100000-0000-0000-0000-000000000011'),
   ('7e100000-0000-0000-0000-000000000112', 'NCRE-QA-AM', 'ทดสอบ', 'ผช.ผจก. QA', 'ncre-qa-am@mnp.local',
-   (select id from public.departments where code = 'QA'), (select id from public.roles where code = 'assistant_department_manager'), '7e100000-0000-0000-0000-000000000012');
+   (select id from public.departments where code = 'QA'), (select id from public.roles where code = 'assistant_department_manager'), '7e100000-0000-0000-0000-000000000012'),
+  -- บัญชี lab-only (MNPLAB001) ที่อยู่แผนก QA เป็น ผจก. และเป็นผู้ที่แก้ได้ทุกส่วนถ้าไม่มีด่าน: ด่าน lab-only ต้องปฏิเสธก่อน
+  ('7e100000-0000-0000-0000-000000000113', 'MNPLAB001', 'แล็บ', 'หนึ่ง', 'mnplab001-ncre@pilot.mnp.local',
+   (select id from public.departments where code = 'QA'), (select id from public.roles where code = 'department_manager'), '7e100000-0000-0000-0000-000000000013');
 
 -- ตัวช่วยของไฟล์ทดสอบ (security definer เพื่อให้ทดสอบ "ไม่มีสิทธิ์" ได้โดยไม่ติด RLS ตอนอ่านค่าปัจจุบันของใบ) ถูก rollback ท้ายไฟล์
 -- tst_act(n) = สลับผู้ใช้ n · tst_v = เวอร์ชัน (updated_at) ปัจจุบันของใบ
@@ -115,7 +119,6 @@ begin
   select code into v_code from public.ncr_defect_types where id = n.defect_type_id;
   return public.app_ncr_edit_report(
     p_ncr, coalesce(p_version, n.updated_at), p_reason,
-    case when p_over ? 'issue_date' then (p_over ->> 'issue_date')::date else n.issue_date end,
     case when p_over ? 'product_code' then p_over ->> 'product_code' else n.product_code end,
     case when p_over ? 'product_name' then p_over ->> 'product_name' else n.product_name end,
     case when p_over ? 'customer_name' then p_over ->> 'customer_name' else n.customer_name end,
@@ -187,6 +190,7 @@ select set_config('test.ncr_e', public.tst_ncr_to('NCRE_E', 'followup')::text, t
 select set_config('test.ncr_f', public.tst_ncr_to('NCRE_F', 'followup')::text, true);
 select set_config('test.ncr_g', public.tst_ncr_to('NCRE_G', 'signed_qa')::text, true);
 select set_config('test.ncr_h', public.tst_ncr_to('NCRE_H', 'disposition')::text, true);
+select set_config('test.ncr_i', public.tst_ncr_to('NCRE_I', 'followup')::text, true);
 
 select is(
   (select status from public.ncr_reports where id = current_setting('test.ncr_a')::uuid),
@@ -295,10 +299,10 @@ select throws_ok(
   'INVALID_DEFECT_TYPE',
   'section 1: an unknown defect type is rejected'
 );
-select throws_ok(
-  $$ select public.tst_edit1(current_setting('test.ncr_a')::uuid, 'แก้วันที่ให้ถูก', jsonb_build_object('issue_date', (current_date + 10)::text)) $$,
-  'INVALID_ISSUE_DATE',
-  'section 1: an issue date in the future is rejected'
+select ok(
+  (select not exists (select 1 from information_schema.parameters where specific_schema = 'public' and parameter_name = 'p_issue_date'
+                      and specific_name like 'app_ncr_edit_report%')),
+  'section 1: the issue date is not an editable parameter'
 );
 
 reset role;
@@ -515,11 +519,11 @@ reset role;
 select ok(
   (select status = 'awaiting_response' and responded_at is null and responded_by is null and causes = '{}' and root_cause is null and correction is null
           and correction_due is null and prevention is null and prevention_due is null
-          and followup_note is null and followed_up_at is null and followed_up_by is null
+          and followup_note = 'ติดตามแล้ว เรียบร้อย' and followed_up_at is not null and followed_up_by is not null
           and signoff_qa_at is null and signoff_factory_at is null and signoff_gm_at is null
           and response_due = private.bangkok_today() + 5
    from public.ncr_reports where id = current_setting('test.ncr_a')::uuid),
-  'the response and the follow-up are cleared, signatures are cleared and the response is due in five days'
+  'the response is cleared and the follow-up note is kept; signatures are cleared and the response is due in five days'
 );
 select results_eq(
   $$ select d.code, r.share::text from public.ncr_responsibilities r join public.departments d on d.id = r.department_id
@@ -532,9 +536,8 @@ select results_eq(
      where ncr_id = current_setting('test.ncr_a')::uuid and field in ('departments', 'root_cause', 'followup_note', 'causes') order by section, field $$,
   $$ values (2, 'departments'::text, '["RB"]'::text, '["GR", "RB"]'::text),
             (3, 'causes'::text, '["machine"]'::text, '[]'::text),
-            (3, 'root_cause'::text, '"อุณหภูมิอบไม่คงที่"'::text, null::text),
-            (4, 'followup_note'::text, '"ติดตามแล้ว เรียบร้อย"'::text, null::text) $$,
-  'the departments change and every cleared answer field keep their old values in the history'
+            (3, 'root_cause'::text, '"อุณหภูมิอบไม่คงที่"'::text, null::text) $$,
+  'the departments change and every cleared answer field keep their old values in the history; the follow-up note is not touched'
 );
 select is(
   (select count(*)::int from public.ncr_edit_history where ncr_id = current_setting('test.ncr_a')::uuid and section = 3 and new_value is null and old_value is not null),
@@ -559,7 +562,7 @@ select is(
 );
 set local role authenticated;
 
--- ส่วนที่ 3 และ 4 ของใบที่ถูกส่งกลับยังไม่มีให้แก้
+-- ส่วนที่ 3 ของใบที่ถูกส่งกลับยังไม่มีให้แก้ (ใช้ฟอร์มตอบ) แต่ผลติดตามส่วนที่ 4 ยังอยู่และ QA แก้บันทึกได้
 select public.tst_act(3);
 select throws_ok(
   $$ select public.tst_edit3(current_setting('test.ncr_a')::uuid, 'แก้คำตอบให้ถูกต้อง', '{"root_cause":"สาเหตุใหม่ที่ถูกต้อง"}') $$,
@@ -567,10 +570,9 @@ select throws_ok(
   'section 3: the cleared answer cannot be edited, the respond form is used instead'
 );
 select public.tst_act(7);
-select throws_ok(
-  $$ select public.app_ncr_edit_followup(current_setting('test.ncr_a')::uuid, public.tst_v(current_setting('test.ncr_a')::uuid), 'แก้บันทึกให้ถูก', 'บันทึกใหม่') $$,
-  'NCR_EDIT_NOT_AVAILABLE',
-  'section 4: the cleared follow-up cannot be edited'
+select lives_ok(
+  $$ select public.app_ncr_edit_followup(current_setting('test.ncr_a')::uuid, public.tst_v(current_setting('test.ncr_a')::uuid), 'เพิ่มรายละเอียดผลติดตามเดิม', 'ติดตามแล้ว เรียบร้อย ตรวจซ้ำรอบแรก') $$,
+  'section 4: the kept follow-up note can still be edited by QA after the return'
 );
 
 -- 5. ส่วนที่ 2 ก่อนมีคำตอบ (NCR C: รอแผนกตอบ) และก่อนพิจารณา (NCR D) ---------------------------------
@@ -654,6 +656,46 @@ select is(
   (select status from public.ncr_reports where id = current_setting('test.ncr_d')::uuid),
   'awaiting_disposition',
   'the NCR still waits for the factory manager'
+);
+set local role authenticated;
+
+-- ผลดำเนินการจริงที่บันทึกไว้ (ncr_outcomes) ต้องไม่เกินจำนวนทั้งหมด: ลดจำนวนทั้งหมดต่ำกว่าไม่ได้ (กติกาเดียวกับ app_ncr_save_outcome)
+select public.tst_act(8);
+select lives_ok(
+  $$ select public.app_ncr_save_outcome(current_setting('test.ncr_d')::uuid, jsonb_build_object('result_date', ((now() at time zone 'Asia/Bangkok')::date)::text,
+       'result_status', 'draft', 'qty_sorted', 10, 'qty_repaired', 10, 'qty_scrapped', 5, 'qty_returned', 5, 'qty_accepted', 10, 'downtime_hours', 0, 'cost_reviewed', false)) $$,
+  'the QA manager records an actual outcome: sorted 10, handled 30 in total'
+);
+select public.tst_act(1);
+select throws_ok(
+  $$ select public.tst_edit1(current_setting('test.ncr_d')::uuid, 'ลดจำนวนทั้งหมดให้ตรงใบส่งของ', '{"qty_total":5,"qty_defect":5,"qty_sampled":null,"qty_returned":null}') $$,
+  'OUTCOME_EXCEEDS_LOT',
+  'section 1: a total below the sorted quantity of the recorded outcome is rejected'
+);
+select throws_ok(
+  $$ select public.tst_edit1(current_setting('test.ncr_d')::uuid, 'ลดจำนวนทั้งหมดให้ตรงใบส่งของ', '{"qty_total":25,"qty_defect":5,"qty_sampled":null,"qty_returned":null}') $$,
+  'OUTCOME_EXCEEDS_LOT',
+  'section 1: a total below repaired + scrapped + returned + accepted of the recorded outcome is rejected'
+);
+select is(
+  (select qty_total from public.ncr_reports where id = current_setting('test.ncr_d')::uuid),
+  100.000,
+  'the rejected edits left the total untouched'
+);
+select lives_ok(
+  $$ select public.tst_edit1(current_setting('test.ncr_d')::uuid, 'ลดจำนวนทั้งหมดให้ตรงใบส่งของ', '{"qty_total":30,"qty_defect":5,"qty_sampled":null,"qty_returned":null}') $$,
+  'section 1: a total equal to the recorded outcome is allowed'
+);
+select lives_ok(
+  $$ select public.tst_edit1(current_setting('test.ncr_d')::uuid, 'ประเภทข้อบกพร่องเลือกผิด', '{"defect_type_code":"SURF"}') $$,
+  'section 1: the defect type is changed'
+);
+reset role;
+select results_eq(
+  $$ select old_value ->> 'code', new_value ->> 'code', (new_value ->> 'name') = (select name_th from public.ncr_defect_types where code = 'SURF')
+     from public.ncr_edit_history where ncr_id = current_setting('test.ncr_d')::uuid and field = 'defect_type' $$,
+  $$ values ('DIM'::text, 'SURF'::text, true) $$,
+  'the history compares defect types by code and keeps the name for display'
 );
 set local role authenticated;
 
@@ -753,7 +795,7 @@ select is(
      jsonb_build_object('causes', jsonb_build_array('machine', 'method'), 'root_cause', 'อุณหภูมิอบไม่คงที่และขั้นตอนตั้งเครื่องไม่ชัด',
                         'correction_due', ((now() at time zone 'Asia/Bangkok')::date + 30)::text)) ->> 'signoff_reset'),
   'true',
-  'section 3: the responder edits while an information request is open and signing is reset'
+  'section 3: the responder edits while an information request is open and the signatures are reset'
 );
 reset role;
 select results_eq(
@@ -765,24 +807,77 @@ select results_eq(
   'section 3 history lists the causes, the due date and the root cause'
 );
 select ok(
-  (select status = 'awaiting_signoff' and signoff_qa_at is null and signoff_factory_at is null and signoff_gm_at is null
+  (select status = 'awaiting_info' and signoff_qa_at is null and signoff_qa_by is null and signoff_factory_at is null and signoff_gm_at is null
           and prevention = 'ปรับตั้งเครื่องอบ' and responded_at is not null
    from public.ncr_reports where id = current_setting('test.ncr_b')::uuid),
-  'the NCR is back at awaiting_signoff with no signatures; the rest of the answer stays'
+  'the NCR stays at awaiting_info with no signatures; the rest of the answer stays'
 );
 select ok(
-  (select answered_at is not null and answered_by = '7e100000-0000-0000-0000-000000000103' and answer_note like 'ปิดคำขออัตโนมัติ%แก้สาเหตุหลังตรวจเครื่องซ้ำ'
+  (select answered_at is null and answered_by is null and answer_note is null
    from public.ncr_info_requests where ncr_id = current_setting('test.ncr_b')::uuid),
-  'the open information request is closed with an automatic note and the reason, so none is left dangling'
+  'the information request is left open: the edit does not answer or close it'
 );
 select results_eq(
   $$ select action, from_status, to_status from public.ncr_status_history
      where ncr_id = current_setting('test.ncr_b')::uuid and action in ('edit_section3', 'signoff_reset') order by id $$,
   $$ values ('edit_section3'::text, 'awaiting_info'::text, 'awaiting_info'::text),
-            ('signoff_reset'::text, 'awaiting_info'::text, 'awaiting_signoff'::text) $$,
-  'the history shows the edit and the move from awaiting_info to awaiting_signoff'
+            ('signoff_reset'::text, 'awaiting_info'::text, 'awaiting_info'::text) $$,
+  'the history shows the edit and the signature reset, both without a status change'
 );
 set local role authenticated;
+
+-- ระหว่างรอข้อมูลเพิ่มเติมแก้ได้เฉพาะส่วนที่ 3: ผู้ที่มีสิทธิ์ของส่วนอื่นก็แก้ไม่ได้
+select public.tst_act(1);
+select throws_ok(
+  $$ select public.tst_edit1(current_setting('test.ncr_b')::uuid, 'แก้ชื่อสินค้าให้ถูก', '{"product_name":"สินค้าใหม่"}') $$,
+  'NCR_EDIT_NOT_AVAILABLE',
+  'section 1: the reporter cannot edit while the NCR waits for information'
+);
+select public.tst_act(6);
+select throws_ok(
+  $$ select public.app_ncr_edit_disposition(current_setting('test.ncr_b')::uuid, public.tst_v(current_setting('test.ncr_b')::uuid), 'แก้ความเห็นให้ถูก',
+       array['sort', 'scrap'], 'คัดแยก', array[(select id from public.departments where code = 'RB')]) $$,
+  'NCR_EDIT_NOT_AVAILABLE',
+  'section 2: the factory manager cannot edit while the NCR waits for information'
+);
+select public.tst_act(7);
+select throws_ok(
+  $$ select public.app_ncr_edit_followup(current_setting('test.ncr_b')::uuid, public.tst_v(current_setting('test.ncr_b')::uuid), 'แก้บันทึกให้ถูก', 'บันทึกใหม่') $$,
+  'NCR_EDIT_NOT_AVAILABLE',
+  'section 4: QA cannot edit while the NCR waits for information'
+);
+
+-- แผนกตอบข้อมูลเพิ่มเติมตามปกติ: ใบกลับไปรอลงนาม ลายเซ็นที่ล้างแล้วทำให้ลงนามเริ่มที่ ผจก.แผนก QA
+select public.tst_act(3);
+select lives_ok(
+  $$ select public.app_ncr_answer_info(current_setting('test.ncr_b')::uuid, 'ส่งผลวัดเพิ่มเติมของล็อตนี้แล้ว') $$,
+  'the department answers the open request as usual'
+);
+reset role;
+select ok(
+  (select status = 'awaiting_signoff' and signoff_qa_at is null and signoff_factory_at is null and signoff_gm_at is null
+   from public.ncr_reports where id = current_setting('test.ncr_b')::uuid)
+    and (select answered_at is not null and answer_note = 'ส่งผลวัดเพิ่มเติมของล็อตนี้แล้ว' from public.ncr_info_requests where ncr_id = current_setting('test.ncr_b')::uuid),
+  'answering returns the NCR to awaiting_signoff with the request answered and no signatures'
+);
+select is(
+  (select title from public.notifications where action_url = '/ncr/' || current_setting('test.ncr_b') and title like 'NCR ได้รับข้อมูลเพิ่มเติมแล้ว%'
+   and recipient_id = '7e100000-0000-0000-0000-000000000106'),
+  'NCR ได้รับข้อมูลเพิ่มเติมแล้ว รอลงนามต่อ',
+  'app_ncr_answer_info (unchanged) still notifies the step that asked (the factory manager), not the QA manager where signing restarts'
+);
+set local role authenticated;
+select public.tst_act(6);
+select throws_ok(
+  $$ select public.app_ncr_signoff(current_setting('test.ncr_b')::uuid) $$,
+  'NOT_AUTHORIZED',
+  'the factory manager who asked cannot sign first: signing restarts at the QA manager'
+);
+select public.tst_act(8);
+select lives_ok(
+  $$ select public.app_ncr_signoff(current_setting('test.ncr_b')::uuid) $$,
+  'the QA manager signs first again'
+);
 
 -- 6.1 ส่วนที่ 4 (NCR B: หลัง QA ติดตามแล้ว)
 select public.tst_act(1);
@@ -826,8 +921,8 @@ select throws_ok(
 );
 select is(
   (select public.app_ncr_edit_followup(current_setting('test.ncr_b')::uuid, public.tst_v(current_setting('test.ncr_b')::uuid), 'เพิ่มผลตรวจที่ลืมบันทึก', 'ติดตามแล้ว เรียบร้อย ผลวัดผ่านเกณฑ์') ->> 'signoff_reset'),
-  'false',
-  'section 4: any QA employee edits the note (signatures were already cleared by the earlier edit)'
+  'true',
+  'section 4: any QA employee edits the note; the QA signature given again is reset'
 );
 reset role;
 select results_eq(
@@ -913,6 +1008,25 @@ select ok(
   'the returned NCR keeps its status and shows the new note'
 );
 set local role authenticated;
+
+-- ผู้ตอบที่ระบุไว้: คนอื่นในแผนกเดียวกัน (แม้เป็น ผจก.แผนก) แก้คำตอบไม่ได้ (NCR I: รอ QA ติดตาม)
+select public.tst_act(6);
+select lives_ok(
+  $$ select public.app_ncr_assign_responder(current_setting('test.ncr_i')::uuid, (select id from public.departments where code = 'RB'),
+       '7e100000-0000-0000-0000-000000000103') $$,
+  'the factory manager names the RB staff as the responder of NCR I'
+);
+select public.tst_act(4);
+select throws_ok(
+  $$ select public.tst_edit3(current_setting('test.ncr_i')::uuid, 'แก้สาเหตุหลังตรวจเครื่องซ้ำ', '{"root_cause":"สาเหตุที่ตรวจพบใหม่: ฮีตเตอร์เสีย"}') $$,
+  'NOT_AUTHORIZED',
+  'section 3: another member of the same department, even its manager, cannot edit when somebody else is named'
+);
+select public.tst_act(3);
+select lives_ok(
+  $$ select public.tst_edit3(current_setting('test.ncr_i')::uuid, 'แก้สาเหตุหลังตรวจเครื่องซ้ำ', '{"root_cause":"สาเหตุที่ตรวจพบใหม่: ฮีตเตอร์เสีย"}') $$,
+  'section 3: the named responder can edit'
+);
 
 -- 8. ใบที่ปิดหรือยกเลิกถูกล็อก ---------------------------------------------------------------
 reset role;
@@ -1054,6 +1168,37 @@ select ok(
   'the history table has the audit and the sandbox scope triggers like the other NCR child tables'
 );
 
+-- ด่าน lab-only: บัญชี MNPLAB001 (ทั้งที่เป็น ผจก. QA ที่แก้ได้ถ้าไม่มีด่าน) เรียก RPC ทั้งสี่ตัวไม่ได้
+set local role authenticated;
+select public.tst_act(13);
+select throws_ok(
+  $$ select public.app_ncr_edit_report(current_setting('test.ncr_a')::uuid, now(), 'เหตุผลทดสอบ', null, 'สินค้าใหม่', null, null, null, null,
+       100, null, 10, null, 'ท่อน', 'in_process', 'DIM', 'รูในใหญ่เกินสเปค 10±0.5mm วัดได้ 11.2mm') $$,
+  'LAB_ONLY_ACCOUNT',
+  'a lab-only account cannot edit section 1'
+);
+select throws_ok(
+  $$ select public.app_ncr_edit_disposition(current_setting('test.ncr_a')::uuid, now(), 'เหตุผลทดสอบ', array['scrap'], null, array[(select id from public.departments where code = 'RB')]) $$,
+  'LAB_ONLY_ACCOUNT',
+  'a lab-only account cannot edit section 2'
+);
+select throws_ok(
+  $$ select public.app_ncr_edit_response(current_setting('test.ncr_a')::uuid, now(), 'เหตุผลทดสอบ', array['machine'], 'สาเหตุทดสอบ', 'แก้ไขทดสอบ', null, current_date, current_date) $$,
+  'LAB_ONLY_ACCOUNT',
+  'a lab-only account cannot edit section 3'
+);
+select throws_ok(
+  $$ select public.app_ncr_edit_followup(current_setting('test.ncr_a')::uuid, now(), 'เหตุผลทดสอบ', 'บันทึกใหม่') $$,
+  'LAB_ONLY_ACCOUNT',
+  'a lab-only account cannot edit section 4'
+);
+select is(
+  (select count(*)::int from public.ncr_edit_history),
+  0,
+  'and the lab-only account cannot read the edit history (restrictive policy)'
+);
+reset role;
+
 -- 10. โหมดทดสอบ ---------------------------------------------------------------------------------
 set local role authenticated;
 select public.tst_act(10);
@@ -1103,6 +1248,25 @@ select is(
   (select count(*)::int from public.notifications where action_url = '/ncr/' || current_setting('test.ncr_t1')),
   0,
   'the test NCR notifies nobody'
+);
+
+-- ล้าง audit ของใบทดสอบ (private.purge_test_audit_logs) รู้จักประวัติการแก้ไข: ลบของใบทดสอบ ไม่แตะของใบจริง
+select ok(
+  (select count(*) > 0 from public.audit_logs where entity_type = 'ncr_edit_history' and metadata -> 'new' ->> 'ncr_id' = current_setting('test.ncr_t1')),
+  'the test NCR edit history has audit rows before the purge'
+);
+select lives_ok(
+  $$ select private.purge_test_audit_logs() $$,
+  'the test audit purge runs'
+);
+select is(
+  (select count(*)::int from public.audit_logs where entity_type = 'ncr_edit_history' and metadata -> 'new' ->> 'ncr_id' = current_setting('test.ncr_t1')),
+  0,
+  'it removed the audit rows of the test NCR edit history'
+);
+select ok(
+  (select count(*) > 0 from public.audit_logs where entity_type = 'ncr_edit_history' and metadata -> 'new' ->> 'ncr_id' = current_setting('test.ncr_a')),
+  'and kept those of the real NCR'
 );
 
 -- ล้างข้อมูลทดสอบ: ประวัติการแก้ไขของใบทดสอบถูกลบตามใบ (cascade) ไม่ค้างและไม่ทำให้การล้างล้ม

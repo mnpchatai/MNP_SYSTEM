@@ -897,6 +897,8 @@ test("a part that has not been filled in yet, or that QA sent back, is not edita
   assert.deepEqual(await sections(QA_STAFF, { status: "awaiting_response" }), [4], "the note of a returned NCR can be clarified");
   assert.deepEqual(await sections(RB_STAFF_1, { status: "awaiting_followup" }), [3]);
   assert.deepEqual(await sections(RB_STAFF_1, { status: "awaiting_info" }), [3]);
+  // รอข้อมูลเพิ่มเติม: ส่วนที่ 3 ส่วนเดียว คนที่มีสิทธิ์ของส่วนอื่นก็ไม่เห็นปุ่ม
+  for (const viewer of [REPORTER, QA_MANAGER, QA_STAFF, FACTORY_MANAGER]) assert.deepEqual(await sections(viewer, { status: "awaiting_info" }), [], "awaiting_info: only part 3 can be edited");
 });
 
 test("against a database without ncr_edit_history there is no edit button, and the page still draws", async () => {
@@ -916,7 +918,7 @@ test("the edit forms start hidden, carry the current values and a required reaso
   assert.match(report, /<option value="SURF" selected>/, "the current defect type is selected");
   assert.match(report, /<option selected>ชิ้น<\/option>/, "the current unit is selected");
   assert.match(report, /name="source" value="in_process" checked/, "the current source is ticked");
-  assert.match(report, /name="issue_date" max="[\d-]+" value="2026-10-01"/);
+  assert.doesNotMatch(report, /name="issue_date"/, "the issue date is not editable");
   assert.match(report, /<label for="ncr-edit1-reason">เหตุผลการแก้ไข <span class="field-required">\(จำเป็น\)<\/span><\/label><input class="input" id="ncr-edit1-reason" name="edit_reason" maxlength="1000"/);
   assert.doesNotMatch(report, /ncr-actions/, "edit forms live in the part card, not in 'what you must do'");
   const disposition = await renderFor(FACTORY_MANAGER, { ...SIGNING, dispositions: ["sort", "scrap"], disposition_note: "คัดแยก" }, { tables });
@@ -986,11 +988,11 @@ test("saving an edit sends the whole part with the reason and the version the pa
     return { calls: rpcCalls.filter((call) => NCR_RPC.test(call.name)), confirms, form };
   };
   const report = await send(REPORTER, "edit_section1", 1, {
-    issue_date: "2026-10-01", product_code: "P-1", product_name: "ท่อยางใหม่", customer_name: "", customer_code: "", po_no: "PO-9", lot_no: "L-1",
+    product_code: "P-1", product_name: "ท่อยางใหม่", customer_name: "", customer_code: "", po_no: "PO-9", lot_no: "L-1",
     qty_total: "100", qty_sampled: "20", qty_defect: "12", qty_returned: "", unit: "ท่อน", defect_type: "DIM", description: "รูในใหญ่เกินสเปค 10±0.5mm วัดได้ 11.2mm", edit_reason: "พิมพ์ชื่อสินค้าผิด",
   }, { source: ["in_process"] });
   assert.deepEqual(report.calls, [{ name: "app_ncr_edit_report", args: {
-    p_ncr_id: "ncr-1", p_expected_updated_at: VERSION, p_reason: "พิมพ์ชื่อสินค้าผิด", p_issue_date: "2026-10-01", p_product_code: "P-1", p_product_name: "ท่อยางใหม่",
+    p_ncr_id: "ncr-1", p_expected_updated_at: VERSION, p_reason: "พิมพ์ชื่อสินค้าผิด", p_product_code: "P-1", p_product_name: "ท่อยางใหม่",
     p_customer_name: null, p_customer_code: null, p_po_no: "PO-9", p_lot_no: "L-1", p_qty_total: 100, p_qty_sampled: 20, p_qty_defect: 12, p_qty_returned: null,
     p_unit: "ท่อน", p_source: "in_process", p_defect_type_code: "DIM", p_description: "รูในใหญ่เกินสเปค 10±0.5mm วัดได้ 11.2mm",
   } }]);
@@ -1014,14 +1016,14 @@ test("an edit without a reason, or with a field the normal form would reject, se
     await form.submit({ preventDefault() {} });
     return { calls: rpcCalls.filter((call) => NCR_RPC.test(call.name)), shown: form.shown };
   };
-  const complete = { issue_date: "2026-10-01", product_name: "ท่อยาง", qty_total: "100", qty_defect: "12", unit: "ท่อน", defect_type: "DIM", description: "รูในใหญ่เกินสเปค 10±0.5mm วัดได้ 11.2mm" };
+  const complete = { product_name: "ท่อยาง", qty_total: "100", qty_defect: "12", unit: "ท่อน", defect_type: "DIM", description: "รูในใหญ่เกินสเปค 10±0.5mm วัดได้ 11.2mm" };
   const noReason = await send(REPORTER, "edit_section1", 1, { ...complete, edit_reason: " a " }, { source: ["in_process"] });
   assert.deepEqual(noReason.calls, []);
   assert.deepEqual(Object.keys(noReason.shown), ["edit_reason"], "only the reason is missing");
   assert.match(noReason.shown.edit_reason, /อย่างน้อย 3 ตัวอักษร/);
-  const bad = await send(REPORTER, "edit_section1", 1, { ...complete, issue_date: "2999-01-01", qty_defect: "500", edit_reason: "แก้จำนวน" }, { source: ["in_process"] });
+  const bad = await send(REPORTER, "edit_section1", 1, { ...complete, qty_defect: "500", edit_reason: "แก้จำนวน" }, { source: ["in_process"] });
   assert.deepEqual(bad.calls, []);
-  assert.deepEqual(Object.keys(bad.shown), ["issue_date", "qty_defect"], "the same quantity rules as the issue form, plus the date");
+  assert.deepEqual(Object.keys(bad.shown), ["qty_defect"], "the same quantity rules as the issue form");
   const noDepartment = await send(FACTORY_MANAGER, "edit_section2", 2, { edit_reason: "เปลี่ยนแผนก" }, { dispositions: ["sort"] });
   assert.deepEqual(Object.keys(noDepartment.shown), ["department_ids"]);
   const prevention = await send(RB_STAFF_1, "edit_section3", 3, {
@@ -1049,8 +1051,12 @@ test("editing while signatures exist, or changing departments after the answer, 
   assert.equal(signed.calls.length, 1, "confirmed: the edit goes through");
   const declined = await send(QA_STAFF, "edit_section4", 4, note, {}, SIGNING, { confirmResult: false });
   assert.deepEqual(declined.calls, [], "declined: nothing is sent");
-  const waiting = await send(QA_STAFF, "edit_section4", 4, note, {}, { ...SIGNING, status: "awaiting_info" });
-  assert.equal(waiting.confirms.length, 1, "an open information request counts as signing in progress");
+  const waiting = await send(RB_STAFF_1, "edit_section3", 3, { root_cause: "อุณหภูมิอบไม่คงที่", correction: "ปรับตั้งเครื่อง", prevention: "ซ่อมบำรุง", correction_due: "2026-10-06", prevention_due: "2026-10-13", edit_reason: "ตรวจซ้ำ" }, { causes: ["machine"] }, { ...SIGNING, status: "awaiting_info" });
+  assert.equal(waiting.confirms.length, 1, "waiting for information with a signature on it: the signature will be cleared");
+  assert.match(waiting.confirms[0].message, /ลายเซ็น/);
+  const waitingUnsigned = await send(RB_STAFF_1, "edit_section3", 3, { root_cause: "อุณหภูมิอบไม่คงที่", correction: "ปรับตั้งเครื่อง", prevention: "ซ่อมบำรุง", correction_due: "2026-10-06", prevention_due: "2026-10-13", edit_reason: "ตรวจซ้ำ" }, { causes: ["machine"] }, { ...SIGNING, status: "awaiting_info", signoff_qa_at: null });
+  assert.deepEqual(waitingUnsigned.confirms, [], "waiting for information and nothing signed: nothing to warn about");
+  assert.equal(waitingUnsigned.calls.length, 1);
   const unsigned = await send(QA_STAFF, "edit_section4", 4, note, {}, { ...SIGNING, signoff_qa_at: null });
   assert.deepEqual(unsigned.confirms, [], "nobody has signed: nothing to warn about");
   assert.equal(unsigned.calls.length, 1);
@@ -1061,7 +1067,8 @@ test("editing while signatures exist, or changing departments after the answer, 
   const fields = { edit_reason: "ให้ GR ร่วมรับผิดชอบ" };
   const added = await send(FACTORY_MANAGER, "edit_section2", 2, fields, { dispositions: ["sort"], department_ids: ["dept-rb", "dept-gr"] }, unsignedResponded);
   assert.equal(added.confirms.length, 1);
-  assert.match(added.confirms[0].message, /ส่วนที่ 3.*ส่วนที่ 4.*จะถูกล้าง.*ส่งกลับให้แผนกตอบใหม่ภายใน 5 วัน/);
+  assert.match(added.confirms[0].message, /ส่วนที่ 3\) จะถูกล้าง.*ส่งกลับให้แผนกตอบใหม่ภายใน 5 วัน/);
+  assert.doesNotMatch(added.confirms[0].message, /ส่วนที่ 4/, "the follow-up result is kept");
   assert.doesNotMatch(added.confirms[0].message, /ลายเซ็น/, "no signatures in that state");
   const same = await send(FACTORY_MANAGER, "edit_section2", 2, fields, { dispositions: ["sort", "scrap"], department_ids: ["dept-rb"] }, unsignedResponded);
   assert.deepEqual(same.confirms, [], "the same departments keep the answer: no warning");
@@ -1074,7 +1081,7 @@ test("editing while signatures exist, or changing departments after the answer, 
 test("the edit errors and history labels are in Thai, and a locked NCR no longer talks about losses only", async () => {
   const { context } = await renderPage(REPORTER, SIGNING);
   const messages = context.window.MNP_REQUEST_MODULES.NCR_CAR.errorMessages;
-  for (const code of ["NCR_EDIT_REASON_REQUIRED", "NCR_EDIT_NO_CHANGE", "NCR_EDIT_CONFLICT", "NCR_EDIT_NOT_AVAILABLE", "NCR_EDIT_PREVENTION_REQUIRED", "INVALID_ISSUE_DATE", "NCR_LOCKED"]) {
+  for (const code of ["NCR_EDIT_REASON_REQUIRED", "NCR_EDIT_NO_CHANGE", "NCR_EDIT_CONFLICT", "NCR_EDIT_NOT_AVAILABLE", "NCR_EDIT_PREVENTION_REQUIRED", "OUTCOME_EXCEEDS_LOT", "NCR_LOCKED"]) {
     assert.match(messages[code] ?? "", /[ก-๙]/, `${code} has a Thai message`);
   }
   assert.doesNotMatch(messages.NCR_LOCKED, /ความสูญเสีย/);

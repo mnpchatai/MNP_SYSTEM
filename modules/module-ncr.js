@@ -49,7 +49,7 @@
     NCR_EDIT_CONFLICT: "มีผู้อื่นแก้ NCR ใบนี้ไปแล้ว กรุณาโหลดหน้าใหม่แล้วแก้ไขอีกครั้ง",
     NCR_EDIT_NOT_AVAILABLE: "ส่วนนี้ยังแก้ไขไม่ได้ในสถานะปัจจุบัน ให้ใช้ฟอร์มของขั้นตอนตามปกติ",
     NCR_EDIT_PREVENTION_REQUIRED: "ลบแนวทางป้องกันไม่ได้ เพราะ QA ปิดประเด็นไปแล้ว",
-    INVALID_ISSUE_DATE: "วันที่ออกใบไม่ถูกต้อง ต้องไม่เป็นวันในอนาคตและไม่หลังกำหนดเสร็จของแนวทางแก้ไขที่ตอบไว้",
+    OUTCOME_EXCEEDS_LOT: "ผลดำเนินการจริงที่บันทึกไว้เกินจำนวนทั้งหมดที่แก้ กรุณาแก้ผลดำเนินการให้ตรงก่อน หรือใส่จำนวนทั้งหมดให้ไม่ต่ำกว่าผลดำเนินการ",
     LOSS_ESTIMATE_ONLY: "ผู้ตอบใส่และแก้ได้เฉพาะยอดประมาณการ ยืนยันยอดโดยผู้จัดการโรงงาน ผู้ช่วยผู้จัดการโรงงาน ผู้จัดการทั่วไป หรือผู้จัดการ/ผู้ช่วยผู้จัดการแผนก QA",
     INVALID_PRODUCT_NAME: "กรุณากรอกชื่อสินค้า/วัตถุดิบ 2–300 ตัวอักษร",
     INVALID_NCR_DESCRIPTION: "รายละเอียดปัญหาต้องมี 10–5,000 ตัวอักษร",
@@ -328,11 +328,8 @@
     cancel: { read: (form) => ({ reason: textOf(form, "reason") }), rules: () => [needText("reason", "เขียนเหตุผลอย่างน้อย 5 ตัวอักษร", 5)] },
     // แก้ไขส่วนที่ 1–4: ช่องของส่วนนั้นตามกติกาของ RPC ที่ฟอร์มปกติใช้ (app_ncr_issue / dispose / respond / followup) + เหตุผลการแก้ไข
     edit_section1: {
-      read: (form) => ({ ...Object.fromEntries(ISSUE_FIELDS.map((name) => [name, textOf(form, name)])), issue_date: textOf(form, "issue_date"), source: pickedOf(form, "source"), edit_reason: textOf(form, "edit_reason") }),
-      rules: () => [
-        { name: "issue_date", required: true, message: "เลือกวันที่ออกใบ", check: (value) => value <= todayBangkok(), checkMessage: "วันที่ออกใบต้องไม่เป็นวันในอนาคต" },
-        ...ISSUE_RULES, EDIT_REASON_RULE,
-      ],
+      read: (form) => ({ ...Object.fromEntries(ISSUE_FIELDS.map((name) => [name, textOf(form, name)])), source: pickedOf(form, "source"), edit_reason: textOf(form, "edit_reason") }),
+      rules: () => [...ISSUE_RULES, EDIT_REASON_RULE],
     },
     edit_section2: {
       read: (form) => ({ dispositions: pickedOf(form, "dispositions"), department_ids: pickedOf(form, "department_ids"), edit_reason: textOf(form, "edit_reason") }),
@@ -890,7 +887,6 @@
     const types = currentType?.code && !defectTypes.some((type) => type.code === currentType.code)
       ? [{ code: currentType.code, name_th: `${currentType.name_th} (ปิดใช้งานแล้ว)` }, ...defectTypes] : defectTypes;
     return editFormShell(1, ncr, `<div class="form-grid">
-          <div class="field" data-field="issue_date"><label for="${idPrefix}-issue-date">วันที่ออกใบ ${REQUIRED}</label><input class="input" type="date" id="${idPrefix}-issue-date" name="issue_date" max="${escapeHtml(todayBangkok())}" value="${escapeHtml(ncr.issue_date ?? "")}"></div>
           ${text("product_code", "รหัสสินค้า/วัตถุดิบ")}
           ${text("product_name", "ชื่อสินค้า/วัตถุดิบ", { required: true, max: 300 })}
           ${text("customer_name", "ชื่อลูกค้า/พ่อค้า", { max: 200 })}
@@ -1307,7 +1303,6 @@
         p_ncr_id: ncr.id,
         p_expected_updated_at: ncr.updated_at,
         p_reason: optionalText(form, "edit_reason") ?? "",
-        p_issue_date: optionalText(form, "issue_date"),
         p_product_code: optionalText(form, "product_code"),
         p_product_name: optionalText(form, "product_name") ?? "",
         p_customer_name: optionalText(form, "customer_name"),

@@ -4,19 +4,25 @@
 --   * แก้ได้ทุกสถานะยกเว้น closed / cancelled (NCR_LOCKED) · ใบทดสอบและใบจริงแยกกัน (SANDBOX_SCOPE_MISMATCH)
 --   * ทุกครั้งต้องมีเหตุผล (ตัดช่องว่างแล้ว 3–1000 ตัวอักษร: NCR_EDIT_REASON_REQUIRED) · ไม่มีช่องไหนเปลี่ยนจริง = NCR_EDIT_NO_CHANGE
 --   * กันแก้ทับกัน: ผู้เรียกส่ง ncr_reports.updated_at ที่เห็นตอนเปิดฟอร์มมาด้วย ถ้าใบถูกแก้ไปแล้วจะได้ NCR_EDIT_CONFLICT
---   * แก้ระหว่าง awaiting_signoff / awaiting_info = ล้างลายเซ็นทั้งสามขั้น กลับไป awaiting_signoff (เริ่มลงนามใหม่ที่ ผจก.แผนก QA)
---     และปิดคำขอข้อมูลเพิ่มเติมที่ค้างอยู่ (ncr_info_requests) ด้วยหมายเหตุอัตโนมัติ ไม่ให้คำขอค้างโดยไม่มีสถานะรองรับ
+--   * แก้ระหว่าง awaiting_signoff = ล้างลายเซ็นทุกขั้น (ถ้ามี) สถานะยังเป็น awaiting_signoff เริ่มลงนามใหม่ที่ ผจก.แผนก QA
 --     (ใบที่รอลงนามแต่ยังไม่มีใครลงนาม ไม่มีอะไรให้ล้างจึงไม่ลงประวัติ signoff_reset และไม่แจ้งเตือนซ้ำ)
+--   * ระหว่าง awaiting_info แก้ได้เฉพาะส่วนที่ 3 (ส่วน 1, 2, 4 = NCR_EDIT_NOT_AVAILABLE) ล้างลายเซ็นเหมือนข้างบน แต่สถานะยังเป็น
+--     awaiting_info และคำขอข้อมูลใน ncr_info_requests ยังเปิดอยู่ แผนกตอบผ่าน app_ncr_answer_info ตามปกติ ซึ่งคืนสถานะเป็น awaiting_signoff
+--     แล้วลำดับลงนามคำนวณจากคอลัมน์ signoff_*_at (ล้างแล้ว = เริ่มที่ ผจก.แผนก QA) · app_ncr_answer_info ไม่ถูกแก้ในไฟล์นี้:
+--     ข้อความแจ้งเตือนหลังตอบยังส่งไปยังผู้ลงนามขั้นที่ขอข้อมูล (ncr_info_requests.step) ไม่ใช่ขั้น QA ที่เริ่มใหม่
 --   * ส่วนที่ 1  ผู้ออกใบ หรือ ผจก./ผช.ผจก. แผนก QA (สิทธิ์เดียวกับยกเลิก/ลงนามขั้น QA) · กติกาตรวจเดียวกับ app_ncr_issue
+--                ไม่แก้วันที่ออกใบ (issue_date) · ลดจำนวนทั้งหมดต่ำกว่าผลดำเนินการจริงที่บันทึกไว้ (ncr_outcomes) ไม่ได้ = OUTCOME_EXCEEDS_LOT
+--                (เทียบแบบเดียวกับ app_ncr_save_outcome)
 --   * ส่วนที่ 2  ผจก.โรงงาน (สิทธิ์เดียวกับ app_ncr_dispose) หลังพิจารณาแล้วเท่านั้น (ก่อนพิจารณาใช้ฟอร์มพิจารณาปกติ)
---                เปลี่ยนชุดแผนกที่รับผิดชอบหลังแผนกตอบแล้ว (responded_at ไม่ว่าง): ล้างคำตอบส่วนที่ 3 และผลติดตามส่วนที่ 4
---                ล้างลายเซ็น สถานะกลับเป็น awaiting_response กำหนดตอบใหม่ = วันนี้ + 5 (เหมือนส่งกลับของ QA)
---                ผู้ตอบที่ระบุ (responder_id) ของแผนกที่คงอยู่ไม่เปลี่ยน แผนกที่เอาออกถูกลบพร้อมการระบุ แผนกใหม่ไม่ระบุผู้ตอบ
---                ค่าที่ถูกล้างเก็บไว้ใน ncr_edit_history (ค่าเดิม -> ว่าง) ก่อนถูกล้าง
+--                เปลี่ยนชุดแผนกที่รับผิดชอบหลังแผนกตอบแล้ว (responded_at ไม่ว่าง): ล้างคำตอบส่วนที่ 3 ล้างลายเซ็น
+--                สถานะกลับเป็น awaiting_response กำหนดตอบใหม่ = วันนี้ + 5 (เหมือนส่งกลับของ QA) ผลติดตามส่วนที่ 4 (followup_note,
+--                followed_up_by/at) คงไว้ · ผู้ตอบที่ระบุ (responder_id) ของแผนกที่คงอยู่ไม่เปลี่ยน แผนกที่เอาออกถูกลบพร้อมการระบุ
+--                แผนกใหม่ไม่ระบุผู้ตอบ · ค่าที่ถูกล้างเก็บไว้ใน ncr_edit_history (ค่าเดิม -> ว่าง) ก่อนถูกล้าง
 --   * ส่วนที่ 3  ผู้ที่ตอบได้ตาม private.ncr_can_respond · ต้องมีคำตอบอยู่แล้วและอยู่ขั้นหลังคำตอบ (รอ QA ติดตาม / รอลงนาม / รอข้อมูลเพิ่ม)
 --                ไม่นับใบที่ QA ส่งกลับ (รอแผนกตอบ) เพราะคำตอบนั้นรอถูกแทนด้วยฟอร์มตอบ · แนวทางป้องกันว่างได้เฉพาะตอนรอ QA ติดตาม
 --                (ขั้นรอลงนามต้องมีแนวทางป้องกันเสมอ เพราะ QA ปิดประเด็นได้เมื่อมีแล้วเท่านั้น)
 --   * ส่วนที่ 4  พนักงานแผนก QA ทุกคน (สิทธิ์เดียวกับ app_ncr_followup) หลัง QA ติดตามแล้ว (followed_up_at ไม่ว่าง) และไม่ใช่ตอนรอ QA ติดตาม
+--                หรือรอข้อมูลเพิ่มเติม
 --
 -- โครงสร้าง
 --   public.ncr_edit_history  แถวละช่องที่เปลี่ยน (section 1–4, field, old_value, new_value jsonb, reason, edited_by, edited_at)
@@ -28,15 +34,55 @@
 --   โหมดทดสอบ: ตารางใหม่ผูก trigger ขอบเขตทดสอบ (private.ncr_child_sandbox_scope) และอยู่ใน private.sandbox_unguarded_tables()
 --   ด่าน lab-only: ทุก RPC เริ่มด้วย perform private.lab_only_block() และตารางเรียก private.lab_only_guard_table
 --
--- ฟังก์ชันที่ replace: private.sandbox_unguarded_tables() — แทรกชื่อ ncr_edit_history ต่อจาก ncr_info_requests ในนิยามที่ใช้อยู่จริง
---   (อ่านด้วย pg_get_functiondef จึงไม่ทับรายชื่อที่ migration อื่นเพิ่มไว้) ถ้าไม่พบ 'ncr_info_requests', ในนิยาม migration ล้มทั้งก้อน
---   ไม่มีฟังก์ชัน NCR เดิมถูกแก้ ไม่มีข้อมูลเดิมถูกแก้
+-- ฟังก์ชันที่ replace (แทรกข้อความในนิยามที่ใช้อยู่จริงด้วย pg_get_functiondef จึงไม่ทับสิ่งที่ migration อื่นเพิ่มไว้ ไม่พบจุดแทรก = migration ล้มทั้งก้อน)
+--   private.sandbox_unguarded_tables()  แทรก 'ncr_edit_history' ต่อจาก 'ncr_info_requests',
+--   private.purge_test_audit_logs()     แทรก 'ncr_edit_history' ต่อจาก 'ncr_info_requests' ในรายการ entity_type ของตารางลูก NCR
+--                                       (การล้าง audit ของใบทดสอบจะลบ audit ของประวัติการแก้ไขด้วย ฟังก์ชันนี้ไม่ถูกเรียกใน migration นี้)
+--   ไม่มีฟังก์ชัน NCR เดิมตัวอื่นถูกแก้ ไม่มีข้อมูลเดิมถูกแก้
 --
 -- ลำดับ deploy: ต้อง apply migration นี้ก่อนเผยแพร่ Pilot Web รุ่นที่มีปุ่ม "แก้ไข" (หน้าเว็บรุ่นใหม่ซ่อนปุ่มเองเมื่อฐานข้อมูลยังไม่มีตาราง
 --   ncr_edit_history และฐานข้อมูลรุ่นนี้ทำงานกับหน้าเว็บรุ่นเก่าได้ เพราะไม่มีการเปลี่ยนฟังก์ชันที่หน้าเว็บเก่าเรียก)
 -- Rollback: drop function public.app_ncr_edit_report(...) / app_ncr_edit_disposition(...) / app_ncr_edit_response(...) / app_ncr_edit_followup(...),
---   private.ncr_edit_*, drop table public.ncr_edit_history แล้ว create or replace private.sandbox_unguarded_tables() เอาชื่อ ncr_edit_history ออก
+--   private.ncr_edit_*, drop table public.ncr_edit_history แล้ว create or replace private.sandbox_unguarded_tables() และ private.purge_test_audit_logs() เอาชื่อ ncr_edit_history ออก
 --   (ประวัติการแก้ไขที่บันทึกไว้จะหายไปกับตาราง · ค่าของใบที่แก้แล้วคงอยู่ในตาราง ncr_reports ไม่ถูกย้อน)
+
+-- 0. ตรวจฐานที่ migration นี้ต่อยอด ---------------------------------------------------------------------------------------------
+do $$
+begin
+  if to_regclass('public.ncr_reports') is null or to_regclass('public.ncr_responsibilities') is null or to_regclass('public.ncr_defect_types') is null
+     or to_regclass('public.ncr_outcomes') is null or to_regclass('public.ncr_info_requests') is null or to_regclass('public.ncr_status_history') is null then
+    raise exception 'ไม่พบตารางของ NCR (ncr_reports / ncr_responsibilities / ncr_defect_types / ncr_outcomes / ncr_info_requests / ncr_status_history)';
+  end if;
+  if to_regclass('public.ncr_edit_history') is not null then
+    raise exception 'ncr_edit_history มีอยู่แล้ว (ฐานไม่ใช่ฉบับที่คาดไว้)';
+  end if;
+  if to_regprocedure('private.ncr_current_employee()') is null or to_regprocedure('private.employee_role_code(uuid)') is null
+     or to_regprocedure('private.is_qa_department(uuid)') is null or to_regprocedure('private.ncr_can_respond(uuid,public.employees)') is null
+     or to_regprocedure('private.ncr_log(uuid,text,text,text,text,uuid)') is null or to_regprocedure('private.ncr_notify(uuid,text,text,uuid)') is null
+     or to_regprocedure('private.bangkok_today()') is null or to_regprocedure('private.can_access_ncr(uuid)') is null then
+    raise exception 'ไม่พบตัวช่วยของ NCR (ncr_current_employee / employee_role_code / is_qa_department / ncr_can_respond / ncr_log / ncr_notify / bangkok_today / can_access_ncr)';
+  end if;
+  if to_regprocedure('private.sandbox_scope_matches(boolean)') is null or to_regprocedure('private.ncr_child_sandbox_scope()') is null
+     or to_regprocedure('private.sandbox_unguarded_tables()') is null or to_regprocedure('private.audit_row_change()') is null then
+    raise exception 'ไม่พบตัวช่วยโหมดทดสอบ/audit (sandbox_scope_matches / ncr_child_sandbox_scope / sandbox_unguarded_tables / audit_row_change)';
+  end if;
+  if to_regprocedure('private.lab_only_block()') is null or to_regprocedure('private.lab_only_guard_table(regclass)') is null then
+    raise exception 'ไม่พบด่าน lab-only (lab_only_block / lab_only_guard_table)';
+  end if;
+  if to_regprocedure('private.purge_test_audit_logs()') is null then
+    raise exception 'ไม่พบ private.purge_test_audit_logs() กรุณา apply 20261103010000_purge_factory_and_test_ncr_audit_logs.sql ก่อน';
+  end if;
+  if to_regprocedure('public.app_ncr_answer_info(uuid,text)') is null or to_regprocedure('public.app_ncr_save_outcome(uuid,jsonb)') is null then
+    raise exception 'ไม่พบ app_ncr_answer_info / app_ncr_save_outcome (ฐานไม่ใช่ฉบับที่คาดไว้)';
+  end if;
+  if not ('ncr_info_requests' = any (private.sandbox_unguarded_tables())) then
+    raise exception 'private.sandbox_unguarded_tables() ไม่มี ncr_info_requests (ฐานไม่ใช่ฉบับที่คาดไว้)';
+  end if;
+  -- ต้องเป็นฉบับที่ระบุตารางลูกของ NCR ด้วย entity_type (จุดที่จะแทรกชื่อในหัวข้อ 2)
+  if position('''ncr_info_requests'')' in pg_get_functiondef('private.purge_test_audit_logs()'::regprocedure)) = 0 then
+    raise exception 'private.purge_test_audit_logs() ไม่ใช่ฉบับที่คาดไว้ (ไม่พบ ''ncr_info_requests'') ในนิยาม)';
+  end if;
+end $$;
 
 -- 1. ตารางประวัติการแก้ไข ---------------------------------------------------------------
 create table public.ncr_edit_history (
@@ -86,6 +132,26 @@ begin
   end if;
 end $$;
 revoke all on function private.sandbox_unguarded_tables() from public, anon, authenticated;
+
+-- การล้างบันทึกตรวจสอบของใบ NCR ทดสอบ (private.purge_test_audit_logs) ต้องรู้จักตารางลูกใหม่ด้วย ไม่เช่นนั้น audit ของประวัติการแก้ไขของใบทดสอบค้างอยู่
+do $$
+declare
+  v_def text;
+  v_new text;
+begin
+  v_def := pg_get_functiondef('private.purge_test_audit_logs()'::regprocedure);
+  if position('''ncr_edit_history''' in v_def) = 0 then
+    v_new := replace(v_def, '''ncr_info_requests'')', '''ncr_info_requests'', ''ncr_edit_history'')');
+    if v_new = v_def then
+      raise exception 'แทรก ncr_edit_history ใน private.purge_test_audit_logs() ไม่ได้ (ไม่พบ ''ncr_info_requests'') ในนิยาม)';
+    end if;
+    execute v_new;
+  end if;
+  if position('''ncr_edit_history''' in pg_get_functiondef('private.purge_test_audit_logs()'::regprocedure)) = 0 then
+    raise exception 'private.purge_test_audit_logs() หลังแก้ไม่มี ncr_edit_history';
+  end if;
+end $$;
+revoke all on function private.purge_test_audit_logs() from public, anon, authenticated;
 
 -- 3. ตัวช่วย (schema private ไม่เปิดผ่าน Data API) ------------------------------------------
 -- ล็อกแถวใบและตรวจว่าอยู่โหมดเดียวกับผู้เรียก (ใบทดสอบเห็น/แก้ได้เฉพาะในโหมดทดสอบ ใบจริงเฉพาะนอกโหมดทดสอบ)
@@ -167,8 +233,9 @@ begin
 end;
 $$;
 
--- หลังเขียนช่องของส่วนที่แก้แล้ว: ลงประวัติ edit_sectionN และถ้าใบอยู่ระหว่างลงนาม (awaiting_signoff / awaiting_info)
--- ล้างลายเซ็นทั้งสามขั้น กลับไป awaiting_signoff ปิดคำขอข้อมูลที่ค้าง ลงประวัติ signoff_reset และแจ้ง ผจก.แผนก QA
+-- หลังเขียนช่องของส่วนที่แก้แล้ว: ลงประวัติ edit_sectionN และถ้ามีลายเซ็นอยู่ ล้างลายเซ็นทั้งสามขั้น ลงประวัติ signoff_reset
+-- และแจ้ง ผจก.แผนก QA (เฉพาะใบที่รอลงนามอยู่) สถานะไม่เปลี่ยน ใบที่รอข้อมูลเพิ่มเติมยังรออยู่ คำขอข้อมูลไม่ถูกแตะ
+-- แผนกตอบด้วย app_ncr_answer_info ตามปกติ แล้วใบกลับไปรอลงนามที่ ผจก.แผนก QA (ลำดับลงนามคำนวณจากคอลัมน์ signoff_*_at)
 -- p_ncr = แถวก่อนแก้ (สถานะเดิม) · p_reopened = ส่วนที่ 2 ส่งใบกลับไปรอแผนกตอบแล้ว (RPC นั้นตั้งสถานะและล้างลายเซ็นเอง)
 create or replace function private.ncr_edit_after(
   p_ncr public.ncr_reports, p_section smallint, p_reason text, p_actor uuid, p_reopened boolean
@@ -179,9 +246,7 @@ security definer
 set search_path = ''
 as $$
 declare
-  -- มีอะไรให้ล้างจริงเท่านั้น: รอข้อมูลเพิ่มเติม (สถานะต้องกลับมารอลงนาม) หรือมีลายเซ็นอยู่ ใบที่รอลงนามแต่ยังไม่มีใครลงนามไม่ต้องลงประวัติซ้ำ
-  v_reset boolean := p_ncr.status = 'awaiting_info'
-    or p_ncr.signoff_qa_at is not null or p_ncr.signoff_factory_at is not null or p_ncr.signoff_gm_at is not null;
+  v_reset boolean := p_ncr.signoff_qa_at is not null or p_ncr.signoff_factory_at is not null or p_ncr.signoff_gm_at is not null;
 begin
   perform private.ncr_log(p_ncr.id, p_ncr.status, p_ncr.status, 'edit_section' || p_section::text, p_reason, p_actor);
   if not v_reset then
@@ -191,22 +256,11 @@ begin
   update public.ncr_reports
   set signoff_qa_by = null, signoff_qa_at = null,
       signoff_factory_by = null, signoff_factory_at = null,
-      signoff_gm_by = null, signoff_gm_at = null,
-      status = case when p_reopened then 'awaiting_response'
-                    when p_ncr.status in ('awaiting_signoff', 'awaiting_info') then 'awaiting_signoff'
-                    else p_ncr.status end
+      signoff_gm_by = null, signoff_gm_at = null
   where id = p_ncr.id;
 
-  update public.ncr_info_requests
-  set answer_note = left('ปิดคำขออัตโนมัติ เพราะมีการแก้ไขเอกสาร (ลายเซ็นถูกล้าง) · เหตุผลที่แก้ไข: ' || p_reason, 5000),
-      answered_by = p_actor,
-      answered_at = now()
-  where ncr_id = p_ncr.id and answered_at is null;
-
-  perform private.ncr_log(p_ncr.id, p_ncr.status,
-    case when p_reopened then p_ncr.status when p_ncr.status in ('awaiting_signoff', 'awaiting_info') then 'awaiting_signoff' else p_ncr.status end,
-    'signoff_reset', null, p_actor);
-  if not p_reopened then
+  perform private.ncr_log(p_ncr.id, p_ncr.status, p_ncr.status, 'signoff_reset', null, p_actor);
+  if not p_reopened and p_ncr.status = 'awaiting_signoff' then
     perform private.ncr_notify(p_ncr.id, 'qa_managers', 'NCR ถูกแก้ไข ต้องลงนามใหม่ตั้งแต่ ผจก.แผนก QA', p_actor);
   end if;
   return true;
@@ -224,7 +278,6 @@ create or replace function public.app_ncr_edit_report(
   p_ncr_id uuid,
   p_expected_updated_at timestamptz,
   p_reason text,
-  p_issue_date date,
   p_product_code text,
   p_product_name text,
   p_customer_name text,
@@ -251,6 +304,7 @@ declare
   v_reason text;
   v_defect_type_id uuid;
   v_defect_type_name text;
+  v_old_defect_type jsonb;
   v_old jsonb;
   v_new jsonb;
   v_changes integer;
@@ -271,6 +325,10 @@ begin
     raise exception 'NOT_AUTHORIZED';
   end if;
   v_reason := private.ncr_edit_precheck(v_ncr, p_expected_updated_at, p_reason);
+  -- ระหว่างรอข้อมูลเพิ่มเติมแก้ได้เฉพาะส่วนที่ 3
+  if v_ncr.status = 'awaiting_info' then
+    raise exception 'NCR_EDIT_NOT_AVAILABLE';
+  end if;
 
   -- กติกาเดียวกับ app_ncr_issue
   if char_length(trim(coalesce(p_product_name, ''))) not between 2 and 300 then
@@ -298,26 +356,33 @@ begin
   if v_defect_type_id is null then
     raise exception 'INVALID_DEFECT_TYPE';
   end if;
-  -- วันที่ออกใบ: ไม่ใช่อนาคต และไม่หลังกำหนดเสร็จของแนวทางแก้ไขที่ตอบไว้แล้ว
-  if p_issue_date is null or p_issue_date > private.bangkok_today() or p_issue_date < date '2020-01-01'
-     or (v_ncr.correction_due is not null and p_issue_date > v_ncr.correction_due) then
-    raise exception 'INVALID_ISSUE_DATE';
+  -- ผลดำเนินการจริงที่บันทึกไว้แล้ว (ncr_outcomes) ต้องไม่เกินจำนวนทั้งหมดใหม่ เทียบแบบเดียวกับ app_ncr_save_outcome
+  if exists (
+    select 1 from public.ncr_outcomes o
+    where o.ncr_id = v_ncr.id
+      and (o.qty_sorted > round(p_qty_total, 3)
+           or o.qty_repaired + o.qty_scrapped + o.qty_returned + o.qty_accepted > round(p_qty_total, 3))
+  ) then
+    raise exception 'OUTCOME_EXCEEDS_LOT';
   end if;
 
+  -- ประเภทข้อบกพร่องเทียบด้วยรหัส (ชื่อซ้ำกันได้) เก็บชื่อไว้แสดงในประวัติ
+  select jsonb_build_object('code', t.code, 'name', t.name_th) into v_old_defect_type
+  from public.ncr_defect_types t where t.id = v_ncr.defect_type_id;
   v_old := jsonb_build_object(
-    'issue_date', v_ncr.issue_date, 'product_code', v_ncr.product_code, 'product_name', v_ncr.product_name,
+    'product_code', v_ncr.product_code, 'product_name', v_ncr.product_name,
     'customer_name', v_ncr.customer_name, 'customer_code', v_ncr.customer_code, 'po_no', v_ncr.po_no, 'lot_no', v_ncr.lot_no,
     'qty_total', v_ncr.qty_total, 'qty_sampled', v_ncr.qty_sampled, 'qty_defect', v_ncr.qty_defect, 'qty_returned', v_ncr.qty_returned,
     'unit', v_ncr.unit, 'source', v_ncr.source,
-    'defect_type', (select t.name_th from public.ncr_defect_types t where t.id = v_ncr.defect_type_id),
+    'defect_type', v_old_defect_type,
     'description', v_ncr.description
   );
   v_new := jsonb_build_object(
-    'issue_date', p_issue_date, 'product_code', v_product_code, 'product_name', trim(p_product_name),
+    'product_code', v_product_code, 'product_name', trim(p_product_name),
     'customer_name', v_customer_name, 'customer_code', v_customer_code, 'po_no', v_po_no, 'lot_no', v_lot_no,
     'qty_total', round(p_qty_total, 3), 'qty_sampled', round(p_qty_sampled, 3), 'qty_defect', round(p_qty_defect, 3),
     'qty_returned', round(p_qty_returned, 3), 'unit', p_unit, 'source', p_source,
-    'defect_type', v_defect_type_name, 'description', trim(p_description)
+    'defect_type', jsonb_build_object('code', p_defect_type_code, 'name', v_defect_type_name), 'description', trim(p_description)
   );
   v_changes := private.ncr_edit_write(v_ncr.id, 1::smallint, v_old, v_new, v_reason, v_employee.id);
   if v_changes = 0 then
@@ -325,8 +390,7 @@ begin
   end if;
 
   update public.ncr_reports
-  set issue_date = p_issue_date,
-      product_code = v_product_code,
+  set product_code = v_product_code,
       product_name = trim(p_product_name),
       customer_name = v_customer_name,
       customer_code = v_customer_code,
@@ -385,8 +449,8 @@ begin
     raise exception 'NOT_AUTHORIZED';
   end if;
   v_reason := private.ncr_edit_precheck(v_ncr, p_expected_updated_at, p_reason);
-  -- ก่อนพิจารณาใช้ฟอร์มพิจารณาปกติ (app_ncr_dispose)
-  if v_ncr.status = 'awaiting_disposition' or v_ncr.disposed_at is null then
+  -- ก่อนพิจารณาใช้ฟอร์มพิจารณาปกติ (app_ncr_dispose) · ระหว่างรอข้อมูลเพิ่มเติมแก้ได้เฉพาะส่วนที่ 3
+  if v_ncr.status in ('awaiting_disposition', 'awaiting_info') or v_ncr.disposed_at is null then
     raise exception 'NCR_EDIT_NOT_AVAILABLE';
   end if;
 
@@ -452,23 +516,18 @@ begin
   end if;
 
   if v_reopen then
-    -- เก็บค่าที่กำลังจะถูกล้างไว้ในประวัติ (ค่าเดิม -> ว่าง) ก่อนล้าง
+    -- เก็บคำตอบส่วนที่ 3 ที่กำลังจะถูกล้างไว้ในประวัติ (ค่าเดิม -> ว่าง) ก่อนล้าง ผลติดตามส่วนที่ 4 คงไว้
     perform private.ncr_edit_write(v_ncr.id, 3::smallint,
       jsonb_build_object('causes', to_jsonb(v_ncr.causes), 'root_cause', v_ncr.root_cause, 'correction', v_ncr.correction,
                          'correction_due', v_ncr.correction_due, 'prevention', v_ncr.prevention, 'prevention_due', v_ncr.prevention_due),
       jsonb_build_object('causes', '[]'::jsonb, 'root_cause', null::text, 'correction', null::text,
                          'correction_due', null::date, 'prevention', null::text, 'prevention_due', null::date),
       v_reason, v_employee.id);
-    perform private.ncr_edit_write(v_ncr.id, 4::smallint,
-      jsonb_build_object('followup_note', v_ncr.followup_note),
-      jsonb_build_object('followup_note', null::text),
-      v_reason, v_employee.id);
 
     update public.ncr_reports
     set status = 'awaiting_response',
         causes = '{}', root_cause = null, correction = null, correction_due = null,
         prevention = null, prevention_due = null, responded_by = null, responded_at = null,
-        followup_note = null, followed_up_by = null, followed_up_at = null,
         signoff_qa_by = null, signoff_qa_at = null,
         signoff_factory_by = null, signoff_factory_at = null,
         signoff_gm_by = null, signoff_gm_at = null,
@@ -609,8 +668,8 @@ begin
     raise exception 'NOT_AUTHORIZED';
   end if;
   v_reason := private.ncr_edit_precheck(v_ncr, p_expected_updated_at, p_reason);
-  -- ก่อน QA ติดตามใช้ฟอร์มติดตามปกติ (ตอนรอ QA ติดตามของใบที่เคยส่งกลับ ผลรอบใหม่ยังไม่เกิด)
-  if v_ncr.followed_up_at is null or v_ncr.status = 'awaiting_followup' then
+  -- ก่อน QA ติดตามใช้ฟอร์มติดตามปกติ (ตอนรอ QA ติดตามของใบที่เคยส่งกลับ ผลรอบใหม่ยังไม่เกิด) · ระหว่างรอข้อมูลเพิ่มเติมแก้ได้เฉพาะส่วนที่ 3
+  if v_ncr.followed_up_at is null or v_ncr.status in ('awaiting_followup', 'awaiting_info') then
     raise exception 'NCR_EDIT_NOT_AVAILABLE';
   end if;
 
@@ -636,11 +695,11 @@ begin
 end;
 $$;
 
-revoke all on function public.app_ncr_edit_report(uuid, timestamptz, text, date, text, text, text, text, text, text, numeric, numeric, numeric, numeric, text, text, text, text) from public, anon;
+revoke all on function public.app_ncr_edit_report(uuid, timestamptz, text, text, text, text, text, text, text, numeric, numeric, numeric, numeric, text, text, text, text) from public, anon;
 revoke all on function public.app_ncr_edit_disposition(uuid, timestamptz, text, text[], text, uuid[]) from public, anon;
 revoke all on function public.app_ncr_edit_response(uuid, timestamptz, text, text[], text, text, text, date, date) from public, anon;
 revoke all on function public.app_ncr_edit_followup(uuid, timestamptz, text, text) from public, anon;
-grant execute on function public.app_ncr_edit_report(uuid, timestamptz, text, date, text, text, text, text, text, text, numeric, numeric, numeric, numeric, text, text, text, text) to authenticated;
+grant execute on function public.app_ncr_edit_report(uuid, timestamptz, text, text, text, text, text, text, text, numeric, numeric, numeric, numeric, text, text, text, text) to authenticated;
 grant execute on function public.app_ncr_edit_disposition(uuid, timestamptz, text, text[], text, uuid[]) to authenticated;
 grant execute on function public.app_ncr_edit_response(uuid, timestamptz, text, text[], text, text, text, date, date) to authenticated;
 grant execute on function public.app_ncr_edit_followup(uuid, timestamptz, text, text) to authenticated;

@@ -16,7 +16,7 @@
   // ช่องของแต่ละส่วนตามลำดับที่แสดง (field ตรงกับ ncr_edit_history.field)
   const SECTION_FIELDS = Object.freeze({
     1: [
-      ["issue_date", "วันที่ออกใบ"], ["product_code", "รหัสสินค้า"], ["product_name", "ชื่อสินค้า/วัตถุดิบ"],
+      ["product_code", "รหัสสินค้า"], ["product_name", "ชื่อสินค้า/วัตถุดิบ"],
       ["customer_name", "ลูกค้า/พ่อค้า"], ["customer_code", "รหัสลูกค้า"], ["po_no", "ใบสั่งซื้อ/ใบส่งของ"], ["lot_no", "ล็อต"],
       ["qty_total", "จำนวนทั้งหมด"], ["qty_sampled", "จำนวนสุ่ม"], ["qty_defect", "จำนวนที่พบปัญหา"], ["qty_returned", "จำนวนที่ส่งคืน"],
       ["unit", "หน่วย"], ["source", "แหล่งที่พบ"], ["defect_type", "ประเภทข้อบกพร่อง"], ["description", "รายละเอียด"],
@@ -30,7 +30,7 @@
   });
   const FIELD_ORDER = new Map(Object.entries(SECTION_FIELDS).flatMap(([section, fields]) => fields.map(([field], index) => [`${section}:${field}`, index])));
   const FIELD_LABELS = new Map(Object.entries(SECTION_FIELDS).flatMap(([section, fields]) => fields.map(([field, label]) => [`${section}:${field}`, label])));
-  const DATE_FIELDS = ["issue_date", "correction_due", "prevention_due"];
+  const DATE_FIELDS = ["correction_due", "prevention_due"];
   const QTY_FIELDS = ["qty_total", "qty_sampled", "qty_defect", "qty_returned"];
 
   const roleOf = (employee) => employee?.role?.code ?? "";
@@ -41,6 +41,8 @@
 
   function canEditSection(section, ncr, employee) {
     if (!ncr || !employee || LOCKED_STATUSES.includes(ncr.status)) return false;
+    // ระหว่างรอข้อมูลเพิ่มเติม (ผู้ลงนามขอข้อมูลไว้) แก้ได้เฉพาะส่วนที่ 3 ซึ่งเป็นส่วนที่แผนกตอบ
+    if (ncr.status === "awaiting_info" && section !== 3) return false;
     if (section === 1) return ncr.reporter_id === employee.id || (isQa(employee) && MANAGER_ROLES.includes(roleOf(employee)));
     if (section === 2) return roleOf(employee) === "factory_manager" && ncr.status !== "awaiting_disposition" && Boolean(ncr.disposed_at);
     if (section === 3) return Boolean(ncr.responded_at) && RESPONSE_EDIT_STATUSES.includes(ncr.status) && canRespond(ncr, employee);
@@ -49,8 +51,8 @@
   }
   const editableSections = (ncr, employee) => [1, 2, 3, 4].filter((section) => canEditSection(section, ncr, employee));
 
-  // แก้แล้วลายเซ็นถูกล้างและเริ่มลงนามใหม่หรือไม่ (ตรงกับ private.ncr_edit_after): รอข้อมูลเพิ่มเติม หรือมีลายเซ็นอยู่
-  const resetsSignoff = (ncr) => ncr?.status === "awaiting_info" || Boolean(ncr?.signoff_qa_at || ncr?.signoff_factory_at || ncr?.signoff_gm_at);
+  // แก้แล้วลายเซ็นถูกล้างและเริ่มลงนามใหม่หรือไม่ (ตรงกับ private.ncr_edit_after): มีลายเซ็นอยู่ (สถานะไม่เปลี่ยน คำขอข้อมูลที่ค้างยังเปิดอยู่)
+  const resetsSignoff = (ncr) => Boolean(ncr?.signoff_qa_at || ncr?.signoff_factory_at || ncr?.signoff_gm_at);
   // เปลี่ยนชุดแผนกที่รับผิดชอบหรือไม่ (เทียบเป็นชุด ไม่สนลำดับ)
   function departmentsChanged(ncr, selectedIds) {
     const current = new Set((ncr?.ncr_responsibilities ?? []).map((item) => item.department_id));
@@ -63,7 +65,7 @@
   function confirmMessage(section, ncr, { departmentIds = null } = {}) {
     const reopen = section === 2 && departmentIds !== null && reopensResponse(ncr, departmentIds);
     const notes = [];
-    if (reopen) notes.push("เปลี่ยนแผนกที่รับผิดชอบหลังแผนกตอบแล้ว คำตอบของแผนก (ส่วนที่ 3) และผลการติดตาม (ส่วนที่ 4) จะถูกล้าง และส่งกลับให้แผนกตอบใหม่ภายใน 5 วัน");
+    if (reopen) notes.push("เปลี่ยนแผนกที่รับผิดชอบหลังแผนกตอบแล้ว คำตอบของแผนก (ส่วนที่ 3) จะถูกล้าง และส่งกลับให้แผนกตอบใหม่ภายใน 5 วัน");
     if (resetsSignoff(ncr)) notes.push("ลายเซ็นที่ลงนามไว้ทั้งหมดจะถูกล้าง และเริ่มลงนามใหม่ตั้งแต่ผู้จัดการแผนก QA");
     return notes.join(" · ");
   }
@@ -74,6 +76,8 @@
     if (isBlank(value)) return "—";
     const labels = ctx.labels ?? {};
     if (field === "source") return labels.source?.[value] ?? String(value);
+    // ประเภทข้อบกพร่องเก็บเป็น { code, name } (เทียบด้วยรหัส แสดงชื่อ)
+    if (field === "defect_type") return typeof value === "object" ? String(value.name ?? value.code ?? "—") : String(value);
     if (field === "dispositions") return [].concat(value).map((item) => labels.dispositions?.[item] ?? item).join(", ");
     if (field === "causes") return [].concat(value).map((item) => labels.causes?.[item] ?? item).join(", ");
     if (field === "departments") return [].concat(value).join(" + ");
@@ -118,7 +122,7 @@
 
   // ช่อง เดิม → ใหม่ แบบย่อ (ไม่แสดงเหตุผลซ้ำ เหตุผลอยู่ในหมายเหตุของแถวประวัติแล้ว) ทุกค่า escape ก่อนใส่ HTML
   function diffHtml(group, ctx = {}) {
-    const escape = ctx.escapeHtml ?? ((value) => String(value));
+    const escape = ctx.escapeHtml ?? ((value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;"));
     if (!group?.rows?.length) return "";
     const items = group.rows.map((row) => {
       const label = FIELD_LABELS.get(`${row.section}:${row.field}`) ?? row.field;
