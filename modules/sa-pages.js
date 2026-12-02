@@ -3,6 +3,9 @@
 // รอบ 2 (เจ้าของ 2026-11-25): ฝ่ายขายแก้ / ยกเลิกใบเองได้ทุกขั้น ฝ่ายวางแผนแค่รับทราบ · เริ่มงานแล้ว = แก้ตรง (แจ้ง "ฝ่ายขายแก้ใบ") / ยกเลิกกลางทาง (ฝ่ายวางแผนเลือกผลิตต่อหรือหยุด)
 // หน้า: งานของฉัน (ค่าตั้งต้น) · ออกใบสั่งผลิต ?tab=new · ใบของฝ่ายขาย ?tab=orders · ทะเบียนลูกค้า ?tab=customers · หน้าใบ ?order=<เลขใบ>
 // คำสั่งใช้ action ของ BOM ชุดเดียวกัน (createOrder updateOrderHeader addOrderItem updateOrderItem removeOrderItem sendOrderToPlanning cancelOrder) — สิทธิ์จริงตัดสินที่ action และฐานข้อมูล ปุ่มที่ซ่อนเป็นแค่ UX
+// เฟส 4 M1 ของแผนผลิต (กติกาเจ้าของ 2026-12-02): "วันเสร็จคาดการณ์" ต่อใบ = วันเสร็จของใบจากเครื่องคำนวณแผนผลิต (MNP_GANTT_PAGES.orderForecast) ในตารางใบและหน้าใบ
+//   กำหนดส่งคลัง (whDue) ยังเป็นวันที่สัญญา ไม่เก็บค่าใหม่ · ใบที่คาดว่าเสร็จหลังกำหนด = เครื่องหมายช้า (bom-job-late) ย้ายไปที่วันเสร็จคาดการณ์ (แสดงครั้งเดียว)
+//   ไม่มีค่าคาดการณ์ (ร่าง ยกเลิก ปิดแล้ว ฝ่ายขายยกเลิก หรือยังคำนวณไม่ได้) = "-" และเครื่องหมายช้าอยู่ที่กำหนดส่งคลังเหมือนเดิม
 // ไฟล์นี้ยังมี planningCards: การ์ด "ใบใหม่จากฝ่ายขาย" และ "แจ้งจากฝ่ายขาย" ที่ฝ่ายวางแผนเห็นบนหน้าแรกและหน้าใบสั่งผลิตของ #/pp (ตัดสินด้วย decideOrderRequest)
 (function registerSaPages(root) {
   const F = root.MNP_FACTORY;
@@ -59,17 +62,31 @@
     ["sales_pending", "ยกเลิกแล้ว รอฝ่ายวางแผนตัดสิน"], ["sales_continue", "ยกเลิกแล้ว ผลิตต่อจนจบ"], ["completed", "เสร็จสิ้น"], ["cancelled", "ยกเลิก"]]);
 
   const dueLate = (ctx, order) => !["completed", "cancelled"].includes(order.status) && !ctx.helpers.salesCancelled(order) && Number(order.whDue) < ctx.now;
+  // วันเสร็จคาดการณ์: Map(order.id → { finish, late, daysLate }) ครั้งเดียวต่อการวาด · ไม่มีไฟล์แผนผลิต / คำนวณไม่ได้ = null
+  const forecastOf = (ctx) => { try { return root.MNP_GANTT_PAGES?.orderForecast?.(ctx) ?? null; } catch { return null; } };
+  const forecastFor = (ctx, forecast, order) => {
+    if (!forecast || ["draft", "completed", "cancelled"].includes(order.status) || ctx.helpers.salesCancelled(order)) return null;
+    const row = forecast.get(order.id);
+    return row && Number.isFinite(row.finish) ? row : null;
+  };
+  const lateText = (row) => `ช้ากว่ากำหนดส่งคลัง ${Math.max(1, Math.round(Number(row.daysLate) || 0))} วัน`;
+  // วันที่คาดการณ์ (เครื่องหมายช้า + คำอธิบายสำหรับโปรแกรมอ่านหน้าจอและ title · ไม่เป็นข้อความถาวรซ้ำกับวันที่)
+  const forecastHtml = (ctx, row) => (row
+    ? `<span${row.late ? ` class="bom-job-late" title="${attr(lateText(row))}"` : ""}>${esc(ctx.rules.fmtDate(row.finish))}</span>${row.late ? `<span class="sr-only"> ${esc(lateText(row))}</span>` : ""}`
+    : "-");
 
   // ---------- ตารางใบ ----------
   function orderRows(ctx, orders, { send = false } = {}) {
     const { ui, rules } = ctx;
+    const forecast = forecastOf(ctx);
     return orders.map((order) => {
       const href = saUrl({ order: order.id });
       const action = send && ctx.helpers.canSell(ctx.user) ? ui.button("ส่งให้ฝ่ายวางแผน", { action: "sendOrderToPlanning", args: { orderId: order.id }, className: "small", confirmText: sendConfirm(ctx, order), ariaLabel: `ส่งใบ ${order.id} ให้ฝ่ายวางแผน` }) : "";
-      return `<tr class="row-link"><td>${ui.link(order.id, href, "rf-mono row-link-main")}<div class="small muted">${esc(order.customer)}</div></td><td class="small">${esc(itemsText(ctx, order).slice(0, 80))}</td><td class="nowrap${dueLate(ctx, order) ? " bom-job-late" : ""}">${esc(rules.fmtDate(order.whDue))}</td><td>${statusBadge(ctx, order)}</td><td class="small muted">${esc(order.createdBy ?? "")}</td>${send !== null ? `<td class="nowrap">${action}</td>` : ""}</tr>`;
+      const expected = forecastFor(ctx, forecast, order);
+      return `<tr class="row-link"><td>${ui.link(order.id, href, "rf-mono row-link-main")}<div class="small muted">${esc(order.customer)}</div></td><td class="small">${esc(itemsText(ctx, order).slice(0, 80))}</td><td class="nowrap${!expected && dueLate(ctx, order) ? " bom-job-late" : ""}">${esc(rules.fmtDate(order.whDue))}</td><td class="nowrap">${forecastHtml(ctx, expected)}</td><td>${statusBadge(ctx, order)}</td><td class="small muted">${esc(order.createdBy ?? "")}</td>${send !== null ? `<td class="nowrap">${action}</td>` : ""}</tr>`;
     });
   }
-  const HEAD = ["เลข PI / ลูกค้า", "สินค้า", "กำหนดส่งคลัง", "สถานะ", "ผู้ออกใบ"];
+  const HEAD = ["เลข PI / ลูกค้า", "สินค้า", "กำหนดส่งคลัง", { label: "เสร็จคาดการณ์", title: "วันที่ใบนี้น่าจะเสร็จตามแผนผลิตตอนนี้ (คำนวณจากคิวและกำลังการผลิต ไม่ใช่วันที่สัญญา)" }, "สถานะ", "ผู้ออกใบ"];
   const sendConfirm = (_ctx, order) => `ส่งใบ ${order.id} ให้ฝ่ายวางแผน? ฝ่ายวางแผนจะคำนวณวัตถุดิบและปล่อยผลิต · หลังส่งแล้วยังแก้และยกเลิกใบได้ (ฝ่ายวางแผนได้รับแจ้ง)`;
 
   // ---------- งานของฉัน ----------
@@ -225,9 +242,13 @@
     // ยกเลิก: ฝ่ายขาย = ร่าง / ปล่อยแล้ว / กำลังผลิต (เริ่มงานแล้ว = ยกเลิกกลางทาง) · กลุ่มวางแผนยกเลิกร่างของฝ่ายขายที่หน้านี้ (หลังปล่อยยกเลิกที่หน้าใบของฝ่ายวางแผน)
     if (seller && helpers.salesOnly(user) && ["draft", "released", "in_progress"].includes(order.status) && !salesCancelled && !state.rfPending) buttons.push(ui.openButton("ยกเลิกใบ", "saCancel", { orderId: order.id }));
     else if (!helpers.salesOnly(user) && helpers.canOrder(user) && order.status === "draft" && !state.fgLock.blocked) buttons.push(ui.openButton("ยกเลิกใบ", "orderCancel", { orderId: order.id }));
+    // วันเสร็จคาดการณ์ (ใบที่ปล่อยผลิต / กำลังผลิต) · ใบอื่นไม่มีแถวนี้
+    const scheduled = ["released", "in_progress"].includes(order.status) && !salesCancelled;
+    const expected = scheduled ? forecastFor(ctx, forecastOf(ctx), order) : null;
     const facts = ui.kv([
       ["ลูกค้า", esc(order.customer)], ["ประเทศ / ประเภท", `${esc(order.country)} ${shared().status(ctx, order.orderType)}`], ["ผู้ออกใบ", esc(order.createdBy ?? "")],
-      ["วันที่สั่งผลิต", esc(rules.fmtDate(order.orderedAt))], ["กำหนดส่งคลัง (WH)", `<span${dueLate(ctx, order) ? ' class="bom-job-late"' : ""}>${esc(rules.fmtDate(order.whDue))}</span>`],
+      ["วันที่สั่งผลิต", esc(rules.fmtDate(order.orderedAt))], ["กำหนดส่งคลัง (WH)", `<span${!expected && dueLate(ctx, order) ? ' class="bom-job-late"' : ""}>${esc(rules.fmtDate(order.whDue))}</span>`],
+      scheduled ? ["วันเสร็จคาดการณ์", forecastHtml(ctx, expected)] : null,
       ["ส่งให้ฝ่ายวางแผน", helpers.isSentOrder(order) ? esc(`${rules.fmtDateTime(order.sentAt)}${order.sentBy ? ` โดย ${order.sentBy}` : ""}`) : "ยังไม่ส่ง"],
       order.note ? ["หมายเหตุ", esc(order.note)] : null,
       // เหตุผลยกเลิกแสดงครั้งเดียว: ยกเลิกกลางทางมีผู้ยกเลิกและเวลา (ใบที่ฝ่ายวางแผนเลือกหยุดใช้เหตุผลเดียวกัน)

@@ -1013,3 +1013,56 @@ test("machine groups performance: 900 jobs over three groups and the unassigned 
   assert.ok(load.rows.every((row) => row.cells.length === 12));
   assert.ok(load.bottleneck !== null);
 });
+
+// ---------- เฟส 4 M1: วัตถุดิบไม่พอ ----------
+const shortStage = (id, extra = {}) => ({
+  id, jobId: id, orderId: "O", dept: "RB", itemCode: "X", name: id, kind: "RB", uom: "rod", synthetic: false, status: "queued", done: false, hold: false,
+  qtyPlanned: 10, qtyDone: 0, qtyReject: 0, actualStart: null, plannedStart: MON_8, ...extra,
+});
+
+test("materialShortages: the job that starts earlier gets the stock first, dates are never moved", () => {
+  const result = { stages: [shortStage("B", { plannedStart: MON_8 + 3600000 }), shortStage("A", { plannedStart: MON_8 })] };
+  const before = JSON.stringify(result);
+  const marks = P.materialShortages(result, [{
+    kind: "chemical", onHand: [{ code: "M1", qty: 5 }],
+    needs: [{ jobId: "B", code: "M1", name: "สาร 1", uom: "kg", qty: 4 }, { jobId: "A", code: "M1", name: "สาร 1", uom: "kg", qty: 3 }],
+  }]);
+  assert.deepEqual(Object.keys(marks), ["B"], "A starts first and is fully covered");
+  assert.deepEqual(marks.B, [{ kind: "chemical", code: "M1", name: "สาร 1", uom: "kg", need: 4, available: 2, short: 2 }]);
+  assert.equal(JSON.stringify(result), before, "the schedule is not changed");
+});
+
+test("materialShortages: a started job takes its remaining need first and is never marked; issued stock is not counted again", () => {
+  // งาน ST ที่เบิกไปแล้ว 6 จาก 10: เหลือ 4 · สต็อก 5 (หลังเบิก) → งานที่ยังไม่เริ่มได้ 1
+  const started = shortStage("S1", { dept: "ST", kind: "PURCHASED", itemCode: "P1", uom: "pcs", status: "in_progress", qtyDone: 6, plannedStart: MON_8 + 7200000 });
+  const waiting = shortStage("S2", { dept: "ST", kind: "PURCHASED", itemCode: "P1", uom: "pcs", qtyPlanned: 3, plannedStart: MON_8 });
+  const result = { stages: [started, waiting] };
+  assert.deepEqual(P.partNeeds(result).map((need) => [need.jobId, need.qty]), [["S1", 4], ["S2", 3]]);
+  const marks = P.materialShortages(result, [{ kind: "part", onHand: [{ code: "P1", qty: 5 }], needs: P.partNeeds(result) }]);
+  assert.deepEqual(Object.keys(marks), ["S2"]);
+  assert.deepEqual(marks.S2[0], { kind: "part", code: "P1", name: "S2", uom: "pcs", need: 3, available: 1, short: 2 });
+  // งานที่เสร็จแล้วไม่ต้องการอีก
+  assert.deepEqual(P.partNeeds({ stages: [{ ...started, done: true }] }), []);
+});
+
+test("materialShortages: no stock data gives no mark; a code missing from a loaded list counts as zero", () => {
+  const result = { stages: [shortStage("A")] };
+  const needs = [{ jobId: "A", code: "M9", name: "สาร 9", uom: "kg", qty: 1 }];
+  assert.deepEqual(P.materialShortages(result, [{ kind: "chemical", onHand: null, needs }]), {});
+  assert.deepEqual(P.materialShortages(result, [{ kind: "chemical", onHand: [], needs }]), {});
+  assert.deepEqual(P.materialShortages(result, null), {});
+  assert.deepEqual(P.materialShortages(result, [{ kind: "chemical", onHand: [{ code: "M1", qty: 50 }], needs }]).A,
+    [{ kind: "chemical", code: "M9", name: "สาร 9", uom: "kg", need: 1, available: 0, short: 1 }]);
+});
+
+test("materialShortages: needs without a job in the schedule (an unlinked WO) are served first; held and synthetic stages are not marked", () => {
+  const result = { stages: [shortStage("A"), shortStage("H", { status: "hold", hold: true, plannedStart: MON_8 - 3600000 })] };
+  const marks = P.materialShortages(result, [{
+    kind: "chemical", onHand: [{ code: "M1", qty: 10 }, { code: "M1", qty: 2 }],
+    needs: [{ jobId: null, code: "M1", qty: 9 }, { jobId: "H", code: "M1", qty: 1 }, { jobId: "A", code: "M1", qty: 1.5 }, { jobId: "A", code: "M1", qty: 1 }],
+  }]);
+  assert.deepEqual(Object.keys(marks), ["A"]);
+  assert.deepEqual(marks.A[0], { kind: "chemical", code: "M1", name: "", uom: "", need: 2.5, available: 2, short: 0.5 });
+  const enough = P.materialShortages(result, [{ kind: "chemical", onHand: [{ code: "M1", qty: 100 }], needs: [{ jobId: "A", code: "M1", qty: 3 }] }]);
+  assert.deepEqual(enough, {});
+});

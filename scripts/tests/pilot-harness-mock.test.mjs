@@ -994,10 +994,25 @@ test("gantt phase 3: capacity read / save and the job machine group follow the c
     const ppJob = (args) => rpc("app_gantt_save", { p_dept: "GR", p_expected_version: ppPlan.versions.GR, p_order: ppPlan.queues.GR, p_job_id: free, p_patch: null, p_reason: "ฝ่ายวางแผนปรับแผน", ...args });
     assert.equal((await ppJob({ p_patch: { machineGroup: null } })).error?.message, "BOM_FORBIDDEN", "the planner cannot send machineGroup, even unchanged");
     assert.equal((await ppJob({ p_patch: { locked: true } })).error, null, "but still locks a queue position");
-    // ผู้จัดการทั่วไป: จัดคิวได้ ไม่แก้เรื่องเครื่องจักร
+    // ผู้จัดการทั่วไป (เฟส 4 M1 · 20270127010000): จัดคิวได้ และแก้เรื่องเครื่องจักรได้ทุกแผนก
     await as("persona-gm");
-    assert.deepEqual((await rpc("app_gantt_capacity")).data.rights, { pp: true, all: false, depts: [] });
-    assert.equal(await code("group", { dept: "PT", name: "ฉีดแกน", units: 2 }), "BOM_FORBIDDEN");
+    assert.deepEqual((await rpc("app_gantt_capacity")).data.rights, { pp: true, all: true, depts: ["RB", "GR", "PT", "BG", "PK"] });
+    assert.deepEqual((await rpc("app_gantt_plan")).data.rights.machineDepts, ["RB", "GR", "PT", "BG", "PK"]);
+    assert.equal((await save("group", { dept: "PT", name: "ฉีดแกนสำรอง", units: 1 })).error, null, "the general manager creates a group");
+    assert.equal((await save("overtime", { groupId: auto, date: weekday, hours: 2.5 })).error, null, "and changes overtime");
+    // ฝ่ายขาย (เฟส 4 M1): อ่านแผน / กำลังการผลิต / นาทีต่อ kg ได้ (วันเสร็จคาดการณ์) แต่ไม่เห็นประวัติ เหตุผลของ OT เครื่อง หรือสิทธิ์ · บันทึกไม่ได้
+    await as("persona-sa");
+    const saPlan = (await rpc("app_gantt_plan")).data;
+    assert.deepEqual(saPlan.rights, { pp: false, depts: [], machineDepts: [] });
+    assert.deepEqual(saPlan.changes, [], "no history for sales");
+    assert.ok(saPlan.queues.GR.length > 0 && saPlan.plans.length > 0, "but the queues and plans the estimate needs");
+    const saCap = (await rpc("app_gantt_capacity")).data;
+    assert.deepEqual(saCap.rights, { pp: false, all: false, depts: [] });
+    assert.deepEqual(saCap.machines, []);
+    assert.ok(saCap.groups.length > 0 && saCap.overtime.length > 0 && saCap.overtime.every((row) => !Object.hasOwn(row, "reason")), "overtime hours without the reason");
+    assert.equal((await rpc("app_gantt_rb_rates")).error, null);
+    assert.equal(await code("group", { dept: "PT", name: "ฝ่ายขายตั้ง", units: 1 }), "BOM_FORBIDDEN");
+    assert.equal((await rpc("app_gantt_save", { p_dept: "GR", p_expected_version: saPlan.versions.GR, p_order: saPlan.queues.GR, p_job_id: saPlan.queues.GR[0], p_patch: { urgent: true }, p_reason: "ฝ่ายขายเร่งงาน" })).error?.message, "BOM_FORBIDDEN");
     // ผู้จัดการโรงงาน / ผู้ช่วย: ทุกแผนก
     await as("persona-fm");
     assert.equal((await save("group", { dept: "PT", name: "ฉีดแกน", units: 2 })).error, null);
@@ -1061,6 +1076,46 @@ test("MDR start torque: the mock feed sends the first value of each test's curve
     const byId = Object.fromEntries(data.tests.map((row) => [row.machine_id, row.start_torque]));
     assert.deepEqual(byId, { 111: null, 112: 775.5, 113: 0 }, "no curve = null, a stored curve = its first value, 0 stays 0");
     assert.ok(data.tests.every((row) => "start_torque" in row && "t90_s" in row && "machine_id" in row), "the key is added next to the existing ones");
+  } finally {
+    for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
+  }
+});
+
+// แผนผลิต เฟส 4 M1: ชุดสาธิต ?ganttdemo=1 มีงานของซื้อและงาน RB ที่วัตถุดิบไม่พอ และใบของฝ่ายขายที่คาดว่าเสร็จหลังกำหนดส่งคลัง (ดูได้บน localhost)
+test("gantt phase 4 M1: ?ganttdemo=1 shows a bought part and an RB chemical that run short, and a sales order expected after its warehouse due date", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const keys = ["MNP_BOM_RULES", "MNP_BOM_ACTIONS", "MNP_BOM_SEED", "MNP_RUBBERFLOW_RULES", "MNP_RUBBERFLOW_ACTIONS", "MNP_RUBBERFLOW_SEED", "MNP_COST_RULES"];
+  const saved = Object.fromEntries(keys.map((key) => [key, globalThis[key]]));
+  try {
+    globalThis.MNP_BOM_RULES = require("../../modules/bom-rules.js");
+    globalThis.MNP_RUBBERFLOW_RULES = require("../../modules/rubberflow-rules.js");
+    globalThis.MNP_BOM_ACTIONS = require("../../modules/bom-actions.js");
+    globalThis.MNP_BOM_SEED = require("../../modules/bom-seed.js");
+    globalThis.MNP_RUBBERFLOW_ACTIONS = require("../../modules/rubberflow-actions.js");
+    globalThis.MNP_RUBBERFLOW_SEED = require("../../modules/rubberflow-seed.js");
+    globalThis.MNP_COST_RULES = require("../../modules/cost-rules.js");
+    const P = require("../../modules/production-schedule.js");
+    const G = require("../../modules/gantt-pages.js");
+    const R = globalThis.MNP_BOM_RULES;
+    const { client: sb } = createMockSupabase({ sandbox: true, ganttDemo: true, as: "persona-pp", now: () => NOW });
+    const rpc = async (name, args = {}) => (await sb.rpc(name, args)).data;
+    const master = await rpc("app_bom_master");
+    const rf = await rpc("app_rf_master");
+    const plan = await rpc("app_gantt_plan");
+    const input = G.engineInput({ data: master, rules: R, now: NOW, holidays: new Set(), plan: { plans: plan.plans, queues: plan.queues }, rbRates: await rpc("app_gantt_rb_rates"), capacity: await rpc("app_gantt_capacity") });
+    const result = P.buildSchedule(input);
+    const marks = P.materialShortages(result, G.shortageSources({ result, data: master, helpers: globalThis.MNP_BOM_ACTIONS.helpers, rf: { data: rf, remote: true }, rfRules: globalThis.MNP_RUBBERFLOW_RULES, now: NOW }));
+    const shortOf = (kind, dept) => Object.entries(marks).filter(([id, list]) => result.stages.find((stage) => stage.id === id)?.dept === dept && list.some((item) => item.kind === kind));
+    assert.ok(shortOf("part", "ST").some(([, list]) => list.some((item) => item.code === "P-BOX-01")), "P-BOX-01 runs short for a later bought-part job");
+    assert.ok(shortOf("chemical", "RB").some(([, list]) => list.some((item) => item.code === "TMTD")), "TMTD runs short for a later RB job");
+    for (const id of Object.keys(marks)) {
+      const stage = result.stages.find((item) => item.id === id);
+      assert.ok(stage.status === "queued" && stage.actualStart === null, `${id}: only jobs not started are marked`);
+    }
+    const sales = result.orders.find((order) => order.id === "DEMO-SA-03");
+    assert.ok(sales && sales.late === true && sales.daysLate > 0, "DEMO-SA-03 is expected after its warehouse due date");
+    assert.ok(master.orders.some((order) => order.id === "DEMO-SA-01"), "the sales demo orders are there");
   } finally {
     for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
   }

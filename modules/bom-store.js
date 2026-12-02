@@ -71,8 +71,11 @@
   });
   // หน้าโครงใหม่ทั้งสอง (สินค้า ข้อมูลตั้งต้น) เปิดได้ทุกบทบาท: แต่ละหน้าแสดงเฉพาะสิ่งที่บทบาทนั้นเห็นได้อยู่แล้ว
   // แผนผลิต (gantt · modules/gantt-pages.js) อ่านอย่างเดียวจากใบสั่งผลิตและงานที่ทุกบทบาทที่ใช้ BOM อ่านได้อยู่แล้ว จึงเปิดได้ทุกบทบาทเหมือนกัน (ไม่เปิดหน้าอื่นเพิ่ม)
+  //   ยกเว้นฝ่ายขาย (กติกาเจ้าของ 2026-12-02 · เฟส 4 M1): ฝ่ายขายเห็นวันเสร็จคาดการณ์ในหน้าใบของตัวเอง ไม่ได้หน้าแผนผลิต
   const HUB_PAGES = Object.freeze(["find", "setup", "gantt"]);
-  const canSee = (user, moduleId) => Boolean(user) && Boolean(ROLES[user.role]) && (HUB_PAGES.includes(moduleId) || ROLES[user.role].modules.includes(moduleId));
+  const NO_HUB_PAGES = Object.freeze({ sa: Object.freeze(["gantt"]) });
+  const canSee = (user, moduleId) => Boolean(user) && Boolean(ROLES[user.role]) && !(Object.hasOwn(NO_HUB_PAGES, user.role) && NO_HUB_PAGES[user.role].includes(moduleId))
+    && (HUB_PAGES.includes(moduleId) || ROLES[user.role].modules.includes(moduleId));
   // หน้าแรก: ผู้ที่ดูแลข้อมูล (ผู้ดูแล ผู้จัดการ ฝ่ายวางแผน ผู้ดูอย่างเดียว) เริ่มที่สินค้า · แผนกอื่นเริ่มที่ใบสั่งผลิต (งานของแต่ละแผนกอยู่ที่โมดูลของแผนกนั้น ไม่อยู่ใน BOM แล้ว)
   const homeOf = (user) => (user && ROLES[user.role] ? (["admin", "manager", "planner", "viewer"].includes(user.role) ? "find" : "orders") : "dashboard");
   // งานของแต่ละแผนกอยู่ที่โมดูลของแผนกนั้น (โมดูลรายแผนกของกลุ่มโรงงาน · RB = RubberFlow) · แผนกที่ไม่มีโมดูล (เช่น MT PP) = null

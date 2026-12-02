@@ -233,11 +233,15 @@ select throws_ok($$ select public.app_gantt_plan() $$, 'BOM_TEST_MODE_ONLY', 'an
 select throws_ok($$ select public.app_gantt_save('GR', 0, '{}'::text[], null, null, 'นอกโหมดทดสอบ') $$, 'BOM_TEST_MODE_ONLY', 'nor save');
 
 -- 4. ใครอ่าน / ใครแก้ (โหมดทดสอบ) ---------------------------------------------------------------------
--- 4.1 ฝ่ายขาย: ไม่ใช่ผู้อ่าน BOM
+-- 4.1 ฝ่ายขาย: ไม่ใช่ผู้อ่าน BOM แต่อ่านแผนได้เพื่อดูวันเสร็จคาดการณ์ (เฟส 4 M1 · 20270127010000) · ไม่เห็นประวัติ ไม่มีสิทธิ์แก้
 select public.app_sandbox_enter(current_setting('test.p_sbx_sa_staff')::uuid);
-select throws_ok($$ select public.app_gantt_plan() $$, 'BOM_FORBIDDEN', 'a non-reader (SA staff) cannot read the plan');
-select throws_ok($$ select public.app_gantt_rb_rates() $$, 'BOM_FORBIDDEN', 'nor the RB rates');
-select throws_ok($$ select public.app_gantt_save('GR', 0, array['GJ-1', 'GJ-2', 'GJ-3'], null, null, 'ฝ่ายขายจัดคิว') $$, 'BOM_FORBIDDEN', 'nor save');
+select is(public.app_gantt_plan(),
+  '{"versions":{"RB":0,"GR":0,"PT":0,"BG":0,"PK":0},
+    "queues":{"RB":["RJ-1","RJ-2"],"GR":["GJ-1","GJ-2","GJ-3"],"PT":["PJ-1"],"BG":[],"PK":["KJ-1","KJ-5","KJ-7","KJ-3","KJ-2","KJ-4","KJ-6"]},
+    "plans":[],"changes":[],"rights":{"pp":false,"depts":[],"machineDepts":[]}}'::jsonb,
+  'SA staff read the plan (queues for the estimated finish) with no history and no right to edit');
+select is(public.app_gantt_rb_rates(), current_setting('test.rates')::jsonb, 'and the RB minutes per kg (no recipe, weight or price)');
+select throws_ok($$ select public.app_gantt_save('GR', 0, array['GJ-1', 'GJ-2', 'GJ-3'], null, null, 'ฝ่ายขายจัดคิว') $$, 'BOM_FORBIDDEN', 'but SA staff cannot save');
 
 -- 4.2 พนักงาน GR: อ่านได้ แก้ไม่ได้
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);

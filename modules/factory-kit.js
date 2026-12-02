@@ -517,8 +517,9 @@
     return true;
   }
 
-  // แผนผลิต (Gantt เฟส 1 · modules/gantt-pages.js): รายการสุดท้ายของเมนูข้างทุกโมดูลแผนก (?tab=gantt) · แสดงอ่านอย่างเดียวผ่านประตูเดียวกับหน้าอื่นของโมดูล (renderLanding)
-  // dept = ตัวกรองแผนกตั้งต้นของแผนผัง (ฝ่ายขายไม่มีช่วงผลิตของตัวเอง จึงเปิดทุกแผนก) · โมดูลที่ไม่มีไฟล์แผนผัง (เทสต์ที่ไม่โหลด) ได้ข้อความว่าหน้ายังไม่พร้อม
+  // แผนผลิต (Gantt เฟส 1 · modules/gantt-pages.js): รายการสุดท้ายของเมนูข้างทุกโมดูลแผนก ยกเว้นฝ่ายขาย (?tab=gantt) · แสดงอ่านอย่างเดียวผ่านประตูเดียวกับหน้าอื่นของโมดูล (renderLanding)
+  // dept = ตัวกรองแผนกตั้งต้นของแผนผัง · โมดูลที่ไม่มีไฟล์แผนผัง (เทสต์ที่ไม่โหลด) ได้ข้อความว่าหน้ายังไม่พร้อม
+  // def.gantt === false = โมดูลนี้ไม่มีเมนูแผนผลิต และ ?tab=gantt เปิดหน้าแรกแทน (ฝ่ายขาย · เฟส 4 M1: ฝ่ายขายเห็นวันเสร็จคาดการณ์ในหน้าใบของตัวเองแทน)
   const GANTT_ITEM = Object.freeze({ id: "gantt", label: "แผนผลิต", icon: "calendar", params: Object.freeze({ tab: "gantt" }) });
   function ganttLanding(ctx, dept) {
     const pages = root.MNP_GANTT_PAGES;
@@ -527,21 +528,22 @@
     return { html: `${viewHead(ctx)}${built.html}`, bind: built.bind };
   }
 
-  // def = { code, dept, route, label, icon, palette, landing(ctx), pages?, guest? }
+  // def = { code, dept, route, label, icon, palette, landing(ctx), pages?, guest?, gantt? }
   // code เช่น "FACTORY_SR" (ไม่ชนโมดูลอื่น) · dept = รหัสแผนกใน rules.PROCESS_FLOW · route = path ของหน้าแรก (#/sr) · icon = ชื่อไอคอนใน MNP_UI_ICONS
   // keep = ชื่อพารามิเตอร์ตัวกรองของโมดูลที่ ctx.pageUrl พาไปด้วย · menu[].owns = พารามิเตอร์ที่ทำให้หน้าเป็นของรายการเมนูนั้น
   // landing(ctx) คืน { html, bind?, actions? } (actions: true = ผูกคำสั่งและ dialog ของ BOM ให้การ์ดสั่งงานได้) · ctx = ctx ของ BOM (data, rules, ui, helpers, url, user, q, params, runAction, openDialog) + pageUrl ของหน้านี้ + factory (def) · pages = หน้าเพิ่มเติมของแผนก { path: (params) => … } ผ่านประตูเดียวกัน
   function registerDeptModule(def) {
     const { code, dept, route, label, icon, palette, landing, pages = {}, flowNo, keep = [] } = def;
     // เมนูข้างของโมดูล: def.menu หรือของ landing (productionLanding) ไม่มี = "งานของฉัน" อันเดียว
-    const menu = Object.freeze([...(def.menu ?? landing?.menu ?? WORK_MENU), GANTT_ITEM]);
+    const gantt = def.gantt !== false;
+    const menu = Object.freeze([...(def.menu ?? landing?.menu ?? WORK_MENU), ...(gantt ? [GANTT_ITEM] : [])]);
     if (!code || !dept || !route || !label || typeof landing !== "function") throw new Error("registerDeptModule: code, dept, route, label และ landing จำเป็น");
     const modules = (root.MNP_REQUEST_MODULES ??= {});
     if (modules[code]) throw new Error(`registerDeptModule: โมดูล ${code} ลงทะเบียนแล้ว`);
     const flow = flowNo ?? root.MNP_BOM_RULES?.PROCESS_FLOW?.find((entry) => entry.dept === dept)?.no;
     // guest(employee) = โหมดผู้เข้าชมของแผนกอื่น (ไม่อยู่ในเมนู เข้าทางลิงก์) · ไม่ให้ = เฉพาะผู้ที่เปิดโมดูลได้
     const factory = Object.freeze({ code, dept, route, label, icon, palette, menu, keep: Object.freeze([...keep]), guest: typeof def.guest === "function" ? def.guest : null });
-    const page = (ctx) => (ctx.view?.id === GANTT_ITEM.id ? ganttLanding(ctx, dept) : landing(ctx));
+    const page = (ctx) => (gantt && ctx.view?.id === GANTT_ITEM.id ? ganttLanding(ctx, dept) : landing(ctx));
     const guarded = (page) => (params) => (!mayOpen(factory, state.employee) ? renderNotFound() : page(params));
     ROUTES.add(route);
     const extra = Object.fromEntries(Object.entries(pages).map(([path, page]) => { ROUTES.add(path); return [path, guarded(page)]; }));
