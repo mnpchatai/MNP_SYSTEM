@@ -47,8 +47,10 @@
   const isReviewer = (employee) => Boolean(employee) && REVIEWER_ROLES.includes(employee?.role?.code ?? "") && !window.MNP_LAB_ONLY?.isLabOnly?.(employee);
 
   // ทุกครั้งที่วาดหน้าใหม่เลข version เพิ่ม: คำตอบของ RPC ที่กลับมาหลังผู้ใช้เปลี่ยนหน้าหรือเปลี่ยนคน ไม่ถูกวาดทับ
+  // pageHash = location.hash ตอนเริ่มวาดหน้า: ผู้ใช้ไปหน้าของโมดูลอื่นระหว่างรอ (version ไม่เปลี่ยน) ก็ไม่วาดทับ
   let version = 0;
-  const stale = (ticket, who) => ticket !== version || (employeeOf()?.id ?? null) !== who;
+  let pageHash = "";
+  const stale = (ticket, who) => ticket !== version || location.hash !== pageHash || (employeeOf()?.id ?? null) !== who;
 
   async function rpc(name, args) {
     if (typeof sb === "undefined" || typeof sb?.rpc !== "function") throw new Error("AUTH_REQUIRED");
@@ -280,6 +282,7 @@
   function renderTraining(params) {
     forgetOtherUser();
     const ticket = ++version;
+    pageHash = location.hash;
     const route = pages.readRoute(params);
     if (!route) return renderNotFound();
     if (!route.topic) return paint(pages.chooserPage(), TITLE);

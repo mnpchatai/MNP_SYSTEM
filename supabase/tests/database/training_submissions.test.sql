@@ -61,8 +61,8 @@ insert into public.employees (id, employee_no, first_name, last_name, email, job
 select v.id::uuid, v.no, v.first_name, 'ทดสอบอบรม', v.email, v.title, (select id from public.departments where code = v.dept),
        (select id from public.roles where code = v.role), v.auth::uuid, v.active
 from (values
-  ('7a000000-0000-0000-0000-000000000101', 'TR-RB', 'พนักงานอาร์บี', 'tr-rb@test.local', 'พนักงาน', 'RB', 'employee', '7a000000-0000-0000-0000-000000000001', true),
-  ('7a000000-0000-0000-0000-000000000102', 'TR-GR', 'พนักงานจีอาร์', 'tr-gr@test.local', 'พนักงาน', 'GR', 'employee', '7a000000-0000-0000-0000-000000000002', true),
+  ('7a000000-0000-0000-0000-000000000101', 'TR-RB', 'พนักงานอาร์บี', 'tr-rb@test.local', 'พนักงาน', 'RB', 'staff', '7a000000-0000-0000-0000-000000000001', true),
+  ('7a000000-0000-0000-0000-000000000102', 'TR-GR', 'พนักงานจีอาร์', 'tr-gr@test.local', 'พนักงาน', 'GR', 'staff', '7a000000-0000-0000-0000-000000000002', true),
   ('7a000000-0000-0000-0000-000000000103', 'TR-FM', 'ผจก.โรงงาน', 'tr-fm@test.local', 'ผู้จัดการโรงงาน', 'FT', 'factory_manager', '7a000000-0000-0000-0000-000000000003', true),
   ('7a000000-0000-0000-0000-000000000104', 'TR-AFM', 'ผู้ช่วยโรงงาน', 'tr-afm@test.local', 'ผู้ช่วยผู้จัดการโรงงาน', 'FT', 'assistant_factory_manager', '7a000000-0000-0000-0000-000000000004', true),
   ('7a000000-0000-0000-0000-000000000105', 'TR-GM', 'ผจก.ทั่วไป', 'tr-gm@test.local', 'ผู้จัดการทั่วไป', 'FT', 'general_manager', '7a000000-0000-0000-0000-000000000005', true),

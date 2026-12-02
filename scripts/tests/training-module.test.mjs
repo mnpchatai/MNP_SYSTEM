@@ -168,6 +168,20 @@ test("pages escape what the trainee and the reviewer typed", () => {
   assert.ok(!detail.includes(hostile) && detail.includes(escaped));
 });
 
+test("the lesson page every trainee sees gives away no answer of a practice case", () => {
+  const lesson = pages.ncrTopicPage({ mine: new Map(), dept: "RB" });
+  for (const item of content.CASES) {
+    for (const part of [item.model.root_cause, item.model.correction, item.model.prevention, ...item.model.whys]) {
+      assert.ok(!lesson.includes(part), `${item.id}: ${part}`);
+    }
+    for (const lessonText of [content.FIVE_WHY_EXAMPLE.rootCause, ...content.EXAMPLES.map((row) => row.strong)]) {
+      for (const part of [item.model.root_cause, item.model.correction, item.model.prevention]) {
+        assert.ok(content.overlap(lessonText, part) < 0.5, `${item.id} is too close to the lesson: ${lessonText}`);
+      }
+    }
+  }
+});
+
 test("trainees never see the model answer, the 5-Why of the case or the checklist; they see what they sent and the comments", () => {
   for (const item of content.CASES) {
     const page = pages.casePage(item, { mine: [] });
@@ -295,13 +309,25 @@ function openTraining({ employee = { id: "e1", department: { code: "GR" }, role:
   const window = { MNP_TRAINING_NCR: content, MNP_TRAINING_PAGES: pages, MNP_UI_ICONS: { icon: () => "" }, MNP_LAB_ONLY: require("../../modules/lab-only-access.js") };
   const sb = { rpc: async (name, args) => { calls.push([name, args]); return name in answers ? { data: answers[name], error: null } : { data: null, error: { message: "NOT_AUTHORIZED" } }; } };
   const context = {
-    window, document: { querySelector: () => null }, console, app, state: { employee }, sb,
+    window, document: { querySelector: () => null }, console, app, state: { employee }, sb, location: { hash: "#/training" },
     shell: (html) => html, bindShell: () => {}, renderNotFound: () => { app.innerHTML = "not-found"; }, showToast: () => {}, friendlyError: (error) => String(error?.message ?? error),
   };
   vm.runInNewContext(read("modules/module-training.js"), context);
   const page = window.MNP_REQUEST_MODULES.TRAINING.pages.training;
-  return { app, calls, page, run: async (q = query) => { await page(new URLSearchParams(q)); return app.innerHTML; } };
+  return { app, calls, page, location: context.location, run: async (q = query) => { await page(new URLSearchParams(q)); return app.innerHTML; } };
 }
+
+test("an answer that arrives after the user left for another module does not paint over that page", async () => {
+  const rows = [{ id: "7a1d0000-0000-4000-8000-000000000001", case_id: "rb-diameter", created_at: "2026-12-02T03:00:00Z", employee_id: "p1", employee_name: "หนึ่ง", employee_no: "E1", department_code: "RB", department_name: "RB", comment_count: 0 }];
+  const view = openTraining({ employee: { id: "r1", role: { code: "factory_manager" } }, answers: { app_training_review_list: rows } });
+  view.location.hash = "#/training?topic=ncr&view=review";
+  const pending = view.page(new URLSearchParams("topic=ncr&view=review"));
+  view.location.hash = "#/ncr";
+  view.app.innerHTML = "ncr-page";
+  await pending;
+  assert.equal(view.app.innerHTML, "ncr-page");
+  assert.ok((await view.run("topic=ncr&view=review")).includes("หนึ่ง (E1)"), "the same page still paints when the user stays");
+});
 
 test("the case list opens on the employee's own department, or RB for other departments", async () => {
   const tab = async (department, query = "topic=ncr") => {
