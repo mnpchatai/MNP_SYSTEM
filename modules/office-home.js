@@ -191,6 +191,11 @@
     }
   }
 
+  // จานสีของแถวงานสำนักงานบนหน้าแรก (ค่า data-module ใน styles.css เดียวกับการ์ดของโมดูลนั้น): ใบสั่งงาน = น้ำเงิน · ใบแจ้งซ่อม = ส้ม · ใบขอสิทธิ์ = ม่วง
+  // ไม่ใช้ requestPalette ของ app.js เพราะรหัสโมดูลสำนักงานไม่อยู่ในตารางนั้น (ตกกลับเป็นน้ำเงินของ "it" ทุกแถว) · รหัสที่ไม่รู้จัก = null ให้ผู้เรียกใช้ค่าเดิมของตัวเอง
+  const OFFICE_PALETTES = Object.freeze({ IT_WORK_ORDER: "itwo", IT_COMPUTER_REPAIR: "itrp", IT_ACCESS_REQUEST: "itar" });
+  const paletteOf = (typeCode) => OFFICE_PALETTES[typeCode] ?? null;
+
   // งานของคิว "ต้องจัดการ" ในรูปเดียวกับแถว NCR ของ homeQueueItems (kind "office" = ลิงก์ไปหน้าของใบอย่างเดียว ไม่มีแถบตัดสินใจ/คีย์ลัด A/R)
   function queueItem(task) {
     return {
@@ -202,6 +207,7 @@
       meta: task.meta ?? "",
       request: { request_no: task.docNo, title: task.title, request_type: { code: task.typeCode, name_th: task.typeName } },
       priority: task.urgent ? "urgent" : null,
+      palette: paletteOf(task.typeCode),
       createdAt: task.createdAt,
       // ค้างกี่วันนับเฉพาะวันทำงาน (ไม่รวมอาทิตย์/วันหยุดบริษัท) · app.js ใช้ค่านี้แทนการนับตามปฏิทิน
       // นับจากเวลาที่ใบมาถึงขั้นนี้ (stageSince) ไม่ใช่วันที่แจ้ง · ไม่มี/อ่านไม่ได้ = วันที่แจ้ง (createdAt)
@@ -213,8 +219,9 @@
   function mineRowHtml(row, deps) {
     const { escapeHtml, requestTypeIcon, requestPalette, progressTracker } = deps;
     const urgent = row.urgent ? '<span class="badge urgent-flag">ด่วน</span>' : "";
-    return `<li><a class="home-mine-row" href="${escapeHtml(row.href)}"><span class="home-mine-head"><span class="queue-item-icon" data-module="${escapeHtml(requestPalette(row.typeCode))}" title="${escapeHtml(row.typeName)}" aria-hidden="true">${requestTypeIcon(row.typeCode)}</span><span class="request-no">${escapeHtml(row.docNo)}</span>${urgent}</span><strong>${escapeHtml(row.title)}</strong>${progressTracker(row.progressStatus, false, { stages: row.stages, label: row.label })}</a></li>`;
+    const palette = paletteOf(row.typeCode) ?? requestPalette(row.typeCode);
+    return `<li><a class="home-mine-row" data-module="${escapeHtml(palette)}" href="${escapeHtml(row.href)}"><span class="home-mine-head"><span class="queue-item-icon" data-module="${escapeHtml(palette)}" title="${escapeHtml(row.typeName)}" aria-hidden="true">${requestTypeIcon(row.typeCode)}</span><span class="request-no">${escapeHtml(row.docNo)}</span>${urgent}</span><strong>${escapeHtml(row.title)}</strong>${progressTracker(row.progressStatus, false, { stages: row.stages, label: row.label })}</a></li>`;
   }
 
-  root.MNP_OFFICE_HOME_RULES = Object.freeze({ LOAD_TIMEOUT_MS, PROGRESS_STAGES, progressStatusOf, itTaskLabel, build, collect, queueItem, mineRowHtml, workingDaysWaited, preloadHolidays });
+  root.MNP_OFFICE_HOME_RULES = Object.freeze({ LOAD_TIMEOUT_MS, OFFICE_PALETTES, paletteOf, PROGRESS_STAGES, progressStatusOf, itTaskLabel, build, collect, queueItem, mineRowHtml, workingDaysWaited, preloadHolidays });
 })(typeof window !== "undefined" ? window : globalThis);
