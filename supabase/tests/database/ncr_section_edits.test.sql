@@ -11,7 +11,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(180);
+select plan(181);
 
 -- 1. โครงสร้าง ------------------------------------------------------------------
 select ok(
@@ -862,9 +862,15 @@ select ok(
 );
 select is(
   (select title from public.notifications where action_url = '/ncr/' || current_setting('test.ncr_b') and title like 'NCR ได้รับข้อมูลเพิ่มเติมแล้ว%'
-   and recipient_id = '7e100000-0000-0000-0000-000000000106'),
+   and recipient_id = '7e100000-0000-0000-0000-000000000108'),
   'NCR ได้รับข้อมูลเพิ่มเติมแล้ว รอลงนามต่อ',
-  'app_ncr_answer_info (unchanged) still notifies the step that asked (the factory manager), not the QA manager where signing restarts'
+  'app_ncr_answer_info notifies the QA manager where signing restarts (20270124010000; details in ncr_edit_followups.test.sql)'
+);
+select is(
+  (select title from public.notifications where action_url = '/ncr/' || current_setting('test.ncr_b') and title like 'NCR ได้รับข้อมูลเพิ่มเติมแล้ว%'
+   and recipient_id = '7e100000-0000-0000-0000-000000000106'),
+  'NCR ได้รับข้อมูลเพิ่มเติมแล้ว (ลายเซ็นถูกล้างจากการแก้ไข เริ่มลงนามใหม่ที่ ผจก.แผนก QA)',
+  'the factory manager who asked is told that the signatures were cleared and signing restarts at the QA manager'
 );
 set local role authenticated;
 select public.tst_act(6);
