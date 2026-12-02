@@ -2534,7 +2534,7 @@ function ncrHomeModule() {
 async function loadOfficeHome(employee) {
   const rules = window.MNP_OFFICE_HOME_RULES;
   // modules/office-home.js โหลดไม่ขึ้น (แคชเก่า/เครือข่าย): ข้ามงานสำนักงานเงียบ ๆ หน้าหลักและแผง "งานถัดไป" ของส่วนอื่นยังขึ้นตามปกติ
-  if (typeof rules?.collect !== "function") return { tasks: [], mine: [], failed: [] };
+  if (typeof rules?.collect !== "function") return { tasks: [], mine: [], track: [], failed: [] };
   // วันหยุดบริษัทโหลดขนานกับงาน (ไม่ throw, เกิน 1.5 วิ = นับเฉพาะวันอาทิตย์) ใช้นับ "ค้าง N วัน" ใน queueItem
   const [result] = await Promise.all([rules.collect(window.MNP_OFFICE_HOME, employee, { isAllowed: deptModuleAllowed }), rules.preloadHolidays?.(window.MNP_WORKING_TIME, sb)]);
   return result;
@@ -2604,6 +2604,11 @@ async function renderDashboard(params = new URLSearchParams()) {
     .concat(officeItems.mine.map((row) => ({ at: row.at, html: window.MNP_OFFICE_HOME_RULES?.mineRowHtml?.(row, { escapeHtml, requestTypeIcon, requestPalette, progressTracker }) ?? "" })))
     .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
     .slice(0, HOME_QUEUE_PAGE);
+  // งานที่กำลังติดตาม (เฉพาะผู้ดูแลงาน IT): ใบที่ยังไม่จบในมือ IT แต่ไม่ได้รอ IT แล้ว (รอผู้แจ้งตอบ/ยืนยัน/รออนุมัติ) พร้อมแถบขั้นตอน · ไม่มี = ไม่แสดงส่วนนี้
+  const trackRows = officeItems.track ?? [];
+  const trackHtml = trackRows.slice(0, HOME_QUEUE_PAGE)
+    .map((row) => window.MNP_OFFICE_HOME_RULES?.trackRowHtml?.(row, { escapeHtml, requestTypeIcon, requestPalette, waitingLabel: rules.waitingLabel, waitingTier: rules.waitingTier }) ?? "")
+    .join("");
   const showQueue = items.length > 0 || recent.length > 0 || hasApprovalDuty(employee);
   // ใบที่เปิดอยู่ต้องมองเห็นเสมอ แม้อยู่เกินหน้าแรก (เช่นเปิดจากลิงก์ในอีเมล)
   const selectedIndex = items.findIndex((item) => item.id === selectedId);
@@ -2631,10 +2636,16 @@ async function renderDashboard(params = new URLSearchParams()) {
       <div class="home-section-head"><h2 id="home-mine-title">ใบของฉันที่ยังไม่จบ${mine.length ? ` <span class="detail-section-count">${mine.length}</span>` : ""}</h2><a class="link-button" href="${escapeHtml(window.MNP_REQUEST_CENTER.overviewUrl())}">ดูคำร้องทั้งหมด</a></div>
       ${mine.length ? `<ul class="home-mine-list" role="list">${mine.map((row) => row.html).join("")}</ul>` : `<p class="muted home-empty">${uiIcon("inbox")}<span>ไม่มีใบที่คุณแจ้งค้างอยู่</span></p>`}
     </section>`;
-  const nothingAtAll = !showQueue && !mine.length;
+  const trackSection = trackHtml ? `
+    <section class="home-track" aria-labelledby="home-track-title">
+      <div class="home-section-head"><h2 id="home-track-title">งานที่กำลังติดตาม <span class="detail-section-count">${trackRows.length}</span></h2><span class="home-section-hint">ใบที่ IT ดูแลอยู่ และตอนนี้รอคนอื่น</span></div>
+      <ul class="home-track-list" role="list">${trackHtml}</ul>
+      ${trackRows.length > HOME_QUEUE_PAGE ? `<p class="muted home-track-more">แสดง ${HOME_QUEUE_PAGE} ใบแรก · ใบที่เหลือดูได้ที่หน้างาน IT ของแต่ละระบบ</p>` : ""}
+    </section>` : "";
+  const nothingAtAll = !showQueue && !mine.length && !trackSection;
   const content = `
     <div class="page-heading home-heading"><div><h1>งานของคุณวันนี้</h1><p>${formatDate(new Date(), false)}</p></div><a class="btn home-create${items.length ? "" : " is-wide"}" href="#/new"><span class="plus-icon" aria-hidden="true"></span> สร้างคำร้อง</a></div>
-    ${nothingAtAll ? emptyState("ยังไม่มีคำร้อง", { hint: "แจ้งซ่อม แจ้ง NCR หรือส่งคำร้องถึงฝ่ายบริหารได้จากปุ่มสร้างคำร้อง", action: { href: "#/new", label: "สร้างคำร้องแรก" } }) : items.length ? `${queueSection}${mineSection}` : `${mineSection}${queueSection}`}`;
+    ${nothingAtAll ? emptyState("ยังไม่มีคำร้อง", { hint: "แจ้งซ่อม แจ้ง NCR หรือส่งคำร้องถึงฝ่ายบริหารได้จากปุ่มสร้างคำร้อง", action: { href: "#/new", label: "สร้างคำร้องแรก" } }) : items.length || trackSection ? `${queueSection}${trackSection}${mineSection}` : `${mineSection}${queueSection}`}`;
   app.innerHTML = shell(content, "dashboard", "หน้าหลัก");
   bindShell();
   homeQueueState.ctx = { items, directory, employee };
