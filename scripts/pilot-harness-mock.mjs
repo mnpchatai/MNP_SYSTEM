@@ -5035,6 +5035,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     store.plans = next;
     store.changes = [...rows.reverse(), ...store.changes];
     store.versions[p_dept] = version + 1;
+    // เฟส 4 M3: แจ้งหัวหน้าแผนกเมื่อย้ายคิว / ตั้งหรือยกเลิกงานด่วน (trigger bom_plan_changes_alert)
+    ganttAlertOnChange(rows);
     ganttPersist();
     return { version: version + 1 };
   }
@@ -5126,6 +5128,190 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       ganttStore.baselines[first.id] = { ...old, start: iso(start), finish: iso(finish), savedAt: iso(startedAt - DAY) };
     }
     ganttPersist();
+  }
+
+  // ---- แผนผลิต เฟส 4 M3 (20270130010000): app_gantt_alerts_sync / app_gantt_alerts + แจ้งเตือนย้ายคิว / งานด่วนของ ganttSave ----
+  // ตรงกับฐานข้อมูล: ตรวจทั้งชุดก่อนเขียน (ลำดับ late → shortage → overload) · กุญแจใหม่ = แจ้งผู้รับ (เว้นแจ้งไปแล้วภายใน 12 ชม.) · ยังเป็นอยู่ = แก้เงียบ ๆ
+  //   หายไปจากชนิดที่ส่งมา = ล้าง (วัตถุดิบไม่พอ: เฉพาะแหล่งที่ส่งมา) · ใบเลยกำหนดที่แจ้งไปแล้วและยังเปิดอยู่ = แจ้ง "กลับมาทันกำหนด"
+  //   ผู้รับ: PP + ฝ่ายขาย (ใบเลยกำหนด) + หัวหน้า ST (วัตถุดิบไม่พอ) + หัวหน้าแผนกใน depts · ย้ายคิว / งานด่วน = หัวหน้าแผนกของงาน ยกเว้นผู้ที่กดเอง
+  //   รายการแจ้งเตือนของบัญชีทดสอบ (bom_plan_alerts) มีในโหมดทดสอบเท่านั้น · นอกโหมดทดสอบเก็บสถานะแต่ไม่ส่งอะไร (bom_real_open() = false) และ alerts = []
+  // สรุป 08:30 (pg_cron) ไม่มีในตัวจำลอง
+  const GANTT_ALERT_DEPTS = ["ST", "RB", "GR", "PT", "BG", "PK"];
+  const GANTT_ALERT_HOLD_MS = 12 * 3600000;
+  const GANTT_ALERT_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})$/;
+  const GANTT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const ganttAlertStore = () => {
+    const store = ganttLoad();
+    if (!store.alertStates || typeof store.alertStates !== "object" || Array.isArray(store.alertStates)) store.alertStates = {};
+    if (!Array.isArray(store.alerts)) store.alerts = [];
+    return store;
+  };
+  // private.gantt_alert_people: บัญชีทดสอบ (โหมดทดสอบ) · pp = แผนก PP · sa = แผนก SA · head = หัวหน้าแผนก p_dept
+  const ganttAlertPeople = (group, dept = null) => (sandbox ? personaRows() : []).filter((row) => {
+    const person = { role: row.role?.code ?? "", dept: String(row.department?.code ?? "").toUpperCase() };
+    return group === "pp" ? person.dept === "PP" : group === "sa" ? bomCanSell(person) : group === "head" ? ganttIsHead(person, dept) : false;
+  }).map((row) => row.id);
+  const ganttAlertRecipients = (state) => [...new Set([
+    ...ganttAlertPeople("pp"),
+    ...(state.kind === "late" ? ganttAlertPeople("sa") : []),
+    ...(state.kind === "shortage" ? ganttAlertPeople("head", "ST") : []),
+    ...state.depts.flatMap((dept) => ganttAlertPeople("head", dept)),
+  ])];
+  const ganttAlertDate = (ms) => { const [y, m, d] = costBangkokDay(ms).split("-"); return `${d}/${m}/${Number(y) + 543}`; };
+  // private.gantt_alert_message
+  function ganttAlertMessage(state, event) {
+    const master = bomLoad();
+    const depts = state.depts.join(", ");
+    if (event === "late" || event === "on_time") {
+      const order = master.orders.find((row) => row.id === state.subject);
+      const due = order && Number.isFinite(Number(order.whDue)) && order.whDue !== null ? ganttAlertDate(Number(order.whDue)) : "—";
+      if (event === "late") return [`ใบสั่งผลิต ${state.subject} จะเสร็จช้ากว่ากำหนดส่งคลัง`, `คาดว่าเสร็จช้ากว่ากำหนดส่งคลัง (${due}) ${state.detail.daysLate} วัน${depts ? ` · แผนกที่ทำให้ช้า: ${depts}` : ""}`];
+      return [`ใบสั่งผลิต ${state.subject} กลับมาทันกำหนดส่งคลัง`, `แผนล่าสุดคาดว่าเสร็จทันกำหนดส่งคลัง (${due})`];
+    }
+    if (event === "shortage") {
+      const [jobId] = state.subject.split("|");
+      const job = master.jobs.find((row) => row.id === jobId);
+      const start = Date.parse(state.detail.plannedStart);
+      return [`วัตถุดิบไม่พอสำหรับงาน ${jobId} (${job?.dept ?? depts})`,
+        `${state.source === "part" ? "ชิ้นส่วนซื้อ" : "สารเคมี"} ไม่พอ ${state.detail.codes} รายการ · ใบสั่งผลิต ${job?.orderId ?? "—"} · เริ่มตามแผน ${ganttAlertDate(start)} ${new Date(start + 7 * 3600000).toISOString().slice(11, 16)} น.`];
+    }
+    const group = ganttAlertStore().groups.find((row) => row.id === state.subject);
+    const [y, m, d] = state.detail.week.split("-");
+    return [`กลุ่มเครื่อง ${group?.name ?? "—"} (${group?.dept ?? depts}) ภาระเกินกำลัง`,
+      `ภาระสูงสุด ${state.detail.pct}% ในสัปดาห์ที่เริ่ม ${d}/${m}/${Number(y) + 543} · เกิน 100% ${state.detail.weeks} จาก 4 สัปดาห์ข้างหน้า`];
+  }
+  // private.gantt_alert_send (โหมดทดสอบเท่านั้น · นอกโหมดทดสอบ = 0)
+  function ganttAlertSend(recipients, kind, title, body, exclude = null) {
+    if (!sandbox) return 0;
+    const store = ganttAlertStore();
+    const text = String(title ?? "").trim().slice(0, 200);
+    if (!text) return 0;
+    let sent = 0;
+    for (const id of new Set(recipients)) {
+      if (!id || id === exclude) continue;
+      store.alerts.push({ at: stamp(), recipient: id, kind, title: text, body: String(body ?? "").trim().slice(0, 1500) || text });
+      sent += 1;
+    }
+    if (store.alerts.length > 2000) store.alerts = store.alerts.slice(-2000);
+    return sent;
+  }
+  // private.gantt_alert_feed: ของผู้เรียก ใหม่สุดก่อน 30 รายการ
+  const ganttAlertFeed = (actor) => (sandbox ? ganttAlertStore().alerts.filter((row) => row.recipient === actor.id).slice(-30).reverse()
+    .map((row) => ({ at: row.at, kind: row.kind, title: row.title, body: row.body })) : []);
+  const ganttAlertNumber = (value, min, max) => typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+  function ganttAlertsSync({ p_state }) {
+    const actor = requireActor("BOM_FORBIDDEN");
+    if (!bomCanRead(actor)) fail("BOM_FORBIDDEN");
+    const state = p_state;
+    if (!state || typeof state !== "object" || Array.isArray(state) || JSON.stringify(state).length > 1000000 || Object.keys(state).some((key) => !["late", "shortage", "overload"].includes(key))) fail("GANTT_INVALID");
+    const master = bomLoad();
+    const store = ganttAlertStore();
+    const at = now();
+    const kinds = [];
+    let sources = [];
+    const keys = new Set();
+    const rows = [];
+    const take = (key) => { if (keys.has(key)) fail("GANTT_INVALID"); keys.add(key); };
+    const open = (order) => order && ["released", "in_progress"].includes(order.status);
+    if (state.late !== undefined && state.late !== null) {
+      if (!Array.isArray(state.late) || state.late.length > 2000) fail("GANTT_INVALID");
+      kinds.push("late");
+      for (const item of state.late) {
+        if (!item || typeof item !== "object" || Array.isArray(item) || typeof item.order !== "string" || typeof item.daysLate !== "number") fail("GANTT_INVALID");
+        if (item.depts !== undefined && item.depts !== null && !Array.isArray(item.depts)) fail("GANTT_INVALID");
+        const subject = item.order.trim();
+        if (subject.length < 1 || subject.length > 40 || keys.has(`late|${subject}`) || !ganttAlertNumber(item.daysLate, 1, 3650)) fail("GANTT_INVALID");
+        const depts = item.depts ?? [];
+        if (depts.some((dept) => typeof dept !== "string") || depts.length > 6 || new Set(depts).size !== depts.length) fail("GANTT_INVALID");
+        const order = master.orders.find((row) => row.id === subject);
+        if (!open(order)) fail("GANTT_STALE");
+        const allowed = new Set(master.jobs.filter((job) => job.orderId === subject && job.status !== "cancelled" && GANTT_ALERT_DEPTS.includes(job.dept)).map((job) => job.dept));
+        if (depts.some((dept) => !allowed.has(dept))) fail("GANTT_INVALID");
+        take(`late|${subject}`);
+        rows.push({ kind: "late", subject, source: null, depts: [...depts], detail: { daysLate: item.daysLate } });
+      }
+    }
+    if (state.shortage !== undefined && state.shortage !== null) {
+      const part = state.shortage;
+      if (typeof part !== "object" || Array.isArray(part) || !Array.isArray(part.sources) || !Array.isArray(part.items) || part.items.length > 5000
+        || part.sources.length < 1 || part.sources.length > 2 || part.sources.some((source) => !["part", "chemical"].includes(source)) || new Set(part.sources).size !== part.sources.length) fail("GANTT_INVALID");
+      sources = [...part.sources];
+      kinds.push("shortage");
+      for (const item of part.items) {
+        if (!item || typeof item !== "object" || Array.isArray(item) || typeof item.job !== "string" || typeof item.source !== "string" || typeof item.plannedStart !== "string" || typeof item.codes !== "number") fail("GANTT_INVALID");
+        const subject = item.job.trim();
+        if (!sources.includes(item.source) || subject.length < 1 || subject.length > 40 || keys.has(`shortage|${subject}|${item.source}`)
+          || !ganttAlertNumber(item.codes, 1, 500) || !GANTT_ALERT_ISO.test(item.plannedStart)) fail("GANTT_INVALID");
+        const start = Date.parse(item.plannedStart);
+        if (!Number.isFinite(start) || start < at - 30 * DAY || start > at + 10 * DAY) fail("GANTT_INVALID");
+        const job = master.jobs.find((row) => row.id === subject);
+        if (!job || !open(master.orders.find((row) => row.id === job.orderId)) || job.status !== "queued") fail("GANTT_STALE");
+        if (!GANTT_ALERT_DEPTS.includes(job.dept)) fail("GANTT_INVALID");
+        take(`shortage|${subject}|${item.source}`);
+        rows.push({ kind: "shortage", subject: `${subject}|${item.source}`, source: item.source, depts: [job.dept], detail: { plannedStart: iso(start), codes: item.codes } });
+      }
+    }
+    if (state.overload !== undefined && state.overload !== null) {
+      if (!Array.isArray(state.overload) || state.overload.length > 500) fail("GANTT_INVALID");
+      kinds.push("overload");
+      const today = costBangkokDay(at);
+      const monday = Date.parse(`${today}T00:00:00Z`) - ((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7) * DAY;
+      for (const item of state.overload) {
+        if (!item || typeof item !== "object" || Array.isArray(item) || typeof item.week !== "string" || typeof item.pct !== "number" || typeof item.weeks !== "number") fail("GANTT_INVALID");
+        const id = typeof item.group === "string" && GANTT_UUID.test(item.group) ? item.group.toLowerCase() : null;
+        if (!id || keys.has(`overload|${id}`) || !/^\d{4}-\d{2}-\d{2}$/.test(item.week) || !(item.pct > 100 && item.pct <= 100000) || !ganttAlertNumber(item.weeks, 1, 4)) fail("GANTT_INVALID");
+        const week = Date.parse(`${item.week}T00:00:00Z`);
+        if (!Number.isFinite(week) || new Date(week).toISOString().slice(0, 10) !== item.week) fail("GANTT_INVALID");
+        if (new Date(week).getUTCDay() !== 1 || week < monday || week > monday + 21 * DAY) fail("GANTT_INVALID");
+        const group = store.groups.find((row) => String(row.id).toLowerCase() === id && row.active);
+        if (!group) fail("GANTT_STALE");
+        take(`overload|${id}`);
+        rows.push({ kind: "overload", subject: id, source: null, depts: [group.dept], detail: { week: item.week, pct: Math.round(item.pct * 10) / 10, weeks: item.weeks } });
+      }
+    }
+    // เขียน: สถานะต่อกุญแจ (ชนิด|ชื่อ)
+    let notified = 0;
+    let resolved = 0;
+    for (const row of rows) {
+      const key = `${row.kind}|${row.subject}`;
+      const old = store.alertStates[key];
+      if (old?.active) { store.alertStates[key] = { ...old, depts: row.depts, detail: row.detail }; continue; }
+      const notify = !old || !old.lastNotifiedAt || Date.parse(old.lastNotifiedAt) < at - GANTT_ALERT_HOLD_MS;
+      const next = { ...row, active: true, notified: notify, since: iso(at), lastNotifiedAt: notify ? iso(at) : old?.lastNotifiedAt ?? null };
+      store.alertStates[key] = next;
+      if (notify) { const [title, body] = ganttAlertMessage(next, next.kind); notified += ganttAlertSend(ganttAlertRecipients(next), next.kind, title, body); }
+    }
+    for (const key of Object.keys(store.alertStates).sort()) {
+      const old = store.alertStates[key];
+      if (!old.active || !kinds.includes(old.kind) || (old.kind === "shortage" && !sources.includes(old.source)) || keys.has(key)) continue;
+      store.alertStates[key] = { ...old, active: false, resolvedAt: iso(at) };
+      resolved += 1;
+      if (old.kind === "late" && old.notified && open(master.orders.find((order) => order.id === old.subject))) {
+        const [title, body] = ganttAlertMessage(old, "on_time");
+        notified += ganttAlertSend(ganttAlertRecipients(old), "on_time", title, body);
+      }
+    }
+    ganttPersist();
+    return clone({ notified, resolved, alerts: ganttAlertFeed(actor) });
+  }
+  // private.gantt_alert_on_change (หลัง app_gantt_save เขียนประวัติ): แถว order / urgent → หัวหน้าแผนกของงาน ยกเว้นผู้ที่กดเอง
+  function ganttAlertOnChange(rows) {
+    const clip = (text) => { const value = String(text ?? "").replace(/\s+/g, " ").trim(); return value.length > 120 ? `${value.slice(0, 119)}…` : value; };
+    for (const row of rows) {
+      if (row.field !== "order" && row.field !== "urgent") continue;
+      const who = String(row.by ?? "").trim() || "ผู้วางแผน";
+      let title;
+      let body;
+      if (row.field === "order") {
+        title = `มีการย้ายคิวงาน ${row.jobId} (${row.dept})`;
+        body = `${who} ย้ายจากลำดับที่ ${row.from ?? "—"} เป็นลำดับที่ ${row.to ?? "—"} ของงานที่รอทำ · ใบสั่งผลิต ${row.orderId || "—"}`;
+      } else {
+        title = `งาน ${row.jobId} (${row.dept}) ${row.to === "true" ? "ถูกตั้งเป็นงานด่วน" : "ถูกยกเลิกงานด่วน"}`;
+        body = `โดย ${who} · ใบสั่งผลิต ${row.orderId || "—"}`;
+      }
+      if (clip(row.reason)) body += ` · เหตุผล: ${clip(row.reason)}`;
+      ganttAlertSend(ganttAlertPeople("head", row.dept), row.field === "order" ? "queue" : "urgent", title, body, row.actor);
+    }
   }
 
   // ---- แผนผลิต เฟส 3 (20270115010000): app_gantt_capacity / app_gantt_capacity_save + machineGroup ของ app_gantt_save ----
@@ -5456,6 +5642,12 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       return ganttCapacityOut(actor);
     },
     app_gantt_capacity_save: (args) => ganttCapacitySave(args ?? {}),
+    // แผนผลิต เฟส 4 M3 (ดู ganttAlertsSync) · ผู้อ่าน: ผู้อ่าน BOM หรือฝ่ายขาย
+    app_gantt_alerts_sync: (args) => ganttAlertsSync(args ?? {}),
+    app_gantt_alerts() {
+      const actor = ganttReadActor();
+      return clone({ test: sandbox, alerts: ganttAlertFeed(actor) });
+    },
     ...MDR_RPC,
     ...TRAINING_RPC,
     ...NCR_RPC,
@@ -5555,7 +5747,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       bomMaster.version = version; // ตัวนับไม่ถูกตั้งกลับ · epoch ใหม่บอก client เก่าให้โหลดทั้งชุด
       bomMaster.audit = [...audit, { at: iso(now()), user: bomActor().name, action: "ล้างข้อมูล BOM ทดสอบ", detail: `ลบ ${deleted} แถว`, entries: [] }];
       bomPersist();
-      // แผนผลิต (bom_job_plans / bom_plan_queues / bom_plan_changes) ล้างพร้อม BOM ทดสอบ
+      // แผนผลิต (bom_job_plans / bom_plan_queues / bom_plan_changes · เฟส 4 M3: สถานะและรายการแจ้งเตือน) ล้างพร้อม BOM ทดสอบ
       ganttStore = { plans: {}, versions: {}, changes: [], seeded: true };
       ganttPersist();
       return { deleted };

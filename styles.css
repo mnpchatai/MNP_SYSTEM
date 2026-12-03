@@ -4998,6 +4998,21 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .gantt-trial-list .gantt-popup-close { width: 32px; height: 32px; margin: 0 0 0 4px; vertical-align: middle; font-size: 20px; }
 .gantt-trial-list li.is-skipped .gantt-trial-text { color: var(--muted); }
 .gantt-trial-skip { display: block; color: var(--danger-ink); font-size: var(--text-caption); }
+/* เฟส 4 M3: การแจ้งเตือนแผนผลิต (โหมดทดสอบ) · กล่องพับใต้แถบเครื่องมือ · สีของชนิดเดียวกับชิปสถานะ (ช้า danger · ทัน success · เสี่ยง warning · ขาดวัตถุดิบ danger-strong · อื่น primary) */
+.gantt-alerts { background: color-mix(in srgb, var(--warning) 7%, var(--paper)); border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent); border-radius: var(--radius-md); }
+.gantt-alerts > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; cursor: pointer; font-size: var(--text-ui); font-weight: 700; color: var(--ink); }
+.gantt-alerts > summary .gantt-count { padding: 0 8px; color: #fff; background: var(--warning); border-radius: 999px; font-size: var(--text-caption); }
+.gantt-alerts-list { display: grid; margin: 0; padding: 0 14px 8px; list-style: none; max-height: 320px; overflow: auto; overscroll-behavior: contain; }
+.gantt-alert { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 4px 10px; padding: 8px 0; border-top: 1px solid var(--soft-line); }
+.gantt-alert-kind { --gb: var(--primary); display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; color: var(--ink); background: color-mix(in srgb, var(--gb) 14%, var(--paper)); border: 1px solid color-mix(in srgb, var(--gb) 40%, transparent); border-radius: 999px; font-size: var(--text-caption); font-weight: 700; white-space: nowrap; }
+.gantt-alert-kind.is-late { --gb: var(--danger); }
+.gantt-alert-kind.is-done { --gb: var(--success); }
+.gantt-alert-kind.is-risk { --gb: var(--warning); }
+.gantt-alert-kind.is-short { --gb: var(--danger-strong); }
+.gantt-alert-text { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.gantt-alert-text span { color: var(--muted); font-size: var(--text-meta); white-space: pre-line; }
+.gantt-alert-at { color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 700px) { .gantt-alert { grid-template-columns: minmax(0, 1fr); } .gantt-alert-kind { justify-self: start; } }
 .gantt-trial-forms { display: flex; flex-wrap: wrap; gap: 8px; }
 .gantt-trial-form { flex: 1 1 320px; padding: 4px 10px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-md); }
 .gantt-trial-form summary { display: flex; align-items: center; min-height: 36px; font-weight: 700; cursor: pointer; }

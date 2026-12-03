@@ -8,6 +8,9 @@
 //   forbidden = BOM_FORBIDDEN / BOM_TEST_MODE_ONLY · error = อื่น ๆ (หน้าบอกเบา ๆ ว่าใช้ลำดับตามกำหนดส่งแทน)
 // เฟส 4 M2 (20270129010000): plan().data.baselines = แผนตั้งต้นที่เก็บไว้ [{ jobId, start, finish, savedAt }] (ms) · ฐานเก่าไม่ส่งคีย์ = null (หน้าไม่มีปุ่ม / ชิป / บรรทัดแผนตั้งต้น)
 //   rights.baseline = เก็บแผนตั้งต้นได้ (ฝ่ายวางแผน) · saveBaseline({ jobs, reason }) = app_gantt_baseline_save (เก็บทับงานที่มีแล้วต้องมีเหตุผล)
+// เฟส 4 M3 (20270130010000): alerts() = { status, data: { test, alerts: [{ at, kind, title, body }] } } ของ app_gantt_alerts (โหมดทดสอบ = รายการของบัญชีทดสอบที่สวมอยู่ · โหมดจริง = [])
+//   syncAlerts(state) = ส่งสถานะปัจจุบัน (engine.alertState) ให้ app_gantt_alerts_sync · ส่งเมื่อชุดเปลี่ยน หรือชุดเดิมเกิน SYNC_REPEAT_MS · ห่างกันอย่างน้อย SYNC_GAP_MS
+//     (ชุดที่มาเร็วกว่ารอส่งชุดล่าสุดเมื่อครบเวลา) · ฐานข้อมูลยังไม่มี RPC / ไม่มีสิทธิ์ = หยุดส่งจนเปลี่ยนผู้ใช้ · ส่งสำเร็จ = รายการแจ้งเตือนของผู้เรียกที่ RPC คืนมา
 // เปลี่ยนผู้ใช้ / บัญชีทดสอบ (state.employee.id) = ทิ้งข้อมูลที่ถือไว้ · สิทธิ์จริงตัดสินที่ฐานข้อมูล (rights ที่ RPC ส่งมาใช้แค่ซ่อน / แสดงปุ่ม)
 // ไฟล์นี้ไม่แตะ DOM: modules/gantt-pages.js เรียกตอนวาด · เทสต์ด้วย node --test (scripts/tests/gantt-pages.test.mjs ใช้ createGanttData กับ rpc จำลอง)
 (function (root) {
@@ -18,6 +21,9 @@
   const REASON_MAX = 500;
   const FIELDS = Object.freeze(["order", "start_not_before", "urgent", "locked", "machine_group", "group", "item_group", "overtime", "baseline"]);
   const CAPACITY_KINDS = Object.freeze(["group", "item_group", "overtime"]);
+  const ALERT_KINDS = Object.freeze(["late", "on_time", "shortage", "overload", "queue", "urgent", "summary"]);
+  const SYNC_GAP_MS = 15000;
+  const SYNC_REPEAT_MS = 10 * 60000;
 
   // ---------- รหัสผิดพลาด → ข้อความสั้นภาษาไทย ----------
   const MESSAGES = Object.freeze({
@@ -146,6 +152,13 @@
       .map((row) => ({ id: idOr(row.id), code: String(row.code ?? ""), name: String(row.name ?? ""), dept: String(row.dept) }));
     return { groups, items, overtime, machines, rights: capacityRightsOf(data) };
   }
+  // รายการแจ้งเตือน (app_gantt_alerts / app_gantt_alerts_sync): แถวที่ไม่มีหัวข้อทิ้ง · ไม่เกิน 30 แถว · ชนิดที่ไม่รู้จัก = "event"
+  function normalizeAlerts(data) {
+    const alerts = arrayOf(data?.alerts).filter((row) => row && typeof row === "object" && String(row.title ?? "").trim()).slice(0, 30).map((row) => ({
+      at: msOrNull(row.at), kind: ALERT_KINDS.includes(row.kind) ? row.kind : "event", title: String(row.title).trim().slice(0, 200), body: String(row.body ?? "").slice(0, 2000),
+    }));
+    return { test: data?.test === true, alerts };
+  }
   function normalizeRates(data) {
     const rates = arrayOf(data?.rates).filter((row) => row?.compound && Number.isFinite(Number(row.minutesPerKg))).map((row) => ({ compound: String(row.compound), minutesPerKg: Number(row.minutesPerKg) }));
     const missing = arrayOf(data?.missing).filter((row) => row?.compound).map((row) => ({ compound: String(row.compound), reason: String(row.reason ?? "") }));
@@ -165,7 +178,11 @@
     let planState = blank();
     let rateState = blank();
     let capState = blank();
-    const inflight = { plan: null, rates: null, capacity: null };
+    let alertsState = blank();
+    const inflight = { plan: null, rates: null, capacity: null, alerts: null };
+    // การส่งสถานะแจ้งเตือน: ลายเซ็น / เวลาของครั้งล่าสุดที่สำเร็จ · ชุดที่รอส่ง · หยุดส่ง (ไม่มี RPC / ไม่มีสิทธิ์) · ผู้ฟังเมื่อส่งชุดที่รอสำเร็จ
+    const blankSync = () => ({ signature: "", at: 0, busy: false, pending: null, timer: null, off: false, listener: null });
+    let sync = blankSync();
     function checkOwner() {
       let current = "";
       try { current = String(owner() ?? ""); } catch { current = ""; }
@@ -174,9 +191,13 @@
       planState = { ...blank(), version: planState.version + 1 };
       rateState = { ...blank(), version: rateState.version + 1 };
       capState = { ...blank(), version: capState.version + 1 };
+      alertsState = { ...blank(), version: alertsState.version + 1 };
       inflight.plan = null;
       inflight.rates = null;
       inflight.capacity = null;
+      inflight.alerts = null;
+      if (sync.timer && typeof clearTimeout === "function") clearTimeout(sync.timer);
+      sync = blankSync();
     }
     async function call(name, args) {
       const result = await rpc(name, args);
@@ -204,6 +225,51 @@
     const loadPlan = loader("plan", "app_gantt_plan", normalizePlan, () => planState, (next) => { planState = next; });
     const loadRates = loader("rates", "app_gantt_rb_rates", normalizeRates, () => rateState, (next) => { rateState = next; });
     const loadCapacity = loader("capacity", "app_gantt_capacity", normalizeCapacity, () => capState, (next) => { capState = next; });
+    const loadAlerts = loader("alerts", "app_gantt_alerts", normalizeAlerts, () => alertsState, (next) => { alertsState = next; });
+
+    // ส่งสถานะแจ้งเตือน · คืน { ok, sent, deferred?, code? } · listener = เรียกเมื่อชุดที่รอส่งภายหลังสำเร็จ (หน้าวาดรายการใหม่)
+    function syncAlerts(state, { listener = null } = {}) {
+      checkOwner();
+      if (listener) sync.listener = listener;
+      if (sync.off || !state || typeof state !== "object" || Array.isArray(state)) return Promise.resolve({ ok: false, sent: false });
+      let signature = "";
+      try { signature = JSON.stringify(state); } catch { return Promise.resolve({ ok: false, sent: false }); }
+      const at = now();
+      if (signature === sync.signature && at - sync.at < SYNC_REPEAT_MS) return Promise.resolve({ ok: true, sent: false });
+      if (sync.busy || (sync.at && at - sync.at < SYNC_GAP_MS)) {
+        sync.pending = state;
+        if (!sync.timer && typeof setTimeout === "function") {
+          const owner = sync;
+          owner.timer = setTimeout(() => {
+            owner.timer = null;
+            if (sync !== owner || !owner.pending) return;
+            const next = owner.pending;
+            owner.pending = null;
+            syncAlerts(next).then((done) => { if (done.sent && sync === owner) owner.listener?.(); }, () => {});
+          }, Math.max(1000, (sync.at || at) + SYNC_GAP_MS - at));
+          owner.timer?.unref?.();
+        }
+        return Promise.resolve({ ok: true, sent: false, deferred: true });
+      }
+      const owner = sync;
+      owner.busy = true;
+      owner.pending = null;
+      return call("app_gantt_alerts_sync", { p_state: state }).then((data) => {
+        if (sync !== owner) return { ok: false, sent: false };
+        owner.signature = signature;
+        owner.at = now();
+        const list = normalizeAlerts(data);
+        const test = alertsState.data?.test === true || list.alerts.length > 0;
+        alertsState = { ...alertsState, status: "ready", error: null, at: now(), data: { test, alerts: list.alerts } };
+        return { ok: true, sent: true };
+      }, (error) => {
+        if (sync !== owner) return { ok: false, sent: false };
+        owner.at = now();
+        const status = statusOf(error);
+        if (status !== "error") owner.off = true; // ไม่มี RPC / ไม่มีสิทธิ์ (เช่น ฝ่ายขาย) = หยุดส่ง
+        return { ok: false, sent: false, code: errorCode(error) || status };
+      }).finally(() => { owner.busy = false; });
+    }
 
     // บันทึกการแก้หนึ่งครั้ง (คิวที่รอทำของแผนกจาก plan().data.queues ที่ย้ายงานหนึ่งแล้ว + ช่องที่เปลี่ยนของงานนั้น + เหตุผล) · คืน { ok: true, version } หรือ { ok: false, code, message }
     // สำเร็จหรือ GANTT_STALE (แผน / งานเปลี่ยนระหว่างนี้) = โหลดแผนใหม่ (รวมคิวใหม่) ก่อนคืน ผู้เรียกจึงวาดหน้าใหม่และสร้าง p_order จากคิวล่าสุดได้ทันที
@@ -271,17 +337,19 @@
       plan: () => { checkOwner(); return planState; },
       rates: () => { checkOwner(); return rateState; },
       capacity: () => { checkOwner(); return capState; },
+      alerts: () => { checkOwner(); return alertsState; },
       needsPlan: () => { checkOwner(); return !inflight.plan && stale(planState); },
       needsRates: () => { checkOwner(); return !inflight.rates && stale(rateState); },
       needsCapacity: () => { checkOwner(); return !inflight.capacity && stale(capState); },
-      loadPlan, loadRates, loadCapacity, save, saveCapacity, saveBaseline,
+      needsAlerts: () => { checkOwner(); return !inflight.alerts && stale(alertsState); },
+      loadPlan, loadRates, loadCapacity, loadAlerts, save, saveCapacity, saveBaseline, syncAlerts,
       reset: () => { who = "\u0000"; checkOwner(); },
     };
   }
 
   const api = {
-    QUEUE_DEPTS, MESSAGES, CAPACITY_MESSAGES, BASELINE_MESSAGES, CAPACITY_KINDS, REASON_MIN, REASON_MAX, errorCode, errorText, capacityErrorText, baselineErrorText, isMissing, statusOf,
-    normalizePlan, normalizeRates, normalizeCapacity, cleanReason, createGanttData,
+    QUEUE_DEPTS, MESSAGES, CAPACITY_MESSAGES, BASELINE_MESSAGES, CAPACITY_KINDS, ALERT_KINDS, SYNC_GAP_MS, SYNC_REPEAT_MS, REASON_MIN, REASON_MAX, errorCode, errorText, capacityErrorText, baselineErrorText, isMissing, statusOf,
+    normalizePlan, normalizeRates, normalizeCapacity, normalizeAlerts, cleanReason, createGanttData,
   };
   if (isNode) { module.exports = api; return; }
   // ตัวที่หน้าใช้: sb / state เป็น global ของ app.js (อ้างตอนเรียกเท่านั้น)

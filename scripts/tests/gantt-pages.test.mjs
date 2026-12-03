@@ -1616,3 +1616,82 @@ test("gantt-data: baselines (null on an old database) and saveBaseline send ISO 
   answer = { data: null, error: { message: "GANTT_REASON_REQUIRED" } };
   assert.match((await data.saveBaseline({ jobs })).message, /มีแผนตั้งต้นแล้ว เก็บทับต้องระบุเหตุผล/);
 });
+
+// ---------- เฟส 4 M3: การแจ้งเตือนแผนผลิต ----------
+test("gantt-data: alerts are normalised; syncAlerts sends a changed set, skips the same set for 10 minutes, waits 15 seconds between sends and stops when the database refuses", async () => {
+  assert.deepEqual(D.normalizeAlerts({ test: true, alerts: [{ at: "2026-12-01T01:30:00.000Z", kind: "late", title: " ใบ A ช้า ", body: "x" }, { kind: "weird", title: "อื่น" }, { title: " " }, null] }),
+    { test: true, alerts: [{ at: Date.parse("2026-12-01T01:30:00Z"), kind: "late", title: "ใบ A ช้า", body: "x" }, { at: null, kind: "event", title: "อื่น", body: "" }] });
+  assert.deepEqual(D.normalizeAlerts(null), { test: false, alerts: [] });
+  let clock = NOW;
+  const calls = [];
+  let answer = { data: { notified: 1, resolved: 0, alerts: [{ at: "2026-12-01T01:30:00.000Z", kind: "late", title: "ใบ A ช้า", body: "" }] }, error: null };
+  const data = D.createGanttData({ rpc: async (name, args) => { calls.push([name, args]); return answer; }, owner: () => "e1", now: () => clock });
+  const state = { late: [{ order: "A", daysLate: 2, depts: ["GR"] }], shortage: null, overload: [] };
+  assert.deepEqual(await data.syncAlerts(state), { ok: true, sent: true });
+  assert.deepEqual(calls[0], ["app_gantt_alerts_sync", { p_state: state }]);
+  assert.equal(data.alerts().status, "ready");
+  assert.equal(data.alerts().data.alerts[0].title, "ใบ A ช้า", "the caller's list comes back with the sync");
+  clock += 60000;
+  assert.deepEqual(await data.syncAlerts({ ...state }), { ok: true, sent: false }, "the same set is not sent again");
+  assert.equal(calls.length, 1);
+  clock += 1000;
+  const changed = { ...state, late: [] };
+  const early = await data.syncAlerts({ ...state, late: [{ order: "A", daysLate: 3 }] });
+  assert.equal(early.sent, true, "60 seconds after the last send");
+  clock += 1000;
+  assert.deepEqual(await data.syncAlerts(changed), { ok: true, sent: false, deferred: true }, "within 15 seconds the newest set waits");
+  assert.equal(calls.length, 2);
+  data.reset(); // เปลี่ยนผู้ใช้ = ทิ้งชุดที่รอ (ตัวจับเวลาไม่ส่งของคนเดิม)
+  clock += 20 * 60000;
+  assert.equal((await data.syncAlerts(state)).sent, true, "the same set again after 10 minutes / a new owner");
+  answer = { data: null, error: { message: "BOM_FORBIDDEN" } };
+  clock += 20000;
+  assert.deepEqual(await data.syncAlerts(changed), { ok: false, sent: false, code: "BOM_FORBIDDEN" });
+  clock += 20 * 60000;
+  const before = calls.length;
+  assert.deepEqual(await data.syncAlerts(state), { ok: false, sent: false }, "a refused account stops sending");
+  assert.equal(calls.length, before);
+  // ฐานข้อมูลเก่า (ไม่มี RPC) = หยุดส่งเช่นกัน
+  const old = D.createGanttData({ rpc: async () => ({ data: null, error: { code: "PGRST202", message: "Could not find the function public.app_gantt_alerts_sync" } }), owner: () => "e2", now: () => clock });
+  assert.equal((await old.syncAlerts(state)).ok, false);
+  clock += 20 * 60000;
+  assert.deepEqual(await old.syncAlerts(changed), { ok: false, sent: false });
+});
+
+test("alerts panel: test mode only, escaped, labelled by kind with the plan's status colours; nothing on a real account or an empty list", () => {
+  const data = { test: true, alerts: [
+    { at: Date.parse("2026-12-01T01:30:00Z"), kind: "late", title: "ใบ <A> ช้า", body: "แผนก <GR>" },
+    { at: null, kind: "queue", title: "ย้ายคิว", body: "ย้ายคิว" },
+    { at: null, kind: "event", title: "อื่น", body: "" },
+  ] };
+  const html = G.alertsPanelHtml(data);
+  assert.match(html, /^<details class="gantt-alerts" data-gantt-alerts><summary title="[^"]+">การแจ้งเตือนแผนผลิต \(โหมดทดสอบ\) <span class="gantt-count">3<\/span><\/summary>/);
+  assert.ok(html.includes("ใบ &lt;A&gt; ช้า") && html.includes("แผนก &lt;GR&gt;") && !html.includes("<A>"), "titles and bodies are escaped");
+  assert.match(html, /class="gantt-alert-kind is-late"><span class="gantt-dot" aria-hidden="true"><\/span>เลยกำหนด/);
+  assert.match(html, /class="gantt-alert-kind is-progress"><span class="gantt-dot" aria-hidden="true"><\/span>ย้ายคิว<\/span><div class="gantt-alert-text"><strong>ย้ายคิว<\/strong><\/div>/, "a body equal to the title is shown once");
+  assert.match(html, /is-todo"><span class="gantt-dot" aria-hidden="true"><\/span>แจ้งเตือน/, "an unknown kind gets the plain label");
+  assert.equal((html.match(/<time /g) ?? []).length, 1);
+  assert.equal(G.alertsPanelHtml({ test: false, alerts: data.alerts }), "", "real accounts read alerts in the bell");
+  assert.equal(G.alertsPanelHtml({ test: true, alerts: [] }), "");
+  assert.equal(G.alertsPanelHtml(null), "");
+  for (const kind of D.ALERT_KINDS) assert.ok(G.ALERT_LABEL[kind], `${kind} has a label`);
+});
+
+test("alertSyncState: only a complete plan (server queues, capacity, RB rates, readable standards, plan in step) is sent", () => {
+  const ready = { status: "ready", data: { queues: { GR: [] } }, rates: { rates: [], missing: [] } };
+  const cap = { status: "ready", data: { groups: [], items: [], overtime: [] } };
+  const base = { stages: [stage({ id: "g1", jobId: "g1", state: "todo" })], orders: [], lanes: [], now: NOW };
+  const input = { now: NOW, holidays: [], orders: [], jobs: [] };
+  const ok = G.alertSyncState({ result: base, input, planInfo: ready, capInfo: cap, now: NOW });
+  assert.ok(ok && Array.isArray(ok.late) && ok.shortage === null, JSON.stringify(ok));
+  assert.equal(G.alertSyncState({ result: base, input, planInfo: { ...ready, status: "loading" }, capInfo: cap, now: NOW }), null, "plan not loaded");
+  assert.equal(G.alertSyncState({ result: base, input, planInfo: { ...ready, data: { queues: null } }, capInfo: cap, now: NOW }), null, "no server queues (old database)");
+  assert.equal(G.alertSyncState({ result: base, input, planInfo: ready, capInfo: { status: "forbidden", data: null }, now: NOW }), null, "capacity unreadable");
+  assert.equal(G.alertSyncState({ result: { ...base, planBehind: true }, input, planInfo: ready, capInfo: cap, now: NOW }), null, "the plan is behind the page");
+  const rb = { ...base, stages: [...base.stages, stage({ id: "r1", jobId: "r1", dept: "RB" })] };
+  assert.equal(G.alertSyncState({ result: rb, input, planInfo: { ...ready, rates: null }, capInfo: cap, now: NOW }), null, "open RB work without minutes per kg");
+  const blind = { ...base, stages: [stage({ id: "g2", jobId: "g2", source: "fallback", reason: "no-access" })] };
+  assert.equal(G.alertSyncState({ result: blind, input, planInfo: ready, capInfo: cap, now: NOW }), null, "standards this account cannot read");
+  const withShort = G.alertSyncState({ result: base, input, planInfo: ready, capInfo: cap, shortages: { g1: [{ kind: "part", code: "P1" }] }, shortageKinds: ["part"], now: NOW });
+  assert.deepEqual(withShort.shortage.items.map((item) => [item.job, item.source, item.codes]), [["g1", "part", 1]]);
+});
