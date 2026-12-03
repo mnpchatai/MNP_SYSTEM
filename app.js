@@ -4278,8 +4278,8 @@ function stepReplyFormHtml(step, directory, { heading = true, optional = false, 
 
 // ฟอร์มแก้ไขรายละเอียดในการ์ด "รายละเอียดที่ผู้ขอแจ้ง" (modules/request-edit.js บอกว่าแก้ช่องไหนได้) ใส่ค่าปัจจุบันไว้ให้ ส่งเฉพาะช่องที่เปลี่ยน
 function requestEditFormHtml(fields) {
-  const fieldHtml = fields.map((field) => {
-    const id = `request-edit-${field.name}`;
+  const fieldHtml = fields.map((field, index) => {
+    const id = `request-edit-field-${index}`; // id จากลำดับช่อง ไม่ใช้ key ของ details (ผู้แจ้งตั้ง key เองได้)
     const name = escapeHtml(field.name);
     if (field.input === "checkbox") {
       return `<div class="field full" data-field="${name}"><label class="switch-label" for="${id}"><input type="checkbox" id="${id}" name="${name}"${field.value ? " checked" : ""}> ${escapeHtml(field.label)}</label></div>`;
