@@ -683,6 +683,12 @@ function friendlyError(error) {
     HOLIDAY_DATE_REQUIRED: "กรุณาเลือกวันที่หยุด",
     HOLIDAY_NAME_REQUIRED: "กรุณาระบุชื่อวันหยุด 1–100 ตัวอักษร",
     INVALID_CC_DEPARTMENTS: "แผนกที่เลือกสำเนาถึงไม่ถูกต้อง",
+    REQUEST_NOT_EDITABLE: "ใบนี้มีการดำเนินการแล้ว แก้ไขไม่ได้",
+    REQUEST_TYPE_NOT_EDITABLE: "ใบประเภทนี้แก้ไขจากหน้านี้ไม่ได้",
+    NO_CHANGES: "ยังไม่ได้แก้ไขข้อมูล",
+    INVALID_CHANGES: "ข้อมูลที่แก้ไม่ถูกต้อง โหลดหน้าใหม่แล้วลองอีกครั้ง",
+    INVALID_DETAILS: "ข้อมูลเพิ่มเติมที่แก้ไม่ถูกต้อง (แต่ละช่องไม่เกิน 2,000 ตัวอักษร)",
+    INVALID_NEEDED_DATE: "วันที่ต้องการใช้งานไม่ถูกต้อง",
   };
   const key = Object.keys(map).find((item) => message.includes(item));
   if (key) return map[key];
@@ -1285,7 +1291,7 @@ document.addEventListener("input", (event) => {
   if (field) syncMinLengthHint(field);
 });
 
-const UNSAVED_TEXT_SELECTOR = '#decision-comment, textarea[id^="step-reply-"], #resubmit-comment, #finish-cause, #finish-parts-rows input, #verify-note, #expected-date-note, #ncr-review-note, #ncr-dispose-note, #ncr-followup-note, #ncr-cancel-reason, form.ncr-action:not([data-action="respond"], [data-action="submit_prevention"], [data-action="answer_info"]) textarea';
+const UNSAVED_TEXT_SELECTOR = '#decision-comment, textarea[id^="step-reply-"], #resubmit-comment, #finish-cause, #finish-parts-rows input, #verify-note, #expected-date-note, #ncr-review-note, #ncr-dispose-note, #ncr-followup-note, #ncr-cancel-reason, #request-edit-form textarea, #request-edit-form input:not([type="checkbox"]), form.ncr-action:not([data-action="respond"], [data-action="submit_prevention"], [data-action="answer_info"]) textarea';
 function unsavedTextCount() {
   return [...document.querySelectorAll(UNSAVED_TEXT_SELECTOR)].filter((field) => {
     if (field.disabled || field.readOnly || field.closest("[hidden], [aria-busy]")) return false;
@@ -4069,7 +4075,7 @@ function attachmentTimelineEvents(attachments, directory) {
   });
 }
 
-function buildRequestTimeline(request, history, steps, verifications, directory, isRepair, dateChanges = [], attachments = [], replies = []) {
+function buildRequestTimeline(request, history, steps, verifications, directory, isRepair, dateChanges = [], attachments = [], replies = [], edits = []) {
   const orderedSteps = [...steps].sort((left, right) => left.step_order - right.step_order);
   const labelOf = (status) => statusLabel(status, isRepair);
 
@@ -4195,7 +4201,10 @@ function buildRequestTimeline(request, history, steps, verifications, directory,
     };
   });
 
-  return [...statusEvents, ...approvalEvents, ...replyEvents, ...dateChangeEvents, ...attachmentTimelineEvents(attachments, directory)].sort((left, right) => left.at.localeCompare(right.at));
+  // การแก้ไขรายละเอียดโดยผู้แจ้ง (request_edits) ไม่ใช่การเปลี่ยนสถานะ จึงไม่มีแถวใน status history
+  const editEvents = edits.map((edit) => window.MNP_REQUEST_EDIT.timelineItem({ edit, actorName: personName(directory, edit.edited_by), isRepair, labels: detailFieldLabels, formatDate }));
+
+  return [...statusEvents, ...approvalEvents, ...replyEvents, ...dateChangeEvents, ...editEvents, ...attachmentTimelineEvents(attachments, directory)].sort((left, right) => left.at.localeCompare(right.at));
 }
 
 function appsScriptApprovalStage(step, directory) {
@@ -4267,14 +4276,92 @@ function stepReplyFormHtml(step, directory, { heading = true, optional = false, 
     </form></div>`;
 }
 
+// ฟอร์มแก้ไขรายละเอียดในการ์ด "รายละเอียดที่ผู้ขอแจ้ง" (modules/request-edit.js บอกว่าแก้ช่องไหนได้) ใส่ค่าปัจจุบันไว้ให้ ส่งเฉพาะช่องที่เปลี่ยน
+function requestEditFormHtml(fields) {
+  const fieldHtml = fields.map((field, index) => {
+    const id = `request-edit-field-${index}`; // id จากลำดับช่อง ไม่ใช้ key ของ details (ผู้แจ้งตั้ง key เองได้)
+    const name = escapeHtml(field.name);
+    if (field.input === "checkbox") {
+      return `<div class="field full" data-field="${name}"><label class="switch-label" for="${id}"><input type="checkbox" id="${id}" name="${name}"${field.value ? " checked" : ""}> ${escapeHtml(field.label)}</label></div>`;
+    }
+    const label = `<label for="${id}">${escapeHtml(field.label)}${field.required ? REQUIRED_MARK : ""}</label>`;
+    if (field.input === "textarea") {
+      return `<div class="field full" data-field="${name}">${label}<textarea class="textarea" id="${id}" name="${name}" rows="5" maxlength="${field.max}" aria-required="${field.required}">${escapeHtml(field.value)}</textarea></div>`;
+    }
+    const wide = field.kind === "title" || field.kind === "detail" ? " full" : "";
+    const limit = field.input === "text" && field.max ? ` maxlength="${field.max}"` : "";
+    return `<div class="field${wide}" data-field="${name}">${label}<input class="input" id="${id}" name="${name}" type="${field.input}" value="${escapeHtml(field.value)}"${limit} aria-required="${field.required}"></div>`;
+  }).join("");
+  return `<form id="request-edit-form" class="request-edit-form" aria-label="แก้ไขรายละเอียด" novalidate><div class="form-grid">${fieldHtml}</div>
+    <div class="form-actions"><button class="btn secondary" type="button" id="request-edit-cancel">ยกเลิก</button><button class="btn" type="submit">บันทึกการแก้ไข</button></div></form>`;
+}
+
+// กด "แก้ไขรายละเอียด" (ในการ์ดรายละเอียด หรือในการ์ดรอข้อมูลเพิ่มเติม) → ฟอร์มสดใหม่แทนข้อความ · บันทึกด้วย app_edit_request ส่งเฉพาะช่องที่เปลี่ยน
+function bindRequestEdit({ id, params, request, type }) {
+  const edit = window.MNP_REQUEST_EDIT;
+  const slot = document.querySelector("#request-edit-slot");
+  const view = document.querySelector("#request-brief-view");
+  const openers = [...document.querySelectorAll(".request-edit-open")];
+  if (!slot || !view || !openers.length) return;
+  const fields = edit.fieldsFor({ request, type, labels: detailFieldLabels });
+  const setOpen = (open) => {
+    slot.hidden = !open;
+    view.hidden = open;
+    openers.forEach((button) => button.setAttribute("aria-expanded", String(open)));
+  };
+  const close = () => {
+    slot.innerHTML = "";
+    setOpen(false);
+    (openers.find((button) => button.offsetParent !== null) ?? openers[0]).focus();
+  };
+  const open = () => {
+    if (!slot.hidden) return slot.querySelector("input, textarea")?.focus();
+    slot.innerHTML = requestEditFormHtml(fields);
+    const form = slot.querySelector("#request-edit-form");
+    form.querySelectorAll('input[type="date"]').forEach((input) => window.MNP_DATE_PICKER?.enhance(input));
+    setOpen(true);
+    form.scrollIntoView({ block: "nearest" });
+    form.querySelector("input:not([type='checkbox']):not([hidden]), textarea")?.focus();
+    form.addEventListener("input", (event) => { if (event.target.name) window.MNP_FORM_STEPS.clearFieldError(form, event.target.name); });
+    form.addEventListener("change", (event) => { if (event.target.name) window.MNP_FORM_STEPS.clearFieldError(form, event.target.name); });
+    form.querySelector("#request-edit-cancel").addEventListener("click", close);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      // อ่านค่าก่อน setFormBusy เสมอ — ช่องที่ถูก disable จะไม่ถูกอ่านเป็นค่าที่ผู้ใช้เห็น
+      const values = Object.fromEntries(fields.map((field) => [field.name, field.input === "checkbox" ? form.elements[field.name].checked : form.elements[field.name].value]));
+      const errors = edit.validate({ fields, values, todayIso: window.MNP_DATE_PICKER?.todayIso?.() ?? "" });
+      if (errors.length) {
+        window.MNP_FORM_STEPS.showFieldErrors(form, errors)?.focus();
+        return;
+      }
+      const changes = edit.buildChanges({ fields, values });
+      if (!Object.keys(changes).length) return showToast("ยังไม่ได้แก้ไขข้อมูล", "error");
+      setFormBusy(form, true);
+      try {
+        const { error } = await sb.rpc("app_edit_request", { p_request_id: id, p_changes: changes });
+        if (error) throw error;
+        triggerNotificationEmails(id);
+        showToast("บันทึกการแก้ไขแล้ว");
+        await renderRequestDetail(params);
+      } catch (editError) {
+        showToast(friendlyError(editError), "error");
+        // มีมติเข้ามาก่อนกดบันทึก: โหลดหน้าใหม่ ปุ่มแก้ไขจะหายไปเอง
+        if (String(editError?.message ?? "").includes("REQUEST_NOT_EDITABLE")) return renderRequestDetail(params);
+        setFormBusy(form, false);
+      }
+    });
+  };
+  openers.forEach((button) => button.addEventListener("click", open));
+}
+
 async function renderRequestDetail(params) {
   const id = params.get("id");
   if (!id) return renderNotFound("ไม่พบรหัสคำร้อง");
   loadingShell("requests", "รายละเอียดคำร้อง");
   // วันหยุดบริษัท: ช่อง "รวม … วัน … ชม." ของไฟล์ฟอร์ม MT นับเฉพาะเวลาทำงาน (modules/working-time.js) · โหลดครั้งเดียวต่อการเปิดหน้า
   const holidaysReady = window.MNP_WORKING_TIME?.loadHolidays(sb);
-  const [requestResult, stepsResult, attachmentsResult, historyResult, verificationsResult, techniciansResult, progressResult, dateChangesResult, repliesResult, directory] = await Promise.all([
-    sb.from("requests").select("*,request_type:request_types(name_th,code,uses_repair_workflow,owning_department_id),department:departments(code)").eq("id", id).maybeSingle(),
+  const [requestResult, stepsResult, attachmentsResult, historyResult, verificationsResult, techniciansResult, progressResult, dateChangesResult, repliesResult, editsResult, directory] = await Promise.all([
+    sb.from("requests").select("*,request_type:request_types(name_th,code,uses_repair_workflow,owning_department_id,form_schema),department:departments(code)").eq("id", id).maybeSingle(),
     sb.from("approval_steps").select("*").eq("request_id", id).order("step_order"),
     sb.from("request_attachments").select("*").eq("request_id", id).order("created_at"),
     sb.from("request_status_history").select("*").eq("request_id", id).order("created_at", { ascending: false }),
@@ -4284,6 +4371,8 @@ async function renderRequestDetail(params) {
     sb.from("request_expected_date_changes").select("*").eq("request_id", id).order("created_at"),
     // คำตอบของผู้ยื่นต่อความเห็นผู้อนุมัติ (ความเห็นทั่วไปที่ไม่ผูกขั้นไม่มีหน้าไหนแสดง)
     sb.from("request_comments").select("id,approval_step_id,author_id,body,created_at").eq("request_id", id).not("approval_step_id", "is", null).order("created_at"),
+    // ประวัติที่ผู้แจ้งแก้ไขรายละเอียด (ป้าย "แก้ไขแล้ว" + ประวัติเอกสาร)
+    sb.from("request_edits").select("id,edited_by,status_at_edit,after_step_name,old_values,new_values,created_at").eq("request_id", id).order("created_at"),
     loadEmployeeDirectory(),
   ]);
   await holidaysReady;
@@ -4294,6 +4383,10 @@ async function renderRequestDetail(params) {
   // และซ่อนฟอร์มตอบกลับไว้จนกว่าจะโหลดได้
   const repliesAvailable = !repliesResult.error;
   if (repliesResult.error) console.warn("โหลดคำตอบของผู้ยื่นไม่สำเร็จ", repliesResult.error);
+  // ประวัติการแก้ไขเป็นส่วนเสริมเช่นกัน: โหลดไม่ได้ = ซ่อนปุ่ม "แก้ไขรายละเอียด" และป้าย "แก้ไขแล้ว"
+  const editsAvailable = !editsResult.error;
+  if (editsResult.error) console.warn("โหลดประวัติการแก้ไขรายละเอียดไม่สำเร็จ", editsResult.error);
+  const edits = editsAvailable ? (editsResult.data ?? []) : [];
   const request = requestResult.data;
   const type = relation(request.request_type);
   const isRepair = isRepairType(type);
@@ -4302,7 +4395,7 @@ async function renderRequestDetail(params) {
   const history = historyResult.data ?? [];
   const verifications = verificationsResult.data ?? [];
   const replies = repliesResult.data ?? [];
-  const timeline = buildRequestTimeline(request, history, steps, verifications, directory, isRepair, dateChangesResult.data ?? [], attachments, replies);
+  const timeline = buildRequestTimeline(request, history, steps, verifications, directory, isRepair, dateChangesResult.data ?? [], attachments, replies, edits);
   const progressSteps = progressResult.data ?? [];
   // ช่างของใบนี้ = รายชื่อในตารางช่าง (ใบเก่าก่อนรองรับหลายคนมีแต่ assignee_id จึงรวมเข้าไปด้วย)
   const assignedTechIds = [...new Set([
@@ -4334,6 +4427,8 @@ async function renderRequestDetail(params) {
   const canOperate = !isRepair && (isAdmin || OPERATE_ROLE_CODES.includes(employee.role?.code)) && ["approved", "in_progress"].includes(request.status)
     && !(separateModule?.endsAtDecision && request.status === "approved");
   const isRequester = request.requester_id === employee.id;
+  // ผู้แจ้งแก้ไขรายละเอียดใบที่ส่งแล้วได้ตอนที่ยังไม่มีมติ หรือตอนขอข้อมูลเพิ่ม (modules/request-edit.js ตรงกับ app_edit_request ซึ่งตรวจซ้ำที่ฐานข้อมูล)
+  const canEditRequest = editsAvailable && !isSandboxMode() && window.MNP_REQUEST_EDIT.canEdit({ request, type, steps, technicianIds: assignedTechIds, employee });
   // ผู้ยื่นตอบกลับความเห็นของขั้นที่ตัดสินแล้วได้ทุกมติ (โมดูลที่เปิด requesterReplies) — ตรงกับ app_reply_to_step_comment
   const canReplyToStep = (step) => repliesAvailable && isRequester && Boolean(separateModule?.requesterReplies)
     && STEP_REPLY_STATUSES.includes(step.status) && Boolean(String(step.comment ?? "").trim());
@@ -4395,9 +4490,10 @@ async function renderRequestDetail(params) {
   const briefInAction = Boolean(moduleWorkHtml) && Boolean(description);
   const briefHeading = briefInAction ? "h3" : "h2";
   const briefBodyHtml = `<${briefHeading} class="request-brief-label" id="request-brief-title">รายละเอียดที่ผู้ขอแจ้ง</${briefHeading}>
-          ${description
+          <div class="request-brief-view" id="request-brief-view">${description
             ? `<p class="request-summary-text is-clamped" id="request-description">${escapeHtml(description)}</p><button type="button" class="link-button request-more" id="request-description-more" aria-controls="request-description" aria-expanded="false" hidden>อ่านต่อ</button>`
-            : `<p class="request-summary-text is-empty">ไม่ได้ระบุรายละเอียด</p>`}`;
+            : `<p class="request-summary-text is-empty">ไม่ได้ระบุรายละเอียด</p>`}${canEditRequest ? `<button type="button" class="link-button request-edit-open" aria-controls="request-edit-slot" aria-expanded="false">แก้ไขรายละเอียด</button>` : ""}</div>
+          ${canEditRequest ? `<div id="request-edit-slot" hidden></div>` : ""}`;
   const content = `
     ${detailBackLinkHtml(`#/requests${type?.id ? `?type=${encodeURIComponent(type.id)}` : ""}`, type ? requestTypeLabel(type) : "คำร้อง")}
     <header class="request-detail-head${moduleHead ? " request-module-header" : ""}${canApprove ? " has-step-line" : ""}"${moduleHead ? ` data-module="${requestPalette(type?.code)}"` : ""}>
@@ -4405,7 +4501,7 @@ async function renderRequestDetail(params) {
         <span class="eyebrow">${formCode ? `<span class="nowrap">${escapeHtml(formCode)}</span><span class="eyebrow-sep"> · </span>` : ""}<span class="nowrap">${escapeHtml(request.request_no)}</span></span>
         <div class="request-detail-kicker-end">${detailView?.statusBadgeHtml ?? pendingStepBadge(request, currentStep, isRepair, isFinalDecision(type, request.status))}${priorityIsFlagged ? `<span class="badge urgent-flag">${["high", "urgent"].includes(request.priority) ? `${isRepair ? "" : "ความสำคัญ"}${escapeHtml(priorityLabel(request.priority, isRepair))}` : "ด่วน"}</span>` : ""}${headerActionsHtml ? requestDetailMenuHtml(headerActionsHtml) : ""}</div>
       </div>
-      <h1>${headingTextHtml(request.title)}</h1>
+      <h1>${headingTextHtml(request.title)}${edits.length ? ` <span class="badge" data-badge="edited" title="${escapeHtml(`แก้ไขล่าสุด ${formatDate(window.MNP_REQUEST_EDIT.lastEditAt(edits), true)}`)}">แก้ไขแล้ว</span>` : ""}</h1>
       <p class="request-detail-meta">${detailView?.typeLabel ? `${escapeHtml(detailView.typeLabel)} · ` : ""}โดย ${escapeHtml(personName(directory, request.requester_id))} · ${formatDate(request.submitted_at, true)}</p>
     </header>
     <div class="detail-grid">
@@ -4421,6 +4517,7 @@ async function renderRequestDetail(params) {
           return `<section class="card more-info-card">
             <h2>รอข้อมูลเพิ่มเติมจาก ${escapeHtml(requesterLabel)}</h2>
             <p class="muted small">${escapeHtml(askedByLabel)} ขอข้อมูลเพิ่มเติมในขั้นตอน "${escapeHtml(moreInfoStep?.step_name ?? "—")}"${moreInfoStep?.comment ? ` · ${escapeHtml(moreInfoStep.comment)}` : ""}</p>
+            ${canEditRequest ? `<div class="more-info-edit"><button type="button" class="btn secondary request-edit-open" aria-controls="request-edit-slot" aria-expanded="false">แก้ไขรายละเอียด</button></div>` : ""}
             ${isRequester ? `<form id="resubmit-form">
               <div class="field"><label for="resubmit-comment">ข้อมูลเพิ่มเติม</label><textarea class="textarea" id="resubmit-comment" name="comment" maxlength="1000" placeholder="ระบุข้อมูลที่ขอเพิ่มเติม"></textarea></div>
               ${extraFilesFieldHtml("resubmit-files")}
@@ -4445,6 +4542,7 @@ async function renderRequestDetail(params) {
   bindShell();
 
   bindRequestDetailChrome();
+  if (canEditRequest) bindRequestEdit({ id, params, request, type });
   if (canApprove) bindDecisionPanel({ id, params, request, currentStep, nextStep, employee, extraDecisions: separateModule?.extraDecisions ?? [], requesterName: personName(directory, request.requester_id) });
   if (receipt && !canApprove && !canOperate) fillNextItemPanel(id);
   trackActionBarHeight();

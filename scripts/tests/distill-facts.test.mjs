@@ -267,7 +267,7 @@ test("round 14: one repair-result vocabulary, labelled parts rows, one machine f
   assert.equal(read("modules/attachment-image.js").match(/new Event\("mnp:files-changed", \{ bubbles: true \}\)/g).length, 2);
   // อัปโหลดกดได้เมื่อเลือกไฟล์แล้ว · หัวเรื่องไม่ตัดรหัสกลางคำ
   assert.match(app, /class="btn secondary attachment-upload" type="submit" disabled>อัปโหลด/);
-  assert.match(app, /<h1>\$\{headingTextHtml\(request\.title\)\}<\/h1>/);
+  assert.match(app, /<h1>\$\{headingTextHtml\(request\.title\)\}(?:\$\{edits\.length[\s\S]*?)?<\/h1>/);
   assert.match(read("modules/module-ncr.js"), /<h1>\$\{headingTextHtml\(ncr\.product_name \|\| ncr\.ncr_no\)\}<\/h1>/);
   assert.match(read("modules/module-ncr.js"), /แนวทางการป้องกันไม่ให้เกิดซ้ำ \(ถ้ามี\)<\/label>/);
 });
