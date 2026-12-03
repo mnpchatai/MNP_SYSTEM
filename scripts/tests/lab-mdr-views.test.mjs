@@ -23,7 +23,8 @@ test("the page: module banner with the upload control, one tab per test set, the
   const page = views.page({ part: "F2", formula: "A2004", date: "" });
   assert.match(page, /<h1>รายงานทดสอบ MDR<\/h1>/);
   assert.match(page, /id="mdr-pick-folder" webkitdirectory/);
-  assert.match(page, /id="mdr-pick-files" accept="\.ini" multiple/);
+  assert.match(page, /id="mdr-pick-files" accept="\.ini,\.xls,\.xlsx" multiple/, "result files and test reports (xlsx saved with an .xls name) are accepted");
+  assert.doesNotMatch(page, /อัปโหลดไฟล์ MDR \(\.ini\)/, "the button no longer says only .ini");
   assert.match(page, /data-popup hidden/, "the menu uses the shared popup rule");
   assert.equal(count(page, /type="file"[^>]*data-attachment-skip/g), 2, "both pickers opt out of the 10-file attachment rule of app.js");
   assert.match(page, /href="#\/lab\?module=mdr&amp;part=F1&amp;formula=A2004" data-part="F1">/, "the other tab keeps the formula");
@@ -107,8 +108,8 @@ test("chart: grid in minutes and dNm, one path per test with its colour, a t90 m
   assert.equal(geometry.width, 800);
   assert.equal(views.niceStep(9, 5), 2);
   const tip = views.tipHtml([{ color: "#fff", machineId: "112", t90: 166 }, { color: "#000", machineId: "113", t90: null }]);
-  assert.match(tip, /t90 \(นาที:วินาที\)[\s\S]*ID 112<b>2:46<\/b>/, "the tooltip shows each test t90, not the torque at the pointer");
-  assert.match(tip, /ID 113<b>–<\/b>/, "a test that never reached 90% shows a dash");
+  assert.match(tip, /t90 \(นาที:วินาที\)[\s\S]*ID 112<\/span><b>2:46<\/b>/, "the tooltip shows each test t90, not the torque at the pointer");
+  assert.match(tip, /ID 113<\/span><b>–<\/b>/, "a test that never reached 90% shows a dash");
   assert.doesNotMatch(views.chartSvg([{ id: "1", color: "#fff", curve, t90: 160 }], 800).svg, /mdr-cross/, "no vertical pointer line: the tooltip no longer depends on the pointer time");
 });
 
@@ -638,7 +639,7 @@ test("phone: the strip above the plot shows the picked line, otherwise only the 
   const one = views.stripHtml(pick, "F1");
   const lines = one.split('<span class="lab-mdr-strip-line">').slice(1);
   assert.equal(lines.length, 2, "two lines");
-  assert.match(lines[0], /^<span class="lab-mdr-tip-row" style="--line-color:#4ea8ff"><span class="lab-mdr-swatch" aria-hidden="true"><\/span>ID 11&lt;b&gt;<\/span><span class="lab-tip-when">15:49<\/span><\/span>$/, "one day: no date on the strip");
+  assert.match(lines[0], /^<span class="lab-mdr-tip-row" style="--line-color:#4ea8ff"><span class="lab-mdr-swatch" aria-hidden="true"><\/span><span class="lab-mdr-lotname">ID 11&lt;b&gt;<\/span><\/span><span class="lab-tip-when">15:49<\/span><\/span>$/, "one day: no date on the strip");
   assert.match(visibleText(lines[1]), /^ นาทีที่ \(นาที:วินาที\) 2:35 แรงบิด 6\.79 dNm t90 2:57 $/, "minute · torque · t90 in this order (นาทีที่, not เวลา: the test's clock time is on line 1)");
   assert.match(lines[1], /นาทีที่<span class="lab-mdr-unit"> \(นาที:วินาที\)<\/span><b>2:35<\/b>/, "the minute:second clarification stays in the markup (phones hide it by CSS)");
   assert.match(lines[1], /title="เวลา \(นาที:วินาที\) นับจากเริ่มทดสอบ"/, "and in the row's title");
@@ -740,7 +741,7 @@ test("start torque in the results table: a column before ML with the chart unit,
   ]);
   const html = views.resultsTable("F1", model.groupByDate(f1), []);
   const heads = [...html.matchAll(/<th scope="col"[^>]*>([^<]*)<\/th>/g)].map((match) => match[1]);
-  assert.deepEqual(heads.slice(0, 4), ["ID", "เวลา", "แรงบิดเริ่มต้น (dNm)", "ML (dNm)"], "before ML, unit in the header like the other columns");
+  assert.deepEqual(heads.slice(0, 4), ["ล็อต (Batch lot)", "เวลา", "แรงบิดเริ่มต้น (dNm)", "ML (dNm)"], "before ML, unit in the header like the other columns");
   assert.match(html, /<th scope="col" class="num" title="แรงบิดที่วินาทีที่ 0 ของกราฟ">แรงบิดเริ่มต้น \(dNm\)<\/th>/, "F1: the explanation is in title only, the visible text stays the accessible name");
   assert.doesNotMatch(html, /aria-label=/, "no aria-label replaces the header name");
   assert.doesNotMatch(visibleText(html), /วินาทีที่ 0 ของกราฟ/, "no permanent explanation text");
@@ -774,7 +775,7 @@ test("start torque: a feed without the key (migration not applied, or no curve a
   const html = views.resultsTable("F1", model.groupByDate(old), []);
   assert.doesNotMatch(html, /แรงบิดเริ่มต้น/, "no value in any shown row: no column");
   const heads = [...html.matchAll(/<th scope="col"[^>]*>([^<]*)<\/th>/g)].map((match) => match[1]);
-  assert.deepEqual(heads.slice(0, 3), ["ID", "เวลา", "ML (dNm)"], "ML is the first value column");
+  assert.deepEqual(heads.slice(0, 3), ["ล็อต (Batch lot)", "เวลา", "ML (dNm)"], "ML is the first value column");
   const rows = html.split("<tr").filter((row) => /<th scope="row"/.test(row));
   assert.equal(rows.length, 4, "two tests + AVG + SD");
   const headCells = count(html.slice(html.indexOf("<thead>"), html.indexOf("</thead>")), /<th /g);

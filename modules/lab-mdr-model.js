@@ -13,6 +13,11 @@
 // กราฟของ F2 อยู่อีกไฟล์ `<ชื่อ>$<ID>.ini` ในโฟลเดอร์ชื่อวันที่ (YYYY-MM-DD): ไม่มีหัวไฟล์ มีแต่แถว "วินาทีก่อน แรงบิดก่อน วินาที แรงบิด" ทุกวินาที
 //   ชื่อและ ID มาจากชื่อไฟล์ วันที่จากชื่อโฟลเดอร์ (ไม่มีโฟลเดอร์วันที่ = วันที่แก้ไขไฟล์) แรงบิด = คอลัมน์ที่ 4 · ค่าเป็น 1 ใน 10 ของหัวไฟล์
 //   classifyFiles คืนเป็น curves แยกจาก accepted แล้วหน้าเว็บส่งเข้า app_lab_mdr_attach_curves ซึ่งแนบกับแถวผล F2 ที่มีอยู่
+//
+// ล็อตผลิต (Batch lot) = ddmmyy-<สูตร>-<โม่>-<เส้น> มาจากไฟล์ "MDR test report" ของผู้ทดสอบ (xlsx แม้นามสกุล .xls) ชื่อ "<ชื่อ> d-m-yy[ n].xls":
+//   วันผลิต = วันที่ในชื่อไฟล์ (พนักงานพิมพ์เอง) · แต่ละแถวในชีตแรกที่หัวตารางเริ่มด้วย ID, Name, TestDate, Time = หนึ่งครั้งทดสอบ
+//   ID 3 หลัก (1–9 ทุกหลัก) หลักแรก = โม่ หลักสอง = เส้น หลักสาม = ชิ้นที่ (สมมติฐานที่ยังไม่ได้ยืนยัน) · แถวเชื่อมกับผลที่เก็บไว้ด้วย ชื่อ + วันที่ + เวลา (HH:MM)
+//   ส่งเข้า app_lab_mdr_set_lots หลังไฟล์ผลและไฟล์กราฟของการเลือกเดียวกัน (ล็อตแนบกับผลที่มีอยู่) · ไม่แก้ machine_id ของผล
 (function (root) {
   const MAX_FILE_BYTES = 1024 * 1024;
   const MAX_POINTS = 7201; // 120 นาที ทุก 1 วินาที (ตรงกับข้อจำกัดของฐานข้อมูล)
@@ -28,6 +33,13 @@
   const CURVE_MIN_VALUE = -100; // ช่วงค่าแรงบิดที่ฐานข้อมูลรับ (app_lab_mdr_attach_curves)
   const CURVE_MAX_VALUE = 100000;
   const FIRST_TEST_DATE = "2000-01-01";
+  const REPORT_MAX_BYTES = 2 * 1024 * 1024; // ไฟล์รายงานจริง 9–11 KB
+  const REPORT_MAX_ROWS = 5000; // แถวผลต่อไฟล์รายงาน
+  const REPORT_MAX_SHEETS = 10; // หาชีตรายงานจากกี่ชีตแรก
+  const REPORT_MAX_PART_BYTES = 8 * 1024 * 1024; // XML ของชีตหลังแตก (เพดานของ bom-xlsx คือ 128 MB สำหรับ BOM)
+  const LOT_BATCH = 25; // ต่อคำขอ app_lab_mdr_set_lots (ฐานข้อมูลรับไม่เกิน 25)
+  const LOT_OLD_DAYS = 60; // วันผลิตก่อนวันทดสอบเกินนี้ = เตือน
+  const DAY_MS = 24 * 3600 * 1000;
 
   // ชุดทดสอบ: ลำดับนี้ = ลำดับแท็บในหน้า · unit = หน่วยของ ML/MH (F2 เครื่องไม่ระบุหน่วย จึงไม่แสดง)
   // hasCurve = หน้าสูตรมีกราฟแรงบิด · curveInFile = กราฟมาในไฟล์ผล (F1 บังคับ) · F2 ไฟล์ผลไม่มีกราฟ กราฟมาทีหลังจากไฟล์กราฟแยก (แนบกับผลที่มีอยู่)
@@ -72,6 +84,15 @@
     curveIsF1: "กราฟของ F1 อยู่ในไฟล์ผลอยู่แล้ว ไม่ต้องอัปโหลดแยก",
     curveFewRows: "ไฟล์กราฟมีน้อยกว่า 10 แถว",
     curveNoDate: "ไม่พบวันที่ของไฟล์กราฟ (วางไฟล์ในโฟลเดอร์ที่ชื่อเป็นวันที่ เช่น 2026-11-20)",
+    notMdr: "ไม่ใช่ไฟล์ MDR (.ini) หรือไฟล์รายงานทดสอบ (.xlsx)",
+    oldXls: "ไฟล์ .xls แบบเก่าอ่านไม่ได้ ให้เปิดใน Excel แล้วบันทึกเป็น .xlsx",
+    reportTooBig: "ไฟล์รายงานใหญ่เกิน 2 MB",
+    reportUnreadable: "อ่านไฟล์รายงานไม่ได้ (ไฟล์เสียหาย ตั้งรหัสผ่าน หรือไม่ใช่ไฟล์ Excel)",
+    reportNoInflate: "เบราว์เซอร์นี้แตกไฟล์ Excel ไม่ได้ ให้ใช้เบราว์เซอร์รุ่นใหม่",
+    reportNoSheet: "ไม่พบชีตรายงานทดสอบ (แถวแรกต้องขึ้นต้นด้วย ID, Name, TestDate, Time)",
+    reportNoRows: "ชีตรายงานไม่มีแถวผลทดสอบ",
+    reportTooMany: "รายงานมีเกิน 5,000 แถว",
+    reportBadName: "ชื่อไฟล์ต้องเป็น “ชื่อสูตร วัน-เดือน-ปี” เช่น B0005F1 5-11-26 และเป็นวันที่ที่มีจริง (ไม่เกินพรุ่งนี้)",
   });
 
   const num = (value) => {
@@ -328,6 +349,291 @@
     return [...groups].map(([reason, files]) => ({ reason, files })).sort((a, b) => b.files.length - a.files.length);
   }
 
+  /* ---------- ไฟล์รายงานทดสอบ (ล็อตผลิต) ---------- */
+
+  const pad2 = (value) => String(value).padStart(2, "0");
+  const dayNumber = (iso) => Date.parse(`${iso}T00:00:00Z`) / DAY_MS;
+  // ไฟล์ดูจากไบต์แรก ไม่ดูนามสกุล: PK\x03\x04 = zip (.xlsx แม้ตั้งชื่อ .xls) · D0 CF 11 E0 = .xls แบบเก่า (OLE2) อ่านไม่ได้ · อย่างอื่น = ไม่ใช่รายงาน
+  const toBytes = (value) => (ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : new Uint8Array(value ?? 0));
+  function fileKind(head) {
+    const bytes = toBytes(head);
+    const starts = (...signature) => bytes.length >= signature.length && signature.every((byte, index) => bytes[index] === byte);
+    if (starts(0x50, 0x4b, 0x03, 0x04)) return "zip";
+    if (starts(0xd0, 0xcf, 0x11, 0xe0)) return "ole2";
+    return "other";
+  }
+
+  // ชื่อไฟล์ "<ชื่อ> d-m-yy[ n].xls" (ตัดโฟลเดอร์และนามสกุลสุดท้าย) → ชื่อ + วันผลิต (ค.ศ. 20yy) · วันที่ต้องมีจริงและอยู่ในช่วง 2000-01-01 ถึงพรุ่งนี้
+  const baseName = (path) => String(path ?? "").split(/[\\/]/).at(-1) ?? "";
+  function parseReportFileName(path, now = Date.now()) {
+    const base = baseName(path);
+    const stem = base.replace(/\.[A-Za-z0-9]{1,5}$/, "").trim();
+    const match = /^(.+?)\s+(\d{1,2})-(\d{1,2})-(\d{2})(?:\s+\d{1,3})?$/.exec(stem);
+    if (!match) return { ok: false, reason: SKIP.reportBadName };
+    const date = `${2000 + Number(match[4])}-${pad2(match[3])}-${pad2(match[2])}`;
+    if (!validDate(date) || date < FIRST_TEST_DATE || date > localDate(now + DAY_MS)) return { ok: false, reason: SKIP.reportBadName };
+    return { ok: true, name: match[1].trim(), production_date: date, file: base };
+  }
+
+  // แถวแรกของชีตรายงานขึ้นต้นด้วย ID, Name, TestDate, Time (ตัดช่องว่าง ไม่สนตัวพิมพ์) → ตำแหน่งคอลัมน์ทั้งสี่ตามชื่อหัว · ไม่ใช่ = null
+  function reportColumns(row) {
+    const cells = (Array.isArray(row) ? row : []).map((cell) => String(cell ?? "").trim().toLowerCase());
+    if (["id", "name", "testdate", "time"].some((key, index) => cells[index] !== key)) return null;
+    return { id: cells.indexOf("id"), name: cells.indexOf("name"), date: cells.indexOf("testdate"), time: cells.indexOf("time") };
+  }
+  // วันที่ในเซลล์ = เลขวันของ Excel (วันนับจาก 1899-12-30 เศษส่วนวันทิ้ง) หรือข้อความ YYYY-MM-DD · ไม่อยู่ในช่วงที่ฐานข้อมูลรับ = null
+  function reportDate(text, now) {
+    const value = String(text ?? "").trim();
+    let date = "";
+    if (/^\d+(?:\.\d+)?$/.test(value)) {
+      const serial = Math.floor(Number(value));
+      if (serial < 1 || serial > 109574) return null; // ถึงปี 2199
+      date = new Date(Date.UTC(1899, 11, 30) + serial * DAY_MS).toISOString().slice(0, 10);
+    } else {
+      const iso = /^(\d{4}-\d{2}-\d{2})(?:[T ].*)?$/.exec(value);
+      if (iso) date = iso[1];
+    }
+    return validDate(date) && date >= FIRST_TEST_DATE && date <= localDate(now + DAY_MS) ? date : null;
+  }
+  // เวลาในเซลล์ = เศษส่วนของวัน (ปัดเป็นวินาทีก่อน แล้วตัดวินาที) หรือข้อความ H:MM[:SS] → HH:MM · อ่านไม่ได้ = null
+  function reportTime(text) {
+    const value = String(text ?? "").trim();
+    if (/^\d+(?:\.\d+)?$/.test(value)) {
+      const fraction = Number(value);
+      if (fraction >= 1) return null;
+      const seconds = Math.round(fraction * 86400);
+      return seconds >= 86400 ? null : `${pad2(Math.floor(seconds / 3600))}:${pad2(Math.floor((seconds % 3600) / 60))}`;
+    }
+    const clock = /^(\d{1,2}):([0-5]\d)(?::[0-5]\d)?$/.exec(value);
+    return clock && Number(clock[1]) <= 23 ? `${pad2(clock[1])}:${clock[2]}` : null;
+  }
+  // แถวของชีตรายงาน (array ของข้อความ แถวแรกคือหัวตาราง) → { rows: [{ report_id, name, test_date, test_time }], bad } · แถวว่างทั้งสี่ช่องข้าม ·
+  // แถวที่ ID วันที่ เวลา หรือชื่ออ่านไม่ได้นับใน bad (ไม่ส่ง) · tooMany = เกิน REPORT_MAX_ROWS แถว
+  function parseReportRows(sheet, now = Date.now()) {
+    const columns = reportColumns(sheet?.[0]);
+    const out = { rows: [], bad: 0, tooMany: false };
+    if (!columns) return out;
+    for (const cells of sheet.slice(1)) {
+      const cell = (index) => String(cells?.[index] ?? "").trim();
+      const id = cell(columns.id);
+      const name = cell(columns.name);
+      if (!id && !name && !cell(columns.date) && !cell(columns.time)) continue;
+      if (out.rows.length + out.bad >= REPORT_MAX_ROWS) { out.tooMany = true; break; }
+      const date = reportDate(cell(columns.date), now);
+      const time = reportTime(cell(columns.time));
+      if (!/^[A-Za-z0-9]{1,12}$/.test(id) || !name || !date || !time) { out.bad += 1; continue; }
+      out.rows.push({ report_id: id, name, test_date: date, test_time: time });
+    }
+    return out;
+  }
+
+  // ไฟล์รายงานหนึ่งไฟล์ (ไบต์ของ zip + ตัวอ่าน xlsx ของ bom-xlsx.js) → { ok: true, report } | { ok: false, reason }
+  // report = { file, name (จากชื่อไฟล์), production_date, rows, bad } · ความผิดพลาดของตัวอ่านเป็นข้อความคงที่ ไม่ใส่เนื้อหาไฟล์
+  async function readReportFile(path, buffer, xlsx, now = Date.now()) {
+    if (!xlsx || typeof xlsx.openWorkbook !== "function") return { ok: false, reason: SKIP.reportUnreadable };
+    let sheet = null;
+    try {
+      const workbook = await xlsx.openWorkbook(buffer, { maxPartBytes: REPORT_MAX_PART_BYTES });
+      for (const entry of workbook.sheets.slice(0, REPORT_MAX_SHEETS)) {
+        const rows = await workbook.rows(entry.name);
+        if (reportColumns(rows[0])) { sheet = rows; break; }
+      }
+    } catch (error) {
+      return { ok: false, reason: /เบราว์เซอร์นี้แตกไฟล์/.test(String(error?.message ?? "")) ? SKIP.reportNoInflate : SKIP.reportUnreadable };
+    }
+    if (!sheet) return { ok: false, reason: SKIP.reportNoSheet };
+    const named = parseReportFileName(path, now);
+    if (!named.ok) return named;
+    const parsed = parseReportRows(sheet, now);
+    if (parsed.tooMany) return { ok: false, reason: SKIP.reportTooMany };
+    if (!parsed.rows.length && !parsed.bad) return { ok: false, reason: SKIP.reportNoRows };
+    return { ok: true, report: { file: String(path ?? ""), name: named.name, production_date: named.production_date, rows: parsed.rows, bad: parsed.bad } };
+  }
+
+  // ไฟล์ที่ไม่ใช่ .ini [{ name, size, kind, buffer }] (kind จาก fileKind ของไบต์แรก · buffer = ทั้งไฟล์เมื่อเป็น zip ไม่เกิน REPORT_MAX_BYTES ไม่งั้น null)
+  // → { reports, skipped } ทุกไฟล์เป็นรายงานหรือถูกข้ามพร้อมเหตุผล (ไม่หายเงียบ)
+  async function classifyReportFiles(files, xlsx, now = Date.now()) {
+    const reports = [];
+    const skipped = [];
+    for (const file of files) {
+      const fileName = String(file.name ?? "");
+      if (file.kind === "ole2") { skipped.push({ file: fileName, reason: SKIP.oldXls }); continue; }
+      if (file.kind !== "zip") { skipped.push({ file: fileName, reason: SKIP.notMdr }); continue; }
+      if (file.size > REPORT_MAX_BYTES || !file.buffer) { skipped.push({ file: fileName, reason: SKIP.reportTooBig }); continue; }
+      const read = await readReportFile(fileName, file.buffer, xlsx, now);
+      if (read.ok) reports.push(read.report); else skipped.push({ file: fileName, reason: read.reason });
+    }
+    return { reports, skipped };
+  }
+
+  // ชื่อในไฟล์เทียบกับชื่อในชื่อไฟล์ (ไม่สนตัวพิมพ์): same = เท่ากัน · suffix = สูตรเดียวกันแต่ F1/F2 ต่างกันหรือขาดข้างหนึ่ง · other = คนละสูตร
+  const formulaOf = (name) => (/f[12]$/i.test(name) && name.length > 2 ? name.slice(0, -2) : name).toLowerCase();
+  function compareNames(fileName, rowName) {
+    if (fileName.toLowerCase() === rowName.toLowerCase()) return "same";
+    return formulaOf(fileName) === formulaOf(rowName) ? "suffix" : "other";
+  }
+  const cleanSource = (path) => baseName(path).replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 200) || "report";
+
+  // รายงานที่อ่านได้ → แผนส่ง: items = แถวที่ส่ง (เหมือนกันทุกช่องที่ส่ง = ส่งครั้งเดียว) · แถวที่ชื่อในไฟล์เป็นคนละสูตรกับชื่อไฟล์ไม่ส่ง (วันผลิตน่าจะเป็นของอีกล็อต)
+  // ชื่อสูตรเดียวกันแต่ F1/F2 ต่างกัน = เตือนแล้วส่งเมื่อชื่อในแถวเป็นชื่อ F1/F2 ที่ใช้ได้ ไม่ใช่ = นับเป็น "ไม่มีผลทดสอบ" (ชื่อแบบนี้ไม่เคยถูกเก็บ)
+  // names = [{ file, expected, names, count, notSent }] · noTest = [{ file }] · bad = [{ file, count }] · rows = แถวที่อ่านได้ทั้งหมด
+  function planLots(reports) {
+    const plan = { items: [], names: [], noTest: [], bad: [], rows: 0 };
+    const seen = new Set();
+    for (const report of reports) {
+      if (report.bad > 0) plan.bad.push({ file: report.file, count: report.bad });
+      const differs = { file: report.file, expected: report.name, names: [], count: 0, notSent: 0 };
+      for (const row of report.rows) {
+        plan.rows += 1;
+        const rule = compareNames(report.name, row.name);
+        const usable = NAME_PATTERN.test(row.name);
+        if (rule !== "same") {
+          differs.count += 1;
+          if (differs.names.length < 3 && !differs.names.includes(row.name.slice(0, 40))) differs.names.push(row.name.slice(0, 40));
+        }
+        if (rule === "other") { differs.notSent += 1; continue; }
+        if (!usable) {
+          plan.noTest.push({ file: report.file });
+          if (rule !== "same") differs.notSent += 1;
+          continue;
+        }
+        const key = [row.name, row.test_date, row.test_time, row.report_id, report.production_date].join("|");
+        if (seen.has(key)) continue;
+        seen.add(key);
+        plan.items.push({
+          file: report.file,
+          payload: { name: row.name, test_date: row.test_date, test_time: row.test_time, report_id: row.report_id, production_date: report.production_date, source_file: cleanSource(report.file) },
+        });
+      }
+      if (differs.count > 0) plan.names.push(differs);
+    }
+    return plan;
+  }
+  // รายการที่ส่งเข้า app_lab_mdr_set_lots (ชื่อไฟล์ที่เลือกไม่ถูกส่ง นอกจากชื่อไฟล์ท้ายสุดใน source_file)
+  const lotPayload = (item) => ({ ...item.payload });
+
+  // ผลต่อรายการของ app_lab_mdr_set_lots: set = ตั้งล็อตแล้ว · unchanged = มีล็อตเดียวกันอยู่แล้ว · no_result = ยังไม่มีผลทดสอบของแถวนี้
+  // ambiguous = มีผลหลายครั้งที่ชื่อ วันที่ เวลาเดียวกันและไม่มี ID ตรงกับรายงาน · conflict = มีวันผลิตอื่นเก็บไว้แล้ว (ไม่เขียนทับจนกว่าจะสั่งแทนที่)
+  const LOT_OUTCOMES = Object.freeze(["set", "unchanged", "no_result", "ambiguous", "conflict"]);
+  const newLotTally = () => Object.fromEntries(LOT_OUTCOMES.map((key) => [key, []]));
+  // เพิ่มผลของหนึ่งชุด (batch = รายการที่ส่ง, response = คำตอบของฐานข้อมูล) ลงใน tally: { outcome: [{ item, machine_id, id_differs, stored }] }
+  // คำตอบที่ไม่ตรงกับชุดเป็น error และไม่แก้ tally เลย (ตรวจครบก่อนเพิ่ม)
+  function tallyLotOutcomes(tally, batch, response) {
+    const items = Array.isArray(response?.items) ? response.items : [];
+    if (items.length !== batch.length || (response?.received !== undefined && Number(response.received) !== batch.length)) throw new Error("LAB_MDR_LOT_RESPONSE");
+    const entries = batch.map((item, index) => {
+      const result = items[index];
+      if (!LOT_OUTCOMES.includes(result?.outcome) || (result.index !== undefined && Number(result.index) !== index + 1)) throw new Error("LAB_MDR_LOT_RESPONSE");
+      const stored = typeof result.stored_production_date === "string" && validDate(result.stored_production_date.slice(0, 10)) ? result.stored_production_date.slice(0, 10) : null;
+      return {
+        outcome: result.outcome, item, stored,
+        machine_id: result.machine_id === null || result.machine_id === undefined ? null : String(result.machine_id),
+        id_differs: result.id_differs === true,
+      };
+    });
+    for (const { outcome, ...entry } of entries) tally[outcome].push(entry);
+    return tally;
+  }
+
+  // สิ่งที่สรุปหลังอัปโหลดต้องแสดง (ข้อความล้วน ไม่มี HTML): lots = { plan, tally } → { sent, set, unchanged, noTest, ambiguous, conflicts, problems, warnings, conflictLines }
+  // problems/warnings = [{ key, entries: [ข้อความต่อไฟล์/แถว] }] (ชื่อไฟล์ที่กระทบ + จำนวนแถว) · warning ของวันที่/ID ดูรายการที่มีล็อตนี้แล้ว (set และ unchanged) อัปโหลดไฟล์เดิมซ้ำจึงยังเตือนเหมือนเดิม
+  const counted = (lines) => {
+    const counts = new Map();
+    for (const line of lines) counts.set(line, (counts.get(line) ?? 0) + 1);
+    return [...counts].map(([line, count]) => (count > 1 ? `${line} · ${count} แถว` : line));
+  };
+  function lotReport(lots) {
+    const { plan, tally } = lots;
+    const set = tally.set;
+    const dated = (entry) => dayNumber(entry.item.payload.test_date) - dayNumber(entry.item.payload.production_date);
+    const filesOf = (entries) => counted(entries.map((entry) => entry.item.file));
+    const noTest = [...tally.no_result.map((entry) => entry.item.file), ...plan.noTest.map((entry) => entry.file)];
+    const known = [...set, ...tally.unchanged];
+    const after = known.filter((entry) => dated(entry) < 0);
+    const old = known.filter((entry) => dated(entry) > LOT_OLD_DAYS);
+    const differing = known.filter((entry) => entry.id_differs);
+    const sum = (list) => list.reduce((total, entry) => total + entry.count, 0);
+    const problems = [
+      { key: "no_result", count: noTest.length, entries: counted(noTest) },
+      { key: "ambiguous", count: tally.ambiguous.length, entries: filesOf(tally.ambiguous) },
+    ].filter((group) => group.count > 0);
+    const warnings = [
+      { key: "after", count: after.length, entries: filesOf(after) },
+      { key: "old", count: old.length, entries: filesOf(old) },
+      { key: "id", count: differing.length, entries: counted(differing.map((entry) => `${entry.item.file} (รายงาน ${entry.item.payload.report_id} · เครื่อง ${entry.machine_id})`)) },
+      { key: "name", count: sum(plan.names), entries: plan.names.map((entry) => `${entry.file} (ชื่อไฟล์ ${entry.expected} · ในไฟล์ ${entry.names.join(", ")}${entry.notSent > 0 ? ` · ไม่ได้ส่ง ${entry.notSent} แถว` : ""})`) },
+      { key: "bad", count: sum(plan.bad), entries: plan.bad.map((entry) => `${entry.file} · ${entry.count} แถว`) },
+    ].filter((group) => group.count > 0);
+    const conflictLines = tally.conflict.map((entry) => `${entry.item.file} · ${entry.item.payload.name} ${formatDate(entry.item.payload.test_date)} ${entry.item.payload.test_time} · วันผลิตเดิม ${formatDate(entry.stored)} · ใหม่ ${formatDate(entry.item.payload.production_date)}`);
+    return { sent: lots.sent, set: set.length, unchanged: tally.unchanged.length, noTest: noTest.length, ambiguous: tally.ambiguous.length, conflicts: tally.conflict.length, problems, warnings, conflictLines };
+  }
+
+  /* ---------- ล็อตของผลที่เก็บไว้ ---------- */
+
+  const ddmmyy = (iso) => { const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso ?? "")); return match ? `${match[3]}${match[2]}${match[1].slice(2)}` : ""; };
+  const hasDigits = (test) => [test?.lot_mill, test?.lot_strand, test?.lot_specimen].every((value) => Number.isInteger(value) && value >= 1 && value <= 9);
+  // ล็อต = ddmmyy-<สูตร>-<โม่>-<เส้น> (ไม่มีหลักจาก ID = ddmmyy-<สูตร>) · ไม่มีวันผลิต = ""
+  function formatLot(test, formula = test?.formula) {
+    if (!test?.production_date) return "";
+    return [ddmmyy(test.production_date), String(formula ?? "").trim()].filter(Boolean).join("-") + (hasDigits(test) ? `-${test.lot_mill}-${test.lot_strand}` : "");
+  }
+  // ป้ายของครั้งทดสอบแทน "ID <machine_id>": kind = lot (มีล็อตและหลักจาก ID: "051126-B0005-1-1 · ชิ้นที่ 3") · date (มีวันผลิตแต่ ID ในรายงานไม่ใช่ 3 หลัก 1–9: "051126-B0005 · ID 112")
+  // · none ("ID 112") · main/sub แยกไว้ให้ตาราง (บรรทัดบน/ล่าง) text = ต่อกันด้วย " · "
+  function lotLabel(test, formula = test?.formula) {
+    const id = `ID ${test?.machine_id ?? ""}`;
+    const lot = formatLot(test, formula);
+    if (!lot) return { kind: "none", lot: "", main: id, sub: "", text: id };
+    if (hasDigits(test)) { const sub = `ชิ้นที่ ${test.lot_specimen}`; return { kind: "lot", lot, main: lot, sub, text: `${lot} · ${sub}` }; }
+    return { kind: "date", lot, main: lot, sub: id, text: `${lot} · ${id}` };
+  }
+  // ID ในรายงานต่างจาก ID ของไฟล์เครื่อง (ตารางมีเครื่องหมายเล็ก ๆ)
+  const idDiffers = (test) => Boolean(test?.lot_report_id) && test.lot_report_id !== test.machine_id;
+
+  /* ---------- ค้นหาล็อต ---------- */
+  // ข้อความ ddmmyy-<สูตร>[-<โม่>[-<เส้น>]] เทียบกับสูตรที่มี (สูตรอาจมี "-" เอง: เลือกการอ่านที่สูตรนั้นมีอยู่ ถ้ามีหลายแบบเอาสูตรที่ยาวกว่า)
+  // → { ok: true, lot: "051126-B0005-1", formula, date, mill, strand } หรือ { ok: false, error: "format" | "date" | "formula", formula? } (ข้อความไทยที่ lotError)
+  function parseLotQuery(text, formulas) {
+    const value = String(text ?? "").trim().replace(/[‐‑–—−]/g, "-").replace(/\s+/g, "");
+    const head = /^(\d{2})(\d{2})(\d{2})-(.+)$/.exec(value);
+    if (!head || value.length > 80) return { ok: false, error: "format" };
+    const date = `${2000 + Number(head[3])}-${head[2]}-${head[1]}`;
+    if (!validDate(date)) return { ok: false, error: "date" };
+    const known = (Array.isArray(formulas) ? formulas : []).map((item) => String(item?.formula ?? item ?? "")).filter(Boolean);
+    const rest = head[4];
+    const readings = [{ formula: rest, mill: null, strand: null }];
+    const one = /^(.+)-([1-9])$/.exec(rest);
+    if (one) readings.push({ formula: one[1], mill: Number(one[2]), strand: null });
+    const two = /^(.+)-([1-9])-([1-9])$/.exec(rest);
+    if (two) readings.push({ formula: two[1], mill: Number(two[2]), strand: Number(two[3]) });
+    const found = readings
+      .map((reading) => ({ ...reading, formula: known.find((name) => name === reading.formula) ?? known.find((name) => name.toLowerCase() === reading.formula.toLowerCase()) }))
+      .filter((reading) => reading.formula)
+      .sort((a, b) => b.formula.length - a.formula.length)[0];
+    if (!found) return { ok: false, error: "formula", formula: rest.slice(0, 40) };
+    const lot = [head[1] + head[2] + head[3], found.formula, found.mill, found.strand].filter((part) => part !== null).join("-");
+    return { ok: true, lot, formula: found.formula, date, mill: found.mill, strand: found.strand };
+  }
+  function lotError(result, partLabel = "") {
+    if (result?.error === "date") return "วันผลิตในล็อตไม่ใช่วันที่ที่มีจริง";
+    if (result?.error === "formula") return `ไม่พบสูตร “${result.formula}” ในผล${partLabel}`;
+    return "อ่านล็อตไม่ได้ ใช้รูปแบบ ddmmyy-สูตร-โม่-เส้น เช่น 051126-B0005-1-1 (โม่และเส้นไม่ต้องใส่ก็ได้)";
+  }
+  // ล็อตใน URL (route.lot) + สูตรของหน้า → ตัวกรอง { lot, date, mill, strand } หรือ null เมื่อไม่ใช่ล็อตของสูตรนี้ (สูตรของหน้ารู้อยู่แล้ว จึงไม่กำกวม)
+  function lotFilter(lot, formula) {
+    const value = String(lot ?? "");
+    const name = String(formula ?? "");
+    const head = /^(\d{2})(\d{2})(\d{2})-/.exec(value);
+    if (!head || !name) return null;
+    const date = `${2000 + Number(head[3])}-${head[2]}-${head[1]}`;
+    const rest = value.slice(7);
+    if (!validDate(date) || rest.slice(0, name.length).toLowerCase() !== name.toLowerCase()) return null;
+    const tail = /^(?:-([1-9])(?:-([1-9]))?)?$/.exec(rest.slice(name.length));
+    return tail ? { lot: value, date, mill: tail[1] ? Number(tail[1]) : null, strand: tail[2] ? Number(tail[2]) : null } : null;
+  }
+  // ครั้งทดสอบอยู่ในล็อตนี้: วันผลิตเดียวกัน และโม่/เส้นตรงเมื่อระบุ (ครั้งที่ไม่มีหลักจาก ID ไม่ตรงเมื่อระบุโม่)
+  const inLot = (test, filter) => Boolean(filter) && test?.production_date === filter.date
+    && (filter.mill === null || test.lot_mill === filter.mill) && (filter.strand === null || test.lot_strand === filter.strand);
+
   function chunk(items, size = UPLOAD_BATCH) {
     const out = [];
     for (let index = 0; index < items.length; index += size) out.push(items.slice(index, index + size));
@@ -418,12 +724,21 @@
   }
 
   // ฟีดจากฐานข้อมูล → ตัวเลขเป็น number (numeric ของ Postgres อาจมาเป็นข้อความ)
-  function normalizeTests(rows) {
+  // formula = สูตรของฟีด (ฟีดไม่ส่งชื่อสูตรต่อครั้ง) ใช้ประกอบล็อต · production_date / lot_* : feed รุ่นเก่า (ก่อน 20270204010000) ไม่มีคีย์เหล่านี้ = ไม่มีล็อต (null)
+  function normalizeTests(rows, formula = "") {
     // start_torque: feed รุ่นเก่า (ก่อน 20270122010000) ไม่มีคีย์นี้ = ไม่มีค่า
     const numeric = ["temperature_c", "set_minutes", "ml", "mh", "ts1_s", "ts2_s", "t50_s", "t90_s", "vc1", "vc2", "start_torque"];
+    const digit = (value) => { const parsed = num(value); return Number.isInteger(parsed) && parsed >= 1 && parsed <= 9 ? parsed : null; };
     return (Array.isArray(rows) ? rows : []).map((row) => {
       const test = { ...row, machine_id: String(row.machine_id ?? ""), test_date: String(row.test_date ?? ""), test_time: String(row.test_time ?? "").slice(0, 5) };
       for (const key of numeric) test[key] = num(row[key]);
+      const produced = String(row.production_date ?? "").slice(0, 10);
+      test.production_date = validDate(produced) ? produced : null;
+      test.lot_mill = digit(row.lot_mill);
+      test.lot_strand = digit(row.lot_strand);
+      test.lot_specimen = digit(row.lot_specimen);
+      test.lot_report_id = row.lot_report_id === null || row.lot_report_id === undefined || String(row.lot_report_id) === "" ? null : String(row.lot_report_id);
+      test.formula = String(formula ?? "");
       return test;
     });
   }
@@ -464,21 +779,25 @@
 
   /* ---------- URL ---------- */
 
-  // #/lab?module=mdr&part=F1&formula=A2004&date=2026-11-02 — part ไม่ระบุ = F1
+  // #/lab?module=mdr&part=F1&formula=A2004&date=2026-11-02&lot=051126-A2004-1 — part ไม่ระบุ = F1 · lot ใช้ได้เมื่อมีสูตร (หน้าสูตรแสดงเฉพาะครั้งของล็อตนั้น)
   function readRoute(params) {
     const part = findPart(params?.get?.("part"))?.key ?? "F1";
     const formula = String(params?.get?.("formula") ?? "").trim();
     const date = String(params?.get?.("date") ?? "").trim();
+    const lot = String(params?.get?.("lot") ?? "").trim();
+    const formulaOk = /^[A-Za-z0-9][A-Za-z0-9._-]{0,38}$/.test(formula);
     return {
       part,
-      formula: /^[A-Za-z0-9][A-Za-z0-9._-]{0,38}$/.test(formula) ? formula : "",
+      formula: formulaOk ? formula : "",
       date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : "",
+      lot: formulaOk && /^\d{6}-[A-Za-z0-9][A-Za-z0-9._-]{0,42}$/.test(lot) ? lot : "",
     };
   }
-  function routeUrl({ part = "F1", formula = "", date = "" } = {}) {
+  function routeUrl({ part = "F1", formula = "", date = "", lot = "" } = {}) {
     const query = new URLSearchParams({ module: "mdr", part });
     if (formula) query.set("formula", formula);
     if (formula && date) query.set("date", date);
+    if (formula && lot) query.set("lot", lot);
     return `#/lab?${query.toString()}`;
   }
 
@@ -489,6 +808,8 @@
     mean, sampleSd, metricValue, summarize, groupByDate, hasMetric, normalizeTests, noSwell, applyDisplayRules,
     conditionKey, conditionsOf, formatCondition,
     formatClock, formatTorque, formatMetric, formatSd, formatStartTorque, formatDate, readRoute, routeUrl,
+    REPORT_MAX_BYTES, REPORT_MAX_ROWS, LOT_BATCH, LOT_OLD_DAYS, LOT_OUTCOMES, fileKind, parseReportFileName, reportColumns, reportDate, reportTime, parseReportRows, readReportFile, classifyReportFiles,
+    compareNames, planLots, lotPayload, newLotTally, tallyLotOutcomes, lotReport, ddmmyy, formatLot, lotLabel, idDiffers, parseLotQuery, lotError, lotFilter, inLot,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_LAB_MDR = api;

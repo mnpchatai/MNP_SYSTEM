@@ -147,9 +147,9 @@ test("formatting: m:ss times, dNm with 2 decimals, swelling values without decim
 
 test("routes: part defaults to F1, formula and date are validated, the date only travels with a formula", () => {
   const params = (query) => new URLSearchParams(query);
-  assert.deepEqual(model.readRoute(params("module=mdr")), { part: "F1", formula: "", date: "" });
-  assert.deepEqual(model.readRoute(params("module=mdr&part=F2&formula=A2004&date=2026-11-02")), { part: "F2", formula: "A2004", date: "2026-11-02" });
-  assert.deepEqual(model.readRoute(params("module=mdr&part=F9&formula=<x>&date=yesterday")), { part: "F1", formula: "", date: "" });
+  assert.deepEqual(model.readRoute(params("module=mdr")), { part: "F1", formula: "", date: "", lot: "" });
+  assert.deepEqual(model.readRoute(params("module=mdr&part=F2&formula=A2004&date=2026-11-02")), { part: "F2", formula: "A2004", date: "2026-11-02", lot: "" });
+  assert.deepEqual(model.readRoute(params("module=mdr&part=F9&formula=<x>&date=yesterday")), { part: "F1", formula: "", date: "", lot: "" });
   assert.equal(model.routeUrl({ part: "F2", formula: "B0005", date: "2026-11-03" }), "#/lab?module=mdr&part=F2&formula=B0005&date=2026-11-03");
   assert.equal(model.routeUrl({ part: "F1", date: "2026-11-03" }), "#/lab?module=mdr&part=F1");
 });
