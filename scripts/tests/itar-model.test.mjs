@@ -60,6 +60,10 @@ test("tabs follow the role: employees get only my list, IT sees the work queue a
   assert.deepEqual(keys({ is_dept_approver: true }), ["mine", "approvals"]);
   assert.deepEqual(keys({ is_it_viewer: true }), ["mine", "approvals", "it"], "the IT head sees everything but cannot change settings");
   assert.deepEqual(keys({ is_it_approver: true }), ["mine", "approvals", "it"]);
+  assert.deepEqual(keys({ can_view_all: true }), ["mine", "it"], "a system admin sees the all-requests tab read-only (03/12/2026), not approvals or settings");
+  assert.equal(model.canSeeAllOrders({ can_view_all: true }), true);
+  assert.equal(model.canSeeAllOrders({ can_view_all: false }), false);
+  assert.equal(model.canApprove({ can_view_all: true }), false);
   assert.deepEqual(keys({ is_it_admin: true }), ["mine", "it", "settings"]);
   assert.equal(model.viewAllowed("settings", { is_it_approver: true }), false);
   assert.equal(model.viewAllowed("settings", { is_it_admin: true }), true);
@@ -511,9 +515,9 @@ test("development flag and version are plain constants the card can read", () =>
 });
 
 /* ---------- รอบที่ 1 หลังลองใช้งาน (1/12/2026) ---------- */
-test("the version is 1.03 dated 2026-12-01", () => {
-  assert.equal(model.MODULE_VERSION, "1.07");
-  assert.equal(model.VERSION_DATE, "2026-12-02");
+test("the version is 1.08 dated 2026-12-03", () => {
+  assert.equal(model.MODULE_VERSION, "1.08");
+  assert.equal(model.VERSION_DATE, "2026-12-03");
 });
 
 test("the 'my rights' tab shows only when the database has the function; every viewer may open it, nobody may print", () => {

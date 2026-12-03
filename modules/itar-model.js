@@ -20,8 +20,8 @@
   const MAX_FILES = 10; // ต่อหนึ่งครั้งที่ส่ง (ตอนยื่น หรือแต่ละข้อความถาม/ตอบ)
   const MAX_FILE_BYTES = 20 * 1024 * 1024; // ต่อไฟล์ ตรงกับ bucket
   // เลขเวอร์ชันของโมดูล (แสดงที่การ์ดและท้ายทุกหน้า) กติกาเดียวกับใบสั่งงาน/ใบแจ้งซ่อม: ย่อย +0.01 · ใหญ่ ขึ้นหลักหน่วย
-  const MODULE_VERSION = "1.07";
-  const VERSION_DATE = "2026-12-02";
+  const MODULE_VERSION = "1.08";
+  const VERSION_DATE = "2026-12-03";
   // ธง "กำลังพัฒนา" (จุดเดียว): true = การ์ดใบขอสิทธิ์ IT มีป้าย "กำลังพัฒนา" และทุกหน้ามีแถบข้อความว่ายังไม่เปิดใช้งานจริง · ถอดเมื่อเจ้าของสั่งเปิดใช้: เปลี่ยนเป็น false ที่นี่ที่เดียว
   const IN_DEVELOPMENT = true;
 
@@ -185,8 +185,11 @@
   // role = ผลของ app_itar_my_role · แท็บเป็น UX ล้วน ฐานข้อมูลตรวจสิทธิ์ซ้ำทุก RPC
   const VIEWER_LABEL = "หัวหน้า IT (ดูอย่างเดียว)";
   const isItViewer = (role) => role?.is_it_viewer === true;
-  // เห็นรายการใบทั้งหมด/แท็บ "งาน IT" ได้: ทีมใน itwo_staff (ผู้ดูแลงาน IT + ผู้อนุมัติขั้น IT + หัวหน้า IT)
-  const canSeeAllOrders = (role) => Boolean(role?.is_it_admin || role?.is_it_approver || isItViewer(role));
+  // ทีม IT = ผู้ดูแลงาน IT + ผู้อนุมัติขั้น IT + หัวหน้า IT (ทีมใน itwo_staff)
+  const isItTeam = (role) => Boolean(role?.is_it_admin || role?.is_it_approver || isItViewer(role));
+  // เห็นรายการใบทั้งหมด/แท็บ "งาน IT" ได้ (อ่านอย่างเดียว): ทีม IT + ผู้ดูแลระบบ (ฐานข้อมูลบอกผ่าน can_view_all · 03/12/2026)
+  // ฐานข้อมูลเก่า (ยังไม่มีคีย์ can_view_all) = undefined → ทำงานเหมือนเดิมทุกอย่าง · ปุ่มกระทำยึด allowed_actions จากฐานข้อมูลเสมอ ผู้ดูแลระบบจึงไม่มีปุ่ม
+  const canSeeAllOrders = (role) => isItTeam(role) || role?.can_view_all === true;
   // เห็นแท็บ "รออนุมัติ" ได้: ผู้อนุมัติขั้นแผนก/ขั้น IT + หัวหน้า IT (อนุมัติแทนในใบที่ผู้อนุมัติขั้น IT เกี่ยวข้อง · ฐานข้อมูลคืนรายการเฉพาะที่กดได้จริง)
   const canApprove = (role) => Boolean(role?.is_dept_approver || role?.is_it_approver || isItViewer(role));
   function visibleTabs(role) {

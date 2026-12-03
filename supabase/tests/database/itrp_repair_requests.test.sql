@@ -528,7 +528,7 @@ select throws_ok($$ select public.app_itrp_get_detail(current_setting('t.o1')::u
 select set_config('request.jwt.claims', pg_temp.sub(11), true);
 select throws_ok($$ select public.app_itrp_get_detail(current_setting('t.o1')::uuid) $$, '42501', 'ไม่พบใบแจ้งซ่อมนี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'a manager of another department cannot see the request');
 select set_config('request.jwt.claims', pg_temp.sub(10), true);
-select throws_ok($$ select public.app_itrp_get_detail(current_setting('t.o1')::uuid) $$, '42501', 'ไม่พบใบแจ้งซ่อมนี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'a system admin without IT rights cannot see the request');
+select is(public.app_itrp_get_detail(current_setting('t.o1')::uuid)->>'id', current_setting('t.o1'), 'a system admin can see any request read-only (since 03/12/2026, see office_gm_notify_admin_view test)');
 select set_config('request.jwt.claims', pg_temp.sub(3), true);
 select is(public.app_itrp_get_detail(current_setting('t.o1')::uuid)->>'doc_no', 'IT01-' || pg_temp.yy() || '/001', 'the manager of the requester department sees the request');
 select set_config('request.jwt.claims', pg_temp.sub(9), true);
