@@ -3429,6 +3429,7 @@ function requestCenterHeader(types, params, counts, { countScope = "" } = {}) {
     // หัวโมดูลบอกชื่อโมดูลแล้ว ปุ่มในหัวจึงไม่ต่อท้ายด้วยรหัสโมดูลซ้ำ (เดิมหัว MT มีคำว่า MT สี่ครั้ง)
     const createLabel = { MT_REPAIR: "สร้างคำร้อง / แจ้งซ่อม", MANAGEMENT: "สร้างคำร้องถึงฝ่ายบริหาร", NCR_CAR: "ออก NCR", IT_REPAIR: "สร้างใบแจ้งซ่อม IT" }[selected.code] ?? `สร้าง${requestTypeLabel(selected)}`;
     // ลิงก์เสริมของโมดูล (เช่น แดชบอร์ด NCR) วางข้างปุ่มสร้าง — โมดูลประกาศ headerLinks: [{ href, label, icon }]
+    const retiredTo = requestModule(selected.code)?.retired === true ? requestModule(selected.code).retiredTo : null;
     const headerLinks = (requestModule(selected.code)?.headerLinks ?? [])
       .map((link) => `<a class="btn" href="${escapeHtml(link.href)}">${link.icon ?? ""}${escapeHtml(link.label)}</a>`).join("");
     // โมดูลที่ซ่อนการ์ดจากภาพรวม (ใบแจ้งซ่อม IT) ย้อนกลับไปหน้าที่เป็นทางเข้า ไม่ใช่ภาพรวมคำร้องที่ไม่มีการ์ดของมัน
@@ -3438,7 +3439,7 @@ function requestCenterHeader(types, params, counts, { countScope = "" } = {}) {
     return `<a class="request-back-link" id="back-to-modules" href="${escapeHtml(backHref)}" aria-label="ย้อนกลับไป ${escapeHtml(backLabel)}">‹ ${escapeHtml(backLabel)}</a>
       <div class="page-heading request-module-header" data-module="${requestPalette(selected.code)}">
         <div class="request-module-title">${typeCardMarkHtml(selected, { prefix: !selected.prefix || !requestTypeLabel(selected).includes(selected.prefix) })}<div><h1>${escapeHtml(requestTypeLabel(selected))}</h1></div></div>${typeCardWatermarkHtml(selected.code)}
-        <div class="request-create-entry${pendingModuleZoom === moduleZoomKey(params) ? " module-create-pending" : ""}">${headerLinks}<a class="btn" id="create-request-button" href="${escapeHtml(window.MNP_REQUEST_CENTER.createUrl(params))}"><span class="plus-icon" aria-hidden="true"></span> ${escapeHtml(createLabel)}</a></div>
+        <div class="request-create-entry${pendingModuleZoom === moduleZoomKey(params) ? " module-create-pending" : ""}">${headerLinks}${retiredTo ? `<a class="btn" id="create-request-button" href="${escapeHtml(retiredTo)}"><span class="plus-icon" aria-hidden="true"></span> แจ้งซ่อมที่ระบบสำนักงาน</a>` : `<a class="btn" id="create-request-button" href="${escapeHtml(window.MNP_REQUEST_CENTER.createUrl(params))}"><span class="plus-icon" aria-hidden="true"></span> ${escapeHtml(createLabel)}</a>`}</div>
       </div>`;
   }
   return `<div class="page-heading"><div><h1>คำร้อง</h1><p>เลือกโมดูลเพื่อดูสถานะและสร้างคำร้อง</p></div></div>
@@ -3647,7 +3648,14 @@ async function renderNewRequest(params) {
     .in("code", activeRequestModuleCodes())
     .order("sort_order");
   if (error) throw error;
-  const types = isSandboxMode() ? (allTypes ?? []).filter((type) => requestModule(type.code)?.sandbox === true) : allTypes;
+  // ประเภทที่โมดูลประกาศ retired (ใบแจ้งซ่อม IT เดิม): ลิงก์สร้างใบใหม่พาไปโมดูลที่ใช้แทน และไม่โชว์ในรายการให้เลือก (ใบเดิมไม่กระทบ)
+  const retiredTarget = window.MNP_REQUEST_CENTER.retiredCreateTarget(allTypes, params.get("createType"), requestModule);
+  if (retiredTarget) {
+    location.replace(retiredTarget);
+    return;
+  }
+  const creatableTypes = window.MNP_REQUEST_CENTER.creatableTypes(allTypes, requestModule);
+  const types = isSandboxMode() ? creatableTypes.filter((type) => requestModule(type.code)?.sandbox === true) : creatableTypes;
   const employee = state.employee;
 
   // ข้อมูลที่โมดูลแยกไฟล์โหลดไว้ใช้วาดฟอร์ม (prepareForm) — โหลดครั้งเดียวต่อการเปิดหน้านี้

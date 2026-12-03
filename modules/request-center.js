@@ -46,7 +46,20 @@
   function overviewTypes(types, moduleOf) {
     return (types ?? []).filter((type) => moduleOf(type?.code)?.hideFromOverview !== true);
   }
-  const api = { url, hasParams, statusList, pendingStatuses, createUrl, overviewUrl, overviewTypes };
+  // ปลดระวางการ "สร้างใบใหม่" ของประเภทที่โมดูลประกาศ retired: true และ retiredTo: "<hash ปลายทาง>" (ใช้กับใบแจ้งซ่อม IT เดิม → ใบแจ้งซ่อมคอมพิวเตอร์ของระบบสำนักงาน)
+  // เจาะจงเฉพาะประเภทที่ประกาศ: ไม่มีธง = พฤติกรรมเดิมทุกอย่าง · ใบเดิมของประเภทนั้นยังเปิดดู อนุมัติ ติดตาม ยกเลิกได้ตามเดิม (ไม่แตะรายการ/รายละเอียด/แจ้งเตือน)
+  const isRetired = (type, moduleOf) => moduleOf(type?.code)?.retired === true;
+  // รายการประเภทที่เลือกสร้างใบใหม่ได้ (หน้า "สร้างคำร้อง") ตัดประเภทที่ปลดระวางออก
+  function creatableTypes(types, moduleOf) {
+    return (types ?? []).filter((type) => !isRetired(type, moduleOf));
+  }
+  // ถ้า createType ชี้ประเภทที่ปลดระวางและมี retiredTo ให้คืนปลายทางที่ต้องพาไปแทน ไม่งั้นคืน null
+  function retiredCreateTarget(types, createType, moduleOf) {
+    const type = createType ? (types ?? []).find((item) => item.id === createType) : null;
+    const target = type && isRetired(type, moduleOf) ? moduleOf(type.code)?.retiredTo : null;
+    return typeof target === "string" && target.startsWith("#/") ? target : null;
+  }
+  const api = { url, hasParams, statusList, pendingStatuses, createUrl, overviewUrl, overviewTypes, isRetired, creatableTypes, retiredCreateTarget };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.MNP_REQUEST_CENTER = api;
 })();
