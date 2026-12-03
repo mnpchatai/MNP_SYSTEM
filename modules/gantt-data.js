@@ -159,6 +159,14 @@
     }));
     return { test: data?.test === true, alerts };
   }
+  // ลายเซ็นของชุดสถานะสำหรับตัดสินว่า "ชุดเปลี่ยน" (ส่งทันที) · เฉพาะกุญแจและค่าที่เปลี่ยนเป็นขั้น (วันที่ช้า แผนก จำนวนรหัส สัปดาห์)
+  //   ไม่รวมค่าที่ไหลตามเวลา (เวลาเริ่มตามแผนของงานที่เริ่มได้ทันที = ตอนนี้ · ภาระ %) → ค่าล่าสุดของสองช่องนี้ไปถึงฐานข้อมูลในรอบส่งซ้ำทุก SYNC_REPEAT_MS
+  function alertsKey(state) {
+    const late = state.late == null ? null : arrayOf(state.late).map((row) => [row?.order, row?.daysLate, arrayOf(row?.depts)]);
+    const shortage = state.shortage == null ? null : [arrayOf(state.shortage.sources), arrayOf(state.shortage.items).map((row) => [row?.job, row?.source, row?.codes])];
+    const overload = state.overload == null ? null : arrayOf(state.overload).map((row) => [row?.group, row?.week, row?.weeks]);
+    return JSON.stringify([late, shortage, overload]);
+  }
   function normalizeRates(data) {
     const rates = arrayOf(data?.rates).filter((row) => row?.compound && Number.isFinite(Number(row.minutesPerKg))).map((row) => ({ compound: String(row.compound), minutesPerKg: Number(row.minutesPerKg) }));
     const missing = arrayOf(data?.missing).filter((row) => row?.compound).map((row) => ({ compound: String(row.compound), reason: String(row.reason ?? "") }));
@@ -181,7 +189,7 @@
     let alertsState = blank();
     const inflight = { plan: null, rates: null, capacity: null, alerts: null };
     // การส่งสถานะแจ้งเตือน: ลายเซ็น / เวลาของครั้งล่าสุดที่สำเร็จ · ชุดที่รอส่ง · หยุดส่ง (ไม่มี RPC / ไม่มีสิทธิ์) · ผู้ฟังเมื่อส่งชุดที่รอสำเร็จ
-    const blankSync = () => ({ signature: "", at: 0, busy: false, pending: null, timer: null, off: false, listener: null });
+    const blankSync = () => ({ signature: "", sending: "", at: 0, busy: false, pending: null, timer: null, off: false, listener: null });
     let sync = blankSync();
     function checkOwner() {
       let current = "";
@@ -227,15 +235,18 @@
     const loadCapacity = loader("capacity", "app_gantt_capacity", normalizeCapacity, () => capState, (next) => { capState = next; });
     const loadAlerts = loader("alerts", "app_gantt_alerts", normalizeAlerts, () => alertsState, (next) => { alertsState = next; });
 
-    // ส่งสถานะแจ้งเตือน · คืน { ok, sent, deferred?, code? } · listener = เรียกเมื่อชุดที่รอส่งภายหลังสำเร็จ (หน้าวาดรายการใหม่)
+    // ส่งสถานะแจ้งเตือน · คืน { ok, sent, changed?, deferred?, code? } · changed = รายการแจ้งเตือนของผู้เรียกเปลี่ยน (หน้าวาดใหม่เฉพาะตอนนี้)
+    // listener = เรียกเมื่อชุดที่รอส่งภายหลังสำเร็จ "และ" รายการเปลี่ยน (ไม่เช่นนั้นการวาดใหม่ → ส่งใหม่ → วาดใหม่ วนไม่จบ)
+    // เทียบชุดด้วย alertsKey (ไม่รวมค่าที่ไหลตามเวลา) · ชุดเดียวกับที่กำลังส่ง / ส่งแล้วภายใน SYNC_REPEAT_MS = ไม่ส่ง
     function syncAlerts(state, { listener = null } = {}) {
       checkOwner();
       if (listener) sync.listener = listener;
       if (sync.off || !state || typeof state !== "object" || Array.isArray(state)) return Promise.resolve({ ok: false, sent: false });
       let signature = "";
-      try { signature = JSON.stringify(state); } catch { return Promise.resolve({ ok: false, sent: false }); }
+      try { signature = alertsKey(state); } catch { return Promise.resolve({ ok: false, sent: false }); }
       const at = now();
       if (signature === sync.signature && at - sync.at < SYNC_REPEAT_MS) return Promise.resolve({ ok: true, sent: false });
+      if (sync.busy && signature === sync.sending) return Promise.resolve({ ok: true, sent: false });
       if (sync.busy || (sync.at && at - sync.at < SYNC_GAP_MS)) {
         sync.pending = state;
         if (!sync.timer && typeof setTimeout === "function") {
@@ -245,7 +256,7 @@
             if (sync !== owner || !owner.pending) return;
             const next = owner.pending;
             owner.pending = null;
-            syncAlerts(next).then((done) => { if (done.sent && sync === owner) owner.listener?.(); }, () => {});
+            syncAlerts(next).then((done) => { if (done.changed && sync === owner) owner.listener?.(); }, () => {});
           }, Math.max(1000, (sync.at || at) + SYNC_GAP_MS - at));
           owner.timer?.unref?.();
         }
@@ -253,22 +264,24 @@
       }
       const owner = sync;
       owner.busy = true;
+      owner.sending = signature;
       owner.pending = null;
       return call("app_gantt_alerts_sync", { p_state: state }).then((data) => {
         if (sync !== owner) return { ok: false, sent: false };
         owner.signature = signature;
         owner.at = now();
         const list = normalizeAlerts(data);
+        const before = JSON.stringify(alertsState.data?.alerts ?? null);
         const test = alertsState.data?.test === true || list.alerts.length > 0;
         alertsState = { ...alertsState, status: "ready", error: null, at: now(), data: { test, alerts: list.alerts } };
-        return { ok: true, sent: true };
+        return { ok: true, sent: true, changed: JSON.stringify(list.alerts) !== before };
       }, (error) => {
         if (sync !== owner) return { ok: false, sent: false };
         owner.at = now();
         const status = statusOf(error);
         if (status !== "error") owner.off = true; // ไม่มี RPC / ไม่มีสิทธิ์ (เช่น ฝ่ายขาย) = หยุดส่ง
         return { ok: false, sent: false, code: errorCode(error) || status };
-      }).finally(() => { owner.busy = false; });
+      }).finally(() => { owner.busy = false; owner.sending = ""; });
     }
 
     // บันทึกการแก้หนึ่งครั้ง (คิวที่รอทำของแผนกจาก plan().data.queues ที่ย้ายงานหนึ่งแล้ว + ช่องที่เปลี่ยนของงานนั้น + เหตุผล) · คืน { ok: true, version } หรือ { ok: false, code, message }
@@ -349,7 +362,7 @@
 
   const api = {
     QUEUE_DEPTS, MESSAGES, CAPACITY_MESSAGES, BASELINE_MESSAGES, CAPACITY_KINDS, ALERT_KINDS, SYNC_GAP_MS, SYNC_REPEAT_MS, REASON_MIN, REASON_MAX, errorCode, errorText, capacityErrorText, baselineErrorText, isMissing, statusOf,
-    normalizePlan, normalizeRates, normalizeCapacity, normalizeAlerts, cleanReason, createGanttData,
+    normalizePlan, normalizeRates, normalizeCapacity, normalizeAlerts, alertsKey, cleanReason, createGanttData,
   };
   if (isNode) { module.exports = api; return; }
   // ตัวที่หน้าใช้: sb / state เป็น global ของ app.js (อ้างตอนเรียกเท่านั้น)

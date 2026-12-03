@@ -85,6 +85,11 @@ test("alertState: shortages within 3 working days only, one row per job and sour
   const ancient = [{ id: "J5", jobId: "J5", orderId: "B", dept: "GR", synthetic: false, done: false, plannedStart: MON_8 - 40 * DAY }];
   assert.deepEqual(P.alertState({ now: MON_8, stages: ancient, orders: [] }, { shortages: { J5: [{ kind: "part", code: "P1" }] }, shortageKinds: ["part"] }).shortage.items, [],
     "a start older than the 30 days the database accepts is left out instead of failing the whole set");
+  // วันหยุดยาว 10 วัน: "3 วันทำงาน" ไปไกลกว่า 10 วันที่ฐานข้อมูลรับ → ไม่ส่งแถวนั้น (ไม่เช่นนั้นทั้งชุด GANTT_INVALID)
+  const longBreak = Array.from({ length: 12 }, (_, index) => new Date(MON_8 + (index + 1) * DAY).toISOString().slice(0, 10));
+  const far = [{ id: "J6", jobId: "J6", orderId: "B", dept: "GR", synthetic: false, done: false, plannedStart: MON_8 + 14 * DAY }];
+  assert.deepEqual(P.alertState({ now: MON_8, stages: far, orders: [] }, { shortages: { J6: [{ kind: "part", code: "P1" }] }, shortageKinds: ["part"], holidays: longBreak }).shortage.items, [],
+    "within 3 working days but beyond the 10 days the database accepts");
   assert.deepEqual(P.alertState({ now: MON_8, stages, orders: [] }, { shortages: {}, shortageKinds: ["part"] }).shortage, { sources: ["part"], items: [] },
     "a complete source with nothing short is sent empty (clears old alerts)");
 });

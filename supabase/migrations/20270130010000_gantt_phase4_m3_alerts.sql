@@ -38,7 +38,7 @@
 --
 -- Rollback (ยังเป็นข้อมูลทดสอบทั้งหมด): select cron.unschedule('gantt-alert-summary') · drop trigger bom_plan_changes_alert on public.bom_plan_changes ·
 --   drop function public.app_gantt_alerts_sync(jsonb), public.app_gantt_alerts(), private.gantt_alert_summary(timestamptz), private.gantt_alert_on_change(),
---   private.gantt_alert_feed(uuid, boolean), private.gantt_alert_send(boolean, uuid[], text, text, text, uuid, timestamptz),
+--   private.gantt_alert_feed(uuid), private.gantt_alert_send(boolean, uuid[], text, text, text, uuid, timestamptz),
 --   private.gantt_alert_message(public.bom_plan_alert_states, text), private.gantt_alert_recipients(public.bom_plan_alert_states),
 --   private.gantt_alert_people(boolean, text, text) · เอา 'bom_plan_alert_states', 'bom_plan_alerts' ออกจาก private.sandbox_unguarded_tables()
 --   และ public.app_sandbox_purge_bom() (แทนข้อความกลับในนิยามที่ใช้อยู่) · drop table public.bom_plan_alerts, public.bom_plan_alert_states
@@ -518,10 +518,12 @@ begin
     v_found := found;
     select coalesce(array_agg(d.value), '{}'::text[]) into v_depts from jsonb_array_elements_text(v_item -> 'depts') as d(value);
     if v_found and v_row.active then
-      -- ยังเป็นอยู่: ปรับรายละเอียดเงียบ ๆ
-      update public.bom_plan_alert_states s
-      set depts = v_depts, detail = v_item -> 'detail', updated_at = now()
-      where s.id = v_row.id;
+      -- ยังเป็นอยู่: ปรับรายละเอียดเงียบ ๆ (ค่าเดิม = ไม่เขียน)
+      if v_row.depts is distinct from v_depts or v_row.detail is distinct from v_item -> 'detail' then
+        update public.bom_plan_alert_states s
+        set depts = v_depts, detail = v_item -> 'detail', updated_at = now()
+        where s.id = v_row.id;
+      end if;
       continue;
     end if;
     v_notify := not v_found or v_row.last_notified_at is null or v_row.last_notified_at < now() - interval '12 hours';
@@ -558,6 +560,8 @@ begin
        and exists (select 1 from public.bom_orders o where o.id = v_row.order_pk and o.is_test = v_test and o.status in ('released', 'in_progress')) then
       v_msg := private.gantt_alert_message(v_row, 'on_time');
       v_notified := v_notified + private.gantt_alert_send(v_test, private.gantt_alert_recipients(v_row), 'on_time', v_msg[1], v_msg[2]);
+      -- นับเป็นการแจ้งล่าสุด: ใบกลับไปเลยกำหนดภายใน 12 ชม. = เก็บสถานะเงียบ ๆ (ไม่สลับ เลยกำหนด / ทันกำหนด ไปมา)
+      update public.bom_plan_alert_states s set last_notified_at = now() where s.id = v_row.id;
     end if;
   end loop;
 
@@ -685,6 +689,14 @@ begin
       with visible as (
         select s.* from public.bom_plan_alert_states s
         where s.is_test = v_test and s.active
+          -- สถานะที่ยังเป็นจริงตอนนี้: ใบยังปล่อยผลิต / กำลังผลิต · งานยังรอคิวในใบที่เปิดอยู่ · กลุ่มเครื่องยังใช้งาน
+          --   (หน้าแผนผลิตส่งสถานะเฉพาะตอนมีคนเปิด ใบที่ปิด / งานที่เริ่มหลังรอบส่งล่าสุดจึงยังค้าง active ได้)
+          and case s.kind
+                when 'late' then exists (select 1 from public.bom_orders o where o.id = s.order_pk and o.is_test = s.is_test and o.status in ('released', 'in_progress'))
+                when 'shortage' then exists (select 1 from public.bom_jobs j join public.bom_orders o on o.id = j.order_pk and o.is_test = j.is_test
+                                             where j.id = s.job_pk and j.is_test = s.is_test and j.status = 'queued' and o.status in ('released', 'in_progress'))
+                else exists (select 1 from public.bom_machine_groups g where g.id = s.group_pk and g.is_test = s.is_test and g.active)
+              end
           and ('pp' = any (v_person.grps) or 'top' = any (v_person.grps)
                or (s.kind = 'late' and ('sa' = any (v_person.grps) or s.depts && v_person.depts))
                or (s.kind = 'shortage' and ('ST' = any (v_person.depts) or s.depts && v_person.depts))

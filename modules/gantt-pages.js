@@ -1231,9 +1231,11 @@
     if (!W?.holidays) return new Set();
     const used = W.holidays();
     const usedSize = used.size;
+    const wasLoaded = holidaysReadyNow();
     if (typeof W.loadHolidays === "function") {
       const client = typeof sb !== "undefined" ? sb : null;
-      Promise.resolve(W.loadHolidays(client)).then((set) => { if ((set?.size ?? 0) !== usedSize) repaintIfStill(routeKey); }, () => {});
+      // วาดใหม่เมื่อชุดวันหยุดเปลี่ยน หรือเพิ่งโหลดเสร็จครั้งแรก (ตารางว่างก็ต้องวาดใหม่ให้ส่งสถานะแจ้งเตือนได้)
+      Promise.resolve(W.loadHolidays(client)).then((set) => { if ((set?.size ?? 0) !== usedSize || (!wasLoaded && holidaysReadyNow())) repaintIfStill(routeKey); }, () => {});
     }
     return used;
   }
@@ -1387,7 +1389,9 @@
   // ชุดสถานะที่ส่งได้ หรือ null (ข้อมูลไม่ครบเท่าที่คนอื่นเห็น = แผนต่างจากคนอื่น ส่งไปจะทำให้สถานะกระพริบ)
   //   แผน (คิวจากฐานข้อมูล) + กำลังการผลิต พร้อม · แผนตามทันงานในหน้า · มีงาน RB ค้างต้องมีนาทีต่อ kg · ไม่มีงานค้างที่อ่านเวลามาตรฐานไม่ได้ (no-access)
   //   shortages / shortageKinds = ผลและชนิดของแหล่งที่คำนวณในการวาดนี้ (null = ไม่ส่งวัตถุดิบไม่พอ)
-  function alertSyncState({ result, input, planInfo, capInfo, shortages = null, shortageKinds = [], holidays = new Set(), now = Date.now() }) {
+  //   holidaysReady = วันหยุดบริษัทโหลดแล้ว (ก่อนโหลด "3 วันทำงาน" และวันเสร็จนับวันหยุดเป็นวันทำงาน = สถานะต่างจากรอบถัดไป → เลยกำหนด / ทันกำหนดสลับไปมา)
+  function alertSyncState({ result, input, planInfo, capInfo, shortages = null, shortageKinds = [], holidays = new Set(), holidaysReady = true, now = Date.now() }) {
+    if (!holidaysReady) return null;
     if (planInfo?.status !== "ready" || !planInfo.data?.queues || capInfo?.status !== "ready" || !capInfo.data || !result || result.planBehind) return null;
     const open = arrayOf(result.stages).filter((stage) => stage && !stage.synthetic && !stage.done);
     if (open.some((stage) => stage.dept === "RB") && !planInfo.rates) return null;
@@ -1396,17 +1400,20 @@
     try { load = engine().capacityLoad(result, input, { weeks: ALERT_WEEKS }); } catch { load = null; }
     return engine().alertState(result, { now, holidays, shortages, shortageKinds: shortages ? shortageKinds : [], load });
   }
-  const alertsSignature = (D) => { try { return JSON.stringify(D.alerts().data?.alerts ?? null); } catch { return ""; } };
-  // ส่งสถานะ (ไม่รอผล) · รายการแจ้งเตือนของผู้ใช้เปลี่ยน = วาดใหม่
+  // วันหยุดบริษัทโหลดแล้วหรือยัง (working-time.js ไม่มีตัวบอก = ถือว่าพร้อม)
+  function holidaysReadyNow() {
+    const W = root.MNP_WORKING_TIME;
+    return typeof W?.holidaysLoaded === "function" ? W.holidaysLoaded() === true : true;
+  }
+  // ส่งสถานะ (ไม่รอผล) · วาดใหม่เฉพาะเมื่อรายการแจ้งเตือนของผู้ใช้เปลี่ยน (changed) ไม่เช่นนั้นวาด → ส่ง → วาด วนไม่จบ
   function syncAlertState(args, routeKey) {
     const D = root.MNP_GANTT_DATA;
     if (typeof D?.syncAlerts !== "function") return;
     let state = null;
-    try { state = alertSyncState(args); } catch { state = null; }
+    try { state = alertSyncState({ ...args, holidaysReady: holidaysReadyNow() }); } catch { state = null; }
     if (!state) return;
-    const before = alertsSignature(D);
     const listener = () => repaintIfStill(routeKey);
-    D.syncAlerts(state, { listener }).then((done) => { if (done?.sent && alertsSignature(D) !== before) repaintIfStill(routeKey); }, () => {});
+    D.syncAlerts(state, { listener }).then((done) => { if (done?.changed) repaintIfStill(routeKey); }, () => {});
   }
   // รายการแจ้งเตือนของผู้ใช้ (app_gantt_alerts · โหลดครั้งแรกแล้ววาดใหม่) · ไม่มีไฟล์ / ฐานข้อมูลยังไม่มี RPC = null
   function alertsInputs(routeKey) {

@@ -1192,6 +1192,7 @@
   // → { late: [...], shortage: { sources, items } | null, overload: [...] | null } เรียงคงที่ (เทียบลายเซ็นได้) · ไม่เกินขนาดที่ฐานข้อมูลรับ
   const ALERT_SHORT_HOURS = 3 * HOURS_PER_DAY;
   const ALERT_PAST_MS = 29 * 24 * 3600000; // ฐานข้อมูลรับเวลาเริ่มย้อนหลังไม่เกิน 30 วัน · เก่ากว่านั้นไม่ส่ง (แถวเดียวผิดทำให้ทั้งชุดถูกปฏิเสธ)
+  const ALERT_FUTURE_MS = 9 * 24 * 3600000; // และล่วงหน้าไม่เกิน 10 วัน (3 วันทำงานข้ามวันหยุดยาวอาจเกิน) · เผื่อนาฬิกาเครื่องต่างกันหนึ่งวัน
   const ALERT_SOURCES = Object.freeze(["part", "chemical"]);
   const ALERT_WEEKS = 4;
   const bangkokDate = (ms) => new Date(ms + BANGKOK_OFFSET_MS).toISOString().slice(0, 10);
@@ -1223,7 +1224,7 @@
       const items = [];
       for (const [stageId, list] of Object.entries(options.shortages)) {
         const stage = stageById.get(String(stageId));
-        if (!stage || stage.done || !Number.isFinite(stage.plannedStart) || stage.plannedStart < now - ALERT_PAST_MS) continue;
+        if (!stage || stage.done || !Number.isFinite(stage.plannedStart) || stage.plannedStart < now - ALERT_PAST_MS || stage.plannedStart > now + ALERT_FUTURE_MS) continue;
         const soon = stage.plannedStart <= now || workingHoursBetween(now, stage.plannedStart, holidays) <= ALERT_SHORT_HOURS;
         if (!soon) continue;
         for (const kind of kinds) {

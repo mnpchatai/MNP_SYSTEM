@@ -69,6 +69,10 @@ create function gm3_t.n(p_no text, p_kind text) returns integer language sql sta
 create function gm3_t.notes() returns bigint language sql stable security definer as $$ select count(*) from public.notifications $$;
 create function gm3_t.active(p_kind text, p_subject text) returns boolean language sql stable security definer as $$
   select s.active from public.bom_plan_alert_states s where s.is_test and s.kind = p_kind and s.subject = p_subject $$;
+create function gm3_t.st(p_kind text, p_subject text) returns public.bom_plan_alert_states language sql stable security definer as $$
+  select s.* from public.bom_plan_alert_states s where s.is_test and s.kind = p_kind and s.subject = p_subject $$;
+create function gm3_t.ctid(p_kind text, p_subject text) returns text language sql stable security definer as $$
+  select s.ctid::text from public.bom_plan_alert_states s where s.is_test and s.kind = p_kind and s.subject = p_subject $$;
 create function gm3_t.iso(p_offset interval) returns text language sql stable as $$
   select to_char((now() + p_offset) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') $$;
 create function gm3_t.monday(p_weeks integer default 0) returns text language sql stable as $$
@@ -122,16 +126,25 @@ select ok((select bool_and(a ->> 'kind' = 'late' and a ->> 'title' like '%M3-PI-
            from jsonb_array_elements(current_setting('test.r')::jsonb -> 'alerts') a)
           and jsonb_array_length(current_setting('test.r')::jsonb -> 'alerts') = 1,
   'the caller gets its own list back; the text is built from the order number, days late and departments');
+select set_config('test.ctid', gm3_t.ctid('late', 'M3-PI-1'), true);
 select is(public.app_gantt_alerts_sync(gm3_t.late('M3-PI-1', 3, array['GR'])) - 'alerts', '{"notified":0,"resolved":0}'::jsonb, 'the same state twice = one alert');
+select is(gm3_t.ctid('late', 'M3-PI-1'), current_setting('test.ctid'), 'an unchanged state is not rewritten (no row update on every page sync)');
 select is(public.app_gantt_alerts_sync(gm3_t.late('M3-PI-1', 5, array['GR'])) - 'alerts', '{"notified":0,"resolved":0}'::jsonb, 'a still-late order with more days is updated silently');
+select ok(gm3_t.ctid('late', 'M3-PI-1') <> current_setting('test.ctid') and (gm3_t.st('late', 'M3-PI-1')).detail = '{"daysLate": 5}'::jsonb, 'a changed detail is written');
 select is(public.app_gantt_alerts_sync('{"overload": []}'::jsonb) - 'alerts', '{"notified":0,"resolved":0}'::jsonb, 'a kind that is not sent is not touched');
 select ok(gm3_t.active('late', 'M3-PI-1'), 'the late state stays active');
+-- การแจ้งเลยกำหนดเกิดเมื่อ 13 ชม.ก่อน: ถ้า "กลับมาทันกำหนด" ไม่นับเป็นการแจ้งล่าสุด ใบที่เลยอีกจะแจ้งซ้ำทันที (เลย / ทัน / เลย สลับไปมา)
+reset role;
+update public.bom_plan_alert_states set last_notified_at = now() - interval '13 hours' where is_test and kind = 'late' and subject = 'M3-PI-1';
+set local role authenticated;
 select is(public.app_gantt_alerts_sync('{"late": []}'::jsonb) - 'alerts',
           jsonb_build_object('notified', (current_setting('test.r')::jsonb ->> 'notified')::integer, 'resolved', 1),
   'when the order is on time again the state resolves and the same recipients are told');
 select ok(gm3_t.n('SBX-PP-STAFF', 'on_time') = 1 and gm3_t.n('SBX-SA-STAFF', 'on_time') = 1 and gm3_t.n('SBX-GR-AMGR', 'on_time') = 1
           and gm3_t.n('SBX-RB-MGR', 'on_time') = 0,
   '"back on time" reaches PP, SA and the GR head');
+select ok((gm3_t.st('late', 'M3-PI-1')).last_notified_at = now() and not (gm3_t.st('late', 'M3-PI-1')).active,
+  'the back-on-time alert counts as the latest alert of the order');
 select is(public.app_gantt_alerts_sync(gm3_t.late('M3-PI-1', 2, array['GR'])) - 'alerts', '{"notified":0,"resolved":0}'::jsonb,
   'late again within 12 hours of the last alert is reopened without a new alert (no flapping)');
 select ok(gm3_t.active('late', 'M3-PI-1'), 'but the state is active again');
@@ -225,6 +238,22 @@ select ok(exists (select 1 from jsonb_array_elements(public.app_gantt_alerts() -
   'and the urgent alert');
 select lives_ok($$ select public.app_gantt_save('GR', gm3_t.ver('GR'), array['M3-2', 'M3-7', 'M3-1'], 'M3-7', null, 'หัวหน้าสลับเอง') $$, 'the GR head moves a job');
 select is(gm3_t.n('SBX-GR-AMGR', 'queue'), 1, 'the head who moved it is not told about the own move');
+reset role;
+select set_config('test.send_def', pg_get_functiondef('private.gantt_alert_send(boolean,uuid[],text,text,text,uuid,timestamptz)'::regprocedure), true);
+create or replace function private.gantt_alert_send(p_test boolean, p_recipients uuid[], p_kind text, p_title text, p_body text,
+                                                    p_exclude uuid default null, p_at timestamptz default now())
+returns integer language plpgsql set search_path = '' as $$ begin raise exception 'gm3 test: sender down'; end $$;
+set local role authenticated;
+select lives_ok($$ select public.app_gantt_save('GR', gm3_t.ver('GR'), array['M3-2', 'M3-1', 'M3-7'], 'M3-1', null, 'ทดสอบแจ้งเตือนล้ม') $$,
+  'a failing alert does not fail the plan save');
+reset role;
+select ok(exists (select 1 from public.bom_plan_changes c where c.is_test and c.job_no = 'M3-1' and c.field = 'order' and c.reason = 'ทดสอบแจ้งเตือนล้ม'),
+  'and the history row is kept');
+do $$ begin execute current_setting('test.send_def'); end $$;
+select ok(position('raise exception' in pg_get_functiondef('private.gantt_alert_send(boolean,uuid[],text,text,text,uuid,timestamptz)'::regprocedure)) = 0
+          and (select p.prosecdef from pg_proc p where p.oid = 'private.gantt_alert_send(boolean,uuid[],text,text,text,uuid,timestamptz)'::regprocedure),
+  'the real sender is back');
+set local role authenticated;
 select is((public.app_gantt_alerts_sync('{"late": []}'::jsonb) ->> 'resolved')::integer, 0, 'a department head may send the state too (BOM reader)');
 
 -- 8. ผู้ไม่มีสิทธิ์ ---------------------------------------------------------------------------------------------------------
@@ -243,7 +272,9 @@ select is(gm3_t.notes()::text, current_setting('test.notes'), 'test mode wrote n
 
 -- 9. สรุป 08:30 (pg_cron · ไม่มี session) ---------------------------------------------------------------------------------
 reset role;
-delete from public.company_holidays where holiday_date in ('2027-01-04', '2027-01-03');
+select set_config('request.jwt.claims', '', true);
+select ok(auth.uid() is null, 'the summary runs like pg_cron: no JWT, no user');
+delete from public.company_holidays where holiday_date in ('2027-01-03', '2027-01-04', '2027-01-05');
 select ok(private.gantt_alert_summary('2027-01-04 01:30:00+00') >= 5, 'Monday 08:30: one summary per recipient with something open');
 select ok(gm3_t.n('SBX-FT-FM', 'summary') = 1 and gm3_t.n('SBX-MGT-GM', 'summary') = 1 and gm3_t.n('SBX-PP-STAFF', 'summary') = 1
           and gm3_t.n('SBX-SA-STAFF', 'summary') = 1 and gm3_t.n('SBX-GR-AMGR', 'summary') = 1,
@@ -257,6 +288,14 @@ select ok((select a.title like '%ใบเลยกำหนด 1 ใบ%' and a
            from public.bom_plan_alerts a where a.recipient_id = current_setting('test.p_sbx_ft_fm')::uuid and a.kind = 'summary'),
   'the factory manager sees everything open');
 select is(private.gantt_alert_summary('2027-01-04 02:00:00+00'), 0, 'a second run the same day sends nothing');
+-- ใบที่ปิดหลังรอบส่งสถานะล่าสุด (สถานะยัง active เพราะยังไม่มีใครเปิดหน้า) ไม่อยู่ในสรุปวันถัดไป · กลุ่มเครื่องที่ปิดใช้ก็เช่นกัน
+update public.bom_orders set status = 'cancelled' where is_test and pi_no = 'M3-PI-2';
+update public.bom_machine_groups set active = false where is_test and id = current_setting('test.group')::uuid;
+select ok(private.gantt_alert_summary('2027-01-05 01:30:00+00') = 0
+          and not exists (select 1 from public.bom_plan_alerts a where a.kind = 'summary' and a.created_at = '2027-01-05 01:30:00+00'),
+  'Tuesday: the late order was cancelled and the group switched off, so nobody gets a summary');
+update public.bom_orders set status = 'released' where is_test and pi_no = 'M3-PI-2';
+update public.bom_machine_groups set active = true where is_test and id = current_setting('test.group')::uuid;
 select is(private.gantt_alert_summary('2027-01-03 01:30:00+00'), 0, 'Sunday has no summary');
 select is(gm3_t.notes()::text, current_setting('test.notes'), 'the test-mode summary wrote nothing to public.notifications');
 
@@ -276,6 +315,22 @@ select ok(current_setting('test.p_sbx_pp_staff')::uuid = any (private.gantt_aler
 select is(private.gantt_alert_send(false, array['8f750000-0000-0000-0000-000000000201'::uuid], 'late', 'ทดสอบ', 'ทดสอบ'), 0,
   'the real channel sends nothing while BOM is test mode only');
 select is(gm3_t.notes()::text, current_setting('test.notes'), 'so no row in public.notifications');
+select set_config('test.open_def', pg_get_functiondef('private.bom_real_open()'::regprocedure), true);
+create or replace function private.bom_real_open() returns boolean language sql stable set search_path = '' as $$ select true $$;
+select is(private.gantt_alert_send(false, array['8f750000-0000-0000-0000-000000000201'::uuid], 'late', 'ใบสั่งผลิต GM3 จะเสร็จช้ากว่ากำหนดส่งคลัง', 'ทดสอบ'), 1,
+  'after go-live the real channel writes one notification');
+select ok((select n.action_url = '/pp/gantt' and n.kind = 'event' and n.email_status = 'skipped' and n.push_status = 'pending'
+           from public.notifications n where n.recipient_id = '8f750000-0000-0000-0000-000000000201' and n.title like 'ใบสั่งผลิต GM3%'),
+  'an immediate alert = bell + push, no email');
+select is(private.gantt_alert_send(false, array['8f750000-0000-0000-0000-000000000201'::uuid], 'summary', 'สรุปแผนผลิตเช้านี้: ทดสอบ', 'ทดสอบ'), 1, 'and the summary too');
+select ok((select n.action_url = '/pp/gantt' and n.email_status = 'pending' and n.push_status = 'skipped'
+           from public.notifications n where n.recipient_id = '8f750000-0000-0000-0000-000000000201' and n.title like 'สรุปแผนผลิต%'),
+  'the summary = bell + email, no push');
+select is(private.gantt_alert_send(false, array['8f750000-0000-0000-0000-000000000201'::uuid], 'late', 'ทดสอบผู้กดเอง', 'ทดสอบ', '8f750000-0000-0000-0000-000000000201'), 0,
+  'never to the person who acted');
+do $$ begin execute current_setting('test.open_def'); end $$;
+select ok(not private.bom_real_open(), 'BOM is back to test mode only');
+select set_config('request.jwt.claims', '{"sub":"8f750000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 
 -- 11. ล้างข้อมูลทดสอบ ----------------------------------------------------------------------------------------------------
 set local role authenticated;

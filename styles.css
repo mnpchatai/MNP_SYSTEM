@@ -5001,7 +5001,8 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 /* เฟส 4 M3: การแจ้งเตือนแผนผลิต (โหมดทดสอบ) · กล่องพับใต้แถบเครื่องมือ · สีของชนิดเดียวกับชิปสถานะ (ช้า danger · ทัน success · เสี่ยง warning · ขาดวัตถุดิบ danger-strong · อื่น primary) */
 .gantt-alerts { background: color-mix(in srgb, var(--warning) 7%, var(--paper)); border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent); border-radius: var(--radius-md); }
 .gantt-alerts > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; cursor: pointer; font-size: var(--text-ui); font-weight: 700; color: var(--ink); }
-.gantt-alerts > summary .gantt-count { padding: 0 8px; color: #fff; background: var(--warning); border-radius: 999px; font-size: var(--text-caption); }
+/* ตัวนับ: ตัวอักษร --ink บนพื้นอำพันอ่อน (ผสมกับ --paper) = ผ่าน AA ทั้งธีมสว่างและธีมมืด (ขาวบน --warning ของธีมมืดไม่ผ่าน) */
+.gantt-alerts > summary .gantt-count { padding: 0 8px; color: var(--ink); background: color-mix(in srgb, var(--warning) 28%, var(--paper)); border: 1px solid var(--warning); border-radius: 999px; font-size: var(--text-caption); }
 .gantt-alerts-list { display: grid; margin: 0; padding: 0 14px 8px; list-style: none; max-height: 320px; overflow: auto; overscroll-behavior: contain; }
 .gantt-alert { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 4px 10px; padding: 8px 0; border-top: 1px solid var(--soft-line); }
 .gantt-alert-kind { --gb: var(--primary); display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; color: var(--ink); background: color-mix(in srgb, var(--gb) 14%, var(--paper)); border: 1px solid color-mix(in srgb, var(--gb) 40%, transparent); border-radius: 999px; font-size: var(--text-caption); font-weight: 700; white-space: nowrap; }

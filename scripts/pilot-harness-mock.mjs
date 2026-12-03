@@ -5289,6 +5289,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       if (old.kind === "late" && old.notified && open(master.orders.find((order) => order.id === old.subject))) {
         const [title, body] = ganttAlertMessage(old, "on_time");
         notified += ganttAlertSend(ganttAlertRecipients(old), "on_time", title, body);
+        store.alertStates[key].lastNotifiedAt = iso(at); // เลยกำหนดอีกภายใน 12 ชม. = เงียบ
       }
     }
     ganttPersist();

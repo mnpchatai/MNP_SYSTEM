@@ -1627,7 +1627,7 @@ test("gantt-data: alerts are normalised; syncAlerts sends a changed set, skips t
   let answer = { data: { notified: 1, resolved: 0, alerts: [{ at: "2026-12-01T01:30:00.000Z", kind: "late", title: "ใบ A ช้า", body: "" }] }, error: null };
   const data = D.createGanttData({ rpc: async (name, args) => { calls.push([name, args]); return answer; }, owner: () => "e1", now: () => clock });
   const state = { late: [{ order: "A", daysLate: 2, depts: ["GR"] }], shortage: null, overload: [] };
-  assert.deepEqual(await data.syncAlerts(state), { ok: true, sent: true });
+  assert.deepEqual(await data.syncAlerts(state), { ok: true, sent: true, changed: true }, "the list went from nothing to one alert");
   assert.deepEqual(calls[0], ["app_gantt_alerts_sync", { p_state: state }]);
   assert.equal(data.alerts().status, "ready");
   assert.equal(data.alerts().data.alerts[0].title, "ใบ A ช้า", "the caller's list comes back with the sync");
@@ -1694,4 +1694,77 @@ test("alertSyncState: only a complete plan (server queues, capacity, RB rates, r
   assert.equal(G.alertSyncState({ result: blind, input, planInfo: ready, capInfo: cap, now: NOW }), null, "standards this account cannot read");
   const withShort = G.alertSyncState({ result: base, input, planInfo: ready, capInfo: cap, shortages: { g1: [{ kind: "part", code: "P1" }] }, shortageKinds: ["part"], now: NOW });
   assert.deepEqual(withShort.shortage.items.map((item) => [item.job, item.source, item.codes]), [["g1", "part", 1]]);
+});
+
+test("gantt-data: a repaint after a deferred sync does not start an endless sync → repaint loop (start times that follow the clock are not a change)", async () => {
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  const timers = [];
+  let clock = NOW;
+  globalThis.setTimeout = (fn, ms) => { const timer = { fn, at: clock + ms, unref() {} }; timers.push(timer); return timer; };
+  globalThis.clearTimeout = (timer) => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); };
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  try {
+    let calls = 0;
+    let renders = 0;
+    const data = D.createGanttData({ rpc: async () => { calls += 1; return { data: { notified: 0, resolved: 0, alerts: [] }, error: null }; }, owner: () => "u1", now: () => clock });
+    // หน้าวาด: งานที่เริ่มได้ทันทีมีเวลาเริ่มตามแผน = ตอนนี้ (เปลี่ยนทุกครั้งที่วาด) · listener = วาดใหม่
+    const render = () => {
+      renders += 1;
+      const state = { late: [], shortage: { sources: ["part"], items: [{ job: "J1", source: "part", plannedStart: new Date(clock).toISOString(), codes: 1 }] }, overload: [] };
+      data.syncAlerts(state, { listener: render });
+    };
+    render();
+    await tick();
+    clock += 300;
+    render(); // วาดใหม่หลังโหลดแผน / กำลังการผลิต / วันหยุด
+    for (let round = 0; round < 20 && timers.length; round += 1) {
+      const timer = timers.shift();
+      clock = Math.max(clock, timer.at);
+      timer.fn();
+      await tick();
+      await tick();
+    }
+    assert.equal(calls, 1, "one send for one set of alerts");
+    assert.equal(renders, 2, "no repaint caused by the sync itself");
+    assert.equal(timers.length, 0, "nothing left scheduled");
+    // ชุดที่เปลี่ยนจริง (งานที่สองขาด) ระหว่างช่วงรอ = ส่งเมื่อครบเวลา · รายการไม่เปลี่ยน = ไม่วาดใหม่ · รายการเปลี่ยน = วาดใหม่ครั้งเดียว
+    clock += 1000;
+    const more = { late: [], shortage: { sources: ["part"], items: [{ job: "J1", source: "part", plannedStart: new Date(clock).toISOString(), codes: 1 }, { job: "J2", source: "part", plannedStart: new Date(clock).toISOString(), codes: 2 }] }, overload: [] };
+    assert.equal((await data.syncAlerts(more, { listener: render })).deferred, true);
+    const timer = timers.shift();
+    clock = Math.max(clock, timer.at);
+    timer.fn();
+    await tick();
+    await tick();
+    assert.equal(calls, 2, "the changed set is sent when the wait is over");
+    assert.equal(renders, 2, "the caller's list did not change, so no repaint");
+  } finally {
+    globalThis.setTimeout = realSet;
+    globalThis.clearTimeout = realClear;
+  }
+});
+
+test("alertsKey: only keys and stepwise values count as a change; start times and load percentages that drift with the clock do not", () => {
+  const base = { late: [{ order: "A", daysLate: 2, depts: ["GR"] }], shortage: { sources: ["part"], items: [{ job: "J1", source: "part", plannedStart: "2026-12-01T01:00:00.000Z", codes: 2 }] }, overload: [{ group: "g1", week: "2026-11-30", pct: 130.4, weeks: 1 }] };
+  const key = D.alertsKey(base);
+  assert.equal(D.alertsKey({ ...base, shortage: { ...base.shortage, items: [{ ...base.shortage.items[0], plannedStart: "2026-12-01T01:05:00.000Z" }] } }), key);
+  assert.equal(D.alertsKey({ ...base, overload: [{ ...base.overload[0], pct: 131.2 }] }), key);
+  assert.notEqual(D.alertsKey({ ...base, late: [{ order: "A", daysLate: 3, depts: ["GR"] }] }), key);
+  assert.notEqual(D.alertsKey({ ...base, shortage: { ...base.shortage, items: [{ ...base.shortage.items[0], codes: 3 }] } }), key);
+  assert.notEqual(D.alertsKey({ ...base, overload: [] }), key);
+  assert.notEqual(D.alertsKey({ ...base, shortage: null }), key, "not computed is not the same as empty");
+});
+
+test("alertSyncState: nothing is sent before the company holidays have loaded", () => {
+  const ready = { status: "ready", data: { queues: { GR: [] } }, rates: { rates: [], missing: [] } };
+  const cap = { status: "ready", data: { groups: [], items: [], overtime: [] } };
+  const result = { stages: [stage({ id: "g1", jobId: "g1", state: "todo" })], orders: [], lanes: [], now: NOW };
+  const input = { now: NOW, holidays: [], orders: [], jobs: [] };
+  assert.equal(G.alertSyncState({ result, input, planInfo: ready, capInfo: cap, holidaysReady: false, now: NOW }), null);
+  assert.ok(G.alertSyncState({ result, input, planInfo: ready, capInfo: cap, holidaysReady: true, now: NOW }));
+  const W = require("../../modules/working-time.js");
+  const loader = W.createHolidayLoader();
+  assert.equal(loader.loaded(), false);
+  return loader.load({ from: () => ({ select: async () => ({ data: [], error: null }) }) }).then(() => assert.equal(loader.loaded(), true, "an empty holiday table still counts as loaded"));
 });

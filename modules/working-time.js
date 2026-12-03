@@ -184,8 +184,11 @@
   function createHolidayLoader() {
     let set = new Set();
     let pending = null;
+    let loaded = false;
     return {
       holidays: () => set,
+      // โหลดสำเร็จแล้วอย่างน้อยหนึ่งครั้ง (ตารางว่างก็นับ) · แผนผลิตส่งสถานะแจ้งเตือนหลังจากนี้เท่านั้น
+      loaded: () => loaded,
       load(client) {
         if (typeof client?.from !== "function") return Promise.resolve(set);
         if (!pending) {
@@ -194,6 +197,7 @@
             .then(({ data, error }) => {
               if (error) throw error;
               set = holidaySetOf(data ?? []);
+              loaded = true;
               return set;
             })
             .catch((error) => {
@@ -216,5 +220,5 @@
     return;
   }
   const loader = createHolidayLoader();
-  root.MNP_WORKING_TIME = Object.freeze({ ...api, loadHolidays: loader.load, holidays: loader.holidays });
+  root.MNP_WORKING_TIME = Object.freeze({ ...api, loadHolidays: loader.load, holidays: loader.holidays, holidaysLoaded: loader.loaded });
 })(typeof window !== "undefined" ? window : globalThis);
