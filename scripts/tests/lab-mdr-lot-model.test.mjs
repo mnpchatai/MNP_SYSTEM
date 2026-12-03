@@ -135,6 +135,7 @@ test("classifyReportFiles: every non-.ini file is a report or skipped with its r
     { name: "nov/T0001F1 5-11-26.xls", size: 9000, kind: "zip", buffer: good },
     { name: "old/T0002F1 5-11-26.xls", size: 20000, kind: "ole2", buffer: null },
     { name: "notes.txt", size: 10, kind: "other", buffer: null },
+    { name: "old/Thumbs.db", size: 20000, kind: "ole2", buffer: null },
     { name: "huge.xlsx", size: model.REPORT_MAX_BYTES + 1, kind: "zip", buffer: null },
     { name: "T0003F1 5-11-26.xlsx", size: 100, kind: "zip", buffer: new TextEncoder().encode("PK\u0003\u0004 garbage").buffer },
     { name: "T0004F1 5-11-26 2.xlsx", size: 9000, kind: "zip", buffer: good },
@@ -146,6 +147,7 @@ test("classifyReportFiles: every non-.ini file is a report or skipped with its r
   assert.equal(reasonOf("old/T0002F1 5-11-26.xls"), model.SKIP.oldXls);
   assert.match(model.SKIP.oldXls, /บันทึกเป็น \.xlsx/);
   assert.equal(reasonOf("notes.txt"), model.SKIP.notMdr);
+  assert.equal(reasonOf("old/Thumbs.db"), model.SKIP.notMdr, "an OLE2 file that is not named .xls is not an old report");
   assert.equal(reasonOf("huge.xlsx"), model.SKIP.reportTooBig);
   assert.equal(reasonOf("T0003F1 5-11-26.xlsx"), model.SKIP.reportUnreadable);
 });

@@ -40,7 +40,9 @@
 
   /* ---------- แผงประวัติของเครื่องที่เลือก ---------- */
   // ตาราง 7 คอลัมน์ตาม FM02 + ที่มา: ใบในระบบ = เลขที่เป็นลิงก์เปิดใบ · นำเข้า/ลงย้อนหลัง = ป้ายที่มา และ (it_admin) ปุ่มแก้ไข / ยกเลิกรายการ · "ดูรอยแก้" เห็นได้ทุกคนที่อ่านประวัติได้ (รวมผู้อนุมัติขั้น IT ที่แก้ไม่ได้)
-  function historyTable(rows, canEdit) {
+  // showCost = ฐานข้อมูลรองรับค่าใช้จ่าย → เพิ่มคอลัมน์ "ค่าใช้จ่าย (บาท)" + แถวรวม (ใบหลายเครื่องแสดงส่วนของเครื่องนี้ = ค่าใช้จ่ายรวมหารจำนวนเครื่อง ตรงกับแดชบอร์ด)
+  const COST_COLUMN = "ค่าใช้จ่าย (บาท)";
+  function historyTable(rows, canEdit, showCost = false) {
     if (!rows.length) return '<p class="muted itrp-hist-empty">ยังไม่มีประวัติการซ่อมของเครื่องนี้</p>';
     const revisionsButton = (row) => (row.revisionCount ? `<button type="button" class="btn secondary small" data-hist-revisions="${esc(row.entryId)}">ดูรอยแก้</button>` : "");
     const hasActions = rows.some((row) => row.editable && (canEdit || row.revisionCount));
@@ -60,14 +62,18 @@
           <td data-label="${esc(FM02_COLUMNS[4])}">${esc(row.finishedOn)}</td>
           <td data-label="${esc(FM02_COLUMNS[5])}" class="itrp-text">${esc(row.remark)}</td>
           <td data-label="${esc(FM02_COLUMNS[6])}">${esc(row.reporter)}</td>
+          ${showCost ? `<td data-label="${esc(COST_COLUMN)}" class="itrp-hist-cost">${row.costShare === null ? "-" : esc(model.formatBaht(row.costShare))}${row.costShare !== null && row.costDevices > 1 ? `<div class="muted small">แบ่งจาก ${esc(model.formatBaht(row.cost))} (${esc(row.costDevices)} เครื่อง)</div>` : ""}</td>` : ""}
           ${hasActions ? `<td class="itrp-hist-act">${actions}</td>` : ""}
         </tr>`;
     }).join("");
-    return `<div class="table-wrap itrp-hist-scroll"><table class="itrp-hist-table" aria-label="ประวัติการซ่อมของเครื่อง"><thead><tr>${FM02_COLUMNS.map((label) => `<th scope="col">${esc(label)}</th>`).join("")}${hasActions ? '<th scope="col"><span class="sr-only">จัดการ</span></th>' : ""}</tr></thead><tbody>${body}</tbody></table></div>`;
+    // แถวรวมค่าใช้จ่ายของเครื่องนี้ (ไม่มีแถวไหนมีค่าใช้จ่าย = ไม่วาด)
+    const total = showCost ? model.historyTotalCost(rows) : null;
+    const costFoot = total === null ? "" : `<tfoot><tr><th scope="row" colspan="${FM02_COLUMNS.length}">รวมค่าใช้จ่ายของเครื่องนี้</th><td class="itrp-hist-cost"><strong>${esc(model.formatBaht(total))}</strong></td>${hasActions ? "<td></td>" : ""}</tr></tfoot>`;
+    return `<div class="table-wrap itrp-hist-scroll"><table class="itrp-hist-table" aria-label="ประวัติการซ่อมของเครื่อง"><thead><tr>${FM02_COLUMNS.map((label) => `<th scope="col">${esc(label)}</th>`).join("")}${showCost ? `<th scope="col" class="itrp-hist-cost">${esc(COST_COLUMN)}</th>` : ""}${hasActions ? '<th scope="col"><span class="sr-only">จัดการ</span></th>' : ""}</tr></thead><tbody>${body}</tbody>${costFoot}</table></div>`;
   }
   const headFact = (label, value) => `<div class="definition"><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
   // data = ผลของ app_itrp_device_history · canEdit = it_admin (ปุ่มแก้ข้อมูลเครื่อง/เพิ่มเข้าทะเบียน และปุ่มจัดการแถว)
-  function historyPanel(data, { canEdit = false } = {}) {
+  function historyPanel(data, { canEdit = false, showCost = false } = {}) {
     const header = model.deviceHeader(data);
     const rows = model.historyRowsView(data?.rows);
     const retired = data?.device?.status === "retired";
@@ -86,7 +92,7 @@
           ${headFact("เลขทะเบียนทรัพย์สินทางบัญชี", header.assetNo)}
         </dl>
         ${header.inRegistry ? "" : '<p class="muted small">รหัสนี้ยังไม่อยู่ในทะเบียนเครื่อง หัวใบจึงเป็น "-" (เพิ่มเข้าทะเบียนได้ที่ปุ่มด้านบน)</p>'}
-        ${historyTable(rows, canEdit)}
+        ${historyTable(rows, canEdit, showCost)}
       </section>`;
   }
   const panelPlaceholder = () => '<section class="card itrp-hist-card itrp-hist-placeholder"><p class="muted">เลือกเครื่องจากรายการเพื่อดูประวัติการซ่อมและพิมพ์ใบ FM02</p></section>';
@@ -94,11 +100,11 @@
   const panelError = (message, code) => `<section class="card itrp-hist-card"><div class="form-message error" role="alert">${esc(message)}</div><button type="button" class="btn secondary" data-hist-retry="${esc(code)}">ลองอีกครั้ง</button></section>`;
 
   // ตัวหน้าแท็บ · devices = ผลของ app_itrp_list_devices · selected = { code, data } | { code, error: ข้อความ } | null · query = คำค้นตั้งต้น
-  function historyTab({ devices = [], selected = null, canEdit = false, query = "", isTest = false } = {}) {
+  function historyTab({ devices = [], selected = null, canEdit = false, query = "", isTest = false, showCost = false } = {}) {
     const list = model.filterDevices(devices, query);
     const empty = !devices.length;
     let panel = panelPlaceholder();
-    if (selected?.data) panel = historyPanel(selected.data, { canEdit });
+    if (selected?.data) panel = historyPanel(selected.data, { canEdit, showCost });
     else if (selected?.error) panel = panelError(selected.error, selected.code);
     const emptyHint = empty
       ? `<p class="muted small">ยังไม่มีเครื่องในทะเบียนและยังไม่มีประวัติการซ่อม${isTest ? " (โหมดทดสอบเริ่มจากทะเบียนว่าง ข้อมูลของจริงไม่ปนมา)" : ""}${canEdit ? " · กด \"เพิ่มเครื่อง\" หรือ \"ลงประวัติย้อนหลัง\" เพื่อเริ่ม" : ""}</p>`
@@ -126,7 +132,7 @@
 
   /* ---------- ฟอร์ม: ลงประวัติย้อนหลัง / แก้ไขรายการ ---------- */
   // mode = "add" | "edit" · values = ค่าในฟอร์ม (model.EMPTY_HISTORY_FORM / historyFormValues) · deviceCodes = รหัสที่ให้เลือกใน datalist
-  function historyFormCard({ mode = "add", values = model.EMPTY_HISTORY_FORM, deviceOptions = [] } = {}) {
+  function historyFormCard({ mode = "add", values = model.EMPTY_HISTORY_FORM, deviceOptions = [], showCost = false } = {}) {
     const edit = mode === "edit";
     return `<section class="card itrp-hist-form-card" id="itrp-hist-form-card" aria-labelledby="itrp-hist-form-title">
         <h2 id="itrp-hist-form-title">${edit ? "แก้ไขรายการประวัติการซ่อม" : "ลงประวัติย้อนหลัง"}</h2>
@@ -145,6 +151,7 @@
             <div class="field" data-field="remark"><label for="itrp-hist-remark">ข้อเสนอแนะ (ไม่บังคับ)</label><input class="input" id="itrp-hist-remark" name="remark" maxlength="${model.MAX_REMARK}" autocomplete="off" value="${esc(values.remark)}"></div>
             <div class="field" data-field="reporter_name"><label for="itrp-hist-reporter">ผู้แจ้ง (ไม่บังคับ)</label><input class="input" id="itrp-hist-reporter" name="reporter_name" maxlength="${model.MAX_REPORTER}" autocomplete="off" value="${esc(values.reporter_name)}"></div>
           </div>
+          ${showCost ? `<div class="field" data-field="cost"><label for="itrp-hist-cost">ค่าใช้จ่าย (บาท) (ไม่บังคับ)</label><input class="input" id="itrp-hist-cost" name="cost" inputmode="decimal" autocomplete="off" placeholder="เช่น 1,200.00" value="${esc(values.cost ?? "")}"><small>ค่าซ่อม/ค่าอะไหล่ของรายการนี้ ${edit ? "· เว้นว่างเพื่อล้างค่าใช้จ่ายที่เคยบันทึก" : "· เว้นว่าง = ไม่ระบุ"}</small></div>` : ""}
           <div class="form-actions"><button type="button" class="btn secondary" id="itrp-hist-form-cancel">ยกเลิก</button><button type="submit" class="btn is-primary">${edit ? "บันทึกการแก้ไข" : "ลงประวัติ"}</button></div>
         </form>
       </section>`;

@@ -45,13 +45,13 @@ select ok(public.app_lab_mdr_feed('F2', 'SA1')->'tests'->0 ? 'start_torque',
 select is(jsonb_typeof((select t->'start_torque' from jsonb_array_elements(public.app_lab_mdr_feed('F2', 'SA1')->'tests') t where t->>'machine_id' = '301')),
   'null', 'the value for a row without a curve is a JSON null');
 
--- คีย์เดิมของแต่ละรายการยังอยู่ครบ (15 เดิม + start_torque + ห้าคีย์ล็อตของ 20270204010000_lab_mdr_batch_lot.sql)
+-- คีย์เดิมของแต่ละรายการยังอยู่ครบ (15 เดิม + start_torque + ห้าคีย์ล็อตของ 20270205010000_lab_mdr_batch_lot.sql)
 select ok(public.app_lab_mdr_feed('F1', 'SA1')->'tests'->0 ?& array[
   'id', 'machine_id', 'test_date', 'test_time', 'temperature_c', 'set_minutes', 'ml', 'mh',
   'ts1_s', 'ts2_s', 't50_s', 't90_s', 'vc1', 'vc2', 'result'],
   'all the existing keys of a test are still present');
 select is((select count(*)::integer from jsonb_object_keys(public.app_lab_mdr_feed('F1', 'SA1')->'tests'->0)), 21,
-  'a test carries the 15 existing keys plus start_torque and the five lot keys (20270204010000) and nothing else');
+  'a test carries the 15 existing keys plus start_torque and the five lot keys (20270205010000) and nothing else');
 select ok(public.app_lab_mdr_feed('F1', 'SA1') ?& array['formulas', 'tests', 'curve_date', 'curves'], 'the top-level keys are unchanged');
 select is(public.app_lab_mdr_feed('F1', 'SA1')->'tests'->0->>'machine_id', '201', 'the other values of the row are unchanged');
 select is(jsonb_array_length(public.app_lab_mdr_feed('F1', 'SA1')->'curves'->0->'curve'), 12, 'the day curves still carry every point');

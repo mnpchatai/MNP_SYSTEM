@@ -4727,7 +4727,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     row.curve = clone(item.curve);
     return "attached";
   }
-  // ล็อตผลิต (20270204010000_lab_mdr_batch_lot.sql): หาแถวจาก ชื่อ + วันที่ + เวลา (HH:MM) · หลายแถว = แถวที่ machine_id ตรงกับ ID ในรายงาน ไม่มี = ambiguous
+  // ล็อตผลิต (20270205010000_lab_mdr_batch_lot.sql): หาแถวจาก ชื่อ + วันที่ + เวลา (HH:MM) · หลายแถว = แถวที่ machine_id ตรงกับ ID ในรายงาน ไม่มี = ambiguous
   // ID 3 หลัก 1–9 = โม่ เส้น ชิ้นที่ · ไม่มีวันผลิต = ตั้ง · วันและ ID เดียวกัน = unchanged · ID ต่าง = ตั้งใหม่ · วันต่าง = conflict (แทนที่เมื่อ replace) ค่าเดิมเก็บใน lot_history (ไม่เกิน 20)
   const mdrClock = (time) => { const [hour, minute] = String(time).split(":"); return `${hour.padStart(2, "0")}:${minute}`; };
   const mdrRealDate = (value, tomorrow) => {
@@ -4807,7 +4807,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       const order = (a, b) => (a.test_time < b.test_time ? -1 : a.test_time > b.test_time ? 1 : a.machine_id < b.machine_id ? -1 : 1);
       const tests = [...mine].sort((a, b) => (a.test_date !== b.test_date ? (a.test_date < b.test_date ? 1 : -1) : order(a, b)))
         // start_torque = จุดแรกของกราฟ (วินาทีที่ 0) · แถวที่ไม่มีกราฟ = null (20270122010000_lab_mdr_start_torque.sql)
-        // ล็อตผลิต: production_date, lot_mill, lot_strand, lot_specimen, lot_report_id = null เมื่อยังไม่ระบุ (20270204010000_lab_mdr_batch_lot.sql)
+        // ล็อตผลิต: production_date, lot_mill, lot_strand, lot_specimen, lot_report_id = null เมื่อยังไม่ระบุ (20270205010000_lab_mdr_batch_lot.sql)
         .map(({ id, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, ts1_s, ts2_s, t50_s, t90_s, vc1, vc2, result, curve, production_date, lot_mill, lot_strand, lot_specimen, lot_report_id }) => ({
           id, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, ts1_s, ts2_s, t50_s, t90_s, vc1, vc2, result, start_torque: Array.isArray(curve) && curve.length > 0 ? curve[0] : null,
           production_date: production_date ?? null, lot_mill: lot_mill ?? null, lot_strand: lot_strand ?? null, lot_specimen: lot_specimen ?? null, lot_report_id: lot_report_id ?? null,

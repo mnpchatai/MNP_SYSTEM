@@ -5143,6 +5143,102 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
   .training-sheet textarea { min-height: 45mm; }
 }
 
+/* ===== ใบแจ้งซ่อม: ค่าใช้จ่าย (คอลัมน์ในตารางประวัติ + แถวรวม) ===== */
+.itrp-page .itrp-hist-table .itrp-hist-cost { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.itrp-page .itrp-hist-table tfoot th, .itrp-page .itrp-hist-table tfoot td { border-top: 2px solid var(--line); border-bottom: 0; background: var(--surface-soft, transparent); }
+.itrp-page .itrp-hist-table tfoot th { text-align: right; }
+
+/* ===== แดชบอร์ดระบบสำนักงาน (modules/office-dashboard.js · ใช้ร่วมใบสั่งงาน IT / ใบแจ้งซ่อม · สีชุดที่ 1 ตามจานสีของโมดูล) ===== */
+:is(.itwo-page, .itrp-page) {
+  --od-c1: var(--m600);
+  --od-c2: #0f766e;
+  --od-c3: #6b7280;
+}
+:root[data-theme="dark"] :is(.itwo-page, .itrp-page) {
+  --od-c1: var(--m400);
+  --od-c2: #5eead4;
+  --od-c3: #9ca3af;
+}
+.od-filter { display: grid; gap: 12px; margin-bottom: 16px; }
+.od-presets { display: flex; flex-wrap: wrap; gap: 8px; }
+.od-chip { display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--ink); font-size: var(--text-ui); font-weight: 600; text-decoration: none; }
+.od-chip:hover { border-color: var(--m500); }
+.od-chip.is-active { background: var(--m600); border-color: var(--m600); color: #fff; }
+:root[data-theme="dark"] .od-chip.is-active { background: var(--m500); border-color: var(--m500); color: #0a1322; }
+.od-stepper { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.od-step { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; min-height: 40px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); text-decoration: none; }
+.od-step.is-disabled { opacity: .4; }
+.od-range-label { font-size: var(--text-title); }
+.od-now { margin-left: auto; font-size: var(--text-ui); font-weight: 600; }
+.od-bucket-note { margin: 0; }
+.od-custom { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.od-custom .field { margin: 0; }
+.od-custom-message { flex-basis: 100%; margin: 0; }
+.od-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0 0 16px; padding: 0; list-style: none; }
+.od-stat { display: grid; gap: 4px; align-content: start; min-width: 0; padding: 14px 16px; background: var(--paper); border: 1px solid var(--card-border); border-left: 4px solid var(--m500); border-radius: var(--radius-md); }
+.od-stat.is-good { border-left-color: #16a34a; }
+.od-stat.is-warn { border-left-color: #d97706; }
+.od-stat.is-bad { border-left-color: #dc2626; }
+.od-stat-label { color: var(--muted); font-size: var(--text-meta); font-weight: 600; }
+.od-stat-value { font-size: var(--text-heading); line-height: 1.25; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.od-stat-note { color: var(--muted); font-size: var(--text-caption); }
+.od-card { margin-bottom: 16px; }
+.od-card h2 { margin: 0 0 4px; font-size: var(--text-title); }
+.od-empty { margin: 12px 0 0; padding: 24px 12px; text-align: center; border: 1px dashed var(--line); border-radius: var(--radius-md); }
+.od-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.od-grid-2 > .od-card { margin-bottom: 16px; }
+.od-chart { margin: 12px 0 0; min-width: 0; }
+.od-svg { display: block; max-width: 100%; height: auto; }
+.od-axis { stroke: var(--muted); stroke-width: 1; }
+.od-grid { stroke: var(--soft-line); stroke-width: 1; }
+:root[data-theme="dark"] .od-grid { stroke: var(--line); }
+.od-tick { fill: var(--muted); font-size: 11px; font-family: inherit; }
+.od-line { stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.od-line.od-s1, .od-dot.od-s1 { stroke: var(--od-c1); }
+.od-line.od-s2, .od-dot.od-s2 { stroke: var(--od-c2); stroke-dasharray: 7 4; }
+.od-line.od-s3, .od-dot.od-s3 { stroke: var(--od-c3); stroke-dasharray: 2 4; }
+.od-dot { fill: var(--paper); stroke-width: 2; stroke-dasharray: none !important; }
+.od-bar-seg.od-s1 { fill: var(--od-c1); }
+.od-bar-seg.od-s2 { fill: var(--od-c2); }
+.od-bar-seg.od-s3 { fill: var(--od-c3); }
+.od-hit { fill: transparent; }
+.od-hit:hover { fill: color-mix(in srgb, var(--m500) 10%, transparent); }
+.od-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 8px 0 0; padding: 0; list-style: none; font-size: var(--text-meta); }
+.od-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.od-swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; }
+.od-swatch.od-s1 { background: var(--od-c1); }
+.od-swatch.od-s2 { background: var(--od-c2); }
+.od-swatch.od-s3 { background: var(--od-c3); }
+.od-rank { display: grid; gap: 12px; margin: 12px 0 0; padding: 0; list-style: none; }
+.od-rank-top { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.od-rank-name { min-width: 0; overflow-wrap: anywhere; }
+.od-rank-value { flex: none; font-variant-numeric: tabular-nums; }
+.od-rank-bar { display: block; width: 100%; height: 6px; }
+.od-rank-bg { fill: var(--soft-line); }
+:root[data-theme="dark"] .od-rank-bg { fill: var(--line); }
+.od-rank-fg { fill: var(--od-c1); }
+.od-table-details { margin-top: 12px; }
+.od-table-details summary { cursor: pointer; font-size: var(--text-meta); font-weight: 600; }
+.od-table { width: 100%; border-collapse: collapse; font-size: var(--text-meta); }
+.od-table th, .od-table td { padding: 6px 10px; border-bottom: 1px solid var(--soft-line); text-align: left; }
+.od-table .od-num { text-align: right; font-variant-numeric: tabular-nums; }
+.od-footnote { margin: 0 0 16px; }
+.od-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.od-toolbar .field { margin: 0; flex: 1 1 220px; }
+.od-device-facts { margin-top: 12px; }
+@media (max-width: 720px) {
+  .od-grid-2 { grid-template-columns: minmax(0, 1fr); }
+  .od-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .od-now { margin-left: 0; }
+  .od-range-label { flex: 1 1 100%; order: -1; }
+}
+@media print { .od-filter { display: none; } }
+
+/* ---------- ใบแจ้งซ่อม: แก้ค่าบริการหลังส่งงาน + ตารางรอยแก้ (itrp 2.12) ---------- */
+.itrp-page .itrp-cost-edit { margin-top: 14px; }
+.itrp-page .itrp-cost-form { margin-top: 10px; display: grid; gap: 10px; max-width: 520px; }
+.itrp-page .itrp-cost-revisions td:first-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
 /* ---------- ระบบสำนักงาน: ฟอนต์ Kanit + หน้าเลือกระบบ (เจ้าของสั่ง 2026-12-02) ----------
    Kanit ใช้เฉพาะภายในหน้าของระบบสำนักงาน (.office-page = หน้าเลือกระบบ/ไอทีซัพพอร์ต · .itwo-page / .itrp-page / .itar-page / .itas-page / .itua-page) และหน้าแรกด้านล่าง
    เมนูข้าง หัวหน้าเว็บ และหน้าของโมดูลอื่นยังเป็น Anuphan · ใบพิมพ์ A4 (.itwo-sheet / .itrp-sheet / .itas-sheet / .itua-sheet) คงฟอนต์เดิมทั้งบนจอและตอนพิมพ์

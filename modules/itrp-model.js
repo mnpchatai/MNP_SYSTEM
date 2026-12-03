@@ -27,7 +27,7 @@
   // เลขเวอร์ชันของโมดูล (แสดงมุมขวาล่างทุกหน้า) รูปแบบ <ใหญ่>.<ย่อย 2 หลัก> · กติกาเดียวกับใบสั่งงาน IT (เจ้าของตัดสิน 20/11/2026)
   // อัปเดตย่อย (แก้คำ หน้าตา บั๊ก ช่องเล็ก ๆ) = +0.01 · อัปเดตใหญ่ (เปลี่ยนขั้นตอนงาน/สถานะ/ฟีเจอร์ใหม่ที่ผู้ใช้ต้องเรียนรู้) = ขึ้นหลักหน่วย .00
   // ถามเจ้าของทุกครั้งว่าเป็นอัปเดตย่อยหรือใหญ่ แล้วแก้ทั้งสองค่านี้ใน PR เดียวกับการเปลี่ยนแปลง (VERSION_DATE = วันที่ปล่อย YYYY-MM-DD)
-  const MODULE_VERSION = "2.11";
+  const MODULE_VERSION = "2.12";
   const VERSION_DATE = "2026-12-03";
   // ธง "กำลังพัฒนา" (จุดเดียว): true = การ์ดใบแจ้งซ่อม IT ในเมนูมีป้าย "กำลังพัฒนา" และทุกหน้าของโมดูลมีแถบข้อความว่ายังไม่เปิดใช้งานจริง
   // ป้ายกับแถบเป็นข้อความอย่างเดียว ไม่ปิดกั้นการกดเข้าหรือการใช้งาน · ถอดป้ายเมื่อเจ้าของสั่งเปิดใช้งานจริง: เปลี่ยนเป็น false ที่นี่ที่เดียว
@@ -284,8 +284,10 @@
   // (ผู้ดูแลระบบที่ไม่ใช่ทีม IT เห็นใบทั้งหมดได้ แต่ยังไม่เห็นประวัติ/ทะเบียนเครื่อง · ฐานข้อมูลตรวจซ้ำ)
   const canViewHistory = (role) => isItTeam(role);
   const canEditHistory = (role) => Boolean(role?.is_it_admin);
+  // แดชบอร์ดสรุป: ทีม IT + ผู้จัดการทั่วไป (ฐานข้อมูลส่ง can_view_dashboard มากับ my_role · ยังไม่ apply migration = ไม่มีคีย์ = ไม่มีแท็บ ไม่มี error)
+  const canViewDashboard = (role) => role?.can_view_dashboard === true;
   function visibleTabs(role) {
-    const tabs = [{ key: "mine", label: "ใบของฉัน" }];
+    const tabs = canViewDashboard(role) ? [{ key: "dashboard", label: "แดชบอร์ด" }, { key: "mine", label: "ใบของฉัน" }] : [{ key: "mine", label: "ใบของฉัน" }];
     if (canApprove(role)) tabs.push({ key: "approvals", label: "รออนุมัติ" });
     if (canSeeAllOrders(role)) tabs.push({ key: "it", label: "งาน IT" });
     if (canViewHistory(role)) tabs.push({ key: "history", label: "ประวัติการซ่อม" });
@@ -293,8 +295,8 @@
     return tabs;
   }
   // history-print = ใบพิมพ์ประวัติการซ่อมของเครื่องหนึ่งเครื่อง (?view=history-print&code=<รหัสเครื่อง>) ไม่ใช่แท็บแต่ต้องมีสิทธิ์อ่านประวัติเหมือนแท็บ
-  const VIEWS = Object.freeze(["mine", "approvals", "it", "history", "settings", "new", "order", "print", "history-print"]);
-  const TAB_VIEWS = Object.freeze(["mine", "approvals", "it", "history", "settings"]);
+  const VIEWS = Object.freeze(["mine", "approvals", "it", "history", "settings", "dashboard", "new", "order", "print", "history-print"]);
+  const TAB_VIEWS = Object.freeze(["mine", "approvals", "it", "history", "settings", "dashboard"]);
   function readView(params) {
     const view = params?.get?.("view") ?? "";
     if (view === "") return "mine";
@@ -302,12 +304,21 @@
   }
   // หน้าแท็บที่ผู้ใช้ไม่มีสิทธิ์เห็น (พิมพ์ URL เอง) ให้กลับ "ใบของฉัน" · หน้าอื่นไม่ใช่แท็บ (ใบพิมพ์ประวัติใช้สิทธิ์เดียวกับแท็บประวัติ)
   const viewAllowed = (view, role) => (view === "history-print" ? canViewHistory(role) : !TAB_VIEWS.includes(view) || visibleTabs(role).some((tab) => tab.key === view));
+  // หน้าแรกของโมดูลเมื่อไม่ระบุ view: ผู้ที่ดูแดชบอร์ดได้เข้าแดชบอร์ดก่อน (เจ้าของตัดสิน) · คนอื่นเข้า "ใบของฉัน" เหมือนเดิม · view ที่ระบุมาใช้ตามนั้น
+  const landingView = (params, role) => {
+    const view = readView(params);
+    if (view === "mine" && !(params?.get?.("view")) && canViewDashboard(role)) return "dashboard";
+    return view;
+  };
   function repairUrl(view = "mine", extra = {}) {
     const query = new URLSearchParams({ module: "repair" });
     if (view && view !== "mine") query.set("view", view);
     for (const [key, value] of Object.entries(extra)) if (value) query.set(key, value);
     return `#/office?${query.toString()}`;
   }
+  // ลิงก์ของแท็บ: "ใบของฉัน" ของคนที่เห็นแดชบอร์ดต้องใส่ view=mine ชัดเจน (ไม่งั้นลิงก์ว่างพาไปแดชบอร์ด)
+  const tabUrl = (key, role) => (key === "mine" && canViewDashboard(role) ? repairUrl("mine", { view: "mine" }) : repairUrl(key));
+  const mineUrl = (role) => tabUrl("mine", role);
   const isUuid = (value) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value ?? ""));
 
   /* ---------- ปุ่มตาม allowed_actions ---------- */
@@ -804,7 +815,7 @@
   const infoParams = (requestId, values) => ({ p_request_id: requestId, p_body: String(values.body ?? "").trim() });
 
   /* ---------- ฟอร์มส่งงาน: ส่วน "สำหรับแผนก IT" + ตารางอะไหล่ ---------- */
-  const EMPTY_COMPLETE_FORM = Object.freeze({ cause: "", cause_kind: "", cause_kind_note: "", repair_method: "", repair_vendor: "", repair_action: "", pr_po_no: "" });
+  const EMPTY_COMPLETE_FORM = Object.freeze({ cause: "", cause_kind: "", cause_kind_note: "", repair_method: "", repair_vendor: "", repair_action: "", pr_po_no: "", service_cost: "" });
   const EMPTY_PART_ROW = Object.freeze({ item_name: "", quantity: "", price: "", note: "" });
   // ตัวเลขอะไหล่: เลขจำนวนเต็ม/ทศนิยมไม่เกิน 2 ตำแหน่ง ไม่เกิน 8 หลักก่อนจุด (ตรงกับ app_itrp_complete) · รับจุลภาคคั่นหลักพัน (ตัดออกก่อนส่ง)
   const DECIMAL = /^[0-9]{1,8}(\.[0-9]{1,2})?$/;
@@ -936,6 +947,15 @@
     ? [device?.code, device?.label].filter(Boolean).join(" · ")
     : [device?.code, device?.user_name, device?.division, device?.status === "retired" ? "(ยกเลิกการใช้งานแล้ว)" : ""].filter(Boolean).join(" · "));
 
+  // ค่าซ่อมภายนอก/ค่าบริการ (บาท · ไม่บังคับ): ไม่ติดลบ ทศนิยมไม่เกิน 2 ตำแหน่ง ไม่เกิน 99,999,999.99 (ตรงกับ app_itrp_complete / app_itrp_history_add) · รับจุลภาคคั่นหลักพัน · ว่าง = ไม่ระบุ
+  const isMoneyText = (value) => { const text = plainNumber(value); return text === "" || DECIMAL.test(text); };
+  const SERVICE_COST_ERROR = "ค่าซ่อมภายนอก/ค่าบริการต้องเป็นตัวเลขไม่ติดลบ ทศนิยมไม่เกิน 2 ตำแหน่ง และไม่เกิน 99,999,999.99 บาท";
+  const HISTORY_COST_ERROR = "ค่าใช้จ่ายต้องเป็นตัวเลขไม่ติดลบ ทศนิยมไม่เกิน 2 ตำแหน่ง และไม่เกิน 99,999,999.99 บาท";
+  // เงินบาท "฿1,234.50" (ไม่มีค่า = "")
+  const formatBaht = (value) => (finite(value) === null ? "" : `฿${formatPrice(value)}`);
+  // ฐานข้อมูลที่ apply migration ค่าใช้จ่ายแล้วส่งคีย์ can_view_dashboard มากับ my_role (boolean) · ยังไม่ apply = ไม่มีคีย์ → ซ่อนช่องค่าใช้จ่ายทั้งหมด (ไม่ส่งพารามิเตอร์ที่ฐานข้อมูลเก่าไม่รู้จัก)
+  const costSupported = (role) => typeof role?.can_view_dashboard === "boolean";
+
   // กติกาของช่องส่วน "สำหรับแผนก IT" (ข้อความผิดพลาดตรงกับ app_itrp_complete) · ลำดับตามบนจอ
   function completeRules({ causeKind = () => "", repairMethod = () => "" } = {}) {
     return [
@@ -954,6 +974,7 @@
       },
       { name: "repair_action", required: true, message: "กรุณาระบุการซ่อม-แก้ไขที่เกิดขึ้น", check: (value) => charCount(value) <= MAX_LONG_TEXT, checkMessage: `การซ่อม-แก้ไขที่เกิดขึ้นต้องไม่เกิน ${MAX_LONG_TEXT.toLocaleString("en-US")} ตัวอักษร` },
       { name: "pr_po_no", check: (value) => charCount(value) <= MAX_PR_PO, checkMessage: `เลขที่ PR./PO. ต้องไม่เกิน ${MAX_PR_PO} ตัวอักษร` },
+      { name: "service_cost", check: (value) => isMoneyText(value), checkMessage: SERVICE_COST_ERROR },
     ];
   }
   // ช่องชื่อผู้ซ่อม/สถานที่ส่งซ่อมตามการตรวจซ่อมที่เลือก: ซ่อมภายในไม่มีช่อง · เรียกผู้ซ่อมภายนอกไม่บังคับ · ส่งซ่อมที่บังคับระบุสถานที่ (ตรงกับ app_itrp_complete)
@@ -964,8 +985,9 @@
   }
   // พารามิเตอร์ของ app_itrp_complete · parts = ผลของ normalizeParts(...).rows · devices = ผลของ normalizeDevices(...).rows ([] = ไม่มีรหัสเครื่อง)
   // ข้อความระบุที่ไม่เกี่ยวกับตัวเลือกที่เลือกไม่ส่ง (ซ่อมภายในไม่มีผู้ซ่อมภายนอก)
+  // ค่าบริการส่งเฉพาะเมื่อกรอก (ว่าง = ไม่ส่งคีย์ ฐานข้อมูลเก่าที่ไม่มีพารามิเตอร์นี้ยังเรียกได้เหมือนเดิม)
   function completeParams(requestId, values, parts, devices) {
-    return {
+    const params = {
       p_request_id: requestId,
       p_cause: textOf(values.cause),
       p_cause_kind: textOf(values.cause_kind),
@@ -977,12 +999,54 @@
       p_parts: Array.isArray(parts) ? parts : [],
       p_devices: Array.isArray(devices) ? devices : [],
     };
+    const serviceCost = plainNumber(values.service_cost);
+    if (serviceCost !== "") params.p_service_cost = Number(serviceCost);
+    return params;
   }
   // บันทึกการซ่อมชุดล่าสุดสำหรับแสดงและพิมพ์ + ประวัติชุดก่อนหน้า (เก่า → ใหม่ · ชุดล่าสุดอยู่ท้าย) · ยังไม่เคยส่งงาน = report null
   function repairReports(detail) {
     const all = Array.isArray(detail?.repair_reports) ? detail.repair_reports : [];
     const latest = detail?.repair_report ?? all[all.length - 1] ?? null;
     return { latest, earlier: latest ? all.filter((report) => report.id !== latest.id) : all };
+  }
+  // ค่าใช้จ่ายของรายงานส่งงาน (service_cost / parts_cost / total_cost จากฐานข้อมูลที่ apply แล้ว) · ไม่มีคีย์ หรือไม่มีค่าใช้จ่ายเลย = null (หน้าเว็บไม่วาดแถวนี้ ใบเก่าเหมือนเดิม)
+  function reportCosts(report) {
+    if (!report || report.total_cost === undefined) return null;
+    const service = finite(report.service_cost);
+    const parts = finite(report.parts_cost);
+    const total = finite(report.total_cost);
+    if (!(total > 0) && service === null) return null;
+    return { service, parts, total, serviceText: formatBaht(service ?? 0), partsText: formatBaht(parts ?? 0), totalText: formatBaht(total ?? 0) };
+  }
+  // ---- แก้ค่าบริการหลังส่งงาน (app_itrp_set_service_cost · เก็บรอยแก้แบบเพิ่มได้อย่างเดียว) ----
+  const SERVICE_COST_REASON_REQUIRED = "กรุณาระบุเหตุผลที่แก้ค่าบริการ";
+  // ปุ่มแก้ค่าบริการ: เฉพาะผู้ดูแลงาน IT + ฐานข้อมูลที่ apply แล้ว (ตรวจจากคีย์ service_cost_revisions ในรายงาน) + ใบยังไม่ถูกยกเลิก/ไม่อนุมัติ
+  // ไม่มีคีย์ = ยังไม่มี RPC → ไม่มีปุ่ม (สิทธิ์จริงตัดสินที่ฐานข้อมูลอีกชั้น)
+  function serviceCostEditable(role, detail) {
+    if (role?.is_it_admin !== true || !costSupported(role)) return false;
+    if (detail?.status === "cancelled" || detail?.status === "rejected") return false;
+    const latest = repairReports(detail).latest;
+    return Boolean(latest?.id) && Array.isArray(latest.service_cost_revisions);
+  }
+  const serviceCostRules = () => [
+    { name: "cost", check: (value) => isMoneyText(value), checkMessage: SERVICE_COST_ERROR },
+    { name: "reason", required: true, message: SERVICE_COST_REASON_REQUIRED, check: (value) => charCount(value) <= MAX_REASON, checkMessage: `เหตุผลต้องไม่เกิน ${MAX_REASON} ตัวอักษร` },
+  ];
+  // พารามิเตอร์ของ app_itrp_set_service_cost · ช่องเงินว่าง = ล้างค่าบริการ (p_cost null)
+  function serviceCostParams(reportId, values) {
+    const cost = plainNumber(values.cost);
+    return { p_report_id: reportId, p_cost: cost === "" ? null : Number(cost), p_reason: textOf(values.reason) };
+  }
+  // ตารางรอยแก้ค่าบริการ (เก่า → ใหม่ ตามที่ฐานข้อมูลคืน) · ไม่มีคีย์/ว่าง = []
+  function serviceCostRevisions(report) {
+    return (Array.isArray(report?.service_cost_revisions) ? report.service_cost_revisions : []).map((row) => ({
+      id: row.id,
+      oldText: finite(row.old_cost) === null ? "ไม่ระบุ" : formatBaht(row.old_cost),
+      newText: finite(row.new_cost) === null ? "ไม่ระบุ" : formatBaht(row.new_cost),
+      reason: row.reason ?? "",
+      by: [row.changed_by_employee_no, row.changed_by_full_name].filter(Boolean).join(" · "),
+      at: row.created_at,
+    }));
   }
   // ผลการซ่อมบนใบ (อ่านอย่างเดียว): แปลงค่าเลือกเป็นข้อความไทย
   function reportView(report) {
@@ -996,6 +1060,8 @@
       repairMethod: repairMethodText(report.repair_method, report.repair_vendor),
       repairAction: report.repair_action,
       prPoNo: report.pr_po_no ?? "",
+      costs: reportCosts(report),
+      serviceCostRevisions: serviceCostRevisions(report),
       // ไฟล์ผลงานที่ IT แนบตอนส่งงานรอบนี้ (เรียงตามเวลาแนบ ฐานข้อมูลเรียงมาแล้ว)
       files: reportFiles(report),
       // เครื่อง/อุปกรณ์ที่ซ่อมในรอบนี้ (ไม่มีคีย์ devices = ฐานข้อมูลยังไม่ได้อัปเดต หรือไม่มีรหัสเครื่อง → ว่าง ไม่พัง)
@@ -1252,11 +1318,21 @@
       reporter: textOf(row.reporter_name),
       revisionCount: Number(row.revision_count) || 0,
       editable: row.source === "import" || row.source === "manual",
+      // ค่าใช้จ่ายของแถว (บาท): cost = ค่าที่บันทึก (null = ไม่ระบุ) · costDevices = จำนวนเครื่องที่ใบนั้นหาร (ใบหลายเครื่องแบ่งเท่ากันต่อเครื่อง ตรงกับแดชบอร์ด) · costShare = ส่วนของเครื่องนี้
+      cost: finite(row.cost),
+      costDevices: Number(row.cost_devices) > 0 ? Number(row.cost_devices) : 1,
+      costShare: finite(row.cost) === null ? null : finite(row.cost) / (Number(row.cost_devices) > 0 ? Number(row.cost_devices) : 1),
     }));
   }
 
+  // ผลรวมค่าใช้จ่ายของแถวประวัติที่แสดงอยู่ (ส่วนของเครื่องนี้) · ไม่มีแถวไหนมีค่าใช้จ่าย = null (ไม่วาดแถวรวม)
+  function historyTotalCost(viewRows) {
+    const costs = (Array.isArray(viewRows) ? viewRows : []).map((row) => row.costShare).filter((value) => value !== null && value !== undefined);
+    return costs.length ? Math.round(costs.reduce((sum, value) => sum + value, 0) * 100) / 100 : null;
+  }
+
   /* ----- ฟอร์มลงประวัติย้อนหลัง / แก้ไขรายการ (it_admin) ----- */
-  const EMPTY_HISTORY_FORM = Object.freeze({ doc_no: "", device_code: "", reported_on: "", symptom: "", action: "", finished_on: "", remark: "", reporter_name: "" });
+  const EMPTY_HISTORY_FORM = Object.freeze({ doc_no: "", device_code: "", reported_on: "", symptom: "", action: "", finished_on: "", remark: "", reporter_name: "", cost: "" });
   // ลำดับตามบนจอ · ข้อความผิดพลาดตรงกับ app_itrp_history_add/_update · symptom ต้องมีอย่างน้อยหนึ่งอย่างระหว่างอาการกับการแก้ไข (action = ตัวอ่านค่าช่องการแก้ไขตอนตรวจ)
   function historyRules({ today = () => todayBangkok(), action = () => "" } = {}) {
     return [
@@ -1275,6 +1351,7 @@
         checkMessage: "วันที่ซ่อมเสร็จไม่ถูกต้อง (พิมพ์เป็น วว/ดด/ปปปป ต้องไม่ก่อนวันที่แจ้งและไม่เป็นวันในอนาคต)",
       },
       { name: "remark", check: (value) => charCount(value) <= MAX_REMARK, checkMessage: `ข้อเสนอแนะต้องไม่เกิน ${MAX_REMARK} ตัวอักษร` },
+      { name: "cost", check: (value) => isMoneyText(value), checkMessage: HISTORY_COST_ERROR },
       { name: "reporter_name", check: (value) => charCount(value) <= MAX_REPORTER, checkMessage: `ชื่อผู้แจ้งต้องไม่เกิน ${MAX_REPORTER} ตัวอักษร` },
     ];
   }
@@ -1284,11 +1361,32 @@
     p_device_code: normalizeDeviceCode(values.device_code), p_doc_no: nullable(values.doc_no), p_reported_on: textOf(values.reported_on) || null, p_symptom: nullable(values.symptom),
     p_action: nullable(values.action), p_finished_on: nullable(values.finished_on), p_remark: nullable(values.remark), p_reporter_name: nullable(values.reporter_name),
   });
-  const historyUpdateParams = (entryId, values) => ({ p_entry_id: entryId, ...historyParams(values) });
+  // ค่าใช้จ่ายของประวัติ (บาท): ส่ง p_cost เฉพาะเมื่อกรอก (ว่าง = ไม่ส่งคีย์ ฐานข้อมูลเก่ายังเรียกได้เหมือนเดิม)
+  const historyAddParams = (values) => {
+    const params = historyParams(values);
+    const cost = plainNumber(values.cost);
+    if (cost !== "") params.p_cost = Number(cost);
+    return params;
+  };
+  // แก้รายการ: ไม่แตะค่าใช้จ่าย = ไม่ส่งคีย์ (ฐานข้อมูลคงค่าเดิม) · เปลี่ยนค่า = p_cost · เว้นว่างทั้งที่เดิมมีค่า = p_clear_cost true (ล้างค่า ตามสัญญา) · originalCost = ค่าเดิมจากแถว (null = เดิมไม่มี)
+  // costField = ฟอร์มมีช่องค่าใช้จ่าย (ฐานข้อมูลรองรับ) · ไม่มีช่อง = ไม่ส่งอะไรเกี่ยวกับค่าใช้จ่าย
+  function historyUpdateParams(entryId, values, { originalCost = null, costField = true } = {}) {
+    const params = { p_entry_id: entryId, ...historyParams(values) };
+    if (!costField) return params;
+    const cost = plainNumber(values.cost);
+    const before = finite(originalCost);
+    if (cost === "") {
+      if (before !== null) params.p_clear_cost = true;
+    } else if (Number(cost) !== before) {
+      params.p_cost = Number(cost);
+    }
+    return params;
+  }
   // ค่าตั้งต้นของฟอร์มแก้ไขจากแถวของตาราง (วันที่ ISO ใส่ช่องวันที่ได้ตรง ๆ · เลขที่ใบ "-" ที่ฐานข้อมูลเก็บเป็นว่างอยู่แล้ว)
   const historyFormValues = (row, code) => ({
     doc_no: textOf(row?.doc_no), device_code: code ?? "", reported_on: row?.reported_on ?? "", symptom: row?.symptom ?? "", action: row?.action ?? "",
     finished_on: row?.finished_on ?? "", remark: row?.remark ?? "", reporter_name: row?.reporter_name ?? "",
+    cost: finite(row?.cost) === null ? "" : String(finite(row.cost)),
   });
   // รอยแก้ของรายการ (app_itrp_history_get): ฉบับก่อนแก้แต่ละครั้ง เรียงเก่า → ใหม่ · ฟิลด์ที่แสดงตามลำดับของตาราง FM02
   const HISTORY_FIELDS = Object.freeze([
@@ -1304,7 +1402,11 @@
       at: formatDateTime(revision.created_at),
       reason: revision.reason ?? "",
       // ฉบับเดิมก่อนการแก้ครั้งนั้น: ช่องวันที่แสดงเป็น วว/ดด/ปปปป ช่องว่าง = "-"
-      fields: HISTORY_FIELDS.map(([key, label]) => ({ label, value: key === "reported_on" || key === "finished_on" ? dateOrDash(revision.snapshot?.[key]) : (textOf(revision.snapshot?.[key]) || "-") })),
+      fields: [
+        ...HISTORY_FIELDS.map(([key, label]) => ({ label, value: key === "reported_on" || key === "finished_on" ? dateOrDash(revision.snapshot?.[key]) : (textOf(revision.snapshot?.[key]) || "-") })),
+        // snapshot รุ่นหลัง migration ค่าใช้จ่ายมีคีย์ cost (ว่าง = ไม่ได้ระบุ) · รุ่นก่อนไม่มีคีย์ = ไม่แสดงบรรทัดนี้
+        ...(revision.snapshot && Object.prototype.hasOwnProperty.call(revision.snapshot, "cost") ? [{ label: "ค่าใช้จ่าย", value: formatBaht(revision.snapshot.cost) || "-" }] : []),
+      ],
     }));
   }
 
@@ -1608,14 +1710,14 @@
     reworkTag, statusLabel, statusBadgeClass, myStatusLabel, isTestDoc, INFO_STAGE_LABELS, infoStageLabel, commentKindLabel, commentRows, allFiles, pendingQuestion, infoBadgeTitle,
     todayBangkok, formatDate, formatDateTime, formatDateOf, formatTimeOf, isRealDate, charCount, clip, repairDuration, formatQuantity, formatPrice,
     VIEWER_LABEL, isItViewer, canSeeAllOrders, canApprove, staffSupportsViewer, WORK_MINUTES_PER_DAY, WORK_TIME_NOTE, WORK_TIME_STATUSES, showsWorkTime, formatWorkMinutes, workTimeText, workDuration,
-    visibleTabs, canViewHistory, canEditHistory, readView, viewAllowed, repairUrl, isUuid,
+    visibleTabs, canViewDashboard, canViewHistory, canEditHistory, readView, landingView, viewAllowed, repairUrl, tabUrl, mineUrl, isUuid,
     actionButtons, countsAsBothSteps, confirmMessageFor, BOTH_STEPS_NOTE, completeToast, answerToast, pendingStepLabel, eventLabel, eventLabelFor, CANCELLED_ON_BEHALF_LABEL, printSignoffs, printOutcome, approvalSummary,
     itGroupOf, groupItOrders, itActionableCount, awaitingMyReceiveCount, awaitingMyAnswerCount, mineWaiting, mineWaitingNote, waitingForMeCount, itApprovalProgress, CLOSED_STATUSES, openOrderCount, cardSummary,
     repairRules, createParams, legacyCreateParams, isMissingFunction, validateReason,
     MAX_REQUEST_DEVICES, PICK_TYPES, REQUEST_DEVICE_LABELS, requestDeviceLabel, hostTypeCode, normalizeLookup, hostConfirmText, rowsOfKey, isPicked, pickedRows, pickedCount, defaultPickRows, toggleType, setPickField, addPickRow, removePickRow,
     pickerIssues, pickerProblem, pickerDevices, pickerSummary, pickerReviewRows, requestDevices, requestDevicesInline, requestedDeviceCodes, completionDeviceSeeds, completionSeedNote, reportFiles, allReportFiles, infoRules, infoParams,
     normalizeParts, EMPTY_DEVICE_ROW, NO_DEVICE_LABEL, NO_DEVICE_ERROR, DEVICE_CODE_HELP, DEVICE_CODE_PLACEHOLDER, normalizeDeviceCode, deviceCodeError, initialDeviceRows, normalizeDevices, deviceOptionText,
-    completeRules, completeParams, vendorField, repairReports, reportView,
+    completeRules, completeParams, vendorField, repairReports, reportView, reportCosts, costSupported, serviceCostEditable, serviceCostRules, serviceCostParams, serviceCostRevisions, SERVICE_COST_ERROR, formatBaht, isMoneyText, historyAddParams, historyTotalCost,
     DEVICE_KINDS, DEVICE_STATUSES, deviceKindLabel, deviceStatusLabel, HISTORY_SOURCE_LABELS, historySourceLabel, historyUrl, historyPrintUrl, MIN_HISTORY_DATE, DATE_INPUT_HINT, parseDateInput, normalizeDateField, dateInputText, MAX_DOC_NO, MAX_REPORTER, filterDevices, deviceHeader, historyRowsView,
     EMPTY_HISTORY_FORM, historyRules, historyParams, historyUpdateParams, historyFormValues, HISTORY_FIELDS, revisionsView, EMPTY_DEVICE_FORM, deviceFormValues, deviceRules, deviceParams,
     fileExtension, fileMime, fileBucket, filePath, formatFileSize, validateFiles, makeUploadEntries, isAlreadyUploaded, isFileRejection, runUploads, roundLabel, attachmentGroups, galleryFile, reworkRounds, reworkRules, reworkParams,

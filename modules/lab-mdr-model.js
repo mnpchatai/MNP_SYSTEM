@@ -457,7 +457,7 @@
     const skipped = [];
     for (const file of files) {
       const fileName = String(file.name ?? "");
-      if (file.kind === "ole2") { skipped.push({ file: fileName, reason: SKIP.oldXls }); continue; }
+      if (file.kind === "ole2" && /\.xls$/i.test(fileName)) { skipped.push({ file: fileName, reason: SKIP.oldXls }); continue; }
       if (file.kind !== "zip") { skipped.push({ file: fileName, reason: SKIP.notMdr }); continue; }
       if (file.size > REPORT_MAX_BYTES || !file.buffer) { skipped.push({ file: fileName, reason: SKIP.reportTooBig }); continue; }
       const read = await readReportFile(fileName, file.buffer, xlsx, now);
@@ -724,7 +724,7 @@
   }
 
   // ฟีดจากฐานข้อมูล → ตัวเลขเป็น number (numeric ของ Postgres อาจมาเป็นข้อความ)
-  // formula = สูตรของฟีด (ฟีดไม่ส่งชื่อสูตรต่อครั้ง) ใช้ประกอบล็อต · production_date / lot_* : feed รุ่นเก่า (ก่อน 20270204010000) ไม่มีคีย์เหล่านี้ = ไม่มีล็อต (null)
+  // formula = สูตรของฟีด (ฟีดไม่ส่งชื่อสูตรต่อครั้ง) ใช้ประกอบล็อต · production_date / lot_* : feed รุ่นเก่า (ก่อน 20270205010000) ไม่มีคีย์เหล่านี้ = ไม่มีล็อต (null)
   function normalizeTests(rows, formula = "") {
     // start_torque: feed รุ่นเก่า (ก่อน 20270122010000) ไม่มีคีย์นี้ = ไม่มีค่า
     const numeric = ["temperature_c", "set_minutes", "ml", "mh", "ts1_s", "ts2_s", "t50_s", "t90_s", "vc1", "vc2", "start_torque"];
