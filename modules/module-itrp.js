@@ -25,6 +25,9 @@
   const pages = window.MNP_ITRP_PAGES;
   const historyPages = window.MNP_ITRP_HISTORY_PAGES; // แท็บประวัติการซ่อม (HTML) · โหลดหลัง itrp-pages.js ตามลำดับใน index.html
   if (!model || !pages || !historyPages) return;
+  const OD = window.MNP_OFFICE_DASHBOARD; // ตัวช่วยแดชบอร์ดกลาง (ไม่มี/โหลดไม่ขึ้น = ไม่มีแท็บแดชบอร์ด หน้าอื่นไม่กระทบ)
+  const dashPages = window.MNP_ITRP_DASHBOARD_PAGES;
+  const dashboardReady = Boolean(OD && dashPages);
 
   const PATH = "office"; // หน้าของโมดูลนี้ใช้เส้นทางของระบบสำนักงาน (เมนูข้างไฮไลต์ "ระบบสำนักงาน")
   const TITLE = "ใบแจ้งซ่อม";
@@ -145,17 +148,19 @@
     } catch (error) {
       return errorPage(error, version);
     }
-    // แท็บที่ไม่มีสิทธิ์เห็น (พิมพ์ URL เอง) พากลับ "ใบของฉัน" ก่อนเรียกข้อมูลใด ๆ
-    if (!model.viewAllowed(view, role)) {
+    // แท็บที่ไม่มีสิทธิ์เห็น (พิมพ์ URL เอง) พากลับ "ใบของฉัน" ก่อนเรียกข้อมูลใด ๆ (แดชบอร์ดที่ยังไม่พร้อม/ฐานข้อมูลไม่รองรับ ก็ถือว่าไม่มีแท็บ)
+    if ((view === "dashboard" && !dashboardReady) || !model.viewAllowed(view, role)) {
       navigate(model.repairUrl("mine"));
       return;
     }
+    // ไม่ระบุ view: ผู้ที่ดูแดชบอร์ดได้เข้าแดชบอร์ดก่อน (เจ้าของตัดสิน) · คนอื่นเหมือนเดิม
+    const landing = dashboardReady ? model.landingView(params, role) : view;
     try {
       if (view === "new") return await renderNew(role, version);
       if (view === "order") return await renderOrder(params.get("id"), role, version);
       if (view === "print") return await renderPrint(params.get("id"), version);
       if (view === "history-print") return await renderHistoryPrint(params.get("code"), version);
-      return await renderTab(view, role, version, params);
+      return await renderTab(landing, role, version, params);
     } catch (error) {
       return errorPage(error, version);
     }
@@ -165,7 +170,10 @@
   async function renderTab(view, role, version, params) {
     const hasApprovals = model.canApprove(role);
     const hasIt = model.canSeeAllOrders(role);
+    const range = view === "dashboard" ? OD.readRange(params, window.MNP_DATE_PICKER.todayIso()) : null;
+    const deviceCode = view === "dashboard" ? dashboardDevice(params) : "";
     const mainCall = {
+      dashboard: () => loadDashboard(range, deviceCode),
       mine: () => rpc("app_itrp_list_mine"),
       approvals: () => rpc("app_itrp_list_pending_approvals"),
       it: () => rpc("app_itrp_list_it"),
@@ -193,13 +201,60 @@
     if (view === "mine") body = pages.mineList(main);
     else if (view === "approvals") body = pages.approvalsList(main);
     else if (view === "it") body = pages.itList(main);
+    else if (view === "dashboard") body = dashPages.dashboardPage({ ...main, range, today: window.MNP_DATE_PICKER.todayIso(), hrefOf: dashboardHref, width: dashboardWidth(), deviceCode, historyHref: model.canViewHistory(role) ? model.historyUrl : null });
     else if (view === "history") body = historyPages.historyTab({ devices: main.devices, selected: main.selected, canEdit: model.canEditHistory(role), isTest: Boolean(role.is_test), showCost: model.costSupported(role) });
     else body = pages.settingsPage({ staff: main[0], counter: main[1] });
     const html = pages.page(`${pages.head({ actions: pages.newButton(), isTest: Boolean(role.is_test) })}${pages.tabs(role, view, counts)}${body}${isSandbox() ? pages.purgeRow() : ""}`);
     if (!paint(html, TITLE, version)) return;
     bindPurge();
     if (view === "history") bindHistory(main, role, version);
+    if (view === "dashboard") bindDashboard({ range, deviceCode, version });
     if (view === "settings") bindSettings(main[1]);
+  }
+
+  /* ---------- แดชบอร์ด ---------- */
+  // ลิงก์ของแท็บแดชบอร์ดพร้อมคีย์ช่วงเวลา (range / at / from / to) และเครื่องที่กรอง (device)
+  const dashboardHref = (query) => model.repairUrl("dashboard", query);
+  // ความกว้างกราฟตามหน้าจอ (SVG ย่อตามกรอบเองด้วย CSS ถ้าแคบกว่านี้)
+  const dashboardWidth = () => OD.chartWidth(Math.min(window.innerWidth || 640, 960));
+  // เครื่องที่กรองจาก URL (?device=COM05): ปรับรูปแบบรหัสให้เหมือนทั้งระบบ · ยาวเกินกำหนด = ไม่กรอง
+  function dashboardDevice(params) {
+    const code = model.normalizeDeviceCode(params.get("device") ?? "");
+    return code.length <= model.MAX_DEVICE_CODE ? code : "";
+  }
+  // อ่านแดชบอร์ด: ล้ม = แสดงข้อความในแท็บ (แท็บอื่นยังกดได้) ไม่ทำให้ทั้งหน้าล้ม · p_device_code ส่งเฉพาะเมื่อกรองเครื่อง
+  async function loadDashboard(range, deviceCode) {
+    try {
+      return { data: await rpc("app_itrp_dashboard", { ...OD.rpcArgs(range), ...(deviceCode ? { p_device_code: deviceCode } : {}) }) };
+    } catch (error) {
+      console.error(error);
+      return { error: failure(error).message };
+    }
+  }
+  function bindDashboard({ range, deviceCode, version }) {
+    const stillHere = () => version === pageVersion && location.hash === pageHash;
+    const withDevice = (query, code) => dashboardHref(code ? { ...query, device: code } : query);
+    OD.bindCustomForm(document, { hrefOf: (query) => withDevice(query, deviceCode), go: navigate });
+    document.querySelector("#itrp-retry")?.addEventListener("click", () => renderRoute());
+    const form = document.querySelector("#od-device-form");
+    const message = document.querySelector("#od-device-message");
+    form?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const code = model.normalizeDeviceCode(form.querySelector('[name="device"]')?.value ?? "");
+      if (code.length > model.MAX_DEVICE_CODE) {
+        if (message) { message.textContent = `รหัสเครื่องต้องไม่เกิน ${model.MAX_DEVICE_CODE} ตัวอักษร`; message.hidden = false; }
+        return;
+      }
+      if (message) message.hidden = true;
+      navigate(withDevice(OD.rangeQuery(range, window.MNP_DATE_PICKER.todayIso()), code));
+    });
+    // รายการแนะนำรหัสเครื่องตามมาทีหลัง ไม่หน่วงหน้า · อ่านไม่ได้ (สิทธิ์/เครือข่าย) = พิมพ์รหัสเองได้ · ออกจากหน้าแล้ว = ไม่เขียนทับ
+    if (form) {
+      loadDeviceSuggestions().then((suggestions) => {
+        const list = document.querySelector("#od-device-list");
+        if (suggestions && list && list.isConnected !== false && stillHere()) list.innerHTML = pages.codeOptions(suggestions);
+      });
+    }
   }
 
   // ลบไฟล์ในบัคเก็ตทดสอบเป็นชุด (ชุดละ REMOVE_CHUNK) คืนจำนวนไฟล์ที่ลบได้จริง · ชุดที่พลาดข้ามไปทำชุดต่อไป ไฟล์ที่เหลือลบได้ด้วยการกดล้างซ้ำ
@@ -611,6 +666,8 @@
   // ปุ่มกลับ: มาจากรออนุมัติ/งาน IT กลับไปที่นั่น ไม่งั้นกลับ "ใบของฉัน"
   function backTarget() {
     const from = typeof previousPageHash === "string" ? previousPageHash : "";
+    if (/^#\/office\?module=repair&view=dashboard(&|$)/.test(from)) return { href: from, label: "‹ แดชบอร์ด" };
+    if (/^#\/office\?module=repair&view=mine$/.test(from)) return { href: from, label: "‹ ใบของฉัน" };
     if (/^#\/office\?module=repair&view=approvals$/.test(from)) return { href: from, label: "‹ รออนุมัติ" };
     if (/^#\/office\?module=repair&view=it$/.test(from)) return { href: from, label: "‹ งาน IT" };
     return { href: model.repairUrl("mine"), label: "‹ ใบแจ้งซ่อม" };

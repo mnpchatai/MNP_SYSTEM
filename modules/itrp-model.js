@@ -284,8 +284,10 @@
   // (ผู้ดูแลระบบที่ไม่ใช่ทีม IT เห็นใบทั้งหมดได้ แต่ยังไม่เห็นประวัติ/ทะเบียนเครื่อง · ฐานข้อมูลตรวจซ้ำ)
   const canViewHistory = (role) => isItTeam(role);
   const canEditHistory = (role) => Boolean(role?.is_it_admin);
+  // แดชบอร์ดสรุป: ทีม IT + ผู้จัดการทั่วไป (ฐานข้อมูลส่ง can_view_dashboard มากับ my_role · ยังไม่ apply migration = ไม่มีคีย์ = ไม่มีแท็บ ไม่มี error)
+  const canViewDashboard = (role) => role?.can_view_dashboard === true;
   function visibleTabs(role) {
-    const tabs = [{ key: "mine", label: "ใบของฉัน" }];
+    const tabs = canViewDashboard(role) ? [{ key: "dashboard", label: "แดชบอร์ด" }, { key: "mine", label: "ใบของฉัน" }] : [{ key: "mine", label: "ใบของฉัน" }];
     if (canApprove(role)) tabs.push({ key: "approvals", label: "รออนุมัติ" });
     if (canSeeAllOrders(role)) tabs.push({ key: "it", label: "งาน IT" });
     if (canViewHistory(role)) tabs.push({ key: "history", label: "ประวัติการซ่อม" });
@@ -293,8 +295,8 @@
     return tabs;
   }
   // history-print = ใบพิมพ์ประวัติการซ่อมของเครื่องหนึ่งเครื่อง (?view=history-print&code=<รหัสเครื่อง>) ไม่ใช่แท็บแต่ต้องมีสิทธิ์อ่านประวัติเหมือนแท็บ
-  const VIEWS = Object.freeze(["mine", "approvals", "it", "history", "settings", "new", "order", "print", "history-print"]);
-  const TAB_VIEWS = Object.freeze(["mine", "approvals", "it", "history", "settings"]);
+  const VIEWS = Object.freeze(["mine", "approvals", "it", "history", "settings", "dashboard", "new", "order", "print", "history-print"]);
+  const TAB_VIEWS = Object.freeze(["mine", "approvals", "it", "history", "settings", "dashboard"]);
   function readView(params) {
     const view = params?.get?.("view") ?? "";
     if (view === "") return "mine";
@@ -302,12 +304,21 @@
   }
   // หน้าแท็บที่ผู้ใช้ไม่มีสิทธิ์เห็น (พิมพ์ URL เอง) ให้กลับ "ใบของฉัน" · หน้าอื่นไม่ใช่แท็บ (ใบพิมพ์ประวัติใช้สิทธิ์เดียวกับแท็บประวัติ)
   const viewAllowed = (view, role) => (view === "history-print" ? canViewHistory(role) : !TAB_VIEWS.includes(view) || visibleTabs(role).some((tab) => tab.key === view));
+  // หน้าแรกของโมดูลเมื่อไม่ระบุ view: ผู้ที่ดูแดชบอร์ดได้เข้าแดชบอร์ดก่อน (เจ้าของตัดสิน) · คนอื่นเข้า "ใบของฉัน" เหมือนเดิม · view ที่ระบุมาใช้ตามนั้น
+  const landingView = (params, role) => {
+    const view = readView(params);
+    if (view === "mine" && !(params?.get?.("view")) && canViewDashboard(role)) return "dashboard";
+    return view;
+  };
   function repairUrl(view = "mine", extra = {}) {
     const query = new URLSearchParams({ module: "repair" });
     if (view && view !== "mine") query.set("view", view);
     for (const [key, value] of Object.entries(extra)) if (value) query.set(key, value);
     return `#/office?${query.toString()}`;
   }
+  // ลิงก์ของแท็บ: "ใบของฉัน" ของคนที่เห็นแดชบอร์ดต้องใส่ view=mine ชัดเจน (ไม่งั้นลิงก์ว่างพาไปแดชบอร์ด)
+  const tabUrl = (key, role) => (key === "mine" && canViewDashboard(role) ? repairUrl("mine", { view: "mine" }) : repairUrl(key));
+  const mineUrl = (role) => tabUrl("mine", role);
   const isUuid = (value) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value ?? ""));
 
   /* ---------- ปุ่มตาม allowed_actions ---------- */
@@ -1668,7 +1679,7 @@
     reworkTag, statusLabel, statusBadgeClass, myStatusLabel, isTestDoc, INFO_STAGE_LABELS, infoStageLabel, commentKindLabel, commentRows, allFiles, pendingQuestion, infoBadgeTitle,
     todayBangkok, formatDate, formatDateTime, formatDateOf, formatTimeOf, isRealDate, charCount, clip, repairDuration, formatQuantity, formatPrice,
     VIEWER_LABEL, isItViewer, canSeeAllOrders, canApprove, staffSupportsViewer, WORK_MINUTES_PER_DAY, WORK_TIME_NOTE, WORK_TIME_STATUSES, showsWorkTime, formatWorkMinutes, workTimeText, workDuration,
-    visibleTabs, canViewHistory, canEditHistory, readView, viewAllowed, repairUrl, isUuid,
+    visibleTabs, canViewDashboard, canViewHistory, canEditHistory, readView, landingView, viewAllowed, repairUrl, tabUrl, mineUrl, isUuid,
     actionButtons, countsAsBothSteps, confirmMessageFor, BOTH_STEPS_NOTE, completeToast, answerToast, pendingStepLabel, eventLabel, eventLabelFor, CANCELLED_ON_BEHALF_LABEL, printSignoffs, printOutcome, approvalSummary,
     itGroupOf, groupItOrders, itActionableCount, awaitingMyReceiveCount, awaitingMyAnswerCount, mineWaiting, mineWaitingNote, waitingForMeCount, itApprovalProgress, CLOSED_STATUSES, openOrderCount, cardSummary,
     repairRules, createParams, legacyCreateParams, isMissingFunction, validateReason,
