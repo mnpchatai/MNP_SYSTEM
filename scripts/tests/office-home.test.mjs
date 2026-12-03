@@ -391,3 +391,20 @@ test("office rows take their own module palette (work order blue, repair orange,
   assert.match(html, /class="queue-item-icon" data-module="itrp"/);
   assert.match(rules.mineRowHtml(mineRow("m", { typeCode: "FUTURE" }), deps), /data-module="it"/, "unknown code keeps requestPalette");
 });
+
+test("a 'mine' row can carry shortcut links (e.g. ขยายเวลา): drawn as sibling links outside the row link, escaped, only in-app links; rows without actions look exactly as before", () => {
+  const escapeHtml = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
+  const deps = { escapeHtml, requestTypeIcon: () => "", requestPalette: () => "it", progressTracker: () => "<div></div>" };
+  const base = { id: "x", docNo: "A", typeCode: "IT_WORK_ORDER", typeName: "B", title: "C", href: "#/o?id=1", urgent: false, progressStatus: "approved", stages: [], label: "x" };
+  const without = rules.mineRowHtml(base, deps);
+  assert.doesNotMatch(without, /home-mine-action/);
+  assert.equal(rules.mineRowHtml({ ...base, actions: [] }, deps), without, "an empty action list changes nothing");
+  const html = rules.mineRowHtml({ ...base, actions: [
+    { key: "extend", label: "ขยายเวลา <b>", href: "#/o?id=1&extend=1" },
+    { key: "evil", label: "ภายนอก", href: "https://example.com/" },
+    { key: "nolabel", label: "", href: "#/o" },
+  ] }, deps);
+  assert.equal((html.match(/home-mine-action"/g) ?? []).length, 1, "only the in-app link with a label is drawn");
+  assert.match(html, /<\/a><a class="home-mine-action" data-module="it" data-action="extend" href="#\/o\?id=1&amp;extend=1">[\s\S]*?ขยายเวลา &lt;b&gt;<\/a><\/li>$/, "a sibling of the row link, inside the same <li>, escaped");
+  assert.doesNotMatch(html, /<b>|example\.com/);
+});
