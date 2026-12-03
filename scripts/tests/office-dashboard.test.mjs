@@ -225,3 +225,170 @@ test("bindCustomForm validates the two dates, shows the database-style message, 
   assert.deepEqual(went, ["#/x?range=custom&from=2026-04-01&to=2026-05-01"]);
   OD.bindCustomForm({ querySelector: () => null }, { hrefOf, go() {} }); // ไม่มีฟอร์ม = ไม่ทำอะไร ไม่ error
 });
+
+/* ---------- หน้าตาแดชบอร์ด (การ์ดมีสีสัน) ---------- */
+const noBadNumber = (html) => assert.doesNotMatch(html, /NaN|Infinity|undefined|null/);
+const pts = (rows) => rows.map(([a, b], i) => ({ label: `${i + 1}/12`, title: `0${i + 1}/12/2569`, values: { a, b } }));
+
+test("smoothPath: passes every point, never overshoots the data range (monotone), and handles 0/1/2 points", () => {
+  assert.equal(OD.smoothPath([]), "");
+  assert.equal(OD.smoothPath([[5, 7]]), "M5,7");
+  assert.match(OD.smoothPath([[0, 10], [10, 0]]), /^M0,10C[\d.,-]+,10,0$/);
+  // ข้อมูลขึ้นแล้วคงที่แล้วลง: ทุกจุดควบคุมของเส้นต้องอยู่ในช่วง y ของข้อมูล (ไม่ทะลุเส้นฐาน/เพดาน)
+  const coords = [[0, 100], [20, 20], [40, 20], [60, 100], [80, 100]];
+  const path = OD.smoothPath(coords);
+  const ys = [...path.matchAll(/C([\d.-]+),([\d.-]+),([\d.-]+),([\d.-]+),/g)].flatMap((m) => [Number(m[2]), Number(m[4])]);
+  assert.ok(ys.length === 8 && ys.every((y) => y >= 20 - 1e-6 && y <= 100 + 1e-6), `control points stay inside [20,100]: ${ys}`);
+  noBadNumber(path);
+});
+
+test("curveChart: smooth lines + gradient areas, hover columns with tooltip text, a highlighted peak, escaped labels, and no NaN for odd data", () => {
+  const html = OD.curveChart({ width: 520, points: pts([[2, 1], [5, 3], [0, 4]]), series: [{ key: "a", label: "ใบเข้า <x>" }, { key: "b", label: "จบงาน" }], label: "กราฟ", uid: "t1" });
+  assert.equal((html.match(/<path class="od-curve-line/g) ?? []).length, 2);
+  assert.equal((html.match(/<path class="od-area/g) ?? []).length, 2);
+  assert.ok(html.includes('id="t1-g1"') && html.includes('fill="url(#t1-g1)"') && html.includes('id="t1-g2"'));
+  assert.equal((html.match(/class="od-col"/g) ?? []).length, 3);
+  assert.ok(html.includes('data-tip="02/12/2569 · ใบเข้า &lt;x&gt; 5 · จบงาน 3"'));
+  assert.ok(html.includes("<title>02/12/2569"), "keeps the browser tooltip too");
+  assert.equal((html.match(/class="od-peak /g) ?? []).length, 1, "one peak mark for series 1");
+  assert.ok(html.includes('cx="') && html.includes("ใบเข้า &lt;x&gt;") && !html.includes("<x>"));
+  noBadNumber(html);
+  for (const odd of [[], [[0, 0]], [[0, 0], [0, 0], [0, 0]], [[7, 1]], [[1, 0], [2, 0]]]) {
+    const out = OD.curveChart({ points: pts(odd), series: [{ key: "a", label: "A" }, { key: "b", label: "B" }], label: "ว่าง" });
+    assert.ok(out.includes("<svg"), "frame is drawn");
+    noBadNumber(out);
+  }
+  const money = OD.curveChart({ points: pts([[1500.5, 20], [30, 0]]), series: [{ key: "a", label: "A" }, { key: "b", label: "B" }], integer: false, formatY: OD.formatBahtAxis, label: "เงิน" });
+  assert.ok(money.includes("1,500") || money.includes("2,000"), "baht axis labels");
+  noBadNumber(money);
+});
+
+test("mergeTop keeps the top two and folds the rest into 'อื่นๆ' when there are more than three categories; zeros are dropped", () => {
+  const rows = [{ label: "a", value: 1 }, { label: "b", value: 5 }, { label: "c", value: 0 }, { label: "d", value: 3 }, { label: "e", value: 2 }];
+  const merged = OD.mergeTop(rows);
+  assert.deepEqual(merged.map((row) => [row.label, row.value]), [["b", 5], ["d", 3], ["อื่นๆ", 3]]);
+  assert.deepEqual(merged[2].merged, ["e", "a"]);
+  assert.equal(OD.mergeTop(rows.slice(0, 3)).length, 2, "exactly the non-zero ones when three or fewer");
+  assert.deepEqual(OD.mergeTop(null), []);
+});
+
+test("donut: segments sum to 100, three big percentages with colour dots, merged tooltip names, escaped text, empty = message", () => {
+  const html = OD.donut({ rows: [{ label: "ก <b>", value: 6 }, { label: "ข", value: 3 }, { label: "ค", value: 1 }, { label: "ง", value: 1 }], centerLabel: "ใบทั้งหมด", label: "สัดส่วน", unit: "ใบ" });
+  const dashes = [...html.matchAll(/stroke-dasharray="([\d.]+) ([\d.]+)"/g)].map((m) => Number(m[1]));
+  assert.equal(dashes.length, 3);
+  assert.ok(Math.abs(dashes.reduce((a, b) => a + b, 0) - 100) < 0.01, "arcs add up to the full circle");
+  assert.equal((html.match(/<strong class="od-pct">/g) ?? []).length, 3);
+  assert.ok(html.includes('<strong class="od-pct">55%</strong>') && html.includes('<strong class="od-pct">27%</strong>') && html.includes('<strong class="od-pct">18%</strong>'));
+  assert.equal((html.match(/class="od-sw od-p\d"/g) ?? []).length, 3);
+  assert.ok(html.includes("อื่นๆ (ค, ง) · 2 ใบ (18%)"), "the merged slice names what it holds");
+  assert.ok(html.includes("ก &lt;b&gt;") && !html.includes("<b>"));
+  assert.ok(html.includes(">11<") && html.includes("ใบทั้งหมด"), "total in the middle");
+  assert.ok(OD.donut({ rows: [{ label: "x", value: 0 }] }).includes("ไม่มีข้อมูลในช่วงนี้"));
+  assert.ok(OD.donut({ rows: [], emptyText: "ไม่มี" }).includes("ไม่มี"));
+  assert.ok(OD.donut({ rows: [{ label: "เดี่ยว", value: 4 }] }).includes('stroke-dasharray="100.000 0.000"'), "a single category is a full ring");
+  assert.ok(OD.donut({ rows: [{ label: "a", value: 1 }, { label: "b", value: 999 }] }).includes('<strong class="od-pct">&lt;1%</strong>'), "a tiny share shows <1% instead of 0%");
+  noBadNumber(html);
+});
+
+test("miniChart draws bars / spark / wave, tolerates empty and all-zero series, and downsamples long series", () => {
+  for (const type of ["bars", "spark", "wave"]) {
+    for (const values of [[], [0, 0, 0], [3], [1, 4, 2, 8, 5], Array.from({ length: 90 }, (_, i) => i % 7)]) {
+      const html = OD.miniChart({ type, values, uid: "m" });
+      assert.ok(html.startsWith("<svg") && html.includes('aria-hidden="true"'));
+      noBadNumber(html);
+    }
+  }
+  assert.equal((OD.miniChart({ type: "bars", values: Array.from({ length: 60 }, () => 1) }).match(/<rect/g) ?? []).length, 14, "long series are folded into 14 bars");
+  assert.ok(OD.miniChart({ type: "wave", values: [1, 2, 3] }).includes("linearGradient"));
+});
+
+test("gradientCards / panel / heroCard / timelineList / statTable escape user text and keep their structure", () => {
+  const cards = OD.gradientCards([{ label: "<i>", value: "9", note: "n&", tone: "pink", icon: "clock", chart: { type: "bars", values: [1, 2] } }, { label: "ข", value: "0 วัน", tone: "bogus", textValue: true }]);
+  assert.ok(cards.includes("&lt;i&gt;") && cards.includes("n&amp;") && !cards.includes("<i>"));
+  assert.ok(cards.includes("od-gcard is-pink") && cards.includes("od-gcard is-sky"), "unknown tone falls back");
+  assert.ok(cards.includes("is-text"));
+  const hero = OD.heroCard({ filter: "<div id=f></div>", figures: [{ label: "<a>", value: "1", note: "x" }], chart: "<p id=c></p>", subs: [{ icon: "coin", tone: "amber", label: "L&", value: "V" }] });
+  assert.ok(hero.includes("&lt;a&gt;") && hero.includes('<div id=f></div>') && hero.includes('<p id=c></p>') && hero.includes("od-sub-icon is-amber") && hero.includes("L&amp;"));
+  const timeline = OD.timelineList({ rows: [{ label: "แผนก <z>", sub: "(Z)", value: 4, text: "4 ใบ", icon: "users" }, { label: "B", value: 2, text: "2 ใบ", href: "#/b" }] });
+  assert.ok(timeline.includes("แผนก &lt;z&gt;") && timeline.includes('style="width:100%"') && timeline.includes('style="width:50%"') && timeline.includes('<a href="#/b">B</a>'));
+  assert.ok(timeline.includes("od-tl-dot is-c1") && timeline.includes("od-tl-dot is-c2"));
+  assert.ok(OD.timelineList({ rows: [] }).includes("ไม่มีข้อมูลในช่วงนี้"));
+  const table = OD.statTable({ columns: [{ label: "ก" }, { label: "ข", align: "right" }], rows: [["<b>", { html: OD.pill("ดี <x>", "good") }], ["c", "9"]] });
+  assert.ok(table.includes("&lt;b&gt;") && table.includes('<span class="od-pill is-good">ดี &lt;x&gt;</span>') && table.includes('data-label="ข"'));
+  assert.equal(OD.pill("a", "nonsense"), '<span class="od-pill is-muted">a</span>');
+  assert.ok(OD.statTable({ columns: [], rows: [] }).includes("ไม่มีข้อมูลในช่วงนี้"));
+  assert.ok(OD.icon("clock").includes("<svg") && OD.icon("no-such").includes("<circle"));
+});
+
+test("filter bar: embedded = a plain <div> that closes properly (for the hero card); default stays a card", () => {
+  const range = OD.readRange(params("range=month&at=2026-03-05"), TODAY);
+  const embedded = OD.filterBar({ range, today: TODAY, hrefOf, embedded: true });
+  assert.ok(embedded.startsWith('<div class="od-filter is-embedded"') && embedded.trimEnd().endsWith("</div>") && !embedded.includes("<section"));
+  const card = OD.filterBar({ range, today: TODAY, hrefOf });
+  assert.ok(card.startsWith('<section class="card od-filter"') && card.trimEnd().endsWith("</section>"));
+});
+
+test("heroChartWidth: wide screens leave room for the big numbers, narrow screens use the full card, always within bounds", () => {
+  assert.equal(OD.heroChartWidth(1280), 363, "1,280px screen: 980px of content (230px menu) -> two thirds of it minus the big numbers");
+  assert.ok(OD.heroChartWidth(1920) > OD.heroChartWidth(1280), "a wider screen gives the chart more room");
+  assert.equal(OD.heroChartWidth(390), 328, "phone: full card width");
+  assert.equal(OD.heroChartWidth(200), 280, "never below 280");
+  assert.ok(OD.heroChartWidth(1000) <= 760);
+  assert.ok(Number.isFinite(OD.heroChartWidth(undefined)));
+});
+
+test("bindCharts: a tooltip appears with the column text, binds once, hides on leave, and does nothing without charts", () => {
+  OD.bindCharts({ querySelectorAll: () => [] }); // ไม่มีกราฟ = ไม่ error
+  OD.bindCharts(null);
+  const listeners = {};
+  const classes = new Set();
+  const column = {
+    classList: { add: (name) => classes.add(name), remove: (name) => classes.delete(name), contains: (name) => classes.has(name) },
+    getAttribute: (name) => (name === "data-tip" ? "02/12/2569 · ใบเข้า 5" : null),
+    getBoundingClientRect: () => ({ left: 100, top: 40, width: 20, height: 100 }),
+  };
+  const tip = { hidden: true, textContent: "", style: {}, offsetWidth: 80, offsetHeight: 30, className: "", setAttribute() {} };
+  const chart = {
+    dataset: {}, ownerDocument: { createElement: () => tip },
+    appendChild() {}, contains: () => true,
+    addEventListener: (type, handler) => { listeners[type] = handler; },
+    getBoundingClientRect: () => ({ left: 50, top: 10, width: 400, height: 240 }),
+    querySelectorAll: () => (classes.has("is-on") ? [column] : []),
+  };
+  const scope = { querySelectorAll: (selector) => (selector === ".od-chart" ? [chart] : []), defaultView: null };
+  OD.bindCharts(scope);
+  OD.bindCharts(scope); // เรียกซ้ำ = ผูกครั้งเดียว
+  assert.equal(chart.dataset.odBound, "1");
+  listeners.pointermove({ target: { closest: () => column } });
+  assert.equal(tip.hidden, false);
+  assert.equal(tip.textContent, "02/12/2569 · ใบเข้า 5");
+  assert.equal(tip.style.left, "60px", "centered over the column, clamped inside the chart");
+  listeners.pointermove({ target: { closest: () => null } });
+  assert.equal(tip.hidden, true, "pointing at empty space hides it");
+  listeners.pointerdown({ target: { closest: () => column } });
+  assert.equal(tip.hidden, false, "a tap shows it too");
+  listeners.pointerleave({ pointerType: "mouse" });
+  assert.equal(tip.hidden, true);
+});
+
+test("sharesOf: integer percentages always add up to exactly 100 (largest remainder); donut legend uses them", () => {
+  const sum = (list) => list.reduce((a, b) => a + b, 0);
+  assert.deepEqual(OD.sharesOf([1, 1, 1]), [34, 33, 33]);
+  assert.equal(sum(OD.sharesOf([1, 1, 1])), 100);
+  assert.equal(sum(OD.sharesOf([6, 3, 2])), 100);
+  assert.equal(sum(OD.sharesOf([5, 5, 5, 5, 5, 5, 5])), 100);
+  assert.equal(sum(OD.sharesOf([1, 2, 4, 9, 33])), 100);
+  assert.deepEqual(OD.sharesOf([0, 0]), [0, 0]);
+  assert.deepEqual(OD.sharesOf([0, 4]), [0, 100], "a zero value never takes a leftover point");
+  assert.deepEqual(OD.sharesOf([]), []);
+  const html = OD.donut({ rows: [{ label: "a", value: 1 }, { label: "b", value: 1 }, { label: "c", value: 1 }] });
+  const shown = [...html.matchAll(/<strong class="od-pct">(\d+)%<\/strong>/g)].map((m) => Number(m[1]));
+  assert.equal(sum(shown), 100, "legend adds up to 100");
+});
+
+test("gradientCards: a chart caption says which trend the little chart shows; statTable is wrapped for the scroll hint", () => {
+  const cards = OD.gradientCards([{ label: "ก", value: "1", tone: "sky", chart: { type: "bars", values: [1, 2] }, chartNote: "แนวโน้ม <x>" }, { label: "ข", value: "2", tone: "pink", chart: { type: "bars", values: [1] } }]);
+  assert.ok(cards.includes('<span class="od-mini-cap">แนวโน้ม &lt;x&gt;</span>'));
+  assert.equal((cards.match(/od-mini-cap/g) ?? []).length, 1, "no caption when none is given");
+  assert.ok(OD.statTable({ columns: [{ label: "ก" }], rows: [["x"]] }).startsWith('<div class="od-stat-wrap"><div class="table-wrap od-stat-table">'));
+});

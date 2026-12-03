@@ -219,7 +219,7 @@
   // ลิงก์ของแท็บแดชบอร์ดพร้อมคีย์ช่วงเวลา (range / at / from / to) และเครื่องที่กรอง (device)
   const dashboardHref = (query) => model.repairUrl("dashboard", query);
   // ความกว้างกราฟตามหน้าจอ (SVG ย่อตามกรอบเองด้วย CSS ถ้าแคบกว่านี้)
-  const dashboardWidth = () => OD.chartWidth(Math.min(window.innerWidth || 640, 960));
+  const dashboardWidth = () => OD.heroChartWidth(window.innerWidth);
   // เครื่องที่กรองจาก URL (?device=COM05): ปรับรูปแบบรหัสให้เหมือนทั้งระบบ · ยาวเกินกำหนด = ไม่กรอง
   function dashboardDevice(params) {
     const code = model.normalizeDeviceCode(params.get("device") ?? "");
@@ -238,6 +238,7 @@
     const stillHere = () => version === pageVersion && location.hash === pageHash;
     const withDevice = (query, code) => dashboardHref(code ? { ...query, device: code } : query);
     OD.bindCustomForm(document, { hrefOf: (query) => withDevice(query, deviceCode), go: navigate });
+    OD.bindCharts(document); // ชี้/แตะจุดบนกราฟแล้วขึ้นค่า
     document.querySelector("#itrp-retry")?.addEventListener("click", () => renderRoute());
     const form = document.querySelector("#od-device-form");
     const message = document.querySelector("#od-device-message");
