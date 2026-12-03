@@ -5,6 +5,8 @@
 // private.can_write_lab (admin และบัญชี lab-only อัปโหลดได้ · ID ในรายชื่อ private.lab_access_employee_nos ดูได้อย่างเดียว)
 // ไฟล์กราฟของ F2 (`<ชื่อ>$<ID>.ini` ไม่มีหัวไฟล์) เลือกพร้อมไฟล์ผลได้ในครั้งเดียว: ส่งไฟล์ผลก่อน แล้วแนบกราฟกับผลที่มีอยู่ด้วย app_lab_mdr_attach_curves
 // (20270119010000 · ถ้าฐานข้อมูลยังไม่มีฟังก์ชันนี้ ไฟล์ผลยังบันทึกตามปกติและสรุปบอกว่ายังบันทึกกราฟไม่ได้)
+// ไฟล์รายงานทดสอบของผู้ทดสอบ (xlsx แม้นามสกุล .xls) เลือกพร้อมไฟล์อื่นได้ในครั้งเดียว: ดูไบต์แรกของไฟล์ที่ไม่ใช่ .ini แล้วอ่านด้วย bom-xlsx.js (window.MNP_BOM_XLSX)
+// ส่งล็อตเข้า app_lab_mdr_set_lots หลังไฟล์ผลและไฟล์กราฟ (20270205010000 · ถ้าฐานข้อมูลยังไม่มีฟังก์ชันนี้ ทุกอย่างอื่นทำงานตามปกติและสรุปบอกว่ายังบันทึกล็อตไม่ได้)
 // ไม่มีรีเฟรชอัตโนมัติ: ข้อมูลเปลี่ยนเมื่อมีคนอัปโหลดเท่านั้น หน้านี้อ่านใหม่หลังอัปโหลดของตัวเองและทุกครั้งที่เปิดหน้า
 // เปลี่ยนสูตร = อ่านใหม่แล้ววาดเฉพาะเนื้อหา และแก้ URL ด้วย replaceState (ผลการอัปโหลดที่แสดงอยู่ไม่หาย)
 // เปลี่ยนช่วงวันของกราฟแรงบิด = อ่านเฉพาะกราฟ (app_lab_mdr_curves; วันเดียวของ feed ไม่ต้องอ่านซ้ำ) URL มี date= เมื่อแสดงวันเดียวที่ต่างจากช่วงเริ่มต้น (F1 = วันล่าสุด · F2 = ทุกวัน)
@@ -16,6 +18,7 @@
   if (!model || !views || !rangeKit) return;
 
   const INVALID_TEST = "ข้อมูลในไฟล์ไม่ผ่านการตรวจของระบบ";
+  const INVALID_LOT = "แถวในรายงานไม่ผ่านการตรวจของระบบ (แถวอื่นของไฟล์ส่งตามปกติ)";
   let version = 0;
   let current = null; // หน้าสูตร/รายการที่วาดอยู่: { route, data, observer, hidden:Set, mine, denied }
   let lastRoute = null;
@@ -56,7 +59,7 @@
     return {
       formulas: data.formulas,
       // F2 ที่ยางไม่พองตัว: t50/t90 ไม่นับ (ใช้ตอนแสดงผล ไม่แก้ข้อมูลที่เก็บไว้)
-      tests: model.applyDisplayRules(model.normalizeTests(data.tests), route.part),
+      tests: model.applyDisplayRules(model.normalizeTests(data.tests, route.formula), route.part),
       curveDate: data.curve_date ? String(data.curve_date) : null,
       curves: data.curves.filter((item) => Array.isArray(item?.curve)).map((item) => ({ id: item.id, curve: item.curve.map(Number) })),
     };
@@ -95,17 +98,40 @@
     }
     if (mine !== version || ticket !== paintSeq) return;
     release(current);
+    // ล็อตใน URL = หน้าสูตรแสดงเฉพาะครั้งของล็อตนั้น (ทั้งตาราง กราฟแนวโน้ม และกราฟแรงบิด) · ล็อตที่ไม่ใช่ของสูตรนี้ = filter null ไม่มีครั้งไหนตรง
+    const filter = route.formula && route.lot ? model.lotFilter(route.lot, route.formula) : null;
+    if (route.formula && route.lot) data = { ...data, tests: data.tests.filter((test) => model.inLot(test, filter)), lot: { filter } };
     current = { route, data, observer: null, hidden: new Set(), mine, denied };
     body.removeAttribute("aria-busy");
-    const owner = `${route.part}|${route.formula}`;
+    const owner = `${route.part}|${route.formula}|${route.lot || ""}`;
     if (owner !== zoomOwner) {
       zoomOwner = owner;
       trendZoom = { kind: "latest" };
       trendCondition = null;
-      curveZoom = route.date ? views.curveZoomFor(model.groupByDate(data.tests), route.date) : views.curveDefaultZoom(route.part);
+      // ล็อตที่ไม่ระบุวัน = กราฟแรงบิดของวันทดสอบล่าสุดของล็อตนั้น (ไม่ใช่ค่าเริ่มต้นของชุด)
+      curveZoom = route.date ? views.curveZoomFor(model.groupByDate(data.tests), route.date) : route.lot ? { kind: "latest" } : views.curveDefaultZoom(route.part);
     }
     body.innerHTML = route.formula ? views.formulaBody(route, data, trendZoom, curveZoom, trendCondition) : views.overview(route.part, data.formulas, { canUpload: state.employee?.labWrite !== false });
+    bindLotForm();
     if (route.formula) bindFormula();
+  }
+
+  // ค้นหาล็อต (Batch lot): อ่านข้อความเทียบกับสูตรของชุดทดสอบนี้ แล้วเปิดหน้าสูตรของล็อตนั้น (อ่านไม่ได้ = บอกใต้ช่อง ไม่เปลี่ยนหน้า)
+  function bindLotForm() {
+    const form = document.querySelector("#mdr-lot-form");
+    if (!form) return;
+    const { route, data } = current;
+    const message = document.querySelector("#mdr-lot-msg");
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const found = model.parseLotQuery(document.querySelector("#mdr-lot")?.value, data.formulas);
+      if (!found.ok) {
+        if (message) { message.textContent = model.lotError(found, model.findPart(route.part)?.label ?? ""); message.hidden = false; }
+        return;
+      }
+      if (message) { message.textContent = ""; message.hidden = true; }
+      goTo({ part: route.part, formula: found.formula, lot: found.lot });
+    });
   }
 
   // เปลี่ยนสูตรในหน้าเดียวกัน: URL ใหม่โดยไม่ผ่าน router (hashchange) แล้ววาดเนื้อหาใหม่
@@ -113,7 +139,7 @@
     const next = model.routeUrl(route);
     if (location.hash !== next) history.replaceState(history.state, "", next);
     // แท็บอีกชุดชี้ไปสูตรเดียวกัน ต้องตามสูตรที่เพิ่งเลือก
-    document.querySelectorAll(".lab-mdr-part:not([aria-current])").forEach((link) => { link.href = model.routeUrl({ part: link.dataset.part, formula: route.formula }); });
+    document.querySelectorAll(".lab-mdr-part:not([aria-current])").forEach((link) => { link.href = model.routeUrl({ part: link.dataset.part, formula: route.formula, lot: route.lot }); });
     const { mine, denied } = current ?? {};
     if (mine === version) void paint(route, mine, denied);
   }
@@ -558,7 +584,7 @@
       if (found) tip.innerHTML = views.pickTipHtml(found, route.part, { multi: view.multi });
       else tip.innerHTML = view.multi
         ? views.dayTipHtml(views.dayTipRows(visible))
-        : views.tipHtml(visible.map((item) => ({ color: item.color, machineId: item.machineId, t90: item.t90 })));
+        : views.tipHtml(visible.map((item) => ({ color: item.color, machineId: item.machineId, label: item.label, t90: item.t90 })));
       tip.hidden = false;
       const left = px + 18 + 14; // 18 = padding ของกราฟ
       const room = plot.clientWidth - tip.offsetWidth - 8;
@@ -722,11 +748,15 @@
     }));
   }
 
+  const isIni = (file) => /\.ini$/i.test(file.name);
+  // .ini อ่านเป็นข้อความ · ไฟล์อื่นดูไบต์แรกก่อน (ไม่ดูนามสกุล) zip ที่ไม่เกิน 2 MB อ่านทั้งไฟล์เป็นรายงานทดสอบ
   async function readFiles(files) {
     return Promise.all(files.map(async (file) => {
-      const readable = /\.ini$/i.test(file.name) && file.size <= model.MAX_FILE_BYTES;
       // modified = วันที่แก้ไขไฟล์ (ไฟล์กราฟ F2 ที่ไม่ได้อยู่ในโฟลเดอร์ชื่อวันที่ใช้วันนี้เป็นวันทดสอบ)
-      return { name: file.webkitRelativePath || file.name, size: file.size, modified: file.lastModified, text: readable ? await file.text() : null };
+      const base = { name: file.webkitRelativePath || file.name, size: file.size, modified: file.lastModified };
+      if (isIni(file)) return { ...base, text: file.size <= model.MAX_FILE_BYTES ? await file.text() : null };
+      const kind = model.fileKind(await file.slice(0, 4).arrayBuffer());
+      return { ...base, text: null, kind, buffer: kind === "zip" && file.size <= model.REPORT_MAX_BYTES ? await file.arrayBuffer() : null };
     }));
   }
 
@@ -736,6 +766,7 @@
   const rejectedIndex = (error, code, size) => (new RegExp(code).test(String(error?.message ?? "")) && Number(error.details) >= 1 && Number(error.details) <= size ? Number(error.details) - 1 : -1);
 
   // ส่งไฟล์ผลทีละชุดแยกตามชุดทดสอบ (นับเพิ่มใหม่ต่อชุดได้ตรง) แล้วส่งไฟล์กราฟ F2 ทีละชุดเข้า app_lab_mdr_attach_curves (หลังไฟล์ผล: กราฟแนบกับผลที่มีอยู่)
+  // แล้วส่งแถวของรายงานทดสอบเข้า app_lab_mdr_set_lots (ล็อตแนบกับผลที่มีอยู่ จึงอยู่ท้ายสุด)
   // รายการที่ฐานข้อมูลปฏิเสธถูกย้ายไป "ข้าม" แล้วส่งชุดนั้นใหม่โดยไม่มีมัน
   async function upload(files, mine, denied, button) {
     const result = document.querySelector("#mdr-result");
@@ -748,11 +779,18 @@
     let accepted = [];
     let curves = [];
     let skipped = [];
+    let reports = [];
+    let plan = null;
     const progress = () => { if (mine === version) result.innerHTML = views.uploadProgress(done, total); };
     try {
       // อ่านไฟล์อยู่ในตัวจับ error ด้วย: อ่านจากไดรฟ์แชร์ไม่ได้ (เครือข่ายหลุด ไฟล์ถูกย้าย) ต้องบอกผู้ใช้ ไม่ค้างที่ "กำลังอัปโหลด"
-      ({ accepted, skipped, curves } = model.classifyFiles(await readFiles(files)));
-      total = accepted.length + curves.length;
+      const read = await readFiles(files);
+      ({ accepted, skipped, curves } = model.classifyFiles(read.filter(isIni)));
+      const others = await model.classifyReportFiles(read.filter((file) => !isIni(file)), window.MNP_BOM_XLSX);
+      skipped.push(...others.skipped);
+      reports = others.reports;
+      plan = model.planLots(reports);
+      total = accepted.length + curves.length + plan.items.length;
       for (const part of model.PARTS) {
         for (const batch of model.chunk(accepted.filter((item) => item.part === part.key))) {
           let pending = batch;
@@ -778,7 +816,7 @@
     } catch (error) {
       if (mine !== version) return;
       if (isDenied(error)) { denied(); return; }
-      summary.failed = accepted.length || skipped.length || curves.length
+      summary.failed = accepted.length || skipped.length || curves.length || reports.length
         ? `อัปโหลดไม่สำเร็จ ${accepted.length - done} ครั้ง: ${friendlyError(error)} — เลือกไฟล์ชุดเดิมอีกครั้งได้ ผลที่บันทึกแล้วจะไม่ซ้ำ`
         : `อ่านไฟล์ที่เลือกไม่สำเร็จ (${files.length} ไฟล์): ${friendlyError(error)} — ตรวจว่ายังเปิดโฟลเดอร์ได้ แล้วเลือกใหม่อีกครั้ง`;
     }
@@ -791,12 +829,116 @@
         return;
       }
     }
+    if (reports.length) {
+      summary.lots = { sent: plan.items.length, unsupported: false, failed: null, replacing: false, plan, tally: model.newLotTally() };
+      if (plan.items.length && summary.failed) {
+        summary.lots.failed = `ยังไม่ได้ตั้งล็อต ${plan.items.length} แถว เพราะอัปโหลดไฟล์ผลไม่สำเร็จ — เลือกไฟล์ชุดเดิมอีกครั้งได้`;
+      } else if (plan.items.length && await sendLots(summary.lots, skipped, () => { done += 1; progress(); }, () => { total -= 1; }, mine, denied) === false) {
+        return;
+      }
+    }
+    if (mine !== version) return; // ออกจากหน้าระหว่างส่งชุดสุดท้าย: ไม่วาดผลทับหน้าใหม่
     summary.skipped = model.groupSkipped(skipped);
     button.disabled = false;
+    showResult(result, summary, () => replaceLots(result, summary, skipped, button, mine, denied));
+    const attached = summary.curves?.tally.attached.length ?? 0;
+    const lotted = summary.lots?.tally.set.length ?? 0;
+    if (summary.added.F1 + summary.added.F2 + attached + lotted > 0 && lastRoute) await paint(lastRoute, mine, denied);
+  }
+
+  // การ์ดผลการอัปโหลด + ปุ่มปิด + ปุ่มแทนที่วันผลิตที่ไม่ตรง (วาดการ์ดใหม่ทุกครั้งที่สรุปเปลี่ยน ปุ่มต้องผูกใหม่)
+  function showResult(result, summary, onReplace) {
     result.innerHTML = views.uploadResult(summary);
     result.querySelector("#mdr-result-close")?.addEventListener("click", () => { result.hidden = true; result.innerHTML = ""; });
-    const attached = summary.curves?.tally.attached.length ?? 0;
-    if (summary.added.F1 + summary.added.F2 + attached > 0 && lastRoute) await paint(lastRoute, mine, denied);
+    result.querySelector("#mdr-lots-replace")?.addEventListener("click", onReplace);
+  }
+  // แถวที่ฐานข้อมูลปฏิเสธเป็นของไฟล์ไหนก็นับไฟล์นั้นหนึ่งครั้งในรายการที่ข้าม
+  const noteRejectedLot = (skipped, file) => { if (!skipped.some((item) => item.file === file && item.reason === INVALID_LOT)) skipped.push({ file, reason: INVALID_LOT }); };
+
+  // แถวของรายงาน → app_lab_mdr_set_lots ทีละชุด · ผลต่อแถวเก็บใน lots.tally · คืน false เมื่อต้องหยุดทั้งหน้า (ออกจากหน้าแล้ว หรือไม่มีสิทธิ์)
+  // ไม่มีฟังก์ชันในฐานข้อมูล = บอกว่ายังบันทึกล็อตไม่ได้ (ไฟล์ผลที่ส่งไปแล้วไม่เสียหาย)
+  async function sendLots(lots, skipped, advance, dropOne, mine, denied) {
+    try {
+      for (const batch of model.chunk(lots.plan.items, model.LOT_BATCH)) {
+        let pending = batch;
+        while (pending.length) {
+          if (mine !== version) return false;
+          const { data, error } = await sb.rpc("app_lab_mdr_set_lots", { p_rows: pending.map(model.lotPayload), p_replace: false });
+          if (error && isMissingRpc(error)) { lots.unsupported = true; return true; }
+          const bad = rejectedIndex(error, "LAB_MDR_INVALID_LOT", pending.length);
+          if (bad >= 0) {
+            noteRejectedLot(skipped, pending[bad].file);
+            pending = pending.filter((_, index) => index !== bad);
+            lots.sent -= 1;
+            dropOne();
+            continue;
+          }
+          if (error) throw error;
+          model.tallyLotOutcomes(lots.tally, pending, data);
+          pending.forEach(advance);
+          pending = [];
+        }
+      }
+    } catch (error) {
+      if (mine !== version) return false;
+      if (isDenied(error)) { denied(); return false; }
+      const handled = model.LOT_OUTCOMES.reduce((sum, key) => sum + lots.tally[key].length, 0);
+      lots.failed = `ตั้งล็อตไม่สำเร็จ ${lots.sent - handled} แถว: ${friendlyError(error)} — เลือกไฟล์ชุดเดิมอีกครั้งได้ ล็อตที่บันทึกแล้วจะไม่ซ้ำ`;
+    }
+    return true;
+  }
+
+  // ปุ่ม "แทนที่ด้วยวันผลิตใหม่": ถามยืนยัน แล้วส่งเฉพาะแถวที่วันผลิตไม่ตรงกับที่เก็บไว้อีกครั้งด้วย p_replace (ฐานข้อมูลเก็บค่าเดิมไว้ในประวัติ)
+  // แถวที่แทนที่แล้วย้ายจาก "ไม่ตรง" ไปตามผลใหม่ · ล้มกลางทาง = แถวที่เหลือยังเป็นวันผลิตเดิม
+  async function replaceLots(result, summary, skipped, button, mine, denied) {
+    const lots = summary.lots;
+    const targets = lots?.tally.conflict.map((entry) => entry.item) ?? [];
+    if (!targets.length || lots.replacing) return;
+    const confirmed = await confirmDialog({
+      title: `แทนที่วันผลิตเดิม ${targets.length} ครั้ง?`,
+      message: "วันผลิตและ ID เดิมของผลทดสอบเหล่านี้จะถูกเก็บไว้ในประวัติ",
+      confirmLabel: "แทนที่",
+      danger: true,
+    });
+    if (!confirmed || mine !== version) return;
+    lots.replacing = true;
+    lots.failed = null;
+    button.disabled = true;
+    const again = () => { if (mine === version) showResult(result, summary, () => replaceLots(result, summary, skipped, button, mine, denied)); };
+    again();
+    let replaced = 0;
+    try {
+      for (const batch of model.chunk(targets, model.LOT_BATCH)) {
+        let pending = batch;
+        while (pending.length) {
+          if (mine !== version) return;
+          const { data, error } = await sb.rpc("app_lab_mdr_set_lots", { p_rows: pending.map(model.lotPayload), p_replace: true });
+          const bad = rejectedIndex(error, "LAB_MDR_INVALID_LOT", pending.length);
+          if (bad >= 0) {
+            noteRejectedLot(skipped, pending[bad].file);
+            const dropped = pending[bad];
+            lots.tally.conflict = lots.tally.conflict.filter((entry) => entry.item !== dropped);
+            pending = pending.filter((_, index) => index !== bad);
+            continue;
+          }
+          if (error) throw error;
+          const fresh = model.tallyLotOutcomes(model.newLotTally(), pending, data);
+          lots.tally.conflict = lots.tally.conflict.filter((entry) => !pending.includes(entry.item));
+          for (const key of model.LOT_OUTCOMES) lots.tally[key].push(...fresh[key]);
+          replaced += fresh.set.length;
+          pending = [];
+        }
+      }
+    } catch (error) {
+      if (mine !== version) return;
+      if (isDenied(error)) { denied(); return; }
+      lots.failed = `แทนที่ไม่สำเร็จ: ${friendlyError(error)} — แถวที่เหลือยังเป็นวันผลิตเดิม`;
+    }
+    lots.replacing = false;
+    button.disabled = false;
+    summary.skipped = model.groupSkipped(skipped);
+    again();
+    if (replaced > 0 && lastRoute && mine === version) await paint(lastRoute, mine, denied);
   }
 
   // ไฟล์กราฟ F2 → app_lab_mdr_attach_curves ทีละชุด · ผลต่อไฟล์เก็บใน summary.curves.tally · คืน false เมื่อต้องหยุดทั้งหน้า (ออกจากหน้าแล้ว หรือไม่มีสิทธิ์)

@@ -4706,6 +4706,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       for (const test of globalThis.MNP_HARNESS_MDR_SEED ?? []) mdrAdd(test);
       // ไฟล์กราฟ F2 ในโฟลเดอร์ตัวอย่าง: แนบกับผลที่ตรงกันด้วยกติกาเดียวกับ app_lab_mdr_attach_curves
       for (const item of globalThis.MNP_HARNESS_MDR_CURVES ?? []) mdrAttachOne(item);
+      // รายงานทดสอบในโฟลเดอร์ตัวอย่าง (ล็อตผลิต): ตั้งล็อตด้วยกติกาเดียวกับ app_lab_mdr_set_lots (ไม่แทนที่)
+      for (const item of globalThis.MNP_HARNESS_MDR_LOTS ?? []) mdrSetLotOne(item, false);
     }
     return mdrRows;
   }
@@ -4725,7 +4727,57 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     row.curve = clone(item.curve);
     return "attached";
   }
+  // ล็อตผลิต (20270205010000_lab_mdr_batch_lot.sql): หาแถวจาก ชื่อ + วันที่ + เวลา (HH:MM) · หลายแถว = แถวที่ machine_id ตรงกับ ID ในรายงาน ไม่มี = ambiguous
+  // ID 3 หลัก 1–9 = โม่ เส้น ชิ้นที่ · ไม่มีวันผลิต = ตั้ง · วันและ ID เดียวกัน = unchanged · ID ต่าง = ตั้งใหม่ · วันต่าง = conflict (แทนที่เมื่อ replace) ค่าเดิมเก็บใน lot_history (ไม่เกิน 20)
+  const mdrClock = (time) => { const [hour, minute] = String(time).split(":"); return `${hour.padStart(2, "0")}:${minute}`; };
+  const mdrRealDate = (value, tomorrow) => {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const parsed = new Date(`${value}T00:00:00Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value && value >= "2000-01-01" && value <= tomorrow;
+  };
+  function mdrSetLotOne(item, replace) {
+    const name = String(item.name).trim();
+    const time = mdrClock(item.test_time);
+    const found = mdrRows.filter((row) => row.name === name && row.test_date === item.test_date && mdrClock(row.test_time) === time);
+    const row = found.length > 1 ? found.find((entry) => entry.machine_id === item.report_id) : found[0];
+    if (!row) return { outcome: found.length ? "ambiguous" : "no_result", test_id: null, machine_id: null, id_differs: false, stored_production_date: null };
+    const base = { test_id: row.id, machine_id: row.machine_id, id_differs: item.report_id !== row.machine_id };
+    const stored = row.production_date ?? null;
+    if (stored === item.production_date && row.lot_report_id === item.report_id) return { outcome: "unchanged", ...base, stored_production_date: null };
+    if (stored !== null && stored !== item.production_date && !replace) return { outcome: "conflict", ...base, stored_production_date: stored };
+    const now = new Date().toISOString();
+    if (stored !== null) {
+      row.lot_history = [...(row.lot_history ?? []), { production_date: stored, report_id: row.lot_report_id, source_file: row.lot_source_file, set_by: row.lot_set_by, set_at: row.lot_set_at, replaced_by: "harness", replaced_at: now }].slice(-20);
+    }
+    const digits = /^[1-9]{3}$/.test(item.report_id) ? item.report_id.split("").map(Number) : [null, null, null];
+    Object.assign(row, { production_date: item.production_date, lot_mill: digits[0], lot_strand: digits[1], lot_specimen: digits[2], lot_report_id: item.report_id, lot_source_file: String(item.source_file).trim(), lot_set_by: "harness", lot_set_at: now });
+    return { outcome: "set", ...base, stored_production_date: null };
+  }
   const MDR_RPC = {
+    app_lab_mdr_set_lots({ p_rows, p_replace = false }) {
+      mdrTests();
+      if (!Array.isArray(p_rows) || p_rows.length < 1 || p_rows.length > 25) fail("LAB_MDR_INVALID_PAYLOAD");
+      const tomorrow = new Date(Date.now() + 24 * 3600 * 1000).toISOString().slice(0, 10);
+      p_rows.forEach((item, index) => {
+        const text = (key) => (item !== null && typeof item === "object" && !Array.isArray(item) && typeof item[key] === "string" ? item[key] : null);
+        const time = text("test_time") ?? "";
+        const source = (text("source_file") ?? "").trim();
+        const valid = text("name") !== null && /^[A-Za-z0-9][A-Za-z0-9._-]{0,38}F[12]$/.test(text("name").trim())
+          && mdrRealDate(text("test_date"), tomorrow)
+          && /^\d{1,2}:\d{2}$/.test(time) && Number(time.split(":")[0]) <= 23 && Number(time.split(":")[1]) <= 59
+          && /^[A-Za-z0-9]{1,12}$/.test(text("report_id") ?? "")
+          && mdrRealDate(text("production_date"), tomorrow)
+          && source.length >= 1 && source.length <= 200 && !/[\u0000-\u001f\u007f]/.test(source);
+        if (!valid) throw Object.assign(new Error("LAB_MDR_INVALID_LOT"), { code: "LAB_MDR_INVALID_LOT", details: String(index + 1) });
+      });
+      const counts = { set: 0, unchanged: 0, no_result: 0, ambiguous: 0, conflict: 0 };
+      const items = p_rows.map((item, index) => {
+        const result = mdrSetLotOne(item, p_replace === true);
+        counts[result.outcome] += 1;
+        return { index: index + 1, ...result };
+      });
+      return { received: p_rows.length, ...counts, items };
+    },
     app_lab_mdr_upload({ p_tests }) {
       mdrTests();
       if (!Array.isArray(p_tests) || p_tests.length < 1 || p_tests.length > 25) fail("LAB_MDR_INVALID_PAYLOAD");
@@ -4755,7 +4807,11 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       const order = (a, b) => (a.test_time < b.test_time ? -1 : a.test_time > b.test_time ? 1 : a.machine_id < b.machine_id ? -1 : 1);
       const tests = [...mine].sort((a, b) => (a.test_date !== b.test_date ? (a.test_date < b.test_date ? 1 : -1) : order(a, b)))
         // start_torque = จุดแรกของกราฟ (วินาทีที่ 0) · แถวที่ไม่มีกราฟ = null (20270122010000_lab_mdr_start_torque.sql)
-        .map(({ id, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, ts1_s, ts2_s, t50_s, t90_s, vc1, vc2, result, curve }) => ({ id, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, ts1_s, ts2_s, t50_s, t90_s, vc1, vc2, result, start_torque: Array.isArray(curve) && curve.length > 0 ? curve[0] : null }));
+        // ล็อตผลิต: production_date, lot_mill, lot_strand, lot_specimen, lot_report_id = null เมื่อยังไม่ระบุ (20270205010000_lab_mdr_batch_lot.sql)
+        .map(({ id, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, ts1_s, ts2_s, t50_s, t90_s, vc1, vc2, result, curve, production_date, lot_mill, lot_strand, lot_specimen, lot_report_id }) => ({
+          id, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, ts1_s, ts2_s, t50_s, t90_s, vc1, vc2, result, start_torque: Array.isArray(curve) && curve.length > 0 ? curve[0] : null,
+          production_date: production_date ?? null, lot_mill: lot_mill ?? null, lot_strand: lot_strand ?? null, lot_specimen: lot_specimen ?? null, lot_report_id: lot_report_id ?? null,
+        }));
       const curves = mine.filter((row) => row.test_date === curveDate && Array.isArray(row.curve)).sort(order).map((row) => ({ id: row.id, curve: row.curve }));
       return { formulas, tests, curve_date: curveDate, curves };
     },

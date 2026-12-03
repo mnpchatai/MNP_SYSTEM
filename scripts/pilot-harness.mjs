@@ -30,30 +30,42 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 // ผลตั้งต้นของรายงานทดสอบ MDR (MNP LAB): MDR_SAMPLE_DIR=<โฟลเดอร์ที่มีโฟลเดอร์ของวัน เช่น MDRbbb> → อ่านทุกไฟล์ .ini ด้วยตัวอ่านเดียวกับหน้าเว็บ
 // (modules/lab-mdr-model.js) แล้วส่งให้ Supabase จำลองเป็น globalThis.MNP_HARNESS_MDR_SEED · ไม่ตั้ง = เริ่มว่าง (ลองอัปโหลดเองได้)
 // ไฟล์กราฟ F2 (`<ชื่อ>$<ID>.ini` ไม่มีหัวไฟล์) ได้วันที่จากชื่อโฟลเดอร์ใน path ที่ส่งให้ตัวอ่าน จึงส่ง path สัมพัทธ์ของแต่ละไฟล์ แล้วแนบกับผล F2 ที่ตรงกัน (MNP_HARNESS_MDR_CURVES)
+// ไฟล์รายงานทดสอบ (xlsx แม้ชื่อ .xls) ในโฟลเดอร์เดียวกันอ่านด้วยตัวอ่านเดียวกับหน้าเว็บ แล้วตั้งล็อตให้ผลที่ตรงกัน (MNP_HARNESS_MDR_LOTS)
 // ไฟล์จริงอยู่นอก repo เสมอ สคริปต์นี้อ่านอย่างเดียว
 let mdrSeed = null;
 async function mdrSeedScript() {
   const dir = process.env.MDR_SAMPLE_DIR;
-  if (!dir) return "globalThis.MNP_HARNESS_MDR_SEED = [];\nglobalThis.MNP_HARNESS_MDR_CURVES = [];\n";
+  if (!dir) return "globalThis.MNP_HARNESS_MDR_SEED = [];\nglobalThis.MNP_HARNESS_MDR_CURVES = [];\nglobalThis.MNP_HARNESS_MDR_LOTS = [];\n";
   if (!mdrSeed) {
-    const model = createRequire(import.meta.url)("../modules/lab-mdr-model.js");
+    const requireModule = createRequire(import.meta.url);
+    const model = requireModule("../modules/lab-mdr-model.js");
     const files = [];
+    const others = [];
     const walk = async (folder, depth) => {
       for (const entry of await readdir(folder, { withFileTypes: true })) {
         const full = join(folder, entry.name);
         if (entry.isDirectory() && depth < 2) await walk(full, depth + 1);
         else if (entry.isFile()) {
           const size = (await stat(full)).size;
-          const readable = /\.ini$/i.test(entry.name) && size <= model.MAX_FILE_BYTES;
+          const name = relativePath(dir, full).split(sep).join("/");
+          if (!/\.ini$/i.test(entry.name)) {
+            // ไม่ดูนามสกุล: zip ที่ไม่เกิน 2 MB = รายงานทดสอบ (เหมือน lab-mdr-page.js)
+            const bytes = size <= model.REPORT_MAX_BYTES ? await readFile(full) : null;
+            const kind = bytes ? model.fileKind(bytes.subarray(0, 4)) : "other";
+            others.push({ name, size, kind, buffer: kind === "zip" ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) : null });
+            continue;
+          }
           const modified = (await stat(full)).mtimeMs;
-          files.push({ name: relativePath(dir, full).split(sep).join("/"), size, modified, text: readable ? await readFile(full, "latin1") : null });
+          files.push({ name, size, modified, text: size <= model.MAX_FILE_BYTES ? await readFile(full, "latin1") : null });
         }
       }
     };
     await walk(dir, 0);
     const { accepted, curves, skipped } = model.classifyFiles(files);
-    console.log(`Pilot harness: MDR seed ${accepted.length} tests and ${curves.length} F2 curve files from ${dir} (${skipped.length} files skipped)`);
-    mdrSeed = `globalThis.MNP_HARNESS_MDR_SEED = ${JSON.stringify(accepted.map((item) => item.test))};\nglobalThis.MNP_HARNESS_MDR_CURVES = ${JSON.stringify(curves.map(model.curvePayload))};\n`;
+    const { reports, skipped: notReports } = await model.classifyReportFiles(others, requireModule("../modules/bom-xlsx.js"));
+    const plan = model.planLots(reports);
+    console.log(`Pilot harness: MDR seed ${accepted.length} tests, ${curves.length} F2 curve files and ${plan.items.length} lot rows from ${dir} (${skipped.length + notReports.length} files skipped)`);
+    mdrSeed = `globalThis.MNP_HARNESS_MDR_SEED = ${JSON.stringify(accepted.map((item) => item.test))};\nglobalThis.MNP_HARNESS_MDR_CURVES = ${JSON.stringify(curves.map(model.curvePayload))};\nglobalThis.MNP_HARNESS_MDR_LOTS = ${JSON.stringify(plan.items.map(model.lotPayload))};\n`;
   }
   return mdrSeed;
 }

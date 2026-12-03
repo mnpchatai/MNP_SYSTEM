@@ -4007,6 +4007,38 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .lab-mdr-table tbody .sticky { background: var(--paper); }
 .lab-mdr-stat th, .lab-mdr-stat td, .lab-mdr-table tbody .lab-mdr-stat .sticky { font-weight: 700; background: color-mix(in srgb, var(--m400) 7%, var(--shell)); }
 .lab-mdr-stat.lab-mdr-sd th, .lab-mdr-stat.lab-mdr-sd td { color: var(--muted); font-weight: 600; }
+/* ล็อตผลิต (Batch lot): คอลัมน์แรกของตาราง (บรรทัดบน ล็อต · บรรทัดล่าง ชิ้นที่ หรือ ID) ล็อตยาวกว่า ID เดิม จึงจำกัดความกว้างและตัดด้วย … (ข้อความเต็มอยู่ที่ title) คอลัมน์ยังตรึงซ้ายเหมือนเดิม */
+.lab-mdr-lotcell { line-height: 1.3; }
+.lab-mdr-lotline { max-width: 176px; display: flex; align-items: center; gap: 4px; }
+.lab-mdr-lotmain { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.lab-mdr-lotcell small { display: block; color: var(--muted); font-size: var(--text-caption); font-weight: 600; }
+.lab-mdr-iddiff { flex: none; min-width: 18px; padding: 0 4px; color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); border-radius: var(--radius-sm); font-size: var(--text-caption); font-weight: 700; line-height: 18px; text-align: center; cursor: help; }
+.lab-mdr-lotname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ค้นหาล็อต · ตัวกรองล็อต */
+.lab-mdr-lotform { margin-left: auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lab-mdr-lotform .input { width: auto; min-width: 0; flex: 1 1 140px; max-width: 320px; }
+.lab-mdr-lotform .btn { min-height: 44px; }
+.lab-mdr-lotmsg { flex: 1 1 100%; margin: 0; color: var(--danger); font-size: var(--text-meta); font-weight: 600; }
+.lab-mdr-lotmsg[hidden] { display: none; }
+.lab-mdr-lotchip { min-height: 40px; padding: 0 4px 0 14px; display: inline-flex; align-items: center; gap: 4px; color: var(--m900); background: var(--m100); border: 1px solid color-mix(in srgb, var(--m600) 35%, transparent); border-radius: var(--radius-pill); font-size: var(--text-meta); font-variant-numeric: tabular-nums; }
+.lab-mdr-lotchip b { overflow-wrap: anywhere; }
+.lab-mdr-lotchip-x { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; flex: none; color: inherit; border-radius: 50%; font-size: 20px; line-height: 1; text-decoration: none; }
+.lab-mdr-lotchip-x:hover { background: color-mix(in srgb, var(--m600) 18%, transparent); }
+.lab-mdr-lotchip-x:focus-visible { outline: 3px solid var(--primary); outline-offset: 1px; }
+/* ผลการตั้งล็อตในการ์ดผลอัปโหลด: วันผลิตที่ไม่ตรงกับที่เก็บไว้ + ปุ่มแทนที่ */
+.lab-mdr-lotconflict { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.lab-mdr-lotconflict p { margin: 0; font-size: var(--text-meta); }
+.lab-mdr-lotconflict .lab-mdr-skipped { flex: 1 1 100%; }
+@media (max-width: 640px) {
+  .lab-mdr-lotline { max-width: 132px; }
+  .lab-mdr-lotform { margin-left: 0; width: 100%; }
+  .lab-mdr-lotform .input { max-width: none; font-size: 16px; }
+  .lab-mdr-lotchip { max-width: 100%; }
+  /* บรรทัดที่ 1 ของแถบป้ายเส้น: ป้ายล็อตหดและตัดด้วย … ก่อน ส่วนอื่น (วันที่ เวลา แรงบิดเริ่มต้น) ไม่หด */
+  .lab-mdr-strip-line { min-width: 0; }
+  .lab-mdr-strip-line > * { flex: none; }
+  .lab-mdr-strip-line > .lab-mdr-tip-row:first-child { flex: 0 1 auto; min-width: 0; }
+}
 @media (max-width: 720px) {
   .lab-mdr-upload { width: 100%; margin-left: 0; }
   .lab-mdr-upload-btn { width: 100%; justify-content: center; }

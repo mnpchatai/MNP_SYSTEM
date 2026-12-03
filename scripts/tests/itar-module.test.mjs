@@ -78,7 +78,7 @@ test("index.html loads the three files model, pages, module in order, before app
   assert.ok(at("modules/itar-model.js") < at("modules/itar-pages.js") && at("modules/itar-pages.js") < at("modules/module-itar.js") && at("modules/module-itar.js") < at("app.js"));
   assert.ok(at("modules/module-office.js") < at("modules/module-itar.js"));
   assert.equal(new Set(scripts.map((script) => script.token)).size, 1, "one token for every script");
-  assert.equal(scripts[at("modules/module-itar.js")].token, "20261203dashboard2");
+  assert.equal(scripts[at("modules/module-itar.js")].token, "20261203mdrlot2");
 });
 
 test("the round-1 pages tolerate a database that is not updated yet (1/12/2026): hidden tab, silent suggestion, old-style name fields still filed", () => {

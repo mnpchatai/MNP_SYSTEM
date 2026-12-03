@@ -1081,6 +1081,59 @@ test("MDR start torque: the mock feed sends the first value of each test's curve
   }
 });
 
+test("MDR batch lot: the mock sets, keeps, conflicts and replaces a lot with the outcomes of app_lab_mdr_set_lots, and the feed carries the five lot keys", async () => {
+  const keys = ["MNP_HARNESS_MDR_SEED", "MNP_HARNESS_MDR_CURVES", "MNP_HARNESS_MDR_LOTS"];
+  const saved = Object.fromEntries(keys.map((key) => [key, globalThis[key]]));
+  const result = (id, time) => ({ name: "T0001F1", machine_id: id, test_date: "2026-11-10", test_time: time, temperature_c: 155, set_minutes: 5, ml: 2, mh: 8, t90_s: 160, curve: Array.from({ length: 301 }, (_, second) => Math.min(8, 2 + second * 0.05)) });
+  const lot = (time, reportId, production = "2026-11-05", name = "T0001F1") => ({ name, test_date: "2026-11-10", test_time: time, report_id: reportId, production_date: production, source_file: "T0001F1 5-11-26.xls" });
+  try {
+    globalThis.MNP_HARNESS_MDR_SEED = [result("111", "08:23"), result("112", "08:40"), result("113", "09:00"), result("114", "09:00"), result("115", "09:30")];
+    globalThis.MNP_HARNESS_MDR_CURVES = [];
+    globalThis.MNP_HARNESS_MDR_LOTS = [];
+    const { sb } = mock();
+    const rows = async () => Object.fromEntries((await sb.rpc("app_lab_mdr_feed", { p_part: "F1", p_formula: "T0001", p_date: null })).data.tests.map((row) => [row.machine_id, row]));
+    const setLots = (list, replace = false) => sb.rpc("app_lab_mdr_set_lots", { p_rows: list, p_replace: replace });
+    const lotKeys = (row) => [row.production_date, row.lot_mill, row.lot_strand, row.lot_specimen, row.lot_report_id];
+    assert.ok(Object.values(await rows()).every((row) => lotKeys(row).every((value) => value === null)), "no lot yet: the five keys are there and null");
+
+    const first = await setLots([lot("08:23", "123"), lot("08:40", "112"), lot("07:00", "111"), lot("09:00", "113"), lot("09:00", "999")]);
+    assert.deepEqual(first.data.items.map((entry) => entry.outcome), ["set", "set", "no_result", "set", "ambiguous"]);
+    assert.deepEqual(first.data.items.map((entry) => entry.index), [1, 2, 3, 4, 5]);
+    assert.deepEqual([first.data.received, first.data.set, first.data.unchanged, first.data.no_result, first.data.ambiguous, first.data.conflict], [5, 3, 0, 1, 1, 0]);
+    assert.deepEqual(first.data.items.slice(0, 2).map((entry) => [entry.machine_id, entry.id_differs]), [["111", true], ["112", false]], "the report ID 123 differs from the machine ID 111");
+    assert.equal(first.data.items[3].machine_id, "113", "two tests at 09:00: the report ID picks the one with the same machine ID");
+    let now = await rows();
+    assert.deepEqual(lotKeys(now["111"]), ["2026-11-05", 1, 2, 3, "123"], "a three-digit report ID 1-9 = mill, strand, specimen");
+    assert.deepEqual(lotKeys(now["112"]), ["2026-11-05", 1, 1, 2, "112"]);
+    assert.deepEqual(lotKeys(now["113"]), ["2026-11-05", 1, 1, 3, "113"]);
+    assert.deepEqual(lotKeys(now["114"]), [null, null, null, null, null], "the other test at 09:00 was not touched");
+
+    assert.equal((await setLots([lot("08:23", "123")])).data.items[0].outcome, "unchanged", "the same lot again");
+    const conflict = await setLots([lot("08:23", "123", "2026-11-06")]);
+    assert.deepEqual([conflict.data.items[0].outcome, conflict.data.items[0].stored_production_date], ["conflict", "2026-11-05"]);
+    assert.equal((await rows())["111"].production_date, "2026-11-05", "not replaced without p_replace");
+    const replaced = await setLots([lot("08:23", "123", "2026-11-06")], true);
+    assert.equal(replaced.data.items[0].outcome, "set");
+    assert.equal((await rows())["111"].production_date, "2026-11-06");
+    assert.equal((await setLots([lot("08:23", "124", "2026-11-06")])).data.items[0].outcome, "set", "the same date with another report ID is not a conflict");
+    assert.deepEqual(lotKeys((await rows())["111"]).slice(1), [1, 2, 4, "124"]);
+
+    const bad = await setLots([lot("08:23", "123"), lot("08:23", "123", "2026-11-05", "T0001")]);
+    assert.equal(bad.error.message, "LAB_MDR_INVALID_LOT");
+    assert.equal(bad.error.details, "2", "the place of the bad row, 1-based");
+    assert.equal((await setLots([lot("08:23", "123", "2999-01-01")])).error.message, "LAB_MDR_INVALID_LOT");
+    assert.equal((await setLots([{ ...lot("08:23", "123"), source_file: "badname" }])).error.message, "LAB_MDR_INVALID_LOT");
+    assert.equal((await setLots([])).error.message, "LAB_MDR_INVALID_PAYLOAD");
+    assert.equal((await setLots(Array.from({ length: 26 }, () => lot("08:23", "123")))).error.message, "LAB_MDR_INVALID_PAYLOAD");
+
+    // lots found in the sample folder are set when the page opens
+    globalThis.MNP_HARNESS_MDR_LOTS = [lot("09:30", "115")];
+    assert.deepEqual(lotKeys((await (async () => { const edge = mock().sb; return Object.fromEntries((await edge.rpc("app_lab_mdr_feed", { p_part: "F1", p_formula: "T0001", p_date: null })).data.tests.map((row) => [row.machine_id, row])); })())["115"]), ["2026-11-05", 1, 1, 5, "115"]);
+  } finally {
+    for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
+  }
+});
+
 // แผนผลิต เฟส 4 M1: ชุดสาธิต ?ganttdemo=1 มีงานของซื้อและงาน RB ที่วัตถุดิบไม่พอ และใบของฝ่ายขายที่คาดว่าเสร็จหลังกำหนดส่งคลัง (ดูได้บน localhost)
 test("gantt phase 4 M1: ?ganttdemo=1 shows a bought part and an RB chemical that run short, and a sales order expected after its warehouse due date", async () => {
   const { createRequire } = await import("node:module");
