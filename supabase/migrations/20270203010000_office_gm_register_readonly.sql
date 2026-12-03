@@ -50,13 +50,13 @@
 --   public.app_itua_get_user(uuid,integer)               00169223706caf03ca645cde32202b0f  (20270105010000)
 --   public.app_itua_matrix(text,text,text,text,integer,integer)        011acda75a4c10ef84190e706ad13910  (20270105010000)
 --   public.app_itua_list_catalog()                       8f4b117742d70817eb6b00f68686e714  (20270105010000)
---   ฟังก์ชันที่อ้างแต่ "ไม่แก้" (md5 ที่ prod เพื่ออ้างอิง): private.itas_require_admin b3aefef3de7a3311f9f9fdf21a68951d · private.itua_require_admin ea2f666d9683e4c21d1b0f717313ab52
+--   ฟังก์ชันที่อ้างแต่ "ไม่แก้" (md5 ที่ prod เพื่ออ้างอิง): private.employee_working_role_code eb8123e471808e3b4194ff7e2d0264e7 (ของเพื่อน ต้องมีบน prod แล้ว ใช้ใน office_has_role) · private.itas_require_admin b3aefef3de7a3311f9f9fdf21a68951d · private.itua_require_admin ea2f666d9683e4c21d1b0f717313ab52
 --     private.itas_is_it_admin 2b25edf1af0847dd7377871f21c24487 · private.itas_asset_json 13a5b07be8a31a5c4c082afa94601b9e · private.itas_actor / itua_actor a3951f32456f0f28dac3f0eb1fd8487a
 -- ฟังก์ชันใหม่: private.office_has_role(uuid, text) · private.itas_is_register_reader(uuid) · private.itas_require_reader() · private.itua_require_reader()
 --               private.itas_asset_view(public.itas_assets, boolean) · private.itas_strip_secrets(jsonb)
 -- ไม่มีตาราง/trigger ใหม่ → ไม่ต้องแก้ sandbox_unguarded_tables · ACL ของ public.app_* คงเดิม (CREATE OR REPLACE: anon เรียกไม่ได้ authenticated เรียกได้)
 --
--- ก่อน apply ที่ production: เช็ก migration ใหม่บน prod (ต้องไม่ใหม่กว่า 20270201010000), md5 ของ 10 ฟังก์ชันข้างบนต้องตรง
+-- ก่อน apply ที่ production: เช็ก migration ใหม่บน prod (ต้องไม่ใหม่กว่า 20270202010000 ซึ่งเป็นของ requester_edit_request), md5 ของ 10 ฟังก์ชันข้างบนต้องตรง
 -- หลัง apply ตรวจ: ฟังก์ชันใหม่ secdef + search_path='' + ผู้ใช้เรียก private ไม่ได้ · my_access ของ IT3462 = can_edit true · my_access ของ FANG = read_only true · RPC เขียน/ตู้เซฟยังปฏิเสธ FANG
 --
 -- ย้อน (ไม่มีข้อมูลเปลี่ยน): นำนิยามเดิม 10 ฟังก์ชันกลับจากไฟล์ต้นทางข้างบน แล้ว
@@ -64,8 +64,11 @@
 --   drop function private.itas_asset_view(public.itas_assets, boolean); drop function private.itas_strip_secrets(jsonb); drop function private.office_has_role(uuid, text);
 
 -- 1. helper กลาง -----------------------------------------------------------------------------------------------
--- วิธีใช้: private.office_has_role(<employees.id>, 'general_manager') → true ถ้า coalesce(acting_role_id, role_id) ของพนักงานคนนั้นคือบทบาทนี้
+-- วิธีใช้: private.office_has_role(<employees.id>, 'general_manager') → true ถ้าบทบาทที่ทำงาน (coalesce(acting_role_id, role_id)) ของพนักงานคนนั้นคือบทบาทนี้
 --   (active ไม่ถูกลบ ไม่ใช่บัญชีทดสอบ) · ไม่ผูกชื่อโมดูล โมดูลสำนักงานใดๆ ใช้ตัดสินสิทธิ์ตามบทบาทของระบบเพื่อนได้ · ไม่ให้สิทธิ์เขียนเอง ผู้เรียกต้องตัดสินว่าจะให้ทำอะไร
+-- ประกอบจาก private.employee_working_role_code(uuid) ของเพื่อน (20261102010000_ncr_gm_signoff_admin_acting_role) ไม่คำนวณ acting role ซ้ำ
+-- หมายเหตุสิทธิ์ (ตั้งใจ ตามกติกาบทบาทของระบบเพื่อน): บัญชี admin ตั้ง "ทำหน้าที่แทน" (acting role) ให้ตัวเองได้ผ่าน public.app_set_my_acting_role
+--   ดังนั้น admin ที่ตั้ง acting role เป็น general_manager จะอ่านทะเบียนได้แบบอ่านอย่างเดียวด้วย · ไม่ได้สิทธิ์เขียน/ตู้เซฟเพิ่ม
 create or replace function private.office_has_role(p_employee_id uuid, p_role_code text)
 returns boolean
 language sql
@@ -73,16 +76,15 @@ stable
 security definer
 set search_path = ''
 as $$
-  select exists (
-    select 1
-    from public.employees e
-    join public.roles r on r.id = coalesce(e.acting_role_id, e.role_id)
-    where e.id = p_employee_id
-      and r.code = p_role_code
-      and e.is_active
-      and e.deleted_at is null
-      and not e.is_test
-  )
+  select coalesce(private.employee_working_role_code(p_employee_id) = p_role_code, false)
+    and exists (
+      select 1
+      from public.employees e
+      where e.id = p_employee_id
+        and e.is_active
+        and e.deleted_at is null
+        and not e.is_test
+    )
 $$;
 revoke all on function private.office_has_role(uuid, text) from public, anon, authenticated;
 
@@ -173,11 +175,9 @@ CREATE OR REPLACE FUNCTION public.app_itas_list_types()
 AS $$
 declare
   v_actor public.employees%rowtype;
-  v_can_edit boolean;
 begin
   perform private.lab_only_block();
   v_actor := private.itas_require_reader();
-  v_can_edit := private.itas_is_it_admin(v_actor.id);
   return (
     select coalesce(jsonb_agg(jsonb_build_object(
              'code', t.code, 'name', t.name, 'reg_prefix', t.reg_prefix, 'has_device_code', t.has_device_code,
