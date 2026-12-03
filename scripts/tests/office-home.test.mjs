@@ -405,6 +405,6 @@ test("a 'mine' row can carry shortcut links (e.g. ขยายเวลา): dra
     { key: "nolabel", label: "", href: "#/o" },
   ] }, deps);
   assert.equal((html.match(/home-mine-action"/g) ?? []).length, 1, "only the in-app link with a label is drawn");
-  assert.match(html, /<\/a><a class="home-mine-action" data-module="it" data-action="extend" href="#\/o\?id=1&amp;extend=1">[\s\S]*?ขยายเวลา &lt;b&gt;<\/a><\/li>$/, "a sibling of the row link, inside the same <li>, escaped");
+  assert.match(html, /<\/a><a class="home-mine-action" data-module="itwo" data-action="extend" href="#\/o\?id=1&amp;extend=1">[\s\S]*?ขยายเวลา &lt;b&gt;<\/a><\/li>$/, "a sibling of the row link, inside the same <li>, escaped");
   assert.doesNotMatch(html, /<b>|example\.com/);
 });
