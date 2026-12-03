@@ -198,6 +198,7 @@
     if (view === "settings") bindSettings(role, main[1]);
     if (view === "dashboard") {
       OD.bindCustomForm(document, { hrefOf: dashboardHref, go: navigate });
+      OD.bindCharts(document); // ชี้/แตะจุดบนกราฟแล้วขึ้นค่า
       document.querySelector("#itwo-retry")?.addEventListener("click", () => renderRoute());
     }
   }
@@ -206,7 +207,7 @@
   // ลิงก์ของแท็บแดชบอร์ดพร้อมคีย์ช่วงเวลา (range / at / from / to)
   const dashboardHref = (query) => model.workOrderUrl("dashboard", query);
   // ความกว้างกราฟตามหน้าจอ (SVG ย่อตามกรอบเองด้วย CSS ถ้าแคบกว่านี้)
-  const dashboardWidth = () => OD.chartWidth(Math.min(window.innerWidth || 640, 960));
+  const dashboardWidth = () => OD.heroChartWidth(window.innerWidth);
   // อ่านแดชบอร์ด: ล้ม = แสดงข้อความในแท็บ (แท็บอื่นยังกดได้) ไม่ทำให้ทั้งหน้าล้ม
   async function loadDashboard(range) {
     try {

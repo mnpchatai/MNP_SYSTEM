@@ -9,6 +9,17 @@
 //                 ปุ่ม "กำหนดเอง" แสดงฟอร์ม 2 วันที่ (id od-custom-form) · หลังวาดหน้าเรียก OD.bindCustomForm(document, { hrefOf, go }) (ตรวจช่วงด้วย validateCustom แล้ว go(href))
 //   3) ตัวเลข/กราฟ: OD.statCards([...]) · OD.lineChart({...}) · OD.stackedBarChart({...}) · OD.rankedBars({...}) · OD.dataTable({...}) · OD.card({...})
 //      กราฟเป็น SVG ที่ประกอบเป็นสตริง (ไม่ใช้ไลบรารี) รับ width จากผู้เรียก (ปกติอ่านจากความกว้างหน้าจอ) · สีมาจาก CSS (.od-s1 .od-s2 .od-s3 ใช้จานสี --m500 ของโมดูล)
+//   4) หน้าตาแบบแดชบอร์ด (รุ่นการ์ดมีสีสัน · ทุกอย่างเป็นสตริง HTML/SVG ส่งข้อความผ่าน esc ทั้งหมด):
+//        OD.heroCard({ title, hint, filter, figures:[{label,value,note}], chart, subs:[{icon,tone,label,value}] })   การ์ดใหญ่: ตัวกรอง + ตัวเลขใหญ่ + กราฟ + ตัวเลขย่อย
+//             ใส่ตัวกรองในการ์ดด้วย OD.filterBar({ range, today, hrefOf, embedded: true }) แล้วส่งเป็น filter
+//        OD.curveChart({ width, points, series, formatY, integer, label })   กราฟเส้นโค้ง (monotone cubic ไม่พุ่งเกินข้อมูล) พื้นไล่สีจางลง · จุดสูงสุดของชุดที่ 1 มีวงไฮไลต์ · points/series เหมือน lineChart
+//        OD.donut({ rows:[{label,value}], centerValue, centerLabel, label, unit })   โดนัท + เปอร์เซ็นต์ 3 ช่อง (มากกว่า 3 หมวด = 2 อันดับแรก + "อื่นๆ" ดู mergeTop)
+//        OD.gradientCards([{ label, value, note, icon, tone: "pink"|"purple"|"sky"|"amber", textValue?, chart:{ type:"bars"|"spark"|"wave", values:[…] } }])   การ์ดไล่สีตัวหนังสือขาว + กราฟจิ๋ว
+//        OD.timelineList({ rows:[{label,sub,value,text,href,icon}], emptyText, label })   รายการวงกลมสีเรียงลงมา + แถบสัดส่วน
+//        OD.statTable({ label, columns:[{label,align}], rows:[[ข้อความ | { html } …]] })   ตารางหัวกรมท่า แถวสลับสี · ป้ายสี = OD.pill(text, tone) (tone: good|warn|bad|info|muted) ส่งเป็น { html: OD.pill(...) }
+//        OD.panel({ title, hint, body, id }) กรอบการ์ดสีขาวมุมโค้ง · OD.miniChart({ type, values }) กราฟจิ๋ว · OD.icon(name) ไอคอนเส้น
+//   5) หลังวาดหน้าเรียก OD.bindCharts(document) เพื่อให้ชี้/แตะจุดบนกราฟแล้วขึ้นค่า (ไม่เรียก = ยังมี tooltip ของเบราว์เซอร์จาก <title>)
+//      ความกว้างกราฟของการ์ดใหญ่: OD.heroChartWidth(window.innerWidth)
 // วันที่ทั้งหมดเป็น YYYY-MM-DD ตามเวลาไทย (Asia/Bangkok) ใช้เครื่องคิดวันของ MNP_DATE_PICKER (modules/date-picker.js) ตัวเดียวกับทั้งระบบ
 (function (root) {
   "use strict";
@@ -185,7 +196,8 @@
 
   /* ---------- แถบตัวกรองช่วงเวลา ---------- */
   // range = ผลของ readRange · hrefOf(query) = ลิงก์ของหน้านั้นพร้อมคีย์ช่วงเวลา (ผู้เรียกเติมคีย์ของตัวเอง) · today ฉีดได้เพื่อเทสต์
-  function filterBar({ range, today = todayIso(), hrefOf }) {
+  // embedded = true: คืน <div> ไม่มีกรอบการ์ด (ผู้เรียกวางไว้ในการ์ดใหญ่ของตัวเอง เช่น OD.heroCard) · ค่าเริ่มต้น = การ์ดแยกเหมือนเดิม
+  function filterBar({ range, today = todayIso(), hrefOf, embedded = false }) {
     const link = (query, text, { active = false, label = "", className = "od-chip" } = {}) => `<a class="${className}${active ? " is-active" : ""}" href="${esc(hrefOf(query))}"${active ? ' aria-current="true"' : ""}${label ? ` aria-label="${esc(label)}"` : ""}>${text}</a>`;
     // เปลี่ยน preset: ช่วงปัจจุบันที่มีวันนี้อยู่ → ไปที่ช่วงปัจจุบันของ preset ใหม่ · ช่วงอื่น → ช่วงที่ครอบวันแรกของช่วงเดิม
     const anchor = range.from <= today && today <= range.to ? today : range.from;
@@ -210,7 +222,9 @@
           <p class="od-custom-message form-message error" id="od-custom-message" role="alert" hidden></p>
         </form>`
       : "";
-    return `<section class="card od-filter" aria-label="เลือกช่วงเวลา">
+    const open = embedded ? '<div class="od-filter is-embedded" role="group" aria-label="เลือกช่วงเวลา">' : '<section class="card od-filter" aria-label="เลือกช่วงเวลา">';
+    const close = embedded ? "</div>" : "</section>";
+    return `${open}
         <nav class="od-presets" aria-label="ช่วงเวลา">${presets}</nav>
         <div class="od-stepper">
           ${arrow(prev, "◀", "ช่วงก่อนหน้า")}
@@ -221,7 +235,7 @@
         <p class="od-bucket-note muted small">กราฟแสดง${BUCKET_NAMES[range.bucket]} · เวลาตามเขตเวลาไทย</p>
         ${range.notice ? `<p class="form-message warning" role="status">${esc(range.notice)}</p>` : ""}
         ${custom}
-      </section>`;
+      ${close}`;
   }
 
   /* ---------- การ์ดตัวเลข ---------- */
@@ -257,17 +271,20 @@
   }
   const n1 = (value) => Number(value.toFixed(1));
   // โครงกราฟ: แกน เส้นกริด ป้ายแกน + พื้นที่วาด · คืนฟังก์ชันแปลงพิกัดและตัวช่วยชั้นต่าง ๆ
-  function plotFrame({ width, height, points, scale, formatY }) {
+  // edge = true (กราฟเส้นโค้ง): จุดแรกอยู่ชิดแกน จุดสุดท้ายชิดขอบขวา · ปกติ = กึ่งกลางช่องของแต่ละ bucket
+  function plotFrame({ width, height, points, scale, formatY, edge = false }) {
     const labels = scale.ticks.map((tick) => formatY(tick));
     const left = Math.max(34, 12 + Math.max(...labels.map((text) => text.length)) * 7);
-    const right = 14;
+    const right = edge ? 20 : 14;
     const top = 12;
     const bottom = height - 30;
     const plotWidth = width - left - right;
     const plotHeight = bottom - top;
     const count = points.length;
-    const slot = plotWidth / Math.max(1, count);
-    const xOf = (index) => n1(left + slot * (index + 0.5)); // กึ่งกลางช่องของแต่ละ bucket (กราฟเส้นและกราฟแท่งใช้ร่วม)
+    const slot = edge ? (count > 1 ? plotWidth / (count - 1) : plotWidth) : plotWidth / Math.max(1, count);
+    const xOf = edge
+      ? (index) => n1(count > 1 ? left + slot * index : left + plotWidth / 2)
+      : (index) => n1(left + slot * (index + 0.5)); // กึ่งกลางช่องของแต่ละ bucket (กราฟเส้นและกราฟแท่งใช้ร่วม)
     const yOf = (value) => n1(bottom - (value / scale.top) * plotHeight);
     const grid = scale.ticks.map((tick, index) => `<line class="${index === 0 ? "od-axis" : "od-grid"}" x1="${left}" x2="${width - right}" y1="${yOf(tick)}" y2="${yOf(tick)}"/><text class="od-tick" x="${left - 6}" y="${n1(yOf(tick) + 4)}" text-anchor="end">${esc(labels[index])}</text>`).join("");
     const maxLabels = Math.max(2, Math.floor(plotWidth / 54));
@@ -357,11 +374,278 @@
   // ความกว้างกราฟที่เหมาะกับหน้าจอ: เว้นขอบการ์ด · ไม่แคบกว่า 280 ไม่กว้างกว่า 880
   const chartWidth = (available) => Math.max(280, Math.min(880, Math.floor((Number(available) || 640) - 56)));
 
+  /* ---------- หน้าตาแบบแดชบอร์ด (การ์ดมีสีสัน) ---------- */
+  // ไอคอนเส้น 24x24 (currentColor) · ชื่อที่ไม่รู้จัก = วงกลมว่าง
+  const ICONS = Object.freeze({
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/>',
+    hourglass: '<path d="M6 3h12M6 21h12M7 3c0 5 5 6 5 9s-5 4-5 9M17 3c0 5-5 6-5 9s5 4 5 9"/>',
+    flame: '<path d="M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-6 1-9z"/>',
+    check: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+    coin: '<circle cx="12" cy="12" r="9"/><path d="M14.5 9c-.6-1-1.5-1.3-2.5-1.3-1.5 0-2.5.8-2.5 2s1 1.7 2.5 2 2.5.8 2.5 2-1 2-2.5 2c-1 0-2-.4-2.5-1.3M12 6v1.5M12 16.5V18"/>',
+    wrench: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>',
+    archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/>',
+    chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+    edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
+    doc: '<path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h6"/>',
+    alert: '<path d="M12 3 2 20h20zM12 10v4M12 17v.5"/>',
+    users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M16 5a3.5 3.5 0 0 1 0 7M21.5 20c0-2.5-1.5-4.5-4-5.5"/>',
+    monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+    trend: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
+  });
+  const icon = (name) => `<svg class="od-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICONS[name] ?? '<circle cx="12" cy="12" r="9"/>'}</svg>`;
+
+  let uidSeq = 0;
+  const nextUid = () => `od${(uidSeq += 1)}`; // รหัส gradient/clip ของ SVG ต้องไม่ซ้ำกันในหน้าเดียว
+  const sum = (values) => values.reduce((total, value) => total + (Number(value) || 0), 0);
+
+  // เส้นโค้ง monotone cubic (Fritsch–Carlson): ผ่านทุกจุดและไม่พุ่งเกินค่าสูง/ต่ำสุดของข้อมูล (พื้นที่ใต้เส้นจึงไม่ทะลุเส้นฐาน)
+  // coords = [[x, y], ...] x ต้องเรียงจากน้อยไปมาก · คืนสตริง path ("M…C…")
+  function smoothPath(coords) {
+    const count = coords.length;
+    if (!count) return "";
+    if (count === 1) return `M${coords[0][0]},${coords[0][1]}`;
+    const dx = [];
+    const slope = [];
+    for (let i = 0; i < count - 1; i += 1) {
+      dx.push(coords[i + 1][0] - coords[i][0] || 1);
+      slope.push((coords[i + 1][1] - coords[i][1]) / dx[i]);
+    }
+    const tangent = [slope[0]];
+    for (let i = 1; i < count - 1; i += 1) tangent.push(slope[i - 1] * slope[i] <= 0 ? 0 : (slope[i - 1] + slope[i]) / 2);
+    tangent.push(slope[count - 2]);
+    for (let i = 0; i < count - 1; i += 1) {
+      if (slope[i] === 0) { tangent[i] = 0; tangent[i + 1] = 0; continue; }
+      const a = tangent[i] / slope[i];
+      const b = tangent[i + 1] / slope[i];
+      const length = a * a + b * b;
+      if (length > 9) {
+        const tau = 3 / Math.sqrt(length);
+        tangent[i] = tau * a * slope[i];
+        tangent[i + 1] = tau * b * slope[i];
+      }
+    }
+    let path = `M${coords[0][0]},${coords[0][1]}`;
+    for (let i = 0; i < count - 1; i += 1) {
+      const [x0, y0] = coords[i];
+      const [x1, y1] = coords[i + 1];
+      path += `C${n1(x0 + dx[i] / 3)},${n1(y0 + (tangent[i] * dx[i]) / 3)},${n1(x1 - dx[i] / 3)},${n1(y1 - (tangent[i + 1] * dx[i]) / 3)},${x1},${y1}`;
+    }
+    return path;
+  }
+
+  // กราฟเส้นโค้งพื้นไล่สี (การ์ดใหญ่) · points = [{ label, title, values }] · series = [{ key, label }] (1–3 ชุด)
+  // ชี้/แตะแต่ละช่วงเวลา = ขึ้นค่าของทุกชุด (data-tip + <title>) · จุดสูงสุดของชุดที่ 1 มีวงไฮไลต์ถาวร · ไม่มีข้อมูลสักจุด = ยังวาดกรอบ ไม่ error
+  function curveChart({ width = 560, height = 240, points, series, formatY = formatCount, integer = true, label, uid = "" }) {
+    const id = uid || nextUid();
+    const valueOf = (point, item) => Number(point.values[item.key]) || 0;
+    const max = Math.max(0, ...points.flatMap((point) => series.map((item) => valueOf(point, item))));
+    const scale = niceScale(max, integer);
+    const frame = plotFrame({ width, height, points, scale, formatY, edge: true });
+    const defs = series.map((item, index) => `<linearGradient id="${id}-g${index + 1}" x1="0" y1="0" x2="0" y2="1"><stop class="od-fade-a od-s${index + 1}" offset="0"/><stop class="od-fade-b od-s${index + 1}" offset="1"/></linearGradient>`).join("");
+    const layers = series.map((item, index) => {
+      const coords = points.map((point, i) => [frame.xOf(i), frame.yOf(valueOf(point, item))]);
+      const line = smoothPath(coords);
+      const area = coords.length > 1 ? `${line}L${coords[coords.length - 1][0]},${frame.bottom}L${coords[0][0]},${frame.bottom}Z` : "";
+      return `${area ? `<path class="od-area od-s${index + 1}" d="${area}" fill="url(#${id}-g${index + 1})"/>` : ""}<path class="od-curve-line od-s${index + 1}" d="${line}" fill="none"/>`;
+    }).join("");
+    // จุดสูงสุดของชุดที่ 1 (ต้องมีค่ามากกว่าศูนย์)
+    let peak = -1;
+    if (series.length && max > 0) {
+      let best = 0;
+      points.forEach((point, i) => { const value = valueOf(point, series[0]); if (value > best) { best = value; peak = i; } });
+    }
+    const peakMark = peak >= 0 && valueOf(points[peak], series[0]) > 0
+      ? `<circle class="od-peak-halo od-s1" cx="${frame.xOf(peak)}" cy="${frame.yOf(valueOf(points[peak], series[0]))}" r="9"/><circle class="od-peak od-s1" cx="${frame.xOf(peak)}" cy="${frame.yOf(valueOf(points[peak], series[0]))}" r="4.5"/>`
+      : "";
+    const half = Math.max(4, frame.slot / 2);
+    const columns = points.map((point, i) => {
+      const x = frame.xOf(i);
+      const x0 = Math.max(frame.left, n1(x - half));
+      const x1 = Math.min(width - frame.right, n1(x + half));
+      const tip = tipOf(point, series, formatY);
+      const dots = series.map((item, index) => `<circle class="od-dot od-s${index + 1}" cx="${x}" cy="${frame.yOf(valueOf(point, item))}" r="4"/>`).join("");
+      return `<g class="od-col" data-tip="${esc(tip)}"><rect class="od-hit" x="${x0}" y="${frame.top}" width="${n1(Math.max(1, x1 - x0))}" height="${n1(frame.plotHeight)}"><title>${esc(tip)}</title></rect><line class="od-guide" x1="${x}" x2="${x}" y1="${frame.top}" y2="${frame.bottom}"/>${dots}</g>`;
+    }).join("");
+    return `<figure class="od-chart od-curve">${legend(series)}${svgOpen(width, height, label)}<defs>${defs}</defs>${frame.grid}${layers}${peakMark}${frame.xLabels}${columns}</svg></figure>`;
+  }
+
+  // รวมหมวดสำหรับโดนัท: ตัดค่าศูนย์ เรียงมากไปน้อย · เกิน max หมวด = เหลือ max-1 อันดับแรก + "อื่นๆ" (รวมที่เหลือ เก็บชื่อที่รวมไว้ใน merged)
+  function mergeTop(rows, max = 3) {
+    const list = (Array.isArray(rows) ? rows : []).map((row) => ({ ...row, value: Number(row.value) || 0 })).filter((row) => row.value > 0).sort((a, b) => b.value - a.value);
+    if (list.length <= max) return list;
+    const head = list.slice(0, max - 1);
+    const rest = list.slice(max - 1);
+    return [...head, { label: "อื่นๆ", value: sum(rest.map((row) => row.value)), merged: rest.map((row) => row.label) }];
+  }
+  const percentText = (part, whole) => {
+    const percent = (part / whole) * 100;
+    return percent > 0 && percent < 1 ? "<1%" : `${Math.round(percent)}%`;
+  };
+  // โดนัท + เปอร์เซ็นต์ใต้วง · rows = [{ label, value }] · unit = หน่วยในคำอธิบายตอนชี้ ("ใบ" / "ครั้ง") · ไม่มีค่า = ข้อความว่าง
+  function donut({ rows, centerValue = null, centerLabel = "ทั้งหมด", label = "", unit = "ใบ", max = 3, emptyText = "ไม่มีข้อมูลในช่วงนี้" }) {
+    const parts = mergeTop(rows, max);
+    const total = sum(parts.map((part) => part.value));
+    if (!(total > 0)) return emptyNote(emptyText);
+    const radius = 15.9155; // เส้นรอบวงพอดี 100 หน่วย: ความยาวเส้นขีดเท่ากับเปอร์เซ็นต์ตรง ๆ
+    let used = 0;
+    const segments = parts.map((part, index) => {
+      const share = (part.value / total) * 100;
+      const tip = `${part.merged ? `${part.label} (${part.merged.join(", ")})` : part.label} · ${formatCount(part.value)} ${unit} (${percentText(part.value, total)})`;
+      const piece = `<circle class="od-seg od-p${index + 1}" cx="21" cy="21" r="${radius}" fill="none" stroke-width="6" stroke-dasharray="${share.toFixed(3)} ${(100 - share).toFixed(3)}" stroke-dashoffset="${(25 - used).toFixed(3)}" data-tip="${esc(tip)}"><title>${esc(tip)}</title></circle>`;
+      used += share;
+      return piece;
+    }).join("");
+    const middle = centerValue === null ? formatCount(total) : String(centerValue);
+    const legendRows = parts.map((part, index) => `<li><span class="od-sw od-p${index + 1}" aria-hidden="true"></span><strong class="od-pct">${esc(percentText(part.value, total))}</strong><span class="od-pct-label">${esc(part.label)}</span></li>`).join("");
+    return `<figure class="od-chart od-donut"><svg class="od-donut-svg" viewBox="0 0 42 42" width="176" height="176" role="img" aria-label="${esc(label)}" focusable="false"><circle class="od-seg-bg" cx="21" cy="21" r="${radius}" fill="none" stroke-width="6"/>${segments}<text class="od-donut-total" x="21" y="21.6" text-anchor="middle">${esc(middle)}</text><text class="od-donut-sub" x="21" y="26.4" text-anchor="middle">${esc(centerLabel)}</text></svg><ul class="od-pcts">${legendRows}</ul></figure>`;
+  }
+
+  // กราฟจิ๋วในการ์ดไล่สี · values = ตัวเลขตามช่วงเวลา (ยาวเกินจะรวมเป็นกลุ่มให้พอดี) · type: bars | spark | wave · ลายประกอบ (ซ่อนจากโปรแกรมอ่านจอ)
+  function downsample(values, size) {
+    const list = (Array.isArray(values) ? values : []).map((value) => Number(value) || 0);
+    if (list.length <= size) return list;
+    const out = [];
+    for (let i = 0; i < size; i += 1) out.push(sum(list.slice(Math.floor((i * list.length) / size), Math.floor(((i + 1) * list.length) / size))));
+    return out;
+  }
+  function miniChart({ type = "bars", values, uid = "" }) {
+    const id = uid || nextUid();
+    const width = 140;
+    const height = 46;
+    const list = downsample(values, type === "bars" ? 14 : 24);
+    const max = Math.max(0, ...list);
+    const open = `<svg class="od-mini" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" aria-hidden="true" focusable="false">`;
+    if (!list.length) return `${open}<line class="od-mini-line" x1="4" x2="${width - 4}" y1="${height - 6}" y2="${height - 6}"/></svg>`;
+    if (type === "bars") {
+      const slot = (width - 8) / list.length;
+      const barWidth = Math.max(3, slot * 0.58);
+      const bars = list.map((value, i) => {
+        const h = max > 0 ? Math.max(3, (value / max) * (height - 10)) : 3;
+        return `<rect class="od-mini-bar${value > 0 ? "" : " is-zero"}" x="${n1(4 + slot * i + (slot - barWidth) / 2)}" y="${n1(height - 5 - h)}" width="${n1(barWidth)}" height="${n1(h)}" rx="${n1(Math.min(3, barWidth / 2))}"/>`;
+      }).join("");
+      return `${open}${bars}</svg>`;
+    }
+    const step = list.length > 1 ? (width - 12) / (list.length - 1) : 0;
+    const coords = list.map((value, i) => [n1(list.length > 1 ? 6 + step * i : width / 2), n1(height - 6 - (max > 0 ? (value / max) * (height - 16) : 0))]);
+    const line = smoothPath(coords);
+    const last = coords[coords.length - 1];
+    if (type === "wave" && coords.length > 1) {
+      return `${open}<defs><linearGradient id="${id}-w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs><path d="${line}L${last[0]},${height - 2}L${coords[0][0]},${height - 2}Z" fill="url(#${id}-w)"/><path class="od-mini-line" d="${line}" fill="none"/></svg>`;
+    }
+    return `${open}<path class="od-mini-line" d="${line}" fill="none"/><circle class="od-mini-end" cx="${last[0]}" cy="${last[1]}" r="3.2"/></svg>`;
+  }
+
+  // แถวการ์ดไล่สี (ตัวหนังสือขาว) · tone: pink | purple | sky | amber · textValue = ค่าเป็นข้อความยาว (เช่น "0 วัน 4 ชม.") ใช้ตัวอักษรเล็กลง
+  function gradientCards(items) {
+    const cards = items.map((item) => {
+      const tone = ["pink", "purple", "sky", "amber"].includes(item.tone) ? item.tone : "sky";
+      return `<li class="od-gcard is-${tone}"><div class="od-gcard-main"><span class="od-gcard-label">${icon(item.icon)}${esc(item.label)}</span><strong class="od-gcard-value${item.textValue ? " is-text" : ""}">${esc(item.value)}</strong></div><div class="od-gcard-foot"><span class="od-gcard-note">${esc(item.note ?? "")}</span>${item.chart ? miniChart(item.chart) : ""}</div></li>`;
+    }).join("");
+    return `<ul class="od-gcards">${cards}</ul>`;
+  }
+
+  // การ์ดสีขาวมุมโค้งของแดชบอร์ด (เหมือน card() แต่ใช้สไตล์ใหม่)
+  function panel({ title, hint = "", body, id = "", className = "" }) {
+    return `<section class="card od-panel${className ? ` ${esc(className)}` : ""}"${id ? ` id="${esc(id)}"` : ""}><h2>${esc(title)}</h2>${hint ? `<p class="muted small">${esc(hint)}</p>` : ""}${body}</section>`;
+  }
+
+  // การ์ดใหญ่: หัว "ภาพรวม" + ตัวกรอง (HTML ที่ได้จาก filterBar แบบ embedded) + ตัวเลขใหญ่ซ้าย + กราฟขวา + ตัวเลขย่อยเรียงล่าง
+  // figures = [{ label, value, note? }] · subs = [{ icon, tone: "pink"|"purple"|"sky"|"amber", label, value }] · chart = HTML ของกราฟ (หรือข้อความว่าง)
+  function heroCard({ title = "ภาพรวม", hint = "", filter = "", figures, chart, subs = [] }) {
+    const big = figures.map((item) => `<div class="od-figure"><span class="od-figure-label">${esc(item.label)}</span><strong class="od-figure-value">${esc(item.value)}</strong>${item.note ? `<span class="od-figure-note">${esc(item.note)}</span>` : ""}</div>`).join("");
+    const small = subs.length
+      ? `<ul class="od-subs">${subs.map((item) => `<li class="od-sub"><span class="od-sub-icon is-${esc(item.tone || "sky")}">${icon(item.icon)}</span><span class="od-sub-text"><strong class="od-sub-value">${esc(item.value)}</strong><span class="od-sub-label">${esc(item.label)}</span></span></li>`).join("")}</ul>`
+      : "";
+    return `<section class="card od-panel od-hero" aria-label="${esc(title)}"><header class="od-hero-head"><h2>${esc(title)}</h2>${hint ? `<p class="muted small">${esc(hint)}</p>` : ""}</header>${filter}<div class="od-hero-body"><div class="od-figures">${big}</div><div class="od-hero-chart">${chart}</div></div>${small}</section>`;
+  }
+
+  // รายการไทม์ไลน์: วงกลมสีเรียงลงมา (เส้นเชื่อม) + ชื่อ + ตัวเลข + แถบสัดส่วน · rows = [{ label, sub?, value, text, href?, icon? }] · ไม่ใส่ icon = เลขลำดับ
+  function timelineList({ rows, emptyText = "ไม่มีข้อมูลในช่วงนี้", label = "" }) {
+    if (!rows.length) return emptyNote(emptyText);
+    const max = Math.max(0, ...rows.map((row) => Number(row.value) || 0));
+    return `<ol class="od-timeline"${label ? ` aria-label="${esc(label)}"` : ""}>${rows.map((row, index) => {
+      const percent = max > 0 ? n1(((Number(row.value) || 0) / max) * 100) : 0;
+      const name = row.href ? `<a href="${esc(row.href)}">${esc(row.label)}</a>` : esc(row.label);
+      return `<li class="od-tl-item"><span class="od-tl-dot is-c${(index % 6) + 1}" aria-hidden="true">${row.icon ? icon(row.icon) : index + 1}</span><div class="od-tl-body"><div class="od-tl-top"><span class="od-tl-name">${name}${row.sub ? ` <small class="muted">${esc(row.sub)}</small>` : ""}</span><strong class="od-tl-value">${esc(row.text)}</strong></div><span class="od-tl-bar" aria-hidden="true"><span class="od-tl-fill is-c${(index % 6) + 1}" style="width:${percent}%"></span></span></div></li>`;
+    }).join("")}</ol>`;
+  }
+
+  // ป้ายสีแบบ pill · tone: good | warn | bad | info | muted
+  const pill = (text, tone = "muted") => `<span class="od-pill is-${["good", "warn", "bad", "info", "muted"].includes(tone) ? tone : "muted"}">${esc(text)}</span>`;
+  // ตารางหัวกรมท่า · cell เป็นข้อความ (escape ให้) หรือ { html } (ผู้เรียกต้อง escape เอง เช่นจาก pill()/ลิงก์) · คอลัมน์แรกเป็นหัวแถว
+  function statTable({ label = "", columns, rows, emptyText = "ไม่มีข้อมูลในช่วงนี้" }) {
+    if (!rows.length) return emptyNote(emptyText);
+    const cellHtml = (cell) => (cell && typeof cell === "object" && "html" in cell ? cell.html : esc(cell));
+    const head = columns.map((column) => `<th scope="col"${column.align === "right" ? ' class="od-num"' : ""}>${esc(column.label)}</th>`).join("");
+    const body = rows.map((row) => `<tr>${row.map((cell, index) => {
+      const cls = columns[index]?.align === "right" ? ' class="od-num"' : "";
+      const dataLabel = ` data-label="${esc(columns[index]?.label ?? "")}"`;
+      return index === 0 ? `<th scope="row"${cls}${dataLabel}>${cellHtml(cell)}</th>` : `<td${cls}${dataLabel}>${cellHtml(cell)}</td>`;
+    }).join("")}</tr>`).join("");
+    return `<div class="table-wrap od-stat-table"><table class="od-table"${label ? ` aria-label="${esc(label)}"` : ""}><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  }
+
+  // ความกว้างกราฟในการ์ดใหญ่ตามหน้าจอ (พิกัด SVG ≈ ความกว้างจริง ตัวอักษรบนแกนจึงไม่ถูกย่อ)
+  // ประมาณความกว้างเนื้อหาจากโครงของเว็บ: เมนูข้าง 230px (จอเกิน 1040) / 68px (ถึง 1040) / ไม่มี (ถึง 760) · เนื้อหากว้างสุด 1420 ขอบข้าง 35px (มือถือ 15px) · เปลี่ยนเลขนี้ถ้าโครงเว็บเปลี่ยน
+  // เนื้อหากว้าง ≥ 900: การ์ดใหญ่กิน 2/3 แล้วแบ่งตัวเลขใหญ่ 235px ที่เหลือเป็นกราฟ · แคบกว่านั้น: ตัวเลขอยู่เหนือกราฟ กราฟกินเต็มการ์ด (ตรงกับ @container ใน styles.css)
+  function heroChartWidth(innerWidth) {
+    const screen = Number(innerWidth) || 1024;
+    const shell = Math.min(screen, 1640);
+    const content = screen > 1040 ? Math.min(shell - 230, 1420) - 70 : screen > 760 ? shell - 68 - 70 : screen - 30;
+    const padding = content >= 600 ? 44 : 32;
+    const width = content >= 900 ? Math.floor(((content - 16) * 2) / 3 - padding - 235) : Math.floor(content - padding);
+    return Math.max(280, Math.min(760, width));
+  }
+
+  // ชี้เมาส์/แตะจุดบนกราฟ (กราฟเส้นโค้ง/โดนัท) แล้วขึ้นกล่องค่า · ผูกครั้งเดียวต่อกราฟ (เรียกซ้ำหลังวาดใหม่ได้) · ไม่มี DOM = ไม่ทำอะไร
+  function bindCharts(scope) {
+    const charts = scope?.querySelectorAll?.(".od-chart");
+    if (!charts || !charts.length) return;
+    const hideAll = () => {
+      scope.querySelectorAll(".od-tip").forEach((tip) => { tip.hidden = true; });
+      scope.querySelectorAll(".od-col.is-on").forEach((column) => column.classList.remove("is-on"));
+    };
+    charts.forEach((chart) => {
+      if (chart.dataset.odBound) return;
+      chart.dataset.odBound = "1";
+      const tip = chart.ownerDocument.createElement("div");
+      tip.className = "od-tip";
+      tip.setAttribute("role", "status");
+      tip.hidden = true;
+      chart.appendChild(tip);
+      const show = (event) => {
+        const target = event.target?.closest?.("[data-tip]");
+        if (!target || !chart.contains(target)) { tip.hidden = true; return; }
+        chart.querySelectorAll(".od-col.is-on").forEach((column) => column.classList.remove("is-on"));
+        if (target.classList.contains("od-col")) target.classList.add("is-on");
+        tip.textContent = target.getAttribute("data-tip") ?? "";
+        tip.hidden = false;
+        const box = chart.getBoundingClientRect();
+        const spot = target.getBoundingClientRect();
+        const center = spot.left + spot.width / 2 - box.left;
+        const half = tip.offsetWidth / 2;
+        tip.style.left = `${Math.max(half + 4, Math.min(box.width - half - 4, center))}px`;
+        tip.style.top = `${Math.max(0, spot.top - box.top - tip.offsetHeight - 6)}px`;
+      };
+      chart.addEventListener("pointermove", show);
+      chart.addEventListener("pointerdown", show);
+      chart.addEventListener("pointerleave", (event) => { if (event.pointerType === "mouse") { tip.hidden = true; chart.querySelectorAll(".od-col.is-on").forEach((column) => column.classList.remove("is-on")); } });
+    });
+    // แตะนอกกราฟ = ปิดกล่องค่า (ผูกครั้งเดียวต่อหน้าต่าง)
+    const view = scope.defaultView ?? scope.ownerDocument?.defaultView;
+    if (view && !view.__odOutside) {
+      view.__odOutside = true;
+      view.addEventListener("pointerdown", (event) => { if (!event.target?.closest?.(".od-chart")) hideAll(); });
+    }
+  }
+
   const api = {
     PRESETS, MIN_DATE, MAX_DATE, MAX_DAYS, INVALID_RANGE_NOTICE, BUCKET_NAMES,
     isRealDate, formatDate, periodOf, bucketFor, makeRange, validateCustom, readRange, rangeQuery, rpcArgs, shiftRange, rangeLabel, bucketLabel, bucketTitle,
     formatCount, formatBaht, formatBahtAxis, formatPercent,
     filterBar, bindCustomForm, statCards, card, emptyNote, dataTable, niceScale, lineChart, stackedBarChart, rankedBars, seriesPoints, chartWidth,
+    icon, smoothPath, curveChart, mergeTop, donut, miniChart, gradientCards, panel, heroCard, timelineList, pill, statTable, heroChartWidth, bindCharts,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_OFFICE_DASHBOARD = Object.freeze(api);

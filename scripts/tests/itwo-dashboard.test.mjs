@@ -155,35 +155,66 @@ const render = (data, query = "range=month&at=2026-03-10", extra = {}) => {
   return DP.pages.dashboardPage({ data, range, today: "2026-12-03", hrefOf: (q) => model.workOrderUrl("dashboard", q), width: 640, ...extra });
 };
 
-test("the dashboard shows the five headline cards, the trend, breakdowns, performance and the interaction numbers", () => {
+test("the dashboard shows the hero numbers, smooth-curve trend, type donut, four gradient cards, department timeline and type table", () => {
   const html = render(DASH);
   const text = visibleText(html);
-  for (const label of ["ใบเข้า", "จบงาน", "กำลังทำ", "รออนุมัติ", "งานด่วน"]) assert.ok(text.includes(label), label);
-  assert.match(html, /<li class="od-stat"><span class="od-stat-label">ใบเข้า<\/span><strong class="od-stat-value">6<\/strong>/);
-  assert.match(html, /<li class="od-stat"><span class="od-stat-label">กำลังทำ<\/span><strong class="od-stat-value">3<\/strong>/);
-  assert.match(html, /<li class="od-stat is-bad"><span class="od-stat-label">งานด่วน<\/span><strong class="od-stat-value">1<\/strong>/);
-  assert.ok(html.includes("<svg"), "the trend is an SVG");
-  assert.equal((html.match(/<polyline/g) ?? []).length, 3, "created, delivered, received");
-  assert.ok(text.includes("แนวโน้มใบสั่งงาน"));
+  assert.ok(html.includes('<div class="od-figure"><span class="od-figure-label">ใบเข้า</span><strong class="od-figure-value">6</strong>'));
+  assert.ok(html.includes('<div class="od-figure"><span class="od-figure-label">จบงาน</span><strong class="od-figure-value">2</strong>'));
+  assert.ok(text.includes("IT ส่งงาน 3 ใบ"));
+  // ตัวเลขย่อย 4 ช่อง: กำลังทำ 3 · รออนุมัติ 2 · งานด่วน 1 · ตรงเวลา 67% (2 ใบ)
+  for (const [label, value] of [["กำลังทำ", "3"], ["รออนุมัติ", "2"], ["งานด่วน", "1"]]) assert.ok(html.includes(`<strong class="od-sub-value">${value}</strong><span class="od-sub-label">${label}</span>`), label);
+  assert.ok(html.includes('<strong class="od-sub-value">67%</strong><span class="od-sub-label">ส่งงานตรงเวลา (2 ใบ)</span>'));
+  assert.ok(html.includes("od-hero") && html.includes("od-filter is-embedded"), "the range tabs live inside the hero card");
+  assert.ok(!html.includes('<section class="card od-filter"'), "no separate filter card");
+  assert.equal((html.match(/<path class="od-curve-line/g) ?? []).length, 2, "created and finished curves");
+  assert.equal((html.match(/<path class="od-area/g) ?? []).length, 2, "each curve has a gradient area under it");
+  assert.ok(html.includes("<polyline") === false && text.includes("ใบเข้า") && text.includes("จบงาน"));
+  assert.ok(html.includes("od-donut") && html.includes("แยกตามประเภทงาน"));
+  assert.equal((html.match(/class="od-seg od-p/g) ?? []).length, 2, "design 5 + misc 1 (zero types are skipped)");
+  assert.ok(text.includes("83%") && text.includes("17%"));
   assert.ok(text.includes("งานออกแบบ") && text.includes("เบ็ดเตล็ดอื่นๆ"));
-  assert.ok(html.includes("ออกแบบ &lt;b&gt;"), "department names are shown as escaped text");
-  assert.ok(!html.includes("ออกแบบ <b>"), "never raw HTML");
+  assert.equal((html.match(/class="od-gcard is-/g) ?? []).length, 4, "four gradient cards");
+  for (const tone of ["pink", "purple", "sky", "amber"]) assert.ok(html.includes(`od-gcard is-${tone}`), tone);
+  assert.ok(html.includes("od-mini"), "each gradient card has a tiny chart");
   // เวลาทำงานใช้ตัวจัดรูปแบบเดิม (1 วัน = 8 ชม.): 283 นาที = 0 วัน 4 ชม. 43 นาที · 100 นาที = 0 วัน 1 ชม. 40 นาที
   assert.ok(text.includes("0 วัน 4 ชม. 43 นาที"));
-  assert.ok(text.includes("0 วัน 1 ชม. 40 นาที"));
-  assert.ok(text.includes("67%"), "on time 2 of 3");
+  assert.ok(text.includes("มัธยฐาน 0 วัน 1 ชม. 40 นาที"));
+  assert.ok(text.includes("33% ของใบที่ส่งงาน"), "late 1 of 3");
   assert.ok(text.includes("รอบขอแก้ไขงาน") && text.includes("ถามผู้แจ้ง"));
-  assert.ok(html.includes("od-grid-2"));
+  assert.ok(html.includes("ออกแบบ &lt;b&gt;"), "department names are shown as escaped text");
+  assert.ok(!html.includes("ออกแบบ <b>"), "never raw HTML");
+  assert.ok(html.includes("od-timeline") && html.includes("od-stat-table") && html.includes("od-pill is-"));
+  assert.ok(text.includes("สถิติตามประเภทงาน") && text.includes("17%") && text.includes("20%"), "finish rate per type: design 1/5, misc 0/1");
+  assert.ok(text.includes("กำลังดำเนินการ 3"), "status pills");
+  assert.ok(html.includes("ดูตัวเลขของกราฟเป็นตาราง"), "the chart numbers are also available as a table");
+  assert.ok(html.includes("od-row-top") && html.includes("od-row-bottom") && html.includes("od-board"));
+  assert.doesNotMatch(html, /NaN|Infinity|undefined/);
+});
+
+test("many departments: the timeline shows the first eight and a table lists them all", () => {
+  const many = { ...DASH, by_department: Array.from({ length: 11 }, (_, i) => ({ department_id: `d${i}`, code: `C${i}`, name_th: `แผนก${i}`, count: 20 - i, finished: i })) };
+  const html = render(many);
+  assert.equal((html.match(/class="od-tl-item"/g) ?? []).length, 8);
+  assert.ok(visibleText(html).includes("แสดง 8 จาก 11 แผนก"));
+  assert.ok(html.includes("แผนก10 (C10)"), "the fallback table has every department");
 });
 
 test("an empty period shows empty-state text instead of blank charts and does not divide by zero", () => {
   const html = render(EMPTY);
   const text = visibleText(html);
   assert.ok(text.includes("ไม่มีข้อมูลในช่วงนี้"));
-  assert.ok(text.includes("ยังไม่มีใบที่ IT ส่งงานในช่วงนี้"));
-  assert.ok(text.includes("ไม่มีการขอแก้ไขงานหรือการถาม-ตอบในช่วงนี้"));
+  assert.ok(text.includes("ยังไม่มีใบที่ส่งงานในช่วงนี้"));
   assert.doesNotMatch(html, /NaN|Infinity|undefined/);
-  assert.ok(!html.includes("<polyline"));
+  assert.ok(!html.includes("<polyline") && !html.includes("od-curve-line") && !html.includes("od-seg "), "no chart, no donut");
+  assert.equal((html.match(/class="od-gcard is-/g) ?? []).length, 4, "the gradient cards still show zero/dash values");
+  assert.ok(html.includes('<strong class="od-sub-value">—</strong><span class="od-sub-label">ส่งงานตรงเวลา</span>'));
+});
+
+test("a long window with a single bucket and an all-same series still renders (no NaN paths)", () => {
+  const one = { ...DASH, series: [{ bucket_start: "2026-03-01", bucket_end: "2026-03-31", created: 3, delivered: 3, received: 3 }] };
+  const html = render(one);
+  assert.doesNotMatch(html, /NaN|Infinity|undefined/);
+  assert.ok(html.includes("od-curve-line"));
 });
 
 test("test-mode note and load error: the filter bar stays, the error has a retry button", () => {

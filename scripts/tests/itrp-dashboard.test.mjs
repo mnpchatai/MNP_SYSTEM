@@ -167,29 +167,35 @@ const render = (data, query = "range=month&at=2026-03-10", extra = {}) => {
   return DP.pages.dashboardPage({ data, range, today: "2026-12-03", hrefOf: (q) => model.repairUrl("dashboard", q), width: 640, ...extra });
 };
 
-test("the dashboard shows the five headline cards, the cost chart, trend, breakdowns, duration and the top-10 devices", () => {
+test("the dashboard shows the hero numbers, the cost curves, cause donut, four gradient cards, department timeline and the top-10 devices table", () => {
   const html = render(DASH);
   const text = visibleText(html);
-  assert.match(html, /<span class="od-stat-label">ครั้งซ่อม<\/span><strong class="od-stat-value">6<\/strong>/);
-  assert.match(html, /<span class="od-stat-label">ใบแจ้งซ่อม<\/span><strong class="od-stat-value">5<\/strong>/);
-  assert.match(html, /<span class="od-stat-label">ต้นทุนรวม<\/span><strong class="od-stat-value">฿6,450.75<\/strong>/);
-  assert.match(html, /<span class="od-stat-label">ค่าอะไหล่<\/span><strong class="od-stat-value">฿5,100.50<\/strong>/);
-  assert.match(html, /<span class="od-stat-label">ค่าบริการ<\/span><strong class="od-stat-value">฿600.00<\/strong>/);
-  assert.ok(text.includes("เฉลี่ย ฿1,075.13 ต่อครั้ง"));
-  assert.equal((html.match(/class="od-bar-seg/g) ?? []).length, 5, "stacked cost bars: only non-zero segments");
-  assert.ok(text.includes("ต้นทุนการซ่อม") && text.includes("ค่าอะไหล่") && text.includes("จากประวัติ"));
-  assert.equal((html.match(/<polyline/g) ?? []).length, 2);
-  for (const label of ["แยกตามประเภทคำขอ", "แยกตามสาเหตุ", "แยกตามวิธีซ่อม", "แยกตามแผนกผู้แจ้ง", "ระยะเวลาซ่อม", "เครื่องที่ซ่อมบ่อยที่สุด"]) assert.ok(text.includes(label), label);
+  assert.ok(html.includes('<span class="od-figure-label">ต้นทุนรวม</span><strong class="od-figure-value">฿6,450.75</strong>'));
+  assert.ok(html.includes('<span class="od-figure-label">ครั้งซ่อม</span><strong class="od-figure-value">6</strong>'));
+  assert.ok(text.includes("เฉลี่ย ฿1,075.13 ต่อครั้ง") && text.includes("จากใบ 3 · จากประวัติ 3"));
+  for (const [label, value] of [["ค่าอะไหล่", "฿5,100.50"], ["ค่าบริการ", "฿600.00"], ["ประวัติเดิม", "฿750.25"], ["เวลาซ่อมเฉลี่ย", "0 วัน 2 ชม. 40 นาที"]]) {
+    assert.ok(html.includes(`<strong class="od-sub-value">${value}</strong><span class="od-sub-label">${label}</span>`), label);
+  }
+  assert.ok(html.includes("od-hero") && html.includes("od-filter is-embedded"));
+  assert.equal((html.match(/<path class="od-curve-line/g) ?? []).length, 3, "parts + service + history (history cost exists)");
+  assert.ok(html.includes("จากประวัติ") && html.includes("ดูตัวเลขของกราฟเป็นตาราง"));
+  assert.equal((html.match(/class="od-gcard is-/g) ?? []).length, 4);
+  assert.ok(text.includes("ใบแจ้งซ่อม") && text.includes("ต้นทุนเฉลี่ยต่อครั้ง") && text.includes("฿1,075.13") && text.includes("ครั้งซ่อมจากใบ") && text.includes("ใบที่ยังไม่จบ"));
+  // โดนัทสาเหตุ: 3 หมวด ๆ ละ 1 ครั้ง = 33% ทั้งสาม
+  assert.equal((html.match(/class="od-seg od-p/g) ?? []).length, 3);
+  assert.equal((html.match(/<strong class="od-pct">33%/g) ?? []).length, 3);
+  for (const label of ["แยกตามสาเหตุ", "แยกตามแผนกผู้แจ้ง", "เครื่องที่ซ่อมบ่อยที่สุด", "แยกตามประเภทคำขอ", "แยกตามอุปกรณ์ที่แจ้ง", "แยกตามวิธีซ่อม"]) assert.ok(text.includes(label), label);
   assert.ok(text.includes("ซ่อม-แก้ไขภายใน") && text.includes("การใช้งาน") && text.includes("เปลี่ยนอะไหล่"));
   assert.ok(!text.includes("ติดตั้ง"), "kinds with zero count are not listed");
-  assert.ok(text.includes("0 วัน 2 ชม. 40 นาที"), "160 minutes, 8-hour days");
   assert.ok(text.includes("มีรายการประวัติ 2 รายการที่ไม่มีวันที่"), "undated history is reported separately");
   assert.ok(html.includes("ออกแบบ &lt;b&gt;") && !html.includes("ออกแบบ <b>"));
+  assert.ok(html.includes("od-timeline") && html.includes("od-stat-table") && html.includes("od-pill is-bad"), "5 repairs = red pill");
   // top devices: link filters the device and keeps the range
   assert.ok(html.includes('href="#/office?module=repair&amp;view=dashboard&amp;range=month&amp;at=2026-03-01&amp;device=DASH-PC1"'));
   assert.ok(text.includes("฿5,450.75") && text.includes("คอมพิวเตอร์ · เครื่องบัญชี · Dell"));
   assert.ok(html.includes('id="od-device-form"') && html.includes('list="od-device-list"'));
   assert.ok(!html.includes('id="od-device-clear"'));
+  assert.doesNotMatch(html, /NaN|Infinity|undefined/);
 });
 
 test("filtering one device shows the register info, lifetime numbers and the history button only when allowed; the top-10 list is hidden", () => {
@@ -201,6 +207,7 @@ test("filtering one device shows the register info, lifetime numbers and the his
   assert.ok(withButton.includes('id="od-device-history"') && withButton.includes("view=history&amp;code=DASH-PC1"));
   assert.ok(withButton.includes('id="od-device-clear"'), "a way back to all devices");
   assert.ok(!text.includes("เครื่องที่ซ่อมบ่อยที่สุด"));
+  assert.ok(withButton.includes("od-row-bottom is-single"), "the timeline takes the whole row");
   assert.ok(withButton.includes("device=DASH-PC1"), "range links keep the device filter");
   assert.ok(withButton.includes('value="DASH-PC1"'));
   const noHistory = render(DEVICE_DASH, "range=month", { deviceCode: "DASH-PC1", historyHref: null });
@@ -211,13 +218,15 @@ test("filtering one device shows the register info, lifetime numbers and the his
   assert.ok(!/รหัสผ่าน|password|secret/i.test(withButton.replace("ไม่แสดงรหัสผ่านหรือข้อมูลลับใด ๆ", "")), "no secret-looking fields");
 });
 
-test("an empty period shows empty-state text, no NaN, and no cost chart", () => {
+test("an empty period shows empty-state text, no NaN, and no curves or donut", () => {
   const html = render(EMPTY);
   const text = visibleText(html);
-  assert.ok(text.includes("ไม่มีค่าใช้จ่ายในช่วงนี้") && text.includes("ยังไม่มีใบแจ้งซ่อมที่ส่งงานในช่วงนี้") && text.includes("ไม่มีข้อมูลในช่วงนี้"));
+  assert.ok(text.includes("ไม่มีค่าใช้จ่ายในช่วงนี้") && text.includes("ไม่มีข้อมูลในช่วงนี้") && text.includes("ไม่มีครั้งซ่อมจากใบแจ้งซ่อมที่ระบุสาเหตุในช่วงนี้"));
   assert.doesNotMatch(html, /NaN|Infinity|undefined/);
-  assert.ok(!html.includes("od-bar-seg") && !html.includes("<polyline"));
+  assert.ok(!html.includes("od-curve-line") && !html.includes("od-seg "));
   assert.ok(!text.includes("ที่ไม่มีวันที่"), "no undated note when zero");
+  assert.ok(html.includes('<strong class="od-sub-value">—</strong><span class="od-sub-label">เวลาซ่อมเฉลี่ย</span>'));
+  assert.equal((html.match(/class="od-gcard is-/g) ?? []).length, 4);
 });
 
 test("test-mode note and load error: the filter bar and device box stay, the error has a retry button", () => {
