@@ -13,7 +13,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(174);
+select plan(175);
 
 -- ตัวช่วย: รหัสพนักงานของผู้รับแจ้งเตือนของใบ (เรียงตามรหัส) ที่หัวข้อตรงรูปแบบ
 create function pg_temp.who(p_order text, p_title_like text default '%') returns text language sql as $$
@@ -169,7 +169,8 @@ select set_config('request.jwt.claims', '{"sub":"4e800000-0000-0000-0000-0000000
 select lives_ok($$ select public.app_itwo_receive(current_setting('t.oa')::uuid) $$, 'the requester receives the work');
 reset role;
 select set_config('request.jwt.claims', '', true);
-select is(pg_temp.total(current_setting('t.oa')), 11, 'delivering again notified the requester once; receiving the work notifies nobody');
+select is(pg_temp.total(current_setting('t.oa')), 13, 'delivering again notified the requester once; receiving the work notifies only the two general managers (extra rows, see office_gm_notify_admin_view test)');
+select is(pg_temp.who(current_setting('t.oa'), '[จบงาน]%'), 'NT-APPR,NT-APPR2', 'the receipt told exactly the general managers and nobody else');
 
 -- 6. ไม่อนุมัติ: แจ้งผู้แจ้งพร้อมเหตุผลย่อ ---------------------------------------
 set local role authenticated;

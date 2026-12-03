@@ -480,9 +480,9 @@ select set_config('request.jwt.claims', '{"sub":"1d700000-0000-0000-0000-0000000
 select throws_ok($$ select public.app_itwo_get_detail(current_setting('t.o17')::uuid) $$, '42501', 'ไม่พบใบสั่งงานนี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'a manager of another department cannot open the request');
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"1d700000-0000-0000-0000-000000000010","role":"authenticated"}', true);
-select throws_ok($$ select public.app_itwo_get_detail(current_setting('t.o17')::uuid) $$, '42501', 'ไม่พบใบสั่งงานนี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'a system admin without IT rights cannot open the request');
+select is(public.app_itwo_get_detail(current_setting('t.o17')::uuid)->>'id', current_setting('t.o17'), 'a system admin can open any request read-only (since 03/12/2026, see office_gm_notify_admin_view test)');
 select throws_ok($$ select public.app_itwo_get_detail(gen_random_uuid()) $$, '42501', 'ไม่พบใบสั่งงานนี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'an unknown id gives the same answer (no existence leak)');
-select throws_ok($$ select count(*) from public.app_itwo_list_it() $$, '42501', 'เฉพาะทีม IT เท่านั้นที่ดูรายการงานทั้งหมดได้', 'a system admin without IT rights has no IT work list');
+select ok((select count(*) from public.app_itwo_list_it()) >= 1, 'a system admin without IT rights can read the whole IT work list (read-only)');
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"1d700000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 select throws_ok($$ select count(*) from public.app_itwo_list_it() $$, '42501', 'เฉพาะทีม IT เท่านั้นที่ดูรายการงานทั้งหมดได้', 'a requester has no IT work list');
