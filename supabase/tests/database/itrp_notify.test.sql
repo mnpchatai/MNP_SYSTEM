@@ -9,7 +9,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(106);
+select plan(107);
 
 create function pg_temp.sub(n integer) returns text language sql as $$
   select format('{"sub":"4e900000-0000-0000-0000-%s","role":"authenticated"}', lpad(n::text, 12, '0')) $$;
@@ -143,7 +143,8 @@ select set_config('request.jwt.claims', pg_temp.sub(1), true);
 select lives_ok($$ select public.app_itrp_receive(current_setting('t.oa')::uuid) $$, 'the requester confirms receipt');
 reset role;
 select set_config('request.jwt.claims', '', true);
-select is(pg_temp.total(current_setting('t.oa')), 13, 'the second delivery notified the requester again and the receipt notified nobody');
+select is(pg_temp.total(current_setting('t.oa')), 15, 'the second delivery notified the requester again and the receipt told only the two general managers');
+select is(pg_temp.who(current_setting('t.oa'), '[จบงาน]%'), 'NR-APPR,NR-APPR2', 'the receipt told exactly the general managers and nobody else');
 
 -- 4. ไม่อนุมัติ -------------------------------------------------------------
 set local role authenticated;

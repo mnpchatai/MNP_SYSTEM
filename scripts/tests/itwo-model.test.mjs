@@ -869,7 +869,7 @@ test("the module version is <major>.<two-digit minor> with a real release date (
 
 /* ---------- รุ่น 1.02 (20/11/2026) ---------- */
 test("v1.02/v1.04: the module version is 1.10 (the 1.02 statuses and labels are unchanged), 'received' is labelled 'จบงานแล้ว' with its own badge, and the event wording is unchanged", () => {
-  assert.equal(model.MODULE_VERSION, "1.16");
+  assert.equal(model.MODULE_VERSION, "1.17");
   assert.equal(model.statusLabel("received"), "จบงานแล้ว");
   assert.equal(model.myStatusLabel("received"), "จบงานแล้ว");
   assert.equal(model.statusBadgeClass("received"), "completed");
@@ -900,6 +900,12 @@ test("the IT head (is_it_viewer) sees the approvals and IT-work tabs read-only, 
   assert.equal(model.canSeeAllOrders({ is_dept_approver: true }), false);
   assert.equal(model.canApprove({ is_it_viewer: true }), true);
   assert.equal(model.canApprove({}), false);
+  // ผู้ดูแลระบบ (can_view_all จากฐานข้อมูล) เห็นแท็บ "งาน IT" แบบดูอย่างเดียว · ไม่ได้แท็บรออนุมัติ/ตั้งค่า · ฐานข้อมูลเก่าไม่มีคีย์ = เหมือนเดิม
+  assert.equal(model.canSeeAllOrders({ can_view_all: true }), true);
+  assert.equal(model.canSeeAllOrders({ can_view_all: false }), false);
+  assert.equal(model.canSeeAllOrders({ can_view_all: "true" }), false, "only a real true counts");
+  assert.deepEqual(keys({ can_view_all: true }), ["mine", "it"]);
+  assert.equal(model.canApprove({ can_view_all: true }), false, "viewing everything gives no approval tab");
 });
 
 test("staffRoleText names the IT head role, and the viewer flag is only offered when the database list carries it", () => {
