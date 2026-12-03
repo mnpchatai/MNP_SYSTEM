@@ -2542,3 +2542,68 @@ test("แผนผลิต: outside test mode no one opens any of it, not admin
   assert.match(html, /กำลังโหลดข้อมูลใบสั่งผลิต/);
   assert.doesNotMatch(html, /class="gantt-bar /);
 });
+
+// แผนผลิต เฟส 4 M3.1 (20270131010000): แจ้งเตือนของแผนผลิตที่ฝ่ายขายได้รับอยู่บนหน้าของฝ่ายขาย (ฝ่ายขายไม่ได้หน้าแผนผลิต)
+//   ชิปต่อใบ = เวลาที่แจ้งของแจ้งเตือนล่าสุด (ข้างวันเสร็จคาดการณ์ · ไม่มีค่าคาดการณ์ = ข้างกำหนดส่งคลัง) · กล่องพับบนงานของฉัน (โหมดทดสอบ) ลิงก์ไปหน้าใบ / รายการใบ
+test("SA pages (plan alerts, phase 4 M3.1): one chip per order with the newest alert time only, next to the estimate (or the due date without one), and the test-mode box on the work page", async () => {
+  const env = salesScene();
+  const t = (iso) => Date.parse(iso);
+  let feed = { test: true, alerts: [
+    { at: t("2026-12-03T02:10:00Z"), kind: "late", title: "ใบสั่งผลิต SA-T-3 จะเสร็จช้ากว่ากำหนดส่งคลัง", body: "คาดว่าเสร็จช้ากว่ากำหนดส่งคลัง (17/12/2569) 2 วัน", url: "/sa/order/SA-T-3" },
+    { at: t("2026-12-02T03:00:00Z"), kind: "late", title: "ใบสั่งผลิต SA-T-5 จะเสร็จช้ากว่ากำหนดส่งคลัง", body: "คาดว่าเสร็จช้า 1 วัน", url: "/sa/order/SA-T-5" },
+    { at: t("2026-12-02T01:30:00Z"), kind: "summary", title: "สรุปแผนผลิตเช้านี้: ใบเลยกำหนด 1 ใบ", body: "• ใบ SA-T-3 เลยกำหนดส่งคลัง 2 วัน", url: "/sa/orders" },
+    { at: t("2026-12-01T01:00:00Z"), kind: "on_time", title: "ใบสั่งผลิต SA-T-3 กลับมาทันกำหนดส่งคลัง", body: "แผนล่าสุดคาดว่าเสร็จทันกำหนดส่งคลัง", url: "/sa/order/SA-T-3" },
+    { at: t("2026-12-01T00:30:00Z"), kind: "late", title: "ใบสั่งผลิต A&B 1 <x> จะเสร็จช้ากว่ากำหนดส่งคลัง", body: "", url: "/sa/order/A&B 1" },
+    { at: t("2026-12-03T04:00:00Z"), kind: "queue", title: "มีการย้ายคิวงาน GR-1 (GR)", body: "", url: "/pp/gantt" },
+    { at: t("2026-12-03T04:00:00Z"), kind: "late", title: "แถวก่อน migration", body: "", url: null },
+  ] };
+  env.context.MNP_GANTT_DATA = { alerts: () => ({ status: "ready", data: feed }), needsAlerts: () => false, loadAlerts: async () => ({}) };
+  const chipOf = (html) => html.match(/<span class="gantt-alert-kind is-[a-z]+" title="[^"]*"><span class="gantt-dot" aria-hidden="true"><\/span>แจ้ง[\s\S]*?<\/span><\/span>/g) ?? [];
+  const rowOf = (html, id) => html.match(new RegExp(`<tr class="row-link"><td><a [^>]*>${id}</a>[\\s\\S]*?</tr>`))?.[0] ?? "";
+
+  // รายการใบ: SA-T-3 (มีวันคาดการณ์) = ชิปในช่องเสร็จคาดการณ์ ของแจ้งเตือนล่าสุด (เลยกำหนด 3 ธ.ค. 09:10 ไม่ใช่ ทันกำหนด) · SA-T-5 (ยกเลิกกลางทาง ไม่มีค่าคาดการณ์) = ข้างกำหนดส่งคลัง
+  const list = await env.open("FACTORY_SA", "tab=orders");
+  const t3 = rowOf(list, "SA-T-3");
+  assert.equal(chipOf(t3).length, 1, "one chip for the order");
+  assert.match(t3, /<td class="nowrap"><span[^>]*>\d{1,2} \S+ \d{4}<\/span>(<span class="sr-only">[^<]*<\/span>)? <span class="gantt-alert-kind is-late" title="เลยกำหนด: ใบสั่งผลิต SA-T-3 จะเสร็จช้ากว่ากำหนดส่งคลัง"><span class="gantt-dot" aria-hidden="true"><\/span>แจ้ง <time datetime="2026-12-03T02:10:00.000Z">3 ธ.ค. 09:10<\/time><span class="sr-only"> · เลยกำหนด: ใบสั่งผลิต SA-T-3 จะเสร็จช้ากว่ากำหนดส่งคลัง<\/span><\/span><\/td>/,
+    "the chip sits after the estimate and shows only when it was sent");
+  assert.doesNotMatch(chipOf(t3)[0], /2 วัน|ช้ากว่ากำหนดส่งคลัง \d/, "the days late are not repeated in the chip");
+  const t5 = rowOf(list, "SA-T-5");
+  assert.equal(chipOf(t5).length, 1);
+  assert.match(t5, /<td class="nowrap[^"]*">\d{1,2} \S+ \d{4} <span class="gantt-alert-kind is-late"[\s\S]*?<\/td><td class="nowrap">-<\/td>/, "no estimate: the chip goes next to the due date");
+  for (const id of ["SA-T-1", "SA-T-2", "SA-T-4"]) assert.equal(chipOf(rowOf(list, id)).length, 0, `${id} has no alert, no chip`);
+  assert.doesNotMatch(list, /ย้ายคิวงาน|แถวก่อน migration/, "alerts that do not link to an SA order are not chips");
+
+  // หน้าใบ: ชิปในแถววันเสร็จคาดการณ์ · ใบที่ไม่มีค่าคาดการณ์ = แถวกำหนดส่งคลัง
+  const order3 = await env.open("FACTORY_SA", "order=SA-T-3");
+  assert.equal(chipOf(order3).length, 1);
+  assert.match(order3, /<dt>วันเสร็จคาดการณ์<\/dt><dd>[^]*?<span class="gantt-alert-kind is-late"[^>]*>[^]*?3 ธ.ค. 09:10[^]*?<\/dd>/);
+  assert.doesNotMatch(order3.slice(order3.indexOf("<dt>กำหนดส่งคลัง (WH)</dt>"), order3.indexOf("<dt>วันเสร็จคาดการณ์</dt>")), /gantt-alert-kind/);
+  const order5 = await env.open("FACTORY_SA", "order=SA-T-5");
+  assert.match(order5, /<dt>กำหนดส่งคลัง \(WH\)<\/dt><dd><span[^>]*>[^<]+<\/span> <span class="gantt-alert-kind is-late"[^>]*>/);
+  assert.equal(chipOf(await env.open("FACTORY_SA", "order=SA-T-4")).length, 0);
+
+  // งานของฉัน: กล่องพับของโหมดทดสอบ = แจ้งเตือนที่ลิงก์ไปหน้าฝ่ายขาย (5 รายการ) · หัวข้อเป็นลิงก์ · escape
+  const work = await env.open("FACTORY_SA");
+  assert.match(work, /<details class="gantt-alerts" data-sa-alerts><summary title="[^"]+">การแจ้งเตือนแผนผลิต \(โหมดทดสอบ\) <span class="gantt-count">5<\/span><\/summary>/);
+  assert.ok(work.includes('<strong><a href="#/sa?order=SA-T-3">ใบสั่งผลิต SA-T-3 จะเสร็จช้ากว่ากำหนดส่งคลัง</a></strong>'), "an order alert opens the SA order page");
+  assert.ok(work.includes('<strong><a href="#/sa?tab=orders">สรุปแผนผลิตเช้านี้: ใบเลยกำหนด 1 ใบ</a></strong>'), "the summary opens the SA order list");
+  assert.ok(work.includes('<a href="#/sa?order=A%26B+1">ใบสั่งผลิต A&amp;B 1 &lt;x&gt; จะเสร็จช้ากว่ากำหนดส่งคลัง</a>'), "the order number is encoded in the link and the title escaped");
+  assert.doesNotMatch(work, /ย้ายคิวงาน|แถวก่อน migration/, "alerts that do not link to the SA pages stay on the plan page");
+  assert.ok(work.indexOf("data-sa-alerts") < work.indexOf("ใบร่างที่ยังไม่ส่งให้ฝ่ายวางแผน"), "the box sits above the work cards");
+  // จำค่าเปิด / ปิดข้ามการวาดใหม่ (ผูกที่ bindPage)
+  const box = { open: true, handlers: {}, addEventListener(type, handler) { this.handlers[type] = handler; } };
+  env.fakes["[data-sa-alerts]"] = [box];
+  await env.open("FACTORY_SA");
+  assert.equal(typeof box.handlers.toggle, "function", "the box is bound");
+  box.handlers.toggle();
+  assert.match(await env.open("FACTORY_SA"), /<details class="gantt-alerts" data-sa-alerts open>/, "an opened box stays open after a repaint");
+
+  // โหมดจริง (รายการว่าง แจ้งเตือนจริงอยู่ในกระดิ่ง) / ไม่มีรายการ: ไม่มีกล่องและชิป
+  feed = { test: false, alerts: [] };
+  const real = await env.open("FACTORY_SA");
+  assert.doesNotMatch(real, /data-sa-alerts|gantt-alert-kind/);
+  assert.doesNotMatch(await env.open("FACTORY_SA", "tab=orders"), /gantt-alert-kind/);
+  feed = { test: true, alerts: [] };
+  assert.doesNotMatch(await env.open("FACTORY_SA"), /data-sa-alerts/);
+});

@@ -41,6 +41,9 @@
 //     วัตถุดิบไม่พอส่งเฉพาะแหล่งที่คำนวณได้ในการวาดนี้ (มุมมองตามแผนก / ตามใบ ไม่ลองจัดแผน) · ไม่ส่งแผนที่ลองจัด
 //   โหมดทดสอบ: กล่องพับ "การแจ้งเตือนแผนผลิต (โหมดทดสอบ)" ใต้แถบเครื่องมือ = สิ่งที่บัญชีทดสอบนี้จะได้รับ (app_gantt_alerts · ไม่มีรายการ = ไม่แสดง)
 //     โหมดจริงแจ้งเตือนอยู่ในกระดิ่งของระบบ (ลิงก์ /pp/gantt → #/pp?p=gantt) จึงไม่มีกล่องนี้ · ฐานข้อมูลยังไม่มี RPC = ไม่ส่ง ไม่มีกล่อง
+// เฟส 4 M3.1 (กติกาเจ้าของ 2026-12-03 · 20270131010000_gantt_phase4_m3_1_sa_links.sql): ฝ่ายขายเห็นแจ้งเตือนบนหน้าของฝ่ายขาย (ไม่ได้หน้าแผนผลิต)
+//   ลิงก์ต่อผู้รับจากฐานข้อมูล (url): ฝ่ายขาย '/sa/order/<เลขใบ>' → #/sa?order= · '/sa/orders' → #/sa?tab=orders · คนอื่น '/pp/gantt'
+//   orderAlerts() / alertChipHtml / alertsBoxHtml = ชิปต่อใบและกล่องรายการที่ modules/sa-pages.js ใช้ (สีและป้ายเดียวกับกล่องของหน้านี้)
 // โหลดหลัง modules/production-schedule.js (ใช้ตอนวาด)
 (function (root) {
   const isNode = typeof module !== "undefined" && module.exports;
@@ -1445,12 +1448,49 @@
   function alertsPanelHtml(data) {
     const alerts = arrayOf(data?.alerts).filter((alert) => alert && alert.title);
     if (data?.test !== true || !alerts.length) return "";
+    return alertsBoxHtml(alerts, { open: alertsOpen });
+  }
+  // กล่องพับของรายการ (ใช้ร่วมกับหน้าฝ่ายขาย) · hook = แอตทริบิวต์ที่ผู้ผูกใช้หา (ค่าคงที่ในโค้ด ไม่ใช่ข้อมูล) · hrefOf(alert) = ลิงก์ของหัวข้อ (null = ไม่มีลิงก์)
+  function alertsBoxHtml(alerts, { open = false, hook = "data-gantt-alerts", hrefOf = null } = {}) {
     const items = alerts.map((alert) => {
       const when = Number.isFinite(alert.at) ? `<time class="gantt-alert-at" datetime="${esc(new Date(alert.at).toISOString())}">${esc(fmtDateTime(alert.at))}</time>` : "";
       const body = alert.body && alert.body !== alert.title ? `<span>${esc(alert.body)}</span>` : "";
-      return `<li class="gantt-alert"><span class="gantt-alert-kind is-${esc(ALERT_TONE[alert.kind] ?? "todo")}"><span class="gantt-dot" aria-hidden="true"></span>${esc(ALERT_LABEL[alert.kind] ?? "แจ้งเตือน")}</span><div class="gantt-alert-text"><strong>${esc(alert.title)}</strong>${body}</div>${when}</li>`;
+      const href = typeof hrefOf === "function" ? hrefOf(alert) : null;
+      const title = href ? `<a href="${esc(href)}">${esc(alert.title)}</a>` : esc(alert.title);
+      return `<li class="gantt-alert"><span class="gantt-alert-kind is-${esc(ALERT_TONE[alert.kind] ?? "todo")}"><span class="gantt-dot" aria-hidden="true"></span>${esc(ALERT_LABEL[alert.kind] ?? "แจ้งเตือน")}</span><div class="gantt-alert-text"><strong>${title}</strong>${body}</div>${when}</li>`;
     }).join("");
-    return `<details class="gantt-alerts" data-gantt-alerts${alertsOpen ? " open" : ""}><summary title="${esc(ALERTS_HELP)}">การแจ้งเตือนแผนผลิต (โหมดทดสอบ) <span class="gantt-count">${esc(alerts.length)}</span></summary><ol class="gantt-alerts-list">${items}</ol></details>`;
+    return `<details class="gantt-alerts" ${hook}${open ? " open" : ""}><summary title="${esc(ALERTS_HELP)}">การแจ้งเตือนแผนผลิต (โหมดทดสอบ) <span class="gantt-count">${esc(alerts.length)}</span></summary><ol class="gantt-alerts-list">${items}</ol></details>`;
+  }
+
+  // ---------- เฟส 4 M3.1: แจ้งเตือนของแผนผลิตบนหน้าฝ่ายขาย (modules/sa-pages.js · 20270131010000) ----------
+  // ฝ่ายขายเปิดหน้าแผนผลิตไม่ได้: ฐานข้อมูลตั้งลิงก์ (url) ต่อผู้รับ · ฝ่ายขาย = '/sa/order/<เลขใบ>' (ใบเลยกำหนด / กลับมาทันกำหนด) หรือ '/sa/orders' (สรุป 08:30) · คนอื่น = '/pp/gantt'
+  //   โหมดจริง: app_gantt_alerts คืน [] (แจ้งเตือนจริงอยู่ในกระดิ่ง ลิงก์เดียวกัน) จึงไม่มีชิปและกล่อง · ฐานเก่าไม่มี url = ไม่มีชิป
+  const SA_ORDER_PATH = "/sa/order/";
+  const SA_ORDERS_PATH = "/sa/orders";
+  const alertOrderOf = (url) => (typeof url === "string" && url.startsWith(SA_ORDER_PATH) && url.length > SA_ORDER_PATH.length ? url.slice(SA_ORDER_PATH.length) : null);
+  const isSaAlert = (alert) => Boolean(alertOrderOf(alert?.url)) || alert?.url === SA_ORDERS_PATH;
+  // { test, alerts: รายการที่ลิงก์ไปหน้าฝ่ายขาย (ใหม่สุดก่อนตามที่ฐานข้อมูลส่ง), byOrder: Map(เลขใบ → แจ้งเตือนล่าสุดของใบนั้น) } · ไม่ใช่โหมดทดสอบ = ว่าง
+  function orderAlertsOf(data) {
+    const test = data?.test === true;
+    const alerts = test ? arrayOf(data?.alerts).filter((alert) => alert && alert.title && isSaAlert(alert)) : [];
+    const atOf = (alert) => (Number.isFinite(alert.at) ? alert.at : -Infinity);
+    const byOrder = new Map();
+    for (const alert of alerts) {
+      const pi = alertOrderOf(alert.url);
+      if (pi && (!byOrder.has(pi) || atOf(alert) > atOf(byOrder.get(pi)))) byOrder.set(pi, alert);
+    }
+    return { test, alerts, byOrder };
+  }
+  // รายการของผู้ใช้ตอนนี้ (โหลดครั้งแรกแล้ววาดหน้าที่เปิดอยู่ใหม่ · ตัวโหลดเดียวกับหน้าแผนผลิต) · ไม่มีไฟล์ / ฐานเก่า = ว่าง
+  function orderAlerts() {
+    try { return orderAlertsOf(alertsInputs(routeKeyNow())); } catch { return orderAlertsOf(null); }
+  }
+  // ชิปต่อใบ: แสดงแค่เวลาที่แจ้ง (วันคาดการณ์ / กำหนดส่งที่อยู่ข้าง ๆ บอกว่าช้าแล้ว ไม่บอกซ้ำ) · สีตามชนิด · ชนิดและหัวข้ออยู่ใน title และข้อความสำหรับโปรแกรมอ่านหน้าจอ
+  function alertChipHtml(alert) {
+    if (!alert?.title) return "";
+    const full = `${ALERT_LABEL[alert.kind] ?? "แจ้งเตือน"}: ${alert.title}`;
+    const when = Number.isFinite(alert.at) ? ` <time datetime="${esc(new Date(alert.at).toISOString())}">${esc(`${fmtShort(alert.at)} ${fmtTime(alert.at)}`)}</time>` : "";
+    return `<span class="gantt-alert-kind is-${esc(ALERT_TONE[alert.kind] ?? "todo")}" title="${esc(full)}"><span class="gantt-dot" aria-hidden="true"></span>แจ้ง${when}<span class="sr-only"> · ${esc(full)}</span></span>`;
   }
 
   // ---------- เฟส 4 M1: วันเสร็จคาดการณ์ของใบ (หน้าฝ่ายขาย) ----------
@@ -2534,6 +2574,7 @@
     TRIAL_MAX, TRIAL_PROBLEM_TEXT, trialOrderItems, trialText, trialPanelModel, trialPanelHtml, ghostLookup, trialKey, trialSession, baselineLine,
     exportItems, reportCsv, exportMenuHtml, baselineRights, baselineAsk, baselineConfirmHtml, bindTools,
     ALERT_WEEKS, ALERT_LABEL, ALERTS_HELP, alertSyncState, alertsPanelHtml,
+    SA_ORDER_PATH, SA_ORDERS_PATH, alertOrderOf, alertsBoxHtml, orderAlertsOf, orderAlerts, alertChipHtml,
   };
   if (isNode) { module.exports = api; return; }
   root.MNP_GANTT_PAGES = Object.freeze(api);

@@ -1218,6 +1218,10 @@ test("gantt phase 4 M3: alert sync follows the contract (recipients, no repeat, 
     assert.equal(first.alerts[0].title, `ใบสั่งผลิต ${order.id} จะเสร็จช้ากว่ากำหนดส่งคลัง`);
     assert.match(first.alerts[0].body, /2 วัน · แผนกที่ทำให้ช้า: GR$/);
     for (const persona of ["persona-sa", "persona-sah", "persona-grh"]) assert.equal((await feedOf(persona)).length, 1, persona);
+    // M3.1: ลิงก์ต่อผู้รับ · ฝ่ายขาย = หน้าใบของฝ่ายขาย · ฝ่ายวางแผน / หัวหน้าแผนก = หน้าแผนผลิต
+    assert.equal(first.alerts[0].url, "/pp/gantt");
+    for (const persona of ["persona-sa", "persona-sah"]) assert.equal((await feedOf(persona))[0].url, `/sa/order/${order.id}`, persona);
+    assert.equal((await feedOf("persona-grh"))[0].url, "/pp/gantt");
     for (const persona of ["persona-gr", "persona-pkh", "persona-fm"]) assert.equal((await feedOf(persona)).length, 0, `${persona} only gets the morning summary or nothing`);
     // ยังเลยอยู่ = ไม่แจ้งซ้ำ · ชนิดที่ไม่ส่งมาไม่ถูกแตะ
     assert.deepEqual(await sync({ late: [{ order: order.id, daysLate: 3, depts: ["GR"] }] }).then((out) => [out.notified, out.resolved]), [0, 0]);
@@ -1227,6 +1231,7 @@ test("gantt phase 4 M3: alert sync follows the contract (recipients, no repeat, 
     assert.equal(back.resolved, 1);
     assert.equal(back.alerts[0].kind, "on_time");
     assert.equal((await feedOf("persona-grh"))[0].title, `ใบสั่งผลิต ${order.id} กลับมาทันกำหนดส่งคลัง`);
+    assert.equal((await feedOf("persona-sa"))[0].url, `/sa/order/${order.id}`, "back on time keeps the SA order link");
     // เลยอีกภายใน 12 ชม. = เก็บสถานะเงียบ ๆ · หลัง 12 ชม. แจ้งได้อีก
     clock += HOUR;
     assert.equal((await sync({ late: [{ order: order.id, daysLate: 1 }] })).notified, 0);
@@ -1287,6 +1292,7 @@ test("gantt phase 4 M3: alert sync follows the contract (recipients, no repeat, 
     const headFeed = await feedOf("persona-grh");
     assert.equal(headFeed.length, headBefore + 1);
     assert.equal(headFeed[0].kind, "queue");
+    assert.equal(headFeed[0].url, "/pp/gantt", "queue moves open the plan page");
     assert.equal(headFeed[0].title, `มีการย้ายคิวงาน ${q2[q2.length - 1]} (GR)`);
     assert.match(headFeed[0].body, / · เหตุผล: ฝ่ายวางแผนสลับคิว$/);
 
@@ -1296,6 +1302,45 @@ test("gantt phase 4 M3: alert sync follows the contract (recipients, no repeat, 
     assert.equal(sa.test, true);
     assert.ok(sa.alerts.length >= 1 && sa.alerts.every((row) => ["late", "on_time"].includes(row.kind)), "sales only hears about late orders");
     assert.equal(await sync({ late: [] }), "BOM_FORBIDDEN");
+  } finally {
+    for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
+  }
+});
+
+test("gantt phase 4 M3.1: with ?ganttdemo=1 sales sees a late-order alert and a morning summary before anyone opens the plan, linked to the SA pages; once a state exists nothing is seeded", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const keys = ["MNP_BOM_RULES", "MNP_BOM_ACTIONS", "MNP_BOM_SEED", "MNP_RUBBERFLOW_RULES", "MNP_RUBBERFLOW_ACTIONS", "MNP_RUBBERFLOW_SEED", "MNP_COST_RULES"];
+  const saved = Object.fromEntries(keys.map((key) => [key, globalThis[key]]));
+  try {
+    globalThis.MNP_BOM_RULES = require("../../modules/bom-rules.js");
+    globalThis.MNP_RUBBERFLOW_RULES = require("../../modules/rubberflow-rules.js");
+    globalThis.MNP_BOM_ACTIONS = require("../../modules/bom-actions.js");
+    globalThis.MNP_BOM_SEED = require("../../modules/bom-seed.js");
+    globalThis.MNP_RUBBERFLOW_ACTIONS = require("../../modules/rubberflow-actions.js");
+    globalThis.MNP_RUBBERFLOW_SEED = require("../../modules/rubberflow-seed.js");
+    globalThis.MNP_COST_RULES = require("../../modules/cost-rules.js");
+    const { client: sb } = createMockSupabase({ sandbox: true, ganttDemo: true, as: "persona-sa", now: () => NOW });
+    const rpc = async (name, args = {}) => sb.rpc(name, args);
+    const as = async (persona) => assert.equal((await rpc("app_sandbox_enter", { p_persona_id: persona })).error, null);
+    const sa = (await rpc("app_gantt_alerts")).data;
+    assert.equal(sa.test, true);
+    assert.deepEqual(sa.alerts.map((row) => [row.kind, row.url]), [["summary", "/sa/orders"], ["late", "/sa/order/DEMO-SA-03"]], "newest first: the summary, then the late alert");
+    assert.equal(sa.alerts[1].title, "ใบสั่งผลิต DEMO-SA-03 จะเสร็จช้ากว่ากำหนดส่งคลัง");
+    assert.equal(sa.alerts[0].title, "สรุปแผนผลิตเช้านี้: ใบเลยกำหนด 1 ใบ");
+    assert.ok(Date.parse(sa.alerts[1].at) < Date.parse(sa.alerts[0].at) && Date.parse(sa.alerts[0].at) <= NOW, "the late alert came before the latest 08:30 summary");
+    assert.equal((await rpc("app_gantt_alerts")).data.alerts.length, 2, "seeded once");
+    await as("persona-sah");
+    assert.deepEqual((await rpc("app_gantt_alerts")).data.alerts.map((row) => row.url), ["/sa/orders", "/sa/order/DEMO-SA-03"], "the SA head too");
+    await as("persona-pp");
+    assert.deepEqual((await rpc("app_gantt_alerts")).data.alerts.map((row) => [row.kind, row.url]), [["late", "/pp/gantt"]], "PP got the late alert with the plan link, no SA summary");
+    // แผนผลิตเปิดแล้วใบยังเลยกำหนด = ปรับสถานะเงียบ ๆ (ไม่แจ้งซ้ำ)
+    const again = await rpc("app_gantt_alerts_sync", { p_state: { late: [{ order: "DEMO-SA-03", daysLate: 3 }] } });
+    assert.equal(again.data.notified, 0, "the seeded state counts as already notified");
+    // ไม่มี ?ganttdemo=1 หรือมีสถานะแล้ว = ไม่ใส่ตัวอย่าง
+    const plain = createMockSupabase({ sandbox: true, bomDemo: true, as: "persona-sa", now: () => NOW }).client;
+    const none = (await plain.rpc("app_gantt_alerts", {})).data;
+    assert.deepEqual(none.alerts, [], "no demo alerts without ?ganttdemo=1");
   } finally {
     for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
   }

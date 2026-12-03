@@ -5081,6 +5081,9 @@ function notificationHref(item) {
   if (item.action_url?.startsWith("/office/access/")) return `#/office?module=access-request&view=order&id=${encodeURIComponent(item.action_url.slice("/office/access/".length))}`;
   // แจ้งเตือนแผนผลิต (ใบเลยกำหนด วัตถุดิบไม่พอ เครื่องเกินกำลัง ย้ายคิว/งานด่วน สรุปเช้า) เปิดหน้าแผนผลิตของ PP · notify-email linkFor และ notify-push pushUrlFor ต้องตรงกัน
   if (item.action_url === "/pp/gantt") return "#/pp?p=gantt";
+  // แจ้งเตือนแผนผลิตของฝ่ายขาย (ฝ่ายขายเปิดแผนผลิตไม่ได้): ใบเลยกำหนด / กลับมาทัน = หน้าใบของฝ่ายขาย · สรุปเช้า = รายการใบของฝ่ายขาย · notify-email linkFor และ notify-push pushUrlFor ต้องตรงกัน
+  if (item.action_url?.startsWith("/sa/order/") && item.action_url.length > "/sa/order/".length) return `#/sa?order=${encodeURIComponent(item.action_url.slice("/sa/order/".length))}`;
+  if (item.action_url === "/sa/orders") return "#/sa?tab=orders";
   // อีเมลสรุปงานค้าง (kind reminder/escalation): มีงานเดียวพาไปที่งานนั้นเลย (เฉพาะ reminder ซึ่งผู้รับคือผู้ถือลูก
   // และเปิดงานได้แน่นอน — สำเนาถึงหัวหน้าอาจไม่มีสิทธิ์อ่านเอกสาร) ถ้าหลายงานพาไปหน้าหลักที่มีการ์ด "งานที่ต้องจัดการ"
   if (item.action_url === "/") {
