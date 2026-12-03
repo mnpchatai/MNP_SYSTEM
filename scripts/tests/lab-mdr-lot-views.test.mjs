@@ -14,7 +14,7 @@ const count = (text, pattern) => (text.match(pattern) ?? []).length;
 const visibleText = (html) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 const curve = Array.from({ length: 301 }, (_, second) => Math.min(8, 2 + second * 0.05));
 const base = { test_date: "2026-11-10", temperature_c: 155, set_minutes: 5, ml: 2, mh: 8, ts2_s: 40, t90_s: 160 };
-// หนึ่งครั้งมีล็อตครบ (ID ในรายงาน 123 ต่างจากเครื่อง 112) · หนึ่งครั้งมีวันผลิตแต่ ID ในรายงานไม่ใช่ 3 หลัก · หนึ่งครั้งยังไม่ระบุล็อต
+// หนึ่งครั้งมีล็อตครบ (ID ในรายงาน 123 ต่างจากเครื่อง 112) · หนึ่งครั้งมีวันผลิตแต่ ID ในรายงานไม่ใช่ 3 หลัก · หนึ่งครั้งยังไม่มีล็อต
 const rows = [
   { ...base, id: 1, machine_id: "112", test_time: "08:23", production_date: "2026-11-05", lot_mill: 1, lot_strand: 2, lot_specimen: 3, lot_report_id: "123" },
   { ...base, id: 2, machine_id: "113", test_time: "08:40", production_date: "2026-11-05", lot_mill: null, lot_strand: null, lot_specimen: null, lot_report_id: "A1B" },
@@ -33,9 +33,10 @@ test("results table: the first column is headed ล็อต (Batch lot) and sho
   assert.match(lot, /<small class="lab-mdr-lotsub">ชิ้นที่ 3<\/small>/);
   assert.match(date, /<small class="lab-mdr-lotsub">ID 113<\/small>/, "the report ID is not three digits: the production date and the machine ID");
   assert.match(date, /title="051126-T0001 · ID 113"/);
-  assert.doesNotMatch(date, /ยังไม่ระบุล็อต/);
-  assert.match(none, /<small class="lab-mdr-nolot">ยังไม่ระบุล็อต<\/small>/, "no lot yet: marked in the table");
-  assert.equal(count(html, /ยังไม่ระบุล็อต/g), 1, "once per row without a lot, and only there");
+  assert.doesNotMatch(date, /ยังไม่มีไฟล์รายงาน/);
+  assert.match(none, /<small class="lab-mdr-nolot" title="[^"]*ไฟล์รายงานทดสอบ[^"]*">ยังไม่มีไฟล์รายงาน<\/small>/, "no lot yet: the row says why (no report file has this test)");
+  assert.equal(count(html, />ยังไม่มีไฟล์รายงาน</g), 1, "once per row without a lot, and only there");
+  assert.doesNotMatch(html, /ยังไม่ระบุล็อต/, "the old wording gave no reason");
   assert.doesNotMatch(none, /lab-mdr-lotsub/);
   assert.doesNotMatch(html, /11<b>/, "the machine ID is escaped");
   assert.match(lot, /class="sticky lab-mdr-lotcell"/, "the first column stays a sticky row header");
@@ -58,7 +59,7 @@ test("a feed without the lot keys (migration not applied) shows the ID as before
   const old = model.normalizeTests([{ ...base, id: 9, machine_id: "112", test_time: "08:23" }], "T0001");
   const html = views.resultsTable("F2", model.groupByDate(old), []);
   assert.match(html, /<span class="lab-mdr-lotmain" title="ID 112">ID 112<\/span>/);
-  assert.equal(count(html, /ยังไม่ระบุล็อต/g), 1);
+  assert.equal(count(html, />ยังไม่มีไฟล์รายงาน</g), 1);
 });
 
 test("torque chart buttons carry the same label; the picked-line tooltip, the phone strip and the t90 tooltip use it for F1 and F2", () => {
