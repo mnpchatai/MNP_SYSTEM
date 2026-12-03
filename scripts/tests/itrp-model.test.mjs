@@ -100,7 +100,7 @@ test("status labels, badge classes and the requester's own wording", () => {
 });
 
 test("the module version is 2.02 and no text of this module says 'ใบสั่งงาน'", () => {
-  assert.equal(model.MODULE_VERSION, "2.10");
+  assert.equal(model.MODULE_VERSION, "2.11");
   assert.match(model.VERSION_DATE, /^\d{4}-\d{2}-\d{2}$/);
   for (const file of ["modules/itrp-model.js", "modules/itrp-pages.js", "modules/module-itrp.js"]) {
     // คอมเมนต์อ้างถึงใบสั่งงาน IT (โมดูลต้นแบบ) ได้ และหน้าตั้งค่ามีข้อความ 1 บรรทัดบอกว่าทีม IT แก้ที่ใบสั่งงาน IT · นอกนั้นข้อความที่ผู้ใช้เห็นต้องเป็น "ใบแจ้งซ่อม"
@@ -1007,6 +1007,14 @@ test("the IT head (is_it_viewer) sees the approvals and IT-work tabs read-only, 
   assert.equal(model.canSeeAllOrders({ is_dept_approver: true }), false);
   assert.equal(model.canApprove({ is_it_viewer: true }), true);
   assert.equal(model.canApprove({}), false);
+  // ผู้ดูแลระบบ (can_view_all จากฐานข้อมูล) เห็นแท็บ "งาน IT" แบบดูอย่างเดียว · ไม่ได้แท็บรออนุมัติ/ตั้งค่า · ฐานข้อมูลเก่าไม่มีคีย์ = เหมือนเดิม
+  assert.equal(model.canSeeAllOrders({ can_view_all: true }), true);
+  assert.equal(model.canSeeAllOrders({ can_view_all: false }), false);
+  assert.equal(model.canSeeAllOrders({ can_view_all: "true" }), false, "only a real true counts");
+  assert.deepEqual(keys({ can_view_all: true }), ["mine", "it"]);
+  assert.equal(model.canApprove({ can_view_all: true }), false, "viewing everything gives no approval tab");
+  assert.equal(model.canViewHistory({ can_view_all: true }), false, "an admin outside the IT team does not get the repair history tab");
+  assert.equal(model.canViewHistory({ is_it_viewer: true }), true);
 });
 
 test("staffRoleText names the IT head role, and the viewer flag is only offered when the database list carries it", () => {
