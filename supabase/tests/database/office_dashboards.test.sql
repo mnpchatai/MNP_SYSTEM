@@ -269,14 +269,14 @@ select is(((pg_temp.dash_w(date '2026-03-01', date '2026-03-31', 'month')->'by_d
 select is(((pg_temp.dash_w(date '2026-03-01', date '2026-03-31', 'month')->'by_department'->1) - 'department_id' - 'name_th'), '{"code": "ZDB", "count": 1, "finished": 0}'::jsonb, 'itwo: ZDB has one order');
 
 -- ผลงาน
-select is(pg_temp.dash_w(date '2026-03-01', date '2026-03-31', 'month')->'performance', '{"late": 1, "on_time": 2, "delivered": 3, "avg_work_minutes": 283, "with_work_minutes": 3, "median_work_minutes": 100}'::jsonb,
+select is(pg_temp.dash_w(date '2026-03-01', date '2026-03-31', 'month')->'performance', '{"late": 1, "extended": 0, "on_time": 2, "delivered": 3, "avg_work_minutes": 283, "with_work_minutes": 3, "median_work_minutes": 100}'::jsonb,
   'itwo: performance = 3 delivered; work minutes 100 (60 + the rework round 20 + 20 with the question deducted), 660, 90 → avg 283, median 100; on time 2 (w1, w5), late 1 (w2)');
 select is(pg_temp.dash_w(date '2026-03-03', date '2026-03-03', 'day')->'performance'->>'delivered', '0', 'itwo: a second hand-in of w1 on 3 March is not a new delivery (only the first hand-in counts)');
 select is(pg_temp.dash_w(date '2026-03-02', date '2026-03-02', 'day')->'performance'->>'delivered', '2', 'itwo: on 2 March the first hand-ins of w1 and w5');
 select is(pg_temp.dash_w(date '2026-03-01', date '2026-03-31', 'month')->'rework', '{"orders": 1, "rounds": 1}'::jsonb, 'itwo: one rework round on one order');
 select is(pg_temp.dash_w(date '2026-03-01', date '2026-03-31', 'month')->'questions', '{"asked": 1, "orders": 1, "answered": 1}'::jsonb, 'itwo: one question and one answer');
 select is(pg_temp.dash_w(date '2026-03-04', date '2026-03-31', 'month')->'rework', '{"orders": 0, "rounds": 0}'::jsonb, 'itwo: the rework on 3 March is outside a range that starts on 4 March');
-select is(pg_temp.dash_w(date '2026-03-01', date '2026-03-01', 'day')->'performance', '{"late": 0, "on_time": 0, "delivered": 0, "avg_work_minutes": null, "with_work_minutes": 0, "median_work_minutes": null}'::jsonb, 'itwo: an empty range gives zeros and null averages');
+select is(pg_temp.dash_w(date '2026-03-01', date '2026-03-01', 'day')->'performance', '{"late": 0, "extended": 0, "on_time": 0, "delivered": 0, "avg_work_minutes": null, "with_work_minutes": 0, "median_work_minutes": null}'::jsonb, 'itwo: an empty range gives zeros and null averages');
 
 -- ชุดเวลา
 select is(jsonb_array_length(pg_temp.dash_w(date '2026-03-01', date '2026-03-31', 'month')->'series'), 1, 'itwo: month bucket gives one point for March');

@@ -140,7 +140,7 @@ select throws_ok($$ select * from public.app_itwo_request_rework(current_setting
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"2d700000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 select throws_ok($$ select * from public.app_itwo_request_rework(current_setting('t.o2')::uuid, 'ยังไม่ปิด', ((now() at time zone 'Asia/Bangkok')::date + 5)) $$, '23514', 'ขอแก้ไขงานได้เมื่อ IT ปิดงานแล้วเท่านั้น', 'a rework cannot be requested while the request is in progress');
-select is(public.app_itwo_get_detail(current_setting('t.o2')::uuid)->'allowed_actions', '["cancel"]'::jsonb, 'before IT has ever closed it, an in-progress request can still be cancelled by the requester');
+select is(public.app_itwo_get_detail(current_setting('t.o2')::uuid)->'allowed_actions', '["cancel", "extend_deadline"]'::jsonb, 'before IT has ever closed it, an in-progress request can still be cancelled by the requester (and its deadline extended, since it is fully approved)');
 select throws_ok($$ select * from public.app_itwo_request_rework(current_setting('t.design')::uuid, 'ยกเลิกแล้ว', ((now() at time zone 'Asia/Bangkok')::date + 5)) $$, '23514', 'ใบสั่งงานนี้ถูกยกเลิกแล้ว', 'a cancelled request cannot be reworked');
 select throws_ok($$ select * from public.app_itwo_request_rework('00000000-0000-0000-0000-000000000000', 'x', ((now() at time zone 'Asia/Bangkok')::date + 5)) $$, '23514', 'ไม่พบใบสั่งงานนี้', 'an unknown request is refused');
 select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'allowed_actions', '["receive", "request_rework"]'::jsonb, 'the requester may receive the work or request a rework');
@@ -164,7 +164,7 @@ select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'reworks'->
 select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'reworks'->0->>'requested_by_employee_no', 'ITV-REQ1', 'get_detail names who requested the rework');
 select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->>'needed_date', ((now() at time zone 'Asia/Bangkok')::date + 3)::text, 'the original needed date is kept');
 -- การรับงานเป็นขั้นสุดท้ายเสมอ: ใบที่ IT เคยปิดงานแล้ว (มี completed) ผู้แจ้งยกเลิกไม่ได้อีก แม้กลับมา in_progress เพราะขอแก้ไขงาน
-select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'allowed_actions', '[]'::jsonb, 'the requester has no action while the rework is in progress (cancel is gone once IT has closed the request)');
+select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'allowed_actions', '["extend_deadline"]'::jsonb, 'the requester has only the deadline extension while the rework is in progress (cancel is gone once IT has closed the request)');
 select throws_ok($$ select public.app_itwo_cancel(current_setting('t.o1')::uuid, 'ไม่เอาแล้ว') $$, '23514', 'ใบนี้ IT ส่งงานแล้ว ถ้างานยังไม่เรียบร้อยให้กด แก้ไขงาน', 'a request IT has already closed once cannot be cancelled during a rework');
 reset role;
 select set_config('request.jwt.claims', '', true);
@@ -211,7 +211,7 @@ reset role;
 select set_config('request.jwt.claims', '', true);
 select throws_ok($$ update public.itwo_reworks set details = 'แก้ย้อนหลัง' $$, '42501', 'ประวัติการดำเนินการแก้ไขย้อนหลังไม่ได้ (บันทึกสำหรับ ISO)', 'a rework cannot be edited afterwards');
 select throws_ok($$ delete from public.itwo_reworks $$, '42501', 'ประวัติการดำเนินการลบไม่ได้ (บันทึกสำหรับ ISO)', 'a real rework cannot be deleted');
-select throws_ok($$ truncate public.itwo_reworks, public.itwo_attachments $$, '42501', 'ประวัติการดำเนินการล้างทั้งตารางไม่ได้ (บันทึกสำหรับ ISO)', 'the rework and attachment tables cannot be truncated');
+select throws_ok($$ truncate public.itwo_reworks, public.itwo_attachments, public.itwo_deadline_extensions $$, '42501', 'ประวัติการดำเนินการล้างทั้งตารางไม่ได้ (บันทึกสำหรับ ISO)', 'the rework, attachment and deadline extension tables cannot be truncated');
 select throws_ok($$ update public.itwo_work_orders set status = 'in_progress' where id = current_setting('t.o1')::uuid $$, '23514', 'เปลี่ยนสถานะใบสั่งงานจาก received เป็น in_progress ไม่ได้', 'a finished request cannot be reopened by the status guard');
 select throws_ok($$ update public.itwo_work_orders set status = 'in_progress' where id = current_setting('t.design')::uuid $$, '23514', 'เปลี่ยนสถานะใบสั่งงานจาก cancelled เป็น in_progress ไม่ได้', 'a cancelled request cannot be reopened by the status guard');
 select throws_ok($$ update public.itwo_work_orders set status = 'approved' where id = current_setting('t.o2')::uuid $$, '23514', 'เปลี่ยนสถานะใบสั่งงานจาก in_progress เป็น approved ไม่ได้', 'the guard still blocks every other backward step');
