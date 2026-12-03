@@ -702,13 +702,14 @@
     }
     const back = backTarget();
     const draw = () => {
-      const html = pages.detailPage(detail, { back, costField: model.costSupported(role) });
+      const html = pages.detailPage(detail, { back, costField: model.costSupported(role), costEdit: model.serviceCostEditable(role, detail) });
       if (!paint(html, TITLE, version, detail.doc_no)) return false;
       bindActions();
       bindComplete();
       bindRework();
       bindInfoForm("ask");
       bindInfoForm("answer");
+      bindServiceCost();
       hydrateFiles(detail);
       bindPartChanges({ detail, role, version, watchUnsaved });
       return true;
@@ -1057,6 +1058,50 @@
           continueLabel: "กลับไปที่ใบแจ้งซ่อม",
           onContinue: () => renderRoute(),
         });
+      });
+    }
+    // ---- แก้ค่าบริการหลังส่งงาน (ผู้ดูแลงาน IT): ปุ่มเปิดฟอร์ม → ช่องเงิน + เหตุผลบังคับ → app_itrp_set_service_cost · สำเร็จแล้วโหลดใบใหม่ เห็นรอยแก้ในตาราง ----
+    function bindServiceCost() {
+      const host = document.querySelector("#itrp-cost-edit");
+      const form = document.querySelector("#itrp-cost-form");
+      if (!host || !form) return;
+      const message = document.querySelector("#itrp-cost-message");
+      const costInput = document.querySelector("#itrp-cost-value");
+      const reasonInput = document.querySelector("#itrp-cost-reason");
+      const openButton = document.querySelector("#itrp-cost-open");
+      let busy = false;
+      const showError = (html) => { message.innerHTML = `<div class="form-message error" role="alert">${html}</div>`; };
+      const values = () => ({ cost: costInput.value, reason: reasonInput.value });
+      watchUnsaved(() => (host.isConnected && !form.hidden && !busy && reasonInput.value.trim() !== "" ? 1 : 0));
+      openButton?.addEventListener("click", () => { form.hidden = false; openButton.hidden = true; costInput.focus?.({ preventScroll: true }); });
+      document.querySelector("#itrp-cost-cancel")?.addEventListener("click", () => { form.hidden = true; if (openButton) openButton.hidden = false; message.innerHTML = ""; });
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (busy) return;
+        message.innerHTML = "";
+        const steps = window.MNP_FORM_STEPS;
+        const errors = steps.validate(model.serviceCostRules(), values());
+        if (errors.length) { steps.showFieldErrors(form, errors); return; }
+        steps.clearFieldErrors(form);
+        const params = model.serviceCostParams(host.dataset.report, values());
+        const confirmed = await confirmDialog({
+          title: "ยืนยันการแก้ค่าบริการ",
+          message: params.p_cost === null ? "ล้างค่าซ่อมภายนอก/ค่าบริการของใบนี้ ระบบจะเก็บประวัติการแก้ไขไว้ (แก้ย้อนหลังไม่ได้)" : `แก้ค่าซ่อมภายนอก/ค่าบริการเป็น ${model.formatBaht(params.p_cost)} ระบบจะเก็บประวัติการแก้ไขไว้ (แก้ย้อนหลังไม่ได้)`,
+          confirmLabel: "บันทึกการแก้ไข",
+        });
+        if (!confirmed) return;
+        busy = true;
+        setFormBusy(form, true);
+        try {
+          await rpc("app_itrp_set_service_cost", params);
+        } catch (error) {
+          showError(escapeHtml(failure(error, { write: true }).message));
+          busy = false;
+          setFormBusy(form, false);
+          return;
+        }
+        showToast("บันทึกการแก้ค่าบริการแล้ว");
+        await renderRoute();
       });
     }
     // ---- ฟอร์มถามผู้แจ้ง (ผู้อนุมัติ/IT: ซ่อนไว้จนกดปุ่ม "ถามผู้แจ้ง") และฟอร์มตอบ (ผู้แจ้ง: เปิดไว้ในการ์ดคำถาม) ----

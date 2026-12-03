@@ -472,6 +472,28 @@
     costs.parts ? `ค่าอะไหล่ ${esc(costs.partsText)}` : "",
     `<strong>รวม ${esc(costs.totalText)}</strong>`,
   ].filter(Boolean).join("<br>");
+  // ประวัติการแก้ค่าบริการหลังส่งงาน (เก่า → ใหม่) · ไม่เคยแก้ = ไม่วาด
+  const costRevisionsBlock = (rows) => (rows?.length
+    ? `<h3 class="itrp-subhead">ประวัติการแก้ค่าบริการ <span class="detail-section-count">${rows.length}</span></h3><div class="table-wrap"><table class="itrp-parts-table itrp-cost-revisions"><thead><tr><th scope="col">ค่าเดิม → ค่าใหม่</th><th scope="col">ผู้แก้</th><th scope="col">เวลา</th><th scope="col">เหตุผล</th></tr></thead><tbody>${rows.map((row) => `<tr>
+        <td data-label="ค่าเดิม → ค่าใหม่">${esc(row.oldText)} → <strong>${esc(row.newText)}</strong></td>
+        <td data-label="ผู้แก้">${esc(row.by) || "—"}</td>
+        <td data-label="เวลา">${esc(model.formatDateTime(row.at))}</td>
+        <td data-label="เหตุผล" class="itrp-text">${esc(row.reason) || "—"}</td></tr>`).join("")}</tbody></table></div>`
+    : "");
+  // ปุ่ม + ฟอร์มแก้ค่าบริการ (ผู้ดูแลงาน IT) ซ่อนฟอร์มไว้จนกดปุ่ม · ช่องเงินว่าง = ล้างค่า · เหตุผลบังคับ (เก็บลงรอยแก้ ลบไม่ได้)
+  function serviceCostEditPanel(view) {
+    const current = view.costs?.service ?? "";
+    return `<div class="itrp-cost-edit" id="itrp-cost-edit" data-report="${esc(view.id)}">
+      <button type="button" class="btn secondary small" id="itrp-cost-open">แก้ค่าบริการ</button>
+      <form id="itrp-cost-form" class="itrp-cost-form" novalidate hidden>
+        <p class="muted small">การแก้ไขจะถูกบันทึกเป็นประวัติ (ค่าเดิม ค่าใหม่ ผู้แก้ เวลา เหตุผล) แก้ย้อนหลังหรือลบไม่ได้</p>
+        <div id="itrp-cost-message" role="status"></div>
+        <div class="field" data-field="cost"><label for="itrp-cost-value">ค่าซ่อมภายนอก/ค่าบริการใหม่ (บาท)</label><input class="input" id="itrp-cost-value" name="cost" inputmode="decimal" autocomplete="off" maxlength="14" value="${esc(current)}" placeholder="เช่น 1,200.00"><small>เว้นว่างเพื่อล้างค่าบริการ</small></div>
+        <div class="field" data-field="reason"><label for="itrp-cost-reason">เหตุผลที่แก้ ${REQUIRED}</label><textarea class="textarea" id="itrp-cost-reason" name="reason" rows="3" maxlength="${model.MAX_REASON}"></textarea></div>
+        <div class="form-actions"><button type="button" class="btn secondary" id="itrp-cost-cancel">ยกเลิก</button><button type="submit" class="btn is-primary">บันทึกการแก้ไข</button></div>
+      </form>
+    </div>`;
+  }
   const reportBody = (view, duration = null, { showFiles = true } = {}) => `<dl class="definition-grid">
       ${fact("สาเหตุ", esc(view.cause), true)}
       ${fact("สรุปสาเหตุเกิดจาก", esc(view.causeKind))}
@@ -480,10 +502,10 @@
       ${view.prPoNo ? fact("เอกสารอ้างอิง ใบ PR./PO.No.", esc(view.prPoNo)) : ""}
       ${view.costs ? fact("ค่าใช้จ่ายในการซ่อม", costFacts(view.costs)) : ""}
       ${duration ? fact(duration.note ? "ใช้เวลาทำงาน" : "รวมเวลาในการซ่อม", esc(duration.text) + (duration.note ? `<br><span class="muted small">${esc(duration.note)}</span>` : "")) : ""}
-    </dl>${devicesTable(view.devices ?? [])}${partsTable(view.parts)}${showFiles ? reportFilesBlock(view.files ?? []) : ""}`;
+    </dl>${costRevisionsBlock(view.serviceCostRevisions)}${devicesTable(view.devices ?? [])}${partsTable(view.parts)}${showFiles ? reportFilesBlock(view.files ?? []) : ""}`;
   // การ์ดบันทึกการซ่อมล่าสุด + ประวัติชุดก่อน (พับไว้) · ยังไม่เคยส่งงาน = ไม่วาดอะไร
   // skipLatestFiles = ไฟล์ผลงานของชุดล่าสุดถูกวาดเป็นการ์ด "ผลงานจาก IT" เหนือปุ่มแล้ว (ไม่วาดซ้ำ เพราะกล่องดูไฟล์หา tile ตาม id ตัวเดียว)
-  function reportCards(detail, { skipLatestFiles = false } = {}) {
+  function reportCards(detail, { skipLatestFiles = false, costEdit = false } = {}) {
     const { latest, earlier } = model.repairReports(detail);
     if (!latest && !earlier.length) return "";
     const latestView = model.reportView(latest);
@@ -496,7 +518,7 @@
         }).join("")}</details>`
       : "";
     return `<div class="stack">
-      ${latestView ? `<section class="card itrp-report" aria-labelledby="itrp-report-title"><h2 id="itrp-report-title">บันทึกการซ่อม (สำหรับแผนก IT)</h2>${reportBody(latestView, duration, { showFiles: !skipLatestFiles })}</section>` : ""}
+      ${latestView ? `<section class="card itrp-report" aria-labelledby="itrp-report-title"><h2 id="itrp-report-title">บันทึกการซ่อม (สำหรับแผนก IT)</h2>${reportBody(latestView, duration, { showFiles: !skipLatestFiles })}${costEdit ? serviceCostEditPanel(latestView) : ""}</section>` : ""}
       ${history}
     </div>`;
   }
@@ -791,7 +813,7 @@
   const partChangesLoadFailed = () => `<section class="card itrp-partchg-card" aria-labelledby="itrp-partchg-title"><h2 id="itrp-partchg-title">เปลี่ยน / ย้ายชิ้นส่วน</h2><p class="muted small">โหลดข้อมูลชิ้นส่วนไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่</p><div class="form-actions">${pcButton("reload", "ลองอีกครั้ง")}</div></section>`;
 
   // ใบทั้งใบ · ปุ่มซ่อนตาม allowed_actions อยู่แล้ว (ฟอร์มถาม/ส่งงาน/แก้ไขงานวาดเฉพาะผู้ที่มีปุ่มนั้น)
-  function detailPage(detail, { back, costField = false } = {}) {
+  function detailPage(detail, { back, costField = false, costEdit = false } = {}) {
     const buttons = model.actionButtons(detail.allowed_actions);
     const has = (action) => buttons.some((button) => button.action === action);
     // ผู้อนุมัติ (มีปุ่มอนุมัติ/ไม่อนุมัติ) ต้องเห็นไฟล์แนบก่อนตัดสินใจ: ยกการ์ด "ไฟล์แนบ" ขึ้นเหนือการ์ดปุ่ม · บทบาทอื่นลำดับเดิมทุกอย่าง
@@ -823,7 +845,7 @@
               ${fact("อาการเสีย", esc(detail.symptom), true)}
             </dl>${requestedDevicesTable(requested)}
           </section>
-          ${reportCards(detail, { skipLatestFiles: resultNearActions })}
+          ${reportCards(detail, { skipLatestFiles: resultNearActions, costEdit })}
           ${partChangesPlaceholders()}
           ${commentsCard(comments, { pendingId: detail.info_pending?.comment_id ?? null, hideId: pending ? pending.commentId : null })}
           ${filesAndReworks(detail, { skipInitial: canDecide })}

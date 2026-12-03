@@ -5202,6 +5202,11 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 }
 @media print { .od-filter { display: none; } }
 
+/* ---------- ใบแจ้งซ่อม: แก้ค่าบริการหลังส่งงาน + ตารางรอยแก้ (itrp 2.12) ---------- */
+.itrp-page .itrp-cost-edit { margin-top: 14px; }
+.itrp-page .itrp-cost-form { margin-top: 10px; display: grid; gap: 10px; max-width: 520px; }
+.itrp-page .itrp-cost-revisions td:first-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
 /* ---------- ระบบสำนักงาน: ฟอนต์ Kanit + หน้าเลือกระบบ (เจ้าของสั่ง 2026-12-02) ----------
    Kanit ใช้เฉพาะภายในหน้าของระบบสำนักงาน (.office-page = หน้าเลือกระบบ/ไอทีซัพพอร์ต · .itwo-page / .itrp-page / .itar-page / .itas-page / .itua-page) และหน้าแรกด้านล่าง
    เมนูข้าง หัวหน้าเว็บ และหน้าของโมดูลอื่นยังเป็น Anuphan · ใบพิมพ์ A4 (.itwo-sheet / .itrp-sheet / .itas-sheet / .itua-sheet) คงฟอนต์เดิมทั้งบนจอและตอนพิมพ์

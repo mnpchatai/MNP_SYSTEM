@@ -75,6 +75,7 @@ function world({ role = ROLE_EMP, handlers = {}, draft = null, sandbox = false, 
     "#itrp-partchg-apply": () => host("#itrp-partchg-apply", { hidden: true }),
     "#itrp-partchg-history": () => host("#itrp-partchg-history", { hidden: true }),
     "#itrp-hist-search": () => el({ value: "" }),
+    "#itrp-cost-edit": () => el({ dataset: { report: /id="itrp-cost-edit" data-report="([^"]*)"/.exec(painted)?.[1] } }),
   };
   const visible = () => painted + Object.values(hosts).join("");
 
@@ -2209,4 +2210,109 @@ test("the result files of a delivered request reach the shared gallery so the re
   assert.match(w.html, /id="itrp-result-files-title">ผลงานจาก IT/);
   assert.match(w.html, /id="attachment-gallery"/);
   assert.deepEqual(w.calls.hydrated.map((call) => [call.bucket, call.files.map((file) => file.id)]), [["itrp-files", ["f1"]]]);
+});
+
+/* ---------- แก้ค่าบริการหลังส่งงาน (app_itrp_set_service_cost) ---------- */
+const COST_REPORT = (extra = {}) => ({
+  id: "bbbbbbbb-bbbb-4bbb-8bbb-000000000001", completed_at: "2026-12-01T03:00:00Z", completed_by_full_name: "ช่าง", cause: "ก", cause_kind: "usage", repair_method: "external_onsite", repair_action: "ข",
+  service_cost: 800, parts_cost: 0, total_cost: 800, parts: [], devices: [], service_cost_revisions: [], ...extra,
+});
+const COST_ROLE = (extra = {}) => ({ ...ROLE_IT, can_view_dashboard: true, ...extra });
+const costWorld = ({ role = COST_ROLE(), report = COST_REPORT(), status = "it_closed", handlers = {} } = {}) => world({ role, handlers: { app_itrp_get_detail: () => DETAIL({ status, repair_report: report, repair_reports: [report] }), app_itrp_set_service_cost: () => ({ revision_id: 1 }), ...handlers } });
+
+test("service cost edit: only the IT admin sees the button, and only when the database sends the revisions key", async () => {
+  const admin = costWorld();
+  await admin.open(`view=order&id=${ID}`);
+  assert.match(admin.html, /id="itrp-cost-open">แก้ค่าบริการ</);
+  assert.match(admin.html, /<form id="itrp-cost-form"[^>]* hidden>/);
+  assert.match(admin.html, /id="itrp-cost-value"[^>]*value="800"/, "the current cost is prefilled");
+  for (const [label, role] of [["approver", COST_ROLE({ is_it_admin: false, is_it_approver: true })], ["requester", COST_ROLE({ is_it_admin: false })], ["employee on an old database", { ...ROLE_IT }]]) {
+    const w = costWorld({ role });
+    await w.open(`view=order&id=${ID}`);
+    assert.doesNotMatch(w.html, /itrp-cost-open|itrp-cost-form/, label);
+  }
+  const noKey = costWorld({ report: COST_REPORT({ service_cost_revisions: undefined }) });
+  await noKey.open(`view=order&id=${ID}`);
+  assert.doesNotMatch(noKey.html, /itrp-cost-open/, "no revisions key = the function is not there yet");
+  const cancelled = costWorld({ status: "cancelled" });
+  await cancelled.open(`view=order&id=${ID}`);
+  assert.doesNotMatch(cancelled.html, /itrp-cost-open/, "a cancelled/rejected request cannot be edited");
+  const none = world({ role: COST_ROLE(), handlers: { app_itrp_get_detail: () => DETAIL({ status: "approved" }) } });
+  await none.open(`view=order&id=${ID}`);
+  assert.doesNotMatch(none.html, /itrp-cost-open/, "no report yet = nothing to edit");
+});
+
+test("service cost edit: the revision history is shown (old → new, who, when, why), and the requester sees it too", async () => {
+  const report = COST_REPORT({ service_cost_revisions: [
+    { id: 1, old_cost: 500, new_cost: 800, reason: "ใบเสร็จจริงเป็น 800", created_at: "2026-12-02T03:00:00Z", changed_by_employee_no: "IT3462", changed_by_full_name: "สุริยา" },
+    { id: 2, old_cost: 800, new_cost: null, reason: "ยกเลิกค่าบริการ <b>", created_at: "2026-12-03T03:00:00Z", changed_by_employee_no: "IT3462", changed_by_full_name: "สุริยา" },
+  ] });
+  const requester = costWorld({ role: COST_ROLE({ is_it_admin: false }), report });
+  await requester.open(`view=order&id=${ID}`);
+  const text = requester.html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.ok(text.includes("ประวัติการแก้ค่าบริการ"));
+  assert.ok(text.includes("฿500.00 → ฿800.00") && text.includes("฿800.00 → ไม่ระบุ"));
+  assert.ok(text.includes("IT3462 · สุริยา") && text.includes("ใบเสร็จจริงเป็น 800"));
+  assert.ok(requester.html.includes("ยกเลิกค่าบริการ &lt;b&gt;") && !requester.html.includes("ยกเลิกค่าบริการ <b>"));
+  assert.ok(text.includes("ค่าซ่อมภายนอก/ค่าบริการ ฿800.00"), "the requester still sees the current service cost and total");
+  assert.doesNotMatch(requester.html, /itrp-cost-open/);
+});
+
+test("service cost edit: opening the form, then a reason is required and a bad amount is not sent", async () => {
+  const w = costWorld();
+  await w.open(`view=order&id=${ID}`);
+  await w.elements["#itrp-cost-open"].listeners.click[0]();
+  assert.equal(w.elements["#itrp-cost-form"].hidden, false);
+  assert.equal(w.elements["#itrp-cost-open"].hidden, true);
+  w.elements["#itrp-cost-value"].value = "900";
+  w.elements["#itrp-cost-reason"].value = "   ";
+  await w.submit("#itrp-cost-form");
+  assert.deepEqual(w.calls.fieldErrors.map((error) => error.name), ["reason"]);
+  w.elements["#itrp-cost-value"].value = "-5";
+  w.elements["#itrp-cost-reason"].value = "แก้ไข";
+  await w.submit("#itrp-cost-form");
+  assert.deepEqual(w.calls.fieldErrors.map((error) => error.name), ["cost"]);
+  w.elements["#itrp-cost-value"].value = "1.234";
+  await w.submit("#itrp-cost-form");
+  assert.deepEqual(w.calls.fieldErrors.map((error) => error.name), ["cost"]);
+  assert.ok(!w.names().includes("app_itrp_set_service_cost"));
+  assert.equal(w.calls.confirms.length, 0);
+  await w.elements["#itrp-cost-cancel"].listeners.click[0]();
+  assert.equal(w.elements["#itrp-cost-form"].hidden, true);
+  assert.equal(w.elements["#itrp-cost-open"].hidden, false);
+});
+
+test("service cost edit: confirms, calls the RPC with the report id and reason, reloads the request", async () => {
+  const w = costWorld();
+  await w.open(`view=order&id=${ID}`);
+  w.answers.confirm = true;
+  w.elements["#itrp-cost-value"].value = "1,250.5";
+  w.elements["#itrp-cost-reason"].value = "  ใบเสร็จจริง  ";
+  await w.submit("#itrp-cost-form");
+  assert.match(w.calls.confirms[0].message, /฿1,250.50/);
+  assert.deepEqual(w.last("app_itrp_set_service_cost").args, { p_report_id: "bbbbbbbb-bbbb-4bbb-8bbb-000000000001", p_cost: 1250.5, p_reason: "ใบเสร็จจริง" });
+  assert.equal(w.calls.toasts.at(-1).message, "บันทึกการแก้ค่าบริการแล้ว");
+  assert.equal(w.calls.renderRoutes, 1);
+  // เหตุผลที่ผู้ใช้ไม่ยืนยัน = ไม่เรียก
+  const declined = costWorld();
+  await declined.open(`view=order&id=${ID}`);
+  declined.answers.confirm = false;
+  declined.elements["#itrp-cost-value"].value = "10";
+  declined.elements["#itrp-cost-reason"].value = "x";
+  await declined.submit("#itrp-cost-form");
+  assert.ok(!declined.names().includes("app_itrp_set_service_cost"));
+});
+
+test("service cost edit: a blank amount clears the value (p_cost null); a database error is shown in the form and nothing reloads", async () => {
+  const w = costWorld({ handlers: { app_itrp_set_service_cost: () => { throw Object.assign(new Error("ค่าบริการเท่าเดิม ไม่มีการเปลี่ยนแปลง"), { code: "23514" }); } } });
+  await w.open(`view=order&id=${ID}`);
+  w.answers.confirm = true;
+  w.elements["#itrp-cost-value"].value = "";
+  w.elements["#itrp-cost-reason"].value = "ไม่มีค่าใช้จ่ายแล้ว";
+  await w.submit("#itrp-cost-form");
+  assert.equal(w.last("app_itrp_set_service_cost").args.p_cost, null);
+  assert.match(w.calls.confirms[0].message, /ล้างค่า/);
+  assert.equal(w.calls.renderRoutes, 0);
+  assert.match(w.elements["#itrp-cost-message"].innerHTML, /ค่าบริการเท่าเดิม ไม่มีการเปลี่ยนแปลง/);
+  assert.equal(w.calls.busy.at(-1), false, "the form is usable again");
 });

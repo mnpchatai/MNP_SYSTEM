@@ -1018,6 +1018,36 @@
     if (!(total > 0) && service === null) return null;
     return { service, parts, total, serviceText: formatBaht(service ?? 0), partsText: formatBaht(parts ?? 0), totalText: formatBaht(total ?? 0) };
   }
+  // ---- แก้ค่าบริการหลังส่งงาน (app_itrp_set_service_cost · เก็บรอยแก้แบบเพิ่มได้อย่างเดียว) ----
+  const SERVICE_COST_REASON_REQUIRED = "กรุณาระบุเหตุผลที่แก้ค่าบริการ";
+  // ปุ่มแก้ค่าบริการ: เฉพาะผู้ดูแลงาน IT + ฐานข้อมูลที่ apply แล้ว (ตรวจจากคีย์ service_cost_revisions ในรายงาน) + ใบยังไม่ถูกยกเลิก/ไม่อนุมัติ
+  // ไม่มีคีย์ = ยังไม่มี RPC → ไม่มีปุ่ม (สิทธิ์จริงตัดสินที่ฐานข้อมูลอีกชั้น)
+  function serviceCostEditable(role, detail) {
+    if (role?.is_it_admin !== true || !costSupported(role)) return false;
+    if (detail?.status === "cancelled" || detail?.status === "rejected") return false;
+    const latest = repairReports(detail).latest;
+    return Boolean(latest?.id) && Array.isArray(latest.service_cost_revisions);
+  }
+  const serviceCostRules = () => [
+    { name: "cost", check: (value) => isMoneyText(value), checkMessage: SERVICE_COST_ERROR },
+    { name: "reason", required: true, message: SERVICE_COST_REASON_REQUIRED, check: (value) => charCount(value) <= MAX_REASON, checkMessage: `เหตุผลต้องไม่เกิน ${MAX_REASON} ตัวอักษร` },
+  ];
+  // พารามิเตอร์ของ app_itrp_set_service_cost · ช่องเงินว่าง = ล้างค่าบริการ (p_cost null)
+  function serviceCostParams(reportId, values) {
+    const cost = plainNumber(values.cost);
+    return { p_report_id: reportId, p_cost: cost === "" ? null : Number(cost), p_reason: textOf(values.reason) };
+  }
+  // ตารางรอยแก้ค่าบริการ (เก่า → ใหม่ ตามที่ฐานข้อมูลคืน) · ไม่มีคีย์/ว่าง = []
+  function serviceCostRevisions(report) {
+    return (Array.isArray(report?.service_cost_revisions) ? report.service_cost_revisions : []).map((row) => ({
+      id: row.id,
+      oldText: finite(row.old_cost) === null ? "ไม่ระบุ" : formatBaht(row.old_cost),
+      newText: finite(row.new_cost) === null ? "ไม่ระบุ" : formatBaht(row.new_cost),
+      reason: row.reason ?? "",
+      by: [row.changed_by_employee_no, row.changed_by_full_name].filter(Boolean).join(" · "),
+      at: row.created_at,
+    }));
+  }
   // ผลการซ่อมบนใบ (อ่านอย่างเดียว): แปลงค่าเลือกเป็นข้อความไทย
   function reportView(report) {
     if (!report) return null;
@@ -1031,6 +1061,7 @@
       repairAction: report.repair_action,
       prPoNo: report.pr_po_no ?? "",
       costs: reportCosts(report),
+      serviceCostRevisions: serviceCostRevisions(report),
       // ไฟล์ผลงานที่ IT แนบตอนส่งงานรอบนี้ (เรียงตามเวลาแนบ ฐานข้อมูลเรียงมาแล้ว)
       files: reportFiles(report),
       // เครื่อง/อุปกรณ์ที่ซ่อมในรอบนี้ (ไม่มีคีย์ devices = ฐานข้อมูลยังไม่ได้อัปเดต หรือไม่มีรหัสเครื่อง → ว่าง ไม่พัง)
@@ -1686,7 +1717,7 @@
     MAX_REQUEST_DEVICES, PICK_TYPES, REQUEST_DEVICE_LABELS, requestDeviceLabel, hostTypeCode, normalizeLookup, hostConfirmText, rowsOfKey, isPicked, pickedRows, pickedCount, defaultPickRows, toggleType, setPickField, addPickRow, removePickRow,
     pickerIssues, pickerProblem, pickerDevices, pickerSummary, pickerReviewRows, requestDevices, requestDevicesInline, requestedDeviceCodes, completionDeviceSeeds, completionSeedNote, reportFiles, allReportFiles, infoRules, infoParams,
     normalizeParts, EMPTY_DEVICE_ROW, NO_DEVICE_LABEL, NO_DEVICE_ERROR, DEVICE_CODE_HELP, DEVICE_CODE_PLACEHOLDER, normalizeDeviceCode, deviceCodeError, initialDeviceRows, normalizeDevices, deviceOptionText,
-    completeRules, completeParams, vendorField, repairReports, reportView, reportCosts, costSupported, formatBaht, isMoneyText, historyAddParams, historyTotalCost,
+    completeRules, completeParams, vendorField, repairReports, reportView, reportCosts, costSupported, serviceCostEditable, serviceCostRules, serviceCostParams, serviceCostRevisions, SERVICE_COST_ERROR, formatBaht, isMoneyText, historyAddParams, historyTotalCost,
     DEVICE_KINDS, DEVICE_STATUSES, deviceKindLabel, deviceStatusLabel, HISTORY_SOURCE_LABELS, historySourceLabel, historyUrl, historyPrintUrl, MIN_HISTORY_DATE, DATE_INPUT_HINT, parseDateInput, normalizeDateField, dateInputText, MAX_DOC_NO, MAX_REPORTER, filterDevices, deviceHeader, historyRowsView,
     EMPTY_HISTORY_FORM, historyRules, historyParams, historyUpdateParams, historyFormValues, HISTORY_FIELDS, revisionsView, EMPTY_DEVICE_FORM, deviceFormValues, deviceRules, deviceParams,
     fileExtension, fileMime, fileBucket, filePath, formatFileSize, validateFiles, makeUploadEntries, isAlreadyUploaded, isFileRejection, runUploads, roundLabel, attachmentGroups, galleryFile, reworkRounds, reworkRules, reworkParams,
