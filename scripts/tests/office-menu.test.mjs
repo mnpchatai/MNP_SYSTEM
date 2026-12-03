@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
@@ -885,4 +885,45 @@ test("the chooser waits for the access answer only when the asset register would
   const denied = setup({ employee: mt, itas: { allowed: false }, deptAllowed: onlyAssets });
   await denied.open("");
   assert.deepEqual(denied.painted.went, ["dashboard"]);
+});
+
+/* ---------- ปลดระวางการสร้างใบแจ้งซ่อม IT เดิม (IT_REPAIR) · เจ้าของสั่ง 03/12/2026 ---------- */
+const RETIRING_MODULES = { MT_REPAIR: {}, MANAGEMENT: {}, NCR_CAR: {}, IT_REPAIR: { hideFromOverview: true, retired: true, retiredTo: "#/office?module=repair" } };
+const retiringModuleOf = (code) => RETIRING_MODULES[code] ?? null;
+
+test("IT_REPAIR is retired for new requests only: module flags point at the office repair module and nothing else is retired", () => {
+  const context = vm.createContext({ window: {} });
+  vm.runInContext(read("modules/module-it.js"), context);
+  const it = context.window.MNP_REQUEST_MODULES.IT_REPAIR;
+  assert.equal(it.retired, true);
+  assert.equal(it.retiredTo, "#/office?module=repair");
+  assert.equal(it.enabled, true, "old requests keep working: the module stays enabled");
+  assert.equal(typeof it.renderFields, "function");
+  const others = readdirSync(new URL("../../modules/", import.meta.url)).filter((file) => /^module-.*\.js$/.test(file) && file !== "module-it.js");
+  for (const file of others) assert.doesNotMatch(read(`modules/${file}`), /\bretired:\s*true/, `${file} is untouched`);
+});
+
+test("the create page drops retired types and sends a retired createType to the replacement module; other types behave as before", () => {
+  assert.deepEqual(requestCenter.creatableTypes(TYPES, retiringModuleOf).map((type) => type.code), ["MT_REPAIR", "MANAGEMENT", "NCR_CAR"]);
+  assert.deepEqual(requestCenter.creatableTypes(TYPES, () => null).map((type) => type.code), TYPES.map((type) => type.code), "no flag, no change");
+  assert.deepEqual(requestCenter.creatableTypes(undefined, retiringModuleOf), []);
+  assert.equal(requestCenter.retiredCreateTarget(TYPES, "id-IT_REPAIR", retiringModuleOf), "#/office?module=repair");
+  assert.equal(requestCenter.retiredCreateTarget(TYPES, "id-MT_REPAIR", retiringModuleOf), null);
+  assert.equal(requestCenter.retiredCreateTarget(TYPES, "", retiringModuleOf), null);
+  assert.equal(requestCenter.retiredCreateTarget(TYPES, "id-unknown", retiringModuleOf), null);
+  assert.equal(requestCenter.retiredCreateTarget(TYPES, "id-IT_REPAIR", () => ({ retired: true })), null, "no retiredTo = no redirect");
+  assert.equal(requestCenter.retiredCreateTarget(TYPES, "id-IT_REPAIR", () => ({ retired: true, retiredTo: "https://evil.example" })), null, "only in-app hash targets");
+  assert.equal(requestCenter.retiredCreateTarget(TYPES, "id-IT_REPAIR", () => ({ retiredTo: "#/office?module=repair" })), null, "retiredTo alone does nothing");
+});
+
+test("app.js: create page filters retired types and redirects; the list, detail, approval and notification paths of IT_REPAIR stay", () => {
+  const app = read("app.js");
+  assert.match(app, /retiredCreateTarget\(allTypes, params\.get\("createType"\), requestModule\)/);
+  assert.match(app, /location\.replace\(retiredTarget\)/);
+  assert.match(app, /const creatableTypes = window\.MNP_REQUEST_CENTER\.creatableTypes\(allTypes, requestModule\);/);
+  // รายการ/รายละเอียดยังใช้ประเภทครบ ไม่กรอง retired
+  assert.equal(count(app, /\.in\("code", activeRequestModuleCodes\(\)\)/g), 2);
+  assert.doesNotMatch(app, /creatableTypes\(types/, "the list page types are not filtered");
+  assert.match(app, /NOTIFICATION_TYPE_BY_PREFIX = Object\.freeze\(\{ MT: "MT_REPAIR", MG: "MANAGEMENT", IT: "IT_REPAIR" \}\)/);
+  assert.match(app, /retiredTo \? `<a class="btn" id="create-request-button" href="\$\{escapeHtml\(retiredTo\)\}"/, "the list header button points at the office module");
 });
