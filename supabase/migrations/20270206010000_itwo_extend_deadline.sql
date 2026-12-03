@@ -21,6 +21,7 @@
 --
 -- ฟังก์ชันที่ replace (md5 บน prod ก่อนแก้ ดึง 03/12/2026 · "def" = md5(pg_get_functiondef) / "src" = md5(prosrc) · ต้องเทียบซ้ำก่อน apply):
 --   private.itwo_allowed_actions(itwo_work_orders, employees)   def 2cefce2e3adb8cfebf256d7fca5779a7 src b19f3b517db9d50d86e3545f0a11429b  เพิ่ม extend_deadline ท้ายสุด
+--   private.itwo_notify_gm_done()                               def 838b4348c553074245a71f8a8e545c79 src 4ffb46181cc7581e245e541df64ea0a8  (จาก 20270201010000 / #492) ข้อความ "ต้องการ …" ใช้ itwo_current_deadline
 --   private.itwo_notify_on_event()                              def dd51229a0b3ab359d83f6e9ef639c6be src 8a154ab2e1f29ad08ab49485ab525b78  เพิ่มกิ่ง deadline_extended + ข้อความ "ต้องการ ..." ใช้กำหนดปัจจุบัน
 --   public.app_itwo_get_detail(uuid)                            def 6cd069e5392f5740fdb20d56f655f1fe src fe5f4924245679a868d3a53f2afcbdd6  เพิ่มคีย์ current_needed_date / extend_target / extension_count / deadline_extensions / reworks[].current_due_date · latest_due_date = กำหนดปัจจุบัน
 --   public.app_itwo_list_mine()                                 def df78f2702e1f8425863d1f8951c5117c src ad5091c47373e5d930c1545d3ab1c118  drop + create ใหม่ เพิ่มคอลัมน์ท้าย extension_count, can_extend · needed_date/rework_due_date = กำหนดปัจจุบัน
@@ -52,6 +53,9 @@ begin
   end if;
   if to_regprocedure('public.app_itwo_dashboard(date, date, text)') is null or to_regprocedure('private.office_is_dashboard_viewer(uuid)') is null then
     raise exception 'ต้อง apply 20270204010000_office_dashboards_repair_cost.sql ก่อน (แดชบอร์ดใบสั่งงาน)';
+  end if;
+  if to_regprocedure('private.itwo_notify_gm_done()') is null then
+    raise exception 'ไม่พบ private.itwo_notify_gm_done (ต้อง apply 20270201010000_office_gm_notify_admin_view ก่อน)';
   end if;
   if to_regprocedure('private.office_format_date(date)') is null or to_regprocedure('private.office_clip(text, integer)') is null then
     raise exception 'ไม่พบ private.office_format_date / office_clip (ต้อง apply migration แจ้งเตือนของ itwo ก่อน)';
@@ -305,7 +309,7 @@ begin
     v_actions := array_append(v_actions, 'provide_info');
   end if;
 
-  -- รุ่น 1.19: ผู้แจ้งขยายวันที่ต้องการงาน (กำหนดเสร็จ) ได้หลังอนุมัติครบ และก่อน IT ส่งงาน · เงื่อนไขอยู่ที่ private.itwo_can_extend ที่เดียว
+  -- รุ่น 1.20: ผู้แจ้งขยายวันที่ต้องการงาน (กำหนดเสร็จ) ได้หลังอนุมัติครบ และก่อน IT ส่งงาน · เงื่อนไขอยู่ที่ private.itwo_can_extend ที่เดียว
   if private.itwo_can_extend(p_wo, p_actor) then
     v_actions := array_append(v_actions, 'extend_deadline');
   end if;
@@ -517,8 +521,9 @@ begin
   select wo.id, wo.doc_no, wo.status, wo.is_urgent, wo.request_type, wo.details, private.itwo_current_deadline(wo.id), wo.created_at,
          wo.misc_detail, coalesce(rw.round_no, 0), rw.due_date, wo.info_return_status,
          case when wo.status = 'need_info' then (private.itwo_pending_question(wo.id)).stage end,
+         -- stage_since = เวลาที่ใบมาถึงขั้นนี้: การขยายเวลาไม่ได้เปลี่ยนขั้น จึงไม่นับ event deadline_extended
          coalesce((select max(ev.created_at) from public.itwo_events ev
-           where ev.work_order_id = wo.id and ev.is_test = wo.is_test),
+           where ev.work_order_id = wo.id and ev.is_test = wo.is_test and ev.action <> 'deadline_extended'),
            wo.created_at),
          (select count(*)::integer from public.itwo_deadline_extensions x where x.work_order_id = wo.id and x.rework_id is not distinct from rw.rework_id),
          private.itwo_can_extend(wo, v_actor)
@@ -556,6 +561,7 @@ begin
          case when wo.status = 'need_info' then (private.itwo_pending_question(wo.id)).stage end,
          coalesce((select max(ev.created_at) from public.itwo_events ev
            where ev.work_order_id = wo.id and ev.is_test = wo.is_test
+           and ev.action <> 'deadline_extended' -- การขยายเวลาไม่เปลี่ยนขั้น (ไม่นับเป็นเวลาที่ใบมาถึงขั้นนี้)
            and not (wo.status = 'in_progress' and ev.action in ('dept_approved', 'it_mgr_approved'))),
            wo.created_at),
          (select count(*)::integer from public.itwo_deadline_extensions x where x.work_order_id = wo.id and x.rework_id is not distinct from rw.rework_id)
@@ -590,7 +596,7 @@ begin
          case when wo.status = 'need_info' then (private.itwo_pending_question(wo.id)).stage end,
          coalesce((select max(ev.created_at) from public.itwo_events ev
            where ev.work_order_id = wo.id and ev.is_test = wo.is_test
-           and ev.action <> 'started'),
+           and ev.action not in ('started', 'deadline_extended')),
            wo.created_at)
   from public.itwo_work_orders wo
   join public.departments d on d.id = wo.department_id
@@ -932,6 +938,47 @@ begin
 end;
 $$;
 
+-- 5.1 แจ้งผู้จัดการทั่วไปตอนจบงาน (จาก #492): ข้อความ "ต้องการ …" ใช้กำหนดปัจจุบันหลังขยายเวลา (แก้เฉพาะจุดเดียว)
+create or replace FUNCTION private.itwo_notify_gm_done()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $$
+declare
+  v_wo public.itwo_work_orders%rowtype;
+  v_requester_name text;
+  v_dept_name text;
+  v_summary text;
+begin
+  -- ใบทดสอบ ไม่ insert เลย
+  if new.is_test or new.action <> 'received' then
+    return new;
+  end if;
+  begin
+    select * into v_wo from public.itwo_work_orders w where w.id = new.work_order_id;
+    if v_wo.id is null or v_wo.is_test then
+      return new;
+    end if;
+    select e.first_name || ' ' || e.last_name into v_requester_name from public.employees e where e.id = v_wo.requester_id;
+    select d.name_th into v_dept_name from public.departments d where d.id = v_wo.department_id;
+    -- "<ชื่อผู้แจ้ง> · <แผนก> · <ประเภท> · ต้องการ <วว/ดด/ปปปป>" เหมือนข้อความอื่นของใบสั่งงาน · วันที่ = กำหนดปัจจุบันหลังขยายเวลา (รุ่น 1.20)
+    v_summary := concat_ws(' · ', v_requester_name, v_dept_name, private.itwo_request_type_text(v_wo.request_type, v_wo.misc_detail),
+                           'ต้องการ ' || private.office_format_date(private.itwo_current_deadline(v_wo.id)));
+    perform private.office_notify_role(
+      'general_manager',
+      case when v_wo.is_urgent then '🚨 [ด่วน] ' else '' end || '[จบงาน] ใบสั่งงาน ' || v_wo.doc_no,
+      concat_ws(' · ', 'ผู้แจ้งรับงานแล้ว', v_summary),
+      '/office/work-order/' || v_wo.id::text,
+      array[new.actor_id, v_wo.requester_id]);
+  exception when others then
+    -- แจ้งเตือนเป็นเรื่องรอง ห้ามทำให้การรับงาน (และบันทึก ISO) ล้มตาม
+    raise warning 'itwo_notify_gm_done: สร้างแจ้งเตือนของ event % (ใบ %) ไม่สำเร็จ: % [%]', new.id, new.work_order_id, sqlerrm, sqlstate;
+  end;
+  return new;
+end;
+$$;
+
 -- 6. ตารางใหม่รู้จักโหมดทดสอบ + ล้างข้อมูลทดสอบ: แทรกชื่อในนิยามที่ใช้อยู่บน prod ------------------------------------
 -- (แบบเดียวกับ 20270204010000: ดึงนิยามปัจจุบัน แทรกเฉพาะชื่อใหม่ ไม่ทับงานของคนอื่นที่ต่อรายการท้ายไว้)
 do $$
@@ -983,3 +1030,4 @@ revoke all on function public.app_itwo_list_it() from public, anon;
 grant execute on function public.app_itwo_list_it() to authenticated;
 revoke all on function private.itwo_allowed_actions(public.itwo_work_orders, public.employees) from public, anon, authenticated;
 revoke all on function private.itwo_notify_on_event() from public, anon, authenticated;
+revoke all on function private.itwo_notify_gm_done() from public, anon, authenticated;

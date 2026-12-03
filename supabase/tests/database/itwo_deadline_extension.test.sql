@@ -12,13 +12,20 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(188);
+select plan(196);
 
 create function pg_temp.sub(n integer) returns text language sql as $$
   select format('{"sub":"4f700000-0000-0000-0000-%s","role":"authenticated"}', lpad(n::text, 12, '0')) $$;
 create function pg_temp.fmt(d date) returns text language plpgsql security definer as $$ begin return private.office_format_date(d); end $$;
 create function pg_temp.cnt_notif(p_order text) returns integer language sql security definer as $$ select count(*)::int from public.notifications n where n.action_url = '/office/work-order/' || p_order and n.title like '%ผู้แจ้งขยายเวลา%' $$;
 create function pg_temp.cnt_ext_events(p_distinct boolean) returns integer language sql security definer as $$ select (case when p_distinct then count(distinct e.work_order_id) else count(*) end)::int from public.itwo_events e where e.action = 'deadline_extended' and not e.is_test $$;
+-- เวลาอ้างอิงของด่านที่ใบมาถึงขั้นปัจจุบัน = event ล่าสุดที่ไม่ใช่ deadline_extended · และเวลา event ขยายล่าสุด (อ่านตาราง itwo_events ต้องใช้สิทธิ์เจ้าของ)
+create function pg_temp.stage_ref(p_id uuid) returns timestamptz language sql security definer as $$ select max(e.created_at) from public.itwo_events e where e.work_order_id = p_id and e.action <> 'deadline_extended' $$;
+create function pg_temp.ext_time(p_id uuid) returns timestamptz language sql security definer as $$ select max(e.created_at) from public.itwo_events e where e.work_order_id = p_id and e.action = 'deadline_extended' $$;
+-- ข้อความแจ้งผู้จัดการทั่วไปตอนจบงาน (XT-APPR เป็น general_manager)
+create function pg_temp.gm_body(p_order text) returns text language sql security definer as $$
+  select n.body from public.notifications n join public.employees e on e.id = n.recipient_id
+  where n.action_url = '/office/work-order/' || p_order and n.title like '%[จบงาน]%' and e.employee_no = 'XT-APPR' $$;
 create function pg_temp.today() returns date language sql as $$ select (now() at time zone 'Asia/Bangkok')::date $$;
 -- ย้ายเวลา event ล่าสุดของ action นั้นไปข้างหน้า p_days วัน (ปิด trigger ผู้ใช้เฉพาะระหว่างแก้ แล้วเปิดคืน) เพื่อให้ "วันที่ส่งงาน" ต่างจากวันที่ขยาย
 create function pg_temp.shift(p_id uuid, p_action text, p_days integer) returns void language plpgsql security definer as $$
@@ -170,11 +177,17 @@ select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->>'extension
 select is((select string_agg((x->>'old_date') || '>' || (x->>'new_date'), ',' order by (x->>'id')::bigint) from jsonb_array_elements(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'deadline_extensions') x), (pg_temp.today() + 3)::text || '>' || (pg_temp.today() + 7)::text || ',' || (pg_temp.today() + 7)::text || '>' || (pg_temp.today() + 10)::text, 'the chain is old->new, then the new one starts from the previous new date');
 select is((select count(*)::int from jsonb_array_elements(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'events') e where e->>'action' = 'deadline_extended'), 2, 'each extension has its own event in the timeline');
 select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'allowed_actions', '["cancel", "extend_deadline"]'::jsonb, 'the button stays available after extending');
+-- stage_since ต้องไม่ขยับเมื่อขยายเวลา: ย้ายเวลา event ขยายไปข้างหน้า 5 วันให้ต่างจากเวลาเดิมชัดเจน (ในทรานแซกชันเดียวกัน now() คงที่)
+select pg_temp.shift(current_setting('t.o1')::uuid, 'deadline_extended', 5);
+select ok(pg_temp.ext_time(current_setting('t.o1')::uuid) > pg_temp.stage_ref(current_setting('t.o1')::uuid), 'precondition: the extension event is later than the last real stage event');
+select is((select stage_since from public.app_itwo_list_mine() where id = current_setting('t.o1')::uuid), pg_temp.stage_ref(current_setting('t.o1')::uuid), 'list_mine stage_since ignores deadline_extended (does not restart the waiting days)');
 -- IT เห็นกำหนดปัจจุบัน + ป้ายขยาย
 set local role authenticated;
 select set_config('request.jwt.claims', pg_temp.sub(3), true);
 select is((select needed_date::text || '/' || extension_count::text from public.app_itwo_list_it() where id = current_setting('t.o1')::uuid), (pg_temp.today() + 10)::text || '/2', 'the IT list shows the current deadline and the extension count');
 select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->>'current_needed_date', (pg_temp.today() + 10)::text, 'the IT admin sees the current deadline in the detail');
+select is((select stage_since from public.app_itwo_list_it() where id = current_setting('t.o1')::uuid), pg_temp.stage_ref(current_setting('t.o1')::uuid), 'list_it stage_since ignores deadline_extended too');
+select pg_temp.shift(current_setting('t.o1')::uuid, 'deadline_extended', -5);
 select is(jsonb_array_length(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'deadline_extensions'), 2, 'and the whole extension history');
 set local role authenticated;
 select set_config('request.jwt.claims', pg_temp.sub(2), true);
@@ -215,7 +228,10 @@ set local role authenticated;
 select set_config('request.jwt.claims', pg_temp.sub(1), true);
 select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->>'status', 'need_info', 'o1 waits for the requester answer');
 select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'allowed_actions', '["cancel", "provide_info", "extend_deadline"]'::jsonb, 'while waiting for the answer the requester can also extend');
-select lives_ok($$ select public.app_itwo_extend_deadline(current_setting('t.o1')::uuid, pg_temp.today() + 14, 'ยังตอบคำถามไม่ได้') $$, 'and extending in need_info works');
+select lives_ok($$ select public.app_itwo_extend_deadline(current_setting('t.o1')::uuid, pg_temp.today() + 14, repeat('ก', 400)) $$, 'and extending in need_info works (reason of exactly 400 characters is accepted)');
+select is((select char_length(x->>'reason') from jsonb_array_elements(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'deadline_extensions') x order by (x->>'id')::bigint desc limit 1), 400, 'the 400 character reason is kept whole in the extension row');
+select is((select char_length(e->>'reason') from jsonb_array_elements(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'events') e where e->>'action' = 'deadline_extended' order by (e->>'id')::bigint desc limit 1) > 400, true, 'and reaches the timeline event (ISO) with the prefix, nothing cut');
+select ok((select (e->>'reason') like '%' || repeat('ก', 400) from jsonb_array_elements(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'events') e where e->>'action' = 'deadline_extended' order by (e->>'id')::bigint desc limit 1), 'the event reason ends with the full 400 characters');
 select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->>'status', 'need_info', 'the extension does not change the status');
 select lives_ok($$ select public.app_itwo_provide_info(current_setting('t.o1')::uuid, 'ตอบแล้ว') $$, 'the requester answers');
 set local role authenticated;
@@ -257,6 +273,8 @@ set local role authenticated;
 select set_config('request.jwt.claims', pg_temp.sub(1), true);
 select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'allowed_actions', '["receive", "request_rework"]'::jsonb, 'no extend after the second delivery either');
 select lives_ok($$ select public.app_itwo_receive(current_setting('t.o1')::uuid) $$, 'the requester receives the work');
+select ok(pg_temp.gm_body(current_setting('t.o1')) like '%ต้องการ ' || pg_temp.fmt(pg_temp.today() + 14), 'the general manager finished message shows the current (extended) deadline, not the original needed date');
+select ok(pg_temp.gm_body(current_setting('t.o1')) not like '%' || pg_temp.fmt(pg_temp.today() + 3) || '%', 'and not the original date');
 select throws_ok($$ select public.app_itwo_extend_deadline(current_setting('t.o1')::uuid, pg_temp.today() + 40, 'จบแล้ว') $$, '23514', 'ใบสั่งงานนี้จบงานแล้ว (ได้รับงานแล้ว)', 'a finished order cannot be extended');
 select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'allowed_actions', '[]'::jsonb, 'and has no action');
 
