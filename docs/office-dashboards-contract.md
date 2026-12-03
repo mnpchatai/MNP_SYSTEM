@@ -60,7 +60,8 @@ migration `20270204010000_office_dashboards_repair_cost.sql` · ทดสอบ 
     "extended": 1                        // (คีย์ใหม่ 1.20) ใบที่ส่งงานในช่วง และผู้แจ้งเคยขยายวันที่ต้องการงานของใบเดิม
   },
   "rework":    { "rounds": 1, "orders": 1 },                  // event rework_requested ในช่วง (จำนวนรอบ / จำนวนใบ)
-  "questions": { "asked": 1, "answered": 1, "orders": 1 }     // event info_requested / info_provided ในช่วง
+  "questions": { "asked": 1, "answered": 1, "orders": 1 },    // event info_requested / info_provided ในช่วง
+  "extensions": { "count": 2, "orders": 1 }                   // (คีย์ใหม่ 1.20) event deadline_extended ในช่วง (จำนวนครั้ง / จำนวนใบ) · ค่าเริ่มต้น {count:0, orders:0}
 }
 ```
 `finished` = status `received`. "ใบที่สร้างในช่วง" ใช้กับ `totals` (ยกเว้น `delivered_in_range`/`received_in_range`), `by_type`, `by_department`, `urgent`; ส่วน `performance`/`rework`/`questions` อิงเวลาของ event ในช่วง.
