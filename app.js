@@ -5079,6 +5079,8 @@ function notificationHref(item) {
   if (item.action_url?.startsWith("/office/repair/")) return `#/office?module=repair&view=order&id=${encodeURIComponent(item.action_url.slice("/office/repair/".length))}`;
   // ใบขอสิทธิ์ IT (โมดูล itar) เปิดหน้ารายละเอียดของใบนั้นตรง ๆ เช่นกัน · notify-email linkFor และ notify-push pushUrlFor ต้องตรงกัน
   if (item.action_url?.startsWith("/office/access/")) return `#/office?module=access-request&view=order&id=${encodeURIComponent(item.action_url.slice("/office/access/".length))}`;
+  // แจ้งเตือนแผนผลิต (ใบเลยกำหนด วัตถุดิบไม่พอ เครื่องเกินกำลัง ย้ายคิว/งานด่วน สรุปเช้า) เปิดหน้าแผนผลิตของ PP · notify-email linkFor และ notify-push pushUrlFor ต้องตรงกัน
+  if (item.action_url === "/pp/gantt") return "#/pp?p=gantt";
   // อีเมลสรุปงานค้าง (kind reminder/escalation): มีงานเดียวพาไปที่งานนั้นเลย (เฉพาะ reminder ซึ่งผู้รับคือผู้ถือลูก
   // และเปิดงานได้แน่นอน — สำเนาถึงหัวหน้าอาจไม่มีสิทธิ์อ่านเอกสาร) ถ้าหลายงานพาไปหน้าหลักที่มีการ์ด "งานที่ต้องจัดการ"
   if (item.action_url === "/") {

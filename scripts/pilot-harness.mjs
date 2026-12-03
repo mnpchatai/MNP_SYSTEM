@@ -100,7 +100,8 @@ async function harnessPage() {
     // labAccess: เปิด MNP LAB (#/lab) ได้ เหมือนบัญชี admin ที่ app_lab_access ตอบ true
     const state = { employee: { isSandbox: true, labAccess: true, id: "persona-1", employee_no: "E001", first_name: "ปกรณ์", last_name: "ศรีวัฒนา", display_name: "harness", role: { code: "admin" }, department: { code: "MT" } }, sandbox: { active: true } };
     // sb ของ app.js: RPC ข้อมูลหลัก BOM ไปที่ Supabase จำลองตัวเดียวกับ /pilot-shell.html (สคริปต์ /harness-mock-sandbox.js) ข้อมูลเก็บใน localStorage ของพอร์ตนี้
-    const sb = { rpc: (name, args) => window.supabase.createClient().rpc(name, args) };
+    // from = อ่านตาราง (เช่น company_holidays ของ working-time.js · แผนผลิตส่งสถานะแจ้งเตือนหลังโหลดวันหยุดแล้วเท่านั้น)
+    const sb = { rpc: (name, args) => window.supabase.createClient().rpc(name, args), from: (table) => window.supabase.createClient().from(table) };
     let personas = [];
     async function loadPersonas() {
       const { data } = await sb.rpc("app_sandbox_status");

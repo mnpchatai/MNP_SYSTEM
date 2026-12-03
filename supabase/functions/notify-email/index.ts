@@ -162,6 +162,8 @@ function linkFor(row: PendingNotification) {
   if (row.action_url?.startsWith("/office/repair/")) return `${base}/#/office?module=repair&view=order&id=${encodeURIComponent(row.action_url.slice("/office/repair/".length))}`;
   // ใบขอสิทธิ์ IT (โมดูล itar) เปิดหน้ารายละเอียดของใบนั้นตรง ๆ เช่นกัน
   if (row.action_url?.startsWith("/office/access/")) return `${base}/#/office?module=access-request&view=order&id=${encodeURIComponent(row.action_url.slice("/office/access/".length))}`;
+  // แจ้งเตือนแผนผลิต (สรุปเช้า 08:30) เปิดหน้าแผนผลิตของ PP
+  if (row.action_url === "/pp/gantt") return `${base}/#/pp?p=gantt`;
   if (row.action_url === "/") return `${base}/#/dashboard`;
   return `${base}/#/notifications`;
 }

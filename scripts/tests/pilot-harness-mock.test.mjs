@@ -1182,3 +1182,121 @@ test("gantt phase 4 M2: baselines follow the contract (planner only, reason to r
     for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
   }
 });
+
+test("gantt phase 4 M3: alert sync follows the contract (recipients, no repeat, back on time, 12 hour hold, validation) and queue moves alert the department head except the actor", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const keys = ["MNP_BOM_RULES", "MNP_BOM_ACTIONS", "MNP_BOM_SEED", "MNP_RUBBERFLOW_RULES", "MNP_RUBBERFLOW_ACTIONS", "MNP_RUBBERFLOW_SEED", "MNP_COST_RULES"];
+  const saved = Object.fromEntries(keys.map((key) => [key, globalThis[key]]));
+  try {
+    globalThis.MNP_BOM_RULES = require("../../modules/bom-rules.js");
+    globalThis.MNP_RUBBERFLOW_RULES = require("../../modules/rubberflow-rules.js");
+    globalThis.MNP_BOM_ACTIONS = require("../../modules/bom-actions.js");
+    globalThis.MNP_BOM_SEED = require("../../modules/bom-seed.js");
+    globalThis.MNP_RUBBERFLOW_ACTIONS = require("../../modules/rubberflow-actions.js");
+    globalThis.MNP_RUBBERFLOW_SEED = require("../../modules/rubberflow-seed.js");
+    globalThis.MNP_COST_RULES = require("../../modules/cost-rules.js");
+    const HOUR = 3600000;
+    let clock = NOW;
+    const { client: sb } = createMockSupabase({ sandbox: true, ganttDemo: true, as: "persona-pp", now: () => clock });
+    const rpc = async (name, args = {}) => sb.rpc(name, args);
+    const as = async (persona) => assert.equal((await rpc("app_sandbox_enter", { p_persona_id: persona })).error, null);
+    const sync = async (state) => { const out = await rpc("app_gantt_alerts_sync", { p_state: state }); return out.error ? String(out.error.message) : out.data; };
+    const feedOf = async (persona) => { await as(persona); const out = (await rpc("app_gantt_alerts")).data; await as("persona-pp"); return out.alerts; };
+    const master = (await rpc("app_bom_master")).data;
+    const live = (order) => ["released", "in_progress"].includes(order?.status);
+    const order = master.orders.find((row) => live(row) && master.jobs.some((job) => job.orderId === row.id && job.dept === "GR" && job.status !== "cancelled"));
+    assert.ok(order, "an open order with GR work");
+    const deptsOf = new Set(master.jobs.filter((job) => job.orderId === order.id && job.status !== "cancelled").map((job) => job.dept));
+    const outside = ["ST", "RB", "GR", "PT", "BG", "PK"].find((dept) => !deptsOf.has(dept));
+
+    // ใบเลยกำหนด: PP + ฝ่ายขาย + หัวหน้าแผนกที่ทำให้ช้า · พนักงาน GR / หัวหน้า PK ไม่ได้รับ
+    const first = await sync({ late: [{ order: order.id, daysLate: 2, depts: ["GR"] }] });
+    assert.ok(first.notified >= 4, JSON.stringify(first));
+    assert.equal(first.alerts.length, 1, "the caller (PP) is a recipient");
+    assert.equal(first.alerts[0].kind, "late");
+    assert.equal(first.alerts[0].title, `ใบสั่งผลิต ${order.id} จะเสร็จช้ากว่ากำหนดส่งคลัง`);
+    assert.match(first.alerts[0].body, /2 วัน · แผนกที่ทำให้ช้า: GR$/);
+    for (const persona of ["persona-sa", "persona-sah", "persona-grh"]) assert.equal((await feedOf(persona)).length, 1, persona);
+    for (const persona of ["persona-gr", "persona-pkh", "persona-fm"]) assert.equal((await feedOf(persona)).length, 0, `${persona} only gets the morning summary or nothing`);
+    // ยังเลยอยู่ = ไม่แจ้งซ้ำ · ชนิดที่ไม่ส่งมาไม่ถูกแตะ
+    assert.deepEqual(await sync({ late: [{ order: order.id, daysLate: 3, depts: ["GR"] }] }).then((out) => [out.notified, out.resolved]), [0, 0]);
+    assert.deepEqual(await sync({ overload: [] }).then((out) => [out.notified, out.resolved]), [0, 0]);
+    // กลับมาทันกำหนด: ล้าง + แจ้งผู้รับชุดเดิม
+    const back = await sync({ late: [] });
+    assert.equal(back.resolved, 1);
+    assert.equal(back.alerts[0].kind, "on_time");
+    assert.equal((await feedOf("persona-grh"))[0].title, `ใบสั่งผลิต ${order.id} กลับมาทันกำหนดส่งคลัง`);
+    // เลยอีกภายใน 12 ชม. = เก็บสถานะเงียบ ๆ · หลัง 12 ชม. แจ้งได้อีก
+    clock += HOUR;
+    assert.equal((await sync({ late: [{ order: order.id, daysLate: 1 }] })).notified, 0);
+    await sync({ late: [] });
+    clock += 13 * HOUR;
+    assert.ok((await sync({ late: [{ order: order.id, daysLate: 1 }] })).notified >= 3);
+
+    // ตรวจทั้งชุดก่อนเขียน
+    assert.equal(await sync({ other: [] }), "GANTT_INVALID");
+    assert.equal(await sync([]), "GANTT_INVALID");
+    assert.equal(await sync({ late: [{ order: order.id, daysLate: 0 }] }), "GANTT_INVALID");
+    assert.equal(await sync({ late: [{ order: order.id, daysLate: 1.5 }] }), "GANTT_INVALID");
+    assert.equal(await sync({ late: [{ order: order.id, daysLate: 1 }, { order: order.id, daysLate: 2 }] }), "GANTT_INVALID", "the same order twice");
+    if (outside) assert.equal(await sync({ late: [{ order: order.id, daysLate: 1, depts: [outside] }] }), "GANTT_INVALID", "a department with no job on the order");
+    assert.equal(await sync({ late: [{ order: "NOPE", daysLate: 1 }] }), "GANTT_STALE");
+    assert.equal(await sync({ shortage: { sources: ["stock"], items: [] } }), "GANTT_INVALID");
+    assert.equal(await sync({ shortage: { sources: ["part", "part"], items: [] } }), "GANTT_INVALID");
+    const queued = master.jobs.find((job) => job.status === "queued" && job.dept === "GR" && live(master.orders.find((row) => row.id === job.orderId)));
+    assert.equal(await sync({ shortage: { sources: ["part"], items: [{ job: queued.id, source: "chemical", plannedStart: new Date(clock).toISOString(), codes: 1 }] } }), "GANTT_INVALID", "a source that was not declared");
+    assert.equal(await sync({ shortage: { sources: ["part"], items: [{ job: queued.id, source: "part", plannedStart: new Date(clock + 11 * 24 * HOUR).toISOString(), codes: 1 }] } }), "GANTT_INVALID", "too far ahead");
+    const started = master.jobs.find((job) => job.status === "in_progress" && live(master.orders.find((row) => row.id === job.orderId)));
+    if (started) assert.equal(await sync({ shortage: { sources: ["part"], items: [{ job: started.id, source: "part", plannedStart: new Date(clock).toISOString(), codes: 1 }] } }), "GANTT_STALE", "a started job");
+
+    // วัตถุดิบไม่พอ: PP + หัวหน้า ST + หัวหน้าแผนกของงาน · ล้างเฉพาะแหล่งที่ส่งมา
+    const short = await sync({ shortage: { sources: ["part"], items: [{ job: queued.id, source: "part", plannedStart: new Date(clock + 2 * HOUR).toISOString(), codes: 2 }] } });
+    assert.ok(short.notified >= 3);
+    assert.equal(short.alerts[0].title, `วัตถุดิบไม่พอสำหรับงาน ${queued.id} (GR)`);
+    assert.match(short.alerts[0].body, /^ชิ้นส่วนซื้อ ไม่พอ 2 รายการ/);
+    assert.equal((await feedOf("persona-sth"))[0].kind, "shortage");
+    assert.equal((await sync({ shortage: { sources: ["chemical"], items: [] } })).resolved, 0, "the part alert is not touched by a chemical-only sync");
+    assert.equal((await sync({ shortage: { sources: ["part"], items: [] } })).resolved, 1);
+
+    // กลุ่มเครื่องเกินกำลัง: หัวหน้าแผนกของกลุ่ม + PP · สัปดาห์ = วันจันทร์ของสัปดาห์นี้ถึง +3 สัปดาห์
+    const group = (await rpc("app_gantt_capacity")).data.groups.find((row) => row.active && row.dept === "GR");
+    assert.ok(group, "the demo has an active GR machine group");
+    const monday = "2026-11-09"; // นาฬิกา = พุธ 4 พ.ย. 2026 (สัปดาห์ที่เริ่ม 2 พ.ย.) → สัปดาห์ถัดไป
+    assert.equal(await sync({ overload: [{ group: group.id, week: "2026-11-10", pct: 120, weeks: 1 }] }), "GANTT_INVALID", "not a Monday");
+    assert.equal(await sync({ overload: [{ group: group.id, week: "2026-10-26", pct: 120, weeks: 1 }] }), "GANTT_INVALID", "a past week");
+    assert.equal(await sync({ overload: [{ group: group.id, week: monday, pct: 100, weeks: 1 }] }), "GANTT_INVALID", "exactly 100% is not over");
+    assert.equal(await sync({ overload: [{ group: "00000000-0000-4000-8000-000000000000", week: monday, pct: 120, weeks: 1 }] }), "GANTT_STALE");
+    const over = await sync({ overload: [{ group: group.id, week: monday, pct: 150.06, weeks: 2 }] });
+    assert.ok(over.notified >= 2);
+    assert.equal(over.alerts[0].title, `กลุ่มเครื่อง ${group.name} (GR) ภาระเกินกำลัง`);
+    assert.match(over.alerts[0].body, /^ภาระสูงสุด 150\.1% ในสัปดาห์ที่เริ่ม 09\/11\/2569 · เกิน 100% 2 จาก 4 สัปดาห์ข้างหน้า$/);
+
+    // ย้ายคิว: หัวหน้า GR ย้ายเอง = ไม่แจ้งตัวเอง · ฝ่ายวางแผนย้าย = หัวหน้า GR ได้รับ
+    await as("persona-grh");
+    const headBefore = (await rpc("app_gantt_alerts")).data.alerts.length;
+    const plan = (await rpc("app_gantt_plan")).data;
+    const q = plan.queues.GR;
+    const up = (list) => [...list.slice(0, -2), list[list.length - 1], list[list.length - 2]];
+    const moved = await rpc("app_gantt_save", { p_dept: "GR", p_expected_version: plan.versions.GR, p_order: up(q), p_job_id: q[q.length - 1], p_patch: null, p_reason: "หัวหน้าย้ายเอง" });
+    assert.equal(moved.error, null);
+    assert.equal((await rpc("app_gantt_alerts")).data.alerts.length, headBefore, "the actor is not alerted");
+    await as("persona-pp");
+    const q2 = up(q);
+    assert.equal((await rpc("app_gantt_save", { p_dept: "GR", p_expected_version: plan.versions.GR + 1, p_order: up(q2), p_job_id: q2[q2.length - 1], p_patch: null, p_reason: "ฝ่ายวางแผนสลับคิว" })).error, null);
+    const headFeed = await feedOf("persona-grh");
+    assert.equal(headFeed.length, headBefore + 1);
+    assert.equal(headFeed[0].kind, "queue");
+    assert.equal(headFeed[0].title, `มีการย้ายคิวงาน ${q2[q2.length - 1]} (GR)`);
+    assert.match(headFeed[0].body, / · เหตุผล: ฝ่ายวางแผนสลับคิว$/);
+
+    // ฝ่ายขาย: อ่านรายการของตัวเองได้ ส่งสถานะไม่ได้ (คำนวณแผนครบไม่ได้)
+    await as("persona-sa");
+    const sa = (await rpc("app_gantt_alerts")).data;
+    assert.equal(sa.test, true);
+    assert.ok(sa.alerts.length >= 1 && sa.alerts.every((row) => ["late", "on_time"].includes(row.kind)), "sales only hears about late orders");
+    assert.equal(await sync({ late: [] }), "BOM_FORBIDDEN");
+  } finally {
+    for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
+  }
+});

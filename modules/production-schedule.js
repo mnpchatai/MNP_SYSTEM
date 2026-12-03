@@ -1182,11 +1182,89 @@
       .map((stage) => ({ jobId: String(stage.jobId), orderId: stage.orderId, dept: stage.dept, plannedStart: stage.plannedStart, plannedFinish: stage.plannedFinish }));
   }
 
+  // ---------- เฟส 4 M3: สถานะแจ้งเตือน (ส่งให้ app_gantt_alerts_sync ของ 20270130010000 · กติกาเจ้าของ 2026-12-03) ----------
+  // ใบเลยกำหนด: ใบในตาราง (ปล่อยผลิต / กำลังผลิต) ที่ late · daysLate ≥ 1 · depts = แผนกของงานจริงที่ยังไม่เสร็จที่สถานะ "late" (เสร็จหลังกำหนดของตัวเอง)
+  //   ไม่มีงานแบบนั้น (ช้าเพราะช่วง WH หลัง PK) = แผนกของงานจริงที่ยังไม่เสร็จที่เสร็จช้าสุด · ไม่มีงานค้างเลย = [] (แจ้งเฉพาะฝ่ายวางแผน + ฝ่ายขาย)
+  // วัตถุดิบไม่พอ: shortages = materialShortages(result, sources) · shortageKinds = ชนิดของแหล่งที่คำนวณได้ครบ (ส่งเฉพาะ part / chemical)
+  //   เฉพาะงานที่ยังไม่เริ่มที่เริ่มตามแผนภายใน 3 วันทำงาน (เลยเวลาเริ่มแล้วก็นับ) · หนึ่งแถวต่องานต่อแหล่ง · codes = จำนวนรหัสที่ขาด · ไม่มีชนิดใดเลย = null
+  // เกินกำลัง: load = capacityLoad(result, input, { weeks: 4 }) (สัปดาห์แรก = สัปดาห์นี้) · เฉพาะกลุ่มเครื่องจริง (ไม่ใช่ "ทั้งแผนก" / "ยังไม่ระบุกลุ่มเครื่อง")
+  //   ที่ภาระเกิน 100% ในสัปดาห์ใดของ 4 สัปดาห์ · week = จันทร์ (YYYY-MM-DD เวลาไทย) ของสัปดาห์ที่ภาระสูงสุด · pct = ภาระสูงสุด · weeks = จำนวนสัปดาห์ที่เกิน · ไม่มี load = null
+  // → { late: [...], shortage: { sources, items } | null, overload: [...] | null } เรียงคงที่ (เทียบลายเซ็นได้) · ไม่เกินขนาดที่ฐานข้อมูลรับ
+  const ALERT_SHORT_HOURS = 3 * HOURS_PER_DAY;
+  const ALERT_PAST_MS = 29 * 24 * 3600000; // ฐานข้อมูลรับเวลาเริ่มย้อนหลังไม่เกิน 30 วัน · เก่ากว่านั้นไม่ส่ง (แถวเดียวผิดทำให้ทั้งชุดถูกปฏิเสธ)
+  const ALERT_FUTURE_MS = 9 * 24 * 3600000; // และล่วงหน้าไม่เกิน 10 วัน (3 วันทำงานข้ามวันหยุดยาวอาจเกิน) · เผื่อนาฬิกาเครื่องต่างกันหนึ่งวัน
+  const ALERT_SOURCES = Object.freeze(["part", "chemical"]);
+  const ALERT_WEEKS = 4;
+  const bangkokDate = (ms) => new Date(ms + BANGKOK_OFFSET_MS).toISOString().slice(0, 10);
+  function alertState(result, options = {}) {
+    const now = msOf(options.now) ?? msOf(result?.now) ?? Date.now();
+    const holidays = holidaySetOf(options.holidays);
+    const stages = arrayOf(result?.stages).filter((stage) => stage && typeof stage === "object");
+    const real = stages.filter((stage) => !stage.synthetic && JOB_DEPTS.includes(stage.dept));
+    const byOrder = new Map();
+    for (const stage of real) {
+      if (!byOrder.has(stage.orderId)) byOrder.set(stage.orderId, []);
+      byOrder.get(stage.orderId).push(stage);
+    }
+    const deptOrder = (a, b) => STAGE_DEPTS.indexOf(a) - STAGE_DEPTS.indexOf(b);
+    const late = arrayOf(result?.orders).filter((row) => row && row.late === true && SCHEDULED_ORDER_STATUS.includes(row.status)).map((row) => {
+      const open = (byOrder.get(row.id) ?? []).filter((stage) => !stage.done);
+      let depts = [...new Set(open.filter((stage) => stage.state === "late").map((stage) => stage.dept))];
+      if (!depts.length && open.length) {
+        const last = open.reduce((latest, stage) => (Number.isFinite(stage.plannedFinish) && (!latest || stage.plannedFinish > latest.plannedFinish) ? stage : latest), null);
+        if (last) depts = [last.dept];
+      }
+      return { order: String(row.id), daysLate: Math.min(3650, Math.max(1, Math.round(numOf(row.daysLate)))), depts: depts.sort(deptOrder).slice(0, 6) };
+    }).sort((a, b) => compareText(a.order, b.order)).slice(0, 2000);
+
+    let shortage = null;
+    const kinds = [...new Set(arrayOf(options.shortageKinds).map(String))].filter((kind) => ALERT_SOURCES.includes(kind)).sort();
+    if (kinds.length && options.shortages && typeof options.shortages === "object") {
+      const stageById = new Map(real.map((stage) => [String(stage.id), stage]));
+      const items = [];
+      for (const [stageId, list] of Object.entries(options.shortages)) {
+        const stage = stageById.get(String(stageId));
+        if (!stage || stage.done || !Number.isFinite(stage.plannedStart) || stage.plannedStart < now - ALERT_PAST_MS || stage.plannedStart > now + ALERT_FUTURE_MS) continue;
+        const soon = stage.plannedStart <= now || workingHoursBetween(now, stage.plannedStart, holidays) <= ALERT_SHORT_HOURS;
+        if (!soon) continue;
+        for (const kind of kinds) {
+          const codes = new Set(arrayOf(list).filter((row) => row?.kind === kind && row.code).map((row) => String(row.code)));
+          if (codes.size) items.push({ job: String(stage.jobId ?? stage.id), source: kind, plannedStart: new Date(stage.plannedStart).toISOString(), codes: Math.min(500, codes.size) });
+        }
+      }
+      items.sort((a, b) => compareText(a.job, b.job) || compareText(a.source, b.source));
+      shortage = { sources: kinds, items: items.slice(0, 5000) };
+    }
+
+    let overload = null;
+    if (options.load && typeof options.load === "object") {
+      const groups = new Set(arrayOf(result?.lanes).filter((lane) => lane && !lane.virtual && lane.assigned !== false).map((lane) => String(lane.id)));
+      const weeks = arrayOf(options.load.weeks).slice(0, ALERT_WEEKS);
+      overload = [];
+      for (const row of arrayOf(options.load.rows)) {
+        if (!row || !groups.has(String(row.laneId))) continue;
+        let worst = null;
+        let over = 0;
+        arrayOf(row.cells).slice(0, weeks.length).forEach((cell, index) => {
+          const pct = cell?.pct;
+          if (typeof pct !== "number" || !Number.isFinite(pct) || !(pct > 100)) return;
+          over += 1;
+          if (!worst || pct > worst.pct) worst = { pct, index };
+        });
+        if (worst) overload.push({ group: String(row.laneId), week: bangkokDate(weeks[worst.index].start), pct: Math.min(100000, Math.round(worst.pct * 10) / 10), weeks: over });
+      }
+      overload.sort((a, b) => compareText(a.group, b.group));
+      overload = overload.slice(0, 500);
+    }
+    return { late, shortage, overload };
+  }
+
   const api = {
     QUEUE_DEPTS, PREDECESSORS, FIXED_STAGE_DAYS, RUBBER_REST_DAYS, FALLBACK_DAYS, STAGE_DEPTS,
     endOfBangkokDay, jobHours, actualsOf, stageState, buildSchedule, isJobStarted, queueOrder, compareSchedules, capacityLoad,
     partNeeds, materialShortages,
     TRIAL_ORDER_PREFIX, daysBetween, trialOrder, applyTrials, whatIf, planReportRows, lateReportRows, loadReportRows, baselineIndex, baselineReportRows, historyReportRows, baselineCandidates,
+    alertState,
   };
   if (isNode) module.exports = api;
   else root.MNP_PRODUCTION_SCHEDULE = Object.freeze(api);

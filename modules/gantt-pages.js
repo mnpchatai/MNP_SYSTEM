@@ -34,6 +34,13 @@
 //     CSV = UTF-8 มี BOM หัวคอลัมน์ภาษาไทย วันเวลาเป็นเวลากรุงเทพ · ตามแผนกที่เลือก · ระหว่างลองจัดแผน = แผนที่ลอง (ชื่อไฟล์บอก)
 //   แผนตั้งต้น: ฝ่ายวางแผนเก็บแผนวันนี้ของงานที่ยังไม่มี (ปุ่มพร้อมจำนวน → ยืนยัน) · เก็บใหม่ทั้งใบจากรายละเอียดของใบ (มุมมองตามใบ · ทับของเดิมต้องมีเหตุผล)
 //     รายละเอียดงานบอกแผนตั้งต้นและวันที่เลื่อนไป (บรรทัดเดียว) · ฐานข้อมูลเก่าไม่ส่ง baselines = ไม่มีปุ่ม / บรรทัดเหล่านี้
+// เฟส 4 M3 (กติกาเจ้าของ 2026-12-03 · 20270130010000_gantt_phase4_m3_alerts.sql): แจ้งเตือนของแผนผลิต
+//   ทุกครั้งที่วาด (เปิด / บันทึกแล้วโหลดแผนใหม่) หน้าส่งสถานะของแผนวันนี้ (engine.alertState: ใบเลยกำหนด · วัตถุดิบไม่พอภายใน 3 วันทำงาน · กลุ่มเครื่องเกิน 100% ใน 4 สัปดาห์)
+//     ให้ app_gantt_alerts_sync ผ่าน MNP_GANTT_DATA.syncAlerts (ส่งเมื่อชุดเปลี่ยน · เว้นระยะ) · ฐานข้อมูลตัดสินว่าแจ้งใคร เมื่อไร (เฉพาะเมื่อสถานะเปลี่ยน)
+//     ส่งเฉพาะเมื่อเห็นข้อมูลครบเท่าคนอื่น (alertSyncState): คิวจากฐานข้อมูล + กำลังการผลิต + นาทีต่อ kg พร้อม · แผนตามทันงาน · ไม่มีงานที่อ่านเวลามาตรฐานไม่ได้
+//     วัตถุดิบไม่พอส่งเฉพาะแหล่งที่คำนวณได้ในการวาดนี้ (มุมมองตามแผนก / ตามใบ ไม่ลองจัดแผน) · ไม่ส่งแผนที่ลองจัด
+//   โหมดทดสอบ: กล่องพับ "การแจ้งเตือนแผนผลิต (โหมดทดสอบ)" ใต้แถบเครื่องมือ = สิ่งที่บัญชีทดสอบนี้จะได้รับ (app_gantt_alerts · ไม่มีรายการ = ไม่แสดง)
+//     โหมดจริงแจ้งเตือนอยู่ในกระดิ่งของระบบ (ลิงก์ /pp/gantt → #/pp?p=gantt) จึงไม่มีกล่องนี้ · ฐานข้อมูลยังไม่มี RPC = ไม่ส่ง ไม่มีกล่อง
 // โหลดหลัง modules/production-schedule.js (ใช้ตอนวาด)
 (function (root) {
   const isNode = typeof module !== "undefined" && module.exports;
@@ -1219,14 +1226,27 @@
     } catch { /* ออกจากหน้าแล้ว */ }
   }
   // วันหยุด: โหลดครั้งเดียว (ตัวโหลดจำไว้) · วาดใหม่เมื่อโหลดแล้วได้วันหยุดที่ต่างจากที่ใช้ตอนวาด
+  const HOLIDAY_RETRY_MS = 60000;
+  let holidayRetry = null;
   function holidaysNow(routeKey) {
     const W = root.MNP_WORKING_TIME;
     if (!W?.holidays) return new Set();
     const used = W.holidays();
     const usedSize = used.size;
+    const wasLoaded = holidaysReadyNow();
     if (typeof W.loadHolidays === "function") {
       const client = typeof sb !== "undefined" ? sb : null;
-      Promise.resolve(W.loadHolidays(client)).then((set) => { if ((set?.size ?? 0) !== usedSize) repaintIfStill(routeKey); }, () => {});
+      // วาดใหม่เมื่อชุดวันหยุดเปลี่ยน หรือเพิ่งโหลดเสร็จครั้งแรก (ตารางว่างก็ต้องวาดใหม่ให้ส่งสถานะแจ้งเตือนได้)
+      // โหลดไม่สำเร็จ = ลองใหม่หนึ่งครั้งหลัง HOLIDAY_RETRY_MS แล้ววาดใหม่ถ้าสำเร็จ (ไม่เช่นนั้นหน้าที่ไม่มีใครแตะจะไม่ส่งสถานะแจ้งเตือนเลย)
+      Promise.resolve(W.loadHolidays(client)).then((set) => {
+        if ((set?.size ?? 0) !== usedSize || (!wasLoaded && holidaysReadyNow())) repaintIfStill(routeKey);
+        else if (!holidaysReadyNow() && !holidayRetry && typeof setTimeout === "function") {
+          holidayRetry = setTimeout(() => {
+            holidayRetry = null;
+            Promise.resolve(W.loadHolidays(client)).then(() => { if (holidaysReadyNow()) repaintIfStill(routeKey); }, () => {});
+          }, HOLIDAY_RETRY_MS);
+        }
+      }, () => {});
     }
     return used;
   }
@@ -1375,6 +1395,64 @@
     } catch { return null; }
   }
 
+  // ---------- เฟส 4 M3: แจ้งเตือนของแผนผลิต ----------
+  const ALERT_WEEKS = 4; // เกินกำลัง = 4 สัปดาห์นับจากสัปดาห์นี้ (เท่าคอขวดของมุมมองกำลังการผลิต)
+  // ชุดสถานะที่ส่งได้ หรือ null (ข้อมูลไม่ครบเท่าที่คนอื่นเห็น = แผนต่างจากคนอื่น ส่งไปจะทำให้สถานะกระพริบ)
+  //   แผน (คิวจากฐานข้อมูล) + กำลังการผลิต พร้อม · แผนตามทันงานในหน้า · มีงาน RB ค้างต้องมีนาทีต่อ kg · ไม่มีงานค้างที่อ่านเวลามาตรฐานไม่ได้ (no-access)
+  //   shortages / shortageKinds = ผลและชนิดของแหล่งที่คำนวณในการวาดนี้ (null = ไม่ส่งวัตถุดิบไม่พอ)
+  //   holidaysReady = วันหยุดบริษัทโหลดแล้ว (ก่อนโหลด "3 วันทำงาน" และวันเสร็จนับวันหยุดเป็นวันทำงาน = สถานะต่างจากรอบถัดไป → เลยกำหนด / ทันกำหนดสลับไปมา)
+  function alertSyncState({ result, input, planInfo, capInfo, shortages = null, shortageKinds = [], holidays = new Set(), holidaysReady = true, now = Date.now() }) {
+    if (!holidaysReady) return null;
+    if (planInfo?.status !== "ready" || !planInfo.data?.queues || capInfo?.status !== "ready" || !capInfo.data || !result || result.planBehind) return null;
+    const open = arrayOf(result.stages).filter((stage) => stage && !stage.synthetic && !stage.done);
+    if (open.some((stage) => stage.dept === "RB") && !planInfo.rates) return null;
+    if (open.some((stage) => stage.source === "fallback" && stage.reason === "no-access")) return null;
+    let load = null;
+    try { load = engine().capacityLoad(result, input, { weeks: ALERT_WEEKS }); } catch { load = null; }
+    return engine().alertState(result, { now, holidays, shortages, shortageKinds: shortages ? shortageKinds : [], load });
+  }
+  // วันหยุดบริษัทโหลดแล้วหรือยัง (working-time.js ไม่มีตัวบอก = ถือว่าพร้อม)
+  function holidaysReadyNow() {
+    const W = root.MNP_WORKING_TIME;
+    return typeof W?.holidaysLoaded === "function" ? W.holidaysLoaded() === true : true;
+  }
+  // ส่งสถานะ (ไม่รอผล) · วาดใหม่เฉพาะเมื่อรายการแจ้งเตือนของผู้ใช้เปลี่ยน (changed) ไม่เช่นนั้นวาด → ส่ง → วาด วนไม่จบ
+  function syncAlertState(args, routeKey) {
+    const D = root.MNP_GANTT_DATA;
+    if (typeof D?.syncAlerts !== "function") return;
+    let state = null;
+    try { state = alertSyncState({ ...args, holidaysReady: holidaysReadyNow() }); } catch { state = null; }
+    if (!state) return;
+    const listener = () => repaintIfStill(routeKey);
+    D.syncAlerts(state, { listener }).then((done) => { if (done?.changed) repaintIfStill(routeKey); }, () => {});
+  }
+  // รายการแจ้งเตือนของผู้ใช้ (app_gantt_alerts · โหลดครั้งแรกแล้ววาดใหม่) · ไม่มีไฟล์ / ฐานข้อมูลยังไม่มี RPC = null
+  function alertsInputs(routeKey) {
+    const D = root.MNP_GANTT_DATA;
+    if (typeof D?.alerts !== "function") return null;
+    try {
+      if (D.needsAlerts()) D.loadAlerts().then(() => repaintIfStill(routeKey), () => {});
+      const state = D.alerts();
+      return state.status === "ready" ? state.data : null;
+    } catch { return null; }
+  }
+  // ป้ายและสีของชนิด (สีเดียวกับชิปสถานะของแผนผลิต: ช้า = danger · ทัน = success · เสี่ยง = warning · ขาดวัตถุดิบ = danger-strong · อื่น ๆ = primary)
+  const ALERT_LABEL = Object.freeze({ late: "เลยกำหนด", on_time: "ทันกำหนด", shortage: "วัตถุดิบไม่พอ", overload: "เกินกำลัง", queue: "ย้ายคิว", urgent: "งานด่วน", summary: "สรุป 08:30" });
+  const ALERT_TONE = Object.freeze({ late: "late", on_time: "done", shortage: "short", overload: "risk", queue: "progress", urgent: "late", summary: "progress" });
+  const ALERTS_HELP = "สิ่งที่บัญชีทดสอบนี้จะได้รับเมื่อเปิดใช้จริง (กระดิ่งและ push ทันที · อีเมลเฉพาะสรุป 08:30) · โหมดทดสอบไม่ส่งถึงพนักงานจริง";
+  // กล่องพับของโหมดทดสอบ (<details> ไม่ใช่ popup) · ไม่ใช่โหมดทดสอบ / ไม่มีรายการ = "" · เปิดค้างไว้ข้ามการวาดใหม่ (alertsOpen · bindControls จำค่า)
+  let alertsOpen = false;
+  function alertsPanelHtml(data) {
+    const alerts = arrayOf(data?.alerts).filter((alert) => alert && alert.title);
+    if (data?.test !== true || !alerts.length) return "";
+    const items = alerts.map((alert) => {
+      const when = Number.isFinite(alert.at) ? `<time class="gantt-alert-at" datetime="${esc(new Date(alert.at).toISOString())}">${esc(fmtDateTime(alert.at))}</time>` : "";
+      const body = alert.body && alert.body !== alert.title ? `<span>${esc(alert.body)}</span>` : "";
+      return `<li class="gantt-alert"><span class="gantt-alert-kind is-${esc(ALERT_TONE[alert.kind] ?? "todo")}"><span class="gantt-dot" aria-hidden="true"></span>${esc(ALERT_LABEL[alert.kind] ?? "แจ้งเตือน")}</span><div class="gantt-alert-text"><strong>${esc(alert.title)}</strong>${body}</div>${when}</li>`;
+    }).join("");
+    return `<details class="gantt-alerts" data-gantt-alerts${alertsOpen ? " open" : ""}><summary title="${esc(ALERTS_HELP)}">การแจ้งเตือนแผนผลิต (โหมดทดสอบ) <span class="gantt-count">${esc(alerts.length)}</span></summary><ol class="gantt-alerts-list">${items}</ol></details>`;
+  }
+
   // ---------- เฟส 4 M1: วันเสร็จคาดการณ์ของใบ (หน้าฝ่ายขาย) ----------
   // orderForecast(ctx) = Map(order.id → { finish, late, daysLate }) จากเครื่องคำนวณตัวเดียวกับหน้าแผนผลิต (คิว / กลุ่มเครื่อง / นาทีต่อ kg จาก RPC ที่ฝ่ายขายอ่านได้ตั้งแต่ 20270127010000)
   //   ฐานข้อมูลยังไม่ให้ฝ่ายขายอ่าน (BOM_FORBIDDEN) หรือยังโหลดไม่เสร็จ = ลำดับตามกำหนดส่งแบบเฟส 1 (ยังคาดการณ์ได้ แต่อาจต่างจากที่ฝ่ายวางแผนเห็น)
@@ -1448,12 +1526,18 @@
     const baselineJobs = canBaseline ? engine().baselineCandidates(result, planInfo.data.baselines) : [];
     // เฟส 4 M1: วัตถุดิบไม่พอ (มุมมองตามแผนก / ตามใบ) · เคมีต้องมีข้อมูล RubberFlow ที่บัญชีนี้อ่านได้
     let shortages = null;
+    let shortageKinds = [];
     if (filters.view === "dept" || filters.view === "order") {
       try {
         const rf = rubberflowInputs(ctx, routeKey, shown.stages.some((stage) => stage.dept === "RB" && !stage.done && !stage.synthetic));
-        shortages = engine().materialShortages(shown, shortageSources({ result: shown, data, helpers, rf, rfRules: root.MNP_RUBBERFLOW_RULES ?? null, now }));
-      } catch { shortages = null; }
+        const sources = shortageSources({ result: shown, data, helpers, rf, rfRules: root.MNP_RUBBERFLOW_RULES ?? null, now });
+        shortageKinds = sources.map((source) => source.kind);
+        shortages = engine().materialShortages(shown, sources);
+      } catch { shortages = null; shortageKinds = []; }
     }
+    // เฟส 4 M3: ส่งสถานะแจ้งเตือนของแผนวันนี้ (ระหว่างลองจัดแผน = ไม่ส่งวัตถุดิบไม่พอ เพราะคำนวณจากแผนที่ลอง) · กล่องรายการของโหมดทดสอบ
+    syncAlertState({ result, input, planInfo, capInfo, shortages: run ? null : shortages, shortageKinds, holidays, now }, routeKey);
+    const alertsPanel = alertsPanelHtml(alertsInputs(routeKey));
     const model = buildModel({ result: shown, items: data.items, labels, filters, shortages });
     const urlFor = (over = {}) => pageUrl({ ...filters.raw, ...over });
     // ผู้แก้: เฉพาะมุมมองตามแผนก · queue(dept) คำนวณครั้งเดียวต่อแผนกต่อการวาด
@@ -1503,7 +1587,7 @@
         : `<p class="gantt-empty" role="status">${["idle", "loading"].includes(capInfo.status) ? "กำลังโหลดกำลังการผลิต…" : "กำลังการผลิตยังไม่พร้อมใช้งาน"}</p>`;
       const host = capModel && capRights.depts.length && !run ? `<div class="gantt-confirm-host" data-gantt-cap-host></div>` : "";
       return {
-        html: `<section class="gantt is-capacity${run ? " is-trial" : ""}" data-gantt-ui>${toolbar}${trialPanel}${body}${host}</section>`,
+        html: `<section class="gantt is-capacity${run ? " is-trial" : ""}" data-gantt-ui>${toolbar}${alertsPanel}${trialPanel}${body}${host}</section>`,
         bind: (node) => {
           const section = node?.querySelector?.("[data-gantt-ui]") ?? node;
           bindControls(section, urlFor, filters);
@@ -1516,11 +1600,11 @@
       const body = planInfo.data
         ? historyHtml(historyModel(planInfo.data.changes, { dept: filters.dept, q: filters.q, shown: filters.shown, jobs: data.jobs }), labels, filters, urlFor)
         : `<p class="gantt-empty" role="status">${["idle", "loading"].includes(planInfo.status) ? "กำลังโหลดประวัติการแก้แผน…" : "ประวัติการแก้แผนยังไม่พร้อมใช้งาน"}</p>`;
-      return { html: `<section class="gantt is-history" data-gantt-ui>${toolbar}${body}</section>`, bind: (node) => { const section = node?.querySelector?.("[data-gantt-ui]") ?? node; bindControls(section, urlFor, filters); bindTools(section, toolsEnv); } };
+      return { html: `<section class="gantt is-history" data-gantt-ui>${toolbar}${alertsPanel}${body}</section>`, bind: (node) => { const section = node?.querySelector?.("[data-gantt-ui]") ?? node; bindControls(section, urlFor, filters); bindTools(section, toolsEnv); } };
     }
     if (!shown.stages.length || !model.groups.length) {
       const text = shown.stages.length ? "ไม่มีงานที่ตรงกับตัวกรอง" : "ยังไม่มีใบสั่งผลิตที่ปล่อยผลิตหรือกำลังผลิต";
-      return { html: `<section class="gantt${run ? " is-trial" : ""}" data-gantt-ui>${toolbar}${trialPanel}${note}<p class="gantt-empty" role="status">${esc(text)}</p></section>`, bind: (node) => { const section = node?.querySelector?.("[data-gantt-ui]") ?? node; bindControls(section, urlFor, filters); bindTools(section, toolsEnv); } };
+      return { html: `<section class="gantt${run ? " is-trial" : ""}" data-gantt-ui>${toolbar}${alertsPanel}${trialPanel}${note}<p class="gantt-empty" role="status">${esc(text)}</p></section>`, bind: (node) => { const section = node?.querySelector?.("[data-gantt-ui]") ?? node; bindControls(section, urlFor, filters); bindTools(section, toolsEnv); } };
     }
 
     const zoom = ZOOMS[filters.zoom];
@@ -1533,7 +1617,7 @@
     const isOpen = (id) => (remembered.groups.has(`${filters.view}:${id}`) ? remembered.groups.get(`${filters.view}:${id}`) : defaults.has(id));
     const width = chartWidth(range, zoom.dayPx);
     // ผู้แก้: คอลัมน์ชื่อกว้างขึ้นบนจอแคบ (ปุ่ม 44 px) + ที่วางหน้าต่างยืนยัน (data-popup อยู่ในกรอบของ section)
-    const html = `<section class="gantt${edit ? " is-edit" : ""}${run ? " is-trial" : ""}" data-gantt-ui data-gantt-zoom="${esc(filters.zoom)}">${toolbar}${trialPanel}${note}<div class="gantt-scroll" data-gantt-scroll tabindex="0" role="region" aria-label="แผนผังการผลิต เลื่อนซ้ายขวาเพื่อดูวันที่" style="--gantt-day:${zoom.dayPx}px;--gantt-w:${width}px">
+    const html = `<section class="gantt${edit ? " is-edit" : ""}${run ? " is-trial" : ""}" data-gantt-ui data-gantt-zoom="${esc(filters.zoom)}">${toolbar}${alertsPanel}${trialPanel}${note}<div class="gantt-scroll" data-gantt-scroll tabindex="0" role="region" aria-label="แผนผังการผลิต เลื่อนซ้ายขวาเพื่อดูวันที่" style="--gantt-day:${zoom.dayPx}px;--gantt-w:${width}px">
       <div class="gantt-inner">${headHtml(layout)}<div class="gantt-body">${gridHtml(layout)}<div class="gantt-rows" data-gantt-rows>${rowsHtml(model, layout, labels, isOpen, edit)}</div></div></div></div>${edit && !run ? `<div class="gantt-confirm-host" data-gantt-confirm-host></div>` : ""}${baselineHost}</section>`;
 
     const bind = (node) => {
@@ -1803,6 +1887,8 @@
       go(urlFor({ q: value || null }));
     });
     section.querySelector("[data-gantt-dept]")?.addEventListener("change", (event) => go(urlFor({ gd: deptParam(event.target.value, filters.defaultDept) })));
+    const alerts = section.querySelector("[data-gantt-alerts]");
+    alerts?.addEventListener("toggle", () => { alertsOpen = alerts.open === true; });
   }
 
   // ปิด popup หนึ่งตัวด้วยกฎกลางของ app.js (ไม่มี = ซ่อนเองแล้วคืน aria-expanded ของปุ่มเจ้าของ)
@@ -2447,6 +2533,7 @@
     capCellView, capacityBodyHtml, deptItemCodes, applyCapacityChange, capacityChangeProblem, capacityChangeTitle, capSettingsHtml, capItemsHtml, bindCapacity, capacitySettings,
     TRIAL_MAX, TRIAL_PROBLEM_TEXT, trialOrderItems, trialText, trialPanelModel, trialPanelHtml, ghostLookup, trialKey, trialSession, baselineLine,
     exportItems, reportCsv, exportMenuHtml, baselineRights, baselineAsk, baselineConfirmHtml, bindTools,
+    ALERT_WEEKS, ALERT_LABEL, ALERTS_HELP, alertSyncState, alertsPanelHtml,
   };
   if (isNode) { module.exports = api; return; }
   root.MNP_GANTT_PAGES = Object.freeze(api);

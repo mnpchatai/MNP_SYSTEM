@@ -1616,3 +1616,187 @@ test("gantt-data: baselines (null on an old database) and saveBaseline send ISO 
   answer = { data: null, error: { message: "GANTT_REASON_REQUIRED" } };
   assert.match((await data.saveBaseline({ jobs })).message, /มีแผนตั้งต้นแล้ว เก็บทับต้องระบุเหตุผล/);
 });
+
+// ---------- เฟส 4 M3: การแจ้งเตือนแผนผลิต ----------
+test("gantt-data: alerts are normalised; syncAlerts sends a changed set, skips the same set for 10 minutes, waits 15 seconds between sends and stops when the database refuses", async () => {
+  assert.deepEqual(D.normalizeAlerts({ test: true, alerts: [{ at: "2026-12-01T01:30:00.000Z", kind: "late", title: " ใบ A ช้า ", body: "x" }, { kind: "weird", title: "อื่น" }, { title: " " }, null] }),
+    { test: true, alerts: [{ at: Date.parse("2026-12-01T01:30:00Z"), kind: "late", title: "ใบ A ช้า", body: "x" }, { at: null, kind: "event", title: "อื่น", body: "" }] });
+  assert.deepEqual(D.normalizeAlerts(null), { test: false, alerts: [] });
+  let clock = NOW;
+  const calls = [];
+  let answer = { data: { notified: 1, resolved: 0, alerts: [{ at: "2026-12-01T01:30:00.000Z", kind: "late", title: "ใบ A ช้า", body: "" }] }, error: null };
+  const data = D.createGanttData({ rpc: async (name, args) => { calls.push([name, args]); return answer; }, owner: () => "e1", now: () => clock });
+  const state = { late: [{ order: "A", daysLate: 2, depts: ["GR"] }], shortage: null, overload: [] };
+  assert.deepEqual(await data.syncAlerts(state), { ok: true, sent: true, changed: true }, "the list went from nothing to one alert");
+  assert.deepEqual(calls[0], ["app_gantt_alerts_sync", { p_state: state }]);
+  assert.equal(data.alerts().status, "ready");
+  assert.equal(data.alerts().data.alerts[0].title, "ใบ A ช้า", "the caller's list comes back with the sync");
+  clock += 60000;
+  assert.deepEqual(await data.syncAlerts({ ...state }), { ok: true, sent: false }, "the same set is not sent again");
+  assert.equal(calls.length, 1);
+  clock += 1000;
+  const changed = { ...state, late: [] };
+  const early = await data.syncAlerts({ ...state, late: [{ order: "A", daysLate: 3 }] });
+  assert.equal(early.sent, true, "60 seconds after the last send");
+  clock += 1000;
+  assert.deepEqual(await data.syncAlerts(changed), { ok: true, sent: false, deferred: true }, "within 15 seconds the newest set waits");
+  assert.equal(calls.length, 2);
+  data.reset(); // เปลี่ยนผู้ใช้ = ทิ้งชุดที่รอ (ตัวจับเวลาไม่ส่งของคนเดิม)
+  clock += 20 * 60000;
+  assert.equal((await data.syncAlerts(state)).sent, true, "the same set again after 10 minutes / a new owner");
+  answer = { data: null, error: { message: "BOM_FORBIDDEN" } };
+  clock += 20000;
+  assert.deepEqual(await data.syncAlerts(changed), { ok: false, sent: false, code: "BOM_FORBIDDEN" });
+  clock += 20 * 60000;
+  const before = calls.length;
+  assert.deepEqual(await data.syncAlerts(state), { ok: false, sent: false }, "a refused account stops sending");
+  assert.equal(calls.length, before);
+  // ฐานข้อมูลเก่า (ไม่มี RPC) = หยุดส่งเช่นกัน
+  const old = D.createGanttData({ rpc: async () => ({ data: null, error: { code: "PGRST202", message: "Could not find the function public.app_gantt_alerts_sync" } }), owner: () => "e2", now: () => clock });
+  assert.equal((await old.syncAlerts(state)).ok, false);
+  clock += 20 * 60000;
+  assert.deepEqual(await old.syncAlerts(changed), { ok: false, sent: false });
+});
+
+test("alerts panel: test mode only, escaped, labelled by kind with the plan's status colours; nothing on a real account or an empty list", () => {
+  const data = { test: true, alerts: [
+    { at: Date.parse("2026-12-01T01:30:00Z"), kind: "late", title: "ใบ <A> ช้า", body: "แผนก <GR>" },
+    { at: null, kind: "queue", title: "ย้ายคิว", body: "ย้ายคิว" },
+    { at: null, kind: "event", title: "อื่น", body: "" },
+  ] };
+  const html = G.alertsPanelHtml(data);
+  assert.match(html, /^<details class="gantt-alerts" data-gantt-alerts><summary title="[^"]+">การแจ้งเตือนแผนผลิต \(โหมดทดสอบ\) <span class="gantt-count">3<\/span><\/summary>/);
+  assert.ok(html.includes("ใบ &lt;A&gt; ช้า") && html.includes("แผนก &lt;GR&gt;") && !html.includes("<A>"), "titles and bodies are escaped");
+  assert.match(html, /class="gantt-alert-kind is-late"><span class="gantt-dot" aria-hidden="true"><\/span>เลยกำหนด/);
+  assert.match(html, /class="gantt-alert-kind is-progress"><span class="gantt-dot" aria-hidden="true"><\/span>ย้ายคิว<\/span><div class="gantt-alert-text"><strong>ย้ายคิว<\/strong><\/div>/, "a body equal to the title is shown once");
+  assert.match(html, /is-todo"><span class="gantt-dot" aria-hidden="true"><\/span>แจ้งเตือน/, "an unknown kind gets the plain label");
+  assert.equal((html.match(/<time /g) ?? []).length, 1);
+  assert.equal(G.alertsPanelHtml({ test: false, alerts: data.alerts }), "", "real accounts read alerts in the bell");
+  assert.equal(G.alertsPanelHtml({ test: true, alerts: [] }), "");
+  assert.equal(G.alertsPanelHtml(null), "");
+  for (const kind of D.ALERT_KINDS) assert.ok(G.ALERT_LABEL[kind], `${kind} has a label`);
+});
+
+test("alertSyncState: only a complete plan (server queues, capacity, RB rates, readable standards, plan in step) is sent", () => {
+  const ready = { status: "ready", data: { queues: { GR: [] } }, rates: { rates: [], missing: [] } };
+  const cap = { status: "ready", data: { groups: [], items: [], overtime: [] } };
+  const base = { stages: [stage({ id: "g1", jobId: "g1", state: "todo" })], orders: [], lanes: [], now: NOW };
+  const input = { now: NOW, holidays: [], orders: [], jobs: [] };
+  const ok = G.alertSyncState({ result: base, input, planInfo: ready, capInfo: cap, now: NOW });
+  assert.ok(ok && Array.isArray(ok.late) && ok.shortage === null, JSON.stringify(ok));
+  assert.equal(G.alertSyncState({ result: base, input, planInfo: { ...ready, status: "loading" }, capInfo: cap, now: NOW }), null, "plan not loaded");
+  assert.equal(G.alertSyncState({ result: base, input, planInfo: { ...ready, data: { queues: null } }, capInfo: cap, now: NOW }), null, "no server queues (old database)");
+  assert.equal(G.alertSyncState({ result: base, input, planInfo: ready, capInfo: { status: "forbidden", data: null }, now: NOW }), null, "capacity unreadable");
+  assert.equal(G.alertSyncState({ result: { ...base, planBehind: true }, input, planInfo: ready, capInfo: cap, now: NOW }), null, "the plan is behind the page");
+  const rb = { ...base, stages: [...base.stages, stage({ id: "r1", jobId: "r1", dept: "RB" })] };
+  assert.equal(G.alertSyncState({ result: rb, input, planInfo: { ...ready, rates: null }, capInfo: cap, now: NOW }), null, "open RB work without minutes per kg");
+  const blind = { ...base, stages: [stage({ id: "g2", jobId: "g2", source: "fallback", reason: "no-access" })] };
+  assert.equal(G.alertSyncState({ result: blind, input, planInfo: ready, capInfo: cap, now: NOW }), null, "standards this account cannot read");
+  const withShort = G.alertSyncState({ result: base, input, planInfo: ready, capInfo: cap, shortages: { g1: [{ kind: "part", code: "P1" }] }, shortageKinds: ["part"], now: NOW });
+  assert.deepEqual(withShort.shortage.items.map((item) => [item.job, item.source, item.codes]), [["g1", "part", 1]]);
+});
+
+test("gantt-data: a repaint after a deferred sync does not start an endless sync → repaint loop (start times that follow the clock are not a change)", async () => {
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  const timers = [];
+  let clock = NOW;
+  globalThis.setTimeout = (fn, ms) => { const timer = { fn, at: clock + ms, unref() {} }; timers.push(timer); return timer; };
+  globalThis.clearTimeout = (timer) => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); };
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  try {
+    let calls = 0;
+    let renders = 0;
+    const data = D.createGanttData({ rpc: async () => { calls += 1; return { data: { notified: 0, resolved: 0, alerts: [] }, error: null }; }, owner: () => "u1", now: () => clock });
+    // หน้าวาด: งานที่เริ่มได้ทันทีมีเวลาเริ่มตามแผน = ตอนนี้ (เปลี่ยนทุกครั้งที่วาด) · listener = วาดใหม่
+    const render = () => {
+      renders += 1;
+      const state = { late: [], shortage: { sources: ["part"], items: [{ job: "J1", source: "part", plannedStart: new Date(clock).toISOString(), codes: 1 }] }, overload: [] };
+      data.syncAlerts(state, { listener: render });
+    };
+    render();
+    await tick();
+    clock += 300;
+    render(); // วาดใหม่หลังโหลดแผน / กำลังการผลิต / วันหยุด
+    for (let round = 0; round < 20 && timers.length; round += 1) {
+      const timer = timers.shift();
+      clock = Math.max(clock, timer.at);
+      timer.fn();
+      await tick();
+      await tick();
+    }
+    assert.equal(calls, 1, "one send for one set of alerts");
+    assert.equal(renders, 2, "no repaint caused by the sync itself");
+    assert.equal(timers.length, 0, "nothing left scheduled");
+    // ชุดที่เปลี่ยนจริง (งานที่สองขาด) ระหว่างช่วงรอ = ส่งเมื่อครบเวลา · รายการไม่เปลี่ยน = ไม่วาดใหม่ · รายการเปลี่ยน = วาดใหม่ครั้งเดียว
+    clock += 1000;
+    const more = { late: [], shortage: { sources: ["part"], items: [{ job: "J1", source: "part", plannedStart: new Date(clock).toISOString(), codes: 1 }, { job: "J2", source: "part", plannedStart: new Date(clock).toISOString(), codes: 2 }] }, overload: [] };
+    assert.equal((await data.syncAlerts(more, { listener: render })).deferred, true);
+    const timer = timers.shift();
+    clock = Math.max(clock, timer.at);
+    timer.fn();
+    await tick();
+    await tick();
+    assert.equal(calls, 2, "the changed set is sent when the wait is over");
+    assert.equal(renders, 2, "the caller's list did not change, so no repaint");
+  } finally {
+    globalThis.setTimeout = realSet;
+    globalThis.clearTimeout = realClear;
+  }
+});
+
+test("alertsKey: only keys and stepwise values count as a change; start times and load percentages that drift with the clock do not", () => {
+  const base = { late: [{ order: "A", daysLate: 2, depts: ["GR"] }], shortage: { sources: ["part"], items: [{ job: "J1", source: "part", plannedStart: "2026-12-01T01:00:00.000Z", codes: 2 }] }, overload: [{ group: "g1", week: "2026-11-30", pct: 130.4, weeks: 1 }] };
+  const key = D.alertsKey(base);
+  assert.equal(D.alertsKey({ ...base, shortage: { ...base.shortage, items: [{ ...base.shortage.items[0], plannedStart: "2026-12-01T01:05:00.000Z" }] } }), key);
+  assert.equal(D.alertsKey({ ...base, overload: [{ ...base.overload[0], pct: 131.2 }] }), key);
+  assert.notEqual(D.alertsKey({ ...base, late: [{ order: "A", daysLate: 3, depts: ["GR"] }] }), key);
+  assert.notEqual(D.alertsKey({ ...base, shortage: { ...base.shortage, items: [{ ...base.shortage.items[0], codes: 3 }] } }), key);
+  assert.notEqual(D.alertsKey({ ...base, overload: [] }), key);
+  assert.notEqual(D.alertsKey({ ...base, shortage: null }), key, "not computed is not the same as empty");
+});
+
+test("alertSyncState: nothing is sent before the company holidays have loaded", () => {
+  const ready = { status: "ready", data: { queues: { GR: [] } }, rates: { rates: [], missing: [] } };
+  const cap = { status: "ready", data: { groups: [], items: [], overtime: [] } };
+  const result = { stages: [stage({ id: "g1", jobId: "g1", state: "todo" })], orders: [], lanes: [], now: NOW };
+  const input = { now: NOW, holidays: [], orders: [], jobs: [] };
+  assert.equal(G.alertSyncState({ result, input, planInfo: ready, capInfo: cap, holidaysReady: false, now: NOW }), null);
+  assert.ok(G.alertSyncState({ result, input, planInfo: ready, capInfo: cap, holidaysReady: true, now: NOW }));
+  const W = require("../../modules/working-time.js");
+  const loader = W.createHolidayLoader();
+  assert.equal(loader.loaded(), false);
+  return loader.load({ from: () => ({ select: async () => ({ data: [], error: null }) }) }).then(() => assert.equal(loader.loaded(), true, "an empty holiday table still counts as loaded"));
+});
+
+test("gantt-data: A → B → A within the wait sends nothing stale (the waiting B is dropped when A is already sent)", async () => {
+  const realSet = globalThis.setTimeout;
+  const timers = [];
+  let clock = NOW;
+  globalThis.setTimeout = (fn, ms) => { const timer = { fn, at: clock + ms, unref() {} }; timers.push(timer); return timer; };
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  try {
+    const sent = [];
+    const data = D.createGanttData({ rpc: async (name, args) => { sent.push(args.p_state.late.length); return { data: { notified: 0, resolved: 0, alerts: [] }, error: null }; }, owner: () => "u1", now: () => clock });
+    const A = { late: [], shortage: null, overload: [] };
+    const B = { late: [{ order: "X", daysLate: 2, depts: ["GR"] }], shortage: null, overload: [] };
+    await data.syncAlerts(A);
+    clock += 3000;
+    assert.equal((await data.syncAlerts(B)).deferred, true);
+    clock += 3000;
+    assert.deepEqual(await data.syncAlerts(A), { ok: true, sent: false });
+    const timer = timers.shift();
+    clock = Math.max(clock, timer.at);
+    timer.fn();
+    await tick();
+    await tick();
+    assert.deepEqual(sent, [0], "only A was sent; the stale B never reached the database");
+  } finally {
+    globalThis.setTimeout = realSet;
+  }
+});
+
+test("pilot harness: the page's sb can read tables, so company holidays load and the plan page sends its alert state", () => {
+  const source = fs.readFileSync(new URL("../pilot-harness.mjs", import.meta.url), "utf8");
+  assert.match(source, /const sb = \{ rpc: \(name, args\) => window\.supabase\.createClient\(\)\.rpc\(name, args\), from: \(table\) => window\.supabase\.createClient\(\)\.from\(table\) \};/);
+});
