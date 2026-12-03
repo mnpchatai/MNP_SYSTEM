@@ -29,21 +29,21 @@
   // ปุ่มอัปโหลด: เมนูสองทาง (เลือกไฟล์ / เลือกทั้งโฟลเดอร์ของวัน) เป็น popup ใต้ปุ่ม (data-popup ในกรอบเดียวกับปุ่ม ปิดด้วย closePopup ของ app.js)
   function uploadControl() {
     return `<div class="lab-mdr-upload">
-      <button class="btn lab-mdr-upload-btn" type="button" id="mdr-upload" aria-haspopup="menu" aria-expanded="false" aria-controls="mdr-upload-menu">${UPLOAD_ICON}<span>อัปโหลดไฟล์ MDR (.ini)</span></button>
+      <button class="btn lab-mdr-upload-btn" type="button" id="mdr-upload" aria-haspopup="menu" aria-expanded="false" aria-controls="mdr-upload-menu" title="ไฟล์ผลและกราฟจากเครื่อง MDR (.ini) หรือรายงานทดสอบของผู้ทดสอบ (.xlsx) เพื่อระบุล็อต">${UPLOAD_ICON}<span>อัปโหลดไฟล์ MDR</span></button>
       <div class="lab-mdr-menu" id="mdr-upload-menu" role="menu" data-popup hidden>
-        <button type="button" role="menuitem" data-pick="files"><strong>เลือกไฟล์</strong><small>เลือกได้หลายไฟล์</small></button>
+        <button type="button" role="menuitem" data-pick="files"><strong>เลือกไฟล์</strong><small>ผล .ini หรือรายงานทดสอบ .xlsx เลือกได้หลายไฟล์</small></button>
         <button type="button" role="menuitem" data-pick="folder"><strong>เลือกทั้งโฟลเดอร์</strong><small>เช่น โฟลเดอร์ของวัน 2026-11-02</small></button>
       </div>
-      <input type="file" id="mdr-pick-files" accept=".ini" multiple hidden data-attachment-skip />
+      <input type="file" id="mdr-pick-files" accept=".ini,.xls,.xlsx" multiple hidden data-attachment-skip />
       <input type="file" id="mdr-pick-folder" webkitdirectory multiple hidden data-attachment-skip />
     </div>`;
   }
 
-  function partTabs(active, formula) {
+  function partTabs(active, formula, lot = "") {
     return `<nav class="lab-mdr-parts" aria-label="ชุดทดสอบ">${model.PARTS.map((part) => {
       const current = part.key === active;
-      // แท็บที่เปิดอยู่ในหน้าสูตร = กลับไปรายการสูตรของชุดนี้ · แท็บอีกชุด = สูตรเดียวกันในชุดนั้น
-      const href = model.routeUrl({ part: part.key, formula: current ? "" : formula });
+      // แท็บที่เปิดอยู่ในหน้าสูตร = กลับไปรายการสูตรของชุดนี้ · แท็บอีกชุด = สูตรเดียวกัน (และล็อตเดียวกัน) ในชุดนั้น
+      const href = model.routeUrl({ part: part.key, formula: current ? "" : formula, lot: current ? "" : lot });
       return `<a class="lab-mdr-part" href="${esc(href)}" data-part="${part.key}"${current ? ' aria-current="page"' : ""}><span>${esc(part.label)}</span><small>${part.key}</small></a>`;
     }).join("")}</nav>`;
   }
@@ -53,7 +53,7 @@
   function page(route, { canUpload = true } = {}) {
     return `<div class="lab-page lab-mdr">
       ${sections.moduleHead("mdr", { extra: canUpload ? uploadControl() : "" })}
-      ${partTabs(route.part, route.formula)}
+      ${partTabs(route.part, route.formula, route.lot)}
       <section class="card lab-mdr-result" id="mdr-result" role="status" aria-live="polite" hidden></section>
       <div id="mdr-body" aria-busy="true"><div class="card lab-mdr-loading">กำลังโหลด…</div></div>
     </div>`;
@@ -65,7 +65,7 @@
   function overview(partKey, formulas, { canUpload = true } = {}) {
     const part = model.findPart(partKey);
     if (!formulas.length) {
-      const hint = canUpload ? { hint: "กด “อัปโหลดไฟล์ MDR (.ini)” แล้วเลือกไฟล์หรือโฟลเดอร์ของวันจากเครื่อง MDR" } : {};
+      const hint = canUpload ? { hint: "กด “อัปโหลดไฟล์ MDR” แล้วเลือกไฟล์หรือโฟลเดอร์ของวันจากเครื่อง MDR" } : {};
       return `<section class="card">${sections.emptyBlock(`ยังไม่มีผล${part.label}`, hint)}</section>`;
     }
     const rows = formulas.map((item) => `<tr>
@@ -74,7 +74,8 @@
         <td class="num">${esc(item.days)}</td>
         <td>${esc(model.formatDate(item.last_date))}</td>
       </tr>`).join("");
-    return `<section class="card flush lab-mdr-formulas">
+    return `<div class="lab-head lab-mdr-head">${lotForm()}</div>
+    <section class="card flush lab-mdr-formulas">
       <div class="table-wrap"><table class="lab-table lab-mdr-overview"><caption class="sr-only">สูตรที่มีผล${esc(part.label)}</caption>
         <thead><tr><th scope="col">สูตร (Formula)</th><th scope="col" class="num">จำนวนครั้ง</th><th scope="col" class="num">จำนวนวัน</th><th scope="col">ทดสอบล่าสุด</th></tr></thead>
         <tbody>${rows}</tbody>
@@ -90,10 +91,24 @@
     return names.map((name) => `<option value="${esc(name)}"${name === selected ? " selected" : ""}>${esc(name)}</option>`).join("");
   }
 
-  // หัวหน้าสูตร: ตัวเลือกสูตร (ชื่อสูตรแสดงที่นี่ที่เดียว) · ช่วงวันของกราฟอยู่ในการ์ดของกราฟแต่ละอัน
+  // ค้นหาล็อต (Batch lot): ddmmyy-สูตร-โม่-เส้น · ข้อความที่อ่านไม่ได้ขึ้นใน #mdr-lot-msg (lab-mdr-page.js) รูปแบบอธิบายที่ title ไม่ใช่ข้อความถาวร
+  function lotForm() {
+    return `<form class="lab-mdr-lotform" id="mdr-lot-form" role="search" novalidate>
+      <input class="input" type="search" id="mdr-lot" name="lot" maxlength="80" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" aria-label="ค้นหาล็อต (Batch lot)" aria-describedby="mdr-lot-msg" placeholder="ค้นหาล็อต (Batch lot)" title="รูปแบบ ddmmyy-สูตร-โม่-เส้น เช่น 051126-B0005-1-1 (โม่และเส้นไม่ต้องใส่ก็ได้)" />
+      <button class="btn secondary" type="submit">ค้นหา</button>
+      <p class="lab-mdr-lotmsg" id="mdr-lot-msg" role="status" hidden></p>
+    </form>`;
+  }
+  // ตัวกรองล็อตที่ใช้อยู่ (ปุ่มลบ = ลิงก์กลับหน้าสูตรเดิมไม่มีล็อต)
+  function lotChip(route) {
+    return `<span class="lab-mdr-lotchip" role="group" aria-label="ตัวกรองล็อต"><span>ล็อต <b>${esc(route.lot)}</b></span><a class="lab-mdr-lotchip-x" href="${esc(model.routeUrl({ part: route.part, formula: route.formula, date: route.date }))}" aria-label="ล้างตัวกรองล็อต ${esc(route.lot)}" title="ล้างตัวกรองล็อต">×</a></span>`;
+  }
+
+  // หัวหน้าสูตร: ตัวเลือกสูตร (ชื่อสูตรแสดงที่นี่ที่เดียว) · ตัวกรองล็อต · ค้นหาล็อต · ช่วงวันของกราฟอยู่ในการ์ดของกราฟแต่ละอัน
   function formulaHead(route, formulas) {
     return `<div class="lab-head lab-mdr-head">
       <h2 class="lab-title"><label class="sr-only" for="mdr-formula">สูตร</label><select class="lab-title-select" id="mdr-formula">${formulaSelect(formulas, route.formula)}</select></h2>
+      ${route.lot ? lotChip(route) : ""}${lotForm()}
     </div>`;
   }
 
@@ -104,7 +119,10 @@
     const part = model.findPart(route.part);
     const days = model.groupByDate(data.tests);
     if (!days.length) {
-      return `${formulaHead(route, data.formulas)}<section class="card">${sections.emptyBlock(`ไม่พบผล${part.label}ของสูตร “${route.formula}”`)}</section>`;
+      // data.lot = { filter } เมื่อมีตัวกรองล็อต (หน้าวาด data.tests เฉพาะครั้งของล็อตนั้นแล้ว) filter = null เมื่อล็อตใน URL ไม่ใช่ล็อตของสูตรนี้
+      const text = !route.lot ? `ไม่พบผล${part.label}ของสูตร “${route.formula}”`
+        : data.lot?.filter ? `ไม่พบผล${part.label}ของสูตร “${route.formula}” ที่ระบุล็อต “${route.lot}”` : model.lotError({ error: "format" });
+      return `${formulaHead(route, data.formulas)}<section class="card">${sections.emptyBlock(text)}</section>`;
     }
     const curveDates = part.hasCurve ? curveRangeDates(days, curveRange(curveZoom, days)) : [];
     const shownDays = rangeDays(days, trendRange(zoom, days));
@@ -231,7 +249,7 @@
       groups.push({ date, color: dayColor, count: tests.length });
       tests.forEach((test) => series.push({
         id: String(test.id), day: date, color: multi ? dayColor : lineColor(series.length), curve: byId.get(String(test.id)), step,
-        t90: test.t90_s ?? null, machineId: test.machine_id ?? "", time: test.test_time ?? "",
+        t90: test.t90_s ?? null, machineId: test.machine_id ?? "", label: model.lotLabel(test).text, time: test.test_time ?? "",
       }));
     });
     const keys = multi
@@ -239,7 +257,7 @@
         <span class="lab-mdr-swatch" aria-hidden="true"></span><span>${esc(model.formatDate(group.date))}</span><small>${group.count} ครั้ง</small>
       </button>`).join("")
       : series.map((item) => `<button type="button" class="lab-mdr-key" data-test="${esc(item.id)}" aria-pressed="true" style="--line-color:${item.color}">
-        <span class="lab-mdr-swatch" aria-hidden="true"></span><span>ID ${esc(item.machineId)}</span><small>${esc(item.time)}</small>
+        <span class="lab-mdr-swatch" aria-hidden="true"></span><span>${esc(item.label)}</span><small>${esc(item.time)}</small>
       </button>`).join("");
     // keys/count ให้หน้าวาดปุ่มเส้นใหม่เมื่อข้ามเส้นแบ่งโทรศัพท์ (หมุนจอ) โดยไม่อ่านกราฟซ้ำ
     const count = multi ? groups.length : series.length;
@@ -326,7 +344,7 @@
       const note = [START_NOTE, part.curveUnitNote].filter(Boolean).join(" ");
       return `<th scope="col" class="num" title="${esc(note)}">${esc(text)}</th>`;
     };
-    const head = `<tr><th scope="col" class="sticky">ID</th><th scope="col">เวลา</th>${metrics.map(headCell).join("")}${showResult ? `<th scope="col">ผลของเครื่อง (Result)</th>` : ""}</tr>`;
+    const head = `<tr><th scope="col" class="sticky">ล็อต (Batch lot)</th><th scope="col">เวลา</th>${metrics.map(headCell).join("")}${showResult ? `<th scope="col">ผลของเครื่อง (Result)</th>` : ""}</tr>`;
     const span = 2 + metrics.length + (showResult ? 1 : 0);
     const cell = (metric, test) => {
       const value = model.metricValue(test, metric.key);
@@ -346,7 +364,7 @@
         const name = model.formatCondition(group);
         const sub = mixed ? `<tr class="lab-mdr-cond-row"><th colspan="${span}">${esc(name)}<span class="lab-mdr-day-count">${group.tests.length} ครั้ง</span></th></tr>` : "";
         const label = mixed ? `<span class="sr-only"> ${esc(name)}</span>` : "";
-        const rows = group.tests.map((test) => `<tr><th scope="row" class="sticky">${esc(test.machine_id)}</th><td>${esc(test.test_time)}</td>${metrics.map((metric) => cell(metric, test)).join("")}${result(test)}</tr>`).join("");
+        const rows = group.tests.map((test) => `<tr>${lotCell(test)}<td>${esc(test.test_time)}</td>${metrics.map((metric) => cell(metric, test)).join("")}${result(test)}</tr>`).join("");
         const tail = showResult ? "<td></td>" : "";
         const avg = `<tr class="lab-mdr-stat"><th scope="row" class="sticky">AVG${label}</th><td></td>${metrics.map((metric) => `<td class="num">${esc(model.formatMetric(metric, group.stats[metric.key].avg, partKey))}</td>`).join("")}${tail}</tr>`;
         const sd = `<tr class="lab-mdr-stat lab-mdr-sd"><th scope="row" class="sticky">SD${label}</th><td></td>${metrics.map((metric) => `<td class="num">${esc(model.formatSd(metric, group.stats[metric.key].sd, partKey))}</td>`).join("")}${tail}</tr>`;
@@ -358,6 +376,16 @@
     const swellNote = noSwell ? `<p class="lab-mdr-cond-all lab-mdr-swell-note">t90 “–” = ${esc(NO_SWELL_NOTE)} (ไม่นับใน AVG/SD กราฟ และช่วงปกติ)</p>` : "";
     return `${all}${swellNote}<table class="lab-table lab-mdr-table"><caption class="sr-only">ผล${esc(part.label)}รายครั้ง แบ่งตามวันและเงื่อนไขการทดสอบ พร้อมค่าเฉลี่ย (AVG) และส่วนเบี่ยงเบนมาตรฐาน (SD) ของแต่ละกลุ่ม</caption><thead>${head}</thead>${body}</table>`;
   }
+  // คอลัมน์แรกของตาราง = ป้ายล็อตของครั้งนั้น (บรรทัดบน ล็อต · บรรทัดล่าง ชิ้นที่ หรือ ID ของเครื่อง) · ยังไม่ระบุล็อต = "ID …" กับป้ายเล็กใต้ (เฉพาะตาราง ครั้งละหนึ่งแถว)
+  // ID ในรายงานต่างจาก ID ของไฟล์เครื่อง = เครื่องหมาย ≠ (title/aria-label บอกทั้งสอง ID)
+  function lotCell(test) {
+    const label = model.lotLabel(test);
+    const sub = label.kind === "none" ? `<small class="lab-mdr-nolot">ยังไม่ระบุล็อต</small>` : `<small class="lab-mdr-lotsub">${esc(label.sub)}</small>`;
+    const note = idDiffersNote(test);
+    const differs = model.idDiffers(test) ? `<span class="lab-mdr-iddiff" role="img" title="${esc(note)}" aria-label="${esc(note)}">≠</span>` : "";
+    return `<th scope="row" class="sticky lab-mdr-lotcell"><span class="lab-mdr-lotline"><span class="lab-mdr-lotmain" title="${esc(label.text)}">${esc(label.main)}</span>${differs}</span>${sub}</th>`;
+  }
+  const idDiffersNote = (test) => `ID ในรายงานทดสอบ ${test.lot_report_id} ต่างจาก ID ของไฟล์เครื่อง ${test.machine_id}`;
   // ผลของเครื่องที่ควรเห็น: มีค่าและไม่ใช่ OK
   const notOk = (value) => value !== null && value !== undefined && String(value).trim() !== "" && String(value).trim().toUpperCase() !== "OK";
   const NO_SWELL_NOTE = "ยางไม่พองตัว: MH−ML น้อยกว่า 1% ของ ML หรือ t90 ถึงเวลาจบการทดสอบ";
@@ -390,21 +418,58 @@
     const problems = total > 0 ? `<details class="lab-mdr-skipped"><summary>กราฟที่ยังไม่ได้แนบ ${total} ไฟล์</summary><ul>${groups.map((group) => `<li><strong>${esc(group.reason)}</strong> · ${group.files.length} ไฟล์<small>${listFiles(group.files)}</small></li>`).join("")}</ul></details>` : "";
     return { lines, problems };
   }
+  // ผลการตั้งล็อตจากไฟล์รายงานทดสอบ: lots = { sent, unsupported, failed, replacing?, plan, tally } (model.planLots / model.newLotTally) · สรุปจาก model.lotReport
+  // ปุ่มแทนที่ (#mdr-lots-replace) อยู่ในส่วนวันผลิตที่ไม่ตรงกับที่เก็บไว้ ผูกที่ lab-mdr-page.js (ถามยืนยันก่อนส่งเฉพาะแถวเหล่านั้นด้วย p_replace)
+  const LOT_PROBLEMS = Object.freeze({
+    no_result: "ยังไม่มีผลทดสอบของแถวนี้ (ชื่อ วันที่ เวลา) อัปโหลดไฟล์ผล .ini ก่อน แล้วอัปโหลดรายงานอีกครั้ง",
+    ambiguous: "มีผลทดสอบหลายครั้งที่ชื่อ วันที่ เวลาเดียวกัน และไม่มี ID ตรงกับรายงาน จึงไม่รู้ว่าเป็นครั้งไหน",
+  });
+  const LOT_WARNINGS = Object.freeze({
+    after: "วันผลิตอยู่หลังวันทดสอบ ตรวจวัน-เดือน-ปีในชื่อไฟล์",
+    old: `วันผลิตก่อนวันทดสอบเกิน ${model.LOT_OLD_DAYS} วัน`,
+    id: "ID ในรายงานต่างจาก ID ของไฟล์เครื่อง",
+    name: "ชื่อในไฟล์รายงานต่างจากชื่อไฟล์",
+    bad: "แถวที่อ่าน ID วันที่ หรือเวลาไม่ได้ (ไม่ได้ส่ง)",
+  });
+  const lotGroups = (groups, texts) => groups.map((group) => `<li><strong>${esc(texts[group.key])}</strong> · ${group.count} แถว<small>${listFiles(group.entries)}</small></li>`).join("");
+  function lotSummary(lots) {
+    if (!lots) return { lines: "", conflicts: "", problems: "", warnings: "" };
+    if (lots.unsupported) {
+      return { lines: `<p class="lab-mdr-result-error">ยังบันทึกล็อตไม่ได้ — ฐานข้อมูลยังไม่รองรับ (รายงาน ${lots.sent} แถวยังไม่ได้ส่ง ผลทดสอบบันทึกตามปกติ)</p>`, conflicts: "", problems: "", warnings: "" };
+    }
+    const report = model.lotReport(lots);
+    const lines = [
+      `<p class="lab-mdr-result-main"><strong>ตั้งล็อต ${report.set} ครั้ง</strong></p>`,
+      report.unchanged > 0 ? `<p>มีล็อตเดียวกันอยู่แล้ว ${report.unchanged} ครั้ง — ไม่ได้บันทึกซ้ำ</p>` : "",
+      lots.failed ? `<p class="lab-mdr-result-error">${esc(lots.failed)}</p>` : "",
+    ].join("");
+    const conflicts = report.conflicts > 0
+      ? `<div class="lab-mdr-lotconflict"><p><strong>วันผลิตไม่ตรงกับที่บันทึกไว้ ${report.conflicts} ครั้ง</strong> — ยังไม่ได้เปลี่ยน</p>
+        <button type="button" class="btn secondary small" id="mdr-lots-replace"${lots.replacing ? " disabled" : ""}>${lots.replacing ? "กำลังแทนที่…" : "แทนที่ด้วยวันผลิตใหม่"}</button>
+        <details class="lab-mdr-skipped"><summary>รายการที่ไม่ตรงกัน</summary><ul>${report.conflictLines.slice(0, 30).map((line) => `<li>${esc(line)}</li>`).join("")}</ul></details></div>`
+      : "";
+    const notSet = report.noTest + report.ambiguous;
+    const problems = report.problems.length > 0 ? `<details class="lab-mdr-skipped"><summary>ตั้งล็อตไม่ได้ ${notSet} แถว</summary><ul>${lotGroups(report.problems, LOT_PROBLEMS)}</ul></details>` : "";
+    const warnings = report.warnings.length > 0 ? `<details class="lab-mdr-skipped"><summary>ควรตรวจ ${report.warnings.length} เรื่อง</summary><ul>${lotGroups(report.warnings, LOT_WARNINGS)}</ul></details>` : "";
+    return { lines, conflicts, problems, warnings };
+  }
   function uploadResult(summary) {
     const addedTotal = summary.added.F1 + summary.added.F2;
     const parts = model.PARTS.filter((part) => summary.added[part.key] > 0).map((part) => `${part.label} ${summary.added[part.key]}`).join(" · ");
     const skippedTotal = summary.skipped.reduce((sum, group) => sum + group.files.length, 0);
     const curved = curveSummary(summary.curves);
-    // รอบที่เลือกแต่ไฟล์กราฟ: ไม่แสดง "เพิ่มผลใหม่ 0 ครั้ง" (ไม่เกี่ยวกับสิ่งที่เลือก)
-    const showAdded = !summary.curves || addedTotal > 0 || summary.duplicates > 0 || Boolean(summary.failed);
+    const lotted = lotSummary(summary.lots);
+    // รอบที่เลือกแต่ไฟล์กราฟหรือรายงานทดสอบ: ไม่แสดง "เพิ่มผลใหม่ 0 ครั้ง" (ไม่เกี่ยวกับสิ่งที่เลือก)
+    const showAdded = (!summary.curves && !summary.lots) || addedTotal > 0 || summary.duplicates > 0 || Boolean(summary.failed);
     const lines = [
       showAdded ? `<p class="lab-mdr-result-main"><strong>เพิ่มผลใหม่ ${addedTotal} ครั้ง</strong>${parts ? ` <span>(${esc(parts)})</span>` : ""}</p>` : "",
       summary.duplicates > 0 ? `<p>มีอยู่แล้ว ${summary.duplicates} ครั้ง — ไม่ได้บันทึกซ้ำ</p>` : "",
       summary.failed ? `<p class="lab-mdr-result-error">${esc(summary.failed)}</p>` : "",
       curved.lines,
+      lotted.lines,
     ].join("");
     const skipped = skippedTotal > 0 ? `<details class="lab-mdr-skipped"><summary>ข้าม ${skippedTotal} ไฟล์</summary><ul>${summary.skipped.map((group) => `<li><strong>${esc(group.reason)}</strong> · ${group.files.length} ไฟล์<small>${listFiles(group.files)}</small></li>`).join("")}</ul></details>` : "";
-    return `<div class="lab-mdr-result-body">${lines}${curved.problems}${skipped}</div><button type="button" class="btn secondary small lab-mdr-result-close" id="mdr-result-close" aria-label="ปิดผลการอัปโหลด">ปิด</button>`;
+    return `<div class="lab-mdr-result-body">${lines}${lotted.conflicts}${curved.problems}${lotted.problems}${lotted.warnings}${skipped}</div><button type="button" class="btn secondary small lab-mdr-result-close" id="mdr-result-close" aria-label="ปิดผลการอัปโหลด">ปิด</button>`;
   }
 
   function uploadProgress(done, total) {
@@ -507,7 +572,7 @@
         const cx = x(index) + offset;
         const cy = y(point.value);
         const out = isOut(point.value);
-        const tip = `${model.formatDate(day.date)} · ID ${point.test.machine_id} ${point.test.test_time} · ${metric.label} ${label(point.value)}${out ? " (นอกช่วงปกติ)" : ""}`;
+        const tip = `${model.formatDate(day.date)} · ${model.lotLabel(point.test).text} ${point.test.test_time} · ${metric.label} ${label(point.value)}${out ? " (นอกช่วงปกติ)" : ""}`;
         parts.push(out
           ? `<path class="lab-mdr-dot is-out" d="M${cx.toFixed(1)} ${(cy - 5).toFixed(1)}l5 9h-10z"><title>${esc(tip)}</title></path>`
           : `<circle class="lab-mdr-dot" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4"><title>${esc(tip)}</title></circle>`);
@@ -671,6 +736,8 @@
     const unitText = unit ? (narrowUnit ? `<span class="lab-mdr-start-unit"> ${esc(unit)}</span>` : ` ${esc(unit)}`) : "";
     return `${esc(model.formatStartTorque(value, partKey))}${unitText}`;
   };
+  // ป้ายของเส้น: ล็อต/ชิ้นที่ (curveView) · เส้นที่ไม่มีป้าย = ID ของเครื่อง
+  const seriesLabel = (item) => item.label ?? `ID ${item.machineId ?? ""}`;
   function pickTipHtml(pick, partKey = "F1", { multi = false } = {}) {
     const { item } = pick;
     const unit = model.findPart(partKey)?.curveUnit ?? "";
@@ -678,7 +745,7 @@
     const row = (label, value) => `<span class="lab-mdr-tip-row">${label}<b>${value}</b></span>`;
     const start = startTorqueText(item, partKey);
     return (when ? `<span class="lab-tip-when">${when}</span>` : "")
-      + `<span class="lab-mdr-tip-row" style="--line-color:${item.color}"><span class="lab-mdr-swatch" aria-hidden="true"></span>ID ${esc(item.machineId)}</span>`
+      + `<span class="lab-mdr-tip-row" style="--line-color:${item.color}"><span class="lab-mdr-swatch" aria-hidden="true"></span><span class="lab-mdr-lotname">${esc(seriesLabel(item))}</span></span>`
       + row("เวลา (นาที:วินาที)", esc(model.formatClock(pick.second)))
       + row("แรงบิด", `${esc(model.formatTorque(pick.torque, partKey, partKey === "F2" ? 1 : 0))}${unit ? ` ${esc(unit)}` : ""}`)
       + (start ? row("เริ่มต้น", start) : "")
@@ -700,7 +767,7 @@
     const when = [day, item.time ? esc(item.time) : ""].filter(Boolean).join(" · ");
     const row = (label, value, title = "") => `<span class="lab-mdr-tip-row"${title ? ` title="${esc(title)}"` : ""}>${label}<b>${value}</b></span>`;
     const start = startTorqueText(item, partKey, { narrowUnit: true });
-    const first = `<span class="lab-mdr-strip-line"><span class="lab-mdr-tip-row" style="--line-color:${item.color}"><span class="lab-mdr-swatch" aria-hidden="true"></span>ID ${esc(item.machineId)}</span>${when ? `<span class="lab-tip-when">${when}</span>` : ""}${start ? row("เริ่มต้น", start, "แรงบิดเริ่มต้น (วินาทีที่ 0 ของกราฟ)") : ""}</span>`;
+    const first = `<span class="lab-mdr-strip-line"><span class="lab-mdr-tip-row" style="--line-color:${item.color}"><span class="lab-mdr-swatch" aria-hidden="true"></span><span class="lab-mdr-lotname">${esc(seriesLabel(item))}</span></span>${when ? `<span class="lab-tip-when">${when}</span>` : ""}${start ? row("เริ่มต้น", start, "แรงบิดเริ่มต้น (วินาทีที่ 0 ของกราฟ)") : ""}</span>`;
     const second = `<span class="lab-mdr-strip-line">`
       + row(`นาทีที่<span class="lab-mdr-unit"> (นาที:วินาที)</span>`, esc(model.formatClock(pick.second)), "เวลา (นาที:วินาที) นับจากเริ่มทดสอบ")
       + row(TORQUE_LABEL, `${esc(model.formatTorque(pick.torque, partKey, partKey === "F2" ? 1 : 0))}${unit ? ` ${esc(unit)}` : ""}`)
@@ -735,7 +802,7 @@
   // ป้ายไม่สูงเกินกราฟ (สูงอย่างน้อย 240px): เกิน TIP_ROWS แถว (วันละ 15 ครั้ง) เรียงเป็นหลายคอลัมน์ เรียงลงก่อนแล้วขึ้นคอลัมน์ใหม่
   const TIP_ROWS = 8;
   function tipHtml(rows) {
-    const items = rows.map((row) => `<span class="lab-mdr-tip-row" style="--line-color:${row.color}"><span class="lab-mdr-swatch" aria-hidden="true"></span>ID ${esc(row.machineId)}<b>${esc(model.formatClock(row.t90))}</b></span>`).join("");
+    const items = rows.map((row) => `<span class="lab-mdr-tip-row" style="--line-color:${row.color}"><span class="lab-mdr-swatch" aria-hidden="true"></span><span class="lab-mdr-lotname">${esc(row.label ?? `ID ${row.machineId}`)}</span><b>${esc(model.formatClock(row.t90))}</b></span>`).join("");
     const perColumn = Math.ceil(rows.length / Math.max(1, Math.ceil(rows.length / TIP_ROWS)));
     return `<span class="lab-tip-when">t90 (นาที:วินาที)</span><span class="lab-mdr-tip-rows" style="--tip-rows:${perColumn}">${items}</span>`;
   }
@@ -743,7 +810,7 @@
   const api = {
     LINE_COLORS, TREND_MODES, TREND_DEFAULT_DAYS, TREND_MIN_DAYS, trendModes, trendRange, trendCondition, rangeDays, formatMonth, formatMonthShort, rangeAnnouncement, trendCard, trendSvg, lineColor,
     CURVE_DEFAULT_DAYS, CURVE_MIN_DAYS, KEYS_OPEN_MAX, TIP_ROWS, curveDefaultZoom, curveRange, curveRangeDates, curveZoomFor, toDayZoom, fromDayZoom, curveView, legendHtml, curveWhen, legendLabel, plotLabel, dayTipRows, dayTipHtml, curveNote,
-    page, partTabs, overview, formulaBody, resultsTable, uploadResult, uploadProgress, chartSvg, tipHtml, niceStep, PICK_RADIUS, TOUCH_PICK_RADIUS, pickRadius, PHONE_QUERY, plotPadding, phoneChartHeight, STRIP_HINT, stripHtml, stripCursorHtml, curveSample, nearestCurve, pickTipHtml,
+    page, partTabs, lotForm, lotChip, lotCell, lotSummary, overview, formulaBody, resultsTable, uploadResult, uploadProgress, chartSvg, tipHtml, niceStep, PICK_RADIUS, TOUCH_PICK_RADIUS, pickRadius, PHONE_QUERY, plotPadding, phoneChartHeight, STRIP_HINT, stripHtml, stripCursorHtml, curveSample, nearestCurve, pickTipHtml,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_LAB_MDR_VIEWS = api;
