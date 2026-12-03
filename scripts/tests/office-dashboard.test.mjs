@@ -74,6 +74,9 @@ test("readRange: defaults to the current month, reads preset/at from the URL, an
 
 test("validateCustom mirrors the database rules and messages", () => {
   assert.equal(OD.validateCustom("2026-01-01", "2026-12-31"), null);
+  assert.equal(OD.MAX_DATE, "2100-01-01", "the database refuses p_to after 2100-01-01");
+  assert.equal(OD.validateCustom("2099-12-01", "2100-01-01"), null);
+  assert.equal(OD.validateCustom("2099-12-01", "2100-01-02"), "ช่วงวันที่ไม่ถูกต้อง");
   assert.equal(OD.validateCustom("", "2026-12-31"), "กรุณาเลือกวันที่เริ่มและวันที่สิ้นสุด");
   assert.equal(OD.validateCustom("2026-12-31", "2026-01-01"), "วันที่เริ่มต้องไม่หลังวันที่สิ้นสุด");
   assert.equal(OD.validateCustom("1989-12-31", "2026-01-01"), "ช่วงวันที่ไม่ถูกต้อง");

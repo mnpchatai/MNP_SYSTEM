@@ -148,13 +148,16 @@
     } catch (error) {
       return errorPage(error, version);
     }
+    // สคริปต์แดชบอร์ดโหลดไม่ครบ = ทำเหมือนไม่มีสิทธิ์ดูแดชบอร์ด (ไม่มีแท็บ ไม่เป็นหน้าแรก) พฤติกรรมเดิมทุกอย่าง
+    // (เปลี่ยนเฉพาะเมื่อฐานข้อมูลส่งคีย์มา: itrp ใช้คีย์นี้เป็นตัวบอกว่า migration ค่าใช้จ่ายถูก apply แล้ว ห้ามทำให้ฐานข้อมูลเก่าดูเหมือนรองรับ)
+    if (!dashboardReady && typeof role?.can_view_dashboard === "boolean") role = { ...role, can_view_dashboard: false };
     // แท็บที่ไม่มีสิทธิ์เห็น (พิมพ์ URL เอง) พากลับ "ใบของฉัน" ก่อนเรียกข้อมูลใด ๆ (แดชบอร์ดที่ยังไม่พร้อม/ฐานข้อมูลไม่รองรับ ก็ถือว่าไม่มีแท็บ)
     if ((view === "dashboard" && !dashboardReady) || !model.viewAllowed(view, role)) {
       navigate(model.repairUrl("mine"));
       return;
     }
     // ไม่ระบุ view: ผู้ที่ดูแดชบอร์ดได้เข้าแดชบอร์ดก่อน (เจ้าของตัดสิน) · คนอื่นเหมือนเดิม
-    const landing = dashboardReady ? model.landingView(params, role) : view;
+    const landing = model.landingView(params, role);
     try {
       if (view === "new") return await renderNew(role, version);
       if (view === "order") return await renderOrder(params.get("id"), role, version);
@@ -639,7 +642,7 @@
       } catch (error) {
         const info = failure(error, { write: true });
         // ผลไม่แน่ชัด: ใบอาจถูกสร้างไปแล้ว ชวนไปตรวจที่ "ใบของฉัน" ก่อนกดส่งซ้ำ (ร่างยังอยู่ ไม่ถูกล้าง)
-        const check = info.kind === "unknown" ? ` <a href="${model.repairUrl("mine")}">ตรวจที่ใบของฉัน</a>` : "";
+        const check = info.kind === "unknown" ? ` <a href="${model.mineUrl(role)}">ตรวจที่ใบของฉัน</a>` : "";
         showFormError(`${escapeHtml(info.message)}${check}`);
         submitting = false;
         setFormBusy(form, false);

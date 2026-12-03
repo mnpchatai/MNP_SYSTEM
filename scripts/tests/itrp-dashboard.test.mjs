@@ -298,6 +298,9 @@ test("everyone else keeps today's behaviour; the dashboard URL turns back; missi
   const missing = world({ role: IT_ADMIN, withDashboardScripts: false });
   await missing.open("");
   assert.ok(!missing.names().includes("app_itrp_dashboard"));
+  assert.ok(missing.names().includes("app_itrp_list_mine"), "lands on 'ใบของฉัน' as before");
+  assert.doesNotMatch(missing.html, /แดชบอร์ด/, "no dashboard tab even though the role may view it");
+  assert.doesNotMatch(missing.html, /view=mine/, "the 'mine' link is the plain one");
   await missing.open("view=dashboard");
   assert.equal(missing.hash, "#/office?module=repair");
 });

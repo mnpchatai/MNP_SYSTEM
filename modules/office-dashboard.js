@@ -18,9 +18,9 @@
   const pad = (value) => String(value).padStart(2, "0");
   const BE_OFFSET = 543;
 
-  // ขอบเขตที่ฐานข้อมูลรับ (ตรงกับ private.office_dashboard_check_range): 1990–2100 และยาวไม่เกิน 15 ปี (5,480 วัน)
+  // ขอบเขตที่ฐานข้อมูลรับ (ตรงกับ private.office_dashboard_check_range): ตั้งแต่ 1990-01-01 ถึงไม่เกิน 2100-01-01 และยาวไม่เกิน 15 ปี (5,480 วัน)
   const MIN_DATE = "1990-01-01";
-  const MAX_DATE = "2100-12-31";
+  const MAX_DATE = "2100-01-01";
   const MAX_DAYS = 5480;
 
   const PRESETS = Object.freeze([

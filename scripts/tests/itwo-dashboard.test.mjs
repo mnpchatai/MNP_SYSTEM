@@ -246,6 +246,8 @@ test("if the dashboard scripts are missing the module still works as before (no 
   await w.open("");
   assert.ok(!w.names().includes("app_itwo_dashboard"));
   assert.ok(w.names().includes("app_itwo_list_mine"));
+  assert.doesNotMatch(w.html, /แดชบอร์ด/, "no dashboard tab even though the role may view it");
+  assert.doesNotMatch(w.html, /view=mine/, "the 'mine' link is the plain one");
   await w.open("view=dashboard");
   assert.equal(w.hash, "#/office?module=work-order");
 });
