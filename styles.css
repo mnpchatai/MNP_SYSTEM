@@ -3407,6 +3407,28 @@ table.bom-tree td.right { white-space: nowrap; }
 .itwo-sheet-reworks th:nth-child(5) { width: 42mm; }
 .itwo-sheet-reworks td:nth-child(4) { white-space: nowrap; }
 .itwo-sheet-reworks .itwo-sheet-files { columns: 1; }
+/* รุ่น 1.20 ขยายเวลา: ปุ่มสีเหลืองอำพัน (นาฬิกา) · ป้าย "ขยายเวลาแล้ว N ครั้ง" · วันเดิมขีดฆ่า · ฟอร์ม · ประวัติ · ตารางบนใบพิมพ์ */
+.itwo-actions .btn .itwo-btn-icon { display: inline-flex; margin-right: 6px; vertical-align: middle; }
+.itwo-actions .btn .itwo-btn-icon .ui-icon { width: 16px; height: 16px; }
+.badge.itwo-extended-tag { color: var(--warning-ink); background: var(--warning-soft); border: 1px dashed var(--warning); }
+.itwo-deadline-old { color: var(--muted); font-size: var(--text-meta); }
+.itwo-extend-card { border-color: var(--warning); }
+.itwo-extend-card .form-actions { flex-wrap: wrap; justify-content: flex-start; }
+.itwo-extension { padding: 12px 0; border-top: 1px solid var(--soft-line); }
+.itwo-extension:first-of-type { border-top: 0; padding-top: 0; }
+.itwo-extension h3 { margin: 0 0 4px; font-size: var(--text-ui); }
+.itwo-extension p { margin: 0 0 6px; }
+.itwo-sheet-extensions { table-layout: fixed; }
+.itwo-sheet-extensions th, .itwo-sheet-extensions td { font-size: 9.5pt; }
+.itwo-sheet-extensions th:nth-child(1) { width: 11mm; }
+.itwo-sheet-extensions th:nth-child(2) { width: 30mm; }
+.itwo-sheet-extensions th:nth-child(3) { width: 26mm; }
+.itwo-sheet-extensions th:nth-child(4) { width: 38mm; }
+.itwo-sheet-extensions td:nth-child(4) { white-space: nowrap; }
+@media print {
+  .itwo-sheet-extensions { break-inside: auto; }
+  .itwo-sheet-extensions thead { display: table-header-group; }
+}
 /* ประวัติถาม-ตอบ: ลำดับ · ถาม/ตอบ · ขั้น · โดย · วันเวลา · ข้อความ (ยืดได้) · จำนวนไฟล์ */
 .itwo-sheet-comments { table-layout: fixed; }
 .itwo-sheet-comments th, .itwo-sheet-comments td { font-size: 9.5pt; }
@@ -5296,6 +5318,11 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .home-mine .home-mine-row .progress-dot.current { background: var(--m500); box-shadow: 0 0 0 2px color-mix(in srgb, var(--m500) 24%, transparent); }
 .home-mine .home-mine-row .progress-caption:not(.warning):not(.danger) { color: var(--m800); font-weight: 600; }
 :root[data-theme="dark"] .home-mine .home-mine-row .progress-caption:not(.warning):not(.danger) { color: var(--m200); }
+/* ปุ่มลัดต่อท้ายแถว "ใบของฉันที่ยังไม่จบ" (เช่น ขยายเวลา ของใบสั่งงาน IT) · ลิงก์แยกจากลิงก์ของแถว */
+.home-mine .home-mine-action { display: inline-flex; align-items: center; gap: 6px; margin: 6px 0 0 14px; padding: 6px 12px; color: var(--warning-ink); background: var(--warning-soft); border: 1px solid var(--warning); border-radius: var(--radius-md); font-size: var(--text-meta); font-weight: 600; text-decoration: none; }
+.home-mine .home-mine-action:hover { background: color-mix(in srgb, var(--warning) 18%, var(--warning-soft)); }
+.home-mine .home-mine-action:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.home-mine .home-mine-action-icon .ui-icon { width: 15px; height: 15px; }
 /* สถานะว่าง: ไอคอนในวงกลมสีอ่อน (ไม่มีงานค้าง = เขียว · ไม่มีใบที่แจ้ง = ฟ้า) */
 .home-queue .queue-empty, .home-mine .home-empty { display: flex; align-items: center; gap: 14px; padding: 16px 18px; color: var(--muted); border-radius: var(--radius-md); font-weight: 600; }
 .home-queue .queue-empty { background: color-mix(in srgb, var(--success) 7%, var(--paper)); border: 1px dashed color-mix(in srgb, var(--success) 42%, var(--line)); }

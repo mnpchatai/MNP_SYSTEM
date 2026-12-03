@@ -117,7 +117,7 @@ test("'ถามผู้แจ้ง' opens the ask form (no RPC from the butto
 });
 
 test("every button has a Thai label, an RPC name and a confirm text; reject and cancel ask for a reason", () => {
-  for (const action of model.ACTION_ORDER.filter((name) => name !== "request_rework")) {
+  for (const action of model.ACTION_ORDER.filter((name) => !["request_rework", "extend_deadline"].includes(name))) {
     const spec = model.ACTION_BUTTONS[action];
     assert.match(spec.rpc, /^app_itwo_[a-z_]+$/, action);
     assert.match(spec.label, /[฀-๿]/, action);
@@ -869,7 +869,7 @@ test("the module version is <major>.<two-digit minor> with a real release date (
 
 /* ---------- รุ่น 1.02 (20/11/2026) ---------- */
 test("v1.02/v1.04: the module version is 1.10 (the 1.02 statuses and labels are unchanged), 'received' is labelled 'จบงานแล้ว' with its own badge, and the event wording is unchanged", () => {
-  assert.equal(model.MODULE_VERSION, "1.18");
+  assert.equal(model.MODULE_VERSION, "1.20");
   assert.equal(model.statusLabel("received"), "จบงานแล้ว");
   assert.equal(model.myStatusLabel("received"), "จบงานแล้ว");
   assert.equal(model.statusBadgeClass("received"), "completed");
@@ -963,4 +963,70 @@ test("choosing 'มี' needs at least one chosen file; 'ไม่มี' and '�
   // ลำดับบนจอ: ช่องไฟล์ถัดจากเอกสารแนบ ก่อนรายละเอียด
   assert.deepEqual(errorsOf(withFiles({ ...yes, details: "" }, 0)).map((error) => error.name), ["attachment_files", "details"]);
   assert.match(model.NO_FILE_ATTACHED_WARNING, /ไม่มีไฟล์แนบ/);
+});
+
+/* ---------- ขยายเวลา (รุ่น 1.20) ---------- */
+test("ขยายเวลา: the button is an amber, form-opening action placed before cancel; it only appears when allowed_actions says so", () => {
+  const spec = model.ACTION_BUTTONS.extend_deadline;
+  assert.equal(spec.label, "ขยายเวลา");
+  assert.equal(spec.tone, "warning");
+  assert.equal(spec.opens, "extend");
+  assert.equal(spec.rpc, undefined, "pressing it opens a form; the RPC is called by the form");
+  assert.ok(model.ACTION_ORDER.indexOf("extend_deadline") < model.ACTION_ORDER.indexOf("cancel"));
+  assert.deepEqual(model.actionButtons(["cancel", "extend_deadline"]).map((button) => button.action), ["extend_deadline", "cancel"]);
+  assert.deepEqual(model.actionButtons(["cancel"]).map((button) => button.action), ["cancel"]);
+  assert.equal(model.eventLabel("deadline_extended"), "ผู้แจ้งขยายวันที่ต้องการงาน");
+});
+
+test("ขยายเวลา: the date range starts after the current deadline and never in the past (Bangkok time) and ends 1,095 days (3 years) from today", () => {
+  const detail = (due) => ({ needed_date: "2026-11-25", current_needed_date: due, extend_target: { round_no: 0, current_due: due } });
+  assert.deepEqual(plain(model.extendDateRange(detail("2026-12-10"), "2026-12-01")), { min: "2026-12-11", max: "2029-11-30" });
+  assert.equal(model.extendDateRange(detail("2026-11-25"), "2026-12-01").min, "2026-12-01", "a deadline already in the past: from today");
+  assert.equal(model.extendDateRange(detail("2026-12-01"), "2026-12-01").min, "2026-12-02", "today is the deadline: tomorrow onwards");
+  assert.equal(model.extendDateRange(detail("2026-12-31"), "2026-12-01").min, "2027-01-01", "month and year roll over");
+  assert.equal(model.extendDateRange({ needed_date: "2026-12-10" }, "2026-12-01").min, "2026-12-11", "an older database without the keys falls back to needed_date");
+});
+
+test("ขยายเวลา: the form needs a real date inside the range and a reason of at most 400 characters", () => {
+  const detail = { needed_date: "2026-12-10", extend_target: { round_no: 0, current_due: "2026-12-10" } };
+  const rules = model.extendRules(detail, { today: () => "2026-12-01" });
+  const messages = (values) => validate(rules, values).map((error) => [error.name, error.message]);
+  assert.deepEqual(messages({ new_date: "", reason: "" }), [["new_date", "กรุณาเลือกวันที่ใหม่"], ["reason", "กรุณากรอกเหตุผลที่ขอขยายเวลา"]]);
+  assert.deepEqual(messages({ new_date: "2026-12-11", reason: "รอผู้ขาย" }), []);
+  assert.equal(messages({ new_date: "2026-12-10", reason: "x" })[0][1], "วันที่ใหม่ต้องหลังกำหนดปัจจุบัน และไม่เกิน 3 ปีนับจากวันนี้", "the same date is not an extension");
+  assert.equal(messages({ new_date: "2026-12-09", reason: "x" }).length, 1, "earlier than the deadline");
+  assert.equal(messages({ new_date: "2026-02-30", reason: "x" }).length, 1, "not a real date");
+  assert.deepEqual(messages({ new_date: "2029-11-30", reason: "x" }), [], "exactly 1,095 days from today is allowed (same limit as the database)");
+  assert.equal(messages({ new_date: "2029-12-01", reason: "x" }).length, 1, "one more day is not");
+  assert.equal(messages({ new_date: "2026-12-11", reason: "ก".repeat(400) }).length, 0);
+  assert.equal(messages({ new_date: "2026-12-11", reason: "ก".repeat(401) })[0][1], "เหตุผลต้องไม่เกิน 400 ตัวอักษร");
+  assert.equal(messages({ new_date: "2026-12-11", reason: "   " })[0][0], "reason", "spaces only are empty");
+  assert.deepEqual(plain(model.extendParams("W1", { new_date: " 2026-12-11 ", reason: "  รอผู้ขาย " })), { p_work_order_id: "W1", p_new_date: "2026-12-11", p_reason: "รอผู้ขาย" });
+});
+
+test("ขยายเวลา: the current deadline, the badge, the history and the home link are read from the database keys and degrade quietly on an older database", () => {
+  const detail = {
+    needed_date: "2026-11-25", current_needed_date: "2026-12-10", extension_count: 2,
+    extend_target: { round_no: 0, current_due: "2026-12-10" },
+    deadline_extensions: [
+      { id: 12, round_no: 1, old_date: "2026-12-20", new_date: "2026-12-25", reason: "ผู้ขายเลื่อนอีก", created_at: "2026-12-05T03:00:00Z", by_full_name: "สมชาย ใจดี" },
+      { id: 9, round_no: 0, old_date: "2026-11-25", new_date: "2026-12-10", reason: "รอผู้ขาย", created_at: "2026-11-24T03:00:00Z", by_full_name: "สมชาย ใจดี" },
+    ],
+  };
+  assert.equal(model.currentNeededDate(detail), "2026-12-10");
+  assert.equal(model.currentNeededDate({ needed_date: "2026-11-25" }), "2026-11-25", "older database: the original date");
+  assert.equal(model.hasExtendedNeededDate(detail), true);
+  assert.equal(model.hasExtendedNeededDate({ needed_date: "2026-11-25" }), false);
+  assert.deepEqual(plain(model.extendTarget(detail)), { roundNo: 0, currentDue: "2026-12-10" });
+  assert.equal(model.extensionBadgeText(2), "ขยายเวลาแล้ว 2 ครั้ง");
+  assert.equal(model.extensionBadgeText(0), "");
+  assert.equal(model.extensionBadgeText(undefined), "");
+  assert.deepEqual(model.deadlineExtensions(detail).map((item) => [item.id, item.roundLabel, item.oldDate, item.newDate]), [[9, "วันที่ต้องการงาน", "2026-11-25", "2026-12-10"], [12, "แก้ไขครั้งที่ 1", "2026-12-20", "2026-12-25"]], "in the order they happened");
+  assert.deepEqual(model.deadlineExtensions({}), []);
+  assert.deepEqual(plain(model.homeActionsOf({ id: "W1", can_extend: true })), [{ key: "extend", label: "ขยายเวลา", icon: "clock", href: "#/office?module=work-order&view=order&id=W1&extend=1" }]);
+  assert.deepEqual(model.homeActionsOf({ id: "W1", can_extend: false }), []);
+  assert.deepEqual(model.homeActionsOf({ id: "W1" }), [], "older database: no key, no link");
+  assert.deepEqual(model.homeActionsOf(null), []);
+  assert.deepEqual(model.reworkRounds({ reworks: [{ id: "r1", round_no: 1, due_date: "2026-12-01", current_due_date: "2026-12-09" }] }).map((round) => [round.dueDate, round.currentDueDate]), [["2026-12-01", "2026-12-09"]]);
+  assert.equal(model.reworkRounds({ reworks: [{ id: "r1", round_no: 1, due_date: "2026-12-01" }] })[0].currentDueDate, "2026-12-01", "older database: the original due date");
 });

@@ -65,6 +65,7 @@ function world({ as = "emp", draft = null } = {}) {
     "#itwo-form-card": () => host("#itwo-form-card"),
     "#itwo-rework-card": () => host("#itwo-rework-card", { hidden: true }),
     "#itwo-ask-card": () => host("#itwo-ask-card", { hidden: true }),
+    "#itwo-extend-card": () => el({ hidden: true }), // ฟอร์มขยายเวลา (ไม่ใช่แผงอัปโหลด: ไม่วาดทับ)
     "#itwo-answer-card": () => host("#itwo-answer-card"),
   };
   function host(selector, props = {}) {
@@ -542,7 +543,7 @@ test("'แก้ไขงาน': the button opens the form, the rework is sent 
   assert.match(w.html, /<span class="badge itwo-rework-tag">แก้ไขครั้งที่ 1 · กำหนด 05\/12\/2569<\/span>/);
   assert.match(visibleText(w.html), /ประวัติการแก้ไขงาน 1 แก้ไขครั้งที่ 1 · กำหนดเสร็จ 05\/12\/2569 สีโลโก้ไม่ตรง/);
   assert.match(w.html, /ผู้แจ้งขอแก้ไขงาน/);
-  assert.deepEqual(w.buttons(), [], "once IT has closed the request the requester can no longer cancel it (receipt is always the last step), and cannot receive yet");
+  assert.deepEqual(w.buttons(), ["extend_deadline"], "back in progress after the rework: the requester cannot cancel (receipt is always the last step) nor receive yet, but can extend the rework deadline");
 
   // IT เห็นป้ายในงาน IT แล้วปิดงานอีกครั้ง (อนุมัติไม่ต้องทำใหม่)
   w.as("itadm");
@@ -1364,7 +1365,7 @@ test("the requester sees the question first and answers it: the answer is confir
   const order = await approvedOrder(w);
   await askAs(w, "itadm", order.id, "ขอไฟล์ต้นฉบับ\nด้วยครับ <b>ด่วน</b>");
   await w.open(`view=order&id=${order.id}`);
-  assert.deepEqual(w.buttons(), ["cancel"], "answering is the open form, not a button");
+  assert.deepEqual(w.buttons(), ["extend_deadline", "cancel"], "answering is the open form, not a button (the approved order can be extended)");
   const card = w.html.match(/<section class="card itwo-answer-card"[\s\S]*?<\/section>/)[0];
   assert.match(visibleText(card), /ทีม IT ถามคุณ โดย ไอที ผู้ดูแล · \d{2}\/\d{2}\/2569 \d{2}:\d{2} ขอไฟล์ต้นฉบับ ด้วยครับ &lt;b&gt;ด่วน&lt;\/b&gt;/);
   assert.doesNotMatch(w.html, /<b>ด่วน/);
@@ -1574,7 +1575,7 @@ test("while waiting for the answer the requester can still cancel (allowed_actio
   const order = await approvedOrder(w);
   await askAs(w, "itadm", order.id, "ขอข้อมูลเพิ่ม");
   await w.open(`view=order&id=${order.id}`);
-  assert.deepEqual(w.buttons(), ["cancel"]);
+  assert.deepEqual(w.buttons(), ["extend_deadline", "cancel"]);
   await w.click("cancel");
   assert.equal(w.calls.prompts.at(-1).title, "ยกเลิกใบสั่งงานนี้?");
   assert.deepEqual(w.calls.rpc.find((call) => call.name === "app_itwo_cancel").args, { p_work_order_id: order.id, p_reason: "เหตุผลทดสอบ" });
@@ -1743,7 +1744,7 @@ test("the mock follows the database for questions: who may ask or answer, one op
   assert.deepEqual(w.mock.handlers.app_itwo_get_detail({ p_work_order_id: order.id }).allowed_actions, [], "the IT-step approver has already approved");
   w.as("emp");
   assert.deepEqual(w.mock.handlers.app_itwo_list_mine().map((row) => [row.status, row.info_return_status, row.info_stage]), [["need_info", "approved", "it"]]);
-  assert.deepEqual(w.mock.handlers.app_itwo_get_detail({ p_work_order_id: order.id }).allowed_actions, ["cancel", "provide_info"]);
+  assert.deepEqual(w.mock.handlers.app_itwo_get_detail({ p_work_order_id: order.id }).allowed_actions, ["cancel", "provide_info", "extend_deadline"]);
   assert.match(call("app_itwo_provide_info", { p_work_order_id: order.id, p_body: "" }).error.message, /กรุณาพิมพ์คำตอบ/);
   w.as("itadm");
   assert.match(call("app_itwo_provide_info", { p_work_order_id: order.id, p_body: "ฉันตอบเอง" }).error.message, /เฉพาะผู้แจ้งเท่านั้นที่ตอบคำถามได้/);
@@ -1797,7 +1798,7 @@ test("the module never decides rights or document numbers itself, and keeps no s
   assert.ok(buckets.length >= 2 && buckets.every((name) => /model\.fileBucket\(/.test(name)), `only the itwo buckets: ${buckets.join(" | ")}`);
   const mock = createItwoMock({ stamp: () => "", now: () => NOW, persona: () => PEOPLE.emp, personas: () => [] });
   const called = [...source.matchAll(/rpc\("(app_[a-z_]+)"/g)].map((match) => match[1]);
-  const migrations = ["supabase/migrations/20261203010000_itwo_work_orders.sql", "supabase/migrations/20261205010000_itwo_v2_rework_files.sql", "supabase/migrations/20261206010000_itwo_v3_request_info.sql", "supabase/migrations/20270204010000_office_dashboards_repair_cost.sql"].map(read).join("\n");
+  const migrations = ["supabase/migrations/20261203010000_itwo_work_orders.sql", "supabase/migrations/20261205010000_itwo_v2_rework_files.sql", "supabase/migrations/20261206010000_itwo_v3_request_info.sql", "supabase/migrations/20270206010000_itwo_extend_deadline.sql", "supabase/migrations/20270204010000_office_dashboards_repair_cost.sql"].map(read).join("\n");
   // แดชบอร์ด: ฟังก์ชันอยู่ใน migration 20270204 และทดสอบที่ itwo-dashboard.test.mjs (ฐานข้อมูลจำลองกลางนี้ไม่มีแดชบอร์ด)
   for (const name of new Set(called)) if (name !== "app_itwo_dashboard") assert.equal(typeof mock.handlers[name], "function", `${name} exists in the mock`);
   for (const name of new Set(called)) assert.ok(migrations.includes(`function public.${name}(`), `${name} is in a migration`);
@@ -1870,11 +1871,11 @@ test("v1.02: the status 'received' is labelled 'จบงานแล้ว' on 
 test("v1.02: the module announces its version for the card (the same value shown at the bottom of every page)", async () => {
   const w = world();
   assert.equal(w.context.window.MNP_ITWO.version, w.context.window.MNP_ITWO_MODEL.MODULE_VERSION);
-  assert.equal(w.context.window.MNP_ITWO.version, "1.18");
-  assert.equal(w.context.window.MNP_OFFICE_CARDS.IT_WORK_ORDER.version, "1.18", "announced to the office menu cards (central mechanism)");
+  assert.equal(w.context.window.MNP_ITWO.version, "1.20");
+  assert.equal(w.context.window.MNP_OFFICE_CARDS.IT_WORK_ORDER.version, "1.20", "announced to the office menu cards (central mechanism)");
   assert.equal(w.context.window.MNP_OFFICE_CARDS.IT_WORK_ORDER.loadCardSummary, w.context.window.MNP_ITWO.loadCardSummary);
   await w.open("");
-  assert.match(w.html, />V1.18</);
+  assert.match(w.html, />V1.20</);
 });
 
 /* ---------- งานบนหน้าแรก "งานของคุณวันนี้" (window.MNP_OFFICE_HOME → modules/office-home.js) ---------- */
@@ -1969,4 +1970,149 @@ test("leaving the upload panel with no file attached asks first (the order alrea
   await w.elements["#itwo-upload-continue"].listeners.click[0]();
   assert.equal(w.calls.confirms.length, 2);
   assert.match(w.hash, /view=order/, "confirmed: the order opens");
+});
+
+/* ---------- ขยายเวลา (รุ่น 1.20): ผู้แจ้งเลื่อนวันที่ต้องการงานเมื่องานค้างรอบุคคลที่สาม ---------- */
+// วันที่สัมพัทธ์กับวันนี้ตามเวลาไทยจริง (ฟอร์มตรวจ min/max จากนาฬิกาจริง · ฐานข้อมูลจำลองใช้ NOW เก่ากว่า จึงรับทุกวันที่เหล่านี้) เทสต์จึงไม่เสื่อมตามเวลา
+const realToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
+const dayPlus = (n) => { const [y, m, d] = realToday().split("-").map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
+const thai = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${Number(iso.slice(0, 4)) + 543}`;
+const submitExtend = (w) => w.elements["#itwo-extend-form"].listeners.submit[0]({ preventDefault() {} });
+const fillExtend = (w, date, reason) => { w.elements["#itwo-extend-date"].value = date; w.elements["#itwo-extend-reason"].value = reason; };
+
+test("ขยายเวลา: only the requester of a fully approved order gets the amber button; the form needs a date after the current deadline and a reason, then the order shows the new date, the struck original, the badge and the history", async () => {
+  const w = world();
+  const order = await approvedOrder(w, { needed_date: dayPlus(10) });
+  // ผู้อื่นไม่มีปุ่ม (ผู้จัดการแผนก / IT ผู้ดูแลงาน): ฐานข้อมูลตัดสินสิทธิ์ผ่าน allowed_actions
+  for (const who of ["mgr", "itadm", "other"]) {
+    w.as(who);
+    await w.open(`view=order&id=${order.id}`);
+    assert.equal(w.buttons().includes("extend_deadline"), false, `${who} cannot extend`);
+    assert.equal(w.html.includes('id="itwo-extend-card"'), false);
+  }
+  w.as("emp");
+  await w.open(`view=order&id=${order.id}`);
+  assert.ok(w.buttons().includes("extend_deadline"));
+  assert.match(w.html, /<button type="button" class="btn warning" data-itwo-action="extend_deadline">[\s\S]*?ขยายเวลา<\/button>/, "amber button");
+  const card = w.elements["#itwo-extend-card"];
+  assert.equal(card.hidden, true, "the form stays hidden until the button is pressed");
+  assert.match(w.html, new RegExp(`วันที่ต้องการงาน</dt><dd>${thai(dayPlus(10))}</dd>`), "no extension yet: one date, no badge");
+  assert.doesNotMatch(w.html, /itwo-extended-tag|ประวัติการขยายเวลา/);
+
+  await w.click("extend_deadline");
+  assert.equal(card.hidden, false, "pressing the button opens the form (nothing is sent)");
+  assert.equal(w.names().includes("app_itwo_extend_deadline"), false);
+  // ปฏิทิน: เลือกได้เฉพาะวันหลังกำหนดปัจจุบัน (26/11/2026) ไม่เกิน 3 ปี
+  assert.equal(w.elements["#itwo-extend-date"].min, dayPlus(11));
+  assert.equal(w.elements["#itwo-extend-date"].max, dayPlus(1095));
+
+  // ไม่กรอก / วันเท่าหรือก่อนกำหนด / เหตุผลว่าง → ไม่ส่ง
+  await submitExtend(w);
+  assert.deepEqual(w.calls.fieldErrors.map((error) => error.name), ["new_date", "reason"]);
+  fillExtend(w, dayPlus(10), "รอผู้ขาย");
+  await submitExtend(w);
+  assert.match(w.calls.fieldErrors.map((error) => error.message).join("|"), /ต้องหลังกำหนดปัจจุบัน/);
+  fillExtend(w, dayPlus(20), "   ");
+  await submitExtend(w);
+  assert.deepEqual(w.calls.fieldErrors.map((error) => error.name), ["reason"]);
+  assert.equal(w.names().includes("app_itwo_extend_deadline"), false, "invalid input sends nothing");
+
+  // ผู้ใช้ไม่ยืนยัน → ไม่ส่ง
+  fillExtend(w, dayPlus(20), "รอข้อมูลจากซัพพลายเออร์");
+  w.answers.confirm = false;
+  await submitExtend(w);
+  assert.equal(w.names().includes("app_itwo_extend_deadline"), false, "dismissing the confirm sends nothing");
+  assert.ok(w.calls.confirms.at(-1).message.includes(`${thai(dayPlus(10))} เป็น ${thai(dayPlus(20))}`));
+  w.answers.confirm = true;
+
+  await submitExtend(w);
+  await flush();
+  assert.deepEqual(w.calls.rpc.find((call) => call.name === "app_itwo_extend_deadline").args, { p_work_order_id: order.id, p_new_date: dayPlus(20), p_reason: "รอข้อมูลจากซัพพลายเออร์" });
+  assert.deepEqual(w.calls.toasts.at(-1), { message: `ขยายเวลาแล้ว · กำหนดใหม่ ${thai(dayPlus(20))}`, kind: "info" });
+  // หน้าโหลดใหม่: วันปัจจุบัน + วันเดิมขีดฆ่า + ป้าย + ประวัติ + ไทม์ไลน์
+  assert.match(w.html, new RegExp(`<strong>${thai(dayPlus(20))}</strong> <s class="itwo-deadline-old"[^>]*>${thai(dayPlus(10))}</s>`));
+  assert.match(w.html, /<span class="badge itwo-extended-tag"[^>]*>ขยายเวลาแล้ว 1 ครั้ง<\/span>/);
+  assert.ok(visibleText(w.html).includes(`ประวัติการขยายเวลา 1 วันที่ต้องการงาน · ${thai(dayPlus(10))} → ${thai(dayPlus(20))} รอข้อมูลจากซัพพลายเออร์ ขอโดย สมชาย ใจดี`));
+  assert.match(w.html, /ผู้แจ้งขยายวันที่ต้องการงาน/);
+  // ขยายซ้ำได้ ไม่จำกัดครั้ง (ครั้งที่ 2 ต้องเลยกำหนดที่ขยายแล้ว)
+  await w.click("extend_deadline");
+  assert.equal(w.elements["#itwo-extend-date"].min, dayPlus(21));
+  fillExtend(w, dayPlus(30), "ผู้ขายเลื่อนอีก");
+  await submitExtend(w);
+  await flush();
+  assert.match(w.html, /ขยายเวลาแล้ว 2 ครั้ง/);
+  assert.ok(visibleText(w.html).includes(`${thai(dayPlus(20))} → ${thai(dayPlus(30))}`));
+  // ต้นฉบับ (needed_date) ไม่ถูกแก้ทับ: ใบพิมพ์แสดงวันปัจจุบัน + วันเดิม + ตารางประวัติ
+  await w.open(`view=print&id=${order.id}`);
+  assert.ok(visibleText(w.html).includes(`${thai(dayPlus(30))} (เดิม ${thai(dayPlus(10))})`));
+  assert.match(w.html, /<table class="itwo-sheet-table itwo-sheet-extensions">/);
+});
+
+test("ขยายเวลา: a refusal from the database keeps the form and what was typed, shows the Thai message, and can be sent again", async () => {
+  const w = world();
+  const order = await approvedOrder(w, { needed_date: dayPlus(10) });
+  await w.open(`view=order&id=${order.id}`);
+  await w.click("extend_deadline");
+  fillExtend(w, dayPlus(20), "รอผู้ขาย");
+  w.rpcFail.set("app_itwo_extend_deadline", Object.assign(new Error("ใบนี้ IT ส่งงานแล้ว ขยายเวลาไม่ได้ ถ้างานยังไม่เรียบร้อยให้กด แก้ไขงาน"), { code: "23514" }));
+  await submitExtend(w);
+  assert.match(w.elements["#itwo-extend-message"].innerHTML, /IT ส่งงานแล้ว ขยายเวลาไม่ได้/);
+  assert.equal(w.elements["#itwo-extend-reason"].value, "รอผู้ขาย", "what was typed is still there");
+  assert.equal(w.elements["#itwo-extend-card"].hidden, false);
+  await submitExtend(w);
+  await flush();
+  assert.equal(w.calls.rpc.filter((call) => call.name === "app_itwo_extend_deadline").length, 2);
+  assert.match(w.html, /ขยายเวลาแล้ว 1 ครั้ง/);
+});
+
+test("ขยายเวลา: the link from the home page (?extend=1) opens the form straight away; without the button (not allowed) nothing opens and nothing breaks", async () => {
+  const w = world();
+  const order = await approvedOrder(w, { needed_date: dayPlus(10) });
+  await w.open(`view=order&id=${order.id}&extend=1`);
+  assert.equal(w.elements["#itwo-extend-card"].hidden, false, "the form is already open");
+  // ใบที่ขยายไม่ได้ (IT ส่งงานแล้ว): ลิงก์เดิมเปิดหน้าตามปกติ ไม่มีฟอร์ม ไม่ error
+  w.as("itadm");
+  await w.context.sb.rpc("app_itwo_start", { p_work_order_id: order.id });
+  await w.context.sb.rpc("app_itwo_complete", { p_work_order_id: order.id });
+  w.as("emp");
+  await w.open(`view=order&id=${order.id}&extend=1`);
+  assert.equal(w.html.includes('id="itwo-extend-card"'), false);
+  assert.deepEqual(w.buttons(), ["receive", "request_rework"]);
+  assert.equal(w.calls.notFound, 0);
+});
+
+test("ขยายเวลา: an order still waiting for approval cannot be extended; a rework round extends its own due date while the order date stays", async () => {
+  const w = world();
+  const pending = await w.create({ needed_date: dayPlus(10) });
+  await w.open(`view=order&id=${pending.id}`);
+  assert.equal(w.buttons().includes("extend_deadline"), false, "not approved yet");
+  const order = await approvedOrder(w, { needed_date: dayPlus(10) });
+  w.as("itadm");
+  await w.context.sb.rpc("app_itwo_start", { p_work_order_id: order.id });
+  await w.context.sb.rpc("app_itwo_complete", { p_work_order_id: order.id });
+  w.as("emp");
+  await w.context.sb.rpc("app_itwo_request_rework", { p_work_order_id: order.id, p_details: "แก้สี", p_due_date: dayPlus(15) });
+  await w.open(`view=order&id=${order.id}`);
+  assert.ok(w.buttons().includes("extend_deadline"), "back in progress after a rework request");
+  await w.click("extend_deadline");
+  assert.equal(w.elements["#itwo-extend-date"].min, dayPlus(16), "the target is the rework due date, not the order date");
+  fillExtend(w, dayPlus(25), "รอสีจากผู้ขาย");
+  await submitExtend(w);
+  await flush();
+  assert.ok(visibleText(w.html).includes(`แก้ไขครั้งที่ 1 · กำหนดเสร็จ ${thai(dayPlus(25))} ${thai(dayPlus(15))}`), "the round shows the new date and its original");
+  assert.ok(visibleText(w.html).includes(`วันที่ต้องการงาน ${thai(dayPlus(10))}`), "the order date itself is untouched");
+  assert.ok(visibleText(w.html).includes(`แก้ไขครั้งที่ 1 · ${thai(dayPlus(15))} → ${thai(dayPlus(25))}`), "history says which round was extended");
+});
+
+test("ขยายเวลา: the home page link appears only on orders the database says can be extended (can_extend), and an older database without the key shows no link", async () => {
+  const w = world();
+  const order = await approvedOrder(w, { needed_date: dayPlus(10) });
+  const rows = (await w.context.sb.rpc("app_itwo_list_mine", {})).data;
+  assert.equal(rows[0].can_extend, true);
+  assert.deepEqual(plain(w.context.window.MNP_ITWO_MODEL.homeActionsOf(rows[0])), [{ key: "extend", label: "ขยายเวลา", icon: "clock", href: `#/office?module=work-order&view=order&id=${order.id}&extend=1` }]);
+  const home = w.context.window.MNP_OFFICE_HOME_RULES.build({ model: w.context.window.MNP_ITWO_MODEL, role: { is_it_admin: false }, approvals: [], it: [], mine: rows, source: { code: "IT_WORK_ORDER", typeName: "ใบสั่งงาน IT", urlOf: (id) => `#/office?module=work-order&view=order&id=${id}`, titleOf: (row) => row.details } });
+  assert.equal(home.mine[0].actions.length, 1);
+  const { can_extend, ...older } = rows[0];
+  const olderHome = w.context.window.MNP_OFFICE_HOME_RULES.build({ model: w.context.window.MNP_ITWO_MODEL, role: { is_it_admin: false }, approvals: [], it: [], mine: [older], source: { code: "IT_WORK_ORDER", typeName: "ใบสั่งงาน IT", urlOf: (id) => `#/x?id=${id}`, titleOf: () => "" } });
+  assert.deepEqual(plain(olderHome.mine[0].actions), []);
 });

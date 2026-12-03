@@ -41,6 +41,7 @@ export function createItwoMock(env) {
   const events = [];
   const access = new Map(); // ข้อมูลสิทธิ์ในระบบของใบเก่า (ถอดส่วนนี้แล้ว: ไม่มีทางเขียนใหม่ มีไว้ให้ทดสอบการแสดงผลอ่านอย่างเดียวผ่าน seedAccess)
   const reworks = [];
+  const extensions = []; // ประวัติผู้แจ้งขยายวันที่ต้องการงาน (itwo_deadline_extensions) เพิ่มได้อย่างเดียว
   const attachments = [];
   const comments = []; // ข้อความถาม/ตอบ (itwo_comments): ไฟล์ของข้อความอยู่ใน attachments ที่มี comment_id
   let eventId = 0;
@@ -130,6 +131,7 @@ export function createItwoMock(env) {
     if (order.requester_id === who.id && order.status === "it_closed") list.push("receive", "request_rework");
     if (infoStage(order, who)) list.push("request_info");
     if (order.requester_id === who.id && order.status === "need_info") list.push("provide_info");
+    if (canExtend(order, who)) list.push("extend_deadline");
     return list;
   }
   function canView(order, who) {
@@ -137,6 +139,15 @@ export function createItwoMock(env) {
   }
   const find = (id) => orders.find((order) => order.id === id) ?? reject("ไม่พบใบสั่งงานนี้");
   const clean = (text) => { const value = String(text ?? "").trim(); return value === "" ? null : value; };
+  const fmtDate = (value) => (value ? `${value.slice(8, 10)}/${value.slice(5, 7)}/${Number(value.slice(0, 4)) + 543}` : "—");
+  // กำหนดปัจจุบัน: ไม่ระบุรอบ = วันที่ต้องการงานของใบเดิม (ขยายล่าสุดถ้ามี) · ระบุรอบ = กำหนดเสร็จของรอบนั้น
+  const currentDeadline = (order, round = null) => {
+    const hit = extensions.filter((item) => item.work_order_id === order.id && (item.rework_id ?? null) === (round ? round.id : null)).at(-1);
+    return hit ? hit.new_date : round ? round.due_date : order.needed_date;
+  };
+  const extensionsOf = (order, round = null) => extensions.filter((item) => item.work_order_id === order.id && (item.rework_id ?? null) === (round ? round.id : null));
+  // ผู้แจ้งขยายได้หลังอนุมัติครบทั้งสองขั้น ก่อน IT ส่งงาน (approved / in_progress / need_info) · ใบที่ IT เคยส่งงานแล้วกลับมาแก้ไข (in_progress) ขยายได้
+  const canExtend = (order, who) => order.requester_id === who.id && ["approved", "in_progress", "need_info"].includes(order.status) && stateOf(order).deptDone && stateOf(order).itDone;
   const latestRework = (order) => reworksOf(order).reduce((best, round) => (!best || round.round_no > best.round_no ? round : best), null);
   const personName = (id) => { const person = byId(id); return person ? nameOf(person) : ""; };
 
@@ -178,7 +189,7 @@ export function createItwoMock(env) {
   const infoFields = (order) => ({ info_return_status: order.info_return_status ?? null, info_stage: order.status === "need_info" ? pendingQuestion(order)?.stage ?? null : null });
   const listFields = (order) => {
     const round = latestRework(order);
-    return { misc_detail: order.misc_detail, rework_round: round ? round.round_no : 0, rework_due_date: round ? round.due_date : null, ...infoFields(order) };
+    return { misc_detail: order.misc_detail, rework_round: round ? round.round_no : 0, rework_due_date: round ? currentDeadline(order, round) : null, extension_count: extensionsOf(order, round).length, ...infoFields(order) };
   };
 
   const handlers = {
@@ -287,6 +298,26 @@ export function createItwoMock(env) {
       reworks.push(round);
       addEvent(order, who, "rework_requested", `ขอแก้ไขงานรอบที่ ${round.round_no} ต้องการภายใน ${p_due_date.slice(8, 10)}/${p_due_date.slice(5, 7)}/${p_due_date.slice(0, 4)}: ${[...details].slice(0, 300).join("")}`);
       return [{ id: round.id, round_no: round.round_no }];
+    },
+    // ผู้แจ้งขยายวันที่ต้องการงาน (ใบที่เคยขอแก้ไข = กำหนดเสร็จของรอบล่าสุด) · เก็บวันเดิมไม่ทับ · ตรงกับ public.app_itwo_extend_deadline
+    app_itwo_extend_deadline({ p_work_order_id, p_new_date, p_reason }) {
+      const who = actor();
+      const order = find(p_work_order_id);
+      if (order.requester_id !== who.id) reject("เฉพาะผู้แจ้งเท่านั้นที่ขยายเวลาได้", "42501");
+      if (order.status === "it_closed") reject("ใบนี้ IT ส่งงานแล้ว ขยายเวลาไม่ได้ ถ้างานยังไม่เรียบร้อยให้กด แก้ไขงาน");
+      if (!canExtend(order, who)) reject("ขยายเวลาได้หลังอนุมัติครบทั้งสองขั้นแล้วเท่านั้น");
+      const reason = clean(p_reason)?.replace(/\s+/g, " ") ?? null;
+      if (!reason) reject("กรุณากรอกเหตุผลที่ขอขยายเวลา");
+      if ([...reason].length > 400) reject("เหตุผลที่ขอขยายเวลาต้องไม่เกิน 400 ตัวอักษร");
+      if (!p_new_date) reject("กรุณาเลือกวันที่ใหม่");
+      const round = latestRework(order);
+      const old = currentDeadline(order, round);
+      if (p_new_date < todayTh()) reject("วันที่ใหม่ต้องไม่ใช่วันที่ผ่านมาแล้ว");
+      if (p_new_date <= old) reject(`วันที่ใหม่ต้องหลังกำหนดปัจจุบัน (${fmtDate(old)})`);
+      const row = { id: newId(), work_order_id: order.id, rework_id: round ? round.id : null, old_date: old, new_date: p_new_date, reason, created_by: who.id, created_at: stamp() };
+      extensions.push(row);
+      addEvent(order, who, "deadline_extended", `ขยายวันที่ต้องการงาน${round ? ` (แก้ไขครั้งที่ ${round.round_no})` : ""} จาก ${fmtDate(old)} เป็น ${fmtDate(p_new_date)}: ${reason}`);
+      return { extension_id: row.id, rework_id: row.rework_id, round_no: round ? round.round_no : 0, old_date: old, new_date: p_new_date };
     },
     // ลงทะเบียนไฟล์ที่อัปโหลดแล้ว: ผู้แจ้งเท่านั้น · ตอนแจ้ง (flag = yes, ภายใน 30 นาที, ยังไม่มีผู้อื่นอนุมัติ) หรือรอบแก้ไขล่าสุดของตัวเอง · ≤ 10 ไฟล์ต่อครั้งที่ส่ง · เรียกซ้ำ path เดิม = คืนทะเบียนเดิม
     app_itwo_add_attachment({ p_work_order_id, p_rework_id = null, p_storage_path, p_file_name, p_mime_type, p_size_bytes }) {
@@ -401,10 +432,15 @@ export function createItwoMock(env) {
         id: order.id, is_test: true, doc_no: order.doc_no, doc_year: order.doc_year, doc_seq: order.doc_seq, requester_id: order.requester_id, department_id: order.department_code,
         request_type: order.request_type, misc_detail: order.misc_detail, order_ref: order.order_ref, attachment_flag: order.attachment_flag, attachment_note: order.attachment_note, details: order.details,
         needed_date: order.needed_date, is_urgent: order.is_urgent, status: order.status, info_return_status: order.info_return_status ?? null, created_at: order.created_at,
-        rework_round: latest ? latest.round_no : 0, latest_due_date: latest ? latest.due_date : order.needed_date,
+        rework_round: latest ? latest.round_no : 0, latest_due_date: latest ? currentDeadline(order, latest) : currentDeadline(order),
+        // needed_date = วันที่ผู้แจ้งระบุตอนแจ้ง (ไม่แก้ทับ) · current_needed_date = กำหนดปัจจุบันหลังขยายเวลา
+        current_needed_date: currentDeadline(order),
+        extend_target: { rework_id: latest ? latest.id : null, round_no: latest ? latest.round_no : 0, current_due: currentDeadline(order, latest) },
+        extension_count: extensionsOf(order, latest).length,
+        deadline_extensions: extensions.filter((item) => item.work_order_id === order.id).map((item) => ({ id: item.id, rework_id: item.rework_id, round_no: roundNoOf(item.rework_id), old_date: item.old_date, new_date: item.new_date, reason: item.reason, created_at: item.created_at, by_employee_no: byId(item.created_by)?.employee_no, by_full_name: personName(item.created_by) })),
         requester: { employee_no: requester.employee_no, full_name: nameOf(requester) }, department: { code: order.department_code, name_th: order.department_name },
         events: list, access_changes: access.get(order.id) ?? [],
-        reworks: rounds.map((round) => ({ id: round.id, round_no: round.round_no, details: round.details, due_date: round.due_date, created_at: round.created_at, requested_by_employee_no: byId(round.requested_by)?.employee_no, requested_by_full_name: personName(round.requested_by) })),
+        reworks: rounds.map((round) => ({ id: round.id, round_no: round.round_no, details: round.details, due_date: round.due_date, current_due_date: currentDeadline(order, round), created_at: round.created_at, requested_by_employee_no: byId(round.requested_by)?.employee_no, requested_by_full_name: personName(round.requested_by) })),
         // ไฟล์ของข้อความถาม/ตอบอยู่ใน comments[].attachments ไม่ปนในรายการนี้
         attachments: attachments.filter((item) => item.work_order_id === order.id && !item.comment_id)
           .sort((a, b) => roundNoOf(a.rework_id) - roundNoOf(b.rework_id) || a.created_at.localeCompare(b.created_at))
@@ -423,22 +459,22 @@ export function createItwoMock(env) {
     },
     app_itwo_list_mine() {
       const who = actor();
-      return orders.filter((order) => order.requester_id === who.id).map((order) => ({ id: order.id, doc_no: order.doc_no, status: order.status, is_urgent: order.is_urgent, request_type: order.request_type, details: order.details, needed_date: order.needed_date, created_at: order.created_at, ...listFields(order) })).reverse();
+      return orders.filter((order) => order.requester_id === who.id).map((order) => ({ id: order.id, doc_no: order.doc_no, status: order.status, is_urgent: order.is_urgent, request_type: order.request_type, details: order.details, needed_date: currentDeadline(order), created_at: order.created_at, can_extend: canExtend(order, who), ...listFields(order) })).reverse();
     },
     app_itwo_list_pending_approvals() {
       const who = actor();
       // ใบที่ need_info (รอผู้แจ้งตอบ) ของขั้นผู้เรียกแสดงด้วย แต่ไม่ใช่ "รอฉัน" (app_itwo_pending_count ไม่นับ)
       return orders.filter((order) => order.requester_id !== who.id && ["pending_dept", "pending_it_mgr", "in_progress", "need_info"].includes(order.status) && (caps(order, who).canDept || caps(order, who).canIt))
-        .sort((a, b) => Number(b.is_urgent) - Number(a.is_urgent) || a.needed_date.localeCompare(b.needed_date) || a.created_at.localeCompare(b.created_at))
-        .map((order) => ({ id: order.id, doc_no: order.doc_no, request_type: order.request_type, details: order.details, needed_date: order.needed_date, is_urgent: order.is_urgent, status: order.status, created_at: order.created_at, requester_name: nameOf(byId(order.requester_id)), department_name: order.department_name, pending_step: caps(order, who).canIt ? "it_mgr" : "dept", misc_detail: order.misc_detail, ...infoFields(order) }));
+        .sort((a, b) => Number(b.is_urgent) - Number(a.is_urgent) || currentDeadline(a).localeCompare(currentDeadline(b)) || a.created_at.localeCompare(b.created_at))
+        .map((order) => ({ id: order.id, doc_no: order.doc_no, request_type: order.request_type, details: order.details, needed_date: currentDeadline(order), is_urgent: order.is_urgent, status: order.status, created_at: order.created_at, requester_name: nameOf(byId(order.requester_id)), department_name: order.department_name, pending_step: caps(order, who).canIt ? "it_mgr" : "dept", misc_detail: order.misc_detail, ...infoFields(order) }));
     },
     app_itwo_pending_count() { return handlers.app_itwo_list_pending_approvals().filter((row) => row.status !== "need_info").length; },
     app_itwo_list_it() {
       const who = actor();
       if (!isStaff(who)) reject("เฉพาะทีม IT เท่านั้นที่ดูรายการงานทั้งหมดได้", "42501");
-      const dueOf = (order) => latestRework(order)?.due_date ?? order.needed_date;
+      const dueOf = (order) => currentDeadline(order, latestRework(order));
       return orders.slice().sort((a, b) => Number(b.is_urgent) - Number(a.is_urgent) || dueOf(a).localeCompare(dueOf(b)) || a.created_at.localeCompare(b.created_at))
-        .map((order) => ({ id: order.id, doc_no: order.doc_no, status: order.status, is_urgent: order.is_urgent, request_type: order.request_type, details: order.details, needed_date: order.needed_date, created_at: order.created_at, requester_full_name: nameOf(byId(order.requester_id)), department_name: order.department_name, has_dept_approved: stateOf(order).deptDone, has_it_mgr_approved: stateOf(order).itDone, ...listFields(order) }));
+        .map((order) => ({ id: order.id, doc_no: order.doc_no, status: order.status, is_urgent: order.is_urgent, request_type: order.request_type, details: order.details, needed_date: currentDeadline(order), created_at: order.created_at, requester_full_name: nameOf(byId(order.requester_id)), department_name: order.department_name, has_dept_approved: stateOf(order).deptDone, has_it_mgr_approved: stateOf(order).itDone, ...listFields(order) }));
     },
     app_itwo_get_doc_counter() {
       if (!isItAdmin(actor())) reject("เฉพาะผู้ดูแลงาน IT เท่านั้นที่ดูตัวนับเลขที่เอกสารได้", "42501");
@@ -458,8 +494,8 @@ export function createItwoMock(env) {
     app_itwo_set_staff() { reject("ตั้งสิทธิ์ทีม IT ในโหมดทดสอบไม่ได้"); },
     // ล้างข้อมูลทดสอบ: ลบแถวทั้งหมด และคืน path ของ "ทุกไฟล์" ในบัคเก็ตทดสอบให้หน้าเว็บลบผ่าน Storage API ต่อ (ลบด้วย SQL ไม่ได้) · เรียกซ้ำได้รายการที่เหลือ
     app_sandbox_purge_itwo() {
-      const deleted = orders.length + events.length + access.size + reworks.length + attachments.length + comments.length;
-      orders.length = 0; events.length = 0; access.clear(); reworks.length = 0; attachments.length = 0; comments.length = 0; counter.last = 0;
+      const deleted = orders.length + events.length + access.size + reworks.length + extensions.length + attachments.length + comments.length;
+      orders.length = 0; events.length = 0; access.clear(); reworks.length = 0; extensions.length = 0; attachments.length = 0; comments.length = 0; counter.last = 0;
       return { deleted, files: env.listObjects ? env.listObjects(TEST_BUCKET) : [] };
     },
   };

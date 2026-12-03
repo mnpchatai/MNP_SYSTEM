@@ -12,13 +12,14 @@
   const MAX_ATTACHMENT_NOTE = 200;
   const MAX_REASON = 500;
   const MAX_MISC_DETAIL = 200;
+  const MAX_EXTEND_REASON = 400; // เหตุผลขยายเวลา ตรงกับ app_itwo_extend_deadline
   const MAX_INFO_BODY = 2000; // ข้อความถาม/ตอบ ตรงกับ app_itwo_request_info / app_itwo_provide_info
   const MAX_FILES = 10; // ต่อหนึ่งครั้งที่ส่ง (ตอนแจ้ง แต่ละรอบแก้ไข หรือแต่ละข้อความถาม/ตอบ) ตรงกับ app_itwo_add_attachment / app_itwo_add_comment_attachment
   const MAX_FILE_BYTES = 20 * 1024 * 1024; // ต่อไฟล์ ตรงกับ bucket และตาราง itwo_attachments
   // เลขเวอร์ชันของโมดูล (แสดงมุมขวาล่างทุกหน้า) รูปแบบ <ใหญ่>.<ย่อย 2 หลัก> · เจ้าของตัดสิน 20/11/2026
   // อัปเดตย่อย (แก้คำ หน้าตา บั๊ก ช่องเล็ก ๆ) = +0.01 · อัปเดตใหญ่ (เปลี่ยนขั้นตอนงาน/สถานะ/ฟีเจอร์ใหม่ที่ผู้ใช้ต้องเรียนรู้) = ขึ้นหลักหน่วย .00
   // ถามเจ้าของทุกครั้งว่าเป็นอัปเดตย่อยหรือใหญ่ แล้วแก้ทั้งสองค่านี้ใน PR เดียวกับการเปลี่ยนแปลง (VERSION_DATE = วันที่ปล่อย YYYY-MM-DD)
-  const MODULE_VERSION = "1.18";
+  const MODULE_VERSION = "1.20";
   const VERSION_DATE = "2026-12-03";
   const DURATION_NOTE = "งานออกแบบ 3–7 วันนับจากวันที่ได้ข้อมูลครบ · งานเบ็ดเตล็ดตามตกลง";
 
@@ -269,6 +270,8 @@
     receive: { label: "ได้รับงานเรียบร้อยแล้ว", tone: "success", rpc: "app_itwo_receive", done: "ยืนยันรับงานแล้ว", confirmTitle: "ยืนยันว่าได้รับงานเรียบร้อยแล้ว?", confirmMessage: "ใบสั่งงานจะจบทันที ทำซ้ำหรือขอแก้ไขอีกไม่ได้" },
     // "แก้ไขงาน" ไม่ยิง RPC ทันที: เปิดฟอร์ม (รายละเอียด + วันที่กำหนดเสร็จ + ไฟล์) ที่ module-itwo.js · opens = ชื่อฟอร์มที่เปิด
     request_rework: { label: "แก้ไขงาน", tone: "secondary", opens: "rework" },
+    // "ขยายเวลา" (รุ่น 1.20): ผู้แจ้งเลื่อนวันที่ต้องการงานเมื่องานค้างรอบุคคลที่สาม · ไม่ยิง RPC ทันที เปิดฟอร์ม (ปฏิทิน + เหตุผล) ที่ module-itwo.js · icon = ไอคอนของปุ่ม (นาฬิกา)
+    extend_deadline: { label: "ขยายเวลา", tone: "warning", opens: "extend", icon: "clock" },
     cancel: { label: "ยกเลิกใบสั่งงาน", tone: "danger", rpc: "app_itwo_cancel", done: "ยกเลิกใบสั่งงานแล้ว", reason: { title: "ยกเลิกใบสั่งงานนี้?", label: "เหตุผลที่ยกเลิก", hint: "ใบที่ยกเลิกแล้วเปิดใหม่ไม่ได้ ต้องแจ้งเป็นใบใหม่และได้เลขใหม่", confirmLabel: "ยกเลิกใบสั่งงาน" } },
   });
   // IT (ผู้ดูแลงาน) ยกเลิกใบที่รอผู้แจ้งตอบ "แทนผู้แจ้ง" (รุ่น 1.02): ใช้ปุ่ม cancel เดิม RPC เดิม แต่ข้อความกล่องเหตุผลบอกว่าเป็นการยกเลิกแทน
@@ -281,7 +284,7 @@
   function cancelReasonSpec(detail, role) {
     return isCancelOnBehalf(detail, role) ? CANCEL_ON_BEHALF : { ...ACTION_BUTTONS.cancel.reason, maxLength: MAX_REASON };
   }
-  const ACTION_ORDER = Object.freeze(["approve", "reject", "request_info", "start", "complete", "receive", "request_rework", "provide_info", "cancel"]);
+  const ACTION_ORDER = Object.freeze(["approve", "reject", "request_info", "start", "complete", "receive", "request_rework", "provide_info", "extend_deadline", "cancel"]);
   // allowed = allowed_actions จาก app_itwo_get_detail · action ที่ไม่รู้จัก (เช่น edit_access ของรุ่นเก่า ซึ่งถอดออกแล้ว) ไม่ขึ้นเป็นปุ่ม
   function actionButtons(allowed) {
     const set = new Set(Array.isArray(allowed) ? allowed : []);
@@ -323,6 +326,7 @@
     completed: "IT ส่งงาน",
     received: "ผู้แจ้งยืนยันรับงาน",
     rework_requested: "ผู้แจ้งขอแก้ไขงาน",
+    deadline_extended: "ผู้แจ้งขยายวันที่ต้องการงาน",
     info_requested: "ถามผู้แจ้ง",
     info_provided: "ผู้แจ้งตอบคำถาม",
   });
@@ -675,6 +679,7 @@
       label: roundLabel(round.round_no),
       details: round.details,
       dueDate: round.due_date,
+      currentDueDate: round.current_due_date ?? round.due_date, // กำหนดเสร็จปัจจุบันหลังขยายเวลา (ฐานข้อมูลรุ่นเก่าไม่ส่ง = กำหนดเดิม)
       createdAt: round.created_at,
       requestedBy: round.requested_by_full_name,
       files: files.filter((file) => file.rework_id === round.id),
@@ -705,6 +710,67 @@
   // พารามิเตอร์ของ app_itwo_request_rework
   const reworkParams = (workOrderId, values) => ({ p_work_order_id: workOrderId, p_details: String(values.details ?? "").trim(), p_due_date: String(values.due_date ?? "").trim() });
 
+
+  /* ---------- ขยายเวลา (ผู้แจ้งขยายวันที่ต้องการงาน · รุ่น 1.20) ---------- */
+  // กติกาตัดสินที่ฐานข้อมูล (app_itwo_extend_deadline / private.itwo_can_extend): เฉพาะผู้แจ้ง หลังอนุมัติครบ ก่อน IT ส่งงาน · ไม่จำกัดจำนวนครั้ง
+  // needed_date ของใบไม่ถูกแก้ทับ (หลักฐาน ISO): กำหนดปัจจุบันอ่านจาก current_needed_date / extend_target.current_due · ใบที่เคยขอแก้ไขงานขยายกำหนดเสร็จของรอบล่าสุด
+  const EXTEND_MAX_DAYS = 1095; // ไม่เกิน 3 ปีนับจากวันนี้ ตรงกับฐานข้อมูล
+  const EMPTY_EXTEND_FORM = Object.freeze({ new_date: "", reason: "" });
+  const addDays = (dateOnly, days) => {
+    const [year, month, day] = String(dateOnly).split("-").map(Number);
+    return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+  };
+  // กำหนดปัจจุบันของใบ (หลังขยายเวลา) · ฐานข้อมูลรุ่นเก่าที่ไม่มีคีย์ = วันที่ต้องการงานเดิม
+  const currentNeededDate = (detail) => detail?.current_needed_date ?? detail?.needed_date ?? "";
+  // กำหนดที่จะถูกขยายในครั้งนี้ (ใบที่ขอแก้ไขงาน = กำหนดเสร็จของรอบล่าสุด) · round_no 0 = วันที่ต้องการงานของใบ
+  const extendTarget = (detail) => ({
+    roundNo: Number(detail?.extend_target?.round_no) || 0,
+    currentDue: detail?.extend_target?.current_due ?? currentNeededDate(detail),
+  });
+  // วันแรกที่เลือกได้ = หลังกำหนดปัจจุบัน และไม่ย้อนหลังตามเวลาไทย · วันสุดท้าย = ไม่เกิน 3 ปี
+  function extendDateRange(detail, today = todayBangkok()) {
+    const afterCurrent = addDays(extendTarget(detail).currentDue || today, 1);
+    return { min: afterCurrent > today ? afterCurrent : today, max: addDays(today, EXTEND_MAX_DAYS) };
+  }
+  function extendRules(detail, { today = () => todayBangkok() } = {}) {
+    return [
+      {
+        name: "new_date", required: true, message: "กรุณาเลือกวันที่ใหม่",
+        check: (value) => {
+          if (!isRealDate(value)) return false;
+          const range = extendDateRange(detail, today());
+          return value >= range.min && value <= range.max;
+        },
+        checkMessage: "วันที่ใหม่ต้องหลังกำหนดปัจจุบัน และไม่เกิน 3 ปีนับจากวันนี้",
+      },
+      { name: "reason", required: true, message: "กรุณากรอกเหตุผลที่ขอขยายเวลา", check: (value) => charCount(value) <= MAX_EXTEND_REASON, checkMessage: `เหตุผลต้องไม่เกิน ${MAX_EXTEND_REASON} ตัวอักษร` },
+    ];
+  }
+  // พารามิเตอร์ของ app_itwo_extend_deadline
+  const extendParams = (workOrderId, values) => ({ p_work_order_id: workOrderId, p_new_date: String(values.new_date ?? "").trim(), p_reason: String(values.reason ?? "").trim() });
+  // ป้าย "ขยายเวลาแล้ว N ครั้ง" (ยังไม่เคยขยาย = ไม่มีป้าย) · count = extension_count ของกำหนดที่กำลังใช้อยู่
+  const extensionBadgeText = (count) => (Number(count) > 0 ? `ขยายเวลาแล้ว ${Number(count)} ครั้ง` : "");
+  // ประวัติการขยายเวลาทุกครั้งเรียงตามลำดับจริง (รอบ 0 = วันที่ต้องการงานของใบเดิม)
+  function deadlineExtensions(detail) {
+    return (Array.isArray(detail?.deadline_extensions) ? detail.deadline_extensions : []).slice().sort((a, b) => Number(a.id) - Number(b.id)).map((item) => ({
+      id: item.id,
+      roundNo: Number(item.round_no) || 0,
+      roundLabel: Number(item.round_no) > 0 ? `แก้ไขครั้งที่ ${Number(item.round_no)}` : "วันที่ต้องการงาน",
+      oldDate: item.old_date,
+      newDate: item.new_date,
+      reason: item.reason,
+      createdAt: item.created_at,
+      by: item.by_full_name,
+    }));
+  }
+  // ใบนี้เคยขยายวันที่ต้องการงานของใบเดิมไหม (แสดงวันเดิมขีดฆ่าข้างวันปัจจุบัน)
+  const hasExtendedNeededDate = (detail) => currentNeededDate(detail) !== (detail?.needed_date ?? "");
+  // ลิงก์ "ขยายเวลา" ของแถวบนหน้าแรก (ใบของฉันที่ยังไม่จบ): เปิดหน้ารายละเอียดพร้อมเปิดฟอร์มขยายเวลา · ไม่มีสิทธิ์ (can_extend ไม่เป็น true) = ไม่มีลิงก์
+  // ฐานข้อมูลรุ่นเก่าไม่ส่ง can_extend = ไม่มีลิงก์ (ไม่ error) · ตัวตัดสินจริงคือ allowed_actions ในหน้ารายละเอียด
+  function homeActionsOf(row) {
+    if (row?.can_extend !== true || !row?.id) return [];
+    return [{ key: "extend", label: ACTION_BUTTONS.extend_deadline.label, icon: ACTION_BUTTONS.extend_deadline.icon, href: workOrderUrl("order", { id: row.id, extend: "1" }) }];
+  }
 
   /* ---------- ตั้งค่า (it_admin) ---------- */
   // เลขที่เอกสารตัวอย่างสำหรับให้เห็นก่อนกดบันทึก (รูปแบบเดียวกับ private.itwo_format_doc_no) · ฐานข้อมูลออกเลขจริงเองเสมอ
@@ -798,6 +864,7 @@
     orderRules, createParams, validateReason, infoRules, infoParams,
     legacyAccessChanges, accessPrintRows,
     fileExtension, fileMime, fileBucket, filePath, formatFileSize, validateFiles, makeUploadEntries, isAlreadyUploaded, isFileRejection, runUploads, roundLabel, attachmentGroups, galleryFile, reworkRounds, reworkRules, reworkParams,
+    MAX_EXTEND_REASON, EXTEND_MAX_DAYS, EMPTY_EXTEND_FORM, currentNeededDate, extendTarget, extendDateRange, extendRules, extendParams, extensionBadgeText, deadlineExtensions, hasExtendedNeededDate, homeActionsOf,
     formatDocNo, validateNextSeq, staffEditBlock, staffCandidateOptions, validateStaffForm, staffRoleText,
     describeError, describeUploadError, purgeSummary,
   };

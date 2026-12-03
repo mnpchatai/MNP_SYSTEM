@@ -40,6 +40,11 @@
     const text = model.reworkTag(roundNo, dueDate);
     return text ? `<span class="badge itwo-rework-tag">${esc(text)}</span>` : "";
   };
+  // ป้าย "ขยายเวลาแล้ว N ครั้ง" (รุ่น 1.20) · count = extension_count ของกำหนดที่ใช้อยู่ (ไม่เคยขยาย/ฐานข้อมูลรุ่นเก่าไม่ส่งคีย์ = ไม่มีป้าย)
+  const extensionBadge = (count) => {
+    const text = model.extensionBadgeText(count);
+    return text ? `<span class="badge itwo-extended-tag" title="ผู้แจ้งขยายวันที่ต้องการงานแล้ว (วันเดิมยังเก็บไว้ในประวัติ)">${esc(text)}</span>` : "";
+  };
   // เบ็ดเตล็ด: ระบุว่างานอะไรไว้ใต้เรื่อง (ประเภทอื่นไม่ต้องบอกซ้ำ เพราะเรื่องบอกอยู่แล้ว)
   const miscNote = (row) => (row.request_type === "misc" ? model.requestTypeText("misc", row.misc_detail) : "");
   const orderHref = (id) => model.workOrderUrl("order", { id });
@@ -95,7 +100,7 @@
           subject: subjectCell(subjectOf(row), orderHref(row.id), model.requestTypeText(row.request_type, row.misc_detail)),
           needed: esc(model.formatDate(row.needed_date)),
           created: esc(model.formatDateTime(row.created_at)),
-          status: `<span class="register-badges">${statusBadge(row.status, true, row)}${urgentTag(row.is_urgent)}${reworkBadge(row.rework_round, row.rework_due_date)}</span>`,
+          status: `<span class="register-badges">${statusBadge(row.status, true, row)}${urgentTag(row.is_urgent)}${reworkBadge(row.rework_round, row.rework_due_date)}${extensionBadge(row.extension_count)}</span>`,
         },
       })),
     });
@@ -160,7 +165,7 @@
             subject: subjectCell(subjectOf(row), orderHref(row.id), [miscNote(row), row.requester_full_name, row.department_name].filter(Boolean).join(" · ")),
             needed: esc(model.formatDate(row.needed_date)),
             approval: model.itApprovalProgress(row).map((step) => `<span class="itwo-step${step.done ? " is-done" : ""}">${step.done ? "✓" : "○"} ${esc(step.label)}</span>`).join(""),
-            status: `<span class="register-badges">${statusBadge(row.status, false, row)}${urgentTag(row.is_urgent)}${reworkBadge(row.rework_round, row.rework_due_date)}</span>`,
+            status: `<span class="register-badges">${statusBadge(row.status, false, row)}${urgentTag(row.is_urgent)}${reworkBadge(row.rework_round, row.rework_due_date)}${extensionBadge(row.extension_count)}</span>`,
           },
         })),
       });
@@ -274,7 +279,7 @@
       <header class="request-detail-head request-module-header itwo-detail-head" data-module="${PALETTE}">
         <div class="request-detail-kicker">
           <span class="eyebrow"><span class="nowrap">IT01-FM06</span></span>
-          <div class="request-detail-kicker-end">${statusBadge(detail.status)}${urgentTag(detail.is_urgent)}${reworkBadge(detail.rework_round, detail.latest_due_date)}${testTag(detail.is_test || model.isTestDoc(detail.doc_no))}</div>
+          <div class="request-detail-kicker-end">${statusBadge(detail.status)}${urgentTag(detail.is_urgent)}${reworkBadge(detail.rework_round, detail.latest_due_date)}${extensionBadge(detail.extension_count)}${testTag(detail.is_test || model.isTestDoc(detail.doc_no))}</div>
         </div>
         <h1>${esc(detail.doc_no)}</h1>
         <p class="request-detail-meta">${esc(meta)}</p>
@@ -290,8 +295,10 @@
     return `<section class="card detail-actions itwo-actions" aria-labelledby="itwo-actions-title">
       <h2 id="itwo-actions-title">สิ่งที่คุณทำได้กับใบนี้</h2>
       <div class="action-panel-buttons">${buttons.map((button) => {
-        const tone = button.tone === "danger" ? " danger" : button.tone === "success" ? " success" : button.tone === "secondary" ? " secondary" : "";
-        return `<button type="button" class="btn${tone}" data-itwo-action="${esc(button.action)}">${esc(button.label)}</button>`;
+        const tone = button.tone === "danger" ? " danger" : button.tone === "success" ? " success" : button.tone === "secondary" ? " secondary" : button.tone === "warning" ? " warning" : "";
+        // ปุ่มที่มี icon (ขยายเวลา = นาฬิกา) วาดไอคอนหน้าข้อความ · ไอคอนโหลดไม่ขึ้น = มีแต่ข้อความ
+        const icon = button.icon ? `<span class="itwo-btn-icon" aria-hidden="true">${iconOf(button.icon)}</span>` : "";
+        return `<button type="button" class="btn${tone}" data-itwo-action="${esc(button.action)}">${icon}${esc(button.label)}</button>`;
       }).join("")}</div>
       <div class="form-message error" id="itwo-action-error" role="alert" hidden></div>
     </section>`;
@@ -340,7 +347,7 @@
   function reworkRoundsCard(rounds) {
     return `<section class="card itwo-reworks" aria-labelledby="itwo-reworks-title"><h2 id="itwo-reworks-title">ประวัติการแก้ไขงาน <span class="detail-section-count">${rounds.length}</span></h2>
       ${rounds.map((round) => `<article class="itwo-rework-round" data-round="${round.roundNo}">
-        <h3>${esc(round.label)} <span class="muted small">· กำหนดเสร็จ ${esc(model.formatDate(round.dueDate))}</span></h3>
+        <h3>${esc(round.label)} <span class="muted small">· กำหนดเสร็จ ${deadlineText(round.currentDueDate, round.dueDate)}</span></h3>
         <p class="itwo-text">${esc(round.details)}</p>
         <p class="muted small">ขอโดย ${esc(round.requestedBy)} · ${esc(model.formatDateTime(round.createdAt))}</p>
         ${round.files.length ? fileGrid(round.files) : ""}
@@ -383,6 +390,41 @@
         ${fileField({ id: "itwo-rework-files", field: "rework_files", label: "แนบไฟล์ (ถ้ามี)" })}
         <div class="form-actions"><button type="button" class="btn secondary" id="itwo-rework-cancel">ยกเลิก</button><button type="submit" class="btn is-primary">ส่งให้ IT แก้ไข</button></div>
       </form>
+    </section>`;
+  }
+
+  // วันที่กำหนดแบบมีวันเดิมขีดฆ่า: ถูกขยายแล้ว (current ≠ original) = "วันใหม่ วันเดิม(ขีดฆ่า)" · ไม่ถูกขยาย = วันเดียว · ไม่มีค่า = —
+  function deadlineText(current, original) {
+    const now = model.formatDate(current || original);
+    if (!current || !original || current === original) return esc(now);
+    return `<strong>${esc(now)}</strong> <s class="itwo-deadline-old" title="วันที่เดิมก่อนขยายเวลา">${esc(model.formatDate(original))}</s>`;
+  }
+
+  // ฟอร์มขยายเวลา (ผู้แจ้ง หลังอนุมัติครบ ก่อน IT ส่งงาน) ซ่อนไว้จนกดปุ่ม "ขยายเวลา" · ปฏิทิน (วันใหม่ ต้องหลังกำหนดปัจจุบัน) + เหตุผล (บังคับ)
+  function extendFormCard(detail) {
+    const target = model.extendTarget(detail);
+    const subject = target.roundNo > 0 ? `กำหนดเสร็จของงานแก้ไขครั้งที่ ${target.roundNo}` : "วันที่ต้องการงาน";
+    return `<section class="card itwo-extend-card" id="itwo-extend-card" aria-labelledby="itwo-extend-title" hidden>
+      <h2 id="itwo-extend-title">ขยายเวลา</h2>
+      <p class="muted small">ใช้เมื่องานค้างรอบุคคลที่สาม (เช่น รอข้อมูลหรือรอของจากผู้ขาย) · ${esc(subject)}ปัจจุบันคือ <strong>${esc(model.formatDate(target.currentDue))}</strong> · ระบบเก็บวันเดิมและเหตุผลไว้ในประวัติ แก้ไขย้อนหลังไม่ได้ และแจ้ง IT ให้ทราบ</p>
+      <div id="itwo-extend-message" role="status"></div>
+      <form id="itwo-extend-form" novalidate>
+        <div class="field" data-field="new_date"><label for="itwo-extend-date">วันที่ใหม่ ${REQUIRED}</label><input class="input" id="itwo-extend-date" name="new_date" type="date"></div>
+        <div class="field" data-field="reason"><label for="itwo-extend-reason">เหตุผลที่ขอขยายเวลา ${REQUIRED}</label><textarea class="textarea" id="itwo-extend-reason" name="reason" rows="3" maxlength="${model.MAX_EXTEND_REASON}"></textarea></div>
+        <div class="form-actions"><button type="button" class="btn secondary" id="itwo-extend-cancel">ยกเลิก</button><button type="submit" class="btn warning">ยืนยันขยายเวลา</button></div>
+      </form>
+    </section>`;
+  }
+
+  // ประวัติการขยายเวลาทุกครั้ง (วันเดิม → วันใหม่ เหตุผล ผู้ทำ เวลา) · ไม่เคยขยาย = ไม่วาด
+  function extensionsCard(items) {
+    if (!items.length) return "";
+    return `<section class="card itwo-extensions" aria-labelledby="itwo-extensions-title"><h2 id="itwo-extensions-title">ประวัติการขยายเวลา <span class="detail-section-count">${items.length}</span></h2>
+      ${items.map((item) => `<article class="itwo-extension" data-round="${item.roundNo}">
+        <h3>${esc(item.roundLabel)} <span class="muted small">· ${esc(model.formatDate(item.oldDate))} → <strong>${esc(model.formatDate(item.newDate))}</strong></span></h3>
+        <p class="itwo-text">${esc(item.reason)}</p>
+        <p class="muted small">ขอโดย ${esc(item.by)} · ${esc(model.formatDateTime(item.createdAt))}</p>
+      </article>`).join("")}
     </section>`;
   }
 
@@ -451,6 +493,8 @@
     const buttons = model.actionButtons(detail.allowed_actions);
     const canRework = buttons.some((button) => button.action === "request_rework");
     const canAsk = buttons.some((button) => button.action === "request_info");
+    const canExtend = buttons.some((button) => button.action === "extend_deadline");
+    const extensions = model.deadlineExtensions(detail);
     // ผู้อนุมัติ (มีปุ่มอนุมัติ/ไม่อนุมัติ) ต้องเห็นไฟล์แนบก่อนตัดสินใจ: ยกการ์ด "ไฟล์แนบ" ขึ้นเหนือการ์ดปุ่ม · บทบาทอื่นลำดับเดิมทุกอย่าง
     const canDecide = buttons.some((button) => button.action === "approve" || button.action === "reject");
     const initial = initialFiles(detail);
@@ -468,11 +512,12 @@
           ${canDecide ? initialFilesCard(initial) : ""}
           ${actionsCard(buttons)}
           ${canRework ? reworkFormCard() : ""}
+          ${canExtend ? extendFormCard(detail) : ""}
           ${canAsk ? askFormCard() : ""}
           <section class="card itwo-facts" aria-labelledby="itwo-facts-title"><h2 id="itwo-facts-title">ข้อมูลใบสั่งงาน</h2>
             <dl class="definition-grid">
               ${fact("ประเภทคำขอ", esc(model.requestTypeText(detail.request_type, detail.misc_detail)))}
-              ${fact("วันที่ต้องการงาน", esc(model.formatDate(detail.needed_date)))}
+              ${fact("วันที่ต้องการงาน", deadlineText(model.currentNeededDate(detail), detail.needed_date))}
               ${fact("ออเดอร์", esc(detail.order_ref ?? "") || "—")}
               ${fact("เอกสารแนบ", attachment)}
               ${fact("รายละเอียด", esc(detail.details), true)}
@@ -481,6 +526,7 @@
             ${workTimeBlock(detail)}
           </section>
           ${commentsCard(comments, { pendingId: detail.info_pending?.comment_id ?? null, hideId: pending ? pending.commentId : null })}
+          ${extensionsCard(extensions)}
           ${filesAndReworks(detail, { skipInitial: canDecide })}
           ${legacyAccessSection(model.legacyAccessChanges(detail))}
         </div>
@@ -520,7 +566,7 @@
           <td class="itwo-center">${round.roundNo}</td>
           <td>${esc(model.formatDateTime(round.createdAt))}<br>${esc(round.requestedBy)}</td>
           <td class="itwo-sheet-text">${esc(round.details)}</td>
-          <td>${esc(model.formatDate(round.dueDate))}</td>
+          <td>${round.currentDueDate && round.currentDueDate !== round.dueDate ? `${esc(model.formatDate(round.currentDueDate))} <span class="itwo-sheet-file-size">(เดิม ${esc(model.formatDate(round.dueDate))})</span>` : esc(model.formatDate(round.dueDate))}</td>
           <td>${round.files.length ? printFileList(round.files) : "—"}</td></tr>`).join("")}</tbody></table>`;
   }
 
@@ -537,6 +583,25 @@
           <td>${esc(model.formatDateTime(row.at))}</td>
           <td class="itwo-sheet-text">${esc(row.body)}</td>
           <td class="itwo-center">${row.files.length}</td></tr>`).join("")}</tbody></table>`;
+  }
+
+  // วันที่ต้องการงานบนกระดาษ: วันปัจจุบัน (หลังขยายเวลา) · ถูกขยายแล้วต่อท้าย "(เดิม วว/ดด/ปปปป)" เพื่อให้ผู้ตรวจเห็นวันเดิมในใบเดียว
+  function printDeadline(detail) {
+    const current = model.currentNeededDate(detail);
+    return model.hasExtendedNeededDate(detail)
+      ? `${esc(model.formatDate(current))} <span class="itwo-sheet-file-size">(เดิม ${esc(model.formatDate(detail.needed_date))})</span>`
+      : esc(model.formatDate(current));
+  }
+  // ประวัติการขยายเวลาบนกระดาษ: ตารางทุกครั้ง (ครั้งที่ · ขอเมื่อ / โดย · กำหนด · วันเดิม → วันใหม่ · เหตุผล) ไม่เคยขยาย = ไม่มีส่วนนี้
+  function printExtensions(items) {
+    if (!items.length) return "";
+    return `<h2 class="itwo-sheet-section">ประวัติการขยายเวลา</h2>
+        <table class="itwo-sheet-table itwo-sheet-extensions"><thead><tr><th>ครั้งที่</th><th>ขอเมื่อ / โดย</th><th>กำหนดที่ขยาย</th><th>วันเดิม → วันใหม่</th><th>เหตุผล</th></tr></thead><tbody>${items.map((item, index) => `<tr>
+          <td class="itwo-center">${index + 1}</td>
+          <td>${esc(model.formatDateTime(item.createdAt))}<br>${esc(item.by)}</td>
+          <td>${esc(item.roundLabel)}</td>
+          <td>${esc(model.formatDate(item.oldDate))} → ${esc(model.formatDate(item.newDate))}</td>
+          <td class="itwo-sheet-text">${esc(item.reason)}</td></tr>`).join("")}</tbody></table>`;
   }
 
   // ฟอร์มพิมพ์ตาม FM06: ประเภทคำขอมีแค่ งานออกแบบ / เบ็ดเตล็ดอื่นๆ (ใบเก่าที่เป็นสิทธิ์ในระบบแสดงตัวเลือกนั้นเพิ่มให้ติ๊กตรงกับใบ) · ส่วนสิทธิ์ในระบบพิมพ์เฉพาะใบเก่าที่มีข้อมูล
@@ -569,7 +634,7 @@
           <tr><th scope="row">ประเภทคำขอ</th><td colspan="3">${typeChoices}</td></tr>
           <tr><th scope="row">ออเดอร์</th><td>${esc(detail.order_ref ?? "") || "—"}</td><th scope="row">เอกสารแนบ</th><td>${attachmentChoices}</td></tr>
           ${sheetFiles.length ? `<tr><th scope="row">ไฟล์แนบ</th><td colspan="3">${printFileList(sheetFiles)}</td></tr>` : ""}
-          <tr><th scope="row">วันที่ต้องการงาน</th><td>${esc(model.formatDate(detail.needed_date))}</td><th scope="row">งานด่วน</th><td>${box(detail.is_urgent)} ด่วน</td></tr>
+          <tr><th scope="row">วันที่ต้องการงาน</th><td>${printDeadline(detail)}</td><th scope="row">งานด่วน</th><td>${box(detail.is_urgent)} ด่วน</td></tr>
         </tbody></table>
         <div class="itwo-detail-row">
           <div class="itwo-detail"><div class="itwo-sheet-label">รายละเอียด</div><div class="itwo-sheet-text itwo-detail-text">${esc(detail.details)}</div></div>
@@ -582,6 +647,7 @@
         <p class="itwo-sheet-note">หมายเหตุ: ระยะเวลาทำงาน ${esc(model.DURATION_NOTE)}</p>
         <p class="itwo-sheet-note itwo-sheet-status">ลงนามอิเล็กทรอนิกส์ผ่านระบบ (ชื่อและวันเวลาตามที่กดในระบบ) · สถานะใบสั่งงาน ณ ที่พิมพ์: ${esc(model.statusLabel(detail.status))}</p>
         ${printReworks(model.reworkRounds(detail))}
+        ${printExtensions(model.deadlineExtensions(detail))}
         ${printComments(model.commentRows(detail))}
       </article>`;
   }
