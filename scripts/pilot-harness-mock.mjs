@@ -80,7 +80,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     ["t-ncr", "NCR_CAR", "NCR", "NCR/CAR", "รายงานสินค้าไม่เป็นไปตามข้อกำหนด", false, "dep-qa"],
     ["t-it", "IT_REPAIR", "IT", "ใบแจ้งซ่อม IT", "อุปกรณ์และสิทธิ์ระบบ", false, "dep-it"],
   ].map(([id, code, prefix, name_th, description, uses_repair_workflow, owning_department_id], index) => ({
-    id, code, prefix, name_th, description, uses_repair_workflow, owning_department_id, form_schema: null, is_active: true, sort_order: index + 1,
+    id, code, prefix, name_th, description, uses_repair_workflow, owning_department_id, form_schema: code === "MANAGEMENT" ? { fields: ["attachment_note"] } : null, is_active: true, sort_order: index + 1,
   }));
   // ขั้นอนุมัติของคำร้องที่สร้างใหม่: ขั้นแรกเป็นของผู้ใช้จำลองเสมอ ใบใหม่จึงเข้าคิวให้ลองกดต่อได้ทันที
   const NEW_REQUEST_STEPS = {
@@ -93,7 +93,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   const db = {
     roles, departments, machines, employees, request_types,
     requests: [], approval_steps: [], request_status_history: [], request_attachments: [], request_technicians: [],
-    request_verifications: [], request_comments: [], request_progress_steps: [], request_expected_date_changes: [], notifications: [],
+    request_verifications: [], request_comments: [], request_progress_steps: [], request_expected_date_changes: [], request_edits: [], notifications: [],
     company_holidays: [], ncr_reports: [], ncr_edit_history: [], ncr_defect_types: [], ncr_losses: [], ncr_outcomes: [],
   };
   // รูปแนบตัวอย่างเป็น SVG ใน data: URL (CSP ของ index.html อนุญาต img-src data:) ไฟล์ที่อัปโหลดจริงในหน้าได้ blob: URL ของไฟล์นั้น
@@ -196,6 +196,32 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       steps: [["ผู้จัดการโรงงาน", "e5", "approved", 11.9], ["ผู้จัดการทั่วไป", "e7", "approved", 11.8]],
       history: [["pending_approval", "pending_assign", "e7", 11.8], ["pending_assign", "assigned", ME_ID, 11.7], ["assigned", "in_progress", "e8", 11.7], ["in_progress", "pending_verify", "e8", 11.65],
         ["pending_verify", "assigned", ME_ID, 11], ["assigned", "in_progress", "e8", 10.5], ["in_progress", "pending_verify", "e8", 10.48], ["pending_verify", "completed", ME_ID, 9]],
+    });
+    // ผู้แจ้งแก้ไขรายละเอียดใบที่ส่งแล้ว: (1) ใบแจ้งซ่อม MT ที่ยังไม่มีมติ (2) ใบถึงฝ่ายบริหารที่ขอข้อมูลเพิ่มหลังขั้นแรกอนุมัติ
+    // (3) ใบที่มีขั้นอนุมัติแล้ว แก้ไม่ได้ (มีประวัติการแก้ไขจากก่อนอนุมัติ ให้เห็นป้าย "แก้ไขแล้ว")
+    seedRequest({
+      id: "req-mt-edit-1", no: "MT-2569-0410", type: "MT_REPAIR", title: `${machines.find((row) => row.id === "m-hcm03").name} — ลมรั่วที่ข้อต่อท่อด้านซ้าย`,
+      description: "ลมรั่วที่ข้อต่อท่อด้านซ้าย ได้ยินเสียงฟู่ตลอดกะ", status: "pending_approval", requester: ME_ID, machine: "m-hcm03", created: 2.2, currentStep: 1,
+      extra: { needed_date: ago(-5).slice(0, 10) },
+      steps: [["ผู้จัดการโรงงาน", "e5", "pending"], ["ผู้จัดการทั่วไป", "e7", "pending"]],
+    });
+    seedRequest({
+      id: "req-mg-edit-1", no: "MG-2569-0017", type: "MANAGEMENT", title: "ขออนุมัติจัดซื้อพัดลมระบายอากาศโรงงาน 2", requester: ME_ID, created: 2.4, currentStep: 2,
+      description: "ขออนุมัติจัดซื้อพัดลมระบายอากาศ 4 ตัวสำหรับโรงงาน 2 เพื่อลดความร้อนในพื้นที่ผลิตช่วงบ่าย", status: "more_info",
+      details: { attachment_note: "ใบเสนอราคา 2 ฉบับ" },
+      steps: [["ผู้จัดการโรงงาน", "e5", "approved", 1.5, "อนุมัติ ขอให้แนบใบเสนอราคาครบ"], ["ผู้จัดการทั่วไป", "e7", "more_info", 0.5, "ขอรายละเอียดงบประมาณเพิ่ม"]],
+      history: [["pending_approval", "more_info", "e7", 0.5, "ขอรายละเอียดงบประมาณเพิ่ม"]],
+    });
+    seedRequest({
+      id: "req-mg-edit-2", no: "MG-2569-0018", type: "MANAGEMENT", title: "ขอใช้ห้องประชุมใหญ่จัดอบรมความปลอดภัย", requester: ME_ID, created: 3, currentStep: 2,
+      description: "ขอใช้ห้องประชุมใหญ่วันศุกร์หน้า เวลา 13:00–16:00 สำหรับอบรมความปลอดภัยประจำปี", status: "pending_approval",
+      details: { attachment_note: "กำหนดการอบรม" },
+      steps: [["ผู้จัดการโรงงาน", "e5", "approved", 1.8, "อนุมัติ"], ["ผู้จัดการทั่วไป", "e7", "pending"]],
+    });
+    db.request_edits.push({
+      id: "req-mg-edit-2-edit-1", request_id: "req-mg-edit-2", edited_by: ME_ID, status_at_edit: "pending_approval", after_step_name: null,
+      old_values: { description: "ขอใช้ห้องประชุมใหญ่วันศุกร์ เวลา 13:00–16:00" },
+      new_values: { description: "ขอใช้ห้องประชุมใหญ่วันศุกร์หน้า เวลา 13:00–16:00 สำหรับอบรมความปลอดภัยประจำปี" }, created_at: ago(2.5),
     });
     // วันหยุดบริษัทตัวอย่าง (วันธรรมดาวันแรกที่ไม่ใช่วันอาทิตย์ในช่วง 3–7 วันก่อน) ให้เห็นว่าเวลาทำงานไม่นับวันนี้
     const bangkokDay = (days) => new Date(Date.parse(ago(days)) + 7 * 3600000);
@@ -6012,6 +6038,79 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       request.current_step = step.step_order;
       setStatus(request, "pending_approval", String(p_comment ?? "").trim());
       return null;
+    },
+    app_edit_request({ p_request_id, p_changes }) {
+      if (!p_changes || typeof p_changes !== "object" || Array.isArray(p_changes)) fail("INVALID_CHANGES");
+      const request = findRow("requests", p_request_id, "REQUEST_NOT_FOUND");
+      if (request.requester_id !== ME_ID) fail("NOT_AUTHORIZED");
+      const type = typeOf(request);
+      if (type.code === "IT_REPAIR") fail("REQUEST_TYPE_NOT_EDITABLE");
+      const steps = stepsOf(request.id);
+      const repair = Boolean(type.uses_repair_workflow);
+      if (request.status === "pending_approval") {
+        if (steps.some((step) => step.status !== "pending" || step.acted_at)) fail("REQUEST_NOT_EDITABLE");
+      } else if (request.status !== "more_info") fail("REQUEST_NOT_EDITABLE");
+      if (repair && (request.assignee_id || db.request_technicians.some((row) => row.request_id === request.id))) fail("REQUEST_NOT_EDITABLE");
+      const allowedTop = repair ? ["description", "needed_date", "is_urgent"] : ["title", "description", "details"];
+      if (Object.keys(p_changes).some((key) => !allowedTop.includes(key))) fail("INVALID_CHANGES");
+
+      let title = request.title, description = request.description, needed_date = request.needed_date, is_urgent = request.is_urgent, priority = request.priority;
+      const details = { ...request.details };
+      const old_values = {}, new_values = {}, oldDetails = {}, newDetails = {};
+      if ("title" in p_changes) {
+        if (typeof p_changes.title !== "string") fail("INVALID_TITLE");
+        title = textInRange(p_changes.title, 3, 200, "INVALID_TITLE");
+      }
+      if ("description" in p_changes) {
+        if (typeof p_changes.description !== "string") fail("INVALID_DESCRIPTION");
+        description = textInRange(p_changes.description, 3, 5000, "INVALID_DESCRIPTION");
+        if (repair) title = `${request.machine_name ?? ""} — ${description}`.trim().slice(0, 200);
+      }
+      if ("needed_date" in p_changes) {
+        const value = p_changes.needed_date;
+        if (value !== null && !(typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)))) fail("INVALID_NEEDED_DATE");
+        needed_date = value;
+      }
+      if ("is_urgent" in p_changes) {
+        if (typeof p_changes.is_urgent !== "boolean") fail("INVALID_CHANGES");
+        is_urgent = p_changes.is_urgent;
+        priority = is_urgent ? "urgent" : "normal";
+      }
+      if ("details" in p_changes) {
+        const patch = p_changes.details;
+        if (!patch || typeof patch !== "object" || Array.isArray(patch)) fail("INVALID_DETAILS");
+        const allowed = [...(Array.isArray(type.form_schema?.fields) ? type.form_schema.fields : []), ...Object.keys(request.details ?? {})].filter((key) => key !== "cc_other_note");
+        for (const [key, raw] of Object.entries(patch)) {
+          if (!allowed.includes(key) || typeof raw !== "string") fail("INVALID_DETAILS");
+          const value = raw.trim();
+          if (value.length > 2000) fail("INVALID_DETAILS");
+          if ((value || null) !== ((request.details?.[key] ?? "") || null)) {
+            oldDetails[key] = request.details?.[key] ?? null;
+            newDetails[key] = value || null;
+            if (value) details[key] = value; else delete details[key];
+          }
+        }
+      }
+      if (title !== request.title) { old_values.title = request.title; new_values.title = title; }
+      if (description !== request.description) { old_values.description = request.description; new_values.description = description; }
+      if ((needed_date ?? null) !== (request.needed_date ?? null)) { old_values.needed_date = request.needed_date ?? null; new_values.needed_date = needed_date ?? null; }
+      if (Boolean(is_urgent) !== Boolean(request.is_urgent)) { old_values.is_urgent = Boolean(request.is_urgent); new_values.is_urgent = Boolean(is_urgent); }
+      if (Object.keys(newDetails).length) { old_values.details = oldDetails; new_values.details = newDetails; }
+      if (!Object.keys(new_values).length) fail("NO_CHANGES");
+
+      const approved = steps.filter((step) => ["approved", "acknowledged"].includes(step.status));
+      const after_step_name = request.status === "more_info" ? ([...approved].sort((left, right) => right.step_order - left.step_order)[0]?.step_name ?? null) : null;
+      const at = stamp();
+      Object.assign(request, { title, description, needed_date, is_urgent, priority, details, last_changed_by: ME_ID, updated_at: at });
+      db.request_edits.push({ id: newId("request_edits"), request_id: request.id, edited_by: ME_ID, status_at_edit: request.status, after_step_name, old_values, new_values, created_at: at });
+      const recipients = request.status === "pending_approval"
+        ? steps.filter((step) => step.status === "pending").slice(0, 1).map((step) => step.approver_employee_id)
+        : approved.map((step) => step.acted_by);
+      [...new Set(recipients.filter((employeeId) => employeeId && employeeId !== ME_ID))].forEach((recipient_id) => db.notifications.push({
+        id: newId("notifications"), recipient_id, request_id: request.id, title: `ผู้แจ้งแก้ไขรายละเอียดใบ ${request.request_no}`,
+        body: `${request.request_no} · ${title}${request.status === "more_info" ? " · แก้ไขหลังที่ท่านอนุมัติแล้ว" : ""}`, action_url: `/requests/${request.id}`, read_at: null, created_at: at,
+      }));
+      return request.id;
     },
     // คำร้องทั่วไป (ไม่ใช่งานซ่อม): รับงาน approved → in_progress แล้วปิด in_progress → completed
     app_update_request_status({ p_request_id, p_status }) {
