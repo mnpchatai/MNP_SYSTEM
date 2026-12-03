@@ -259,3 +259,32 @@ trigger บน `itrp_events` เรียก `private.office_notify` (ชุด�
 - ใบเดิม (ก่อน migration) ไม่มีอุปกรณ์ → ใบพิมพ์/รายละเอียดแสดง `asset_code` ตามเดิมเมื่อ `devices = []` และ `host_code = null`
 - ใบแบบเลือกอุปกรณ์ทุกใบมี `host_code` เสมอ (ใบเดิม/แบบเดิมเป็น `null`) · รหัสอุปกรณ์ที่ผู้แจ้งไม่ทราบเว้นว่างได้ (`devices[].device_code = null`) IT เติมให้ตอนส่งงาน
 - `private.itrp_request_machine_codes` (ใช้ตอน IT เปลี่ยนชิ้นส่วน) ยังอ่านจาก `asset_code` + เครื่องที่ IT ระบุตอนส่งงานเท่านั้น (ไม่ได้ดึง `host_code`/อุปกรณ์ที่ผู้แจ้งเลือก)
+
+## ค่าใช้จ่ายของใบแจ้งซ่อม + แดชบอร์ด — migration `20270204010000_office_dashboards_repair_cost.sql` · ทดสอบ `office_dashboards.test.sql`
+แดชบอร์ด (itwo + itrp) และกติกานับอยู่ใน `docs/office-dashboards-contract.md` · ส่วนนี้สรุปเฉพาะที่เปลี่ยนในของ itrp
+
+### คอลัมน์ใหม่ (ทั้งสอง nullable, `numeric(12,2)`, CHECK >= 0)
+- `itrp_repair_reports.service_cost` — ค่าซ่อมภายนอก/ค่าบริการของรายงานส่งงานนั้น (null = ไม่ระบุ นับเป็น 0) · รายงานแก้ย้อนหลังไม่ได้ (trigger เดิม)
+- `itrp_history_entries.cost` — ค่าใช้จ่ายของประวัติย้อนหลัง · แก้ได้เฉพาะผ่าน RPC และต้องมี `updated_by` · ทุกการเปลี่ยนค่าเก็บรอยลง `itrp_history_entry_revisions` (snapshot มีคีย์ `cost` ของค่าก่อนแก้)
+- รูปแบบค่าเงิน (RPC ตรวจ): ไม่ติดลบ ทศนิยมไม่เกิน 2 ตำแหน่ง ไม่เกิน 99,999,999.99 · ข้อความ complete: `ค่าซ่อมภายนอก/ค่าบริการต้องเป็นตัวเลขไม่ติดลบ ทศนิยมไม่เกิน 2 ตำแหน่ง และไม่เกิน 99,999,999.99 บาท` · ข้อความประวัติ: `ค่าใช้จ่ายต้องเป็นตัวเลขไม่ติดลบ …` (`23514`)
+
+### ซิกเนเจอร์ที่เปลี่ยน (ยังเหลือซิกเนเจอร์เดียว เรียกแบบเดิมได้)
+| RPC | พารามิเตอร์ใหม่ท้ายสุด |
+|---|---|
+| `app_itrp_complete(…10 ตัวเดิม…, p_service_cost numeric default null)` | หน้าเว็บเก่าที่ส่ง 10 ตัวยังใช้ได้ (service_cost = null) |
+| `app_itrp_history_add(…8 ตัวเดิม…, p_cost numeric default null)` | |
+| `app_itrp_history_update(…9 ตัวเดิม…, p_cost numeric default null, p_clear_cost boolean default false)` | **ไม่ส่ง `p_cost` = คงค่าเดิม (ไม่ล้าง)** · ส่งค่า = เปลี่ยนค่า · ล้างค่าต้องส่ง `p_clear_cost = true` (และ `p_cost` ต้องว่าง ไม่งั้น `ล้างค่าใช้จ่ายและระบุค่าใหม่พร้อมกันไม่ได้`) · ส่งค่าเดิมซ้ำโดยไม่มีอะไรเปลี่ยน = `ไม่มีการเปลี่ยนแปลงจากรายการเดิม` |
+
+### คีย์ jsonb ใหม่ (คีย์เดิมไม่เปลี่ยน)
+- `app_itrp_get_detail` → `repair_report` และแต่ละตัวใน `repair_reports[]`: `service_cost` (numeric|null) · `parts_cost` (Σ จำนวน×ราคาต่อหน่วย ราคา null = 0, ปัด 2 ตำแหน่ง) · `total_cost` (parts + service) — ตัวอย่าง `"service_cost": 500.00, "parts_cost": 3000.00, "total_cost": 3500.00`
+- `app_itrp_history_get` → `entry.cost` (numeric|null)
+- `app_itrp_device_history` → แต่ละแถวใน `rows[]` มี `cost` (numeric|null: แถวจากใบ = ต้นทุนรวมของใบทั้งใบ, แถวประวัติ = `cost`) และ `cost_devices` (จำนวนเครื่องที่ใช้ต้นทุนใบนั้นร่วมกัน; แถวประวัติ = 1) — หน้าเว็บที่ต้องการต้นทุนต่อเครื่องให้หาร `cost / cost_devices`
+- `app_itrp_my_role` / `app_itwo_my_role` → `can_view_dashboard` (boolean)
+- ใบพิมพ์ FM02 (หน้าเว็บ) ยังไม่ต้องแสดงช่องเงิน จนกว่าเจ้าของสั่ง
+
+### แก้ค่าบริการหลังส่งงาน (เก็บรอยแก้) — ตารางที่ 17 `itrp_report_cost_revisions` + RPC `app_itrp_set_service_cost`
+- `itrp_repair_reports` ยังเพิ่มได้อย่างเดียว (ไม่เปิด UPDATE) · ค่าบริการที่แก้ภายหลังเก็บในตารางใหม่ (append-only ตามแบบตารางอื่น: RLS deny-all ไม่มี grant, trigger sandbox_scope / append_only / no_truncate, อยู่ใน `sandbox_unguarded_tables()` และถูกล้างในปุ่มล้างข้อมูลทดสอบ)
+- คอลัมน์: `id, is_test, report_id, request_id, old_cost, new_cost, reason (บังคับ ≤500), created_by, created_at` · CHECK ค่า ≥ 0 และ `old_cost is distinct from new_cost`
+- RPC `app_itrp_set_service_cost(p_report_id uuid, p_cost numeric, p_reason text)` เฉพาะผู้ดูแลงาน IT · รายละเอียดข้อความ error/รูปที่คืน: `docs/office-dashboards-contract.md` หัวข้อ "แก้ค่าบริการหลังส่งงาน"
+- ค่าบริการ "ปัจจุบัน" = รอยแก้ล่าสุด ไม่งั้นค่าตอนส่งงาน (`private.itrp_report_service_cost`) ใช้ที่เดียวทุกจุด: `itrp_report_json` (service_cost, total_cost, + คีย์ใหม่ `service_cost_revisions[]`), `app_itrp_device_history` (cost), แดชบอร์ด
+- หน้าเว็บ: ปุ่มแก้ค่าบริการในใบที่ส่งงานแล้ว (เฉพาะผู้ดูแลงาน IT) → ถามค่าใหม่ + เหตุผล · แสดงตารางประวัติแก้จาก `service_cost_revisions` · ใบพิมพ์ใช้ค่าปัจจุบัน

@@ -25,6 +25,9 @@
   const model = window.MNP_ITWO_MODEL;
   const pages = window.MNP_ITWO_PAGES;
   if (!model || !pages) return;
+  const OD = window.MNP_OFFICE_DASHBOARD; // ตัวช่วยแดชบอร์ดกลาง (ไม่มี/โหลดไม่ขึ้น = ไม่มีแท็บแดชบอร์ด หน้าอื่นไม่กระทบ)
+  const dashPages = window.MNP_ITWO_DASHBOARD_PAGES;
+  const dashboardReady = Boolean(OD && dashPages);
 
   const PATH = "office"; // หน้าของโมดูลนี้ใช้เส้นทางของระบบสำนักงาน (เมนูข้างไฮไลต์ "ระบบสำนักงาน")
   const TITLE = "ใบสั่งงาน IT";
@@ -133,26 +136,34 @@
     } catch (error) {
       return errorPage(error, version);
     }
-    // แท็บที่ไม่มีสิทธิ์เห็น (พิมพ์ URL เอง) พากลับ "ใบของฉัน" ก่อนเรียกข้อมูลใด ๆ
-    if (!model.viewAllowed(view, role)) {
+    // สคริปต์แดชบอร์ดโหลดไม่ครบ = ทำเหมือนไม่มีสิทธิ์ดูแดชบอร์ด (ไม่มีแท็บ ไม่เป็นหน้าแรก) พฤติกรรมเดิมทุกอย่าง
+    // (เปลี่ยนเฉพาะเมื่อฐานข้อมูลส่งคีย์มา: itrp ใช้คีย์นี้เป็นตัวบอกว่า migration ค่าใช้จ่ายถูก apply แล้ว ห้ามทำให้ฐานข้อมูลเก่าดูเหมือนรองรับ)
+    if (!dashboardReady && typeof role?.can_view_dashboard === "boolean") role = { ...role, can_view_dashboard: false };
+    // แท็บที่ไม่มีสิทธิ์เห็น (พิมพ์ URL เอง) พากลับ "ใบของฉัน" ก่อนเรียกข้อมูลใด ๆ (แดชบอร์ดที่ยังไม่พร้อม/ฐานข้อมูลไม่รองรับ ก็ถือว่าไม่มีแท็บ)
+    const dashboardOff = view === "dashboard" && !dashboardReady;
+    if (dashboardOff || !model.viewAllowed(view, role)) {
       navigate(model.workOrderUrl("mine"));
       return;
     }
+    // ไม่ระบุ view: ผู้ที่ดูแดชบอร์ดได้เข้าแดชบอร์ดก่อน (เจ้าของตัดสิน) · คนอื่นเหมือนเดิม
+    const landing = model.landingView(params, role);
     try {
       if (view === "new") return renderNew(role, version);
       if (view === "order") return await renderOrder(params.get("id"), role, version);
       if (view === "print") return await renderPrint(params.get("id"), version);
-      return await renderTab(view, role, version);
+      return await renderTab(landing, role, version, params);
     } catch (error) {
       return errorPage(error, version);
     }
   }
 
   /* ---------- แท็บ: ใบของฉัน / รออนุมัติ / งาน IT / ตั้งค่า ---------- */
-  async function renderTab(view, role, version) {
+  async function renderTab(view, role, version, params = new URLSearchParams()) {
     const hasApprovals = model.canApprove(role);
     const hasIt = model.canSeeAllOrders(role);
+    const range = view === "dashboard" ? OD.readRange(params, window.MNP_DATE_PICKER.todayIso()) : null;
     const mainCall = {
+      dashboard: () => loadDashboard(range),
       mine: () => rpc("app_itwo_list_mine"),
       approvals: () => rpc("app_itwo_list_pending_approvals"),
       it: () => rpc("app_itwo_list_it"),
@@ -179,11 +190,31 @@
     if (view === "mine") body = pages.mineList(main);
     else if (view === "approvals") body = pages.approvalsList(main);
     else if (view === "it") body = pages.itList(main);
+    else if (view === "dashboard") body = dashPages.dashboardPage({ ...main, range, today: window.MNP_DATE_PICKER.todayIso(), hrefOf: dashboardHref, width: dashboardWidth() });
     else body = pages.settingsPage({ staff: main[0], counter: main[1], myEmployeeId: role.employee_id, isTest: Boolean(role.is_test), candidates: main[2] });
     const html = pages.page(`${pages.head({ actions: pages.newButton(), isTest: Boolean(role.is_test) })}${pages.tabs(role, view, counts)}${body}${isSandbox() ? pages.purgeRow() : ""}`);
     if (!paint(html, TITLE, version)) return;
     bindPurge();
     if (view === "settings") bindSettings(role, main[1]);
+    if (view === "dashboard") {
+      OD.bindCustomForm(document, { hrefOf: dashboardHref, go: navigate });
+      document.querySelector("#itwo-retry")?.addEventListener("click", () => renderRoute());
+    }
+  }
+
+  /* ---------- แดชบอร์ด ---------- */
+  // ลิงก์ของแท็บแดชบอร์ดพร้อมคีย์ช่วงเวลา (range / at / from / to)
+  const dashboardHref = (query) => model.workOrderUrl("dashboard", query);
+  // ความกว้างกราฟตามหน้าจอ (SVG ย่อตามกรอบเองด้วย CSS ถ้าแคบกว่านี้)
+  const dashboardWidth = () => OD.chartWidth(Math.min(window.innerWidth || 640, 960));
+  // อ่านแดชบอร์ด: ล้ม = แสดงข้อความในแท็บ (แท็บอื่นยังกดได้) ไม่ทำให้ทั้งหน้าล้ม
+  async function loadDashboard(range) {
+    try {
+      return { data: await rpc("app_itwo_dashboard", OD.rpcArgs(range)) };
+    } catch (error) {
+      console.error(error);
+      return { error: failure(error).message };
+    }
   }
 
   // รายชื่อพนักงานสำหรับกล่องค้นหาในหน้าตั้งค่า (เฉพาะที่ยังใช้งานอยู่ ไม่ใช่บัญชีทดสอบ และไม่ถูกลบ) · โหมดทดสอบใช้บัญชีทดสอบ (persona) ที่ฐานข้อมูลส่งให้ admin
@@ -440,7 +471,7 @@
       } catch (error) {
         const info = failure(error, { write: true });
         // ผลไม่แน่ชัด: ใบอาจถูกสร้างไปแล้ว ชวนไปตรวจที่ "ใบของฉัน" ก่อนกดส่งซ้ำ (ร่างยังอยู่ ไม่ถูกล้าง)
-        const check = info.kind === "unknown" ? ` <a href="${model.workOrderUrl("mine")}">ตรวจที่ใบของฉัน</a>` : "";
+        const check = info.kind === "unknown" ? ` <a href="${model.mineUrl(role)}">ตรวจที่ใบของฉัน</a>` : "";
         showFormError(`${escapeHtml(info.message)}${check}`);
         submitting = false;
         setFormBusy(form, false);
@@ -469,6 +500,9 @@
     const from = typeof previousPageHash === "string" ? previousPageHash : "";
     if (/^#\/office\?module=work-order&view=approvals$/.test(from)) return { href: from, label: "‹ รออนุมัติ" };
     if (/^#\/office\?module=work-order&view=it$/.test(from)) return { href: from, label: "‹ งาน IT" };
+    // มาจากแดชบอร์ด/"ใบของฉัน" (ผู้ที่เห็นแดชบอร์ดใส่ view=mine ชัดเจน) กลับไปที่นั่นพร้อมช่วงเวลาเดิม
+    if (/^#\/office\?module=work-order&view=dashboard(&|$)/.test(from)) return { href: from, label: "‹ แดชบอร์ด" };
+    if (/^#\/office\?module=work-order&view=mine$/.test(from)) return { href: from, label: "‹ ใบของฉัน" };
     return { href: model.workOrderUrl("mine"), label: "‹ ใบสั่งงาน IT" };
   }
 

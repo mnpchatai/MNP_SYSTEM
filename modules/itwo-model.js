@@ -18,7 +18,7 @@
   // เลขเวอร์ชันของโมดูล (แสดงมุมขวาล่างทุกหน้า) รูปแบบ <ใหญ่>.<ย่อย 2 หลัก> · เจ้าของตัดสิน 20/11/2026
   // อัปเดตย่อย (แก้คำ หน้าตา บั๊ก ช่องเล็ก ๆ) = +0.01 · อัปเดตใหญ่ (เปลี่ยนขั้นตอนงาน/สถานะ/ฟีเจอร์ใหม่ที่ผู้ใช้ต้องเรียนรู้) = ขึ้นหลักหน่วย .00
   // ถามเจ้าของทุกครั้งว่าเป็นอัปเดตย่อยหรือใหญ่ แล้วแก้ทั้งสองค่านี้ใน PR เดียวกับการเปลี่ยนแปลง (VERSION_DATE = วันที่ปล่อย YYYY-MM-DD)
-  const MODULE_VERSION = "1.17";
+  const MODULE_VERSION = "1.18";
   const VERSION_DATE = "2026-12-03";
   const DURATION_NOTE = "งานออกแบบ 3–7 วันนับจากวันที่ได้ข้อมูลครบ · งานเบ็ดเตล็ดตามตกลง";
 
@@ -221,15 +221,17 @@
 
   /* ---------- สิทธิ์ → แท็บ ---------- */
   // role = ผลของ app_itwo_my_role · แท็บเป็น UX ล้วน ฐานข้อมูลตรวจสิทธิ์ซ้ำทุก RPC
+  // แดชบอร์ดสรุป: ทีม IT + ผู้จัดการทั่วไป (ฐานข้อมูลส่ง can_view_dashboard มากับ my_role · ยังไม่ apply migration = ไม่มีคีย์ = ไม่มีแท็บ ไม่มี error)
+  const canViewDashboard = (role) => role?.can_view_dashboard === true;
   function visibleTabs(role) {
-    const tabs = [{ key: "mine", label: "ใบของฉัน" }];
+    const tabs = canViewDashboard(role) ? [{ key: "dashboard", label: "แดชบอร์ด" }, { key: "mine", label: "ใบของฉัน" }] : [{ key: "mine", label: "ใบของฉัน" }];
     if (canApprove(role)) tabs.push({ key: "approvals", label: "รออนุมัติ" });
     if (canSeeAllOrders(role)) tabs.push({ key: "it", label: "งาน IT" });
     if (role?.is_it_admin) tabs.push({ key: "settings", label: "ตั้งค่า" });
     return tabs;
   }
-  const VIEWS = Object.freeze(["mine", "approvals", "it", "settings", "new", "order", "print"]);
-  const TAB_VIEWS = Object.freeze(["mine", "approvals", "it", "settings"]);
+  const VIEWS = Object.freeze(["mine", "approvals", "it", "settings", "dashboard", "new", "order", "print"]);
+  const TAB_VIEWS = Object.freeze(["mine", "approvals", "it", "settings", "dashboard"]);
   function readView(params) {
     const view = params?.get?.("view") ?? "";
     if (view === "") return "mine";
@@ -237,12 +239,21 @@
   }
   // หน้าแท็บที่ผู้ใช้ไม่มีสิทธิ์เห็น (พิมพ์ URL เอง) ให้กลับ "ใบของฉัน" · หน้าอื่นไม่ใช่แท็บ
   const viewAllowed = (view, role) => !TAB_VIEWS.includes(view) || visibleTabs(role).some((tab) => tab.key === view);
+  // หน้าแรกของโมดูลเมื่อไม่ระบุ view: ผู้ที่ดูแดชบอร์ดได้เข้าแดชบอร์ดก่อน (เจ้าของตัดสิน) · คนอื่นเข้า "ใบของฉัน" เหมือนเดิม · view ที่ระบุมาใช้ตามนั้น (ลิงก์ "ใบของฉัน" ของคนเห็นแดชบอร์ดใส่ view=mine ชัดเจน)
+  const landingView = (params, role) => {
+    const view = readView(params);
+    if (view === "mine" && !(params?.get?.("view")) && canViewDashboard(role)) return "dashboard";
+    return view;
+  };
   function workOrderUrl(view = "mine", extra = {}) {
     const query = new URLSearchParams({ module: "work-order" });
     if (view && view !== "mine") query.set("view", view);
     for (const [key, value] of Object.entries(extra)) if (value) query.set(key, value);
     return `#/office?${query.toString()}`;
   }
+  // ลิงก์ของแท็บ: "ใบของฉัน" ของคนที่เห็นแดชบอร์ดต้องใส่ view=mine ชัดเจน (ไม่งั้นลิงก์ว่างพาไปแดชบอร์ด)
+  const tabUrl = (key, role) => (key === "mine" && canViewDashboard(role) ? workOrderUrl("mine", { view: "mine" }) : workOrderUrl(key));
+  const mineUrl = (role) => tabUrl("mine", role);
   const isUuid = (value) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value ?? ""));
 
   /* ---------- ปุ่มตาม allowed_actions ---------- */
@@ -781,7 +792,7 @@
     requestTypeLabel, printRequestTypes, requestTypeText, reworkTag, attachmentFlagLabel, accessSystemLabel, accessActionLabel, statusLabel, statusBadgeClass, myStatusLabel, isTestDoc, INFO_STAGE_LABELS, infoStageLabel, commentKindLabel, commentRows, allFiles, pendingQuestion, infoBadgeTitle,
     todayBangkok, formatDate, formatDateTime, formatDateOf, formatTimeOf, isRealDate, charCount, clip,
     VIEWER_LABEL, isItViewer, canSeeAllOrders, canApprove, staffSupportsViewer, WORK_MINUTES_PER_DAY, WORK_TIME_NOTE, WORK_TIME_STATUSES, showsWorkTime, formatWorkMinutes, workTimeText,
-    visibleTabs, readView, viewAllowed, workOrderUrl, isUuid,
+    visibleTabs, canViewDashboard, readView, landingView, viewAllowed, workOrderUrl, tabUrl, mineUrl, isUuid,
     actionButtons, countsAsBothSteps, confirmMessageFor, BOTH_STEPS_NOTE, completeToast, answerToast, pendingStepLabel, eventLabel, eventLabelFor, CANCELLED_ON_BEHALF_LABEL, signatureSlots, approvalSummary,
     itGroupOf, groupItOrders, itActionableCount, awaitingMyReceiveCount, awaitingMyAnswerCount, mineWaiting, mineWaitingNote, waitingForMeCount, itApprovalProgress, CLOSED_STATUSES, openOrderCount, cardSummary,
     orderRules, createParams, validateReason, infoRules, infoParams,

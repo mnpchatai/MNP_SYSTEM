@@ -25,6 +25,9 @@
   const pages = window.MNP_ITRP_PAGES;
   const historyPages = window.MNP_ITRP_HISTORY_PAGES; // แท็บประวัติการซ่อม (HTML) · โหลดหลัง itrp-pages.js ตามลำดับใน index.html
   if (!model || !pages || !historyPages) return;
+  const OD = window.MNP_OFFICE_DASHBOARD; // ตัวช่วยแดชบอร์ดกลาง (ไม่มี/โหลดไม่ขึ้น = ไม่มีแท็บแดชบอร์ด หน้าอื่นไม่กระทบ)
+  const dashPages = window.MNP_ITRP_DASHBOARD_PAGES;
+  const dashboardReady = Boolean(OD && dashPages);
 
   const PATH = "office"; // หน้าของโมดูลนี้ใช้เส้นทางของระบบสำนักงาน (เมนูข้างไฮไลต์ "ระบบสำนักงาน")
   const TITLE = "ใบแจ้งซ่อม";
@@ -145,17 +148,22 @@
     } catch (error) {
       return errorPage(error, version);
     }
-    // แท็บที่ไม่มีสิทธิ์เห็น (พิมพ์ URL เอง) พากลับ "ใบของฉัน" ก่อนเรียกข้อมูลใด ๆ
-    if (!model.viewAllowed(view, role)) {
+    // สคริปต์แดชบอร์ดโหลดไม่ครบ = ทำเหมือนไม่มีสิทธิ์ดูแดชบอร์ด (ไม่มีแท็บ ไม่เป็นหน้าแรก) พฤติกรรมเดิมทุกอย่าง
+    // (เปลี่ยนเฉพาะเมื่อฐานข้อมูลส่งคีย์มา: itrp ใช้คีย์นี้เป็นตัวบอกว่า migration ค่าใช้จ่ายถูก apply แล้ว ห้ามทำให้ฐานข้อมูลเก่าดูเหมือนรองรับ)
+    if (!dashboardReady && typeof role?.can_view_dashboard === "boolean") role = { ...role, can_view_dashboard: false };
+    // แท็บที่ไม่มีสิทธิ์เห็น (พิมพ์ URL เอง) พากลับ "ใบของฉัน" ก่อนเรียกข้อมูลใด ๆ (แดชบอร์ดที่ยังไม่พร้อม/ฐานข้อมูลไม่รองรับ ก็ถือว่าไม่มีแท็บ)
+    if ((view === "dashboard" && !dashboardReady) || !model.viewAllowed(view, role)) {
       navigate(model.repairUrl("mine"));
       return;
     }
+    // ไม่ระบุ view: ผู้ที่ดูแดชบอร์ดได้เข้าแดชบอร์ดก่อน (เจ้าของตัดสิน) · คนอื่นเหมือนเดิม
+    const landing = model.landingView(params, role);
     try {
       if (view === "new") return await renderNew(role, version);
       if (view === "order") return await renderOrder(params.get("id"), role, version);
       if (view === "print") return await renderPrint(params.get("id"), version);
       if (view === "history-print") return await renderHistoryPrint(params.get("code"), version);
-      return await renderTab(view, role, version, params);
+      return await renderTab(landing, role, version, params);
     } catch (error) {
       return errorPage(error, version);
     }
@@ -165,7 +173,10 @@
   async function renderTab(view, role, version, params) {
     const hasApprovals = model.canApprove(role);
     const hasIt = model.canSeeAllOrders(role);
+    const range = view === "dashboard" ? OD.readRange(params, window.MNP_DATE_PICKER.todayIso()) : null;
+    const deviceCode = view === "dashboard" ? dashboardDevice(params) : "";
     const mainCall = {
+      dashboard: () => loadDashboard(range, deviceCode),
       mine: () => rpc("app_itrp_list_mine"),
       approvals: () => rpc("app_itrp_list_pending_approvals"),
       it: () => rpc("app_itrp_list_it"),
@@ -193,13 +204,60 @@
     if (view === "mine") body = pages.mineList(main);
     else if (view === "approvals") body = pages.approvalsList(main);
     else if (view === "it") body = pages.itList(main);
-    else if (view === "history") body = historyPages.historyTab({ devices: main.devices, selected: main.selected, canEdit: model.canEditHistory(role), isTest: Boolean(role.is_test) });
+    else if (view === "dashboard") body = dashPages.dashboardPage({ ...main, range, today: window.MNP_DATE_PICKER.todayIso(), hrefOf: dashboardHref, width: dashboardWidth(), deviceCode, historyHref: model.canViewHistory(role) ? model.historyUrl : null });
+    else if (view === "history") body = historyPages.historyTab({ devices: main.devices, selected: main.selected, canEdit: model.canEditHistory(role), isTest: Boolean(role.is_test), showCost: model.costSupported(role) });
     else body = pages.settingsPage({ staff: main[0], counter: main[1] });
     const html = pages.page(`${pages.head({ actions: pages.newButton(), isTest: Boolean(role.is_test) })}${pages.tabs(role, view, counts)}${body}${isSandbox() ? pages.purgeRow() : ""}`);
     if (!paint(html, TITLE, version)) return;
     bindPurge();
     if (view === "history") bindHistory(main, role, version);
+    if (view === "dashboard") bindDashboard({ range, deviceCode, version });
     if (view === "settings") bindSettings(main[1]);
+  }
+
+  /* ---------- แดชบอร์ด ---------- */
+  // ลิงก์ของแท็บแดชบอร์ดพร้อมคีย์ช่วงเวลา (range / at / from / to) และเครื่องที่กรอง (device)
+  const dashboardHref = (query) => model.repairUrl("dashboard", query);
+  // ความกว้างกราฟตามหน้าจอ (SVG ย่อตามกรอบเองด้วย CSS ถ้าแคบกว่านี้)
+  const dashboardWidth = () => OD.chartWidth(Math.min(window.innerWidth || 640, 960));
+  // เครื่องที่กรองจาก URL (?device=COM05): ปรับรูปแบบรหัสให้เหมือนทั้งระบบ · ยาวเกินกำหนด = ไม่กรอง
+  function dashboardDevice(params) {
+    const code = model.normalizeDeviceCode(params.get("device") ?? "");
+    return code.length <= model.MAX_DEVICE_CODE ? code : "";
+  }
+  // อ่านแดชบอร์ด: ล้ม = แสดงข้อความในแท็บ (แท็บอื่นยังกดได้) ไม่ทำให้ทั้งหน้าล้ม · p_device_code ส่งเฉพาะเมื่อกรองเครื่อง
+  async function loadDashboard(range, deviceCode) {
+    try {
+      return { data: await rpc("app_itrp_dashboard", { ...OD.rpcArgs(range), ...(deviceCode ? { p_device_code: deviceCode } : {}) }) };
+    } catch (error) {
+      console.error(error);
+      return { error: failure(error).message };
+    }
+  }
+  function bindDashboard({ range, deviceCode, version }) {
+    const stillHere = () => version === pageVersion && location.hash === pageHash;
+    const withDevice = (query, code) => dashboardHref(code ? { ...query, device: code } : query);
+    OD.bindCustomForm(document, { hrefOf: (query) => withDevice(query, deviceCode), go: navigate });
+    document.querySelector("#itrp-retry")?.addEventListener("click", () => renderRoute());
+    const form = document.querySelector("#od-device-form");
+    const message = document.querySelector("#od-device-message");
+    form?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const code = model.normalizeDeviceCode(form.querySelector('[name="device"]')?.value ?? "");
+      if (code.length > model.MAX_DEVICE_CODE) {
+        if (message) { message.textContent = `รหัสเครื่องต้องไม่เกิน ${model.MAX_DEVICE_CODE} ตัวอักษร`; message.hidden = false; }
+        return;
+      }
+      if (message) message.hidden = true;
+      navigate(withDevice(OD.rangeQuery(range, window.MNP_DATE_PICKER.todayIso()), code));
+    });
+    // รายการแนะนำรหัสเครื่องตามมาทีหลัง ไม่หน่วงหน้า · อ่านไม่ได้ (สิทธิ์/เครือข่าย) = พิมพ์รหัสเองได้ · ออกจากหน้าแล้ว = ไม่เขียนทับ
+    if (form) {
+      loadDeviceSuggestions().then((suggestions) => {
+        const list = document.querySelector("#od-device-list");
+        if (suggestions && list && list.isConnected !== false && stillHere()) list.innerHTML = pages.codeOptions(suggestions);
+      });
+    }
   }
 
   // ลบไฟล์ในบัคเก็ตทดสอบเป็นชุด (ชุดละ REMOVE_CHUNK) คืนจำนวนไฟล์ที่ลบได้จริง · ชุดที่พลาดข้ามไปทำชุดต่อไป ไฟล์ที่เหลือลบได้ด้วยการกดล้างซ้ำ
@@ -584,7 +642,7 @@
       } catch (error) {
         const info = failure(error, { write: true });
         // ผลไม่แน่ชัด: ใบอาจถูกสร้างไปแล้ว ชวนไปตรวจที่ "ใบของฉัน" ก่อนกดส่งซ้ำ (ร่างยังอยู่ ไม่ถูกล้าง)
-        const check = info.kind === "unknown" ? ` <a href="${model.repairUrl("mine")}">ตรวจที่ใบของฉัน</a>` : "";
+        const check = info.kind === "unknown" ? ` <a href="${model.mineUrl(role)}">ตรวจที่ใบของฉัน</a>` : "";
         showFormError(`${escapeHtml(info.message)}${check}`);
         submitting = false;
         setFormBusy(form, false);
@@ -611,6 +669,8 @@
   // ปุ่มกลับ: มาจากรออนุมัติ/งาน IT กลับไปที่นั่น ไม่งั้นกลับ "ใบของฉัน"
   function backTarget() {
     const from = typeof previousPageHash === "string" ? previousPageHash : "";
+    if (/^#\/office\?module=repair&view=dashboard(&|$)/.test(from)) return { href: from, label: "‹ แดชบอร์ด" };
+    if (/^#\/office\?module=repair&view=mine$/.test(from)) return { href: from, label: "‹ ใบของฉัน" };
     if (/^#\/office\?module=repair&view=approvals$/.test(from)) return { href: from, label: "‹ รออนุมัติ" };
     if (/^#\/office\?module=repair&view=it$/.test(from)) return { href: from, label: "‹ งาน IT" };
     return { href: model.repairUrl("mine"), label: "‹ ใบแจ้งซ่อม" };
@@ -645,13 +705,14 @@
     }
     const back = backTarget();
     const draw = () => {
-      const html = pages.detailPage(detail, { back });
+      const html = pages.detailPage(detail, { back, costField: model.costSupported(role), costEdit: model.serviceCostEditable(role, detail) });
       if (!paint(html, TITLE, version, detail.doc_no)) return false;
       bindActions();
       bindComplete();
       bindRework();
       bindInfoForm("ask");
       bindInfoForm("answer");
+      bindServiceCost();
       hydrateFiles(detail);
       bindPartChanges({ detail, role, version, watchUnsaved });
       return true;
@@ -757,6 +818,7 @@
         repair_vendor: form.querySelector("#itrp-vendor").value,
         repair_action: form.querySelector("#itrp-repair-action").value,
         pr_po_no: form.querySelector("#itrp-pr-po").value,
+        service_cost: form.querySelector("#itrp-service-cost")?.value ?? "", // ไม่มีช่อง (ฐานข้อมูลยังไม่รองรับ) = ว่าง → ไม่ส่ง p_service_cost
       });
       const partRows = () => [...partsBody.querySelectorAll("[data-part-row]")].map((row) => ({
         item_name: row.querySelector('[name="part_item"]').value,
@@ -999,6 +1061,50 @@
           continueLabel: "กลับไปที่ใบแจ้งซ่อม",
           onContinue: () => renderRoute(),
         });
+      });
+    }
+    // ---- แก้ค่าบริการหลังส่งงาน (ผู้ดูแลงาน IT): ปุ่มเปิดฟอร์ม → ช่องเงิน + เหตุผลบังคับ → app_itrp_set_service_cost · สำเร็จแล้วโหลดใบใหม่ เห็นรอยแก้ในตาราง ----
+    function bindServiceCost() {
+      const host = document.querySelector("#itrp-cost-edit");
+      const form = document.querySelector("#itrp-cost-form");
+      if (!host || !form) return;
+      const message = document.querySelector("#itrp-cost-message");
+      const costInput = document.querySelector("#itrp-cost-value");
+      const reasonInput = document.querySelector("#itrp-cost-reason");
+      const openButton = document.querySelector("#itrp-cost-open");
+      let busy = false;
+      const showError = (html) => { message.innerHTML = `<div class="form-message error" role="alert">${html}</div>`; };
+      const values = () => ({ cost: costInput.value, reason: reasonInput.value });
+      watchUnsaved(() => (host.isConnected && !form.hidden && !busy && reasonInput.value.trim() !== "" ? 1 : 0));
+      openButton?.addEventListener("click", () => { form.hidden = false; openButton.hidden = true; costInput.focus?.({ preventScroll: true }); });
+      document.querySelector("#itrp-cost-cancel")?.addEventListener("click", () => { form.hidden = true; if (openButton) openButton.hidden = false; message.innerHTML = ""; });
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (busy) return;
+        message.innerHTML = "";
+        const steps = window.MNP_FORM_STEPS;
+        const errors = steps.validate(model.serviceCostRules(), values());
+        if (errors.length) { steps.showFieldErrors(form, errors); return; }
+        steps.clearFieldErrors(form);
+        const params = model.serviceCostParams(host.dataset.report, values());
+        const confirmed = await confirmDialog({
+          title: "ยืนยันการแก้ค่าบริการ",
+          message: params.p_cost === null ? "ล้างค่าซ่อมภายนอก/ค่าบริการของใบนี้ ระบบจะเก็บประวัติการแก้ไขไว้ (แก้ย้อนหลังไม่ได้)" : `แก้ค่าซ่อมภายนอก/ค่าบริการเป็น ${model.formatBaht(params.p_cost)} ระบบจะเก็บประวัติการแก้ไขไว้ (แก้ย้อนหลังไม่ได้)`,
+          confirmLabel: "บันทึกการแก้ไข",
+        });
+        if (!confirmed) return;
+        busy = true;
+        setFormBusy(form, true);
+        try {
+          await rpc("app_itrp_set_service_cost", params);
+        } catch (error) {
+          showError(escapeHtml(failure(error, { write: true }).message));
+          busy = false;
+          setFormBusy(form, false);
+          return;
+        }
+        showToast("บันทึกการแก้ค่าบริการแล้ว");
+        await renderRoute();
       });
     }
     // ---- ฟอร์มถามผู้แจ้ง (ผู้อนุมัติ/IT: ซ่อนไว้จนกดปุ่ม "ถามผู้แจ้ง") และฟอร์มตอบ (ผู้แจ้ง: เปิดไว้ในการ์ดคำถาม) ----
@@ -1244,6 +1350,7 @@
 
   function bindHistory(main, role, version) {
     const canEdit = model.canEditHistory(role);
+    const showCost = model.costSupported(role); // ฐานข้อมูลรองรับค่าใช้จ่าย (my_role มี can_view_dashboard) → แสดงคอลัมน์/ช่องค่าใช้จ่าย
     const listHost = document.querySelector("#itrp-hist-devices");
     const countHost = document.querySelector("#itrp-hist-count");
     const panelHost = document.querySelector("#itrp-hist-panel");
@@ -1282,7 +1389,7 @@
         const data = await rpc("app_itrp_device_history", { p_code: code });
         if (seq !== loadSeq || !stillHere()) return;
         panelData = data;
-        drawPanel(historyPages.historyPanel(data, { canEdit }));
+        drawPanel(historyPages.historyPanel(data, { canEdit, showCost }));
         announce(`โหลดประวัติของ ${code} แล้ว ${Array.isArray(data?.rows) ? data.rows.length : 0} รายการ`);
         if (scroll) panelHost.scrollIntoView?.({ block: "start", behavior: "smooth" }); // มือถือ: รายการอยู่เหนือแผง เลือกแล้วเลื่อนไปดูประวัติ
       } catch (error) {
@@ -1347,11 +1454,11 @@
         .then((confirmed) => { if (confirmed && stillHere()) proceed(); });
     }
 
-    const HISTORY_FIELDS = ["doc_no", "device_code", "reported_on", "symptom", "action", "finished_on", "remark", "reporter_name"];
+    const HISTORY_FIELDS = ["doc_no", "device_code", "reported_on", "symptom", "action", "finished_on", "remark", "reporter_name", "cost"];
     // mode = "add" (ลงประวัติย้อนหลัง) | "edit" (แก้รายการ import/manual: entryId) · values = ค่าตั้งต้น
     function openHistoryForm(options) { guardUnsaved(() => renderHistoryForm(options)); }
     function renderHistoryForm({ mode, entryId = null, values }) {
-      showForm(historyPages.historyFormCard({ mode, values, deviceOptions: devices }));
+      showForm(historyPages.historyFormCard({ mode, values, deviceOptions: devices, showCost }));
       // รายการแนะนำรหัสแบบเต็ม (รวมทะเบียนอุปกรณ์ทั้งหมด) ตามมาทีหลัง ไม่หน่วงการเปิดฟอร์ม · ฟอร์มปิดไปแล้ว/ออกจากหน้าแล้ว = ไม่เขียนทับ
       (suggestionsPromise ??= loadDeviceSuggestions()).then((suggestions) => {
         const list = document.querySelector("#itrp-hist-code-list");
@@ -1376,8 +1483,8 @@
         tracker.setBusy(true);
         setFormBusy(form, true);
         try {
-          if (mode === "edit") await rpc("app_itrp_history_update", model.historyUpdateParams(entryId, current));
-          else await rpc("app_itrp_history_add", model.historyParams(current));
+          if (mode === "edit") await rpc("app_itrp_history_update", model.historyUpdateParams(entryId, current, { originalCost: entryRow(entryId)?.cost ?? null, costField: showCost }));
+          else await rpc("app_itrp_history_add", showCost ? model.historyAddParams(current) : model.historyParams(current));
         } catch (error) {
           showFormError(message, escapeHtml(failure(error, { write: true }).message));
           tracker.setBusy(false);

@@ -1797,8 +1797,9 @@ test("the module never decides rights or document numbers itself, and keeps no s
   assert.ok(buckets.length >= 2 && buckets.every((name) => /model\.fileBucket\(/.test(name)), `only the itwo buckets: ${buckets.join(" | ")}`);
   const mock = createItwoMock({ stamp: () => "", now: () => NOW, persona: () => PEOPLE.emp, personas: () => [] });
   const called = [...source.matchAll(/rpc\("(app_[a-z_]+)"/g)].map((match) => match[1]);
-  const migrations = ["supabase/migrations/20261203010000_itwo_work_orders.sql", "supabase/migrations/20261205010000_itwo_v2_rework_files.sql", "supabase/migrations/20261206010000_itwo_v3_request_info.sql"].map(read).join("\n");
-  for (const name of new Set(called)) assert.equal(typeof mock.handlers[name], "function", `${name} exists in the mock`);
+  const migrations = ["supabase/migrations/20261203010000_itwo_work_orders.sql", "supabase/migrations/20261205010000_itwo_v2_rework_files.sql", "supabase/migrations/20261206010000_itwo_v3_request_info.sql", "supabase/migrations/20270204010000_office_dashboards_repair_cost.sql"].map(read).join("\n");
+  // แดชบอร์ด: ฟังก์ชันอยู่ใน migration 20270204 และทดสอบที่ itwo-dashboard.test.mjs (ฐานข้อมูลจำลองกลางนี้ไม่มีแดชบอร์ด)
+  for (const name of new Set(called)) if (name !== "app_itwo_dashboard") assert.equal(typeof mock.handlers[name], "function", `${name} exists in the mock`);
   for (const name of new Set(called)) assert.ok(migrations.includes(`function public.${name}(`), `${name} is in a migration`);
   for (const name of ["app_itwo_request_rework", "app_itwo_add_attachment", "app_itwo_request_info", "app_itwo_provide_info", "app_itwo_add_comment_attachment", "app_sandbox_purge_itwo"]) assert.ok(called.includes(name) || source.includes(name), `${name} is used by the module`);
 });
@@ -1869,11 +1870,11 @@ test("v1.02: the status 'received' is labelled 'จบงานแล้ว' on 
 test("v1.02: the module announces its version for the card (the same value shown at the bottom of every page)", async () => {
   const w = world();
   assert.equal(w.context.window.MNP_ITWO.version, w.context.window.MNP_ITWO_MODEL.MODULE_VERSION);
-  assert.equal(w.context.window.MNP_ITWO.version, "1.17");
-  assert.equal(w.context.window.MNP_OFFICE_CARDS.IT_WORK_ORDER.version, "1.17", "announced to the office menu cards (central mechanism)");
+  assert.equal(w.context.window.MNP_ITWO.version, "1.18");
+  assert.equal(w.context.window.MNP_OFFICE_CARDS.IT_WORK_ORDER.version, "1.18", "announced to the office menu cards (central mechanism)");
   assert.equal(w.context.window.MNP_OFFICE_CARDS.IT_WORK_ORDER.loadCardSummary, w.context.window.MNP_ITWO.loadCardSummary);
   await w.open("");
-  assert.match(w.html, />V1.17</);
+  assert.match(w.html, />V1.18</);
 });
 
 /* ---------- งานบนหน้าแรก "งานของคุณวันนี้" (window.MNP_OFFICE_HOME → modules/office-home.js) ---------- */

@@ -258,3 +258,20 @@ test("index.html loads the history pages after itrp-pages.js and before module-i
   // test:unit รันทุกไฟล์ scripts/tests/*.test.mjs ด้วย glob จึงไม่ต้องเพิ่มชื่อไฟล์ใน package.json
   assert.ok(read("package.json").includes("scripts/tests/*.test.mjs"), "this test file is picked up by the test:unit glob");
 });
+
+test("history cost: column, per-device split note and total row only when supported; FM02 print is unchanged", () => {
+  const rows = model.historyRowsView([{ ...ROWS[0], cost: 300, cost_devices: 2 }, { ...ROWS[1], cost: 50 }, { ...ROWS[2] }]);
+  const plain = pages.historyTable(rows, false);
+  assert.doesNotMatch(plain, /ค่าใช้จ่าย (บาท)/, "old database: no cost column");
+  const html = pages.historyTable(rows, true, true);
+  assert.equal(count(html, /<th scope="col" class="itrp-hist-cost">/g), 1);
+  assert.ok(html.includes("฿150.00"), "the share of the two-device order");
+  assert.ok(html.includes("แบ่งจาก ฿300.00 (2 เครื่อง)"));
+  assert.ok(html.includes("รวมค่าใช้จ่ายของเครื่องนี้"));
+  assert.ok(html.includes("฿200.00"), "150 + 50");
+  const none = pages.historyTable(model.historyRowsView([ROWS[2]]), false, true);
+  assert.doesNotMatch(none, /<tfoot>/, "no costs at all: no total row");
+  const form = pages.historyFormCard({ mode: "edit", values: { ...model.EMPTY_HISTORY_FORM, cost: "250" }, showCost: true });
+  assert.match(form, /name="cost"[^>]*value="250"/);
+  assert.doesNotMatch(pages.historyFormCard({ mode: "add" }), /name="cost"/);
+});
