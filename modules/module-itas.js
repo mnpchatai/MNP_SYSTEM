@@ -41,7 +41,7 @@
 
   let pageVersion = 0; // หน้าเก่าที่โหลดช้ากว่าหน้าใหม่ต้องไม่วาดทับ
   let pageHash = ""; // location.hash ตอนเริ่มวาดหน้าล่าสุด
-  let access = null; // { key, allowed, isTest, at } ผลของ app_itas_my_access ต่อบริบท (ผู้ใช้ + โหมดทดสอบ + persona) · ล้างเมื่อออกจากระบบ
+  let access = null; // { key, allowed (เข้าดูได้), canEdit, readOnly, isTest, at } ผลของ app_itas_my_access ต่อบริบท (ผู้ใช้ + โหมดทดสอบ + persona) · ล้างเมื่อออกจากระบบ
   let accessFlight = null; // { key, promise } คำขอสิทธิ์ที่กำลังรอ (เรียกพร้อมกันหลายที่ใช้ RPC เดียว)
   let accessFailedKey = null; // บริบทที่ตรวจสิทธิ์ล่าสุดแล้วล้ม (เน็ต/เซิร์ฟเวอร์) · ไม่เก็บเป็นผลสิทธิ์
   let ui = null; // สถานะหน้าจอ (ไม่มีความลับ) · รีเซ็ตเมื่อบริบทเปลี่ยน
@@ -84,7 +84,10 @@
       try {
         const data = await rpc("app_itas_my_access");
         if (contextKey() !== key) return checkAccess(); // สลับผู้ใช้/โหมดระหว่างรอ: ผลนี้ไม่ใช่ของบริบทปัจจุบัน ถามใหม่
-        access = { key, allowed: data?.allowed === true, isTest: data?.is_test === true, at: Date.now() };
+        // ผู้ใช้ทะเบียนแบบเต็ม (allowed) หรือผู้จัดการทั่วไปที่ดูอย่างเดียว (can_view) · can_edit ไม่มาในคำตอบ (ฐานข้อมูลยังไม่อัปเดต) = ถือว่าผู้มีสิทธิ์เดิมแก้ได้เหมือนเดิม
+        const canEdit = data?.can_edit === undefined ? data?.allowed === true : data?.can_edit === true;
+        const canView = data?.allowed === true || data?.can_view === true || canEdit;
+        access = { key, allowed: canView, canEdit, readOnly: canView && !canEdit, isTest: data?.is_test === true, at: Date.now() };
         accessFailedKey = null;
         return { status: access.allowed ? "allowed" : "denied" };
       } catch (error) {
@@ -128,7 +131,7 @@
 
   // typeCode "" = มุมมอง "ทั้งหมด" (ค่าเริ่มต้น) · loadedFor = ขอบเขตที่โหลดมาจากฐานข้อมูลล่าสุด ("" = ทุกชนิด) · showEmptyTypes = ขยายชิป "ชนิดอื่นๆ" (ชนิดที่ยังไม่มีของ)
   function resetUi() {
-    ui = { context: contextKey(), types: [], typeCode: "", loadedFor: "", showEmptyTypes: false, rows: [], total: 0, query: "", status: "", sort: defaultSort(""), form: null, host: null, isTest: false, busy: false };
+    ui = { context: contextKey(), types: [], typeCode: "", loadedFor: "", showEmptyTypes: false, rows: [], total: 0, query: "", status: "", sort: defaultSort(""), form: null, host: null, isTest: false, readOnly: false, busy: false };
   }
   const currentType = () => ui.types.find((type) => type.code === ui.typeCode) ?? null;
   const typeByCode = (code) => ui.types.find((type) => type.code === code) ?? null;
@@ -176,15 +179,17 @@
     if (outcome.status === "denied") { go("dashboard"); return; }
     if (outcome.status === "error") return accessErrorPage(outcome.error, version);
     ui.isTest = Boolean(accessFresh()?.isTest);
+    // ดูอย่างเดียว (ผู้จัดการทั่วไป): ไม่อ่านสถานะตู้เซฟเลย (RPC ตู้เซฟเป็นของผู้ดูแลทะเบียนเท่านั้น) และไม่มีแถบตู้เซฟในหน้า
+    ui.readOnly = Boolean(accessFresh()?.readOnly);
     try {
-      const [types] = await Promise.all([rpc("app_itas_list_types"), vault.load().catch((error) => { ui.vaultError = error; })]);
+      const [types] = await Promise.all([rpc("app_itas_list_types"), ui.readOnly ? null : vault.load().catch((error) => { ui.vaultError = error; })]);
       ui.types = Array.isArray(types) ? types : [];
       if (ui.typeCode && !typeByCode(ui.typeCode)) { ui.typeCode = ""; ui.sort = defaultSort(""); }
       await loadAssets(ui.typeCode);
     } catch (error) {
       return errorPage(error, version);
     }
-    const html = pages.mainPage({ isTest: ui.isTest, vault: vault.snapshot(), content: pages.layout({ main: mainPanelHtml() }) });
+    const html = pages.mainPage({ isTest: ui.isTest, vault: vault.snapshot(), readOnly: ui.readOnly, content: pages.layout({ main: mainPanelHtml() }) });
     if (!paint(html, TITLE, version)) return;
     bindPage();
     if (ui.vaultError) { showVaultMessage(ui.vaultError); ui.vaultError = null; }
@@ -223,7 +228,7 @@
     const { columns, rows } = visibleRows();
     return pages.mainPanel({
       type,
-      toolbarHtml: pages.toolbar({ query: ui.query, status: ui.status, canAdd: canAddAny(), hasRows: rows.length > 0 }),
+      toolbarHtml: pages.toolbar({ query: ui.query, status: ui.status, canAdd: canAddAny() && !ui.readOnly, hasRows: rows.length > 0 }),
       chipsHtml: chipsHtml(),
       countText: model.countText(rows.length, ui.total, ui.rows.length),
       tableHtml: pages.assetTable({ rows, columns, sort: ui.sort, typeName: type?.name ?? "" }),
@@ -407,10 +412,13 @@
     "itas-export": () => exportCsv(),
     "itas-host-print": () => printHost(),
   };
+  // ปุ่มที่เขียนข้อมูล/แตะตู้เซฟ: ผู้จัดการทั่วไป (ดูอย่างเดียว) ไม่มีปุ่มเหล่านี้ในหน้าอยู่แล้ว · ตรงนี้กันซ้ำอีกชั้นกันเหตุ DOM ค้างจากหน้าเดิม (สิทธิ์จริงตัดสินที่ RPC)
+  const WRITE_BUTTONS = new Set(["itas-add", "itas-copy-asset", "itas-purge", "itas-host-edit", "itas-clear-remembered", "itas-reload-asset", "itas-vault-setup", "itas-vault-unlock", "itas-vault-lock", "itas-vault-change", "itas-vault-recovery", "itas-vault-forgot"]);
   function onClick(event) {
     const target = event.target;
     const button = target.closest?.("button, [data-itas-row]");
     if (!button) return;
+    if (ui?.readOnly && (WRITE_BUTTONS.has(button.id) || button.dataset.secretAct !== undefined)) return;
     // คืน promise ของงานที่เริ่ม (ไม่มีใครรอในหน้าจริง แต่ทำให้ทดสอบรอจนจบได้)
     if (button.id && BUTTONS[button.id]) return BUTTONS[button.id](button);
     if (button.dataset.itasType !== undefined) return switchType(button.dataset.itasType);
@@ -441,6 +449,7 @@
     const form = event.target;
     if (!form.id) return;
     event.preventDefault();
+    if (ui?.readOnly) return; // ดูอย่างเดียว: ไม่มีฟอร์มที่ส่งได้
     const handler = { "itas-vault-setup-form": submitSetup, "itas-recovery-form": submitRecovery, "itas-vault-unlock-form": submitUnlock, "itas-vault-forgot-form": submitForgot, "itas-vault-change-form": submitChange, "itas-vault-recovery-form": submitNewRecovery, "itas-form": submitAsset }[form.id];
     return handler?.(form);
   }
@@ -669,7 +678,7 @@
     const state0 = ui.host;
     if (!state0 || state0.status === "loading") return pages.hostLoading();
     if (state0.status === "error") return pages.hostError(state0.message);
-    return pages.hostBody({ host: state0.host, type: typeByCode(state0.host.type_code), parts: state0.parts, types: ui.types, moves: state0.moves, partsNotice: state0.notice });
+    return pages.hostBody({ host: state0.host, type: typeByCode(state0.host.type_code), parts: state0.parts, types: ui.types, moves: state0.moves, partsNotice: state0.notice, readOnly: ui.readOnly });
   }
   // วาดเฉพาะส่วนเนื้อหา (ไม่แตะช่องฟอร์มที่อาจเปิดค้างอยู่)
   function repaintHost() {
@@ -832,7 +841,7 @@
     if (!wasDirty) state0.initial = JSON.stringify(readFormValues(form, state0.type)); // ที่ล้างไปไม่นับเป็น "พิมพ์ค้าง"
   }
   async function openForm(mode, id = null) {
-    if (ui.busy || (mode === "add" && !canAddAny())) return;
+    if (ui.busy || (mode === "add" && (!canAddAny() || ui.readOnly))) return; // ดูอย่างเดียว: เปิดได้เฉพาะฟอร์มดูรายละเอียด (mode edit)
     if (!(await confirmDiscard())) return;
     if (mode === "edit") {
       let original;
@@ -933,7 +942,7 @@
     ui.form = { mode, type, original, draftId, initial: "", submitting: false, remembered, batch: mode === "add" && Boolean(batch?.on), batchIds: new Map() };
     // "รายละเอียดเพิ่มเติม" เปิดให้เองเมื่อมีค่าอยู่ในช่องที่พับไว้ (แก้ไขอุปกรณ์ที่กรอกไว้แล้ว · ค่าที่ยกมาตอนเปลี่ยนชนิด) · เพิ่มใหม่เริ่มแบบพับ
     const extrasFilled = model.extraFieldsHaveValues(type, carry ? model.carryOver(type, carry) : mode === "edit" ? values : null);
-    host.innerHTML = pages.assetForm({ mode, type, values, asset: original, vaultStatus: vault.status(), types: mode === "add" ? ui.types : null, openMore: openMore ?? extrasFilled, notice, remembered, batch, hostLink, suggestions: model.suggestionsFor(ui.rows, type) });
+    host.innerHTML = pages.assetForm({ mode, type, values, asset: original, vaultStatus: vault.status(), types: mode === "add" ? ui.types : null, openMore: openMore ?? extrasFilled, notice, remembered, batch, hostLink, suggestions: model.suggestionsFor(ui.rows, type), readOnly: ui.readOnly && mode === "edit" });
     hardenSecretInputs(host);
     const form = formEl();
     ui.form.initial = JSON.stringify(readFormValues(form, type));
@@ -1033,7 +1042,7 @@
   }
   async function submitAsset(form) {
     const state0 = ui?.form;
-    if (!state0 || state0.submitting) return;
+    if (!state0 || state0.submitting || ui.readOnly) return;
     const { type, original } = state0;
     window.MNP_FORM_STEPS?.clearFieldErrors?.(form);
     byId("itas-form-message").innerHTML = "";
@@ -1190,7 +1199,9 @@
 
   // isVaultUnlocked: ตู้เซฟปลดล็อกอยู่หรือไม่ — app.js ใช้ตัดสินว่าอย่ารีโหลดเงียบเพื่ออัปเดต (รีโหลด = ล็อกตู้เซฟกลางคัน)
   const isVaultUnlocked = () => vault.status() === "unlocked";
-  const api = Object.freeze({ render, resolveAccess, hasAccess, accessStatus, unsavedCount, isVaultUnlocked, version: model.MODULE_VERSION, inDevelopment: model.IN_DEVELOPMENT });
+  // isReadOnly: ผู้ใช้ปัจจุบันเข้าได้แบบดูอย่างเดียว (ผู้จัดการทั่วไป) · โมดูล itua ใช้ผลชุดเดียวกัน · ผลหมดอายุ/ยังไม่ตรวจ = false
+  const isReadOnly = () => accessFresh()?.readOnly === true;
+  const api = Object.freeze({ render, resolveAccess, hasAccess, accessStatus, isReadOnly, unsavedCount, isVaultUnlocked, version: model.MODULE_VERSION, inDevelopment: model.IN_DEVELOPMENT });
   window.MNP_ITAS = api;
   // ประกาศตัวเองให้การ์ดในเมนู "ระบบสำนักงาน" (วิธีเพิ่มโมดูลใหม่ดูที่หัวไฟล์ modules/office-sections.js) key = รหัสโมดูลของการ์ด · ไม่มีตัวเลขงานค้าง
   (window.MNP_OFFICE_CARDS ??= {})[model.ASSET_CODE] = { version: model.MODULE_VERSION, inDevelopment: model.IN_DEVELOPMENT };

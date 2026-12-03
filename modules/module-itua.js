@@ -8,6 +8,7 @@
 // ฐานข้อมูล: supabase/migrations/20270105010000_itua_user_access_register.sql ทุกอย่างเรียกผ่าน RPC app_itua_* · สัญญา: docs/itua-contract.md
 // สิทธิ์: เฉพาะผู้อยู่ใน allowlist เดียวกับทะเบียนอุปกรณ์ IT (itas_admins) · การ์ดและหน้านี้ซ่อน/พากลับเมื่อไม่มีสิทธิ์ เป็น UX ล้วน สิทธิ์จริงตัดสินที่ RPC ทุกตัว
 //   ใช้ผลตรวจสิทธิ์ของ window.MNP_ITAS (app_itas_my_access ตัวเดียวกัน เก็บผลชุดเดียว ไม่ยิง RPC ซ้ำ) · ไม่มี MNP_ITAS = ถือว่าไม่มีสิทธิ์
+//   ผู้จัดการทั่วไป (1.05) = ดูอย่างเดียว: window.MNP_ITAS.isReadOnly() เป็นจริง → ไม่วาดปุ่มเพิ่ม/แก้/ผูกบัญชี/ตั้งค่า ไม่โหลดรายชื่อพนักงานสำหรับผูกบัญชี และไม่มีหน้า "ตั้งค่า"
 // ข้อมูลล้วนอยู่ที่ itua-model.js · HTML อยู่ที่ itua-pages.js · ไฟล์นี้ดูแลเฉพาะการเรียก RPC และผูกเหตุการณ์
 // โมดูลนี้ไม่มีช่องลับ (รหัสผ่าน/License) และไม่เก็บอะไรลงเครื่อง (ไม่มี localStorage / ร่างอัตโนมัติ)
 // ผูกบัญชีพนักงาน (1.02): ฟอร์มแก้ไขมีช่องเลือกพนักงาน (employee_id) + แนะนำคนที่ชื่อตรง · ตารางรวมติดป้าย "ยังไม่ผูกบัญชี" + ตัวกรอง · หน้าต่อคนแสดงบัญชีที่ผูก
@@ -50,6 +51,8 @@
   const resolveAccess = async () => Boolean(await window.MNP_ITAS?.resolveAccess?.());
   const hasAccess = () => Boolean(window.MNP_ITAS?.hasAccess?.());
   const accessStatus = () => window.MNP_ITAS?.accessStatus?.() ?? "denied";
+  // ผู้จัดการทั่วไป = ดูอย่างเดียว (ฐานข้อมูลคืน read_only ผ่าน app_itas_my_access) · ไม่มีค่านี้ (ฐานข้อมูลยังไม่อัปเดต/เก่า) = ถือว่าแก้ได้เหมือนเดิม
+  const isReadOnlyAccess = () => Boolean(window.MNP_ITAS?.isReadOnly?.());
 
   const onAccessPage = () => {
     const hash = location.hash;
@@ -70,7 +73,7 @@
 
   // route = ผลของ model.readRoute · list/matrix/catalog/detail/catalog = ข้อมูลที่โหลดล่าสุดของแต่ละหน้า
   function resetUi() {
-    ui = { context: contextKey(), route: null, filters: { query: "", department: "", division: "", status: "", link: "" }, list: null, matrix: null, catalog: null, detail: null, employees: null, form: null, isTest: false };
+    ui = { context: contextKey(), route: null, filters: { query: "", department: "", division: "", status: "", link: "" }, list: null, matrix: null, catalog: null, detail: null, employees: null, form: null, isTest: false, readOnly: false };
   }
   const stale = (version) => version !== pageVersion || location.hash !== pageHash;
 
@@ -113,19 +116,23 @@
       return;
     }
     ui.isTest = isSandbox();
+    ui.readOnly = isReadOnlyAccess();
+    // ดูอย่างเดียว: หน้า "ตั้งค่า" (แก้รายการโฟลเดอร์/โปรแกรม) ไม่มีให้ · พิมพ์ลิงก์ตรงมา = พากลับรายการผู้ใช้
+    if (ui.readOnly && route.view === "catalog") { location.hash = model.listUrl(); return; }
     try {
       await loadRouteData(route);
     } catch (error) {
       return errorPage(error, version);
     }
     if (stale(version)) return;
-    paint(pages.pageShell({ view: route.view, isTest: ui.isTest, body: bodyHtml(route) }), version);
+    paint(pages.pageShell({ view: route.view, isTest: ui.isTest, readOnly: ui.readOnly, body: bodyHtml(route) }), version);
   }
 
   /* ---------- โหลดข้อมูล / วาดเนื้อหา ---------- */
   // รายชื่อพนักงานสำหรับผูกบัญชี (app_itua_employee_options): โหลดไม่ได้ (ฐานข้อมูลยังไม่มีฟังก์ชันนี้ หรือล้มชั่วคราว) ต้องไม่ทำให้หน้าพัง
   // คืน null = ซ่อนทุกอย่างที่เกี่ยวกับการผูกบัญชี (ช่องในฟอร์ม ป้ายในตาราง ตัวกรอง) หน้าเดิมใช้ได้ปกติ · ไม่ใช่ "ยังไม่มีฟังก์ชัน" = ส่งเข้า log เหมือน error อื่น
   async function loadEmployeeOptions() {
+    if (ui?.readOnly) return null; // ดูอย่างเดียว: รายชื่อพนักงานสำหรับผูกบัญชีเป็นของผู้ดูแลทะเบียนเท่านั้น (ไม่ขอ ไม่ต้องรายงาน error)
     try {
       const data = await rpc("app_itua_employee_options");
       return Array.isArray(data?.employees) ? data.employees : null;
@@ -168,11 +175,11 @@
   const totalCount = () => (ui.route?.view === "matrix" ? ui.matrix?.total : ui.list?.total) ?? sourceRows().length;
   const truncatedNotice = () => (totalCount() > sourceRows().length ? `มี ${totalCount()} คน แต่โหลดมาแสดงได้ ${sourceRows().length} คนแรก` : "");
   function tableHtml(rows) {
-    return ui.route?.view === "matrix" ? pages.matrixTable({ rows, folders: ui.matrix?.folders ?? [] }) : pages.userTable(rows, { employees: ui.employees });
+    return ui.route?.view === "matrix" ? pages.matrixTable({ rows, folders: ui.matrix?.folders ?? [], readOnly: ui.readOnly }) : pages.userTable(rows, { employees: ui.employees });
   }
   function listBodyHtml(route) {
     const rows = filteredRows();
-    const toolbar = pages.toolbar({ filters: ui.filters, departments: model.departmentOptions(sourceRows()), canAdd: route.view === "list", hasRows: rows.length > 0, linkFilter: linkFilterOn() });
+    const toolbar = pages.toolbar({ filters: ui.filters, departments: model.departmentOptions(sourceRows()), canAdd: route.view === "list" && !ui.readOnly, hasRows: rows.length > 0, linkFilter: linkFilterOn() });
     return pages.listPanel({
       title: route.view === "matrix" ? "เมทริกซ์สิทธิ์ผู้ใช้ × โฟลเดอร์" : "ผู้ใช้ในทะเบียน",
       toolbarHtml: toolbar,
@@ -182,7 +189,7 @@
   }
   function bodyHtml(route) {
     if (route.view === "catalog") return pages.catalogPage({ catalog: ui.catalog });
-    if (route.view === "user") return pages.userBody({ detail: ui.detail, employees: ui.employees, historyHtml: pages.historySection(model.logView(ui.detail, catalogNames()), { limit: LOG_LIMIT }) });
+    if (route.view === "user") return pages.userBody({ detail: ui.detail, employees: ui.employees, readOnly: ui.readOnly, historyHtml: pages.historySection(model.logView(ui.detail, catalogNames()), { limit: LOG_LIMIT }) });
     return listBodyHtml(route);
   }
   // โหลดข้อมูลของหน้านี้ใหม่แล้ววาดเฉพาะเนื้อหา (ช่องฟอร์มอยู่นอกส่วนนี้ จึงไม่ถูกลบ) · ใช้หลังบันทึกสำเร็จ
@@ -250,10 +257,13 @@
     "itua-reload": () => reloadAfterConflict(),
     "itua-purge": (button) => purge(button),
   };
+  // ปุ่มที่เขียนข้อมูล: โหมดดูอย่างเดียวไม่วาดปุ่มเหล่านี้อยู่แล้ว (กันซ้ำอีกชั้นเผื่อ HTML ค้าง) · สิทธิ์จริงตัดสินที่ RPC
+  const WRITE_BUTTON_IDS = new Set(["itua-add", "itua-edit-user", "itua-link-employee", "itua-emp-clear", "itua-emp-suggest-apply", "itua-change-status", "itua-edit-grants", "itua-add-email", "itua-add-folder", "itua-add-program", "itua-purge"]);
   function onClick(event) {
     const target = event.target;
     const button = target.closest?.("button, [data-itua-row]");
     if (!button) return undefined;
+    if (ui?.readOnly && (WRITE_BUTTON_IDS.has(button.id) || button.dataset.ituaCloseEmail !== undefined || button.dataset.ituaEditFolder !== undefined || button.dataset.ituaEditProgram !== undefined)) return undefined;
     // คืน promise ของงานที่เริ่ม (ไม่มีใครรอในหน้าจริง แต่ทำให้ทดสอบรอจนจบได้)
     if (button.id && BUTTONS[button.id]) return BUTTONS[button.id](button);
     if (button.dataset.ituaCloseEmail !== undefined) return openEmailCloseForm(button.dataset.ituaCloseEmail);
@@ -278,6 +288,7 @@
     const form = event.target;
     if (!form.id) return undefined;
     event.preventDefault();
+    if (ui?.readOnly) return undefined;
     const handler = { "itua-user-form": submitUser, "itua-status-form": submitStatus, "itua-grants-form": submitGrants, "itua-email-add-form": submitEmailAdd, "itua-email-close-form": submitEmailClose, "itua-catalog-form": submitCatalog }[form.id];
     return handler?.(form);
   }

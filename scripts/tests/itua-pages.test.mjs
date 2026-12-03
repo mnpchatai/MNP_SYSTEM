@@ -371,3 +371,31 @@ test("employeeOptionsHtml escapes every label and marks the chosen value", () =>
   assert.match(html, /^<option value="">/);
   assert.equal(pages.suggestionHtml(null), "");
 });
+
+/* ---------- ผู้จัดการทั่วไป: ดูอย่างเดียว (readOnly เป็นตัวเลือก ค่าเริ่มต้นหน้าเดิมไม่เปลี่ยน) ---------- */
+test("readOnly: a badge, no settings tab, no purge row, no edit buttons or linking, history and print stay; the default page is unchanged", () => {
+  const gm = pages.pageShell({ view: "list", isTest: true, readOnly: true, body: "x" });
+  assert.match(gm, /itua-readonly-tag/);
+  assert.equal(count(gm, /class="itua-tab[ "]/g), 2, "the settings tab is hidden");
+  assert.doesNotMatch(gm, /view=catalog|itua-purge/);
+  const def = pages.pageShell({ view: "list", isTest: true, body: "x" });
+  assert.doesNotMatch(def, /itua-readonly-tag/);
+  assert.equal(count(def, /class="itua-tab[ "]/g), 3);
+  assert.match(def, /itua-purge/);
+  const userPage = pages.pageShell({ view: "user", readOnly: true, body: "x" });
+  assert.match(userPage, /itua-readonly-tag/);
+  const html = pages.userBody({ detail: DETAIL, historyHtml: pages.historySection([]), readOnly: true });
+  for (const id of ["itua-edit-user", "itua-change-status", "itua-edit-grants", "itua-add-email"]) assert.doesNotMatch(html, new RegExp(`id="${id}"`), id);
+  assert.doesNotMatch(html, /data-itua-close-email|itua-link-employee/);
+  assert.match(html, /ประวัติการเปลี่ยนแปลง/);
+  const withEmployees = pages.userBody({ detail: DETAIL, employees: EMPLOYEES, readOnly: true });
+  assert.doesNotMatch(withEmployees, /บัญชีพนักงาน|itua-link-employee/);
+  const resigned = pages.userBody({ detail: { ...DETAIL, user: { ...DETAIL.user, status: "resigned" } }, readOnly: true });
+  assert.doesNotMatch(resigned, /แก้ไขสิทธิ์|ถอนสิทธิ์ได้อย่างเดียว/);
+  assert.match(pages.userBody({ detail: DETAIL }), /id="itua-edit-user"/);
+});
+test("readOnly: an empty matrix has no link to add folders in settings", () => {
+  const html = pages.matrixTable({ rows: ROWS, folders: [], readOnly: true });
+  assert.doesNotMatch(html, /itua-go-add-folder|ตั้งค่า/);
+  assert.match(pages.matrixTable({ rows: ROWS, folders: [] }), /itua-go-add-folder/);
+});

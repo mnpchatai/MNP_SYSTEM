@@ -96,7 +96,7 @@ insert into public.employees (employee_no, first_name, last_name, email, departm
 select v.no, 'ทดสอบ', v.no, lower(v.no) || '@itas.test', d.id, r.id, ('1a500000-0000-0000-0000-' || lpad(v.n::text, 12, '0'))::uuid, true
 from (values
   (1, 'ITA-ADM', 'MGT', 'staff'),
-  (2, 'ITA-APPR', 'MGT', 'general_manager'),
+  (2, 'ITA-APPR', 'MGT', 'staff'),
   (3, 'ITA-MGR', 'ZIA', 'department_manager'),
   (4, 'ITA-STAFF', 'ZIA', 'staff'),
   (5, 'ITA-SBXADMIN', 'MGT', 'admin'),
@@ -168,9 +168,9 @@ reset role;
 select set_config('request.jwt.claims', '', true);
 delete from public.itas_admins where employee_id = (select id from public.employees where employee_no = 'ITA-STAFF');
 select set_config('request.jwt.claims', pg_temp.sub(1), true);
-select is(public.app_itas_my_access(), '{"allowed": true, "is_test": false}'::jsonb, 'my_access tells the allowlisted admin that he is allowed');
+select is(public.app_itas_my_access(), '{"allowed": true, "is_test": false, "can_view": true, "can_edit": true, "read_only": false}'::jsonb, 'my_access tells the allowlisted admin that he is allowed (and may edit)');
 select set_config('request.jwt.claims', pg_temp.sub(6), true);
-select is(public.app_itas_my_access(), '{"allowed": false, "is_test": false}'::jsonb, 'my_access says "not allowed" (no error) for an itwo it_admin outside the allowlist');
+select is(public.app_itas_my_access(), '{"allowed": false, "is_test": false, "can_view": false, "can_edit": false, "read_only": false}'::jsonb, 'my_access says "not allowed" (no error) for an itwo it_admin outside the allowlist');
 select set_config('request.jwt.claims', pg_temp.sub(4), true);
 select is(public.app_itas_my_access() ->> 'allowed', 'false', 'my_access says "not allowed" for a plain employee');
 select set_config('request.jwt.claims', pg_temp.sub(1), true);
