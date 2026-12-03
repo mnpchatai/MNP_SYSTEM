@@ -238,7 +238,7 @@ select public.app_sandbox_enter(current_setting('test.p_sbx_sa_staff')::uuid);
 select is(public.app_gantt_plan(),
   '{"versions":{"RB":0,"GR":0,"PT":0,"BG":0,"PK":0},
     "queues":{"RB":["RJ-1","RJ-2"],"GR":["GJ-1","GJ-2","GJ-3"],"PT":["PJ-1"],"BG":[],"PK":["KJ-1","KJ-5","KJ-7","KJ-3","KJ-2","KJ-4","KJ-6"]},
-    "plans":[],"changes":[],"rights":{"pp":false,"depts":[],"machineDepts":[]}}'::jsonb,
+    "plans":[],"changes":[],"baselines":[],"rights":{"pp":false,"depts":[],"machineDepts":[],"baseline":false}}'::jsonb,
   'SA staff read the plan (queues for the estimated finish) with no history and no right to edit');
 select is(public.app_gantt_rb_rates(), current_setting('test.rates')::jsonb, 'and the RB minutes per kg (no recipe, weight or price)');
 select throws_ok($$ select public.app_gantt_save('GR', 0, array['GJ-1', 'GJ-2', 'GJ-3'], null, null, 'ฝ่ายขายจัดคิว') $$, 'BOM_FORBIDDEN', 'but SA staff cannot save');
@@ -248,7 +248,7 @@ select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
 select is(public.app_gantt_plan(),
   '{"versions":{"RB":0,"GR":0,"PT":0,"BG":0,"PK":0},
     "queues":{"RB":["RJ-1","RJ-2"],"GR":["GJ-1","GJ-2","GJ-3"],"PT":["PJ-1"],"BG":[],"PK":["KJ-1","KJ-5","KJ-7","KJ-3","KJ-2","KJ-4","KJ-6"]},
-    "plans":[],"changes":[],"rights":{"pp":false,"depts":[],"machineDepts":[]}}'::jsonb,
+    "plans":[],"changes":[],"baselines":[],"rights":{"pp":false,"depts":[],"machineDepts":[],"baseline":false}}'::jsonb,
   'GR staff read the empty plan with every queue at version 0, the pending queue of every department (the same one saves are checked against) and no right to edit; the real plan row is not listed');
 select is(public.app_gantt_rb_rates(), current_setting('test.rates')::jsonb,
   'GR staff read the RB minutes per kg: approved revision, latest standard in effect today, weight recipes by their line weights, and the missing reasons');
@@ -260,11 +260,11 @@ select throws_ok($$ select public.app_gantt_save('GR', 0, array['GJ-1', 'GJ-2', 
 
 -- 4.3 สิทธิ์ที่บอกหน้าเว็บ
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
-select is(public.app_gantt_plan() -> 'rights', '{"pp":false,"depts":["GR"],"machineDepts":["GR"]}'::jsonb, 'the GR assistant manager may edit the GR queue and the GR machine groups only');
+select is(public.app_gantt_plan() -> 'rights', '{"pp":false,"depts":["GR"],"machineDepts":["GR"],"baseline":false}'::jsonb, 'the GR assistant manager may edit the GR queue and the GR machine groups only');
 select public.app_sandbox_enter(current_setting('test.p_sbx_pk_mgr')::uuid);
-select is(public.app_gantt_plan() -> 'rights', '{"pp":false,"depts":["PK"],"machineDepts":["PK"]}'::jsonb, 'the PK manager may edit the PK queue and the PK machine groups only');
+select is(public.app_gantt_plan() -> 'rights', '{"pp":false,"depts":["PK"],"machineDepts":["PK"],"baseline":false}'::jsonb, 'the PK manager may edit the PK queue and the PK machine groups only');
 select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
-select is(public.app_gantt_plan() -> 'rights', '{"pp":true,"depts":["RB","GR","PT","BG","PK"],"machineDepts":[]}'::jsonb, 'the planner may edit every queue and no machine group (20270126010000)');
+select is(public.app_gantt_plan() -> 'rights', '{"pp":true,"depts":["RB","GR","PT","BG","PK"],"machineDepts":[],"baseline":true}'::jsonb, 'the planner may edit every queue and no machine group (20270126010000)');
 select is(public.app_gantt_rb_rates(), current_setting('test.rates')::jsonb, 'every reader gets the same RB rates');
 
 -- 5. ฝ่ายวางแผนบันทึก ---------------------------------------------------------------------------------

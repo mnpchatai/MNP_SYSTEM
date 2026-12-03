@@ -4842,10 +4842,10 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   //   + general_manager ตั้งแต่เฟส 4 M1 (20270127010000) · ฝ่ายวางแผน (แผนก PP) ไม่ใช่ (ยังจัดคิว ตั้งด่วน ล็อกได้)
   const GANTT_MACHINE_ROLES = ["factory_manager", "assistant_factory_manager", "general_manager", "admin"];
   const ganttMachineWriter = (actor, dept) => GANTT_DEPTS.includes(dept) && (ganttIsHead(actor, dept) || GANTT_MACHINE_ROLES.includes(actor.role));
-  // สิทธิ์ของ app_gantt_plan: pp / depts = จัดคิว · machineDepts = แผนกที่เปลี่ยนกลุ่มเครื่องของงานได้
+  // สิทธิ์ของ app_gantt_plan: pp / depts = จัดคิว · machineDepts = แผนกที่เปลี่ยนกลุ่มเครื่องของงานได้ · baseline (เฟส 4 M2) = เก็บแผนตั้งต้นได้ (= pp)
   const ganttRights = (actor) => {
     const pp = bomCanPlanOrders(actor);
-    return { pp, depts: pp ? [...GANTT_DEPTS] : GANTT_DEPTS.filter((dept) => ganttIsHead(actor, dept)), machineDepts: GANTT_DEPTS.filter((dept) => ganttMachineWriter(actor, dept)) };
+    return { pp, depts: pp ? [...GANTT_DEPTS] : GANTT_DEPTS.filter((dept) => ganttIsHead(actor, dept)), machineDepts: GANTT_DEPTS.filter((dept) => ganttMachineWriter(actor, dept)), baseline: pp };
   };
   // สิทธิ์ของ app_gantt_capacity: depts = แผนกที่ตั้งค่ากลุ่มเครื่องได้ · all = ทุกแผนก · pp = สิทธิ์จัดคิว (บอกไว้เฉย ๆ)
   const ganttCapacityRights = (actor) => {
@@ -4861,9 +4861,12 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       if (!ganttStore.versions || typeof ganttStore.versions !== "object") ganttStore.versions = {};
       // เฟส 3: กลุ่มเครื่อง · ค่าตั้งต้นของชิ้น · OT (ชุดเก่าใน storage ไม่มี = ว่าง)
       for (const list of ["groups", "items", "overtime"]) if (!Array.isArray(ganttStore[list])) ganttStore[list] = [];
+      // เฟส 4 M2: แผนตั้งต้นต่องาน (bom_plan_baselines) · ชุดเก่าไม่มี = ว่าง
+      if (!ganttStore.baselines || typeof ganttStore.baselines !== "object" || Array.isArray(ganttStore.baselines)) ganttStore.baselines = {};
     }
     if (ganttDemo && !ganttStore.seeded) ganttDemoSeed();
     if (ganttDemo && ganttStore.seeded && !ganttStore.capSeeded) ganttCapacitySeed();
+    if (ganttDemo && ganttStore.seeded && !ganttStore.baseSeeded) ganttBaselineSeed();
     return ganttStore;
   }
   // แผนสาธิต (ครั้งเดียว · หลังชุดสาธิตของ BOM มีใบ DEMO-G แล้ว) = สามการบันทึกตามกติกาของ app_gantt_save:
@@ -4920,7 +4923,10 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     const changes = [...store.changes].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, 500).map((row) => ({ at: row.at, by: row.by, dept: row.dept, jobId: row.jobId, orderId: row.orderId, field: row.field, from: row.from, to: row.to, reason: row.reason, subject: row.subject ?? null }));
     const queues = Object.fromEntries(GANTT_DEPTS.map((dept) => [dept, ganttQueue(master, dept, store.plans).map((job) => job.id)]));
     const reader = bomCanRead(actor);
-    return clone({ versions: Object.fromEntries(GANTT_DEPTS.map((dept) => [dept, Number(store.versions[dept] ?? 0)])), queues, plans, changes: reader ? changes : [], rights: reader ? ganttRights(actor) : { pp: false, depts: [], machineDepts: [] } });
+    // เฟส 4 M2: แผนตั้งต้น (เวลา ISO UTC เรียงตามรหัสงาน) · ฝ่ายขายอย่างเดียว = []
+    const baselines = Object.entries(store.baselines).filter(([jobId]) => exists.has(jobId)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([jobId, row]) => ({ jobId, plannedStart: row.start, plannedFinish: row.finish, savedAt: row.savedAt }));
+    return clone({ versions: Object.fromEntries(GANTT_DEPTS.map((dept) => [dept, Number(store.versions[dept] ?? 0)])), queues, plans, changes: reader ? changes : [], baselines: reader ? baselines : [], rights: reader ? ganttRights(actor) : { pp: false, depts: [], machineDepts: [], baseline: false } });
   };
   // นาทีต่อ kg ต่อสูตรยางของ BOM (ไม่ส่งสูตร น้ำหนัก ราคา) · ใช้กฎต้นทุนของหน้า (MNP_COST_RULES) เลือก revision / เวลามาตรฐานแบบเดียวกับฐานข้อมูล · ไม่มีกฎ = ทุกสูตร no-recipe
   const ganttRates = () => {
@@ -5031,6 +5037,95 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     store.versions[p_dept] = version + 1;
     ganttPersist();
     return { version: version + 1 };
+  }
+
+  // ---- แผนผลิต เฟส 4 M2 (20270129010000): app_gantt_baseline_save + baselines ของ app_gantt_plan ----
+  // ลำดับการตรวจเท่ากับฐานข้อมูล: สิทธิ์ (ผู้อ่าน BOM ที่จัดคิวได้ทุกแผนก) = BOM_FORBIDDEN → อาร์เรย์ 1–5000 แถว = GANTT_INVALID → เหตุผลที่ส่งมา 3–500 = GANTT_REASON_REQUIRED
+  //   → ทีละแถว: รูป / รหัสซ้ำ / เวลา ISO / วันที่ไม่มีจริง / เสร็จก่อนเริ่ม / นอกช่วง 3 ปีก่อน – 5 ปีหลัง = GANTT_INVALID · งานไม่มี / ยกเลิก / ใบไม่ใช่ released, in_progress = GANTT_STALE
+  //   · แผนกไม่มีคิว = GANTT_INVALID → มีแผนตั้งต้นแล้วแต่ไม่มีเหตุผล = GANTT_REASON_REQUIRED (ทั้งชุดไม่เขียน) → ครั้งแรก = ไม่มีประวัติ · เปลี่ยน = ประวัติ field baseline
+  //   ("YYYY-MM-DD HH:MI/YYYY-MM-DD HH:MI" เวลากรุงเทพ) · เท่าเดิม = ข้าม → ไม่มีอะไรเขียน = GANTT_NO_CHANGE · คืน { saved, replaced }
+  const GANTT_ISO_RE = /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})$/;
+  const ganttIsoMs = (text) => {
+    const match = GANTT_ISO_RE.exec(String(text));
+    if (!match) return NaN;
+    const [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])];
+    const day = new Date(Date.UTC(y, m - 1, d));
+    return day.getUTCFullYear() === y && day.getUTCMonth() === m - 1 && day.getUTCDate() === d ? Date.parse(text) : NaN;
+  };
+  const ganttLocalText = (ms) => { const text = new Date(ms + 7 * 3600000).toISOString(); return `${text.slice(0, 10)} ${text.slice(11, 16)}`; };
+  function ganttBaselineSave({ p_jobs, p_reason }) {
+    const actor = requireActor("BOM_FORBIDDEN");
+    if (!bomCanRead(actor) || !bomCanPlanOrders(actor)) fail("BOM_FORBIDDEN");
+    if (!Array.isArray(p_jobs) || p_jobs.length < 1 || p_jobs.length > 5000) fail("GANTT_INVALID");
+    const reason = String(p_reason ?? "").trim();
+    if (reason && (reason.length < 3 || reason.length > 500)) fail("GANTT_REASON_REQUIRED");
+    const master = bomLoad();
+    const store = ganttLoad();
+    const jobs = new Map(master.jobs.map((job) => [job.id, job]));
+    const orders = new Map(master.orders.map((order) => [order.id, order]));
+    const at = now();
+    const rows = [];
+    const seen = new Set();
+    for (const item of p_jobs) {
+      if (!item || typeof item !== "object" || Array.isArray(item) || typeof item.jobId !== "string" || typeof item.plannedStart !== "string" || typeof item.plannedFinish !== "string") fail("GANTT_INVALID");
+      const id = item.jobId.trim();
+      if (!id || seen.has(id)) fail("GANTT_INVALID");
+      seen.add(id);
+      const start = ganttIsoMs(item.plannedStart);
+      const finish = ganttIsoMs(item.plannedFinish);
+      if (!Number.isFinite(start) || !Number.isFinite(finish) || finish < start || start < at - 3 * 365 * DAY || finish > at + 5 * 365 * DAY) fail("GANTT_INVALID");
+      const job = jobs.get(id);
+      const order = job ? orders.get(job.orderId) : null;
+      if (!job || job.status === "cancelled" || !order || !["released", "in_progress"].includes(order.status)) fail("GANTT_STALE");
+      if (!GANTT_DEPTS.includes(job.dept)) fail("GANTT_INVALID");
+      rows.push({ job, start, finish });
+    }
+    if (!reason && rows.some((row) => store.baselines[row.job.id])) fail("GANTT_REASON_REQUIRED");
+    const when = stamp();
+    const changes = [];
+    let saved = 0;
+    let replaced = 0;
+    for (const { job, start, finish } of rows) {
+      const old = store.baselines[job.id];
+      const next = { start: iso(start), finish: iso(finish), savedAt: when, by: actor.name };
+      if (!old) { store.baselines[job.id] = next; saved += 1; continue; }
+      if (Date.parse(old.start) === start && Date.parse(old.finish) === finish) continue;
+      changes.push({ at: when, actor: actor.id, by: actor.name, dept: job.dept, jobId: job.id, orderId: job.orderId, field: "baseline",
+        from: `${ganttLocalText(Date.parse(old.start))}/${ganttLocalText(Date.parse(old.finish))}`, to: `${ganttLocalText(start)}/${ganttLocalText(finish)}`, reason });
+      store.baselines[job.id] = next;
+      replaced += 1;
+    }
+    if (!saved && !replaced) fail("GANTT_NO_CHANGE");
+    store.changes = [...changes.reverse(), ...store.changes];
+    ganttPersist();
+    return { saved, replaced };
+  }
+  // ชุดสาธิตแผนตั้งต้น (ครั้งเดียว · หลังชุดสาธิตของ BOM มีใบ DEMO-G แล้ว): งานของใบ DEMO-G สามใบแรกมีแผนตั้งต้น (วันสมมติ ไม่ใช่ผลของเครื่องคำนวณ
+  //   หน้าจึงเห็นทั้ง "เสร็จช้ากว่า" และ "เร็วกว่า") · ใบอื่นยังไม่มี (ปุ่มเก็บแผนตั้งต้นของฝ่ายวางแผนมีจำนวน) · งานหนึ่งถูกเก็บทับหนึ่งครั้ง (ประวัติ field baseline)
+  function ganttBaselineSeed() {
+    const master = bomLoad();
+    if (!master.orders.some((order) => order.id === "DEMO-G01")) return;
+    ganttStore.baseSeeded = true;
+    const open = new Set(master.orders.filter((order) => ["DEMO-G01", "DEMO-G02", "DEMO-G03"].includes(order.id) && ["released", "in_progress"].includes(order.status)).map((order) => order.id));
+    const jobs = master.jobs.filter((job) => open.has(job.orderId) && GANTT_DEPTS.includes(job.dept) && job.status !== "cancelled" && job.status !== "done")
+      .sort((a, b) => (a.orderId < b.orderId ? -1 : a.orderId > b.orderId ? 1 : GANTT_DEPTS.indexOf(a.dept) - GANTT_DEPTS.indexOf(b.dept)));
+    const planner = "สมศรี วางแผน";
+    const day0 = Date.parse(`${costBangkokDay(startedAt)}T08:00:00+07:00`);
+    jobs.forEach((job, index) => {
+      const start = day0 + (index % 4) * DAY - 2 * DAY;
+      ganttStore.baselines[job.id] = { start: iso(start), finish: iso(start + DAY + 9 * 3600000), savedAt: iso(startedAt - 3 * DAY), by: planner };
+    });
+    const first = jobs[0];
+    if (first) {
+      const old = ganttStore.baselines[first.id];
+      const start = Date.parse(old.start) + DAY;
+      const finish = Date.parse(old.finish) + DAY;
+      ganttStore.changes = [{ at: iso(startedAt - DAY), by: planner, dept: first.dept, jobId: first.id, orderId: first.orderId, field: "baseline",
+        from: `${ganttLocalText(Date.parse(old.start))}/${ganttLocalText(Date.parse(old.finish))}`, to: `${ganttLocalText(start)}/${ganttLocalText(finish)}`, reason: "ลูกค้าเลื่อนวันรับของ ตกลงแผนใหม่แล้ว (ข้อมูลสาธิต)" }, ...ganttStore.changes]
+        .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+      ganttStore.baselines[first.id] = { ...old, start: iso(start), finish: iso(finish), savedAt: iso(startedAt - DAY) };
+    }
+    ganttPersist();
   }
 
   // ---- แผนผลิต เฟส 3 (20270115010000): app_gantt_capacity / app_gantt_capacity_save + machineGroup ของ app_gantt_save ----
@@ -5353,6 +5448,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       return ganttRates();
     },
     app_gantt_save: (args) => ganttSave(args ?? {}),
+    // แผนผลิต เฟส 4 M2 (ดู ganttBaselineSave)
+    app_gantt_baseline_save: (args) => ganttBaselineSave(args ?? {}),
     // แผนผลิต เฟส 3 (ดู ganttCapacitySave)
     app_gantt_capacity() {
       const actor = ganttReadActor();

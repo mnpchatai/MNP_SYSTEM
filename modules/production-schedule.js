@@ -20,6 +20,8 @@
 //   ชิ้นส่วนซื้อ = partNeeds(result) (งาน ST kind PURCHASED: qtyPlanned − qtyDone) เทียบ data.stock[].qty ของ BOM
 //   สารเคมีของงาน RB = ความต้องการที่เหลือของ WO (chemicalNeeds ของ rubberflow-rules: ชั่งแล้วไม่นับ) เทียบล็อตที่ไม่พัก / ไม่หมดอายุของคลัง ST + RB
 //     หักที่ใบเบิกกำลังชั่งจองไว้ (หน้าแผนผลิตเป็นผู้สร้างแหล่งนี้ · ไม่มีสิทธิ์อ่าน / ไม่มีข้อมูล = ไม่มีเครื่องหมายของแหล่งนั้น)
+// เฟส 4 M2 (กติกาเจ้าของ 2026-12-03): whatIf(input, trials) = ลองจัดแผนหลายการแก้ซ้อนกัน (ย้ายคิว งานด่วน เริ่มได้ไม่ก่อน กลุ่มเครื่อง OT ใบสมมติ) บนสำเนาข้อมูล
+//   เทียบกับแผนวันนี้ด้วย compareSchedules · ไม่เก็บ ไม่ส่งอะไรออก · แถวรายงาน (planReportRows ฯลฯ) และงานที่ยังไม่มีแผนตั้งต้น (baselineCandidates) เป็นค่าดิบ
 // โหลดหลัง modules/working-time.js และ modules/cost-rules.js · เทสต์ด้วย node --test (scripts/tests/production-schedule.test.mjs)
 (function (root) {
   const isNode = typeof module !== "undefined" && module.exports;
@@ -943,10 +945,248 @@
     };
   }
 
+  // ---------- เฟส 4 M2: ลองจัดแผน (what-if) · ไม่เก็บ ไม่ส่งอะไรออก (กติกาเจ้าของ 2026-12-03) ----------
+  // วันตามปฏิทินเวลากรุงเทพที่ต่างกันของสองเวลา (ms): + = to ช้ากว่า from · ไม่ใช่ตัวเลข = null
+  function daysBetween(from, to) {
+    const a = msOf(from);
+    const b = msOf(to);
+    return a === null || b === null ? null : bangkokDayIndex(b) - bangkokDayIndex(a);
+  }
+  const TRIAL_ORDER_PREFIX = "ใบสมมติ";
+  const TRIAL_MAX_QTY = 1000000;
+  // วันส่งมอบคลัง: ms หรือ "YYYY-MM-DD" (เที่ยงคืนเวลากรุงเทพ เหมือนช่องวันที่ของใบสั่งผลิต) · อื่น ๆ = null
+  const whDueOf = (value) => (DATE_RE.test(String(value ?? "")) ? msOf(`${value}T00:00:00+07:00`) : typeof value === "number" && Number.isFinite(value) ? value : null);
+  // ใบสมมติของโหมดลองจัดแผน: งานต่อแผนกสร้างด้วยกติกาเดียวกับ releaseOrder ของ bom-actions.js (ระเบิด BOM ที่อนุมัติ · netRequirements ไม่มียอดนับ ·
+  //   ชิ้นผลิต = หนึ่งงานต่อรหัสที่ต้องทำ (เส้นยางปัดเป็นเส้นเต็ม) · ตัว FG = งาน PK เท่าจำนวนสั่ง · ของซื้อ = งาน ST เท่าความต้องการเต็ม · กำหนดเสร็จรายแผนก = defaultDueDates)
+  //   ไม่ใช้สต็อกสินค้าสำเร็จรูป / ยางเส้นยาว (ใบสมมติไม่จองของจริง) · ทุกแถวมี trial: true และไม่ถูกส่งไปที่ใด
+  // spec = { id, itemCode, qty, whDue (ms | "YYYY-MM-DD"), now } · data = { items, boms } · rules = modules/bom-rules.js
+  // → { order, jobs, problem } · problem: "" | "no-rules" | "invalid" | "no-item" | "missing" (ชิ้นใน BOM ที่ไม่มีในทะเบียน)
+  function trialOrder(spec, data, rules) {
+    const fail = (problem) => ({ order: null, jobs: [], problem });
+    if (!rules || typeof rules.explode !== "function" || typeof rules.netRequirements !== "function") return fail("no-rules");
+    const code = String(spec?.itemCode ?? "").trim();
+    const qty = Number(spec?.qty);
+    const whDue = whDueOf(spec?.whDue);
+    const now = msOf(spec?.now) ?? Date.now();
+    const id = String(spec?.id ?? "").trim();
+    if (!id || !code || !(qty > 0) || qty > TRIAL_MAX_QTY || whDue === null) return fail("invalid");
+    const items = new Map(arrayOf(data?.items).filter((item) => item?.code).map((item) => [item.code, item]));
+    const fg = items.get(code);
+    if (!fg) return fail("no-item");
+    const approvedBomOf = (value) => arrayOf(data?.boms).find((bom) => bom?.itemCode === value && bom.status === "approved") ?? null;
+    const exploded = rules.explode(code, qty, { itemOf: (value) => items.get(value) ?? null, approvedBomOf });
+    if (arrayOf(exploded?.missing).length) return fail("missing");
+    const lines = arrayOf(exploded?.lines).map((line) => ({ ...line, fgQty: qty }));
+    const due = typeof rules.defaultDueDates === "function" ? rules.defaultDueDates(whDue) : {};
+    const manufactured = arrayOf(rules.MANUFACTURED).length ? rules.MANUFACTURED : ["FG", "SE", "RB", "PT", "BG", "SUBPART"];
+    const whole = typeof rules.wholeRods === "function" ? rules.wholeRods : (kind, uom, value) => value;
+    const order = { id, customer: "ใบสมมติ (ลองจัดแผน)", status: "released", whDue, orderedAt: now, trial: true };
+    const jobs = [];
+    const add = (dept, entry, qtyPlanned, kind = entry.kind) => jobs.push({
+      id: `${id}:${jobs.length + 1}`, orderId: id, dept, itemCode: entry.itemCode ?? entry.code, name: entry.name, kind, uom: entry.uom, qtyPlanned,
+      qtyDone: 0, qtyReject: 0, dueAt: due?.[dept] ?? whDue, status: "queued", externalRef: null, createdAt: now, reports: [], trial: true,
+    });
+    const net = rules.netRequirements(lines, {});
+    for (const entry of net) if (manufactured.includes(entry.kind) && entry.kind !== "FG" && entry.toMake > 0) add(entry.dept, entry, whole(entry.kind, entry.uom, entry.toMake));
+    add("PK", { itemCode: fg.code, name: fg.name, uom: fg.uom }, qty, "FG");
+    for (const entry of net) if (entry.kind === "PURCHASED" && entry.required > 0) add("ST", entry, entry.required);
+    return { order, jobs, problem: "" };
+  }
+
+  // ชุดการลองแก้ (ตามลำดับ) → ข้อมูลเข้าเครื่องคำนวณชุดใหม่ (ไม่แตะของเดิม) · กติกาเดียวกับการแก้จริง (buildProposal / app_gantt_save / app_gantt_capacity_save) แต่ไม่ตรวจสิทธิ์
+  //   trials[] = { kind: "move", dept, jobId, to (ดัชนีใหม่ในคิวที่รอทำ · ย้ายได้ในกลุ่มงานด่วน / ปกติของตัวเอง) }
+  //            | { kind: "urgent", dept, jobId, value: boolean } (งานด่วนขึ้นหน้าคิวแบบคงลำดับเดิม)
+  //            | { kind: "date", dept, jobId, value: "YYYY-MM-DD" | null } (เริ่มได้ไม่ก่อน) | { kind: "group", dept, jobId, value: groupId | null }
+  //            | { kind: "overtime", groupId, date: "YYYY-MM-DD", hours (0 = ลบ) } | { kind: "order", itemCode, qty, whDue }
+  //   คิวที่รอทำ = base.queues (ของฐานข้อมูลเมื่อมี · ทางสำรองเมื่อไม่มี) ใส่เป็น plan.queues ทุกแผนก ผลจึงเท่าเดิมเมื่อไม่มีการแก้
+  //   งานของใบสมมติเข้าคิวตามลำดับตั้งต้น (ก่อนงานไม่ด่วนตัวแรกที่คีย์ตั้งต้นมากกว่า = ตำแหน่งที่ private.gantt_queue จะให้งานที่ยังไม่ถูกจัด)
+  // options = { base (buildSchedule ของ input · ไม่ส่ง = คำนวณใหม่), rules (bom-rules ของใบสมมติ) }
+  // → { input, orderIds (ใบสมมติ), problems: [{ index, code }] } · การแก้ที่ใช้ไม่ได้ (งานไม่อยู่ในคิว / ค่าผิด) ถูกข้ามและบอกใน problems
+  function applyTrials(rawInput, trials, options = {}) {
+    const input = rawInput ?? {};
+    const base = options.base ?? buildSchedule(input);
+    const now = msOf(input.now) ?? Date.now();
+    const queues = Object.fromEntries(QUEUE_DEPTS.map((dept) => [dept, arrayOf(base?.queues?.[dept]).map(String)]));
+    const rows = new Map();
+    for (const row of planRowsOf(input.plan)) if (row && typeof row === "object" && row.jobId !== null && row.jobId !== undefined && row.jobId !== "") rows.set(String(row.jobId), { ...row });
+    const rowOf = (id, dept) => rows.get(id) ?? { jobId: id, dept, rank: null, startNotBefore: null, urgent: false, locked: false, machineGroupId: null };
+    const setRow = (id, dept, patch) => rows.set(id, { ...rowOf(id, dept), ...patch });
+    const urgentOf = (id) => rows.get(id)?.urgent === true;
+    const capacity = input.capacity && typeof input.capacity === "object" ? { ...input.capacity, overtime: arrayOf(input.capacity.overtime).map((row) => ({ ...row })) } : null;
+    const orders = [...arrayOf(input.orders)];
+    const jobs = [...arrayOf(input.jobs)];
+    const orderById = new Map(orders.filter((order) => order?.id).map((order) => [order.id, order]));
+    const jobById = new Map(jobs.filter((job) => job?.id).map((job) => [String(job.id), job]));
+    // คีย์ตั้งต้น (เท่ากับ defaultCompare ของ buildSchedule): ใบ (วันส่งมอบคลัง → วันที่สั่ง → เลขใบ) → เวลาสร้างงาน → id
+    const keyCompare = (a, b) => {
+      const x = orderById.get(a.orderId) ?? {};
+      const y = orderById.get(b.orderId) ?? {};
+      return nullsLast(msOf(x.whDue), msOf(y.whDue)) || nullsLast(msOf(x.orderedAt), msOf(y.orderedAt)) || compareText(String(x.id ?? ""), String(y.id ?? ""))
+        || nullsLast(msOf(a.createdAt), msOf(b.createdAt)) || compareText(String(a.id), String(b.id));
+    };
+    const orderIds = [];
+    const problems = [];
+    arrayOf(trials).forEach((trial, index) => {
+      const fail = (code) => { problems.push({ index, code }); };
+      const kind = trial?.kind;
+      const dept = String(trial?.dept ?? "");
+      const id = String(trial?.jobId ?? "");
+      const queue = queues[dept] ?? null;
+      if (["move", "urgent", "date", "group"].includes(kind) && (!queue || !queue.includes(id))) { fail("not-waiting"); return; }
+      if (kind === "move") {
+        const from = queue.indexOf(id);
+        const urgent = urgentOf(id);
+        let first = -1;
+        let last = -1;
+        queue.forEach((other, at) => { if (urgentOf(other) === urgent) { if (first < 0) first = at; last = at; } });
+        const wanted = Math.floor(Number(trial.to));
+        if (!Number.isFinite(wanted)) { fail("invalid"); return; }
+        const to = Math.max(first, Math.min(last, wanted));
+        queue.splice(from, 1);
+        queue.splice(to, 0, id);
+      } else if (kind === "urgent") {
+        setRow(id, dept, { urgent: trial.value === true });
+        queues[dept] = [...queue.filter(urgentOf), ...queue.filter((other) => !urgentOf(other))];
+      } else if (kind === "date") {
+        const value = trial.value === null || trial.value === undefined || trial.value === "" ? null : String(trial.value);
+        if (value !== null && !DATE_RE.test(value)) { fail("invalid"); return; }
+        setRow(id, dept, { startNotBefore: value });
+      } else if (kind === "group") {
+        setRow(id, dept, { machineGroupId: trial.value ? String(trial.value) : null });
+      } else if (kind === "overtime") {
+        if (!capacity) { fail("no-capacity"); return; }
+        const group = arrayOf(capacity.groups).find((row) => row && String(row.id) === String(trial.groupId ?? "") && row.active !== false);
+        const hours = Number(trial.hours);
+        if (!group || !DATE_RE.test(String(trial.date ?? "")) || !Number.isFinite(hours) || hours < 0 || hours > 8) { fail("invalid"); return; }
+        capacity.overtime = capacity.overtime.filter((row) => !(String(row.groupId) === String(group.id) && row.date === trial.date));
+        if (hours > 0) capacity.overtime.push({ groupId: group.id, date: String(trial.date), hours, reason: "" });
+      } else if (kind === "order") {
+        const made = trialOrder({ id: `${TRIAL_ORDER_PREFIX} ${orderIds.length + 1}`, itemCode: trial.itemCode, qty: trial.qty, whDue: trial.whDue, now }, input, options.rules);
+        if (!made.order) { fail(made.problem); return; }
+        orders.push(made.order);
+        orderById.set(made.order.id, made.order);
+        orderIds.push(made.order.id);
+        for (const job of made.jobs) {
+          jobs.push(job);
+          jobById.set(String(job.id), job);
+          const list = queues[job.dept];
+          if (!list) continue;
+          let at = list.length;
+          for (let index2 = 0; index2 < list.length; index2 += 1) {
+            if (urgentOf(list[index2])) continue;
+            const other = jobById.get(list[index2]);
+            if (other && keyCompare(other, job) > 0) { at = index2; break; }
+          }
+          list.splice(at, 0, String(job.id));
+        }
+      } else fail("invalid");
+    });
+    return { input: { ...input, orders, jobs, capacity, plan: { plans: [...rows.values()], queues } }, orderIds, problems };
+  }
+  // ลองจัดแผน: before = แผนวันนี้ · after = แผนหลังการลองแก้ทั้งชุด · impact = compareSchedules(before, after) (ใบสมมติไม่อยู่ใน before จึงไม่นับ)
+  //   trialOrders = แถวใบของใบสมมติใน after (วันเสร็จ / เลยกำหนด) · problems = การแก้ที่ถูกข้าม (applyTrials)
+  function whatIf(input, trials, options = {}) {
+    const before = options.base ?? buildSchedule(input);
+    const applied = applyTrials(input, trials, { ...options, base: before });
+    const after = buildSchedule(applied.input);
+    const ids = new Set(applied.orderIds);
+    return { before, after, input: applied.input, impact: compareSchedules(before, after), trialOrders: after.orders.filter((row) => ids.has(row.id)), orderIds: applied.orderIds, problems: applied.problems };
+  }
+
+  // ---------- เฟส 4 M2: แถวของรายงาน (ส่งออก CSV · ค่าดิบ ms / รหัส · หน้าเป็นผู้จัดรูปแบบและหัวคอลัมน์ภาษาไทย) ----------
+  // แผนผลิต: ทุกช่วงของตาราง (งานจริง + SR / QA / WH ของใบ) เรียงตามใบ (ลำดับของ result.orders) → แผนกตามลำดับไหล → เวลาเริ่มตามแผน
+  function planReportRows(result) {
+    const orders = arrayOf(result?.orders);
+    const rank = new Map(orders.map((row, index) => [row.id, index]));
+    const byId = new Map(orders.map((row) => [row.id, row]));
+    return arrayOf(result?.stages).filter((stage) => stage && rank.has(stage.orderId))
+      .sort((a, b) => rank.get(a.orderId) - rank.get(b.orderId) || STAGE_DEPTS.indexOf(a.dept) - STAGE_DEPTS.indexOf(b.dept) || a.plannedStart - b.plannedStart || compareText(a.id, b.id))
+      .map((stage) => {
+        const order = byId.get(stage.orderId);
+        return {
+          orderId: stage.orderId, customer: order.customer, whDue: order.whDue, dept: stage.dept, jobId: stage.jobId, itemCode: stage.itemCode, name: stage.name, synthetic: stage.synthetic,
+          qtyPlanned: stage.qtyPlanned, qtyDone: stage.qtyDone, uom: stage.uom, plannedStart: stage.plannedStart, plannedFinish: stage.plannedFinish, dueAt: stage.dueAt,
+          state: stage.state, hold: stage.hold, source: stage.source, reason: stage.reason,
+        };
+      });
+  }
+  // ใบช้า / เสี่ยง: ใบที่เลยกำหนดส่งเข้าคลัง หรือมีช่วงที่เสี่ยง / ช้า · ช้ามากสุดก่อน แล้วตามวันส่งมอบคลัง
+  function lateReportRows(result) {
+    const stages = arrayOf(result?.stages);
+    return arrayOf(result?.orders).map((order) => {
+      const own = stages.filter((stage) => stage.orderId === order.id);
+      const risky = own.filter((stage) => stage.state === "risk" || stage.state === "late");
+      return { orderId: order.id, customer: order.customer, whDue: order.whDue, finish: order.finish, late: order.late === true, daysLate: Math.max(0, numOf(order.daysLate)),
+        riskDepts: [...new Set(risky.map((stage) => stage.dept))].sort((a, b) => STAGE_DEPTS.indexOf(a) - STAGE_DEPTS.indexOf(b)), progress: order.progress };
+    }).filter((row) => row.late || row.riskDepts.length)
+      .sort((a, b) => b.daysLate - a.daysLate || Number(b.late) - Number(a.late) || nullsLast(a.whDue, b.whDue) || compareText(String(a.orderId), String(b.orderId)));
+  }
+  // ภาระต่อกลุ่มเครื่องต่อสัปดาห์ (capacityLoad) เป็นแถวเดียวต่อช่อง · bottleneck = ช่องทางที่เป็นคอขวดของ 4 สัปดาห์นี้
+  function loadReportRows(load) {
+    const weeks = arrayOf(load?.weeks);
+    const neck = load?.bottleneck?.laneId ?? null;
+    return arrayOf(load?.rows).flatMap((row) => arrayOf(row.cells).map((cell, index) => ({
+      dept: row.dept, laneId: row.laneId, lane: row.name, units: row.units, weekStart: weeks[index]?.start ?? null, weekLabel: weeks[index]?.label ?? "",
+      loadHours: cell.loadHours, availableHours: cell.availableHours, otHours: cell.otHours, pct: cell.pct, bottleneck: neck !== null && row.laneId === neck,
+    })));
+  }
+  // แผนตั้งต้นที่หน้าใช้: [{ jobId, plannedStart | start, plannedFinish | finish, savedAt }] (ms หรือข้อความ ISO) → Map jobId → { start, finish, savedAt } (ms) · แถวผิดรูปข้าม
+  //   ส่ง Map ที่ทำแล้วมา = ใช้ตามนั้น
+  function baselineIndex(baselines) {
+    if (baselines instanceof Map) return baselines;
+    const out = new Map();
+    for (const row of arrayOf(baselines)) {
+      const start = msOf(row?.plannedStart ?? row?.start);
+      const finish = msOf(row?.plannedFinish ?? row?.finish);
+      if (!row?.jobId || start === null || finish === null) continue;
+      out.set(String(row.jobId), { start, finish, savedAt: msOf(row.savedAt) });
+    }
+    return out;
+  }
+  // ทำจริงเทียบกำหนด / แผนตั้งต้น: หนึ่งแถวต่องานจริง (ไม่รวม SR / QA / WH) ตามลำดับของ planReportRows
+  //   finish = เสร็จจริง (งานเสร็จแล้ว) หรือเสร็จตามแผน · vsDue = วันปฏิทินของ finish เทียบกำหนดของงาน (ไม่มี = วันส่งมอบคลัง) · vsBaseline = finish เทียบเสร็จตามแผนตั้งต้น (+ = ช้ากว่า)
+  function baselineReportRows(result, baselines) {
+    const index = baselineIndex(baselines);
+    const stageById = new Map(arrayOf(result?.stages).map((stage) => [stage.id, stage]));
+    return planReportRows(result).filter((row) => !row.synthetic).map((row) => {
+      const stage = stageById.get(row.jobId) ?? {};
+      const base = index.get(String(row.jobId)) ?? null;
+      const finish = stage.done && Number.isFinite(stage.actualFinish) ? stage.actualFinish : row.plannedFinish;
+      const due = row.dueAt ?? row.whDue ?? null;
+      return {
+        ...row, done: stage.done === true, actualStart: stage.actualStart ?? null, actualFinish: stage.actualFinish ?? null,
+        baselineStart: base?.start ?? null, baselineFinish: base?.finish ?? null, finish,
+        vsDue: due === null ? null : daysBetween(due, finish), vsBaseline: base ? daysBetween(base.finish, finish) : null,
+      };
+    });
+  }
+  // ประวัติการแก้ (app_gantt_plan().changes ที่ normalize แล้ว): ใหม่สุดก่อน · รหัสสินค้าของงานจาก jobs
+  function historyReportRows(changes, jobs) {
+    const items = new Map(arrayOf(jobs).filter((job) => job?.id).map((job) => [String(job.id), String(job.itemCode ?? "")]));
+    return arrayOf(changes).filter((row) => row && typeof row === "object")
+      .map((row) => ({ at: msOf(row.at), by: String(row.by ?? ""), dept: String(row.dept ?? ""), orderId: String(row.orderId ?? ""), jobId: String(row.jobId ?? ""),
+        itemCode: items.get(String(row.jobId ?? "")) ?? "", field: row.field, from: row.from ?? null, to: row.to ?? null, reason: String(row.reason ?? ""), subject: row.subject ?? null }))
+      .sort((a, b) => nullsLast(b.at, a.at));
+  }
+  // งานที่ยังไม่มีแผนตั้งต้น (ปุ่ม "เก็บแผนตั้งต้น" · ชิปเตือน): งานจริงที่ยังไม่เสร็จของแผนกที่มีคิว (ส่งแผนวันนี้ ไม่ใช่แผนที่ลองจัด) วันที่อยู่ในช่วงที่ฐานข้อมูลรับ (3 ปีก่อน – 5 ปีหลัง)
+  //   options.orderId = เฉพาะใบนั้น · options.all = รวมงานที่มีแผนตั้งต้นแล้ว (เก็บทับทั้งใบ) · → [{ jobId, plannedStart, plannedFinish }] (ms) ตามลำดับของตาราง
+  const BASELINE_PAST_MS = 3 * 365 * DAY_MS;
+  const BASELINE_AHEAD_MS = 5 * 365 * DAY_MS;
+  function baselineCandidates(result, baselines, options = {}) {
+    const index = baselineIndex(baselines);
+    const now = msOf(result?.now) ?? Date.now();
+    return arrayOf(result?.stages).filter((stage) => stage && !stage.synthetic && !stage.done && stage.jobId && QUEUE_DEPTS.includes(stage.dept)
+      && (!options.orderId || stage.orderId === options.orderId) && (options.all === true || !index.has(String(stage.jobId)))
+      && Number.isFinite(stage.plannedStart) && Number.isFinite(stage.plannedFinish) && stage.plannedFinish >= stage.plannedStart
+      && stage.plannedStart > now - BASELINE_PAST_MS && stage.plannedFinish < now + BASELINE_AHEAD_MS)
+      .map((stage) => ({ jobId: String(stage.jobId), orderId: stage.orderId, dept: stage.dept, plannedStart: stage.plannedStart, plannedFinish: stage.plannedFinish }));
+  }
+
   const api = {
     QUEUE_DEPTS, PREDECESSORS, FIXED_STAGE_DAYS, RUBBER_REST_DAYS, FALLBACK_DAYS, STAGE_DEPTS,
     endOfBangkokDay, jobHours, actualsOf, stageState, buildSchedule, isJobStarted, queueOrder, compareSchedules, capacityLoad,
     partNeeds, materialShortages,
+    TRIAL_ORDER_PREFIX, daysBetween, trialOrder, applyTrials, whatIf, planReportRows, lateReportRows, loadReportRows, baselineIndex, baselineReportRows, historyReportRows, baselineCandidates,
   };
   if (isNode) module.exports = api;
   else root.MNP_PRODUCTION_SCHEDULE = Object.freeze(api);

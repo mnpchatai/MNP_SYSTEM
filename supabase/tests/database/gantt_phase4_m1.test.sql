@@ -93,7 +93,7 @@ select public.app_sandbox_enter(current_setting('test.p_sbx_sa_staff')::uuid);
 select is(public.app_gantt_plan() -> 'queues' -> 'GR', '["P4-1","P4-2"]'::jsonb, 'SA staff read the GR queue the estimate is built from');
 select ok(public.app_gantt_plan() -> 'plans' @> '[{"jobId":"P4-2","dept":"GR","locked":true}]'::jsonb, 'and the stored plan rows');
 select is(public.app_gantt_plan() -> 'changes', '[]'::jsonb, 'but no change history (no reason, no name)');
-select is(public.app_gantt_plan() -> 'rights', '{"pp":false,"depts":[],"machineDepts":[]}'::jsonb, 'and no right to edit any queue or job group');
+select is(public.app_gantt_plan() -> 'rights', '{"pp":false,"depts":[],"machineDepts":[],"baseline":false}'::jsonb, 'and no right to edit any queue or job group');
 select is(public.app_gantt_plan() -> 'versions' -> 'GR', '1'::jsonb, 'the versions are the same ones planners see');
 select is(jsonb_array_length(public.app_gantt_capacity() -> 'groups'), 2, 'SA staff read the machine groups');
 select ok(public.app_gantt_capacity() -> 'items' @> jsonb_build_array(jsonb_build_object('dept', 'GR', 'itemCode', 'P4-I1', 'groupId', current_setting('test.g_gr'))),
