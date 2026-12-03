@@ -29,10 +29,12 @@
   const testTag = (isTest) => (isTest ? '<span class="badge itas-test-tag" title="ข้อมูลทดสอบ แยกจากระบบจริง">ทดสอบ</span>' : "");
 
   /* ---------- หัวหน้า / เปลือกหน้า ---------- */
-  function head({ title = TITLE, isTest = false, actions = "" } = {}) {
+  // readOnly = ผู้จัดการทั่วไป (ดูอย่างเดียว) · ป้ายเล็กข้างชื่อหน้า (ค่าเริ่มต้นไม่แสดง หน้าเดิมไม่เปลี่ยน)
+  const readOnlyTag = (readOnly) => (readOnly ? '<span class="badge itas-readonly-tag" title="ผู้จัดการทั่วไปดูทะเบียนได้อย่างเดียว แก้ไขไม่ได้">ดูอย่างเดียว</span>' : "");
+  function head({ title = TITLE, isTest = false, actions = "", readOnly = false } = {}) {
     return `<a class="request-back-link" href="#/office?module=it-support">‹ ไอทีซัพพอร์ต (IT)</a>
       <div class="page-heading request-module-header itas-head" data-module="${PALETTE}">
-        <div class="request-module-title"><span class="type-card-badge">${iconOf("box")}</span><h1>${esc(title)}</h1>${testTag(isTest)}</div>
+        <div class="request-module-title"><span class="type-card-badge">${iconOf("box")}</span><h1>${esc(title)}</h1>${testTag(isTest)}${readOnlyTag(readOnly)}</div>
         ${actions ? `<div class="request-create-entry">${actions}</div>` : ""}
       </div>`;
   }
@@ -293,8 +295,10 @@
   // ช่องหลัก 4 อย่างที่เจ้าของกำหนด (รหัส ชื่อ ยี่ห้อ/รุ่น ผู้ใช้ + สถานะ) เห็นเสมอ · ช่องที่เหลือพับไว้ใต้ "รายละเอียดเพิ่มเติม" (openMore = เปิดอยู่)
   // ช่องลับอยู่นอกส่วนที่พับ เหมือนเดิม
   const attrFieldOf = (field) => ({ ...field, max: field.type === "text" ? (field.max ?? 200) : field.max });
-  function assetForm({ mode = "add", type, values, asset = null, vaultStatus = "locked", types = null, openMore = false, notice = "", suggestions = null, remembered = null, batch = null, hostLink = null }) {
+  function assetForm({ mode = "add", type, values, asset = null, vaultStatus = "locked", types = null, openMore = false, notice = "", suggestions = null, remembered = null, batch = null, hostLink = null, readOnly = false }) {
     const edit = mode === "edit";
+    // readOnly (ผู้จัดการทั่วไป): ฟอร์มแบบดูอย่างเดียว — ช่องปิดทั้งหมด (fieldset disabled) ไม่มีปุ่มบันทึก/คัดลอก ไม่มีส่วนช่องลับเลย (ไม่แตะตู้เซฟ) เหลือปุ่มย้อนกลับ/ปิดและประวัติ
+    const dis = readOnly ? " disabled" : "";
     const coreList = model.coreFieldsOf(type);
     const attrList = model.plainFields(type);
     const consumable = model.isConsumableType(type?.code);
@@ -309,17 +313,17 @@
       const label = model.PRIMARY_LABEL_OVERRIDES[name];
       return fieldBlock(label ? { ...field, label } : field, values.core[name] ?? "", name, listOf("core", name));
     };
-    const primary = `<fieldset class="itas-group itas-primary"><legend>ข้อมูลหลัก</legend><div class="itas-grid">${model.primaryFieldNames(type).map(blockOf).join("")}</div></fieldset>`;
+    const primary = `<fieldset class="itas-group itas-primary"${dis}><legend>ข้อมูลหลัก</legend><div class="itas-grid">${model.primaryFieldNames(type).map(blockOf).join("")}</div></fieldset>`;
     const groups = model.GROUP_ORDER.map((groupKey) => {
       const fields = coreList.filter((field) => field.group === groupKey && !model.isPrimaryField(type, field.key) && !(consumable && field.key === "status"));
       const extras = groupKey === "identity" ? attrList.filter((field) => !model.isPrimaryField(type, `attrs.${field.key}`)) : [];
       if (!fields.length && !extras.length) return "";
       const core = fields.map((field) => fieldBlock(field, values.core[field.key] ?? "", field.key, listOf("core", field.key))).join("");
       const typed = extras.map((field) => fieldBlock(attrFieldOf(field), values.attrs[field.key] ?? "", `attrs.${field.key}`, listOf("attrs", field.key))).join("");
-      return `<fieldset class="itas-group"><legend>${esc(model.GROUP_LABELS[groupKey])}</legend><div class="itas-grid">${core}${typed ? `<h3 class="itas-subhead itas-wide">ข้อมูลเฉพาะ${esc(type.name)}</h3>${typed}` : ""}</div></fieldset>`;
+      return `<fieldset class="itas-group"${dis}><legend>${esc(model.GROUP_LABELS[groupKey])}</legend><div class="itas-grid">${core}${typed ? `<h3 class="itas-subhead itas-wide">ข้อมูลเฉพาะ${esc(type.name)}</h3>${typed}` : ""}</div></fieldset>`;
     }).join("");
     const more = `<details class="itas-more" id="itas-more"${openMore ? " open" : ""}><summary>รายละเอียดเพิ่มเติม <span class="muted small">(Serial สถานที่ วันที่ ราคา ประกัน หมายเหตุ ฯลฯ)</span></summary>${groups}</details>`;
-    const title = edit ? `แก้ไข ${esc(asset?.reg_no || asset?.device_code || asset?.name || "อุปกรณ์")}` : "เพิ่มอุปกรณ์";
+    const title = edit ? `${readOnly ? "ดูรายละเอียด" : "แก้ไข"} ${esc(asset?.reg_no || asset?.device_code || asset?.name || "อุปกรณ์")}` : "เพิ่มอุปกรณ์";
     // ชิ้นส่วน/อุปกรณ์ต่อพ่วงที่ติดตั้งกับเครื่องคอมที่พบในรายการ: กดไปหน้ารายละเอียดเครื่องนั้นได้ (hostLink = { id, label })
     const installed = edit && hostLink?.id ? ` · ติดตั้งอยู่ที่ <button type="button" class="itas-link" data-itas-host="${esc(hostLink.id)}">${esc(hostLink.label)}</button>` : "";
     const typeBlock = edit ? `<p class="muted small itas-type-line">ชนิด: <strong>${esc(type.name)}</strong>${installed}</p>` : types ? `<div class="itas-grid">${typeSelect(types, type.code)}</div>` : "";
@@ -329,7 +333,7 @@
           <div class="itas-form-head">
             <button type="button" class="btn secondary" id="itas-form-back">‹ ย้อนกลับ</button>
             <h2 id="itas-form-title">${title}</h2>
-            <button type="submit" class="btn is-primary itas-form-head-save">${edit ? "บันทึก" : "เพิ่ม"}</button>
+            ${readOnly ? "" : `<button type="submit" class="btn is-primary itas-form-head-save">${edit ? "บันทึก" : "เพิ่ม"}</button>`}
           </div>
           ${notice ? `<p class="rf-callout itas-form-notice" id="itas-form-notice" role="status">${esc(notice)}</p>` : ""}
           ${rememberedNotice(remembered)}
@@ -339,8 +343,8 @@
           ${edit ? "" : batchSection(type, batch ?? {})}
           ${more}
           ${suggestionLists(suggestions)}
-          <div id="itas-secrets-host"${batch?.on ? " hidden" : ""}>${secretsSection({ fields: model.secretFields(type), asset, vaultStatus })}</div>
-          <div class="form-actions"><button type="button" class="btn secondary" id="itas-form-cancel">${edit ? "ปิด" : "ยกเลิก"}</button>${edit ? '<button type="button" class="btn secondary" id="itas-copy-asset">คัดลอกเป็นเครื่องใหม่</button>' : ""}<button type="submit" class="btn is-primary">${edit ? "บันทึกการแก้ไข" : "เพิ่มอุปกรณ์"}</button></div>
+          ${readOnly ? "" : `<div id="itas-secrets-host"${batch?.on ? " hidden" : ""}>${secretsSection({ fields: model.secretFields(type), asset, vaultStatus })}</div>`}
+          <div class="form-actions"><button type="button" class="btn secondary" id="itas-form-cancel">${edit ? "ปิด" : "ยกเลิก"}</button>${edit && !readOnly ? '<button type="button" class="btn secondary" id="itas-copy-asset">คัดลอกเป็นเครื่องใหม่</button>' : ""}${readOnly ? "" : `<button type="submit" class="btn is-primary">${edit ? "บันทึกการแก้ไข" : "เพิ่มอุปกรณ์"}</button>`}</div>
         </form>
         ${edit ? `<div class="itas-history" id="itas-history"><button type="button" class="btn secondary" id="itas-history-load">ดูประวัติการแก้ไขและการย้าย</button></div>` : ""}
       </section>`;
@@ -402,7 +406,8 @@
     return `<section class="card itas-host-history" aria-label="ประวัติการย้ายชิ้นส่วน"><h3>ประวัติการย้ายชิ้นส่วน</h3>${inner}</section>`;
   }
   // host = เครื่องที่โหลดมาใหม่ · parts = ชิ้นส่วนที่ผูกกับเครื่อง (ทั้งหมดที่ฐานข้อมูลส่งมา รวมที่ยกเลิกใช้งาน) · types = ทุกชนิด · moves = ดูด้านบน · partsNotice = ข้อความเตือนถ้ารายการถูกตัด
-  function hostBody({ host, type, parts, types, moves = null, partsNotice = "" }) {
+  // readOnly = ซ่อนปุ่ม "แก้ไขเครื่องนี้" (ผู้จัดการทั่วไป) · ชิ้นส่วนกดดูรายละเอียดได้ (ฟอร์มแบบดูอย่างเดียว)
+  function hostBody({ host, type, parts, types, moves = null, partsNotice = "", readOnly = false }) {
     const grouped = model.groupParts(parts, types);
     const counts = grouped.counts;
     const code = host.device_code || host.reg_no || "";
@@ -421,7 +426,7 @@
           ${statusPill(host.status)}
         </div>
         ${facts.length ? `<dl class="itas-facts">${facts.map((fact) => `<div><dt>${esc(fact.label)}</dt><dd class="itas-mono">${esc(fact.value)}</dd></div>`).join("")}</dl>` : ""}
-        <div class="itas-host-foot"><span class="itas-host-counts itas-mono">${esc(`${model.partsSummaryText(counts)}${retired}`)}</span><span class="itas-host-buttons"><button type="button" class="btn secondary" id="itas-host-print">พิมพ์</button><button type="button" class="btn" id="itas-host-edit">แก้ไขเครื่องนี้</button></span></div>
+        <div class="itas-host-foot"><span class="itas-host-counts itas-mono">${esc(`${model.partsSummaryText(counts)}${retired}`)}</span><span class="itas-host-buttons"><button type="button" class="btn secondary" id="itas-host-print">พิมพ์</button>${readOnly ? "" : '<button type="button" class="btn" id="itas-host-edit">แก้ไขเครื่องนี้</button>'}</span></div>
       </section>
       ${partsNotice ? `<p class="rf-callout is-warn">${esc(partsNotice)}</p>` : ""}
       ${groupsHtml}
@@ -464,7 +469,9 @@
 
   /* ---------- โครงหน้าหลัก ---------- */
   // ช่อง id ที่ module วาดทับเป็นส่วน ๆ: itas-vault-bar · itas-vault-panel · itas-types-host · itas-main · itas-form-area
-  function mainPage({ isTest = false, vault = {}, content = "" } = {}) {
+  // readOnly (ผู้จัดการทั่วไป): ไม่มีแถบ/แผงตู้เซฟและปุ่มล้างข้อมูลทดสอบเลย (ไม่แตะตู้เซฟ) · ค่าเริ่มต้น = หน้าเดิมทุกบรรทัด
+  function mainPage({ isTest = false, vault = {}, content = "", readOnly = false } = {}) {
+    if (readOnly) return page(`${head({ isTest, readOnly })}${content}`);
     return page(`${head({ isTest })}
       <div id="itas-vault-bar-host">${vaultBar(vault)}</div>
       <div id="itas-vault-panel"></div>

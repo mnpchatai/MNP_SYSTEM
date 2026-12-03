@@ -260,9 +260,9 @@ test("render without access goes home and calls nothing else; with access it loa
   assert.match(html, /data-itas-type="" aria-pressed="true"/, "ชิป ทั้งหมด ถูกเลือกตั้งต้น");
   assert.match(html, /data-itas-type="COMPUTER" aria-pressed="false"/);
   assert.doesNotMatch(html, /itas-purge/, "ไม่ใช่โหมดทดสอบ");
-  assert.equal(w.itas.version, "1.09");
+  assert.equal(w.itas.version, "1.10");
   assert.equal(w.itas.inDevelopment, true);
-  assert.equal(w.context.window.MNP_OFFICE_CARDS.IT_ASSET_REGISTER.version, "1.09");
+  assert.equal(w.context.window.MNP_OFFICE_CARDS.IT_ASSET_REGISTER.version, "1.10");
   // โหมดทดสอบ: มีปุ่มล้างข้อมูล + แท็ก ทดสอบ
   const test = await world({ isTest: true });
   await test.render();
@@ -1812,4 +1812,63 @@ test("form message: an error from the save is shown, scrolled into view and repe
   assert.equal(w.elements["itas-form-message"].scrolled, 1);
   assert.equal(w.elements["itas-form-message"].scrollOptions.block, "nearest");
   assert.deepEqual(w.calls.toasts.at(-1), { message: "เลขทะเบียนนี้มีอยู่แล้ว", type: "error" });
+});
+
+/* ---------- ผู้จัดการทั่วไป: ดูอย่างเดียว ---------- */
+const GM_ACCESS = () => ({ allowed: false, is_test: false, can_view: true, can_edit: false, read_only: true });
+test("read-only (general manager): the register opens, no vault is loaded, no write control is drawn, and a stale write click does nothing", async () => {
+  const w = await world({ ...HOSTWORLD({ rpcHandlers: { app_itas_my_access: GM_ACCESS } }) });
+  assert.equal(await w.itas.resolveAccess(), true, "ผู้จัดการทั่วไปเข้าได้");
+  assert.equal(w.itas.hasAccess(), true);
+  assert.equal(w.itas.isReadOnly(), true);
+  await w.render();
+  assert.deepEqual(w.calls.went, []);
+  assert.ok(!w.rpcNames().includes("app_itas_vault_get"), "ไม่แตะตู้เซฟ");
+  const html = w.html();
+  assert.match(html, /itas-readonly-tag/);
+  assert.match(html, /ดูอย่างเดียว/);
+  assert.match(html, /COM-001/, "เห็นรายการ");
+  assert.match(html, /id="itas-print"/);
+  assert.match(html, /id="itas-export"/);
+  for (const id of ["itas-add", "itas-batch-toggle", "itas-vault-bar-host", "itas-vault-setup", "itas-vault-unlock", "itas-purge"]) assert.doesNotMatch(html, new RegExp(`id="${id}"`), id);
+  // เปิดหน้าเครื่องคอม: ไม่มีปุ่มแก้ไข
+  await w.click(rowClick(ASSET_ID));
+  assert.doesNotMatch(w.html(), /id="itas-host-edit"/);
+  assert.match(w.html(), /CPU-001/, "เห็นชิ้นส่วน");
+  // กดปุ่มเขียนที่ค้าง = ไม่เปิดฟอร์ม ไม่เรียก RPC เขียน
+  await w.click(w.button("itas-add"));
+  await w.click(w.button("itas-host-edit"));
+  assert.equal(w.calls.rpc.filter((call) => /save_asset|vault_init|vault_rotate|purge/.test(call.name)).length, 0);
+  assert.doesNotMatch(w.html(), /id="itas-form"/);
+});
+
+test("read-only: a row of a part opens the form as a disabled read-only view with no save, copy or secrets area", async () => {
+  const w = await world({ ...HOSTWORLD({ rpcHandlers: { app_itas_my_access: GM_ACCESS } }) });
+  await w.render();
+  await w.click(rowClick(CPU_ID));
+  const html = w.html();
+  assert.match(html, /id="itas-form"/);
+  assert.match(html, /ดูรายละเอียด/);
+  assert.match(html, /disabled/);
+  assert.doesNotMatch(html, /id="itas-secrets-host"|itas-copy-asset|type="submit"/);
+  await w.submit({ id: "itas-form", elements: {}, querySelector: () => null, querySelectorAll: () => [] });
+  assert.equal(w.calls.rpc.filter((call) => call.name === "app_itas_save_asset").length, 0);
+});
+
+test("read-only: a database without the new keys behaves as before (allowed means editable), and an admin with can_edit keeps every control", async () => {
+  const old = await world({ allowed: true });
+  await old.render();
+  assert.equal(old.itas.isReadOnly(), false);
+  assert.match(old.html(), /id="itas-add"/);
+  assert.match(old.html(), /id="itas-vault-bar-host"|itas-vault-bar/);
+  assert.doesNotMatch(old.html(), /itas-readonly-tag/);
+  const admin = await world({ rpcHandlers: { app_itas_my_access: () => ({ allowed: true, is_test: false, can_view: true, can_edit: true, read_only: false }) } });
+  await admin.render();
+  assert.equal(admin.itas.isReadOnly(), false);
+  assert.match(admin.html(), /id="itas-add"/);
+  assert.doesNotMatch(admin.html(), /itas-readonly-tag/);
+  // เดิม allowed=false และไม่มี can_view = ไม่มีสิทธิ์ ไม่ใช่ดูอย่างเดียว
+  const denied = await world({ allowed: false });
+  assert.equal(await denied.itas.resolveAccess(), false);
+  assert.equal(denied.itas.isReadOnly(), false);
 });

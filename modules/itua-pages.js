@@ -23,10 +23,12 @@
 
   /* ---------- หัวหน้า / เปลือกหน้า ---------- */
   // backHref/backLabel: ค่าเริ่มต้นย้อนกลับไป ไอทีซัพพอร์ต (IT) · หน้าต่อคนย้อนไปรายการผู้ใช้
-  function head({ title = TITLE, isTest = false, backHref = "#/office?module=it-support", backLabel = "‹ ไอทีซัพพอร์ต (IT)" } = {}) {
+  // readOnly = ผู้จัดการทั่วไป (ดูอย่างเดียว) · ค่าเริ่มต้น false = หน้าเดิมทุกอย่างไม่เปลี่ยน
+  const readOnlyTag = (readOnly) => (readOnly ? '<span class="badge itua-readonly-tag" title="ดูข้อมูลได้อย่างเดียว แก้ไขไม่ได้">ดูอย่างเดียว</span>' : "");
+  function head({ title = TITLE, isTest = false, readOnly = false, backHref = "#/office?module=it-support", backLabel = "‹ ไอทีซัพพอร์ต (IT)" } = {}) {
     return `<a class="request-back-link" href="${esc(backHref)}">${esc(backLabel)}</a>
       <div class="page-heading request-module-header itua-head" data-module="${PALETTE}">
-        <div class="request-module-title"><span class="type-card-badge">${iconOf("shield")}</span><h1>${esc(title)}</h1>${testTag(isTest)}</div>
+        <div class="request-module-title"><span class="type-card-badge">${iconOf("shield")}</span><h1>${esc(title)}</h1>${testTag(isTest)}${readOnlyTag(readOnly)}</div>
       </div>`;
   }
   // เลขเวอร์ชันท้ายหน้า ชิดขวา (ไม่พิมพ์) · แถบ "กำลังพัฒนา" ผูกกับธง IN_DEVELOPMENT ใน itua-model.js (ข้อความอย่างเดียว ไม่ปิดกั้นการใช้งาน)
@@ -39,11 +41,12 @@
   const errorCard = (message, { retry = true } = {}) => `<section class="card"><div class="form-message error" role="alert">${esc(message)}</div>${retry ? '<button class="btn secondary" type="button" id="itua-retry">ลองอีกครั้ง</button>' : ""}</section>`;
   const purgeRow = () => '<div class="itua-purge-row no-print"><button class="btn danger small" type="button" id="itua-purge">ล้างข้อมูลทะเบียนสิทธิ์ผู้ใช้ทดสอบ</button></div>';
   // แท็บของโมดูล (ลิงก์เส้นทางจริง: ปุ่มย้อนกลับของเบราว์เซอร์ใช้ได้) · view = list | matrix | catalog
-  const tabs = (view) => `<nav class="itua-tabs no-print" aria-label="เมนูทะเบียนสิทธิ์ผู้ใช้">${model.TABS.map((tab) => `<a class="itua-tab${tab.view === view ? " is-current" : ""}" href="${esc(tab.url)}"${tab.view === view ? ' aria-current="page"' : ""}>${esc(tab.label)}</a>`).join("")}</nav>`;
+  // readOnly = ซ่อนแท็บ "ตั้งค่า" (แก้รายการโฟลเดอร์/โปรแกรม = เขียนข้อมูล)
+  const tabs = (view, readOnly = false) => `<nav class="itua-tabs no-print" aria-label="เมนูทะเบียนสิทธิ์ผู้ใช้">${model.TABS.filter((tab) => !(readOnly && tab.view === "catalog")).map((tab) => `<a class="itua-tab${tab.view === view ? " is-current" : ""}" href="${esc(tab.url)}"${tab.view === view ? ' aria-current="page"' : ""}>${esc(tab.label)}</a>`).join("")}</nav>`;
   // หน้าต่อคน (view = user) ไม่มีแท็บ: ลิงก์ย้อนกลับพากลับรายการผู้ใช้ · ช่องฟอร์ม (itua-form-area) อยู่นอกส่วนที่วาดซ้ำ ฟอร์มที่เปิดค้างจึงไม่ถูกลบตอนรีเฟรชเนื้อหา
-  const pageShell = ({ view, isTest = false, body }) => page(`${view === "user"
-    ? head({ isTest, backHref: model.listUrl(), backLabel: "‹ ทะเบียนสิทธิ์ผู้ใช้" })
-    : `${head({ isTest })}${tabs(view)}`}<div id="itua-form-area"></div><div id="itua-body-host">${body}</div>${isTest ? purgeRow() : ""}`);
+  const pageShell = ({ view, isTest = false, readOnly = false, body }) => page(`${view === "user"
+    ? head({ isTest, readOnly, backHref: model.listUrl(), backLabel: "‹ ทะเบียนสิทธิ์ผู้ใช้" })
+    : `${head({ isTest, readOnly })}${tabs(view, readOnly)}`}<div id="itua-form-area"></div><div id="itua-body-host">${body}</div>${isTest && !readOnly ? purgeRow() : ""}`);
 
   /* ---------- ตัวกรอง + ตารางผู้ใช้ ---------- */
   const option = (value, label, selected) => `<option value="${esc(value)}"${selected ? " selected" : ""}>${esc(label)}</option>`;
@@ -106,9 +109,9 @@
 
   /* ---------- เมทริกซ์ ผู้ใช้ × โฟลเดอร์ ---------- */
   // หัวคอลัมน์ค้างด้านบน คอลัมน์ผู้ใช้ค้างซ้าย เลื่อนแนวนอน/แนวตั้งในกรอบของตัวเอง · ช่อง = R / F / ว่าง · ดูอย่างเดียว (แก้ที่หน้าต่อคน)
-  function matrixTable({ rows, folders }) {
+  function matrixTable({ rows, folders, readOnly = false }) {
     if (!rows.length) return `<section class="card">${emptyBlock("ไม่พบผู้ใช้", "ลองเปลี่ยนคำค้นหาหรือตัวกรอง")}</section>`;
-    if (!folders.length) return `<section class="card">${emptyBlock("ยังไม่มีรายการโฟลเดอร์", 'เพิ่มโฟลเดอร์ได้ที่แท็บ "ตั้งค่า"')}${addFolderLink()}</section>`;
+    if (!folders.length) return `<section class="card">${readOnly ? emptyBlock("ยังไม่มีรายการโฟลเดอร์") : `${emptyBlock("ยังไม่มีรายการโฟลเดอร์", 'เพิ่มโฟลเดอร์ได้ที่แท็บ "ตั้งค่า"')}${addFolderLink()}`}</section>`;
     const heads = folders.map((folder) => `<th scope="col" class="itua-col" title="${esc([folder.name, folder.description].filter(Boolean).join(" — "))}"><span>${esc(folder.name || folder.code)}</span></th>`).join("");
     const body = rows.map((row) => `<tr class="${row.status === "resigned" ? "is-resigned" : ""}">
         <th scope="row" class="itua-sticky-col"><a href="${esc(model.userUrl(row.user_id))}"><span class="itua-mono">${esc(row.auth_id)}</span> <span class="itua-matrix-name">${esc(model.userName(row))}</span></a></th>
@@ -176,13 +179,14 @@
         : '<span class="badge itua-unlinked">ยังไม่ผูก</span> <span class="muted small">หน้า "สิทธิ์ของฉัน" ของพนักงานจะว่างจนกว่าจะผูก</span>';
     return `<div class="itua-fact-wide"><dt>บัญชีพนักงาน</dt><dd>${text} <button type="button" class="btn secondary small no-print" id="itua-link-employee">${link.state === "unlinked" ? "ผูกบัญชีพนักงาน" : "เปลี่ยนการผูก"}</button></dd></div>`;
   }
-  function userBody({ detail, historyHtml, employees = null }) {
+  // readOnly = ไม่มีปุ่มแก้ไข/เปลี่ยนสถานะ/ผูกบัญชี/แก้สิทธิ์/เพิ่ม-ปิดอีเมล และไม่ชวนให้ "กดแก้ไขสิทธิ์"
+  function userBody({ detail, historyHtml, employees = null, readOnly = false }) {
     const user = detail.user;
     const resigned = user.status !== "active";
     const remaining = model.holdingsOf(detail);
     const warn = resigned && model.hasHoldings(remaining)
-      ? `<p class="rf-callout is-warn" role="status">ผู้ใช้นี้ลาออกแล้วแต่ยังมีสิทธิ์เหลืออยู่: ${esc(model.holdingsText(remaining))} · ระบบไม่ถอดสิทธิ์ให้เอง กรุณากด "แก้ไขสิทธิ์" เพื่อถอนให้ครบ</p>`
-      : resigned ? '<p class="rf-callout" role="status">ผู้ใช้นี้ลาออกแล้ว · ถอนสิทธิ์ได้อย่างเดียว เพิ่มหรือเปลี่ยนสิทธิ์ไม่ได้</p>' : "";
+      ? `<p class="rf-callout is-warn" role="status">ผู้ใช้นี้ลาออกแล้วแต่ยังมีสิทธิ์เหลืออยู่: ${esc(model.holdingsText(remaining))}${readOnly ? "" : ' · ระบบไม่ถอดสิทธิ์ให้เอง กรุณากด "แก้ไขสิทธิ์" เพื่อถอนให้ครบ'}</p>`
+      : resigned ? `<p class="rf-callout" role="status">ผู้ใช้นี้ลาออกแล้ว${readOnly ? "" : " · ถอนสิทธิ์ได้อย่างเดียว เพิ่มหรือเปลี่ยนสิทธิ์ไม่ได้"}</p>` : "";
     return `<section class="itua-user-bar" aria-labelledby="itua-user-title">
         <div class="itua-user-id">
           <span class="itua-user-glyph">${iconOf("user")}</span>
@@ -193,14 +197,14 @@
           ${fact("ชื่อ (อังกฤษ)", user.name_en)}${fact("แผนก", user.department_code)}${fact("ฝ่าย", model.divisionLabel(user.division))}
           ${fact("เลขใบที่ให้สิทธิ์", user.granted_doc_no, { mono: true })}${fact("วันที่ให้สิทธิ์", user.granted_on ? model.formatDate(user.granted_on) : "")}
           ${fact("อัปเดตล่าสุด", `${model.formatDateTime(user.updated_at)}${user.updated_by_employee_no ? ` · ${user.updated_by_employee_no}` : ""}`)}
-          ${employeeFact(user, employees)}
+          ${readOnly ? "" : employeeFact(user, employees)}
           ${user.note ? `<div class="itua-fact-wide"><dt>หมายเหตุ</dt><dd>${esc(user.note)}</dd></div>` : ""}
         </dl>
-        <div class="itua-user-foot no-print"><button type="button" class="btn secondary" id="itua-edit-user">แก้ไขข้อมูลหลัก</button><button type="button" class="btn secondary" id="itua-change-status">${resigned ? "กลับมาใช้งาน" : "เปลี่ยนเป็นลาออก"}</button></div>
+        ${readOnly ? "" : `<div class="itua-user-foot no-print"><button type="button" class="btn secondary" id="itua-edit-user">แก้ไขข้อมูลหลัก</button><button type="button" class="btn secondary" id="itua-change-status">${resigned ? "กลับมาใช้งาน" : "เปลี่ยนเป็นลาออก"}</button></div>`}
       </section>
       ${warn}
-      ${foldersSection(detail, true)}
-      ${emailsSection(detail, true)}
+      ${foldersSection(detail, !readOnly)}
+      ${emailsSection(detail, !readOnly)}
       ${acknowledgementsSection(detail)}
       ${historyHtml ?? ""}`;
   }

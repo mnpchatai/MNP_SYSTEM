@@ -56,7 +56,7 @@ function makeForm(id, html) {
   return { id, elements, querySelector: () => null };
 }
 
-async function world({ allowed = true, accessStatus = "allowed", isTest = false, handlers = {}, confirm = true } = {}) {
+async function world({ allowed = true, accessStatus = "allowed", isTest = false, readOnly = undefined, handlers = {}, confirm = true } = {}) {
   const calls = { rpc: [], toasts: [], confirms: [], went: [], busy: [], renderRoutes: 0, notFound: 0, prints: [], downloads: [], assigned: [] };
   const hosts = {};
   const elements = {};
@@ -128,7 +128,7 @@ async function world({ allowed = true, accessStatus = "allowed", isTest = false,
     setButtonBusy() {},
   });
   // ตัวแทนของทะเบียนอุปกรณ์ IT: โมดูลนี้ใช้ผลสิทธิ์ของมัน (app_itas_my_access) ไม่เรียก RPC ของ itas เอง
-  context.window.MNP_ITAS = { resolveAccess: async () => allowed, hasAccess: () => allowed, accessStatus: () => accessStatus };
+  context.window.MNP_ITAS = { resolveAccess: async () => allowed, hasAccess: () => allowed, accessStatus: () => accessStatus, ...(readOnly === undefined ? {} : { isReadOnly: () => readOnly }) };
   for (const file of ["itua-model.js", "itua-pages.js", "module-itua.js"]) vm.runInContext(read(`modules/${file}`), context);
   const itua = context.window.MNP_ITUA;
   const open = async (query = "module=access") => {
@@ -184,9 +184,9 @@ test("an unknown route is not found; the module announces its card and its API i
   await app.open("module=access&view=nope");
   assert.equal(app.calls.notFound, 1);
   assert.deepEqual(app.calls.rpc, []);
-  assert.deepEqual({ ...app.context.window.MNP_OFFICE_CARDS.IT_USER_ACCESS }, { version: "1.04", inDevelopment: true });
+  assert.deepEqual({ ...app.context.window.MNP_OFFICE_CARDS.IT_USER_ACCESS }, { version: "1.05", inDevelopment: true });
   assert.equal(Object.isFrozen(app.itua), true);
-  assert.equal(app.itua.version, "1.04");
+  assert.equal(app.itua.version, "1.05");
   assert.equal(app.itua.inDevelopment, true);
 });
 
@@ -296,6 +296,47 @@ test("a person's page loads the user and the catalog, shows history with folder 
   const missing = await world();
   await missing.open(`module=access&user=${OTHER_ID}`);
   assert.match(missing.html(), /ไม่พบผู้ใช้นี้/);
+});
+
+/* ---------- ผู้จัดการทั่วไป: ดูอย่างเดียว ---------- */
+test("read-only (general manager): every page opens with a badge but no write control, no employee list is requested, and settings redirects to the list", async () => {
+  const app = await world({ readOnly: true });
+  await app.open();
+  assert.match(app.html(), /itua-readonly-tag/);
+  assert.match(app.html(), /ดูอย่างเดียว/);
+  assert.doesNotMatch(app.html(), /id="itua-add"/);
+  assert.doesNotMatch(app.html(), /href="[^"]*view=catalog"/, "no settings tab");
+  assert.match(app.html(), /id="itua-print"/, "print stays");
+  assert.match(app.html(), /id="itua-export"/, "export stays");
+  assert.equal(app.rpcCalls("app_itua_employee_options").length, 0, "the admin-only employee list is not requested");
+  await app.open("module=access&view=matrix");
+  assert.doesNotMatch(app.html(), /href="[^"]*view=catalog"/);
+  await app.open(`module=access&user=${USER_ID}`);
+  assert.match(app.html(), /somchai.k/);
+  assert.match(app.html(), /เพิ่มสิทธิ์โฟลเดอร์ บัญชี ระดับ R/, "history is shown");
+  for (const id of ["itua-edit-user", "itua-change-status", "itua-link-employee", "itua-edit-grants", "itua-add-email"]) assert.doesNotMatch(app.html(), new RegExp(`id="${id}"`), id);
+  assert.doesNotMatch(app.html(), /data-itua-close-email/);
+  assert.equal(app.rpcCalls("app_itua_employee_options").length, 0);
+  // กดปุ่มเขียนที่ค้างอยู่ก็ไม่เปิดฟอร์ม
+  await app.click("itua-edit-user");
+  await app.click("itua-add-email");
+  assert.equal(app.byId("itua-form-area").innerHTML, "");
+  await app.open("module=access&view=catalog");
+  assert.ok(app.calls.assigned.some((value) => !/view=catalog/.test(value)), "settings redirects to the user list");
+  assert.equal(app.rpcCalls("app_itua_save_user").length + app.rpcCalls("app_itua_set_grants").length, 0);
+});
+test("read-only in test mode shows no purge button; without the new key the page is the same as before (editable)", async () => {
+  const gmTest = await world({ readOnly: true, isTest: true });
+  await gmTest.open();
+  assert.doesNotMatch(gmTest.html(), /id="itua-purge"/);
+  const old = await world(); // ไม่มี isReadOnly (ฐานข้อมูล/โมดูลทะเบียนอุปกรณ์เก่า) = แก้ได้เหมือนเดิม
+  await old.open();
+  assert.match(old.html(), /id="itua-add"/);
+  assert.match(old.html(), /view=catalog/);
+  assert.doesNotMatch(old.html(), /itua-readonly-tag/);
+  const admin = await world({ readOnly: false });
+  await admin.open(`module=access&user=${USER_ID}`);
+  assert.match(admin.html(), /id="itua-edit-grants"/);
 });
 
 /* ---------- แก้ไขข้อมูลหลัก ---------- */

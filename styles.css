@@ -4162,6 +4162,8 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 /* ---------- ทะเบียนอุปกรณ์ IT (itas) · modules/itas-pages.js ---------- */
 .badge.itas-test-tag { color: var(--warning-ink); background: var(--warning-soft); border: 1px solid var(--warning); }
 .itas-head .itas-test-tag { margin-left: 10px; align-self: center; }
+.badge.itas-readonly-tag { color: var(--muted, #6b7280); background: transparent; border: 1px solid currentColor; }
+.itas-head .itas-readonly-tag { margin-left: 10px; align-self: center; }
 .itas-dev-notice { margin: 0 0 14px; font-weight: 600; }
 .itas-version { margin: 24px 0 0; text-align: right; font-size: 12px; color: var(--muted, #6b7280); }
 .itas-purge-row { margin-top: 18px; display: flex; justify-content: flex-end; }
@@ -4424,6 +4426,8 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .itua-page { --itua-mono-font: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "Anuphan", monospace; }
 .badge.itua-test-tag { color: var(--warning-ink); background: var(--warning-soft); border: 1px solid var(--warning); }
 .itua-head .itua-test-tag { margin-left: 10px; align-self: center; }
+.badge.itua-readonly-tag { color: var(--muted, #6b7280); background: transparent; border: 1px solid currentColor; }
+.itua-head .itua-readonly-tag { margin-left: 10px; align-self: center; }
 .itua-dev-notice { margin: 0 0 14px; font-weight: 600; }
 .itua-version { margin: 24px 0 0; text-align: right; font-size: 12px; color: var(--muted, #6b7280); }
 .itua-purge-row { margin-top: 18px; display: flex; justify-content: flex-end; }

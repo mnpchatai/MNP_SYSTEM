@@ -9,6 +9,7 @@ migration: `supabase/migrations/20270105010000_itua_user_access_register.sql` ·
 ## สิทธิ์
 **เฉพาะผู้อยู่ใน `public.itas_admins`** (allowlist ของทะเบียนอุปกรณ์ IT ใช้ร่วมกัน: `IT3462` โหมดจริง + persona `SBX-IT-ADMIN` โหมดทดสอบ) · ไม่อ่าน `itwo_staff` · it_admin ของใบสั่งงาน IT ที่ไม่อยู่ใน allowlist / ผู้อนุมัติขั้น IT / ผู้จัดการ / พนักงาน / admin ของระบบ เรียกทุก RPC ไม่ได้ (`42501` "เฉพาะผู้ดูแลงาน IT เท่านั้นที่ใช้ทะเบียนสิทธิ์ผู้ใช้ได้") · anon เรียกไม่ได้ · บัญชี lab-only เรียกไม่ได้
 หน้าเว็บตัดสินว่าจะแสดงการ์ดหรือไม่ด้วย `app_itas_my_access()` ตัวเดิมของทะเบียนอุปกรณ์ (allowlist เดียวกัน) — ไม่มี `app_itua_my_access`
+ผู้จัดการทั่วไปเข้ามาดูอย่างเดียวได้ (RPC อ่าน 4 ตัว `list_users`/`get_user`/`matrix`/`list_catalog` ใช้ `private.itua_require_reader`) · RPC เขียนทั้งหมดและ `app_itua_employee_options` ยังเป็น `itas_admins` เท่านั้น · รายละเอียดในหัว migration `20270202010000_office_gm_register_readonly.sql`
 
 ## โหมดทดสอบ (Admin Sandbox)
 ทุกตารางมี `is_test` + trigger `private.sandbox_row_scope` (แบบเดียวกับ `itas_*`) · persona เห็น/แก้เฉพาะแถวทดสอบ แตะของจริงไม่ได้ (id ที่เป็นของจริงตอบ "ไม่พบผู้ใช้นี้")

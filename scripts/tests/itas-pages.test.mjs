@@ -34,7 +34,7 @@ test("head: one h1, back link to IT SUPPORT, test tag only in test mode, dev not
   assert.doesNotMatch(html, /itas-test-tag/);
   assert.match(pages.head({ isTest: true }), /<span class="badge itas-test-tag"[^>]*>ทดสอบ<\/span>/);
   assert.match(html, /กำลังพัฒนาและทดสอบ ยังไม่เปิดใช้งานจริง/);
-  assert.match(html, /<p class="itas-version no-print"[^>]*>V1.09<\/p>/);
+  assert.match(html, /<p class="itas-version no-print"[^>]*>V1.10<\/p>/);
 });
 
 test("vault bar: shows state for every status with the right buttons; test vault is labelled", () => {
@@ -546,4 +546,16 @@ test("print host sheet: machine head, facts, two tables; escaped; no secret fiel
   assert.equal(count(html, /<thead>/g), 2);
   assert.doesNotMatch(html, /<img/);
   assert.doesNotMatch(html, new RegExp(`${CIPHER}|LIC-SECRET|License`));
+});
+
+/* ---------- ผู้จัดการทั่วไป: ดูอย่างเดียว (readOnly เป็นตัวเลือก ค่าเริ่มต้นหน้าเดิมไม่เปลี่ยน) ---------- */
+test("readOnly: the form is a disabled view with no save/copy/secrets, and the default form is unchanged", () => {
+  const values = model.emptyFormValues(TYPE);
+  const ro = pages.assetForm({ mode: "edit", type: TYPE, values, vaultStatus: "locked", readOnly: true });
+  assert.match(ro, /ดูรายละเอียด/);
+  assert.match(ro, /disabled/);
+  assert.doesNotMatch(ro, /itas-secrets-host|itas-copy-asset|type="submit"/);
+  const normal = pages.assetForm({ mode: "edit", type: TYPE, values, vaultStatus: "locked" });
+  assert.match(normal, /itas-secrets-host/);
+  assert.match(normal, /type="submit"/);
 });
