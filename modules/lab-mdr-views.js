@@ -376,11 +376,15 @@
     const swellNote = noSwell ? `<p class="lab-mdr-cond-all lab-mdr-swell-note">t90 “–” = ${esc(NO_SWELL_NOTE)} (ไม่นับใน AVG/SD กราฟ และช่วงปกติ)</p>` : "";
     return `${all}${swellNote}<table class="lab-table lab-mdr-table"><caption class="sr-only">ผล${esc(part.label)}รายครั้ง แบ่งตามวันและเงื่อนไขการทดสอบ พร้อมค่าเฉลี่ย (AVG) และส่วนเบี่ยงเบนมาตรฐาน (SD) ของแต่ละกลุ่ม</caption><thead>${head}</thead>${body}</table>`;
   }
-  // คอลัมน์แรกของตาราง = ป้ายล็อตของครั้งนั้น (บรรทัดบน ล็อต · บรรทัดล่าง ชิ้นที่ หรือ ID ของเครื่อง) · ยังไม่ระบุล็อต = "ID …" กับป้ายเล็กใต้ (เฉพาะตาราง ครั้งละหนึ่งแถว)
+  // คอลัมน์แรกของตาราง = ป้ายล็อตของครั้งนั้น (บรรทัดบน ล็อต · บรรทัดล่าง ชิ้นที่ หรือ ID ของเครื่อง) · ยังไม่มีล็อต = "ID …" กับป้ายเล็กใต้ (เฉพาะตาราง ครั้งละหนึ่งแถว)
+  // ป้ายบอกเหตุผล ไม่ใช่แค่สถานะ: ล็อตมาจากไฟล์รายงานทดสอบเท่านั้น ครั้งที่ไม่มีล็อต = ยังไม่มีไฟล์รายงานที่มีแถวของครั้งนั้น (เจ้าของงาน 2026-12-03)
   // ID ในรายงานต่างจาก ID ของไฟล์เครื่อง = เครื่องหมาย ≠ (title/aria-label บอกทั้งสอง ID)
+  const NO_LOT = "ยังไม่มีไฟล์รายงาน";
+  // title ไม่ฟันธงว่ายังไม่ได้อัปโหลด: แถวอาจอยู่ในไฟล์ที่อัปโหลดแล้วแต่ตั้งล็อตไม่ได้ (หลายครั้งตรงกัน ชื่อไม่ตรง ส่งไม่สำเร็จ) เหตุผลรายแถวอยู่ในสรุปหลังอัปโหลด
+  const NO_LOT_NOTE = "ยังไม่รู้วันผลิต: ไม่พบแถวในไฟล์รายงานทดสอบ (MDR test report) ที่ตรงกับครั้งนี้ (ชื่อ วันที่ทดสอบ เวลา) ถ้าอัปโหลดไฟล์แล้ว ดูเหตุผลในสรุปหลังอัปโหลด";
   function lotCell(test) {
     const label = model.lotLabel(test);
-    const sub = label.kind === "none" ? `<small class="lab-mdr-nolot">ยังไม่ระบุล็อต</small>` : `<small class="lab-mdr-lotsub">${esc(label.sub)}</small>`;
+    const sub = label.kind === "none" ? `<small class="lab-mdr-nolot" title="${esc(NO_LOT_NOTE)}">${NO_LOT}</small>` : `<small class="lab-mdr-lotsub">${esc(label.sub)}</small>`;
     const note = idDiffersNote(test);
     const differs = model.idDiffers(test) ? `<span class="lab-mdr-iddiff" role="img" title="${esc(note)}" aria-label="${esc(note)}">≠</span>` : "";
     return `<th scope="row" class="sticky lab-mdr-lotcell"><span class="lab-mdr-lotline"><span class="lab-mdr-lotmain" title="${esc(label.text)}">${esc(label.main)}</span>${differs}</span>${sub}</th>`;
