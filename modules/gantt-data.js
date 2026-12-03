@@ -245,8 +245,9 @@
       let signature = "";
       try { signature = alertsKey(state); } catch { return Promise.resolve({ ok: false, sent: false }); }
       const at = now();
-      if (signature === sync.signature && at - sync.at < SYNC_REPEAT_MS) return Promise.resolve({ ok: true, sent: false });
-      if (sync.busy && signature === sync.sending) return Promise.resolve({ ok: true, sent: false });
+      // ชุดล่าสุดเท่ากับที่ส่งแล้ว / กำลังส่ง = ทิ้งชุดที่รอ (A → B → A ภายในช่วงรอ ต้องไม่ส่ง B ที่เก่าแล้ว)
+      if (signature === sync.signature && at - sync.at < SYNC_REPEAT_MS) { sync.pending = null; return Promise.resolve({ ok: true, sent: false }); }
+      if (sync.busy && signature === sync.sending) { sync.pending = null; return Promise.resolve({ ok: true, sent: false }); }
       if (sync.busy || (sync.at && at - sync.at < SYNC_GAP_MS)) {
         sync.pending = state;
         if (!sync.timer && typeof setTimeout === "function") {

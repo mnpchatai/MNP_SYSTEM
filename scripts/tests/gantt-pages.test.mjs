@@ -1768,3 +1768,35 @@ test("alertSyncState: nothing is sent before the company holidays have loaded", 
   assert.equal(loader.loaded(), false);
   return loader.load({ from: () => ({ select: async () => ({ data: [], error: null }) }) }).then(() => assert.equal(loader.loaded(), true, "an empty holiday table still counts as loaded"));
 });
+
+test("gantt-data: A → B → A within the wait sends nothing stale (the waiting B is dropped when A is already sent)", async () => {
+  const realSet = globalThis.setTimeout;
+  const timers = [];
+  let clock = NOW;
+  globalThis.setTimeout = (fn, ms) => { const timer = { fn, at: clock + ms, unref() {} }; timers.push(timer); return timer; };
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  try {
+    const sent = [];
+    const data = D.createGanttData({ rpc: async (name, args) => { sent.push(args.p_state.late.length); return { data: { notified: 0, resolved: 0, alerts: [] }, error: null }; }, owner: () => "u1", now: () => clock });
+    const A = { late: [], shortage: null, overload: [] };
+    const B = { late: [{ order: "X", daysLate: 2, depts: ["GR"] }], shortage: null, overload: [] };
+    await data.syncAlerts(A);
+    clock += 3000;
+    assert.equal((await data.syncAlerts(B)).deferred, true);
+    clock += 3000;
+    assert.deepEqual(await data.syncAlerts(A), { ok: true, sent: false });
+    const timer = timers.shift();
+    clock = Math.max(clock, timer.at);
+    timer.fn();
+    await tick();
+    await tick();
+    assert.deepEqual(sent, [0], "only A was sent; the stale B never reached the database");
+  } finally {
+    globalThis.setTimeout = realSet;
+  }
+});
+
+test("pilot harness: the page's sb can read tables, so company holidays load and the plan page sends its alert state", () => {
+  const source = fs.readFileSync(new URL("../pilot-harness.mjs", import.meta.url), "utf8");
+  assert.match(source, /const sb = \{ rpc: \(name, args\) => window\.supabase\.createClient\(\)\.rpc\(name, args\), from: \(table\) => window\.supabase\.createClient\(\)\.from\(table\) \};/);
+});

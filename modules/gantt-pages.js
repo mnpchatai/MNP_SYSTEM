@@ -1226,6 +1226,8 @@
     } catch { /* ออกจากหน้าแล้ว */ }
   }
   // วันหยุด: โหลดครั้งเดียว (ตัวโหลดจำไว้) · วาดใหม่เมื่อโหลดแล้วได้วันหยุดที่ต่างจากที่ใช้ตอนวาด
+  const HOLIDAY_RETRY_MS = 60000;
+  let holidayRetry = null;
   function holidaysNow(routeKey) {
     const W = root.MNP_WORKING_TIME;
     if (!W?.holidays) return new Set();
@@ -1235,7 +1237,16 @@
     if (typeof W.loadHolidays === "function") {
       const client = typeof sb !== "undefined" ? sb : null;
       // วาดใหม่เมื่อชุดวันหยุดเปลี่ยน หรือเพิ่งโหลดเสร็จครั้งแรก (ตารางว่างก็ต้องวาดใหม่ให้ส่งสถานะแจ้งเตือนได้)
-      Promise.resolve(W.loadHolidays(client)).then((set) => { if ((set?.size ?? 0) !== usedSize || (!wasLoaded && holidaysReadyNow())) repaintIfStill(routeKey); }, () => {});
+      // โหลดไม่สำเร็จ = ลองใหม่หนึ่งครั้งหลัง HOLIDAY_RETRY_MS แล้ววาดใหม่ถ้าสำเร็จ (ไม่เช่นนั้นหน้าที่ไม่มีใครแตะจะไม่ส่งสถานะแจ้งเตือนเลย)
+      Promise.resolve(W.loadHolidays(client)).then((set) => {
+        if ((set?.size ?? 0) !== usedSize || (!wasLoaded && holidaysReadyNow())) repaintIfStill(routeKey);
+        else if (!holidaysReadyNow() && !holidayRetry && typeof setTimeout === "function") {
+          holidayRetry = setTimeout(() => {
+            holidayRetry = null;
+            Promise.resolve(W.loadHolidays(client)).then(() => { if (holidaysReadyNow()) repaintIfStill(routeKey); }, () => {});
+          }, HOLIDAY_RETRY_MS);
+        }
+      }, () => {});
     }
     return used;
   }
