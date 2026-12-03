@@ -7,12 +7,12 @@
 --   (ผู้จัดการทั่วไปในโหมดทดสอบไม่มีสิทธิ์ ตามกติกา office_has_role ที่ไม่นับบัญชี is_test)
 --
 -- ของใหม่
---   ตาราง: ไม่มี · คอลัมน์ใหม่ (nullable, CHECK >= 0, numeric(12,2)):
---     itrp_repair_reports.service_cost  = ค่าซ่อมภายนอก/ค่าบริการ (บาท) ที่ IT กรอกตอนส่งงาน
+--   ตารางใหม่ 1: itrp_report_cost_revisions (รอยแก้ค่าบริการหลังส่งงาน เพิ่มได้อย่างเดียว) · คอลัมน์ใหม่ (nullable, CHECK >= 0, numeric(12,2)):
+--     itrp_repair_reports.service_cost  = ค่าซ่อมภายนอก/ค่าบริการ (บาท) ที่ IT กรอกตอนส่งงาน (ค่าตอนส่งงาน ไม่แก้ที่แถวนี้ · แก้ภายหลังผ่าน app_itrp_set_service_cost ลงตารางรอยแก้ ค่าปัจจุบัน = รอยแก้ล่าสุด)
 --     itrp_history_entries.cost         = ค่าใช้จ่าย (บาท) ของประวัติที่ลงเอง/นำเข้า (แก้ย้อนหลังได้ผ่าน app_itrp_history_update ที่เก็บรอยแก้)
---   RPC ใหม่ (public): app_itwo_dashboard(date, date, text) · app_itrp_dashboard(date, date, text, text)
+--   RPC ใหม่ (public): app_itwo_dashboard(date, date, text) · app_itrp_dashboard(date, date, text, text) · app_itrp_set_service_cost(uuid, numeric, text)
 --   helper (private): office_is_dashboard_viewer, office_dashboard_check_range, office_dashboard_buckets,
---     itrp_money_error, itrp_request_cost, itrp_dash_repairs, itrp_dash_costs
+--     itrp_money_error, itrp_report_service_cost (ค่าบริการปัจจุบัน ที่เดียว), itrp_request_cost, itrp_dash_repairs, itrp_dash_costs
 --
 -- ฟังก์ชันที่ replace (md5 บน prod ก่อนแก้ ดึง 03/12/2026 · "def" = md5(pg_get_functiondef) / "src" = md5(prosrc) · ต้องเทียบซ้ำก่อน apply):
 --   private.itrp_history_entries_guard()       def 694faa26cd8fa56ec20e1f45527c4785  src 0d0997bf94817435a5e6e2bae61535c3   (ต้นทาง 20261218010000) เพิ่ม cost ในรายการที่นับเป็น "แก้เนื้อหา" (เก็บรอยแก้ revisions)
@@ -39,7 +39,10 @@
 --     + cost ของประวัติเดิม · กรองอุปกรณ์ = ตามแท็บประวัติการซ่อม (private.itrp_history_rows: เครื่องของบันทึกรอบล่าสุด ไม่มีใช้ asset_code) ·
 --     ค่าใช้จ่ายของงานที่ซ่อมหลายเครื่องแบ่งเท่ากันต่อเครื่อง (ยอดรวมทุกเครื่อง = ต้นทุนของงาน ไม่นับซ้ำ)
 --
--- ไม่แตะ: ตาราง/ trigger อื่น, sandbox_unguarded_tables (ไม่มีตารางใหม่), ฟังก์ชันของเพื่อน, storage · ACL: ฟังก์ชัน public ใหม่/สร้างใหม่ anon เรียกไม่ได้ authenticated เรียกได้ · private ผู้ใช้เรียกไม่ได้
+-- แตะเพิ่ม (ของ itrp เอง): private.sandbox_unguarded_tables() ต่อชื่อ itrp_report_cost_revisions (แทรกในนิยามที่ใช้อยู่แบบเดียวกับ 20270130010000) · public.app_sandbox_purge_itrp() ลบตารางใหม่ก่อน itrp_repair_reports
+--   public.app_sandbox_purge_itrp()            def 2ed6ac0cc15de90317c6e4198ceeac5f  src d82e82a1cb10f1e9a7f09e3d50be6e1f   (20270120010000)
+--   private.sandbox_unguarded_tables()         def 8785c99a8925c16e58cbe53fbcf504a1  src 6053ad4d5c03a9743049ace24cb8136d   (120 ชื่อ)
+-- ไม่แตะ: ตาราง/ trigger อื่น, ฟังก์ชันของเพื่อน, storage · ACL: ฟังก์ชัน public ใหม่/สร้างใหม่ anon เรียกไม่ได้ authenticated เรียกได้ · private ผู้ใช้เรียกไม่ได้
 --
 -- ลำดับ deploy: migration นี้ apply ก่อนหรือหลังหน้าเว็บก็ได้ (หน้าเว็บเดิมไม่ส่งพารามิเตอร์ใหม่ → ใช้ default) · หน้าเว็บส่วนแดชบอร์ดต้องมี fallback ถ้า RPC ยังไม่มี
 -- ก่อน apply ที่ production: เช็ก migration ใหม่บน prod (ต้องไม่ใหม่กว่า 20270203010000 ของ office_gm_register_readonly ในไฟล์ / ชื่อชน) และ md5 ของฟังก์ชันข้างบนตรงกับค่าฐาน
@@ -57,6 +60,12 @@ begin
      or to_regclass('public.itrp_history_entries') is null or to_regclass('public.itrp_repair_parts') is null
      or to_regclass('public.itrp_request_devices') is null or to_regclass('public.itas_assets') is null then
     raise exception 'ต้อง apply migration ของ itwo/itrp/itas ก่อน';
+  end if;
+  if to_regclass('public.itrp_report_cost_revisions') is not null then
+    raise exception 'มีตาราง itrp_report_cost_revisions อยู่แล้ว (migration นี้เคย apply หรือมีงานอื่นสร้างชื่อชน)';
+  end if;
+  if not ('itrp_request_devices' = any (private.sandbox_unguarded_tables())) or to_regprocedure('public.app_sandbox_purge_itrp()') is null then
+    raise exception 'private.sandbox_unguarded_tables() / app_sandbox_purge_itrp() ไม่ใช่ฉบับที่คาดไว้ (ต้อง apply 20270108010000 ขึ้นไปก่อน)';
   end if;
   if to_regprocedure('private.office_has_role(uuid, text)') is null then
     raise exception 'ต้อง apply 20270203010000_office_gm_register_readonly.sql ก่อน (ตัวช่วย private.office_has_role)';
@@ -83,6 +92,43 @@ alter table public.itrp_history_entries
 comment on column public.itrp_history_entries.cost is
   'ค่าใช้จ่ายของการซ่อมครั้งนี้ (บาท) · ว่าง = ไม่ทราบ/ไม่มี · แก้ได้พร้อมรอยแก้ใน itrp_history_entry_revisions';
 
+
+
+-- 1.1 รอยแก้ค่าบริการหลังส่งงาน (ISO: เพิ่มได้อย่างเดียว ไม่เปิด UPDATE ที่ itrp_repair_reports) ------------------
+-- 1 แถว = การแก้ค่าบริการของรายงานส่งงาน 1 ครั้ง · old_cost/new_cost เก็บทั้งค่าก่อนและหลัง (null = ว่าง/ล้างค่า) · เหตุผลบังคับ
+-- ค่าปัจจุบันของรายงาน = new_cost ของรอยแก้ล่าสุด (id มากสุด) ถ้ามี ไม่งั้น itrp_repair_reports.service_cost (ดู private.itrp_report_service_cost)
+-- แถวแรกของรายงานมี old_cost = ค่าตอนส่งงานเสมอ จึงเห็นประวัติครบตั้งแต่ค่าเริ่มต้น · เขียนผ่าน app_itrp_set_service_cost เท่านั้น
+create table public.itrp_report_cost_revisions (
+  id bigint generated always as identity primary key,
+  is_test boolean not null default false,
+  report_id uuid not null references public.itrp_repair_reports(id),
+  request_id uuid not null references public.itrp_requests(id),
+  old_cost numeric(12, 2) check (old_cost is null or old_cost >= 0),
+  new_cost numeric(12, 2) check (new_cost is null or new_cost >= 0),
+  reason text not null check (btrim(reason) <> '' and char_length(reason) <= 500 and reason !~ '[[:cntrl:]]'),
+  created_by uuid not null references public.employees(id),
+  created_at timestamptz not null default now(),
+  constraint itrp_report_cost_revisions_changed_ck check (old_cost is distinct from new_cost)
+);
+create index itrp_report_cost_revisions_report_idx on public.itrp_report_cost_revisions (report_id, id desc);
+create index itrp_report_cost_revisions_request_idx on public.itrp_report_cost_revisions (request_id);
+create index itrp_report_cost_revisions_created_by_idx on public.itrp_report_cost_revisions (created_by);
+comment on table public.itrp_report_cost_revisions is
+  'รอยแก้ค่าซ่อมภายนอก/ค่าบริการของรายงานส่งงาน (ใบแจ้งซ่อม) · เพิ่มได้อย่างเดียว (trigger) · เขียนผ่าน app_itrp_set_service_cost เท่านั้น · ค่าปัจจุบัน = รอยแก้ล่าสุด';
+
+-- ปิดการเข้าถึงตรง (RLS เปิด ไม่มี grant ให้ใครรวม service_role) เหมือนตาราง itrp อื่น + บัญชี lab-only มองไม่เห็น
+revoke all on public.itrp_report_cost_revisions from public, anon, authenticated, service_role;
+revoke all on sequence public.itrp_report_cost_revisions_id_seq from public, anon, authenticated, service_role;
+alter table public.itrp_report_cost_revisions enable row level security;
+create policy itrp_report_cost_revisions_no_direct_access on public.itrp_report_cost_revisions for all to authenticated using (false) with check (false);
+select private.lab_only_guard_table('public.itrp_report_cost_revisions');
+-- โหมดทดสอบ + เพิ่มได้อย่างเดียว: ชื่อ trigger ใช้แบบเดียวกับ itrp_report_devices (กัน UPDATE/DELETE ยกเว้นล้างแถวทดสอบ และกัน TRUNCATE)
+create trigger itrp_report_cost_revisions_sandbox_scope before insert or update or delete on public.itrp_report_cost_revisions
+  for each row execute function private.sandbox_row_scope();
+create trigger itrp_report_cost_revisions_append_only before update or delete on public.itrp_report_cost_revisions
+  for each row execute function private.itrp_append_only_guard();
+create trigger itrp_report_cost_revisions_no_truncate before truncate on public.itrp_report_cost_revisions
+  for each statement execute function private.itrp_append_only_guard();
 
 -- 2. ตัวช่วยกลาง (private · ไม่ผูกชื่อโมดูล โมดูลสำนักงานอื่นเรียกใช้ได้) ----------------------------
 -- ใครดูแดชบอร์ดสรุปได้: ทีม IT (มีแถวใน itwo_staff ธงใดก็ได้) หรือผู้จัดการทั่วไป · ไม่รวม admin ทั่วไป (private.office_is_system_admin)
@@ -164,6 +210,25 @@ as $$
 $$;
 revoke all on function private.itrp_money_error(numeric, text) from public, anon, authenticated;
 
+-- ค่าซ่อมภายนอก/ค่าบริการ "ปัจจุบัน" ของรายงานส่งงาน (ที่เดียวที่ตัดสินค่า · ใช้ทุกจุด: get_detail, device_history, แดชบอร์ด)
+--   = new_cost ของรอยแก้ล่าสุดใน itrp_report_cost_revisions (รอยแก้ที่ล้างค่า new_cost = null → ค่าว่าง) ถ้าไม่เคยแก้ = itrp_repair_reports.service_cost
+-- วิธีใช้: private.itrp_report_service_cost(<itrp_repair_reports.id>) → numeric (null = ไม่มีค่าบริการ นับเป็น 0)
+create or replace function private.itrp_report_service_cost(p_report_id uuid)
+returns numeric
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select case when rv.id is not null then rv.new_cost else r.service_cost end
+  from public.itrp_repair_reports r
+  left join lateral (
+    select v.id, v.new_cost from public.itrp_report_cost_revisions v where v.report_id = r.id order by v.id desc limit 1
+  ) rv on true
+  where r.id = p_report_id
+$$;
+revoke all on function private.itrp_report_service_cost(uuid) from public, anon, authenticated;
+
 -- ต้นทุนรวมของใบแจ้งซ่อม = ทุกบันทึกการซ่อม (ทุกรอบที่ส่งงาน): อะไหล่ (quantity × price ต่อหน่วย, ว่าง = 0) ปัดสองตำแหน่งต่อรอบ + ค่าซ่อมภายนอก/บริการ
 create or replace function private.itrp_request_cost(p_request_id uuid)
 returns numeric
@@ -172,7 +237,7 @@ stable
 security definer
 set search_path = ''
 as $$
-  select coalesce(sum(round(coalesce(pp.s, 0), 2) + coalesce(r.service_cost, 0)), 0)
+  select coalesce(sum(round(coalesce(pp.s, 0), 2) + coalesce(private.itrp_report_service_cost(r.id), 0)), 0)
   from public.itrp_repair_reports r
   left join lateral (
     select sum(pt.quantity * coalesce(pt.price, 0)) as s from public.itrp_repair_parts pt where pt.report_id = r.id
@@ -224,7 +289,7 @@ security definer
 set search_path = ''
 as $$
   select 'r:' || r.request_id::text, (ev.created_at at time zone 'Asia/Bangkok')::date,
-         round(coalesce(pp.s, 0), 2), coalesce(r.service_cost, 0), 0::numeric
+         round(coalesce(pp.s, 0), 2), coalesce(private.itrp_report_service_cost(r.id), 0), 0::numeric
   from public.itrp_repair_reports r
   join public.itrp_events ev on ev.id = r.completed_event_id
   join public.itrp_requests rq on rq.id = r.request_id and rq.status not in ('cancelled', 'rejected')
@@ -323,7 +388,7 @@ AS $$
     'repair_vendor', r.repair_vendor,
     'repair_action', r.repair_action,
     'pr_po_no', r.pr_po_no,
-    'service_cost', r.service_cost,
+    'service_cost', private.itrp_report_service_cost(r.id),
     'parts_cost', (
       select round(coalesce(sum(p.quantity * coalesce(p.price, 0)), 0), 2)
       from public.itrp_repair_parts p
@@ -331,7 +396,7 @@ AS $$
     'total_cost', (
       select round(coalesce(sum(p.quantity * coalesce(p.price, 0)), 0), 2)
       from public.itrp_repair_parts p
-      where p.report_id = r.id) + coalesce(r.service_cost, 0),
+      where p.report_id = r.id) + coalesce(private.itrp_report_service_cost(r.id), 0),
     'parts', (
       select coalesce(jsonb_agg(jsonb_build_object(
                'line_no', p.line_no,
@@ -363,7 +428,21 @@ AS $$
                'created_at', att.created_at
              ) order by att.created_at, att.id), '[]'::jsonb)
       from public.itrp_attachments att
-      where att.report_id = r.id)
+      where att.report_id = r.id),
+    -- ประวัติการแก้ค่าบริการหลังส่งงาน (เก่า→ใหม่) · แถวแรกมี old_cost = ค่าตอนส่งงาน · ไม่เคยแก้ = []
+    'service_cost_revisions', (
+      select coalesce(jsonb_agg(jsonb_build_object(
+               'id', v.id,
+               'old_cost', v.old_cost,
+               'new_cost', v.new_cost,
+               'reason', v.reason,
+               'created_at', v.created_at,
+               'changed_by_employee_no', cb.employee_no,
+               'changed_by_full_name', cb.first_name || ' ' || cb.last_name
+             ) order by v.id), '[]'::jsonb)
+      from public.itrp_report_cost_revisions v
+      join public.employees cb on cb.id = v.created_by
+      where v.report_id = r.id)
   )
   from public.itrp_repair_reports r
   join public.itrp_events ev on ev.id = r.completed_event_id
@@ -1074,6 +1153,65 @@ end;
 $$;
 
 
+
+-- 7. แก้ค่าซ่อมภายนอก/ค่าบริการหลังส่งงาน (เก็บรอยแก้) --------------------------------------------------------
+-- app_itrp_set_service_cost(p_report_id, p_cost, p_reason) → jsonb { revision_id, report: <private.itrp_report_json ฉบับใหม่> }
+--   สิทธิ์ = ผู้ดูแลงาน IT (itrp_is_it_admin) เท่านั้น เหมือนสิทธิ์ส่งงาน · โหมดทดสอบเห็น/แก้เฉพาะรายงานทดสอบ
+--   รายงานต้องเป็นของใบที่ส่งงานแล้ว (มีแถวรายงาน) และใบไม่ถูกยกเลิก/ไม่อนุมัติ · p_cost = null → ล้างค่าบริการ (ไม่มี)
+--   เหตุผลบังคับ (≤ 500) · ค่าใหม่เท่าค่าปัจจุบัน → error · เขียนลง itrp_report_cost_revisions (ไม่แตะ itrp_repair_reports ที่เพิ่มได้อย่างเดียว)
+create or replace function public.app_itrp_set_service_cost(p_report_id uuid, p_cost numeric, p_reason text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_actor public.employees%rowtype;
+  v_report public.itrp_repair_reports%rowtype;
+  v_status text;
+  v_reason text := private.itrp_clean(p_reason);
+  v_money_error text := private.itrp_money_error(p_cost, 'ค่าซ่อมภายนอก/ค่าบริการ');
+  v_old numeric;
+  v_revision_id bigint;
+begin
+  perform private.lab_only_block();
+  v_actor := private.itrp_actor();
+  if not private.itrp_is_it_admin(v_actor.id) then
+    raise exception 'เฉพาะผู้ดูแลงาน IT เท่านั้นที่แก้ค่าบริการได้' using errcode = 'insufficient_privilege';
+  end if;
+
+  -- ล็อกแถวรายงานกันแก้ซ้อนกัน (ไม่ใช่การ UPDATE จึงไม่ชน trigger เพิ่มได้อย่างเดียว)
+  select * into v_report from public.itrp_repair_reports r where r.id = p_report_id for update;
+  if v_report.id is null or v_report.is_test <> v_actor.is_test then
+    raise exception 'ไม่พบบันทึกการส่งงานนี้' using errcode = 'check_violation';
+  end if;
+  select q.status into v_status from public.itrp_requests q where q.id = v_report.request_id;
+  if v_status in ('cancelled', 'rejected') then
+    raise exception 'ใบนี้ถูกยกเลิกหรือไม่อนุมัติแล้ว แก้ค่าบริการไม่ได้' using errcode = 'check_violation';
+  end if;
+  if v_money_error is not null then
+    raise exception '%', v_money_error using errcode = 'check_violation';
+  end if;
+  if v_reason is null then
+    raise exception 'กรุณาระบุเหตุผลที่แก้ค่าบริการ' using errcode = 'check_violation';
+  end if;
+  if char_length(v_reason) > 500 or v_reason ~ '[[:cntrl:]]' then
+    raise exception 'เหตุผลต้องไม่เกิน 500 ตัวอักษรและห้ามมีอักขระควบคุม' using errcode = 'check_violation';
+  end if;
+
+  v_old := private.itrp_report_service_cost(v_report.id);
+  if v_old is not distinct from p_cost then
+    raise exception 'ค่าบริการเท่าเดิม ไม่มีการเปลี่ยนแปลง' using errcode = 'check_violation';
+  end if;
+
+  insert into public.itrp_report_cost_revisions (is_test, report_id, request_id, old_cost, new_cost, reason, created_by)
+  values (v_report.is_test, v_report.id, v_report.request_id, v_old, p_cost, v_reason, v_actor.id)
+  returning id into v_revision_id;
+
+  return jsonb_build_object('revision_id', v_revision_id, 'report', private.itrp_report_json(v_report.id));
+end;
+$$;
+
 -- 5. แดชบอร์ดใบแจ้งซ่อม ---------------------------------------------------------------------
 -- app_itrp_dashboard(p_from, p_to, p_bucket, p_device_code default null) → jsonb (รูปเต็มใน docs/office-dashboards-contract.md) · อ่านอย่างเดียว · ทีม IT + ผู้จัดการทั่วไป
 --   requests = ใบแจ้งซ่อมที่สร้างในช่วง (สถานะปัจจุบัน แยกประเภทคำขอ/เป้าหมาย/แผนก) · กรองอุปกรณ์: ใบที่ผูกกับรหัสนั้นทางใดทางหนึ่ง
@@ -1309,6 +1447,48 @@ end;
 $$;
 
 
+
+-- 8. ตารางใหม่รู้จักโหมดทดสอบ + ล้างข้อมูลทดสอบ: แทรกชื่อในนิยามที่ใช้อยู่บน prod ------------------------------------
+-- (แบบเดียวกับ 20270130010000: ดึงนิยามปัจจุบัน แทรกเฉพาะชื่อใหม่ ไม่ทับงานของเพื่อนที่ต่อรายการท้ายไว้)
+do $$
+declare
+  v_def text;
+  v_new text;
+  v_anchor constant text := '''itrp_request_devices'',';
+begin
+  -- private.sandbox_unguarded_tables(): ต่อ itrp_report_cost_revisions หลัง itrp_request_devices
+  if not ('itrp_report_cost_revisions' = any (private.sandbox_unguarded_tables())) then
+    v_def := pg_get_functiondef('private.sandbox_unguarded_tables()'::regprocedure);
+    if length(v_def) - length(replace(v_def, v_anchor, '')) <> length(v_anchor) then
+      raise exception 'private.sandbox_unguarded_tables(): ไม่พบหรือพบซ้ำ % ในนิยาม (ฐานไม่ใช่ฉบับที่คาดไว้)', v_anchor;
+    end if;
+    v_new := replace(v_def, v_anchor, v_anchor || '''itrp_report_cost_revisions'',');
+    execute v_new;
+  end if;
+  if not (array['itrp_report_cost_revisions', 'itrp_request_devices', 'itrp_history_entries', 'itwo_work_orders'] <@ private.sandbox_unguarded_tables()) then
+    raise exception 'private.sandbox_unguarded_tables() หลังแก้ไม่ครบ';
+  end if;
+
+  -- public.app_sandbox_purge_itrp(): ล็อก + ลบแถวทดสอบของตารางใหม่ก่อน itrp_repair_reports/itrp_requests (มี FK ชี้ไป)
+  v_def := pg_get_functiondef('public.app_sandbox_purge_itrp()'::regprocedure);
+  if position('itrp_report_cost_revisions' in v_def) = 0 then
+    v_new := v_def;
+    if length(v_new) - length(replace(v_new, 'public.itrp_part_changes, public.itrp_request_devices in exclusive mode', '')) <> length('public.itrp_part_changes, public.itrp_request_devices in exclusive mode') then
+      raise exception 'app_sandbox_purge_itrp(): ไม่พบหรือพบซ้ำรายการล็อกตาราง (ฐานไม่ใช่ฉบับที่คาดไว้)';
+    end if;
+    v_new := replace(v_new, 'public.itrp_part_changes, public.itrp_request_devices in exclusive mode',
+                     'public.itrp_part_changes, public.itrp_request_devices, public.itrp_report_cost_revisions in exclusive mode');
+    if length(v_new) - length(replace(v_new, 'array[''itrp_request_devices'', ''itrp_part_changes'',', '')) <> length('array[''itrp_request_devices'', ''itrp_part_changes'',') then
+      raise exception 'app_sandbox_purge_itrp(): ไม่พบหรือพบซ้ำรายการลำดับลบ (ฐานไม่ใช่ฉบับที่คาดไว้)';
+    end if;
+    v_new := replace(v_new, 'array[''itrp_request_devices'', ''itrp_part_changes'',', 'array[''itrp_report_cost_revisions'', ''itrp_request_devices'', ''itrp_part_changes'',');
+    execute v_new;
+  end if;
+end $$;
+revoke all on function private.sandbox_unguarded_tables() from public, anon, authenticated;
+revoke all on function public.app_sandbox_purge_itrp() from public, anon;
+grant execute on function public.app_sandbox_purge_itrp() to authenticated;
+
 -- 6. สิทธิ์เรียก ------------------------------------------------------------------------
 -- public ใหม่/สร้างใหม่: anon เรียกไม่ได้ (revoke public + anon) authenticated เรียกได้ (service_role ตามค่าเริ่มต้นของ Supabase เหมือน RPC อื่น) · ใน RPC มีด่านสิทธิ์เองทุกตัว
 revoke all on function public.app_itrp_complete(uuid, text, text, text, text, text, text, text, jsonb, jsonb, numeric) from public, anon;
@@ -1321,3 +1501,5 @@ revoke all on function public.app_itwo_dashboard(date, date, text) from public, 
 grant execute on function public.app_itwo_dashboard(date, date, text) to authenticated;
 revoke all on function public.app_itrp_dashboard(date, date, text, text) from public, anon;
 grant execute on function public.app_itrp_dashboard(date, date, text, text) to authenticated;
+revoke all on function public.app_itrp_set_service_cost(uuid, numeric, text) from public, anon;
+grant execute on function public.app_itrp_set_service_cost(uuid, numeric, text) to authenticated;

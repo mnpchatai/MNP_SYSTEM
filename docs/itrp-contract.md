@@ -281,3 +281,10 @@ trigger บน `itrp_events` เรียก `private.office_notify` (ชุด�
 - `app_itrp_device_history` → แต่ละแถวใน `rows[]` มี `cost` (numeric|null: แถวจากใบ = ต้นทุนรวมของใบทั้งใบ, แถวประวัติ = `cost`) และ `cost_devices` (จำนวนเครื่องที่ใช้ต้นทุนใบนั้นร่วมกัน; แถวประวัติ = 1) — หน้าเว็บที่ต้องการต้นทุนต่อเครื่องให้หาร `cost / cost_devices`
 - `app_itrp_my_role` / `app_itwo_my_role` → `can_view_dashboard` (boolean)
 - ใบพิมพ์ FM02 (หน้าเว็บ) ยังไม่ต้องแสดงช่องเงิน จนกว่าเจ้าของสั่ง
+
+### แก้ค่าบริการหลังส่งงาน (เก็บรอยแก้) — ตารางที่ 17 `itrp_report_cost_revisions` + RPC `app_itrp_set_service_cost`
+- `itrp_repair_reports` ยังเพิ่มได้อย่างเดียว (ไม่เปิด UPDATE) · ค่าบริการที่แก้ภายหลังเก็บในตารางใหม่ (append-only ตามแบบตารางอื่น: RLS deny-all ไม่มี grant, trigger sandbox_scope / append_only / no_truncate, อยู่ใน `sandbox_unguarded_tables()` และถูกล้างในปุ่มล้างข้อมูลทดสอบ)
+- คอลัมน์: `id, is_test, report_id, request_id, old_cost, new_cost, reason (บังคับ ≤500), created_by, created_at` · CHECK ค่า ≥ 0 และ `old_cost is distinct from new_cost`
+- RPC `app_itrp_set_service_cost(p_report_id uuid, p_cost numeric, p_reason text)` เฉพาะผู้ดูแลงาน IT · รายละเอียดข้อความ error/รูปที่คืน: `docs/office-dashboards-contract.md` หัวข้อ "แก้ค่าบริการหลังส่งงาน"
+- ค่าบริการ "ปัจจุบัน" = รอยแก้ล่าสุด ไม่งั้นค่าตอนส่งงาน (`private.itrp_report_service_cost`) ใช้ที่เดียวทุกจุด: `itrp_report_json` (service_cost, total_cost, + คีย์ใหม่ `service_cost_revisions[]`), `app_itrp_device_history` (cost), แดชบอร์ด
+- หน้าเว็บ: ปุ่มแก้ค่าบริการในใบที่ส่งงานแล้ว (เฉพาะผู้ดูแลงาน IT) → ถามค่าใหม่ + เหตุผล · แสดงตารางประวัติแก้จาก `service_cost_revisions` · ใบพิมพ์ใช้ค่าปัจจุบัน

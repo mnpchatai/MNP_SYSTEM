@@ -13,7 +13,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(228);
+select plan(299);
 
 -- ตัวช่วย (ชั่วคราว) ---------------------------------------------------------
 create function pg_temp.sub(n integer) returns text language sql as $$
@@ -508,7 +508,88 @@ select is((select count(*)::int from public.itrp_history_entry_revisions r join 
 select throws_ok($$ update public.itrp_history_entries set cost = -1, updated_by = current_setting('test.e_db_adm')::uuid where doc_no = 'H-3' and not is_test $$, '23514', null, 'the table rejects a negative cost');
 select throws_ok($$ update public.itrp_history_entries set cost = 100000000000 where doc_no = 'H-3' and not is_test $$, null, null, 'the table rejects a cost beyond numeric(12,2)');
 
--- 11. โหมดทดสอบ ----------------------------------------------------------
+-- 11. แก้ค่าบริการหลังส่งงาน (เก็บรอยแก้) --------------------------------------------
+create function pg_temp.svc() returns numeric language sql as $$ select (pg_temp.dash_r(date '2026-03-01', date '2026-03-31', 'month')->'cost'->>'service')::numeric $$;
+create function pg_temp.tot() returns numeric language sql as $$ select (pg_temp.dash_r(date '2026-03-01', date '2026-03-31', 'month')->'cost'->>'total')::numeric $$;
+select set_config('t.rep1', (select id::text from public.itrp_repair_reports where request_id = current_setting('t.r1')::uuid), true);
+select ok(to_regclass('public.itrp_report_cost_revisions') is not null and (select c.relrowsecurity from pg_class c where c.oid = 'public.itrp_report_cost_revisions'::regclass), 'the revisions table exists with RLS on');
+select ok(not exists (select 1 from information_schema.role_table_grants g where g.table_schema = 'public' and g.table_name = 'itrp_report_cost_revisions' and g.grantee in ('public', 'anon', 'authenticated', 'service_role')), 'the revisions table has no direct grants');
+select is((select count(*)::int from pg_trigger t where t.tgrelid = 'public.itrp_report_cost_revisions'::regclass and not t.tgisinternal and t.tgname in ('itrp_report_cost_revisions_sandbox_scope', 'itrp_report_cost_revisions_append_only', 'itrp_report_cost_revisions_no_truncate')), 3, 'sandbox scope, append-only and no-truncate triggers are in place');
+select ok('itrp_report_cost_revisions' = any (private.sandbox_unguarded_tables()), 'the new table is in private.sandbox_unguarded_tables()');
+select ok('itrp_request_devices' = any (private.sandbox_unguarded_tables()) and 'itwo_work_orders' = any (private.sandbox_unguarded_tables()), 'the existing names of that list are still there');
+select ok(position('itrp_report_cost_revisions' in p.prosrc) > 0 and position('itrp_report_cost_revisions' in p.prosrc) < position('''itrp_repair_reports''' in p.prosrc), 'the purge deletes the revisions before the reports they point to')
+  from pg_proc p where p.oid = 'public.app_sandbox_purge_itrp()'::regprocedure;
+select is((select count(*)::int from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'app_itrp_set_service_cost'), 1, 'app_itrp_set_service_cost has exactly one signature');
+select ok((select p.prosecdef and p.proconfig @> array['search_path=""'] and has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute') from pg_proc p where p.proname = 'app_itrp_set_service_cost'), 'it is SECURITY DEFINER with an empty search_path (authenticated yes, anon no)');
+select ok(not has_function_privilege('authenticated', 'private.itrp_report_service_cost(uuid)'::regprocedure, 'execute'), 'the effective-cost helper is private');
+set local role authenticated;
+select throws_ok($$ select count(*) from public.itrp_report_cost_revisions $$, '42501', 'permission denied for table itrp_report_cost_revisions', 'users cannot read the revisions table directly');
+-- สิทธิ์: เฉพาะผู้ดูแลงาน IT
+select set_config('request.jwt.claims', pg_temp.sub(4), true);
+select throws_ok($$ select public.app_itrp_set_service_cost(current_setting('t.rep1')::uuid, 800, 'ทดสอบ') $$, '42501', 'เฉพาะผู้ดูแลงาน IT เท่านั้นที่แก้ค่าบริการได้', 'the IT approver cannot change the service cost');
+select set_config('request.jwt.claims', pg_temp.sub(5), true);
+select throws_ok($$ select public.app_itrp_set_service_cost(current_setting('t.rep1')::uuid, 800, 'ทดสอบ') $$, '42501', 'เฉพาะผู้ดูแลงาน IT เท่านั้นที่แก้ค่าบริการได้', 'the IT head (view only) cannot change it');
+select set_config('request.jwt.claims', pg_temp.sub(6), true);
+select throws_ok($$ select public.app_itrp_set_service_cost(current_setting('t.rep1')::uuid, 800, 'ทดสอบ') $$, '42501', 'เฉพาะผู้ดูแลงาน IT เท่านั้นที่แก้ค่าบริการได้', 'the general manager cannot change it');
+select set_config('request.jwt.claims', pg_temp.sub(1), true);
+select throws_ok($$ select public.app_itrp_set_service_cost(current_setting('t.rep1')::uuid, 800, 'ทดสอบ') $$, '42501', 'เฉพาะผู้ดูแลงาน IT เท่านั้นที่แก้ค่าบริการได้', 'the requester cannot change it');
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '', true);
+select throws_ok($$ select public.app_itrp_set_service_cost(current_setting('t.rep1')::uuid, 800, 'ทดสอบ') $$, '42501', 'permission denied for function app_itrp_set_service_cost', 'anon cannot call it');
+reset role;
+set local role authenticated;
+-- ตรวจค่า/เหตุผล (ไม่ต้องเขียนอะไร)
+select set_config('request.jwt.claims', pg_temp.sub(3), true);
+select throws_ok($$ select public.app_itrp_set_service_cost(gen_random_uuid(), 800, 'ทดสอบ') $$, '23514', 'ไม่พบบันทึกการส่งงานนี้', 'an unknown report is refused');
+select throws_ok($$ select public.app_itrp_set_service_cost(current_setting('t.rep1')::uuid, 800, null) $$, '23514', 'กรุณาระบุเหตุผลที่แก้ค่าบริการ', 'the reason is required');
+select throws_ok($$ select public.app_itrp_set_service_cost(current_setting('t.rep1')::uuid, 800, '   ') $$, '23514', 'กรุณาระบุเหตุผลที่แก้ค่าบริการ', 'a blank reason is refused');
+select throws_ok($$ select public.app_itrp_set_service_cost(current_setting('t.rep1')::uuid, 800, repeat('ก', 501)) $$, '23514', 'เหตุผลต้องไม่เกิน 500 ตัวอักษรและห้ามมีอักขระควบคุม', 'a reason of 501 characters is refused');
+select throws_ok($$ select public.app_itrp_set_service_cost(current_setting('t.rep1')::uuid, 800, 'a' || chr(7) || 'b') $$, '23514', 'เหตุผลต้องไม่เกิน 500 ตัวอักษรและห้ามมีอักขระควบคุม', 'a control character in the reason is refused');
+select throws_ok($$ select public.app_itrp_set_service_cost(current_setting('t.rep1')::uuid, -1, 'ทดสอบ') $$, '23514', 'ค่าซ่อมภายนอก/ค่าบริการต้องเป็นตัวเลขไม่ติดลบ ทศนิยมไม่เกิน 2 ตำแหน่ง และไม่เกิน 99,999,999.99 บาท', 'a negative cost is refused');
+select throws_ok($$ select public.app_itrp_set_service_cost(current_setting('t.rep1')::uuid, 10.005, 'ทดสอบ') $$, '23514', 'ค่าซ่อมภายนอก/ค่าบริการต้องเป็นตัวเลขไม่ติดลบ ทศนิยมไม่เกิน 2 ตำแหน่ง และไม่เกิน 99,999,999.99 บาท', 'three decimals are refused');
+select throws_ok($$ select public.app_itrp_set_service_cost(current_setting('t.rep1')::uuid, 500, 'ทดสอบ') $$, '23514', 'ค่าบริการเท่าเดิม ไม่มีการเปลี่ยนแปลง', 'the same value as now is refused (500.00 from the delivery)');
+select throws_ok($$ select public.app_itrp_set_service_cost(current_setting('t.rep1')::uuid, 500.00, 'ทดสอบ') $$, '23514', 'ค่าบริการเท่าเดิม ไม่มีการเปลี่ยนแปลง', 'and also written as 500.00');
+-- แก้ครั้งที่ 1: 500 → 800
+select is(pg_temp.svc(), 600.00::numeric, 'before: the service cost of March is 600 (500 + 100)');
+select set_config('t.tot0', pg_temp.tot()::text, true);
+select lives_ok($$ select public.app_itrp_set_service_cost(current_setting('t.rep1')::uuid, 800, 'ใบเสร็จจริงเป็น 800') $$, 'IT admin changes 500 to 800');
+select is(public.app_itrp_get_detail(current_setting('t.r1')::uuid)->'repair_report'->>'service_cost', '800.00', 'get_detail: the current service cost is the latest revision');
+select is(public.app_itrp_get_detail(current_setting('t.r1')::uuid)->'repair_report'->>'total_cost', '3800.00', 'get_detail: total cost follows (3,000 parts + 800)');
+select is(jsonb_array_length(public.app_itrp_get_detail(current_setting('t.r1')::uuid)->'repair_report'->'service_cost_revisions'), 1, 'get_detail: service_cost_revisions has one entry');
+select is((public.app_itrp_get_detail(current_setting('t.r1')::uuid)->'repair_report'->'service_cost_revisions'->0) - 'id' - 'created_at', '{"reason": "ใบเสร็จจริงเป็น 800", "new_cost": 800.00, "old_cost": 500.00, "changed_by_full_name": "ทดสอบ DB-ADM", "changed_by_employee_no": "DB-ADM"}'::jsonb, 'the revision shows old cost, new cost, reason and who changed it');
+select is(public.app_itrp_get_detail(current_setting('t.r1')::uuid)->'repair_reports'->0->>'service_cost', '800.00', 'repair_reports[] follows too');
+select is(public.app_itrp_get_detail(current_setting('t.r2')::uuid)->'repair_report'->'service_cost_revisions', '[]'::jsonb, 'a report that was never changed has an empty revision list');
+select is(pg_temp.svc(), 900.00::numeric, 'dashboard: service cost of March uses the new value (800 + 100)');
+select is(pg_temp.tot() - current_setting('t.tot0')::numeric, 300.00::numeric, 'dashboard: total cost moved by exactly the 300 difference');
+select is((select e->>'cost' from jsonb_array_elements(public.app_itrp_device_history('DASH-PC1')->'rows') e where e->>'request_id' = current_setting('t.r1')), '3800.00', 'device_history: the job cost uses the new value');
+select is(pg_temp.dash_r(date '2026-03-03', date '2026-03-03', 'day')->'cost'->>'total', '3800.00', 'dashboard: still counted on the delivery date (3 March)');
+-- แก้ครั้งที่ 2: ล้างค่า
+select lives_ok($$ select public.app_itrp_set_service_cost(current_setting('t.rep1')::uuid, null, 'ไม่มีค่าบริการจริง') $$, 'IT admin clears the service cost (null)');
+select is(public.app_itrp_get_detail(current_setting('t.r1')::uuid)->'repair_report'->'service_cost', 'null'::jsonb, 'get_detail: cleared = JSON null');
+select is(public.app_itrp_get_detail(current_setting('t.r1')::uuid)->'repair_report'->>'total_cost', '3000.00', 'get_detail: total cost = parts only');
+select is(pg_temp.svc(), 100.00::numeric, 'dashboard: only the other job (100) has a service cost now');
+select throws_ok($$ select public.app_itrp_set_service_cost(current_setting('t.rep1')::uuid, null, 'ล้างซ้ำ') $$, '23514', 'ค่าบริการเท่าเดิม ไม่มีการเปลี่ยนแปลง', 'clearing an already empty cost is "no change"');
+-- แก้ครั้งที่ 3: กลับเป็น 500
+select lives_ok($$ select public.app_itrp_set_service_cost(current_setting('t.rep1')::uuid, 500, 'กลับเป็นค่าเดิม') $$, 'IT admin sets 500 again (from empty)');
+select is(jsonb_array_length(public.app_itrp_get_detail(current_setting('t.r1')::uuid)->'repair_report'->'service_cost_revisions'), 3, 'three revisions in the detail, oldest first');
+select is((public.app_itrp_get_detail(current_setting('t.r1')::uuid)->'repair_report'->'service_cost_revisions'->2->>'reason'), 'กลับเป็นค่าเดิม', 'the newest revision comes last');
+select is(pg_temp.svc(), 600.00::numeric, 'dashboard: back to 600');
+select is(pg_temp.tot(), current_setting('t.tot0')::numeric, 'dashboard: and the total is back to the start');
+-- ISO: รอยแก้ลบ/แก้ไม่ได้ และแถวรายงานเดิมไม่ถูกแตะ
+reset role;
+select set_config('request.jwt.claims', '', true);
+select is((select string_agg(coalesce(v.old_cost::text, '-') || '>' || coalesce(v.new_cost::text, '-'), ',' order by v.id) from public.itrp_report_cost_revisions v where v.report_id = current_setting('t.rep1')::uuid), '500.00>800.00,800.00>-,->500.00', 'the revision chain is complete (500>800, 800>empty, empty>500)');
+select is((select count(*)::int from public.itrp_report_cost_revisions v where v.report_id = current_setting('t.rep1')::uuid and v.created_by = current_setting('test.e_db_adm')::uuid and not v.is_test and v.request_id = current_setting('t.r1')::uuid), 3, 'each revision records who changed it, the request, and is a real row');
+select is((select service_cost from public.itrp_repair_reports where id = current_setting('t.rep1')::uuid), 500.00::numeric, 'the delivered report row itself still holds the delivery value (never updated)');
+select throws_ok($$ update public.itrp_report_cost_revisions set reason = 'x' $$, '42501', 'ประวัติการดำเนินการแก้ไขย้อนหลังไม่ได้ (บันทึกสำหรับ ISO)', 'revisions cannot be updated');
+select throws_ok($$ delete from public.itrp_report_cost_revisions $$, '42501', 'ประวัติการดำเนินการลบไม่ได้ (บันทึกสำหรับ ISO)', 'revisions cannot be deleted');
+select throws_ok($$ truncate public.itrp_report_cost_revisions $$, '42501', 'ประวัติการดำเนินการล้างทั้งตารางไม่ได้ (บันทึกสำหรับ ISO)', 'revisions cannot be truncated');
+select throws_ok($$ insert into public.itrp_report_cost_revisions (report_id, request_id, old_cost, new_cost, reason, created_by) values (current_setting('t.rep1')::uuid, current_setting('t.r1')::uuid, 5, 5, 'x', current_setting('test.e_db_adm')::uuid) $$, '23514', null, 'the table rejects a "revision" that changes nothing');
+select throws_ok($$ insert into public.itrp_report_cost_revisions (report_id, request_id, old_cost, new_cost, reason, created_by) values (current_setting('t.rep1')::uuid, current_setting('t.r1')::uuid, 5, 6, '  ', current_setting('test.e_db_adm')::uuid) $$, '23514', null, 'the table rejects an empty reason');
+select throws_ok($$ insert into public.itrp_report_cost_revisions (report_id, request_id, old_cost, new_cost, reason, created_by) values (current_setting('t.rep1')::uuid, current_setting('t.r1')::uuid, 5, -6, 'x', current_setting('test.e_db_adm')::uuid) $$, '23514', null, 'the table rejects a negative cost');
+
+-- 12. โหมดทดสอบ ----------------------------------------------------------
 set local role authenticated;
 select set_config('request.jwt.claims', pg_temp.sub(7), true);
 select lives_ok($$ select public.app_sandbox_enter(current_setting('test.p_sbx_d_staff')::uuid) $$, 'the admin enters the test mode as a requester persona');
@@ -523,6 +604,34 @@ select is(pg_temp.dash_r(pg_temp.today(), pg_temp.today(), 'day')->'requests'->>
 select is(pg_temp.dash_r(date '2026-03-01', date '2026-03-31', 'month')->'repairs'->>'count', '0', 'test mode: the real repairs and history are invisible');
 select is(pg_temp.dash_r(date '2026-03-01', date '2026-03-31', 'month')->'cost'->>'total', '0.00', 'test mode: and so is the real cost');
 select is((public.app_itrp_my_role()->>'can_view_dashboard')::boolean, true, 'test mode: the IT admin persona can_view_dashboard');
+-- ใบทดสอบที่ส่งงานแล้ว + แก้ค่าบริการในโหมดทดสอบ (แยกจากของจริง) แล้วล้างข้อมูลทดสอบ
+select lives_ok($$ select public.app_sandbox_enter(current_setting('test.p_sbx_it_staff')::uuid) $$, 'the IT department requester persona');
+select set_config('t.sr2', (select id::text from public.app_itrp_create('SBX-DASH-2', 'เครื่องทดสอบ 2', 'repair', null, 'computer', null, 'อาการทดสอบ 2', false)), true);
+select lives_ok($$ select public.app_sandbox_enter(current_setting('test.p_sbx_it_admin')::uuid) $$, 'the IT admin persona');
+select lives_ok($$ select public.app_itrp_approve(current_setting('t.sr2')::uuid) $$, 'one click approves the IT department request');
+select lives_ok($$ select public.app_itrp_start(current_setting('t.sr2')::uuid) $$, 'IT admin persona starts');
+select lives_ok($$ select public.app_itrp_complete(current_setting('t.sr2')::uuid, 'ทดสอบ', 'usage', null, 'internal', null, 'แก้ทดสอบ', null, '[{"item_name": "ชิ้นส่วน", "quantity": 1, "price": 100}]'::jsonb, '[{"device_code": "SBX-DASH-2"}]'::jsonb, 200) $$, 'IT admin persona delivers with a service cost of 200');
+select set_config('t.srep', (select id::text from public.itrp_repair_reports where request_id = current_setting('t.sr2')::uuid), true);
+select throws_ok($$ select public.app_itrp_set_service_cost(current_setting('t.rep1')::uuid, 999, 'ทดสอบ') $$, '23514', 'ไม่พบบันทึกการส่งงานนี้', 'test mode cannot change the service cost of a real report');
+select lives_ok($$ select public.app_itrp_set_service_cost(current_setting('t.srep')::uuid, 350, 'ทดสอบแก้ในโหมดทดสอบ') $$, 'test mode: the persona changes 200 to 350');
+select is(pg_temp.dash_r(pg_temp.today(), pg_temp.today(), 'day')->'cost', '{"parts": 100.00, "total": 450.00, "history": 0.00, "service": 350.00, "avg_per_repair": 450.00, "requests_total": 450.00}'::jsonb, 'test mode dashboard: parts 100 + service 350 (the latest revision), real costs invisible');
+select is(public.app_itrp_get_detail(current_setting('t.sr2')::uuid)->'repair_report'->'service_cost_revisions'->0->>'old_cost', '200.00', 'test mode: the revision keeps the delivery value as old cost');
+reset role;
+select set_config('request.jwt.claims', '', true);
+select is((select count(*)::int from public.itrp_report_cost_revisions where is_test), 1, 'the test revision is flagged as a test row');
+select is((select count(*)::int from public.itrp_report_cost_revisions where not is_test), 3, 'the real revisions are untouched by the test mode');
+set local role authenticated;
+select set_config('request.jwt.claims', pg_temp.sub(3), true);
+select throws_ok($$ select public.app_itrp_set_service_cost(current_setting('t.srep')::uuid, 999, 'ทดสอบ') $$, '23514', 'ไม่พบบันทึกการส่งงานนี้', 'a real IT admin cannot change the service cost of a test report');
+select set_config('request.jwt.claims', pg_temp.sub(7), true);
+select lives_ok($$ select public.app_sandbox_purge_itrp() $$, 'the test-data purge runs');
+reset role;
+select set_config('request.jwt.claims', '', true);
+select is((select count(*)::int from public.itrp_report_cost_revisions where is_test), 0, 'the purge removed the test revision');
+select is((select count(*)::int from public.itrp_report_cost_revisions where not is_test), 3, 'and kept the real revisions');
+select is((select count(*)::int from public.itrp_repair_reports where is_test), 0, 'the test reports are purged too');
+set local role authenticated;
+select set_config('request.jwt.claims', pg_temp.sub(7), true);
 select lives_ok($$ select public.app_sandbox_exit() $$, 'the admin leaves the test mode');
 select set_config('request.jwt.claims', pg_temp.sub(3), true);
 select is(pg_temp.dash_w(pg_temp.today(), pg_temp.today(), 'day')->'totals'->>'created', '0', 'real mode: the test order is invisible');
