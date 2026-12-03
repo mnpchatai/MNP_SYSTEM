@@ -2388,9 +2388,11 @@
         const buttons = [...popup.querySelectorAll("button")];
         buttons.forEach((button) => { button.disabled = true; });
         const saved = await data.saveBaseline({ jobs: list, reason: text });
-        if (saved.ok || saved.code === "GANTT_STALE") {
+        // ไม่ได้ขอเหตุผลแต่ฐานข้อมูลตอบว่าต้องมี = มีคนเก็บงานเหล่านี้ไปก่อนแล้ว → ทำแบบแผนเปลี่ยนระหว่างนี้ (โหลดใหม่ ปิดหน้าต่าง)
+        const raced = !ask.needReason && saved.code === "GANTT_REASON_REQUIRED";
+        if (saved.ok || saved.code === "GANTT_STALE" || raced) {
           closeBaseline();
-          toast(saved.ok ? `เก็บแผนตั้งต้นแล้ว ${saved.saved + saved.replaced} งาน` : saved.message, saved.ok ? undefined : "error");
+          toast(saved.ok ? `เก็บแผนตั้งต้นแล้ว ${saved.saved + saved.replaced} งาน` : raced ? "มีคนเก็บแผนตั้งต้นของงานเหล่านี้ไปแล้ว โหลดแผนล่าสุดแล้ว" : saved.message, saved.ok ? undefined : "error");
           repaintIfStill(env.routeKey);
           if (!saved.ok) catchUpStores(env.routeKey);
           return;

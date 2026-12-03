@@ -263,7 +263,7 @@
         return { ok: true, saved: Number(data?.saved) || 0, replaced: Number(data?.replaced) || 0 };
       } catch (error) {
         const code = errorCode(error);
-        if (code === "GANTT_STALE") await loadPlan({ force: true });
+        if (code === "GANTT_STALE" || (code === "GANTT_REASON_REQUIRED" && !text)) await loadPlan({ force: true });
         return { ok: false, code, message: baselineErrorText(code) };
       }
     }
