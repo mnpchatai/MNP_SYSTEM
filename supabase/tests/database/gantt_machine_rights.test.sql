@@ -131,7 +131,7 @@ select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
 select is(public.app_gantt_capacity() -> 'rights', '{"pp":true,"all":false,"depts":[]}'::jsonb, 'the planner plans queues but edits no machine group');
 select is(gm_t.zz_machines(), '', 'and gets no machine list to pick from');
 select is(jsonb_array_length(public.app_gantt_capacity() -> 'groups'), 4, 'the planner still reads every group');
-select is(public.app_gantt_plan() -> 'rights', '{"pp":true,"depts":["RB","GR","PT","BG","PK"],"machineDepts":[]}'::jsonb,
+select is(public.app_gantt_plan() -> 'rights', '{"pp":true,"depts":["RB","GR","PT","BG","PK"],"machineDepts":[],"baseline":true}'::jsonb,
   'plan rights: every queue, no job machine group');
 select throws_ok($$ select gm_t.csave('group', '{"dept":"GR","name":"ฝ่ายวางแผนตั้ง","units":1}'::jsonb) $$, 'BOM_FORBIDDEN', 'the planner cannot create a group');
 select throws_ok($$ select gm_t.csave('group', jsonb_build_object('id', current_setting('test.g_a'), 'name', 'เจียร์สิทธิ์ A', 'units', 3)) $$, 'BOM_FORBIDDEN',
@@ -154,7 +154,7 @@ select is(array_to_string(gm_t.queue('GR'), ','), 'MJ-1,MJ-2,MJ-4', 'the GR queu
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
 select is(public.app_gantt_capacity() -> 'rights', '{"pp":false,"all":false,"depts":["GR"]}'::jsonb, 'the GR head edits GR machine matters only');
 select is(gm_t.zz_machines(), 'ZZGM-GR-1', 'and picks from GR machines only');
-select is(public.app_gantt_plan() -> 'rights', '{"pp":false,"depts":["GR"],"machineDepts":["GR"]}'::jsonb, 'plan rights: the GR queue and GR job machine groups');
+select is(public.app_gantt_plan() -> 'rights', '{"pp":false,"depts":["GR"],"machineDepts":["GR"],"baseline":false}'::jsonb, 'plan rights: the GR queue and GR job machine groups');
 select ok(gm_t.csave('group', '{"dept":"GR","name":"เจียร์หัวหน้า","units":1}'::jsonb, 'เพิ่มเครื่องเจียร์') -> 'groups' @> '[{"dept":"GR","name":"เจียร์หัวหน้า"}]'::jsonb,
   'the GR head creates a GR group');
 select ok(gm_t.csave('item_group', jsonb_build_object('dept', 'GR', 'itemCode', 'GM-I1', 'groupId', current_setting('test.g_a')), 'ชิ้นนี้เจียร์ A') -> 'items'
@@ -201,7 +201,7 @@ select throws_ok($$ select gm_t.save('GR', 'MJ-4', jsonb_build_object('machineGr
 -- 6. พนักงาน: อ่านอย่างเดียว --------------------------------------------------------------------------------------
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
 select is(public.app_gantt_capacity() -> 'rights', '{"pp":false,"all":false,"depts":[]}'::jsonb, 'GR staff edit no machine matter');
-select is(public.app_gantt_plan() -> 'rights', '{"pp":false,"depts":[],"machineDepts":[]}'::jsonb, 'and no queue');
+select is(public.app_gantt_plan() -> 'rights', '{"pp":false,"depts":[],"machineDepts":[],"baseline":false}'::jsonb, 'and no queue');
 select throws_ok($$ select gm_t.csave('group', '{"dept":"GR","name":"พนักงานตั้ง","units":1}'::jsonb) $$, 'BOM_FORBIDDEN', 'GR staff cannot create a group');
 select throws_ok($$ select gm_t.csave('item_group', jsonb_build_object('dept', 'GR', 'itemCode', 'GM-I3', 'groupId', current_setting('test.g_a'))) $$, 'BOM_FORBIDDEN',
   'nor set an item default');
@@ -212,7 +212,7 @@ select throws_ok($$ select gm_t.save('GR', 'MJ-4', jsonb_build_object('machineGr
 select public.app_sandbox_enter(current_setting('test.p_sbx_mgt_gm')::uuid);
 select is(public.app_gantt_capacity() -> 'rights', '{"pp":true,"all":true,"depts":["RB","GR","PT","BG","PK"]}'::jsonb, 'the general manager edits machine matters of every department');
 select is(gm_t.zz_machines(), 'ZZGM-GR-1,ZZGM-RB-1', 'and picks from the machines of every department');
-select is(public.app_gantt_plan() -> 'rights', '{"pp":true,"depts":["RB","GR","PT","BG","PK"],"machineDepts":["RB","GR","PT","BG","PK"]}'::jsonb,
+select is(public.app_gantt_plan() -> 'rights', '{"pp":true,"depts":["RB","GR","PT","BG","PK"],"machineDepts":["RB","GR","PT","BG","PK"],"baseline":true}'::jsonb,
   'plan rights: every queue and every job group');
 select ok(gm_t.csave('group', '{"dept":"RB","name":"ผู้จัดการทั่วไปตั้ง","units":1}'::jsonb, 'เพิ่มไลน์อบสำรอง') -> 'groups' @> '[{"dept":"RB","name":"ผู้จัดการทั่วไปตั้ง","units":1}]'::jsonb,
   'the general manager creates an RB group');
@@ -228,7 +228,7 @@ select is(gm_t.save('RB', 'MR-1', '{"urgent":true}'::jsonb, 'ลูกค้า�
 select public.app_sandbox_enter(current_setting('test.p_sbx_ft_fm')::uuid);
 select is(public.app_gantt_capacity() -> 'rights', '{"pp":true,"all":true,"depts":["RB","GR","PT","BG","PK"]}'::jsonb, 'the factory manager edits machine matters of every department');
 select is(gm_t.zz_machines(), 'ZZGM-GR-1,ZZGM-RB-1', 'and picks from the machines of every department');
-select is(public.app_gantt_plan() -> 'rights', '{"pp":true,"depts":["RB","GR","PT","BG","PK"],"machineDepts":["RB","GR","PT","BG","PK"]}'::jsonb,
+select is(public.app_gantt_plan() -> 'rights', '{"pp":true,"depts":["RB","GR","PT","BG","PK"],"machineDepts":["RB","GR","PT","BG","PK"],"baseline":true}'::jsonb,
   'plan rights: every queue and every job group');
 select ok(gm_t.csave('group', jsonb_build_object('dept', 'RB', 'name', 'ไลน์อบผู้จัดการ', 'machineIds', jsonb_build_array((select m ->> 'id' from jsonb_array_elements(public.app_gantt_capacity() -> 'machines') m where m ->> 'code' = 'ZZGM-RB-1'))), 'เพิ่มไลน์อบ')
             -> 'groups' @> '[{"dept":"RB","name":"ไลน์อบผู้จัดการ","units":1}]'::jsonb,

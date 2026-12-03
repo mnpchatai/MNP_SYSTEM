@@ -6,6 +6,8 @@
 //   plan().data.rights.machineDepts = แผนกที่เปลี่ยนกลุ่มเครื่องของงานได้ · capacity().data.rights = { pp, all, depts } (depts ตามที่ฐานข้อมูลส่ง ไม่ขยายจาก pp)
 //   unavailable = ฐานข้อมูลยังไม่มี RPC (production ก่อน apply migration): หน้าแผนผลิตเป็นแบบเฟส 1 อ่านอย่างเดียว ไม่มีปุ่มแก้ ไม่มีข้อความเตือน
 //   forbidden = BOM_FORBIDDEN / BOM_TEST_MODE_ONLY · error = อื่น ๆ (หน้าบอกเบา ๆ ว่าใช้ลำดับตามกำหนดส่งแทน)
+// เฟส 4 M2 (20270129010000): plan().data.baselines = แผนตั้งต้นที่เก็บไว้ [{ jobId, start, finish, savedAt }] (ms) · ฐานเก่าไม่ส่งคีย์ = null (หน้าไม่มีปุ่ม / ชิป / บรรทัดแผนตั้งต้น)
+//   rights.baseline = เก็บแผนตั้งต้นได้ (ฝ่ายวางแผน) · saveBaseline({ jobs, reason }) = app_gantt_baseline_save (เก็บทับงานที่มีแล้วต้องมีเหตุผล)
 // เปลี่ยนผู้ใช้ / บัญชีทดสอบ (state.employee.id) = ทิ้งข้อมูลที่ถือไว้ · สิทธิ์จริงตัดสินที่ฐานข้อมูล (rights ที่ RPC ส่งมาใช้แค่ซ่อน / แสดงปุ่ม)
 // ไฟล์นี้ไม่แตะ DOM: modules/gantt-pages.js เรียกตอนวาด · เทสต์ด้วย node --test (scripts/tests/gantt-pages.test.mjs ใช้ createGanttData กับ rpc จำลอง)
 (function (root) {
@@ -14,7 +16,7 @@
   const MAX_AGE_MS = 60000; // เปิดหน้าอีกครั้งหลังเกินนี้ = โหลดใหม่ (คนอื่นแก้ได้)
   const REASON_MIN = 3;
   const REASON_MAX = 500;
-  const FIELDS = Object.freeze(["order", "start_not_before", "urgent", "locked", "machine_group", "group", "item_group", "overtime"]);
+  const FIELDS = Object.freeze(["order", "start_not_before", "urgent", "locked", "machine_group", "group", "item_group", "overtime", "baseline"]);
   const CAPACITY_KINDS = Object.freeze(["group", "item_group", "overtime"]);
 
   // ---------- รหัสผิดพลาด → ข้อความสั้นภาษาไทย ----------
@@ -34,12 +36,21 @@
     GANTT_INVALID: "ข้อมูลไม่ถูกต้อง (ชื่อกลุ่มซ้ำ กลุ่มถูกปิดใช้ หรือเครื่องไม่ใช่ของแผนกนี้) โหลดหน้าใหม่แล้วลองอีกครั้ง",
     GANTT_NO_CHANGE: "ไม่มีอะไรเปลี่ยนจากค่าเดิม",
   });
+  // ข้อความของแผนตั้งต้น (app_gantt_baseline_save)
+  const BASELINE_MESSAGES = Object.freeze({
+    BOM_FORBIDDEN: "บัญชีนี้ไม่มีสิทธิ์เก็บแผนตั้งต้น",
+    GANTT_STALE: "บางงานเปลี่ยนไประหว่างนี้ (ใบถูกยกเลิกหรือยังไม่ปล่อย) โหลดแผนล่าสุดแล้ว ลองอีกครั้ง",
+    GANTT_REASON_REQUIRED: `บางงานมีแผนตั้งต้นแล้ว เก็บทับต้องระบุเหตุผล ${REASON_MIN}–${REASON_MAX} ตัวอักษร`,
+    GANTT_NO_CHANGE: "แผนตั้งต้นเท่าเดิม ไม่มีอะไรต้องเก็บ",
+    GANTT_INVALID: "ข้อมูลแผนตั้งต้นไม่ถูกต้อง โหลดหน้าใหม่แล้วลองอีกครั้ง",
+  });
   const CODES = Object.keys(MESSAGES);
   const textOf = (error) => [error?.message, error?.details, error?.hint, error?.code].map((part) => String(part ?? "")).join(" ");
   // รหัสของฐานข้อมูลอยู่ใน error.message (หรือ details / hint) · ไม่รู้จัก = ""
   const errorCode = (error) => CODES.find((code) => textOf(error).includes(code)) ?? "";
   const errorText = (code) => MESSAGES[code] ?? "ติดต่อฐานข้อมูลไม่สำเร็จ ลองอีกครั้ง";
   const capacityErrorText = (code) => CAPACITY_MESSAGES[code] ?? errorText(code);
+  const baselineErrorText = (code) => BASELINE_MESSAGES[code] ?? errorText(code);
   // RPC ยังไม่มีในฐานข้อมูล (PostgREST PGRST202 / Postgres 42883 / ไม่พบฟังก์ชัน)
   const isMissing = (error) => {
     const text = textOf(error);
@@ -56,9 +67,27 @@
   const deptsOf = (value) => arrayOf(value).map(String).filter((dept) => QUEUE_DEPTS.includes(dept));
   // สิทธิ์ของแผน (app_gantt_plan): pp = จัดคิว ตั้งด่วน ล็อกได้ทุกแผนก · depts = แผนกที่จัดคิวได้ (pp = ทุกแผนก)
   //   machineDepts (20270126010000) = แผนกที่เปลี่ยนกลุ่มเครื่องของงานได้ · ฐานเก่าไม่ส่ง = [] (ไม่มีช่องเลือกกลุ่มเครื่อง)
+  //   baseline (20270129010000) = เก็บแผนตั้งต้นได้ · ฐานเก่าไม่ส่ง = false
   const rightsOf = (data) => {
     const pp = data?.rights?.pp === true;
-    return { pp, depts: pp ? [...QUEUE_DEPTS] : deptsOf(data?.rights?.depts), machineDepts: deptsOf(data?.rights?.machineDepts) };
+    return { pp, depts: pp ? [...QUEUE_DEPTS] : deptsOf(data?.rights?.depts), machineDepts: deptsOf(data?.rights?.machineDepts), baseline: data?.rights?.baseline === true };
+  };
+  const msOrNull = (value) => {
+    const ms = Date.parse(String(value ?? ""));
+    return Number.isFinite(ms) ? ms : null;
+  };
+  // แผนตั้งต้น (app_gantt_plan().baselines): ฐานเก่าไม่มีคีย์ = null · แถวที่ผิดรูป (ไม่มีรหัส / เวลาอ่านไม่ได้ / เสร็จก่อนเริ่ม / รหัสซ้ำ) ทิ้ง
+  const baselinesOf = (data) => {
+    if (!Array.isArray(data?.baselines)) return null;
+    const seen = new Set();
+    return data.baselines.filter((row) => row && typeof row === "object").map((row) => {
+      const jobId = idOr(row.jobId);
+      const start = msOrNull(row.plannedStart);
+      const finish = msOrNull(row.plannedFinish);
+      if (!jobId || seen.has(jobId) || start === null || finish === null || finish < start) return null;
+      seen.add(jobId);
+      return { jobId, start, finish, savedAt: msOrNull(row.savedAt) };
+    }).filter(Boolean);
   };
   // สิทธิ์ของกำลังการผลิต (app_gantt_capacity): depts = แผนกที่ตั้งค่ากลุ่มเครื่อง ค่าตั้งต้นของชิ้น และ OT ได้ตามที่ฐานข้อมูลส่ง (ไม่ขยายจาก pp:
   //   ฝ่ายวางแผนไม่แก้เรื่องเครื่องจักรตั้งแต่ 20270126010000) · all = ทุกแผนก (ผู้จัดการโรงงาน / ผู้ช่วย / admin) · pp = สิทธิ์จัดคิว (บอกไว้เฉย ๆ)
@@ -88,7 +117,7 @@
     // คิวที่รอทำของแต่ละแผนก (private.gantt_queue) ตามลำดับ · ฐานข้อมูลไม่ส่ง = null (หน้าไม่เปิดให้แก้ เพราะสร้าง p_order ที่ตรงกับฐานข้อมูลไม่ได้)
     const raw = data?.queues && typeof data.queues === "object" && !Array.isArray(data.queues) ? data.queues : null;
     const queues = raw ? Object.fromEntries(QUEUE_DEPTS.map((dept) => [dept, [...new Set(arrayOf(raw[dept]).filter((id) => id !== null && id !== undefined && id !== "").map(String))]])) : null;
-    return { versions, queues, plans, changes, rights };
+    return { versions, queues, plans, changes, rights, baselines: baselinesOf(data) };
   }
   // กำลังการผลิต (app_gantt_capacity): กลุ่มเครื่อง (รวมที่ปิดใช้) · ค่าตั้งต้นของชิ้น · OT · เครื่องที่เลือกได้ (เฉพาะแผนกที่แก้ได้) · สิทธิ์
   //   ทุกช่องตรวจรูป: แผนกต้องเป็นแผนกที่มีคิว · จำนวนเครื่องจำนวนเต็ม 1–200 · OT ทีละ 0.5 ชม. 0.5–8 · แถวที่ผิดรูปทิ้ง
@@ -214,6 +243,30 @@
         return { ok: false, code, message: capacityErrorText(code) };
       }
     }
+    // เก็บแผนตั้งต้น: jobs = [{ jobId, plannedStart, plannedFinish }] (ms ของแผนวันนี้) · reason = เหตุผลเมื่อเก็บทับ (ว่าง = เก็บเฉพาะงานที่ยังไม่มี)
+    //   คืน { ok: true, saved, replaced } หรือ { ok: false, code, message } · สำเร็จหรือ GANTT_STALE = โหลดแผนใหม่ก่อนคืน
+    async function saveBaseline({ jobs, reason = "" } = {}) {
+      checkOwner();
+      const raw = String(reason ?? "").trim();
+      const text = raw ? cleanReason(raw) : "";
+      if (raw && !text) return { ok: false, code: "GANTT_REASON_REQUIRED", message: baselineErrorText("GANTT_REASON_REQUIRED") };
+      const rows = arrayOf(jobs).map((row) => ({ jobId: idOr(row?.jobId), start: Number(row?.plannedStart), finish: Number(row?.plannedFinish) }));
+      if (!rows.length || rows.length > 5000 || rows.some((row) => !row.jobId || !Number.isFinite(row.start) || !Number.isFinite(row.finish) || row.finish < row.start)) {
+        return { ok: false, code: "GANTT_INVALID", message: baselineErrorText("GANTT_INVALID") };
+      }
+      try {
+        const data = await call("app_gantt_baseline_save", {
+          p_jobs: rows.map((row) => ({ jobId: row.jobId, plannedStart: new Date(row.start).toISOString(), plannedFinish: new Date(row.finish).toISOString() })),
+          p_reason: text || null,
+        });
+        await loadPlan({ force: true });
+        return { ok: true, saved: Number(data?.saved) || 0, replaced: Number(data?.replaced) || 0 };
+      } catch (error) {
+        const code = errorCode(error);
+        if (code === "GANTT_STALE") await loadPlan({ force: true });
+        return { ok: false, code, message: baselineErrorText(code) };
+      }
+    }
     return {
       plan: () => { checkOwner(); return planState; },
       rates: () => { checkOwner(); return rateState; },
@@ -221,13 +274,13 @@
       needsPlan: () => { checkOwner(); return !inflight.plan && stale(planState); },
       needsRates: () => { checkOwner(); return !inflight.rates && stale(rateState); },
       needsCapacity: () => { checkOwner(); return !inflight.capacity && stale(capState); },
-      loadPlan, loadRates, loadCapacity, save, saveCapacity,
+      loadPlan, loadRates, loadCapacity, save, saveCapacity, saveBaseline,
       reset: () => { who = "\u0000"; checkOwner(); },
     };
   }
 
   const api = {
-    QUEUE_DEPTS, MESSAGES, CAPACITY_MESSAGES, CAPACITY_KINDS, REASON_MIN, REASON_MAX, errorCode, errorText, capacityErrorText, isMissing, statusOf,
+    QUEUE_DEPTS, MESSAGES, CAPACITY_MESSAGES, BASELINE_MESSAGES, CAPACITY_KINDS, REASON_MIN, REASON_MAX, errorCode, errorText, capacityErrorText, baselineErrorText, isMissing, statusOf,
     normalizePlan, normalizeRates, normalizeCapacity, cleanReason, createGanttData,
   };
   if (isNode) { module.exports = api; return; }

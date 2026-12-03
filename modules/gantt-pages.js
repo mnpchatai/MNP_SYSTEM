@@ -26,6 +26,14 @@
 //     ชิ้นส่วนซื้อจาก data.stock ของ BOM · สารเคมีของงาน RB จากข้อมูล RubberFlow ที่บัญชีนี้อ่านได้ (ไม่มีข้อมูล / ไม่มีสิทธิ์ = ไม่มีเครื่องหมายของวัตถุดิบนั้น)
 //   orderForecast(ctx) = วันเสร็จคาดการณ์ของใบสำหรับหน้าฝ่ายขาย (modules/sa-pages.js) · ฝ่ายขายไม่ได้หน้าแผนผลิต (factory-kit: gantt: false)
 //   ผู้จัดการทั่วไปเป็นผู้แก้เรื่องเครื่องจักรทุกแผนก (rights จากฐานข้อมูล + canEditMachines)
+// เฟส 4 M2 (กติกาเจ้าของ 2026-12-03 · 20270129010000_gantt_phase4_m2_baseline.sql):
+//   ลองจัดแผน (ทุกคนที่อ่านแผนได้): ปุ่มในแถบเครื่องมือเปิดโหมด · ลองย้ายคิว งานด่วน เริ่มได้ไม่ก่อน กลุ่มเครื่อง OT ใบสมมติ ซ้อนกันได้หลายรายการ (engine.whatIf)
+//     แท่งจาง = แผนก่อนลองจัด · กล่องลองจัดแผนบอกรายการที่ลอง (เอาออกทีละรายการได้) และใบที่เสร็จช้าลง / เลยกำหนด · ไม่บันทึกอะไร ไม่ตรวจสิทธิ์
+//     เก็บในหน่วยความจำของหน้าเท่านั้น: เลิกลอง / โหลดหน้าใหม่ / เปลี่ยนผู้ใช้ = ทิ้งทั้งหมด · ระหว่างลอง ไม่มีปุ่มแก้จริง ตั้งค่ากลุ่มเครื่อง หรือเก็บแผนตั้งต้น
+//   ส่งออก (popup data-popup): CSV แผนผลิต · ใบช้า / เสี่ยง · ภาระต่อกลุ่มเครื่อง · ทำจริงเทียบกำหนด / แผนตั้งต้น · ประวัติการแก้ (ผู้อ่านประวัติ) · พิมพ์มุมมองนี้ (A4 แนวนอน)
+//     CSV = UTF-8 มี BOM หัวคอลัมน์ภาษาไทย วันเวลาเป็นเวลากรุงเทพ · ตามแผนกที่เลือก · ระหว่างลองจัดแผน = แผนที่ลอง (ชื่อไฟล์บอก)
+//   แผนตั้งต้น: ฝ่ายวางแผนเก็บแผนวันนี้ของงานที่ยังไม่มี (ปุ่มพร้อมจำนวน → ยืนยัน) · เก็บใหม่ทั้งใบจากรายละเอียดของใบ (มุมมองตามใบ · ทับของเดิมต้องมีเหตุผล)
+//     รายละเอียดงานบอกแผนตั้งต้นและวันที่เลื่อนไป (บรรทัดเดียว) · ฐานข้อมูลเก่าไม่ส่ง baselines = ไม่มีปุ่ม / บรรทัดเหล่านี้
 // โหลดหลัง modules/production-schedule.js (ใช้ตอนวาด)
 (function (root) {
   const isNode = typeof module !== "undefined" && module.exports;
@@ -419,6 +427,8 @@
       if (planned > 0 || done > 0) lines.push(["จำนวนรวม", `แผน ${fmtQty(planned)} · ทำแล้ว ${fmtQty(done)} · ของเสีย ${fmtQty(reject)}`]);
     }
     lines.push(["แผน", `${fmtDateTime(row.start)} – ${fmtDateTime(row.finish)}`]);
+    const base = baselineLine(row, extra.baselines);
+    if (base) lines.push(base);
     if (row.actualStart !== null || row.actualFinish !== null) lines.push(["ทำจริง", `เริ่ม ${fmtDateTime(row.actualStart)}${row.actualFinish !== null ? ` · เสร็จ ${fmtDateTime(row.actualFinish)}` : ""}`]);
     if (Number.isFinite(row.restStart)) lines.push(["พักยาง", `${Math.max(1, Math.round((row.restEnd - row.restStart) / DAY))} วัน`]);
     if (row.kind === "stage" && Number.isFinite(row.dueAt)) lines.push(["กำหนดเสร็จของแผนก", fmtDate(row.dueAt)]);
@@ -440,6 +450,21 @@
     lines.push(...shortLines(row, uoms));
     const name = row.kind === "stage" ? (stage.synthetic ? stage.name : [stage.itemCode, model.itemNames.get(stage.itemCode)].filter(Boolean).join(" ")) : "";
     return { title, subtitle: name, lines, tone: row.state };
+  }
+  // เฟส 4 M2: แผนตั้งต้นของแถว (baselines = Map jobId → { start, finish } ของ engine.baselineIndex) · แถวงาน = งานนั้น · แถวรวม = ทุกงานในแถวต้องมี (เริ่มเร็วสุด – เสร็จช้าสุด)
+  //   เทียบวันเสร็จ (เสร็จจริงเมื่องานเสร็จแล้ว) กับเสร็จตามแผนตั้งต้นเป็นวันตามปฏิทิน · ไม่มี = null
+  function baselineLine(row, baselines) {
+    if (!(baselines instanceof Map) || !baselines.size || !arrayOf(row?.stages).length) return null;
+    const stages = row.stages.filter((stage) => stage && !stage.synthetic);
+    if (!stages.length || stages.length !== row.stages.length) return null;
+    const own = stages.map((stage) => baselines.get(String(stage.jobId)));
+    if (own.some((item) => !item)) return null;
+    const start = Math.min(...own.map((item) => item.start));
+    const finish = Math.max(...own.map((item) => item.finish));
+    const ends = Math.max(...stages.map((stage) => (stage.done && Number.isFinite(stage.actualFinish) ? stage.actualFinish : stage.plannedFinish)));
+    const days = engine().daysBetween(finish, ends);
+    const moved = days > 0 ? `เสร็จช้ากว่า ${days} วัน` : days < 0 ? `เสร็จเร็วกว่า ${-days} วัน` : "เสร็จตามแผนตั้งต้น";
+    return ["แผนตั้งต้น", `${fmtDateTime(start)} – ${fmtDateTime(finish)} · ${moved}`];
   }
   const fmtAmount = (value) => (Number.isFinite(Number(value)) ? Number(value).toLocaleString("th-TH", { maximumFractionDigits: 3 }) : "0");
   // เฟส 4 M1: วัตถุดิบไม่พอ · แถวงาน = หนึ่งบรรทัดต่อรหัส (รหัส ชื่อ: ต้องใช้ · มีให้งานนี้ · ขาด) ไม่เกิน SHORT_LINES_MAX · แถวรวมของมุมมองใบ = จำนวนงานที่ขาด
@@ -636,7 +661,13 @@
 
   // ประวัติการแก้: รวมแถวของการบันทึกครั้งเดียวกัน (เวลา ผู้แก้ แผนก เหตุผลเดียวกัน) เป็นรายการเดียว · ล่าสุดก่อน · กรองแผนก + ค้นหา (ใบ งาน รหัสสินค้า ผู้แก้ เหตุผล)
   const DEFAULT_GROUP_TEXT = "ตามค่าตั้งต้นของชิ้น";
+  // แผนตั้งต้นในประวัติ (เฟส 4 M2): "YYYY-MM-DD HH:MI/YYYY-MM-DD HH:MI" (เวลากรุงเทพ) → "3 ธ.ค. 2569 08:00 – 4 ธ.ค. 2569 17:00"
+  const baselineRangeText = (value) => String(value ?? "").split("/").map((part) => {
+    const [date, time] = part.trim().split(" ");
+    return `${dateText(date)}${time ? ` ${time}` : ""}`;
+  }).join(" – ");
   function changeText(change) {
+    if (change.field === "baseline") return `แผนตั้งต้น ${baselineRangeText(change.from)} → ${baselineRangeText(change.to)}`;
     if (change.field === "machine_group") return `กลุ่มเครื่องของงาน ${change.from ?? DEFAULT_GROUP_TEXT} → ${change.to ?? DEFAULT_GROUP_TEXT}`;
     if (change.field === "group") return change.from === null ? `เพิ่มกลุ่มเครื่อง ${change.to ?? ""}`.trim() : `กลุ่มเครื่อง ${change.from} → ${change.to ?? "-"}`;
     if (change.field === "item_group") return `ค่าตั้งต้นกลุ่มเครื่อง ${change.from ?? "ไม่ระบุ"} → ${change.to ?? "ไม่ระบุ"}`;
@@ -1018,9 +1049,9 @@
     if (groupRow) rows.push(groupRow);
     if (edit.pp) {
       const toggle = (act, label, on, glyph) => `<button type="button" class="btn rf-btn secondary gantt-toggle-btn" data-gantt-act="${act}" data-id="${id}" aria-pressed="${on ? "true" : "false"}">${glyph}${esc(label)}</button>`;
-      rows.push(`<div class="gantt-edit-row">${toggle("urgent", "งานด่วน", stage.urgent, icon("flag"))}${toggle("locked", "ล็อกตำแหน่ง", stage.locked, icon("lock"))}</div>`);
+      rows.push(`<div class="gantt-edit-row">${toggle("urgent", "งานด่วน", stage.urgent, icon("flag"))}${edit.trial ? "" : toggle("locked", "ล็อกตำแหน่ง", stage.locked, icon("lock"))}</div>`);
     }
-    return `<div class="gantt-edit" role="group" aria-label="แก้แผนของงานนี้">${rows.join("")}</div>`;
+    return `<div class="gantt-edit${edit.trial ? " is-trial" : ""}" role="group" aria-label="${edit.trial ? "ลองแก้แผนของงานนี้ (ไม่บันทึก)" : "แก้แผนของงานนี้"}">${rows.join("")}</div>`;
   }
   // หน้าต่างยืนยัน (data-popup เต็มจอ · จอแคบ = แผ่นล่าง): สิ่งที่จะเปลี่ยน · ผลกระทบ · เหตุผล (จำเป็น) · ยืนยัน / ยกเลิก · ไม่มี name ในช่อง (ไม่นับเป็นฟอร์มที่ค้างของหน้า BOM)
   function confirmHtml(text) {
@@ -1055,11 +1086,17 @@
     const mark = short ? `<span class="gantt-short" aria-hidden="true">!</span>` : "";
     return `<span class="gantt-bar-wrap" style="left:${px(geometry.left)};width:${px(geometry.width)}"><button type="button" class="gantt-bar ${kind === "order" ? `is-span ${stateClass({ ...row, source: "standard", hold: false, short: null })}` : stateClass(row)}" ${dataAttrs} aria-expanded="false" aria-haspopup="dialog" aria-label="${esc(name)}" title="${esc(title)}">${fill}${mark}</button></span>`;
   };
+  // เฟส 4 M2: แท่งจางของแผนก่อนลองจัด (layout.ghostOf(row) = { start, finish } เมื่อวันต่างจากแผนที่ลอง · อื่น ๆ = null)
+  function ghostHtml(row, layout) {
+    const ghost = typeof layout.ghostOf === "function" ? layout.ghostOf(row) : null;
+    const geometry = ghost ? barGeometry(ghost.start, ghost.finish, layout.range, layout.dayPx) : null;
+    return geometry ? `<span class="gantt-ghost" style="left:${px(geometry.left)};width:${px(geometry.width)}" title="${esc(`ก่อนลองจัด ${fmtDate(ghost.start)} – ${fmtDate(ghost.finish)}`)}"></span>` : "";
+  }
   function trackHtml(row, layout, model, labels) {
     const { range, dayPx } = layout;
     const geometry = barGeometry(row.start, row.finish, range, dayPx);
-    if (!geometry) return "";
-    let html = "";
+    let html = ghostHtml(row, layout);
+    if (!geometry) return html;
     if (Number.isFinite(row.restStart) && Number.isFinite(row.restEnd)) {
       const rest = barGeometry(row.restStart, row.restEnd, range, dayPx);
       if (rest) html += `<span class="gantt-rest" style="left:${px(rest.left)};width:${px(rest.width)}" title="พักยาง ${Math.max(1, Math.round((row.restEnd - row.restStart) / DAY))} วัน"></span>`;
@@ -1089,7 +1126,7 @@
           const x = xOf(engine().endOfBangkokDay(order.whDue), layout.range, layout.dayPx);
           if (x >= 0 && x <= chartWidth(layout.range, layout.dayPx)) marks = `<span class="gantt-whdue" style="left:${px(x)}" role="img" aria-label="กำหนดส่งเข้าคลัง ${esc(fmtDate(order.whDue))}" title="กำหนดส่งเข้าคลัง ${esc(fmtDate(order.whDue))}">◆</span>`;
         }
-        head = `${geometry ? barItem(orderRow, geometry, model, labels, "order") : ""}${marks}`;
+        head = `${ghostHtml({ kind: "order", orderId: order.id, start: order.start, finish: order.finish }, layout)}${geometry ? barItem(orderRow, geometry, model, labels, "order") : ""}${marks}`;
       }
       out.push(`<div class="gantt-row is-group"><div class="gantt-label"><button type="button" class="gantt-toggle" data-gantt-group="${esc(group.id)}" aria-expanded="${open ? "true" : "false"}" title="${esc(group.label)}"><span class="gantt-caret" aria-hidden="true"></span><span class="gantt-label-text">${esc(group.label)}</span><span class="gantt-n">${group.count}</span></button></div><div class="gantt-track">${head}</div></div>`);
       if (!open) continue;
@@ -1136,7 +1173,9 @@
   }
   // options.history = แสดงปุ่มมุมมองประวัติ (มีแผนจากฐานข้อมูลแล้ว) · มุมมองประวัติไม่มีซูม / วันนี้ / ชิปสถานะ และเลือกได้เฉพาะแผนกที่มีคิว
   // options.capacity / capEdit (เฟส 3) = มุมมองกำลังการผลิต / ปุ่มตั้งค่ากลุ่มเครื่อง · มุมมองกำลังการผลิตมีแค่มุมมอง แผนก และปุ่มตั้งค่า
+  // options.tools (เฟส 4 M2) = HTML ที่ผ่าน esc แล้วต่อท้ายแถบ (ลองจัดแผน · เก็บแผนตั้งต้น · ส่งออก)
   function toolbarHtml(filters, counts, urlFor, labels, options = {}) {
+    const tools = options.tools ? `<div class="gantt-tools">${options.tools}</div>` : "";
     const group = (name, items) => `<div class="gantt-group" role="group" aria-label="${esc(name)}">${items.join("")}</div>`;
     const seg = (label, active, href) => `<button type="button" class="filter${active ? " active" : ""}" aria-pressed="${active}" data-gantt-go="${esc(href)}">${esc(label)}</button>`;
     const history = filters.view === "history";
@@ -1149,13 +1188,13 @@
     const deptSelect = `<label class="gantt-field"><span class="sr-only">แผนก</span><select class="select" data-gantt-dept aria-label="แผนก"><option value=""${filters.dept === "" ? " selected" : ""}>ทุกแผนก</option>${depts.map((dept) => `<option value="${esc(dept)}"${filters.dept === dept ? " selected" : ""}>${esc(labels.dept?.[dept] ?? dept)}</option>`).join("")}</select></label>`;
     const what = history ? "ค้นหาใบ งาน ผู้แก้ หรือเหตุผล" : "ค้นหาใบสั่งผลิต ลูกค้า หรือสินค้า";
     const search = `<form class="gantt-search" data-gantt-search role="search" novalidate><label class="sr-only" for="gantt-q">${what}</label><input class="input" id="gantt-q" type="search" value="${esc(filters.q)}" placeholder="${history ? "ค้นหาใบ งาน ผู้แก้ เหตุผล" : "ค้นหาใบ ลูกค้า สินค้า"}" autocomplete="off" /><button class="btn rf-btn secondary" type="submit">ค้นหา</button></form>`;
-    if (history) return `<div class="gantt-toolbar">${views}${search}${deptSelect}</div>`;
-    if (capacity) return `<div class="gantt-toolbar">${views}${deptSelect}${options.capEdit ? `<button type="button" class="btn rf-btn secondary gantt-cap-open" data-gantt-cap-open aria-haspopup="dialog">${icon("settings")}ตั้งค่ากลุ่มเครื่อง</button>` : ""}</div>`;
+    if (history) return `<div class="gantt-toolbar">${views}${search}${deptSelect}${tools}</div>`;
+    if (capacity) return `<div class="gantt-toolbar">${views}${deptSelect}${options.capEdit ? `<button type="button" class="btn rf-btn secondary gantt-cap-open" data-gantt-cap-open aria-haspopup="dialog">${icon("settings")}ตั้งค่ากลุ่มเครื่อง</button>` : ""}${tools}</div>`;
     const chips = group("สถานะ", STATES.map((id) => `<button type="button" class="filter gantt-chip is-${id}${filters.states.has(id) ? " active" : ""}" aria-pressed="${filters.states.has(id)}" data-gantt-go="${esc(urlFor({ st: toggleStateParam(filters.states, id) }))}"><i class="gantt-dot" aria-hidden="true"></i>${esc(STATE_LABEL[id])} <span class="gantt-count">${counts[id]}</span></button>`));
     // เฟส 4 M1: ชิปวัตถุดิบไม่พอ (มีงานที่ขาด หรือกรองอยู่) · กด = แสดงเฉพาะงานเหล่านั้น / กลับมาทุกงาน
     const shortCount = Number(counts.short) || 0;
     const shortChip = shortCount > 0 || filters.short ? `<button type="button" class="filter gantt-chip is-short${filters.short ? " active" : ""}" aria-pressed="${filters.short ? "true" : "false"}" data-gantt-go="${esc(urlFor({ gs: filters.short ? null : "1" }))}" title="${esc(SHORT_HELP)}"><span class="gantt-short-dot" aria-hidden="true">!</span>${esc(SHORT_LABEL)} <span class="gantt-count">${shortCount}</span></button>` : "";
-    return `<div class="gantt-toolbar">${views}${zooms}<button type="button" class="btn rf-btn secondary" data-gantt-today title="เลื่อนไปที่วันนี้">วันนี้</button>${search}${deptSelect}${chips}${shortChip}</div>`;
+    return `<div class="gantt-toolbar">${views}${zooms}<button type="button" class="btn rf-btn secondary" data-gantt-today title="เลื่อนไปที่วันนี้">วันนี้</button>${search}${deptSelect}${chips}${shortChip}${tools}</div>`;
   }
 
   // ---------- สถานะของหน้า (อยู่ได้ข้ามการวาดใหม่ของเส้นทางเดียวกัน) ----------
@@ -1395,22 +1434,44 @@
       try { root.MNP_GANTT_DATA.loadPlan({ force: true }).then(() => repaintIfStill(routeKey), () => {}); } catch { /* ไม่มีที่โหลด */ }
     }
     const labels = { dept: rules.DEPT_LABEL ?? {} };
+    // เฟส 4 M2: ลองจัดแผน (หน่วยความจำของหน้า · ไม่ใช่มุมมองประวัติ) → shown / shownInput = แผนที่ลอง · ไม่ลอง = แผนวันนี้
+    const trialMem = trialSession(trialKey(routeKey, options.dept, ctx.user));
+    let run = null;
+    if (trialMem.on && filters.view !== "history") {
+      try { run = engine().whatIf(input, trialMem.trials, { base: result, rules }); } catch { run = null; }
+    }
+    const shown = run ? run.after : result;
+    const shownInput = run ? run.input : input;
+    // แผนตั้งต้น: ทุกคนที่อ่านแผนเห็นบรรทัดในรายละเอียด · ปุ่มเก็บเฉพาะฝ่ายวางแผน (ไม่แสดงระหว่างลองจัดแผน)
+    const baseIndex = Array.isArray(planInfo.data?.baselines) ? engine().baselineIndex(planInfo.data.baselines) : null;
+    const canBaseline = !run && baselineRights(planInfo.data, ctx.user ?? null, helpers);
+    const baselineJobs = canBaseline ? engine().baselineCandidates(result, planInfo.data.baselines) : [];
     // เฟส 4 M1: วัตถุดิบไม่พอ (มุมมองตามแผนก / ตามใบ) · เคมีต้องมีข้อมูล RubberFlow ที่บัญชีนี้อ่านได้
     let shortages = null;
     if (filters.view === "dept" || filters.view === "order") {
       try {
-        const rf = rubberflowInputs(ctx, routeKey, result.stages.some((stage) => stage.dept === "RB" && !stage.done && !stage.synthetic));
-        shortages = engine().materialShortages(result, shortageSources({ result, data, helpers, rf, rfRules: root.MNP_RUBBERFLOW_RULES ?? null, now }));
+        const rf = rubberflowInputs(ctx, routeKey, shown.stages.some((stage) => stage.dept === "RB" && !stage.done && !stage.synthetic));
+        shortages = engine().materialShortages(shown, shortageSources({ result: shown, data, helpers, rf, rfRules: root.MNP_RUBBERFLOW_RULES ?? null, now }));
       } catch { shortages = null; }
     }
-    const model = buildModel({ result, items: data.items, labels, filters, shortages });
+    const model = buildModel({ result: shown, items: data.items, labels, filters, shortages });
     const urlFor = (over = {}) => pageUrl({ ...filters.raw, ...over });
     // ผู้แก้: เฉพาะมุมมองตามแผนก · queue(dept) คำนวณครั้งเดียวต่อแผนกต่อการวาด
     const queues = new Map();
     // เฟส 3: laned = แผนกที่แยกแถวตามกลุ่มเครื่อง (ปุ่มเลื่อนข้ามไปงานในกลุ่มเดียวกัน) · groupsOf / groupOf = ตัวเลือกกลุ่มเครื่องในรายละเอียดงาน (มีกำลังการผลิตแล้วเท่านั้น)
     const capData = capInfo.data;
     const planRows = new Map(arrayOf(plans).map((row) => [String(row.jobId), row]));
-    const edit = filters.view === "dept" && rights.depts.length ? {
+    // ลองจัดแผน: ทุกคนลองแก้ได้ทุกแผนก (กติกาเครื่องคำนวณเดียวกัน ไม่ตรวจสิทธิ์ · ไม่มีล็อกตำแหน่ง) · กลุ่มเครื่อง = แผนกที่มีกลุ่มที่เปิดใช้
+    const trialPlans = run ? arrayOf(run.input.plan?.plans) : [];
+    const trialRows = new Map(trialPlans.map((row) => [String(row.jobId), row]));
+    const trialCap = run ? shownInput.capacity : null;
+    const trialEdit = run && filters.view === "dept" ? {
+      pp: true, trial: true, depts: queueDepts().filter((dept) => Array.isArray(shown.queues?.[dept])), machineDepts: trialCap ? queueDepts().filter((dept) => groupsOfDept(trialCap, dept).length) : [],
+      plans: trialPlans, queue: (dept) => { if (!queues.has(dept)) queues.set(dept, queueOf(shown, dept, trialPlans)); return queues.get(dept); },
+      laned: model.laned, groupsOf: trialCap ? (dept) => groupsOfDept(trialCap, dept) : null, groupOf: (jobId) => trialRows.get(String(jobId))?.machineGroupId ?? null,
+      groupName: (id) => String(arrayOf(trialCap?.groups).find((group) => group.id === id)?.name ?? ""),
+    } : null;
+    const edit = run ? trialEdit : filters.view === "dept" && rights.depts.length ? {
       pp: rights.pp, depts: rights.depts, machineDepts: rights.machineDepts, plans: plans ?? [], queue: (dept) => { if (!queues.has(dept)) queues.set(dept, queueOf(result, dept, plans ?? [])); return queues.get(dept); },
       laned: model.laned, groupsOf: capData ? (dept) => groupsOfDept(capData, dept) : null, groupOf: (jobId) => planRows.get(String(jobId))?.machineGroupId ?? null,
       groupName: (id) => String(arrayOf(capData?.groups).find((group) => group.id === id)?.name ?? ""),
@@ -1419,19 +1480,35 @@
     const note = planInfo.status === "error" ? `<p class="gantt-note" role="status">โหลดลำดับคิวที่จัดไว้ไม่สำเร็จ แสดงลำดับตามกำหนดส่งเข้าคลังแทน</p>` : "";
 
     const capRights = capacityRights(capData, ctx.user ?? null, helpers);
-    const toolbar = toolbarHtml(filters, { ...model.counts, short: model.shortCount }, urlFor, labels, { history: Boolean(planInfo.data), capacity: Boolean(capData), capEdit: capRights.depts.length > 0 });
+    // เฟส 4 M2: ลองจัดแผน (ไม่ใช่มุมมองประวัติ) · เก็บแผนตั้งต้น (มุมมองตามแผนก / ตามใบ) · ส่งออก (ทุกมุมมอง)
+    const report = { result: shown, input: shownInput, model, labels, uoms: rules.UOMS, baselines: planInfo.data && Array.isArray(planInfo.data.baselines) ? planInfo.data.baselines : null, changes: planInfo.data ? planInfo.data.changes : null, jobs: data.jobs, dept: filters.dept, now, trial: Boolean(run) };
+    const timeline = filters.view === "dept" || filters.view === "order";
+    const tools = [
+      filters.view === "history" ? "" : `<button type="button" class="btn rf-btn secondary gantt-trial-toggle" data-gantt-trial-toggle aria-pressed="${run ? "true" : "false"}" title="${esc(run ? "เลิกลองจัดแผน ทิ้งการลองแก้ทั้งหมด" : "ลองแก้แผนโดยไม่บันทึก แล้วดูว่าใบไหนเสร็จช้าลง")}">${icon("layers")}${run ? "เลิกลองจัดแผน" : "ลองจัดแผน"}</button>`,
+      timeline && baselineJobs.length ? baselineButtonHtml(baselineJobs.length) : "",
+      exportMenuHtml(exportItems(report)),
+    ].join("");
+    const toolbar = toolbarHtml(filters, { ...model.counts, short: model.shortCount }, urlFor, labels, { history: Boolean(planInfo.data), capacity: Boolean(capData), capEdit: !run && capRights.depts.length > 0, tools });
+    const trialGroups = trialCap ? queueDepts().flatMap((dept) => groupsOfDept(trialCap, dept).map((group) => ({ id: group.id, label: `${labels.dept?.[dept] ?? dept} · ${group.name}` }))) : [];
+    const trialPanel = run ? trialPanelHtml({ view: trialPanelModel(run, trialMem.trials, model, labels, trialCap), items: trialOrderItems(data), groups: trialGroups, now, labels }) : "";
+    const baselineHost = timeline && canBaseline ? `<div class="gantt-confirm-host" data-gantt-baseline-host></div>` : "";
+    const toolsEnv = {
+      routeKey, rules, report, input, now, holidays, trial: run ? { run, cap: trialCap } : null,
+      baseline: { can: canBaseline, jobs: baselineJobs, index: baseIndex ?? new Map(), result, orderNo: (id) => String(model.orderById.get(id)?.no ?? id ?? "") },
+    };
     // เฟส 3: มุมมองกำลังการผลิต (ทุกคนที่อ่านแผนได้) · ตั้งค่าเฉพาะผู้มีสิทธิ์ (host ของหน้าต่างตั้งค่า)
     if (filters.view === "capacity") {
-      const capModel = capData ? capacityModel({ result, input, filters }) : null;
+      const capModel = capData ? capacityModel({ result: shown, input: shownInput, filters }) : null;
       const body = capModel ? capacityBodyHtml(capModel, labels)
         : `<p class="gantt-empty" role="status">${["idle", "loading"].includes(capInfo.status) ? "กำลังโหลดกำลังการผลิต…" : "กำลังการผลิตยังไม่พร้อมใช้งาน"}</p>`;
-      const host = capModel && capRights.depts.length ? `<div class="gantt-confirm-host" data-gantt-cap-host></div>` : "";
+      const host = capModel && capRights.depts.length && !run ? `<div class="gantt-confirm-host" data-gantt-cap-host></div>` : "";
       return {
-        html: `<section class="gantt is-capacity" data-gantt-ui>${toolbar}${body}${host}</section>`,
+        html: `<section class="gantt is-capacity${run ? " is-trial" : ""}" data-gantt-ui>${toolbar}${trialPanel}${body}${host}</section>`,
         bind: (node) => {
           const section = node?.querySelector?.("[data-gantt-ui]") ?? node;
           bindControls(section, urlFor, filters);
-          if (capModel) bindCapacity(section, { capModel, model, capData, rights: capRights, labels, input, data, rules, now, holidays, dept: capModel.dept, routeKey });
+          bindTools(section, toolsEnv);
+          if (capModel) bindCapacity(section, { capModel, model, capData: run ? trialCap : capData, rights: run ? { depts: [] } : capRights, labels, input: shownInput, data, rules, now, holidays, dept: capModel.dept, routeKey });
         },
       };
     }
@@ -1439,29 +1516,31 @@
       const body = planInfo.data
         ? historyHtml(historyModel(planInfo.data.changes, { dept: filters.dept, q: filters.q, shown: filters.shown, jobs: data.jobs }), labels, filters, urlFor)
         : `<p class="gantt-empty" role="status">${["idle", "loading"].includes(planInfo.status) ? "กำลังโหลดประวัติการแก้แผน…" : "ประวัติการแก้แผนยังไม่พร้อมใช้งาน"}</p>`;
-      return { html: `<section class="gantt is-history" data-gantt-ui>${toolbar}${body}</section>`, bind: (node) => bindControls(node?.querySelector?.("[data-gantt-ui]") ?? node, urlFor, filters) };
+      return { html: `<section class="gantt is-history" data-gantt-ui>${toolbar}${body}</section>`, bind: (node) => { const section = node?.querySelector?.("[data-gantt-ui]") ?? node; bindControls(section, urlFor, filters); bindTools(section, toolsEnv); } };
     }
-    if (!result.stages.length || !model.groups.length) {
-      const text = result.stages.length ? "ไม่มีงานที่ตรงกับตัวกรอง" : "ยังไม่มีใบสั่งผลิตที่ปล่อยผลิตหรือกำลังผลิต";
-      return { html: `<section class="gantt" data-gantt-ui>${toolbar}${note}<p class="gantt-empty" role="status">${esc(text)}</p></section>`, bind: (node) => bindControls(node?.querySelector?.("[data-gantt-ui]") ?? node, urlFor, filters) };
+    if (!shown.stages.length || !model.groups.length) {
+      const text = shown.stages.length ? "ไม่มีงานที่ตรงกับตัวกรอง" : "ยังไม่มีใบสั่งผลิตที่ปล่อยผลิตหรือกำลังผลิต";
+      return { html: `<section class="gantt${run ? " is-trial" : ""}" data-gantt-ui>${toolbar}${trialPanel}${note}<p class="gantt-empty" role="status">${esc(text)}</p></section>`, bind: (node) => { const section = node?.querySelector?.("[data-gantt-ui]") ?? node; bindControls(section, urlFor, filters); bindTools(section, toolsEnv); } };
     }
 
     const zoom = ZOOMS[filters.zoom];
-    const range = rangeOf(result.horizon, now);
-    const layout = { range, dayPx: zoom.dayPx, zoom: filters.zoom, holidays, now };
+    // ลองจัดแผน: ช่วงที่วาดครอบทั้งแผนเดิมและแผนที่ลอง · แท่งจาง = แผนเดิม
+    const range = rangeOf(run ? { start: Math.min(run.before.horizon.start, shown.horizon.start), end: Math.max(run.before.horizon.end, shown.horizon.end) } : shown.horizon, now);
+    const layout = { range, dayPx: zoom.dayPx, zoom: filters.zoom, holidays, now, ghostOf: run ? ghostLookup(run.before) : null };
     const memoryKey = `${routeKey}|${options.dept ?? ""}`;
     const remembered = recall(memoryKey, now);
     const defaults = defaultOpen(model, options);
     const isOpen = (id) => (remembered.groups.has(`${filters.view}:${id}`) ? remembered.groups.get(`${filters.view}:${id}`) : defaults.has(id));
     const width = chartWidth(range, zoom.dayPx);
     // ผู้แก้: คอลัมน์ชื่อกว้างขึ้นบนจอแคบ (ปุ่ม 44 px) + ที่วางหน้าต่างยืนยัน (data-popup อยู่ในกรอบของ section)
-    const html = `<section class="gantt${edit ? " is-edit" : ""}" data-gantt-ui data-gantt-zoom="${esc(filters.zoom)}">${toolbar}${note}<div class="gantt-scroll" data-gantt-scroll tabindex="0" role="region" aria-label="แผนผังการผลิต เลื่อนซ้ายขวาเพื่อดูวันที่" style="--gantt-day:${zoom.dayPx}px;--gantt-w:${width}px">
-      <div class="gantt-inner">${headHtml(layout)}<div class="gantt-body">${gridHtml(layout)}<div class="gantt-rows" data-gantt-rows>${rowsHtml(model, layout, labels, isOpen, edit)}</div></div></div></div>${edit ? `<div class="gantt-confirm-host" data-gantt-confirm-host></div>` : ""}</section>`;
+    const html = `<section class="gantt${edit ? " is-edit" : ""}${run ? " is-trial" : ""}" data-gantt-ui data-gantt-zoom="${esc(filters.zoom)}">${toolbar}${trialPanel}${note}<div class="gantt-scroll" data-gantt-scroll tabindex="0" role="region" aria-label="แผนผังการผลิต เลื่อนซ้ายขวาเพื่อดูวันที่" style="--gantt-day:${zoom.dayPx}px;--gantt-w:${width}px">
+      <div class="gantt-inner">${headHtml(layout)}<div class="gantt-body">${gridHtml(layout)}<div class="gantt-rows" data-gantt-rows>${rowsHtml(model, layout, labels, isOpen, edit)}</div></div></div></div>${edit && !run ? `<div class="gantt-confirm-host" data-gantt-confirm-host></div>` : ""}${baselineHost}</section>`;
 
     const bind = (node) => {
       const section = node?.querySelector?.("[data-gantt-ui]") ?? node;
       const scroller = section?.querySelector?.("[data-gantt-scroll]");
       bindControls(section, urlFor, filters);
+      bindTools(section, toolsEnv);
       if (!scroller) return;
       const rowsNode = scroller.querySelector("[data-gantt-rows]");
       const todayX = xOf(now, range, zoom.dayPx);
@@ -1544,7 +1623,10 @@
         }
         const stage = row.kind === "stage" ? row.stages[0] : null;
         const editing = Boolean(edit && stage && edit.depts.includes(stage.dept));
-        popup.innerHTML = popupHtml(popupModel(row, model, labels, rules.UOMS, engine().FALLBACK_DAYS, { editing }), editing ? editPanelHtml(stage, edit, now) : "");
+        const orderJobs = row.kind === "order" && canBaseline ? engine().baselineCandidates(result, baseIndex, { orderId: row.orderId, all: true }) : [];
+        const again = orderJobs.some((job) => baseIndex?.has(String(job.jobId)));
+        const orderAction = orderJobs.length ? `<div class="gantt-edit"><button type="button" class="btn rf-btn secondary" data-gantt-baseline-order="${esc(row.orderId)}" aria-haspopup="dialog">${icon("calendar")}${again ? "เก็บแผนตั้งต้นของใบนี้ใหม่" : "เก็บแผนตั้งต้นของใบนี้"}</button></div>` : "";
+        popup.innerHTML = popupHtml(popupModel(row, model, labels, rules.UOMS, engine().FALLBACK_DAYS, { editing, baselines: baseIndex }), editing ? editPanelHtml(stage, edit, now) : orderAction);
         popup.hidden = false;
         bar.setAttribute("aria-expanded", "true");
         placePopup(popup, bar);
@@ -1584,6 +1666,7 @@
       function propose(stage, kind, value) {
         if (!edit.depts.includes(stage.dept) || !stage.movable) return;
         if (kind === "group" && !arrayOf(edit.machineDepts).includes(stage.dept)) return;
+        if (edit.trial && kind === "locked") return;
         const queue = edit.queue(stage.dept);
         if (kind !== "group" && queue.locked(stage.jobId) && !edit.pp) { toast(messageOf("GANTT_LOCKED"), "error"); return; }
         if (kind === "move") {
@@ -1591,9 +1674,11 @@
           if (value < range.first || value > range.last) { toast(queue.urgent(stage.jobId) ? "งานด่วนอยู่หน้าคิวเสมอ ย้ายได้เฉพาะในกลุ่มงานด่วน" : "งานด่วนอยู่หน้าคิวเสมอ ย้ายงานปกติขึ้นไปก่อนงานด่วนไม่ได้", "error"); return; }
           if (!edit.pp && lockViolation(queue, moveOrder(queue.order, stage.jobId, value))) { toast(messageOf("GANTT_LOCKED"), "error"); return; }
         }
-        const proposal = buildProposal({ input, result, plans: edit.plans, dept: stage.dept, jobId: stage.jobId, kind, value });
+        const proposal = buildProposal({ input: shownInput, result: shown, plans: edit.plans, dept: stage.dept, jobId: stage.jobId, kind, value });
         if (!proposal) { toast(messageOf("GANTT_NO_CHANGE"), "error"); return; }
         scroller.querySelectorAll("[data-popup]:not([hidden])").forEach(closeOne);
+        // ลองจัดแผน: ไม่ถามเหตุผล ไม่บันทึก · เพิ่มเป็นรายการที่ลองแล้ววาดใหม่
+        if (edit.trial) { addTrial(kind === "move" ? { kind, dept: stage.dept, jobId: stage.jobId, to: value } : { kind, dept: stage.dept, jobId: stage.jobId, value }, routeKey); return; }
         openConfirm(proposal);
       }
       function closeConfirm() {
@@ -1941,6 +2026,382 @@
     return { open, escape };
   }
 
+  // ---------- เฟส 4 M2: ลองจัดแผน · ส่งออก · แผนตั้งต้น (ส่วนล้าง ไม่แตะ DOM เว้นตัวผูกท้ายส่วน) ----------
+  const TRIAL_MAX = 30; // รายการที่ลองซ้อนกันได้
+  const TRIAL_ITEMS_MAX = 500; // ตัวเลือกสินค้าของใบสมมติ
+  const TRIAL_PROBLEM_TEXT = Object.freeze({
+    "not-waiting": "งานนี้ไม่อยู่ในคิวที่รอทำแล้ว จึงไม่ได้ใช้",
+    invalid: "ค่าที่ลองไม่ถูกต้อง จึงไม่ได้ใช้",
+    "no-item": "ไม่พบรหัสสินค้านี้",
+    missing: "BOM ของสินค้านี้อ้างชิ้นที่ไม่มีในทะเบียน",
+    "no-rules": "หน้านี้คำนวณใบสมมติไม่ได้",
+    "no-capacity": "ยังไม่มีข้อมูลกลุ่มเครื่อง",
+  });
+  const TRIAL_HELP = "ไม่บันทึก · เลิกลอง โหลดหน้าใหม่ หรือเปลี่ยนผู้ใช้ = ทิ้งการลองแก้ทั้งหมด";
+  // สินค้าที่ทำใบสมมติได้: สินค้าสำเร็จรูปที่มี BOM อนุมัติแล้ว เรียงตามรหัส
+  function trialOrderItems(data) {
+    const approved = new Set(arrayOf(data?.boms).filter((bom) => bom?.status === "approved").map((bom) => bom.itemCode));
+    return arrayOf(data?.items).filter((item) => item?.code && item.kind === "FG" && approved.has(item.code))
+      .sort((a, b) => textCompare(String(a.code), String(b.code))).slice(0, TRIAL_ITEMS_MAX);
+  }
+  // ชื่องานสั้น: รหัสสินค้า (เลขใบ)
+  function jobText(jobId, model) {
+    const stage = model.stageById.get(String(jobId ?? ""));
+    const order = model.orderById.get(stage?.orderId);
+    return `${stage?.itemCode || jobId || ""}${order?.no ? ` (${order.no})` : ""}`;
+  }
+  // รายการที่ลองหนึ่งรายการ → ข้อความ (คำเดียวกับหัวข้อของหน้าต่างยืนยันของการแก้จริง) · cap = กำลังการผลิตที่ใช้ลอง (ชื่อกลุ่มเครื่อง)
+  function trialText(trial, model, labels, cap) {
+    const dept = labels.dept?.[trial?.dept] ?? trial?.dept ?? "";
+    const job = jobText(trial?.jobId, model);
+    const groupName = (id) => String(arrayOf(cap?.groups).find((group) => String(group.id) === String(id))?.name ?? "");
+    if (trial?.kind === "move") return `ย้าย ${job} ในคิว ${dept} ไป${QUEUE_LABEL} ${num(trial.to) + 1}`;
+    if (trial?.kind === "urgent") return trial.value ? `ตั้ง ${job} เป็นงานด่วน` : `ยกเลิกงานด่วนของ ${job}`;
+    if (trial?.kind === "date") return trial.value ? `ตั้งเริ่มได้ไม่ก่อน ${dateText(trial.value)} ให้ ${job}` : `ล้างวันเริ่มได้ไม่ก่อนของ ${job}`;
+    if (trial?.kind === "group") return trial.value ? `ให้ ${job} ใช้กลุ่มเครื่อง ${groupName(trial.value) || "ที่เลือก"}` : `ให้ ${job} ใช้กลุ่มเครื่อง${DEFAULT_GROUP_TEXT}`;
+    if (trial?.kind === "overtime") return Number(trial.hours) > 0 ? `OT ${groupName(trial.groupId)} วันที่ ${dateText(trial.date)} ${fmtQty(trial.hours)} ชม. ต่อเครื่อง` : `ไม่มี OT ของ ${groupName(trial.groupId)} วันที่ ${dateText(trial.date)}`;
+    if (trial?.kind === "order") return `${trial.orderId ?? engine().TRIAL_ORDER_PREFIX ?? "ใบสมมติ"}: ${trial.itemCode ?? ""} ${fmtQty(trial.qty)} · ส่งเข้าคลัง ${dateText(trial.whDue)}`;
+    return "การลองแก้";
+  }
+  // กล่องลองจัดแผน: run = engine.whatIf · items = รายการที่ลอง (+ เหตุที่ใช้ไม่ได้) · impact = ใบที่เสร็จช้าลง / เลยกำหนด + วันเสร็จของใบสมมติ
+  function trialPanelModel(run, trials, model, labels, cap, max = 8) {
+    const problems = new Map(arrayOf(run?.problems).map((row) => [row.index, row.code]));
+    const orderIds = arrayOf(run?.orderIds);
+    let next = 0;
+    const items = arrayOf(trials).map((trial, index) => {
+      const orderId = trial?.kind === "order" && !problems.has(index) ? orderIds[next++] ?? null : null;
+      const code = problems.get(index);
+      return { index, text: trialText(orderId ? { ...trial, orderId } : trial, model, labels, cap), problem: code ? TRIAL_PROBLEM_TEXT[code] ?? TRIAL_PROBLEM_TEXT.invalid : "" };
+    });
+    const impact = impactText(run?.impact, model, max);
+    const made = arrayOf(run?.trialOrders).map((row) => `${row.id}: เสร็จ ${fmtDate(row.finish)}${row.late ? ` · เลยกำหนดส่งเข้าคลัง ${Math.max(0, num(row.daysLate))} วัน` : " · ทันกำหนดส่งเข้าคลัง"}`);
+    return { items, impact: [...impact.impact, ...made], worse: impact.worse || arrayOf(run?.trialOrders).some((row) => row.late) };
+  }
+  // s = { view (trialPanelModel), items (สินค้าของใบสมมติ), groups ([{ id, label }] กลุ่มเครื่องที่ลอง OT ได้), now, labels }
+  function trialPanelHtml(s) {
+    const view = s.view;
+    const nowMs = Number.isFinite(s.now) ? s.now : Date.now();
+    const list = view.items.length
+      ? `<ol class="gantt-trial-list">${view.items.map((item) => `<li${item.problem ? ` class="is-skipped"` : ""}><span class="gantt-trial-text">${esc(item.text)}${item.problem ? `<span class="gantt-trial-skip">${esc(item.problem)}</span>` : ""}</span><button type="button" class="gantt-popup-close" data-gantt-trial-del="${esc(item.index)}" aria-label="${esc(`เอาออก: ${item.text}`)}" title="เอาออก">×</button></li>`).join("")}</ol>`
+      : `<p class="gantt-note">ยังไม่ได้ลองแก้ · แตะแท่งงานในมุมมองตามแผนกเพื่อลองย้ายคิว ตั้งงานด่วน วันเริ่ม หรือกลุ่มเครื่อง</p>`;
+    const impact = view.items.length ? `<div class="gantt-impact${view.worse ? " is-worse" : ""}"><p class="gantt-impact-head">ผลต่อใบสั่งผลิต</p><ul>${view.impact.map((line) => `<li>${esc(line)}</li>`).join("")}</ul></div>` : "";
+    const forms = [];
+    if (arrayOf(s.items).length) {
+      const options = s.items.map((item) => `<option value="${esc(item.code)}">${esc([item.code, item.name].filter(Boolean).join(" · "))}</option>`).join("");
+      forms.push(`<details class="gantt-trial-form"><summary>เพิ่มใบสมมติ</summary><div class="gantt-edit-row">`
+        + `<label class="gantt-edit-field"><span>สินค้า (จำเป็น)</span><select class="select" data-gantt-trial-item>${options}</select></label>`
+        + `<label class="gantt-edit-field"><span>จำนวน (จำเป็น)</span><input class="input" type="number" inputmode="decimal" min="1" step="1" data-gantt-trial-qty /></label>`
+        + `<label class="gantt-edit-field"><span>กำหนดส่งเข้าคลัง (จำเป็น)</span><input class="input" type="date" min="${dayKey(nowMs)}" max="${dayKey(nowMs + 730 * DAY)}" value="${dayKey(nowMs + 14 * DAY)}" data-gantt-trial-due /></label>`
+        + `<button type="button" class="btn rf-btn secondary" data-gantt-trial-add="order">เพิ่มใบสมมติ</button></div></details>`);
+    }
+    if (arrayOf(s.groups).length) {
+      const options = s.groups.map((group) => `<option value="${esc(group.id)}">${esc(group.label)}</option>`).join("");
+      forms.push(`<details class="gantt-trial-form"><summary>ลอง OT</summary><div class="gantt-edit-row">`
+        + `<label class="gantt-edit-field"><span>กลุ่มเครื่อง</span><select class="select" data-gantt-trial-group>${options}</select></label>`
+        + `<label class="gantt-edit-field"><span>วันที่</span><input class="input" type="date" min="${dayKey(nowMs - 7 * DAY)}" max="${dayKey(nowMs + 366 * DAY)}" value="${dayKey(nowMs)}" data-gantt-trial-date /></label>`
+        + `<label class="gantt-edit-field" title="${esc(OT_RULE_HELP)}"><span>ชั่วโมงต่อเครื่อง</span><input class="input" type="number" inputmode="decimal" min="0" max="8" step="0.5" data-gantt-trial-hours /></label>`
+        + `<button type="button" class="btn rf-btn secondary" data-gantt-trial-add="overtime">ลอง OT</button></div></details>`);
+    }
+    const clear = view.items.length ? `<button type="button" class="btn rf-btn secondary" data-gantt-trial-clear>ล้างทั้งหมด</button>` : "";
+    return `<section class="gantt-trial" aria-labelledby="gantt-trial-title"><div class="gantt-trial-head"><h2 class="gantt-trial-title" id="gantt-trial-title">ลองจัดแผน <span class="gantt-trial-tag" title="${esc(TRIAL_HELP)}">ไม่บันทึก</span></h2>${clear}</div>${list}${impact}${forms.length ? `<div class="gantt-trial-forms">${forms.join("")}</div>` : ""}</section>`;
+  }
+  // แท่งจางของแผนก่อนลองจัด: แถวงาน / แถวรวม = ช่วงของงานเดียวกันในแผนเดิม · หัวกลุ่มของใบ = ช่วงของใบในแผนเดิม · วันเท่าเดิม / ไม่มีในแผนเดิม (ใบสมมติ) = null
+  function ghostLookup(before) {
+    const stages = new Map(arrayOf(before?.stages).map((stage) => [stage.id, stage]));
+    const orders = new Map(arrayOf(before?.orders).map((row) => [row.id, row]));
+    return (row) => {
+      let start;
+      let finish;
+      if (row?.kind === "order") {
+        const order = orders.get(row.orderId);
+        if (!order) return null;
+        start = order.start;
+        finish = order.finish;
+      } else {
+        const list = arrayOf(row?.stages).map((stage) => stages.get(stage?.id)).filter(Boolean);
+        if (!list.length || list.length !== arrayOf(row?.stages).length) return null;
+        start = Math.min(...list.map((stage) => stage.plannedStart));
+        finish = Math.max(...list.map((stage) => stage.plannedFinish));
+      }
+      if (!Number.isFinite(start) || !Number.isFinite(finish) || (start === row.start && finish === row.finish)) return null;
+      return { start, finish };
+    };
+  }
+
+  // ส่งออก CSV: วันเวลาเป็นเวลากรุงเทพ ("YYYY-MM-DD" / "YYYY-MM-DD HH:MM") · ตัวเลขดิบ (ไม่มีตัวคั่นหลักพัน) · rules.toCsv ใส่ BOM และกันสูตร
+  const csvDay = (ms) => (Number.isFinite(ms) ? dayKey(ms) : "");
+  const csvTime = (ms) => (Number.isFinite(ms) ? `${dayKey(ms)} ${fmtTime(ms)}` : "");
+  const csvNum = (value) => (value === null || value === undefined || value === "" || !Number.isFinite(Number(value)) ? "" : Math.round(Number(value) * 100) / 100);
+  const SOURCE_TEXT = Object.freeze({ standard: "เวลามาตรฐาน", fallback: "ค่าตั้งต้น", fixed: "วันคงที่ของแผนก" });
+  const EXPORT_NAMES = Object.freeze({ plan: "แผนผลิต", late: "ใบช้า-เสี่ยง", load: "ภาระกลุ่มเครื่อง", actual: "ทำจริงเทียบแผน", history: "ประวัติการแก้แผน" });
+  // รายการในเมนูส่งออก: load เฉพาะเมื่อมีกำลังการผลิต · history เฉพาะผู้อ่านประวัติได้ · actual บอกแผนตั้งต้นเมื่อฐานข้อมูลส่งมา
+  function exportItems(env) {
+    const items = [{ id: "plan", label: "CSV แผนผลิต" }, { id: "late", label: "CSV ใบช้า / เสี่ยง" }];
+    if (env.input?.capacity) items.push({ id: "load", label: "CSV ภาระต่อกลุ่มเครื่อง" });
+    items.push({ id: "actual", label: Array.isArray(env.baselines) ? "CSV ทำจริงเทียบกำหนด / แผนตั้งต้น" : "CSV ทำจริงเทียบกำหนด" });
+    if (Array.isArray(env.changes)) items.push({ id: "history", label: "CSV ประวัติการแก้" });
+    return items;
+  }
+  // แถวของ CSV หนึ่งชุด (แถวแรก = หัวคอลัมน์) · env = { result, input, model, labels, uoms, baselines (null = ฐานข้อมูลเก่า), changes (null = อ่านไม่ได้), jobs, dept, now, trial }
+  //   → { name (ชื่อไฟล์), rows } · ใช้ไม่ได้ (เช่นไม่มีกำลังการผลิต) = null
+  function reportCsv(kind, env) {
+    const E = engine();
+    const labels = env.labels ?? {};
+    const deptName = (dept) => labels.dept?.[dept] ?? dept ?? "";
+    const orderNo = (id) => env.model?.orderById?.get(id)?.no ?? id ?? "";
+    const itemName = (row) => (row.synthetic ? row.name : env.model?.itemNames?.get(row.itemCode) || row.name || "");
+    const inDept = (dept) => !env.dept || dept === env.dept;
+    const name = `${EXPORT_NAMES[kind] ?? "แผนผลิต"}${env.dept ? `-${env.dept}` : ""}${env.trial ? "-ลองจัดแผน" : ""}-${csvDay(Number.isFinite(env.now) ? env.now : Date.now())}.csv`;
+    if (kind === "plan") {
+      const rows = [["เลขใบสั่งผลิต", "ลูกค้า", "กำหนดส่งเข้าคลัง", "แผนก", "รหัสสินค้า", "ชื่อสินค้า / ช่วง", "จำนวนแผน", "ทำแล้ว", "หน่วย", "เริ่มตามแผน", "เสร็จตามแผน", "กำหนดเสร็จของแผนก", "สถานะ", "เวลาแผน"]];
+      for (const row of E.planReportRows(env.result)) {
+        if (!inDept(row.dept)) continue;
+        rows.push([orderNo(row.orderId), row.customer, csvDay(row.whDue), deptName(row.dept), row.synthetic ? "" : row.itemCode ?? "", itemName(row),
+          row.synthetic ? "" : csvNum(row.qtyPlanned), row.synthetic ? "" : csvNum(row.qtyDone), row.synthetic ? "" : uomText(row.uom, env.uoms),
+          csvTime(row.plannedStart), csvTime(row.plannedFinish), row.synthetic ? "" : csvDay(row.dueAt), `${STATE_LABEL[row.state] ?? row.state ?? ""}${row.hold ? " · พักงาน" : ""}`, SOURCE_TEXT[row.source] ?? ""]);
+      }
+      return { name, rows };
+    }
+    if (kind === "late") {
+      const rows = [["เลขใบสั่งผลิต", "ลูกค้า", "กำหนดส่งเข้าคลัง", "เสร็จตามแผน", "ช้ากว่ากำหนด (วัน)", "แผนกที่เสี่ยง / ช้า", "ทำแล้ว (%)"]];
+      for (const row of E.lateReportRows(env.result)) {
+        if (env.dept && !row.riskDepts.includes(env.dept)) continue;
+        rows.push([orderNo(row.orderId), row.customer, csvDay(row.whDue), csvTime(row.finish), row.late ? row.daysLate : 0, row.riskDepts.map(deptName).join(" · "), Math.round(num(row.progress) * 100)]);
+      }
+      return { name, rows };
+    }
+    if (kind === "load") {
+      if (!env.input?.capacity) return null;
+      const rows = [["แผนก", "กลุ่มเครื่อง", "จำนวนเครื่อง", "สัปดาห์ (เริ่มวันจันทร์)", "ภาระ (ชม.)", "กำลัง (ชม.)", "OT (ชม. ต่อเครื่อง)", "ภาระ (%)", "คอขวด 4 สัปดาห์"]];
+      for (const row of E.loadReportRows(E.capacityLoad(env.result, env.input, { weeks: CAP_WEEKS }))) {
+        if (!inDept(row.dept)) continue;
+        rows.push([deptName(row.dept), row.lane, row.units, csvDay(row.weekStart), csvNum(row.loadHours), csvNum(row.availableHours), csvNum(row.otHours), row.pct === null || row.pct === undefined ? "" : Math.round(row.pct), row.bottleneck ? "ใช่" : ""]);
+      }
+      return { name, rows };
+    }
+    if (kind === "actual") {
+      const withBase = Array.isArray(env.baselines);
+      const head = ["เลขใบสั่งผลิต", "ลูกค้า", "แผนก", "รหัสสินค้า", "จำนวนแผน", "ทำแล้ว", "หน่วย", "เริ่มจริง", "เสร็จจริง", "เริ่มตามแผน", "เสร็จตามแผน", "กำหนดเสร็จ", "เสร็จเทียบกำหนด (วัน · + = ช้า)"];
+      const rows = [withBase ? [...head, "แผนตั้งต้น เริ่ม", "แผนตั้งต้น เสร็จ", "เสร็จเทียบแผนตั้งต้น (วัน · + = ช้า)"] : head];
+      for (const row of E.baselineReportRows(env.result, withBase ? env.baselines : [])) {
+        if (!inDept(row.dept)) continue;
+        const line = [orderNo(row.orderId), row.customer, deptName(row.dept), row.itemCode ?? "", csvNum(row.qtyPlanned), csvNum(row.qtyDone), uomText(row.uom, env.uoms),
+          csvTime(row.actualStart), csvTime(row.actualFinish), csvTime(row.plannedStart), csvTime(row.plannedFinish), csvDay(row.dueAt ?? row.whDue), row.vsDue ?? ""];
+        rows.push(withBase ? [...line, csvTime(row.baselineStart), csvTime(row.baselineFinish), row.vsBaseline ?? ""] : line);
+      }
+      return { name, rows };
+    }
+    if (kind === "history") {
+      if (!Array.isArray(env.changes)) return null;
+      const rows = [["เวลา", "ผู้แก้", "แผนก", "เลขใบสั่งผลิต", "งาน / เรื่อง", "รหัสสินค้า", "การแก้", "เหตุผล"]];
+      for (const row of E.historyReportRows(env.changes, env.jobs)) {
+        if (!inDept(row.dept)) continue;
+        rows.push([csvTime(row.at), row.by, deptName(row.dept), row.orderId, row.jobId || subjectText(row.subject), row.itemCode, changeText(row), row.reason]);
+      }
+      return { name, rows };
+    }
+    return null;
+  }
+  // ปุ่มส่งออก + เมนู (data-popup ในกรอบเดียวกับปุ่ม · ปิดด้วยกฎกลาง closePopup)
+  function exportMenuHtml(items) {
+    const entries = [...items.map((item) => `<button type="button" role="menuitem" data-gantt-export-item="${esc(item.id)}">${esc(item.label)}</button>`), `<button type="button" role="menuitem" data-gantt-print>พิมพ์มุมมองนี้</button>`];
+    return `<div class="gantt-export"><button type="button" class="btn rf-btn secondary" data-gantt-export aria-haspopup="menu" aria-expanded="false">${icon("download")}ส่งออก</button><div class="gantt-export-menu" data-popup role="menu" aria-label="ส่งออก" hidden>${entries.join("")}</div></div>`;
+  }
+
+  // แผนตั้งต้น: ฝ่ายวางแผน (rights.baseline ของฐานข้อมูล + canPlanOrders ของหน้า) และฐานข้อมูลส่ง baselines มา (ฐานเก่า = ไม่มี)
+  function baselineRights(planData, user, helpers) {
+    return Array.isArray(planData?.baselines) && planData?.rights?.baseline === true && Boolean(user) && typeof helpers?.canPlanOrders === "function" && helpers.canPlanOrders(user) === true;
+  }
+  // ข้อความของหน้าต่างเก็บแผนตั้งต้น: jobs = engine.baselineCandidates · งานที่มีแผนตั้งต้นแล้ว = เก็บทับ (ต้องมีเหตุผล)
+  function baselineAsk(jobs, baselines, { orderNo = "" } = {}) {
+    const index = baselines instanceof Map ? baselines : engine().baselineIndex(baselines);
+    const list = arrayOf(jobs);
+    const replace = list.filter((job) => index.has(String(job.jobId))).length;
+    const title = orderNo ? `เก็บแผนตั้งต้นของใบ ${orderNo} จากแผนวันนี้ (${list.length} งาน)` : `เก็บแผนตั้งต้นของ ${list.length} งานที่ยังไม่มี จากแผนวันนี้`;
+    return { title, lines: replace ? [`${replace} งานมีแผนตั้งต้นแล้ว จะถูกแทนด้วยแผนวันนี้`] : [], needReason: replace > 0 };
+  }
+  function baselineConfirmHtml(ask) {
+    const reason = ask.needReason ? `<label class="gantt-edit-field gantt-reason"><span>เหตุผลที่เก็บทับ (จำเป็น)</span><textarea class="input" rows="2" maxlength="500" data-gantt-reason aria-describedby="gantt-baseline-error"></textarea></label>` : "";
+    return `<div class="gantt-confirm-panel"><h2 class="gantt-confirm-title">${esc(ask.title)}</h2>${ask.lines.length ? `<ul class="gantt-baseline-lines">${ask.lines.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>` : ""}${reason}`
+      + `<p class="gantt-confirm-error" id="gantt-baseline-error" role="alert" hidden></p><div class="gantt-confirm-actions"><button type="button" class="btn rf-btn secondary" data-gantt-cancel>ยกเลิก</button><button type="button" class="btn rf-btn" data-gantt-confirm>เก็บแผนตั้งต้น</button></div></div>`;
+  }
+  const baselineButtonHtml = (count) => `<button type="button" class="btn rf-btn secondary gantt-baseline-btn" data-gantt-baseline aria-haspopup="dialog" title="เก็บวันเริ่ม / เสร็จตามแผนวันนี้ของงานที่ยังเปิดอยู่และยังไม่มีแผนตั้งต้น ไว้เทียบภายหลัง">${icon("calendar")}เก็บแผนตั้งต้น <span class="gantt-count">${esc(count)}</span></button>`;
+
+  // ---------- เฟส 4 M2: ตัวผูก (DOM) ----------
+  // ลองจัดแผนอยู่ในหน่วยความจำของหน้าเท่านั้น (ไม่ใช่ URL / storage): key = เส้นทาง + แผนกตั้งต้น + ผู้ใช้ · key เปลี่ยน = ทิ้งทั้งหมด
+  const trialMemory = { key: null, on: false, trials: [] };
+  const trialKey = (routeKey, dept, user) => [routeKey ?? "", dept ?? "", user?.id ?? "", user?.name ?? "", user?.role ?? "", user?.dept ?? ""].join("|");
+  function trialSession(key) {
+    if (trialMemory.key !== key) Object.assign(trialMemory, { key, on: false, trials: [] });
+    return trialMemory;
+  }
+  // วาดหน้าใหม่ทันที (การกดของผู้ใช้ในโหมดลองจัด · ไม่ต้องรอข้อมูล)
+  function repaintNow(routeKey) {
+    try { if (typeof renderRoute === "function" && routeKeyNow() === routeKey) renderRoute(); } catch { /* ออกจากหน้าแล้ว */ }
+  }
+  function addTrial(trial, routeKey) {
+    if (trialMemory.trials.length >= TRIAL_MAX) { toast(`ลองแก้ได้ไม่เกิน ${TRIAL_MAX} รายการ ล้างบางรายการก่อน`, "error"); return false; }
+    trialMemory.trials = [...trialMemory.trials, trial];
+    repaintNow(routeKey);
+    return true;
+  }
+  function downloadCsv(name, csv) {
+    if (typeof Blob === "undefined" || typeof URL?.createObjectURL !== "function" || typeof document?.createElement !== "function") return;
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+  // พิมพ์มุมมองนี้ (A4 แนวนอน): ซ่อนแถบเครื่องมือ / เมนูข้างในกฎ @media print ของ html.gantt-printing · ย่อแผนผังให้พอดีกว้างกระดาษ (ไม่ต่ำกว่า 30%)
+  //   ชั้นนี้มีผลเฉพาะตอนพิมพ์ จึงเอาออกเมื่อ afterprint (ไม่มี afterprint = ค้างไว้ก็ไม่เปลี่ยนหน้าจอ)
+  const PRINT_WIDTH_PX = 1060; // 297 มม. − ขอบ 16 มม. ที่ 96 dpi
+  function printView(section) {
+    if (typeof root.print !== "function" || typeof document === "undefined") return;
+    const page = document.documentElement;
+    const wide = section.querySelector(".gantt-inner, .gantt-cap-table");
+    const width = wide?.scrollWidth || 0;
+    section.style.setProperty("--gantt-print-zoom", String(width > PRINT_WIDTH_PX ? Math.max(0.3, Math.round((PRINT_WIDTH_PX / width) * 1000) / 1000) : 1));
+    page.classList.add("gantt-printing");
+    const done = () => { page.classList.remove("gantt-printing"); section.style.removeProperty("--gantt-print-zoom"); root.removeEventListener?.("afterprint", done); };
+    root.addEventListener?.("afterprint", done);
+    root.print();
+  }
+  // env = { routeKey, rules, report (env ของ reportCsv), trial: { run, cap, groups } | null, input (ข้อมูลจริง), now, holidays,
+  //   baseline: { can, jobs, index, result, orderNo(id) } }
+  function bindTools(section, env) {
+    if (!section?.addEventListener) return;
+    const host = section.querySelector("[data-gantt-baseline-host]");
+    const closeMenu = () => {
+      const menu = section.querySelector(".gantt-export-menu:not([hidden])");
+      if (!menu) return false;
+      closeOnePopup(menu);
+      section.querySelector("[data-gantt-export]")?.focus?.();
+      return true;
+    };
+    const closeBaseline = () => { if (!host?.querySelector("[data-popup]")) return false; host.innerHTML = ""; return true; };
+    section.addEventListener("click", (event) => {
+      const target = event.target;
+      if (!target?.closest || target.closest("[data-gantt-baseline-host]")) return;
+      const exportButton = target.closest("[data-gantt-export]");
+      if (exportButton) {
+        const menu = exportButton.parentElement.querySelector("[data-popup]");
+        if (!menu) return;
+        if (!menu.hidden) { closeOnePopup(menu); return; }
+        menu.hidden = false;
+        exportButton.setAttribute("aria-expanded", "true");
+        menu.querySelector("button")?.focus?.();
+        return;
+      }
+      const item = target.closest("[data-gantt-export-item]");
+      if (item) {
+        closeMenu();
+        try {
+          const out = reportCsv(item.getAttribute("data-gantt-export-item"), env.report);
+          if (!out || typeof env.rules?.toCsv !== "function") { toast("ส่งออกรายงานนี้ไม่ได้ในหน้านี้", "error"); return; }
+          downloadCsv(out.name, env.rules.toCsv(out.rows));
+        } catch { toast("ส่งออกไม่สำเร็จ ลองอีกครั้ง", "error"); }
+        return;
+      }
+      if (target.closest("[data-gantt-print]")) { closeMenu(); printView(section); return; }
+      if (target.closest("[data-gantt-trial-toggle]")) {
+        if (trialMemory.on) Object.assign(trialMemory, { on: false, trials: [] }); else trialMemory.on = true;
+        repaintNow(env.routeKey);
+        return;
+      }
+      const remove = target.closest("[data-gantt-trial-del]");
+      if (remove) {
+        const index = Number(remove.getAttribute("data-gantt-trial-del"));
+        trialMemory.trials = trialMemory.trials.filter((_, at) => at !== index);
+        repaintNow(env.routeKey);
+        return;
+      }
+      if (target.closest("[data-gantt-trial-clear]")) { trialMemory.trials = []; repaintNow(env.routeKey); return; }
+      const add = target.closest("[data-gantt-trial-add]");
+      if (add && env.trial) { trialForm(add.getAttribute("data-gantt-trial-add"), add.closest(".gantt-trial-form")); return; }
+      if (target.closest("[data-gantt-baseline]")) { openBaseline(env.baseline.jobs, ""); return; }
+      const order = target.closest("[data-gantt-baseline-order]");
+      if (order) {
+        const id = order.getAttribute("data-gantt-baseline-order");
+        const popup = order.closest("[data-popup]");
+        if (popup) closeOnePopup(popup);
+        openBaseline(engine().baselineCandidates(env.baseline.result, env.baseline.index, { orderId: id, all: true }), env.baseline.orderNo(id));
+      }
+    });
+    section.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      if (closeBaseline() || closeMenu()) event.stopPropagation();
+    }, true);
+    // ฟอร์มใบสมมติ / OT ในกล่องลองจัดแผน: ตรวจค่าแบบเดียวกับการแก้จริงก่อนเพิ่มรายการ
+    function trialForm(kind, form) {
+      if (!form) return;
+      if (kind === "order") {
+        const itemCode = String(form.querySelector("[data-gantt-trial-item]")?.value ?? "");
+        const qty = Number(form.querySelector("[data-gantt-trial-qty]")?.value);
+        const whDue = String(form.querySelector("[data-gantt-trial-due]")?.value ?? "");
+        if (!(qty > 0) || !Number.isFinite(dateMs(whDue))) { toast("เลือกสินค้า กรอกจำนวนมากกว่า 0 และกำหนดส่งเข้าคลัง", "error"); return; }
+        const check = engine().trialOrder({ id: "x", itemCode, qty, whDue, now: env.now }, env.input, env.rules);
+        if (check.problem) { toast(TRIAL_PROBLEM_TEXT[check.problem] ?? TRIAL_PROBLEM_TEXT.invalid, "error"); return; }
+        addTrial({ kind: "order", itemCode, qty, whDue }, env.routeKey);
+        return;
+      }
+      if (kind === "overtime") {
+        const hoursText = String(form.querySelector("[data-gantt-trial-hours]")?.value ?? "").trim();
+        const payload = { groupId: String(form.querySelector("[data-gantt-trial-group]")?.value ?? ""), date: String(form.querySelector("[data-gantt-trial-date]")?.value ?? ""), hours: hoursText === "" ? NaN : Number(hoursText) };
+        const problem = capacityChangeProblem("overtime", payload, env.trial.cap, { now: env.now, holidays: env.holidays });
+        if (problem) { toast(problem, "error"); return; }
+        addTrial({ kind: "overtime", ...payload }, env.routeKey);
+      }
+    }
+    // หน้าต่างเก็บแผนตั้งต้น (data-popup เต็มจอแบบหน้าต่างยืนยัน): จำนวนงาน · เก็บทับ = เหตุผล (จำเป็น) · app_gantt_baseline_save
+    function openBaseline(jobs, orderNo) {
+      if (!host || !env.baseline?.can) return;
+      const list = arrayOf(jobs);
+      if (!list.length) { toast("ไม่มีงานที่ต้องเก็บแผนตั้งต้น", "error"); return; }
+      const ask = baselineAsk(list, env.baseline.index, { orderNo });
+      host.innerHTML = "";
+      const popup = document.createElement("div");
+      popup.className = "gantt-confirm";
+      popup.setAttribute("data-popup", "");
+      popup.setAttribute("role", "dialog");
+      popup.setAttribute("aria-modal", "true");
+      popup.setAttribute("aria-label", "เก็บแผนตั้งต้น");
+      popup.innerHTML = baselineConfirmHtml(ask);
+      host.appendChild(popup);
+      const reason = popup.querySelector("[data-gantt-reason]");
+      const error = popup.querySelector(".gantt-confirm-error");
+      const show = (message) => { if (error) { error.textContent = message; error.hidden = false; } };
+      popup.addEventListener("click", async (event) => {
+        const target = event.target;
+        if (target === popup || target?.closest?.("[data-gantt-cancel]")) { closeBaseline(); return; }
+        if (!target?.closest?.("[data-gantt-confirm]")) return;
+        const data = root.MNP_GANTT_DATA;
+        let text = "";
+        if (ask.needReason) {
+          text = data?.cleanReason ? data.cleanReason(reason?.value) : String(reason?.value ?? "").trim();
+          if (!text) { show(messageOf("GANTT_REASON_REQUIRED")); reason?.focus?.(); return; }
+        }
+        if (typeof data?.saveBaseline !== "function") { show("บันทึกไม่ได้ในหน้านี้"); return; }
+        const buttons = [...popup.querySelectorAll("button")];
+        buttons.forEach((button) => { button.disabled = true; });
+        const saved = await data.saveBaseline({ jobs: list, reason: text });
+        if (saved.ok || saved.code === "GANTT_STALE") {
+          closeBaseline();
+          toast(saved.ok ? `เก็บแผนตั้งต้นแล้ว ${saved.saved + saved.replaced} งาน` : saved.message, saved.ok ? undefined : "error");
+          repaintIfStill(env.routeKey);
+          if (!saved.ok) catchUpStores(env.routeKey);
+          return;
+        }
+        buttons.forEach((button) => { button.disabled = false; });
+        show(saved.message);
+      });
+      (reason ?? popup.querySelector("[data-gantt-confirm]"))?.focus?.();
+    }
+  }
+
   // ---------- โฮสต์ ----------
   const PAGE_TITLE = "แผนผลิต";
   // PP (#/pp?p=gantt): หัวหน้าแบบหน้า BOM + แผนผัง
@@ -1982,6 +2443,8 @@
     SHORT_LABEL, SHORT_HELP, shortLines, partSource, chemicalSource, shortageSources, orderForecast,
     CAP_WEEKS, LOAD_HELP, NO_OVERLOAD_TEXT, laneText, laneSections, moveTargets, impactText, capacityRights, groupsOfDept, bottleneckOf, capacityModel, capacityTone, bottleneckText,
     capCellView, capacityBodyHtml, deptItemCodes, applyCapacityChange, capacityChangeProblem, capacityChangeTitle, capSettingsHtml, capItemsHtml, bindCapacity, capacitySettings,
+    TRIAL_MAX, TRIAL_PROBLEM_TEXT, trialOrderItems, trialText, trialPanelModel, trialPanelHtml, ghostLookup, trialKey, trialSession, baselineLine,
+    exportItems, reportCsv, exportMenuHtml, baselineRights, baselineAsk, baselineConfirmHtml, bindTools,
   };
   if (isNode) { module.exports = api; return; }
   root.MNP_GANTT_PAGES = Object.freeze(api);

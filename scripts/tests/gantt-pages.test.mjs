@@ -670,8 +670,9 @@ test("phase 3.1 machine rights: canEditMachines = own-department head, factory m
   assert.deepEqual(G.editRights(planData([], { pp: false, depts: ["GR"], machineDepts: ["GR", "RB"] }), USERS.grHead, helpers).machineDepts, ["GR"], "never outside the queue departments the head may edit");
   assert.deepEqual(G.editRights(planData([], every, [], { GR: ["J2"] }), USERS.fm, helpers).machineDepts, ["GR"], "a department without a server queue gets no job group select");
   // ตัวโหลด: machineDepts ตามที่ฐานข้อมูลส่ง (กรองแผนกที่ไม่มีคิว) · ฐานเก่าไม่ส่ง = []
-  assert.deepEqual(D.normalizePlan({ rights: { pp: false, depts: ["GR"], machineDepts: ["GR", "QA"] } }).rights, { pp: false, depts: ["GR"], machineDepts: ["GR"] });
-  assert.deepEqual(D.normalizePlan({ rights: { pp: true, depts: [] } }).rights, { pp: true, depts: ALL_DEPTS, machineDepts: [] });
+  //   baseline (เฟส 4 M2) = เก็บแผนตั้งต้นได้ · ฐานเก่าไม่ส่ง = false
+  assert.deepEqual(D.normalizePlan({ rights: { pp: false, depts: ["GR"], machineDepts: ["GR", "QA"] } }).rights, { pp: false, depts: ["GR"], machineDepts: ["GR"], baseline: false });
+  assert.deepEqual(D.normalizePlan({ rights: { pp: true, depts: [], baseline: true } }).rights, { pp: true, depts: ALL_DEPTS, machineDepts: [], baseline: true });
 });
 
 test("move buttons: started jobs never move, the first / last of a group cannot go further, urgent jobs stay in their group, a head gets no buttons on a locked job and cannot pass it", () => {
@@ -903,7 +904,8 @@ test("gantt-data: missing RPC and BOM_FORBIDDEN fall back quietly, other errors 
     queues: null,
     plans: [{ jobId: "J1", dept: "GR", rank: 2, startNotBefore: "2026-12-03", urgent: true, locked: false, machineGroupId: null }],
     changes: [{ at: Date.parse("2026-11-30T02:00:00Z"), by: "ก", dept: "GR", jobId: "J1", orderId: "PI", field: "order", from: null, to: "2", reason: "r", subject: null }],
-    rights: { pp: false, depts: ["GR"], machineDepts: [] },
+    rights: { pp: false, depts: ["GR"], machineDepts: [], baseline: false },
+    baselines: null,
   });
   assert.deepEqual(data.rates().data, { rates: [{ compound: "C1", minutesPerKg: 2.5 }], missing: [{ compound: "C2", reason: "no-standard" }] });
   calls.length = 0;
@@ -1465,4 +1467,152 @@ test("order forecast (SA): the order finish, late flag and days late of the sche
   for (const row of result.orders) assert.deepEqual(forecast.get(row.id), { finish: row.finish, late: row.late === true, daysLate: Math.max(0, Number(row.daysLate) || 0) });
   assert.equal(forecast.has("PI-DRAFT"), false);
   assert.equal(G.orderForecast(ctxOf("", data)), forecast, "remembered while nothing changes");
+});
+
+// ---------- เฟส 4 M2: ลองจัดแผน · ส่งออก · แผนตั้งต้น ----------
+const trialRender = (user, trials, plan = planData([], { pp: false, depts: [] }), query = "") => withPlan(plan, () => {
+  const session = G.trialSession(G.trialKey("", null, user));
+  session.on = true;
+  session.trials = trials;
+  try { return G.render({ ...ctxOf(query, queueData()), user, helpers }, { dept: null }).html; } finally { session.on = false; session.trials = []; }
+});
+
+test("trial mode: anyone who reads the plan may try edits; ghost bars show the plan before, the panel lists each edit and the orders that finish later, nothing real can be edited meanwhile", () => {
+  const html = trialRender(USERS.grStaff, [{ kind: "move", dept: "GR", jobId: "J5", to: 0 }, { kind: "move", dept: "GR", jobId: "J1", to: 0 }]);
+  assert.match(html, /class="gantt is-edit is-trial"/, "read-only staff get the trial edit buttons");
+  assert.match(html, /data-gantt-trial-toggle aria-pressed="true"/);
+  assert.match(html, /เลิกลองจัดแผน/);
+  assert.match(html, /ย้าย SE-5 \(PI-Q5\) ในคิว [^<]+ ไปลำดับที่รอทำ 1/);
+  assert.match(html, /งานนี้ไม่อยู่ในคิวที่รอทำแล้ว/, "a started job cannot be moved: listed as skipped");
+  assert.match(html, /class="gantt-ghost"/);
+  assert.match(html, /ผลต่อใบสั่งผลิต/);
+  assert.match(html, /PI-Q2 · ลูกค้า 2: เสร็จช้าลง/);
+  assert.ok(!html.includes("data-gantt-confirm-host"), "no real save in trial mode");
+  assert.ok(!html.includes("data-gantt-baseline"), "no baseline button in trial mode");
+  // ออกจากโหมด = แผนจริงไม่มีแท่งจาง ไม่มีกล่องลองจัด
+  const plain = withPlan(planData([], { pp: false, depts: [] }), () => G.render({ ...ctxOf("", queueData()), user: USERS.grStaff, helpers }, { dept: null }).html);
+  assert.ok(!plain.includes("gantt-ghost") && !plain.includes("gantt-trial\""));
+  assert.match(plain, /data-gantt-trial-toggle aria-pressed="false"/);
+  assert.ok(!plain.includes("data-gantt-move"), "staff stay read-only outside trial mode");
+  // ผู้ใช้เปลี่ยน = รายการที่ลองถูกทิ้ง
+  const session = G.trialSession(G.trialKey("", null, USERS.grStaff));
+  session.on = true;
+  session.trials = [{ kind: "urgent", dept: "GR", jobId: "J4", value: true }];
+  assert.deepEqual(G.trialSession(G.trialKey("", null, USERS.pp)).trials, []);
+  assert.equal(G.trialSession(G.trialKey("", null, USERS.pp)).on, false);
+});
+
+test("trial edit panel has no lock toggle; trial texts and the made-up order line", () => {
+  const data = queueData();
+  const result = scheduleFor(data, null);
+  const queue = G.queueOf(result, "GR", []);
+  const stageJ3 = result.stages.find((row) => row.id === "J3");
+  const panel = G.editPanelHtml(stageJ3, { pp: true, trial: true, depts: ["GR"], machineDepts: [], queue: () => queue }, NOW);
+  assert.match(panel, /งานด่วน/);
+  assert.ok(!panel.includes("ล็อกตำแหน่ง"));
+  assert.match(panel, /ลองแก้แผนของงานนี้ \(ไม่บันทึก\)/);
+  const m = G.buildModel({ result, items: [], labels: LABELS, filters: filters() });
+  const cap = { groups: [{ id: "g1", dept: "GR", name: "เจียร์ 1", units: 1, active: true }] };
+  assert.equal(G.trialText({ kind: "overtime", groupId: "g1", date: "2026-12-01", hours: 2 }, m, LABELS, cap), "OT เจียร์ 1 วันที่ 1 ธ.ค. 2569 2 ชม. ต่อเครื่อง");
+  assert.equal(G.trialText({ kind: "date", dept: "GR", jobId: "J3", value: "2026-12-02" }, m, LABELS, cap), "ตั้งเริ่มได้ไม่ก่อน 2 ธ.ค. 2569 ให้ SE-3 (PI-Q3)");
+  const view = G.trialPanelModel({ problems: [{ index: 0, code: "no-item" }], orderIds: ["ใบสมมติ 1"], impact: [], trialOrders: [{ id: "ใบสมมติ 1", finish: NOW + 3 * DAY, late: true, daysLate: 2 }] },
+    [{ kind: "order", itemCode: "X", qty: 1, whDue: "2026-12-01" }, { kind: "order", itemCode: "FG-1", qty: 5, whDue: "2026-12-02" }], m, LABELS, cap);
+  assert.equal(view.items[0].problem, "ไม่พบรหัสสินค้านี้");
+  assert.match(view.items[1].text, /^ใบสมมติ 1: FG-1 5 · ส่งเข้าคลัง 2 ธ.ค. 2569$/, "the id of the made-up order skips the failed one");
+  assert.deepEqual(view.impact, ["ไม่มีใบไหนเสร็จช้าลง", "ใบสมมติ 1: เสร็จ 3 ธ.ค. 2569 · เลยกำหนดส่งเข้าคลัง 2 วัน"]);
+  assert.equal(view.worse, true);
+  const html = G.trialPanelHtml({ view, items: [{ code: "FG-1", name: "<b>" }], groups: [{ id: "g1", label: "GR · เจียร์ 1" }], now: NOW, labels: LABELS });
+  assert.match(html, /data-gantt-trial-add="order"/);
+  assert.match(html, /data-gantt-trial-add="overtime"/);
+  assert.match(html, /FG-1 · &lt;b&gt;/, "item names are escaped");
+  assert.deepEqual(G.trialOrderItems({ items: [{ code: "B", kind: "FG" }, { code: "A", kind: "FG" }, { code: "S", kind: "SE" }], boms: [{ itemCode: "A", status: "approved" }, { itemCode: "B", status: "draft" }, { itemCode: "S", status: "approved" }] }).map((item) => item.code), ["A"]);
+});
+
+test("baselines: the button with the count shows for the planner only when the database sends baselines and the right; the job popup shows the baseline once; per-order keep asks a reason when it replaces", () => {
+  const data = queueData();
+  const result = scheduleFor(data, null);
+  const j2 = result.stages.find((row) => row.id === "J2");
+  const baselines = [{ jobId: "J2", start: j2.plannedStart, finish: j2.plannedFinish - 2 * DAY, savedAt: NOW - DAY }];
+  const withBase = (rights) => ({ ...planData([], rights), baselines });
+  const ppHtml = withPlan(withBase({ pp: true, depts: ALL_DEPTS, baseline: true }), () => G.render({ ...ctxOf("", data), user: USERS.pp, helpers }, { dept: null }).html);
+  assert.match(ppHtml, /data-gantt-baseline aria-haspopup="dialog"[^>]*>.*เก็บแผนตั้งต้น <span class="gantt-count">4<\/span>/, "J1 (started) J3 J4 J5 have none yet");
+  assert.match(ppHtml, /data-gantt-baseline-host/);
+  const staff = withPlan(withBase({ pp: false, depts: [] }), () => G.render({ ...ctxOf("", data), user: USERS.grStaff, helpers }, { dept: null }).html);
+  assert.ok(!staff.includes("data-gantt-baseline"));
+  const noRight = withPlan(withBase({ pp: true, depts: ALL_DEPTS }), () => G.render({ ...ctxOf("", data), user: USERS.pp, helpers }, { dept: null }).html);
+  assert.ok(!noRight.includes("data-gantt-baseline"), "an old database without rights.baseline: no button");
+  const oldDb = withPlan(planData([], { pp: true, depts: ALL_DEPTS, baseline: true }), () => G.render({ ...ctxOf("", data), user: USERS.pp, helpers }, { dept: null }).html);
+  assert.ok(!oldDb.includes("data-gantt-baseline"), "no baselines key = no button");
+  const m = G.buildModel({ result, items: [], labels: LABELS, filters: filters() });
+  const row = m.groups.flatMap((group) => group.rows).find((item) => item.id === "J2");
+  const index = P.baselineIndex(baselines);
+  const lines = G.popupModel(row, m, LABELS, {}, {}, { baselines: index }).lines.filter(([label]) => label === "แผนตั้งต้น");
+  assert.equal(lines.length, 1);
+  assert.match(lines[0][1], /· เสร็จช้ากว่า 2 วัน$/);
+  assert.equal(G.popupModel(m.groups.flatMap((group) => group.rows).find((item) => item.id === "J3"), m, LABELS, {}, {}, { baselines: index }).lines.some(([label]) => label === "แผนตั้งต้น"), false);
+  const all = P.baselineCandidates(result, index, { orderId: "PI-Q2", all: true });
+  assert.deepEqual(all.map((job) => job.jobId), ["J2"]);
+  const ask = G.baselineAsk(all, index, { orderNo: "PI-Q2" });
+  assert.deepEqual(ask, { title: "เก็บแผนตั้งต้นของใบ PI-Q2 จากแผนวันนี้ (1 งาน)", lines: ["1 งานมีแผนตั้งต้นแล้ว จะถูกแทนด้วยแผนวันนี้"], needReason: true });
+  assert.match(G.baselineConfirmHtml(ask), /เหตุผลที่เก็บทับ \(จำเป็น\)/);
+  assert.equal(G.baselineAsk(P.baselineCandidates(result, index), index).needReason, false);
+  assert.ok(!G.baselineConfirmHtml(G.baselineAsk(P.baselineCandidates(result, index), index)).includes("data-gantt-reason"));
+  assert.match(G.changeText({ field: "baseline", from: "2026-12-01 08:00/2026-12-02 17:00", to: "2026-12-03 08:00/2026-12-04 12:00" }), /^แผนตั้งต้น 1 ธ.ค. 2569 08:00 – 2 ธ.ค. 2569 17:00 → 3 ธ.ค. 2569 08:00 – 4 ธ.ค. 2569 12:00$/);
+});
+
+test("export: menu items follow what the account can read; CSV rows have Thai headers, Bangkok dates and follow the department filter", () => {
+  const data = queueData();
+  const result = scheduleFor(data, null);
+  const m = G.buildModel({ result, items: [], labels: LABELS, filters: filters() });
+  const env = { result, input: G.engineInput({ data, rules, now: NOW, holidays: new Set() }), model: m, labels: LABELS, uoms: rules.UOMS, baselines: null, changes: null, jobs: data.jobs, dept: "", now: NOW, trial: false };
+  assert.deepEqual(G.exportItems(env).map((item) => item.id), ["plan", "late", "actual"]);
+  assert.equal(G.exportItems(env).find((item) => item.id === "actual").label, "CSV ทำจริงเทียบกำหนด");
+  const full = { ...env, baselines: [], changes: [{ at: NOW, by: "ก", dept: "GR", jobId: "J2", orderId: "PI-Q2", field: "baseline", from: null, to: "2026-12-01 08:00/2026-12-01 12:00", reason: "" }], input: { ...env.input, capacity: { groups: [], items: [], overtime: [] } } };
+  assert.deepEqual(G.exportItems(full).map((item) => item.id), ["plan", "late", "load", "actual", "history"]);
+  const plan = G.reportCsv("plan", env);
+  assert.equal(plan.name, "แผนผลิต-2026-11-30.csv");
+  assert.equal(plan.rows[0][0], "เลขใบสั่งผลิต");
+  const j2 = plan.rows.find((row) => row[4] === "SE-2");
+  assert.match(j2[9], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, "planned start in Bangkok time");
+  assert.equal(j2[2], "2026-12-05", "warehouse due as a Bangkok date");
+  assert.ok(plan.rows.some((row) => row[3] === (LABELS.dept.WH ?? "WH")), "warehouse steps are plan rows too");
+  const gr = G.reportCsv("plan", { ...env, dept: "GR", trial: true });
+  assert.equal(gr.name, "แผนผลิต-GR-ลองจัดแผน-2026-11-30.csv");
+  assert.ok(gr.rows.slice(1).every((row) => row[3] === (LABELS.dept.GR ?? "GR")));
+  assert.equal(G.reportCsv("load", env), null, "no capacity = no load report");
+  assert.equal(G.reportCsv("history", env), null);
+  const actual = G.reportCsv("actual", full);
+  assert.equal(actual.rows[0].length, 16, "with baselines: three more columns");
+  assert.equal(G.reportCsv("actual", env).rows[0].length, 13);
+  const history = G.reportCsv("history", full);
+  assert.deepEqual(history.rows[1].slice(1, 7), ["ก", LABELS.dept.GR ?? "GR", "PI-Q2", "J2", "SE-2", "แผนตั้งต้น ไม่กำหนด → 1 ธ.ค. 2569 08:00 – 1 ธ.ค. 2569 12:00"]);
+  assert.ok(rules.toCsv(plan.rows).startsWith("﻿"), "UTF-8 BOM for Excel");
+  const menu = G.exportMenuHtml(G.exportItems(env));
+  assert.match(menu, /data-gantt-export aria-haspopup="menu" aria-expanded="false"/);
+  assert.match(menu, /class="gantt-export-menu" data-popup role="menu" aria-label="ส่งออก" hidden/);
+  assert.match(menu, /พิมพ์มุมมองนี้/);
+});
+
+test("gantt-data: baselines (null on an old database) and saveBaseline send ISO times, ask a reason only when one is typed, and map the codes", async () => {
+  assert.equal(D.normalizePlan({}).baselines, null);
+  assert.deepEqual(D.normalizePlan({ baselines: [{ jobId: "J1", plannedStart: "2026-12-01T01:00:00.000Z", plannedFinish: "2026-12-01T05:00:00.000Z", savedAt: "2026-11-30T00:00:00.000Z" }, { jobId: "J1", plannedStart: "2026-12-01T01:00:00.000Z", plannedFinish: "2026-12-01T05:00:00.000Z" }, { jobId: "J2", plannedStart: "2026-12-01T05:00:00.000Z", plannedFinish: "2026-12-01T01:00:00.000Z" }, { jobId: "", plannedStart: "x" }] }).baselines,
+    [{ jobId: "J1", start: Date.parse("2026-12-01T01:00:00Z"), finish: Date.parse("2026-12-01T05:00:00Z"), savedAt: Date.parse("2026-11-30T00:00:00Z") }]);
+  const calls = [];
+  let answer = { data: { saved: 2, replaced: 0 }, error: null };
+  const data = D.createGanttData({ rpc: async (name, args) => { calls.push([name, args]); return name === "app_gantt_baseline_save" ? answer : { data: {}, error: null }; } });
+  const jobs = [{ jobId: "J1", plannedStart: Date.parse("2026-12-01T01:00:00Z"), plannedFinish: Date.parse("2026-12-01T05:00:00Z") }];
+  assert.deepEqual(await data.saveBaseline({ jobs }), { ok: true, saved: 2, replaced: 0 });
+  assert.deepEqual(calls[0], ["app_gantt_baseline_save", { p_jobs: [{ jobId: "J1", plannedStart: "2026-12-01T01:00:00.000Z", plannedFinish: "2026-12-01T05:00:00.000Z" }], p_reason: null }]);
+  assert.equal(calls[1][0], "app_gantt_plan", "the plan is reloaded after a save");
+  calls.length = 0;
+  assert.equal((await data.saveBaseline({ jobs, reason: " ab " })).code, "GANTT_REASON_REQUIRED");
+  assert.equal(calls.length, 0, "a short reason never reaches the database");
+  assert.equal((await data.saveBaseline({ jobs: [] })).code, "GANTT_INVALID");
+  assert.equal((await data.saveBaseline({ jobs: [{ jobId: "J1", plannedStart: 5, plannedFinish: 1 }] })).code, "GANTT_INVALID");
+  await data.saveBaseline({ jobs, reason: " ลูกค้าเลื่อนรับ " });
+  assert.equal(calls[0][1].p_reason, "ลูกค้าเลื่อนรับ");
+  answer = { data: null, error: { message: "BOM_FORBIDDEN" } };
+  assert.deepEqual(await data.saveBaseline({ jobs }), { ok: false, code: "BOM_FORBIDDEN", message: "บัญชีนี้ไม่มีสิทธิ์เก็บแผนตั้งต้น" });
+  answer = { data: null, error: { message: "GANTT_REASON_REQUIRED" } };
+  assert.match((await data.saveBaseline({ jobs })).message, /มีแผนตั้งต้นแล้ว เก็บทับต้องระบุเหตุผล/);
 });

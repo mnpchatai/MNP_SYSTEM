@@ -728,7 +728,7 @@ test("gantt phase 2: plan, RB rates and save follow the contract for PP, a depar
     const as = async (persona) => assert.equal((await rpc("app_sandbox_enter", { p_persona_id: persona })).error, null);
     const master = (await rpc("app_bom_master")).data;
     const head = (await rpc("app_gantt_plan")).data;
-    assert.deepEqual(head.rights, { pp: false, depts: ["GR"], machineDepts: ["GR"] }, "opened directly as the GR head");
+    assert.deepEqual(head.rights, { pp: false, depts: ["GR"], machineDepts: ["GR"], baseline: false }, "opened directly as the GR head");
     assert.equal(head.versions.GR, 3);
     assert.deepEqual(Object.keys(head.versions), ["RB", "GR", "PT", "BG", "PK"]);
     const planOf = (plan, orderId) => plan.plans.find((row) => master.jobs.find((job) => job.id === row.jobId)?.orderId === orderId && row.dept === "GR");
@@ -790,12 +790,12 @@ test("gantt phase 2: plan, RB rates and save follow the contract for PP, a depar
 
     // พนักงาน GR: อ่านได้ ไม่มีสิทธิ์แก้
     await as("persona-gr");
-    assert.deepEqual((await rpc("app_gantt_plan")).data.rights, { pp: false, depts: [], machineDepts: [] });
+    assert.deepEqual((await rpc("app_gantt_plan")).data.rights, { pp: false, depts: [], machineDepts: [], baseline: false });
     assert.equal(await code({ p_expected_version: 4 }), "BOM_FORBIDDEN");
     // ฝ่ายวางแผน: ทุกคิว · ตั้งงานด่วน / ล็อกได้ · งานที่เริ่มแล้ว = GANTT_STARTED · ช่องที่ไม่รู้จัก / วันที่ผิด = GANTT_INVALID
     await as("persona-pp");
     const pp = (await rpc("app_gantt_plan")).data;
-    assert.deepEqual(pp.rights, { pp: true, depts: ["RB", "GR", "PT", "BG", "PK"], machineDepts: [] }, "the planner orders every queue and no job machine group (phase 3.1)");
+    assert.deepEqual(pp.rights, { pp: true, depts: ["RB", "GR", "PT", "BG", "PK"], machineDepts: [], baseline: true }, "the planner orders every queue and no job machine group (phase 3.1)");
     const ppOrder = pp.queues.GR;
     const live = (job) => ["released", "in_progress"].includes(master.orders.find((row) => row.id === job.orderId)?.status);
     const started = master.jobs.find((job) => job.dept === "GR" && job.status === "in_progress" && live(job));
@@ -1003,7 +1003,7 @@ test("gantt phase 3: capacity read / save and the job machine group follow the c
     // ฝ่ายขาย (เฟส 4 M1): อ่านแผน / กำลังการผลิต / นาทีต่อ kg ได้ (วันเสร็จคาดการณ์) แต่ไม่เห็นประวัติ เหตุผลของ OT เครื่อง หรือสิทธิ์ · บันทึกไม่ได้
     await as("persona-sa");
     const saPlan = (await rpc("app_gantt_plan")).data;
-    assert.deepEqual(saPlan.rights, { pp: false, depts: [], machineDepts: [] });
+    assert.deepEqual(saPlan.rights, { pp: false, depts: [], machineDepts: [], baseline: false });
     assert.deepEqual(saPlan.changes, [], "no history for sales");
     assert.ok(saPlan.queues.GR.length > 0 && saPlan.plans.length > 0, "but the queues and plans the estimate needs");
     const saCap = (await rpc("app_gantt_capacity")).data;
@@ -1116,6 +1116,68 @@ test("gantt phase 4 M1: ?ganttdemo=1 shows a bought part and an RB chemical that
     const sales = result.orders.find((order) => order.id === "DEMO-SA-03");
     assert.ok(sales && sales.late === true && sales.daysLate > 0, "DEMO-SA-03 is expected after its warehouse due date");
     assert.ok(master.orders.some((order) => order.id === "DEMO-SA-01"), "the sales demo orders are there");
+  } finally {
+    for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
+  }
+});
+
+// แผนผลิต เฟส 4 M2: app_gantt_baseline_save + baselines ของ app_gantt_plan (สัญญาเดียวกับ 20270129010000) และชุดสาธิต ?ganttdemo=1
+test("gantt phase 4 M2: baselines follow the contract (planner only, reason to replace, history row, codes) and ?ganttdemo=1 seeds some baselines", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const keys = ["MNP_BOM_RULES", "MNP_BOM_ACTIONS", "MNP_BOM_SEED", "MNP_RUBBERFLOW_RULES", "MNP_RUBBERFLOW_ACTIONS", "MNP_RUBBERFLOW_SEED", "MNP_COST_RULES"];
+  const saved = Object.fromEntries(keys.map((key) => [key, globalThis[key]]));
+  try {
+    globalThis.MNP_BOM_RULES = require("../../modules/bom-rules.js");
+    globalThis.MNP_RUBBERFLOW_RULES = require("../../modules/rubberflow-rules.js");
+    globalThis.MNP_BOM_ACTIONS = require("../../modules/bom-actions.js");
+    globalThis.MNP_BOM_SEED = require("../../modules/bom-seed.js");
+    globalThis.MNP_RUBBERFLOW_ACTIONS = require("../../modules/rubberflow-actions.js");
+    globalThis.MNP_RUBBERFLOW_SEED = require("../../modules/rubberflow-seed.js");
+    globalThis.MNP_COST_RULES = require("../../modules/cost-rules.js");
+    const DAY = 86400000;
+    const { client: sb } = createMockSupabase({ sandbox: true, ganttDemo: true, as: "persona-pp", now: () => NOW });
+    const rpc = async (name, args = {}) => sb.rpc(name, args);
+    const as = async (persona) => assert.equal((await rpc("app_sandbox_enter", { p_persona_id: persona })).error, null);
+    const code = async (args) => { const out = await rpc("app_gantt_baseline_save", args); return out.error ? String(out.error.message) : null; };
+    const master = (await rpc("app_bom_master")).data;
+    const plan = (await rpc("app_gantt_plan")).data;
+    assert.equal(plan.rights.baseline, true);
+    assert.ok(plan.baselines.length > 0, "the demo keeps some baselines");
+    const kept = new Set(plan.baselines.map((row) => row.jobId));
+    const orderOf = (jobId) => master.jobs.find((job) => job.id === jobId)?.orderId;
+    assert.ok(plan.baselines.every((row) => ["DEMO-G01", "DEMO-G02", "DEMO-G03"].includes(orderOf(row.jobId)) && /Z$/.test(row.plannedStart) && Date.parse(row.plannedFinish) > Date.parse(row.plannedStart)));
+    assert.equal(plan.changes.filter((row) => row.field === "baseline").length, 1, "one demo re-save in the history");
+    const live = (job) => ["released", "in_progress"].includes(master.orders.find((row) => row.id === job.orderId)?.status);
+    const free = master.jobs.filter((job) => live(job) && ["GR", "PK"].includes(job.dept) && job.status !== "done" && job.status !== "cancelled" && !kept.has(job.id)).slice(0, 2);
+    assert.equal(free.length, 2, "some open jobs have no baseline yet");
+    const row = (job, startDays = 1, finishDays = 2) => ({ jobId: job.id, plannedStart: new Date(NOW + startDays * DAY).toISOString(), plannedFinish: new Date(NOW + finishDays * DAY).toISOString() });
+    assert.deepEqual((await rpc("app_gantt_baseline_save", { p_jobs: free.map((job) => row(job)) })).data, { saved: 2, replaced: 0 });
+    const keptJob = master.jobs.find((job) => job.id === plan.baselines[0].jobId);
+    assert.equal(await code({ p_jobs: [row(free[0], 1, 3), row(keptJob)] }), "GANTT_REASON_REQUIRED", "replacing needs a reason");
+    assert.equal(await code({ p_jobs: [row(free[0], 1, 3)], p_reason: "ab" }), "GANTT_REASON_REQUIRED");
+    assert.deepEqual((await rpc("app_gantt_baseline_save", { p_jobs: [row(free[0], 1, 3), row(free[1])], p_reason: "ลูกค้าเลื่อนรับ" })).data, { saved: 0, replaced: 1 }, "the same value is skipped");
+    assert.equal(await code({ p_jobs: [row(free[0], 1, 3)], p_reason: "ลูกค้าเลื่อนรับ" }), "GANTT_NO_CHANGE");
+    const after = (await rpc("app_gantt_plan")).data;
+    const history = after.changes.filter((item) => item.field === "baseline" && item.reason === "ลูกค้าเลื่อนรับ");
+    assert.equal(history.length, 1);
+    assert.match(history[0].from, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}\/\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+    assert.equal(after.baselines.find((item) => item.jobId === free[0].id).plannedFinish, new Date(NOW + 3 * DAY).toISOString());
+    assert.equal(await code({ p_jobs: [row(free[0], 2, 1)] }), "GANTT_INVALID", "finish before start");
+    assert.equal(await code({ p_jobs: [{ ...row(free[0]), plannedStart: "2027-02-30T08:00:00Z" }] }), "GANTT_INVALID", "a date that does not exist");
+    assert.equal(await code({ p_jobs: [row(free[0]), row(free[0])] }), "GANTT_INVALID", "the same job twice");
+    assert.equal(await code({ p_jobs: [] }), "GANTT_INVALID");
+    assert.equal(await code({ p_jobs: [{ ...row(free[0]), jobId: "NOPE" }] }), "GANTT_STALE");
+    const st = master.jobs.find((job) => live(job) && job.dept === "ST");
+    if (st) assert.equal(await code({ p_jobs: [row(st)] }), "GANTT_INVALID", "only queue departments keep a baseline");
+    // หัวหน้าแผนก / พนักงาน: อ่านแผนตั้งต้นได้ เก็บไม่ได้
+    await as("persona-grh");
+    const head = (await rpc("app_gantt_plan")).data;
+    assert.equal(head.rights.baseline, false);
+    assert.equal(head.baselines.length, after.baselines.length);
+    assert.equal(await code({ p_jobs: [row(free[1], 1, 4)], p_reason: "ลองดู" }), "BOM_FORBIDDEN");
+    await as("persona-gr");
+    assert.equal(await code({ p_jobs: [row(free[1], 1, 4)], p_reason: "ลองดู" }), "BOM_FORBIDDEN");
   } finally {
     for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
   }

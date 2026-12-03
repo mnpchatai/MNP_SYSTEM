@@ -260,11 +260,11 @@ select throws_ok($$ select public.app_gantt_save('GR', 0, array['GJ-1', 'GJ-2', 
 
 -- 4.3 สิทธิ์ที่บอกหน้าเว็บ
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
-select is(public.app_gantt_plan() -> 'rights', '{"pp":false,"depts":["GR"],"machineDepts":["GR"]}'::jsonb, 'the GR assistant manager may edit the GR queue and the GR machine groups only');
+select is(public.app_gantt_plan() -> 'rights', '{"pp":false,"depts":["GR"],"machineDepts":["GR"],"baseline":false}'::jsonb, 'the GR assistant manager may edit the GR queue and the GR machine groups only');
 select public.app_sandbox_enter(current_setting('test.p_sbx_pk_mgr')::uuid);
-select is(public.app_gantt_plan() -> 'rights', '{"pp":false,"depts":["PK"],"machineDepts":["PK"]}'::jsonb, 'the PK manager may edit the PK queue and the PK machine groups only');
+select is(public.app_gantt_plan() -> 'rights', '{"pp":false,"depts":["PK"],"machineDepts":["PK"],"baseline":false}'::jsonb, 'the PK manager may edit the PK queue and the PK machine groups only');
 select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
-select is(public.app_gantt_plan() -> 'rights', '{"pp":true,"depts":["RB","GR","PT","BG","PK"],"machineDepts":[]}'::jsonb, 'the planner may edit every queue and no machine group (20270126010000)');
+select is(public.app_gantt_plan() -> 'rights', '{"pp":true,"depts":["RB","GR","PT","BG","PK"],"machineDepts":[],"baseline":true}'::jsonb, 'the planner may edit every queue and no machine group (20270126010000)');
 select is(public.app_gantt_rb_rates(), current_setting('test.rates')::jsonb, 'every reader gets the same RB rates');
 
 -- 5. ฝ่ายวางแผนบันทึก ---------------------------------------------------------------------------------
