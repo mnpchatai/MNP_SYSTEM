@@ -63,7 +63,7 @@
       const count = counts[tab.key];
       const note = tab.key === "mine" && counts.mineParts ? model.mineWaitingNote(counts.mineParts) : COUNT_NOTES[tab.key] ?? "";
       const badge = Number.isFinite(count) && count > 0 ? ` <span class="itwo-tab-count" aria-label="${count} รายการ${esc(note)}" title="${count} รายการ${esc(note)}">${count > 99 ? "99+" : count}</span>` : "";
-      return `<a class="view-tab${tab.key === active ? " active" : ""}"${tab.key === active ? ' aria-current="page"' : ""} href="${esc(model.workOrderUrl(tab.key))}">${esc(tab.label)}${badge}</a>`;
+      return `<a class="view-tab${tab.key === active ? " active" : ""}"${tab.key === active ? ' aria-current="page"' : ""} href="${esc(model.tabUrl(tab.key, role))}">${esc(tab.label)}${badge}</a>`;
     });
     // ผู้ใช้ที่มีแท็บเดียว (พนักงานทั่วไป) ไม่มีแถบแท็บ ยกเว้นมีใบรอคุณยืนยัน/รอคุณตอบ: ต้องเห็นตัวเลขว่างานกลับมาหาตัวเอง
     return items.length > 1 || counts.mine > 0 ? `<nav class="view-tabs" aria-label="หมวดใบสั่งงาน IT">${items.join("")}</nav>` : "";
