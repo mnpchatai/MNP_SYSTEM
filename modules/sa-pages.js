@@ -82,7 +82,9 @@
   // ตัวช่วยอยู่ที่ MNP_GANTT_PAGES (ป้าย สี และตัวโหลดเดียวกับหน้าแผนผลิต) · ไม่มีไฟล์ / ฐานเก่า / โหมดจริง = ไม่มีชิปและกล่อง
   const gantt = () => root.MNP_GANTT_PAGES ?? null;
   const planAlerts = () => { try { return gantt()?.orderAlerts?.() ?? null; } catch { return null; } };
-  const alertChip = (alerts, order) => {
+  // เฉพาะใบที่อยู่ในแผน (ปล่อยผลิต / กำลังผลิต ไม่ถูกฝ่ายขายยกเลิก): ใบที่ปิด ยกเลิก หรือกลับเป็นร่าง ไม่มีชิปค้าง
+  const alertChip = (ctx, alerts, order) => {
+    if (!["released", "in_progress"].includes(order.status) || ctx.helpers?.salesCancelled?.(order)) return "";
     const alert = alerts?.byOrder?.get(order.id);
     return alert ? ` ${gantt()?.alertChipHtml?.(alert) ?? ""}` : "";
   };
@@ -98,15 +100,15 @@
   // ---------- ตารางใบ ----------
   // withForecast = false: ตารางใบร่าง (ยังไม่อยู่ในแผน ไม่มีวันคาดการณ์เสมอ) ไม่มีคอลัมน์นี้ (คู่กับ DRAFT_HEAD)
   // ชิปแจ้งเตือนของใบ: ข้างวันเสร็จคาดการณ์ · ไม่มีค่าคาดการณ์ = ข้างกำหนดส่งคลัง
-  function orderRows(ctx, orders, { send = false, withForecast = true } = {}) {
+  function orderRows(ctx, orders, { send = false, withForecast = true, chips = true } = {}) {
     const { ui, rules } = ctx;
     const forecast = withForecast ? forecastOf(ctx) : null;
-    const alerts = planAlerts();
+    const alerts = chips ? planAlerts() : null;
     return orders.map((order) => {
       const href = saUrl({ order: order.id });
       const action = send && ctx.helpers.canSell(ctx.user) ? ui.button("ส่งให้ฝ่ายวางแผน", { action: "sendOrderToPlanning", args: { orderId: order.id }, className: "small", confirmText: sendConfirm(ctx, order), ariaLabel: `ส่งใบ ${order.id} ให้ฝ่ายวางแผน` }) : "";
       const expected = withForecast ? forecastFor(ctx, forecast, order) : null;
-      const chip = alertChip(alerts, order);
+      const chip = alertChip(ctx, alerts, order);
       return `<tr class="row-link"><td>${ui.link(order.id, href, "rf-mono row-link-main")}<div class="small muted">${esc(order.customer)}</div></td><td class="small">${esc(itemsText(ctx, order).slice(0, 80))}</td><td class="nowrap${!expected && dueLate(ctx, order) ? " bom-job-late" : ""}">${esc(rules.fmtDate(order.whDue))}${expected ? "" : chip}</td>${withForecast ? `<td class="nowrap">${forecastHtml(ctx, expected)}${expected ? chip : ""}</td>` : ""}<td>${statusBadge(ctx, order)}</td><td class="small muted">${esc(order.createdBy ?? "")}</td>${send !== null ? `<td class="nowrap">${action}</td>` : ""}</tr>`;
     });
   }
@@ -125,7 +127,7 @@
     const sections = [];
     if (drafts.length) sections.push(ui.card(ui.table([...DRAFT_HEAD, ""], orderRows(ctx, drafts, { send: true, withForecast: false })), { title: esc(`ใบร่างที่ยังไม่ส่งให้ฝ่ายวางแผน (${drafts.length})`), flush: true }));
     if (notices.length) sections.push(ui.card(ui.table(["ใบ", "เรื่อง", "รายละเอียด", "ฝ่ายวางแผน"], notices.map((row) => noticeRow(ctx, row)), { emptyText: "" }), { title: esc("แจ้งฝ่ายวางแผนและผลการตัดสิน"), flush: true }));
-    if (soon.length) sections.push(ui.card(ui.table(HEAD, orderRows(ctx, soon, { send: null })), { title: esc(`ใบใกล้ถึงกำหนดส่งคลัง (ภายใน 7 วัน หรือเลยกำหนด · ${soon.length})`), flush: true }));
+    if (soon.length) sections.push(ui.card(ui.table(HEAD, orderRows(ctx, soon, { send: null, chips: false })), { title: esc(`ใบใกล้ถึงกำหนดส่งคลัง (ภายใน 7 วัน หรือเลยกำหนด · ${soon.length})`), flush: true }));
     const body = sections.length ? sections.join("") : ui.card(ui.empty("ไม่มีงานค้าง ออกใบสั่งผลิตใหม่ได้ที่เมนู ออกใบสั่งผลิต", ui.link("ออกใบสั่งผลิต", saUrl({ tab: "new" }), "btn rf-btn")));
     return `${F.viewHead(ctx, ctx.helpers.canOrder(ctx.user) ? ui.link("ออกใบสั่งผลิต", saUrl({ tab: "new" }), "btn rf-btn") : "")}${alertsBox(planAlerts())}${body}`;
   }
@@ -271,7 +273,7 @@
     const scheduled = ["released", "in_progress"].includes(order.status) && !salesCancelled;
     const expected = scheduled ? forecastFor(ctx, forecastOf(ctx), order) : null;
     // ชิปแจ้งเตือนล่าสุดของใบ: ข้างวันเสร็จคาดการณ์ · ไม่มีค่าคาดการณ์ = ข้างกำหนดส่งคลัง
-    const chip = alertChip(planAlerts(), order);
+    const chip = alertChip(ctx, planAlerts(), order);
     const facts = ui.kv([
       ["ลูกค้า", esc(order.customer)], ["ประเทศ / ประเภท", `${esc(order.country)} ${shared().status(ctx, order.orderType)}`], ["ผู้ออกใบ", esc(order.createdBy ?? "")],
       ["วันที่สั่งผลิต", esc(rules.fmtDate(order.orderedAt))], ["กำหนดส่งคลัง (WH)", `<span${!expected && dueLate(ctx, order) ? ' class="bom-job-late"' : ""}>${esc(rules.fmtDate(order.whDue))}</span>${expected ? "" : chip}`],

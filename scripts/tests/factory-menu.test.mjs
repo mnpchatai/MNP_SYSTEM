@@ -2565,12 +2565,11 @@ test("SA pages (plan alerts, phase 4 M3.1): one chip per order with the newest a
   const list = await env.open("FACTORY_SA", "tab=orders");
   const t3 = rowOf(list, "SA-T-3");
   assert.equal(chipOf(t3).length, 1, "one chip for the order");
-  assert.match(t3, /<td class="nowrap"><span[^>]*>\d{1,2} \S+ \d{4}<\/span>(<span class="sr-only">[^<]*<\/span>)? <span class="gantt-alert-kind is-late" title="เลยกำหนด: ใบสั่งผลิต SA-T-3 จะเสร็จช้ากว่ากำหนดส่งคลัง"><span class="gantt-dot" aria-hidden="true"><\/span>แจ้ง <time datetime="2026-12-03T02:10:00.000Z">3 ธ.ค. 09:10<\/time><span class="sr-only"> · เลยกำหนด: ใบสั่งผลิต SA-T-3 จะเสร็จช้ากว่ากำหนดส่งคลัง<\/span><\/span><\/td>/,
+  assert.match(t3, /<td class="nowrap"><span[^>]*>\d{1,2} \S+ \d{4}<\/span>(<span class="sr-only">[^<]*<\/span>)? <span class="gantt-alert-kind is-late" title="เลยกำหนด: ใบสั่งผลิต SA-T-3 จะเสร็จช้ากว่ากำหนดส่งคลัง"><span class="gantt-dot" aria-hidden="true"><\/span>แจ้งช้า <time datetime="2026-12-03T02:10:00.000Z">3 ธ.ค. 09:10<\/time><span class="sr-only"> · เลยกำหนด: ใบสั่งผลิต SA-T-3 จะเสร็จช้ากว่ากำหนดส่งคลัง<\/span><\/span><\/td>/,
     "the chip sits after the estimate and shows only when it was sent");
   assert.doesNotMatch(chipOf(t3)[0], /2 วัน|ช้ากว่ากำหนดส่งคลัง \d/, "the days late are not repeated in the chip");
-  const t5 = rowOf(list, "SA-T-5");
-  assert.equal(chipOf(t5).length, 1);
-  assert.match(t5, /<td class="nowrap[^"]*">\d{1,2} \S+ \d{4} <span class="gantt-alert-kind is-late"[\s\S]*?<\/td><td class="nowrap">-<\/td>/, "no estimate: the chip goes next to the due date");
+  // SA-T-5 (ฝ่ายขายยกเลิกกลางทาง · ไม่อยู่ในแผนแล้ว) = ไม่มีชิปค้าง แม้มีแจ้งเตือนเก่า
+  assert.equal(chipOf(rowOf(list, "SA-T-5")).length, 0, "an order out of the plan keeps no stale chip");
   for (const id of ["SA-T-1", "SA-T-2", "SA-T-4"]) assert.equal(chipOf(rowOf(list, id)).length, 0, `${id} has no alert, no chip`);
   assert.doesNotMatch(list, /ย้ายคิวงาน|แถวก่อน migration/, "alerts that do not link to an SA order are not chips");
 
@@ -2579,8 +2578,7 @@ test("SA pages (plan alerts, phase 4 M3.1): one chip per order with the newest a
   assert.equal(chipOf(order3).length, 1);
   assert.match(order3, /<dt>วันเสร็จคาดการณ์<\/dt><dd>[^]*?<span class="gantt-alert-kind is-late"[^>]*>[^]*?3 ธ.ค. 09:10[^]*?<\/dd>/);
   assert.doesNotMatch(order3.slice(order3.indexOf("<dt>กำหนดส่งคลัง (WH)</dt>"), order3.indexOf("<dt>วันเสร็จคาดการณ์</dt>")), /gantt-alert-kind/);
-  const order5 = await env.open("FACTORY_SA", "order=SA-T-5");
-  assert.match(order5, /<dt>กำหนดส่งคลัง \(WH\)<\/dt><dd><span[^>]*>[^<]+<\/span> <span class="gantt-alert-kind is-late"[^>]*>/);
+  assert.equal(chipOf(await env.open("FACTORY_SA", "order=SA-T-5")).length, 0, "no stale chip on an order cancelled by Sales");
   assert.equal(chipOf(await env.open("FACTORY_SA", "order=SA-T-4")).length, 0);
 
   // งานของฉัน: กล่องพับของโหมดทดสอบ = แจ้งเตือนที่ลิงก์ไปหน้าฝ่ายขาย (5 รายการ) · หัวข้อเป็นลิงก์ · escape

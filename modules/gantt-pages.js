@@ -1486,11 +1486,13 @@
     try { return orderAlertsOf(alertsInputs(routeKeyNow())); } catch { return orderAlertsOf(null); }
   }
   // ชิปต่อใบ: แสดงแค่เวลาที่แจ้ง (วันคาดการณ์ / กำหนดส่งที่อยู่ข้าง ๆ บอกว่าช้าแล้ว ไม่บอกซ้ำ) · สีตามชนิด · ชนิดและหัวข้ออยู่ใน title และข้อความสำหรับโปรแกรมอ่านหน้าจอ
+  // ป้ายสั้นบนชิป: ชนิดอ่านได้โดยไม่พึ่งสีหรือ title (iPhone ไม่แสดง title)
+  const ALERT_CHIP_LABEL = Object.freeze({ late: "แจ้งช้า", on_time: "แจ้งทัน" });
   function alertChipHtml(alert) {
     if (!alert?.title) return "";
     const full = `${ALERT_LABEL[alert.kind] ?? "แจ้งเตือน"}: ${alert.title}`;
     const when = Number.isFinite(alert.at) ? ` <time datetime="${esc(new Date(alert.at).toISOString())}">${esc(`${fmtShort(alert.at)} ${fmtTime(alert.at)}`)}</time>` : "";
-    return `<span class="gantt-alert-kind is-${esc(ALERT_TONE[alert.kind] ?? "todo")}" title="${esc(full)}"><span class="gantt-dot" aria-hidden="true"></span>แจ้ง${when}<span class="sr-only"> · ${esc(full)}</span></span>`;
+    return `<span class="gantt-alert-kind is-${esc(ALERT_TONE[alert.kind] ?? "todo")}" title="${esc(full)}"><span class="gantt-dot" aria-hidden="true"></span>${esc(ALERT_CHIP_LABEL[alert.kind] ?? "แจ้ง")}${when}<span class="sr-only"> · ${esc(full)}</span></span>`;
   }
 
   // ---------- เฟส 4 M1: วันเสร็จคาดการณ์ของใบ (หน้าฝ่ายขาย) ----------

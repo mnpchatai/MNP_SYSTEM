@@ -1848,9 +1848,9 @@ test("SA alerts (M3.1): the order of an SA link, the newest alert per order, onl
 
 test("SA alerts (M3.1): the chip shows only when the alert was sent; kind and title go to the tooltip and screen readers, escaped", () => {
   const chip = G.alertChipHtml({ at: Date.parse("2026-12-03T02:10:00Z"), kind: "late", title: "ใบสั่งผลิต <PI> จะเสร็จช้ากว่ากำหนดส่งคลัง", body: "ช้า 3 วัน", url: "/sa/order/PI" });
-  assert.equal(chip, '<span class="gantt-alert-kind is-late" title="เลยกำหนด: ใบสั่งผลิต &lt;PI&gt; จะเสร็จช้ากว่ากำหนดส่งคลัง"><span class="gantt-dot" aria-hidden="true"></span>แจ้ง <time datetime="2026-12-03T02:10:00.000Z">3 ธ.ค. 09:10</time><span class="sr-only"> · เลยกำหนด: ใบสั่งผลิต &lt;PI&gt; จะเสร็จช้ากว่ากำหนดส่งคลัง</span></span>');
+  assert.equal(chip, '<span class="gantt-alert-kind is-late" title="เลยกำหนด: ใบสั่งผลิต &lt;PI&gt; จะเสร็จช้ากว่ากำหนดส่งคลัง"><span class="gantt-dot" aria-hidden="true"></span>แจ้งช้า <time datetime="2026-12-03T02:10:00.000Z">3 ธ.ค. 09:10</time><span class="sr-only"> · เลยกำหนด: ใบสั่งผลิต &lt;PI&gt; จะเสร็จช้ากว่ากำหนดส่งคลัง</span></span>');
   assert.doesNotMatch(chip, /3 วัน/, "the days late stay with the estimate, not repeated in the chip");
-  assert.match(G.alertChipHtml({ at: null, kind: "on_time", title: "ทัน" }), /^<span class="gantt-alert-kind is-done" title="ทันกำหนด: ทัน"><span class="gantt-dot" aria-hidden="true"><\/span>แจ้ง<span class="sr-only">/);
+  assert.match(G.alertChipHtml({ at: null, kind: "on_time", title: "ทัน" }), /^<span class="gantt-alert-kind is-done" title="ทันกำหนด: ทัน"><span class="gantt-dot" aria-hidden="true"><\/span>แจ้งทัน<span class="sr-only">/);
   assert.equal(G.alertChipHtml(null), "");
   assert.equal(G.alertChipHtml({ kind: "late", title: "" }), "");
 });
