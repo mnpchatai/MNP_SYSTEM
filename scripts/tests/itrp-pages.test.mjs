@@ -363,6 +363,25 @@ test("the timeline lists each event with who and when, and labels a cancellation
   assert.match(html, /เหตุ &lt;b&gt;x&lt;\/b&gt;/);
 });
 
+test("service cost: complete form field only when supported; report and sheet show costs only when the database returns them", () => {
+  const plain = pages.completeFormCard({});
+  assert.doesNotMatch(plain, /service_cost/, "old database: no cost field");
+  const withCost = pages.completeFormCard({ costField: true });
+  assert.match(withCost, /name="service_cost"[^>]*inputmode="decimal"/);
+  assert.ok(withCost.includes("ค่าซ่อมภายนอก/ค่าบริการ (บาท) (ไม่บังคับ)"));
+  assert.match(pages.detailPage(detail({ allowed_actions: ["complete"], status: "in_progress" }), { costField: true }), /name="service_cost"/);
+  assert.doesNotMatch(pages.detailPage(detail({ allowed_actions: ["complete"], status: "in_progress" })), /name="service_cost"/);
+  const costed = { ...REPORT, service_cost: 500, parts_cost: 250.5, total_cost: 750.5 };
+  const html = pages.reportCards({ repair_report: costed, repair_reports: [costed] });
+  assert.ok(html.includes("ค่าซ่อมภายนอก/ค่าบริการ ฿500.00"));
+  assert.ok(html.includes("ค่าอะไหล่ ฿250.50"));
+  assert.ok(html.includes("รวม ฿750.50"));
+  assert.doesNotMatch(pages.reportCards({ repair_report: REPORT, repair_reports: [REPORT] }), /ค่าใช้จ่ายในการซ่อม/, "old database: no cost row");
+  const printed = pages.printSheet(detail({ repair_report: costed, repair_reports: [costed] }));
+  assert.equal(count(printed, /ค่าใช้จ่ายในการซ่อม/g), 1, "one combined cost row on the sheet");
+  assert.doesNotMatch(pages.printSheet(detail()), /ค่าใช้จ่ายในการซ่อม/);
+});
+
 /* ---------- ใบพิมพ์ A4 ---------- */
 const sheet = (overrides) => pages.printSheet(detail(overrides));
 const selected = (html, group) => [...html.matchAll(/data-option="(\w+)" data-selected="1"/g)].map((match) => match[1]).filter((value) => group.includes(value));
@@ -569,7 +588,7 @@ test("the IT complete form starts from the codes the requester picked", () => {
 
 test("the purge button and the version tag", () => {
   assert.match(pages.purgeRow(), /id="itrp-purge"[^>]*>ล้างข้อมูลใบแจ้งซ่อมทดสอบ</);
-  assert.match(pages.page("<p>x</p>"), /<p class="itrp-version no-print" title="[^"]*2.11[^"]*">V2.11<\/p>/);
+  assert.match(pages.page("<p>x</p>"), /<p class="itrp-version no-print" title="[^"]*2.12[^"]*">V2.12<\/p>/);
   assert.match(pages.errorCard("พัง <b>"), /พัง &lt;b&gt;/);
   assert.doesNotMatch(pages.errorCard("x", { retry: false }), /itrp-retry/);
 });

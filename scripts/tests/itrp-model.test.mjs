@@ -100,7 +100,7 @@ test("status labels, badge classes and the requester's own wording", () => {
 });
 
 test("the module version is 2.02 and no text of this module says 'ใบสั่งงาน'", () => {
-  assert.equal(model.MODULE_VERSION, "2.11");
+  assert.equal(model.MODULE_VERSION, "2.12");
   assert.match(model.VERSION_DATE, /^\d{4}-\d{2}-\d{2}$/);
   for (const file of ["modules/itrp-model.js", "modules/itrp-pages.js", "modules/module-itrp.js"]) {
     // คอมเมนต์อ้างถึงใบสั่งงาน IT (โมดูลต้นแบบ) ได้ และหน้าตั้งค่ามีข้อความ 1 บรรทัดบอกว่าทีม IT แก้ที่ใบสั่งงาน IT · นอกนั้นข้อความที่ผู้ใช้เห็นต้องเป็น "ใบแจ้งซ่อม"
@@ -891,7 +891,7 @@ test("the back-dated history form follows the database rules and sends all eight
   assert.deepEqual(Object.keys(model.historyUpdateParams(5, ok)), ["p_entry_id", "p_device_code", "p_doc_no", "p_reported_on", "p_symptom", "p_action", "p_finished_on", "p_remark", "p_reporter_name"]);
   assert.equal(model.historyUpdateParams(5, ok).p_entry_id, 5);
   assert.deepEqual(plain(model.historyFormValues({ doc_no: null, reported_on: "2026-11-01", symptom: "ก", action: null, finished_on: null, remark: "ข", reporter_name: "ค" }, "COM05")),
-    { doc_no: "", device_code: "COM05", reported_on: "2026-11-01", symptom: "ก", action: "", finished_on: "", remark: "ข", reporter_name: "ค" });
+    { doc_no: "", device_code: "COM05", reported_on: "2026-11-01", symptom: "ก", action: "", finished_on: "", remark: "ข", reporter_name: "ค", cost: "" });
 });
 
 test("typed dates (dd/mm/yyyy, Buddhist or Christian year) become ISO, and anything that is not a real date is refused", () => {
@@ -1140,4 +1140,58 @@ test("an upload that fails for a result file explains the 30 minute window that 
   assert.match(model.describeUploadError(forbidden, { report: true }).message, /30 นาทีหลังส่งงาน.*ผู้แจ้งตอบรับ\/ขอแก้ไขงาน/);
   assert.match(model.describeUploadError(forbidden).message, /30 นาที\) หรือมีผู้อนุมัติใบนี้แล้ว/, "the filing-time wording is unchanged");
   assert.match(model.describeUploadError({ statusCode: "413", message: "too large" }, { report: true }).message, /20 MB/);
+});
+
+/* ---------- ค่าใช้จ่าย (แดชบอร์ด/ต้นทุนซ่อม) ---------- */
+test("cost fields: supported only when my_role carries can_view_dashboard, money text rules, baht format", () => {
+  assert.equal(model.costSupported({ can_view_dashboard: false }), true, "false still means the migration is applied");
+  assert.equal(model.costSupported({}), false);
+  assert.equal(model.costSupported(null), false);
+  for (const ok of ["", " ", "0", "12", "1,200.5", "99999999.99", "0.00"]) assert.equal(model.isMoneyText(ok), true, ok);
+  for (const bad of ["-1", "1.234", "abc", "100000000", "1e3"]) assert.equal(model.isMoneyText(bad), false, bad);
+  assert.equal(model.formatBaht(1234.5), "฿1,234.50");
+  assert.equal(model.formatBaht(null), "");
+  assert.equal(model.formatBaht(0), "฿0.00");
+});
+
+test("complete params send p_service_cost only when filled; history add/update send p_cost / p_clear_cost per the contract", () => {
+  const base = { cause: "x", cause_kind: "usage", repair_method: "internal", repair_action: "y" };
+  assert.ok(!("p_service_cost" in model.completeParams("r1", base, [], [])));
+  assert.ok(!("p_service_cost" in model.completeParams("r1", { ...base, service_cost: "  " }, [], [])));
+  assert.equal(model.completeParams("r1", { ...base, service_cost: "1,500" }, [], []).p_service_cost, 1500);
+  const rules = model.completeRules({ method: () => "internal", cause: () => "usage", devices: () => [] });
+  const rule = rules.find((item) => item.name === "service_cost");
+  assert.ok(rule, "service_cost rule exists");
+  assert.equal(rule.check("-3"), false);
+  assert.equal(rule.check(""), true);
+  // ประวัติ: เพิ่ม
+  const form = { device_code: "com01", reported_on: "2026-01-02", symptom: "เสีย", cost: "" };
+  assert.ok(!("p_cost" in model.historyAddParams(form)));
+  assert.equal(model.historyAddParams({ ...form, cost: "250" }).p_cost, 250);
+  // ประวัติ: แก้ — ไม่แตะ = ไม่ส่งอะไร · เปลี่ยน = p_cost · ล้าง (เดิมมีค่า) = p_clear_cost · เดิมไม่มีค่าและยังว่าง = ไม่ส่ง · ไม่มีช่อง = ไม่ส่งเลย
+  const same = model.historyUpdateParams(7, { ...form, cost: "250" }, { originalCost: 250 });
+  assert.ok(!("p_cost" in same) && !("p_clear_cost" in same));
+  assert.equal(model.historyUpdateParams(7, { ...form, cost: "300" }, { originalCost: 250 }).p_cost, 300);
+  const cleared = model.historyUpdateParams(7, form, { originalCost: 250 });
+  assert.equal(cleared.p_clear_cost, true);
+  assert.ok(!("p_cost" in cleared));
+  const untouched = model.historyUpdateParams(7, form, { originalCost: null });
+  assert.ok(!("p_cost" in untouched) && !("p_clear_cost" in untouched));
+  const noField = model.historyUpdateParams(7, form, { originalCost: 250, costField: false });
+  assert.ok(!("p_cost" in noField) && !("p_clear_cost" in noField));
+});
+
+test("report costs and history cost shares: per-device split matches the dashboard (cost / cost_devices)", () => {
+  assert.equal(model.reportCosts({}), null, "old database: no cost keys");
+  assert.equal(model.reportCosts({ service_cost: null, parts_cost: 0, total_cost: 0 }), null, "no money at all: nothing drawn");
+  const costs = model.reportCosts({ service_cost: 500, parts_cost: 250.5, total_cost: 750.5 });
+  assert.equal(costs.totalText, "฿750.50");
+  assert.equal(costs.serviceText, "฿500.00");
+  assert.equal(costs.partsText, "฿250.50");
+  const rows = model.historyRowsView([{ cost: 100, cost_devices: 2 }, { cost: 50 }, { cost: null }]);
+  assert.deepEqual(rows.map((row) => row.costShare), [50, 50, null]);
+  assert.equal(model.historyTotalCost(rows), 100);
+  assert.equal(model.historyTotalCost(model.historyRowsView([{ cost: null }])), null);
+  assert.equal(model.historyFormValues({ cost: 12.5, device_code: "COM01" }, "COM01").cost, "12.5");
+  assert.equal(model.historyFormValues({ cost: null }, "COM01").cost, "");
 });

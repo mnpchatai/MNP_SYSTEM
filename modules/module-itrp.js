@@ -193,7 +193,7 @@
     if (view === "mine") body = pages.mineList(main);
     else if (view === "approvals") body = pages.approvalsList(main);
     else if (view === "it") body = pages.itList(main);
-    else if (view === "history") body = historyPages.historyTab({ devices: main.devices, selected: main.selected, canEdit: model.canEditHistory(role), isTest: Boolean(role.is_test) });
+    else if (view === "history") body = historyPages.historyTab({ devices: main.devices, selected: main.selected, canEdit: model.canEditHistory(role), isTest: Boolean(role.is_test), showCost: model.costSupported(role) });
     else body = pages.settingsPage({ staff: main[0], counter: main[1] });
     const html = pages.page(`${pages.head({ actions: pages.newButton(), isTest: Boolean(role.is_test) })}${pages.tabs(role, view, counts)}${body}${isSandbox() ? pages.purgeRow() : ""}`);
     if (!paint(html, TITLE, version)) return;
@@ -645,7 +645,7 @@
     }
     const back = backTarget();
     const draw = () => {
-      const html = pages.detailPage(detail, { back });
+      const html = pages.detailPage(detail, { back, costField: model.costSupported(role) });
       if (!paint(html, TITLE, version, detail.doc_no)) return false;
       bindActions();
       bindComplete();
@@ -757,6 +757,7 @@
         repair_vendor: form.querySelector("#itrp-vendor").value,
         repair_action: form.querySelector("#itrp-repair-action").value,
         pr_po_no: form.querySelector("#itrp-pr-po").value,
+        service_cost: form.querySelector("#itrp-service-cost")?.value ?? "", // ไม่มีช่อง (ฐานข้อมูลยังไม่รองรับ) = ว่าง → ไม่ส่ง p_service_cost
       });
       const partRows = () => [...partsBody.querySelectorAll("[data-part-row]")].map((row) => ({
         item_name: row.querySelector('[name="part_item"]').value,
@@ -1244,6 +1245,7 @@
 
   function bindHistory(main, role, version) {
     const canEdit = model.canEditHistory(role);
+    const showCost = model.costSupported(role); // ฐานข้อมูลรองรับค่าใช้จ่าย (my_role มี can_view_dashboard) → แสดงคอลัมน์/ช่องค่าใช้จ่าย
     const listHost = document.querySelector("#itrp-hist-devices");
     const countHost = document.querySelector("#itrp-hist-count");
     const panelHost = document.querySelector("#itrp-hist-panel");
@@ -1282,7 +1284,7 @@
         const data = await rpc("app_itrp_device_history", { p_code: code });
         if (seq !== loadSeq || !stillHere()) return;
         panelData = data;
-        drawPanel(historyPages.historyPanel(data, { canEdit }));
+        drawPanel(historyPages.historyPanel(data, { canEdit, showCost }));
         announce(`โหลดประวัติของ ${code} แล้ว ${Array.isArray(data?.rows) ? data.rows.length : 0} รายการ`);
         if (scroll) panelHost.scrollIntoView?.({ block: "start", behavior: "smooth" }); // มือถือ: รายการอยู่เหนือแผง เลือกแล้วเลื่อนไปดูประวัติ
       } catch (error) {
@@ -1347,11 +1349,11 @@
         .then((confirmed) => { if (confirmed && stillHere()) proceed(); });
     }
 
-    const HISTORY_FIELDS = ["doc_no", "device_code", "reported_on", "symptom", "action", "finished_on", "remark", "reporter_name"];
+    const HISTORY_FIELDS = ["doc_no", "device_code", "reported_on", "symptom", "action", "finished_on", "remark", "reporter_name", "cost"];
     // mode = "add" (ลงประวัติย้อนหลัง) | "edit" (แก้รายการ import/manual: entryId) · values = ค่าตั้งต้น
     function openHistoryForm(options) { guardUnsaved(() => renderHistoryForm(options)); }
     function renderHistoryForm({ mode, entryId = null, values }) {
-      showForm(historyPages.historyFormCard({ mode, values, deviceOptions: devices }));
+      showForm(historyPages.historyFormCard({ mode, values, deviceOptions: devices, showCost }));
       // รายการแนะนำรหัสแบบเต็ม (รวมทะเบียนอุปกรณ์ทั้งหมด) ตามมาทีหลัง ไม่หน่วงการเปิดฟอร์ม · ฟอร์มปิดไปแล้ว/ออกจากหน้าแล้ว = ไม่เขียนทับ
       (suggestionsPromise ??= loadDeviceSuggestions()).then((suggestions) => {
         const list = document.querySelector("#itrp-hist-code-list");
@@ -1376,8 +1378,8 @@
         tracker.setBusy(true);
         setFormBusy(form, true);
         try {
-          if (mode === "edit") await rpc("app_itrp_history_update", model.historyUpdateParams(entryId, current));
-          else await rpc("app_itrp_history_add", model.historyParams(current));
+          if (mode === "edit") await rpc("app_itrp_history_update", model.historyUpdateParams(entryId, current, { originalCost: entryRow(entryId)?.cost ?? null, costField: showCost }));
+          else await rpc("app_itrp_history_add", showCost ? model.historyAddParams(current) : model.historyParams(current));
         } catch (error) {
           showFormError(message, escapeHtml(failure(error, { write: true }).message));
           tracker.setBusy(false);

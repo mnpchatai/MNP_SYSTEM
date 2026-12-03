@@ -466,12 +466,19 @@
   const workDuration = (detail) => model.workDuration(detail, holidays());
   // ไฟล์ผลงานที่ IT แนบตอนส่งงาน (รูปย่อ/ดูขนาดใหญ่/ดาวน์โหลดแบบเดียวกับไฟล์อื่นของใบ) · ไม่มีไฟล์ = ไม่วาด
   const reportFilesBlock = (files) => (files.length ? `<h3 class="itrp-subhead">รูป / ไฟล์ผลงาน <span class="detail-section-count">${files.length}</span></h3>${fileGrid(files)}` : "");
+  // ค่าใช้จ่ายของรายงาน: ค่าบริการ/ค่าอะไหล่/รวม (ตัวเลขมาจากฐานข้อมูล) · ใช้ทั้งในหน้ารายละเอียด (ไม่มีค่าอะไหล่ = ไม่แสดงบรรทัดนั้น)
+  const costFacts = (costs) => [
+    costs.service !== null ? `ค่าซ่อมภายนอก/ค่าบริการ ${esc(costs.serviceText)}` : "",
+    costs.parts ? `ค่าอะไหล่ ${esc(costs.partsText)}` : "",
+    `<strong>รวม ${esc(costs.totalText)}</strong>`,
+  ].filter(Boolean).join("<br>");
   const reportBody = (view, duration = null, { showFiles = true } = {}) => `<dl class="definition-grid">
       ${fact("สาเหตุ", esc(view.cause), true)}
       ${fact("สรุปสาเหตุเกิดจาก", esc(view.causeKind))}
       ${fact("การตรวจซ่อม", esc(view.repairMethod))}
       ${fact("การซ่อม-แก้ไขที่เกิดขึ้น", esc(view.repairAction), true)}
       ${view.prPoNo ? fact("เอกสารอ้างอิง ใบ PR./PO.No.", esc(view.prPoNo)) : ""}
+      ${view.costs ? fact("ค่าใช้จ่ายในการซ่อม", costFacts(view.costs)) : ""}
       ${duration ? fact(duration.note ? "ใช้เวลาทำงาน" : "รวมเวลาในการซ่อม", esc(duration.text) + (duration.note ? `<br><span class="muted small">${esc(duration.note)}</span>` : "")) : ""}
     </dl>${devicesTable(view.devices ?? [])}${partsTable(view.parts)}${showFiles ? reportFilesBlock(view.files ?? []) : ""}`;
   // การ์ดบันทึกการซ่อมล่าสุด + ประวัติชุดก่อน (พับไว้) · ยังไม่เคยส่งงาน = ไม่วาดอะไร
@@ -570,7 +577,7 @@
   // assetCode = รหัสเครื่องที่ผู้แจ้งกรอกไว้ในใบ (เติมให้แถวแรกของตารางเครื่อง แก้ได้)
   // requestedCodes = รหัสอุปกรณ์ที่ผู้แจ้งเลือกไว้ตอนแจ้ง (มี = เติมเป็นแถวเริ่มต้นแทนรหัสเครื่องเดี่ยว IT แก้/ลบได้)
   // seeds = model.completionDeviceSeeds(detail) แถวตั้งต้นพร้อมที่มา (ใช้แทนสองตัวบน) · ช่องแนบไฟล์ผลงานซ่อนไว้จนหน้าเว็บยืนยันว่าฐานข้อมูลรองรับ (module-itrp.js)
-  function completeFormCard({ assetCode = "", requestedCodes = [], seeds = null } = {}) {
+  function completeFormCard({ assetCode = "", requestedCodes = [], seeds = null, costField = false } = {}) {
     return `<section class="card itrp-complete-card" id="itrp-complete-card" aria-labelledby="itrp-complete-title" hidden>
       <h2 id="itrp-complete-title">ส่งงาน · บันทึกการซ่อม (สำหรับแผนก IT)</h2>
       <p class="muted small">กรอกผลการซ่อมก่อนส่งใบกลับให้ผู้แจ้งตรวจ · ระบบบันทึกคุณเป็นช่างผู้ดำเนินการซ่อมพร้อมวันและเวลา</p>
@@ -583,6 +590,7 @@
         <div class="field" data-field="repair_vendor" id="itrp-vendor-field" hidden><label for="itrp-vendor" id="itrp-vendor-label">ชื่อผู้ซ่อม</label><input class="input" id="itrp-vendor" name="repair_vendor" maxlength="${model.MAX_NOTE}" autocomplete="off"></div>
         <div class="field" data-field="repair_action"><label for="itrp-repair-action">การซ่อม-แก้ไขที่เกิดขึ้น ${REQUIRED}</label><textarea class="textarea" id="itrp-repair-action" name="repair_action" rows="3" maxlength="${model.MAX_LONG_TEXT}"></textarea></div>
         <div class="field" data-field="pr_po_no"><label for="itrp-pr-po">เอกสารสำคัญอ้างอิง ใบ PR./PO.No. (ไม่บังคับ)</label><input class="input" id="itrp-pr-po" name="pr_po_no" maxlength="${model.MAX_PR_PO}" autocomplete="off"></div>
+        ${costField ? `<div class="field" data-field="service_cost"><label for="itrp-service-cost">ค่าซ่อมภายนอก/ค่าบริการ (บาท) (ไม่บังคับ)</label><input class="input" id="itrp-service-cost" name="service_cost" inputmode="decimal" autocomplete="off" placeholder="เช่น 1,200.00"><small>กรอกเมื่อมีค่าใช้จ่ายซ่อมภายนอกหรือค่าบริการ · ค่าอะไหล่ระบบคำนวณจากตารางอะไหล่ด้านล่าง</small></div>` : ""}
         ${devicesEditor({ assetCode, requestedCodes, seeds })}
         ${partsEditor()}
         ${fileField({ id: "itrp-complete-files", field: "complete_files", label: "รูป / ไฟล์ผลงาน (ไม่บังคับ) · ผู้แจ้งจะเห็นก่อนยืนยันรับงาน", hidden: true })}
@@ -783,7 +791,7 @@
   const partChangesLoadFailed = () => `<section class="card itrp-partchg-card" aria-labelledby="itrp-partchg-title"><h2 id="itrp-partchg-title">เปลี่ยน / ย้ายชิ้นส่วน</h2><p class="muted small">โหลดข้อมูลชิ้นส่วนไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่</p><div class="form-actions">${pcButton("reload", "ลองอีกครั้ง")}</div></section>`;
 
   // ใบทั้งใบ · ปุ่มซ่อนตาม allowed_actions อยู่แล้ว (ฟอร์มถาม/ส่งงาน/แก้ไขงานวาดเฉพาะผู้ที่มีปุ่มนั้น)
-  function detailPage(detail, { back } = {}) {
+  function detailPage(detail, { back, costField = false } = {}) {
     const buttons = model.actionButtons(detail.allowed_actions);
     const has = (action) => buttons.some((button) => button.action === action);
     // ผู้อนุมัติ (มีปุ่มอนุมัติ/ไม่อนุมัติ) ต้องเห็นไฟล์แนบก่อนตัดสินใจ: ยกการ์ด "ไฟล์แนบ" ขึ้นเหนือการ์ดปุ่ม · บทบาทอื่นลำดับเดิมทุกอย่าง
@@ -801,7 +809,7 @@
           ${canDecide ? initialFilesCard(initialFiles(detail)) : ""}
           ${resultNearActions ? resultFilesCard(detail) : ""}
           ${actionsCard(buttons)}
-          ${has("complete") ? completeFormCard({ seeds: model.completionDeviceSeeds(detail) }) : ""}
+          ${has("complete") ? completeFormCard({ seeds: model.completionDeviceSeeds(detail), costField }) : ""}
           ${has("request_rework") ? reworkFormCard() : ""}
           ${has("request_info") ? askFormCard() : ""}
           <section class="card itrp-facts" aria-labelledby="itrp-facts-title"><h2 id="itrp-facts-title">ข้อมูลใบแจ้งซ่อม</h2>
@@ -935,6 +943,7 @@
           <tr><th scope="row">การตรวจซ่อม</th><td>${methodChoices}</td></tr>
           <tr><th scope="row">การซ่อม-แก้ไขที่เกิดขึ้น</th><td class="itrp-sheet-text">${esc(report?.repairAction ?? "")}</td></tr>
           <tr><th scope="row">เอกสารสำคัญอ้างอิง ใบ PR./PO.No.</th><td>${esc(report?.prPoNo ?? "")}</td></tr>
+          ${report?.costs ? `<tr><th scope="row">ค่าใช้จ่ายในการซ่อม</th><td>${costFacts(report.costs)}</td></tr>` : ""}
         </tbody></table>
         <table class="itrp-sheet-table itrp-sheet-parts"><thead><tr><th>ลำดับ</th><th>รายการอะไหล่ / วัสดุที่ใช้</th><th>จำนวน</th><th>ราคา</th><th>หมายเหตุ</th></tr></thead><tbody>${partsBody}</tbody></table>
         <table class="itrp-sheet-table"><tbody>

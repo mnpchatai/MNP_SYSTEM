@@ -100,6 +100,7 @@ function world({ role = ROLE_EMP, handlers = {}, draft = null, sandbox = false, 
   const completeForm = (() => {
     const radios = { cause_kind: ["usage", "part_expired", "other"].map((value) => el({ value })), repair_method: ["internal", "external_onsite", "sent_out"].map((value) => el({ value })) };
     const controls = Object.fromEntries(["#itrp-cause", "#itrp-cause-note", "#itrp-vendor", "#itrp-repair-action", "#itrp-pr-po"].map((key) => [key, el()]));
+    controls["#itrp-service-cost"] = el(); // ช่องค่าบริการ (อยู่ในหน้าเฉพาะเมื่อฐานข้อมูลรองรับ · ตัวจำลองมีไว้เสมอ)
     controls["#itrp-cause-note-field"] = el({ hidden: true });
     controls["#itrp-vendor-field"] = el({ hidden: true });
     controls["#itrp-vendor-label"] = el();
@@ -279,7 +280,7 @@ const ROW = (id, status, extra = {}) => ({ id, doc_no: `IT01-26/${id}`, status, 
 /* ---------- ลงทะเบียนการ์ดและตัวเลขบนการ์ด ---------- */
 test("the module announces itself for the IT SUPPORT card with its own version", async () => {
   const w = world();
-  assert.equal(w.context.window.MNP_ITRP.version, "2.11");
+  assert.equal(w.context.window.MNP_ITRP.version, "2.12");
   assert.equal(w.context.window.MNP_OFFICE_CARDS.IT_COMPUTER_REPAIR, w.context.window.MNP_ITRP);
   assert.equal(typeof w.context.window.MNP_ITRP.loadCardSummary, "function");
   assert.equal(typeof w.context.window.MNP_ITRP.unsavedCount, "function");
@@ -867,6 +868,30 @@ test("a valid IT form is confirmed, then sent once with the parts list, and the 
   });
   assert.ok(w.calls.toasts.some((toast) => toast.message === "ส่งกลับให้ สมหญิง ผู้แจ้ง ตรวจและยืนยันแล้ว"));
   assert.equal(w.calls.renderRoutes, 1);
+});
+
+test("service cost: shown and sent as p_service_cost only when the database supports it and the field is filled", async () => {
+  // ฐานข้อมูลยังไม่ apply (my_role ไม่มี can_view_dashboard) = ไม่มีช่องในหน้า และไม่ส่งพารามิเตอร์ใหม่ แม้ช่องจะมีค่า
+  const old = world({ role: ROLE_IT, handlers: { app_itrp_get_detail: IT_DETAIL, app_itrp_complete: () => "r" } });
+  await old.open(`view=order&id=${ID}`);
+  assert.ok(!old.html.includes('name="service_cost"'), "no cost field before the migration");
+  // apply แล้ว: มีช่อง · กรอก = ส่ง p_service_cost เป็นตัวเลข · ว่าง = ไม่ส่งคีย์ · ค่าที่ผิดไม่ถูกส่ง (แต่ละกรณีเปิดหน้าใหม่ เพราะส่งสำเร็จแล้วหน้าโหลดซ้ำ)
+  const openLive = async (cost) => {
+    const live = world({ role: { ...ROLE_IT, can_view_dashboard: true }, handlers: { app_itrp_get_detail: IT_DETAIL, app_itrp_complete: () => "r" } });
+    await live.open(`view=order&id=${ID}`);
+    fillComplete(live);
+    live.completeForm.controls["#itrp-service-cost"].value = cost;
+    await live.submit("#itrp-complete-form");
+    return live;
+  };
+  const live = world({ role: { ...ROLE_IT, can_view_dashboard: true }, handlers: { app_itrp_get_detail: IT_DETAIL } });
+  await live.open(`view=order&id=${ID}`);
+  assert.match(live.html, /name="service_cost"/);
+  assert.ok(live.html.includes("ค่าซ่อมภายนอก/ค่าบริการ (บาท)"));
+  assert.ok(!("p_service_cost" in (await openLive("")).last("app_itrp_complete").args), "blank cost sends no key");
+  assert.equal((await openLive("1,200.50")).last("app_itrp_complete").args.p_service_cost, 1200.5);
+  const bad = await openLive("-5");
+  assert.ok(!bad.names().includes("app_itrp_complete"), "invalid cost is not sent");
 });
 
 test("declining the send confirmation, or a database error, keeps the form and the typed data", async () => {

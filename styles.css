@@ -5266,3 +5266,8 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
   .home-mine .otrack-step.is-current, .home-track .otrack-step.is-current { flex-grow: 4; }
   .home-track .home-section-hint { display: none; }
 }
+
+/* ===== ใบแจ้งซ่อม: ค่าใช้จ่าย (คอลัมน์ในตารางประวัติ + แถวรวม) ===== */
+.itrp-page .itrp-hist-table .itrp-hist-cost { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.itrp-page .itrp-hist-table tfoot th, .itrp-page .itrp-hist-table tfoot td { border-top: 2px solid var(--line); border-bottom: 0; background: var(--surface-soft, transparent); }
+.itrp-page .itrp-hist-table tfoot th { text-align: right; }
