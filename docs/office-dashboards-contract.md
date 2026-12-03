@@ -56,10 +56,12 @@ migration `20270204010000_office_dashboards_repair_cost.sql` · ทดสอบ 
     "with_work_minutes": 3,             // ใบที่คำนวณเวลาทำงานได้
     "avg_work_minutes": 283,            // null ถ้าไม่มี
     "median_work_minutes": 100,
-    "on_time": 2, "late": 1             // ตรงเวลา = วันที่ส่งงานครั้งแรก (เวลาไทย) <= needed_date
+    "on_time": 2, "late": 1,            // ตรงเวลา = วันที่ส่งงานครั้งแรก (เวลาไทย) <= กำหนดปัจจุบันหลังขยายเวลา (รุ่น 1.20)
+    "extended": 1                        // (คีย์ใหม่ 1.20) ใบที่ส่งงานในช่วง และผู้แจ้งเคยขยายวันที่ต้องการงานของใบเดิม
   },
   "rework":    { "rounds": 1, "orders": 1 },                  // event rework_requested ในช่วง (จำนวนรอบ / จำนวนใบ)
-  "questions": { "asked": 1, "answered": 1, "orders": 1 }     // event info_requested / info_provided ในช่วง
+  "questions": { "asked": 1, "answered": 1, "orders": 1 },    // event info_requested / info_provided ในช่วง
+  "extensions": { "count": 2, "orders": 1 }                   // (คีย์ใหม่ 1.20) event deadline_extended ในช่วง (จำนวนครั้ง / จำนวนใบ) · ค่าเริ่มต้น {count:0, orders:0}
 }
 ```
 `finished` = status `received`. "ใบที่สร้างในช่วง" ใช้กับ `totals` (ยกเว้น `delivered_in_range`/`received_in_range`), `by_type`, `by_department`, `urgent`; ส่วน `performance`/`rework`/`questions` อิงเวลาของ event ในช่วง.
@@ -110,7 +112,7 @@ migration `20270204010000_office_dashboards_repair_cost.sql` · ทดสอบ 
 5. **วันที่ของประวัติ** = `coalesce(finished_on, reported_on)` · ไม่มีทั้งสองช่อง = `history_undated` (ไม่ตกช่วงใด)
 6. **ต้นทุนใบ** = Σ(จำนวน × ราคาต่อหน่วย; ราคา null = 0) ปัดเป็น 2 ตำแหน่งต่อรายงาน + **ค่าบริการปัจจุบัน** (null = 0) · **ค่าบริการปัจจุบัน** = `new_cost` ของรอยแก้ล่าสุดใน `itrp_report_cost_revisions` ถ้าเคยแก้ ไม่งั้นค่าตอนส่งงาน (`itrp_repair_reports.service_cost`) — ตัดสินที่ `private.itrp_report_service_cost(report_id)` ที่เดียว · การแก้ค่าบริการ **ไม่ย้ายวันที่** ของต้นทุน (ยังนับที่วันส่งงานของรายงานนั้น) · **ต้นทุนประวัติ** = `cost` (null = 0)
 7. **งานหลายเครื่อง** (ใบเดียวส่งงานหลายเครื่อง): ต้นทุนของใบแบ่ง **เท่ากันต่อเครื่อง** ในมุม `top_devices` / ตัวกรองเครื่อง / `lifetime` (ผลรวมของเครื่องทั้งหมด = ต้นทุนรวมเสมอ) · `cost_devices` ใน `app_itrp_device_history` บอกจำนวนเครื่องที่หารกัน
-8. **ตรงเวลา (itwo)** = วันส่งงานครั้งแรก (เวลาไทย) ไม่เกิน `needed_date` · เกิน = `late`
+8. **ตรงเวลา (itwo)** = วันส่งงานครั้งแรก (เวลาไทย) ไม่เกิน **กำหนดปัจจุบัน** (`private.itwo_current_deadline` = วันที่ผู้แจ้งขยายล่าสุดของใบเดิม ไม่เคยขยาย = `needed_date`) · เกิน = `late` · การขยายหลังส่งงานครั้งแรกทำได้เฉพาะรอบแก้ไขงาน จึงไม่กระทบผลของใบที่ส่งงานไปแล้ว
 9. **เวลาทำงาน** ใช้ `private.itwo_work_minutes` / `itrp_work_minutes` เดิม (จ.–ส. 8 ชม. หักพักเที่ยง หักวันหยุด `company_holidays` หักช่วงรอผู้แจ้งตอบ รวมทุกรอบแก้ไข) — ไม่มีการคำนวณใหม่
 10. **ตัวกรองเครื่อง:** ใบเข้าเครื่องผ่านเครื่องในรายงานส่งงานล่าสุด ไม่งั้นผ่าน `asset_code` ของใบ (กติกาเดียวกับ `itrp_history_rows`) · ใบที่ยังไม่ส่งงานนับใน `requests.*` ได้ถ้า `asset_code` ตรง
 

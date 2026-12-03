@@ -149,7 +149,7 @@
     const landing = model.landingView(params, role);
     try {
       if (view === "new") return renderNew(role, version);
-      if (view === "order") return await renderOrder(params.get("id"), role, version);
+      if (view === "order") return await renderOrder(params.get("id"), role, version, { autoExtend: params.get("extend") === "1" });
       if (view === "print") return await renderPrint(params.get("id"), version);
       return await renderTab(landing, role, version, params);
     } catch (error) {
@@ -523,7 +523,8 @@
     hydrateAttachmentGallery(files.map(model.galleryFile), files[0].bucket ?? model.fileBucket(Boolean(detail.is_test))).catch((error) => showToast(failure(error).message, "error"));
   }
 
-  async function renderOrder(id, role, version) {
+  // autoExtend = มาจากลิงก์ "ขยายเวลา" บนหน้าแรก (?extend=1): เปิดฟอร์มขยายเวลาให้เลย (ถ้าผู้ใช้ยังมีปุ่มนี้จริง)
+  async function renderOrder(id, role, version, { autoExtend = false } = {}) {
     if (!model.isUuid(id)) return renderNotFound("ไม่พบรหัสใบสั่งงาน");
     let detail;
     try {
@@ -538,9 +539,11 @@
       if (!paint(html, TITLE, version, detail.doc_no)) return false;
       bindActions();
       bindRework();
+      bindExtend();
       bindInfoForm("ask");
       bindInfoForm("answer");
       hydrateFiles(detail);
+      if (autoExtend) openExtend();
       return true;
     };
 
@@ -550,6 +553,7 @@
       const spec = model.ACTION_BUTTONS[action];
       if (!spec) return;
       if (spec.opens === "rework") { openRework(); return; }
+      if (spec.opens === "extend") { openExtend(); return; }
       if (spec.opens === "ask") { openAsk(); return; }
       const args = { p_work_order_id: detail.id };
       if (spec.reason) {
@@ -654,6 +658,74 @@
         });
       });
     }
+    // ---- ฟอร์มขยายเวลา (ผู้แจ้ง หลังอนุมัติครบ ก่อน IT ส่งงาน): ซ่อนไว้จนกดปุ่ม "ขยายเวลา" (หรือมาจากลิงก์ ?extend=1 บนหน้าแรก) ----
+    // ลิงก์จากหน้าแรกมี extend=1 ค้างใน URL: ปิดฟอร์ม/ขยายสำเร็จแล้วต้องถอดออก ไม่งั้นรีเฟรชหน้าแล้วฟอร์มเปิดซ้ำ
+    function dropExtendParam() {
+      const hash = String(location.hash ?? "");
+      if (!/[?&]extend=1(&|$)/.test(hash) || typeof history === "undefined") return;
+      try { history.replaceState(history.state, "", hash.replace(/([?&])extend=1(&|$)/, (_all, lead, tail) => (tail ? lead : "")).replace(/[?&]$/, "")); } catch { /* เบราว์เซอร์ไม่ให้แก้ URL: ปล่อยไว้ */ }
+    }
+    function openExtend() {
+      const card = document.querySelector("#itwo-extend-card");
+      if (!card) return;
+      card.hidden = false;
+      card.scrollIntoView?.({ block: "start", behavior: "smooth" });
+      document.querySelector("#itwo-extend-date")?.focus({ preventScroll: true });
+    }
+    function bindExtend() {
+      const card = document.querySelector("#itwo-extend-card");
+      const form = document.querySelector("#itwo-extend-form");
+      if (!card || !form) return;
+      const message = document.querySelector("#itwo-extend-message");
+      const dateInput = document.querySelector("#itwo-extend-date");
+      const reasonInput = document.querySelector("#itwo-extend-reason");
+      let busy = false;
+      const values = () => ({ new_date: dateInput.value, reason: reasonInput.value });
+      const showError = (html) => {
+        message.innerHTML = `<div class="form-message error" role="alert">${html}</div>`;
+        message.scrollIntoView?.({ block: "nearest" });
+      };
+      // ปฏิทินเลือกได้เฉพาะวันหลังกำหนดปัจจุบัน (และไม่ย้อนหลังตามเวลาไทย) · ฐานข้อมูลตรวจซ้ำเสมอ
+      const range = model.extendDateRange(detail);
+      dateInput.min = range.min;
+      dateInput.max = range.max;
+      window.MNP_DATE_PICKER?.enhance(dateInput);
+      // ฟอร์มเปิดอยู่และพิมพ์ค้าง = มีของค้างที่ยังไม่ส่ง · ระหว่างส่งแผงจัดการเอง (ไม่นับ)
+      watchUnsaved(() => (card.isConnected && !card.hidden && !busy && (reasonInput.value.trim() !== "" || dateInput.value !== "") ? 1 : 0));
+
+      document.querySelector("#itwo-extend-cancel")?.addEventListener("click", () => { card.hidden = true; message.innerHTML = ""; dropExtendParam(); });
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (busy) return;
+        message.innerHTML = "";
+        const steps = window.MNP_FORM_STEPS;
+        const errors = steps.validate(model.extendRules(detail), values());
+        if (errors.length) { steps.showFieldErrors(form, errors); return; }
+        steps.clearFieldErrors(form);
+        const target = model.extendTarget(detail);
+        if (!(await confirmDialog({
+          title: "ขยายเวลาใบสั่งงานนี้?",
+          message: `เปลี่ยน${target.roundNo > 0 ? "กำหนดเสร็จของงานแก้ไข" : "วันที่ต้องการงาน"}จาก ${model.formatDate(target.currentDue)} เป็น ${model.formatDate(dateInput.value)} · ระบบบันทึกชื่อ วันที่ เวลา และเหตุผลของคุณไว้ในประวัติเอกสาร แก้ไขย้อนหลังไม่ได้ และแจ้ง IT ให้ทราบ`,
+          confirmLabel: "ขยายเวลา",
+        }))) return;
+        busy = true;
+        setFormBusy(form, true);
+        let result;
+        try {
+          const data = await rpc("app_itwo_extend_deadline", model.extendParams(detail.id, values()));
+          result = Array.isArray(data) ? data[0] : data;
+        } catch (error) {
+          showError(escapeHtml(failure(error, { write: true }).message));
+          busy = false;
+          setFormBusy(form, false);
+          return;
+        }
+        showToast(`ขยายเวลาแล้ว · กำหนดใหม่ ${model.formatDate(result?.new_date ?? dateInput.value)}`);
+        dropExtendParam();
+        await renderRoute();
+      });
+    }
+
     // ---- ฟอร์มถามผู้แจ้ง (ผู้อนุมัติ/IT: ซ่อนไว้จนกดปุ่ม "ถามผู้แจ้ง") และฟอร์มตอบ (ผู้แจ้ง: เปิดไว้ในการ์ดคำถาม) ----
     // ลำดับ: บันทึกข้อความ (ได้ comment_id) → อัปโหลดไฟล์ → app_itwo_add_comment_attachment ทีละไฟล์ (ข้อความถูกบันทึกแล้ว ไฟล์ที่ล้มลองซ้ำได้ภายใน 30 นาที)
     function openAsk() {

@@ -343,7 +343,7 @@ select is(pg_temp.ev(array['started', 'completed'], array['2026-03-07 16:00+07',
 -- 9. work_minutes ใน get_detail ----------------------------------------------------------------
 set local role authenticated;
 select set_config('request.jwt.claims', pg_temp.sub(7), true);
-select is((select count(*)::int from jsonb_object_keys(public.app_itwo_get_detail(current_setting('t.o1')::uuid))), 31, 'itwo get_detail has the 30 old keys plus work_minutes');
+select is((select count(*)::int from jsonb_object_keys(public.app_itwo_get_detail(current_setting('t.o1')::uuid))), 35, 'itwo get_detail has the 30 old keys plus work_minutes plus the 4 deadline-extension keys (1.20: current_needed_date, deadline_extensions, extension_count, extend_target)');
 select ok(public.app_itwo_get_detail(current_setting('t.o1')::uuid) ?& array['id', 'is_test', 'doc_no', 'status', 'details', 'requester', 'department', 'events', 'access_changes', 'reworks', 'attachments', 'comments', 'info_pending', 'approvals', 'allowed_actions', 'work_minutes'], 'the old keys are all still there');
 select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'work_minutes', 'null'::jsonb, 'work_minutes is null while IT has not delivered');
 reset role;

@@ -65,6 +65,12 @@
     return OD.panel({ title: "แยกตามประเภทงาน", hint: "ใบที่สร้างในช่วงนี้", body, className: "od-donut-panel" });
   }
 
+  // 1.20: ผู้แจ้งขยายเวลา (กำหนดที่ใช้ตัดสิน "เกินกำหนด" เป็นกำหนดหลังขยายแล้ว) · ไม่มีคีย์/ศูนย์ = ไม่แสดง
+  function extendedNote(data) {
+    const orders = num(data?.extensions?.orders);
+    return orders > 0 ? ` · ผู้แจ้งขยายเวลา ${OD.formatCount(orders)} ใบ` : "";
+  }
+
   // การ์ดไล่สี 4 ใบ: ผลงานของ IT (เวลาทำงานเฉลี่ย/เกินกำหนด) และการแก้ไขงาน/ถาม-ตอบ · กราฟจิ๋วเป็นลายแสดงแนวโน้มของช่วงนี้
   function gradientRow(data) {
     const perf = data?.performance ?? {};
@@ -82,7 +88,7 @@
       {
         tone: "purple", icon: "alert", label: "ส่งงานเกินกำหนด",
         value: judged > 0 ? `${OD.formatCount(perf.late)} ใบ` : "—",
-        note: judged > 0 ? `${OD.formatPercent(perf.late, judged)} ของใบที่ส่งงาน` : "ยังไม่มีใบที่ส่งงานในช่วงนี้",
+        note: (judged > 0 ? `${OD.formatPercent(perf.late, judged)} ของใบที่ส่งงาน` : "ยังไม่มีใบที่ส่งงานในช่วงนี้") + extendedNote(data),
         chart: { type: "spark", values: seriesOf(data, "delivered") }, chartNote: "แนวโน้มใบส่งงาน",
       },
       {

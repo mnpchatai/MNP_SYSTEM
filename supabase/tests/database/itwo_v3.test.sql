@@ -283,7 +283,7 @@ select set_config('request.jwt.claims', '{"sub":"3d700000-0000-0000-0000-0000000
 select throws_ok($$ select public.app_itwo_request_info(current_setting('t.o1')::uuid, 'ถามซ้อน IT') $$, '23514', 'ใบสั่งงานนี้มีคำถามที่รอผู้แจ้งตอบอยู่แล้ว ถามเพิ่มได้หลังผู้แจ้งตอบ', 'another IT member cannot add a second open question');
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"3d700000-0000-0000-0000-000000000001","role":"authenticated"}', true);
-select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'allowed_actions', '["cancel", "provide_info"]'::jsonb, 'before any delivery the requester may still cancel while IT waits for an answer');
+select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'allowed_actions', '["cancel", "provide_info", "extend_deadline"]'::jsonb, 'before any delivery the requester may still cancel while IT waits for an answer');
 select lives_ok($$ select public.app_itwo_provide_info(current_setting('t.o1')::uuid, 'ตอบระหว่างทำงาน') $$, 'the requester answers');
 select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->>'status', 'in_progress', 'the order is back in progress');
 set local role authenticated;
@@ -300,7 +300,7 @@ select set_config('request.jwt.claims', '{"sub":"3d700000-0000-0000-0000-0000000
 select lives_ok($$ select public.app_itwo_request_info(current_setting('t.o1')::uuid, 'สีโลโก้ใช้รหัสอะไร') $$, 'IT asks during the rework round');
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"3d700000-0000-0000-0000-000000000001","role":"authenticated"}', true);
-select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'allowed_actions', '["provide_info"]'::jsonb, 'during a rework round the requester can answer but not cancel');
+select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->'allowed_actions', '["provide_info", "extend_deadline"]'::jsonb, 'during a rework round the requester can answer or extend the rework deadline but not cancel');
 select throws_ok($$ select public.app_itwo_cancel(current_setting('t.o1')::uuid, 'ยกเลิกระหว่างรอ') $$, '23514', 'ใบนี้ IT ส่งงานแล้ว ถ้างานยังไม่เรียบร้อยให้กด แก้ไขงาน', 'an order that was delivered once cannot be cancelled while IT waits for an answer');
 select lives_ok($$ select public.app_itwo_provide_info(current_setting('t.o1')::uuid, 'รหัส #123456') $$, 'the requester answers in the rework round');
 select is(public.app_itwo_get_detail(current_setting('t.o1')::uuid)->>'status', 'in_progress', 'the rework continues');

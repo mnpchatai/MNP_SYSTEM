@@ -9,7 +9,8 @@
 //       { id, docNo, typeCode, typeName, title, task, href, urgent, createdAt, stageSince?, meta }
 //       stageSince = เวลาที่ใบมาถึงขั้นที่รอผู้ใช้ (ใช้นับ "ค้าง N วัน") · ไม่ส่ง = นับจาก createdAt
 //   - mine = ใบที่ผู้ใช้แจ้งเองและยังไม่จบ (ไม่ซ้ำกับ tasks) ขึ้น "ใบของฉันที่ยังไม่จบ" พร้อมแถบขั้นตอน
-//       { id, at, docNo, typeCode, typeName, title, href, urgent, progressStatus, stages, label }
+//       { id, at, docNo, typeCode, typeName, title, href, urgent, progressStatus, stages, label, actions? }
+//       actions? = (ไม่บังคับ) ปุ่มลัดต่อท้ายแถว [{ key, label, href, icon? }] · model.homeActionsOf(row) ของโมดูลเป็นคนสร้าง (ไม่มี = ไม่มีปุ่ม) · href ต้องเป็นหน้าในแอป (#/…) · วาดเป็นลิงก์แยกจากลิงก์ของแถว (ไม่ซ้อน <a>)
 //   - track = (เฉพาะผู้ดูแลงาน IT) ใบที่ยังไม่จบในมือ IT แต่ไม่อยู่ใน tasks แล้ว (รอผู้แจ้งตอบ รอผู้แจ้งยืนยัน รออนุมัติ …) ขึ้น "งานที่กำลังติดตาม" ให้เห็นว่ารอใครอยู่ + แถบขั้นตอน
 //       { id, docNo, typeCode, typeName, title, href, urgent, createdAt, stageSince, meta, waiting, step }  (สร้างด้วย buildTrack · ไม่ส่ง = ไม่มีส่วนนี้)
 //   - โมดูลที่ลำดับขั้นเหมือนใบสั่งงาน IT เรียก MNP_OFFICE_HOME_RULES.build(...) ได้เลย (ใช้ model ของตัวเองเลือกงาน ไม่ต้องเขียนกติกาซ้ำ)
@@ -182,6 +183,8 @@
         step: root.MNP_OFFICE_STEPPER?.compute?.({ stages: PROGRESS_STAGES, status: progressStatusOf(row), needInfo: row.status === "need_info", reworkRound: row.rework_round, requesterWord: "คุณ" }) ?? null,
         // ป้ายสถานะภาษาไทยจาก model (รอคุณตอบ ฯลฯ) + งานแก้ไข "แก้ไขครั้งที่ N · กำหนด …" ถ้ามี
         label: [model.myStatusLabel(row.status), model.reworkTag(row.rework_round, row.rework_due_date)].filter(Boolean).join(" · "),
+        // ปุ่มลัดของแถว (เช่น "ขยายเวลา" ของใบสั่งงาน IT) · โมดูลที่ไม่มี homeActionsOf = ไม่มีปุ่ม
+        actions: typeof model.homeActionsOf === "function" ? model.homeActionsOf(row) : [],
       }));
     const track = buildTrack({ role, it, takenIds: new Set([...taken, ...mineOpen.map((row) => String(row.id))]), source });
     return { tasks, mine: mineOpen, track };
@@ -300,7 +303,10 @@
     const progress = stepper
       ? `${stepper}${row.label ? `<span class="home-mine-state">${escapeHtml(row.label)}</span>` : ""}`
       : progressTracker(row.progressStatus, false, { stages: row.stages, label: row.label });
-    return `<li><a class="home-mine-row" data-module="${escapeHtml(palette)}" href="${escapeHtml(row.href)}"><span class="home-mine-head"><span class="queue-item-icon" data-module="${escapeHtml(palette)}" title="${escapeHtml(row.typeName)}" aria-hidden="true">${requestTypeIcon(row.typeCode)}</span><span class="request-no">${escapeHtml(row.docNo)}</span>${urgent}</span><strong>${escapeHtml(row.title)}</strong>${progress}</a></li>`;
+    // ปุ่มลัดต่อท้ายแถว: ลิงก์ในแอปเท่านั้น (#/…) วาดเป็นพี่น้องของลิงก์แถว ไม่ซ้อนอยู่ในนั้น
+    const actions = list(row.actions).filter((action) => action?.label && typeof action.href === "string" && action.href.startsWith("#/"))
+      .map((action) => `<a class="home-mine-action" data-module="${escapeHtml(palette)}" data-action="${escapeHtml(action.key ?? "")}" href="${escapeHtml(action.href)}"><span class="home-mine-action-icon" aria-hidden="true">${action.icon ? root.MNP_UI_ICONS?.icon?.(action.icon) ?? "" : ""}</span>${escapeHtml(action.label)}</a>`).join("");
+    return `<li><a class="home-mine-row" data-module="${escapeHtml(palette)}" href="${escapeHtml(row.href)}"><span class="home-mine-head"><span class="queue-item-icon" data-module="${escapeHtml(palette)}" title="${escapeHtml(row.typeName)}" aria-hidden="true">${requestTypeIcon(row.typeCode)}</span><span class="request-no">${escapeHtml(row.docNo)}</span>${urgent}</span><strong>${escapeHtml(row.title)}</strong>${progress}</a>${actions}</li>`;
   }
 
   // แถวใน "งานที่กำลังติดตาม": หัวแถว (เลขที่ ด่วน ค้าง N วันทำงาน) · ชื่อเรื่อง · ผู้แจ้ง/แผนก · "รอใคร" · แถบขั้นตอน

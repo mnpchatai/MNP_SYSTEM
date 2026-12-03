@@ -292,3 +292,10 @@ test("a failing dashboard call shows the message inside the tab (tabs stay, no w
   assert.ok(w.html.includes("view-tabs"), "tabs are still drawn");
   assert.ok(w.html.includes('id="itwo-retry"'));
 });
+
+test("the late card also says how many orders had the deadline extended by the requester (1.20); no key or zero shows nothing", () => {
+  const withExt = visibleText(render({ ...DASH, extensions: { count: 3, orders: 2 } }));
+  assert.ok(withExt.includes("33% ของใบที่ส่งงาน · ผู้แจ้งขยายเวลา 2 ใบ"));
+  assert.ok(!visibleText(render(DASH)).includes("ผู้แจ้งขยายเวลา"), "old database without the key");
+  assert.ok(!visibleText(render({ ...DASH, extensions: { count: 0, orders: 0 } })).includes("ผู้แจ้งขยายเวลา"), "zero");
+});

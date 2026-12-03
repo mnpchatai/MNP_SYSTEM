@@ -732,3 +732,81 @@ test("'has attachment' with no file at filing shows a yellow notice that mention
   assert.doesNotMatch(pages.detailPage({ ...empty, attachment_flag: "other", attachment_note: "สำเนา" }), /itwo-file-missing/);
   assert.match(pages.detailPage({ ...empty, attachments: [FILE("f2", "รอบแก้.pdf", 1)], reworks: [ROUND(1, "แก้", "2026-12-10")] }), /itwo-file-missing/);
 });
+
+/* ---------- ขยายเวลา (รุ่น 1.20) ---------- */
+const EXTENDED = {
+  ...DETAIL, status: "in_progress", allowed_actions: ["extend_deadline", "cancel"],
+  needed_date: "2026-11-25", current_needed_date: "2026-12-10", latest_due_date: "2026-12-10", extension_count: 2,
+  extend_target: { rework_id: null, round_no: 0, current_due: "2026-12-10" },
+  deadline_extensions: [
+    { id: 1, rework_id: null, round_no: 0, old_date: "2026-11-25", new_date: "2026-12-03", reason: "รอข้อมูลจากผู้ขาย <b>", created_at: "2026-11-24T03:00:00Z", by_employee_no: "MK1", by_full_name: "สมชาย ใจดี" },
+    { id: 2, rework_id: null, round_no: 0, old_date: "2026-12-03", new_date: "2026-12-10", reason: "ผู้ขายเลื่อนส่งของ", created_at: "2026-12-02T03:00:00Z", by_employee_no: "MK1", by_full_name: "สมชาย ใจดี" },
+  ],
+};
+
+test("ขยายเวลา: the detail page shows the amber button with a clock icon, a hidden form with a calendar field and a reason, the current date with the original struck through, the badge and the history", () => {
+  const html = pages.detailPage(EXTENDED);
+  assert.match(html, /<button type="button" class="btn warning" data-itwo-action="extend_deadline"><span class="itwo-btn-icon" aria-hidden="true">[\s\S]*?<\/span>ขยายเวลา<\/button>/);
+  const card = html.match(/<section class="card itwo-extend-card" id="itwo-extend-card"[^>]*hidden>[\s\S]*?<\/section>/)[0];
+  assert.match(card, /<input class="input" id="itwo-extend-date" name="new_date" type="date">/);
+  assert.match(card, /<textarea class="textarea" id="itwo-extend-reason" name="reason" rows="3" maxlength="400">/);
+  assert.match(card, /<form id="itwo-extend-form" novalidate>/);
+  assert.match(card, /ปัจจุบันคือ <strong>10\/12\/2569<\/strong>/);
+  assert.match(card, /id="itwo-extend-cancel"/);
+  assert.match(html, /วันที่ต้องการงาน<\/dt><dd><strong>10\/12\/2569<\/strong> <s class="itwo-deadline-old" title="[^"]*">25\/11\/2569<\/s><\/dd>/);
+  assert.match(html, /<span class="badge itwo-extended-tag"[^>]*>ขยายเวลาแล้ว 2 ครั้ง<\/span>/);
+  const text = visibleText(html);
+  assert.match(text, /ประวัติการขยายเวลา 2 วันที่ต้องการงาน · 25\/11\/2569 → 03\/12\/2569 รอข้อมูลจากผู้ขาย &lt;b&gt;/, "reasons are escaped");
+  assert.match(text, /03\/12\/2569 → 10\/12\/2569 ผู้ขายเลื่อนส่งของ/);
+  assert.doesNotMatch(html, /<b>/);
+});
+
+test("ขยายเวลา: no button and no form without the action; an order never extended shows one date, no badge and no history; an older database (no keys) looks exactly as before", () => {
+  const plainHtml = pages.detailPage({ ...EXTENDED, allowed_actions: ["cancel"] });
+  assert.doesNotMatch(plainHtml, /extend_deadline|itwo-extend-card/);
+  const never = pages.detailPage({ ...DETAIL, allowed_actions: ["extend_deadline"], needed_date: "2026-11-25", current_needed_date: "2026-11-25", extension_count: 0, extend_target: { round_no: 0, current_due: "2026-11-25" }, deadline_extensions: [] });
+  assert.match(never, /วันที่ต้องการงาน<\/dt><dd>25\/11\/2569<\/dd>/);
+  assert.doesNotMatch(never, /itwo-extended-tag|itwo-deadline-old|ประวัติการขยายเวลา/);
+  const older = pages.detailPage(DETAIL);
+  assert.match(older, /วันที่ต้องการงาน<\/dt><dd>25\/11\/2569<\/dd>/);
+  assert.doesNotMatch(older, /itwo-extended-tag|ประวัติการขยายเวลา|itwo-extend-card/);
+});
+
+test("ขยายเวลา: a rework round shows its current due date with the original struck through, and the form says it extends that round", () => {
+  const detail = {
+    ...EXTENDED, rework_round: 1, latest_due_date: "2026-12-12", extension_count: 1, extend_target: { rework_id: "r1", round_no: 1, current_due: "2026-12-12" },
+    needed_date: "2026-11-25", current_needed_date: "2026-11-25",
+    reworks: [ROUND(1, "แก้สี", "2026-12-01", { current_due_date: "2026-12-12" })],
+    deadline_extensions: [{ id: 5, rework_id: "r1", round_no: 1, old_date: "2026-12-01", new_date: "2026-12-12", reason: "รอสี", created_at: "2026-11-30T03:00:00Z", by_full_name: "สมชาย ใจดี" }],
+  };
+  const html = pages.detailPage(detail);
+  assert.match(html, /กำหนดเสร็จ <strong>12\/12\/2569<\/strong> <s class="itwo-deadline-old"[^>]*>01\/12\/2569<\/s>/);
+  assert.match(html, /กำหนดเสร็จของงานแก้ไขครั้งที่ 1ปัจจุบันคือ <strong>12\/12\/2569<\/strong>/);
+  assert.match(visibleText(html), /ประวัติการขยายเวลา 1 แก้ไขครั้งที่ 1 · 01\/12\/2569 → 12\/12\/2569 รอสี/);
+  assert.match(html, /วันที่ต้องการงาน<\/dt><dd>25\/11\/2569<\/dd>/, "the order's own date is unchanged");
+});
+
+test("ขยายเวลา: the A4 sheet prints the current date with the original beside it and a history table (rows are escaped); an order never extended prints neither", () => {
+  const html = pages.printSheet(EXTENDED);
+  assert.match(html, /<th scope="row">วันที่ต้องการงาน<\/th><td>10\/12\/2569 <span class="itwo-sheet-file-size">\(เดิม 25\/11\/2569\)<\/span><\/td>/);
+  const table = html.match(/<table class="itwo-sheet-table itwo-sheet-extensions">[\s\S]*?<\/table>/)[0];
+  assert.equal(count(table, /<tr>/g), 3, "head + 2 extensions");
+  assert.match(visibleText(table), /1 .* วันที่ต้องการงาน 25\/11\/2569 → 03\/12\/2569 รอข้อมูลจากผู้ขาย &lt;b&gt;/);
+  assert.doesNotMatch(html, /<b>/);
+  const plainSheet = pages.printSheet(DETAIL);
+  assert.doesNotMatch(plainSheet, /itwo-sheet-extensions|ประวัติการขยายเวลา|เดิม /);
+  assert.match(plainSheet, /<th scope="row">วันที่ต้องการงาน<\/th><td>25\/11\/2569<\/td>/);
+});
+
+test("ขยายเวลา: the lists show the badge only on extended orders and keep the current date in the needed column", () => {
+  const rows = [
+    { id: "a", doc_no: "IT06-26/010", status: "in_progress", is_urgent: false, request_type: "design", details: "ป้าย", needed_date: "2026-12-10", created_at: "2026-11-19T01:00:00Z", extension_count: 1, can_extend: true, rework_round: 0, rework_due_date: null },
+    { id: "b", doc_no: "IT06-26/011", status: "in_progress", is_urgent: false, request_type: "design", details: "กล่อง", needed_date: "2026-12-12", created_at: "2026-11-19T02:00:00Z", extension_count: 0, rework_round: 0, rework_due_date: null },
+  ];
+  const mine = pages.mineList(rows);
+  assert.equal(count(mine, /itwo-extended-tag/g), 1);
+  assert.match(mine, /ขยายเวลาแล้ว 1 ครั้ง/);
+  assert.match(mine, /10\/12\/2569/);
+  const it = pages.itList(rows.map((row) => ({ ...row, requester_full_name: "สมชาย ใจดี", department_name: "การตลาด", has_dept_approved: true, has_it_mgr_approved: true })));
+  assert.equal(count(it, /itwo-extended-tag/g), 1);
+});

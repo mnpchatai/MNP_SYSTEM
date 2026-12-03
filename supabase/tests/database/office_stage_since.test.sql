@@ -60,14 +60,14 @@ end $$;
 reset role;
 select set_config('request.jwt.claims', '', true);
 select is((select proargnames from pg_proc where oid = 'public.app_itwo_list_mine()'::regprocedure),
-  array['id', 'doc_no', 'status', 'is_urgent', 'request_type', 'details', 'needed_date', 'created_at', 'misc_detail', 'rework_round', 'rework_due_date', 'info_return_status', 'info_stage', 'stage_since'],
-  'itwo list_mine keeps its columns in order and adds stage_since last');
+  array['id', 'doc_no', 'status', 'is_urgent', 'request_type', 'details', 'needed_date', 'created_at', 'misc_detail', 'rework_round', 'rework_due_date', 'info_return_status', 'info_stage', 'stage_since', 'extension_count', 'can_extend'],
+  'itwo list_mine keeps its columns in order, adds stage_since and (itwo 1.20) extension_count, can_extend last');
 select is((select proargnames from pg_proc where oid = 'public.app_itwo_list_pending_approvals()'::regprocedure),
   array['id', 'doc_no', 'request_type', 'details', 'needed_date', 'is_urgent', 'status', 'created_at', 'requester_name', 'department_name', 'pending_step', 'misc_detail', 'info_return_status', 'info_stage', 'stage_since'],
   'itwo list_pending_approvals keeps its columns in order and adds stage_since last');
 select is((select proargnames from pg_proc where oid = 'public.app_itwo_list_it()'::regprocedure),
-  array['id', 'doc_no', 'status', 'is_urgent', 'request_type', 'details', 'needed_date', 'created_at', 'requester_full_name', 'department_name', 'has_dept_approved', 'has_it_mgr_approved', 'misc_detail', 'rework_round', 'rework_due_date', 'info_return_status', 'info_stage', 'stage_since'],
-  'itwo list_it keeps its columns in order and adds stage_since last');
+  array['id', 'doc_no', 'status', 'is_urgent', 'request_type', 'details', 'needed_date', 'created_at', 'requester_full_name', 'department_name', 'has_dept_approved', 'has_it_mgr_approved', 'misc_detail', 'rework_round', 'rework_due_date', 'info_return_status', 'info_stage', 'stage_since', 'extension_count'],
+  'itwo list_it keeps its columns in order, adds stage_since and (itwo 1.20) extension_count last');
 select is((select proargnames from pg_proc where oid = 'public.app_itrp_list_mine()'::regprocedure),
   array['id', 'doc_no', 'status', 'is_urgent', 'asset_code', 'device_name', 'request_kind', 'request_kind_note', 'repair_target', 'symptom', 'created_at', 'rework_round', 'rework_due_date', 'info_return_status', 'info_stage', 'stage_since'],
   'itrp list_mine keeps its columns in order and adds stage_since last');
@@ -89,7 +89,7 @@ select is((select proargnames from pg_proc where oid = 'public.app_itar_list_it(
 select is((select count(*)::int from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in (
     'app_itwo_list_mine', 'app_itwo_list_pending_approvals', 'app_itwo_list_it', 'app_itrp_list_mine', 'app_itrp_list_pending_approvals', 'app_itrp_list_it',
     'app_itar_list_mine', 'app_itar_list_pending_approvals', 'app_itar_list_it')), 9, 'each of the nine list RPCs exists exactly once (no leftover overload)');
-select ok((select bool_and(pg_get_function_result(p.oid) like '%, stage_since timestamp with time zone)' and p.prosecdef and p.provolatile = 's' and p.proconfig @> array['search_path=""'])
+select ok((select bool_and(pg_get_function_result(p.oid) like '%, stage_since timestamp with time zone%' and p.prosecdef and p.provolatile = 's' and p.proconfig @> array['search_path=""'])
     from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in (
     'app_itwo_list_mine', 'app_itwo_list_pending_approvals', 'app_itwo_list_it', 'app_itrp_list_mine', 'app_itrp_list_pending_approvals', 'app_itrp_list_it',
     'app_itar_list_mine', 'app_itar_list_pending_approvals', 'app_itar_list_it')), 'all nine are STABLE SECURITY DEFINER with an empty search_path and return stage_since as timestamptz');
