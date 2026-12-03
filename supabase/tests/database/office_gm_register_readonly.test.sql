@@ -1,4 +1,4 @@
--- ทดสอบ 20270202010000_office_gm_register_readonly.sql (เจ้าของตัดสิน 03/12/2026)
+-- ทดสอบ 20270203010000_office_gm_register_readonly.sql (เจ้าของตัดสิน 03/12/2026)
 --   ผู้จัดการทั่วไป (coalesce(acting_role_id, role_id) = general_manager) ดูทะเบียนอุปกรณ์ IT (itas) และทะเบียนสิทธิ์ผู้ใช้ (itua) แบบอ่านอย่างเดียว
 --   A) โครงสร้าง: ฟังก์ชันใหม่ SECURITY DEFINER + search_path ว่าง ถอนสิทธิ์ anon/authenticated · ไม่มี RPC สาธารณะใหม่ · RPC เขียน/ตู้เซฟไม่เรียกด่านอ่านใหม่
 --   B) helper กลาง office_has_role: ตาม acting · active/ไม่ถูกลบ/ไม่ใช่บัญชีทดสอบ
