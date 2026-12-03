@@ -370,3 +370,25 @@ test("bindCharts: a tooltip appears with the column text, binds once, hides on l
   listeners.pointerleave({ pointerType: "mouse" });
   assert.equal(tip.hidden, true);
 });
+
+test("sharesOf: integer percentages always add up to exactly 100 (largest remainder); donut legend uses them", () => {
+  const sum = (list) => list.reduce((a, b) => a + b, 0);
+  assert.deepEqual(OD.sharesOf([1, 1, 1]), [34, 33, 33]);
+  assert.equal(sum(OD.sharesOf([1, 1, 1])), 100);
+  assert.equal(sum(OD.sharesOf([6, 3, 2])), 100);
+  assert.equal(sum(OD.sharesOf([5, 5, 5, 5, 5, 5, 5])), 100);
+  assert.equal(sum(OD.sharesOf([1, 2, 4, 9, 33])), 100);
+  assert.deepEqual(OD.sharesOf([0, 0]), [0, 0]);
+  assert.deepEqual(OD.sharesOf([0, 4]), [0, 100], "a zero value never takes a leftover point");
+  assert.deepEqual(OD.sharesOf([]), []);
+  const html = OD.donut({ rows: [{ label: "a", value: 1 }, { label: "b", value: 1 }, { label: "c", value: 1 }] });
+  const shown = [...html.matchAll(/<strong class="od-pct">(\d+)%<\/strong>/g)].map((m) => Number(m[1]));
+  assert.equal(sum(shown), 100, "legend adds up to 100");
+});
+
+test("gradientCards: a chart caption says which trend the little chart shows; statTable is wrapped for the scroll hint", () => {
+  const cards = OD.gradientCards([{ label: "ก", value: "1", tone: "sky", chart: { type: "bars", values: [1, 2] }, chartNote: "แนวโน้ม <x>" }, { label: "ข", value: "2", tone: "pink", chart: { type: "bars", values: [1] } }]);
+  assert.ok(cards.includes('<span class="od-mini-cap">แนวโน้ม &lt;x&gt;</span>'));
+  assert.equal((cards.match(/od-mini-cap/g) ?? []).length, 1, "no caption when none is given");
+  assert.ok(OD.statTable({ columns: [{ label: "ก" }], rows: [["x"]] }).startsWith('<div class="od-stat-wrap"><div class="table-wrap od-stat-table">'));
+});

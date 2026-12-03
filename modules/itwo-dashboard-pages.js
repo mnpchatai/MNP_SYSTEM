@@ -77,25 +77,25 @@
         tone: "pink", icon: "timer", label: "เวลาทำงานเฉลี่ย", textValue: true,
         value: withTime > 0 ? showTime(perf.avg_work_minutes) : "—",
         note: withTime > 0 ? `มัธยฐาน ${showTime(perf.median_work_minutes)} · จาก ${OD.formatCount(withTime)} ใบ` : "ยังไม่มีใบที่ส่งงานในช่วงนี้",
-        chart: { type: "bars", values: seriesOf(data, "delivered") },
+        chart: { type: "bars", values: seriesOf(data, "delivered") }, chartNote: "แนวโน้มใบส่งงาน",
       },
       {
         tone: "purple", icon: "alert", label: "ส่งงานเกินกำหนด",
         value: judged > 0 ? `${OD.formatCount(perf.late)} ใบ` : "—",
         note: judged > 0 ? `${OD.formatPercent(perf.late, judged)} ของใบที่ส่งงาน` : "ยังไม่มีใบที่ส่งงานในช่วงนี้",
-        chart: { type: "spark", values: seriesOf(data, "delivered") },
+        chart: { type: "spark", values: seriesOf(data, "delivered") }, chartNote: "แนวโน้มใบส่งงาน",
       },
       {
         tone: "sky", icon: "edit", label: "รอบขอแก้ไขงาน",
         value: `${OD.formatCount(rework.rounds)} รอบ`,
         note: `จาก ${OD.formatCount(rework.orders)} ใบ`,
-        chart: { type: "wave", values: seriesOf(data, "created") },
+        chart: { type: "wave", values: seriesOf(data, "created") }, chartNote: "แนวโน้มใบเข้า",
       },
       {
         tone: "amber", icon: "chat", label: "ถามผู้แจ้ง",
         value: `${OD.formatCount(questions.asked)} ครั้ง`,
         note: `ผู้แจ้งตอบแล้ว ${OD.formatCount(questions.answered)} · จาก ${OD.formatCount(questions.orders)} ใบ`,
-        chart: { type: "spark", values: seriesOf(data, "created") },
+        chart: { type: "spark", values: seriesOf(data, "created") }, chartNote: "แนวโน้มใบเข้า",
       },
     ]);
   }

@@ -94,6 +94,15 @@
           rows: series.map((item, index) => [points[index].title, OD.formatBaht(item.cost_parts), OD.formatBaht(item.cost_service), OD.formatBaht(item.cost_history), OD.formatBaht(item.cost_total)]),
         })
       : OD.emptyNote("ไม่มีค่าใช้จ่ายในช่วงนี้");
+    // ตารางสำรอง (พับไว้): จำนวนใบแจ้งซ่อมที่เข้า เทียบกับครั้งซ่อมในแต่ละช่วงเวลา
+    const anyCount = series.some((item) => num(item.requests_created) + num(item.repairs) > 0);
+    const countTable = anyCount
+      ? OD.dataTable({
+        summary: "ดูตัวเลขใบแจ้งซ่อม เทียบกับครั้งซ่อม ตามช่วงเวลา",
+        columns: [{ label: "ช่วง" }, { label: "ใบแจ้งซ่อม", align: "right" }, { label: "ครั้งซ่อม", align: "right" }],
+        rows: series.map((item, index) => [points[index].title, OD.formatCount(item.requests_created), OD.formatCount(item.repairs)]),
+      })
+      : "";
     const fromRequests = num(repairs.from_requests);
     return OD.heroCard({
       hint: `${OD.rangeLabel(range)} · ต้นทุนนับตามวันที่ส่งงาน (ใบ) หรือวันที่ซ่อมเสร็จ (ประวัติ)`,
@@ -102,7 +111,7 @@
         { label: "ต้นทุนรวม", value: OD.formatBaht(cost.total), note: cost.avg_per_repair === null || cost.avg_per_repair === undefined ? "" : `เฉลี่ย ${OD.formatBaht(cost.avg_per_repair)} ต่อครั้ง` },
         { label: "ครั้งซ่อม", value: OD.formatCount(repairs.count), note: `จากใบ ${OD.formatCount(repairs.from_requests)} · จากประวัติ ${OD.formatCount(repairs.from_history)}` },
       ],
-      chart,
+      chart: chart + countTable,
       subs: [
         { icon: "coin", tone: "sky", label: "ค่าอะไหล่", value: OD.formatBaht(cost.parts) },
         { icon: "wrench", tone: "amber", label: "ค่าบริการ", value: OD.formatBaht(cost.service) },
@@ -116,7 +125,7 @@
   function causeDonutCard(data) {
     const rows = pairRows(data?.repairs?.by_cause_kind, model.CAUSE_KINDS, false).map((row) => ({ label: row.label, value: row.value }));
     const body = rows.length
-      ? OD.donut({ rows, centerLabel: "ครั้งซ่อม", label: "สัดส่วนครั้งซ่อมตามสาเหตุ", unit: "ครั้ง" })
+      ? OD.donut({ rows, centerLabel: "ระบุสาเหตุ", label: "สัดส่วนครั้งซ่อมตามสาเหตุ", unit: "ครั้ง" })
       : OD.emptyNote("ไม่มีครั้งซ่อมจากใบแจ้งซ่อมที่ระบุสาเหตุในช่วงนี้");
     return OD.panel({ title: "แยกตามสาเหตุ", hint: "เฉพาะครั้งซ่อมจากใบแจ้งซ่อม (ประวัติเก่าไม่มีสาเหตุ)", body, className: "od-donut-panel" });
   }
@@ -131,22 +140,22 @@
       {
         tone: "pink", icon: "doc", label: "ใบแจ้งซ่อม",
         value: OD.formatCount(requests.created), note: `ค้างอยู่ ${OD.formatCount(requests.open)} · ด่วน ${OD.formatCount(requests.urgent)}`,
-        chart: { type: "bars", values: seriesOf(data, "requests_created") },
+        chart: { type: "bars", values: seriesOf(data, "requests_created") }, chartNote: "แนวโน้มใบแจ้งซ่อม",
       },
       {
         tone: "purple", icon: "coin", label: "ต้นทุนเฉลี่ยต่อครั้ง", textValue: true,
         value: hasAverage ? OD.formatBaht(cost.avg_per_repair) : "—", note: "ต้นทุนรวม ÷ ครั้งซ่อม",
-        chart: { type: "wave", values: seriesOf(data, "cost_total") },
+        chart: { type: "wave", values: seriesOf(data, "cost_total") }, chartNote: "แนวโน้มต้นทุนรวม",
       },
       {
         tone: "sky", icon: "wrench", label: "ครั้งซ่อมจากใบ",
         value: OD.formatCount(repairs.from_requests), note: `ครั้งซ่อมจากประวัติ ${OD.formatCount(repairs.from_history)}`,
-        chart: { type: "spark", values: seriesOf(data, "repairs_from_requests") },
+        chart: { type: "spark", values: seriesOf(data, "repairs_from_requests") }, chartNote: "แนวโน้มครั้งซ่อมจากใบ",
       },
       {
         tone: "amber", icon: "hourglass", label: "ใบที่ยังไม่จบ",
         value: OD.formatCount(requests.open), note: `รออนุมัติ ${OD.formatCount(requests.waiting_approval)}`,
-        chart: { type: "spark", values: seriesOf(data, "requests_created") },
+        chart: { type: "spark", values: seriesOf(data, "requests_created") }, chartNote: "แนวโน้มใบแจ้งซ่อม",
       },
     ]);
   }
@@ -189,10 +198,10 @@
     const repairs = data?.repairs ?? {};
     const ranked = (rows, label) => OD.rankedBars({ rows, label });
     return `<div class="od-grid-2 od-more">
-      ${OD.card({ title: "แยกตามประเภทคำขอ", hint: "ใบที่สร้างในช่วงนี้", body: ranked(pairRows(requests.by_kind, model.REQUEST_KINDS), "จำนวนใบตามประเภทคำขอ") })}
-      ${OD.card({ title: "แยกตามอุปกรณ์ที่แจ้ง", hint: "ใบที่สร้างในช่วงนี้", body: ranked(pairRows(requests.by_target, model.REPAIR_TARGETS), "จำนวนใบตามอุปกรณ์ที่แจ้ง") })}
-      ${OD.card({ title: "สาเหตุ (ทุกหมวด)", hint: "เฉพาะครั้งซ่อมจากใบแจ้งซ่อม", body: ranked(pairRows(repairs.by_cause_kind, model.CAUSE_KINDS, false), "จำนวนครั้งซ่อมตามสาเหตุ") })}
-      ${OD.card({ title: "แยกตามวิธีซ่อม", hint: "เฉพาะครั้งซ่อมจากใบแจ้งซ่อม", body: ranked(pairRows(repairs.by_repair_method, model.REPAIR_METHODS, false), "จำนวนครั้งซ่อมตามวิธีซ่อม") })}
+      ${OD.panel({ title: "แยกตามประเภทคำขอ", hint: "ใบที่สร้างในช่วงนี้", body: ranked(pairRows(requests.by_kind, model.REQUEST_KINDS), "จำนวนใบตามประเภทคำขอ") })}
+      ${OD.panel({ title: "แยกตามอุปกรณ์ที่แจ้ง", hint: "ใบที่สร้างในช่วงนี้", body: ranked(pairRows(requests.by_target, model.REPAIR_TARGETS), "จำนวนใบตามอุปกรณ์ที่แจ้ง") })}
+      ${OD.panel({ title: "สาเหตุ (ทุกหมวด)", hint: "เฉพาะครั้งซ่อมจากใบแจ้งซ่อม", body: ranked(pairRows(repairs.by_cause_kind, model.CAUSE_KINDS, false), "จำนวนครั้งซ่อมตามสาเหตุ") })}
+      ${OD.panel({ title: "แยกตามวิธีซ่อม", hint: "เฉพาะครั้งซ่อมจากใบแจ้งซ่อม", body: ranked(pairRows(repairs.by_repair_method, model.REPAIR_METHODS, false), "จำนวนครั้งซ่อมตามวิธีซ่อม") })}
     </div>`;
   }
 

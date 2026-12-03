@@ -478,10 +478,20 @@
     const rest = list.slice(max - 1);
     return [...head, { label: "อื่นๆ", value: sum(rest.map((row) => row.value)), merged: rest.map((row) => row.label) }];
   }
-  const percentText = (part, whole) => {
-    const percent = (part / whole) * 100;
-    return percent > 0 && percent < 1 ? "<1%" : `${Math.round(percent)}%`;
-  };
+  // เปอร์เซ็นต์เป็นจำนวนเต็มที่รวมกันได้ 100 พอดี (วิธีเศษมากสุด) · ค่าที่มีแต่ปัดเหลือ 0 แสดง "<1%" (ไม่หักเศษของหมวดอื่นให้มัน)
+  function sharesOf(values) {
+    const list = (Array.isArray(values) ? values : []).map((value) => Math.max(0, Number(value) || 0));
+    const total = sum(list);
+    if (!(total > 0)) return list.map(() => 0);
+    const exact = list.map((value) => (value / total) * 100);
+    const base = exact.map((value) => Math.floor(value));
+    let left = 100 - sum(base);
+    exact.map((value, index) => ({ index, rest: value - base[index] })).sort((a, b) => b.rest - a.rest || a.index - b.index).forEach((item) => {
+      if (left > 0 && list[item.index] > 0) { base[item.index] += 1; left -= 1; }
+    });
+    return base;
+  }
+  const percentLabel = (share, value) => (value > 0 && share < 1 ? "<1%" : `${share}%`);
   // โดนัท + เปอร์เซ็นต์ใต้วง · rows = [{ label, value }] · unit = หน่วยในคำอธิบายตอนชี้ ("ใบ" / "ครั้ง") · ไม่มีค่า = ข้อความว่าง
   function donut({ rows, centerValue = null, centerLabel = "ทั้งหมด", label = "", unit = "ใบ", max = 3, emptyText = "ไม่มีข้อมูลในช่วงนี้" }) {
     const parts = mergeTop(rows, max);
@@ -489,15 +499,16 @@
     if (!(total > 0)) return emptyNote(emptyText);
     const radius = 15.9155; // เส้นรอบวงพอดี 100 หน่วย: ความยาวเส้นขีดเท่ากับเปอร์เซ็นต์ตรง ๆ
     let used = 0;
+    const shares = sharesOf(parts.map((part) => part.value));
     const segments = parts.map((part, index) => {
       const share = (part.value / total) * 100;
-      const tip = `${part.merged ? `${part.label} (${part.merged.join(", ")})` : part.label} · ${formatCount(part.value)} ${unit} (${percentText(part.value, total)})`;
+      const tip = `${part.merged ? `${part.label} (${part.merged.join(", ")})` : part.label} · ${formatCount(part.value)} ${unit} (${percentLabel(shares[index], part.value)})`;
       const piece = `<circle class="od-seg od-p${index + 1}" cx="21" cy="21" r="${radius}" fill="none" stroke-width="6" stroke-dasharray="${share.toFixed(3)} ${(100 - share).toFixed(3)}" stroke-dashoffset="${(25 - used).toFixed(3)}" data-tip="${esc(tip)}"><title>${esc(tip)}</title></circle>`;
       used += share;
       return piece;
     }).join("");
     const middle = centerValue === null ? formatCount(total) : String(centerValue);
-    const legendRows = parts.map((part, index) => `<li><span class="od-sw od-p${index + 1}" aria-hidden="true"></span><strong class="od-pct">${esc(percentText(part.value, total))}</strong><span class="od-pct-label">${esc(part.label)}</span></li>`).join("");
+    const legendRows = parts.map((part, index) => `<li><span class="od-sw od-p${index + 1}" aria-hidden="true"></span><strong class="od-pct">${esc(percentLabel(shares[index], part.value))}</strong><span class="od-pct-label">${esc(part.label)}</span></li>`).join("");
     return `<figure class="od-chart od-donut"><svg class="od-donut-svg" viewBox="0 0 42 42" width="176" height="176" role="img" aria-label="${esc(label)}" focusable="false"><circle class="od-seg-bg" cx="21" cy="21" r="${radius}" fill="none" stroke-width="6"/>${segments}<text class="od-donut-total" x="21" y="21.6" text-anchor="middle">${esc(middle)}</text><text class="od-donut-sub" x="21" y="26.4" text-anchor="middle">${esc(centerLabel)}</text></svg><ul class="od-pcts">${legendRows}</ul></figure>`;
   }
 
@@ -540,7 +551,7 @@
   function gradientCards(items) {
     const cards = items.map((item) => {
       const tone = ["pink", "purple", "sky", "amber"].includes(item.tone) ? item.tone : "sky";
-      return `<li class="od-gcard is-${tone}"><div class="od-gcard-main"><span class="od-gcard-label">${icon(item.icon)}${esc(item.label)}</span><strong class="od-gcard-value${item.textValue ? " is-text" : ""}">${esc(item.value)}</strong></div><div class="od-gcard-foot"><span class="od-gcard-note">${esc(item.note ?? "")}</span>${item.chart ? miniChart(item.chart) : ""}</div></li>`;
+      return `<li class="od-gcard is-${tone}"><div class="od-gcard-main"><span class="od-gcard-label">${icon(item.icon)}${esc(item.label)}</span><strong class="od-gcard-value${item.textValue ? " is-text" : ""}">${esc(item.value)}</strong></div><div class="od-gcard-foot"><span class="od-gcard-note">${esc(item.note ?? "")}</span>${item.chart ? `<span class="od-mini-wrap">${miniChart(item.chart)}${item.chartNote ? `<span class="od-mini-cap">${esc(item.chartNote)}</span>` : ""}</span>` : ""}</div></li>`;
     }).join("");
     return `<ul class="od-gcards">${cards}</ul>`;
   }
@@ -583,7 +594,7 @@
       const dataLabel = ` data-label="${esc(columns[index]?.label ?? "")}"`;
       return index === 0 ? `<th scope="row"${cls}${dataLabel}>${cellHtml(cell)}</th>` : `<td${cls}${dataLabel}>${cellHtml(cell)}</td>`;
     }).join("")}</tr>`).join("");
-    return `<div class="table-wrap od-stat-table"><table class="od-table"${label ? ` aria-label="${esc(label)}"` : ""}><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+    return `<div class="od-stat-wrap"><div class="table-wrap od-stat-table"><table class="od-table"${label ? ` aria-label="${esc(label)}"` : ""}><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></div>`;
   }
 
   // ความกว้างกราฟในการ์ดใหญ่ตามหน้าจอ (พิกัด SVG ≈ ความกว้างจริง ตัวอักษรบนแกนจึงไม่ถูกย่อ)
@@ -599,7 +610,21 @@
   }
 
   // ชี้เมาส์/แตะจุดบนกราฟ (กราฟเส้นโค้ง/โดนัท) แล้วขึ้นกล่องค่า · ผูกครั้งเดียวต่อกราฟ (เรียกซ้ำหลังวาดใหม่ได้) · ไม่มี DOM = ไม่ทำอะไร
+  // เงาขอบขวาของตารางที่เลื่อนได้ (มือถือ): ขึ้นเมื่อยังมีส่วนที่ซ่อนอยู่ทางขวา
+  function bindScrollHints(scope) {
+    scope?.querySelectorAll?.(".od-stat-wrap").forEach((wrap) => {
+      const scroller = wrap.querySelector(".od-stat-table");
+      if (!scroller || wrap.dataset.odHint) return;
+      wrap.dataset.odHint = "1";
+      const update = () => wrap.classList.toggle("is-more", scroller.scrollWidth > scroller.clientWidth + scroller.scrollLeft + 2);
+      scroller.addEventListener("scroll", update, { passive: true });
+      const view = wrap.ownerDocument?.defaultView;
+      view?.addEventListener?.("resize", update);
+      update();
+    });
+  }
   function bindCharts(scope) {
+    bindScrollHints(scope);
     const charts = scope?.querySelectorAll?.(".od-chart");
     if (!charts || !charts.length) return;
     const hideAll = () => {
@@ -645,7 +670,7 @@
     isRealDate, formatDate, periodOf, bucketFor, makeRange, validateCustom, readRange, rangeQuery, rpcArgs, shiftRange, rangeLabel, bucketLabel, bucketTitle,
     formatCount, formatBaht, formatBahtAxis, formatPercent,
     filterBar, bindCustomForm, statCards, card, emptyNote, dataTable, niceScale, lineChart, stackedBarChart, rankedBars, seriesPoints, chartWidth,
-    icon, smoothPath, curveChart, mergeTop, donut, miniChart, gradientCards, panel, heroCard, timelineList, pill, statTable, heroChartWidth, bindCharts,
+    icon, smoothPath, curveChart, mergeTop, donut, miniChart, gradientCards, panel, heroCard, timelineList, pill, statTable, heroChartWidth, bindCharts, sharesOf,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_OFFICE_DASHBOARD = Object.freeze(api);

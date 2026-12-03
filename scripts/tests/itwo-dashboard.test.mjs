@@ -175,6 +175,7 @@ test("the dashboard shows the hero numbers, smooth-curve trend, type donut, four
   assert.ok(text.includes("งานออกแบบ") && text.includes("เบ็ดเตล็ดอื่นๆ"));
   assert.equal((html.match(/class="od-gcard is-/g) ?? []).length, 4, "four gradient cards");
   for (const tone of ["pink", "purple", "sky", "amber"]) assert.ok(html.includes(`od-gcard is-${tone}`), tone);
+  assert.ok(html.includes("แนวโน้มใบส่งงาน") && html.includes("แนวโน้มใบเข้า"), "mini charts name the series they draw");
   assert.ok(html.includes("od-mini"), "each gradient card has a tiny chart");
   // เวลาทำงานใช้ตัวจัดรูปแบบเดิม (1 วัน = 8 ชม.): 283 นาที = 0 วัน 4 ชม. 43 นาที · 100 นาที = 0 วัน 1 ชม. 40 นาที
   assert.ok(text.includes("0 วัน 4 ชม. 43 นาที"));

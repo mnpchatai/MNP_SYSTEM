@@ -181,9 +181,13 @@ test("the dashboard shows the hero numbers, the cost curves, cause donut, four g
   assert.ok(html.includes("จากประวัติ") && html.includes("ดูตัวเลขของกราฟเป็นตาราง"));
   assert.equal((html.match(/class="od-gcard is-/g) ?? []).length, 4);
   assert.ok(text.includes("ใบแจ้งซ่อม") && text.includes("ต้นทุนเฉลี่ยต่อครั้ง") && text.includes("฿1,075.13") && text.includes("ครั้งซ่อมจากใบ") && text.includes("ใบที่ยังไม่จบ"));
-  // โดนัทสาเหตุ: 3 หมวด ๆ ละ 1 ครั้ง = 33% ทั้งสาม
+  // โดนัทสาเหตุ: 3 หมวด ๆ ละ 1 ครั้ง = 33/33/34 (วิธีเศษมากสุด รวม 100 พอดี)
   assert.equal((html.match(/class="od-seg od-p/g) ?? []).length, 3);
-  assert.equal((html.match(/<strong class="od-pct">33%/g) ?? []).length, 3);
+  assert.equal((html.match(/<strong class="od-pct">33%/g) ?? []).length, 2);
+  assert.equal((html.match(/<strong class="od-pct">34%/g) ?? []).length, 1);
+  assert.ok(html.includes("ระบุสาเหตุ"), "donut centre label");
+  assert.ok(html.includes("od-mini-cap") && html.includes("แนวโน้มต้นทุนรวม") && html.includes("แนวโน้มใบแจ้งซ่อม"), "mini charts are captioned");
+  assert.ok(html.includes("ดูตัวเลขใบแจ้งซ่อม เทียบกับครั้งซ่อม ตามช่วงเวลา"), "requests vs repairs fold-able table");
   for (const label of ["แยกตามสาเหตุ", "แยกตามแผนกผู้แจ้ง", "เครื่องที่ซ่อมบ่อยที่สุด", "แยกตามประเภทคำขอ", "แยกตามอุปกรณ์ที่แจ้ง", "แยกตามวิธีซ่อม"]) assert.ok(text.includes(label), label);
   assert.ok(text.includes("ซ่อม-แก้ไขภายใน") && text.includes("การใช้งาน") && text.includes("เปลี่ยนอะไหล่"));
   assert.ok(!text.includes("ติดตั้ง"), "kinds with zero count are not listed");

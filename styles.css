@@ -5154,7 +5154,6 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .od-card h2 { margin: 0 0 4px; font-size: var(--text-title); }
 .od-empty { margin: 12px 0 0; padding: 24px 12px; text-align: center; border: 1px dashed var(--line); border-radius: var(--radius-md); }
 .od-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.od-grid-2 > .od-card { margin-bottom: 16px; }
 .od-chart { margin: 12px 0 0; min-width: 0; }
 .od-svg { display: block; max-width: 100%; height: auto; }
 .od-axis { stroke: var(--muted); stroke-width: 1; }
@@ -5306,10 +5305,10 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 /* การ์ดไล่สี */
 .od-gcards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
 .od-gcard { position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; min-width: 0; min-height: 136px; padding: 18px 18px 14px; overflow: hidden; border-radius: 20px; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .2); box-shadow: 0 16px 30px -18px rgba(16, 32, 59, .55); }
-.od-gcard.is-pink { background: linear-gradient(115deg, #be185d 0%, #db2777 55%, #f43f5e 100%); }
-.od-gcard.is-purple { background: linear-gradient(115deg, #5b21b6 0%, #6d28d9 55%, #8b5cf6 100%); }
-.od-gcard.is-sky { background: linear-gradient(115deg, #075985 0%, #0369a1 55%, #0ea5e9 100%); }
-.od-gcard.is-amber { background: linear-gradient(115deg, #b45309 0%, #c2570a 55%, #e08a0c 100%); }
+.od-gcard.is-pink { background: linear-gradient(115deg, #be185d 0%, #db2777 55%, #e11d48 100%); }
+.od-gcard.is-purple { background: linear-gradient(115deg, #5b21b6 0%, #6d28d9 55%, #7c3aed 100%); }
+.od-gcard.is-sky { background: linear-gradient(115deg, #075985 0%, #0369a1 55%, #0378b5 100%); }
+.od-gcard.is-amber { background: linear-gradient(115deg, #92400e 0%, #b45309 55%, #c2570a 100%); }
 .od-gcard-main { display: grid; gap: 6px; min-width: 0; }
 .od-gcard-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; min-width: 0; }
 .od-gcard-label { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-ui); font-weight: 600; }
@@ -5317,7 +5316,13 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .od-gcard-value { font-size: clamp(28px, 1.4vw + 20px, 36px); font-weight: 700; line-height: 1.1; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .od-gcard-value.is-text { font-size: 20px; line-height: 1.3; }
 .od-gcard-note { flex: 1 1 auto; min-width: 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.od-mini-wrap { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; width: 96px; }
 .od-mini { flex: none; width: 84px; height: auto; }
+.od-mini-cap { max-width: 100%; font-size: 11px; line-height: 1.3; text-align: right; opacity: .92; overflow-wrap: anywhere; }
+/* ตารางที่เลื่อนข้างได้บนมือถือ: เงาขอบขวาบอกว่ายังมีคอลัมน์ซ่อนอยู่ (JS ใส่ is-more เมื่อยังเลื่อนได้) */
+.od-stat-wrap { position: relative; margin-top: 14px; }
+.od-stat-wrap::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 28px; border-radius: 0 14px 14px 0; background: linear-gradient(to right, rgba(16, 32, 59, 0), rgba(16, 32, 59, .22)); opacity: 0; pointer-events: none; transition: opacity .15s; }
+.od-stat-wrap.is-more::after { opacity: 1; }
 .od-mini-bar { fill: rgba(255, 255, 255, .88); }
 .od-mini-bar.is-zero { fill: rgba(255, 255, 255, .35); }
 .od-mini-line { stroke: #fff; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; fill: none; }
@@ -5343,7 +5348,7 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .od-tl-bar { display: block; height: 6px; margin-top: 6px; overflow: hidden; border-radius: 999px; background: var(--soft-line); }
 :root[data-theme="dark"] .od-tl-bar { background: var(--line); }
 .od-tl-fill { display: block; height: 100%; border-radius: inherit; }
-.od-stat-table { margin-top: 14px; overflow-x: auto; border: 1px solid var(--soft-line); border-radius: 14px; }
+.od-stat-table { overflow-x: auto; border: 1px solid var(--soft-line); border-radius: 14px; }
 :root[data-theme="dark"] .od-stat-table { border-color: var(--line); }
 .od-stat-table .od-table { font-size: var(--text-ui); }
 .od-stat-table thead th { padding: 12px 14px; background: var(--od-navy); color: #fff; font-weight: 600; white-space: nowrap; border-bottom: 0; }
@@ -5364,7 +5369,7 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 :root[data-theme="dark"] .od-pill.is-muted { background: rgba(148, 163, 184, .18); color: #cbd5e1; }
 .od-pill-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
 .od-panel .od-sub-heading { margin: 22px 0 0; color: var(--muted); font-size: var(--text-ui); font-weight: 600; }
-.od-more { margin-top: 0; }
+.od-more > .od-panel { margin: 0; }
 
 @container (min-width: 1080px) {
   .od-gcards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
