@@ -8,7 +8,7 @@
 //   forbidden = BOM_FORBIDDEN / BOM_TEST_MODE_ONLY · error = อื่น ๆ (หน้าบอกเบา ๆ ว่าใช้ลำดับตามกำหนดส่งแทน)
 // เฟส 4 M2 (20270129010000): plan().data.baselines = แผนตั้งต้นที่เก็บไว้ [{ jobId, start, finish, savedAt }] (ms) · ฐานเก่าไม่ส่งคีย์ = null (หน้าไม่มีปุ่ม / ชิป / บรรทัดแผนตั้งต้น)
 //   rights.baseline = เก็บแผนตั้งต้นได้ (ฝ่ายวางแผน) · saveBaseline({ jobs, reason }) = app_gantt_baseline_save (เก็บทับงานที่มีแล้วต้องมีเหตุผล)
-// เฟส 4 M3 (20270130010000): alerts() = { status, data: { test, alerts: [{ at, kind, title, body }] } } ของ app_gantt_alerts (โหมดทดสอบ = รายการของบัญชีทดสอบที่สวมอยู่ · โหมดจริง = [])
+// เฟส 4 M3 (20270130010000): alerts() = { status, data: { test, alerts: [{ at, kind, title, body, url }] } } ของ app_gantt_alerts (โหมดทดสอบ = รายการของบัญชีทดสอบที่สวมอยู่ · โหมดจริง = [])
 //   syncAlerts(state) = ส่งสถานะปัจจุบัน (engine.alertState) ให้ app_gantt_alerts_sync · ส่งเมื่อชุดเปลี่ยน หรือชุดเดิมเกิน SYNC_REPEAT_MS · ห่างกันอย่างน้อย SYNC_GAP_MS
 //     (ชุดที่มาเร็วกว่ารอส่งชุดล่าสุดเมื่อครบเวลา) · ฐานข้อมูลยังไม่มี RPC / ไม่มีสิทธิ์ = หยุดส่งจนเปลี่ยนผู้ใช้ · ส่งสำเร็จ = รายการแจ้งเตือนของผู้เรียกที่ RPC คืนมา
 // เปลี่ยนผู้ใช้ / บัญชีทดสอบ (state.employee.id) = ทิ้งข้อมูลที่ถือไว้ · สิทธิ์จริงตัดสินที่ฐานข้อมูล (rights ที่ RPC ส่งมาใช้แค่ซ่อน / แสดงปุ่ม)
@@ -153,9 +153,11 @@
     return { groups, items, overtime, machines, rights: capacityRightsOf(data) };
   }
   // รายการแจ้งเตือน (app_gantt_alerts / app_gantt_alerts_sync): แถวที่ไม่มีหัวข้อทิ้ง · ไม่เกิน 30 แถว · ชนิดที่ไม่รู้จัก = "event"
+  //   url (M3.1 · 20270131010000) = ลิงก์ของแจ้งเตือน (/pp/gantt · /sa/order/<เลขใบ> · /sa/orders) · ฐานเก่า / ไม่ใช่ข้อความ / ยาวเกิน 300 = null
   function normalizeAlerts(data) {
     const alerts = arrayOf(data?.alerts).filter((row) => row && typeof row === "object" && String(row.title ?? "").trim()).slice(0, 30).map((row) => ({
       at: msOrNull(row.at), kind: ALERT_KINDS.includes(row.kind) ? row.kind : "event", title: String(row.title).trim().slice(0, 200), body: String(row.body ?? "").slice(0, 2000),
+      url: typeof row.url === "string" && row.url.length > 0 && row.url.length <= 300 ? row.url : null,
     }));
     return { test: data?.test === true, alerts };
   }

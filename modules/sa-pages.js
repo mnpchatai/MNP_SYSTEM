@@ -6,6 +6,9 @@
 // เฟส 4 M1 ของแผนผลิต (กติกาเจ้าของ 2026-12-02): "วันเสร็จคาดการณ์" ต่อใบ = วันเสร็จของใบจากเครื่องคำนวณแผนผลิต (MNP_GANTT_PAGES.orderForecast) ในตารางใบและหน้าใบ
 //   กำหนดส่งคลัง (whDue) ยังเป็นวันที่สัญญา ไม่เก็บค่าใหม่ · ใบที่คาดว่าเสร็จหลังกำหนด = เครื่องหมายช้า (bom-job-late) ย้ายไปที่วันเสร็จคาดการณ์ (แสดงครั้งเดียว)
 //   ไม่มีค่าคาดการณ์ (ร่าง ยกเลิก ปิดแล้ว ฝ่ายขายยกเลิก หรือยังคำนวณไม่ได้) = "-" และเครื่องหมายช้าอยู่ที่กำหนดส่งคลังเหมือนเดิม
+// เฟส 4 M3.1 (เจ้าของ 2026-12-03 · 20270131010000): แจ้งเตือนของแผนผลิตที่ฝ่ายขายได้รับ (ใบเลยกำหนด / กลับมาทันกำหนด / สรุป 08:30) อยู่ที่หน้านี้ (ฝ่ายขายไม่ได้หน้าแผนผลิต)
+//   ชิป "แจ้ง <วัน เวลา>" ของแจ้งเตือนล่าสุดต่อใบ ข้างวันเสร็จคาดการณ์ (ไม่มีค่าคาดการณ์ = ข้างกำหนดส่งคลัง) ในตารางใบและหน้าใบ · ชนิดและหัวข้ออยู่ใน title (ไม่บอกช้าซ้ำกับวันที่)
+//   งานของฉัน: กล่องพับ "การแจ้งเตือนแผนผลิต (โหมดทดสอบ)" หัวข้อเป็นลิงก์ไปหน้าใบ / รายการใบ · โหมดจริง = ไม่มีทั้งสองอย่าง (แจ้งเตือนจริงอยู่ในกระดิ่ง ลิงก์ไปหน้าเดียวกัน)
 // ไฟล์นี้ยังมี planningCards: การ์ด "ใบใหม่จากฝ่ายขาย" และ "แจ้งจากฝ่ายขาย" ที่ฝ่ายวางแผนเห็นบนหน้าแรกและหน้าใบสั่งผลิตของ #/pp (ตัดสินด้วย decideOrderRequest)
 (function registerSaPages(root) {
   const F = root.MNP_FACTORY;
@@ -75,16 +78,38 @@
     ? `<span${row.late ? ` class="bom-job-late" title="${attr(lateText(row))}"` : ""}>${esc(ctx.rules.fmtDate(row.finish))}</span>${row.late ? `<span class="sr-only"> ${esc(lateText(row))}</span>` : ""}`
     : "-");
 
+  // ---------- แจ้งเตือนของแผนผลิต (เฟส 4 M3.1) ----------
+  // ตัวช่วยอยู่ที่ MNP_GANTT_PAGES (ป้าย สี และตัวโหลดเดียวกับหน้าแผนผลิต) · ไม่มีไฟล์ / ฐานเก่า / โหมดจริง = ไม่มีชิปและกล่อง
+  const gantt = () => root.MNP_GANTT_PAGES ?? null;
+  const planAlerts = () => { try { return gantt()?.orderAlerts?.() ?? null; } catch { return null; } };
+  // เฉพาะใบที่อยู่ในแผน (ปล่อยผลิต / กำลังผลิต ไม่ถูกฝ่ายขายยกเลิก): ใบที่ปิด ยกเลิก หรือกลับเป็นร่าง ไม่มีชิปค้าง
+  const alertChip = (ctx, alerts, order) => {
+    if (!["released", "in_progress"].includes(order.status) || ctx.helpers?.salesCancelled?.(order)) return "";
+    const alert = alerts?.byOrder?.get(order.id);
+    return alert ? ` ${gantt()?.alertChipHtml?.(alert) ?? ""}` : "";
+  };
+  // หัวข้อในกล่อง: ใบของฝ่ายขาย = หน้าใบ · สรุป = รายการใบของฝ่ายขาย
+  const alertHref = (alert) => {
+    const pi = gantt()?.alertOrderOf?.(alert?.url);
+    if (pi) return saUrl({ order: pi });
+    return alert?.url === gantt()?.SA_ORDERS_PATH ? saUrl({ tab: "orders" }) : null;
+  };
+  let alertsOpen = false; // กล่องพับเปิดค้างไว้ข้ามการวาดใหม่ (bindPage จำค่า)
+  const alertsBox = (alerts) => (alerts?.test && alerts.alerts.length ? gantt()?.alertsBoxHtml?.(alerts.alerts, { open: alertsOpen, hook: "data-sa-alerts", hrefOf: alertHref }) ?? "" : "");
+
   // ---------- ตารางใบ ----------
   // withForecast = false: ตารางใบร่าง (ยังไม่อยู่ในแผน ไม่มีวันคาดการณ์เสมอ) ไม่มีคอลัมน์นี้ (คู่กับ DRAFT_HEAD)
-  function orderRows(ctx, orders, { send = false, withForecast = true } = {}) {
+  // ชิปแจ้งเตือนของใบ: ข้างวันเสร็จคาดการณ์ · ไม่มีค่าคาดการณ์ = ข้างกำหนดส่งคลัง
+  function orderRows(ctx, orders, { send = false, withForecast = true, chips = true } = {}) {
     const { ui, rules } = ctx;
     const forecast = withForecast ? forecastOf(ctx) : null;
+    const alerts = chips ? planAlerts() : null;
     return orders.map((order) => {
       const href = saUrl({ order: order.id });
       const action = send && ctx.helpers.canSell(ctx.user) ? ui.button("ส่งให้ฝ่ายวางแผน", { action: "sendOrderToPlanning", args: { orderId: order.id }, className: "small", confirmText: sendConfirm(ctx, order), ariaLabel: `ส่งใบ ${order.id} ให้ฝ่ายวางแผน` }) : "";
       const expected = withForecast ? forecastFor(ctx, forecast, order) : null;
-      return `<tr class="row-link"><td>${ui.link(order.id, href, "rf-mono row-link-main")}<div class="small muted">${esc(order.customer)}</div></td><td class="small">${esc(itemsText(ctx, order).slice(0, 80))}</td><td class="nowrap${!expected && dueLate(ctx, order) ? " bom-job-late" : ""}">${esc(rules.fmtDate(order.whDue))}</td>${withForecast ? `<td class="nowrap">${forecastHtml(ctx, expected)}</td>` : ""}<td>${statusBadge(ctx, order)}</td><td class="small muted">${esc(order.createdBy ?? "")}</td>${send !== null ? `<td class="nowrap">${action}</td>` : ""}</tr>`;
+      const chip = alertChip(ctx, alerts, order);
+      return `<tr class="row-link"><td>${ui.link(order.id, href, "rf-mono row-link-main")}<div class="small muted">${esc(order.customer)}</div></td><td class="small">${esc(itemsText(ctx, order).slice(0, 80))}</td><td class="nowrap${!expected && dueLate(ctx, order) ? " bom-job-late" : ""}">${esc(rules.fmtDate(order.whDue))}${expected ? "" : chip}</td>${withForecast ? `<td class="nowrap">${forecastHtml(ctx, expected)}${expected ? chip : ""}</td>` : ""}<td>${statusBadge(ctx, order)}</td><td class="small muted">${esc(order.createdBy ?? "")}</td>${send !== null ? `<td class="nowrap">${action}</td>` : ""}</tr>`;
     });
   }
   const HEAD = ["เลข PI / ลูกค้า", "สินค้า", "กำหนดส่งคลัง", { label: "เสร็จคาดการณ์", title: "วันที่ใบนี้น่าจะเสร็จตามแผนผลิตตอนนี้ (คำนวณจากคิวและกำลังการผลิต ไม่ใช่วันที่สัญญา)" }, "สถานะ", "ผู้ออกใบ"];
@@ -102,9 +127,9 @@
     const sections = [];
     if (drafts.length) sections.push(ui.card(ui.table([...DRAFT_HEAD, ""], orderRows(ctx, drafts, { send: true, withForecast: false })), { title: esc(`ใบร่างที่ยังไม่ส่งให้ฝ่ายวางแผน (${drafts.length})`), flush: true }));
     if (notices.length) sections.push(ui.card(ui.table(["ใบ", "เรื่อง", "รายละเอียด", "ฝ่ายวางแผน"], notices.map((row) => noticeRow(ctx, row)), { emptyText: "" }), { title: esc("แจ้งฝ่ายวางแผนและผลการตัดสิน"), flush: true }));
-    if (soon.length) sections.push(ui.card(ui.table(HEAD, orderRows(ctx, soon, { send: null })), { title: esc(`ใบใกล้ถึงกำหนดส่งคลัง (ภายใน 7 วัน หรือเลยกำหนด · ${soon.length})`), flush: true }));
+    if (soon.length) sections.push(ui.card(ui.table(HEAD, orderRows(ctx, soon, { send: null, chips: false })), { title: esc(`ใบใกล้ถึงกำหนดส่งคลัง (ภายใน 7 วัน หรือเลยกำหนด · ${soon.length})`), flush: true }));
     const body = sections.length ? sections.join("") : ui.card(ui.empty("ไม่มีงานค้าง ออกใบสั่งผลิตใหม่ได้ที่เมนู ออกใบสั่งผลิต", ui.link("ออกใบสั่งผลิต", saUrl({ tab: "new" }), "btn rf-btn")));
-    return `${F.viewHead(ctx, ctx.helpers.canOrder(ctx.user) ? ui.link("ออกใบสั่งผลิต", saUrl({ tab: "new" }), "btn rf-btn") : "")}${body}`;
+    return `${F.viewHead(ctx, ctx.helpers.canOrder(ctx.user) ? ui.link("ออกใบสั่งผลิต", saUrl({ tab: "new" }), "btn rf-btn") : "")}${alertsBox(planAlerts())}${body}`;
   }
   // แถวการแจ้ง: ผลของฝ่ายวางแผนอยู่ท้ายแถว (รอ / รับทราบ / ผลิตต่อ / หยุด + ผู้ตัดสิน)
   function noticeRow(ctx, row) {
@@ -247,10 +272,12 @@
     // วันเสร็จคาดการณ์ (ใบที่ปล่อยผลิต / กำลังผลิต) · ใบอื่นไม่มีแถวนี้
     const scheduled = ["released", "in_progress"].includes(order.status) && !salesCancelled;
     const expected = scheduled ? forecastFor(ctx, forecastOf(ctx), order) : null;
+    // ชิปแจ้งเตือนล่าสุดของใบ: ข้างวันเสร็จคาดการณ์ · ไม่มีค่าคาดการณ์ = ข้างกำหนดส่งคลัง
+    const chip = alertChip(ctx, planAlerts(), order);
     const facts = ui.kv([
       ["ลูกค้า", esc(order.customer)], ["ประเทศ / ประเภท", `${esc(order.country)} ${shared().status(ctx, order.orderType)}`], ["ผู้ออกใบ", esc(order.createdBy ?? "")],
-      ["วันที่สั่งผลิต", esc(rules.fmtDate(order.orderedAt))], ["กำหนดส่งคลัง (WH)", `<span${!expected && dueLate(ctx, order) ? ' class="bom-job-late"' : ""}>${esc(rules.fmtDate(order.whDue))}</span>`],
-      scheduled ? ["วันเสร็จคาดการณ์", forecastHtml(ctx, expected)] : null,
+      ["วันที่สั่งผลิต", esc(rules.fmtDate(order.orderedAt))], ["กำหนดส่งคลัง (WH)", `<span${!expected && dueLate(ctx, order) ? ' class="bom-job-late"' : ""}>${esc(rules.fmtDate(order.whDue))}</span>${expected ? "" : chip}`],
+      scheduled ? ["วันเสร็จคาดการณ์", `${forecastHtml(ctx, expected)}${expected ? chip : ""}`] : null,
       ["ส่งให้ฝ่ายวางแผน", helpers.isSentOrder(order) ? esc(`${rules.fmtDateTime(order.sentAt)}${order.sentBy ? ` โดย ${order.sentBy}` : ""}`) : "ยังไม่ส่ง"],
       order.note ? ["หมายเหตุ", esc(order.note)] : null,
       // เหตุผลยกเลิกแสดงครั้งเดียว: ยกเลิกกลางทางมีผู้ยกเลิกและเวลา (ใบที่ฝ่ายวางแผนเลือกหยุดใช้เหตุผลเดียวกัน)
@@ -438,6 +465,7 @@
   // ---------- หน้าแรกของโมดูล ----------
   function bindPage(node, ctx) {
     node.querySelectorAll("[data-sa-filter]").forEach((select) => select.addEventListener("change", () => { location.hash = ctx.pageUrl({ [select.name]: select.value || null, n: null }); }));
+    node.querySelectorAll("[data-sa-alerts]").forEach((box) => box.addEventListener("toggle", () => { alertsOpen = box.open === true; }));
     bindNew(node, ctx);
   }
   function landing(ctx) {

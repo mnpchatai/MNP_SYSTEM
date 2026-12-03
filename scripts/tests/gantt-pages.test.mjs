@@ -1620,7 +1620,7 @@ test("gantt-data: baselines (null on an old database) and saveBaseline send ISO 
 // ---------- เฟส 4 M3: การแจ้งเตือนแผนผลิต ----------
 test("gantt-data: alerts are normalised; syncAlerts sends a changed set, skips the same set for 10 minutes, waits 15 seconds between sends and stops when the database refuses", async () => {
   assert.deepEqual(D.normalizeAlerts({ test: true, alerts: [{ at: "2026-12-01T01:30:00.000Z", kind: "late", title: " ใบ A ช้า ", body: "x" }, { kind: "weird", title: "อื่น" }, { title: " " }, null] }),
-    { test: true, alerts: [{ at: Date.parse("2026-12-01T01:30:00Z"), kind: "late", title: "ใบ A ช้า", body: "x" }, { at: null, kind: "event", title: "อื่น", body: "" }] });
+    { test: true, alerts: [{ at: Date.parse("2026-12-01T01:30:00Z"), kind: "late", title: "ใบ A ช้า", body: "x", url: null }, { at: null, kind: "event", title: "อื่น", body: "", url: null }] });
   assert.deepEqual(D.normalizeAlerts(null), { test: false, alerts: [] });
   let clock = NOW;
   const calls = [];
@@ -1799,4 +1799,73 @@ test("gantt-data: A → B → A within the wait sends nothing stale (the waiting
 test("pilot harness: the page's sb can read tables, so company holidays load and the plan page sends its alert state", () => {
   const source = fs.readFileSync(new URL("../pilot-harness.mjs", import.meta.url), "utf8");
   assert.match(source, /const sb = \{ rpc: \(name, args\) => window\.supabase\.createClient\(\)\.rpc\(name, args\), from: \(table\) => window\.supabase\.createClient\(\)\.from\(table\) \};/);
+});
+
+// ---------- เฟส 4 M3.1: แจ้งเตือนของแผนผลิตบนหน้าฝ่ายขาย ----------
+test("gantt-data (M3.1): an alert keeps its link when it is a short string, otherwise null (old database)", () => {
+  const out = D.normalizeAlerts({ test: true, alerts: [
+    { at: null, kind: "late", title: "a", url: "/sa/order/PI 1" },
+    { at: null, kind: "late", title: "b", url: 42 },
+    { at: null, kind: "late", title: "c", url: "" },
+    { at: null, kind: "late", title: "d", url: `/sa/order/${"x".repeat(300)}` },
+    { at: null, kind: "late", title: "e" },
+  ] });
+  assert.deepEqual(out.alerts.map((alert) => alert.url), ["/sa/order/PI 1", null, null, null, null]);
+});
+
+test("SA alerts (M3.1): the order of an SA link, the newest alert per order, only SA links, nothing outside test mode", () => {
+  assert.equal(G.alertOrderOf("/sa/order/PI-1"), "PI-1");
+  assert.equal(G.alertOrderOf("/sa/order/A/B 1"), "A/B 1", "the rest of the path is the order number as stored");
+  assert.equal(G.alertOrderOf("/sa/order/"), null);
+  assert.equal(G.alertOrderOf("/sa/orders"), null);
+  assert.equal(G.alertOrderOf("/pp/gantt"), null);
+  assert.equal(G.alertOrderOf(null), null);
+  const t = (iso) => Date.parse(iso);
+  const data = { test: true, alerts: [
+    { at: t("2026-12-03T02:10:00Z"), kind: "on_time", title: "ทัน PI-1", body: "", url: "/sa/order/PI-1" },
+    { at: t("2026-12-03T03:00:00Z"), kind: "late", title: "ช้า PI-1", body: "", url: "/sa/order/PI-1" },
+    { at: t("2026-12-03T01:30:00Z"), kind: "summary", title: "สรุป", body: "", url: "/sa/orders" },
+    { at: t("2026-12-03T04:00:00Z"), kind: "queue", title: "ย้ายคิว", body: "", url: "/pp/gantt" },
+    { at: t("2026-12-03T04:00:00Z"), kind: "late", title: "ก่อน migration", body: "", url: null },
+    { at: null, kind: "late", title: "ไม่มีเวลา", body: "", url: "/sa/order/PI-2" },
+  ] };
+  const out = G.orderAlertsOf(data);
+  assert.equal(out.test, true);
+  assert.deepEqual(out.alerts.map((alert) => alert.title), ["ทัน PI-1", "ช้า PI-1", "สรุป", "ไม่มีเวลา"], "only alerts that link to the SA pages");
+  assert.deepEqual([...out.byOrder.keys()].sort(), ["PI-1", "PI-2"]);
+  assert.equal(out.byOrder.get("PI-1").title, "ช้า PI-1", "the newest alert of the order wins, whatever the list order");
+  assert.equal(out.byOrder.get("PI-2").title, "ไม่มีเวลา");
+  const real = G.orderAlertsOf({ test: false, alerts: data.alerts });
+  assert.deepEqual([real.alerts.length, real.byOrder.size], [0, 0], "real accounts read alerts in the bell");
+  assert.deepEqual([G.orderAlertsOf(null).alerts.length, G.orderAlertsOf(null).byOrder.size], [0, 0]);
+  assert.deepEqual([G.orderAlerts().alerts.length, G.orderAlerts().byOrder.size], [0, 0], "no data module = no alerts");
+  const saved = globalThis.MNP_GANTT_DATA;
+  globalThis.MNP_GANTT_DATA = { alerts: () => ({ status: "ready", data }), needsAlerts: () => false, loadAlerts: async () => ({}) };
+  try {
+    assert.equal(G.orderAlerts().byOrder.get("PI-1").title, "ช้า PI-1", "the SA pages read the same loader as the plan page");
+  } finally { if (saved === undefined) delete globalThis.MNP_GANTT_DATA; else globalThis.MNP_GANTT_DATA = saved; }
+});
+
+test("SA alerts (M3.1): the chip shows only when the alert was sent; kind and title go to the tooltip and screen readers, escaped", () => {
+  const chip = G.alertChipHtml({ at: Date.parse("2026-12-03T02:10:00Z"), kind: "late", title: "ใบสั่งผลิต <PI> จะเสร็จช้ากว่ากำหนดส่งคลัง", body: "ช้า 3 วัน", url: "/sa/order/PI" });
+  assert.equal(chip, '<span class="gantt-alert-kind is-late" title="เลยกำหนด: ใบสั่งผลิต &lt;PI&gt; จะเสร็จช้ากว่ากำหนดส่งคลัง"><span class="gantt-dot" aria-hidden="true"></span>แจ้งช้า <time datetime="2026-12-03T02:10:00.000Z">3 ธ.ค. 09:10</time><span class="sr-only"> · เลยกำหนด: ใบสั่งผลิต &lt;PI&gt; จะเสร็จช้ากว่ากำหนดส่งคลัง</span></span>');
+  assert.doesNotMatch(chip, /3 วัน/, "the days late stay with the estimate, not repeated in the chip");
+  assert.match(G.alertChipHtml({ at: null, kind: "on_time", title: "ทัน" }), /^<span class="gantt-alert-kind is-done" title="ทันกำหนด: ทัน"><span class="gantt-dot" aria-hidden="true"><\/span>แจ้งทัน<span class="sr-only">/);
+  assert.equal(G.alertChipHtml(null), "");
+  assert.equal(G.alertChipHtml({ kind: "late", title: "" }), "");
+});
+
+test("SA alerts (M3.1): the shared box takes its own hook and open state and links each title through hrefOf; the plan page box is unchanged", () => {
+  const alerts = [
+    { at: null, kind: "late", title: "ใบ <A>", body: "", url: "/sa/order/A" },
+    { at: null, kind: "summary", title: "สรุป", body: "", url: "/sa/orders" },
+    { at: null, kind: "queue", title: "อื่น", body: "", url: null },
+  ];
+  const html = G.alertsBoxHtml(alerts, { open: true, hook: "data-sa-alerts", hrefOf: (alert) => (alert.url === "/sa/order/A" ? "#/sa?order=A&x=1" : alert.url === "/sa/orders" ? "#/sa?tab=orders" : null) });
+  assert.match(html, /^<details class="gantt-alerts" data-sa-alerts open><summary title="[^"]+">การแจ้งเตือนแผนผลิต \(โหมดทดสอบ\) <span class="gantt-count">3<\/span><\/summary>/);
+  assert.ok(html.includes('<strong><a href="#/sa?order=A&amp;x=1">ใบ &lt;A&gt;</a></strong>'), "the link and the title are escaped");
+  assert.ok(html.includes('<strong><a href="#/sa?tab=orders">สรุป</a></strong>'));
+  assert.ok(html.includes("<strong>อื่น</strong>"), "no link = plain title");
+  assert.doesNotMatch(G.alertsPanelHtml({ test: true, alerts }), /<a href=/, "the plan page box has no links");
+  assert.match(G.alertsPanelHtml({ test: true, alerts }), /^<details class="gantt-alerts" data-gantt-alerts>/);
 });

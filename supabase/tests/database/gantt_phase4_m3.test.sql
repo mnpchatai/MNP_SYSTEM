@@ -28,7 +28,7 @@ select ok(position('''bom_plan_alerts''' in pg_get_functiondef('public.app_sandb
   'the BOM purge deletes the alert tables before the baselines');
 select is((select count(*)::integer from pg_proc p
            where p.oid in ('public.app_gantt_alerts_sync(jsonb)'::regprocedure, 'public.app_gantt_alerts()'::regprocedure,
-                           'private.gantt_alert_send(boolean,uuid[],text,text,text,uuid,timestamptz)'::regprocedure, 'private.gantt_alert_summary(timestamptz)'::regprocedure,
+                           'private.gantt_alert_send(boolean,uuid[],text,text,text,uuid,timestamptz,text)'::regprocedure, 'private.gantt_alert_summary(timestamptz)'::regprocedure,
                            'private.gantt_alert_on_change()'::regprocedure, 'private.gantt_alert_people(boolean,text,text)'::regprocedure)
              and p.prosecdef and p.proconfig @> array['search_path=""']), 6,
   'the RPCs and the private helpers are security definer with an empty search_path');
@@ -37,7 +37,7 @@ select ok(not has_function_privilege('anon', 'public.app_gantt_alerts_sync(jsonb
           and has_function_privilege('authenticated', 'public.app_gantt_alerts_sync(jsonb)', 'execute')
           and has_function_privilege('authenticated', 'public.app_gantt_alerts()', 'execute'),
   'anon cannot call the alert RPCs; authenticated can');
-select ok(not exists (select 1 from unnest(array['private.gantt_alert_send(boolean,uuid[],text,text,text,uuid,timestamptz)', 'private.gantt_alert_summary(timestamptz)',
+select ok(not exists (select 1 from unnest(array['private.gantt_alert_send(boolean,uuid[],text,text,text,uuid,timestamptz,text)', 'private.gantt_alert_summary(timestamptz)',
                                                  'private.gantt_alert_people(boolean,text,text)', 'private.gantt_alert_feed(uuid)']) f(sig)
                       where has_function_privilege('authenticated', f.sig, 'execute') or has_function_privilege('anon', f.sig, 'execute')),
   'clients cannot call the private senders, the summary or the recipient lists');
@@ -239,9 +239,9 @@ select ok(exists (select 1 from jsonb_array_elements(public.app_gantt_alerts() -
 select lives_ok($$ select public.app_gantt_save('GR', gm3_t.ver('GR'), array['M3-2', 'M3-7', 'M3-1'], 'M3-7', null, 'หัวหน้าสลับเอง') $$, 'the GR head moves a job');
 select is(gm3_t.n('SBX-GR-AMGR', 'queue'), 1, 'the head who moved it is not told about the own move');
 reset role;
-select set_config('test.send_def', pg_get_functiondef('private.gantt_alert_send(boolean,uuid[],text,text,text,uuid,timestamptz)'::regprocedure), true);
+select set_config('test.send_def', pg_get_functiondef('private.gantt_alert_send(boolean,uuid[],text,text,text,uuid,timestamptz,text)'::regprocedure), true);
 create or replace function private.gantt_alert_send(p_test boolean, p_recipients uuid[], p_kind text, p_title text, p_body text,
-                                                    p_exclude uuid default null, p_at timestamptz default now())
+                                                    p_exclude uuid default null, p_at timestamptz default now(), p_order_pi text default null)
 returns integer language plpgsql set search_path = '' as $$ begin raise exception 'gm3 test: sender down'; end $$;
 set local role authenticated;
 select lives_ok($$ select public.app_gantt_save('GR', gm3_t.ver('GR'), array['M3-2', 'M3-1', 'M3-7'], 'M3-1', null, 'ทดสอบแจ้งเตือนล้ม') $$,
@@ -250,8 +250,8 @@ reset role;
 select ok(exists (select 1 from public.bom_plan_changes c where c.is_test and c.job_no = 'M3-1' and c.field = 'order' and c.reason = 'ทดสอบแจ้งเตือนล้ม'),
   'and the history row is kept');
 do $$ begin execute current_setting('test.send_def'); end $$;
-select ok(position('raise exception' in pg_get_functiondef('private.gantt_alert_send(boolean,uuid[],text,text,text,uuid,timestamptz)'::regprocedure)) = 0
-          and (select p.prosecdef from pg_proc p where p.oid = 'private.gantt_alert_send(boolean,uuid[],text,text,text,uuid,timestamptz)'::regprocedure),
+select ok(position('raise exception' in pg_get_functiondef('private.gantt_alert_send(boolean,uuid[],text,text,text,uuid,timestamptz,text)'::regprocedure)) = 0
+          and (select p.prosecdef from pg_proc p where p.oid = 'private.gantt_alert_send(boolean,uuid[],text,text,text,uuid,timestamptz,text)'::regprocedure),
   'the real sender is back');
 set local role authenticated;
 select is((public.app_gantt_alerts_sync('{"late": []}'::jsonb) ->> 'resolved')::integer, 0, 'a department head may send the state too (BOM reader)');

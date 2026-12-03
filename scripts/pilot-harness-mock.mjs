@@ -5180,8 +5180,18 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     return [`กลุ่มเครื่อง ${group?.name ?? "—"} (${group?.dept ?? depts}) ภาระเกินกำลัง`,
       `ภาระสูงสุด ${state.detail.pct}% ในสัปดาห์ที่เริ่ม ${d}/${m}/${Number(y) + 543} · เกิน 100% ${state.detail.weeks} จาก 4 สัปดาห์ข้างหน้า`];
   }
-  // private.gantt_alert_send (โหมดทดสอบเท่านั้น · นอกโหมดทดสอบ = 0)
-  function ganttAlertSend(recipients, kind, title, body, exclude = null) {
+  // ลิงก์ต่อผู้รับ (M3.1 · 20270131010000): ฝ่ายขาย = '/sa/order/<เลขใบ>' เมื่อมีเลขใบ ไม่เช่นนั้น '/sa/orders' · คนอื่น = '/pp/gantt'
+  const ganttAlertIsSales = (id) => {
+    const row = personaRows().find((person) => person.id === id);
+    return Boolean(row) && bomCanSell({ role: row.role?.code ?? "", dept: String(row.department?.code ?? "").toUpperCase() });
+  };
+  const ganttAlertUrl = (id, orderPi) => {
+    if (!ganttAlertIsSales(id)) return "/pp/gantt";
+    const pi = String(orderPi ?? "").trim();
+    return pi && pi.length <= 200 ? `/sa/order/${pi}` : "/sa/orders";
+  };
+  // private.gantt_alert_send (โหมดทดสอบเท่านั้น · นอกโหมดทดสอบ = 0) · at = p_at (ไม่ให้ = ตอนนี้) · orderPi = p_order_pi (ใบเลยกำหนด / กลับมาทันกำหนด)
+  function ganttAlertSend(recipients, kind, title, body, exclude = null, at = null, orderPi = null) {
     if (!sandbox) return 0;
     const store = ganttAlertStore();
     const text = String(title ?? "").trim().slice(0, 200);
@@ -5189,15 +5199,39 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     let sent = 0;
     for (const id of new Set(recipients)) {
       if (!id || id === exclude) continue;
-      store.alerts.push({ at: stamp(), recipient: id, kind, title: text, body: String(body ?? "").trim().slice(0, 1500) || text });
+      store.alerts.push({ at: at ?? stamp(), recipient: id, kind, title: text, body: String(body ?? "").trim().slice(0, 1500) || text, url: ganttAlertUrl(id, orderPi) });
       sent += 1;
     }
     if (store.alerts.length > 2000) store.alerts = store.alerts.slice(-2000);
     return sent;
   }
-  // private.gantt_alert_feed: ของผู้เรียก ใหม่สุดก่อน 30 รายการ
-  const ganttAlertFeed = (actor) => (sandbox ? ganttAlertStore().alerts.filter((row) => row.recipient === actor.id).slice(-30).reverse()
-    .map((row) => ({ at: row.at, kind: row.kind, title: row.title, body: row.body })) : []);
+  // private.gantt_alert_feed: ของผู้เรียก ใหม่สุดก่อน 30 รายการ (เรียงตามเวลา · แถวก่อน M3.1 ไม่มีลิงก์ = null)
+  const ganttAlertFeed = (actor) => (sandbox ? ganttAlertStore().alerts.filter((row) => row.recipient === actor.id)
+    .map((row, index) => ({ row, index })).sort((a, b) => (a.row.at < b.row.at ? 1 : a.row.at > b.row.at ? -1 : b.index - a.index)).slice(0, 30)
+    .map(({ row }) => ({ at: row.at, kind: row.kind, title: row.title, body: row.body, url: row.url ?? null })) : []);
+  // ?ganttdemo=1 (M3.1): ฝ่ายขายเปิดหน้าของตัวเองก่อนที่ใครเปิดแผนผลิต (ยังไม่มีสถานะแจ้งเตือนเลย) = ตัวอย่างครั้งเดียวต่อชุดข้อมูล
+  //   ใบ DEMO-SA-03 (กำหนดส่งคลังอีก 3 วัน คาดว่าเสร็จหลังกำหนด) เลยกำหนด แจ้งเมื่อ 26 ชม.ก่อน (ฝ่ายวางแผน + ฝ่ายขาย ตามกติกา) + สรุป 08:30 ล่าสุดของฝ่ายขาย
+  //   ข้อความจากตัวช่วยเดียวกับการแจ้งจริง · จำนวนวันเป็นตัวเลขสาธิต (หน้าแผนผลิตปรับสถานะเป็นค่าที่คำนวณได้เงียบ ๆ เมื่อเปิด) · มีสถานะแล้ว = ไม่ใส่
+  function ganttAlertDemoSeed(actor) {
+    if (!ganttDemo || !sandbox || !bomCanSell(actor)) return;
+    const store = ganttAlertStore();
+    if (store.alertDemoSeeded || Object.keys(store.alertStates).length) return;
+    const order = bomLoad().orders.find((row) => row.id === "DEMO-SA-03" && ["released", "in_progress"].includes(row.status));
+    if (!order) return;
+    store.alertDemoSeeded = true;
+    const at = now();
+    const sentAt = iso(at - 26 * 3600000);
+    const state = { kind: "late", subject: order.id, source: null, depts: [], detail: { daysLate: 2 }, active: true, notified: true, since: sentAt, lastNotifiedAt: sentAt };
+    store.alertStates[`late|${order.id}`] = state;
+    const [title, body] = ganttAlertMessage(state, "late");
+    ganttAlertSend(ganttAlertRecipients(state), "late", title, body, null, sentAt, order.id);
+    // สรุป 08:30 ล่าสุด (เวลาไทย · ไม่มีวันอาทิตย์) ของฝ่ายขาย = ใบเลยกำหนดเท่านั้น (ข้อความเดียวกับ private.gantt_alert_summary)
+    let summaryAt = Date.parse(`${costBangkokDay(at)}T08:30:00+07:00`);
+    if (summaryAt > at) summaryAt -= DAY;
+    if (new Date(summaryAt + 7 * 3600000).getUTCDay() === 0) summaryAt -= DAY;
+    ganttAlertSend(ganttAlertPeople("sa"), "summary", "สรุปแผนผลิตเช้านี้: ใบเลยกำหนด 1 ใบ", `• ใบ ${order.id} เลยกำหนดส่งคลัง ${state.detail.daysLate} วัน`, null, iso(summaryAt));
+    ganttPersist();
+  }
   const ganttAlertNumber = (value, min, max) => typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
   function ganttAlertsSync({ p_state }) {
     const actor = requireActor("BOM_FORBIDDEN");
@@ -5279,7 +5313,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       const notify = !old || !old.lastNotifiedAt || Date.parse(old.lastNotifiedAt) < at - GANTT_ALERT_HOLD_MS;
       const next = { ...row, active: true, notified: notify, since: iso(at), lastNotifiedAt: notify ? iso(at) : old?.lastNotifiedAt ?? null };
       store.alertStates[key] = next;
-      if (notify) { const [title, body] = ganttAlertMessage(next, next.kind); notified += ganttAlertSend(ganttAlertRecipients(next), next.kind, title, body); }
+      if (notify) { const [title, body] = ganttAlertMessage(next, next.kind); notified += ganttAlertSend(ganttAlertRecipients(next), next.kind, title, body, null, null, next.kind === "late" ? next.subject : null); }
     }
     for (const key of Object.keys(store.alertStates).sort()) {
       const old = store.alertStates[key];
@@ -5288,7 +5322,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       resolved += 1;
       if (old.kind === "late" && old.notified && open(master.orders.find((order) => order.id === old.subject))) {
         const [title, body] = ganttAlertMessage(old, "on_time");
-        notified += ganttAlertSend(ganttAlertRecipients(old), "on_time", title, body);
+        notified += ganttAlertSend(ganttAlertRecipients(old), "on_time", title, body, null, null, old.subject);
         store.alertStates[key].lastNotifiedAt = iso(at); // เลยกำหนดอีกภายใน 12 ชม. = เงียบ
       }
     }
@@ -5647,6 +5681,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     app_gantt_alerts_sync: (args) => ganttAlertsSync(args ?? {}),
     app_gantt_alerts() {
       const actor = ganttReadActor();
+      ganttAlertDemoSeed(actor);
       return clone({ test: sandbox, alerts: ganttAlertFeed(actor) });
     },
     ...MDR_RPC,

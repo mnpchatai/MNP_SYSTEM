@@ -26,6 +26,9 @@ export function pushUrlFor(row: PushRow): string {
   if (action.startsWith("/office/access/")) return `#/office?module=access-request&view=order&id=${encodeURIComponent(action.slice("/office/access/".length))}`;
   // แจ้งเตือนแผนผลิต (ใบเลยกำหนด วัตถุดิบไม่พอ เครื่องเกินกำลัง ย้ายคิว/งานด่วน) เปิดหน้าแผนผลิตของ PP
   if (action === "/pp/gantt") return "#/pp?p=gantt";
+  // แจ้งเตือนแผนผลิตของฝ่ายขาย (ใบเลยกำหนด / กลับมาทัน) เปิดหน้าใบของฝ่ายขาย · สรุปเช้าเปิดรายการใบของฝ่ายขาย
+  if (action.startsWith("/sa/order/") && action.length > "/sa/order/".length) return `#/sa?order=${encodeURIComponent(action.slice("/sa/order/".length))}`;
+  if (action === "/sa/orders") return "#/sa?tab=orders";
   if (action === "/") {
     // สรุปงานค้าง (reminder) ที่มีงานเดียวพาไปที่งานนั้นเลย (สำเนาถึงหัวหน้า kind=escalation ไปหน้าหลักเสมอ เพราะอาจไม่มีสิทธิ์เปิดเอกสาร)
     const items = Array.isArray(row.digest) ? row.digest : [];
