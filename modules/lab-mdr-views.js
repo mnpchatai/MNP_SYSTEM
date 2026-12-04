@@ -112,7 +112,7 @@
   }
 
   /* ---------- สัญญาณแนวโน้ม (SPC run rules) ---------- */
-  // คอลัมน์ "แนวโน้ม" ของรายการสูตร และแถบสัญญาณของหน้าสูตร จาก app_lab_mdr_trend (20270208010000) · กติกา = model.trendSignals = private.lab_mdr_trend_signals
+  // คอลัมน์ "แนวโน้ม" ของรายการสูตร และแถบสัญญาณของหน้าสูตร จาก app_lab_mdr_trend (20270211010000) · กติกา = model.trendSignals = private.lab_mdr_trend_signals
   // result: undefined = กำลังอ่าน · { alerts, count, unacked } = มีสัญญาณ · { ok, days } = ปกติ · { few, days, min } = ข้อมูลยังไม่พอ · { failed } = อ่านไม่สำเร็จ
   const TREND_TITLE = `สัญญาณแนวโน้มของค่าเฉลี่ยรายวัน (ML, MH, ts2, t90) ในแต่ละเงื่อนไขการทดสอบ: สูงหรือต่ำกว่าค่าอ้างอิง ${model.TREND_RUN.shift} วันทดสอบติดกัน · สูงขึ้นหรือต่ำลงต่อเนื่อง ${model.TREND_RUN.trend} วันทดสอบ · หรือ 2 ใน 3 วันทดสอบล่าสุดเกิน AVG ± 2SD ของวันก่อนหน้า (ต้องมีอย่างน้อย ${model.TREND_MIN_DAYS} วันทดสอบ)`;
   const TREND_FAILED_TITLE = "อ่านสัญญาณแนวโน้มไม่สำเร็จ";

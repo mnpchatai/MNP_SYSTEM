@@ -1,4 +1,4 @@
-// สัญญาณแนวโน้มของรายงานทดสอบ MDR (SPC run rules · 20270208010000_lab_mdr_trend_alerts.sql)
+// สัญญาณแนวโน้มของรายงานทดสอบ MDR (SPC run rules · 20270211010000_lab_mdr_trend_alerts.sql)
 //   กติกา (model.trendDays / trendSignals) · วงจรของแถว (model.trendApply) · ชุดข้อมูลเดียวกับ supabase/tests/database/lab_mdr_trend_alerts.test.sql ให้ผลเดียวกัน
 //   หน้าเว็บ (คอลัมน์ "แนวโน้ม" · แถบสัญญาณ · กราฟ ML/MH · เน้นช่วงที่เตือน) · ลิงก์แจ้งเตือนทั้ง 3 ช่องทาง · Supabase จำลอง (?mdrtrend=1)
 import assert from "node:assert/strict";
@@ -17,7 +17,7 @@ const views = require("../../modules/lab-mdr-views.js");
 const { createMockSupabase } = await import("../pilot-harness-mock.mjs");
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8").split("\r\n").join("\n");
-const MIGRATION = read("supabase/migrations/20270208010000_lab_mdr_trend_alerts.sql");
+const MIGRATION = read("supabase/migrations/20270211010000_lab_mdr_trend_alerts.sql");
 const visibleText = (html) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
 // ผลทดสอบ F2 (30 นาที 155 °C) วันละครั้งต่อค่า ML ตั้งแต่ first · MH คงที่ (ไม่มีสัญญาณ) · เหมือน pg_temp.days ของเทสต์ฐานข้อมูล

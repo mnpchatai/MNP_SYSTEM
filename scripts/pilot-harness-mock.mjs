@@ -4755,7 +4755,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     Object.assign(row, { production_date: item.production_date, lot_mill: digits[0], lot_strand: digits[1], lot_specimen: digits[2], lot_report_id: item.report_id, lot_source_file: String(item.source_file).trim(), lot_set_by: "harness", lot_set_at: now });
     return { outcome: "set", ...base, stored_production_date: null };
   }
-  // สัญญาณแนวโน้ม (20270208010000_lab_mdr_trend_alerts.sql): กติกาและวงจรของแถวใช้ model ของหน้าเว็บ (globalThis.MNP_LAB_MDR.trendEvaluate / trendApply)
+  // สัญญาณแนวโน้ม (20270211010000_lab_mdr_trend_alerts.sql): กติกาและวงจรของแถวใช้ model ของหน้าเว็บ (globalThis.MNP_LAB_MDR.trendEvaluate / trendApply)
   // ซึ่ง SQL (private.lab_mdr_trend_signals / lab_mdr_trend_refresh) เขียนให้ตรงกันทุกข้อ · ไม่มี model (หน้าที่ไม่โหลด lab-mdr-model.js) = ไม่มีสัญญาณ
   // คำนวณใหม่หลังอัปโหลด (สูตรที่เพิ่มผล แทน trigger ของฐานข้อมูล) และตอนอ่าน (ย้อนหลังของผลตั้งต้น) · ไม่มีแจ้งเตือนในกระดิ่งของ harness
   const mdrTrendRows = [];
