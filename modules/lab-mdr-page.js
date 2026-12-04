@@ -351,7 +351,8 @@
   // ปุ่มและ <select> เป็นของเบราว์เซอร์ทั้งหมด (ไม่มี popup ของแอป) จึงใช้ได้ทั้งเมาส์ แป้นพิมพ์ และการแตะบน iPhone
   // get/set = อ่าน/ตั้ง zoom ของกราฟนั้น · resolve(zoom) = ช่วงในรายการวัน (เก่า → ใหม่) · anchor(now) = จุดตรึงตอนซูม (1 = ขอบวันล่าสุด)
   // onChange() = วาดใหม่หลังผู้ใช้เปลี่ยนช่วง · ซูม/เลื่อนมาเอง: ติดขอบขวา (วันล่าสุด) อยู่ = ขยับตามเมื่อมีวันใหม่เข้ามา
-  function bindRangeBar({ bar, monthFrom, monthTo, days, min, get, set, resolve, anchor, onChange }) {
+  // datePicker = ช่องวันที่แบบปฏิทิน (rangeKit.toolbar picker "dates") แทนช่องเดือน: เลือกวันแล้วเก็บเป็น { kind: "dates" } ตามวันที่เลือกพอดี
+  function bindRangeBar({ bar, monthFrom, monthTo, days, min, get, set, resolve, anchor, onChange, datePicker = false }) {
     const total = days.length;
     const months = [...new Set(days.map((day) => rangeKit.monthOf(day.date)).filter(Boolean))].sort();
     let monthsPainted = false;
@@ -364,7 +365,7 @@
     }
     // ข้ามเส้นแบ่งโทรศัพท์ (หมุนจอ): วาดป้ายเดือนใหม่ ไม่เรียกฐานข้อมูล
     function relabel() {
-      if (!monthFrom || !monthTo || !monthsPainted) return;
+      if (datePicker || !monthFrom || !monthTo || !monthsPainted) return;
       paintMonths(monthFrom.value, monthTo.value);
     }
 
@@ -374,6 +375,12 @@
       const now = resolve(zoom);
       bar.hidden = total === 0;
       bar.querySelectorAll("[data-range]").forEach((button) => button.setAttribute("aria-pressed", String(zoom.kind === button.dataset.range)));
+      if (datePicker) {
+        paintDates(now);
+        const limits = rangeKit.limits(now, total, min);
+        bar.querySelectorAll("[data-step]").forEach((button) => { button.disabled = limits[button.dataset.step]; });
+        return;
+      }
       // เลือกเดือนไว้ = ช่องเดือนคงค่าที่ผู้ใช้เลือก (ไม่ตั้งจากช่วงที่คำนวณได้)
       const first = zoom.kind === "months" ? zoom.from : rangeKit.monthOf(days[total - 1 - now.start]?.date);
       const last = zoom.kind === "months" ? zoom.to : rangeKit.monthOf(days[total - now.end]?.date);
@@ -386,6 +393,45 @@
       if (monthTo) monthTo.value = last ?? "";
       const limits = rangeKit.limits(now, total, min);
       bar.querySelectorAll("[data-step]").forEach((button) => { button.disabled = limits[button.dataset.step]; });
+    }
+
+    // ช่องวันที่: วันแรก/วันสุดท้ายของช่วงที่แสดง เลือกได้ตั้งแต่วันแรกถึงวันล่าสุดที่มีผลทดสอบ (days เรียงใหม่ → เก่า)
+    // ตั้งค่าทุกครั้งที่วาด (รวมช่องที่โฟกัสอยู่): ช่องตรงกับช่วงที่กราฟแสดงจริงเสมอ ค่าที่ยังพิมพ์ไม่ครบไม่เปลี่ยนช่วง (pickDates) จึงไม่ถูกตั้งทับระหว่างพิมพ์
+    function paintDates(now) {
+      if (!monthFrom || !monthTo) return;
+      const oldest = days[total - 1]?.date ?? "";
+      const newest = days[0]?.date ?? "";
+      [monthFrom, monthTo].forEach((input) => { input.min = oldest; input.max = newest; });
+      monthFrom.value = days[total - 1 - now.start]?.date ?? "";
+      monthTo.value = days[total - now.end]?.date ?? "";
+    }
+
+    // เลือกวันจากปฏิทิน: วันเริ่มหลังวันจบ = อีกช่องย้ายตามมา · ช่วงที่ไม่มีวันทดสอบเลย = วันทดสอบที่ใกล้วันที่เลือกที่สุดวันเดียว
+    // ค่าที่ยังพิมพ์ไม่ครบ (ปีน้อยกว่า 2000) ยังไม่เปลี่ยนช่วง
+    function pickDates(changed) {
+      const valid = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && value >= "2000-01-01";
+      let from = monthFrom.value;
+      let to = monthTo.value;
+      const picked = changed === "from" ? from : to;
+      if (!valid(picked)) return false;
+      if (!valid(from)) from = to;
+      if (!valid(to)) to = from;
+      if (from > to) { if (changed === "from") to = from; else from = to; }
+      const inside = days.filter((day) => day.date >= from && day.date <= to).map((day) => day.date);
+      if (inside.length) {
+        // ช่วงที่เก็บ = วันทดสอบแรก/สุดท้ายในช่วงที่เลือก (ช่วงที่จบวันล่าสุดวันเดียวจึงเป็น "วันล่าสุด" ด้านล่าง)
+        from = inside.at(-1);
+        to = inside[0];
+      } else {
+        const time = (date) => Date.parse(`${date}T00:00:00Z`);
+        const nearest = days.reduce((best, day) => (!best || Math.abs(time(day.date) - time(picked)) < Math.abs(time(best.date) - time(picked)) ? day : best), null);
+        if (!nearest) return false;
+        from = nearest.date;
+        to = nearest.date;
+      }
+      // วันล่าสุดวันเดียว = "วันล่าสุด" (ตามวันใหม่ที่อัปโหลดเข้ามา) เหมือนปุ่ม "ดูกราฟ" ในตาราง (views.curveZoomFor)
+      set(from === to && from === days[0]?.date ? { kind: "latest" } : { kind: "dates", from, to });
+      return true;
     }
 
     // ช่วงที่ไม่ติดวันล่าสุดเก็บเป็นวันที่ (views.toDayZoom) อัปโหลดวันที่เก่ากว่าเข้ามาแล้วยังอยู่ที่วันเดิม
@@ -416,6 +462,11 @@
     // เลือกเดือน: ทุกวันของเดือนแรกถึงเดือนสุดท้ายที่เลือก (รวมทั้งสองเดือน) เดือนเริ่มหลังเดือนจบ = อีกช่องย้ายตามมา
     bar?.addEventListener("change", (event) => {
       if (event.target !== monthFrom && event.target !== monthTo) return;
+      if (datePicker) {
+        if (pickDates(event.target === monthFrom ? "from" : "to")) onChange();
+        else paint(); // ค่าที่ใช้ไม่ได้: ช่องกลับเป็นช่วงที่แสดงอยู่
+        return;
+      }
       set({ kind: "months", ...rangeKit.pickMonths(monthFrom.value, monthTo.value, event.target === monthFrom ? "from" : "to") });
       onChange();
     });
@@ -533,7 +584,7 @@
     const strip = document.querySelector("#mdr-strip"); // โทรศัพท์: แถบป้ายเหนือกราฟ (แทนป้ายลอยทับเส้น)
 
     const bar = bindRangeBar({
-      bar: document.querySelector("#mdr-curve-zoom"), monthFrom: document.querySelector("#mdr-curve-month-from"), monthTo: document.querySelector("#mdr-curve-month-to"),
+      bar: document.querySelector("#mdr-curve-zoom"), monthFrom: document.querySelector("#mdr-curve-date-from"), monthTo: document.querySelector("#mdr-curve-date-to"), datePicker: true,
       days, min: views.CURVE_MIN_DAYS, get: () => curveZoom, set: (zoom) => { curveZoom = zoom; }, resolve,
       // − ขยาย + หด โดยตรึงวันล่าสุดของช่วงไว้เสมอ
       anchor: () => 1,
@@ -757,6 +808,18 @@
       const count = legend?.querySelector("#mdr-keys-hidden");
       if (count) count.textContent = hidden.size ? `ซ่อนอยู่ ${hidden.size}` : "";
     }
+    // กดปุ่มเส้น: ทุกเส้นแสดงอยู่ = แสดงเฉพาะเส้นนั้น (ซ่อนเส้นอื่นทั้งหมด) · เส้นที่ซ่อนอยู่ = แสดงเพิ่ม
+    // เส้นที่แสดงอยู่ = ซ่อน ยกเว้นเป็นเส้นสุดท้ายที่แสดงอยู่ = กลับมาแสดงทุกเส้น (กราฟไม่ว่างเปล่า)
+    function pickKey(id) {
+      const keys = legend ? [...legend.querySelectorAll(".lab-mdr-key")] : [];
+      const idOf = (key) => (view.multi ? key.dataset.day : key.dataset.test);
+      const ids = [...new Set(keys.map(idOf))];
+      if (!hidden.size) ids.forEach((item) => { if (item !== id) hidden.add(item); });
+      else if (hidden.has(id)) hidden.delete(id);
+      else if (ids.filter((item) => !hidden.has(item)).length <= 1) hidden.clear();
+      else hidden.add(id);
+      keys.forEach((key) => key.setAttribute("aria-pressed", String(!hidden.has(idOf(key)))));
+    }
     function bindKeys() {
       const toggle = legend?.querySelector("#mdr-keys-toggle");
       const box = legend?.querySelector("#mdr-legend-keys");
@@ -769,9 +832,7 @@
         const id = view.multi ? key.dataset.day : key.dataset.test;
         const attr = view.multi ? "data-day" : "data-test";
         key.addEventListener("click", () => {
-          const on = key.getAttribute("aria-pressed") !== "true";
-          key.setAttribute("aria-pressed", String(on));
-          if (on) hidden.delete(id); else hidden.add(id);
+          pickKey(id);
           keysHiddenNote();
           applyVisibility();
           // เส้นที่ซ่อนแล้วเป็นเส้นที่ชี้ไม่ได้: showAt เลือกเส้นใหม่จากเส้นที่ยังแสดง (ตำแหน่งที่ชี้ล่าสุด) หรือไม่เลือกเลย

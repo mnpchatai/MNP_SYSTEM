@@ -103,14 +103,17 @@
   // ids = { bar, from, to } · titles = { latest, all, in? } คำอธิบายปุ่ม (title) · ป้ายปุ่ม "ล่าสุด" ตั้งตอนวาด (จำนวนอาจตามความกว้างจอ)
   // label = ชื่อแถบสำหรับโปรแกรมอ่านหน้าจอ (หน้าที่มีสองแถบ เช่น MDR F1 ต้องบอกว่าแถบไหนของกราฟไหน)
   // แถบซ่อนไว้ (hidden) จนกว่าตัวควบคุมจะวาดช่วงแรก
-  function toolbar({ ids, titles, latestLabel = "ล่าสุด", label = "ช่วงที่แสดงและการซูมของกราฟ" }) {
+  // picker = "dates": ช่องวันที่แบบปฏิทินของเบราว์เซอร์ (<input type="date">) แทนช่องเดือน สำหรับกราฟที่หน่วยเป็นวัน (กราฟแรงบิด MDR)
+  function toolbar({ ids, titles, latestLabel = "ล่าสุด", label = "ช่วงที่แสดงและการซูมของกราฟ", picker = "months" }) {
     const buttons = [{ key: "latest", label: latestLabel, title: titles.latest }, { key: "all", label: "ทั้งหมด", title: titles.all }];
     const ranges = buttons.map((button) => `<button type="button" class="lab-range-btn" data-range="${button.key}" aria-pressed="false" title="${esc(button.title)}">${esc(button.label)}</button>`).join("");
     const steps = ["back", "forward", "out", "in"].map((key) => {
       const label = key === "in" && titles.in ? titles.in : STEP_LABELS[key];
       return `<button type="button" class="lab-step" data-step="${key}" aria-label="${esc(label)}" title="${esc(label)}">${STEP_ICONS[key]}</button>`;
     }).join("");
-    const months = `<div class="lab-months" role="group" aria-label="ช่วงเดือนที่แสดง"><select class="select lab-month" id="${esc(ids.from)}" data-native-select aria-label="ตั้งแต่เดือน"></select><span class="lab-month-to" aria-hidden="true">ถึง</span><select class="select lab-month" id="${esc(ids.to)}" data-native-select aria-label="ถึงเดือน"></select></div>`;
+    const months = picker === "dates"
+      ? `<div class="lab-months lab-dates" role="group" aria-label="ช่วงวันที่ที่แสดง"><input type="date" class="input lab-date" id="${esc(ids.from)}" aria-label="ตั้งแต่วันที่" title="ตั้งแต่วันที่ (เลือกจากปฏิทิน)" /><span class="lab-month-to" aria-hidden="true">ถึง</span><input type="date" class="input lab-date" id="${esc(ids.to)}" aria-label="ถึงวันที่" title="ถึงวันที่ (เลือกจากปฏิทิน)" /></div>`
+      : `<div class="lab-months" role="group" aria-label="ช่วงเดือนที่แสดง"><select class="select lab-month" id="${esc(ids.from)}" data-native-select aria-label="ตั้งแต่เดือน"></select><span class="lab-month-to" aria-hidden="true">ถึง</span><select class="select lab-month" id="${esc(ids.to)}" data-native-select aria-label="ถึงเดือน"></select></div>`;
     return `<div class="lab-zoom" id="${esc(ids.bar)}" role="toolbar" aria-label="${esc(label)}" hidden><div class="lab-ranges" role="group" aria-label="ช่วงที่แสดง">${ranges}</div>${months}<div class="lab-steps">${steps}</div></div>`;
   }
 

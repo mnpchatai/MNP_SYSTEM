@@ -370,6 +370,49 @@ test("MDR torque chart: its own range bar (latest day by default), several days 
   assert.deepEqual(curveCalls().at(-1), { p_part: "F1", p_formula: "A2004", p_from: "2026-11-01", p_to: "2026-11-01" }, "the table's ดูกราฟ = that one day");
   assert.match(app.element("#mdr-curve-when").textContent, /1 พ.ย. 2569/);
 
+  // the calendar fields: they show the day drawn, limited to the first and newest test days; picking a range reads exactly those days
+  const dateFrom = app.element("#mdr-curve-date-from");
+  const dateTo = app.element("#mdr-curve-date-to");
+  assert.equal(dateFrom.value, "2026-11-01");
+  assert.equal(dateTo.value, "2026-11-01");
+  assert.equal(dateFrom.min, "2026-11-01");
+  assert.equal(dateTo.max, "2026-11-03");
+  dateFrom.value = "2026-11-02";
+  dateTo.value = "2026-11-03";
+  bar.listeners.change({ target: dateTo });
+  await flush();
+  assert.equal((legend.innerHTML.match(/data-day=/g) ?? []).length, 2, "2 to 3 Nov: a key per day (read earlier with −, so from the page's memory)");
+  assert.match(legend.innerHTML, /data-day="2026-11-02"/);
+  assert.equal(dateFrom.value, "2026-11-02");
+  assert.equal(dateTo.value, "2026-11-03");
+  // a start after the end moves the end along
+  dateFrom.value = "2026-11-03";
+  bar.listeners.change({ target: dateFrom });
+  await flush();
+  assert.equal(dateTo.value, "2026-11-03", "the end follows the start");
+  assert.equal(urls.at(-1), "#/lab?module=mdr&part=F1&formula=A2004", "the newest day alone is the default view: no date in the link");
+  // 3 to 5 Nov: the newest day is the only test day inside, so it is the default view too
+  dateFrom.value = "2026-11-03";
+  dateTo.value = "2026-11-05";
+  bar.listeners.change({ target: dateTo });
+  await flush();
+  assert.equal(urls.at(-1), "#/lab?module=mdr&part=F1&formula=A2004", "only the newest day inside: no date in the link");
+  assert.equal(dateTo.value, "2026-11-03", "the field shows the test day drawn");
+  // a range with no test day: the nearest test day alone
+  dateFrom.value = "2026-10-20";
+  dateTo.value = "2026-10-25";
+  bar.listeners.change({ target: dateTo });
+  await flush();
+  assert.equal(dateFrom.value, "2026-11-01", "nearest test day to 25 Oct");
+  assert.equal(dateTo.value, "2026-11-01");
+  // a value still being typed (year 0002) changes nothing and the field goes back to the range drawn
+  const reads = curveCalls().length;
+  dateFrom.value = "0002-11-01";
+  bar.listeners.change({ target: dateFrom });
+  await flush();
+  assert.equal(curveCalls().length, reads);
+  assert.equal(dateFrom.value, "2026-11-01");
+
   press({ range: "all" });
   await flush();
   assert.deepEqual(curveCalls().at(-1), { p_part: "F1", p_formula: "A2004", p_from: "2026-11-01", p_to: "2026-11-03" });
@@ -669,8 +712,11 @@ async function pickChart({ multi = false, phone = false } = {}) {
   // เหมือน SVG ใหม่หลังวาดใหม่: เส้นทั้งหมดกลับเป็นสถานะเริ่มต้น
   const fresh = () => { lines.forEach((line) => line.classes.clear()); plotClasses.clear(); svg.children = [...lines]; svg.moves = 0; };
   const legend = app.element("#mdr-legend");
-  const key = { dataset: { test: "2", day: rows[1].test_date }, listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; }, getAttribute: () => "true", setAttribute() {} };
-  legend.querySelectorAll = (selector) => (selector === ".lab-mdr-key" ? [key] : []);
+  // ปุ่มเส้นของทั้งสองครั้ง: key = เส้นช้า (id 1) · กดปุ่ม = แสดงเฉพาะเส้นนั้น
+  const makeKey = (row) => ({ dataset: { test: String(row.id), day: row.test_date }, listeners: {}, pressed: "true", addEventListener(name, fn) { this.listeners[name] = fn; }, getAttribute(name) { return name === "aria-pressed" ? this.pressed : null; }, setAttribute(name, value) { if (name === "aria-pressed") this.pressed = value; } });
+  const key = makeKey(rows[0]);
+  const fastKey = makeKey(rows[1]);
+  legend.querySelectorAll = (selector) => (selector === ".lab-mdr-key" ? [key, fastKey] : []);
   const tip = app.element("#mdr-tip");
   tip.style = {};
   if (multi) {
@@ -681,7 +727,7 @@ async function pickChart({ multi = false, phone = false } = {}) {
   await flush();
   await flush();
   const move = (x, y, pointerType) => plot.listeners.pointermove({ clientX: x, clientY: y, pointerType });
-  return { app, plot, plotClasses, svg, lines, tip, key, fresh, move, strip: app.element("#mdr-strip"), at: (x, y, pointerType) => { move(x, y, pointerType); app.frame(); } };
+  return { app, plot, plotClasses, svg, lines, tip, key, fastKey, fresh, move, strip: app.element("#mdr-strip"), at: (x, y, pointerType) => { move(x, y, pointerType); app.frame(); } };
 }
 
 test("MDR torque chart: pointermove runs the pick at most once per animation frame with the latest position; a tap does not wait", async () => {
@@ -743,7 +789,7 @@ test("MDR torque chart: a redraw (screen rotated, width changed) keeps the picke
   app.resize();
   assert.ok(!lines[0].classes.has("is-picked") && !lines[1].classes.has("is-picked") && !plotClasses.has("is-picking"), "no pick before, no pick after");
   assert.match(tip.innerHTML, /t90 \(นาที:วินาที\)/);
-  // the picked test is hidden with its key button: the pointer re-picks among the visible lines (the slow one is 20 px away),
+  // the slow test's key button shows that line only, so the picked (fast) test is hidden: the pointer re-picks among the visible lines (the slow one is 20 px away),
   // and after a redraw the hidden test is not brought back, the pick that is on screen is kept
   at(74, 118);
   assert.ok(lines[1].classes.has("is-picked"));
@@ -757,6 +803,33 @@ test("MDR torque chart: a redraw (screen rotated, width changed) keeps the picke
   assert.ok(lines[0].classes.has("is-picked") && !lines[1].classes.has("is-picked"), "the slow test is restored by its id, the hidden one is not");
   assert.doesNotMatch(tip.innerHTML, /ID 11&lt;2&gt;/);
   assert.match(tip.innerHTML, /ID 111/);
+});
+
+test("MDR torque chart: a key button shows only its line, more keys add lines, the last shown key brings every line back", async () => {
+  const { lines, key, fastKey } = await pickChart();
+  const off = () => lines.map((line) => line.classes.has("is-off"));
+  assert.deepEqual(off(), [false, false]);
+  key.listeners.click();
+  assert.deepEqual(off(), [false, true], "the slow line only");
+  assert.equal(key.pressed, "true");
+  assert.equal(fastKey.pressed, "false");
+  fastKey.listeners.click();
+  assert.deepEqual(off(), [false, false], "a hidden line's key adds it");
+  assert.equal(fastKey.pressed, "true");
+  key.listeners.click();
+  assert.deepEqual(off(), [false, true], "every line shown again: a key shows its line only");
+  fastKey.listeners.click();
+  assert.deepEqual(off(), [false, false]);
+  fastKey.listeners.click();
+  assert.deepEqual(off(), [true, false], "the fast line only");
+  fastKey.listeners.click();
+  assert.deepEqual(off(), [false, false], "the last shown line's key brings every line back, never an empty chart");
+  assert.equal(key.pressed, "true");
+  assert.equal(fastKey.pressed, "true");
+  // several days: the same rule per day
+  const many = await pickChart({ multi: true });
+  many.fastKey.listeners.click();
+  assert.deepEqual(many.lines.map((line) => line.classes.has("is-off")), [true, false], "3 Nov only");
 });
 
 test("MDR torque chart: the picked line's tooltip shows the date only when several days are drawn", async () => {
@@ -817,7 +890,7 @@ test("MDR torque chart on a phone: the tooltip goes to the strip above the plot,
   assert.equal(tip.hidden, true, "nothing floats over the curves");
   plot.listeners.keydown({ key: "PageUp", preventDefault() {} });
   assert.match(strip.innerHTML, /<b>1:10<\/b>/, "PageUp moves a minute");
-  // hiding the fast curve with its key button: the summary follows the visible curves only
+  // the slow curve's key button shows only that curve: the summary follows the visible curves only
   key.listeners.click();
   assert.match(strip.innerHTML.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "), /เส้น 1 แรงบิด 2\.40 dNm/, "only the slow curve is left: one value, at 70 s slow = 2.40");
   // Esc / a tap away drop the cursor: the hint is back, and a tap elsewhere is not treated as the keyboard
@@ -919,26 +992,23 @@ test("MDR formula page: crossing the 640 px breakpoint repaints the month labels
   const fire = (matches) => { mql.matches = matches; [...mql.handlers].forEach((fn) => fn({ matches })); };
   app.context.window.matchMedia = () => mql;
   await app.open("module=mdr&part=F1&formula=A2004");
-  const from = app.element("#mdr-curve-month-from");
+  const from = app.element("#mdr-curve-date-from");
   const trendFrom = app.element("#mdr-month-from");
   const legend = app.element("#mdr-legend");
   const plot = app.element("#mdr-plot");
   assert.equal(mql.handlers.length, 1, "one listener for the page");
-  assert.match(from.innerHTML, /ต\.ค\. 69</, "phone: short month labels");
+  assert.equal(from.innerHTML, "", "the torque chart picks days from a calendar field, there are no month labels to repaint");
+  assert.equal(from.value, "2026-11-03", "the calendar field shows the day drawn");
   assert.match(trendFrom.innerHTML, /พ\.ย\. 69</);
   assert.doesNotMatch(legend.innerHTML, /keys-toggle/, "phone: one row of chips, no fold");
   assert.match(plot.innerHTML, /height="348"/, "phone: the chart height follows the screen (58% of the 600 px default)");
-  from.value = "2026-10"; // what the person picked stays picked
   const reads = app.calls.length;
   fire(false);
-  assert.match(from.innerHTML, /ต\.ค\. 2569</, "wide: long month labels");
   assert.match(trendFrom.innerHTML, /พ\.ย\. 2569</);
-  assert.match(from.innerHTML, /<option value="2026-10" selected>/, "the picked month is still the selected one");
   assert.match(legend.innerHTML, /keys-toggle/, "wide: ten keys fold behind one button");
   assert.match(plot.innerHTML, /height="240"/, "wide: the chart is drawn again with the wide height");
   assert.equal(app.element("#mdr-strip").innerHTML, "", "wide: no strip");
   fire(true);
-  assert.match(from.innerHTML, /ต\.ค\. 69</, "and back");
   assert.doesNotMatch(legend.innerHTML, /keys-toggle/);
   assert.match(plot.innerHTML, /height="348"/);
   assert.match(app.element("#mdr-strip").innerHTML, /แตะหรือชี้ที่เส้น/, "phone: the hint is back");

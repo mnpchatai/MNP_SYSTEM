@@ -2370,6 +2370,8 @@ button.lab-attn-name[aria-pressed="true"] { color: var(--primary); }
 .lab-months { display: inline-flex; align-items: center; gap: 6px; }
 .lab-month-to { color: var(--muted); font-size: var(--text-caption); }
 .lab-month.select { width: auto; min-height: 32px; padding: 4px 28px 4px 10px; font-size: var(--text-caption); font-weight: 600; }
+/* ช่องวันที่แบบปฏิทินของเบราว์เซอร์ (กราฟแรงบิด MDR) ขนาดเท่าช่องเดือน */
+.lab-date.input { width: auto; min-height: 32px; padding: 4px 8px; font-size: var(--text-caption); font-weight: 600; }
 .lab-steps { display: inline-flex; gap: 4px; }
 .lab-step { width: 32px; height: 32px; padding: 0; display: grid; place-items: center; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: var(--radius-md); cursor: pointer; }
 .lab-step svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
@@ -2477,6 +2479,7 @@ button.lab-attn-name[aria-pressed="true"] { color: var(--primary); }
   .lab-zoom { width: 100%; justify-content: space-between; }
   .lab-months { order: 3; flex: 1 1 100%; }
   .lab-month.select { flex: 1 1 0; min-height: 40px; font-size: var(--text-title); }
+  .lab-date.input { flex: 1 1 0; min-width: 0; min-height: 40px; font-size: 16px; }
   .lab-month-to { font-size: var(--text-ui); }
   .lab-range-btn { min-height: 40px; padding: 0 10px; }
   .lab-step { width: 40px; height: 40px; }
@@ -4142,6 +4145,7 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
   .lab-mdr .lab-months { grid-area: 3 / 1 / 4 / -1; order: 0; flex: none; min-width: 0; gap: 6px; }
   /* 16px กัน iOS ซูมหน้าเองตอนแตะช่องเลือก · สองช่องแบ่งความกว้างแถวเท่ากัน ป้ายเดือนเป็น "พ.ย. 69" (views.formatMonthShort) เห็นครบ */
   .lab-mdr .lab-month.select { flex: 1 1 0; min-width: 0; width: auto; min-height: 40px; padding: 4px 22px 4px 10px; font-size: 16px; }
+  .lab-mdr .lab-date.input { flex: 1 1 0; min-width: 0; width: auto; min-height: 40px; padding: 4px 8px; font-size: 16px; }
   .lab-mdr .lab-month-to { font-size: 0; }
   .lab-mdr .lab-month-to::before { content: "–"; font-size: var(--text-ui); }
   .lab-mdr .lab-steps { grid-area: 2 / 2; justify-self: end; gap: 2px; }
