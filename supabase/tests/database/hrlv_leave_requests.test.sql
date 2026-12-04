@@ -825,6 +825,9 @@ create function pg_temp.pay(p_id text) returns text language sql security define
   select r.pay_group || '/' || lt.name_th from public.hrlv_requests r join public.hrlv_leave_types lt on lt.id = r.leave_type_id and lt.is_test = r.is_test where r.id = p_id::uuid $$;
 create function pg_temp.body(p_id text, p_like text) returns text language sql security definer as $$
   select n.body from public.notifications n where n.action_url = '/office/leave/' || p_id and n.title like p_like limit 1 $$;
+-- นับแจ้งเตือนด้วย security definer (บน Supabase จริงตาราง notifications มี RLS ผู้ใช้เห็นเฉพาะของตัวเอง)
+create function pg_temp.notif_n(p_id text, p_like text) returns integer language sql security definer as $$
+  select count(*)::int from public.notifications n where n.action_url = '/office/leave/' || p_id and n.title like p_like $$;
 create function pg_temp.acts(p_id text) returns jsonb language sql as $$ select public.app_hrlv_get_detail(p_id::uuid)->'allowed_actions' $$;
 create function pg_temp.rc(p_id text, p_type bigint, p_reason text default 'ทดสอบเปลี่ยนประเภทลา') returns text language sql as $$
   select pg_temp.err(format('select public.app_hrlv_reclassify(%L::uuid, %s, %L)', p_id, coalesce(p_type::text, 'null'), p_reason)) $$;
@@ -929,7 +932,7 @@ select lives_ok($$ select public.app_hrlv_reclassify(current_setting('t.x_a')::u
 select is(pg_temp.evs(current_setting('t.x_a')), 'created,dept_approved,hr_reclassified,hr_approved,final_approved,hr_reclassified', 'and the history keeps both changes in order');
 select is(pg_temp.pay(current_setting('t.x_a')), 'plus/ลากิจ', 'the approved request follows the new type');
 select is(pg_temp.who(current_setting('t.x_a'), '% ฝ่าย HR เปลี่ยนประเภทลา'), 'LV-STAFF,LV-STAFF', 'the requester is told twice (both changes)');
-select is((select count(*)::int from public.notifications n where n.action_url = '/office/leave/' || current_setting('t.x_a') and n.title like '% ฝ่าย HR เปลี่ยนประเภทลา'), 2, 'and one notification per change exists');
+select is(pg_temp.notif_n(current_setting('t.x_a'), '% ฝ่าย HR เปลี่ยนประเภทลา'), 2, 'and one notification per change exists');
 select pg_temp.act(1);
 select is((select (r->>'pay_group') || '/' || (r->>'leave_type_name') from jsonb_array_elements(public.app_hrlv_ledger(null, 2031)->'rows') r where r->>'doc_no' = pg_temp.doc(current_setting('t.x_a'))), 'plus/ลากิจ', 'the yearly ledger uses the current type after the change (the leave moved to the plus register)');
 -- ไม่ผ่านตัวบังคับของตารางถ้าไม่ผ่าน RPC
