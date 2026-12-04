@@ -188,7 +188,7 @@
   }
 
   /* ---------- HR: ทุกใบ / รอหลักฐาน / ทะเบียนรายปี ---------- */
-  async function hrBody({ role, params, hrPart, year }) {
+  async function hrBody({ params, hrPart, year }) {
     if (hrPart === "evidence") {
       const onlyOpen = params.get("all") !== "1";
       const rows = await rpc("app_hrlv_list_evidence", { p_only_open: onlyOpen });
@@ -268,7 +268,7 @@
     if (settingsPart === "staff") {
       const [staff, profiles] = await Promise.all([rpc("app_hrlv_list_staff"), attempt(loadProfiles(false))]);
       const candidates = list(profiles?.value).filter((row) => row.employee_no && row.is_active !== false).map((row) => ({ value: row.employee_no, label: `${row.employee_no} ${row.full_name}${row.department_name ? ` · ${row.department_name}` : ""}` }));
-      return { html: pages.staffPart({ staff, myEmployeeNo: role.employee_no, isTest: Boolean(role.is_test), candidates }), bind: () => bindStaff({ role, check, confirmSave, done, fail }) };
+      return { html: pages.staffPart({ staff, myEmployeeNo: role.employee_no, isTest: Boolean(role.is_test), candidates }), bind: () => bindStaff({ role, confirmSave, done, fail }) };
     }
     if (settingsPart === "form") {
       const [settings, counter] = await Promise.all([rpc("app_hrlv_get_settings"), rpc("app_hrlv_get_doc_counter")]);
@@ -428,7 +428,7 @@
     });
   }
 
-  function bindStaff({ role, check, confirmSave, done, fail }) {
+  function bindStaff({ role, confirmSave, done, fail }) {
     const form = document.querySelector("#hrlv-staff-form");
     form?.addEventListener("submit", async (event) => {
       event.preventDefault();

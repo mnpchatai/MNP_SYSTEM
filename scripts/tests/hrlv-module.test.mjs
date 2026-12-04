@@ -359,7 +359,7 @@ test("a file that fails to upload leaves the leave created, shows the failure, a
   let failOnce = true;
   const upload = w.context.sb.storage.from("x").upload;
   w.context.sb.storage.from = (bucket) => ({
-    async upload(path, file) { if (failOnce) { failOnce = false; return { data: null, error: Object.assign(new Error("denied"), { statusCode: "403" }) }; } w.calls.uploads.push({ bucket, path }); return { data: { path }, error: null }; },
+    async upload(path) { if (failOnce) { failOnce = false; return { data: null, error: Object.assign(new Error("denied"), { statusCode: "403" }) }; } w.calls.uploads.push({ bucket, path }); return { data: { path }, error: null }; },
     remove: upload,
   });
   await w.submit();

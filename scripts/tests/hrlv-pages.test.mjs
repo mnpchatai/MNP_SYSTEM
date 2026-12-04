@@ -9,12 +9,12 @@ globalThis.MNP_ITWO_MODEL = require("../../modules/itwo-model.js");
 require("../../modules/office-stepper.js");
 require("../../modules/form-steps.js");
 const model = require("../../modules/hrlv-model.js");
+globalThis.MNP_HRLV_MODEL = model;
 globalThis.MNP_ITWO_PAGES = require("../../modules/itwo-pages.js");
 const pages = require("../../modules/hrlv-pages.js");
 const print = require("../../modules/hrlv-print.js");
 
 const count = (text, pattern) => (text.match(pattern) ?? []).length;
-const visibleText = (html) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 const D = 480;
 
 const TYPES = [

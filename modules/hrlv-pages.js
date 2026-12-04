@@ -6,8 +6,8 @@
 (function (root) {
   "use strict";
 
-  const model = root.MNP_HRLV_MODEL ?? (typeof require === "function" ? require("./hrlv-model.js") : null);
-  const shared = root.MNP_ITWO_PAGES ?? (typeof require === "function" ? require("./itwo-pages.js") : null);
+  const model = root.MNP_HRLV_MODEL;
+  const shared = root.MNP_ITWO_PAGES; // ตัวช่วยหน้าตากลางของใบสั่งงาน IT · ในเทสต์ Node ตั้ง globalThis.MNP_HRLV_MODEL / MNP_ITWO_PAGES ก่อนโหลดไฟล์นี้
   if (!model || !shared) return;
 
   const { table, emptyBlock, noLink, subText, subjectCell, fileField, REQUIRED } = shared;

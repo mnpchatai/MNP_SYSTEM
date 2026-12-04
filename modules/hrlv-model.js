@@ -7,7 +7,7 @@
 (function (root) {
   "use strict";
 
-  const base = root.MNP_ITWO_MODEL ?? (typeof require === "function" ? require("./itwo-model.js") : null);
+  const base = root.MNP_ITWO_MODEL; // ในเทสต์ Node ตั้ง globalThis.MNP_ITWO_MODEL ก่อนโหลดไฟล์นี้ (เหมือนโมดูลอื่น)
   if (!base) return; // ไม่มี helper กลาง = ไม่เปิดโมดูล (module-hrlv.js ไม่ลงทะเบียน การ์ด HR เป็น "กำลังพัฒนา" ตามเดิม)
 
   // ===== การเปิดใช้ =====

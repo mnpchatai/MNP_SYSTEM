@@ -7,7 +7,7 @@
 (function (root) {
   "use strict";
 
-  const model = root.MNP_HRLV_MODEL ?? (typeof require === "function" ? require("./hrlv-model.js") : null);
+  const model = root.MNP_HRLV_MODEL; // ในเทสต์ Node ตั้ง globalThis.MNP_HRLV_MODEL ก่อนโหลดไฟล์นี้
   if (!model) return;
   const esc = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
   const box = (checked) => `<span class="hrlv-box" aria-hidden="true">${checked ? "☑" : "☐"}</span>`;
