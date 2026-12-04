@@ -1,7 +1,7 @@
 // รายงานทดสอบ MDR ของ MNP LAB — การเชื่อมต่อของหน้า (#/lab?module=mdr): อ่านฟีด อัปโหลดไฟล์ .ini วาดกราฟ และผูกเหตุการณ์
 // ข้อมูลล้วนที่ lab-mdr-model.js · HTML/SVG ที่ lab-mdr-views.js · module-lab.js ตัดสินสิทธิ์ของหน้า (labAccess) แล้วเรียก open()
 //
-// สิทธิ์จริงอยู่ที่ RPC: app_lab_mdr_feed และ app_lab_mdr_curves ตรวจ private.can_access_lab ทุกครั้ง · app_lab_mdr_upload ตรวจ
+// สิทธิ์จริงอยู่ที่ RPC: app_lab_mdr_feed, app_lab_mdr_curves และ app_lab_mdr_out_of_range ตรวจ private.can_access_lab ทุกครั้ง · app_lab_mdr_upload ตรวจ
 // private.can_write_lab (admin และบัญชี lab-only อัปโหลดได้ · ID ในรายชื่อ private.lab_access_employee_nos ดูได้อย่างเดียว)
 // ไฟล์กราฟของ F2 (`<ชื่อ>$<ID>.ini` ไม่มีหัวไฟล์) เลือกพร้อมไฟล์ผลได้ในครั้งเดียว: ส่งไฟล์ผลก่อน แล้วแนบกราฟกับผลที่มีอยู่ด้วย app_lab_mdr_attach_curves
 // (20270119010000 · ถ้าฐานข้อมูลยังไม่มีฟังก์ชันนี้ ไฟล์ผลยังบันทึกตามปกติและสรุปบอกว่ายังบันทึกกราฟไม่ได้)
@@ -122,11 +122,49 @@
     else void loadOutOfRange(route, data.formulas, mine, ticket);
   }
 
-  // คอลัมน์ "นอกช่วง" ของรายการสูตร: ฟีดของรายการไม่มีผลรายครั้ง จึงอ่านทีละสูตร (app_lab_mdr_feed ของสูตรนั้น ทีละ 3 สูตร) แล้วใส่ผลลงช่อง
-  // สูตรที่มีผลน้อยกว่าเกณฑ์ช่วงปกติไม่อ่าน (views.outOfRangeKnown) · อ่านไม่สำเร็จ = "–" เฉพาะสูตรนั้น (ไม่จำไว้ ลองใหม่เมื่อเปิดรายการอีกครั้ง) · เปลี่ยนหน้า/วาดใหม่ = หยุด
+  // คอลัมน์ "นอกช่วง" ของรายการสูตร: อ่านผลของทุกสูตรในชุดครั้งเดียวจาก app_lab_mdr_out_of_range (20270207010000) แล้วใส่ผลลงช่อง
+  // ฐานข้อมูลที่ยังไม่มีฟังก์ชันนั้น (PGRST202/42883): จำไว้ไม่ถามอีกจนโหลดหน้าใหม่ แล้วอ่านทีละสูตรแบบเดิม (loadOutOfRangeEach)
+  // สูตรที่คำตอบไม่มี (เพิ่งอัปโหลดหลังอ่านรายการ) ก็อ่านทีละสูตร · อ่านไม่สำเร็จด้วยเหตุอื่น = "–" ทุกช่องที่รอ (ไม่จำไว้ ลองใหม่เมื่อเปิดรายการอีกครั้ง)
+  // สิทธิ์ถูกถอน = "–" ทุกช่องที่รอ · สูตรที่มีผลน้อยกว่าเกณฑ์ช่วงปกติไม่ต้องถาม (views.outOfRangeKnown) · เปลี่ยนหน้า/วาดใหม่ = หยุด
+  let summaryMissing = false;
   async function loadOutOfRange(route, formulas, mine, ticket) {
     const todo = formulas.filter((item) => !views.outOfRangeKnown(item) && !outOfRangeCache.has(outOfRangeKey(route.part, item)));
     const alive = () => mine === version && ticket === paintSeq && !current?.route.formula;
+    if (!todo.length) return;
+    const fill = (item, result) => document.querySelectorAll("[data-oor]").forEach((cell) => { if (cell.dataset.oor === item.formula) cell.innerHTML = views.outOfRangeCell(result); });
+    const failWaiting = () => document.querySelectorAll(".lab-mdr-oor-wait").forEach((wait) => { wait.outerHTML = views.outOfRangeCell({ failed: true }); });
+    if (summaryMissing) return loadOutOfRangeEach(route, todo, alive, fill, failWaiting);
+    const employee = state.employee;
+    let summary = null;
+    try {
+      const { data, error } = await sb.rpc("app_lab_mdr_out_of_range", { p_part: route.part });
+      if (error) throw error;
+      if (state.employee !== employee) throw new Error("AUTH_REQUIRED");
+      summary = views.outOfRangeFromSummary(data);
+      if (!summary) throw new Error("LAB_OOR_UNREADABLE");
+    } catch (error) {
+      if (isMissingRpc(error)) {
+        summaryMissing = true;
+        if (alive()) await loadOutOfRangeEach(route, todo, alive, fill, failWaiting);
+        return;
+      }
+      if (alive()) failWaiting();
+      return;
+    }
+    if (!alive()) return;
+    const rest = [];
+    for (const item of todo) {
+      const result = summary.get(item.formula);
+      if (!result) { rest.push(item); continue; }
+      outOfRangeCache.set(outOfRangeKey(route.part, item), result);
+      fill(item, result);
+    }
+    if (rest.length) await loadOutOfRangeEach(route, rest, alive, fill, failWaiting);
+  }
+
+  // ทางเดิม (ก่อน 20270207010000): ฟีดของรายการไม่มีผลรายครั้ง จึงอ่านทีละสูตร (app_lab_mdr_feed ของสูตรนั้น ทีละ 3 สูตร) แล้วคำนวณด้วย views.outOfRangeRuns
+  // อ่านไม่สำเร็จ = "–" เฉพาะสูตรนั้น
+  async function loadOutOfRangeEach(route, todo, alive, fill, failWaiting) {
     let next = 0;
     async function worker() {
       while (next < todo.length && alive()) {
@@ -143,13 +181,13 @@
           // สิทธิ์ถูกถอน: ช่องที่ยังรออยู่เป็น "–" (ไม่ค้าง "…") แล้วหยุดทุก worker
           if (isDenied(error)) {
             next = todo.length;
-            if (alive()) document.querySelectorAll(".lab-mdr-oor-wait").forEach((wait) => { wait.outerHTML = views.outOfRangeCell({ failed: true }); });
+            if (alive()) failWaiting();
             return;
           }
           result = { failed: true };
         }
         if (!alive()) return;
-        document.querySelectorAll("[data-oor]").forEach((cell) => { if (cell.dataset.oor === item.formula) cell.innerHTML = views.outOfRangeCell(result); });
+        fill(item, result);
       }
     }
     await Promise.all(Array.from({ length: Math.min(OUT_OF_RANGE_PARALLEL, todo.length) }, worker));
