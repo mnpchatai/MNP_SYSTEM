@@ -140,6 +140,7 @@ test("filter bar: five presets + custom, arrows, a calendar button + empty popov
   assert.ok(html.includes('class="od-range-btn"') && html.includes('aria-haspopup="dialog"') && html.includes('aria-expanded="false"'), "the range label is a button that opens the calendar");
   assert.ok(html.includes('<div class="od-pop" id="od-pop" role="dialog"') && html.includes("hidden></div>"), "popover container starts hidden and empty (drawn by bindRangePicker)");
   assert.ok(html.includes(">มีนาคม 2569<"), "short label = month name");
+  assert.ok(html.includes('<p class="od-bucket-note muted small">กราฟแสดงรายวัน · เวลาตามเขตเวลาไทย</p>'), "the chart-unit note stays in the filter bar as before");
   assert.ok(html.includes("range=month&amp;at=2026-02-01"), "previous month link");
   const current = OD.filterBar({ range: OD.readRange(params(""), TODAY), today: TODAY, hrefOf });
   assert.ok(!current.includes("ช่วงปัจจุบัน"), "already current");
@@ -288,7 +289,7 @@ test("popoverHtml: day mode = month calendar with today marked, the selected day
   assert.match(html, /data-date="2026-12-04"[^>]*aria-disabled="true" aria-label="วัน[^"]*4 ธันวาคม 2569 \(เลือกไม่ได้\)"/, "tomorrow cannot be picked");
   assert.ok(html.includes('data-nav="-1"') && html.includes('data-nav="1"') && html.includes('data-nav="-12"') && html.includes('data-nav="12"'), "month and year arrows");
   assert.ok(html.includes('data-now="1">วันนี้</button>'));
-  assert.ok(html.includes("กราฟแสดงรายวัน"));
+  assert.ok(!html.includes("กราฟแสดง"), "the bucket note stays in the filter bar, not in the popover");
   assert.ok(html.includes('role="grid"') && html.includes('abbr="พฤหัสบดี"'));
   noBadNumber(html);
 });

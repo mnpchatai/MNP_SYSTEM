@@ -230,16 +230,17 @@
       : `<span class="od-step is-disabled" aria-hidden="true">${symbol}</span>`);
     const open = embedded ? '<div class="od-filter is-embedded" role="group" aria-label="เลือกช่วงเวลา">' : '<section class="card od-filter" aria-label="เลือกช่วงเวลา">';
     const close = embedded ? "</div>" : "</section>";
-    const bucketNote = `กราฟแสดง${BUCKET_NAMES[range.bucket]} · เวลาตามเขตเวลาไทย`;
     return `${open}
         <nav class="od-presets" aria-label="ช่วงเวลา">${presets}</nav>
+        <span class="od-break" aria-hidden="true"></span>
         <div class="od-stepper">
           ${arrow(prev, "◀", "ช่วงก่อนหน้า")}
-          <button type="button" class="od-range-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="od-pop" aria-label="${esc(rangeLabel(range))} · เปิดปฏิทินเพื่อเปลี่ยนช่วง" title="${esc(`${rangeLabel(range)} · ${bucketNote}`)}">${icon("calendar")}<strong class="od-range-label"">${esc(shortLabel(range))}</strong></button>
+          <button type="button" class="od-range-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="od-pop" aria-label="${esc(rangeLabel(range))} · เปิดปฏิทินเพื่อเปลี่ยนช่วง" title="${esc(rangeLabel(range))}">${icon("calendar")}<strong class="od-range-label"">${esc(shortLabel(range))}</strong></button>
           ${arrow(nextOpen ? next : null, "▶", "ช่วงถัดไป")}
           ${range.isCurrent || range.preset === "custom" ? "" : link(rangeQuery(makeRange(range.preset, today, today), today), "ช่วงปัจจุบัน", { className: "od-now" })}
           <div class="od-pop" id="od-pop" role="dialog" aria-label="เลือกช่วงเวลา" hidden></div>
         </div>
+        <p class="od-bucket-note muted small">กราฟแสดง${BUCKET_NAMES[range.bucket]} · เวลาตามเขตเวลาไทย</p>
         ${range.notice ? `<p class="form-message warning" role="status">${esc(range.notice)}</p>` : ""}
       ${close}`;
   }
@@ -296,7 +297,6 @@
     const nowText = NOW_LABELS[preset];
     const tail = (extra) => `<div class="od-pop-foot">${extra}</div><p class="od-pop-msg form-message error" role="alert"${message ? "" : " hidden"}>${esc(message)}</p>`;
     const nowButton = nowText ? `<button type="button" class="od-pop-text" data-now="1">${esc(nowText)}</button>` : "";
-    const note = `<span class="od-pop-note">กราฟแสดง${BUCKET_NAMES[range.bucket]}</span>`;
 
     if (preset === "month" || preset === "quarter") {
       const cells = (preset === "month" ? Array.from({ length: 12 }, (_, i) => i + 1) : [1, 4, 7, 10]).map((month) => {
@@ -309,7 +309,7 @@
       }).join("");
       return `<div class="od-pop-head">${navButton(-12, "‹", "ปีก่อน")}<strong aria-live="polite">ปี ${year + BE_OFFSET}</strong>${navButton(12, "›", "ปีถัดไป")}</div>
         <div class="od-pop-cells is-${preset}" role="group" aria-label="${preset === "month" ? "เลือกเดือน" : "เลือกไตรมาส"} ปี ${year + BE_OFFSET}" data-cols="${preset === "month" ? 3 : 2}">${cells}</div>
-        ${tail(`${note}${nowButton}`)}`;
+        ${tail(nowButton)}`;
     }
 
     if (preset === "year") {
@@ -320,7 +320,7 @@
       }).join("");
       return `<div class="od-pop-head">${navButton(-12, "‹", "หน้าก่อน (12 ปีก่อน)")}<strong aria-live="polite">ปี ${first + BE_OFFSET} – ${first + YEAR_PAGE - 1 + BE_OFFSET}</strong>${navButton(12, "›", "หน้าถัดไป (12 ปีถัดไป)")}</div>
         <div class="od-pop-cells is-year" role="group" aria-label="เลือกปี" data-cols="3">${cells}</div>
-        ${tail(`${note}${nowButton}`)}`;
+        ${tail(nowButton)}`;
     }
 
     // วัน / สัปดาห์ / กำหนดเอง: ปฏิทินเดือน
@@ -348,7 +348,7 @@
     }).join("");
     const grid = `<table class="od-pop-grid${weekMode ? " is-week" : ""}" role="grid" aria-label="${esc(p.monthTitle(view))}" data-cols="7"><thead><tr>${names.map(([short, full]) => `<th scope="col" abbr="${full}">${short}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>`;
     const head = `<div class="od-pop-head">${navButton(-12, "«", "ปีก่อน")}${navButton(-1, "‹", "เดือนก่อน")}<strong aria-live="polite">${esc(p.monthTitle(view))}</strong>${navButton(1, "›", "เดือนถัดไป")}${navButton(12, "»", "ปีถัดไป")}</div>`;
-    if (!custom) return `${head}${grid}${tail(`${note}${nowButton}`)}`;
+    if (!custom) return `${head}${grid}${tail(nowButton)}`;
     // กำหนดเอง: บอกสถานะการเลือก + ปุ่ม ยกเลิก / ใช้ช่วงนี้ (ใช้ได้เมื่อเลือกครบสองวัน)
     const status = !a ? "คลิกวันเริ่มต้น" : !b ? `เริ่ม ${formatDate(a)} · คลิกวันสิ้นสุด` : `${formatDate(lo)} – ${formatDate(hi)} (${lengthDays(lo, hi).toLocaleString("en-US")} วัน)`;
     const done = Boolean(a && b);
@@ -806,7 +806,7 @@
     const small = subs.length
       ? `<ul class="od-subs">${subs.map((item) => `<li class="od-sub"><span class="od-sub-icon is-${esc(item.tone || "sky")}">${icon(item.icon)}</span><span class="od-sub-text"><strong class="od-sub-value">${esc(item.value)}</strong><span class="od-sub-label">${esc(item.label)}</span></span></li>`).join("")}</ul>`
       : "";
-    return `<section class="card od-panel od-hero" aria-label="${esc(title)}"><header class="od-hero-head"><h2>${esc(title)}</h2>${hint ? `<p class="od-hero-hint">${esc(hint)}</p>` : ""}</header>${filter}<div class="od-hero-body"><div class="od-figures">${big}</div><div class="od-hero-chart">${chart}</div></div>${small}</section>`;
+    return `<section class="card od-panel od-hero" aria-label="${esc(title)}"><header class="od-hero-head"><h2>${esc(title)}</h2>${hint ? `<p class="muted small">${esc(hint)}</p>` : ""}</header>${filter}<div class="od-hero-body"><div class="od-figures">${big}</div><div class="od-hero-chart">${chart}</div></div>${small}</section>`;
   }
 
   // รายการไทม์ไลน์: วงกลมสีเรียงลงมา (เส้นเชื่อม) + ชื่อ + ตัวเลข + แถบสัดส่วน · rows = [{ label, sub?, value, text, href?, icon? }] · ไม่ใส่ icon = เลขลำดับ

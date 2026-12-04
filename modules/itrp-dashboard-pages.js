@@ -105,8 +105,7 @@
       : "";
     const fromRequests = num(repairs.from_requests);
     return OD.heroCard({
-      hint: "ต้นทุนนับตามวันที่ส่งงาน (ใบ) หรือวันที่ซ่อมเสร็จ (ประวัติ)",
-
+      hint: `${OD.rangeLabel(range)} · ต้นทุนนับตามวันที่ส่งงาน (ใบ) หรือวันที่ซ่อมเสร็จ (ประวัติ)`,
       filter,
       figures: [
         { label: "ต้นทุนรวม", value: OD.formatBaht(cost.total), note: cost.avg_per_repair === null || cost.avg_per_repair === undefined ? "" : `เฉลี่ย ${OD.formatBaht(cost.avg_per_repair)} ต่อครั้ง` },

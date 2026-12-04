@@ -39,7 +39,7 @@
       })
       : OD.emptyNote();
     return OD.heroCard({
-      hint: "\"ใบเข้า\" นับตามวันที่แจ้ง · \"จบงาน\" นับตามวันที่ผู้แจ้งยืนยันรับ",
+      hint: `${OD.rangeLabel(range)} · "ใบเข้า" นับตามวันที่แจ้ง · "จบงาน" นับตามวันที่ผู้แจ้งยืนยันรับ`,
       filter,
       figures: [
         { label: "ใบเข้า", value: OD.formatCount(totals.created), note: "ใบที่สร้างในช่วงนี้" },

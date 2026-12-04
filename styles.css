@@ -5199,6 +5199,7 @@ a.od-step:hover { border-color: var(--m500); }
 :root[data-theme="dark"] .od-range-btn .od-icon { color: var(--m400); }
 .od-range-label { font-size: var(--text-ui); font-weight: 700; white-space: nowrap; }
 .od-now { margin-left: 4px; font-size: var(--text-meta); font-weight: 600; }
+.od-bucket-note { margin: 0; }
 .od-filter > .form-message { flex: 1 1 100%; margin: 0; }
 .od-chip:focus-visible, .od-step:focus-visible, .od-range-btn:focus-visible, .od-pop button:focus-visible { outline: 2px solid var(--m500); outline-offset: 1px; }
 
@@ -5234,6 +5235,8 @@ a.od-step:hover { border-color: var(--m500); }
 .od-pop-cells.is-quarter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .od-pop-cells .od-pop-cell { min-height: 48px; font-size: var(--text-ui); font-weight: 600; }
 .od-pop-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--soft-line); }
+/* ปุ่ม "วันนี้/เดือนนี้…" ชิดขวาของท้าย popover */
+.od-pop-text[data-now] { margin-left: auto; }
 .od-pop-note { color: var(--muted); font-size: var(--text-caption); }
 .od-pop-actions { display: inline-flex; gap: 4px; margin-left: auto; }
 .od-pop-text { min-height: 36px; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: var(--m700); font: inherit; font-size: var(--text-meta); font-weight: 600; cursor: pointer; }
@@ -5246,6 +5249,8 @@ a.od-step:hover { border-color: var(--m500); }
 .od-pop-msg[hidden] { display: none; }
 @container (max-width: 599px) {
   .od-hero .od-filter.is-embedded { flex-direction: column; align-items: stretch; }
+  .od-hero .od-bucket-note { margin: 0; }
+  .od-hero .od-break { display: none; }
   .od-hero .od-presets { display: flex; overflow-x: auto; scrollbar-width: none; }
   .od-hero .od-chip { flex: 1 0 auto; justify-content: center; padding: 0 9px; font-size: var(--text-meta); }
   .od-hero .od-stepper { display: flex; }
@@ -5324,9 +5329,13 @@ a.od-step:hover { border-color: var(--m500); }
 .od-panel > .muted.small { margin: 2px 0 0; }
 
 /* การ์ดภาพรวม */
-.od-hero-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-bottom: 10px; }
-.od-hero-hint { margin: 0; color: var(--quiet); font-size: var(--text-caption); }
-.od-hero .od-filter.is-embedded { margin: 0 0 16px; }
+.od-hero-head { margin-bottom: 8px; }
+.od-hero-head p { margin: 2px 0 0; }
+/* ตัวกรองในการ์ดภาพรวม: ตำแหน่ง/ระยะห่าง/เส้นล่างเหมือนเดิม (เปลี่ยนแค่หน้าตาปุ่ม) */
+.od-hero .od-filter.is-embedded { justify-content: flex-start; gap: 10px 16px; margin: 0 0 16px; padding: 0 0 12px; border-bottom: 1px solid var(--soft-line); }
+.od-break { display: none; }
+.od-hero .od-break { display: block; flex: 1 1 100%; height: 0; }  /* ขึ้นแถวใหม่: แถวปุ่มโหมด / แถวช่วงเวลา+หมายเหตุกราฟ เหมือนเดิม */
+.od-hero .od-bucket-note { flex: none; margin: 0 0 0 auto; }
 .od-hero-body { display: grid; grid-template-columns: minmax(150px, 215px) minmax(0, 1fr); gap: 20px; align-items: center; }
 .od-figures { display: grid; gap: 20px; min-width: 0; }
 .od-figure { display: grid; gap: 2px; min-width: 0; }
