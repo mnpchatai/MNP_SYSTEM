@@ -5215,21 +5215,81 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
   --od-c2: #5eead4;
   --od-c3: #9ca3af;
 }
-.od-filter { display: grid; gap: 12px; margin-bottom: 16px; }
-.od-presets { display: flex; flex-wrap: wrap; gap: 8px; }
-.od-chip { display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--ink); font-size: var(--text-ui); font-weight: 600; text-decoration: none; }
-.od-chip:hover { border-color: var(--m500); }
-.od-chip.is-active { background: var(--m600); border-color: var(--m600); color: #fff; }
-:root[data-theme="dark"] .od-chip.is-active { background: var(--m500); border-color: var(--m500); color: #0a1322; }
-.od-stepper { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.od-step { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; min-height: 40px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); text-decoration: none; }
+/* ---------- แถบเลือกช่วงเวลาแบบกระชับ (itwo 1.21 / itrp 2.14 · เจ้าของสั่ง 2026-12-04) ----------
+   แถวเดียว (ห่อบรรทัดได้): [วัน|สัปดาห์|เดือน|ไตรมาส|ปี|กำหนดเอง] + ◀ [📅 ป้ายช่วง] ▶ · กดป้ายช่วง = ปฏิทิน (.od-pop) ตามโหมด · ทุกกฎขึ้นต้นด้วย .od-* (มีเฉพาะแท็บแดชบอร์ดของสองโมดูลนี้) */
+.od-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 16px; }
+.od-presets { display: inline-flex; gap: 2px; padding: 3px; background: var(--shell); border: 1px solid var(--soft-line); border-radius: 999px; }
+.od-chip { display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-size: var(--text-ui); font-weight: 600; text-decoration: none; white-space: nowrap; }
+.od-chip:hover { background: color-mix(in srgb, var(--m500) 12%, transparent); color: var(--ink); }
+.od-chip.is-active { background: var(--m600); color: #fff; box-shadow: 0 4px 10px -4px color-mix(in srgb, var(--m800) 70%, transparent); }
+:root[data-theme="dark"] .od-chip.is-active { background: var(--m500); color: #0a1322; }
+.od-stepper { position: relative; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.od-step { display: inline-flex; align-items: center; justify-content: center; width: 32px; min-height: 32px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); font-size: 11px; text-decoration: none; }
+a.od-step:hover { border-color: var(--m500); }
 .od-step.is-disabled { opacity: .4; }
-.od-range-label { font-size: var(--text-title); }
-.od-now { margin-left: auto; font-size: var(--text-ui); font-weight: 600; }
+.od-range-btn { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); font: inherit; cursor: pointer; }
+.od-range-btn:hover, .od-range-btn[aria-expanded="true"] { border-color: var(--m500); }
+.od-range-btn .od-icon { width: 16px; height: 16px; color: var(--m600); }
+:root[data-theme="dark"] .od-range-btn .od-icon { color: var(--m400); }
+.od-range-label { font-size: var(--text-ui); font-weight: 700; white-space: nowrap; }
+.od-now { margin-left: 4px; font-size: var(--text-meta); font-weight: 600; }
 .od-bucket-note { margin: 0; }
-.od-custom { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
-.od-custom .field { margin: 0; }
-.od-custom-message { flex-basis: 100%; margin: 0; }
+.od-filter > .form-message { flex: 1 1 100%; margin: 0; }
+.od-chip:focus-visible, .od-step:focus-visible, .od-range-btn:focus-visible, .od-pop button:focus-visible { outline: 2px solid var(--m500); outline-offset: 1px; }
+
+/* ปฏิทินเลือกช่วง (popover) */
+.od-pop { position: absolute; z-index: 30; top: calc(100% + 8px); left: 0; width: min(336px, calc(100vw - 24px)); padding: 10px; background: var(--paper); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); text-align: left; }
+.od-pop[hidden] { display: none; }
+.od-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 2px; margin-bottom: 6px; }
+.od-pop-head strong { flex: 1; text-align: center; font-size: var(--text-ui); }
+.od-pop-nav { display: inline-grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 10px; background: transparent; color: var(--ink); font: inherit; font-size: 18px; line-height: 1; cursor: pointer; }
+.od-pop-nav:hover { background: var(--shell); }
+.od-pop-grid { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.od-pop-grid th { padding: 3px 0; border: 0; text-align: center; white-space: normal; color: var(--muted); font-size: var(--text-caption); font-weight: 700; }
+.od-pop-grid td { padding: 1px 0; border: 0; text-align: center; }
+.od-pop-cell { display: grid; place-items: center; align-content: center; width: 100%; min-height: 40px; border: 0; border-radius: 10px; background: none; color: var(--ink); font: inherit; font-size: var(--text-meta); cursor: pointer; }
+.od-pop-grid .od-pop-cell { aspect-ratio: 1; min-height: 0; }
+.od-pop-cell small { display: block; font-size: var(--text-caption); opacity: .75; }
+.od-pop-cell:hover { background: var(--shell); }
+.od-pop-cell.is-outside { color: var(--quiet); }
+.od-pop-cell.is-today { box-shadow: inset 0 0 0 1.5px var(--m500); }
+.od-pop-cell.is-in-range { background: color-mix(in srgb, var(--m500) 16%, transparent); border-radius: 0; }
+.od-pop-cell.is-range-start { border-radius: 10px 0 0 10px; }
+.od-pop-cell.is-range-end { border-radius: 0 10px 10px 0; }
+.od-pop-cell[aria-pressed="true"] { background: var(--m600); color: #fff; }
+:root[data-theme="dark"] .od-pop-cell[aria-pressed="true"] { background: var(--m500); color: #0a1322; }
+.od-pop-cell[aria-disabled="true"] { background: none; color: var(--quiet); text-decoration: line-through; cursor: not-allowed; opacity: .6; }
+/* โหมดสัปดาห์: ทั้งแถวเป็นแถบเดียว · ชี้แถวไหนก็ไฮไลต์ทั้งแถว */
+.od-pop-grid.is-week .od-pop-cell { border-radius: 0; }
+.od-pop-grid.is-week td:first-child .od-pop-cell { border-radius: 10px 0 0 10px; }
+.od-pop-grid.is-week td:last-child .od-pop-cell { border-radius: 0 10px 10px 0; }
+.od-pop-grid.is-week tbody tr:hover .od-pop-cell:not([aria-pressed="true"]):not([aria-disabled="true"]) { background: var(--shell); }
+.od-pop-cells { display: grid; gap: 6px; }
+.od-pop-cells.is-month, .od-pop-cells.is-year { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.od-pop-cells.is-quarter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.od-pop-cells .od-pop-cell { min-height: 48px; font-size: var(--text-ui); font-weight: 600; }
+.od-pop-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--soft-line); }
+/* ปุ่ม "วันนี้/เดือนนี้…" ชิดขวาของท้าย popover */
+.od-pop-text[data-now] { margin-left: auto; }
+.od-pop-note { color: var(--muted); font-size: var(--text-caption); }
+.od-pop-actions { display: inline-flex; gap: 4px; margin-left: auto; }
+.od-pop-text { min-height: 36px; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: var(--m700); font: inherit; font-size: var(--text-meta); font-weight: 600; cursor: pointer; }
+.od-pop-text:hover { background: var(--shell); }
+:root[data-theme="dark"] .od-pop-text { color: var(--m300); }
+.od-pop-apply { min-height: 36px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--m600); color: #fff; font: inherit; font-size: var(--text-meta); font-weight: 700; cursor: pointer; }
+:root[data-theme="dark"] .od-pop-apply { background: var(--m500); color: #0a1322; }
+.od-pop-apply:disabled { opacity: .45; cursor: not-allowed; }
+.od-pop-msg { margin: 6px 0 0; }
+.od-pop-msg[hidden] { display: none; }
+@container (max-width: 599px) {
+  .od-hero .od-filter.is-embedded { flex-direction: column; align-items: stretch; }
+  .od-hero .od-bucket-note { margin: 0; }
+  .od-hero .od-break { display: none; }
+  .od-hero .od-presets { display: flex; overflow-x: auto; scrollbar-width: none; }
+  .od-hero .od-chip { flex: 1 0 auto; justify-content: center; padding: 0 9px; font-size: var(--text-meta); }
+  .od-hero .od-stepper { display: flex; }
+  .od-hero .od-range-btn { flex: 1 1 120px; justify-content: center; }
+}
 .od-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0 0 16px; padding: 0; list-style: none; }
 .od-stat { display: grid; gap: 4px; align-content: start; min-width: 0; padding: 14px 16px; background: var(--paper); border: 1px solid var(--card-border); border-left: 4px solid var(--m500); border-radius: var(--radius-md); }
 .od-stat.is-good { border-left-color: #16a34a; }
@@ -5284,8 +5344,6 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 @media (max-width: 720px) {
   .od-grid-2 { grid-template-columns: minmax(0, 1fr); }
   .od-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .od-now { margin-left: 0; }
-  .od-range-label { flex: 1 1 100%; order: -1; }
 }
 @media print { .od-filter { display: none; } }
 /* ---------- แดชบอร์ดระบบสำนักงาน: การ์ดมีสีสัน (itwo 1.19 / itrp 2.13 · เจ้าของสั่ง 2026-12-03) ----------
@@ -5307,19 +5365,11 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 /* การ์ดภาพรวม */
 .od-hero-head { margin-bottom: 8px; }
 .od-hero-head p { margin: 2px 0 0; }
-.od-hero .od-filter.is-embedded { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px; margin: 0 0 16px; border-bottom: 1px solid var(--soft-line); }
-.od-hero .od-presets { gap: 2px; }
-.od-hero .od-chip { min-height: 46px; padding: 0 14px; border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: transparent; color: var(--muted); font-weight: 600; }
-.od-hero .od-chip:hover { border-bottom-color: var(--line); color: var(--ink); }
-.od-hero .od-chip.is-active { border-bottom-color: var(--m600); background: transparent; color: var(--m700); }
-:root[data-theme="dark"] .od-hero .od-chip.is-active { border-bottom-color: var(--m400); background: transparent; color: var(--m300); }
-.od-hero .od-stepper { gap: 6px; }
-.od-hero .od-step { min-width: 36px; min-height: 36px; border-radius: 50%; font-size: 12px; }
-.od-hero .od-range-label { font-size: var(--text-ui); }
-.od-hero .od-presets { flex: 1 1 100%; }
-.od-hero .od-stepper { flex: none; margin-left: 0; padding: 10px 0 12px; }
-.od-hero .od-bucket-note { flex: none; margin: 0 0 0 auto; padding: 10px 0 12px; }
-.od-hero .od-custom, .od-hero .od-filter > .form-message { flex: 1 1 100%; margin: 0; padding: 0 0 12px; }
+/* ตัวกรองในการ์ดภาพรวม: ตำแหน่ง/ระยะห่าง/เส้นล่างเหมือนเดิม (เปลี่ยนแค่หน้าตาปุ่ม) */
+.od-hero .od-filter.is-embedded { justify-content: flex-start; gap: 10px 16px; margin: 0 0 16px; padding: 0 0 12px; border-bottom: 1px solid var(--soft-line); }
+.od-break { display: none; }
+.od-hero .od-break { display: block; flex: 1 1 100%; height: 0; }  /* ขึ้นแถวใหม่: แถวปุ่มโหมด / แถวช่วงเวลา+หมายเหตุกราฟ เหมือนเดิม */
+.od-hero .od-bucket-note { flex: none; margin: 0 0 0 auto; }
 .od-hero-body { display: grid; grid-template-columns: minmax(150px, 215px) minmax(0, 1fr); gap: 20px; align-items: center; }
 .od-figures { display: grid; gap: 20px; min-width: 0; }
 .od-figure { display: grid; gap: 2px; min-width: 0; }
@@ -5481,11 +5531,6 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
   .od-subs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .od-gcards { grid-template-columns: minmax(0, 1fr); }
   .od-gcard { min-height: 116px; }
-  .od-hero .od-filter.is-embedded { flex-direction: column; align-items: stretch; }
-  .od-hero .od-presets { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .od-hero .od-chip { flex: none; padding: 0 7px; font-size: 15px; }
-  .od-hero .od-stepper { margin-left: 0; padding: 8px 0; }
-  .od-hero .od-range-label { order: 0; flex: 1 1 auto; text-align: center; }
   .od-donut-panel .od-donut { grid-template-columns: minmax(0, 1fr); justify-items: center; }
   .od-donut-panel .od-pcts { grid-template-columns: repeat(3, minmax(0, 1fr)); text-align: center; }
   .od-donut-panel .od-pcts li { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 3px; }

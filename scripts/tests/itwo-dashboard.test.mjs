@@ -236,7 +236,7 @@ test("a dashboard viewer lands on the dashboard, with the range from the URL sen
   assert.deepEqual(w.last("app_itwo_dashboard").args, { p_from: "2026-04-01", p_to: "2026-06-30", p_bucket: "week" });
   await w.open("view=dashboard&range=custom&from=2025-01-01&to=2026-03-01");
   assert.deepEqual(w.last("app_itwo_dashboard").args, { p_from: "2025-01-01", p_to: "2026-03-01", p_bucket: "month" });
-  assert.ok(w.html.includes('id="od-custom-form"'));
+  assert.ok(!w.html.includes("od-custom-form") && w.html.includes("01/01/2568 – 01/03/2569"), "the custom range shows on the calendar button");
   await w.open("view=dashboard&range=custom&from=2026-05-01&to=2026-04-01");
   assert.ok(visibleText(w.html).includes("ช่วงวันที่ในลิงก์ไม่ถูกต้อง"), "a bad custom range falls back to the current month with a notice");
   assert.equal(w.last("app_itwo_dashboard").args.p_bucket, "day");

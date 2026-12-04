@@ -197,7 +197,7 @@
     bindPurge();
     if (view === "settings") bindSettings(role, main[1]);
     if (view === "dashboard") {
-      OD.bindCustomForm(document, { hrefOf: dashboardHref, go: navigate });
+      OD.bindRangePicker(document, { range, today: window.MNP_DATE_PICKER.todayIso(), hrefOf: dashboardHref, go: navigate });
       OD.bindCharts(document); // ชี้/แตะจุดบนกราฟแล้วขึ้นค่า
       document.querySelector("#itwo-retry")?.addEventListener("click", () => renderRoute());
     }
