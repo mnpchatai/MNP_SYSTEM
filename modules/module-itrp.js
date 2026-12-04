@@ -237,7 +237,7 @@
   function bindDashboard({ range, deviceCode, version }) {
     const stillHere = () => version === pageVersion && location.hash === pageHash;
     const withDevice = (query, code) => dashboardHref(code ? { ...query, device: code } : query);
-    OD.bindCustomForm(document, { hrefOf: (query) => withDevice(query, deviceCode), go: navigate });
+    OD.bindRangePicker(document, { range, today: window.MNP_DATE_PICKER.todayIso(), hrefOf: (query) => withDevice(query, deviceCode), go: navigate });
     OD.bindCharts(document); // ชี้/แตะจุดบนกราฟแล้วขึ้นค่า
     document.querySelector("#itrp-retry")?.addEventListener("click", () => renderRoute());
     const form = document.querySelector("#od-device-form");

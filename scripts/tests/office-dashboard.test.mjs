@@ -129,7 +129,7 @@ test("numbers: counts, baht with two decimals, percentages", () => {
 
 /* ---------- แถบตัวกรอง ---------- */
 const hrefOf = (query) => `#/x?${new URLSearchParams(query).toString()}`;
-test("filter bar: five presets + custom, arrows, 'current period' link, and the custom form only in custom mode", () => {
+test("filter bar: five presets + custom, arrows, a calendar button + empty popover, 'current period' link, and no separate date form any more", () => {
   const month = OD.readRange(params("range=month&at=2026-03-05"), TODAY);
   const html = OD.filterBar({ range: month, today: TODAY, hrefOf });
   for (const label of ["วัน", "สัปดาห์", "เดือน", "ไตรมาส", "ปี", "กำหนดเอง"]) assert.ok(html.includes(`>${label}</a>`), label);
@@ -137,13 +137,15 @@ test("filter bar: five presets + custom, arrows, 'current period' link, and the 
   assert.ok(html.includes("◀") && html.includes("▶"));
   assert.ok(html.includes("ช่วงปัจจุบัน"), "an old period offers a way back");
   assert.ok(!html.includes("od-custom-form"));
+  assert.ok(html.includes('class="od-range-btn"') && html.includes('aria-haspopup="dialog"') && html.includes('aria-expanded="false"'), "the range label is a button that opens the calendar");
+  assert.ok(html.includes('<div class="od-pop" id="od-pop" role="dialog"') && html.includes("hidden></div>"), "popover container starts hidden and empty (drawn by bindRangePicker)");
+  assert.ok(html.includes(">มีนาคม 2569<"), "short label = month name");
   assert.ok(html.includes("range=month&amp;at=2026-02-01"), "previous month link");
   const current = OD.filterBar({ range: OD.readRange(params(""), TODAY), today: TODAY, hrefOf });
   assert.ok(!current.includes("ช่วงปัจจุบัน"), "already current");
   assert.ok(current.includes('class="od-step is-disabled"'), "cannot step into the future");
   const custom = OD.filterBar({ range: OD.readRange(params("range=custom&from=2026-01-01&to=2026-02-01"), TODAY), today: TODAY, hrefOf });
-  assert.ok(custom.includes('id="od-custom-form"'));
-  assert.ok(custom.includes('value="2026-01-01"'));
+  assert.ok(!custom.includes("od-custom-form") && custom.includes("01/01/2569 – 01/02/2569"), "custom range is shown as dd/mm/yyyy – dd/mm/yyyy on the calendar button");
   const bad = OD.filterBar({ range: OD.readRange(params("range=custom&from=2026-05-01&to=2026-04-01"), TODAY), today: TODAY, hrefOf });
   assert.ok(bad.includes(OD.INVALID_RANGE_NOTICE));
 });
@@ -199,31 +201,275 @@ test("stat cards and tables escape user text and skip empty tables", () => {
   assert.ok(OD.dataTable({ summary: "s", columns: [{ label: "a" }, { label: "b", align: "right" }], rows: [["x", "1"]] }).includes('<th scope="row">x</th><td class="od-num">1</td>'));
 });
 
-/* ---------- ฟอร์มกำหนดเอง ---------- */
-test("bindCustomForm validates the two dates, shows the database-style message, and only navigates when valid", () => {
-  const listeners = {};
-  const inputs = { from: { value: "" }, to: { value: "" } };
-  const message = { textContent: "", hidden: true };
-  const form = {
-    addEventListener(type, handler) { listeners[type] = handler; },
-    querySelectorAll: () => [], // ตัวเลือกวันที่ไทยจริง (MNP_DATE_PICKER.enhance) ต้องใช้ DOM · ที่นี่ตรวจเฉพาะการตรวจช่วงและการไปหน้า
-    querySelector: (selector) => (selector === "#od-custom-message" ? message : inputs[/name="(\w+)"/.exec(selector)?.[1]] ?? null),
+/* ---------- ปฏิทินเลือกช่วงเวลา (popover) ---------- */
+test("shortLabel: the calendar-button label drops the mode name (already in the tab) and uses dd/mm/yyyy (Buddhist era)", () => {
+  assert.equal(OD.shortLabel(OD.makeRange("day", TODAY, TODAY)), "03/12/2569");
+  assert.equal(OD.shortLabel(OD.makeRange("week", TODAY, TODAY)), "30/11 – 06/12/2569");
+  assert.equal(OD.shortLabel(OD.makeRange("week", "2026-12-30", TODAY)), "28/12/2569 – 03/01/2570", "a week crossing the new year shows both years");
+  assert.equal(OD.shortLabel(OD.makeRange("month", TODAY, TODAY)), "ธันวาคม 2569");
+  assert.equal(OD.shortLabel(OD.makeRange("quarter", TODAY, TODAY)), "ไตรมาส 4 ปี 2569");
+  assert.equal(OD.shortLabel(OD.makeRange("year", TODAY, TODAY)), "ปี 2569");
+  assert.equal(OD.shortLabel(OD.readRange(params("range=custom&from=2026-01-15&to=2026-03-20"), TODAY)), "15/01/2569 – 20/03/2569");
+});
+
+test("pickRange: a clicked day gives the whole week (Mon-Sun) / month / quarter / year, the same range the tab links produce; future periods are refused", () => {
+  const same = (preset, iso) => {
+    const picked = OD.pickRange(preset, iso, TODAY);
+    const viaTab = OD.makeRange(preset, iso, TODAY);
+    assert.deepEqual(picked, viaTab, `${preset} ${iso}`);
+    return picked;
   };
+  assert.deepEqual([same("day", "2026-12-01").from, same("day", "2026-12-01").to], ["2026-12-01", "2026-12-01"]);
+  assert.deepEqual([same("week", "2026-11-26").from, same("week", "2026-11-26").to], ["2026-11-23", "2026-11-29"], "Thursday click -> Monday..Sunday");
+  assert.deepEqual([same("week", "2026-11-29").from, same("week", "2026-11-29").to], ["2026-11-23", "2026-11-29"], "Sunday click belongs to the week that started Monday");
+  assert.deepEqual([same("week", "2026-12-06").from, same("week", "2026-12-06").to], ["2026-11-30", "2026-12-06"], "the current week can be picked on its days after today");
+  assert.deepEqual([same("month", "2026-02-01").from, same("month", "2026-02-01").to], ["2026-02-01", "2026-02-28"]);
+  assert.deepEqual([same("quarter", "2026-07-01").from, same("quarter", "2026-07-01").to], ["2026-07-01", "2026-09-30"]);
+  assert.deepEqual([same("year", "2025-01-01").from, same("year", "2025-01-01").to], ["2025-01-01", "2025-12-31"]);
+  assert.equal(OD.pickRange("day", "2026-12-04", TODAY), null, "tomorrow");
+  assert.equal(OD.pickRange("week", "2026-12-07", TODAY), null, "next week has not started");
+  assert.equal(OD.pickRange("month", "2027-01-01", TODAY), null);
+  assert.equal(OD.pickRange("quarter", "2027-01-01", TODAY), null);
+  assert.equal(OD.pickRange("year", "2027-01-01", TODAY), null);
+  assert.equal(OD.pickRange("year", "1989-01-01", TODAY), null, "before 1990 is outside what the database accepts");
+  assert.equal(OD.pickRange("custom", "2026-01-01", TODAY), null, "custom is picked as a pair (pickCustom)");
+  assert.equal(OD.pickRange("nonsense", "2026-01-01", TODAY), null);
+  assert.equal(OD.isSelectable("custom", "2026-12-31", TODAY), true, "a custom range may end in the future, as the old form allowed");
+  assert.equal(OD.isSelectable("custom", "2100-01-02", TODAY), false, "but not past what the database accepts");
+  assert.equal(OD.isSelectable("week", "2100-01-01", TODAY), false, "the week of 1 Jan 2100 (Mon 28 Dec – Sun 3 Jan) ends after what the database accepts");
+});
+
+test("pickCustom: either click order works, the database rules and messages apply, and the bucket follows the length", () => {
+  const forward = OD.pickCustom("2026-01-15", "2026-03-20", TODAY);
+  const backward = OD.pickCustom("2026-03-20", "2026-01-15", TODAY);
+  assert.deepEqual(forward, backward, "clicking the end first gives the same range");
+  assert.deepEqual({ preset: forward.range.preset, from: forward.range.from, to: forward.range.to, bucket: forward.range.bucket }, { preset: "custom", from: "2026-01-15", to: "2026-03-20", bucket: "week" });
+  assert.deepEqual(OD.rpcArgs(OD.pickCustom("2026-12-01", "2026-12-03", TODAY).range), { p_from: "2026-12-01", p_to: "2026-12-03", p_bucket: "day" });
+  assert.equal(OD.pickCustom("2026-05-05", "2026-05-05", TODAY).range.from, "2026-05-05", "one day is a valid range");
+  assert.equal(OD.pickCustom("2026-01-01", "", TODAY).error, "กรุณาเลือกวันที่เริ่มและวันที่สิ้นสุด");
+  assert.equal(OD.pickCustom("", "", TODAY).error, "กรุณาเลือกวันที่เริ่มและวันที่สิ้นสุด");
+  assert.equal(OD.pickCustom("2010-12-31", "2026-01-01", TODAY).error, "ช่วงวันที่ยาวเกินไป (ดูได้ไม่เกิน 15 ปีต่อครั้ง)");
+  assert.equal(OD.pickCustom("2026-03-01", "2026-12-31", TODAY).range.isCurrent, true, "contains today");
+});
+
+test("dayGrid: 6 weeks covering the month, Sunday-first for day/custom and Monday-first for the week mode (one row = one database week)", () => {
+  const sunday = OD.dayGrid("2026-12-15", 0);
+  assert.equal(sunday.length, 6);
+  assert.ok(sunday.every((week) => week.length === 7));
+  assert.equal(sunday[0][0].iso, "2026-11-29", "1 Dec 2026 is a Tuesday: the grid starts the Sunday before");
+  assert.equal(sunday[0][2].iso, "2026-12-01");
+  assert.equal(sunday[0][0].inMonth, false);
+  assert.equal(sunday[0][2].inMonth, true);
+  assert.equal(sunday[5][6].iso, "2027-01-09");
+  const monday = OD.dayGrid("2026-12-15", 1);
+  assert.equal(monday[0][0].iso, "2026-11-30");
+  assert.equal(monday[0][1].iso, "2026-12-01");
+  for (const week of monday) {
+    assert.deepEqual([OD.periodOf("week", week[0].iso).from, OD.periodOf("week", week[6].iso).to], [week[0].iso, week[6].iso], "every row is exactly one Mon-Sun week");
+  }
+  assert.equal(OD.dayGrid("2026-02-10", 0)[0][0].iso, "2026-02-01", "a month starting on a Sunday has no leading days in the Sunday-first grid");
+});
+
+test("yearWindow: the year table opens with the chosen year in the third row (8 earlier years visible), never before 1990", () => {
+  assert.equal(OD.yearWindow(2026), 2018);
+  assert.equal(OD.yearWindow(1995), 1990);
+  assert.equal(OD.yearWindow(1990), 1990);
+  assert.equal(OD.yearWindow(1900), 1990);
+});
+
+test("popoverHtml: day mode = month calendar with today marked, the selected day pressed, future days disabled, and Buddhist-era titles", () => {
+  const range = OD.makeRange("day", "2026-12-01", TODAY);
+  const html = OD.popoverHtml({ preset: "day", today: TODAY, range, view: "2026-12-01", focus: "2026-12-01" });
+  assert.ok(html.includes(">ธันวาคม 2569<"), "month title in Thai with Buddhist year");
+  assert.equal((html.match(/data-date="/g) ?? []).length, 42);
+  assert.match(html, /data-date="2026-12-01" tabindex="0" aria-pressed="true"/);
+  assert.match(html, /data-date="2026-12-02" tabindex="-1" aria-pressed="false"/);
+  assert.match(html, /is-today" data-date="2026-12-03"/);
+  assert.match(html, /data-date="2026-12-04"[^>]*aria-disabled="true" aria-label="วัน[^"]*4 ธันวาคม 2569 \(เลือกไม่ได้\)"/, "tomorrow cannot be picked");
+  assert.ok(html.includes('data-nav="-1"') && html.includes('data-nav="1"') && html.includes('data-nav="-12"') && html.includes('data-nav="12"'), "month and year arrows");
+  assert.ok(html.includes('data-now="1">วันนี้</button>'));
+  assert.ok(html.includes("กราฟแสดงรายวัน"));
+  assert.ok(html.includes('role="grid"') && html.includes('abbr="พฤหัสบดี"'));
+  noBadNumber(html);
+});
+
+test("popoverHtml: week mode highlights the whole selected row (Monday first) and labels each day with its week", () => {
+  const range = OD.makeRange("week", TODAY, TODAY);
+  const html = OD.popoverHtml({ preset: "week", today: TODAY, range, view: "2026-12-01", focus: "2026-11-30" });
+  assert.equal((html.match(/class="is-selected-week"/g) ?? []).length, 1);
+  assert.match(html, /<tr class="is-selected-week"><td><button[^>]*data-date="2026-11-30"/, "the highlighted row starts on Monday 30 Nov");
+  assert.equal((html.match(/aria-pressed="true"/g) ?? []).length, 7, "all seven days of the week are marked");
+  assert.ok(html.indexOf('abbr="จันทร์"') < html.indexOf('abbr="อาทิตย์"'), "Monday-first header");
+  assert.ok(html.includes("สัปดาห์ 30/11/2569 – 06/12/2569"));
+  assert.ok(html.includes('data-now="1">สัปดาห์นี้</button>'));
+  assert.match(html, /data-date="2026-12-07"[^>]*aria-disabled="true"/, "next week is refused");
+  assert.doesNotMatch(html, /data-date="2026-12-05"[^>]*aria-disabled/, "the rest of the current week can still be picked");
+});
+
+test("popoverHtml: month / quarter / year panes show the right cells, mark the selected one, and disable what has not started", () => {
+  const month = OD.popoverHtml({ preset: "month", today: TODAY, range: OD.makeRange("month", TODAY, TODAY), view: "2026-01-01", focus: "2026-12-01" });
+  assert.ok(month.includes(">ปี 2569<") && month.includes('data-cols="3"'));
+  assert.equal((month.match(/data-date="/g) ?? []).length, 12);
+  assert.match(month, /data-date="2026-12-01" tabindex="0" aria-pressed="true"[^>]*aria-label="ธันวาคม 2569"/);
+  assert.match(month, /data-date="2026-01-01" tabindex="-1" aria-pressed="false" aria-label="มกราคม 2569"/);
+  const nextYear = OD.popoverHtml({ preset: "month", today: TODAY, range: OD.makeRange("month", TODAY, TODAY), view: "2027-01-01", focus: "2027-01-01" });
+  assert.equal((nextYear.match(/aria-disabled="true"/g) ?? []).length, 12, "every month of next year is in the future");
+  const quarter = OD.popoverHtml({ preset: "quarter", today: TODAY, range: OD.makeRange("quarter", TODAY, TODAY), view: "2026-12-01", focus: "2026-10-01" });
+  assert.equal((quarter.match(/data-date="/g) ?? []).length, 4);
+  assert.ok(quarter.includes("ไตรมาส 1") && quarter.includes("ม.ค.–มี.ค.") && quarter.includes("ต.ค.–ธ.ค."));
+  assert.match(quarter, /data-date="2026-10-01" tabindex="0" aria-pressed="true"/);
+  const year = OD.popoverHtml({ preset: "year", today: TODAY, range: OD.makeRange("year", TODAY, TODAY), view: "2018-01-01", focus: "2026-01-01" });
+  assert.ok(year.includes(">ปี 2561 – 2572<"), "2018-2029 shown in Buddhist years");
+  assert.equal((year.match(/data-date="/g) ?? []).length, 12);
+  assert.match(year, /data-date="2026-01-01" tabindex="0" aria-pressed="true"/);
+  assert.match(year, /data-date="2027-01-01"[^>]*aria-disabled="true"/);
+  const early = OD.popoverHtml({ preset: "year", today: TODAY, range: OD.makeRange("year", TODAY, TODAY), view: "1990-01-01", focus: "1990-01-01" });
+  assert.ok(early.includes(">ปี 2533 – 2544<") && !early.includes("aria-disabled"), "the first page starts at 1990 and every year in it is allowed");
+  noBadNumber(month + quarter + year);
+});
+
+test("popoverHtml: custom mode shows the picked range (start/end/between), its length, and enables Apply only when both days are chosen", () => {
+  const range = OD.readRange(params("range=custom&from=2026-12-01&to=2026-12-02"), TODAY);
+  const both = OD.popoverHtml({ preset: "custom", today: TODAY, range, view: "2026-12-01", focus: "2026-12-10", pick: { from: "2026-12-08", to: "2026-12-02" } });
+  assert.match(both, /is-range-start" data-date="2026-12-02"/, "the earlier day is the start even if it was clicked last");
+  assert.match(both, /is-range-end" data-date="2026-12-08"/);
+  assert.equal((both.match(/is-in-range/g) ?? []).length, 5, "3rd to 7th");
+  assert.ok(both.includes("02/12/2569 – 08/12/2569 (7 วัน)"));
+  assert.ok(both.includes('data-apply="1">ใช้ช่วงนี้') && !/data-apply="1" disabled/.test(both));
+  assert.ok(both.includes('data-cancel="1">ยกเลิก'));
+  const onlyStart = OD.popoverHtml({ preset: "custom", today: TODAY, range, view: "2026-12-01", pick: { from: "2026-12-08", to: "" } });
+  assert.ok(onlyStart.includes("เริ่ม 08/12/2569 · คลิกวันสิ้นสุด") && /data-apply="1" disabled/.test(onlyStart));
+  assert.ok(!onlyStart.includes("is-in-range") && !onlyStart.includes("is-range-start"), "a lone start day is only marked pressed");
+  const none = OD.popoverHtml({ preset: "custom", today: TODAY, range, view: "2026-12-01", pick: null });
+  assert.ok(none.includes("คลิกวันเริ่มต้น") && /data-apply="1" disabled/.test(none));
+  assert.match(none, /data-date="2026-12-31"/);
+  assert.doesNotMatch(none, /data-date="2026-12-31"[^>]*aria-disabled/, "future days stay selectable in custom mode");
+  const errored = OD.popoverHtml({ preset: "custom", today: TODAY, range, view: "2026-12-01", pick: null, message: "ช่วงวันที่ไม่ถูกต้อง <b>" });
+  assert.ok(errored.includes('role="alert">ช่วงวันที่ไม่ถูกต้อง &lt;b&gt;'), "messages are escaped and shown");
+  assert.ok(!OD.popoverHtml({ preset: "custom", today: TODAY, range, view: "2026-12-01", pick: null }).includes('data-now="1"'), "no 'now' shortcut for a custom range");
+});
+
+/* ---------- ผูกปฏิทิน (DOM จำลองเล็ก ๆ) ---------- */
+// DOM จำลอง: ปุ่มป้ายช่วง + popover ที่ innerHTML ถูกวาดแล้ว parse หา button[data-...] อย่างง่าย · ทดสอบเฉพาะการเปิด/ปิด/เลือกแล้วไปหน้า (ตัวฟังอยู่บน popover)
+function fakePicker() {
+  const buttons = new Map();
+  const listeners = {};
+  const docListeners = {};
+  const attrs = { "aria-expanded": "false" };
+  const doc = {
+    defaultView: {},
+    addEventListener(type, handler) { docListeners[type] = handler; },
+    querySelectorAll: () => [pop],
+    documentElement: { clientWidth: 1000 },
+  };
+  const button = {
+    listeners: {},
+    addEventListener(type, handler) { button.listeners[type] = handler; },
+    setAttribute(name, value) { attrs[name] = value; },
+    focus() { button.focused = true; },
+  };
+  const wrap = { contains: () => false };
+  const pop = {
+    dataset: {},
+    hidden: true,
+    style: {},
+    ownerDocument: doc,
+    parentElement: wrap,
+    _html: "",
+    set innerHTML(value) { pop._html = value; },
+    get innerHTML() { return pop._html; },
+    addEventListener(type, handler) { listeners[type] = handler; },
+    contains: () => true,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    getBoundingClientRect: () => ({ left: 100, right: 400 }),
+  };
+  const scope = { querySelector: (selector) => (selector === ".od-range-btn" ? button : selector === ".od-pop" ? pop : null) };
+  const press = (dataset) => listeners.click({ target: { closest: () => ({ dataset, getAttribute: (name) => (name === "aria-disabled" ? dataset.disabled ?? null : null) }) } });
+  return { scope, button, pop, attrs, listeners, doc, docListeners, press, buttons };
+}
+
+test("bindRangePicker: the label button opens/closes the calendar; picking a day goes to that period; the same period only closes; clicking outside or Esc closes", () => {
+  const fake = fakePicker();
   const went = [];
-  OD.bindCustomForm({ querySelector: (selector) => (selector === "#od-custom-form" ? form : null) }, { hrefOf, go: (href) => went.push(href) });
-  const submit = () => listeners.submit({ preventDefault() {} });
-  submit();
-  assert.equal(message.textContent, "กรุณาเลือกวันที่เริ่มและวันที่สิ้นสุด");
-  assert.equal(message.hidden, false);
-  inputs.from.value = "2026-05-01"; inputs.to.value = "2026-04-01";
-  submit();
-  assert.equal(message.textContent, "วันที่เริ่มต้องไม่หลังวันที่สิ้นสุด");
-  assert.deepEqual(went, []);
-  inputs.from.value = "2026-04-01"; inputs.to.value = "2026-05-01";
-  submit();
-  assert.equal(message.hidden, true);
-  assert.deepEqual(went, ["#/x?range=custom&from=2026-04-01&to=2026-05-01"]);
-  OD.bindCustomForm({ querySelector: () => null }, { hrefOf, go() {} }); // ไม่มีฟอร์ม = ไม่ทำอะไร ไม่ error
+  OD.bindRangePicker(fake.scope, { range: OD.makeRange("week", TODAY, TODAY), today: TODAY, hrefOf, go: (href) => went.push(href) });
+  assert.equal(fake.pop.hidden, true);
+  fake.button.listeners.click();
+  assert.equal(fake.pop.hidden, false);
+  assert.equal(fake.attrs["aria-expanded"], "true");
+  assert.ok(fake.pop.innerHTML.includes("is-selected-week"), "week calendar is drawn on open");
+  fake.press({ date: "2026-11-18" });
+  assert.deepEqual(went, ["#/x?range=week&at=2026-11-16"], "an old week gets an 'at' in the URL");
+  assert.equal(fake.pop.hidden, true);
+  assert.equal(fake.attrs["aria-expanded"], "false");
+  fake.button.listeners.click();
+  fake.press({ date: "2026-12-02" }); // สัปดาห์เดิม
+  assert.equal(went.length, 1, "picking the week that is already shown does not navigate");
+  assert.equal(fake.pop.hidden, true);
+  fake.button.listeners.click();
+  fake.press({ date: "2026-12-10", disabled: "true" });
+  assert.equal(went.length, 1, "a disabled (future) day does nothing");
+  assert.equal(fake.pop.hidden, false, "and keeps the calendar open");
+  fake.listeners.keydown({ key: "Escape", preventDefault() {}, stopPropagation() {}, target: { closest: () => null } });
+  assert.equal(fake.pop.hidden, true, "Esc closes");
+  fake.button.listeners.click();
+  fake.pop.__odClose({ restoreFocus: false });
+  assert.equal(fake.pop.hidden, true, "the outside-click handler closes through __odClose");
+  assert.equal(typeof fake.docListeners.pointerdown, "function", "outside click / focus listeners are installed once on the document");
+  OD.bindRangePicker({ querySelector: () => null }, { range: OD.makeRange("week", TODAY, TODAY), today: TODAY, hrefOf, go() {} }); // ไม่มีแถบ = ไม่ทำอะไร ไม่ error
+});
+
+test("bindRangePicker: month/year arrows page the calendar (a day calendar by month, the year table by 12 years, never before 1990) and keep it open", () => {
+  const fake = fakePicker();
+  const day = OD.makeRange("day", TODAY, TODAY);
+  OD.bindRangePicker(fake.scope, { range: day, today: TODAY, hrefOf, go() { assert.fail("arrows must not navigate"); } });
+  fake.button.listeners.click();
+  assert.ok(fake.pop.innerHTML.includes(">ธันวาคม 2569<"));
+  fake.press({ nav: "-1" });
+  assert.ok(fake.pop.innerHTML.includes(">พฤศจิกายน 2569<"));
+  fake.press({ nav: "-12" });
+  assert.ok(fake.pop.innerHTML.includes(">พฤศจิกายน 2568<"));
+  fake.press({ nav: "12" });
+  fake.press({ nav: "1" });
+  assert.ok(fake.pop.innerHTML.includes(">ธันวาคม 2569<"));
+  assert.equal(fake.pop.hidden, false);
+  const fakeYear = fakePicker();
+  OD.bindRangePicker(fakeYear.scope, { range: OD.makeRange("year", TODAY, TODAY), today: TODAY, hrefOf, go() { assert.fail("arrows must not navigate"); } });
+  fakeYear.button.listeners.click();
+  assert.ok(fakeYear.pop.innerHTML.includes(">ปี 2561 – 2572<"), "2026 is visible with the 8 years before it");
+  fakeYear.press({ nav: "-12" });
+  assert.ok(fakeYear.pop.innerHTML.includes(">ปี 2549 – 2560<"));
+  for (let i = 0; i < 5; i += 1) fakeYear.press({ nav: "-12" });
+  assert.ok(fakeYear.pop.innerHTML.includes(">ปี 2533 – 2544<"), "the first page starts at 1990 (2533) and stops there");
+  fakeYear.press({ nav: "12" });
+  assert.ok(fakeYear.pop.innerHTML.includes(">ปี 2545 – 2556<"));
+});
+
+test("bindRangePicker: custom range = click start, click end, then Apply; a range that is too long shows the database message and stays open", () => {
+  const fake = fakePicker();
+  const went = [];
+  const range = OD.readRange(params("range=custom&from=2026-01-01&to=2026-01-31"), TODAY);
+  OD.bindRangePicker(fake.scope, { range, today: TODAY, hrefOf, go: (href) => went.push(href) });
+  fake.button.listeners.click();
+  assert.ok(fake.pop.innerHTML.includes("01/01/2569 – 31/01/2569 (31 วัน)"), "starts from the range already in use");
+  fake.press({ date: "2026-03-20" }); // เริ่มเลือกใหม่
+  assert.ok(fake.pop.innerHTML.includes("เริ่ม 20/03/2569 · คลิกวันสิ้นสุด"));
+  fake.press({ date: "2026-02-10" }); // วันจบมาก่อนวันเริ่ม: สลับให้เอง
+  assert.ok(fake.pop.innerHTML.includes("10/02/2569 – 20/03/2569"));
+  assert.deepEqual(went, [], "nothing happens until Apply");
+  fake.press({ apply: "1" });
+  assert.deepEqual(went, ["#/x?range=custom&from=2026-02-10&to=2026-03-20"]);
+  assert.equal(fake.pop.hidden, true);
+  fake.button.listeners.click();
+  fake.press({ date: "2000-01-01" });
+  fake.press({ date: "2026-12-01" });
+  fake.press({ apply: "1" });
+  assert.equal(went.length, 1);
+  assert.equal(fake.pop.hidden, false, "stays open on an invalid range");
+  assert.ok(fake.pop.innerHTML.includes("ช่วงวันที่ยาวเกินไป (ดูได้ไม่เกิน 15 ปีต่อครั้ง)"));
+  fake.press({ cancel: "1" });
+  assert.equal(fake.pop.hidden, true);
+  assert.equal(went.length, 1, "Cancel changes nothing");
 });
 
 /* ---------- หน้าตาแดชบอร์ด (การ์ดมีสีสัน) ---------- */
