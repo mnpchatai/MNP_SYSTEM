@@ -27,9 +27,9 @@ test("the page: module banner with the upload control, one tab per test set, the
   assert.doesNotMatch(page, /อัปโหลดไฟล์ MDR \(\.ini\)/, "the button no longer says only .ini");
   assert.match(page, /data-popup hidden/, "the menu uses the shared popup rule");
   assert.equal(count(page, /type="file"[^>]*data-attachment-skip/g), 2, "both pickers opt out of the 10-file attachment rule of app.js");
-  assert.match(page, /href="#\/lab\?module=mdr&amp;part=F1&amp;formula=A2004" data-part="F1" role="tab" aria-selected="false">/, "the other tab keeps the formula");
-  assert.match(page, /<div class="lab-mdr-parts" role="tablist" aria-label="ชุดทดสอบ">/, "the part switch is a tab list");
-  assert.match(page, /data-part="F2" aria-current="page" role="tab" aria-selected="true"/, "the open part is the selected tab");
+  assert.match(page, /href="#\/lab\?module=mdr&amp;part=F1&amp;formula=A2004" data-part="F1">/, "the other tab keeps the formula");
+  assert.match(page, /<nav class="lab-mdr-parts" aria-label="ชุดทดสอบ">/, "the part switch is a nav of links");
+  assert.doesNotMatch(page, /role="tab(list)?"|aria-selected/, "links, not an ARIA tab list (there is no panel on the same page)");
   assert.match(page, /class="lab-page lab-mdr is-compact"/, "a formula page gets the compact header");
   assert.doesNotMatch(views.page({ part: "F2", formula: "", date: "" }), /is-compact/, "the formula list keeps the full module header");
   assert.match(page, /href="#\/lab\?module=mdr&amp;part=F2" data-part="F2" aria-current="page"/, "the open tab goes back to its formula list");
@@ -82,8 +82,7 @@ test("swelling formula page: the torque chart card (curves come from the separat
   assert.match(html, /id="mdr-curve-zoom"[\s\S]*id="mdr-plot"[\s\S]*id="mdr-trend"/, "same torque chart and day-range bar as F1, above the trend");
   assert.doesNotMatch(html, /mdr-date/);
   assert.doesNotMatch(html, />ts2/);
-  assert.match(html, />MH \(dNm\)</, "ML, MH and MH−ML carry dNm like F1 (the result file is 10 times the N.m chart)");
-  assert.match(html, />MH−ML \(dNm\)</);
+  assert.match(html, />MH</, "no unit for swelling values (the owner has not confirmed one yet)");
   assert.match(html, />t90 \(นาที:วินาที\)</, "times keep their own unit");
   assert.match(html, /34,131/);
   assert.match(html, /1,134\.9/, "SD of MH: STDEV(34131, 32526)");
@@ -761,8 +760,8 @@ test("start torque in the results table: a column before ML with the chart unit,
     { id: 3, machine_id: "113", test_date: "2026-11-05", test_time: "08:30", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, t50_s: 61, t90_s: 261, start_torque: null },
   ]), "F2");
   const f2Html = views.resultsTable("F2", model.groupByDate(f2), []);
-  assert.match(f2Html, /<th scope="col" class="num" title="แรงบิดที่วินาทีที่ 0 ของกราฟ กราฟแสดงแรงบิดเป็น N\.m[^"]*10 เท่าของกราฟ">แรงบิดเริ่มต้น \(N\.m\)<\/th><th scope="col" class="num">ML \(dNm\)<\/th><th scope="col" class="num">MH \(dNm\)<\/th><th scope="col" class="num">MH−ML \(dNm\)<\/th>/,
-    "F2: N.m in the header with the unit note in the title; ML/MH/MH−ML are dNm (10 times the chart) like F1");
+  assert.match(f2Html, /<th scope="col" class="num" title="แรงบิดที่วินาทีที่ 0 ของกราฟ กราฟแสดงแรงบิดเป็น N\.m[^"]*10 เท่าของกราฟ">แรงบิดเริ่มต้น \(N\.m\)<\/th><th scope="col" class="num">ML<\/th>/,
+    "F2: N.m in the header, the unit note reused in the title; ML/MH keep their header with no unit");
   assert.match(f2Html, /<td class="num">775\.5<\/td><td class="num">8,444<\/td><td class="num">34,131<\/td>/, "F2: 1 decimal; ML/MH are the result-file values, unchanged");
   assert.match(f2Html, /<td>08:20<\/td><td class="num">1,224\.5<\/td><td class="num">6,092<\/td>/, "thousands separator");
   assert.match(f2Html, /<td>08:30<\/td><td class="num">–<\/td><td class="num">8,444<\/td>/, "a test without a curve yet: a dash");
@@ -883,13 +882,13 @@ test("formula list: the out-of-range column shows a red badge, a muted 0, a dash
     { formula: "F4", tests: 40, days: 40, last_date: "2026-10-10" },
   ];
   const html = views.overview("F1", list, { outOfRange: new Map([["B0005", { count: 4 }], ["C1", { count: 0 }], ["D2", { none: true }], ["E3", { failed: true }]]) });
-  assert.match(html, /<th scope="col" class="num" title="[^"]*30 วันล่าสุด[^"]*AVG ± 2SD[^"]*">นอกช่วง \(30 วัน\)<\/th>/);
+  assert.match(html, /<th scope="col" class="num" title="[^"]*30 วันล่าสุด[^"]*ค่าใดค่าหนึ่ง[^"]*เงื่อนไขการทดสอบใดก็ตาม[^"]*AVG ± 2SD[^"]*หนึ่งครั้งต่อหนึ่งครั้งทดสอบ">นอกช่วง \(30 วัน\)<\/th>/);
   const cell = (name) => html.match(new RegExp(`data-oor="${name}">([\\s\\S]*?)</td>`))[1];
-  assert.match(cell("A2004"), /^<span class="lab-mdr-oor-na" title="[^"]*อย่างน้อย 10 ครั้ง[^"]*">–<\/span>$/, "under 10 runs: a dash with the reason, no feed needed");
+  assert.match(cell("A2004"), /^<span class="lab-mdr-oor-na" title="[^"]*อย่างน้อย 10 ครั้ง[^"]*">–<span class="sr-only"> ยังไม่มีช่วงปกติ[^<]*อย่างน้อย 10 ครั้ง[^<]*<\/span><\/span>$/, "under 10 runs: a dash with the reason, also as screen-reader text, no feed needed");
   assert.equal(cell("B0005"), '<span class="lab-mdr-oor-badge">4</span>');
   assert.equal(cell("C1"), '<span class="lab-mdr-oor-zero">0</span>');
   assert.match(cell("D2"), /lab-mdr-oor-na/);
-  assert.match(cell("E3"), /title="อ่านผลของสูตรนี้ไม่สำเร็จ"/);
+  assert.match(cell("E3"), /title="อ่านผลของสูตรนี้ไม่สำเร็จ">–<span class="sr-only"> อ่านผลของสูตรนี้ไม่สำเร็จ<\/span>/);
   assert.match(cell("F4"), /lab-mdr-oor-wait/, "not read yet: waiting mark");
   assert.deepEqual(views.outOfRangeKnown(list[0]), { none: true });
   assert.equal(views.outOfRangeKnown(list[1]), undefined);

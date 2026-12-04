@@ -33,7 +33,7 @@
   let zoomOwner = "";
   // นับคำขอฟีด: เปลี่ยนสูตรเร็ว ๆ แล้วคำตอบของสูตรก่อนมาทีหลัง = ไม่วาดทับสูตรที่เลือกล่าสุด (แบบเดียวกับ request ของกราฟแรงบิด)
   let paintSeq = 0;
-  // ผลของคอลัมน์ "นอกช่วง" ในรายการสูตร (views.outOfRangeRuns) ต่อ ชุด|สูตร|จำนวนครั้ง|วันล่าสุด — ผลเดิมใช้ต่อได้จนกว่าสูตรจะมีผลใหม่ · ล้างเมื่ออัปโหลดสำเร็จ (ค่าอาจถูกแทนที่โดยจำนวนครั้งเท่าเดิม)
+  // ผลของคอลัมน์ "นอกช่วง" ในรายการสูตร (views.outOfRangeRuns) ต่อ ชุด|สูตร|จำนวนครั้ง|วันล่าสุด — ผลเดิมใช้ต่อได้จนกว่าสูตรจะมีผลใหม่ · ล้างเมื่ออัปโหลดผลทดสอบใหม่สำเร็จ (ค่าอาจถูกแทนที่โดยจำนวนครั้งเท่าเดิม) กราฟและล็อตไม่เปลี่ยนค่า จึงไม่ล้าง
   const outOfRangeCache = new Map();
   const outOfRangeKey = (part, item) => `${part}|${item.formula}|${item.tests}|${item.last_date}`;
   const OUT_OF_RANGE_PARALLEL = 3;
@@ -137,9 +137,15 @@
           const feed = await loadFeed({ part: route.part, formula: item.formula });
           const runs = views.outOfRangeRuns(model.groupByDate(feed.tests));
           result = runs ? { count: runs.count } : { none: true };
-          outOfRangeCache.set(outOfRangeKey(route.part, item), result);
+          // ตรวจก่อนจำ: worker ที่หมดอายุ (อัปโหลดล้าง cache แล้ววาดใหม่) ต้องไม่เติม cache ด้วยผลเก่า
+          if (alive()) outOfRangeCache.set(outOfRangeKey(route.part, item), result);
         } catch (error) {
-          if (isDenied(error)) return;
+          // สิทธิ์ถูกถอน: ช่องที่ยังรออยู่เป็น "–" (ไม่ค้าง "…") แล้วหยุดทุก worker
+          if (isDenied(error)) {
+            next = todo.length;
+            if (alive()) document.querySelectorAll(".lab-mdr-oor-wait").forEach((wait) => { wait.outerHTML = views.outOfRangeCell({ failed: true }); });
+            return;
+          }
           result = { failed: true };
         }
         if (!alive()) return;
@@ -876,7 +882,10 @@
     showResult(result, summary, () => replaceLots(result, summary, skipped, button, mine, denied));
     const attached = summary.curves?.tally.attached.length ?? 0;
     const lotted = summary.lots?.tally.set.length ?? 0;
-    if (summary.added.F1 + summary.added.F2 + attached + lotted > 0 && lastRoute) { outOfRangeCache.clear(); await paint(lastRoute, mine, denied); }
+    if (summary.added.F1 + summary.added.F2 + attached + lotted > 0 && lastRoute) {
+      if (summary.added.F1 + summary.added.F2 > 0) outOfRangeCache.clear(); // ผลใหม่เปลี่ยนช่วงปกติ · กราฟและล็อตไม่เปลี่ยนค่า
+      await paint(lastRoute, mine, denied);
+    }
   }
 
   // การ์ดผลการอัปโหลด + ปุ่มปิด + ปุ่มแทนที่วันผลิตที่ไม่ตรง (วาดการ์ดใหม่ทุกครั้งที่สรุปเปลี่ยน ปุ่มต้องผูกใหม่)
@@ -971,7 +980,7 @@
     button.disabled = false;
     summary.skipped = model.groupSkipped(skipped);
     again();
-    if (replaced > 0 && lastRoute && mine === version) { outOfRangeCache.clear(); await paint(lastRoute, mine, denied); }
+    if (replaced > 0 && lastRoute && mine === version) await paint(lastRoute, mine, denied);
   }
 
   // ไฟล์กราฟ F2 → app_lab_mdr_attach_curves ทีละชุด · ผลต่อไฟล์เก็บใน summary.curves.tally · คืน false เมื่อต้องหยุดทั้งหน้า (ออกจากหน้าแล้ว หรือไม่มีสิทธิ์)

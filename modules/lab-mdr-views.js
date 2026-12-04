@@ -39,14 +39,14 @@
     </div>`;
   }
 
-  // แท็บแบบแบ่งส่วน (segmented) บรรทัดเดียว: ลิงก์ไปชุดทดสอบ (ไม่มีแผงเนื้อหาในหน้าเดียวกัน) จึงเป็น role=tab ที่ aria-selected ตามชุดที่เปิดอยู่
+  // แท็บแบบแบ่งส่วน (segmented) บรรทัดเดียว: เป็นลิงก์ไปชุดทดสอบ (nav + aria-current) ไม่ใช่ tablist เพราะไม่มีแผงเนื้อหาในหน้าเดียวกัน
   function partTabs(active, formula, lot = "") {
-    return `<div class="lab-mdr-parts" role="tablist" aria-label="ชุดทดสอบ">${model.PARTS.map((part) => {
+    return `<nav class="lab-mdr-parts" aria-label="ชุดทดสอบ">${model.PARTS.map((part) => {
       const current = part.key === active;
       // แท็บที่เปิดอยู่ในหน้าสูตร = กลับไปรายการสูตรของชุดนี้ · แท็บอีกชุด = สูตรเดียวกัน (และล็อตเดียวกัน) ในชุดนั้น
       const href = model.routeUrl({ part: part.key, formula: current ? "" : formula, lot: current ? "" : lot });
-      return `<a class="lab-mdr-part" href="${esc(href)}" data-part="${part.key}"${current ? ' aria-current="page"' : ""} role="tab" aria-selected="${current}"><span>${esc(part.label)}</span><small>${part.key}</small></a>`;
-    }).join("")}</div>`;
+      return `<a class="lab-mdr-part" href="${esc(href)}" data-part="${part.key}"${current ? ' aria-current="page"' : ""}><span>${esc(part.label)}</span><small>${part.key}</small></a>`;
+    }).join("")}</nav>`;
   }
 
   // route = { part, formula, date } · body ถูกวาดทีหลังเมื่ออ่านข้อมูลแล้ว
@@ -67,14 +67,14 @@
   // คอลัมน์ "นอกช่วง (30 วัน)": จำนวนครั้งใน 30 วันล่าสุดที่มีผลทดสอบ ที่ค่าในกราฟแนวโน้ม (MH−ML, ts2, t90) อยู่นอกช่วงปกติ (AVG ± 2SD) ใช้ฟังก์ชันเดียวกับกราฟ
   // outOfRangeRuns คำนวณจากผลทุกครั้งของสูตร (ฟีดของรายการสูตรไม่มีผลรายครั้ง) หน้าเว็บอ่านทีละสูตรหลังวาดรายการ แล้วใส่ผลลงช่อง
   // result: undefined = กำลังคำนวณ · { count } · { none } = ยังคำนวณช่วงปกติไม่ได้ · { failed } = อ่านผลของสูตรนี้ไม่สำเร็จ
-  const oorTitle = () => `จำนวนครั้งใน ${TREND_DEFAULT_DAYS} วันล่าสุดที่มีผลทดสอบ ที่ค่าในกราฟแนวโน้ม (MH−ML, ts2, t90) อยู่นอกช่วงปกติ: AVG ± 2SD ของทุกครั้งของสูตรในเงื่อนไขเดียวกัน (เวลาทดสอบ · อุณหภูมิ) เหมือนจุดสามเหลี่ยมสีแดงในกราฟ`;
+  const oorTitle = () => `จำนวนครั้งใน ${TREND_DEFAULT_DAYS} วันล่าสุดที่มีผลทดสอบ ที่ค่าใดค่าหนึ่งของกราฟแนวโน้ม (MH−ML, ts2, t90) ในเงื่อนไขการทดสอบใดก็ตาม อยู่นอกช่วงปกติ AVG ± 2SD ของทุกครั้งในเงื่อนไขเดียวกัน (เหมือนจุดสามเหลี่ยมสีแดงในกราฟ) นับหนึ่งครั้งต่อหนึ่งครั้งทดสอบ`;
   const OOR_NONE_TITLE = `ยังไม่มีช่วงปกติ: ต้องมีผลอย่างน้อย ${model.MIN_BAND_TESTS} ครั้งในเงื่อนไขเดียวกัน และค่าต้องไม่เท่ากันทุกครั้ง`;
   // สูตรที่มีผลน้อยกว่าเกณฑ์ของช่วงปกติไม่มีทางมีช่วงได้ ไม่ต้องอ่านผลรายครั้ง
   const outOfRangeKnown = (item) => (Number(item.tests) < model.MIN_BAND_TESTS ? { none: true } : undefined);
   function outOfRangeCell(result) {
     if (!result) return `<span class="lab-mdr-oor-wait" title="กำลังคำนวณ">…</span>`;
-    if (result.failed) return `<span class="lab-mdr-oor-na" title="อ่านผลของสูตรนี้ไม่สำเร็จ">–</span>`;
-    if (result.none) return `<span class="lab-mdr-oor-na" title="${esc(OOR_NONE_TITLE)}">–</span>`;
+    if (result.failed) return `<span class="lab-mdr-oor-na" title="อ่านผลของสูตรนี้ไม่สำเร็จ">–<span class="sr-only"> อ่านผลของสูตรนี้ไม่สำเร็จ</span></span>`;
+    if (result.none) return `<span class="lab-mdr-oor-na" title="${esc(OOR_NONE_TITLE)}">–<span class="sr-only"> ${esc(OOR_NONE_TITLE)}</span></span>`;
     return result.count > 0 ? `<span class="lab-mdr-oor-badge">${esc(result.count)}</span>` : `<span class="lab-mdr-oor-zero">0</span>`;
   }
 

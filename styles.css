@@ -3899,15 +3899,15 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 /* จานสีของโมดูล (pt ใน lab-sections.js) สำหรับแท็บ หัววัน และแถบผลอัปโหลด — ค่าเดียวกับ [data-module="pt"] ด้านบน */
 .lab-mdr { --m100: #ffedd5; --m400: #fb923c; --m500: #f97316; --m600: #ea580c; --m800: #9a3412; --m900: #7c2d12; }
 
-/* แท็บชุดทดสอบ (role="tablist"): แถบแบ่งส่วนบรรทัดเดียวสีของโมดูล (จานสี pt เดียวกับหัวโมดูล) แท็บที่เปิดอยู่ (aria-selected) เต็มสีไล่ระดับ */
+/* แท็บชุดทดสอบ (nav + aria-current): แถบแบ่งส่วนบรรทัดเดียวสีของโมดูล (จานสี pt เดียวกับหัวโมดูล) แท็บที่เปิดอยู่ (aria-current="page") เต็มสีไล่ระดับ */
 .lab-mdr-parts { width: fit-content; max-width: 100%; margin-bottom: 12px; padding: 4px; display: flex; gap: 4px; background: color-mix(in srgb, var(--m400) 14%, var(--shell)); border: 1px solid color-mix(in srgb, var(--m400) 40%, var(--line)); border-radius: var(--radius-pill); }
 .lab-mdr-part { min-width: 0; min-height: 44px; padding: 6px 18px; display: flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 8px; color: var(--m900); background: transparent; border: 1px solid transparent; border-radius: var(--radius-pill); font-weight: 700; text-align: center; text-decoration: none; }
 .lab-mdr-part small { padding: 2px 9px; color: var(--m800); background: var(--m100); border-radius: var(--radius-pill); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
 .lab-mdr-part:hover { background: color-mix(in srgb, var(--m400) 18%, transparent); }
-.lab-mdr-part[aria-selected="true"] { color: #fff; background: linear-gradient(120deg, var(--m600), var(--m800)); box-shadow: 0 4px 12px color-mix(in srgb, var(--m600) 32%, transparent); }
-.lab-mdr-part[aria-selected="true"] small { color: var(--m900); background: color-mix(in srgb, #fff 88%, transparent); }
+.lab-mdr-part[aria-current="page"] { color: #fff; background: linear-gradient(120deg, var(--m600), var(--m800)); box-shadow: 0 4px 12px color-mix(in srgb, var(--m600) 32%, transparent); }
+.lab-mdr-part[aria-current="page"] small { color: var(--m900); background: color-mix(in srgb, #fff 88%, transparent); }
 .lab-mdr-part:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
-:root[data-theme="dark"] .lab-mdr-part:not([aria-selected="true"]) { color: var(--ink); }
+:root[data-theme="dark"] .lab-mdr-part:not([aria-current="page"]) { color: var(--ink); }
 
 /* หัวแบบย่อของหน้าสูตร (views.page: is-compact): ชื่อโมดูลกับปุ่มอัปโหลดบรรทัดเดียว ย่อขนาดไม่ตัดสีและไล่ระดับของหัวโมดูล
    จอโทรศัพท์ 375×812: ลิงก์กลับ + หัว + แท็บ + ตัวเลือกสูตร + ค้นหาล็อต เหลือราวครึ่งจอ กราฟแรงบิดขึ้นในจอแรก */
