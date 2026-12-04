@@ -1186,7 +1186,7 @@
       plan = model.planLots(reports);
       total = accepted.length + curves.length + plan.items.length;
       for (const part of model.PARTS) {
-        for (const batch of model.chunk(accepted.filter((item) => item.part === part.key))) {
+        for (const batch of model.chunkGroups(accepted.filter((item) => item.part === part.key), (item) => `${item.formula}|${item.test.test_date}`)) {
           let pending = batch;
           while (pending.length) {
             if (mine !== version) return;

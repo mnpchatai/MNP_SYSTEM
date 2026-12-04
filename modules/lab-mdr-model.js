@@ -658,6 +658,27 @@
     return out;
   }
 
+  // แบ่งชุดอัปโหลดโดยไม่ผ่ากลุ่ม (สูตร + วันทดสอบ): ฐานข้อมูลคิดแนวโน้มใหม่ต่อคำขอ ถ้าผลของวันเดียวกันไปคนละคำขอ
+  // ค่าเฉลี่ยรายวันที่ยังไม่ครบอาจเตือนผิดชั่วคราว · กลุ่มที่ใหญ่กว่า size ถูกแบ่งตามเดิม
+  function chunkGroups(items, keyOf, size = UPLOAD_BATCH) {
+    const groups = new Map();
+    for (const item of items) {
+      const key = keyOf(item);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(item);
+    }
+    const out = [];
+    let open = [];
+    for (const key of [...groups.keys()].sort()) {
+      const group = groups.get(key);
+      if (open.length && open.length + group.length > size) { out.push(open); open = []; }
+      if (group.length > size) out.push(...chunk(group, size));
+      else open.push(...group);
+    }
+    if (open.length) out.push(open);
+    return out;
+  }
+
   /* ---------- สถิติ ---------- */
 
   const mean = (values) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null);
@@ -1012,7 +1033,7 @@
 
   const api = {
     MAX_FILE_BYTES, MAX_POINTS, UPLOAD_BATCH, CURVE_BATCH, CURVE_BATCH_POINTS, CURVE_OUTCOMES, CURVE_SLACK_S, NO_SWELL_RISE, NO_SWELL_END_S, MIN_BAND_TESTS, PARTS, METRICS, SKIP, findPart,
-    parseClock, splitName, cureFromCurve, parseIni, testKey, classifyFiles, groupSkipped, chunk, SHORT_FORMULA_CHARS, shortFormulaWarnings,
+    parseClock, splitName, cureFromCurve, parseIni, testKey, classifyFiles, groupSkipped, chunk, chunkGroups, SHORT_FORMULA_CHARS, shortFormulaWarnings,
     looksLikeCurveFile, parseCurveFile, curveDate, curvePayload, chunkCurves, newCurveTally, tallyCurveOutcomes,
     mean, sampleSd, normalBand, metricValue, summarize, groupByDate, hasMetric, normalizeTests, noSwell, applyDisplayRules,
     TREND_METRICS, TREND_RULES, TREND_REF_DAYS, TREND_RUN, TREND_MIN_DAYS, TREND_QUIET_MS, TREND_METRIC_LABELS, trendValue, trendDays, trendSignals, trendEvaluate, trendApply, trendAlertText, formatDateRange,

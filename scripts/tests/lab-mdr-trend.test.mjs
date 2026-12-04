@@ -405,3 +405,27 @@ test("formula page: the strip is drawn from app_lab_mdr_trend of that formula; n
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(missing.element("#mdr-alerts").innerHTML, "", "no strip and no message");
 });
+
+test("ชุดอัปโหลดไม่ผ่ากลุ่มสูตร + วันทดสอบ (ค่าเฉลี่ยรายวันที่ยังไม่ครบเตือนผิดได้)", () => {
+  const item = (formula, date, n) => ({ formula, test: { test_date: date }, n });
+  const keyOf = (entry) => `${entry.formula}|${entry.test.test_date}`;
+  const items = [
+    ...Array.from({ length: 12 }, (_, n) => item("B", "2026-12-01", n)),
+    ...Array.from({ length: 12 }, (_, n) => item("A", "2026-12-01", n)),
+    ...Array.from({ length: 3 }, (_, n) => item("A", "2026-12-02", n)),
+  ];
+  const batches = model.chunkGroups(items, keyOf, 20);
+  assert.deepEqual(batches.map((batch) => batch.length), [15, 12]);
+  for (const batch of batches) assert.ok(batch.length <= 20);
+  const seen = new Map();
+  batches.forEach((batch, index) => batch.forEach((entry) => {
+    const key = keyOf(entry);
+    assert.equal(seen.get(key) ?? index, index, `${key} ถูกแบ่งไปคนละชุด`);
+    seen.set(key, index);
+  }));
+  assert.equal(batches.flat().length, items.length);
+  // กลุ่มที่ใหญ่กว่าชุด: แบ่งตามขนาดชุดเหมือนเดิม ไม่หาย
+  const big = Array.from({ length: 45 }, (_, n) => item("C", "2026-12-03", n));
+  assert.deepEqual(model.chunkGroups(big, keyOf, 20).map((batch) => batch.length), [20, 20, 5]);
+  assert.deepEqual(model.chunkGroups([], keyOf), []);
+});
