@@ -92,7 +92,7 @@
     if (!result) return `<span class="lab-mdr-oor-wait" title="กำลังคำนวณ">…</span>`;
     if (result.failed || result.none) {
       const reason = oorReason(result);
-      return `<button type="button" class="lab-mdr-oor-na" data-oor-why="${result.failed ? "failed" : "none"}" aria-controls="mdr-oor-why" aria-expanded="false" title="${esc(reason)}">–<span class="sr-only"> ${esc(reason)}</span></button>`;
+      return `<button type="button" class="lab-mdr-oor-na" data-oor-why="${result.failed ? "failed" : "none"}" aria-expanded="false" title="${esc(reason)}">–<span class="sr-only"> ${esc(reason)}</span></button>`;
     }
     return result.count > 0 ? `<span class="lab-mdr-oor-badge">${esc(result.count)}</span>` : `<span class="lab-mdr-oor-zero">0</span>`;
   }

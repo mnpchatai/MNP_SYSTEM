@@ -887,7 +887,7 @@ test("formula list: the out-of-range column shows a red badge, a muted 0, a dash
   assert.doesNotMatch(html, /aria-sort|aria-pressed|id="mdr-oor-why"/, "no reason line until a dash is tapped");
   assert.equal(views.outOfRangeWhyRow("A<1", "เหตุผล"), '<tr class="lab-mdr-oor-whyrow"><td colspan="5" id="mdr-oor-why" role="status">A&lt;1: เหตุผล</td></tr>', "the tapped reason goes in a row right under the tapped row");
   const cell = (name) => html.match(new RegExp(`data-oor="${name}">([\\s\\S]*?)</td>`))[1];
-  assert.match(cell("A2004"), /^<button type="button" class="lab-mdr-oor-na" data-oor-why="none" aria-controls="mdr-oor-why" aria-expanded="false" title="[^"]*อย่างน้อย 10 ครั้ง[^"]*">–<span class="sr-only"> ยังไม่มีช่วงปกติ[^<]*อย่างน้อย 10 ครั้ง[^<]*<\/span><\/button>$/, "under 10 runs: a tappable dash with the reason, also as screen-reader text, no feed needed");
+  assert.match(cell("A2004"), /^<button type="button" class="lab-mdr-oor-na" data-oor-why="none" aria-expanded="false" title="[^"]*อย่างน้อย 10 ครั้ง[^"]*">–<span class="sr-only"> ยังไม่มีช่วงปกติ[^<]*อย่างน้อย 10 ครั้ง[^<]*<\/span><\/button>$/, "under 10 runs: a tappable dash with the reason, also as screen-reader text, no feed needed");
   assert.equal(cell("B0005"), '<span class="lab-mdr-oor-badge">4</span>');
   assert.equal(cell("C1"), '<span class="lab-mdr-oor-zero">0</span>');
   assert.match(cell("D2"), /lab-mdr-oor-na/);

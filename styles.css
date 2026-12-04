@@ -3962,8 +3962,8 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .lab-mdr-sort { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0; color: inherit; font: inherit; font-weight: inherit; background: none; border: 0; cursor: pointer; text-align: inherit; }
 .lab-mdr-sort:hover { color: var(--m800); }
 .lab-mdr-sort-mark { color: var(--muted); font-size: 0.9em; }
-.lab-mdr-sort[aria-pressed="true"] .lab-mdr-sort-mark { color: var(--m800); }
-:root[data-theme="dark"] .lab-mdr-sort:hover, :root[data-theme="dark"] .lab-mdr-sort[aria-pressed="true"] .lab-mdr-sort-mark { color: var(--m400); }
+[aria-sort] > .lab-mdr-sort .lab-mdr-sort-mark { color: var(--m800); }
+:root[data-theme="dark"] .lab-mdr-sort:hover, :root[data-theme="dark"] [aria-sort] > .lab-mdr-sort .lab-mdr-sort-mark { color: var(--m400); }
 .lab-mdr-oor-badge { min-width: 28px; padding: 2px 9px; display: inline-block; color: #fff; background: var(--danger-strong); border-radius: var(--radius-pill); font-size: var(--text-meta); font-weight: 700; line-height: 1.4; text-align: center; font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) {
   .lab-mdr-overview th, .lab-mdr-overview td { padding: 10px 5px; }

@@ -138,9 +138,9 @@
     const names = current.data.formulas.map((item) => item.formula);
     const order = oorSorted ? views.sortByOutOfRange(names, current.oor) : names;
     // แถวเหตุผลที่เปิดอยู่ปิดก่อนเรียง (ไม่ค้างใต้แถวอื่น) · ย้ายเฉพาะเมื่อลำดับเปลี่ยน และคืนโฟกัส (appendChild ของโหนดที่โฟกัสอยู่ทำให้โฟกัสหลุด)
-    closeOorWhy(tbody);
     const now = [...tbody.querySelectorAll("tr[data-formula]")].map((row) => row.dataset.formula);
     if (now.join("\n") === order.join("\n")) return;
+    closeOorWhy(tbody);
     const focused = document.activeElement;
     for (const name of order) { const row = rows.get(name); if (row) tbody.appendChild(row); }
     if (focused && focused !== document.activeElement && tbody.contains?.(focused)) focused.focus?.();
