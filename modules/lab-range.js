@@ -115,7 +115,7 @@
     const dateField = (id, name) => `<div class="lab-cal-field"><button type="button" class="input lab-date" id="${esc(id)}" aria-haspopup="dialog" aria-expanded="false" aria-controls="${esc(id)}-cal" title="${esc(name)} (เลือกจากปฏิทิน)"><span class="sr-only">${esc(name)} </span><span class="lab-date-value"></span></button><div class="lab-cal" id="${esc(id)}-cal" role="dialog" aria-label="ปฏิทิน${esc(name)}" data-popup hidden></div></div>`;
     const months = picker === "dates"
       ? `<div class="lab-months lab-dates" role="group" aria-label="ช่วงวันที่ที่แสดง">${dateField(ids.from, "ตั้งแต่วันที่")}<span class="lab-month-to" aria-hidden="true">ถึง</span>${dateField(ids.to, "ถึงวันที่")}</div>`
-      :`<div class="lab-months" role="group" aria-label="ช่วงเดือนที่แสดง"><select class="select lab-month" id="${esc(ids.from)}" data-native-select aria-label="ตั้งแต่เดือน"></select><span class="lab-month-to" aria-hidden="true">ถึง</span><select class="select lab-month" id="${esc(ids.to)}" data-native-select aria-label="ถึงเดือน"></select></div>`;
+      : `<div class="lab-months" role="group" aria-label="ช่วงเดือนที่แสดง"><select class="select lab-month" id="${esc(ids.from)}" data-native-select aria-label="ตั้งแต่เดือน"></select><span class="lab-month-to" aria-hidden="true">ถึง</span><select class="select lab-month" id="${esc(ids.to)}" data-native-select aria-label="ถึงเดือน"></select></div>`;
     return `<div class="lab-zoom" id="${esc(ids.bar)}" role="toolbar" aria-label="${esc(label)}" hidden><div class="lab-ranges" role="group" aria-label="ช่วงที่แสดง">${ranges}</div>${months}<div class="lab-steps">${steps}</div></div>`;
   }
 

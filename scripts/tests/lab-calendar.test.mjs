@@ -130,10 +130,18 @@ test("wheel and swipe over the days change the month and the heading follows; th
   assert.equal(select.value, "2026-11");
   ui.popup.listeners.click({ target: ui.day("2026-11-03") });
   assert.deepEqual(ui.picks, [], "the swipe's click picks nothing");
+  assert.equal(ui.popup.querySelector("[data-cal-live]").textContent, "พฤศจิกายน 2569", "a screen reader hears the new month");
+  // after a swipe whose click never came, a keyboard pick (Enter on a day) still picks
+  ui.popup.listeners.pointerdown({ pointerType: "touch", pointerId: 9, clientX: 50, clientY: 100, target: grid });
+  ui.popup.listeners.pointerup({ pointerId: 9, clientX: 50, clientY: 20 });
+  ui.popup.listeners.keydown({ key: "Enter", target: { matches: () => true }, preventDefault() {} });
+  ui.popup.listeners.click({ target: ui.day("2026-12-01") });
+  assert.deepEqual(ui.picks, ["2026-12-01"], "Enter after a swipe picks");
+  ui.button.listeners.click();
   ui.popup.listeners.pointerdown({ pointerType: "touch", pointerId: 8, clientX: 50, clientY: 100, target: grid });
   ui.popup.listeners.pointerup({ pointerId: 8, clientX: 52, clientY: 101 });
   ui.popup.listeners.click({ target: ui.day("2026-11-03") });
-  assert.deepEqual(ui.picks, ["2026-11-03"], "a tap picks");
+  assert.deepEqual(ui.picks, ["2026-12-01", "2026-11-03"], "a tap picks");
 });
 
 test("the month select and the ‹ › buttons move the month", () => {
@@ -159,6 +167,11 @@ test("keyboard in the grid: arrows move the focused day across months; Escape cl
   assert.equal(escape.stopped, true, "the page's own Escape handlers do not run as well");
   assert.equal(ui.popup.hidden, true);
   assert.equal(ui.button.focused, 1);
+  // Escape with the focus back on the field (Shift+Tab) closes it too
+  ui.button.listeners.click();
+  const onButton = { key: "Escape", preventDefault() {}, stopPropagation() {} };
+  ui.button.listeners.keydown(onButton);
+  assert.equal(ui.popup.hidden, true);
 });
 
 test("a pointerdown outside closes the calendar through the shared closePopup rule of app.js; inside keeps it open", () => {

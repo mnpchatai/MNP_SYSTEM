@@ -99,7 +99,8 @@
     const month = monthOf(view.focus);
     const options = monthsBetween(view.first, view.last).map((item) => `<option value="${item}"${item === month ? " selected" : ""}>${esc(monthTitle(item))}</option>`).join("");
     const nav = (step) => `<button type="button" class="lab-cal-nav" data-month-step="${step}" aria-label="${step < 0 ? "เดือนก่อนหน้า" : "เดือนถัดไป"}" title="${step < 0 ? "เดือนก่อนหน้า" : "เดือนถัดไป"}"${navDisabled(view, step) ? " disabled" : ""}>${ICONS[step]}</button>`;
-    return `<div class="lab-cal-head">${nav(-1)}<select class="select lab-cal-month" data-native-select aria-label="เดือนและปี">${options}</select>${nav(1)}</div>`
+    // data-cal-live: ประกาศเดือนใหม่ให้โปรแกรมอ่านหน้าจอเมื่อเปลี่ยนด้วยปุ่ม ‹ › ตัวเลือก ล้อเมาส์ หรือการปัด (ว่างตอนเปิด)
+    return `<div class="lab-cal-head">${nav(-1)}<select class="select lab-cal-month" data-native-select aria-label="เดือนและปี">${options}</select>${nav(1)}<span class="sr-only" aria-live="polite" data-cal-live></span></div>`
       + `<table class="lab-cal-grid" role="grid" aria-label="${esc(monthTitle(month))}" title="เลื่อนล้อเมาส์หรือปัดเพื่อเปลี่ยนเดือน">`
       + `<thead><tr>${WEEKDAYS.map((day, index) => `<th scope="col" abbr="${WEEKDAYS_FULL[index]}">${day}</th>`).join("")}</tr></thead>`
       + `<tbody>${bodyHtml(view)}</tbody></table>`;
@@ -119,7 +120,8 @@
     let swiped = false; // ปัดเปลี่ยนเดือนแล้ว: click ที่ตามมาไม่ใช่การเลือกวัน
 
     const isOpen = () => !popup.hidden && view !== null;
-    const focusDay = () => popup.querySelector(`[data-date="${view.focus}"]`)?.focus?.();
+    // preventScroll: โฟกัสวันไม่เลื่อนหน้าเอง (ปฏิทินสูงราว 340px บนมือถือ)
+    const focusDay = () => popup.querySelector(`[data-date="${view.focus}"]`)?.focus?.({ preventScroll: true });
     const inside = () => Boolean(root.document?.activeElement && popup.contains?.(root.document.activeElement));
 
     function open() {
@@ -157,6 +159,9 @@
         const select = popup.querySelector(".lab-cal-month");
         if (select) select.value = monthOf(next);
         popup.querySelectorAll("[data-month-step]").forEach((nav) => { nav.disabled = navDisabled(view, Number(nav.dataset.monthStep)); });
+        // โฟกัสอยู่ที่วัน = ชื่อวันบอกเดือนอยู่แล้ว ไม่ประกาศซ้ำ
+        const live = popup.querySelector("[data-cal-live]");
+        if (live) live.textContent = keepFocus ? "" : monthTitle(monthOf(next));
       }
       if (keepFocus) focusDay();
     }
@@ -187,8 +192,16 @@
       if (!isOpen() || !event.target.matches?.(".lab-cal-month")) return;
       move(toMonth(view.focus, event.target.value, view.first, view.last), false);
     });
+    // Esc บนปุ่มเปิด (Shift+Tab กลับมาที่ปุ่ม) ก็ปิดปฏิทิน
+    button.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !isOpen()) return;
+      event.preventDefault();
+      event.stopPropagation?.();
+      close(false);
+    });
     popup.addEventListener("keydown", (event) => {
       if (!isOpen()) return;
+      swiped = false; // แป้นพิมพ์ (Enter/Space บนวัน) ไม่ใช่ click ที่ตามการปัดมา
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation?.();

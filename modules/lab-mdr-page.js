@@ -420,8 +420,7 @@
       const valid = (date) => /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= "2000-01-01";
       let from = changed === "from" ? value : shown.from;
       let to = changed === "to" ? value : shown.to;
-      const picked = value;
-      if (!valid(picked)) return false;
+      if (!valid(value)) return false;
       if (!valid(from)) from = to;
       if (!valid(to)) to = from;
       if (from > to) { if (changed === "from") to = from; else from = to; }
@@ -432,7 +431,7 @@
         to = inside[0];
       } else {
         const time = (date) => Date.parse(`${date}T00:00:00Z`);
-        const nearest = days.reduce((best, day) => (!best || Math.abs(time(day.date) - time(picked)) < Math.abs(time(best.date) - time(picked)) ? day : best), null);
+        const nearest = days.reduce((best, day) => (!best || Math.abs(time(day.date) - time(value)) < Math.abs(time(best.date) - time(value)) ? day : best), null);
         if (!nearest) return false;
         from = nearest.date;
         to = nearest.date;
