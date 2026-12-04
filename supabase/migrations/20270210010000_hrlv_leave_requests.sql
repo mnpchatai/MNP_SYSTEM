@@ -3069,4 +3069,216 @@ begin
 end;
 $$;
 
--- @@PART_C@@
+-- 12. แจ้งเตือน (กระดิ่ง + อีเมล + Web Push) · ผ่านคิวกลาง public.notifications ด้วย private.office_notify ------------
+-- วิธีทำ: trigger AFTER INSERT บน public.hrlv_events (ไม่ผูกกับ RPC ใด) เหตุการณ์ครบเสมอเพราะทุกการกระทำเขียน hrlv_events ในธุรกรรมเดียวกับการเปลี่ยนสถานะ
+--   ถ้าสร้างแจ้งเตือนล้มเหลว ไม่ทำให้การอนุมัติ/ยื่นล้มตาม (ครอบด้วย exception block แล้ว raise warning) · ใบทดสอบ (is_test) ไม่ insert เลย
+-- ตารางแจ้งเตือน (ไม่ส่งถึงคนที่กดเอง · ผู้รับต้อง active ผูกบัญชีล็อกอิน ไม่ใช่บัญชีทดสอบ/lab-only — office_notify ตรวจ):
+--   created / filed_by_hr / dept_approved / dept_skipped / hr_approved / hr_skipped -> ผู้อนุมัติของ "ขั้นถัดไป" ถ้าขั้นนั้นต้องรออนุมัติจริง (ไม่ใช่ข้ามขั้น)
+--        ขั้นแผนก = ผู้จัดการแผนก (department_manager) · ขั้น HR = hrlv_staff · ขั้นสุดท้าย = ผู้ทำหน้าที่ general_manager / factory_manager ตามประเภทพนักงาน (office_notify_role)
+--        ขั้นถัดไปตัดสินจาก private.hrlv_step_state ตัวเดียวกับที่ RPC ใช้เดินใบ จึงตรงกันเสมอ
+--   final_approved / final_skipped -> ผู้ลา "อนุมัติครบแล้ว" (ผู้จัดการทั่วไปลาเอง = จบที่ HR ได้ข้อความนี้ด้วย)
+--   rejected -> ผู้ลา "ไม่ได้รับอนุมัติ" พร้อมขั้น เหตุผล และผู้กด
+--   filed_by_hr -> ผู้ลา "HR บันทึกใบลาให้คุณ" · cancelled โดยคนอื่น (HR) -> ผู้ลา "ถูกยกเลิก"
+--   ไม่แจ้ง: ผู้ลายกเลิกเอง
+-- ปลายทางเมื่อกด: action_url = '/office/leave/<uuid ใบ>' (หน้าเว็บ/notify-email/notify-push ต้องแปลงเป็นหน้าใบลา — แก้ฝั่งโค้ดแยก)
+create or replace function private.hrlv_notify_on_event()
+returns trigger
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_req public.hrlv_requests%rowtype;
+  v_name text;
+  v_dept text;
+  v_type text;
+  v_actor_name text;
+  v_summary text;
+  v_title text;
+  v_url text;
+  v_step text;
+  v_state record;
+  v_role text;
+  v_id uuid;
+begin
+  -- ใบทดสอบ ไม่ insert เลย
+  if new.is_test then
+    return new;
+  end if;
+
+  begin
+    select * into v_req from public.hrlv_requests r where r.id = new.request_id;
+    if v_req.id is null or v_req.is_test then
+      return new;
+    end if;
+    select e.first_name || ' ' || e.last_name into v_name from public.employees e where e.id = v_req.employee_id;
+    select e.first_name || ' ' || e.last_name into v_actor_name from public.employees e where e.id = new.actor_id;
+    select d.name_th into v_dept from public.departments d where d.id = v_req.department_id;
+    select lt.name_th into v_type from public.hrlv_leave_types lt where lt.id = v_req.leave_type_id and lt.is_test = v_req.is_test;
+    -- "<ชื่อผู้ลา> · <แผนก> · <ประเภทลา> · <วัน/เวลา> · รวม <ระยะเวลา>"
+    v_summary := concat_ws(' · ', v_name, v_dept, v_type,
+                           private.hrlv_period_text(v_req.unit, v_req.start_date, v_req.end_date, v_req.half, v_req.start_time, v_req.end_time),
+                           'รวม ' || private.hrlv_duration_text(v_req.total_minutes));
+    v_title := 'ใบลา ' || v_req.doc_no;
+    v_url := '/office/leave/' || v_req.id::text;
+
+    -- 1) ขั้นถัดไปที่ต้องรออนุมัติจริง
+    v_step := case new.action
+      when 'created' then 'dept' when 'filed_by_hr' then 'dept'
+      when 'dept_approved' then 'hr' when 'dept_skipped' then 'hr'
+      when 'hr_approved' then 'final' when 'hr_skipped' then 'final' end;
+    if v_step is not null then
+      select * into v_state from private.hrlv_step_state(v_req, v_step);
+      if v_state.state = 'pending' then
+        if v_step = 'dept' then
+          for v_id in
+            select m.id from private.hrlv_dept_manager_ids(v_req.department_id, false) m(id) where m.id <> v_req.employee_id order by m.id
+          loop
+            perform private.office_notify(v_id, v_title || ' รอคุณอนุมัติ', v_summary, v_url, new.actor_id);
+          end loop;
+        elsif v_step = 'hr' then
+          for v_id in
+            select h.id from private.hrlv_hr_ids(false) h(id) where h.id <> v_req.employee_id order by h.id
+          loop
+            perform private.office_notify(v_id, v_title || ' รอฝ่าย HR ตรวจสอบ', v_summary, v_url, new.actor_id);
+          end loop;
+        else
+          v_role := private.hrlv_final_role(v_req.employee_id, v_req.employment_type, false);
+          if v_role is not null then
+            perform private.office_notify_role(v_role, v_title || ' รอคุณอนุมัติ', v_summary, v_url, array[v_req.employee_id, new.actor_id]);
+          end if;
+        end if;
+      end if;
+    end if;
+
+    -- 2) แจ้งผู้ลา
+    if new.action in ('final_approved', 'final_skipped') then
+      perform private.office_notify(v_req.employee_id, v_title || ' อนุมัติครบแล้ว', v_summary, v_url);
+    elsif new.action = 'rejected' then
+      perform private.office_notify(v_req.employee_id, v_title || ' ไม่ได้รับอนุมัติ',
+        concat_ws(' · ', 'ขั้น' || case new.step when 'dept' then 'ผู้จัดการแผนก' when 'hr' then ' HR' else 'อนุมัติสุดท้าย' end,
+                  'เหตุผล: ' || private.office_clip(new.reason, 200), 'โดย ' || v_actor_name),
+        v_url);
+    elsif new.action = 'filed_by_hr' then
+      perform private.office_notify(v_req.employee_id, v_title || ' ฝ่าย HR บันทึกใบลาให้คุณ',
+        concat_ws(' · ', v_summary, 'เหตุผลที่บันทึกแทน: ' || private.office_clip(new.reason, 150)), v_url);
+    elsif new.action = 'cancelled' and new.actor_id <> v_req.employee_id then
+      perform private.office_notify(v_req.employee_id, v_title || ' ถูกยกเลิก',
+        concat_ws(' · ', v_actor_name, private.office_clip(new.reason, 200)), v_url);
+    end if;
+  exception when others then
+    -- แจ้งเตือนเป็นเรื่องรอง ห้ามทำให้การยื่น/อนุมัติ (และบันทึก ISO) ล้มตาม
+    raise warning 'hrlv_notify: สร้างแจ้งเตือนของ event % (ใบ %) ไม่สำเร็จ: % [%]', new.id, new.request_id, sqlerrm, sqlstate;
+  end;
+  return new;
+end;
+$$;
+revoke all on function private.hrlv_notify_on_event() from public, anon, authenticated;
+
+create trigger hrlv_events_notify
+  after insert on public.hrlv_events
+  for each row execute function private.hrlv_notify_on_event();
+
+-- 13. ตารางใหม่รู้จักโหมดทดสอบ + ล้างข้อมูลทดสอบ -------------------------------------------------------
+-- private.sandbox_unguarded_tables(): แทรกชื่อตาราง hrlv_* ต่อท้ายนิยามที่ใช้อยู่ (ไม่ตัดชื่อเดิม ไม่ทับงานของคนอื่นที่ต่อรายการไว้)
+--   hrlv_staff ไม่อยู่ในรายการ: ติดด่าน sandbox_guard แทน (แก้ไม่ได้ระหว่างอยู่ในโหมดทดสอบ)
+do $$
+declare
+  v_def text;
+  v_anchor constant text := '''itar_attachments'']';
+  v_names constant text := '''hrlv_settings'',''hrlv_leave_types'',''hrlv_employee_profiles'',''hrlv_quota_rules'',''hrlv_quota_overrides'',''hrlv_admin_log'','
+                           '''hrlv_doc_counters'',''hrlv_requests'',''hrlv_events'',''hrlv_attachments''';
+begin
+  if not ('hrlv_requests' = any (private.sandbox_unguarded_tables())) then
+    v_def := pg_get_functiondef('private.sandbox_unguarded_tables()'::regprocedure);
+    if length(v_def) - length(replace(v_def, v_anchor, '')) <> length(v_anchor) then
+      raise exception 'private.sandbox_unguarded_tables(): ไม่พบหรือพบซ้ำ % ในนิยาม (ฐานไม่ใช่ฉบับที่คาดไว้)', v_anchor;
+    end if;
+    execute replace(v_def, v_anchor, '''itar_attachments'',' || v_names || ']');
+  end if;
+  if not (array['hrlv_settings', 'hrlv_leave_types', 'hrlv_employee_profiles', 'hrlv_quota_rules', 'hrlv_quota_overrides', 'hrlv_admin_log',
+                'hrlv_doc_counters', 'hrlv_requests', 'hrlv_events', 'hrlv_attachments', 'itar_attachments', 'itwo_work_orders', 'itrp_requests']
+          <@ private.sandbox_unguarded_tables()) then
+    raise exception 'private.sandbox_unguarded_tables() หลังแก้ไม่ครบ';
+  end if;
+end $$;
+revoke all on function private.sandbox_unguarded_tables() from public, anon, authenticated;
+
+-- ล้างข้อมูลทดสอบ: ลบเฉพาะแถว is_test ของข้อมูลธุรกรรม (ใบลา ประวัติ ไฟล์แนบ ปรับสิทธิ์รายคน ประวัติตั้งค่า ตัวนับเลข) และเริ่มนับเลข TEST-… ใหม่
+--   "ไม่ลบ" ค่าตั้งค่าฝั่งทดสอบ (ประเภทลา กฎสิทธิ์ ข้อมูลพนักงานของ persona รหัสฟอร์ม) เพื่อให้ลองต่อได้ทันที · ข้อมูลจริงไม่ถูกแตะ
+--   files = path ของ "ทุกไฟล์" ในบัคเก็ต hrlv-test-files หลังล้างแถวทะเบียนแล้ว หน้าเว็บต้องลบผ่าน Storage API ต่อ (ลบด้วย SQL ไม่ได้)
+--   ต้องเป็น admin จริงและอยู่ในโหมดทดสอบ (เหมือน app_sandbox_purge_itwo)
+create or replace function public.app_sandbox_purge_hrlv()
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_admin public.employees%rowtype;
+  v_persona public.employees%rowtype;
+  v_table text;
+  v_n integer;
+  v_deleted integer := 0;
+  v_files text[];
+  v_claim_sub text;
+  v_claims text;
+begin
+  perform private.lab_only_block();
+  v_admin := private.sandbox_admin();
+  v_persona := private.sandbox_persona();
+  if v_persona.id is null then
+    raise exception 'SANDBOX_NOT_ACTIVE';
+  end if;
+
+  -- ล็อกตารางเขียนของโมดูลไว้จนจบ transaction (ยังอ่านได้) กันคนอื่นยื่น/อนุมัติใบทดสอบพร้อมกันระหว่างล้าง
+  -- ลำดับล็อกเรียงตามลำดับที่ RPC อื่นแตะ (ตัวนับ -> ใบ -> ไฟล์แนบ -> ประวัติ -> ปรับสิทธิ์ -> admin_log) กัน deadlock
+  lock table public.hrlv_doc_counters, public.hrlv_requests, public.hrlv_attachments, public.hrlv_events,
+             public.hrlv_quota_overrides, public.hrlv_admin_log in exclusive mode;
+
+  -- พักค่า claims ไว้แล้วเคลียร์ (transaction-local) ให้ trigger โหมดทดสอบไม่ต้องหา persona ทุกแถว
+  -- ตั้ง hrlv.purge = on (transaction-local) ให้ trigger ประวัติยอมให้ลบแถวทดสอบเท่านั้น
+  v_claim_sub := current_setting('request.jwt.claim.sub', true);
+  v_claims := current_setting('request.jwt.claims', true);
+  perform set_config('request.jwt.claim.sub', '', true);
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('hrlv.purge', 'on', true);
+
+  -- ลูกก่อนแม่: ประวัติ/ไฟล์แนบ (อ้างใบ) -> ใบ -> ปรับสิทธิ์ -> admin_log -> ตัวนับ
+  foreach v_table in array array['hrlv_events', 'hrlv_attachments', 'hrlv_requests', 'hrlv_quota_overrides', 'hrlv_admin_log', 'hrlv_doc_counters'] loop
+    execute format('delete from public.%I where is_test', v_table);
+    get diagnostics v_n = row_count;
+    v_deleted := v_deleted + v_n;
+  end loop;
+
+  perform set_config('hrlv.purge', 'off', true);
+  perform set_config('request.jwt.claim.sub', coalesce(v_claim_sub, ''), true);
+  perform set_config('request.jwt.claims', coalesce(v_claims, ''), true);
+
+  select coalesce(array_agg(o.name order by o.name), '{}'::text[]) into v_files
+  from storage.objects o where o.bucket_id = 'hrlv-test-files';
+
+  insert into public.audit_logs (actor_id, action, entity_type, entity_id, metadata)
+  values (v_admin.id, 'HRLV_SANDBOX_PURGE', 'hrlv_requests', v_admin.id::text,
+          jsonb_build_object('deleted', v_deleted, 'is_test', true, 'persona_employee_no', v_persona.employee_no,
+                             'files_to_remove', cardinality(v_files)));
+  return jsonb_build_object('deleted', v_deleted, 'files', to_jsonb(v_files));
+end;
+$$;
+
+-- 14. สิทธิ์เรียกฟังก์ชัน: เฉพาะผู้ล็อกอินแล้ว (ภายในตรวจพนักงานและบทบาทซ้ำอีกชั้น) anon เรียกไม่ได้ ------------
+do $$
+declare
+  v_sig text;
+begin
+  for v_sig in
+    select p.oid::regprocedure::text
+    from pg_catalog.pg_proc p
+    where p.pronamespace = 'public'::regnamespace
+      and (p.proname like 'app\_hrlv\_%' or p.proname = 'app_sandbox_purge_hrlv')
+  loop
+    execute format('revoke all on function %s from public, anon', v_sig);
+    execute format('grant execute on function %s to authenticated', v_sig);
+  end loop;
+end $$;
