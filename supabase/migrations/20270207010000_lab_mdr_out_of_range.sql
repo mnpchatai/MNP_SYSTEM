@@ -11,8 +11,9 @@
 --   (stddev_samp ของค่าทศนิยมที่เท่ากันหมด เช่น MH−ML 14.42 ×12 อาจไม่ใช่ 0 พอดีจากการปัดเศษ จึงต้องตรวจ max > min ก่อน)
 --   F2 ยางไม่พองตัว (ML > 0 และ MH − ML < 1% ของ ML หรือ t90 ≥ เวลาทดสอบ × 60 − 10 วินาที) = ไม่นับ t90 ทั้งในช่วงปกติและการเทียบ (ML/MH ยังนับ)
 --   30 วันล่าสุด = 30 วันที่ (test_date) ล่าสุดที่สูตรนั้นมีผล ไม่ใช่วันปฏิทิน
--- คำนวณเป็น double precision แบบหน้าเว็บ (MH−ML ลบหลังแปลงค่า) · AVG/SD ของ Postgres ปัดเศษต่างจากหน้าเว็บในหลักท้าย ๆ
--- ผลจึงต่างได้เฉพาะค่าที่อยู่บนขอบช่วงพอดีในระดับทศนิยมหลักที่ 12 ขึ้นไป (ค่าเท่ากันหมดตรวจด้วย max > min จึงไม่ต่าง)
+-- MH−ML ลบแบบ numeric (ตรงทุกหลัก) แล้วจึงแปลงเป็น double precision · หน้าเว็บปัด MH−ML ที่ทศนิยม 6 ตำแหน่ง (model.metricValue) จึงได้ double ตัวเดียวกัน
+-- AVG/SD ของ Postgres ปัดเศษต่างจากหน้าเว็บในหลักท้าย ๆ ผลจึงต่างได้เฉพาะค่าที่อยู่บนขอบช่วงพอดีในระดับทศนิยมหลักที่ 12 ขึ้นไป
+-- (ค่าที่เท่ากันหมดเป็น double ตัวเดียวกันทั้งสองฝั่ง ตรวจด้วย max > min จึงไม่ต่าง)
 --
 -- สิทธิ์: ตรวจเหมือน app_lab_mdr_feed (20270205010000_lab_mdr_batch_lot.sql) ตามลำดับ auth.uid(), private.can_access_lab(), ชุดทดสอบ
 -- บัญชีดูอย่างเดียว (private.lab_access_employee_nos) อ่านได้เหมือนฟีด · security definer เพราะตาราง lab_mdr_tests ไม่ให้ authenticated อ่านตรง
@@ -35,7 +36,7 @@ begin
     with base as (
       select t.id, t.formula, t.set_minutes, t.temperature_c,
              dense_rank() over (partition by t.formula order by t.test_date desc) as day_rank,
-             t.mh::double precision - t.ml::double precision as delta,
+             (t.mh - t.ml)::double precision as delta,
              t.ts2_s::double precision as ts2,
              case when p_part = 'F2' and (
                     (t.ml::double precision > 0 and t.mh::double precision - t.ml::double precision < 0.01 * t.ml::double precision)

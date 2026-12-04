@@ -60,6 +60,10 @@ from generate_series(1, 10) g;
 insert into public.lab_mdr_tests (test_name, formula, part, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, curve)
 select 'OORA7F1', 'OORA7', 'F1', g::text, date '2026-11-01' + g, '08:00', 155, 5, 1.23, 15.65, array_fill(1::real, array[10])
 from generate_series(1, 12) g;
+-- OORA8: ML ต่างกันทุกครั้งแต่ MH−ML = 15.99 ทุกครั้ง (ML 1.01–1.12) ×12 → null (ลบแบบ double จะต่างกันในหลักท้ายและเกิดช่วงปลอม)
+insert into public.lab_mdr_tests (test_name, formula, part, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, curve)
+select 'OORA8F1', 'OORA8', 'F1', g::text, date '2026-11-01' + g, '08:00', 155, 5, 1 + g / 100.0, 16.99 + g / 100.0, array_fill(1::real, array[10])
+from generate_series(1, 12) g;
 -- OORB1 (F2): MH−ML เท่ากันหมด · t90 600 ×10 + 900 + ยางไม่พองตัว 2 ครั้ง (t90 1795 ≥ 30 × 60 − 10) ไม่นับ t90 → 900 นอกช่วง = 1
 --   (ถ้านับ t90 ของสองครั้งนั้น จะได้ 2: 1795 สองครั้งนอกช่วง แต่ 900 อยู่ในช่วง)
 insert into public.lab_mdr_tests (test_name, formula, part, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, t90_s)
@@ -79,7 +83,7 @@ set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"88000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 
 select is((select jsonb_agg(item order by item->>'formula') from jsonb_array_elements(public.app_lab_mdr_out_of_range('F1')) item where item->>'formula' like 'OOR%'),
-  '[{"formula":"OORA1","count":1},{"formula":"OORA2","count":1},{"formula":"OORA3","count":null},{"formula":"OORA4","count":null},{"formula":"OORA5","count":2},{"formula":"OORA6","count":2},{"formula":"OORA7","count":null}]'::jsonb,
+  '[{"formula":"OORA1","count":1},{"formula":"OORA2","count":1},{"formula":"OORA3","count":null},{"formula":"OORA4","count":null},{"formula":"OORA5","count":2},{"formula":"OORA6","count":2},{"formula":"OORA7","count":null},{"formula":"OORA8","count":null}]'::jsonb,
   'F1 counts match the page rule: 30 latest days, per condition, one count per run, null without a band');
 select is((select jsonb_agg(item order by item->>'formula') from jsonb_array_elements(public.app_lab_mdr_out_of_range('F2')) item where item->>'formula' like 'OOR%'),
   '[{"formula":"OORB1","count":1},{"formula":"OORB2","count":3}]'::jsonb,

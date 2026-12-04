@@ -665,7 +665,8 @@
   }
 
   const metricValue = (test, key) => {
-    if (key === "delta") return Number.isFinite(test.mh) && Number.isFinite(test.ml) ? test.mh - test.ml : null;
+    // MH−ML ปัดที่ทศนิยม 6 ตำแหน่ง (ค่าในไฟล์มีไม่เกินนี้): 15.65−1.23 กับ 15.66−1.24 ต้องได้ค่าเดียวกันทุกบิต เหมือน (mh − ml)::double precision ใน app_lab_mdr_out_of_range
+    if (key === "delta") return Number.isFinite(test.mh) && Number.isFinite(test.ml) ? Math.round((test.mh - test.ml) * 1e6) / 1e6 : null;
     const value = test[key];
     return value === null || value === undefined || !Number.isFinite(Number(value)) ? null : Number(value);
   };

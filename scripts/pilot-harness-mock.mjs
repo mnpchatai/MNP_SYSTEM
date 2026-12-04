@@ -4826,7 +4826,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         byFormula.get(row.formula).push(row);
       }
       const noSwell = (row) => p_part === "F2" && ((row.ml > 0 && row.mh - row.ml < 0.01 * row.ml) || (Number.isFinite(row.t90_s) && row.t90_s >= row.set_minutes * 60 - 10));
-      const metrics = (row) => [["delta", row.mh - row.ml], ["ts2", row.ts2_s], ["t90", noSwell(row) ? null : row.t90_s]].filter(([, value]) => Number.isFinite(value));
+      const metrics = (row) => [["delta", Math.round((row.mh - row.ml) * 1e6) / 1e6], ["ts2", row.ts2_s], ["t90", noSwell(row) ? null : row.t90_s]].filter(([, value]) => Number.isFinite(value));
       return [...byFormula].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([formula, rows]) => {
         const bands = new Map();
         for (const row of rows) for (const [metric, value] of metrics(row)) {
