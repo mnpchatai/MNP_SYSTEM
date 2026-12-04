@@ -68,8 +68,8 @@ function el(props = {}) {
 }
 const ITRP_FILES = ["modules/office-home.js", "modules/date-picker.js", "modules/office-dashboard.js", "modules/itrp-model.js", "modules/itrp-pages.js", "modules/itrp-history-pages.js", "modules/itrp-dashboard-pages.js", "modules/module-itrp.js"];
 
-function world({ role, dashboard = () => DASH, suggestions = () => [], withDashboardScripts = true } = {}) {
-  const calls = { rpc: [] };
+function world({ role, dashboard = () => DASH, suggestions = () => [], withDashboardScripts = true, pageClass = "" } = {}) {
+  const calls = { rpc: [], loading: 0, swaps: [] };
   const rpcFail = new Map();
   const elements = {};
   let painted = "";
@@ -79,7 +79,17 @@ function world({ role, dashboard = () => DASH, suggestions = () => [], withDashb
     app_itrp_dashboard: (args) => dashboard(args), app_itrp_device_suggestions: () => suggestions(),
   };
   const context = vm.createContext({});
-  const documentStub = {
+    // กรอบหน้าจำลอง: จำว่ามีหน้าของโมดูลอยู่บนจอไหม (วาดทั้งหน้า = มี · วาดโครงโหลด = ไม่มี) และจดทุกครั้งที่สลับเฉพาะกรอบหน้า (swaps)
+    const live = { page: false };
+    const pageDocument = pageClass ? {
+      activeElement: null, body: {},
+      querySelector: (selector) => (live.page && [`.${pageClass}`, `#main-content .${pageClass}`].includes(selector)
+        ? { classList: { toggle(name, on) { if (name === "is-loading") calls.dim = on ? (calls.dim ?? 0) + 1 : calls.dim; } }, setAttribute() {}, removeAttribute() {}, contains: () => false, replaceWith(next) { calls.swaps.push(next.html); painted = next.html; } }
+        : null),
+      querySelectorAll: () => [],
+      createElement: () => { const template = { html: "", set innerHTML(value) { template.html = value; }, content: { querySelector: (selector) => (selector === `.${pageClass}` ? { html: template.html } : null) } }; return template; },
+    } : null;
+  const documentStub = pageDocument ?? {
     querySelector(selector) {
       const id = /^#([\w-]+)$/.exec(selector)?.[1];
       if (id && painted.includes(`id="${id}"`)) return (elements[selector] ??= el());
@@ -89,16 +99,16 @@ function world({ role, dashboard = () => DASH, suggestions = () => [], withDashb
   };
   Object.assign(context, {
     window: context, console, setTimeout, clearTimeout, URLSearchParams, Intl, Date, Number, Object, Promise, Array, JSON, Math, Set, Map, String, Boolean,
-    document: documentStub, location: { hash: "" }, app: { set innerHTML(value) { painted = value; }, get innerHTML() { return painted; } },
+    document: documentStub, location: { hash: "" }, app: { set innerHTML(value) { painted = value; live.page = Boolean(pageClass) && value.includes(`class="${pageClass}"`); }, get innerHTML() { return painted; } },
     state: { employee: { id: "me" }, sandbox: null },
     sb: {
       async rpc(name, args) {
         calls.rpc.push({ name, args: plain(args ?? {}) });
         if (rpcFail.has(name)) { const error = rpcFail.get(name); rpcFail.delete(name); return { data: null, error }; }
-        try { return { data: plain(handlers[name](args ?? {})), error: null }; } catch (error) { return { data: null, error }; }
+        try { return { data: plain(await handlers[name](args ?? {})), error: null }; } catch (error) { return { data: null, error }; }
       },
     },
-    shell: (html) => { for (const key of Object.keys(elements)) delete elements[key]; return html; }, bindShell() {}, loadingShell() {}, renderNotFound() {},
+    shell: (html) => { for (const key of Object.keys(elements)) delete elements[key]; return html; }, bindShell() {}, loadingShell() { calls.loading += 1; live.page = false; }, renderNotFound() {},
     showToast() {}, friendlyError: (error) => String(error?.message), confirmDialog: async () => true, textPromptDialog: async () => "", setFormBusy() {}, setButtonBusy() {},
     renderRoute: async () => { await context.window.MNP_ITRP.render(currentParams); },
     escapeHtml: (value) => String(value ?? ""), formatDate: (value) => String(value),
@@ -107,7 +117,7 @@ function world({ role, dashboard = () => DASH, suggestions = () => [], withDashb
   context.window.MNP_FORM_STEPS = { clearFieldError() {}, clearFieldErrors() {}, showFieldErrors() {}, validate: () => [] };
   for (const file of ITRP_FILES.filter((name) => withDashboardScripts || !/dashboard/.test(name))) vm.runInContext(read(file), context);
   return {
-    calls, rpcFail, context, elements,
+    calls, rpcFail, context, elements, handlers,
     get html() { return painted; },
     get hash() { return context.location.hash; },
     names: () => calls.rpc.map((call) => call.name),
@@ -324,4 +334,52 @@ test("a failing dashboard call shows the message inside the tab and keeps the ta
   await w.open("view=dashboard");
   assert.ok(visibleText(w.html).includes("เฉพาะทีม IT และผู้จัดการทั่วไปเท่านั้นที่ดูแดชบอร์ดสรุปได้"));
   assert.ok(w.html.includes("view-tabs") && w.html.includes('id="itrp-retry"'));
+});
+
+/* ---------- เปลี่ยนช่วงเวลา/เครื่อง/แท็บโดยไม่กระพริบ (itrp 2.15) ---------- */
+const RDAY = (day, extra = "") => `module=repair&view=dashboard&range=day&at=2026-03-${day}${extra}`;
+test("changing the range or the machine keeps the page: no loading shell, one swap each, only the dashboard is asked, the cache is per machine", async () => {
+  const w = world({ role: IT_ADMIN, pageClass: "itrp-page" });
+  await w.open(RDAY("04"));
+  assert.equal(w.calls.loading, 1, "first draw only");
+  const before = w.names().length;
+  await w.open(RDAY("05"));
+  assert.equal(w.calls.loading, 1);
+  assert.equal(w.calls.swaps.length, 1);
+  assert.deepEqual(w.names().slice(before), ["app_itrp_dashboard"], "role and tab numbers are reused");
+  assert.ok(w.html.includes('title="วันที่ 05/03/2569"'));
+  const count = () => w.names().filter((name) => name === "app_itrp_dashboard").length;
+  await w.open(RDAY("05", "&device=COM05"));
+  assert.equal(count(), 3, "a machine filter is a different cache entry");
+  assert.deepEqual(w.last("app_itrp_dashboard").args.p_device_code, "COM05");
+  await w.open(RDAY("05"));
+  await w.open(RDAY("05", "&device=COM05"));
+  assert.equal(count(), 3, "both the plain view and the COM05 view come back from the cache");
+  assert.equal(w.calls.loading, 1);
+  assert.equal(w.calls.swaps.length, 4);
+});
+
+test("a slow answer for an older range never overwrites the newer one; another tab keeps the page and clears the cache", async () => {
+  const w = world({ role: IT_ADMIN, pageClass: "itrp-page" });
+  await w.open(RDAY("04"));
+  let release;
+  w.handlers.app_itrp_dashboard = (args) => (args.p_from === "2026-03-06" ? new Promise((resolve) => { release = () => resolve(DASH); }) : DASH);
+  const slow = w.context.window.MNP_ITRP.render(params(RDAY("06")));
+  await flush();
+  await w.open(RDAY("05"));
+  release();
+  await slow;
+  await flush();
+  assert.ok(w.html.includes('title="วันที่ 05/03/2569"') && !w.html.includes('title="วันที่ 06/03/2569"'));
+  assert.equal(w.calls.swaps.length, 1);
+  await w.open("module=repair&view=mine");
+  assert.equal(w.calls.loading, 1, "tab switch keeps the page");
+  const count = () => w.names().filter((name) => name === "app_itrp_dashboard").length;
+  const seen = count();
+  await w.open(RDAY("05"));
+  assert.equal(count(), seen + 1, "the cache was cleared by leaving the dashboard");
+  w.context.state.employee = { id: "another" };
+  const loading = w.calls.loading;
+  await w.open(RDAY("05"));
+  assert.equal(w.calls.loading, loading + 1, "another account gets the whole page");
 });

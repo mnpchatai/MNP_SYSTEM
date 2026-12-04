@@ -6,7 +6,8 @@
 //                 OD.rpcArgs(range) → { p_from, p_to, p_bucket }        // ส่งให้ RPC แดชบอร์ด (bucket เลือกอัตโนมัติตามความยาวช่วง ดู bucketFor)
 //                 OD.rangeQuery(range, today) → { range, at? | from,to } // คีย์สำหรับสร้าง URL (ช่วงปัจจุบันไม่ใส่ at เพื่อให้ลิงก์ตามวันนี้เสมอ)
 //   2) แถบตัวกรอง: OD.filterBar({ range, today, hrefOf }) → HTML   hrefOf(query) ต้องคืนลิงก์ (#/…) ของหน้านั้นพร้อมคีย์ช่วงเวลาที่ได้รับ (ผู้เรียกเติมคีย์ของตัวเอง เช่น device)
-//                 ปุ่ม "กำหนดเอง" แสดงฟอร์ม 2 วันที่ (id od-custom-form) · หลังวาดหน้าเรียก OD.bindCustomForm(document, { hrefOf, go }) (ตรวจช่วงด้วย validateCustom แล้ว go(href))
+//                 แถบเดียว: ปุ่มโหมด วัน|สัปดาห์|เดือน|ไตรมาส|ปี|กำหนดเอง (ลิงก์) + ◀ [📅 ป้ายช่วง] ▶ · กดป้ายช่วง = ปฏิทิน (popover) ตามโหมด · หลังวาดหน้าเรียก OD.bindRangePicker(document, { range, today, hrefOf, go }) (go(href) = เปลี่ยนหน้า)
+//                 ปฏิทินเลือกช่วง: ฟังก์ชันล้วน OD.isSelectable / pickRange / pickCustom / dayGrid / yearWindow / popoverHtml (ทดสอบได้ไม่ต้องมี DOM) · กำหนดเอง = คลิกวันเริ่ม แล้ววันสิ้นสุด + ปุ่มใช้ช่วงนี้ (ตรวจด้วย validateCustom)
 //   3) ตัวเลข/กราฟ: OD.statCards([...]) · OD.lineChart({...}) · OD.stackedBarChart({...}) · OD.rankedBars({...}) · OD.dataTable({...}) · OD.card({...})
 //      กราฟเป็น SVG ที่ประกอบเป็นสตริง (ไม่ใช้ไลบรารี) รับ width จากผู้เรียก (ปกติอ่านจากความกว้างหน้าจอ) · สีมาจาก CSS (.od-s1 .od-s2 .od-s3 ใช้จานสี --m500 ของโมดูล)
 //   4) หน้าตาแบบแดชบอร์ด (รุ่นการ์ดมีสีสัน · ทุกอย่างเป็นสตริง HTML/SVG ส่งข้อความผ่าน esc ทั้งหมด):
@@ -20,6 +21,8 @@
 //        OD.panel({ title, hint, body, id }) กรอบการ์ดสีขาวมุมโค้ง · OD.miniChart({ type, values }) กราฟจิ๋ว · OD.icon(name) ไอคอนเส้น
 //   5) หลังวาดหน้าเรียก OD.bindCharts(document) เพื่อให้ชี้/แตะจุดบนกราฟแล้วขึ้นค่า (ไม่เรียก = ยังมี tooltip ของเบราว์เซอร์จาก <title>)
 //      ความกว้างกราฟของการ์ดใหญ่: OD.heroChartWidth(window.innerWidth)
+//   6) เปลี่ยนช่วงเวลา/แท็บโดยไม่กระพริบ (itwo 1.22 / itrp 2.15 · ดูส่วน "เปลี่ยนช่วงเวลา/แท็บโดยไม่กระพริบ" ท้ายไฟล์): OD.createCache / cacheKey (แคชผลต่อช่วง 60 วินาที) · OD.markLoading (หรี่หน้าเดิมระหว่างรอ) · OD.previewRange (ปุ่มโหมด/ป้ายช่วงเปลี่ยนทันที)
+//      · OD.swapPage(document, ".xxx-page", html) สลับเฉพาะกรอบหน้าของโมดูลครั้งเดียว คงเมนูข้าง/ตำแหน่งเลื่อน/โฟกัส (ปุ่มช่วงเวลามี data-od-key) · ไม่เรียก = พฤติกรรมเดิม
 // วันที่ทั้งหมดเป็น YYYY-MM-DD ตามเวลาไทย (Asia/Bangkok) ใช้เครื่องคิดวันของ MNP_DATE_PICKER (modules/date-picker.js) ตัวเดียวกับทั้งระบบ
 (function (root) {
   "use strict";
@@ -195,10 +198,24 @@
   const formatPercent = (part, whole) => (Number(whole) > 0 ? `${Math.round((Number(part) / Number(whole)) * 100)}%` : "—");
 
   /* ---------- แถบตัวกรองช่วงเวลา ---------- */
+  // ป้ายช่วงแบบสั้นบนปุ่มปฏิทิน (ไม่ซ้ำกับชื่อโหมดที่อยู่ในแถบปุ่มแล้ว): วัน "03/12/2569" · สัปดาห์ "30/11 – 06/12/2569" (ข้ามปีแสดงปีทั้งสองฝั่ง) · เดือน/ไตรมาส/ปี ตาม rangeLabel · กำหนดเอง "วว/ดด/ปปปป – วว/ดด/ปปปป"
+  function shortLabel(range) {
+    if (range.preset === "day") return formatDate(range.from);
+    if (range.preset === "week") {
+      const sameYear = isoParts(range.from).year === isoParts(range.to).year;
+      return `${sameYear ? formatDate(range.from).slice(0, 5) : formatDate(range.from)} – ${formatDate(range.to)}`;
+    }
+    if (range.preset === "custom") return `${formatDate(range.from)} – ${formatDate(range.to)}`;
+    return rangeLabel(range);
+  }
+  const NOW_LABELS = Object.freeze({ day: "วันนี้", week: "สัปดาห์นี้", month: "เดือนนี้", quarter: "ไตรมาสนี้", year: "ปีนี้" });
+
   // range = ผลของ readRange · hrefOf(query) = ลิงก์ของหน้านั้นพร้อมคีย์ช่วงเวลา (ผู้เรียกเติมคีย์ของตัวเอง) · today ฉีดได้เพื่อเทสต์
   // embedded = true: คืน <div> ไม่มีกรอบการ์ด (ผู้เรียกวางไว้ในการ์ดใหญ่ของตัวเอง เช่น OD.heroCard) · ค่าเริ่มต้น = การ์ดแยกเหมือนเดิม
+  // แถบเดียว: [วัน|สัปดาห์|เดือน|ไตรมาส|ปี|กำหนดเอง] (ลิงก์ ไปช่วงของโหมดนั้น) + ◀ [📅 ป้ายช่วง] ▶ · กดป้ายช่วง = ปฏิทินตามโหมด (ผูกด้วย bindRangePicker หลังวาดหน้า)
   function filterBar({ range, today = todayIso(), hrefOf, embedded = false }) {
-    const link = (query, text, { active = false, label = "", className = "od-chip" } = {}) => `<a class="${className}${active ? " is-active" : ""}" href="${esc(hrefOf(query))}"${active ? ' aria-current="true"' : ""}${label ? ` aria-label="${esc(label)}"` : ""}>${text}</a>`;
+    // key = ป้ายจำปุ่มไว้คืนโฟกัสหลังสลับเนื้อหาโดยไม่วาดหน้าใหม่ (ดู swapPage)
+    const link = (query, text, { active = false, label = "", className = "od-chip", key = "" } = {}) => `<a class="${className}${active ? " is-active" : ""}" href="${esc(hrefOf(query))}"${key ? ` data-od-key="${esc(key)}"` : ""}${active ? ' aria-current="true"' : ""}${label ? ` aria-label="${esc(label)}"` : ""}>${text}</a>`;
     // เปลี่ยน preset: ช่วงปัจจุบันที่มีวันนี้อยู่ → ไปที่ช่วงปัจจุบันของ preset ใหม่ · ช่วงอื่น → ช่วงที่ครอบวันแรกของช่วงเดิม
     const anchor = range.from <= today && today <= range.to ? today : range.from;
     const presets = PRESETS.map((preset) => {
@@ -206,36 +223,278 @@
       const query = preset.key === "custom"
         ? { range: "custom", from: range.from, to: range.to }
         : rangeQuery(makeRange(preset.key, anchor, today), today);
-      return link(query, esc(preset.label), { active });
+      return link(query, esc(preset.label), { active, key: `preset-${preset.key}` });
     }).join("");
     const prev = shiftRange(range, -1, today);
     const next = shiftRange(range, 1, today);
     const nextOpen = next && next.from <= today; // ไม่เลื่อนไปช่วงที่ยังไม่เริ่ม
     const arrow = (target, symbol, name) => (target
-      ? link(rangeQuery(target, today), symbol, { className: "od-step", label: `${name} (${rangeLabel(target)})` })
+      ? link(rangeQuery(target, today), symbol, { className: "od-step", label: `${name} (${rangeLabel(target)})`, key: symbol === "◀" ? "prev" : "next" })
       : `<span class="od-step is-disabled" aria-hidden="true">${symbol}</span>`);
-    const custom = range.preset === "custom"
-      ? `<form class="od-custom" id="od-custom-form" novalidate>
-          <div class="field" data-field="from"><label for="od-from">ตั้งแต่วันที่</label><input class="input" type="date" id="od-from" name="from" value="${esc(range.from)}" min="${MIN_DATE}" max="${MAX_DATE}"></div>
-          <div class="field" data-field="to"><label for="od-to">ถึงวันที่</label><input class="input" type="date" id="od-to" name="to" value="${esc(range.to)}" min="${MIN_DATE}" max="${MAX_DATE}"></div>
-          <button type="submit" class="btn is-primary small">ดูช่วงนี้</button>
-          <p class="od-custom-message form-message error" id="od-custom-message" role="alert" hidden></p>
-        </form>`
-      : "";
     const open = embedded ? '<div class="od-filter is-embedded" role="group" aria-label="เลือกช่วงเวลา">' : '<section class="card od-filter" aria-label="เลือกช่วงเวลา">';
     const close = embedded ? "</div>" : "</section>";
     return `${open}
         <nav class="od-presets" aria-label="ช่วงเวลา">${presets}</nav>
+        <span class="od-break" aria-hidden="true"></span>
         <div class="od-stepper">
           ${arrow(prev, "◀", "ช่วงก่อนหน้า")}
-          <strong class="od-range-label" aria-live="polite">${esc(rangeLabel(range))}</strong>
+          <button type="button" class="od-range-btn" data-od-key="range" aria-haspopup="dialog" aria-expanded="false" aria-controls="od-pop" aria-label="${esc(rangeLabel(range))} · เปิดปฏิทินเพื่อเปลี่ยนช่วง" title="${esc(rangeLabel(range))}">${icon("calendar")}<strong class="od-range-label"">${esc(shortLabel(range))}</strong></button>
           ${arrow(nextOpen ? next : null, "▶", "ช่วงถัดไป")}
-          ${range.isCurrent || range.preset === "custom" ? "" : link(rangeQuery(makeRange(range.preset, today, today), today), "ช่วงปัจจุบัน", { className: "od-now" })}
+          ${range.isCurrent || range.preset === "custom" ? "" : link(rangeQuery(makeRange(range.preset, today, today), today), "ช่วงปัจจุบัน", { className: "od-now", key: "now" })}
+          <div class="od-pop" id="od-pop" role="dialog" aria-label="เลือกช่วงเวลา" hidden></div>
         </div>
         <p class="od-bucket-note muted small">กราฟแสดง${BUCKET_NAMES[range.bucket]} · เวลาตามเขตเวลาไทย</p>
         ${range.notice ? `<p class="form-message warning" role="status">${esc(range.notice)}</p>` : ""}
-        ${custom}
       ${close}`;
+  }
+
+  /* ---------- ปฏิทินเลือกช่วงเวลา (popover ของแถบตัวกรอง) ----------
+     ทำเองใน helper กลางนี้ ไม่ขยาย modules/date-picker.js ของเพื่อน: ตัวนั้นผูกกับ <input> เดียว เลือกได้แค่ "วัน" เดียว
+     ส่วนนี้ต้องเลือก สัปดาห์/เดือน/ไตรมาส/ปี/ช่วงวัน จึงยืมแค่เครื่องคิดวัน (MNP_DATE_PICKER: shiftDays/shiftMonths/weekday/monthTitle/fullLabel) ไม่แตะพฤติกรรมของไฟล์นั้น
+     ฟังก์ชันล้วน (ทดสอบได้ไม่ต้องมี DOM): isSelectable · pickRange · pickCustom · dayGrid · yearWindow · popoverHtml · ส่วน DOM = bindRangePicker */
+  const SHORT_MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+  const WEEKDAY_NAMES = [["อา", "อาทิตย์"], ["จ", "จันทร์"], ["อ", "อังคาร"], ["พ", "พุธ"], ["พฤ", "พฤหัสบดี"], ["ศ", "ศุกร์"], ["ส", "เสาร์"]];
+  const YEAR_PAGE = 12; // ตารางปี 4 แถว × 3 ช่อง · หน้าละ 12 ปี · เลื่อนทีละหน้า ไม่ต่ำกว่า 1990 (ปีเริ่มต้นที่ฐานข้อมูลรับ)
+
+  // เลือกช่องนี้ได้ไหม: อยู่ในขอบเขตที่ฐานข้อมูลรับ · โหมดที่ไม่ใช่กำหนดเอง ห้ามเลือกช่วงที่ยังไม่เริ่ม (ตรงกับปุ่ม ▶ ที่ปิดเมื่อช่วงถัดไปอยู่อนาคต) · กำหนดเองเลือกได้ทุกวัน (เหมือนฟอร์มเดิม)
+  function isSelectable(preset, iso, today = todayIso()) {
+    if (!inBounds(iso)) return false;
+    if (preset === "custom") return true;
+    const period = periodOf(preset, iso);
+    return period.from >= MIN_DATE && period.to <= MAX_DATE && period.from <= today;
+  }
+  // ช่วงที่ได้จากการกดช่องในปฏิทิน (วัน → วัน · สัปดาห์ → ทั้งสัปดาห์จันทร์–อาทิตย์ · เดือน/ไตรมาส/ปี ให้วันใดก็ได้ในช่วงนั้น) · เลือกไม่ได้ = null
+  function pickRange(preset, iso, today = todayIso()) {
+    if (preset === "custom" || !PRESET_KEYS.includes(preset) || !isSelectable(preset, iso, today)) return null;
+    return makeRange(preset, iso, today);
+  }
+  // ช่วงกำหนดเองจากการกดสองวัน: วันไหนก่อนก็ได้ (สลับให้เอง) · ผิดกติกา = { error } ข้อความเดียวกับฐานข้อมูล · ผ่าน = { range }
+  function pickCustom(first, second, today = todayIso()) {
+    if (!first || !second) return { error: validateCustom("", "") };
+    const [from, to] = first <= second ? [first, second] : [second, first];
+    const error = validateCustom(from, to);
+    return error ? { error } : { range: makeCustom(from, to, today) };
+  }
+  // ตารางวัน 6 สัปดาห์ครอบเดือนของ viewIso · weekStart 0 = เริ่มวันอาทิตย์ (แบบปฏิทินไทย) · 1 = เริ่มวันจันทร์ (โหมดสัปดาห์: แถวหนึ่งแถว = หนึ่งสัปดาห์ของฐานข้อมูลพอดี)
+  function dayGrid(viewIso, weekStart = 0) {
+    const p = picker();
+    const { year, month } = isoParts(viewIso);
+    const first = `${year}-${pad(month)}-01`;
+    const start = p.shiftDays(first, -((p.weekday(first) - weekStart + 7) % 7));
+    return Array.from({ length: 6 }, (_, week) => Array.from({ length: 7 }, (__, day) => {
+      const iso = p.shiftDays(start, week * 7 + day);
+      return { iso, inMonth: isoParts(iso).month === month };
+    }));
+  }
+  // ปีแรกของตารางปีที่เปิดครั้งแรก: ให้ปีที่เลือกอยู่แถวที่ 3 (เห็นปีก่อน ๆ 8 ปี + ปีหลังอีก 3 ปี) ไม่ต่ำกว่า 1990
+  const yearWindow = (year) => Math.max(1990, year - 8);
+
+  const navButton = (delta, symbol, label) => `<button type="button" class="od-pop-nav" data-nav="${delta}" aria-label="${esc(label)}">${symbol}</button>`;
+  const cellButton = ({ iso, text, sub = "", className = "", selected = false, disabled = false, label, focus = false }) => `<button type="button" class="od-pop-cell${className ? ` ${className}` : ""}" data-date="${iso}" tabindex="${focus ? 0 : -1}" aria-pressed="${selected}"${disabled ? ' aria-disabled="true"' : ""} aria-label="${esc(label)}">${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ""}</button>`;
+
+  // HTML ของ popover ตามโหมด · state = { preset, today, range (ช่วงที่ใช้อยู่), view (ISO วันแรกของเดือน/ปีที่กำลังดู), focus (ISO ที่ tabindex=0), pick ({from,to} ของโหมดกำหนดเอง), message }
+  function popoverHtml(state) {
+    const p = picker();
+    const { preset, today, range, view, focus = view, pick = null, message = "" } = state;
+    const { year } = isoParts(view);
+    const nowText = NOW_LABELS[preset];
+    const tail = (extra) => `<div class="od-pop-foot">${extra}</div><p class="od-pop-msg form-message error" role="alert"${message ? "" : " hidden"}>${esc(message)}</p>`;
+    const nowButton = nowText ? `<button type="button" class="od-pop-text" data-now="1">${esc(nowText)}</button>` : "";
+
+    if (preset === "month" || preset === "quarter") {
+      const cells = (preset === "month" ? Array.from({ length: 12 }, (_, i) => i + 1) : [1, 4, 7, 10]).map((month) => {
+        const iso = `${year}-${pad(month)}-01`;
+        const text = preset === "month" ? SHORT_MONTHS[month - 1] : `ไตรมาส ${(month - 1) / 3 + 1}`;
+        const sub = preset === "month" ? "" : `${SHORT_MONTHS[month - 1]}–${SHORT_MONTHS[month + 1]}`;
+        const label = preset === "month" ? p.monthTitle(iso) : `ไตรมาส ${(month - 1) / 3 + 1} ปี ${year + BE_OFFSET}`;
+        const selected = periodOf(preset, iso).from === range.from && range.preset === preset;
+        return cellButton({ iso, text, sub, selected, disabled: !isSelectable(preset, iso, today), label, focus: iso === focus || (focus.slice(0, 4) !== String(year) && month === 1) });
+      }).join("");
+      return `<div class="od-pop-head">${navButton(-12, "‹", "ปีก่อน")}<strong aria-live="polite">ปี ${year + BE_OFFSET}</strong>${navButton(12, "›", "ปีถัดไป")}</div>
+        <div class="od-pop-cells is-${preset}" role="group" aria-label="${preset === "month" ? "เลือกเดือน" : "เลือกไตรมาส"} ปี ${year + BE_OFFSET}" data-cols="${preset === "month" ? 3 : 2}">${cells}</div>
+        ${tail(nowButton)}`;
+    }
+
+    if (preset === "year") {
+      const first = Math.max(1990, year); // view ของโหมดปี = ปีแรกของหน้า
+      const cells = Array.from({ length: YEAR_PAGE }, (_, i) => first + i).map((y) => {
+        const iso = `${y}-01-01`;
+        return cellButton({ iso, text: String(y + BE_OFFSET), selected: range.preset === "year" && range.from === iso, disabled: !isSelectable("year", iso, today), label: `ปี ${y + BE_OFFSET}`, focus: iso === focus || (isoParts(focus).year < first || isoParts(focus).year >= first + YEAR_PAGE) && y === first });
+      }).join("");
+      return `<div class="od-pop-head">${navButton(-12, "‹", "หน้าก่อน (12 ปีก่อน)")}<strong aria-live="polite">ปี ${first + BE_OFFSET} – ${first + YEAR_PAGE - 1 + BE_OFFSET}</strong>${navButton(12, "›", "หน้าถัดไป (12 ปีถัดไป)")}</div>
+        <div class="od-pop-cells is-year" role="group" aria-label="เลือกปี" data-cols="3">${cells}</div>
+        ${tail(nowButton)}`;
+    }
+
+    // วัน / สัปดาห์ / กำหนดเอง: ปฏิทินเดือน
+    const weekMode = preset === "week";
+    const names = weekMode ? [...WEEKDAY_NAMES.slice(1), WEEKDAY_NAMES[0]] : WEEKDAY_NAMES;
+    const custom = preset === "custom";
+    const a = custom ? pick?.from ?? "" : "";
+    const b = custom ? pick?.to ?? "" : "";
+    const lo = a && b && b < a ? b : a;
+    const hi = a && b && b < a ? a : b || a;
+    const rows = dayGrid(view, weekMode ? 1 : 0).map((week) => {
+      const weekFrom = weekMode ? periodOf("week", week[0].iso).from : "";
+      const rowSelected = weekMode && weekFrom === range.from && range.preset === "week";
+      const tds = week.map((cell) => {
+        const disabled = !isSelectable(preset, cell.iso, today);
+        const edge = custom ? cell.iso === lo || cell.iso === hi : false;
+        const inside = custom && lo && hi && cell.iso > lo && cell.iso < hi;
+        const selected = weekMode ? rowSelected : custom ? edge : range.preset === "day" && cell.iso === range.from;
+        const classes = [cell.inMonth ? "" : "is-outside", cell.iso === today ? "is-today" : "", inside ? "is-in-range" : "", edge && lo !== hi && cell.iso === lo ? "is-range-start" : "", edge && lo !== hi && cell.iso === hi ? "is-range-end" : ""].filter(Boolean).join(" ");
+        const weekText = weekMode ? ` · สัปดาห์ ${formatDate(periodOf("week", cell.iso).from)} – ${formatDate(periodOf("week", cell.iso).to)}` : "";
+        const label = `${p.fullLabel(cell.iso)}${cell.iso === today ? " (วันนี้)" : ""}${weekText}${disabled ? " (เลือกไม่ได้)" : ""}`;
+        return `<td>${cellButton({ iso: cell.iso, text: String(isoParts(cell.iso).day), className: classes, selected, disabled, label, focus: cell.iso === focus })}</td>`;
+      }).join("");
+      return `<tr${rowSelected ? ' class="is-selected-week"' : ""}>${tds}</tr>`;
+    }).join("");
+    const grid = `<table class="od-pop-grid${weekMode ? " is-week" : ""}" role="grid" aria-label="${esc(p.monthTitle(view))}" data-cols="7"><thead><tr>${names.map(([short, full]) => `<th scope="col" abbr="${full}">${short}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>`;
+    const head = `<div class="od-pop-head">${navButton(-12, "«", "ปีก่อน")}${navButton(-1, "‹", "เดือนก่อน")}<strong aria-live="polite">${esc(p.monthTitle(view))}</strong>${navButton(1, "›", "เดือนถัดไป")}${navButton(12, "»", "ปีถัดไป")}</div>`;
+    if (!custom) return `${head}${grid}${tail(nowButton)}`;
+    // กำหนดเอง: บอกสถานะการเลือก + ปุ่ม ยกเลิก / ใช้ช่วงนี้ (ใช้ได้เมื่อเลือกครบสองวัน)
+    const status = !a ? "คลิกวันเริ่มต้น" : !b ? `เริ่ม ${formatDate(a)} · คลิกวันสิ้นสุด` : `${formatDate(lo)} – ${formatDate(hi)} (${lengthDays(lo, hi).toLocaleString("en-US")} วัน)`;
+    const done = Boolean(a && b);
+    return `${head}${grid}${tail(`<span class="od-pop-note" aria-live="polite">${esc(status)}</span><span class="od-pop-actions"><button type="button" class="od-pop-text" data-cancel="1">ยกเลิก</button><button type="button" class="od-pop-apply" data-apply="1"${done ? "" : " disabled"}>ใช้ช่วงนี้</button></span>`)}`;
+  }
+
+  // ปิด popover ที่เปิดค้างเมื่อคลิก/โฟกัสนอกแถบ (ผูกครั้งเดียวต่อหน้าต่าง: popover ถูกวาดใหม่ทุกครั้งที่เปลี่ยนหน้า แต่ตัวฟังอยู่ที่ document)
+  function installOutsideClose(doc) {
+    const view = doc?.defaultView;
+    if (!view || view.__odPopOutside) return;
+    view.__odPopOutside = true;
+    const closeIfOutside = (event) => {
+      doc.querySelectorAll(".od-pop:not([hidden])").forEach((pop) => {
+        if (!pop.parentElement?.contains?.(event.target)) pop.__odClose?.({ restoreFocus: false });
+      });
+    };
+    doc.addEventListener("pointerdown", closeIfOutside);
+    doc.addEventListener("focusin", closeIfOutside);
+  }
+
+  // ผูกปุ่มป้ายช่วง + popover ปฏิทินของ filterBar · scope = ส่วนของหน้าที่มีแถบ (document ก็ได้) · hrefOf เหมือน filterBar · go(href) = เปลี่ยนหน้า
+  // เลือกแล้ว: ปิดและ go() ไปช่วงนั้น (ช่วงเดิม = แค่ปิด) · Esc / คลิกนอก = ปิด · ไม่มีแถบ = ไม่ทำอะไร
+  // คีย์บอร์ด: ลูกศรเลื่อนช่อง (ตารางวันข้ามเดือนได้) · PageUp/PageDown เดือน (กด Shift = ปี) · Home/End ต้น/ท้ายแถว · Enter/Space เลือก
+  function bindRangePicker(scope, { range, today = todayIso(), hrefOf, go }) {
+    const button = scope?.querySelector?.(".od-range-btn");
+    const pop = scope?.querySelector?.(".od-pop");
+    if (!button || !pop || pop.dataset.odBound) return;
+    pop.dataset.odBound = "1";
+    installOutsideClose(pop.ownerDocument);
+    const p = picker();
+    const state = { view: "", focus: "", pick: null, message: "" };
+    const grids = () => [...pop.querySelectorAll("[data-date]")];
+    const paint = () => { pop.innerHTML = popoverHtml({ preset: range.preset, today, range, ...state }); };
+    const focusCell = () => (pop.querySelector('[data-date][tabindex="0"]') ?? pop.querySelector("[data-date]"))?.focus();
+    const clampView = (iso) => { // เดือน/ปีที่ดูอยู่ต้องอยู่ในขอบเขตที่ฐานข้อมูลรับ
+      const first = `${isoParts(iso).year}-${pad(isoParts(iso).month)}-01`;
+      return first < MIN_DATE ? MIN_DATE : first > MAX_DATE ? `${isoParts(MAX_DATE).year}-${pad(isoParts(MAX_DATE).month)}-01` : first;
+    };
+    const keepInViewport = () => { // ปุ่มป้ายช่วงอาจอยู่ลึกในการ์ด: เลื่อน popover เข้าจอ
+      pop.style.left = "";
+      const rect = pop.getBoundingClientRect?.();
+      const width = pop.ownerDocument?.documentElement?.clientWidth;
+      if (!rect || !width) return;
+      const shift = Math.min(Math.max(rect.right - (width - 12), 0), Math.max(rect.left - 12, 0));
+      if (shift > 0) pop.style.left = `${-shift}px`;
+    };
+    const close = ({ restoreFocus = true } = {}) => {
+      if (pop.hidden) return;
+      pop.hidden = true;
+      button.setAttribute("aria-expanded", "false");
+      if (restoreFocus) button.focus();
+    };
+    pop.__odClose = close;
+    const open = () => {
+      // ดูเดือนไหนก่อน: สัปดาห์ = เดือนของวันพฤหัส (สัปดาห์คาบเกี่ยวเดือนจะเห็นเดือนที่มีวันส่วนใหญ่) · ปี = ให้ปีที่ใช้อยู่เห็นพร้อมปีก่อนหน้า · อื่น ๆ = เดือน/ปีของวันแรกของช่วง
+      state.view = clampView(range.preset === "week" ? p.shiftDays(range.from, 3) : range.preset === "year" ? `${yearWindow(isoParts(range.from).year)}-01-01` : range.from);
+      state.focus = range.from;
+      state.pick = range.preset === "custom" ? { from: range.from, to: range.to } : null;
+      state.message = "";
+      paint();
+      pop.hidden = false;
+      button.setAttribute("aria-expanded", "true");
+      keepInViewport();
+      focusCell();
+    };
+    const choose = (next) => {
+      close();
+      if (next && (next.from !== range.from || next.to !== range.to || next.preset !== range.preset)) go(hrefOf(rangeQuery(next, today)));
+    };
+    button.addEventListener("click", () => (pop.hidden ? open() : close()));
+
+    pop.addEventListener("click", (event) => {
+      const target = event.target?.closest?.("button");
+      if (!target || !pop.contains(target)) return;
+      if (target.dataset.nav) {
+        const delta = Number(target.dataset.nav);
+        const years = range.preset === "year";
+        state.view = clampView(years ? `${Math.max(1990, isoParts(state.view).year + delta)}-01-01` : p.shiftMonths(state.view, delta));
+        state.focus = state.view;
+        paint();
+        pop.querySelector(`[data-nav="${target.dataset.nav}"]`)?.focus();
+        return;
+      }
+      if (target.dataset.date) {
+        if (target.getAttribute("aria-disabled") === "true") return;
+        const iso = target.dataset.date;
+        if (range.preset === "custom") {
+          state.pick = !state.pick || (state.pick.from && state.pick.to) ? { from: iso, to: "" } : { from: state.pick.from, to: iso };
+          state.focus = iso;
+          state.message = "";
+          paint();
+          pop.querySelector(`[data-date="${iso}"]`)?.focus();
+          return;
+        }
+        choose(pickRange(range.preset, iso, today));
+        return;
+      }
+      if (target.dataset.now) { choose(pickRange(range.preset, today, today)); return; }
+      if (target.dataset.cancel) { close(); return; }
+      if (target.dataset.apply) {
+        const result = pickCustom(state.pick?.from, state.pick?.to, today);
+        if (result.error) { state.message = result.error; paint(); pop.querySelector("[data-apply]")?.focus(); return; }
+        choose(result.range);
+      }
+    });
+
+    pop.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); return; }
+      const cell = event.target?.closest?.("[data-date]");
+      if (!cell) return;
+      const days = range.preset === "day" || range.preset === "week" || range.preset === "custom";
+      if (days) {
+        const steps = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+        const weekStart = range.preset === "week" ? 1 : 0;
+        let next = "";
+        if (event.key in steps) next = p.shiftDays(cell.dataset.date, steps[event.key]);
+        else if (event.key === "PageUp" || event.key === "PageDown") next = p.shiftMonths(cell.dataset.date, (event.key === "PageUp" ? -1 : 1) * (event.shiftKey ? 12 : 1));
+        else if (event.key === "Home") next = p.shiftDays(cell.dataset.date, -((p.weekday(cell.dataset.date) - weekStart + 7) % 7));
+        else if (event.key === "End") next = p.shiftDays(cell.dataset.date, 6 - ((p.weekday(cell.dataset.date) - weekStart + 7) % 7));
+        if (!next) return;
+        event.preventDefault();
+        if (!inBounds(next)) return;
+        state.focus = next;
+        if (next.slice(0, 7) !== state.view.slice(0, 7)) { state.view = clampView(next); paint(); }
+        else { pop.querySelectorAll('[data-date][tabindex="0"]').forEach((item) => { item.tabIndex = -1; }); const target = pop.querySelector(`[data-date="${next}"]`); if (target) target.tabIndex = 0; }
+        (pop.querySelector(`[data-date="${next}"]`))?.focus();
+        return;
+      }
+      // เดือน / ไตรมาส / ปี: เลื่อนตามลำดับช่อง (ซ้าย-ขวา 1 ช่อง ขึ้น-ลง 1 แถว)
+      const list = grids();
+      const index = list.indexOf(cell);
+      const cols = Number(cell.parentElement?.dataset?.cols) || 3;
+      const move = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols }[event.key];
+      let target = move === undefined ? null : list[index + move];
+      if (event.key === "Home") target = list[0];
+      if (event.key === "End") target = list[list.length - 1];
+      if (move === undefined && event.key !== "Home" && event.key !== "End") return;
+      event.preventDefault();
+      if (!target) return;
+      list.forEach((item) => { item.tabIndex = -1; });
+      target.tabIndex = 0;
+      target.focus();
+    });
   }
 
   /* ---------- การ์ดตัวเลข ---------- */
@@ -344,25 +603,6 @@
     }).join("")}</ol>`;
   }
 
-  // ผูกฟอร์ม "กำหนดเอง" (id od-custom-form): ใช้ตัวเลือกวันที่ไทยของ MNP_DATE_PICKER · ตรวจช่วงด้วย validateCustom แล้วเรียก go(href) · ผิด = แสดงข้อความใต้ฟอร์ม ไม่เปลี่ยนหน้า
-  // root = ส่วนของหน้าที่มีฟอร์มนี้ (document ก็ได้) · hrefOf เหมือน filterBar · ไม่มีฟอร์ม (ไม่ได้เลือกกำหนดเอง) = ไม่ทำอะไร
-  function bindCustomForm(root_, { hrefOf, go }) {
-    const form = root_?.querySelector?.("#od-custom-form");
-    if (!form) return;
-    form.querySelectorAll('input[type="date"]').forEach((input) => picker()?.enhance?.(input));
-    const message = form.querySelector("#od-custom-message");
-    const show = (text) => { if (message) { message.textContent = text ?? ""; message.hidden = !text; } };
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      const from = form.querySelector('[name="from"]')?.value ?? "";
-      const to = form.querySelector('[name="to"]')?.value ?? "";
-      const problem = validateCustom(from, to);
-      if (problem) { show(problem); return; }
-      show("");
-      go(hrefOf({ range: "custom", from, to }));
-    });
-  }
-
   // จุดกราฟจากอนุกรมของฐานข้อมูล: series = [{ bucket_start, bucket_end, ... }] → [{ label, title, values }] (values เลือกคีย์ที่ต้องใช้ด้วย keys)
   function seriesPoints(series, bucket, keys) {
     return (Array.isArray(series) ? series : []).map((item) => ({
@@ -391,6 +631,7 @@
     alert: '<path d="M12 3 2 20h20zM12 10v4M12 17v.5"/>',
     users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M16 5a3.5 3.5 0 0 1 0 7M21.5 20c0-2.5-1.5-4.5-4-5.5"/>',
     monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+    calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
     trend: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
   });
   const icon = (name) => `<svg class="od-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICONS[name] ?? '<circle cx="12" cy="12" r="9"/>'}</svg>`;
@@ -665,12 +906,107 @@
     }
   }
 
+
+  /* ---------- เปลี่ยนช่วงเวลา/แท็บโดยไม่กระพริบ (โมดูลสำนักงานเรียกใช้ · ไม่เรียก = พฤติกรรมเดิม) ----------
+     สาเหตุที่เคยกระพริบ: ทุกครั้งที่เปลี่ยน hash โมดูลวาด "โครงหน้า + แถบโหลด" ทับทั้งหน้า (เมนูข้าง แถบบน ทุกอย่าง) แล้ววาดหน้าจริงทับอีกรอบ
+     แนวทาง: คงหน้าเดิมไว้ระหว่างรอข้อมูล (markLoading หรี่เล็กน้อย หน่วงก่อนหรี่ ถ้าข้อมูลมาเร็วจะไม่หรี่เลย) แล้วสลับเฉพาะกรอบหน้าของโมดูลครั้งเดียว (swapPage)
+     createCache / cacheKey / stripLiftedBack ไม่ใช้ DOM · swapPage / markLoading / previewRange รับ document มาเอง (ทดสอบด้วย document จำลองได้) */
+
+  // แคชในหน่วยความจำ อายุสั้น (ค่าเริ่มต้น 60 วินาที) · now ฉีดได้เพื่อเทสต์ · เก็บไม่เกิน limit รายการ (ตัวเก่าสุดออกก่อน)
+  function createCache({ ttlMs = 60000, now = () => Date.now(), limit = 30 } = {}) {
+    const store = new Map();
+    return {
+      get(key) {
+        const entry = store.get(key);
+        if (!entry) return undefined;
+        if (now() - entry.at > ttlMs) { store.delete(key); return undefined; }
+        return entry.value;
+      },
+      set(key, value) {
+        store.delete(key);
+        store.set(key, { value, at: now() });
+        while (store.size > limit) store.delete(store.keys().next().value);
+      },
+      clear() { store.clear(); },
+      get size() { return store.size; },
+    };
+  }
+  const cacheKey = (...parts) => parts.map((part) => String(part ?? "")).join("|");
+
+  // ลิงก์ "‹ กลับ" ที่อยู่ก่อนหัวเรื่อง (h1) ถูก shell() ของ app.js ยกไปไว้แถบบน · ตอนสลับเฉพาะกรอบหน้าต้องตัดออกแบบเดียวกัน (แถบบนของหน้าแท็บเดิมคงอยู่แล้ว)
+  function stripLiftedBack(html) {
+    const text = String(html);
+    const back = text.match(/<a class="request-back-link"[^>]*>[^<]*<\/a>/);
+    const headingAt = text.search(/<h1[\s>]/);
+    return back && (headingAt < 0 || back.index < headingAt) ? text.slice(0, back.index) + text.slice(back.index + back[0].length) : text;
+  }
+
+  const attrValue = (value) => String(value).replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+  // จดตำแหน่งโฟกัสที่อยู่ในกรอบหน้า (ปุ่มช่วงเวลามี data-od-key · ช่องที่มี id · ลิงก์แท็บ) เพื่อคืนให้ในหน้าใหม่ · ไม่มี = null
+  function rememberFocus(doc, container) {
+    const active = doc.activeElement;
+    if (!active || active === doc.body || !container.contains?.(active)) return null;
+    const key = active.getAttribute?.("data-od-key");
+    if (key) return { selector: `[data-od-key="${attrValue(key)}"]` };
+    if (active.id) return { selector: `[id="${attrValue(active.id)}"]` };
+    const href = active.closest?.(".view-tabs") ? active.getAttribute("href") : "";
+    return href ? { selector: `.view-tabs [href="${attrValue(href)}"]` } : null;
+  }
+
+  // สลับกรอบหน้าของโมดูล (เช่น .itwo-page) เป็นหน้าใหม่ในครั้งเดียว โดยไม่แตะเมนูข้าง/แถบบน/ตำแหน่งเลื่อน · คืน true เมื่อสลับได้
+  // ไม่มีกรอบเดิม หรือ html ใหม่ไม่มีกรอบ = false (ผู้เรียกวาดทั้งหน้าแบบเดิม)
+  function swapPage(doc, selector, html) {
+    const current = doc?.querySelector?.(selector);
+    if (!current) return false;
+    const template = doc.createElement("template");
+    template.innerHTML = stripLiftedBack(html);
+    const next = template.content.querySelector(selector);
+    if (!next) return false;
+    const focus = rememberFocus(doc, current);
+    current.replaceWith(next);
+    if (focus) next.querySelector(focus.selector)?.focus?.({ preventScroll: true });
+    return true;
+  }
+
+  // หน้าเดิมอยู่ระหว่างรอข้อมูลใหม่: ใส่คลาส is-loading + aria-busy (CSS หรี่เนื้อหาหลังหน่วง ~0.2 วินาที ไม่มี transition) · ไม่มีกรอบ = ไม่ทำอะไร
+  function markLoading(doc, selector, on = true) {
+    const page = doc?.querySelector?.(selector);
+    if (!page) return false;
+    page.classList.toggle("is-loading", on);
+    if (on) page.setAttribute("aria-busy", "true");
+    else page.removeAttribute("aria-busy");
+    return true;
+  }
+
+  // อัปเดตแถบตัวกรองเดิมทันทีที่กดเปลี่ยนช่วง (ก่อนข้อมูลมา): ปุ่มโหมดที่ใช้อยู่ ป้ายช่วง และหมายเหตุหน่วยกราฟ
+  // ไม่ใช่การวาดแถบใหม่ จึงไม่เสียโฟกัส · ไม่พบแถบ = false
+  function previewRange(doc, range) {
+    const label = doc?.querySelector?.(".od-filter .od-range-label");
+    if (!label) return false;
+    [...(doc.querySelectorAll?.(".od-filter .od-presets .od-chip") ?? [])].forEach((chip, index) => {
+      const active = PRESETS[index]?.key === range.preset;
+      chip.classList.toggle("is-active", active);
+      if (active) chip.setAttribute("aria-current", "true");
+      else chip.removeAttribute("aria-current");
+    });
+    label.textContent = shortLabel(range);
+    const button = doc.querySelector(".od-filter .od-range-btn");
+    if (button) {
+      button.setAttribute("aria-label", `${rangeLabel(range)} · เปิดปฏิทินเพื่อเปลี่ยนช่วง`);
+      button.setAttribute("title", rangeLabel(range));
+    }
+    const note = doc.querySelector(".od-filter .od-bucket-note");
+    if (note) note.textContent = `กราฟแสดง${BUCKET_NAMES[range.bucket]} · เวลาตามเขตเวลาไทย`;
+    return true;
+  }
+
   const api = {
     PRESETS, MIN_DATE, MAX_DATE, MAX_DAYS, INVALID_RANGE_NOTICE, BUCKET_NAMES,
     isRealDate, formatDate, periodOf, bucketFor, makeRange, validateCustom, readRange, rangeQuery, rpcArgs, shiftRange, rangeLabel, bucketLabel, bucketTitle,
     formatCount, formatBaht, formatBahtAxis, formatPercent,
-    filterBar, bindCustomForm, statCards, card, emptyNote, dataTable, niceScale, lineChart, stackedBarChart, rankedBars, seriesPoints, chartWidth,
+    filterBar, shortLabel, bindRangePicker, isSelectable, pickRange, pickCustom, dayGrid, yearWindow, popoverHtml, statCards, card, emptyNote, dataTable, niceScale, lineChart, stackedBarChart, rankedBars, seriesPoints, chartWidth,
     icon, smoothPath, curveChart, mergeTop, donut, miniChart, gradientCards, panel, heroCard, timelineList, pill, statTable, heroChartWidth, bindCharts, sharesOf,
+    createCache, cacheKey, stripLiftedBack, swapPage, markLoading, previewRange,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_OFFICE_DASHBOARD = Object.freeze(api);
