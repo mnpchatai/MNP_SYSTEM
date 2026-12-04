@@ -32,12 +32,17 @@
 --   itwo_ext_matches_mime / itwo_file_path_order_id (ชนิดไฟล์/path แนบไฟล์ ชุดเดียวกับใบสั่งงาน IT — ถ้า itwo เปลี่ยนต้องดูว่ากระทบ hrlv)
 --   ไม่แก้ตาราง employees / departments / roles ของเพื่อน (เพิ่มแถว persona ทดสอบ 2 แถวใน employees แบบ migration โหมดทดสอบรุ่นก่อน ๆ เท่านั้น)
 --
+-- วัตถุใหม่นอกเหนือจากตาราง/ฟังก์ชัน: ชนิดข้อมูล public.hrlv_request_row (แถวรายการใบลา ใช้ร่วมกันทุก RPC รายการ) · บัคเก็ต hrlv-files / hrlv-test-files + policy 5 ตัวบน storage.objects · persona SBX-HR-HR1 / SBX-HR-HR2
+--
+-- ข้อตัดสินใจนอกสเปก (ดู docs/hrlv-contract.md ข้อ "ข้อตัดสินใจ"): ประเภทลาไม่มีกฎสิทธิ์เลย = ไม่จำกัด แต่มีกฎแล้วอายุงานยังไม่ถึง = 0 วัน · เพดานยื่นย้อนหลังต่อประเภทลา (ลาป่วย 7 วัน HR บันทึกแทนไม่ติดเพดาน) ·
+--   event final_skipped (ผู้จัดการทั่วไปลาเอง) · HR ยกเลิกใบที่ตัวเองบันทึกแทนขณะรออนุมัติได้ · ล้างข้อมูลทดสอบไม่ลบค่าตั้งค่าฝั่งทดสอบ
+--
 -- ฟังก์ชันของโมดูลอื่นที่ "replace": private.sandbox_unguarded_tables() อย่างเดียว (แทรกชื่อตาราง hrlv_* ต่อท้ายนิยามที่ใช้อยู่ ไม่ตัดชื่อเดิม · ต้นทางล่าสุด 20270206010000)
 --   (ไม่ replace ฟังก์ชันแจ้งเตือน/สิทธิ์ของ itwo/itrp/itar เลย)
 --
 -- ลำดับ deploy: ตารางและ RPC ใหม่ล้วน ยังไม่มีหน้าเว็บเรียก apply ก่อนหรือหลัง merge ได้
 --   ก่อน apply ที่ production: เช็กว่าไม่มี migration ใหม่กว่า 20270207010000 / ชื่อชน และ private.sandbox_unguarded_tables() ยังมี 'itar_attachments'] ท้ายรายการครั้งเดียว
---   หลัง apply ตรวจ: 11 ตาราง hrlv_* RLS เปิด ไม่มี grant ตรง · RPC app_hrlv_* secdef + search_path='' + anon เรียกไม่ได้ · trigger events 5 ตัวเปิด ·
+--   หลัง apply ตรวจ: 11 ตาราง hrlv_* RLS เปิด ไม่มี grant ตรง · RPC app_hrlv_* secdef + search_path='' + anon เรียกไม่ได้ · trigger hrlv_events 4 ตัวเปิด (sandbox scope / append-only / no-truncate / notify) ·
 --   hrlv_staff = พนักงานแผนก HR ที่ใช้งานอยู่ · sandbox_unguarded_tables มีชื่อใหม่ครบ · bucket hrlv-files / hrlv-test-files private 20 MB
 --
 -- id ของ hrlv_events / hrlv_admin_log เป็น identity ตัวเดียวร่วมทั้งของจริงและทดสอบ: หลังล้างข้อมูลทดสอบ id ของของจริงจะเว้นช่อง (ไม่ใช่การลบประวัติจริง)
