@@ -130,10 +130,9 @@ select is(
   false,
   'an admin starts outside the sandbox'
 );
-select is(
-  (select jsonb_array_length(public.app_sandbox_status()->'personas')),
-  21,
-  'the admin can see the twenty-one personas'
+select ok(
+  (select jsonb_array_length(public.app_sandbox_status()->'personas')) >= 23,
+  'the admin can see every test persona (no fixed total: modules may add their own)'
 );
 select throws_ok(
   $$ select public.app_sandbox_enter('76000000-0000-0000-0000-000000000102') $$,
