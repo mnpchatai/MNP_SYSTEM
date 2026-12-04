@@ -33,6 +33,10 @@
   let zoomOwner = "";
   // นับคำขอฟีด: เปลี่ยนสูตรเร็ว ๆ แล้วคำตอบของสูตรก่อนมาทีหลัง = ไม่วาดทับสูตรที่เลือกล่าสุด (แบบเดียวกับ request ของกราฟแรงบิด)
   let paintSeq = 0;
+  // ผลของคอลัมน์ "นอกช่วง" ในรายการสูตร (views.outOfRangeRuns) ต่อ ชุด|สูตร|จำนวนครั้ง|วันล่าสุด — ผลเดิมใช้ต่อได้จนกว่าสูตรจะมีผลใหม่ · ล้างเมื่ออัปโหลดผลทดสอบใหม่สำเร็จ (ค่าอาจถูกแทนที่โดยจำนวนครั้งเท่าเดิม) กราฟและล็อตไม่เปลี่ยนค่า จึงไม่ล้าง
+  const outOfRangeCache = new Map();
+  const outOfRangeKey = (part, item) => `${part}|${item.formula}|${item.tests}|${item.last_date}`;
+  const OUT_OF_RANGE_PARALLEL = 3;
 
   // โทรศัพท์ (จอกว้าง ≤ 640px: views.PHONE_QUERY ตรงกับ @media ใน styles.css): กราฟสูงตามจอ ป้ายอยู่ในแถบเหนือกราฟ ปุ่มเส้นเป็นแถวเลื่อน อ่านใหม่ทุกครั้งที่ใช้ (หมุนจอได้)
   const isPhone = () => Boolean(window.matchMedia?.(views.PHONE_QUERY)?.matches);
@@ -111,9 +115,44 @@
       // ล็อตที่ไม่ระบุวัน = กราฟแรงบิดของวันทดสอบล่าสุดของล็อตนั้น (ไม่ใช่ค่าเริ่มต้นของชุด)
       curveZoom = route.date ? views.curveZoomFor(model.groupByDate(data.tests), route.date) : route.lot ? { kind: "latest" } : views.curveDefaultZoom(route.part);
     }
-    body.innerHTML = route.formula ? views.formulaBody(route, data, trendZoom, curveZoom, trendCondition) : views.overview(route.part, data.formulas, { canUpload: state.employee?.labWrite !== false });
+    const known = new Map(data.formulas.flatMap((item) => (outOfRangeCache.has(outOfRangeKey(route.part, item)) ? [[item.formula, outOfRangeCache.get(outOfRangeKey(route.part, item))]] : [])));
+    body.innerHTML = route.formula ? views.formulaBody(route, data, trendZoom, curveZoom, trendCondition) : views.overview(route.part, data.formulas, { canUpload: state.employee?.labWrite !== false, outOfRange: known });
     bindLotForm();
     if (route.formula) bindFormula();
+    else void loadOutOfRange(route, data.formulas, mine, ticket);
+  }
+
+  // คอลัมน์ "นอกช่วง" ของรายการสูตร: ฟีดของรายการไม่มีผลรายครั้ง จึงอ่านทีละสูตร (app_lab_mdr_feed ของสูตรนั้น ทีละ 3 สูตร) แล้วใส่ผลลงช่อง
+  // สูตรที่มีผลน้อยกว่าเกณฑ์ช่วงปกติไม่อ่าน (views.outOfRangeKnown) · อ่านไม่สำเร็จ = "–" เฉพาะสูตรนั้น (ไม่จำไว้ ลองใหม่เมื่อเปิดรายการอีกครั้ง) · เปลี่ยนหน้า/วาดใหม่ = หยุด
+  async function loadOutOfRange(route, formulas, mine, ticket) {
+    const todo = formulas.filter((item) => !views.outOfRangeKnown(item) && !outOfRangeCache.has(outOfRangeKey(route.part, item)));
+    const alive = () => mine === version && ticket === paintSeq && !current?.route.formula;
+    let next = 0;
+    async function worker() {
+      while (next < todo.length && alive()) {
+        const item = todo[next];
+        next += 1;
+        let result;
+        try {
+          const feed = await loadFeed({ part: route.part, formula: item.formula });
+          const runs = views.outOfRangeRuns(model.groupByDate(feed.tests));
+          result = runs ? { count: runs.count } : { none: true };
+          // ตรวจก่อนจำ: worker ที่หมดอายุ (อัปโหลดล้าง cache แล้ววาดใหม่) ต้องไม่เติม cache ด้วยผลเก่า
+          if (alive()) outOfRangeCache.set(outOfRangeKey(route.part, item), result);
+        } catch (error) {
+          // สิทธิ์ถูกถอน: ช่องที่ยังรออยู่เป็น "–" (ไม่ค้าง "…") แล้วหยุดทุก worker
+          if (isDenied(error)) {
+            next = todo.length;
+            if (alive()) document.querySelectorAll(".lab-mdr-oor-wait").forEach((wait) => { wait.outerHTML = views.outOfRangeCell({ failed: true }); });
+            return;
+          }
+          result = { failed: true };
+        }
+        if (!alive()) return;
+        document.querySelectorAll("[data-oor]").forEach((cell) => { if (cell.dataset.oor === item.formula) cell.innerHTML = views.outOfRangeCell(result); });
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(OUT_OF_RANGE_PARALLEL, todo.length) }, worker));
   }
 
   // ค้นหาล็อต (Batch lot): อ่านข้อความเทียบกับสูตรของชุดทดสอบนี้ แล้วเปิดหน้าสูตรของล็อตนั้น (อ่านไม่ได้ = บอกใต้ช่อง ไม่เปลี่ยนหน้า)
@@ -843,7 +882,10 @@
     showResult(result, summary, () => replaceLots(result, summary, skipped, button, mine, denied));
     const attached = summary.curves?.tally.attached.length ?? 0;
     const lotted = summary.lots?.tally.set.length ?? 0;
-    if (summary.added.F1 + summary.added.F2 + attached + lotted > 0 && lastRoute) await paint(lastRoute, mine, denied);
+    if (summary.added.F1 + summary.added.F2 + attached + lotted > 0 && lastRoute) {
+      if (summary.added.F1 + summary.added.F2 > 0) outOfRangeCache.clear(); // ผลใหม่เปลี่ยนช่วงปกติ · กราฟและล็อตไม่เปลี่ยนค่า
+      await paint(lastRoute, mine, denied);
+    }
   }
 
   // การ์ดผลการอัปโหลด + ปุ่มปิด + ปุ่มแทนที่วันผลิตที่ไม่ตรง (วาดการ์ดใหม่ทุกครั้งที่สรุปเปลี่ยน ปุ่มต้องผูกใหม่)

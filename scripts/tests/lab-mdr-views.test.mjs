@@ -28,6 +28,10 @@ test("the page: module banner with the upload control, one tab per test set, the
   assert.match(page, /data-popup hidden/, "the menu uses the shared popup rule");
   assert.equal(count(page, /type="file"[^>]*data-attachment-skip/g), 2, "both pickers opt out of the 10-file attachment rule of app.js");
   assert.match(page, /href="#\/lab\?module=mdr&amp;part=F1&amp;formula=A2004" data-part="F1">/, "the other tab keeps the formula");
+  assert.match(page, /<nav class="lab-mdr-parts" aria-label="ชุดทดสอบ">/, "the part switch is a nav of links");
+  assert.doesNotMatch(page, /role="tab(list)?"|aria-selected/, "links, not an ARIA tab list (there is no panel on the same page)");
+  assert.match(page, /class="lab-page lab-mdr is-compact"/, "a formula page gets the compact header");
+  assert.doesNotMatch(views.page({ part: "F2", formula: "", date: "" }), /is-compact/, "the formula list keeps the full module header");
   assert.match(page, /href="#\/lab\?module=mdr&amp;part=F2" data-part="F2" aria-current="page"/, "the open tab goes back to its formula list");
   assert.equal(count(visibleText(page), /ทดสอบการสุกของยาง/g), 1);
   assert.equal(count(visibleText(page), /ทดสอบการพองตัวของยาง/g), 1);
@@ -78,7 +82,9 @@ test("swelling formula page: the torque chart card (curves come from the separat
   assert.match(html, /id="mdr-curve-zoom"[\s\S]*id="mdr-plot"[\s\S]*id="mdr-trend"/, "same torque chart and day-range bar as F1, above the trend");
   assert.doesNotMatch(html, /mdr-date/);
   assert.doesNotMatch(html, />ts2/);
-  assert.match(html, />MH</, "no unit for swelling values");
+  assert.match(html, />MH \(N\.m\)</, "swelling values carry N.m (owner confirmed 2026-12-04)");
+  assert.match(html, />MH−ML \(N\.m\)</);
+  assert.match(html, />t90 \(นาที:วินาที\)</, "times keep their own unit");
   assert.match(html, /34,131/);
   assert.match(html, /1,134\.9/, "SD of MH: STDEV(34131, 32526)");
   assert.match(views.formulaBody({ part: "F2", formula: "Z9" }, { formulas, tests: [], curveDate: null, curves: [] }), /ไม่พบผลทดสอบการพองตัวของยางของสูตร “Z9”/);
@@ -755,8 +761,8 @@ test("start torque in the results table: a column before ML with the chart unit,
     { id: 3, machine_id: "113", test_date: "2026-11-05", test_time: "08:30", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, t50_s: 61, t90_s: 261, start_torque: null },
   ]), "F2");
   const f2Html = views.resultsTable("F2", model.groupByDate(f2), []);
-  assert.match(f2Html, /<th scope="col" class="num" title="แรงบิดที่วินาทีที่ 0 ของกราฟ กราฟแสดงแรงบิดเป็น N\.m[^"]*10 เท่าของกราฟ">แรงบิดเริ่มต้น \(N\.m\)<\/th><th scope="col" class="num">ML<\/th>/,
-    "F2: N.m in the header, the unit note reused in the title; ML/MH keep their header with no unit");
+  assert.match(f2Html, /<th scope="col" class="num" title="แรงบิดที่วินาทีที่ 0 ของกราฟ กราฟแสดงแรงบิดเป็น N\.m[^"]*10 เท่าของกราฟ">แรงบิดเริ่มต้น \(N\.m\)<\/th><th scope="col" class="num">ML \(N\.m\)<\/th><th scope="col" class="num">MH \(N\.m\)<\/th><th scope="col" class="num">MH−ML \(N\.m\)<\/th>/,
+    "F2: N.m in every torque header (owner confirmed 2026-12-04), the unit note reused in the title");
   assert.match(f2Html, /<td class="num">775\.5<\/td><td class="num">8,444<\/td><td class="num">34,131<\/td>/, "F2: 1 decimal; ML/MH are the result-file values, unchanged");
   assert.match(f2Html, /<td>08:20<\/td><td class="num">1,224\.5<\/td><td class="num">6,092<\/td>/, "thousands separator");
   assert.match(f2Html, /<td>08:30<\/td><td class="num">–<\/td><td class="num">8,444<\/td>/, "a test without a curve yet: a dash");
@@ -826,4 +832,66 @@ test("start torque on the phone strip: styles.css hides the year under 380px and
   assert.match(narrow, /\.lab-mdr-strip \.lab-mdr-start-unit \{ position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect\(0, 0, 0, 0\); white-space: nowrap; \}/);
   assert.ok(narrowStart > css.indexOf("@media (max-width: 640px) {\n  .lab-mdr-chart, .lab-mdr-trend"), "after the phone block: wins at equal specificity");
   assert.ok(css.includes("@media (max-width: 374px) {\n  .lab-mdr .lab-step { width: 36px; }\n}"), "the 374px step rule is untouched");
+});
+
+/* ---------- คอลัมน์ "นอกช่วง" ของรายการสูตร ---------- */
+
+// 40 วัน วันละ 1 ครั้ง (เรียงเก่า → ใหม่ วัน 0..39): ค่าปกติ MH−ML ≈ 6 และ t90 = 170 · MH−ML ผิดปกติวัน 5, 25, 39 · t90 ผิดปกติวัน 20, 25
+// ช่วงเริ่มต้นของกราฟ = 30 วันล่าสุด (วัน 10..39): วัน 5 อยู่นอกช่วง จึงนับ วัน 39 (MH−ML), 25 (ทั้งสองค่า นับครั้งเดียว), 20 (t90) = 3
+const dayIso = (index) => new Date(Date.UTC(2026, 8, 1 + index)).toISOString().slice(0, 10);
+function oorRun(overrides = {}, count = 40, extra = {}) {
+  return model.normalizeTests(Array.from({ length: count }, (_, index) => {
+    const base = { id: index + 1, machine_id: "1", test_date: dayIso(index), test_time: "08:00", set_minutes: 30, temperature_c: 155, ml: 2, mh: 8 + (index % 2 ? 0.1 : -0.1), t90_s: 170, ...extra };
+    return { ...base, ...(overrides[index] ?? {}) };
+  }));
+}
+const oorOutliers = { 5: { mh: 22 }, 25: { mh: 22, t90_s: 600 }, 39: { mh: 22 }, 20: { t90_s: 600 } };
+
+test("out-of-range runs: latest 30 days, any plotted value outside its AVG ± 2SD band (the band of the whole history), a run counted once", () => {
+  const days = model.groupByDate(oorRun(oorOutliers));
+  assert.deepEqual(views.outOfRangeRuns(days), { count: 3, runs: 30 });
+  // the same rule as the chart: the red triangles of MH−ML and of t90 over the same window, joined by run
+  const redOf = (mode) => count(views.trendSvg(days, mode, 900, "F1", views.trendRange({ kind: "latest" }, days)).svg, /class="lab-mdr-dot is-out"/g);
+  assert.equal(redOf("delta"), 2, "days 25 and 39 (day 5 is before the window)");
+  assert.equal(redOf("t90_s"), 2, "days 20 and 25");
+  assert.equal(views.outOfRangeRuns(model.groupByDate(oorRun({}))).count, 0, "no outlier: 0, not a missing value");
+});
+
+test("out-of-range runs: no band (under 10 runs of the condition, or every value equal) gives null; each condition has its own band", () => {
+  assert.equal(views.outOfRangeRuns(model.groupByDate(oorRun({ 3: { mh: 30 } }, 9))), null, "9 runs: no band yet");
+  assert.equal(views.outOfRangeRuns(model.groupByDate(oorRun({}, 40, { mh: 8, ml: 2 }))), null, "all equal: SD is 0, no band");
+  // 40 runs at 30 min plus 3 runs at 40 min with a far higher MH: the 40 min runs have no band of their own and are not judged by the 30 min band
+  const mixed = [...oorRun(oorOutliers), ...model.normalizeTests([0, 1, 2].map((index) => ({ id: 900 + index, machine_id: "9", test_date: dayIso(38 + index % 2), test_time: `1${index}:00`, set_minutes: 40, temperature_c: 155, ml: 2, mh: 60, t90_s: 900 })))];
+  assert.equal(views.outOfRangeRuns(model.groupByDate(mixed)).count, 3);
+  assert.equal(views.outOfRangeRuns(model.groupByDate(mixed)).runs, 33);
+});
+
+test("out-of-range runs: F2 without ts2 and a run that did not swell (t90 left out) use the values the chart offers", () => {
+  const f2 = model.applyDisplayRules(oorRun({ 39: { mh: 30000 } }, 40, { ml: 8000, mh: 30000, ts2_s: null, t90_s: 260 }).map((test, index) => ({ ...test, mh: test.mh + (index % 2 ? 10 : -10), t50_s: 61 })), "F2");
+  const days = model.groupByDate(f2.map((test, index) => (index === 39 ? { ...test, mh: 60000 } : test)));
+  assert.deepEqual(views.trendModes(days).map((mode) => mode.key), ["delta", "t90_s"]);
+  assert.equal(views.outOfRangeRuns(days).count, 1);
+});
+
+test("formula list: the out-of-range column shows a red badge, a muted 0, a dash with the reason, and is calculated per formula", () => {
+  const list = [
+    { formula: "A2004", tests: 3, days: 2, last_date: "2026-11-03" },
+    { formula: "B0005", tests: 40, days: 40, last_date: "2026-10-10" },
+    { formula: "C1", tests: 40, days: 40, last_date: "2026-10-10" },
+    { formula: "D2", tests: 40, days: 40, last_date: "2026-10-10" },
+    { formula: "E3", tests: 40, days: 40, last_date: "2026-10-10" },
+    { formula: "F4", tests: 40, days: 40, last_date: "2026-10-10" },
+  ];
+  const html = views.overview("F1", list, { outOfRange: new Map([["B0005", { count: 4 }], ["C1", { count: 0 }], ["D2", { none: true }], ["E3", { failed: true }]]) });
+  assert.match(html, /<th scope="col" class="num" title="[^"]*30 วันล่าสุด[^"]*ค่าใดค่าหนึ่ง[^"]*เงื่อนไขการทดสอบใดก็ตาม[^"]*AVG ± 2SD[^"]*หนึ่งครั้งต่อหนึ่งครั้งทดสอบ">นอกช่วง \(30 วัน\)<\/th>/);
+  const cell = (name) => html.match(new RegExp(`data-oor="${name}">([\\s\\S]*?)</td>`))[1];
+  assert.match(cell("A2004"), /^<span class="lab-mdr-oor-na" title="[^"]*อย่างน้อย 10 ครั้ง[^"]*">–<span class="sr-only"> ยังไม่มีช่วงปกติ[^<]*อย่างน้อย 10 ครั้ง[^<]*<\/span><\/span>$/, "under 10 runs: a dash with the reason, also as screen-reader text, no feed needed");
+  assert.equal(cell("B0005"), '<span class="lab-mdr-oor-badge">4</span>');
+  assert.equal(cell("C1"), '<span class="lab-mdr-oor-zero">0</span>');
+  assert.match(cell("D2"), /lab-mdr-oor-na/);
+  assert.match(cell("E3"), /title="อ่านผลของสูตรนี้ไม่สำเร็จ">–<span class="sr-only"> อ่านผลของสูตรนี้ไม่สำเร็จ<\/span>/);
+  assert.match(cell("F4"), /lab-mdr-oor-wait/, "not read yet: waiting mark");
+  assert.deepEqual(views.outOfRangeKnown(list[0]), { none: true });
+  assert.equal(views.outOfRangeKnown(list[1]), undefined);
+  assert.deepEqual([...html.matchAll(/lab-name"><a href="[^"]*formula=([^"]+)"/g)].map((match) => match[1]), list.map((item) => item.formula), "the order of the list is unchanged");
 });

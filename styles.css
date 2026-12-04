@@ -3899,14 +3899,38 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 /* จานสีของโมดูล (pt ใน lab-sections.js) สำหรับแท็บ หัววัน และแถบผลอัปโหลด — ค่าเดียวกับ [data-module="pt"] ด้านบน */
 .lab-mdr { --m100: #ffedd5; --m400: #fb923c; --m500: #f97316; --m600: #ea580c; --m800: #9a3412; --m900: #7c2d12; }
 
-/* แท็บชุดทดสอบ: การ์ดสองใบสีของโมดูล (จานสี pt เดียวกับหัวโมดูล) ใบที่เปิดอยู่เต็มสี */
-.lab-mdr-part { min-height: 56px; padding: 10px 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-left: 5px solid var(--m400); border-radius: var(--radius-md); font-weight: 700; text-decoration: none; }
-.lab-mdr-parts { margin-bottom: 14px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+/* แท็บชุดทดสอบ (nav + aria-current): แถบแบ่งส่วนบรรทัดเดียวสีของโมดูล (จานสี pt เดียวกับหัวโมดูล) แท็บที่เปิดอยู่ (aria-current="page") เต็มสีไล่ระดับ */
+.lab-mdr-parts { width: fit-content; max-width: 100%; margin-bottom: 12px; padding: 4px; display: flex; gap: 4px; background: color-mix(in srgb, var(--m400) 14%, var(--shell)); border: 1px solid color-mix(in srgb, var(--m400) 40%, var(--line)); border-radius: var(--radius-pill); }
+.lab-mdr-part { min-width: 0; min-height: 44px; padding: 6px 18px; display: flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 8px; color: var(--m900); background: transparent; border: 1px solid transparent; border-radius: var(--radius-pill); font-weight: 700; text-align: center; text-decoration: none; }
 .lab-mdr-part small { padding: 2px 9px; color: var(--m800); background: var(--m100); border-radius: var(--radius-pill); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
-.lab-mdr-part:hover { border-color: var(--m400); }
-.lab-mdr-part[aria-current="page"] { color: #fff; background: linear-gradient(120deg, var(--m600), var(--m800)); border-color: transparent; box-shadow: 0 6px 16px color-mix(in srgb, var(--m600) 30%, transparent); }
+.lab-mdr-part:hover { background: color-mix(in srgb, var(--m400) 18%, transparent); }
+.lab-mdr-part[aria-current="page"] { color: #fff; background: linear-gradient(120deg, var(--m600), var(--m800)); box-shadow: 0 4px 12px color-mix(in srgb, var(--m600) 32%, transparent); }
 .lab-mdr-part[aria-current="page"] small { color: var(--m900); background: color-mix(in srgb, #fff 88%, transparent); }
 .lab-mdr-part:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+:root[data-theme="dark"] .lab-mdr-part:not([aria-current="page"]) { color: var(--ink); }
+
+/* หัวแบบย่อของหน้าสูตร (views.page: is-compact): ชื่อโมดูลกับปุ่มอัปโหลดบรรทัดเดียว ย่อขนาดไม่ตัดสีและไล่ระดับของหัวโมดูล
+   จอโทรศัพท์ 375×812: ลิงก์กลับ + หัว + แท็บ + ตัวเลือกสูตร + ค้นหาล็อต เหลือราวครึ่งจอ กราฟแรงบิดขึ้นในจอแรก */
+.lab-mdr.is-compact > .request-back-link { min-height: 36px; margin-bottom: 8px; }
+.lab-mdr.is-compact > .lab-module-header.request-module-header { margin-bottom: 8px; padding: 8px 8px 8px 12px; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 10px; border-radius: 14px; }
+.lab-mdr.is-compact .request-module-title { flex: 1 1 auto; gap: 10px; }
+.lab-mdr.is-compact .request-module-title .type-card-badge { flex: 0 0 32px; width: 32px; height: 32px; border-radius: 10px; }
+.lab-mdr.is-compact .request-module-title .type-card-badge svg { width: 18px; height: 18px; }
+.lab-mdr.is-compact .request-module-header h1 { font-size: 18px; line-height: 1.25; }
+.lab-mdr.is-compact .lab-mdr-upload { width: auto; margin-left: auto; }
+.lab-mdr.is-compact .lab-mdr-upload-btn { width: auto; min-height: 40px; padding: 0 12px; font-size: var(--text-ui); }
+.lab-mdr.is-compact .lab-mdr-upload-btn svg { width: 16px; height: 16px; }
+.lab-mdr.is-compact .lab-mdr-menu { left: auto; right: 0; }
+.lab-mdr.is-compact .lab-mdr-parts { margin-bottom: 8px; }
+.lab-mdr.is-compact .lab-mdr-head { margin-bottom: 8px; gap: 8px; }
+@media (max-width: 540px) {
+  /* ชื่อโมดูลอาจขึ้นสองบรรทัดได้ ปุ่มอัปโหลดเหลือคำว่า "อัปโหลด" (ชื่อที่โปรแกรมอ่านหน้าจอใช้ยังเป็น "อัปโหลดไฟล์ MDR") */
+  .lab-mdr.is-compact .lab-mdr-upload-rest { display: none; }
+  .lab-mdr.is-compact .request-module-header h1 { font-size: 16px; }
+  .lab-mdr .lab-mdr-parts { width: 100%; }
+  .lab-mdr .lab-mdr-part { padding: 6px 8px; gap: 6px; flex-basis: 0; text-wrap: balance; font-size: var(--text-meta); line-height: 1.25; }
+  .lab-mdr .lab-mdr-part small { padding: 1px 7px; }
+}
 
 /* ผลการอัปโหลด */
 .lab-mdr-result { margin-bottom: 14px; padding: 12px 16px; display: flex; align-items: flex-start; gap: 12px; border-left: 5px solid var(--m500); }
@@ -3927,6 +3951,17 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .lab-mdr-overview { width: 100%; }
 .lab-mdr-overview th, .lab-mdr-overview td { padding: 11px 16px; vertical-align: middle; }
 .lab-mdr-overview tbody tr:hover { background: color-mix(in srgb, var(--m400) 6%, var(--paper)); }
+/* คอลัมน์ "นอกช่วง": 0 เป็นตัวเลขจาง ๆ มากกว่า 0 เป็นป้ายแดง (ตัวอักษรขาวบน --danger-strong) ยังไม่มีช่วงปกติ/กำลังคำนวณ = เครื่องหมายจาง */
+.lab-mdr-oor-zero, .lab-mdr-oor-na, .lab-mdr-oor-wait { color: var(--muted); }
+.lab-mdr-oor-na { cursor: help; }
+.lab-mdr-oor-badge { min-width: 28px; padding: 2px 9px; display: inline-block; color: #fff; background: var(--danger-strong); border-radius: var(--radius-pill); font-size: var(--text-meta); font-weight: 700; line-height: 1.4; text-align: center; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .lab-mdr-overview th, .lab-mdr-overview td { padding: 10px 5px; }
+  .lab-mdr-overview th:first-child, .lab-mdr-overview td:first-child { padding-left: 10px; }
+  .lab-mdr-overview th:last-child, .lab-mdr-overview td:last-child { padding-right: 10px; }
+  .lab-mdr-overview thead th { white-space: normal; }
+  .lab-mdr-overview thead th:last-child { min-width: 64px; }
+}
 
 /* หน้าสูตร */
 .lab-mdr-head { margin-bottom: 12px; }
@@ -4065,7 +4100,6 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
   .lab-mdr-upload { width: 100%; margin-left: 0; }
   .lab-mdr-upload-btn { width: 100%; justify-content: center; }
   .lab-mdr-menu { left: 0; right: 0; }
-  .lab-mdr-parts { grid-template-columns: 1fr; }
   /* 15 ครั้งต่อวันบนจอแคบ: ปุ่มเส้นเหลือแค่ ID (เวลาอยู่ในตารางแล้ว) */
   .lab-mdr-legend { gap: 4px; }
   .lab-mdr-key { min-height: 28px; padding: 0 8px; }

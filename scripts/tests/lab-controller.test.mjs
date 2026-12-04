@@ -264,7 +264,7 @@ test("the MDR module reads its own feed per test set, opens the formula page, an
   await app.open("module=mdr");
   assert.deepEqual(JSON.parse(JSON.stringify(app.calls)), [{ name: "app_lab_mdr_feed", args: { p_part: "F1", p_formula: null, p_date: null } }]);
   assert.match(app.context.app.innerHTML, /<h1>รายงานทดสอบ MDR<\/h1>/);
-  assert.match(app.context.app.innerHTML, /อัปโหลดไฟล์ MDR</);
+  assert.match(app.context.app.innerHTML, /aria-label="อัปโหลดไฟล์ MDR"/);
   assert.match(app.element("#mdr-body").innerHTML, /href="#\/lab\?module=mdr&amp;part=F1&amp;formula=A2004"/);
   response = { data: { ...feed, tests: [
     { id: 1, machine_id: "111", test_date: "2026-11-02", test_time: "15:49", temperature_c: 155, ml: 2.18, mh: 8.69, ts2_s: 39, t90_s: 177 },
