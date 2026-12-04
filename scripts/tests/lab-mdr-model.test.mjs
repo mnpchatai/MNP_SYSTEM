@@ -361,3 +361,17 @@ test("start torque: F1 shows 2 decimals, F2 one decimal with thousands separator
   assert.equal(model.formatMetric(mh, 34131.4, "F2"), "34,131", "ML/MH of F2 are not changed");
   assert.equal(model.formatSd(mh, 12.345, "F2"), "12.3");
 });
+
+test("normalBand: AVG ± 2SD needs MIN_BAND_TESTS values that are not all equal; the lower edge is never below 0", () => {
+  const values = Array.from({ length: 10 }, (_, index) => 10 + (index % 2));
+  const band = model.normalBand(values);
+  assert.equal(band.hasBand, true);
+  assert.ok(Math.abs(band.average - 10.5) < 1e-9);
+  assert.ok(Math.abs(band.high - (band.average + 2 * band.spread)) < 1e-9);
+  assert.equal(band.isOut(band.high + 0.01), true);
+  assert.equal(band.isOut(10.5), false);
+  assert.equal(model.normalBand(values.slice(0, 9)).hasBand, false, "9 values");
+  assert.equal(model.normalBand(values.slice(0, 9)).isOut(1000), false, "no band: nothing is out");
+  assert.equal(model.normalBand(Array(12).fill(5)).hasBand, false, "all equal");
+  assert.equal(model.normalBand([0, 0, 0, 0, 0, 0, 0, 0, 0, 30]).low, 0);
+});

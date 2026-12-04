@@ -197,7 +197,7 @@ test("the file report skips (old .xls, bad file name …) go through the same sk
 
 test("upload control: menu and button no longer say only .ini; the picker accepts result files and reports; popup rules kept", () => {
   const page = views.page({ part: "F1", formula: "", date: "", lot: "" });
-  assert.match(page, /<span>อัปโหลดไฟล์ MDR<\/span>/);
+  assert.match(page, /aria-label="อัปโหลดไฟล์ MDR"[^>]*>[\s\S]*<span>อัปโหลด<span class="lab-mdr-upload-rest">ไฟล์ MDR<\/span><\/span>/, "the accessible name stays the full text when a phone shortens the label");
   assert.match(page, /<input type="file" id="mdr-pick-files" accept="\.ini,\.xls,\.xlsx" multiple hidden data-attachment-skip \/>/);
   assert.match(page, /<small>ผล \.ini หรือรายงานทดสอบ \.xlsx เลือกได้หลายไฟล์<\/small>/);
   assert.match(page, /id="mdr-upload-menu" role="menu" data-popup hidden/, "the menu still uses the shared popup rule");
