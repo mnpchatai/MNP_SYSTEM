@@ -32,7 +32,7 @@ function el(props = {}) {
   return Object.defineProperties(node, Object.getOwnPropertyDescriptors(props));
 }
 
-function world({ role = ROLE_EMP, handlers = {}, draft = null, sandbox = false, inDevelopment = false } = {}) {
+function world({ role = ROLE_EMP, handlers = {}, draft = null, sandbox = false, inDevelopment = false, dashboard = false } = {}) {
   const calls = { rpc: [], toasts: [], confirms: [], prompts: [], notFound: 0, busy: [], renderRoutes: 0, uploads: [], removes: [], fieldErrors: null, draftCleared: 0, hydrated: [] };
   const objects = new Map();
   const hosts = {};
@@ -241,7 +241,9 @@ function world({ role = ROLE_EMP, handlers = {}, draft = null, sandbox = false, 
     createAutosave: () => ({ schedule() {}, start() {}, stop() {} }), offerDraft(options) { calls.draftOffer = options; },
   };
   // inDevelopment: true = จำลองการเปิดธง "กำลังพัฒนา" กลับ (ค่าจริงใน itrp-model.js ถอดป้ายแล้ว = false)
-  for (const file of ["modules/office-home.js", "modules/working-time.js", "modules/itrp-model.js", "modules/itrp-pages.js", "modules/itrp-history-pages.js", "modules/module-itrp.js"]) {
+  // dashboard: true = โหลดตัวช่วยแดชบอร์ดด้วย (ลิงก์รหัสเครื่อง → แดชบอร์ดเปิดได้เมื่อแดชบอร์ดพร้อมเท่านั้น)
+  const files = ["modules/office-home.js", "modules/working-time.js", ...(dashboard ? ["modules/date-picker.js", "modules/office-dashboard.js"] : []), "modules/itrp-model.js", ...(dashboard ? ["modules/itrp-dashboard-pages.js"] : []), "modules/itrp-pages.js", "modules/itrp-history-pages.js", "modules/module-itrp.js"];
+  for (const file of files) {
     const source = read(file);
     vm.runInContext(!inDevelopment || file !== "modules/itrp-model.js" ? source : source.replace("const IN_DEVELOPMENT = false;", "const IN_DEVELOPMENT = true;"), context);
   }
@@ -281,7 +283,7 @@ const ROW = (id, status, extra = {}) => ({ id, doc_no: `IT01-26/${id}`, status, 
 /* ---------- ลงทะเบียนการ์ดและตัวเลขบนการ์ด ---------- */
 test("the module announces itself for the IT SUPPORT card with its own version", async () => {
   const w = world();
-  assert.equal(w.context.window.MNP_ITRP.version, "2.15");
+  assert.equal(w.context.window.MNP_ITRP.version, "2.16");
   assert.equal(w.context.window.MNP_OFFICE_CARDS.IT_COMPUTER_REPAIR, w.context.window.MNP_ITRP);
   assert.equal(typeof w.context.window.MNP_ITRP.loadCardSummary, "function");
   assert.equal(typeof w.context.window.MNP_ITRP.unsavedCount, "function");
@@ -2315,4 +2317,31 @@ test("service cost edit: a blank amount clears the value (p_cost null); a databa
   assert.equal(w.calls.renderRoutes, 0);
   assert.match(w.elements["#itrp-cost-message"].innerHTML, /ค่าบริการเท่าเดิม ไม่มีการเปลี่ยนแปลง/);
   assert.equal(w.calls.busy.at(-1), false, "the form is usable again");
+});
+
+/* ---------- ลิงก์รหัสเครื่อง → แดชบอร์ดของเครื่อง (2.16) ---------- */
+const VIEWER = { ...ROLE_IT, can_view_dashboard: true };
+const LINK_START = /href="#\/office\?module=repair&amp;view=dashboard&amp;range=custom&amp;from=2016-01-01&amp;to=\d{4}-\d{2}-\d{2}&amp;device=/;
+
+test("a dashboard viewer gets the machine code as a link in the request (old request with the code in the name, new request with the host and devices)", async () => {
+  const old = world({ role: VIEWER, dashboard: true, handlers: { app_itrp_get_detail: () => DETAIL({ asset_code: null, device_name: "AP2026001", status: "approved" }) } });
+  await old.open(`view=order&id=${ID}`);
+  assert.match(old.html, new RegExp(`${LINK_START.source}AP2026001" title="ดูแดชบอร์ดของเครื่องนี้"`));
+  const modern = world({ role: VIEWER, dashboard: true, handlers: { app_itrp_get_detail: () => DETAIL({ asset_code: "COM05", device_name: "Dell", host_code: "COM05", devices: [{ seq: 1, type_code: "COMPUTER", device_code: "COM05", from_register: true, note: null }, { seq: 2, type_code: "MOUSE", device_code: "MOU 09/X", from_register: false, note: null }] }) } });
+  await modern.open(`view=order&id=${ID}`);
+  assert.equal((modern.html.match(/class="itrp-device-link"/g) ?? []).length, 3, "host + two requested devices");
+  assert.match(modern.html, new RegExp(`${LINK_START.source}MOU[+]09%2FX"`), "the code is encoded in the URL");
+});
+
+test("everyone else sees plain text: staff without the dashboard, an old database, a name with spaces", async () => {
+  const staff = world({ role: ROLE_IT, dashboard: true, handlers: { app_itrp_get_detail: () => DETAIL({ asset_code: null, device_name: "AP2026001" }) } });
+  await staff.open(`view=order&id=${ID}`);
+  assert.doesNotMatch(staff.html, /itrp-device-link/);
+  assert.match(staff.html, /AP2026001/);
+  const notReady = world({ role: VIEWER, handlers: { app_itrp_get_detail: () => DETAIL({ asset_code: null, device_name: "AP2026001" }) } });
+  await notReady.open(`view=order&id=${ID}`);
+  assert.doesNotMatch(notReady.html, /itrp-device-link/);
+  const spaced = world({ role: VIEWER, dashboard: true, handlers: { app_itrp_get_detail: () => DETAIL({ asset_code: null, device_name: "Dell OptiPlex 7090" }) } });
+  await spaced.open(`view=order&id=${ID}`);
+  assert.doesNotMatch(spaced.html, /itrp-device-link/);
 });

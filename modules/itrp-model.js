@@ -27,7 +27,7 @@
   // เลขเวอร์ชันของโมดูล (แสดงมุมขวาล่างทุกหน้า) รูปแบบ <ใหญ่>.<ย่อย 2 หลัก> · กติกาเดียวกับใบสั่งงาน IT (เจ้าของตัดสิน 20/11/2026)
   // อัปเดตย่อย (แก้คำ หน้าตา บั๊ก ช่องเล็ก ๆ) = +0.01 · อัปเดตใหญ่ (เปลี่ยนขั้นตอนงาน/สถานะ/ฟีเจอร์ใหม่ที่ผู้ใช้ต้องเรียนรู้) = ขึ้นหลักหน่วย .00
   // ถามเจ้าของทุกครั้งว่าเป็นอัปเดตย่อยหรือใหญ่ แล้วแก้ทั้งสองค่านี้ใน PR เดียวกับการเปลี่ยนแปลง (VERSION_DATE = วันที่ปล่อย YYYY-MM-DD)
-  const MODULE_VERSION = "2.15";
+  const MODULE_VERSION = "2.16";
   const VERSION_DATE = "2026-12-04";
   // ธง "กำลังพัฒนา" (จุดเดียว): true = การ์ดใบแจ้งซ่อม IT ในเมนูมีป้าย "กำลังพัฒนา" และทุกหน้าของโมดูลมีแถบข้อความว่ายังไม่เปิดใช้งานจริง
   // ป้ายกับแถบเป็นข้อความอย่างเดียว ไม่ปิดกั้นการกดเข้าหรือการใช้งาน · ถอดป้ายเมื่อเจ้าของสั่งเปิดใช้งานจริง: เปลี่ยนเป็น false ที่นี่ที่เดียว
@@ -1244,6 +1244,28 @@
   // ที่มาของแถวประวัติ: request = ใบในระบบ (เปิดใบได้ แก้ที่นี่ไม่ได้) · import = นำเข้าจาก Excel · manual = IT ลงย้อนหลัง (สองอย่างหลังแก้/ยกเลิกรายการได้ โดยมีรอยแก้)
   const HISTORY_SOURCE_LABELS = Object.freeze({ request: "ใบในระบบ", import: "นำเข้าจาก Excel", manual: "ลงย้อนหลัง" });
   const historySourceLabel = (source) => HISTORY_SOURCE_LABELS[source] ?? source ?? "";
+  // ---- ลิงก์ "ดูแดชบอร์ดของเครื่องนี้" (รหัสเครื่องในใบ/ประวัติ → แดชบอร์ดที่เลือกเครื่องนั้นไว้) ----
+  // ช่วงเวลา = กำหนดเองตั้งแต่ DEVICE_DASHBOARD_FROM (ประวัติที่นำเข้าเริ่มปี 2016) ถึงวันนี้ เพื่อให้เห็นประวัติทั้งหมดของเครื่อง
+  // validate = OD.validateCustom (null = ใช้ได้) · ช่วงยาวเกินที่ระบบยอม (15 ปี) → เลื่อนวันเริ่มไปทีละปีจนผ่าน
+  const DEVICE_DASHBOARD_FROM = "2016-01-01";
+  function deviceDashboardRange(today, validate = null) {
+    let from = DEVICE_DASHBOARD_FROM;
+    if (typeof validate === "function") {
+      for (let guard = 0; guard < 40 && validate(from, today) !== null; guard += 1) from = `${Number(from.slice(0, 4)) + 1}${from.slice(4)}`;
+    }
+    return { from, to: today };
+  }
+  const deviceDashboardUrl = (code, today, validate = null) => {
+    const device = normalizeDeviceCode(code);
+    if (!device || charCount(device) > MAX_DEVICE_CODE) return "";
+    const { from, to } = deviceDashboardRange(today, validate);
+    return repairUrl("dashboard", { range: "custom", from, to, device });
+  };
+  // ใบเก่าเก็บรหัสไว้ใน device_name (เช่น AP2026001) ไม่มี asset_code/host_code → ถือเป็นรหัสเมื่อ: ไม่มีช่องว่าง, A–Z 0–9 - _ / ยาว 2–30 และมีตัวเลขอย่างน้อย 1 ตัว (กันคำอังกฤษล้วนอย่าง Laptop)
+  const looksLikeDeviceCode = (value) => {
+    const text = String(value ?? "").trim();
+    return /^[A-Za-z0-9][A-Za-z0-9_/-]{1,29}$/.test(text) && /[0-9]/.test(text);
+  };
   const historyUrl = (code) => repairUrl("history", { code });
   const historyPrintUrl = (code) => repairUrl("history-print", { code });
   const MIN_HISTORY_DATE = "1990-01-01"; // ตรงกับ app_itrp_history_add
@@ -1718,7 +1740,7 @@
     pickerIssues, pickerProblem, pickerDevices, pickerSummary, pickerReviewRows, requestDevices, requestDevicesInline, requestedDeviceCodes, completionDeviceSeeds, completionSeedNote, reportFiles, allReportFiles, infoRules, infoParams,
     normalizeParts, EMPTY_DEVICE_ROW, NO_DEVICE_LABEL, NO_DEVICE_ERROR, DEVICE_CODE_HELP, DEVICE_CODE_PLACEHOLDER, normalizeDeviceCode, deviceCodeError, initialDeviceRows, normalizeDevices, deviceOptionText,
     completeRules, completeParams, vendorField, repairReports, reportView, reportCosts, costSupported, serviceCostEditable, serviceCostRules, serviceCostParams, serviceCostRevisions, SERVICE_COST_ERROR, formatBaht, isMoneyText, historyAddParams, historyTotalCost,
-    DEVICE_KINDS, DEVICE_STATUSES, deviceKindLabel, deviceStatusLabel, HISTORY_SOURCE_LABELS, historySourceLabel, historyUrl, historyPrintUrl, MIN_HISTORY_DATE, DATE_INPUT_HINT, parseDateInput, normalizeDateField, dateInputText, MAX_DOC_NO, MAX_REPORTER, filterDevices, deviceHeader, historyRowsView,
+    DEVICE_KINDS, DEVICE_STATUSES, deviceKindLabel, deviceStatusLabel, HISTORY_SOURCE_LABELS, historySourceLabel, historyUrl, historyPrintUrl, DEVICE_DASHBOARD_FROM, deviceDashboardRange, deviceDashboardUrl, looksLikeDeviceCode, MIN_HISTORY_DATE, DATE_INPUT_HINT, parseDateInput, normalizeDateField, dateInputText, MAX_DOC_NO, MAX_REPORTER, filterDevices, deviceHeader, historyRowsView,
     EMPTY_HISTORY_FORM, historyRules, historyParams, historyUpdateParams, historyFormValues, HISTORY_FIELDS, revisionsView, EMPTY_DEVICE_FORM, deviceFormValues, deviceRules, deviceParams,
     fileExtension, fileMime, fileBucket, filePath, formatFileSize, validateFiles, makeUploadEntries, isAlreadyUploaded, isFileRejection, runUploads, roundLabel, attachmentGroups, galleryFile, reworkRounds, reworkRules, reworkParams,
     formatDocNo, validateNextSeq, staffRoleText,

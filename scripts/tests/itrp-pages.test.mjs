@@ -588,7 +588,7 @@ test("the IT complete form starts from the codes the requester picked", () => {
 
 test("the purge button and the version tag", () => {
   assert.match(pages.purgeRow(), /id="itrp-purge"[^>]*>ล้างข้อมูลใบแจ้งซ่อมทดสอบ</);
-  assert.match(pages.page("<p>x</p>"), /<p class="itrp-version no-print" title="[^"]*2.15[^"]*">V2.15<\/p>/);
+  assert.match(pages.page("<p>x</p>"), /<p class="itrp-version no-print" title="[^"]*2.16[^"]*">V2.16<\/p>/);
   assert.match(pages.errorCard("พัง <b>"), /พัง &lt;b&gt;/);
   assert.doesNotMatch(pages.errorCard("x", { retry: false }), /itrp-retry/);
 });
@@ -703,4 +703,44 @@ test("the A4 sheet mentions how many result files are attached without printing 
   assert.equal(count(withFiles, /<tr>/g), count(sheet({}), /<tr>/g), "no extra table row, so the form stays on one page");
   assert.doesNotMatch(withFiles, /data-attachment|<img src="[^"]*f1/);
   assert.doesNotMatch(sheet({}), /itrp-sheet-result-files/);
+});
+
+/* ---------- ลิงก์รหัสเครื่อง → แดชบอร์ด (2.16) ---------- */
+test("machine codes are plain text until the module turns the links on, and the links follow the builder (escaped)", () => {
+  const sample = detail({ asset_code: "PC-001", device_name: "AP2026001", host_code: null, devices: [] });
+  pages.setDeviceLinks(null);
+  assert.doesNotMatch(pages.detailPage(sample), /itrp-device-link/);
+  const seen = [];
+  pages.setDeviceLinks((code) => { seen.push(code); return `#/x?device=${code}&a="b"`; });
+  try {
+    const html = pages.detailPage(sample);
+    assert.equal(count(html, /class="itrp-device-link"/g), 2, "the asset code and the code-like name");
+    assert.match(html, /href="#\/x\?device=PC-001&amp;a=&quot;b&quot;" title="ดูแดชบอร์ดของเครื่องนี้"/);
+    assert.deepEqual(seen.slice(0, 2), ["PC-001", "AP2026001"]);
+    // ชื่อที่มีช่องว่างไม่เป็นลิงก์ · ข้อความแปลกปลอมถูก escape ทั้งในลิงก์และข้อความ
+    const plainName = pages.detailPage(detail({ asset_code: "", device_name: "Dell OptiPlex" }));
+    assert.doesNotMatch(plainName, /itrp-device-link/);
+    const hostile = pages.detailPage(detail({ asset_code: XSS, device_name: "x" }));
+    assert.doesNotMatch(hostile, /<img/);
+    // ใบพิมพ์ไม่มีลิงก์
+    assert.doesNotMatch(pages.printSheet(sample), /itrp-device-link/);
+    // ว่าง = ไม่มีลิงก์ (builder คืนค่าว่าง = ข้อความธรรมดา)
+    pages.setDeviceLinks(() => "");
+    assert.doesNotMatch(pages.detailPage(sample), /itrp-device-link/);
+  } finally {
+    pages.setDeviceLinks(null);
+  }
+});
+
+test("the requested-devices table, the repaired-devices table and the part-change history link the code when links are on", () => {
+  pages.setDeviceLinks((code) => `#/d?device=${code}`);
+  try {
+    const requested = pages.requestedDevicesTable(model.requestDevices({ host_code: "COM05", devices: [{ seq: 1, type_code: "COMPUTER", device_code: "COM05", from_register: true }, { seq: 2, type_code: "OTHER", device_code: null, note: "สแกนเนอร์" }] }));
+    assert.equal(count(requested, /class="itrp-device-link"/g), 1, "a row without a code stays 'ยังไม่ระบุรหัส'");
+    assert.match(requested, /ยังไม่ระบุรหัส/);
+    assert.match(pages.devicesTable([{ seq: 1, code: "MNT07", symptom: "", action: "", remark: "" }]), /<a class="itrp-device-link" href="#\/d\?device=MNT07"/);
+    assert.match(pages.partChangesHistoryCard([{ no: 1, atText: "t", host: "COM05", text: "เปลี่ยน RAM", by: "ช่าง" }]), /<a class="itrp-device-link" href="#\/d\?device=COM05"/);
+  } finally {
+    pages.setDeviceLinks(null);
+  }
 });
