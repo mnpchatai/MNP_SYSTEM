@@ -15,6 +15,7 @@
   const model = window.MNP_LAB_MDR;
   const views = window.MNP_LAB_MDR_VIEWS;
   const rangeKit = window.MNP_LAB_RANGE;
+  const calendarKit = window.MNP_LAB_CALENDAR;
   if (!model || !views || !rangeKit) return;
 
   const INVALID_TEST = "ข้อมูลในไฟล์ไม่ผ่านการตรวจของระบบ";
@@ -348,11 +349,12 @@
   }
 
   // แถบช่วงวันของกราฟหนึ่งอัน (lab-range.js เหมือนกราฟ Mooney): ปุ่ม "ล่าสุด" / "ทั้งหมด" / เดือน … ถึง … / เลื่อน ‹ › / ซูม − +
-  // ปุ่มและ <select> เป็นของเบราว์เซอร์ทั้งหมด (ไม่มี popup ของแอป) จึงใช้ได้ทั้งเมาส์ แป้นพิมพ์ และการแตะบน iPhone
+  // ปุ่มและ <select> เป็นของเบราว์เซอร์ ใช้ได้ทั้งเมาส์ แป้นพิมพ์ และการแตะบน iPhone · ปฏิทินของช่องวันที่เป็น popup ตามกติกา closePopup ของ app.js
   // get/set = อ่าน/ตั้ง zoom ของกราฟนั้น · resolve(zoom) = ช่วงในรายการวัน (เก่า → ใหม่) · anchor(now) = จุดตรึงตอนซูม (1 = ขอบวันล่าสุด)
   // onChange() = วาดใหม่หลังผู้ใช้เปลี่ยนช่วง · ซูม/เลื่อนมาเอง: ติดขอบขวา (วันล่าสุด) อยู่ = ขยับตามเมื่อมีวันใหม่เข้ามา
-  // datePicker = ช่องวันที่แบบปฏิทิน (rangeKit.toolbar picker "dates") แทนช่องเดือน: เลือกวันแล้วเก็บเป็น { kind: "dates" } ตามวันที่เลือกพอดี
-  function bindRangeBar({ bar, monthFrom, monthTo, days, min, get, set, resolve, anchor, onChange, datePicker = false }) {
+  // datePicker = ช่องวันที่ (rangeKit.toolbar picker "dates") แทนช่องเดือน: monthFrom/monthTo เป็นปุ่ม calFrom/calTo เป็นปฏิทินของแอป (lab-calendar.js)
+  // เลือกวันแล้วเก็บเป็น { kind: "dates" } ตามวันทดสอบแรก/สุดท้ายในช่วงที่เลือก
+  function bindRangeBar({ bar, monthFrom, monthTo, calFrom, calTo, days, min, get, set, resolve, anchor, onChange, datePicker = false }) {
     const total = days.length;
     const months = [...new Set(days.map((day) => rangeKit.monthOf(day.date)).filter(Boolean))].sort();
     let monthsPainted = false;
@@ -395,24 +397,30 @@
       bar.querySelectorAll("[data-step]").forEach((button) => { button.disabled = limits[button.dataset.step]; });
     }
 
-    // ช่องวันที่: วันแรก/วันสุดท้ายของช่วงที่แสดง เลือกได้ตั้งแต่วันแรกถึงวันล่าสุดที่มีผลทดสอบ (days เรียงใหม่ → เก่า)
-    // ตั้งค่าทุกครั้งที่วาด (รวมช่องที่โฟกัสอยู่): ช่องตรงกับช่วงที่กราฟแสดงจริงเสมอ ค่าที่ยังพิมพ์ไม่ครบไม่เปลี่ยนช่วง (pickDates) จึงไม่ถูกตั้งทับระหว่างพิมพ์
+    // ช่องวันที่ (ปุ่ม + ปฏิทินของแอป lab-calendar.js): วันแรก/วันสุดท้ายของช่วงที่แสดง เลือกได้ตั้งแต่วันแรกถึงวันล่าสุดที่มีผลทดสอบ (days เรียงใหม่ → เก่า)
+    // ตั้งค่าทุกครั้งที่วาด: ปุ่มตรงกับช่วงที่กราฟแสดงจริงเสมอ
+    const shown = { from: "", to: "" }; // วันที่ที่ปุ่มสองช่องแสดงอยู่
+    const oldest = days[total - 1]?.date ?? "";
+    const newest = days[0]?.date ?? "";
+    const testDays = new Set(days.map((day) => day.date));
+    const calendars = datePicker && calendarKit ? [["from", monthFrom, calFrom], ["to", monthTo, calTo]].filter(([, button, popup]) => button && popup).map(([which, button, popup]) => calendarKit.attach({
+      button, popup,
+      state: () => ({ value: shown[which], first: oldest, last: newest, tests: testDays }),
+      onPick: (iso) => { if (pickDates(which, iso)) onChange(); else paint(); },
+    })) : [];
     function paintDates(now) {
-      if (!monthFrom || !monthTo) return;
-      const oldest = days[total - 1]?.date ?? "";
-      const newest = days[0]?.date ?? "";
-      [monthFrom, monthTo].forEach((input) => { input.min = oldest; input.max = newest; });
-      monthFrom.value = days[total - 1 - now.start]?.date ?? "";
-      monthTo.value = days[total - now.end]?.date ?? "";
+      shown.from = days[total - 1 - now.start]?.date ?? "";
+      shown.to = days[total - now.end]?.date ?? "";
+      calendars.forEach((calendar) => calendar.paint());
     }
 
     // เลือกวันจากปฏิทิน: วันเริ่มหลังวันจบ = อีกช่องย้ายตามมา · ช่วงที่ไม่มีวันทดสอบเลย = วันทดสอบที่ใกล้วันที่เลือกที่สุดวันเดียว
-    // ค่าที่ยังพิมพ์ไม่ครบ (ปีน้อยกว่า 2000) ยังไม่เปลี่ยนช่วง
-    function pickDates(changed) {
-      const valid = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && value >= "2000-01-01";
-      let from = monthFrom.value;
-      let to = monthTo.value;
-      const picked = changed === "from" ? from : to;
+    // value = วันที่เลือกในช่อง changed ("from" | "to") อีกช่องคงค่าที่แสดงอยู่ · ค่าที่ไม่ใช่วันที่ (ปีน้อยกว่า 2000) ไม่เปลี่ยนช่วง
+    function pickDates(changed, value) {
+      const valid = (date) => /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= "2000-01-01";
+      let from = changed === "from" ? value : shown.from;
+      let to = changed === "to" ? value : shown.to;
+      const picked = value;
       if (!valid(picked)) return false;
       if (!valid(from)) from = to;
       if (!valid(to)) to = from;
@@ -461,12 +469,7 @@
 
     // เลือกเดือน: ทุกวันของเดือนแรกถึงเดือนสุดท้ายที่เลือก (รวมทั้งสองเดือน) เดือนเริ่มหลังเดือนจบ = อีกช่องย้ายตามมา
     bar?.addEventListener("change", (event) => {
-      if (event.target !== monthFrom && event.target !== monthTo) return;
-      if (datePicker) {
-        if (pickDates(event.target === monthFrom ? "from" : "to")) onChange();
-        else paint(); // ค่าที่ใช้ไม่ได้: ช่องกลับเป็นช่วงที่แสดงอยู่
-        return;
-      }
+      if (datePicker || (event.target !== monthFrom && event.target !== monthTo)) return;
       set({ kind: "months", ...rangeKit.pickMonths(monthFrom.value, monthTo.value, event.target === monthFrom ? "from" : "to") });
       onChange();
     });
@@ -585,6 +588,7 @@
 
     const bar = bindRangeBar({
       bar: document.querySelector("#mdr-curve-zoom"), monthFrom: document.querySelector("#mdr-curve-date-from"), monthTo: document.querySelector("#mdr-curve-date-to"), datePicker: true,
+      calFrom: document.querySelector("#mdr-curve-date-from-cal"), calTo: document.querySelector("#mdr-curve-date-to-cal"),
       days, min: views.CURVE_MIN_DAYS, get: () => curveZoom, set: (zoom) => { curveZoom = zoom; }, resolve,
       // − ขยาย + หด โดยตรึงวันล่าสุดของช่วงไว้เสมอ
       anchor: () => 1,
