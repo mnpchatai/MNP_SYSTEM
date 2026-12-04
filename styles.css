@@ -5609,6 +5609,107 @@ a.od-step:hover { border-color: var(--m500); }
 @keyframes od-await { from { opacity: 1; } to { opacity: .6; } }
 :is(.itwo-page, .itrp-page).is-loading > :not(.itwo-head, .itrp-head, .view-tabs, .itwo-version, .itrp-version) { animation: od-await .01s linear .2s both; }
 
+/* ---------- ใบลาออนไลน์ (hrlv) · modules/hrlv-pages.js, hrlv-print.js · จานสี HR = pk (ชมพู) · ใช้คลาสกลางของใบสั่งงาน IT ต่อ (.itwo-choice .itwo-tab-count .itwo-text .itwo-version .itwo-upload-* .itwo-test-tag) ---------- */
+.hrlv-page [hidden] { display: none !important; }
+.hrlv-sandbox-note { margin: 0 0 12px; }
+/* ป้ายกลุ่มลา: ลา+ (เขียว ไม่หักเงิน) / ลา− (ส้ม หักเงิน) · มีข้อความกำกับ ไม่พึ่งสีอย่างเดียว */
+.badge.hrlv-pay { border: 1px solid currentColor; font-weight: 700; }
+.badge.hrlv-pay.is-plus { color: var(--success-ink); background: var(--success-soft); }
+.badge.hrlv-pay.is-minus { color: var(--warning-ink); background: var(--warning-soft); }
+/* เมนูย่อยในแท็บ HR / ตั้งค่า */
+.hrlv-subnav { margin: 0 0 14px; display: flex; flex-wrap: wrap; gap: 8px; }
+.hrlv-subnav-link { min-height: 40px; padding: 0 14px; display: inline-flex; align-items: center; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 999px; font-size: var(--text-ui); font-weight: 600; text-decoration: none; }
+.hrlv-subnav-link.active { color: var(--primary-ink); background: var(--primary-soft); border-color: var(--primary); }
+.hrlv-subnav-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* ตัวกรอง/ตัวเลือกที่ส่งไปเป็น URL */
+.hrlv-filter { margin: 0 0 14px; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; align-items: end; }
+.hrlv-filter .form-actions { margin: 0; }
+.hrlv-toggle { margin: 0 0 12px; }
+/* ฟอร์มยื่นใบลา */
+.hrlv-requester { margin: 0 0 14px; }
+.hrlv-type-group + .hrlv-type-group { margin-top: 14px; }
+.hrlv-group-title { margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: var(--text-meta); }
+.hrlv-type-choice > span { display: inline-flex; flex-direction: column; line-height: 1.25; }
+.hrlv-remaining { color: var(--muted); font-size: var(--text-caption); font-weight: 500; }
+.hrlv-remaining.is-out { color: var(--danger); font-weight: 700; }
+.hrlv-dates, .hrlv-times { margin-top: 4px; }
+.hrlv-preview { margin: 12px 0; min-height: 0; }
+.hrlv-preview-main { margin: 0 0 4px; font-size: var(--text-heading); }
+.hrlv-offer { margin-top: 8px; }
+.hrlv-hint { margin: 4px 0 0; }
+/* ตารางยอดสิทธิ์ / สายอนุมัติ */
+.hrlv-balance-table, .hrlv-approvals-table { width: 100%; border-collapse: collapse; font-size: var(--text-meta); }
+.hrlv-balance-table th, .hrlv-balance-table td, .hrlv-approvals-table th, .hrlv-approvals-table td { padding: 8px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--soft-line); overflow-wrap: anywhere; }
+.hrlv-balance-table thead th, .hrlv-approvals-table thead th { color: var(--muted); font-size: var(--text-caption); }
+.hrlv-balance-table tr.is-exhausted td strong { color: var(--danger); }
+.hrlv-state { font-weight: 700; }
+.hrlv-state.is-approved { color: var(--success-ink); }
+.hrlv-state.is-skipped, .hrlv-state.is-waiting { color: var(--muted); }
+.hrlv-state.is-rejected { color: var(--danger); }
+.hrlv-approvals .otrack { margin: 0 0 14px; }
+.hrlv-facts .definition.wide { grid-column: 1 / -1; }
+.hrlv-reclassify-card, .hrlv-evidence-card, .hrlv-attach-card { border-color: var(--primary); }
+.hrlv-reclassify-card .form-actions, .hrlv-evidence-card .form-actions, .hrlv-attach-card .form-actions { flex-wrap: wrap; justify-content: flex-start; }
+@media (max-width: 719px) {
+  .hrlv-balance-table thead, .hrlv-approvals-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .hrlv-balance-table, .hrlv-balance-table tbody, .hrlv-balance-table tr, .hrlv-balance-table td, .hrlv-balance-table th, .hrlv-approvals-table, .hrlv-approvals-table tbody, .hrlv-approvals-table tr, .hrlv-approvals-table td, .hrlv-approvals-table th { display: block; }
+  .hrlv-balance-table tr, .hrlv-approvals-table tr { margin-bottom: 8px; padding: 6px 0; border: 1px solid var(--line); border-radius: var(--radius-md); }
+  .hrlv-balance-table td, .hrlv-balance-table th, .hrlv-approvals-table td, .hrlv-approvals-table th { padding: 4px 12px; border: 0; }
+  .hrlv-balance-table td::before, .hrlv-approvals-table td::before { content: attr(data-label) ": "; color: var(--muted); font-weight: 700; }
+}
+
+/* หน้าพิมพ์ A4 แนวนอน (#/office?module=leave&view=print) ทะเบียนรายปี HR-FM17 · พื้นขาว ตัวดำ ไม่ขึ้นกับธีม · แผ่นละ 15 แถว */
+.hrlv-print-toolbar { margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 10px; }
+.hrlv-sheet { position: relative; max-width: 297mm; margin: 0 auto 18px; padding: 8mm 10mm; overflow: hidden; color: #000; background: #fff; border: 1px solid var(--line); font-size: 8.5pt; line-height: 1.25; page: hrlv-a4; }
+.hrlv-sheet-title { display: flex; align-items: center; gap: 10px; margin-bottom: 5px; }
+.hrlv-sheet-logo { width: 12mm; height: 12mm; flex: none; object-fit: contain; }
+.hrlv-sheet-heading { flex: 1; text-align: center; }
+.hrlv-company { font-size: 10pt; font-weight: 700; }
+.hrlv-sheet-title h1 { margin: 0; font-size: 14pt; line-height: 1.3; letter-spacing: 0; color: #000; }
+.hrlv-docbox { flex: none; display: grid; gap: 1px; padding: 3px 10px; border: 1px solid #000; text-align: center; font-size: 8.5pt; }
+.hrlv-docbox strong { font-size: 10.5pt; }
+.hrlv-test-note { margin: 0 0 4px; font-weight: 700; color: #000; text-align: center; }
+.hrlv-info, .hrlv-table { width: 100%; border-collapse: collapse; }
+.hrlv-info { margin-bottom: 4px; }
+.hrlv-info th, .hrlv-info td, .hrlv-table th, .hrlv-table td { padding: 2px 5px; vertical-align: top; border: 1px solid #000; color: #000; background: transparent; overflow-wrap: anywhere; }
+.hrlv-info th[scope="row"] { width: 17%; text-align: left; font-weight: 700; background: #f0f0f0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.hrlv-table { table-layout: fixed; }
+.hrlv-table thead th { text-align: center; vertical-align: middle; font-weight: 700; background: #f0f0f0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.hrlv-table tbody tr { height: 9.4mm; }
+.hrlv-table tbody tr:last-child :is(td, th) { border-bottom: 1px solid #000; } /* กฎกลาง tbody tr:last-child td ตัดเส้นล่างของตาราง ฟอร์มกระดาษต้องมีเส้นปิด */
+.hrlv-table .hrlv-date { width: 17mm; }
+.hrlv-table .hrlv-period { width: 25mm; }
+.hrlv-table .hrlv-num { width: 7.5mm; padding: 2px 1px; text-align: center; }
+.hrlv-table .hrlv-reason { width: auto; }
+.hrlv-table .hrlv-docno { width: 21mm; }
+.hrlv-table .hrlv-sign { width: 24mm; text-align: center; }
+.hrlv-sign-name { display: block; font-weight: 700; overflow-wrap: anywhere; }
+.hrlv-sign-time { display: block; font-size: 7pt; }
+.hrlv-sign.is-skipped .hrlv-sign-name { font-weight: 400; font-style: italic; }
+.hrlv-total-row th, .hrlv-total-row td { font-weight: 700; background: #e6e6e6; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.hrlv-total-row th { text-align: right; }
+.hrlv-box { display: inline-block; min-width: 1.1em; text-align: center; }
+.hrlv-notes { margin: 4px 0 0; padding-left: 16px; font-size: 8pt; }
+.hrlv-sheet-note { margin: 2px 0 0; font-size: 7.5pt; color: #000; }
+.hrlv-watermark { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; color: rgba(0, 0, 0, .08); font-size: 96pt; font-weight: 800; letter-spacing: .1em; transform: rotate(-24deg); }
+/* มือถือ (เฉพาะหน้าจอ): ใบคงหน้าตาเหมือนกระดาษและเลื่อนดูแนวนอนได้ */
+@media screen and (max-width: 1099px) {
+  .hrlv-sheet { padding: 12px; overflow-x: auto; }
+  .hrlv-sheet > :not(.hrlv-watermark) { min-width: 980px; }
+  .hrlv-watermark { font-size: 56pt; }
+}
+@page hrlv-a4 { size: A4 landscape; margin: 8mm; }
+@media print {
+  body:has(.hrlv-sheet) :is(.sidebar, .topbar, .mobile-nav-toggle, .nav-backdrop, .sandbox-banner, .push-prompt, .skip-link, .offline-banner, .update-banner, .toast, .install-banner, .no-print) { display: none !important; }
+  body:has(.hrlv-sheet), body:has(.hrlv-sheet) .app-shell, body:has(.hrlv-sheet) .main, body:has(.hrlv-sheet) .content { display: block; margin: 0; padding: 0; background: #fff; max-width: none; }
+  /* พื้นหลังของระบบ (สีเทาอ่อน/ไล่สี/ธีมมืด) ต้องไม่ติดไปกับกระดาษ · ใช้ :has เพื่อไม่กระทบการพิมพ์หน้าอื่น */
+  html:has(.hrlv-sheet), body:has(.hrlv-sheet) { background: #fff !important; background-image: none !important; box-shadow: none !important; color-scheme: light !important; }
+  :is(body:has(.hrlv-sheet) .app-shell, body:has(.hrlv-sheet) .main, body:has(.hrlv-sheet) .content, .hrlv-sheet) { box-shadow: none; }
+  .hrlv-sheet { max-width: none; margin: 0; padding: 0; border: 0; overflow: visible; break-after: page; }
+  .hrlv-sheet:last-of-type { break-after: auto; }
+  .hrlv-sheet-title, .hrlv-table tr { break-inside: avoid; }
+}
+
 /* ---------- ระบบสำนักงาน: ฟอนต์ Kanit + หน้าเลือกระบบ (เจ้าของสั่ง 2026-12-02) ----------
    Kanit ใช้เฉพาะภายในหน้าของระบบสำนักงาน (.office-page = หน้าเลือกระบบ/ไอทีซัพพอร์ต · .itwo-page / .itrp-page / .itar-page / .itas-page / .itua-page) และหน้าแรกด้านล่าง
    เมนูข้าง หัวหน้าเว็บ และหน้าของโมดูลอื่นยังเป็น Anuphan · ใบพิมพ์ A4 (.itwo-sheet / .itrp-sheet / .itas-sheet / .itua-sheet) คงฟอนต์เดิมทั้งบนจอและตอนพิมพ์
@@ -5617,8 +5718,8 @@ a.od-step:hover { border-color: var(--m500); }
   --office-font: "Kanit", "Anuphan", "Leelawadee UI", "Noto Sans Thai", Tahoma, system-ui, sans-serif;
   --office-sheet-font: "Anuphan", "Leelawadee UI", "Noto Sans Thai", Tahoma, system-ui, sans-serif;
 }
-:is(.office-page, .itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) { font-family: var(--office-font); }
-:is(.itwo-sheet, .itrp-sheet, .itas-sheet, .itua-sheet) { font-family: var(--office-sheet-font); }
+:is(.office-page, .itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page, .hrlv-page) { font-family: var(--office-font); }
+:is(.itwo-sheet, .itrp-sheet, .itas-sheet, .itua-sheet, .hrlv-sheet) { font-family: var(--office-sheet-font); }
 /* หน้าเลือกระบบ: การ์ดสูงขึ้น ไม่แบน ตัวชื่อใหญ่และหนา (หน้าไอทีซัพพอร์ตใช้การ์ดขนาดเดิม) */
 .office-chooser-page .request-type-heading h1 { font-weight: 700; }
 .office-chooser-page .type-grid.office-chooser-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 22px; }
@@ -5769,4 +5870,3 @@ a.od-step:hover { border-color: var(--m500); }
   .home-mine .otrack-step.is-current, .home-track .otrack-step.is-current { flex-grow: 4; }
   .home-track .home-section-hint { display: none; }
 }
-

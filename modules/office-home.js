@@ -269,9 +269,9 @@
     }
   }
 
-  // จานสีของแถวงานสำนักงานบนหน้าแรก (ค่า data-module ใน styles.css เดียวกับการ์ดของโมดูลนั้น): ใบสั่งงาน = น้ำเงิน · ใบแจ้งซ่อม = ส้ม · ใบขอสิทธิ์ = ม่วง
+  // จานสีของแถวงานสำนักงานบนหน้าแรก (ค่า data-module ใน styles.css เดียวกับการ์ดของโมดูลนั้น): ใบสั่งงาน = น้ำเงิน · ใบแจ้งซ่อม = ส้ม · ใบขอสิทธิ์ = ม่วง · ใบลา (HR) = ชมพู
   // ไม่ใช้ requestPalette ของ app.js เพราะรหัสโมดูลสำนักงานไม่อยู่ในตารางนั้น (ตกกลับเป็นน้ำเงินของ "it" ทุกแถว) · รหัสที่ไม่รู้จัก = null ให้ผู้เรียกใช้ค่าเดิมของตัวเอง
-  const OFFICE_PALETTES = Object.freeze({ IT_WORK_ORDER: "itwo", IT_COMPUTER_REPAIR: "itrp", IT_ACCESS_REQUEST: "itar" });
+  const OFFICE_PALETTES = Object.freeze({ IT_WORK_ORDER: "itwo", IT_COMPUTER_REPAIR: "itrp", IT_ACCESS_REQUEST: "itar", HR_LEAVE: "pk" });
   const paletteOf = (typeCode) => OFFICE_PALETTES[typeCode] ?? null;
 
   // งานของคิว "ต้องจัดการ" ในรูปเดียวกับแถว NCR ของ homeQueueItems (kind "office" = ลิงก์ไปหน้าของใบอย่างเดียว ไม่มีแถบตัดสินใจ/คีย์ลัด A/R)

@@ -26,8 +26,8 @@ test("Kanit is self-hosted (CSP font-src 'self'), every file exists, the licence
 
 test("Kanit is used only inside the office pages and the home page; the A4 sheets keep the old font and the rest of the app is untouched", () => {
   assert.match(css, /--office-font: "Kanit", "Anuphan",/);
-  assert.match(css, /:is\(\.office-page, \.itwo-page, \.itrp-page, \.itar-page, \.itas-page, \.itua-page\) \{ font-family: var\(--office-font\); \}/);
-  assert.match(css, /:is\(\.itwo-sheet, \.itrp-sheet, \.itas-sheet, \.itua-sheet\) \{ font-family: var\(--office-sheet-font\); \}/);
+  assert.match(css, /:is\(\.office-page, \.itwo-page, \.itrp-page, \.itar-page, \.itas-page, \.itua-page, \.hrlv-page\) \{ font-family: var\(--office-font\); \}/);
+  assert.match(css, /:is\(\.itwo-sheet, \.itrp-sheet, \.itas-sheet, \.itua-sheet, \.hrlv-sheet\) \{ font-family: var\(--office-sheet-font\); \}/);
   assert.match(css, /--office-sheet-font: "Anuphan",/);
   assert.match(css, /:is\(\.home-heading, \.home-queue, \.home-mine, \.home-track, \.home-heading ~ \.empty-state\) \{ font-family: var\(--office-font\); \}/);
   // body ยังเป็น Anuphan และไม่มีกฎ Kanit ที่ไม่ได้ขึ้นต้นด้วยคลาสของหน้าเหล่านี้

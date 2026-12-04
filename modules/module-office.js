@@ -1,5 +1,6 @@
 // โมดูล "ระบบสำนักงาน" ของ Pilot Web (#/office) — เมนูซ้ายต่อจาก MNP LAB
 // เปิดแล้วเจอการ์ด ไอทีซัพพอร์ต (IT) กับ HR กับ ธุรการ (AD) (HR/AD ยังไม่เปิด) · ไอทีซัพพอร์ต (IT) มีใบแจ้งซ่อม IT (หน้าจริงอยู่ที่ modules/module-itrp.js) กับใบสั่งงาน IT (modules/module-itwo.js) · HR ยังไม่เปิด
+// ใบลาออนไลน์ (HR_LEAVE · โมดูล hrlv): เปิดเฉพาะเมื่อ window.MNP_HRLV พร้อม และ (ไม่จำกัดเฉพาะโหมดทดสอบ หรืออยู่ในโหมดทดสอบ) ตามธง SANDBOX_ONLY ใน modules/hrlv-model.js · โหมดปกติการ์ด HR ยังเป็น "ระบบกำลังพัฒนา" ไม่เปลี่ยน · เปิดแล้ว การ์ด HR เป็นลิงก์ไปหน้า HR ที่มีการ์ดใบลา (?module=hr → ?module=leave)
 // รายการ ลำดับ และ HTML ของหน้าอยู่ที่ office-sections.js ไฟล์นี้ดูแลเฉพาะการเชื่อมต่อ: ลงทะเบียนเมนู สิทธิ์ และข้อมูลบนการ์ด
 //
 // เป็นโมดูลแยก (standalone: true) เหมือน MNP LAB: มีเมนูของตัวเอง ไม่อยู่ในศูนย์คำร้อง
@@ -26,11 +27,14 @@
   // โหมดทดสอบของ admin: เหลือเฉพาะใบแจ้งซ่อม IT กับใบสั่งงาน IT กับใบขอสิทธิ์ IT (และทะเบียนที่ผ่านสิทธิ์ itas) (ฐานข้อมูลแยกข้อมูลทดสอบให้แล้ว) HR ยังซ่อนเหมือนเดิม
   // isSandboxMode เป็นของ app.js (อ้างตอนเรียกใช้เท่านั้น)
   const inSandbox = () => typeof isSandboxMode === "function" && isSandboxMode();
+  // ใบลาออนไลน์: เปิดเมื่อโมดูลโหลดครบ และ (ไม่จำกัดเฉพาะโหมดทดสอบ หรืออยู่ในโหมดทดสอบ) · ผลคือการ์ด HR (รหัส HR) + การ์ดใบลา (HR_LEAVE) เห็นได้ · ไม่ขึ้น = พฤติกรรมเดิมทุกอย่าง
+  const leaveEnabled = () => Boolean(window.MNP_HRLV) && (!window.MNP_HRLV_MODEL?.SANDBOX_ONLY || inSandbox());
   // ทะเบียนอุปกรณ์ IT (IT_ASSET_REGISTER) และทะเบียนสิทธิ์ผู้ใช้ (IT_USER_ACCESS): นอกจากสิทธิ์แผนก ต้องเป็นผู้อยู่ใน allowlist เดียวกัน (window.MNP_ITAS.hasAccess = ผลของ app_itas_my_access ที่ resolveAccess ตรวจก่อนวาดหน้า) · ไม่มีผล/ล้ม = ซ่อน
   // สองการ์ดนี้ใช้ผลตรวจสิทธิ์ชุดเดียว (RPC เดียว) จึงนับเป็น "การ์ดที่ต้องรอผลสิทธิ์" ด้วยกัน (isGated)
   const isGated = (code) => code === sections.ASSET_CODE || code === sections.ACCESS_CODE;
   const modeAllowed = (code) => deptModuleAllowed(code)
-    && (!inSandbox() || code === sections.WORK_ORDER_CODE || code === sections.REPAIR_CODE || code === sections.ACCESS_REQUEST_CODE || isGated(code))
+    && (code !== sections.LEAVE_CODE || leaveEnabled())
+    && (!inSandbox() || code === sections.WORK_ORDER_CODE || code === sections.REPAIR_CODE || code === sections.ACCESS_REQUEST_CODE || isGated(code) || ((code === "HR" || code === sections.LEAVE_CODE) && leaveEnabled()))
     && (!isGated(code) || Boolean(window.MNP_ITAS?.hasAccess?.()));
 
   // การ์ดของโมดูลที่ประกาศตัวเองใน window.MNP_OFFICE_CARDS[<รหัสโมดูล>] = { version, loadCardSummary } (วิธีเพิ่มโมดูลใหม่ดูหัวไฟล์ office-sections.js)
@@ -40,7 +44,7 @@
   const poolAllowed = (code) => (isGated(code) ? deptModuleAllowed(code) : modeAllowed(code));
   async function loadDeclaredCards() {
     const declared = window.MNP_OFFICE_CARDS ?? {};
-    const entries = await Promise.all(sections.visibleCards(poolAllowed).filter((card) => declared[card.code]).map(async (card) => {
+    const entries = await Promise.all([...sections.visibleCards(poolAllowed), ...sections.visibleHrCards(poolAllowed)].filter((card) => declared[card.code]).map(async (card) => {
       const provider = declared[card.code];
       const info = { version: provider.version || undefined, inDevelopment: Boolean(provider.inDevelopment) };
       if (typeof provider.loadCardSummary === "function") {
@@ -97,7 +101,8 @@
           : section === sections.ACCESS_REQUEST ? !sections.accessRequestVisible(modeAllowed)
           : section === sections.ASSETS ? !sections.assetsVisible(modeAllowed)
             : section === sections.ACCESS ? !sections.accessVisible(modeAllowed)
-              : !visible.some((item) => item.key === section);
+              : section === sections.LEAVE ? !sections.leaveVisible(modeAllowed)
+                : !visible.some((item) => item.key === section);
     if (hidden) {
       go(inSandbox() && visible.length ? "office" : "dashboard");
       return;
@@ -107,7 +112,14 @@
     if (section === sections.ACCESS_REQUEST) return window.MNP_ITAR.render(params);
     if (section === sections.ASSETS) return window.MNP_ITAS.render(params);
     if (section === sections.ACCESS) return window.MNP_ITUA.render(params);
-    if (section === sections.HOME) return paint(sections.chooserPage({ allowed: modeAllowed }), TITLE, version);
+    if (section === sections.LEAVE) return window.MNP_HRLV.render(params);
+    if (section === sections.HOME) return paint(sections.chooserPage({ allowed: modeAllowed, openKeys: leaveEnabled() ? ["hr"] : [] }), TITLE, version);
+    // หน้า ทรัพยากรบุคคล (HR) เมื่อเปิดโมดูลใบลา: การ์ดใบลาออนไลน์ (ไม่เปิด = หน้า "ระบบกำลังพัฒนา" ตามเดิมด้านล่าง)
+    if (section === "hr" && leaveEnabled()) {
+      loadingShell(PATH, TITLE);
+      const modules = await loadDeclaredCards();
+      return paint(sections.hrPage({ modules, allowed: modeAllowed }), "ทรัพยากรบุคคล (HR)", version);
+    }
     if (section === "it-support") {
       loadingShell(PATH, TITLE);
       // ข้อมูลบนการ์ดของโมดูลที่ประกาศตัวเองไว้ (เลขเวอร์ชัน จำนวนที่ยังไม่จบ ป้ายรอง) ถ้าอ่านไม่ได้การ์ดยังกดเข้าได้ ไม่ทำให้หน้าล้ม

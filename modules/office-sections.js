@@ -9,7 +9,8 @@
 //   #/office?module=access-request = ใบขอสิทธิ์ IT (IT01-FM08 โมดูล itar) หน้าจริงอยู่ที่ modules/module-itar.js · ที่นี่รู้แค่ว่าเป็นหน้าย่อยของ IT SUPPORT และสิทธิ์แผนก (IT_ACCESS_REQUEST) · ไม่ใช่ทะเบียนสิทธิ์ (?module=access ของ IT)
 //   #/office?module=assets      = ทะเบียนอุปกรณ์ IT (โมดูล itas) หน้าจริงอยู่ที่ modules/module-itas.js · การ์ดแสดงเฉพาะผู้อยู่ใน allowlist ของโมดูล (app_itas_my_access) รหัสโมดูลคือ IT_ASSET_REGISTER
 //   #/office?module=access      = ทะเบียนสิทธิ์ผู้ใช้ (โมดูล itua) หน้าจริงอยู่ที่ modules/module-itua.js · สิทธิ์ใช้ allowlist เดียวกับทะเบียนอุปกรณ์ IT (itas_admins ผ่าน app_itas_my_access) รหัสโมดูลคือ IT_USER_ACCESS
-//   #/office?module=hr / ad     = หน้า "ระบบกำลังพัฒนา" (เปิดได้จาก URL ตรง ๆ เท่านั้น)
+//   #/office?module=hr / ad     = หน้า "ระบบกำลังพัฒนา" (เปิดได้จาก URL ตรง ๆ เท่านั้น) · ยกเว้น HR ในโหมดทดสอบ (ธง SANDBOX_ONLY ของโมดูลใบลา): การ์ด HR เปิดได้ → หน้า HR มีการ์ด "ใบลาออนไลน์" (HR_CARDS)
+//   #/office?module=leave       = ใบลาออนไลน์ (HR-FM17 โมดูล hrlv) หน้าจริงอยู่ที่ modules/module-hrlv.js · รหัสโมดูลคือ HR_LEAVE · module-office.js เปิดให้เฉพาะเมื่อ window.MNP_HRLV พร้อมและ (ไม่จำกัดเฉพาะโหมดทดสอบ หรืออยู่ในโหมดทดสอบ)
 //
 // สิทธิ์แผนก: ทุกการ์ดมีรหัสโมดูลของตัวเอง และกรองด้วย allowed(code) (= deptModuleAllowed ของ app.js ซึ่งอ่านรายการที่อนุญาตจาก department-access.js)
 // ระบบที่มีการ์ดลูก (ไอทีซัพพอร์ต) แสดงเมื่อมีการ์ดลูกอย่างน้อย 1 ใบที่ผู้ใช้เห็น · ไม่มีระบบเหลือเลย = ไม่แสดงเมนู "ระบบสำนักงาน"
@@ -50,6 +51,9 @@
   // ทะเบียนสิทธิ์ผู้ใช้ (itua): สิทธิ์ตัดสินที่ฐานข้อมูล (allowlist เดียวกับทะเบียนอุปกรณ์ IT) การ์ดจึงขึ้นเมื่อ module-office.js ตรวจ app_itas_my_access แล้วเท่านั้น (ดู modeAllowed) · รหัสนี้ไม่อยู่ในรายการอนุญาตของแผนกที่จำกัดโมดูล (แผนก ID ไม่เห็น)
   const ACCESS = "access";
   const ACCESS_CODE = "IT_USER_ACCESS";
+  // ใบลาออนไลน์ (hrlv): หน้าย่อยของ ทรัพยากรบุคคล (HR) · สิทธิ์ดูจากรหัสโมดูล HR_LEAVE (ยังไม่อยู่ในรายการอนุญาตของแผนกที่จำกัดโมดูล แผนก ID ไม่เห็นอยู่แล้ว)
+  const LEAVE = "leave";
+  const LEAVE_CODE = "HR_LEAVE";
   const ALLOW_ALL = () => true;
   const DEV_LABEL = "กำลังพัฒนา";
   // code = รหัสโมดูลที่ใช้ตัดสินสิทธิ์แผนก · ระบบที่มี cards ไม่มี code ของตัวเอง ดูจากการ์ดลูก
@@ -64,6 +68,10 @@
     { key: "assets", label: "ทะเบียนอุปกรณ์ IT", palette: "itas", icon: "box", open: true, code: "IT_ASSET_REGISTER", action: "ดูและบันทึกทะเบียนอุปกรณ์ →" },
     { key: "access", label: "ทะเบียนสิทธิ์ผู้ใช้", palette: "itua", icon: "shield", open: true, code: "IT_USER_ACCESS", action: "ดูและบันทึกสิทธิ์ผู้ใช้ →" },
   ].map((card) => Object.freeze({ ...card })));
+  // การ์ดภายใน ทรัพยากรบุคคล (HR) · แสดงเมื่อ module-office.js เปิดโมดูลใบลา (ตอนนี้เฉพาะโหมดทดสอบ) · key ตรงกับค่า ?module= ของหน้าย่อย · palette "pk" = ชมพูของ HR
+  const HR_CARDS = Object.freeze([
+    { key: "leave", label: "ใบลาออนไลน์", palette: "pk", icon: "calendar", open: true, code: "HR_LEAVE", action: "ยื่นใบลาและติดตามใบลา →" },
+  ].map((card) => Object.freeze({ ...card })));
   // label = ชื่อที่ผู้ใช้เห็น (key/code เป็นรหัสภายใน ห้ามเปลี่ยนตามชื่อ) · ธุรการ (AD) ยังไม่เปิด แบบเดียวกับ HR (การ์ดเฉย ๆ ป้าย "เร็วๆ นี้" · เข้าจาก URL ตรง ๆ ได้หน้า "ระบบกำลังพัฒนา") และกรองตามแผนกด้วยรหัสโมดูล AD เหมือนที่ HR ใช้รหัส HR
   const SECTIONS = Object.freeze([
     { key: "it-support", label: "ไอทีซัพพอร์ต (IT)", palette: "it", icon: "wrench", open: true, action: "เปิดระบบ →", cards: IT_SUPPORT_CARDS },
@@ -72,6 +80,7 @@
   ].map((section) => Object.freeze({ ...section })));
 
   const visibleCards = (allowed = ALLOW_ALL) => IT_SUPPORT_CARDS.filter((card) => allowed(card.code));
+  const visibleHrCards = (allowed = ALLOW_ALL) => HR_CARDS.filter((card) => allowed(card.code));
   // ระบบที่ผู้ใช้เห็น: มี cards = เห็นเมื่อมีการ์ดลูกที่เห็นอย่างน้อย 1 ใบ · ไม่มี = ตรวจ code ของระบบเอง
   const sectionVisible = (section, allowed = ALLOW_ALL) => (section.cards ? section.cards.some((card) => allowed(card.code)) : allowed(section.code));
   const visibleSections = (allowed = ALLOW_ALL) => SECTIONS.filter((section) => sectionVisible(section, allowed));
@@ -89,7 +98,7 @@
   function readSection(params) {
     const key = params?.get?.("module");
     if (key === null || key === undefined || key === "") return HOME;
-    if (key === WORK_ORDER || key === REPAIR || key === ASSETS || key === ACCESS || key === ACCESS_REQUEST) return key;
+    if (key === WORK_ORDER || key === REPAIR || key === ASSETS || key === ACCESS || key === ACCESS_REQUEST || key === LEAVE) return key;
     return find(key)?.key ?? null;
   }
   const workOrderVisible = (allowed = ALLOW_ALL) => Boolean(allowed(WORK_ORDER_CODE));
@@ -97,9 +106,10 @@
   const accessRequestVisible = (allowed = ALLOW_ALL) => Boolean(allowed(ACCESS_REQUEST_CODE));
   const assetsVisible = (allowed = ALLOW_ALL) => Boolean(allowed(ASSET_CODE));
   const accessVisible = (allowed = ALLOW_ALL) => Boolean(allowed(ACCESS_CODE));
+  const leaveVisible = (allowed = ALLOW_ALL) => Boolean(allowed(LEAVE_CODE));
 
   function sectionUrl(key) {
-    if (key === WORK_ORDER || key === REPAIR || key === ASSETS || key === ACCESS || key === ACCESS_REQUEST) return `#/office?module=${key}`;
+    if (key === WORK_ORDER || key === REPAIR || key === ASSETS || key === ACCESS || key === ACCESS_REQUEST || key === LEAVE) return `#/office?module=${key}`;
     const section = find(key);
     return section ? `#/office?module=${encodeURIComponent(section.key)}` : "#/office";
   }
@@ -133,14 +143,18 @@
   }
 
   // หน้าแรกของระบบสำนักงาน (#/office): เลือกระบบ — ไม่มีข้อมูลจากฐานข้อมูล ชื่อ "ระบบสำนักงาน" อยู่ที่เมนูข้างแล้ว
-  function chooserPage({ allowed = ALLOW_ALL } = {}) {
+  // openKeys = ระบบที่เปิดเป็นลิงก์แม้ตารางบอกว่ายังไม่เปิด (เช่น ["hr"] ในโหมดทดสอบเมื่อโมดูลใบลาพร้อม) · ไม่ส่ง = พฤติกรรมเดิมทุกอย่าง
+  function chooserPage({ allowed = ALLOW_ALL, openKeys = [] } = {}) {
     // office-chooser-page / office-chooser-grid = การ์ดสูงขึ้น ตัวชื่อใหญ่ขึ้น (เฉพาะหน้าเลือกระบบ ไม่กระทบหน้าไอทีซัพพอร์ต) · CSS อยู่ท้าย styles.css
     return `<div class="lab-page office-page office-chooser-page">
       <div class="request-type-heading"><h1>เลือกระบบ</h1></div>
-      <nav class="type-grid request-type-grid lab-module-grid office-chooser-grid" aria-label="เมนูระบบสำนักงาน">${visibleSections(allowed).map((section) => cardHtml({
-        href: section.open ? sectionUrl(section.key) : "",
-        label: section.label, palette: section.palette, icon: section.icon, action: section.action, badge: section.badge,
-      })).join("")}</nav>
+      <nav class="type-grid request-type-grid lab-module-grid office-chooser-grid" aria-label="เมนูระบบสำนักงาน">${visibleSections(allowed).map((section) => {
+        const open = section.open || openKeys.includes(section.key);
+        return cardHtml({
+          href: open ? sectionUrl(section.key) : "",
+          label: section.label, palette: section.palette, icon: section.icon, action: open ? section.action ?? "เปิดระบบ →" : section.action, badge: open && !section.open ? undefined : section.badge,
+        });
+      }).join("")}</nav>
     </div>`;
   }
 
@@ -176,6 +190,22 @@
     </div>`;
   }
 
+  // หน้าของทรัพยากรบุคคล (HR) เมื่อเปิดโมดูลใบลา: การ์ดลูกตามสิทธิ์ (เหมือนหน้า ไอทีซัพพอร์ต) · modules = ข้อมูลบนการ์ดจากโมดูลที่ประกาศตัวเองไว้ (ชนิดเดียวกับ itSupportPage)
+  function hrPage({ modules = {}, allowed = ALLOW_ALL } = {}) {
+    const cards = visibleHrCards(allowed).map((card) => {
+      const declared = modules?.[card.code];
+      return cardHtml({
+        href: card.open ? sectionUrl(card.key) : "", label: card.label, palette: card.palette, icon: card.icon, action: card.action,
+        badge: declared && declared.openCount !== undefined ? openBadge(declared.openCount) : card.badge,
+        badge2: declared?.waiting || "", version: declared?.version, title: declared?.title ?? "", inDevelopment: Boolean(declared?.inDevelopment),
+      });
+    });
+    return `<div class="lab-page office-page">
+      ${moduleHead("hr")}
+      <nav class="type-grid request-type-grid lab-module-grid" aria-label="เมนูทรัพยากรบุคคล (HR)">${cards.join("")}</nav>
+    </div>`;
+  }
+
   // ระบบที่ยังไม่เปิด (เข้าจาก URL ตรง ๆ): หน้าคงที่ ไม่มีคำขอไปฐานข้อมูล
   function notReadyPage(key) {
     return `<div class="lab-page office-page">
@@ -184,7 +214,7 @@
     </div>`;
   }
 
-  const api = { SECTIONS, IT_SUPPORT_CARDS, HOME, WORK_ORDER, WORK_ORDER_CODE, workOrderVisible, REPAIR, REPAIR_CODE, repairVisible, ASSETS, ASSET_CODE, assetsVisible, ACCESS, ACCESS_CODE, accessVisible, ACCESS_REQUEST, ACCESS_REQUEST_CODE, accessRequestVisible, visibleCards, sectionVisible, visibleSections, hasVisibleSection, readSection, sectionUrl, chooserPage, moduleHead, itSupportPage, notReadyPage };
+  const api = { SECTIONS, IT_SUPPORT_CARDS, HOME, WORK_ORDER, WORK_ORDER_CODE, workOrderVisible, REPAIR, REPAIR_CODE, repairVisible, ASSETS, ASSET_CODE, assetsVisible, ACCESS, ACCESS_CODE, accessVisible, ACCESS_REQUEST, ACCESS_REQUEST_CODE, accessRequestVisible, LEAVE, LEAVE_CODE, leaveVisible, HR_CARDS, visibleHrCards, hrPage, visibleCards, sectionVisible, visibleSections, hasVisibleSection, readSection, sectionUrl, chooserPage, moduleHead, itSupportPage, notReadyPage };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_OFFICE_SECTIONS = api;
 })(typeof window !== "undefined" ? window : globalThis);

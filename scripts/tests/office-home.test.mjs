@@ -222,7 +222,7 @@ test("index.html loads office-home.js before app.js with the same cache token as
   assert.ok(position("modules/office-home.js") >= 0, "office-home.js is loaded");
   assert.ok(position("modules/office-home.js") < position("app.js"), "before app.js");
   assert.equal(new Set(scripts.map((script) => script.token)).size, 1, "one token for every script");
-  assert.equal(scripts[0].token, "20261204mdrcal2");
+  assert.equal(scripts[0].token, "20261204hrlv");
 });
 
 test("each office module announces its home work under the same code as its card, and the department rule keeps the work-order module away from department ID", () => {
@@ -379,8 +379,8 @@ test("app.js uses the office waitingDays when present and loads holidays alongsi
 });
 
 /* ---------- หน้าตาของหน้าแรก (2026-12-02): จานสีต่อโมดูล ---------- */
-test("office rows take their own module palette (work order blue, repair orange, access request violet), unknown codes fall back to the caller's own", () => {
-  assert.deepEqual({ ...rules.OFFICE_PALETTES }, { IT_WORK_ORDER: "itwo", IT_COMPUTER_REPAIR: "itrp", IT_ACCESS_REQUEST: "itar" });
+test("office rows take their own module palette (work order blue, repair orange, access request violet, leave pink), unknown codes fall back to the caller's own", () => {
+  assert.deepEqual({ ...rules.OFFICE_PALETTES }, { IT_WORK_ORDER: "itwo", IT_COMPUTER_REPAIR: "itrp", IT_ACCESS_REQUEST: "itar", HR_LEAVE: "pk" });
   assert.equal(rules.paletteOf("IT_WORK_ORDER"), "itwo");
   assert.equal(rules.paletteOf("X"), null);
   for (const [code, palette] of Object.entries(rules.OFFICE_PALETTES)) assert.equal(rules.queueItem(task("p", { typeCode: code })).palette, palette);
