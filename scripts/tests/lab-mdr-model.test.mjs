@@ -375,3 +375,23 @@ test("normalBand: AVG ± 2SD needs MIN_BAND_TESTS values that are not all equal;
   assert.equal(model.normalBand(Array(12).fill(5)).hasBand, false, "all equal");
   assert.equal(model.normalBand([0, 0, 0, 0, 0, 0, 0, 0, 0, 30]).low, 0);
 });
+
+test("a result file dated after tomorrow is skipped with its own reason (the database refuses it too); tomorrow is still accepted", () => {
+  const now = local(2026, 12, 4);
+  assert.deepEqual(model.parseIni(iniText({ date: "2026-12-31" }), now), { ok: false, reason: model.SKIP.futureDate, name: "A2004F1" });
+  assert.equal(model.parseIni(iniText({ date: "2026-12-05" }), now).ok, true);
+  assert.equal(model.parseIni(iniText({ date: "2026-10-31" }), now).ok, true);
+  const { accepted, skipped } = model.classifyFiles([{ name: "x/A2004F1$1.ini", size: 100, text: iniText({ date: "2027-01-02" }) }], now);
+  assert.equal(accepted.length, 0);
+  assert.equal(skipped[0].reason, model.SKIP.futureDate);
+});
+
+test("short formula names (fewer than 3 characters) are accepted but listed for a warning", () => {
+  const accepted = [
+    { file: "d/AF2$0.ini", formula: "A" }, { file: "d/AF2$1.ini", formula: "A" },
+    { file: "d/B0005F1$1.ini", formula: "B0005" }, { file: "d/X9F1$1.ini", formula: "X9" },
+  ];
+  assert.deepEqual(model.shortFormulaWarnings(accepted), [{ formula: "A", files: ["d/AF2$0.ini", "d/AF2$1.ini"] }, { formula: "X9", files: ["d/X9F1$1.ini"] }]);
+  assert.deepEqual(model.shortFormulaWarnings([]), []);
+  assert.equal(model.parseIni(iniText({ name: "AF1" })).ok, true, "the name is still valid");
+});

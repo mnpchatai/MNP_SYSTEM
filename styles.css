@@ -3953,7 +3953,17 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .lab-mdr-overview tbody tr:hover { background: color-mix(in srgb, var(--m400) 6%, var(--paper)); }
 /* คอลัมน์ "นอกช่วง": 0 เป็นตัวเลขจาง ๆ มากกว่า 0 เป็นป้ายแดง (ตัวอักษรขาวบน --danger-strong) ยังไม่มีช่วงปกติ/กำลังคำนวณ = เครื่องหมายจาง */
 .lab-mdr-oor-zero, .lab-mdr-oor-na, .lab-mdr-oor-wait { color: var(--muted); }
-.lab-mdr-oor-na { cursor: help; }
+/* "–" เป็นปุ่ม (แตะบนโทรศัพท์แล้วเหตุผลขึ้นใต้ตาราง) แต่ดูเหมือนเครื่องหมายเดิม · พื้นที่แตะ ≥ 32px */
+.lab-mdr-oor-na { min-width: 32px; min-height: 32px; padding: 0 8px; font: inherit; background: none; border: 0; border-radius: var(--radius-pill); cursor: help; }
+.lab-mdr-oor-na:hover, .lab-mdr-oor-na[aria-expanded="true"] { color: var(--ink); background: color-mix(in srgb, var(--m400) 12%, transparent); }
+.lab-mdr-oor-why { margin: 0; padding: 10px 16px; color: var(--muted); font-size: var(--text-caption); border-top: 1px solid var(--line); }
+/* หัวคอลัมน์ "นอกช่วง" = ปุ่มเรียง */
+.lab-mdr-oor-head { padding-top: 0; padding-bottom: 0; }
+.lab-mdr-sort { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0; color: inherit; font: inherit; font-weight: inherit; background: none; border: 0; cursor: pointer; white-space: nowrap; }
+.lab-mdr-sort:hover { color: var(--m800); }
+.lab-mdr-sort-mark { color: var(--muted); font-size: 0.9em; }
+.lab-mdr-sort[aria-pressed="true"] .lab-mdr-sort-mark { color: var(--m800); }
+:root[data-theme="dark"] .lab-mdr-sort:hover, :root[data-theme="dark"] .lab-mdr-sort[aria-pressed="true"] .lab-mdr-sort-mark { color: var(--m400); }
 .lab-mdr-oor-badge { min-width: 28px; padding: 2px 9px; display: inline-block; color: #fff; background: var(--danger-strong); border-radius: var(--radius-pill); font-size: var(--text-meta); font-weight: 700; line-height: 1.4; text-align: center; font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) {
   .lab-mdr-overview th, .lab-mdr-overview td { padding: 10px 5px; }
@@ -4059,6 +4069,9 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .lab-mdr-cond-row th { padding: 6px 12px 6px 22px; text-align: left; color: var(--m800); background: color-mix(in srgb, var(--m400) 6%, var(--paper)); border-left: 4px solid var(--m400); font-size: var(--text-caption); font-weight: 700; font-variant-numeric: tabular-nums; }
 :root[data-theme="dark"] .lab-mdr-cond-row th { color: var(--m400); }
 .lab-mdr-unmeasured { color: var(--muted); cursor: help; }
+/* ค่านอกช่วงปกติในตารางผลรายครั้ง (เหมือนสามเหลี่ยมแดงของกราฟแนวโน้ม): พื้นแดงอ่อน ตัวแดงเข้ม ▲ สูงกว่า / ▼ ต่ำกว่า */
+.lab-mdr-table td.lab-mdr-out { color: var(--danger-ink); font-weight: 700; background: var(--danger-soft); cursor: help; }
+.lab-mdr-out-mark { margin-right: 4px; font-size: 0.75em; vertical-align: 0.1em; }
 .lab-mdr-result-bad { color: var(--danger); font-weight: 700; }
 .lab-mdr-result-ok { color: var(--muted); }
 .lab-mdr-table tbody .sticky { background: var(--paper); }
