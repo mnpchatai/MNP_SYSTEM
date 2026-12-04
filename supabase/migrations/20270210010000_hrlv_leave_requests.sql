@@ -201,6 +201,103 @@ create table public.hrlv_doc_counters (
   primary key (is_test, doc_year)
 );
 
+-- 1b. ตารางส่วน B: ใบลา + ประวัติ + ไฟล์แนบ -------------------------------------------------------
+create table public.hrlv_requests (
+  id uuid primary key default gen_random_uuid(),
+  is_test boolean not null default false,
+  doc_no text not null unique,
+  doc_year integer not null,
+  doc_seq integer not null check (doc_seq >= 1),
+  employee_id uuid not null references public.employees(id),
+  -- snapshot ณ วันที่ยื่น (แผนก/ประเภทพนักงาน/กลุ่มลา เปลี่ยนทีหลังไม่กระทบใบเดิม)
+  department_id uuid not null references public.departments(id),
+  employment_type text not null check (employment_type in ('daily', 'monthly')),
+  leave_type_id bigint not null,
+  pay_group text not null check (pay_group in ('plus', 'minus')),
+  unit text not null check (unit in ('full_day', 'half_day', 'hours')),
+  start_date date not null,
+  end_date date not null,
+  half text check (half is null or half in ('am', 'pm')),
+  start_time time,
+  end_time time,
+  -- DB คำนวณเอง (1 วัน = 480 นาที) ไม่เชื่อหน้าเว็บ
+  total_minutes integer not null check (total_minutes > 0 and total_minutes <= 480 * 366),
+  reason text not null check (btrim(reason) <> '' and char_length(reason) <= 500),
+  -- HR บันทึกแทนพนักงาน: ผู้บันทึก + เหตุผลบังคับ
+  filed_by uuid references public.employees(id),
+  filed_reason text check (filed_reason is null or (btrim(filed_reason) <> '' and char_length(filed_reason) <= 500)),
+  status text not null default 'pending_dept'
+    check (status in ('pending_dept', 'pending_hr', 'pending_final', 'approved', 'rejected', 'cancelled')),
+  created_at timestamptz not null default now(),
+  constraint hrlv_requests_unit_shape check (
+    (unit = 'full_day' and half is null and start_time is null and end_time is null)
+    or (unit = 'half_day' and start_date = end_date and half is not null and start_time is null and end_time is null)
+    or (unit = 'hours' and start_date = end_date and half is null and start_time is not null and end_time is not null and start_time < end_time)),
+  constraint hrlv_requests_dates check (end_date >= start_date and extract(year from start_date) = extract(year from end_date)),
+  constraint hrlv_requests_filed_pair check ((filed_by is null) = (filed_reason is null)),
+  unique (is_test, doc_year, doc_seq),
+  unique (id, is_test),
+  foreign key (leave_type_id, is_test) references public.hrlv_leave_types (id, is_test)
+);
+create index hrlv_requests_employee_idx on public.hrlv_requests (employee_id, is_test, start_date);
+create index hrlv_requests_department_idx on public.hrlv_requests (department_id);
+create index hrlv_requests_status_idx on public.hrlv_requests (is_test, status);
+create index hrlv_requests_leave_type_idx on public.hrlv_requests (leave_type_id);
+create index hrlv_requests_filed_by_idx on public.hrlv_requests (filed_by) where filed_by is not null;
+comment on table public.hrlv_requests is
+  'ใบลา (HR-FM17) · ลบไม่ได้ เปลี่ยนได้แค่คอลัมน์ status ตามตารางการเปลี่ยนสถานะของ trigger · เขียนผ่าน app_hrlv_* เท่านั้น';
+
+-- ประวัติสำหรับ ISO (ลายเซ็นอิเล็กทรอนิกส์): เพิ่มได้อย่างเดียว id (identity) เรียงตามลำดับเหตุการณ์จริง
+--   ใบหนึ่งมีเหตุการณ์แรกเป็น created (ผู้ลายื่นเอง) หรือ filed_by_hr (HR บันทึกแทน) อย่างใดอย่างหนึ่ง
+--   *_skipped = ข้ามขั้น (บันทึกในชื่อผู้ลาอัตโนมัติ พร้อมเหตุผลว่าข้ามเพราะอะไร) · rejected.step บอกว่าไม่อนุมัติที่ขั้นไหน
+create table public.hrlv_events (
+  id bigint generated always as identity primary key,
+  is_test boolean not null default false,
+  request_id uuid not null,
+  actor_id uuid not null references public.employees(id),
+  action text not null check (action in (
+    'created', 'filed_by_hr', 'dept_approved', 'dept_skipped', 'hr_approved', 'hr_skipped',
+    'final_approved', 'final_skipped', 'rejected', 'cancelled')),
+  step text check (step is null or step in ('dept', 'hr', 'final')),
+  reason text check (reason is null or char_length(reason) <= 500),
+  created_at timestamptz not null default now(),
+  foreign key (request_id, is_test) references public.hrlv_requests (id, is_test),
+  constraint hrlv_events_step_match check (
+    (action in ('created', 'filed_by_hr', 'cancelled') and step is null)
+    or (action in ('dept_approved', 'dept_skipped') and step = 'dept')
+    or (action in ('hr_approved', 'hr_skipped') and step = 'hr')
+    or (action in ('final_approved', 'final_skipped') and step = 'final')
+    or (action = 'rejected' and step is not null)),
+  -- เหตุผลบังคับ: ไม่อนุมัติ / ยกเลิก / ข้ามขั้น / HR บันทึกแทน
+  constraint hrlv_events_reason_required check (
+    action not in ('rejected', 'cancelled', 'dept_skipped', 'hr_skipped', 'final_skipped', 'filed_by_hr')
+    or (reason is not null and btrim(reason) <> ''))
+);
+create index hrlv_events_request_idx on public.hrlv_events (request_id, is_test, id);
+create index hrlv_events_actor_idx on public.hrlv_events (actor_id);
+comment on table public.hrlv_events is
+  'ประวัติการดำเนินการของใบลาสำหรับ ISO · เพิ่มได้อย่างเดียว ห้ามแก้/ลบ (trigger) · ถือเป็นลายเซ็นอิเล็กทรอนิกส์';
+
+-- ทะเบียนไฟล์แนบ (ใบรับรองแพทย์ ฯลฯ) เพิ่มได้อย่างเดียว · ตัวไฟล์อยู่ใน Storage (บัคเก็ตตามโหมดของใบ)
+create table public.hrlv_attachments (
+  id uuid primary key default gen_random_uuid(),
+  is_test boolean not null default false,
+  request_id uuid not null,
+  storage_path text not null unique,
+  file_name text not null check (btrim(file_name) <> '' and char_length(file_name) <= 200),
+  mime_type text not null check (char_length(mime_type) between 1 and 100),
+  size_bytes bigint not null check (size_bytes > 0 and size_bytes <= 20971520),
+  uploaded_by uuid not null references public.employees(id),
+  created_at timestamptz not null default now(),
+  foreign key (request_id, is_test) references public.hrlv_requests (id, is_test),
+  -- ไฟล์ต้องอยู่ใต้โฟลเดอร์ของใบลาตัวเองเสมอ
+  constraint hrlv_attachments_path_in_request_folder check (starts_with(storage_path, request_id::text || '/'))
+);
+create index hrlv_attachments_request_idx on public.hrlv_attachments (request_id, is_test, created_at);
+create index hrlv_attachments_uploaded_by_idx on public.hrlv_attachments (uploaded_by);
+comment on table public.hrlv_attachments is
+  'ทะเบียนไฟล์แนบของใบลา · เพิ่มได้อย่างเดียว (trigger) เขียนผ่าน app_hrlv_add_attachment เท่านั้น';
+
 -- @@PART_B_TABLES@@
 
 -- 2. ตัวช่วยภายใน (private) ส่วน A --------------------------------------------------------------
@@ -507,6 +604,764 @@ end;
 $$;
 revoke all on function private.hrlv_entitlement(uuid, bigint, integer, date) from public, anon, authenticated;
 
+-- 2b. ตัวช่วยภายใน (private) ส่วน B: ใบลา -----------------------------------------------------------
+-- ใบลา: ลบไม่ได้ · แก้ได้เฉพาะ status ตามตารางการเปลี่ยนสถานะ (ปลายทาง rejected / cancelled เปิดใหม่ไม่ได้)
+create or replace function private.hrlv_request_guard()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if tg_op = 'DELETE' then
+    if private.hrlv_purge_allowed(old.is_test) then
+      return old;
+    end if;
+    raise exception 'ใบลาลบไม่ได้ เปลี่ยนได้แค่สถานะ (บันทึกสำหรับ ISO)' using errcode = 'insufficient_privilege';
+  elsif tg_op = 'TRUNCATE' then
+    raise exception 'ใบลาล้างทั้งตารางไม่ได้ (บันทึกสำหรับ ISO)' using errcode = 'insufficient_privilege';
+  end if;
+
+  -- UPDATE: ทุกคอลัมน์ยกเว้น status ต้องไม่เปลี่ยน
+  if (new.id, new.is_test, new.doc_no, new.doc_year, new.doc_seq, new.employee_id, new.department_id, new.employment_type,
+      new.leave_type_id, new.pay_group, new.unit, new.start_date, new.end_date, new.half, new.start_time, new.end_time,
+      new.total_minutes, new.reason, new.filed_by, new.filed_reason, new.created_at)
+     is distinct from
+     (old.id, old.is_test, old.doc_no, old.doc_year, old.doc_seq, old.employee_id, old.department_id, old.employment_type,
+      old.leave_type_id, old.pay_group, old.unit, old.start_date, old.end_date, old.half, old.start_time, old.end_time,
+      old.total_minutes, old.reason, old.filed_by, old.filed_reason, old.created_at) then
+    raise exception 'ใบลาแก้ไขเนื้อหาไม่ได้ เปลี่ยนได้แค่สถานะ (ถ้าต้องแก้ ให้ยกเลิกแล้วยื่นใหม่)' using errcode = 'insufficient_privilege';
+  end if;
+
+  if new.status is distinct from old.status and not (
+       (old.status = 'pending_dept' and new.status in ('pending_hr', 'pending_final', 'approved', 'rejected', 'cancelled'))
+    or (old.status = 'pending_hr' and new.status in ('pending_final', 'approved', 'rejected', 'cancelled'))
+    or (old.status = 'pending_final' and new.status in ('approved', 'rejected', 'cancelled'))
+    or (old.status = 'approved' and new.status = 'cancelled')
+  ) then
+    raise exception 'เปลี่ยนสถานะใบลาจาก % เป็น % ไม่ได้', old.status, new.status using errcode = 'check_violation';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function private.hrlv_request_guard() from public, anon, authenticated;
+
+-- ออกเลขที่เอกสาร (ฝั่งฐานข้อมูลเท่านั้น): ON CONFLICT DO UPDATE ล็อกแถวตัวนับของปีนั้น คนกดพร้อมกันจึงได้เลขไม่ซ้ำ
+-- ปีคิดตามเวลาไทย (Asia/Bangkok) ไม่ใช่ UTC · ใบทดสอบใช้ตัวนับแยกและเลขขึ้นต้น TEST- · p_now ไว้ให้เทสต์จำลองช่วงข้ามปี
+create or replace function private.hrlv_format_doc_no(p_is_test boolean, p_year integer, p_seq integer)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select case when p_is_test then 'TEST-' else '' end
+    || 'LV-' || lpad((p_year % 100)::text, 2, '0') || '/'
+    || case when p_seq < 1000 then lpad(p_seq::text, 3, '0') else p_seq::text end
+$$;
+revoke all on function private.hrlv_format_doc_no(boolean, integer, integer) from public, anon, authenticated;
+
+create or replace function private.hrlv_next_doc_no(p_is_test boolean, p_now timestamptz default now(), out year_ce integer, out seq_no integer, out doc_no text)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  year_ce := extract(year from (p_now at time zone 'Asia/Bangkok'))::integer;
+  insert into public.hrlv_doc_counters as c (is_test, doc_year, last_seq)
+  values (p_is_test, year_ce, 1)
+  on conflict (is_test, doc_year) do update set last_seq = c.last_seq + 1, updated_at = now()
+  returning c.last_seq into seq_no;
+  doc_no := private.hrlv_format_doc_no(p_is_test, year_ce, seq_no);
+end;
+$$;
+revoke all on function private.hrlv_next_doc_no(boolean, timestamptz) from public, anon, authenticated;
+
+-- เวลาทำงานของบริษัท (office_work_hours แถวเดียว · ไม่มีแถว = ค่าเริ่มต้น 08:00-17:00 พัก 12:00-13:00 จันทร์-เสาร์ เหมือน office_working_seconds)
+create or replace function private.hrlv_work_cfg(
+  out work_start time,
+  out work_end time,
+  out break_start time,
+  out break_end time,
+  out working_isodow smallint[]
+)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_cfg public.office_work_hours%rowtype;
+begin
+  select * into v_cfg from public.office_work_hours limit 1;
+  work_start := coalesce(v_cfg.work_start, time '08:00');
+  work_end := coalesce(v_cfg.work_end, time '17:00');
+  break_start := coalesce(v_cfg.break_start, time '12:00');
+  break_end := coalesce(v_cfg.break_end, time '13:00');
+  working_isodow := coalesce(v_cfg.working_isodow, array[1, 2, 3, 4, 5, 6]::smallint[]);
+end;
+$$;
+revoke all on function private.hrlv_work_cfg() from public, anon, authenticated;
+
+-- วันทำงานไหม: วันในสัปดาห์อยู่ใน working_isodow และไม่ใช่วันหยุดบริษัท (company_holidays)
+create or replace function private.hrlv_is_working_day(p_date date)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (select 1 from private.hrlv_work_cfg() c where extract(isodow from p_date)::integer = any (c.working_isodow::integer[]))
+    and not exists (select 1 from public.company_holidays h where h.holiday_date = p_date)
+$$;
+revoke all on function private.hrlv_is_working_day(date) from public, anon, authenticated;
+
+-- จำนวนนาทีลา (DB คำนวณเอง ไม่เชื่อหน้าเว็บ) พร้อมตรวจรูปแบบทั้งหมด · error เป็นภาษาไทยแสดงให้ผู้ใช้เห็นตรง ๆ
+--   ทั้งวัน = วันทำงานในช่วง x 480 · ครึ่งวัน = 240 (วันเดียว เช้า/บ่าย) · รายชั่วโมง = วันเดียว ในเวลางาน หักพักเที่ยง
+create or replace function private.hrlv_calc_minutes(
+  p_unit text,
+  p_start date,
+  p_end date,
+  p_half text,
+  p_start_time time,
+  p_end_time time
+)
+returns integer
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_cfg record;
+  v_days integer;
+  v_minutes integer;
+begin
+  select * into v_cfg from private.hrlv_work_cfg();
+  if p_unit is null or p_unit not in ('full_day', 'half_day', 'hours') then
+    raise exception 'กรุณาเลือกหน่วยการลา (ทั้งวัน / ครึ่งวัน / รายชั่วโมง)' using errcode = 'check_violation';
+  end if;
+  if p_start is null or p_end is null then
+    raise exception 'กรุณาระบุวันที่ลา' using errcode = 'check_violation';
+  end if;
+  if p_end < p_start then
+    raise exception 'วันที่สิ้นสุดต้องไม่ก่อนวันที่เริ่ม' using errcode = 'check_violation';
+  end if;
+  if extract(year from p_start) <> extract(year from p_end) then
+    raise exception 'ลาข้ามปีไม่ได้ กรุณาแยกเป็น 2 ใบ (ใบสิ้นปีและใบต้นปีถัดไป)' using errcode = 'check_violation';
+  end if;
+
+  if p_unit = 'full_day' then
+    if p_half is not null or p_start_time is not null or p_end_time is not null then
+      raise exception 'ลาทั้งวันไม่ต้องระบุครึ่งวันหรือเวลา' using errcode = 'check_violation';
+    end if;
+    select count(*)::integer into v_days
+    from generate_series(0, p_end - p_start) n
+    where private.hrlv_is_working_day(p_start + n);
+    if v_days = 0 then
+      raise exception 'ช่วงวันที่เลือกไม่มีวันทำงานเลย (เป็นวันหยุดทั้งหมด)' using errcode = 'check_violation';
+    end if;
+    return v_days * 480;
+  end if;
+
+  if p_start <> p_end then
+    raise exception 'ลาครึ่งวันหรือรายชั่วโมงต้องเป็นวันเดียวกัน' using errcode = 'check_violation';
+  end if;
+  if not private.hrlv_is_working_day(p_start) then
+    raise exception 'วันที่เลือกไม่ใช่วันทำงาน (วันหยุดบริษัทหรือวันอาทิตย์)' using errcode = 'check_violation';
+  end if;
+
+  if p_unit = 'half_day' then
+    if p_half is null or p_half not in ('am', 'pm') then
+      raise exception 'กรุณาเลือกลาครึ่งวันเช้าหรือบ่าย' using errcode = 'check_violation';
+    end if;
+    if p_start_time is not null or p_end_time is not null then
+      raise exception 'ลาครึ่งวันไม่ต้องระบุเวลา' using errcode = 'check_violation';
+    end if;
+    return 240;
+  end if;
+
+  -- รายชั่วโมง
+  if p_half is not null then
+    raise exception 'ลารายชั่วโมงไม่ต้องระบุครึ่งวัน' using errcode = 'check_violation';
+  end if;
+  if p_start_time is null or p_end_time is null then
+    raise exception 'กรุณาระบุเวลาเริ่มและเวลาสิ้นสุด' using errcode = 'check_violation';
+  end if;
+  if p_end_time <= p_start_time then
+    raise exception 'เวลาสิ้นสุดต้องหลังเวลาเริ่ม' using errcode = 'check_violation';
+  end if;
+  if p_start_time < v_cfg.work_start or p_end_time > v_cfg.work_end then
+    raise exception 'เวลาลาต้องอยู่ในเวลาทำงาน (% - %)', to_char(v_cfg.work_start, 'HH24:MI'), to_char(v_cfg.work_end, 'HH24:MI')
+      using errcode = 'check_violation';
+  end if;
+  v_minutes := private.office_working_minutes(
+    (p_start + p_start_time) at time zone 'Asia/Bangkok', (p_start + p_end_time) at time zone 'Asia/Bangkok');
+  if coalesce(v_minutes, 0) <= 0 then
+    raise exception 'ช่วงเวลาที่เลือกไม่มีเวลาทำงาน (เช่น อยู่ในช่วงพักเที่ยง)' using errcode = 'check_violation';
+  end if;
+  return v_minutes;
+end;
+$$;
+revoke all on function private.hrlv_calc_minutes(text, date, date, text, time, time) from public, anon, authenticated;
+
+-- ช่วงเวลาที่ใบลาครอบ (ใช้ตรวจซ้อนทับ): ทั้งวัน = เที่ยงคืนวันเริ่ม ถึง เที่ยงคืนหลังวันสุดท้าย · ครึ่งวัน/รายชั่วโมง = ช่วงเวลานั้นของวัน
+create or replace function private.hrlv_range(
+  p_unit text,
+  p_start date,
+  p_end date,
+  p_half text,
+  p_start_time time,
+  p_end_time time
+)
+returns tsrange
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_cfg record;
+begin
+  if p_unit = 'full_day' then
+    return tsrange(p_start::timestamp, (p_end + 1)::timestamp, '[)');
+  end if;
+  select * into v_cfg from private.hrlv_work_cfg();
+  if p_unit = 'half_day' then
+    if p_half = 'am' then
+      return tsrange(p_start + v_cfg.work_start, p_start + v_cfg.break_start, '[)');
+    end if;
+    return tsrange(p_start + v_cfg.break_end, p_start + v_cfg.work_end, '[)');
+  end if;
+  return tsrange(p_start + p_start_time, p_start + p_end_time, '[)');
+end;
+$$;
+revoke all on function private.hrlv_range(text, date, date, text, time, time) from public, anon, authenticated;
+
+-- ข้อความช่วงวันที่/เวลาลา (วว/ดด/ปปปป พ.ศ. ตรงกับหน้าจอ) ใช้ในแจ้งเตือน
+create or replace function private.hrlv_period_text(p_unit text, p_start date, p_end date, p_half text, p_start_time time, p_end_time time)
+returns text
+language sql
+stable
+set search_path = ''
+as $$
+  select case p_unit
+    when 'half_day' then private.office_format_date(p_start) || case p_half when 'am' then ' (ครึ่งวันเช้า)' else ' (ครึ่งวันบ่าย)' end
+    when 'hours' then private.office_format_date(p_start) || ' ' || to_char(p_start_time, 'HH24:MI') || '-' || to_char(p_end_time, 'HH24:MI')
+    else case when p_start = p_end then private.office_format_date(p_start)
+              else private.office_format_date(p_start) || ' - ' || private.office_format_date(p_end) end
+  end
+$$;
+revoke all on function private.hrlv_period_text(text, date, date, text, time, time) from public, anon, authenticated;
+
+-- บทบาทผู้อนุมัติขั้นสุดท้ายของใบ: รายเดือน = general_manager · รายวัน = factory_manager
+--   ผู้ลาเป็นผู้ทำหน้าที่ factory_manager เอง -> ผู้จัดการทั่วไปแทน · ผู้ลาเป็นผู้ทำหน้าที่ general_manager เอง -> null (ข้ามขั้น จบที่ HR)
+create or replace function private.hrlv_final_role(p_employee_id uuid, p_employment_type text, p_is_test boolean)
+returns text
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_role text := case p_employment_type when 'monthly' then 'general_manager' else 'factory_manager' end;
+begin
+  if p_employee_id in (select h from private.hrlv_role_holder_ids(v_role, p_is_test) h) then
+    if v_role = 'general_manager' then
+      return null;
+    end if;
+    if p_employee_id in (select h from private.hrlv_role_holder_ids('general_manager', p_is_test) h) then
+      return null;
+    end if;
+    return 'general_manager';
+  end if;
+  return v_role;
+end;
+$$;
+revoke all on function private.hrlv_final_role(uuid, text, boolean) from public, anon, authenticated;
+
+-- สถานะของแต่ละขั้น ณ ตอนนี้ (จุดตัดสินเดียว ใช้ทั้ง RPC และ trigger แจ้งเตือน)
+--   state: done (มี event อนุมัติ/ข้ามแล้ว) | skip (ต้องข้ามขั้นนี้ พร้อมเหตุผลใน reason) | pending (รอผู้อนุมัติ)
+create or replace function private.hrlv_step_state(p_req public.hrlv_requests, p_step text, out state text, out reason text)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  state := 'pending';
+  reason := null;
+  if exists (
+       select 1 from public.hrlv_events e
+       where e.request_id = p_req.id and e.step = p_step and e.action in (p_step || '_approved', p_step || '_skipped')) then
+    state := 'done';
+    return;
+  end if;
+
+  if p_step = 'dept' then
+    if exists (
+         select 1 from public.employees e join public.roles r on r.id = e.role_id
+         where e.id = p_req.employee_id and r.code = 'department_manager' and e.department_id = p_req.department_id) then
+      state := 'skip';
+      reason := 'ผู้ลาเป็นผู้จัดการแผนกเอง ข้ามขั้นผู้จัดการแผนก';
+    elsif not exists (
+         select 1 from private.hrlv_dept_manager_ids(p_req.department_id, p_req.is_test) m(id) where m.id <> p_req.employee_id) then
+      state := 'skip';
+      reason := 'แผนกของผู้ลาไม่มีผู้จัดการแผนก ข้ามไปขั้น HR';
+    end if;
+  elsif p_step = 'hr' then
+    if not exists (select 1 from private.hrlv_hr_ids(p_req.is_test) h(id) where h.id <> p_req.employee_id)
+       and private.hrlv_is_hr(p_req.employee_id) then
+      state := 'skip';
+      reason := 'ผู้ลาเป็น HR และไม่มี HR คนอื่น ข้ามขั้น HR';
+    end if;
+  elsif p_step = 'final' then
+    if private.hrlv_final_role(p_req.employee_id, p_req.employment_type, p_req.is_test) is null then
+      state := 'skip';
+      reason := 'ผู้ลาเป็นผู้จัดการทั่วไปเอง จบที่ขั้น HR';
+    end if;
+  end if;
+end;
+$$;
+revoke all on function private.hrlv_step_state(public.hrlv_requests, text) from public, anon, authenticated;
+
+-- เดินใบไปขั้นถัดไป (เรียกหลังบันทึก event ที่ปิดขั้นหนึ่ง และหลังสร้างใบ · ผู้เรียกล็อกแถวใบแล้ว)
+--   ข้ามขั้นที่ต้องข้ามอัตโนมัติ (บันทึก event *_skipped ในชื่อผู้ลา) แล้วตั้งสถานะเป็นขั้นที่รอ หรือ approved ถ้าครบทุกขั้น
+create or replace function private.hrlv_advance(p_request_id uuid)
+returns void
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_req public.hrlv_requests%rowtype;
+  v_step text;
+  v_state record;
+begin
+  select * into v_req from public.hrlv_requests r where r.id = p_request_id;
+  foreach v_step in array array['dept', 'hr', 'final'] loop
+    select * into v_state from private.hrlv_step_state(v_req, v_step);
+    if v_state.state = 'done' then
+      continue;
+    end if;
+    if v_state.state = 'pending' then
+      if v_req.status is distinct from 'pending_' || v_step then
+        update public.hrlv_requests set status = 'pending_' || v_step where id = v_req.id;
+      end if;
+      return;
+    end if;
+    -- skip: บันทึกในชื่อผู้ลา (ลายเซ็นอัตโนมัติ) พร้อมเหตุผล
+    insert into public.hrlv_events (is_test, request_id, actor_id, action, step, reason)
+    values (v_req.is_test, v_req.id, v_req.employee_id, v_step || '_skipped', v_step, v_state.reason);
+  end loop;
+  if v_req.status is distinct from 'approved' then
+    update public.hrlv_requests set status = 'approved' where id = v_req.id;
+  end if;
+end;
+$$;
+revoke all on function private.hrlv_advance(uuid) from public, anon, authenticated;
+
+-- ผู้ทำรายการพิจารณา (อนุมัติ/ไม่อนุมัติ) ใบนี้ได้ในขั้นปัจจุบันไหม (จุดตัดสินเดียว ใช้ทั้ง RPC รายการรออนุมัติ และปุ่มในหน้ารายละเอียด)
+--   ผู้ลาพิจารณาใบตัวเองไม่ได้ทุกกรณี
+create or replace function private.hrlv_can_decide(p_req public.hrlv_requests, p_actor_id uuid)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_role text;
+begin
+  if p_req.id is null or p_actor_id is null or p_req.employee_id = p_actor_id then
+    return false;
+  end if;
+  if p_req.status = 'pending_dept' then
+    return exists (select 1 from private.hrlv_dept_manager_ids(p_req.department_id, p_req.is_test) m(id) where m.id = p_actor_id);
+  elsif p_req.status = 'pending_hr' then
+    return exists (select 1 from private.hrlv_hr_ids(p_req.is_test) h(id) where h.id = p_actor_id);
+  elsif p_req.status = 'pending_final' then
+    v_role := private.hrlv_final_role(p_req.employee_id, p_req.employment_type, p_req.is_test);
+    return v_role is not null
+      and exists (select 1 from private.hrlv_role_holder_ids(v_role, p_req.is_test) h(id) where h.id = p_actor_id);
+  end if;
+  return false;
+end;
+$$;
+revoke all on function private.hrlv_can_decide(public.hrlv_requests, uuid) from public, anon, authenticated;
+
+-- ผู้ทำรายการเห็นใบนี้ได้ไหม: ผู้ลา / ผู้บันทึกแทน / HR ทุกใบ / ผู้จัดการแผนกของแผนกผู้ลา / ผู้อนุมัติขั้นสุดท้ายของใบนั้น / ผู้ที่เคยทำรายการกับใบนี้
+--   ใบต้องอยู่โหมดเดียวกับผู้ทำรายการ
+create or replace function private.hrlv_can_view(p_req public.hrlv_requests, p_actor public.employees)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_role text;
+begin
+  if p_req.id is null or p_actor.id is null or p_req.is_test <> p_actor.is_test then
+    return false;
+  end if;
+  if p_req.employee_id = p_actor.id or p_req.filed_by = p_actor.id or private.hrlv_is_hr(p_actor.id) then
+    return true;
+  end if;
+  if exists (select 1 from private.hrlv_dept_manager_ids(p_req.department_id, p_req.is_test) m(id) where m.id = p_actor.id) then
+    return true;
+  end if;
+  v_role := private.hrlv_final_role(p_req.employee_id, p_req.employment_type, p_req.is_test);
+  if v_role is not null
+     and exists (select 1 from private.hrlv_role_holder_ids(v_role, p_req.is_test) h(id) where h.id = p_actor.id) then
+    return true;
+  end if;
+  return exists (select 1 from public.hrlv_events e where e.request_id = p_req.id and e.actor_id = p_actor.id);
+end;
+$$;
+revoke all on function private.hrlv_can_view(public.hrlv_requests, public.employees) from public, anon, authenticated;
+
+-- แนบไฟล์ได้ไหม (ตามสถานะ+บทบาท · เพดานจำนวนไฟล์ตรวจใน RPC): ผู้ลาแนบได้ก่อนจบ (ขณะรออนุมัติ) · HR แนบได้ขณะรออนุมัติและหลังอนุมัติครบ
+create or replace function private.hrlv_attach_open(p_req public.hrlv_requests, p_actor public.employees)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select p_req.id is not null and p_req.is_test = p_actor.is_test and (
+    (p_req.employee_id = p_actor.id and p_req.status in ('pending_dept', 'pending_hr', 'pending_final'))
+    or (private.hrlv_is_hr(p_actor.id) and p_req.status in ('pending_dept', 'pending_hr', 'pending_final', 'approved'))
+  )
+$$;
+revoke all on function private.hrlv_attach_open(public.hrlv_requests, public.employees) from public, anon, authenticated;
+
+-- การกระทำที่ผู้ทำรายการทำได้กับใบนี้ตอนนี้ (ให้หน้ารายละเอียดแสดงปุ่ม · ตรรกะเดียวกับ RPC แต่ละตัว)
+--   cancel: ผู้ลา (ขณะรออนุมัติ) · HR (ใบอนุมัติครบแล้ว หรือใบที่ HR บันทึกแทนขณะยังรออนุมัติ)
+create or replace function private.hrlv_allowed_actions(p_req public.hrlv_requests, p_actor public.employees)
+returns text[]
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_actions text[] := '{}';
+  v_pending boolean := p_req.status in ('pending_dept', 'pending_hr', 'pending_final');
+  v_is_hr boolean;
+begin
+  if p_req.id is null or p_req.is_test <> p_actor.is_test then
+    return v_actions;
+  end if;
+  v_is_hr := private.hrlv_is_hr(p_actor.id);
+  if private.hrlv_can_decide(p_req, p_actor.id) then
+    v_actions := v_actions || array['approve', 'reject'];
+  end if;
+  if (p_req.employee_id = p_actor.id and v_pending)
+     or (v_is_hr and (p_req.status = 'approved' or (v_pending and p_req.filed_by is not null))) then
+    v_actions := array_append(v_actions, 'cancel');
+  end if;
+  if private.hrlv_attach_open(p_req, p_actor) then
+    v_actions := array_append(v_actions, 'attach');
+  end if;
+  return v_actions;
+end;
+$$;
+revoke all on function private.hrlv_allowed_actions(public.hrlv_requests, public.employees) from public, anon, authenticated;
+
+-- ลายเซ็นของแต่ละขั้น (event อนุมัติ/ข้ามแรกของขั้นนั้น) ยังไม่ถึง = null
+create or replace function private.hrlv_approvals_json(p_request_id uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select jsonb_build_object(
+    'dept', (select jsonb_build_object('state', case when ev.action like '%\_skipped' then 'skipped' else 'approved' end,
+                                       'by', a.first_name || ' ' || a.last_name, 'employee_no', a.employee_no, 'at', ev.created_at, 'reason', ev.reason)
+             from public.hrlv_events ev join public.employees a on a.id = ev.actor_id
+             where ev.request_id = p_request_id and ev.step = 'dept' and ev.action in ('dept_approved', 'dept_skipped') order by ev.id limit 1),
+    'hr', (select jsonb_build_object('state', case when ev.action like '%\_skipped' then 'skipped' else 'approved' end,
+                                     'by', a.first_name || ' ' || a.last_name, 'employee_no', a.employee_no, 'at', ev.created_at, 'reason', ev.reason)
+           from public.hrlv_events ev join public.employees a on a.id = ev.actor_id
+           where ev.request_id = p_request_id and ev.step = 'hr' and ev.action in ('hr_approved', 'hr_skipped') order by ev.id limit 1),
+    'final', (select jsonb_build_object('state', case when ev.action like '%\_skipped' then 'skipped' else 'approved' end,
+                                        'by', a.first_name || ' ' || a.last_name, 'employee_no', a.employee_no, 'at', ev.created_at, 'reason', ev.reason)
+              from public.hrlv_events ev join public.employees a on a.id = ev.actor_id
+              where ev.request_id = p_request_id and ev.step = 'final' and ev.action in ('final_approved', 'final_skipped') order by ev.id limit 1))
+$$;
+revoke all on function private.hrlv_approvals_json(uuid) from public, anon, authenticated;
+
+-- ตรวจและคำนวณก่อนยื่น (ใช้ร่วมกันทั้งยื่นจริงและดูตัวอย่าง): error ทุกกรณีเป็นข้อความไทย
+--   คืน jsonb: total_minutes, leave_type, employment_type, start_date(วันเข้างาน), year, limited, entitlement_days/minutes, used_minutes, pending_minutes,
+--   remaining_minutes (null = ไม่จำกัด), over_quota, attach_hint · "เกินสิทธิ์" ไม่ raise ที่นี่ (ให้หน้าเว็บเตือนและเสนอเปลี่ยนเป็นลา−) ผู้ยื่นจริง raise เอง
+create or replace function private.hrlv_prepare(
+  p_employee public.employees,
+  p_leave_type_id bigint,
+  p_unit text,
+  p_start date,
+  p_end date,
+  p_half text,
+  p_start_time time,
+  p_end_time time,
+  p_check_backdate boolean
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_type public.hrlv_leave_types%rowtype;
+  v_prof public.hrlv_employee_profiles%rowtype;
+  v_minutes integer;
+  v_range tsrange;
+  v_overlap public.hrlv_requests%rowtype;
+  v_year integer;
+  v_ent record;
+  v_used integer;
+  v_pending integer;
+  v_ent_minutes integer;
+  v_remaining integer;
+  v_over boolean := false;
+  v_today date := (now() at time zone 'Asia/Bangkok')::date;
+begin
+  select * into v_type from public.hrlv_leave_types lt where lt.id = p_leave_type_id and lt.is_test = p_employee.is_test;
+  if v_type.id is null then
+    raise exception 'กรุณาเลือกประเภทลา' using errcode = 'check_violation';
+  end if;
+  if not v_type.is_active then
+    raise exception 'ประเภทลานี้ปิดใช้งานแล้ว กรุณาเลือกประเภทลาอื่น' using errcode = 'check_violation';
+  end if;
+  select * into v_prof from public.hrlv_employee_profiles p where p.employee_id = p_employee.id;
+  if v_prof.employee_id is null then
+    raise exception 'ยังไม่ได้ตั้งค่าข้อมูลพนักงาน (รายวัน/รายเดือน และวันเข้างาน) กรุณาติดต่อฝ่าย HR' using errcode = 'check_violation';
+  end if;
+
+  v_minutes := private.hrlv_calc_minutes(p_unit, p_start, p_end, p_half, p_start_time, p_end_time);
+
+  if p_check_backdate and v_type.max_backdate_days is not null and p_start < v_today - v_type.max_backdate_days then
+    raise exception 'ใบ%ยื่นย้อนหลังได้ไม่เกิน % วัน (ถ้าเลยกำหนด กรุณาติดต่อฝ่าย HR ให้บันทึกแทน)', v_type.name_th, v_type.max_backdate_days
+      using errcode = 'check_violation';
+  end if;
+
+  -- ซ้อนทับใบเดิมของคนเดียวกันที่ยังไม่ถูกปฏิเสธ/ยกเลิก
+  v_range := private.hrlv_range(p_unit, p_start, p_end, p_half, p_start_time, p_end_time);
+  select * into v_overlap
+  from public.hrlv_requests r
+  where r.employee_id = p_employee.id and r.is_test = p_employee.is_test and r.status not in ('rejected', 'cancelled')
+    and private.hrlv_range(r.unit, r.start_date, r.end_date, r.half, r.start_time, r.end_time) && v_range
+  order by r.created_at
+  limit 1;
+  if v_overlap.id is not null then
+    raise exception 'ช่วงเวลานี้ซ้อนทับกับใบลาเลขที่ % ที่ยังไม่ถูกยกเลิกหรือไม่อนุมัติ', v_overlap.doc_no using errcode = 'check_violation';
+  end if;
+
+  -- สิทธิ์ต่อปีปฏิทิน (เฉพาะลา+) ใช้อายุงาน ณ วันแรกที่ลา
+  v_year := extract(year from p_start)::integer;
+  select coalesce(sum(r.total_minutes) filter (where r.status = 'approved'), 0)::integer,
+         coalesce(sum(r.total_minutes) filter (where r.status in ('pending_dept', 'pending_hr', 'pending_final')), 0)::integer
+    into v_used, v_pending
+  from public.hrlv_requests r
+  where r.employee_id = p_employee.id and r.is_test = p_employee.is_test and r.leave_type_id = v_type.id
+    and extract(year from r.start_date)::integer = v_year and r.status not in ('rejected', 'cancelled');
+  if v_type.pay_group = 'plus' then
+    select * into v_ent from private.hrlv_entitlement(p_employee.id, v_type.id, v_year, p_start);
+    if v_ent.days is not null then
+      v_ent_minutes := round(v_ent.days * 480)::integer;
+      v_remaining := v_ent_minutes - v_used - v_pending;
+      v_over := v_minutes > v_remaining;
+    end if;
+  end if;
+
+  return jsonb_build_object(
+    'total_minutes', v_minutes,
+    'leave_type', jsonb_build_object('id', v_type.id, 'name_th', v_type.name_th, 'pay_group', v_type.pay_group),
+    'pay_group', v_type.pay_group,
+    'employment_type', v_prof.employment_type,
+    'service_start_date', v_prof.start_date,
+    'year', v_year,
+    'limited', v_ent_minutes is not null,
+    'entitlement_minutes', v_ent_minutes,
+    'used_minutes', v_used,
+    'pending_minutes', v_pending,
+    'remaining_minutes', v_remaining,
+    'over_quota', v_over,
+    'attach_hint', v_type.attach_hint_days is not null and v_minutes >= v_type.attach_hint_days * 480,
+    'attach_hint_days', v_type.attach_hint_days
+  );
+end;
+$$;
+revoke all on function private.hrlv_prepare(public.employees, bigint, text, date, date, text, time, time, boolean) from public, anon, authenticated;
+
+-- ยอดสิทธิ์/การใช้ของพนักงานหนึ่งคนในปีหนึ่ง ต่อประเภทลา (ทะเบียน/หน้าจอ "สิทธิ์ของฉัน")
+--   ประเภทลา = ที่เปิดใช้งาน + ที่ปิดแล้วแต่มีใบในปีนั้น · วันอ้างอิงคิดอายุงาน: ปีนี้ = วันนี้ · ปีก่อนหน้า = 31 ธ.ค. · ปีถัดไป = 1 ม.ค.
+create or replace function private.hrlv_balance_json(p_employee_id uuid, p_year integer)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_emp public.employees%rowtype;
+  v_prof public.hrlv_employee_profiles%rowtype;
+  v_today date := (now() at time zone 'Asia/Bangkok')::date;
+  v_year integer := coalesce(p_year, extract(year from (now() at time zone 'Asia/Bangkok'))::integer);
+  v_ref date;
+  v_items jsonb;
+begin
+  select * into v_emp from public.employees e where e.id = p_employee_id;
+  select * into v_prof from public.hrlv_employee_profiles p where p.employee_id = p_employee_id;
+  v_ref := case
+    when v_year < extract(year from v_today)::integer then make_date(v_year, 12, 31)
+    when v_year > extract(year from v_today)::integer then make_date(v_year, 1, 1)
+    else v_today end;
+  select coalesce(jsonb_agg(x.item order by x.sort_order, x.id), '[]'::jsonb) into v_items
+  from (
+    select lt.id, lt.sort_order,
+      jsonb_build_object(
+        'leave_type_id', lt.id, 'code', lt.code, 'name_th', lt.name_th, 'pay_group', lt.pay_group, 'is_active', lt.is_active,
+        'limited', lt.pay_group = 'plus' and ent.days is not null,
+        'source', case when lt.pay_group = 'plus' then ent.source else 'none' end,
+        'entitlement_days', case when lt.pay_group = 'plus' then ent.days end,
+        'entitlement_minutes', case when lt.pay_group = 'plus' and ent.days is not null then round(ent.days * 480)::integer end,
+        'used_minutes', u.used, 'pending_minutes', u.pending,
+        'remaining_minutes', case when lt.pay_group = 'plus' and ent.days is not null then round(ent.days * 480)::integer - u.used - u.pending end
+      ) as item
+    from public.hrlv_leave_types lt
+    cross join lateral private.hrlv_entitlement(p_employee_id, lt.id, v_year, v_ref) ent
+    cross join lateral (
+      select coalesce(sum(r.total_minutes) filter (where r.status = 'approved'), 0)::integer as used,
+             coalesce(sum(r.total_minutes) filter (where r.status in ('pending_dept', 'pending_hr', 'pending_final')), 0)::integer as pending
+      from public.hrlv_requests r
+      where r.employee_id = p_employee_id and r.is_test = lt.is_test and r.leave_type_id = lt.id
+        and extract(year from r.start_date)::integer = v_year and r.status not in ('rejected', 'cancelled')
+    ) u
+    where lt.is_test = v_emp.is_test and (lt.is_active or u.used + u.pending > 0)
+  ) x;
+  return jsonb_build_object(
+    'employee_id', v_emp.id,
+    'year', v_year,
+    'reference_date', v_ref,
+    'has_profile', v_prof.employee_id is not null,
+    'employment_type', v_prof.employment_type,
+    'service_start_date', v_prof.start_date,
+    'service_months', case when v_prof.employee_id is null then null else private.hrlv_service_months(v_prof.start_date, v_ref) end,
+    'items', v_items);
+end;
+$$;
+revoke all on function private.hrlv_balance_json(uuid, integer) from public, anon, authenticated;
+
+-- ไฟล์แนบ: Storage (บัคเก็ต + policy) ---------------------------------------------------------
+-- ใช้ชนิดไฟล์/นามสกุล/รูปแบบ path ชุดเดียวกับใบสั่งงาน IT (private.itwo_allowed_mime_types / itwo_ext_matches_mime / itwo_file_path_order_id)
+--   path ต้องเป็น <uuid ใบลา>/<uuid>.<นามสกุล>
+-- on conflict do update: ถ้ามีคนสร้างไว้เองใน Dashboard ให้ตั้งค่ากลับเป็นตามที่กำหนดเสมอ (private เสมอ)
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values
+  ('hrlv-files', 'hrlv-files', false, 20971520, private.itwo_allowed_mime_types()),
+  ('hrlv-test-files', 'hrlv-test-files', false, 20971520, private.itwo_allowed_mime_types())
+on conflict (id) do update set public = false,
+  file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+-- ฟังก์ชันตัดสินของ policy (เรียกด้วยสิทธิ์ผู้ใช้จึงต้อง grant ให้ authenticated · ตัวฟังก์ชันเป็น SECURITY DEFINER คืนแค่ true/false ตามสิทธิ์ของผู้เรียกเอง)
+-- อ่านได้: ผู้ที่ hrlv_can_view ใบนั้น · ใบต้องอยู่โหมดเดียวกับบัคเก็ต (ของจริง/ทดสอบ) และกับผู้เรียก
+create or replace function private.hrlv_storage_can_read(p_name text, p_is_test boolean)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_req public.hrlv_requests%rowtype;
+  v_actor public.employees%rowtype;
+  v_id uuid := private.itwo_file_path_order_id(p_name);
+begin
+  if v_id is null then
+    return false;
+  end if;
+  v_actor := private.hrlv_actor_quiet();
+  if v_actor.id is null then
+    return false;
+  end if;
+  select * into v_req from public.hrlv_requests r where r.id = v_id;
+  return v_req.id is not null and v_req.is_test = p_is_test and private.hrlv_can_view(v_req, v_actor);
+end;
+$$;
+revoke all on function private.hrlv_storage_can_read(text, boolean) from public, anon;
+grant execute on function private.hrlv_storage_can_read(text, boolean) to authenticated;
+
+-- อัปโหลดได้: ผู้ที่แนบไฟล์ให้ใบนั้นได้ตามสถานะ+บทบาท (hrlv_attach_open) · ไฟล์ในโฟลเดอร์ของใบไม่เกิน 20 ไฟล์กัน spam
+--   (เพดานจริง 10 ไฟล์ต่อใบบังคับที่ app_hrlv_add_attachment ตรงนี้เผื่ออัปโหลดแล้วลงทะเบียนไม่สำเร็จ)
+create or replace function private.hrlv_storage_can_upload(p_name text, p_is_test boolean)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_req public.hrlv_requests%rowtype;
+  v_actor public.employees%rowtype;
+  v_id uuid := private.itwo_file_path_order_id(p_name);
+begin
+  if v_id is null then
+    return false;
+  end if;
+  v_actor := private.hrlv_actor_quiet();
+  if v_actor.id is null then
+    return false;
+  end if;
+  select * into v_req from public.hrlv_requests r where r.id = v_id;
+  if v_req.id is null or v_req.is_test <> p_is_test or v_actor.is_test <> p_is_test then
+    return false;
+  end if;
+  if not private.hrlv_attach_open(v_req, v_actor) then
+    return false;
+  end if;
+  return (
+    select count(*) from storage.objects o
+    where o.bucket_id = case when p_is_test then 'hrlv-test-files' else 'hrlv-files' end
+      and starts_with(o.name, v_id::text || '/')
+  ) < 20;
+end;
+$$;
+revoke all on function private.hrlv_storage_can_upload(text, boolean) from public, anon;
+grant execute on function private.hrlv_storage_can_upload(text, boolean) to authenticated;
+
+-- ไฟล์ในบัคเก็ตทดสอบที่ลบ/อ่านเพื่อเก็บกวาดได้: admin ที่อยู่ในโหมดทดสอบ และไฟล์นั้นไม่มีแถวทะเบียน hrlv_attachments อ้างถึง
+--   (ไฟล์ที่ลงทะเบียนแล้วต้องรอ app_sandbox_purge_hrlv ลบแถวทะเบียนก่อน แล้วหน้าเว็บลบไฟล์ตามรายการ path ที่ purge คืนมา)
+create or replace function private.hrlv_storage_test_file_removable(p_name text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select (private.sandbox_persona()).id is not null
+    and not exists (select 1 from public.hrlv_attachments a where a.storage_path = p_name)
+$$;
+revoke all on function private.hrlv_storage_test_file_removable(text) from public, anon;
+grant execute on function private.hrlv_storage_test_file_removable(text) to authenticated;
+
+-- policy ไม่มี UPDATE (เขียนทับ/upsert ไม่ได้) และบัคเก็ตจริงไม่มี DELETE (ISO: ไฟล์ที่อัปโหลดแต่ลงทะเบียนไม่สำเร็จค้างได้ ยอมรับ)
+create policy hrlv_files_read on storage.objects for select to authenticated
+using (bucket_id = 'hrlv-files' and private.hrlv_storage_can_read(name, false));
+create policy hrlv_files_upload on storage.objects for insert to authenticated
+with check (bucket_id = 'hrlv-files' and owner_id = (select auth.uid())::text
+  and private.hrlv_storage_can_upload(name, false));
+
+create policy hrlv_test_files_read on storage.objects for select to authenticated
+using (bucket_id = 'hrlv-test-files'
+  and (private.hrlv_storage_can_read(name, true) or private.hrlv_storage_test_file_removable(name)));
+create policy hrlv_test_files_upload on storage.objects for insert to authenticated
+with check (bucket_id = 'hrlv-test-files' and owner_id = (select auth.uid())::text
+  and private.hrlv_storage_can_upload(name, true));
+create policy hrlv_test_files_delete on storage.objects for delete to authenticated
+using (bucket_id = 'hrlv-test-files' and private.hrlv_storage_test_file_removable(name));
+
 -- @@PART_B_HELPERS@@
 
 -- 3. trigger: โหมดทดสอบ + เพิ่มได้อย่างเดียว + ลบไม่ได้ ----------------------------------------
@@ -536,6 +1391,27 @@ begin
   end loop;
 end $$;
 
+do $$
+declare
+  v_table text;
+begin
+  foreach v_table in array array['hrlv_requests', 'hrlv_events', 'hrlv_attachments'] loop
+    execute format('create trigger %I before insert or update or delete on public.%I for each row execute function private.sandbox_row_scope()',
+                   v_table || '_sandbox_scope', v_table);
+  end loop;
+  foreach v_table in array array['hrlv_events', 'hrlv_attachments'] loop
+    execute format('create trigger %I before update or delete on public.%I for each row execute function private.hrlv_append_only_guard()',
+                   v_table || '_append_only', v_table);
+    execute format('create trigger %I before truncate on public.%I for each statement execute function private.hrlv_append_only_guard()',
+                   v_table || '_no_truncate', v_table);
+  end loop;
+end $$;
+
+create trigger hrlv_requests_guard before update or delete on public.hrlv_requests
+  for each row execute function private.hrlv_request_guard();
+create trigger hrlv_requests_no_truncate before truncate on public.hrlv_requests
+  for each statement execute function private.hrlv_request_guard();
+
 -- @@PART_B_TRIGGERS@@
 
 -- 4. ปิดการเข้าถึงตรงทั้งหมด (deny-all) อ่าน/เขียนผ่าน RPC เท่านั้น --------------------------
@@ -546,7 +1422,7 @@ declare
 begin
   foreach v_table in array array[
     'hrlv_staff', 'hrlv_settings', 'hrlv_leave_types', 'hrlv_employee_profiles', 'hrlv_quota_rules', 'hrlv_quota_overrides',
-    'hrlv_admin_log', 'hrlv_doc_counters'@@PART_B_TABLE_NAMES@@
+    'hrlv_admin_log', 'hrlv_doc_counters', 'hrlv_requests', 'hrlv_events', 'hrlv_attachments'
   ] loop
     -- ถอน service_role ด้วย: ตารางใหม่ได้สิทธิ์ตาม default privileges ของ Supabase ซึ่งเลี่ยง RLS ได้ (RPC เป็น SECURITY DEFINER เจ้าของ postgres ไม่กระทบ)
     execute format('revoke all on public.%I from public, anon, authenticated, service_role', v_table);
