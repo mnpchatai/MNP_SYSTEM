@@ -11,11 +11,12 @@
 -- สายอนุมัติ (ตัดสินที่ฐานข้อมูลทั้งหมด · เจ้าของยืนยัน 04/12/2026)
 --   status: pending_dept -> pending_hr -> pending_final -> approved · ปลายทางอื่น rejected / cancelled
 --   1) ขั้นแผนก   = พนักงานแผนกเดียวกับผู้ลาที่ทำหน้าที่ department_manager (coalesce(acting_role_id, role_id)) "เท่านั้น" (ผู้ช่วยผู้จัดการไม่ได้ ต่างจาก itwo) ใครกดก่อนนับ
---                   ผู้ลาเป็น department_manager ของแผนกตัวเอง หรือแผนกไม่มี department_manager ที่ใช้งานอยู่ -> ข้ามขั้น (บันทึก event dept_skipped พร้อมเหตุผล)
+--                   ผู้อนุมัติ = ผู้ถือบทบาทนี้ "ลบผู้ลา" · ไม่เหลือใครเลย (ผู้ลาเป็นผู้จัดการคนเดียวของแผนก/แผนกไม่มีผู้จัดการ) -> ข้ามขั้น (บันทึก event dept_skipped พร้อมเหตุผล)
+--                   (admin ที่ตั้ง acting เป็นผู้จัดการให้ตัวเองจึงข้ามสายของใบตัวเองไม่ได้ ถ้ายังมีผู้ถือบทบาทคนอื่น)
 --   2) ขั้น HR    = แถวใน hrlv_staff · ผู้ลาเป็น HR เอง -> ต้องเป็น HR คนอื่น ถ้าไม่มี HR คนอื่นเลย -> ข้ามขั้น (hr_skipped)
 --   3) ขั้นสุดท้าย = รายเดือน: ผู้จัดการทั่วไป (coalesce(acting_role_id, role_id) = general_manager ตามแบบ #492 admin ตั้งคนทำแทนได้ในหน้า Admin)
---                   รายวัน: factory_manager "เท่านั้น" (ผู้ช่วยผู้จัดการโรงงานไม่ได้) · ผู้จัดการโรงงานลาเอง -> ผู้จัดการทั่วไปอนุมัติแทน
---                   ผู้จัดการทั่วไปลาเอง -> จบที่ขั้น HR (final_skipped)
+--                   รายวัน: factory_manager "เท่านั้น" (ผู้ช่วยผู้จัดการโรงงานไม่ได้) · ไม่เหลือ (ผู้ลาเป็นผู้จัดการโรงงานเอง/ไม่มีผู้ถือบทบาท) -> ผู้จัดการทั่วไปอนุมัติแทน
+--                   ทุกขั้น "ลบผู้ลา" · ไม่เหลือผู้อนุมัติเลย (เช่นผู้จัดการทั่วไปคนเดียวลาเอง) -> จบที่ขั้น HR (final_skipped) · ยื่นไม่ได้เฉพาะเมื่อไม่มี HR
 --   - ผู้ลาอนุมัติ/ไม่อนุมัติใบของตัวเองไม่ได้ทุกกรณี · ไม่อนุมัติขั้นใด = rejected จบ (เหตุผลบังคับ) · ผู้ลายกเลิกได้ก่อนอนุมัติครบ (เหตุผลบังคับ)
 --   - HR ยกเลิกใบของคนอื่นได้ทั้งที่อนุมัติครบแล้วและที่ยังรออนุมัติทุกขั้น (เหตุผลบังคับ แจ้งผู้ลา · ทางออกเมื่อใบค้างเพราะผู้อนุมัติหายระหว่างทาง) · HR ยกเลิกใบของตัวเองที่อนุมัติครบแล้วไม่ได้
 --   - HR เปลี่ยนประเภทลา (app_hrlv_reclassify · ที่ขั้น HR หรือหลังอนุมัติครบ · ลา+ <-> ลา− · เหตุผลบังคับ · เช็กสิทธิ์วันลาเมื่อเปลี่ยนเป็นลา+ · บันทึก event hr_reclassified · ไม่เดินขั้น · แจ้งผู้ลา)
@@ -915,8 +916,9 @@ as $$
 $$;
 revoke all on function private.hrlv_period_text(text, date, date, text, time, time) from public, anon, authenticated;
 
--- บทบาทผู้อนุมัติขั้นสุดท้ายของใบ: รายเดือน = general_manager · รายวัน = factory_manager
---   ผู้ลาเป็นผู้ทำหน้าที่ factory_manager เอง -> ผู้จัดการทั่วไปแทน · ผู้ลาเป็นผู้ทำหน้าที่ general_manager เอง -> null (ข้ามขั้น จบที่ HR)
+-- บทบาทผู้อนุมัติขั้นสุดท้ายของใบ = บทบาทแรกในลำดับที่ "ยังมีผู้ถือบทบาท (รวม acting) ที่ไม่ใช่ผู้ลา" · ไม่เหลือเลย -> null (ข้ามขั้น จบที่ HR)
+--   รายเดือน: general_manager · รายวัน: factory_manager แล้ว general_manager (ผู้ลาเป็น factory_manager เอง หรือไม่มีผู้ถือบทบาทนี้ -> ผู้จัดการทั่วไปแทน)
+--   ตัดผู้ลาออกจากผู้ถือบทบาททุกขั้น: admin ที่ตั้ง acting เป็นผู้จัดการให้ตัวเอง จึงข้ามสายอนุมัติของใบตัวเองไม่ได้ถ้ายังมีผู้ถือบทบาทคนอื่น
 create or replace function private.hrlv_final_role(p_employee_id uuid, p_employment_type text, p_is_test boolean)
 returns text
 language plpgsql
@@ -925,18 +927,14 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_role text := case p_employment_type when 'monthly' then 'general_manager' else 'factory_manager' end;
+  v_role text;
 begin
-  if p_employee_id in (select h from private.hrlv_role_holder_ids(v_role, p_is_test) h) then
-    if v_role = 'general_manager' then
-      return null;
+  foreach v_role in array case p_employment_type when 'monthly' then array['general_manager'] else array['factory_manager', 'general_manager'] end loop
+    if exists (select 1 from private.hrlv_role_holder_ids(v_role, p_is_test) h(id) where h.id <> p_employee_id) then
+      return v_role;
     end if;
-    if p_employee_id in (select h from private.hrlv_role_holder_ids('general_manager', p_is_test) h) then
-      return null;
-    end if;
-    return 'general_manager';
-  end if;
-  return v_role;
+  end loop;
+  return null;
 end;
 $$;
 revoke all on function private.hrlv_final_role(uuid, text, boolean) from public, anon, authenticated;
@@ -960,14 +958,14 @@ begin
   end if;
 
   if p_step = 'dept' then
-    if private.hrlv_is_dept_approver(p_req.employee_id)
-       and exists (select 1 from public.employees e where e.id = p_req.employee_id and e.department_id = p_req.department_id) then
-      state := 'skip';
-      reason := 'ผู้ลาเป็นผู้จัดการแผนกเอง ข้ามขั้นผู้จัดการแผนก';
-    elsif not exists (
+    -- ผู้อนุมัติขั้นแผนก = ผู้ถือบทบาทผู้จัดการแผนก (รวม acting) ของแผนกผู้ลา ลบผู้ลา · ไม่เหลือใคร = ข้ามขั้น (ผู้ลาที่เป็นผจก.เองแต่ยังมีผู้ถือบทบาทคนอื่น ต้องให้คนอื่นอนุมัติ)
+    if not exists (
          select 1 from private.hrlv_dept_manager_ids(p_req.department_id, p_req.is_test) m(id) where m.id <> p_req.employee_id) then
       state := 'skip';
-      reason := 'แผนกของผู้ลาไม่มีผู้จัดการแผนก ข้ามไปขั้น HR';
+      reason := case when private.hrlv_is_dept_approver(p_req.employee_id)
+                          and exists (select 1 from public.employees e where e.id = p_req.employee_id and e.department_id = p_req.department_id)
+                     then 'ผู้ลาเป็นผู้จัดการแผนกเอง ข้ามขั้นผู้จัดการแผนก'
+                     else 'แผนกของผู้ลาไม่มีผู้จัดการแผนก ข้ามไปขั้น HR' end;
     end if;
   elsif p_step = 'hr' then
     if not exists (select 1 from private.hrlv_hr_ids(p_req.is_test) h(id) where h.id <> p_req.employee_id)
@@ -978,7 +976,9 @@ begin
   elsif p_step = 'final' then
     if private.hrlv_final_role(p_req.employee_id, p_req.employment_type, p_req.is_test) is null then
       state := 'skip';
-      reason := 'ผู้ลาเป็นผู้จัดการทั่วไปเอง จบที่ขั้น HR';
+      reason := case when p_req.employee_id in (select h from private.hrlv_role_holder_ids('general_manager', p_req.is_test) h)
+                     then 'ผู้ลาเป็นผู้จัดการทั่วไปเอง จบที่ขั้น HR'
+                     else 'ไม่มีผู้อนุมัติขั้นสุดท้ายที่ใช้งานอยู่ (นอกจากผู้ลาเอง) จบที่ขั้น HR' end;
     end if;
   end if;
 end;
@@ -1157,8 +1157,22 @@ end;
 $$;
 revoke all on function private.hrlv_evidence(uuid) from public, anon, authenticated;
 
--- แนบไฟล์ได้ไหม (ตามสถานะ+บทบาท · เพดานจำนวนไฟล์ตรวจใน RPC): ผู้ลาแนบได้ขณะรออนุมัติ และหลังอนุมัติครบจนถึงวันสุดท้ายที่ลา + 30 วัน (เวลาไทย)
---   (หลักฐานตามหลัง เช่นใบรับรองแพทย์) · HR แนบได้ขณะรออนุมัติและหลังอนุมัติครบ (ไม่มีกำหนดเวลา) · ใบ rejected/cancelled แนบไม่ได้ทุกคน
+-- วันสุดท้ายที่ผู้ลาแนบหลักฐานหลังอนุมัติได้ = max(วันลาสุดท้าย + 30, วันกำหนดส่งของคำขอหลักฐานล่าสุดที่ยังไม่ได้รับ (requested/overdue))
+create or replace function private.hrlv_attach_until(p_req public.hrlv_requests)
+returns date
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select greatest(p_req.end_date + 30,
+                  coalesce((select ev.due_date from private.hrlv_evidence(p_req.id) ev where ev.status in ('requested', 'overdue')), p_req.end_date + 30))
+$$;
+revoke all on function private.hrlv_attach_until(public.hrlv_requests) from public, anon, authenticated;
+
+-- แนบไฟล์ได้ไหม (ตามสถานะ+บทบาท · เพดานจำนวนไฟล์ตรวจใน RPC): ผู้ลาแนบได้ขณะรออนุมัติ และหลังอนุมัติครบจนถึง private.hrlv_attach_until (เวลาไทย)
+--   (หลักฐานตามหลัง เช่นใบรับรองแพทย์) · HR แนบได้ขณะรออนุมัติและหลังอนุมัติครบ (ไม่มีกำหนดเวลา) แต่ "ใบที่ตัวเองเป็นผู้ลา" ใช้กติกาเดียวกับผู้ลาทั่วไป
+--   ใบ rejected/cancelled แนบไม่ได้ทุกคน
 create or replace function private.hrlv_attach_open(p_req public.hrlv_requests, p_actor public.employees)
 returns boolean
 language sql
@@ -1169,8 +1183,8 @@ as $$
   select p_req.id is not null and p_req.is_test = p_actor.is_test and (
     (p_req.employee_id = p_actor.id and (
        p_req.status in ('pending_dept', 'pending_hr', 'pending_final')
-       or (p_req.status = 'approved' and (now() at time zone 'Asia/Bangkok')::date <= p_req.end_date + 30)))
-    or (private.hrlv_is_hr(p_actor.id) and p_req.status in ('pending_dept', 'pending_hr', 'pending_final', 'approved'))
+       or (p_req.status = 'approved' and (now() at time zone 'Asia/Bangkok')::date <= private.hrlv_attach_until(p_req))))
+    or (p_req.employee_id <> p_actor.id and private.hrlv_is_hr(p_actor.id) and p_req.status in ('pending_dept', 'pending_hr', 'pending_final', 'approved'))
   )
 $$;
 revoke all on function private.hrlv_attach_open(public.hrlv_requests, public.employees) from public, anon, authenticated;
@@ -2235,6 +2249,11 @@ begin
   if not private.hrlv_is_hr(v_actor.id) then
     raise exception 'เฉพาะฝ่าย HR เท่านั้นที่ตั้งข้อมูลพนักงานสำหรับใบลาได้' using errcode = 'insufficient_privilege';
   end if;
+  -- แยกหน้าที่: HR แก้ข้อมูลพนักงานของตัวเองไม่ได้ ถ้ายังมี HR คนอื่นที่ใช้งานอยู่ (ไม่มีคนอื่นเลยยอม)
+  if p_employee_id = v_actor.id
+     and exists (select 1 from private.hrlv_hr_ids(v_actor.is_test) h(id) where h.id <> v_actor.id) then
+    raise exception 'ฝ่าย HR แก้ข้อมูลพนักงานของตัวเองไม่ได้ ให้ HR คนอื่นเป็นผู้ทำ' using errcode = 'insufficient_privilege';
+  end if;
   select * into v_target from public.employees e
   where e.id = p_employee_id and e.is_test = v_actor.is_test and e.deleted_at is null;
   if v_target.id is null then
@@ -2299,6 +2318,11 @@ begin
   v_actor := private.hrlv_actor();
   if not private.hrlv_is_hr(v_actor.id) then
     raise exception 'เฉพาะฝ่าย HR เท่านั้นที่ปรับสิทธิ์วันลารายคนได้' using errcode = 'insufficient_privilege';
+  end if;
+  -- แยกหน้าที่: HR แก้สิทธิ์วันลาของตัวเองไม่ได้ ถ้ายังมี HR คนอื่นที่ใช้งานอยู่ (ไม่มีคนอื่นเลยยอม)
+  if p_employee_id = v_actor.id
+     and exists (select 1 from private.hrlv_hr_ids(v_actor.is_test) h(id) where h.id <> v_actor.id) then
+    raise exception 'ฝ่าย HR ปรับสิทธิ์วันลาของตัวเองไม่ได้ ให้ HR คนอื่นเป็นผู้ทำ' using errcode = 'insufficient_privilege';
   end if;
   select * into v_target from public.employees e
   where e.id = p_employee_id and e.is_test = v_actor.is_test and e.deleted_at is null;
@@ -2404,7 +2428,6 @@ declare
   v_filed_reason text := private.hrlv_clean(p_filed_reason);
   v_for_other boolean := p_employee_id is distinct from p_actor.id;
   v_prep jsonb;
-  v_final_role text;
   v_year integer;
   v_doc_year integer;
   v_doc_seq integer;
@@ -2456,16 +2479,11 @@ begin
       v_prep -> 'leave_type' ->> 'name_th', v_year, (v_prep ->> 'total_minutes')::integer, v_prep ->> 'employment_type');
   end if;
 
-  -- สายอนุมัติต้องเดินได้: ต้องมี HR (คนอื่นที่ไม่ใช่ผู้ลา หรือผู้ลาเองเป็น HR) และผู้อนุมัติขั้นสุดท้ายที่ใช้งานอยู่ (ไม่เช่นนั้นใบจะค้างโดยไม่มีใครอนุมัติได้)
+  -- สายอนุมัติต้องเดินได้: ต้องมี HR (คนอื่นที่ไม่ใช่ผู้ลา หรือผู้ลาเองเป็น HR) ไม่เช่นนั้นใบจะค้างที่ขั้น HR
+  --   ขั้นแผนก/ขั้นสุดท้ายไม่ต้องตรวจ: ไม่มีผู้อนุมัติ (นอกจากผู้ลา) = ข้ามขั้นอัตโนมัติ (ขั้นสุดท้ายรายวัน: ผู้จัดการโรงงาน -> ผู้จัดการทั่วไป -> จบที่ HR)
   if not private.hrlv_is_hr(v_emp.id)
      and not exists (select 1 from private.hrlv_hr_ids(v_emp.is_test) h(id) where h.id <> v_emp.id) then
     raise exception 'ยังไม่มีผู้ดูแลฝ่าย HR ที่ใช้งานอยู่ กรุณาติดต่อ IT' using errcode = 'check_violation';
-  end if;
-  v_final_role := private.hrlv_final_role(v_emp.id, v_prep ->> 'employment_type', v_emp.is_test);
-  if v_final_role is not null
-     and not exists (select 1 from private.hrlv_role_holder_ids(v_final_role, v_emp.is_test) h(id) where h.id <> v_emp.id) then
-    raise exception 'ยังไม่มี%ที่ใช้งานอยู่ (ผู้อนุมัติขั้นสุดท้าย) กรุณาติดต่อ IT',
-      case v_final_role when 'general_manager' then 'ผู้จัดการทั่วไป' else 'ผู้จัดการโรงงาน' end using errcode = 'check_violation';
   end if;
 
   -- เลขที่เอกสาร: ล็อกแถวตัวนับของปีนั้นจนจบ transaction จึงไม่ซ้ำแม้กดพร้อมกัน
@@ -2836,7 +2854,7 @@ end;
 $$;
 
 -- HR ขอหลักฐาน (เช่นใบรับรองแพทย์ตามหลัง) ทุกสถานะยกเว้น rejected/cancelled · ใบของตัวเองไม่ได้ · ไม่หยุดสายอนุมัติ
---   p_due_date = วันกำหนดส่ง (หน้าเว็บส่งค่าเริ่มต้น วันนี้ + 7) ต้องไม่ย้อนอดีต (เวลาไทย) และไม่เกิน 1 ปี · p_note ไม่บังคับ ≤ 500
+--   p_due_date = วันกำหนดส่ง (หน้าเว็บส่งค่าเริ่มต้น วันนี้ + 7) ต้องไม่ย้อนอดีต (เวลาไทย) และไม่เกิน วันนี้ + 90 วัน · p_note ไม่บังคับ ≤ 500
 --   บันทึก event evidence_requested (detail.due_date) + แจ้งผู้ลา · ขอซ้ำได้ (คำขอล่าสุดชนะ) · สถานะ requested/received/overdue คำนวณจาก events ที่ private.hrlv_evidence
 create or replace function public.app_hrlv_request_evidence(p_request_id uuid, p_due_date date, p_note text default null)
 returns void
@@ -2872,8 +2890,8 @@ begin
   if p_due_date < v_today then
     raise exception 'วันกำหนดส่งหลักฐานย้อนหลังไม่ได้' using errcode = 'check_violation';
   end if;
-  if p_due_date > v_today + 366 then
-    raise exception 'วันกำหนดส่งหลักฐานต้องไม่เกิน 1 ปีนับจากวันนี้' using errcode = 'check_violation';
+  if p_due_date > v_today + 90 then
+    raise exception 'วันกำหนดส่งหลักฐานต้องไม่เกิน 90 วันนับจากวันนี้' using errcode = 'check_violation';
   end if;
   if v_note is not null and char_length(v_note) > 500 then
     raise exception 'หมายเหตุต้องไม่เกิน 500 ตัวอักษร' using errcode = 'check_violation';
@@ -3056,11 +3074,11 @@ begin
       join public.employees a on a.id = ev.actor_id
       where ev.request_id = v_req.id),
     'approvals', private.hrlv_approvals_json(v_req.id),
-    -- สถานะหลักฐาน (none/requested/received/overdue) + คำขอล่าสุด · แนบได้ถึง end_date + 30 วัน (attach_until) เฉพาะผู้ลาหลังอนุมัติ
+    -- สถานะหลักฐาน (none/requested/received/overdue) + คำขอล่าสุด · แนบได้ถึง attach_until (max(end_date+30, วันกำหนดส่งหลักฐานที่ยังไม่ได้รับ)) เฉพาะผู้ลาหลังอนุมัติ
     'evidence', (select jsonb_build_object('status', ev.status, 'due_date', ev.due_date, 'requested_at', ev.requested_at,
                    'requested_by_name', (select q.first_name || ' ' || q.last_name from public.employees q where q.id = ev.requested_by), 'note', ev.note)
                  from private.hrlv_evidence(v_req.id) ev),
-    'attach_until', v_req.end_date + 30,
+    'attach_until', private.hrlv_attach_until(v_req),
     'attachments', (
       select coalesce(jsonb_agg(jsonb_build_object(
                'id', att.id,
