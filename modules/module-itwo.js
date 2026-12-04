@@ -36,6 +36,15 @@
   let pageHash = ""; // location.hash ตอนเริ่มวาดหน้าล่าสุด: ผู้ใช้ออกไปหน้าอื่น (เช่น IT SUPPORT) ระหว่างรอข้อมูล หน้านี้ต้องไม่วาดทับหน้านั้น
   let unsavedProbe = null; // นับสิ่งที่กรอกค้างยังไม่ส่งของหน้าที่วาดอยู่ (app.js เรียกผ่าน MNP_ITWO.unsavedCount ก่อนออกจากหน้า) · ตอนนี้ใช้กับฟอร์มขอแก้ไขงาน ฟอร์มถาม/ตอบ และไฟล์ที่อัปโหลดไม่สำเร็จ
   const REMOVE_CHUNK = 100; // ลบไฟล์ทดสอบใน Storage ครั้งละกี่ไฟล์
+  // เปลี่ยนแท็บ/ช่วงเวลาแดชบอร์ดโดยไม่กระพริบ (itwo 1.22 · ตัวช่วยกลางอยู่ที่ office-dashboard.js: คงหน้าเดิมไว้ระหว่างรอข้อมูล แล้วสลับเฉพาะกรอบหน้าครั้งเดียว)
+  // tabShown = หน้าแท็บที่วาดค้างอยู่บนจอตอนนี้ { scope, view, role, counts, at } · ไม่มี/ไม่ใช่หน้าแท็บ (ใบ/ฟอร์ม/ใบพิมพ์/หน้าอื่น) = null → วาดทั้งหน้าแบบเดิม
+  const PAGE = ".itwo-page";
+  const NON_TAB_VIEWS = ["new", "order", "print"];
+  const REUSE_MS = 60000; // กดเปลี่ยนช่วงในแดชบอร์ดเดิม: ใช้ role และตัวเลขบนแท็บจากรอบก่อนได้ถ้าไม่เกินเวลานี้ (ไม่ยิงซ้ำทุกครั้งที่กด)
+  const dashCache = OD ? OD.createCache({ ttlMs: REUSE_MS }) : null; // ผลแดชบอร์ดต่อช่วง · กลับไปช่วงเดิมแสดงทันที · ล้างเมื่อไปแท็บอื่น (กันตัวเลขค้างหลังทำงานกับใบ)
+  let tabShown = null;
+  // บัญชี + โหมดทดสอบ: เปลี่ยนผู้ใช้/สลับ persona แล้วต้องวาดทั้งหน้า (แถบโหมดทดสอบ/เมนูข้างเปลี่ยน) และห้ามใช้แคชข้ามคน
+  const scopeKey = () => `${state.employee?.id ?? ""}|${state.sandbox?.active ? "test" : "real"}`;
 
   async function rpc(name, args) {
     const { data, error } = await sb.rpc(name, args);
@@ -58,7 +67,21 @@
     if (version !== pageVersion || location.hash !== pageHash) return false;
     app.innerHTML = shell(html, PATH, title, tabTitle);
     bindShell();
+    tabShown = null;
     return true;
+  }
+  // วาดหน้าแท็บ: ถ้าหน้าแท็บของโมดูลนี้ของผู้ใช้คนเดิมยังอยู่บนจอ สลับเฉพาะกรอบหน้า (เมนูข้าง/แถบบน/ตำแหน่งเลื่อนอยู่ที่เดิม ไม่กระพริบ) · ไม่งั้นวาดทั้งหน้าแบบเดิม
+  function paintTab(html, version, snapshot) {
+    if (version !== pageVersion || location.hash !== pageHash) return false;
+    let drawn = false;
+    if (dashboardReady && tabShown?.scope === scopeKey() && OD.swapPage(document, PAGE, html)) {
+      drawn = true;
+      if (typeof updateUnreadBadges === "function") updateUnreadBadges(); // ตัวเลขกระดิ่งบนเมนูข้าง (ทั้งหน้าไม่ได้วาดใหม่)
+    } else {
+      drawn = paint(html, TITLE, version);
+    }
+    if (drawn) tabShown = { ...snapshot, scope: scopeKey(), at: Date.now() };
+    return drawn;
   }
   const isSandbox = () => Boolean(state.sandbox?.active);
   const navigate = (hash) => { location.hash = hash; };
@@ -129,10 +152,22 @@
     unsavedProbe = null; // หน้าใหม่ = ของค้างของหน้าเก่าไม่เกี่ยวแล้ว (หน้ารายละเอียดตั้งใหม่เองเมื่อวาด)
     const view = model.readView(params);
     if (!view) return renderNotFound();
-    loadingShell(PATH, TITLE);
+    // ไปหน้าแท็บ/เปลี่ยนช่วงแดชบอร์ดขณะหน้าแท็บของโมดูลนี้ยังอยู่บนจอ: คงหน้าเดิมไว้ (หรี่เล็กน้อยถ้ารอนาน) ไม่วาดโครงหน้าโหลดทับทั้งหน้า
+    if (dashCache && view !== "dashboard") dashCache.clear();
+    const stay = dashboardReady && !NON_TAB_VIEWS.includes(view) && tabShown?.scope === scopeKey() && Boolean(document.querySelector(`#main-content ${PAGE}`));
+    let reuse = null; // แดชบอร์ดเดิม → แดชบอร์ดอีกช่วง: ใช้ role/ตัวเลขแท็บจากรอบก่อน (ไม่ยิงซ้ำ)
+    if (stay) {
+      OD.markLoading(document, PAGE, true);
+      if (view === "dashboard" && tabShown.view === "dashboard" && Date.now() - tabShown.at < REUSE_MS) {
+        reuse = tabShown;
+        OD.previewRange(document, OD.readRange(params, window.MNP_DATE_PICKER.todayIso())); // ปุ่มโหมด/ป้ายช่วงเปลี่ยนทันที
+      }
+    } else {
+      loadingShell(PATH, TITLE);
+    }
     let role;
     try {
-      role = await rpc("app_itwo_my_role");
+      role = reuse ? reuse.role : await rpc("app_itwo_my_role");
     } catch (error) {
       return errorPage(error, version);
     }
@@ -151,14 +186,14 @@
       if (view === "new") return renderNew(role, version);
       if (view === "order") return await renderOrder(params.get("id"), role, version, { autoExtend: params.get("extend") === "1" });
       if (view === "print") return await renderPrint(params.get("id"), version);
-      return await renderTab(landing, role, version, params);
+      return await renderTab(landing, role, version, params, reuse);
     } catch (error) {
       return errorPage(error, version);
     }
   }
 
   /* ---------- แท็บ: ใบของฉัน / รออนุมัติ / งาน IT / ตั้งค่า ---------- */
-  async function renderTab(view, role, version, params = new URLSearchParams()) {
+  async function renderTab(view, role, version, params = new URLSearchParams(), reuse = null) {
     const hasApprovals = model.canApprove(role);
     const hasIt = model.canSeeAllOrders(role);
     const range = view === "dashboard" ? OD.readRange(params, window.MNP_DATE_PICKER.todayIso()) : null;
@@ -169,16 +204,16 @@
       it: () => rpc("app_itwo_list_it"),
       settings: () => Promise.all([rpc("app_itwo_list_staff"), rpc("app_itwo_get_doc_counter"), loadStaffCandidates(role)]),
     }[view];
-    // ตัวเลขบนแท็บอื่นอ่านขนานไปด้วย ไม่รอและไม่ทำให้หน้าล้ม
+    // ตัวเลขบนแท็บอื่นอ่านขนานไปด้วย ไม่รอและไม่ทำให้หน้าล้ม · เปลี่ยนช่วงในแดชบอร์ดเดิม (reuse) ใช้ตัวเลขแท็บเดิม ไม่ยิงซ้ำ
     const [main, approvalsCount, itRows, mineRows] = await Promise.all([
       mainCall(),
-      hasApprovals && view !== "approvals" ? attempt(rpc("app_itwo_pending_count")) : null,
-      hasIt && view !== "it" ? attempt(rpc("app_itwo_list_it")) : null,
-      view !== "mine" ? attempt(rpc("app_itwo_list_mine")) : null,
+      !reuse && hasApprovals && view !== "approvals" ? attempt(rpc("app_itwo_pending_count")) : null,
+      !reuse && hasIt && view !== "it" ? attempt(rpc("app_itwo_list_it")) : null,
+      !reuse && view !== "mine" ? attempt(rpc("app_itwo_list_mine")) : null,
     ]);
     // ใบที่รอ "ฉัน" ยืนยันรับงาน/ขอแก้ไข (IT ส่งงานแล้ว) + ใบที่รอฉันตอบคำถาม (งานกลับมาหาผู้แจ้ง) · แสดงบนแท็บ "ใบของฉัน" ทุกหน้า
     const mineParts = view === "mine" ? model.mineWaiting(main) : mineRows ? model.mineWaiting(mineRows.value) : null;
-    const counts = {
+    const counts = reuse ? reuse.counts : {
       mine: mineParts ? mineParts.total : undefined,
       mineParts: mineParts ?? undefined,
       // แท็บรออนุมัติ: ใบที่ถามผู้แจ้งไปแล้ว (need_info) แสดงในรายการแต่ไม่ใช่ "รอคุณ" จึงไม่นับ (app_itwo_pending_count ก็ไม่นับ)
@@ -193,7 +228,7 @@
     else if (view === "dashboard") body = dashPages.dashboardPage({ ...main, range, today: window.MNP_DATE_PICKER.todayIso(), hrefOf: dashboardHref, width: dashboardWidth() });
     else body = pages.settingsPage({ staff: main[0], counter: main[1], myEmployeeId: role.employee_id, isTest: Boolean(role.is_test), candidates: main[2] });
     const html = pages.page(`${pages.head({ actions: pages.newButton(), isTest: Boolean(role.is_test) })}${pages.tabs(role, view, counts)}${body}${isSandbox() ? pages.purgeRow() : ""}`);
-    if (!paint(html, TITLE, version)) return;
+    if (!paintTab(html, version, { view, role, counts })) return;
     bindPurge();
     if (view === "settings") bindSettings(role, main[1]);
     if (view === "dashboard") {
@@ -209,9 +244,15 @@
   // ความกว้างกราฟตามหน้าจอ (SVG ย่อตามกรอบเองด้วย CSS ถ้าแคบกว่านี้)
   const dashboardWidth = () => OD.heroChartWidth(window.innerWidth);
   // อ่านแดชบอร์ด: ล้ม = แสดงข้อความในแท็บ (แท็บอื่นยังกดได้) ไม่ทำให้ทั้งหน้าล้ม
+  // ผลที่สำเร็จเก็บไว้ 60 วินาทีต่อ (ผู้ใช้/โหมดทดสอบ + ช่วง): กลับไปช่วงเดิมแสดงทันที · ผลที่ล้มไม่เก็บ (กด "ลองอีกครั้ง" แล้วต้องถามใหม่)
   async function loadDashboard(range) {
+    const key = OD.cacheKey(scopeKey(), range.from, range.to, range.bucket);
+    const hit = dashCache?.get(key);
+    if (hit) return hit;
     try {
-      return { data: await rpc("app_itwo_dashboard", OD.rpcArgs(range)) };
+      const result = { data: await rpc("app_itwo_dashboard", OD.rpcArgs(range)) };
+      dashCache?.set(key, result);
+      return result;
     } catch (error) {
       console.error(error);
       return { error: failure(error).message };

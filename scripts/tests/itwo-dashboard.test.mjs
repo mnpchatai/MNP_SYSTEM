@@ -47,8 +47,8 @@ function el(props = {}) {
   return Object.defineProperties(node, Object.getOwnPropertyDescriptors(props));
 }
 
-function world({ role, dashboard = () => DASH, withDashboardScripts = true } = {}) {
-  const calls = { rpc: [], loading: 0, renderRoutes: 0 };
+function world({ role, dashboard = () => DASH, withDashboardScripts = true, pageClass = "" } = {}) {
+  const calls = { rpc: [], loading: 0, renderRoutes: 0, swaps: [] };
   const rpcFail = new Map();
   let painted = "";
   let currentParams = params("");
@@ -61,19 +61,29 @@ function world({ role, dashboard = () => DASH, withDashboardScripts = true } = {
     app_itwo_dashboard: (args) => dashboard(args),
   };
   const context = vm.createContext({});
+    // กรอบหน้าจำลอง: จำว่ามีหน้าของโมดูลอยู่บนจอไหม (วาดทั้งหน้า = มี · วาดโครงโหลด = ไม่มี) และจดทุกครั้งที่สลับเฉพาะกรอบหน้า (swaps)
+    const live = { page: false };
+    const pageDocument = pageClass ? {
+      activeElement: null, body: {},
+      querySelector: (selector) => (live.page && [`.${pageClass}`, `#main-content .${pageClass}`].includes(selector)
+        ? { classList: { toggle(name, on) { if (name === "is-loading") calls.dim = on ? (calls.dim ?? 0) + 1 : calls.dim; } }, setAttribute() {}, removeAttribute() {}, contains: () => false, replaceWith(next) { calls.swaps.push(next.html); painted = next.html; } }
+        : null),
+      querySelectorAll: () => [],
+      createElement: () => { const template = { html: "", set innerHTML(value) { template.html = value; }, content: { querySelector: (selector) => (selector === `.${pageClass}` ? { html: template.html } : null) } }; return template; },
+    } : null;
   Object.assign(context, {
     window: context, console, setTimeout, clearTimeout, URLSearchParams, Intl, Date, Number, Object, Promise, Array, JSON, Math, Set, Map, String, Boolean,
-    document: { querySelector: () => null, querySelectorAll: () => [] },
-    location: { hash: "" }, app: { set innerHTML(value) { painted = value; }, get innerHTML() { return painted; } },
+    document: pageDocument ?? { querySelector: () => null, querySelectorAll: () => [] },
+    location: { hash: "" }, app: { set innerHTML(value) { painted = value; live.page = Boolean(pageClass) && value.includes(`class="${pageClass}"`); }, get innerHTML() { return painted; } },
     state: { employee: { id: "me" }, sandbox: null },
     sb: {
       async rpc(name, args) {
         calls.rpc.push({ name, args: plain(args ?? {}) });
         if (rpcFail.has(name)) { const error = rpcFail.get(name); rpcFail.delete(name); return { data: null, error }; }
-        try { return { data: plain(handlers[name](args ?? {})), error: null }; } catch (error) { return { data: null, error }; }
+        try { return { data: plain(await handlers[name](args ?? {})), error: null }; } catch (error) { return { data: null, error }; }
       },
     },
-    shell: (html) => html, bindShell() {}, loadingShell() { calls.loading += 1; }, renderNotFound() { calls.notFound = (calls.notFound ?? 0) + 1; },
+    shell: (html) => html, bindShell() {}, loadingShell() { calls.loading += 1; live.page = false; }, renderNotFound() { calls.notFound = (calls.notFound ?? 0) + 1; },
     showToast() {}, friendlyError: (error) => String(error?.message), confirmDialog: async () => true, textPromptDialog: async () => "", setFormBusy() {}, setButtonBusy() {},
     renderRoute: async () => { calls.renderRoutes += 1; await context.window.MNP_ITWO.render(currentParams); },
     escapeHtml: (value) => String(value ?? ""), formatDate: (value) => String(value),
@@ -87,7 +97,7 @@ function world({ role, dashboard = () => DASH, withDashboardScripts = true } = {
   files.push("modules/module-itwo.js");
   for (const file of files) vm.runInContext(read(file), context);
   return {
-    calls, rpcFail, context,
+    calls, rpcFail, context, handlers,
     get html() { return painted; },
     get hash() { return context.location.hash; },
     names: () => calls.rpc.map((call) => call.name),
@@ -298,4 +308,85 @@ test("the late card also says how many orders had the deadline extended by the r
   assert.ok(withExt.includes("33% ของใบที่ส่งงาน · ผู้แจ้งขยายเวลา 2 ใบ"));
   assert.ok(!visibleText(render(DASH)).includes("ผู้แจ้งขยายเวลา"), "old database without the key");
   assert.ok(!visibleText(render({ ...DASH, extensions: { count: 0, orders: 0 } })).includes("ผู้แจ้งขยายเวลา"), "zero");
+});
+
+/* ---------- เปลี่ยนช่วงเวลา/แท็บโดยไม่กระพริบ (itwo 1.22) ---------- */
+const DAY = (day) => `module=work-order&view=dashboard&range=day&at=2026-03-${day}`;
+test("changing the range keeps the page: no loading shell, a single swap, only the dashboard is asked again, and a range seen before comes back without a call", async () => {
+  const w = world({ role: IT_ADMIN, pageClass: "itwo-page" });
+  await w.open(DAY("04"));
+  assert.equal(w.calls.loading, 1, "first draw: nothing on screen yet, the loading shell is fine");
+  assert.equal(w.calls.swaps.length, 0, "first draw paints the whole page");
+  const roleCalls = () => w.names().filter((name) => name === "app_itwo_my_role").length;
+  const before = w.names().length;
+  await w.open(DAY("05"));
+  assert.equal(w.calls.loading, 1, "no skeleton while the next range loads");
+  assert.equal(w.calls.swaps.length, 1, "the new page replaces the old one in a single swap");
+  assert.deepEqual(w.names().slice(before), ["app_itwo_dashboard"], "role and tab numbers are reused, only the dashboard is asked");
+  assert.equal(roleCalls(), 1);
+  assert.ok(w.html.includes('title="วันที่ 05/03/2569"') && w.calls.dim >= 1, "the new range shows and the old page was marked as loading meanwhile");
+  const dashboardCalls = () => w.names().filter((name) => name === "app_itwo_dashboard").length;
+  assert.equal(dashboardCalls(), 2);
+  await w.open(DAY("04"));
+  assert.equal(dashboardCalls(), 2, "a range visited within a minute is served from the cache");
+  assert.equal(w.calls.swaps.length, 2);
+  assert.equal(w.calls.loading, 1);
+});
+
+test("a slow answer for an older range never overwrites the newer range", async () => {
+  const w = world({ role: IT_ADMIN, pageClass: "itwo-page" });
+  await w.open(DAY("04"));
+  let release;
+  w.handlers.app_itwo_dashboard = (args) => (args.p_from === "2026-03-06" ? new Promise((resolve) => { release = () => resolve(DASH); }) : DASH);
+  const slow = w.context.window.MNP_ITWO.render(params(DAY("06"))); // กดช่วงที่ช้าก่อน
+  await flush();
+  await w.open(DAY("05")); // แล้วกดช่วงที่เร็วกว่าตามมา
+  assert.ok(w.html.includes('title="วันที่ 05/03/2569"'));
+  release();
+  await slow;
+  await flush();
+  assert.ok(w.html.includes('title="วันที่ 05/03/2569"') && !w.html.includes('title="วันที่ 06/03/2569"'), "the late answer is dropped");
+  assert.equal(w.calls.swaps.length, 1, "only the newer range was drawn");
+});
+
+test("failed answers are not cached, and visiting another tab clears the cache so numbers are fresh when you come back", async () => {
+  const w = world({ role: IT_ADMIN, pageClass: "itwo-page" });
+  await w.open(DAY("04"));
+  w.rpcFail.set("app_itwo_dashboard", Object.assign(new Error("เฉพาะทีม IT และผู้จัดการทั่วไปเท่านั้นที่ดูแดชบอร์ดสรุปได้"), { code: "42501" }));
+  await w.open(DAY("05"));
+  assert.ok(visibleText(w.html).includes("เฉพาะทีม IT และผู้จัดการทั่วไปเท่านั้น"));
+  const count = () => w.names().filter((name) => name === "app_itwo_dashboard").length;
+  assert.equal(count(), 2);
+  await w.open(DAY("05"));
+  assert.equal(count(), 3, "the failure was not remembered");
+  assert.ok(!visibleText(w.html).includes("เฉพาะทีม IT และผู้จัดการทั่วไปเท่านั้น"));
+  await w.open("module=work-order&view=mine");
+  assert.equal(w.calls.loading, 1, "switching tabs also keeps the page instead of showing the loading shell");
+  assert.ok(w.names().includes("app_itwo_list_mine"));
+  await w.open(DAY("04"));
+  assert.equal(count(), 4, "back on the dashboard the cache was cleared, so the numbers are read again");
+});
+
+test("another account or persona gets the whole page again (the menu and the test-mode bar belong to the account) and never sees the other's cache", async () => {
+  const w = world({ role: IT_ADMIN, pageClass: "itwo-page" });
+  await w.open(DAY("04"));
+  w.context.state.employee = { id: "someone-else" };
+  const before = w.calls.loading;
+  await w.open(DAY("04"));
+  assert.equal(w.calls.loading, before + 1, "full draw for a different account");
+  assert.equal(w.names().filter((name) => name === "app_itwo_dashboard").length, 2, "the cache is per account");
+});
+
+test("without a page on screen (first visit, after the order or print view) the module still draws the whole page like before", async () => {
+  const w = world({ role: IT_ADMIN, pageClass: "itwo-page" });
+  await w.open(DAY("04"));
+  w.context.window.document; // เปิดแล้ว
+  await w.open("module=work-order&view=it");
+  assert.equal(w.calls.swaps.length, 1);
+  // หน้าอื่นมาวาดทับ (เช่น ใบ/หน้าอื่นของระบบ) = ไม่มีกรอบหน้าของโมดูลแล้ว
+  w.context.app.innerHTML = "<p>หน้าอื่น</p>";
+  const loading = w.calls.loading;
+  await w.open(DAY("04"));
+  assert.equal(w.calls.loading, loading + 1, "the page is gone, so the loading shell and a whole-page draw are used");
+  assert.equal(w.calls.swaps.length, 1);
 });
