@@ -12,7 +12,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(414);
+select plan(533);
 
 create function pg_temp.sub(n integer) returns text language sql as $$
   select format('{"sub":"5c100000-0000-0000-0000-%s","role":"authenticated"}', lpad(n::text, 12, '0')) $$;
@@ -814,6 +814,293 @@ select is((select count(*)::int from public.hrlv_employee_profiles where is_test
 select is((select count(*)::int from public.audit_logs where action = 'HRLV_SANDBOX_PURGE'), 2, 'each purge is written to the audit log');
 select is((select count(*)::int from public.hrlv_doc_counters where is_test), 0, 'the TEST- counter restarts');
 select is((select count(*)::int from public.hrlv_doc_counters where not is_test), 1, 'while the real counter row remains');
+
+-- 22. กฎสิทธิ์ต่อประเภทลา · HR เปลี่ยนประเภทลา · กันลายเซ็นซ้ำที่ขั้น HR · HR ยกเลิกใบที่ยังรออนุมัติ ---------------------
+-- ใช้สัปดาห์ Feb-Jun 2031 (xw) ไม่ชนสัปดาห์ของ section ก่อนหน้า · ประเภทลาที่ต้องใช้กฎสิทธิ์สร้างใหม่ในส่วนนี้ (ไม่แตะกฎของประเภทเดิม)
+reset role;
+select set_config('request.jwt.claims', '', true);
+create function pg_temp.xw(n integer) returns date language sql as $$ select date '2031-02-03' + 7 * n $$;
+create function pg_temp.ltt(p_code text) returns bigint language sql security definer as $$ select id from public.hrlv_leave_types where code = p_code and is_test $$;
+create function pg_temp.pay(p_id text) returns text language sql security definer as $$
+  select r.pay_group || '/' || lt.name_th from public.hrlv_requests r join public.hrlv_leave_types lt on lt.id = r.leave_type_id and lt.is_test = r.is_test where r.id = p_id::uuid $$;
+create function pg_temp.body(p_id text, p_like text) returns text language sql security definer as $$
+  select n.body from public.notifications n where n.action_url = '/office/leave/' || p_id and n.title like p_like limit 1 $$;
+create function pg_temp.acts(p_id text) returns jsonb language sql as $$ select public.app_hrlv_get_detail(p_id::uuid)->'allowed_actions' $$;
+create function pg_temp.rc(p_id text, p_type bigint, p_reason text default 'ทดสอบเปลี่ยนประเภทลา') returns text language sql as $$
+  select pg_temp.err(format('select public.app_hrlv_reclassify(%L::uuid, %s, %L)', p_id, coalesce(p_type::text, 'null'), p_reason)) $$;
+create function pg_temp.cx(p_id text, p_reason text) returns text language sql as $$
+  select pg_temp.err(format('select public.app_hrlv_cancel(%L::uuid, %L)', p_id, p_reason)) $$;
+create function pg_temp.ap(p_id text) returns text language sql as $$
+  select pg_temp.err(format('select public.app_hrlv_approve(%L::uuid)', p_id)) $$;
+
+-- 22.1 ตัวช่วยกลาง office_work_cfg / office_is_working_day (เปลี่ยนชื่อจาก hrlv_*) + ฟังก์ชันใหม่ปิดจากผู้ใช้
+select ok(to_regprocedure('private.office_work_cfg()') is not null and to_regprocedure('private.office_is_working_day(date)') is not null
+          and to_regprocedure('private.hrlv_work_cfg()') is null and to_regprocedure('private.hrlv_is_working_day(date)') is null,
+          'the work-time helpers are the shared private.office_work_cfg / office_is_working_day (no hrlv_-named copy)');
+select ok(not has_function_privilege('anon', 'private.office_work_cfg()', 'execute') and not has_function_privilege('authenticated', 'private.office_work_cfg()', 'execute')
+          and not has_function_privilege('anon', 'private.office_is_working_day(date)', 'execute') and not has_function_privilege('authenticated', 'private.office_is_working_day(date)', 'execute'),
+          'and users cannot call them directly');
+select is(private.office_is_working_day(date '2031-09-03'), false, 'the shared helper knows the company holiday the test inserted');
+select is(private.office_is_working_day(date '2031-09-01'), true, 'a normal Monday is a working day');
+select is(private.office_is_working_day(date '2031-09-07'), false, 'and Sunday is not');
+select is((select work_start::text || '-' || work_end::text from private.office_work_cfg()), '08:00:00-17:00:00', 'the default working hours come back from the shared config helper');
+select ok(not exists (select 1 from pg_proc p where p.pronamespace = 'private'::regnamespace and p.proname in ('office_work_cfg', 'office_is_working_day', 'hrlv_hr_step_ids', 'hrlv_is_final_holder', 'hrlv_is_dept_approver', 'hrlv_quota_check', 'hrlv_raise_over_quota')
+                       and not (p.proconfig @> array['search_path=""'])), 'the new helpers all have an empty search_path');
+select ok(not exists (select 1 from pg_proc p where p.pronamespace = 'private'::regnamespace and p.proname in ('hrlv_hr_step_ids', 'hrlv_is_final_holder', 'hrlv_is_dept_approver', 'hrlv_quota_check', 'hrlv_raise_over_quota')
+                       and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'))), 'and the new hrlv helpers are closed to anon and authenticated');
+select is((select count(*)::int from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'app_hrlv_reclassify'), 1, 'the reclassify RPC exists once (and the earlier RPC checks cover its grants and search_path)');
+
+-- 22.2 หลักฐานแนบไม่บังคับ: ลาป่วยเกินกำหนดเตือนอย่างเดียว ยื่นได้โดยไม่มีไฟล์
+set local role authenticated;
+select pg_temp.act(1);
+select is(pg_temp.err($$ select public.app_hrlv_create(pg_temp.lt('sick'), 'full_day', pg_temp.xw(20), pg_temp.xw(20) + 4, null, null, null, 'ป่วยหลายวัน') $$), 'no error', 'a sick leave over the hint days is filed without any attachment (the hint is only a warning)');
+select is((pg_temp.pv(pg_temp.lt('sick'), 'full_day', pg_temp.xw(21), pg_temp.xw(21) + 4)->>'attach_hint')::boolean, true, 'while the preview still shows the hint');
+
+-- 22.3 สิทธิ์ลา+ ตัดสินต่อ "ประเภทลา": มีกฎอย่างน้อย 1 แถวแต่ไม่มีแถวที่ตรงกับคนนี้ = 0 วัน · ไม่มีกฎเลยทั้งประเภท = ไม่จำกัด
+select pg_temp.act(4);
+select set_config('t.x_month', public.app_hrlv_save_leave_type(null, 'ลาทดสอบสิทธิ์รายเดือน', 'plus', true, 200, null, null)::text, true);
+select set_config('t.x_none', public.app_hrlv_save_leave_type(null, 'ลาทดสอบไม่มีกฎ', 'plus', true, 210, null, null)::text, true);
+select set_config('t.x_quota', public.app_hrlv_save_leave_type(null, 'ลาทดสอบโควตา', 'plus', true, 220, null, null)::text, true);
+select lives_ok($$ select public.app_hrlv_save_quota_rule(null, current_setting('t.x_month')::bigint, 'monthly', 0, 5) $$, 'HR gives the first test type a rule for monthly employees only');
+select lives_ok($$ select public.app_hrlv_save_quota_rule(null, current_setting('t.x_quota')::bigint, null, 0, 1) $$, 'and the second a one-day rule for everybody');
+select pg_temp.act(9);
+select is(pg_temp.pv(current_setting('t.x_month')::bigint, 'full_day', pg_temp.xw(0), pg_temp.xw(0))->>'entitlement_source', 'rule_not_applicable', 'a daily employee has no matching rule for a type that only has a monthly rule: source rule_not_applicable');
+select is((pg_temp.pv(current_setting('t.x_month')::bigint, 'full_day', pg_temp.xw(0), pg_temp.xw(0))->>'over_quota')::boolean, true, 'so any leave is over the (zero) quota');
+select is((pg_temp.pv(current_setting('t.x_month')::bigint, 'full_day', pg_temp.xw(0), pg_temp.xw(0))->>'entitlement_minutes')::int, 0, 'with zero entitlement minutes');
+select is(pg_temp.err($$ select public.app_hrlv_create(current_setting('t.x_month')::bigint, 'full_day', pg_temp.xw(0), pg_temp.xw(0), null, null, null, 'ลา') $$),
+          '23514 ไม่มีสิทธิ์ลาทดสอบสิทธิ์รายเดือนสำหรับพนักงานรายวันในปี 2574 (ไม่มีกฎสิทธิ์ของประเภทพนักงานนี้) ถ้าต้องการลาให้เลือกประเภทลา− (หักเงิน) เช่น ลาไม่ได้รับค่าจ้าง',
+          'filing it is refused with a message that names the employment type');
+select is((pg_temp.pv(current_setting('t.x_none')::bigint, 'full_day', pg_temp.xw(0), pg_temp.xw(0))->>'limited')::boolean, false, 'a type with no rule at all is unlimited (also for a daily employee)');
+select set_config('t.d1', pg_temp.mk(current_setting('t.x_none')::bigint, 'full_day', pg_temp.xw(0), pg_temp.xw(0))::text, true);
+select is(pg_temp.st(current_setting('t.d1')), 'pending_dept', 'so a daily employee can file it');
+select pg_temp.act(1);
+select is((pg_temp.pv(current_setting('t.x_month')::bigint, 'full_day', pg_temp.xw(0), pg_temp.xw(0))->>'entitlement_minutes')::int, 2400, 'a monthly employee gets the five days of the same type');
+select is((pg_temp.pv(current_setting('t.x_month')::bigint, 'full_day', pg_temp.xw(0), pg_temp.xw(0) + 5)->>'over_quota')::boolean, true, 'and six days are over it');
+select pg_temp.act(4);
+select is((select (i.item->>'entitlement_days') || '/' || (i.item->>'source') from jsonb_array_elements(public.app_hrlv_employee_balance(pg_temp.eid('LV-DAILY'), 2031)->'items') i(item) where i.item->>'name_th' = 'ลาทดสอบสิทธิ์รายเดือน'), '0/rule_not_applicable', 'HR sees the same on the daily employee''s balance');
+select is((select (i.item->>'limited') from jsonb_array_elements(public.app_hrlv_employee_balance(pg_temp.eid('LV-DAILY'), 2031)->'items') i(item) where i.item->>'name_th' = 'ลาทดสอบไม่มีกฎ'), 'false', 'and the type without rules as unlimited');
+
+-- 22.4 HR เปลี่ยนประเภทลา: สิทธิ์ สถานะ ประวัติ แจ้งเตือน
+select pg_temp.act(1);
+select set_config('t.x_a', pg_temp.mk(pg_temp.lt('sick'), 'full_day', pg_temp.xw(1), pg_temp.xw(1))::text, true);
+select pg_temp.act(4);
+select is(pg_temp.rc(current_setting('t.x_a'), pg_temp.lt('unpaid')), '23514 ใบลานี้ยังรอผู้จัดการแผนก เปลี่ยนประเภทลาได้เมื่อใบมาถึงขั้น HR', 'HR cannot reclassify before the request reaches the HR step');
+select is(pg_temp.acts(current_setting('t.x_a')), '["cancel", "attach"]'::jsonb, 'and is not offered the button yet');
+select pg_temp.act(2);
+select public.app_hrlv_approve(current_setting('t.x_a')::uuid);
+select is(pg_temp.rc(current_setting('t.x_a'), pg_temp.lt('unpaid')), '42501 เฉพาะฝ่าย HR เท่านั้นที่เปลี่ยนประเภทลาได้', 'the department manager (can see the request) is not HR: refused');
+select pg_temp.act(1);
+select is(pg_temp.rc(current_setting('t.x_a'), pg_temp.lt('unpaid')), '42501 เฉพาะฝ่าย HR เท่านั้นที่เปลี่ยนประเภทลาได้', 'the requester cannot change the type of their own leave');
+select pg_temp.act(13);
+select is(pg_temp.rc(current_setting('t.x_a'), pg_temp.lt('unpaid')), '23514 ไม่พบใบลานี้', 'a colleague who cannot see the request gets "not found"');
+select pg_temp.act(4);
+select is(pg_temp.rc(current_setting('t.x_a'), pg_temp.lt('unpaid'), '  '), '23514 กรุณาระบุเหตุผลที่เปลี่ยนประเภทลา', 'a reason is required');
+select is(pg_temp.rc(current_setting('t.x_a'), pg_temp.lt('unpaid'), repeat('ก', 501)), '23514 เหตุผลต้องไม่เกิน 500 ตัวอักษร', 'and at most 500 characters');
+select is(pg_temp.rc(current_setting('t.x_a'), pg_temp.lt('sick')), '23514 ประเภทลานี้เป็นประเภทเดิมของใบลาอยู่แล้ว', 'the new type must differ from the current one');
+select is(pg_temp.rc(current_setting('t.x_a'), null), '23514 กรุณาเลือกประเภทลา', 'a type is required');
+select is(pg_temp.rc(current_setting('t.x_a'), 99999999), '23514 กรุณาเลือกประเภทลา', 'an unknown type is refused');
+select is(pg_temp.rc(current_setting('t.x_a'), current_setting('t.lt_new')::bigint), '23514 ประเภทลานี้ปิดใช้งานแล้ว กรุณาเลือกประเภทลาอื่น', 'a deactivated type is refused');
+select is(pg_temp.rc(current_setting('t.x_a'), pg_temp.ltt('unpaid')), '23514 กรุณาเลือกประเภทลา', 'a test-mode type is not found in real mode');
+select is(pg_temp.acts(current_setting('t.x_a')), '["approve", "reject", "reclassify", "cancel", "attach"]'::jsonb, 'at the HR step HR is offered approve, reject, reclassify, cancel and attach');
+select lives_ok($$ select public.app_hrlv_reclassify(current_setting('t.x_a')::uuid, pg_temp.lt('unpaid'), 'ใช้สิทธิ์ลาป่วยครบแล้ว ให้เป็นลาไม่ได้รับค่าจ้าง') $$, 'HR changes sick leave (plus) to unpaid leave (minus)');
+select is(pg_temp.st(current_setting('t.x_a')), 'pending_hr', 'the request stays at the HR step (nothing advances)');
+select is(pg_temp.pay(current_setting('t.x_a')), 'minus/ลาไม่ได้รับค่าจ้าง', 'the type and pay group of the request follow the new type');
+select is(pg_temp.evs(current_setting('t.x_a')), 'created,dept_approved,hr_reclassified', 'the history gets an hr_reclassified event after the department approval');
+select is((select e.detail from jsonb_to_recordset(public.app_hrlv_get_detail(current_setting('t.x_a')::uuid)->'events') as e(action text, detail jsonb) where e.action = 'hr_reclassified'),
+          jsonb_build_object('from', jsonb_build_object('id', pg_temp.lt('sick'), 'code', 'sick', 'name_th', 'ลาป่วย', 'pay_group', 'plus'),
+                             'to', jsonb_build_object('id', pg_temp.lt('unpaid'), 'code', 'unpaid', 'name_th', 'ลาไม่ได้รับค่าจ้าง', 'pay_group', 'minus')),
+          'the event keeps the old and new type (id, code, name and pay group at that time)');
+select is((select e.actor_employee_no || '/' || e.reason from jsonb_to_recordset(public.app_hrlv_get_detail(current_setting('t.x_a')::uuid)->'events') as e(action text, actor_employee_no text, reason text) where e.action = 'hr_reclassified'),
+          'LV-HR1/ใช้สิทธิ์ลาป่วยครบแล้ว ให้เป็นลาไม่ได้รับค่าจ้าง', 'with who did it and why');
+select is(public.app_hrlv_get_detail(current_setting('t.x_a')::uuid)->'original_leave_type'->>'name_th', 'ลาป่วย', 'the detail shows the original type');
+select is(public.app_hrlv_get_detail(current_setting('t.x_a')::uuid)->'leave_type'->>'name_th' || '/' || (public.app_hrlv_get_detail(current_setting('t.x_a')::uuid)->>'pay_group'), 'ลาไม่ได้รับค่าจ้าง/minus', 'and the current type and group are the new ones');
+select is(pg_temp.who(current_setting('t.x_a'), '% ฝ่าย HR เปลี่ยนประเภทลา'), 'LV-STAFF', 'the requester is notified');
+select is(pg_temp.body(current_setting('t.x_a'), '% ฝ่าย HR เปลี่ยนประเภทลา') like 'จาก ลาป่วย (ลา+) เป็น ลาไม่ได้รับค่าจ้าง (ลา−) · เหตุผล: ใช้สิทธิ์ลาป่วยครบแล้ว%โดย ทดสอบ LV-HR1', true, 'with the old and new type, the reason and who changed it');
+select is(pg_temp.total_notif(current_setting('t.x_a')), 4, 'and nobody else (manager asked, both HR asked, requester told)');
+select pg_temp.act(5);
+select is(pg_temp.acts(current_setting('t.x_a')), '["approve", "reject", "reclassify", "cancel", "attach"]'::jsonb, 'the other HR can still decide and reclassify');
+select lives_ok($$ select public.app_hrlv_approve(current_setting('t.x_a')::uuid) $$, 'HR still has to approve the HR step afterwards');
+select is(pg_temp.st(current_setting('t.x_a')), 'pending_final', 'and then it moves to the final approver');
+select is(pg_temp.rc(current_setting('t.x_a'), pg_temp.lt('personal')), '23514 ใบลานี้ผ่านขั้น HR ไปแล้ว เปลี่ยนประเภทลาไม่ได้', 'after the HR step the type cannot be changed');
+select pg_temp.act(6);
+select public.app_hrlv_approve(current_setting('t.x_a')::uuid);
+select pg_temp.act(4);
+select is(pg_temp.rc(current_setting('t.x_a'), pg_temp.lt('personal')), '23514 ใบลานี้อนุมัติครบแล้ว เปลี่ยนประเภทลาไม่ได้', 'an approved request cannot be changed either');
+select pg_temp.act(1);
+select is((select (r->>'pay_group') || '/' || (r->>'leave_type_name') from jsonb_array_elements(public.app_hrlv_ledger(null, 2031)->'rows') r where r->>'doc_no' = pg_temp.doc(current_setting('t.x_a'))), 'minus/ลาไม่ได้รับค่าจ้าง', 'the yearly ledger uses the current type (so it lands in the minus register)');
+-- ไม่ผ่านตัวบังคับของตารางถ้าไม่ผ่าน RPC
+reset role;
+select throws_ok($$ update public.hrlv_requests set leave_type_id = pg_temp.lt('personal') where id = current_setting('t.x_a')::uuid $$, '42501', 'ประเภทลาเปลี่ยนได้เฉพาะตอนฝ่าย HR เปลี่ยนประเภทลาที่ขั้น HR (ใบที่อนุมัติหรือจบแล้วเปลี่ยนไม่ได้)', 'the type cannot be changed by a plain update');
+select set_config('hrlv.reclassify', 'on', true);
+select throws_ok($$ update public.hrlv_requests set leave_type_id = pg_temp.lt('personal') where id = current_setting('t.x_a')::uuid $$, '42501', null, 'not even with the switch on once the request is approved');
+select set_config('hrlv.reclassify', '', true);
+select throws_ok($$ insert into public.hrlv_events (is_test, request_id, actor_id, action, reason) values (false, current_setting('t.x_a')::uuid, pg_temp.eid('LV-HR1'), 'hr_reclassified', 'ไม่มีรายละเอียด') $$, '23514', null, 'a reclassify event without the from/to detail is refused');
+select throws_ok($$ insert into public.hrlv_events (is_test, request_id, actor_id, action, reason, detail) values (false, current_setting('t.x_a')::uuid, pg_temp.eid('LV-HR1'), 'cancelled', 'x', '{"from": {}, "to": {}}') $$, '23514', null, 'and other events cannot carry a detail');
+set local role authenticated;
+
+-- 22.5 เปลี่ยนเป็นลา+ ต้องมีสิทธิ์พอ (ไม่นับใบนี้ซ้ำ) · ลา− ไม่จำกัด
+select pg_temp.act(1);
+select set_config('t.q1', pg_temp.mk(pg_temp.lt('unpaid'), 'full_day', pg_temp.xw(10), pg_temp.xw(10) + 1)::text, true);
+select set_config('t.q2', pg_temp.mk(pg_temp.lt('unpaid'), 'full_day', pg_temp.xw(11), pg_temp.xw(11))::text, true);
+select set_config('t.q3', pg_temp.mk(pg_temp.lt('unpaid'), 'full_day', pg_temp.xw(12), pg_temp.xw(12))::text, true);
+select pg_temp.act(2);
+select public.app_hrlv_approve(current_setting('t.q1')::uuid);
+select public.app_hrlv_approve(current_setting('t.q2')::uuid);
+select public.app_hrlv_approve(current_setting('t.q3')::uuid);
+select pg_temp.act(4);
+select is(pg_temp.rc(current_setting('t.q1'), current_setting('t.x_quota')::bigint),
+          '23514 สิทธิ์ลาทดสอบโควตาปี 2574 ไม่พอ: สิทธิ์ทั้งปี 1 วัน ใช้ไป 0 วัน รออนุมัติ 0 วัน ใบนี้ 2 วัน คงเหลือ 1 วัน (ถ้าต้องการลาต่อ ให้เลือกประเภทลา− หักเงิน เช่น ลาไม่ได้รับค่าจ้าง)',
+          'changing a two-day leave to a type with a one-day quota is refused with the same message as filing');
+select is(pg_temp.pay(current_setting('t.q1')), 'minus/ลาไม่ได้รับค่าจ้าง', 'and the request is unchanged');
+select is(pg_temp.evs(current_setting('t.q1')), 'created,dept_approved', 'with no event written');
+select lives_ok($$ select public.app_hrlv_reclassify(current_setting('t.q2')::uuid, current_setting('t.x_quota')::bigint, 'มีสิทธิ์เหลือ') $$, 'a one-day leave fits the one-day quota (the request itself is not counted twice)');
+select is(pg_temp.pay(current_setting('t.q2')), 'plus/ลาทดสอบโควตา', 'and becomes plus leave of that type');
+select is(pg_temp.rc(current_setting('t.q3'), current_setting('t.x_quota')::bigint),
+          '23514 สิทธิ์ลาทดสอบโควตาปี 2574 ไม่พอ: สิทธิ์ทั้งปี 1 วัน ใช้ไป 0 วัน รออนุมัติ 1 วัน ใบนี้ 1 วัน คงเหลือ 0 วัน (ถ้าต้องการลาต่อ ให้เลือกประเภทลา− หักเงิน เช่น ลาไม่ได้รับค่าจ้าง)',
+          'the next request sees the pending one in the quota and is refused');
+select lives_ok($$ select public.app_hrlv_reclassify(current_setting('t.q2')::uuid, pg_temp.lt('unpaid'), 'ถอนกลับเป็นลาไม่ได้รับค่าจ้าง') $$, 'changing to a minus type is always allowed');
+select is(pg_temp.pay(current_setting('t.q2')), 'minus/ลาไม่ได้รับค่าจ้าง', 'and the pay group follows');
+select lives_ok($$ select public.app_hrlv_reclassify(current_setting('t.q3')::uuid, current_setting('t.x_quota')::bigint, 'ตอนนี้ว่างแล้ว') $$, 'now the quota is free again and the other request can take it');
+select is(pg_temp.evs(current_setting('t.q2')), 'created,dept_approved,hr_reclassified,hr_reclassified', 'every change is a separate event (the history of changes is kept)');
+select lives_ok($$ select public.app_hrlv_reclassify(current_setting('t.q3')::uuid, pg_temp.lt('sick'), 'เปลี่ยนเป็นลาป่วย') $$, 'plus to plus works too');
+select is(public.app_hrlv_get_detail(current_setting('t.q3')::uuid)->'original_leave_type'->>'name_th', 'ลาไม่ได้รับค่าจ้าง', 'the original type stays the one at filing time');
+select pg_temp.act(2);
+select public.app_hrlv_approve(current_setting('t.d1')::uuid);
+select pg_temp.act(4);
+select is(pg_temp.rc(current_setting('t.d1'), current_setting('t.x_month')::bigint),
+          '23514 ไม่มีสิทธิ์ลาทดสอบสิทธิ์รายเดือนสำหรับพนักงานรายวันในปี 2574 (ไม่มีกฎสิทธิ์ของประเภทพนักงานนี้) ถ้าต้องการลาให้เลือกประเภทลา− (หักเงิน) เช่น ลาไม่ได้รับค่าจ้าง',
+          'a daily employee cannot be moved to a plus type that only has monthly rules');
+
+-- 22.6 ใบของ HR เอง / HR ผู้บันทึกแทน / HR ที่อนุมัติขั้นแผนกไปแล้ว (ถ้ามี HR คนอื่นที่ใช้ได้ = กดขั้น HR ไม่ได้)
+select pg_temp.act(4);
+select set_config('t.h1', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.xw(13), pg_temp.xw(13))::text, true);
+select is(pg_temp.st(current_setting('t.h1')), 'pending_hr', 'an HR employee''s own leave is at the HR step');
+select is(pg_temp.rc(current_setting('t.h1'), pg_temp.lt('unpaid')), '42501 เปลี่ยนประเภทลาของใบตัวเองไม่ได้ ให้ HR คนอื่นเป็นผู้พิจารณา', 'HR cannot reclassify their own request');
+select is(pg_temp.acts(current_setting('t.h1')), '["cancel", "attach"]'::jsonb, 'and is offered neither approve nor reclassify on it (cancel as the requester)');
+select pg_temp.act(5);
+select is(pg_temp.acts(current_setting('t.h1')), '["approve", "reject", "reclassify", "cancel", "attach"]'::jsonb, 'the other HR may do all of it');
+select lives_ok($$ select public.app_hrlv_reclassify(current_setting('t.h1')::uuid, pg_temp.lt('unpaid'), 'HR คนอื่นเปลี่ยนให้') $$, 'the other HR reclassifies it');
+select public.app_hrlv_approve(current_setting('t.h1')::uuid);
+select pg_temp.act(6);
+select public.app_hrlv_approve(current_setting('t.h1')::uuid);
+select is(pg_temp.st(current_setting('t.h1')), 'approved', 'HR''s own approved request exists for the cancel test below');
+select pg_temp.act(4);
+select is(pg_temp.cx(current_setting('t.h1'), 'ยกเลิกเอง'), '42501 ฝ่าย HR ยกเลิกใบลาของตัวเองที่อนุมัติครบแล้วไม่ได้ ให้ HR คนอื่นเป็นผู้ยกเลิก', 'HR cannot cancel their own approved request');
+select is(pg_temp.acts(current_setting('t.h1')), '["attach"]'::jsonb, 'and the button is not offered');
+select pg_temp.act(5);
+select is(pg_temp.cx(current_setting('t.h1'), 'HR คนอื่นยกเลิกให้'), 'no error', 'another HR can');
+-- HR ผู้บันทึกแทน: กดขั้น HR ของใบนั้นไม่ได้ถ้ามี HR คนอื่น
+select pg_temp.act(4);
+select set_config('t.f1', (select id::text from public.app_hrlv_create_for(pg_temp.eid('LV-OTHER'), pg_temp.lt('personal'), 'full_day', pg_temp.xw(14), pg_temp.xw(14), null, null, null, 'ลา', 'พนักงานโทรแจ้ง')), true);
+select pg_temp.act(2);
+select public.app_hrlv_approve(current_setting('t.f1')::uuid);
+select is(pg_temp.st(current_setting('t.f1')), 'pending_hr', 'the request HR1 filed on behalf waits at the HR step');
+select is(pg_temp.who(current_setting('t.f1'), '% รอฝ่าย HR ตรวจสอบ'), 'LV-HR2', 'only the other HR is asked (not the one who filed it)');
+select pg_temp.act(4);
+select is(pg_temp.ap(current_setting('t.f1')), '42501 ใบลานี้รออยู่ที่ขั้น HR คุณไม่มีสิทธิ์พิจารณาในขั้นนี้', 'the HR who filed it cannot sign the HR step while another HR is available');
+select is(pg_temp.acts(current_setting('t.f1')), '["cancel", "attach"]'::jsonb, 'and is not offered approve or reclassify');
+select is(pg_temp.rc(current_setting('t.f1'), pg_temp.lt('unpaid')), '42501 คุณไม่มีสิทธิ์พิจารณาใบนี้ที่ขั้น HR (ผู้บันทึกแทนหรือผู้อนุมัติขั้นแผนกของใบนี้ต้องให้ HR คนอื่นพิจารณา) จึงเปลี่ยนประเภทลาไม่ได้', 'nor reclassify');
+select is((select count(*)::int from public.app_hrlv_list_pending() where doc_no = pg_temp.doc(current_setting('t.f1'))), 0, 'and it is not in the filer''s waiting list');
+select pg_temp.act(5);
+select is((select count(*)::int from public.app_hrlv_list_pending() where doc_no = pg_temp.doc(current_setting('t.f1'))), 1, 'while the other HR has it waiting');
+-- ไม่มี HR คนอื่นที่ใช้ได้เลย = ยอม (กันใบค้าง)
+reset role;
+update public.employees set is_active = false where employee_no = 'LV-HR2';
+set local role authenticated;
+select pg_temp.act(4);
+select is(pg_temp.acts(current_setting('t.f1')), '["approve", "reject", "reclassify", "cancel", "attach"]'::jsonb, 'when no other HR is working the filing HR may sign (the request would be stuck otherwise)');
+select is(pg_temp.ap(current_setting('t.f1')), 'no error', 'and does');
+reset role;
+update public.employees set is_active = true where employee_no = 'LV-HR2';
+-- HR ที่อนุมัติขั้นแผนกไปแล้ว กดขั้น HR ไม่ได้ (ผจก.แผนก LV-MGR เป็น HR อีกคนชั่วคราว)
+insert into public.hrlv_staff (employee_id, is_hr) values (pg_temp.eid('LV-MGR'), true);
+set local role authenticated;
+select pg_temp.act(1);
+select set_config('t.m1', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.xw(15), pg_temp.xw(15))::text, true);
+select pg_temp.act(2);
+select public.app_hrlv_approve(current_setting('t.m1')::uuid);
+select is(pg_temp.st(current_setting('t.m1')), 'pending_hr', 'the manager (also HR here) signed the department step');
+select is(pg_temp.who(current_setting('t.m1'), '% รอฝ่าย HR ตรวจสอบ'), 'LV-HR1,LV-HR2', 'the HR step asks the other HR only, not the manager who already signed');
+select is(pg_temp.ap(current_setting('t.m1')), '42501 ใบลานี้รออยู่ที่ขั้น HR คุณไม่มีสิทธิ์พิจารณาในขั้นนี้', 'the same person cannot sign both the department and the HR step while other HR are working');
+select is(pg_temp.acts(current_setting('t.m1')), '["cancel", "attach"]'::jsonb, 'and the buttons say so');
+select is(pg_temp.rc(current_setting('t.m1'), pg_temp.lt('unpaid')), '42501 คุณไม่มีสิทธิ์พิจารณาใบนี้ที่ขั้น HR (ผู้บันทึกแทนหรือผู้อนุมัติขั้นแผนกของใบนี้ต้องให้ HR คนอื่นพิจารณา) จึงเปลี่ยนประเภทลาไม่ได้', 'including reclassify');
+reset role;
+update public.employees set is_active = false where employee_no in ('LV-HR1', 'LV-HR2');
+set local role authenticated;
+select pg_temp.act(2);
+select is(pg_temp.acts(current_setting('t.m1')), '["approve", "reject", "reclassify", "cancel", "attach"]'::jsonb, 'with no other HR working the same person may sign the HR step');
+select is(pg_temp.ap(current_setting('t.m1')), 'no error', 'and does');
+reset role;
+update public.employees set is_active = true where employee_no in ('LV-HR1', 'LV-HR2');
+delete from public.hrlv_staff where employee_id = pg_temp.eid('LV-MGR');
+
+-- 22.7 HR ยกเลิกใบที่ยังรออนุมัติ (ทุกขั้น) · ใบของตัวเอง / ผู้จัดการแผนก / เปลี่ยนบทบาทระหว่างทาง
+set local role authenticated;
+select pg_temp.act(1);
+select set_config('t.c1', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.xw(16), pg_temp.xw(16))::text, true);
+select set_config('t.c2', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.xw(17), pg_temp.xw(17))::text, true);
+select pg_temp.act(2);
+select is(pg_temp.cx(current_setting('t.c1'), 'ผจก.แผนกยกเลิกแทน'), '42501 เฉพาะผู้ลาหรือฝ่าย HR เท่านั้นที่ยกเลิกใบลาที่ยังรออนุมัติได้', 'the department manager (can see it) cannot cancel the request of an employee');
+select public.app_hrlv_approve(current_setting('t.c2')::uuid);
+select pg_temp.act(4);
+select is(pg_temp.cx(current_setting('t.c1'), ' '), '23514 กรุณาระบุเหตุผลที่ยกเลิก', 'HR must give a reason when cancelling');
+select is(pg_temp.cx(current_setting('t.c1'), 'ผู้ลาแจ้งทางโทรศัพท์ว่าไม่ลาแล้ว'), 'no error', 'HR cancels a request that is still at the department step (not one it filed)');
+select is(pg_temp.st(current_setting('t.c1')), 'cancelled', 'it is cancelled');
+select is(pg_temp.who(current_setting('t.c1'), '% ถูกยกเลิก'), 'LV-STAFF', 'and the requester is told');
+select is(pg_temp.evs(current_setting('t.c1')), 'created,cancelled', 'with the cancel event in the history');
+select is(pg_temp.cx(current_setting('t.c2'), 'ใบค้างที่ขั้น HR'), 'no error', 'HR cancels a request waiting at the HR step too');
+select pg_temp.act(1);
+select set_config('t.c3', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.xw(18), pg_temp.xw(18))::text, true);
+select pg_temp.act(2);
+select public.app_hrlv_approve(current_setting('t.c3')::uuid);
+select pg_temp.act(4);
+select public.app_hrlv_approve(current_setting('t.c3')::uuid);
+select is(pg_temp.st(current_setting('t.c3')), 'pending_final', 'a request waiting at the final step');
+select pg_temp.act(5);
+select is(pg_temp.cx(current_setting('t.c3'), 'ผู้อนุมัติขั้นสุดท้ายลาออก'), 'no error', 'the other HR cancels it as well');
+select is(pg_temp.evs(current_setting('t.c3')), 'created,dept_approved,hr_approved,cancelled', 'with every earlier signature kept');
+-- เปลี่ยนบทบาทระหว่างทาง: ผู้จัดการแผนกถูกถอด ใบค้าง HR ยกเลิกได้
+select pg_temp.act(1);
+select set_config('t.c4', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.xw(19), pg_temp.xw(19))::text, true);
+reset role;
+update public.employees set role_id = (select id from public.roles where code = 'staff') where employee_no = 'LV-MGR';
+set local role authenticated;
+select pg_temp.act(2);
+select is(pg_temp.ap(current_setting('t.c4')), '23514 ไม่พบใบลานี้', 'the former manager no longer sees the request or approves it');
+select is(public.app_hrlv_pending_count(), 0, 'and has nothing waiting');
+select pg_temp.act(4);
+select is(pg_temp.acts(current_setting('t.c4')), '["cancel", "attach"]'::jsonb, 'nobody can approve the request now (the department has no manager) but HR can cancel it');
+select is(pg_temp.cx(current_setting('t.c4'), 'ผู้อนุมัติถูกเปลี่ยนตำแหน่งระหว่างทาง'), 'no error', 'and does, with the reason');
+reset role;
+update public.employees set role_id = (select id from public.roles where code = 'department_manager') where employee_no = 'LV-MGR';
+set local role authenticated;
+select pg_temp.act(2);
+select is((public.app_hrlv_my_role()->>'is_dept_manager')::boolean, true, 'the department approver role check comes from the single helper (manager: true)');
+select pg_temp.act(3);
+select is((public.app_hrlv_my_role()->>'is_dept_manager')::boolean, false, 'and the assistant manager: false');
+
+-- 22.8 เปลี่ยนประเภทลาในโหมดทดสอบ: ใช้ประเภทฝั่งทดสอบ ไม่ส่งแจ้งเตือน
+select pg_temp.act(11);
+select public.app_sandbox_enter(pg_temp.eid('SBX-LV-STAFF'));
+select set_config('t.s2', pg_temp.mk((select id from public.app_hrlv_list_leave_types() where code = 'personal'), 'full_day', pg_temp.xw(30), pg_temp.xw(30))::text, true);
+select public.app_sandbox_enter(pg_temp.eid('SBX-LV-MGR'));
+select public.app_hrlv_approve(current_setting('t.s2')::uuid);
+select public.app_sandbox_enter(pg_temp.eid('SBX-HR-HR1'));
+select is(pg_temp.rc(current_setting('t.s2'), pg_temp.lt('unpaid')), '23514 กรุณาเลือกประเภทลา', 'in test mode a real leave type is not found');
+select lives_ok($$ select public.app_hrlv_reclassify(current_setting('t.s2')::uuid, (select id from public.app_hrlv_list_leave_types() where code = 'unpaid'), 'ทดสอบในโหมดทดสอบ') $$, 'the HR persona reclassifies a test request with the test-side type');
+select is(public.app_hrlv_get_detail(current_setting('t.s2')::uuid)->'leave_type'->>'code' || '/' || (public.app_hrlv_get_detail(current_setting('t.s2')::uuid)->>'pay_group'), 'unpaid/minus', 'and it is minus leave now');
+select is(public.app_hrlv_get_detail(current_setting('t.s2')::uuid)->'allowed_actions', '["approve", "reject", "reclassify", "cancel", "attach"]'::jsonb, 'with the full button set for the HR persona');
+select public.app_sandbox_exit();
+reset role;
+select is(pg_temp.total_notif(current_setting('t.s2')), 0, 'no notification is created for test-mode changes');
+select is(pg_temp.evs(current_setting('t.s2')), 'created,dept_approved,hr_reclassified', 'but the test history is complete');
+set local role authenticated;
+select pg_temp.act(11);
+select public.app_sandbox_enter(pg_temp.eid('SBX-LV-STAFF'));
+select is((public.app_sandbox_purge_hrlv()->>'deleted')::int >= 3, true, 'the purge removes the test request and its history (reclassify events included)');
+select public.app_sandbox_exit();
+reset role;
+select is((select count(*)::int from public.hrlv_events where is_test), 0, 'no test event is left');
 
 select * from finish();
 rollback;

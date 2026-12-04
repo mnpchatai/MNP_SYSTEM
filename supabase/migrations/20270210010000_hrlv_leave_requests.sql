@@ -17,25 +17,31 @@
 --                   รายวัน: factory_manager "เท่านั้น" (ผู้ช่วยผู้จัดการโรงงานไม่ได้) · ผู้จัดการโรงงานลาเอง -> ผู้จัดการทั่วไปอนุมัติแทน
 --                   ผู้จัดการทั่วไปลาเอง -> จบที่ขั้น HR (final_skipped)
 --   - ผู้ลาอนุมัติ/ไม่อนุมัติใบของตัวเองไม่ได้ทุกกรณี · ไม่อนุมัติขั้นใด = rejected จบ (เหตุผลบังคับ) · ผู้ลายกเลิกได้ก่อนอนุมัติครบ (เหตุผลบังคับ)
---   - HR ยกเลิกใบที่อนุมัติครบแล้วได้ (เหตุผลบังคับ) · HR ยกเลิกใบที่ตัวเองบันทึกแทนพนักงานได้ขณะยังรออนุมัติ (พนักงานอาจไม่มีบัญชี)
+--   - HR ยกเลิกใบของคนอื่นได้ทั้งที่อนุมัติครบแล้วและที่ยังรออนุมัติทุกขั้น (เหตุผลบังคับ แจ้งผู้ลา · ทางออกเมื่อใบค้างเพราะผู้อนุมัติหายระหว่างทาง) · HR ยกเลิกใบของตัวเองที่อนุมัติครบแล้วไม่ได้
+--   - HR เปลี่ยนประเภทลาที่ขั้น HR (app_hrlv_reclassify · ลา+ <-> ลา− · เหตุผลบังคับ · เช็กสิทธิ์วันลาเมื่อเปลี่ยนเป็นลา+ · บันทึก event hr_reclassified · ไม่เดินขั้น · แจ้งผู้ลา)
+--   - ขั้น HR: HR ที่เป็นผู้บันทึกแทน หรือเพิ่งอนุมัติขั้นแผนกของใบเดียวกัน กดขั้น HR ไม่ได้ถ้ายังมี HR คนอื่นที่ใช้ได้ (ถ้าไม่มีคนอื่นเลยยอมให้กด กันใบค้าง) = private.hrlv_hr_step_ids
+--   - แยกจุดตัดสินที่เจ้าของอาจเปลี่ยนใจ: ใครนับเป็นผู้อนุมัติขั้นแผนก = private.hrlv_is_dept_approver (ตอนนี้ไม่นับ acting) · ผู้อนุมัติขั้นสุดท้ายเห็นใบแค่ไหน = private.hrlv_is_final_holder
 --   - "ขั้นถัดไป" ตัดสินตอนมาถึงขั้น (ไม่ใช่ตอนยื่น) จาก events (แหล่งความจริง) ผ่าน private.hrlv_step_state ฟังก์ชันเดียวที่ทั้ง RPC และ trigger แจ้งเตือนใช้
 --
 -- ข้อมูลที่ DB คำนวณเอง (ไม่เชื่อหน้าเว็บ): total_minutes = วันทำงาน (office_work_hours.working_isodow หัก company_holidays) x 480 นาที · ครึ่งวัน 240 · รายชั่วโมงหักพักเที่ยง
 --   สิทธิ์ลา+ ต่อปีปฏิทิน (ปีของวันที่ลา): ใบที่ยังไม่ถูกปฏิเสธ/ยกเลิก (รวมที่ยังรออนุมัติ) + ใบนี้ ต้องไม่เกินสิทธิ์ · ลา− ไม่จำกัด
+--   "ไม่มีกฎ = ไม่จำกัด" ตัดสินต่อประเภทลา: ประเภทที่ไม่มีกฎสักแถว = ไม่จำกัด · มีกฎอย่างน้อย 1 แถวแต่ไม่มีแถวที่ตรงกับคนนี้ (ประเภทพนักงาน/อายุงาน) = 0 วัน
+--   หลักฐานแนบ (ใบรับรองแพทย์ ฯลฯ) ไม่บังคับ: มีแค่ข้อความเตือนตาม attach_hint_days
 --   ไม่รับใบข้ามปีปฏิทิน · ไม่รับช่วงที่ไม่มีวันทำงาน · ไม่รับใบที่ซ้อนทับใบเดิมของคนเดียวกันที่ยังไม่ถูกปฏิเสธ/ยกเลิก
 --
 -- ISO: hrlv_events / hrlv_admin_log / hrlv_quota_overrides / hrlv_attachments เพิ่มได้อย่างเดียว (trigger กัน UPDATE/DELETE/TRUNCATE ยกเว้นล้างแถวทดสอบ)
 --   hrlv_requests ลบไม่ได้ เปลี่ยนได้แค่ status ตามตารางการเปลี่ยนสถานะ · ทุกตารางเปิด RLS ไม่มี grant ตรงให้ใครรวม service_role (เขียน/อ่านผ่าน RPC เท่านั้น)
 --
--- ของกลางที่ใช้ (ไม่คัดลอก): private.office_notify / office_notify_role (แจ้งเตือน) · office_clip / office_format_date · office_working_seconds + office_work_hours + company_holidays
---   (เวลาทำงาน) · employee_working_role_code (บทบาทที่ทำงาน = acting ก่อน) · office_is_system_admin · sandbox_* / lab_only_* · itwo_allowed_mime_types /
+-- ของกลางที่ใช้ (ไม่คัดลอก): private.office_notify / office_notify_role (แจ้งเตือน) · office_clip / office_format_date · office_working_seconds / office_working_minutes + office_work_hours + company_holidays
+--   (เวลาทำงาน) · employee_working_role_code (บทบาทที่ทำงาน = acting ก่อน ใช้หาผู้ทำหน้าที่ผู้จัดการทั่วไป/โรงงาน) · office_is_system_admin · sandbox_* / lab_only_* · itwo_allowed_mime_types /
 --   itwo_ext_matches_mime / itwo_file_path_order_id (ชนิดไฟล์/path แนบไฟล์ ชุดเดียวกับใบสั่งงาน IT — ถ้า itwo เปลี่ยนต้องดูว่ากระทบ hrlv)
 --   ไม่แก้ตาราง employees / departments / roles ของเพื่อน (เพิ่มแถว persona ทดสอบ 2 แถวใน employees แบบ migration โหมดทดสอบรุ่นก่อน ๆ เท่านั้น)
+-- ตัวช่วยกลางใหม่ที่ migration นี้เพิ่ม (ไม่ผูกชื่อโมดูล ให้โมดูลสำนักงานอื่นใช้ต่อได้ · มีคอมเมนต์วิธีใช้เหนือนิยาม): private.office_work_cfg() / private.office_is_working_day(date)
 --
 -- วัตถุใหม่นอกเหนือจากตาราง/ฟังก์ชัน: ชนิดข้อมูล public.hrlv_request_row (แถวรายการใบลา ใช้ร่วมกันทุก RPC รายการ) · บัคเก็ต hrlv-files / hrlv-test-files + policy 5 ตัวบน storage.objects · persona SBX-HR-HR1 / SBX-HR-HR2
 --
 -- ข้อตัดสินใจนอกสเปก (ดู docs/hrlv-contract.md ข้อ "ข้อตัดสินใจ"): ประเภทลาไม่มีกฎสิทธิ์เลย = ไม่จำกัด แต่มีกฎแล้วอายุงานยังไม่ถึง = 0 วัน · เพดานยื่นย้อนหลังต่อประเภทลา (ลาป่วย 7 วัน HR บันทึกแทนไม่ติดเพดาน) ·
---   event final_skipped (ผู้จัดการทั่วไปลาเอง) · HR ยกเลิกใบที่ตัวเองบันทึกแทนขณะรออนุมัติได้ · ล้างข้อมูลทดสอบไม่ลบค่าตั้งค่าฝั่งทดสอบ
+--   event final_skipped (ผู้จัดการทั่วไปลาเอง) · HR ยกเลิกใบของคนอื่นที่ยังรออนุมัติได้ทุกขั้น · HR เปลี่ยนประเภทลา · ล้างข้อมูลทดสอบไม่ลบค่าตั้งค่าฝั่งทดสอบ
 --
 -- ฟังก์ชันของโมดูลอื่นที่ "replace": private.sandbox_unguarded_tables() อย่างเดียว (แทรกชื่อตาราง hrlv_* ต่อท้ายนิยามที่ใช้อยู่ ไม่ตัดชื่อเดิม · ต้นทางล่าสุด 20270206010000)
 --   (ไม่ replace ฟังก์ชันแจ้งเตือน/สิทธิ์ของ itwo/itrp/itar เลย)
@@ -48,7 +54,7 @@
 -- id ของ hrlv_events / hrlv_admin_log เป็น identity ตัวเดียวร่วมทั้งของจริงและทดสอบ: หลังล้างข้อมูลทดสอบ id ของของจริงจะเว้นช่อง (ไม่ใช่การลบประวัติจริง)
 --   ผู้ตรวจ ISO ให้ใช้ created_at + เลขที่เอกสารอ้างอิงลำดับ
 --
--- ย้อน (ตารางใหม่ ยังไม่มีข้อมูลจริง): drop function app_hrlv_* / app_sandbox_purge_hrlv / private.hrlv_* ; drop trigger hrlv_events_notify ; drop policy hrlv_* บน storage.objects ·
+-- ย้อน (ตารางใหม่ ยังไม่มีข้อมูลจริง): drop function app_hrlv_* / app_sandbox_purge_hrlv / private.hrlv_* / private.office_work_cfg / private.office_is_working_day (ถ้าไม่มีโมดูลอื่นเรียกใช้) ; drop trigger hrlv_events_notify ; drop policy hrlv_* บน storage.objects ·
 --   ลบ bucket hrlv-* ว่างๆ ผ่าน Storage API · drop table (ลูกก่อนแม่) hrlv_attachments, hrlv_events, hrlv_requests, hrlv_doc_counters, hrlv_admin_log, hrlv_quota_overrides,
 --   hrlv_quota_rules, hrlv_employee_profiles, hrlv_leave_types, hrlv_settings, hrlv_staff · ลบ persona employees.employee_no like 'SBX-HR-%' ·
 --   คืน private.sandbox_unguarded_tables() เป็นฉบับก่อนหน้า (เอาชื่อ hrlv_* ออก) · ถ้ามีข้อมูลจริงแล้ว ห้ามย้อน (เป็นบันทึก ISO) ให้แก้ไปข้างหน้าด้วย migration ใหม่
