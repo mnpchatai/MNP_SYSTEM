@@ -12,7 +12,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(533);
+select plan(653);
 
 create function pg_temp.sub(n integer) returns text language sql as $$
   select format('{"sub":"5c100000-0000-0000-0000-%s","role":"authenticated"}', lpad(n::text, 12, '0')) $$;
@@ -1106,6 +1106,266 @@ select is((public.app_sandbox_purge_hrlv()->>'deleted')::int >= 3, true, 'the pu
 select public.app_sandbox_exit();
 reset role;
 select is((select count(*)::int from public.hrlv_events where is_test), 0, 'no test event is left');
+
+-- 23. รอบ 3: acting department_manager · GM/FM เห็นใบเฉพาะ pending_final · แนบหลักฐานหลังอนุมัติ ≤30 วัน · HR ขอหลักฐาน · เปลี่ยนประเภทลาหลังอนุมัติ ---
+reset role;
+select set_config('request.jwt.claims', '', true);
+-- วันทำงานล่าสุดที่ไม่เกินวันนี้ - p_back (จันทร์-ศุกร์ ที่ไม่ใช่วันหยุดบริษัท)
+create function pg_temp.wd(p_back integer) returns date language plpgsql security definer as $$
+declare d date := pg_temp.today() - p_back;
+begin
+  while extract(isodow from d) > 5 or exists (select 1 from public.company_holidays h where h.holiday_date = d) loop d := d - 1; end loop;
+  return d;
+end $$;
+create function pg_temp.ev_n(p_id text, p_action text) returns integer language sql security definer as $$
+  select count(*)::int from public.hrlv_events where request_id = p_id::uuid and action = p_action $$;
+create function pg_temp.objs(p_id text) returns integer language sql as $$ select count(*)::int from storage.objects where name like p_id || '/%' $$;
+create function pg_temp.reg(p_id text, p_hex text, p_name text default 'หลักฐาน.pdf') returns text language sql as $$
+  select pg_temp.err(format('select public.app_hrlv_add_attachment(%L::uuid, %L, %L, null, null)', p_id, p_id || '/' || p_hex || '.pdf', p_name)) $$;
+create function pg_temp.re(p_id text, p_due date, p_note text default null) returns text language sql as $$
+  select pg_temp.err(format('select public.app_hrlv_request_evidence(%L::uuid, %L::date, %L)', p_id, p_due, p_note)) $$;
+create function pg_temp.evs_status(p_id text) returns text language sql security definer as $$ select (private.hrlv_evidence(p_id::uuid)).status $$;
+-- ผู้ใช้ใหม่: LV-ACTD = admin แผนก ZLA ที่ได้รับตั้งให้ทำหน้าที่แทน department_manager
+insert into auth.users (id, email, raw_user_meta_data) values ('5c100000-0000-0000-0000-000000000017', 'lv-u17@test.local', '{}'::jsonb);
+insert into public.employees (employee_no, first_name, last_name, email, department_id, role_id, auth_user_id, is_active, acting_role_id)
+select 'LV-ACTD', 'ทดสอบ', 'LV-ACTD', 'lv-actd@lv.test', d.id, r.id, '5c100000-0000-0000-0000-000000000017'::uuid, true, (select ar.id from public.roles ar where ar.code = 'department_manager')
+from public.departments d, public.roles r where d.code = 'ZLA' and r.code = 'admin';
+set local role authenticated;
+select pg_temp.act(4);
+select lives_ok($$ select public.app_hrlv_set_profile(pg_temp.eid('LV-ACTD'), 'monthly', date '2020-01-01', null) $$, 'HR gives the acting manager a leave profile');
+
+-- 23.1 ขั้นแผนกนับ acting department_manager (ผู้ช่วยยังไม่นับ)
+select pg_temp.act(17);
+select is((public.app_hrlv_my_role()->>'is_dept_manager')::boolean, true, 'an admin acting as department_manager counts as a department approver');
+select pg_temp.act(15);
+select set_config('t.ad1', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.xw(31), pg_temp.xw(31))::text, true);
+select is(pg_temp.who(current_setting('t.ad1'), '% รอคุณอนุมัติ'), 'LV-ACTD,LV-MGR', 'the department step asks the real and the acting department manager (not the assistant)');
+select pg_temp.act(17);
+select is(pg_temp.acts(current_setting('t.ad1')), '["approve", "reject"]'::jsonb, 'the acting manager can decide the department step');
+select is((select count(*)::int from public.app_hrlv_list_pending() where doc_no = pg_temp.doc(current_setting('t.ad1'))), 1, 'and has it in the waiting list');
+select lives_ok($$ select public.app_hrlv_approve(current_setting('t.ad1')::uuid) $$, 'and approves it');
+select is(public.app_hrlv_get_detail(current_setting('t.ad1')::uuid)->'approvals'->'dept'->>'employee_no', 'LV-ACTD', 'the department signature is the acting manager');
+select is(pg_temp.st(current_setting('t.ad1')), 'pending_hr', 'the request moves on to HR');
+select pg_temp.act(3);
+select is(pg_temp.ap(current_setting('t.ad1')), '23514 ไม่พบใบลานี้', 'the assistant department manager still does not count');
+-- ผู้ลาที่ทำหน้าที่ผจก.แผนกแทน ยื่นเอง = ข้ามขั้นแผนก
+select pg_temp.act(17);
+select set_config('t.ad2', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.xw(32), pg_temp.xw(32))::text, true);
+select is(pg_temp.evs(current_setting('t.ad2')), 'created,dept_skipped', 'the acting manager''s own leave skips the department step');
+select pg_temp.act(4);
+select public.app_hrlv_approve(current_setting('t.ad1')::uuid);
+select pg_temp.act(6);
+select public.app_hrlv_approve(current_setting('t.ad1')::uuid);
+select is(pg_temp.st(current_setting('t.ad1')), 'approved', 'the request signed by the acting manager completes');
+
+-- 23.2 ผู้อนุมัติขั้นสุดท้าย (GM/FM รวม acting) เห็นใบเฉพาะ pending_final หรือที่ตนเคยทำรายการ
+select pg_temp.act(1);
+select set_config('t.g1', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.xw(33), pg_temp.xw(33))::text, true);
+reset role;
+insert into storage.objects (bucket_id, name, owner_id, metadata) values ('hrlv-files', current_setting('t.g1') || '/cccccccc-0000-0000-0000-000000000001.pdf', '5c100000-0000-0000-0000-000000000001', '{"size": 10, "mimetype": "application/pdf"}'::jsonb);
+set local role authenticated;
+select pg_temp.act(1);
+select pg_temp.reg(current_setting('t.g1'), 'cccccccc-0000-0000-0000-000000000001');
+select pg_temp.act(6);
+select is(pg_temp.err($$ select public.app_hrlv_get_detail(current_setting('t.g1')::uuid) $$), '42501 ไม่พบใบลานี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'the general manager does not see a request still at the department step');
+select is(pg_temp.objs(current_setting('t.g1')), 0, 'nor its files (the storage policy follows the same rule)');
+select pg_temp.act(14);
+select is(pg_temp.err($$ select public.app_hrlv_get_detail(current_setting('t.g1')::uuid) $$), '42501 ไม่พบใบลานี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'nor the acting general manager');
+select pg_temp.act(2);
+select public.app_hrlv_approve(current_setting('t.g1')::uuid);
+select pg_temp.act(6);
+select is(pg_temp.err($$ select public.app_hrlv_get_detail(current_setting('t.g1')::uuid) $$), '42501 ไม่พบใบลานี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'nor while it is at the HR step');
+select pg_temp.act(4);
+select public.app_hrlv_approve(current_setting('t.g1')::uuid);
+select pg_temp.act(6);
+select is(public.app_hrlv_get_detail(current_setting('t.g1')::uuid)->>'status', 'pending_final', 'the general manager sees it once it reaches the final step');
+select is(pg_temp.objs(current_setting('t.g1')), 1, 'and its files');
+select pg_temp.act(14);
+select is(public.app_hrlv_get_detail(current_setting('t.g1')::uuid)->>'status', 'pending_final', 'so does the acting general manager');
+select pg_temp.act(7);
+select is(pg_temp.err($$ select public.app_hrlv_get_detail(current_setting('t.g1')::uuid) $$), '42501 ไม่พบใบลานี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'the factory manager is not the final approver of a monthly employee');
+select pg_temp.act(6);
+select public.app_hrlv_approve(current_setting('t.g1')::uuid);
+select is(public.app_hrlv_get_detail(current_setting('t.g1')::uuid)->>'status', 'approved', 'the one who signed still sees the approved request');
+select pg_temp.act(14);
+select is(pg_temp.err($$ select public.app_hrlv_get_detail(current_setting('t.g1')::uuid) $$), '42501 ไม่พบใบลานี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'while the acting general manager who never touched it no longer does once it is finished');
+select is(pg_temp.objs(current_setting('t.g1')), 0, 'nor its files');
+-- รายวัน: ผู้จัดการโรงงานเท่านั้น (ผู้ช่วยไม่เคย)
+select pg_temp.act(9);
+select set_config('t.g2', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.xw(34), pg_temp.xw(34))::text, true);
+select pg_temp.act(2);
+select public.app_hrlv_approve(current_setting('t.g2')::uuid);
+select pg_temp.act(7);
+select is(pg_temp.err($$ select public.app_hrlv_get_detail(current_setting('t.g2')::uuid) $$), '42501 ไม่พบใบลานี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'the factory manager does not see a daily request at the HR step');
+select pg_temp.act(4);
+select public.app_hrlv_approve(current_setting('t.g2')::uuid);
+select pg_temp.act(7);
+select is(public.app_hrlv_get_detail(current_setting('t.g2')::uuid)->>'status', 'pending_final', 'but does at the final step');
+select pg_temp.act(8);
+select is(pg_temp.err($$ select public.app_hrlv_get_detail(current_setting('t.g2')::uuid) $$), '42501 ไม่พบใบลานี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'the assistant factory manager never does');
+
+-- 23.3 แนบหลักฐานหลังอนุมัติ: ผู้ลา ≤ วันลาสุดท้าย + 30 วัน · HR เสมอ · rejected/cancelled ไม่ได้
+select pg_temp.act(13);
+select set_config('t.p20', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wd(15), pg_temp.wd(15))::text, true);
+select set_config('t.p40', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wd(45), pg_temp.wd(45))::text, true);
+select pg_temp.act(2);
+select public.app_hrlv_approve(current_setting('t.p20')::uuid);
+select public.app_hrlv_approve(current_setting('t.p40')::uuid);
+select pg_temp.act(4);
+select public.app_hrlv_approve(current_setting('t.p20')::uuid);
+select public.app_hrlv_approve(current_setting('t.p40')::uuid);
+select pg_temp.act(6);
+select public.app_hrlv_approve(current_setting('t.p20')::uuid);
+select public.app_hrlv_approve(current_setting('t.p40')::uuid);
+select is(pg_temp.st(current_setting('t.p20')) || '/' || pg_temp.st(current_setting('t.p40')), 'approved/approved', 'two approved requests exist: one 15 days after, one 45 days after the leave day');
+select pg_temp.act(13);
+select is(pg_temp.acts(current_setting('t.p20')), '["attach"]'::jsonb, 'the requester may attach to the recent one');
+select is(pg_temp.acts(current_setting('t.p40')), '[]'::jsonb, 'but not to the one older than 30 days');
+select is((public.app_hrlv_get_detail(current_setting('t.p40')::uuid)->>'attach_until')::date, pg_temp.wd(45) + 30, 'the detail says until when (last leave day + 30 days)');
+reset role;
+insert into storage.objects (bucket_id, name, owner_id, metadata) values
+  ('hrlv-files', current_setting('t.p20') || '/dddddddd-0000-0000-0000-000000000001.pdf', '5c100000-0000-0000-0000-000000000013', '{"size": 10, "mimetype": "application/pdf"}'::jsonb),
+  ('hrlv-files', current_setting('t.p20') || '/dddddddd-0000-0000-0000-000000000002.pdf', '5c100000-0000-0000-0000-000000000013', '{"size": 10, "mimetype": "application/pdf"}'::jsonb);
+set local role authenticated;
+select pg_temp.act(13);
+select throws_ok($$ insert into storage.objects (bucket_id, name, owner_id, metadata) values ('hrlv-files', current_setting('t.p40') || '/dddddddd-0000-0000-0000-000000000003.pdf', '5c100000-0000-0000-0000-000000000013', '{"size": 10, "mimetype": "application/pdf"}'::jsonb) $$, '42501', null, 'the storage policy refuses an upload after the 30 days');
+select is(pg_temp.reg(current_setting('t.p20'), 'dddddddd-0000-0000-0000-000000000001', 'ใบรับรองแพทย์.pdf'), 'no error', 'the requester registers evidence on the recent approved request');
+select is(pg_temp.ev_n(current_setting('t.p20'), 'attachment_added'), 1, 'an attachment_added event is written');
+select is((select e.detail ->> 'file_name' from jsonb_to_recordset(public.app_hrlv_get_detail(current_setting('t.p20')::uuid)->'events') as e(action text, detail jsonb) where e.action = 'attachment_added'), 'ใบรับรองแพทย์.pdf', 'with the file name');
+select is(pg_temp.who(current_setting('t.p20'), '% ผู้ลาแนบหลักฐานเพิ่ม'), 'LV-HR1,LV-HR2', 'both HR are told');
+select is(pg_temp.reg(current_setting('t.p20'), 'dddddddd-0000-0000-0000-000000000001', 'ใบรับรองแพทย์.pdf'), 'no error', 'registering the same file again is harmless');
+select is(pg_temp.ev_n(current_setting('t.p20'), 'attachment_added'), 1, 'and writes no second event');
+select is(pg_temp.reg(current_setting('t.p20'), 'dddddddd-0000-0000-0000-000000000002', 'ใบรับรองแพทย์หน้า2.pdf'), 'no error', 'a second file follows');
+select is(pg_temp.ev_n(current_setting('t.p20'), 'attachment_added'), 2, 'with its own event');
+select is(pg_temp.who(current_setting('t.p20'), '% ผู้ลาแนบหลักฐานเพิ่ม'), 'LV-HR1,LV-HR2', 'but HR is not told again within ten minutes (one notification each)');
+select is(pg_temp.reg(current_setting('t.p40'), 'dddddddd-0000-0000-0000-000000000003'), '42501 แนบไฟล์ให้ใบลานี้ไม่ได้ (ผู้ลาแนบได้ขณะรออนุมัติ และหลังอนุมัติครบจนถึง 30 วันหลังวันสุดท้ายที่ลา · ฝ่าย HR แนบได้จนกว่าใบจะจบ · ใบที่ไม่อนุมัติหรือยกเลิกแล้วแนบไม่ได้)', 'registering after the 30 days is refused');
+select pg_temp.act(4);
+select is(pg_temp.acts(current_setting('t.p40')), '["reclassify", "request_evidence", "cancel", "attach"]'::jsonb, 'HR can always attach to an approved request');
+select set_config('t.n40', pg_temp.total_notif(current_setting('t.p40'))::text, true);
+select lives_ok($$ insert into storage.objects (bucket_id, name, owner_id, metadata) values ('hrlv-files', current_setting('t.p40') || '/dddddddd-0000-0000-0000-000000000004.pdf', '5c100000-0000-0000-0000-000000000004', '{"size": 10, "mimetype": "application/pdf"}'::jsonb) $$, 'HR uploads to the old request');
+select is(pg_temp.reg(current_setting('t.p40'), 'dddddddd-0000-0000-0000-000000000004', 'HR แนบให้.pdf'), 'no error', 'and registers it');
+select is(pg_temp.total_notif(current_setting('t.p40')), current_setting('t.n40')::int, 'no notification for an HR attachment');
+-- rejected / cancelled แนบไม่ได้ แม้เป็น HR
+select is(pg_temp.reg(current_setting('t.r11'), 'dddddddd-0000-0000-0000-000000000005'), '42501 แนบไฟล์ให้ใบลานี้ไม่ได้ (ผู้ลาแนบได้ขณะรออนุมัติ และหลังอนุมัติครบจนถึง 30 วันหลังวันสุดท้ายที่ลา · ฝ่าย HR แนบได้จนกว่าใบจะจบ · ใบที่ไม่อนุมัติหรือยกเลิกแล้วแนบไม่ได้)', 'HR cannot attach to a rejected request');
+select is(pg_temp.reg(current_setting('t.r14'), 'dddddddd-0000-0000-0000-000000000006'), '42501 แนบไฟล์ให้ใบลานี้ไม่ได้ (ผู้ลาแนบได้ขณะรออนุมัติ และหลังอนุมัติครบจนถึง 30 วันหลังวันสุดท้ายที่ลา · ฝ่าย HR แนบได้จนกว่าใบจะจบ · ใบที่ไม่อนุมัติหรือยกเลิกแล้วแนบไม่ได้)', 'nor to a cancelled one');
+select pg_temp.act(1);
+select is(pg_temp.reg(current_setting('t.r14'), 'dddddddd-0000-0000-0000-000000000007'), '42501 แนบไฟล์ให้ใบลานี้ไม่ได้ (ผู้ลาแนบได้ขณะรออนุมัติ และหลังอนุมัติครบจนถึง 30 วันหลังวันสุดท้ายที่ลา · ฝ่าย HR แนบได้จนกว่าใบจะจบ · ใบที่ไม่อนุมัติหรือยกเลิกแล้วแนบไม่ได้)', 'and neither can the requester');
+
+-- 23.4 HR ขอหลักฐาน
+select pg_temp.act(13);
+select is(pg_temp.re(current_setting('t.p20'), pg_temp.today() + 7), '42501 เฉพาะฝ่าย HR เท่านั้นที่ขอหลักฐานได้', 'the requester cannot ask for evidence (not HR)');
+select pg_temp.act(3);
+select is(pg_temp.re(current_setting('t.p20'), pg_temp.today() + 7), '23514 ไม่พบใบลานี้', 'a colleague who cannot see the request gets "not found"');
+select pg_temp.act(4);
+select is(pg_temp.re(current_setting('t.p20'), null), '23514 กรุณาระบุวันกำหนดส่งหลักฐาน', 'a due date is required');
+select is(pg_temp.re(current_setting('t.p20'), pg_temp.today() - 1), '23514 วันกำหนดส่งหลักฐานย้อนหลังไม่ได้', 'not in the past');
+select is(pg_temp.re(current_setting('t.p20'), pg_temp.today() + 400), '23514 วันกำหนดส่งหลักฐานต้องไม่เกิน 1 ปีนับจากวันนี้', 'nor more than a year ahead');
+select is(pg_temp.re(current_setting('t.p20'), pg_temp.today() + 7, repeat('ก', 501)), '23514 หมายเหตุต้องไม่เกิน 500 ตัวอักษร', 'the note is at most 500 characters');
+select is(pg_temp.re(current_setting('t.r11'), pg_temp.today() + 7), '23514 ใบลานี้ไม่อนุมัติไปแล้ว', 'a rejected request cannot be asked for evidence');
+select is(pg_temp.re(current_setting('t.r14'), pg_temp.today() + 7), '23514 ใบลานี้ถูกยกเลิกแล้ว', 'nor a cancelled one');
+select pg_temp.act(4);
+select set_config('t.h2', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.xw(35), pg_temp.xw(35))::text, true);
+select is(pg_temp.re(current_setting('t.h2'), pg_temp.today() + 7), '42501 ขอหลักฐานจากใบลาของตัวเองไม่ได้ ให้ HR คนอื่นเป็นผู้ขอ', 'HR cannot ask evidence from their own leave');
+select is(pg_temp.evs_status(current_setting('t.p20')), 'none', 'before any request the status is none (the two files already attached do not count as an answer)');
+
+select lives_ok($$ select public.app_hrlv_request_evidence(current_setting('t.p20')::uuid, pg_temp.today() + 7, 'ขอใบรับรองแพทย์ฉบับจริง') $$, 'HR asks for evidence on an approved request (due in 7 days)');
+select is(pg_temp.st(current_setting('t.p20')), 'approved', 'the request stays approved (asking never stops the approval chain)');
+select is(pg_temp.evs_status(current_setting('t.p20')), 'requested', 'the status is requested (files attached before the request do not count)');
+select is((select e.detail ->> 'due_date' || '/' || e.reason from jsonb_to_recordset(public.app_hrlv_get_detail(current_setting('t.p20')::uuid)->'events') as e(action text, detail jsonb, reason text) where e.action = 'evidence_requested'), (pg_temp.today() + 7)::text || '/ขอใบรับรองแพทย์ฉบับจริง', 'the event keeps the due date and the note');
+select is(public.app_hrlv_get_detail(current_setting('t.p20')::uuid)->'evidence'->>'status', 'requested', 'the detail carries the evidence status');
+select is((public.app_hrlv_get_detail(current_setting('t.p20')::uuid)->'evidence'->>'due_date')::date, pg_temp.today() + 7, 'the due date');
+select is(public.app_hrlv_get_detail(current_setting('t.p20')::uuid)->'evidence'->>'requested_by_name', 'ทดสอบ LV-HR1', 'who asked');
+select is(pg_temp.who(current_setting('t.p20'), '% ฝ่าย HR ขอหลักฐานเพิ่มเติม'), 'LV-OTHER', 'the requester is notified');
+select is(pg_temp.body(current_setting('t.p20'), '% ฝ่าย HR ขอหลักฐานเพิ่มเติม') like 'ส่งภายใน %ขอใบรับรองแพทย์ฉบับจริง · โดย ทดสอบ LV-HR1', true, 'with the due date, the note and who asked');
+select pg_temp.act(13);
+select is((select evidence_status || '/' || evidence_due_date::text from public.app_hrlv_list_mine() where id = current_setting('t.p20')::uuid), 'requested/' || (pg_temp.today() + 7)::text, 'the requester''s own list shows the badge data');
+select is(pg_temp.acts(current_setting('t.p20')), '["attach"]'::jsonb, 'and the requester is offered attach only');
+select throws_ok($$ select * from public.app_hrlv_list_evidence() $$, '42501', 'เฉพาะฝ่าย HR เท่านั้นที่ดูรายการหลักฐานที่ขอได้', 'only HR sees the evidence list');
+select pg_temp.act(5);
+select is((select count(*)::int from public.app_hrlv_list_evidence() where doc_no = pg_temp.doc(current_setting('t.p20'))), 1, 'HR''s open evidence list contains the request');
+-- ขอกับใบที่ยังรออนุมัติ: ได้ ไม่หยุดสาย
+select pg_temp.act(4);
+select lives_ok($$ select public.app_hrlv_request_evidence(current_setting('t.ad2')::uuid, pg_temp.today() + 3, null) $$, 'HR can also ask on a request that is still waiting for approval (note is optional)');
+select is(pg_temp.st(current_setting('t.ad2')), 'pending_hr', 'which keeps waiting at its step');
+-- ผู้ลาแนบหลังถูกขอ = received
+select pg_temp.act(13);
+select lives_ok($$ insert into storage.objects (bucket_id, name, owner_id, metadata) values ('hrlv-files', current_setting('t.p20') || '/dddddddd-0000-0000-0000-000000000008.pdf', '5c100000-0000-0000-0000-000000000013', '{"size": 10, "mimetype": "application/pdf"}'::jsonb) $$, 'the requester uploads the asked evidence');
+select is(pg_temp.reg(current_setting('t.p20'), 'dddddddd-0000-0000-0000-000000000008', 'ใบรับรองแพทย์ฉบับจริง.pdf'), 'no error', 'and registers it');
+select is(pg_temp.evs_status(current_setting('t.p20')), 'received', 'the status becomes received');
+select is((select evidence_status from public.app_hrlv_list_mine() where id = current_setting('t.p20')::uuid), 'received', 'also in the list');
+select pg_temp.act(5);
+select is((select count(*)::int from public.app_hrlv_list_evidence() where doc_no = pg_temp.doc(current_setting('t.p20'))), 0, 'it leaves the open list');
+select is((select evidence_status from public.app_hrlv_list_evidence(false) where doc_no = pg_temp.doc(current_setting('t.p20'))), 'received', 'but the full list still shows it as received');
+
+select is(pg_temp.who(current_setting('t.p20'), '% ผู้ลาแนบหลักฐานเพิ่ม'), 'LV-HR1,LV-HR2', 'HR is not told a third time (the same person attached within ten minutes)');
+
+-- ขอซ้ำ: ค่าล่าสุดชนะ
+select pg_temp.act(5);
+select lives_ok($$ select public.app_hrlv_request_evidence(current_setting('t.p20')::uuid, pg_temp.today() + 3, 'ขอเพิ่มหน้าที่ขาด') $$, 'another HR asks again');
+select is(pg_temp.evs_status(current_setting('t.p20')), 'requested', 'the status goes back to requested (the newest request wins)');
+select is((public.app_hrlv_get_detail(current_setting('t.p20')::uuid)->'evidence'->>'due_date')::date, pg_temp.today() + 3, 'with the new due date');
+select is(pg_temp.ev_n(current_setting('t.p20'), 'evidence_requested'), 2, 'both requests stay in the history');
+select is((select evidence_status from public.app_hrlv_list_evidence() where doc_no = pg_temp.doc(current_setting('t.p20'))), 'requested', 'and it is back in the open list');
+-- เลยกำหนด (จำลองคำขอที่กำหนดส่งเมื่อวาน ด้วยการเพิ่ม event โดยตรง — เพิ่มได้อย่างเดียว ไม่แก้ของเดิม)
+reset role;
+insert into public.hrlv_events (is_test, request_id, actor_id, action, detail)
+values (false, current_setting('t.ad1')::uuid, pg_temp.eid('LV-HR1'), 'evidence_requested', jsonb_build_object('due_date', pg_temp.today() - 1));
+set local role authenticated;
+select pg_temp.act(4);
+select is(pg_temp.evs_status(current_setting('t.ad1')), 'overdue', 'a request whose due date has passed is overdue');
+select is((select string_agg(x.evidence_status, ',' order by (x.evidence_status = 'overdue') desc, x.evidence_due_date) from public.app_hrlv_list_evidence() x
+           where x.doc_no in (pg_temp.doc(current_setting('t.ad1')), pg_temp.doc(current_setting('t.p20')))), 'overdue,requested', 'overdue requests sort first in HR''s open list');
+select is((select x.doc_no from public.app_hrlv_list_evidence() x limit 1), pg_temp.doc(current_setting('t.ad1')), 'the overdue one is the first row');
+select is(public.app_hrlv_get_detail(current_setting('t.ad1')::uuid)->'evidence'->>'status', 'overdue', 'the detail says overdue too');
+select is((select count(*)::int from public.app_hrlv_list_evidence() x where x.evidence_status = 'received'), 0, 'received ones are not in the open list');
+select is((select count(*)::int from public.app_hrlv_list_evidence(false) x where x.evidence_status = 'none'), 0, 'and nothing without a request is ever listed');
+
+-- 23.5 เปลี่ยนประเภทลาหลังอนุมัติครบ (ไม่ส่งหลักฐานตามกำหนด)
+select pg_temp.act(13);
+select is(pg_temp.rc(current_setting('t.ad1'), pg_temp.lt('unpaid')), '23514 ไม่พบใบลานี้', 'a colleague of another request cannot reclassify (not found)');
+select pg_temp.act(15);
+select is(pg_temp.rc(current_setting('t.ad1'), pg_temp.lt('unpaid')), '42501 เฉพาะฝ่าย HR เท่านั้นที่เปลี่ยนประเภทลาได้', 'the requester of an approved request cannot reclassify it');
+select pg_temp.act(5);
+select is(pg_temp.acts(current_setting('t.ad1')), '["reclassify", "request_evidence", "cancel", "attach"]'::jsonb, 'any HR who is not the requester sees reclassify on an approved request');
+select lives_ok($$ select public.app_hrlv_reclassify(current_setting('t.ad1')::uuid, pg_temp.lt('unpaid'), 'ผู้ลาไม่ส่งหลักฐานเกินกำหนด') $$, 'HR changes an approved request after the evidence is overdue');
+select is(pg_temp.st(current_setting('t.ad1')), 'approved', 'it stays approved');
+select is(pg_temp.pay(current_setting('t.ad1')), 'minus/ลาไม่ได้รับค่าจ้าง', 'and becomes minus leave');
+select is(pg_temp.who(current_setting('t.ad1'), '% ฝ่าย HR เปลี่ยนประเภทลา'), 'LV-NEW', 'the requester is told');
+select is(pg_temp.ev_n(current_setting('t.ad1'), 'hr_reclassified'), 1, 'one hr_reclassified event after approval');
+select pg_temp.act(15);
+select is((select (r->>'pay_group') from jsonb_array_elements(public.app_hrlv_ledger(null, extract(year from pg_temp.xw(31))::int)->'rows') r where r->>'doc_no' = pg_temp.doc(current_setting('t.ad1'))), 'minus', 'the ledger lists it in the minus register');
+-- เปลี่ยนเป็นลา+ หลังอนุมัติ ต้องเช็กสิทธิ์ (นับใบอนุมัติแล้วของประเภทนั้น ไม่นับใบนี้ซ้ำ)
+select pg_temp.act(4);
+select lives_ok($$ select public.app_hrlv_reclassify(current_setting('t.p20')::uuid, current_setting('t.x_quota')::bigint, 'ให้ใช้สิทธิ์ลาที่เหลือ') $$, 'an approved one-day leave fits the free one-day quota');
+select is(pg_temp.pay(current_setting('t.p20')), 'plus/ลาทดสอบโควตา', 'and becomes plus leave of that type');
+select ok(extract(year from pg_temp.wd(15)) <> extract(year from pg_temp.wd(45))
+          or pg_temp.rc(current_setting('t.p40'), current_setting('t.x_quota')::bigint) like '23514 สิทธิ์ลาทดสอบโควตาปี % ไม่พอ: สิทธิ์ทั้งปี 1 วัน ใช้ไป 1 วัน รออนุมัติ 0 วัน ใบนี้ 1 วัน คงเหลือ 0 วัน%',
+          'a second approved day of the same type in the same year is over the quota (the approved one counts as used)');
+select is(pg_temp.rc(current_setting('t.p20'), pg_temp.lt('unpaid'), 'กลับเป็นลา−'), 'no error', 'changing the approved request to minus leave is always allowed');
+select is(pg_temp.ev_n(current_setting('t.p20'), 'hr_reclassified'), 2, 'each change is its own event');
+select is(pg_temp.who(current_setting('t.p20'), '% ฝ่าย HR เปลี่ยนประเภทลา'), 'LV-OTHER,LV-OTHER', 'and the requester is told each time');
+-- HR เปลี่ยนใบของตัวเองหลังอนุมัติไม่ได้ HR คนอื่นได้
+select pg_temp.act(5);
+select set_config('t.h3', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.xw(36), pg_temp.xw(36))::text, true);
+select pg_temp.act(4);
+select public.app_hrlv_approve(current_setting('t.h3')::uuid);
+select pg_temp.act(6);
+select public.app_hrlv_approve(current_setting('t.h3')::uuid);
+select is(pg_temp.st(current_setting('t.h3')), 'approved', 'HR2''s own leave is approved');
+select pg_temp.act(5);
+select is(pg_temp.rc(current_setting('t.h3'), pg_temp.lt('unpaid')), '42501 เปลี่ยนประเภทลาของใบตัวเองไม่ได้ ให้ HR คนอื่นเป็นผู้พิจารณา', 'the HR requester cannot reclassify their own approved leave');
+select is(pg_temp.re(current_setting('t.h3'), pg_temp.today() + 7), '42501 ขอหลักฐานจากใบลาของตัวเองไม่ได้ ให้ HR คนอื่นเป็นผู้ขอ', 'nor ask evidence from it');
+select is(pg_temp.acts(current_setting('t.h3')), '["attach"]'::jsonb, 'their own approved leave offers only attach (still inside 30 days)');
+select pg_temp.act(4);
+select is(pg_temp.rc(current_setting('t.h3'), pg_temp.lt('unpaid')), 'no error', 'another HR can');
+-- โครงสร้างของคอลัมน์ evidence ในแถวรายการ + ฟังก์ชันใหม่ปิดจากผู้ใช้
+reset role;
+select is((select string_agg(a.attname, ',' order by a.attnum) from pg_attribute a where a.attrelid = 'public.hrlv_request_row'::regtype::text::regclass::oid and a.attnum > 24 and not a.attisdropped), 'evidence_status,evidence_due_date', 'the list row type ends with the two evidence columns');
+select ok(not has_function_privilege('anon', 'private.hrlv_evidence(uuid)', 'execute') and not has_function_privilege('authenticated', 'private.hrlv_evidence(uuid)', 'execute'), 'the evidence helper is closed to users');
+select ok(has_function_privilege('authenticated', 'public.app_hrlv_request_evidence(uuid, date, text)', 'execute') and not has_function_privilege('anon', 'public.app_hrlv_request_evidence(uuid, date, text)', 'execute')
+          and has_function_privilege('authenticated', 'public.app_hrlv_list_evidence(boolean)', 'execute') and not has_function_privilege('anon', 'public.app_hrlv_list_evidence(boolean)', 'execute'), 'the new RPCs are open to authenticated only');
+select throws_ok($$ insert into public.hrlv_events (is_test, request_id, actor_id, action) values (false, current_setting('t.p20')::uuid, pg_temp.eid('LV-HR1'), 'evidence_requested') $$, '23514', null, 'an evidence request without a due date is refused by the table');
+select throws_ok($$ insert into public.hrlv_events (is_test, request_id, actor_id, action, detail) values (false, current_setting('t.p20')::uuid, pg_temp.eid('LV-HR1'), 'attachment_added', '{"file_name": "x"}') $$, '23514', null, 'and an attachment event without the attachment id');
 
 select * from finish();
 rollback;
