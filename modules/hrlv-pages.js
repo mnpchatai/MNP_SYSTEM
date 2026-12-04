@@ -206,6 +206,12 @@
       ${balanceCard(balance, { title: "สิทธิ์วันลาและยอดที่ใช้ไป" })}`;
   }
 
+  // ทะเบียนรายปีของตัวเอง (พิมพ์ใบลาหยุดงาน/ใบบันทึกหยุดงานของตัวเองได้ · ฐานข้อมูลให้ดูเฉพาะของตัวเอง) · year = ปี ค.ศ.
+  function ownPrintCard(year) {
+    const link = (group) => `<a class="btn secondary small" data-print-group="${group}" href="${esc(model.leaveUrl("print", { year, group }))}">พิมพ์${esc(model.LEDGER_DOCS[group].title)}</a>`;
+    return `<section class="card hrlv-own-print" aria-labelledby="hrlv-own-print-title"><h2 id="hrlv-own-print-title">ทะเบียนรายปีของฉัน (ปี ${esc(model.yearLabel(year))})</h2><p class="muted small">ตามฟอร์ม HR-FM17 เฉพาะใบที่อนุมัติครบแล้ว</p><div class="action-panel-buttons">${link("plus")}${link("minus")}</div></section>`;
+  }
+
   /* ---------- ฟอร์มยื่นใบลา ---------- */
   // types = app_hrlv_list_leave_types (เปิดใช้) · balance = app_hrlv_my_balance (ใช้บอก "คงเหลือ" ข้างประเภทลา+) ไม่มี = ไม่แสดง
   // behalf = HR บันทึกแทน: employees = ตัวเลือกพนักงาน (มีข้อมูลพนักงานแล้ว) · requester = { name, department } จาก my_role
@@ -255,16 +261,19 @@
   }
   // แผงตัวอย่างจำนวนวัน: described = model.describePreview(ผลของ app_hrlv_preview_minutes) · pending = กำลังถาม
   // offer = { typeName } เมื่อสิทธิ์ลา+ ไม่พอ: ปุ่ม "เปลี่ยนเป็น <ลา−>" (ผู้ลากดเอง ไม่เปลี่ยนให้อัตโนมัติ)
+  // กล่องเสนอเปลี่ยนเป็นลา− (ใช้ทั้งในแผงตัวอย่างและหลังฐานข้อมูลปฏิเสธเพราะสิทธิ์ไม่พอ) · ปุ่มนี้ผู้ลากดเอง ไม่เปลี่ยนให้อัตโนมัติ
+  const offerButton = (offer) => (offer ? `<button type="button" class="btn secondary small" id="hrlv-switch-minus" data-minus="${esc(offer.id)}">เปลี่ยนเป็น ${esc(offer.name)} (ลา− หักเงิน)</button>` : "");
+  const offerBox = (offer, text) => `<div class="form-message warning" role="status">${esc(text)}${offer ? `<div class="hrlv-offer">${offerButton(offer)}</div>` : ""}</div>`;
   function previewPanel(described, { pending = false, offer = null, backdate = "" } = {}) {
     if (pending) return '<p class="muted small">กำลังคำนวณจำนวนวัน…</p>';
     if (!described) return "";
-    const offerButton = offer ? `<button type="button" class="btn secondary small" id="hrlv-switch-minus" data-minus="${esc(offer.id)}">เปลี่ยนเป็น ${esc(offer.name)} (ลา− หักเงิน)</button>` : "";
+    const offerHtml = offerButton(offer);
     if (!described.ok) {
-      return `<div class="form-message error" role="alert">${esc(described.error)}${offerButton ? `<div class="hrlv-offer">${offerButton}</div>` : ""}</div>`;
+      return `<div class="form-message error" role="alert">${esc(described.error)}${offerHtml ? `<div class="hrlv-offer">${offerHtml}</div>` : ""}</div>`;
     }
     const lines = [`<p class="hrlv-preview-main"><strong>${esc(described.duration)}</strong> · ${esc(described.groupLabel)}</p>`];
     if (described.payGroup === "plus" && described.limited) lines.push(`<p class="muted small">คงเหลือก่อนยื่น ${esc(described.remaining)} · หลังใบนี้คงเหลือ ${esc(described.remainingAfter)}</p>`);
-    if (described.overQuota) lines.push(`<div class="form-message warning" role="status">สิทธิ์ ${esc(described.typeName)} ไม่พอสำหรับใบนี้ ฐานข้อมูลจะไม่รับใบนี้ ถ้าต้องการลา สามารถเปลี่ยนเป็นลาไม่ได้รับค่าจ้างได้${offerButton ? `<div class="hrlv-offer">${offerButton}</div>` : ""}</div>`);
+    if (described.overQuota) lines.push(`<div class="form-message warning" role="status">สิทธิ์ ${esc(described.typeName)} ไม่พอสำหรับใบนี้ ฐานข้อมูลจะไม่รับใบนี้ ถ้าต้องการลา สามารถเปลี่ยนเป็นลาไม่ได้รับค่าจ้างได้${offerHtml ? `<div class="hrlv-offer">${offerHtml}</div>` : ""}</div>`);
     if (described.attachHintDays) lines.push(`<p class="muted small hrlv-hint">${esc(model.attachHintText(described.attachHintDays))}</p>`);
     if (backdate) lines.push(`<p class="muted small">${esc(backdate)}</p>`);
     return lines.join("");
@@ -625,8 +634,8 @@
   const purgeRow = () => '<div class="itwo-purge"><button type="button" class="btn danger small" id="hrlv-purge">ล้างข้อมูลใบลาทดสอบ</button></div>';
 
   const api = {
-    head, newButton, tabs, subNav, page, errorCard, sandboxNote, payTag, statusBadge, evidenceBadge, balanceCard, mineList, approvalsList, hrFilters, hrAllList, evidenceList, behalfButton, ledgerPart,
-    leaveForm, previewPanel, confirmText, detailHead, detailPage, actionsCard, approvalsCard, evidenceCard, filesCard, historyCard, reclassifyFormCard, evidenceFormCard, attachFormCard,
+    head, newButton, tabs, subNav, page, errorCard, sandboxNote, payTag, statusBadge, evidenceBadge, balanceCard, ownPrintCard, mineList, approvalsList, hrFilters, hrAllList, evidenceList, behalfButton, ledgerPart,
+    leaveForm, previewPanel, offerBox, confirmText, detailHead, detailPage, actionsCard, approvalsCard, evidenceCard, filesCard, historyCard, reclassifyFormCard, evidenceFormCard, attachFormCard,
     profilesPart, typesPart, rulesPart, overridesPart, staffPart, formPart, purgeRow,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
