@@ -16,7 +16,8 @@
 --   2) ขั้น HR    = แถวใน hrlv_staff · ผู้ลาเป็น HR เอง -> ต้องเป็น HR คนอื่น ถ้าไม่มี HR คนอื่นเลย -> ข้ามขั้น (hr_skipped)
 --   3) ขั้นสุดท้าย = รายเดือน: ผู้จัดการทั่วไป (coalesce(acting_role_id, role_id) = general_manager ตามแบบ #492 admin ตั้งคนทำแทนได้ในหน้า Admin)
 --                   รายวัน: factory_manager "เท่านั้น" (ผู้ช่วยผู้จัดการโรงงานไม่ได้) · ไม่เหลือ (ผู้ลาเป็นผู้จัดการโรงงานเอง/ไม่มีผู้ถือบทบาท) -> ผู้จัดการทั่วไปอนุมัติแทน
---                   ทุกขั้น "ลบผู้ลา" · ไม่เหลือผู้อนุมัติเลย (เช่นผู้จัดการทั่วไปคนเดียวลาเอง) -> จบที่ขั้น HR (final_skipped) · ยื่นไม่ได้เฉพาะเมื่อไม่มี HR
+--                   ทุกขั้น "ลบผู้ลา" · ข้ามขั้นสุดท้ายจบที่ HR (final_skipped) "เฉพาะ" เมื่อผู้ลาเองเป็นผู้จัดการทั่วไปคนเดียว · บทบาทว่างด้วยเหตุอื่น = ห้ามอนุมัติอัตโนมัติ
+--                   ใบค้าง pending_final + แจ้ง HR ("ค้างขั้นสุดท้าย ไม่มีผู้อนุมัติ") จนมีผู้ถือบทบาทกลับมา (คำนวณใหม่ทุกครั้ง) หรือ HR ยกเลิก · ยื่นไม่ได้เฉพาะเมื่อไม่มี HR
 --   - ผู้ลาอนุมัติ/ไม่อนุมัติใบของตัวเองไม่ได้ทุกกรณี · ไม่อนุมัติขั้นใด = rejected จบ (เหตุผลบังคับ) · ผู้ลายกเลิกได้ก่อนอนุมัติครบ (เหตุผลบังคับ)
 --   - HR ยกเลิกใบของคนอื่นได้ทั้งที่อนุมัติครบแล้วและที่ยังรออนุมัติทุกขั้น (เหตุผลบังคับ แจ้งผู้ลา · ทางออกเมื่อใบค้างเพราะผู้อนุมัติหายระหว่างทาง) · HR ยกเลิกใบของตัวเองที่อนุมัติครบแล้วไม่ได้
 --   - HR เปลี่ยนประเภทลา (app_hrlv_reclassify · ที่ขั้น HR หรือหลังอนุมัติครบ · ลา+ <-> ลา− · เหตุผลบังคับ · เช็กสิทธิ์วันลาเมื่อเปลี่ยนเป็นลา+ · บันทึก event hr_reclassified · ไม่เดินขั้น · แจ้งผู้ลา)
@@ -974,11 +975,12 @@ begin
       reason := 'ผู้ลาเป็น HR และไม่มี HR คนอื่น ข้ามขั้น HR';
     end if;
   elsif p_step = 'final' then
-    if private.hrlv_final_role(p_req.employee_id, p_req.employment_type, p_req.is_test) is null then
+    -- ข้ามขั้นสุดท้ายได้ "เฉพาะ" เมื่อไม่มีผู้อนุมัติอื่นเลยเพราะผู้ลาเองเป็นผู้ถือบทบาทผู้จัดการทั่วไปคนเดียว (จบที่ HR)
+    --   ไม่มีผู้อนุมัติเลยด้วยเหตุอื่น (บทบาทว่าง) = ห้ามอนุมัติอัตโนมัติ: ใบค้าง pending_final จนมีผู้ถือบทบาทกลับมา (คำนวณใหม่ทุกครั้ง) หรือ HR ยกเลิก · trigger แจ้งเตือน HR
+    if private.hrlv_final_role(p_req.employee_id, p_req.employment_type, p_req.is_test) is null
+       and p_req.employee_id in (select h from private.hrlv_role_holder_ids('general_manager', p_req.is_test) h) then
       state := 'skip';
-      reason := case when p_req.employee_id in (select h from private.hrlv_role_holder_ids('general_manager', p_req.is_test) h)
-                     then 'ผู้ลาเป็นผู้จัดการทั่วไปเอง จบที่ขั้น HR'
-                     else 'ไม่มีผู้อนุมัติขั้นสุดท้ายที่ใช้งานอยู่ (นอกจากผู้ลาเอง) จบที่ขั้น HR' end;
+      reason := 'ผู้ลาเป็นผู้จัดการทั่วไปเอง จบที่ขั้น HR';
     end if;
   end if;
 end;
@@ -3558,6 +3560,15 @@ begin
           v_role := private.hrlv_final_role(v_req.employee_id, v_req.employment_type, false);
           if v_role is not null then
             perform private.office_notify_role(v_role, v_title || ' รอคุณอนุมัติ', v_summary, v_url, array[v_req.employee_id, new.actor_id]);
+          else
+            -- ขั้นสุดท้ายไม่มีผู้อนุมัติที่ใช้งานอยู่ (บทบาทว่าง): ใบค้าง แจ้ง HR (ไม่รวมผู้ลา) ให้ตามผู้อนุมัติหรือยกเลิก
+            for v_id in
+              select h.id from private.hrlv_hr_ids(false) h(id) where h.id <> v_req.employee_id order by h.id
+            loop
+              perform private.office_notify(v_id, v_title || ' ค้างขั้นสุดท้าย ไม่มีผู้อนุมัติ',
+                concat_ws(' · ', v_summary, 'ไม่มีผู้จัดการ' || case when v_req.employment_type = 'monthly' then 'ทั่วไป' else 'โรงงานหรือผู้จัดการทั่วไป' end || 'ที่ใช้งานอยู่ — ติดตามหรือยกเลิกใบ'),
+                v_url);
+            end loop;
           end if;
         end if;
       end if;

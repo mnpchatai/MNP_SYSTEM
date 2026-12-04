@@ -12,7 +12,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(695);
+select plan(704);
 
 create function pg_temp.sub(n integer) returns text language sql as $$
   select format('{"sub":"5c100000-0000-0000-0000-%s","role":"authenticated"}', lpad(n::text, 12, '0')) $$;
@@ -1476,9 +1476,43 @@ select pg_temp.act(2);
 select public.app_hrlv_approve(current_setting('t.f3')::uuid);
 select pg_temp.act(4);
 select public.app_hrlv_approve(current_setting('t.f3')::uuid);
-select is(pg_temp.evs(current_setting('t.f3')), 'created,dept_approved,hr_approved,final_skipped', 'with no factory manager and no general manager the leave ends at HR');
-select is((select e.reason from jsonb_to_recordset(public.app_hrlv_get_detail(current_setting('t.f3')::uuid)->'events') as e(action text, reason text) where e.action = 'final_skipped'), 'ไม่มีผู้อนุมัติขั้นสุดท้ายที่ใช้งานอยู่ (นอกจากผู้ลาเอง) จบที่ขั้น HR', 'with a reason that says no final approver is working');
-select is(pg_temp.st(current_setting('t.f3')), 'approved', 'and is approved');
+select is(pg_temp.evs(current_setting('t.f3')), 'created,dept_approved,hr_approved', 'with no factory manager and no general manager the leave is NOT approved automatically (no final_skipped event)');
+select is(pg_temp.st(current_setting('t.f3')), 'pending_final', 'it stays at the final step');
+select is(pg_temp.who(current_setting('t.f3'), '% ค้างขั้นสุดท้าย ไม่มีผู้อนุมัติ'), 'LV-HR1,LV-HR2', 'both HR are told that the leave is stuck without an approver (not the requester)');
+select is(pg_temp.who(current_setting('t.f3'), '% รอคุณอนุมัติ'), 'LV-ACTD,LV-MGR', 'and nobody was asked to approve at the final step (only the earlier department notification exists)');
+select pg_temp.act(4);
+reset role;
+-- ผู้ถือบทบาทกลับมา: ใบที่ค้างกดได้ (คำนวณใหม่ทุกครั้ง)
+reset role;
+update public.employees set is_active = true where employee_no = 'LV-GM';
+set local role authenticated;
+select pg_temp.act(6);
+select is(pg_temp.acts(current_setting('t.f3')), '["approve", "reject"]'::jsonb, 'when the general manager is back the stuck leave can be decided');
+select lives_ok($$ select public.app_hrlv_approve(current_setting('t.f3')::uuid) $$, 'and is approved by the general manager');
+select is(pg_temp.st(current_setting('t.f3')), 'approved', 'a real final signature closes it');
+-- ผู้จัดการโรงงานคนเดียวลา (GM/ACT ไม่ทำงาน) -> ค้าง (ไม่จบ HR) · GM กลับมาแล้วกดได้ · HR ยกเลิกได้
+reset role;
+update public.employees set is_active = true where employee_no = 'LV-FM';
+update public.employees set is_active = false where employee_no in ('LV-GM', 'LV-ACT');
+set local role authenticated;
+select pg_temp.act(7);
+select set_config('t.f4', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.xw(42), pg_temp.xw(42))::text, true);
+select pg_temp.act(4);
+select public.app_hrlv_approve(current_setting('t.f4')::uuid);
+select is(pg_temp.st(current_setting('t.f4')), 'pending_final', 'the only factory manager''s own leave with no general manager waits too (not approved by itself)');
+select is(pg_temp.who(current_setting('t.f4'), '% ค้างขั้นสุดท้าย ไม่มีผู้อนุมัติ'), 'LV-HR1,LV-HR2', 'HR is told');
+select pg_temp.act(5);
+select is(pg_temp.cx(current_setting('t.f4'), 'ไม่มีผู้อนุมัติขั้นสุดท้ายชั่วคราว'), 'no error', 'HR can cancel a leave stuck without a final approver');
+select pg_temp.act(7);
+select set_config('t.f5', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.xw(45), pg_temp.xw(45))::text, true);
+select pg_temp.act(4);
+select public.app_hrlv_approve(current_setting('t.f5')::uuid);
+reset role;
+update public.employees set is_active = true where employee_no = 'LV-GM';
+set local role authenticated;
+select pg_temp.act(6);
+select is(pg_temp.acts(current_setting('t.f5')), '["approve", "reject"]'::jsonb, 'once the general manager is back the factory manager''s own leave goes to them');
+select lives_ok($$ select public.app_hrlv_approve(current_setting('t.f5')::uuid) $$, 'and is approved');
 reset role;
 update public.employees set is_active = true where employee_no in ('LV-GM', 'LV-ACT', 'LV-FM');
 set local role authenticated;
