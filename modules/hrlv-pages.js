@@ -2,7 +2,7 @@
 // การเชื่อมต่อ (เรียก RPC ผูกปุ่ม กล่องยืนยัน) อยู่ที่ modules/module-hrlv.js · ข้อมูลล้วน/กติกาอยู่ที่ modules/hrlv-model.js · ใบพิมพ์อยู่ที่ modules/hrlv-print.js
 //
 // ใช้หน้าตา/ตัวช่วยกลางของใบสั่งงาน IT (modules/itwo-pages.js: ตาราง ช่องไฟล์ ช่องบังคับ แผงอัปโหลด) ไม่คัดลอกซ้ำ · หัวโมดูล .request-module-header · แท็บ .view-tabs ·
-// ไทม์ไลน์ .timeline · .definition-grid · แถบขั้นตอน MNP_OFFICE_STEPPER · กล่องไฟล์ attachmentGalleryHtml ของ app.js (อ้างตอนวาดหน้าเท่านั้น)
+// ไทม์ไลน์ .timeline · .definition-grid · กล่องไฟล์ attachmentGalleryHtml ของ app.js (อ้างตอนวาดหน้าเท่านั้น)
 (function (root) {
   "use strict";
 
@@ -316,7 +316,7 @@
       const who = step.state === "waiting" || step.state === "none" ? "" : [step.by, step.at ? model.formatDateTime(step.at) : ""].filter(Boolean).join(" · ");
       return `<tr class="is-${esc(step.state)}"><th scope="row">${esc(step.label)}</th><td data-label="สถานะ"><span class="hrlv-state is-${esc(step.state)}">${esc(text)}</span></td><td data-label="โดย / เมื่อ">${esc(who) || "—"}${step.reason ? `<span class="register-sub">${esc(step.reason)}</span>` : ""}</td></tr>`;
     }).join("");
-    return `<section class="card hrlv-approvals" aria-labelledby="hrlv-approvals-title"><h2 id="hrlv-approvals-title">สายอนุมัติ</h2>${root.MNP_OFFICE_STEPPER?.html ? root.MNP_OFFICE_STEPPER.html(model.stepperFor(detail), esc) : ""}
+    return `<section class="card hrlv-approvals" aria-labelledby="hrlv-approvals-title"><h2 id="hrlv-approvals-title">สายอนุมัติ</h2><p class="muted small">ผู้ลา → ผู้จัดการแผนก → HR → ${esc(model.finalApproverLabel(detail.employment_type))} · ขั้นที่ไม่มีผู้อนุมัติหรือผู้ลาเป็นผู้อนุมัติเองถูกข้ามพร้อมบันทึกเหตุผล</p>
       <div class="table-wrap"><table class="hrlv-approvals-table"><thead><tr><th scope="col">ขั้น</th><th scope="col">สถานะ</th><th scope="col">โดย / เมื่อ</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
   }
   function evidenceCard(detail) {
@@ -402,6 +402,7 @@
               ${fact("ลาเป็น", esc(model.unitLabel(detail.unit)))}
               ${fact("วันที่ลา", esc(model.leavePeriodText(detail)))}
               ${fact("จำนวน", esc(detail.duration_text || model.formatDuration(detail.total_minutes)))}
+              ${fact("ยื่นเมื่อ", esc(model.formatDateTime(detail.created_at)))}
               ${fact("เหตุผล", esc(detail.reason), true)}
             </dl>
             ${detail.attach_until ? `<p class="muted small">แนบไฟล์เพิ่มได้ถึง ${esc(model.formatDate(detail.attach_until))}</p>` : ""}

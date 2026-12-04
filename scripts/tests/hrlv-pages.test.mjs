@@ -179,7 +179,8 @@ test("the detail page shows the facts, the approval lines with the final approve
   assert.match(html, /ขอใบรับรองแพทย์/);
   assert.match(html, /กำหนดส่งหลักฐาน 20\/12\/2569/);
   assert.match(html, /แนบไฟล์เพิ่มได้ถึง 07\/01\/2570/);
-  assert.match(html, /class="otrack"/, "the shared step bar is drawn");
+  assert.match(html, /ผู้ลา → ผู้จัดการแผนก → HR → ผู้จัดการทั่วไป/, "the approval line is spelled out");
+  assert.match(html, /ยื่นเมื่อ/);
   assert.match(html, /ทดสอบ/);
 });
 
