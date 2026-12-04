@@ -4817,7 +4817,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     },
     // คอลัมน์ "นอกช่วง (30 วัน)" ของรายการสูตร (20270207010000_lab_mdr_out_of_range.sql) — เขียนตาม SQL ไม่ใช้โค้ดของหน้าเว็บ
     // [{ formula, count }] ทุกสูตรของชุด เรียงตามสูตร · count = null เมื่อไม่มีครั้งใดใน 30 วันล่าสุดที่มีช่วงปกติให้เทียบ
-    // ค่า MH−ML, ts2, t90 (F2 ยางไม่พองตัว = ไม่นับ t90) · ช่วง AVG ± 2SD ต่อ สูตร × ค่า × (เวลาทดสอบ, อุณหภูมิ) จากทุกครั้ง · n ≥ 10 และ SD > 0
+    // ค่า MH−ML, ts2, t90 (F2 ยางไม่พองตัว = ไม่นับ t90) · ช่วง AVG ± 2SD ต่อ สูตร × ค่า × (เวลาทดสอบ, อุณหภูมิ) จากทุกครั้ง · n ≥ 10, ค่าไม่เท่ากันทุกค่า และ SD > 0
     app_lab_mdr_out_of_range({ p_part }) {
       if (!["F1", "F2"].includes(p_part)) fail("LAB_MDR_INVALID_PART");
       const byFormula = new Map();
@@ -4838,7 +4838,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
           const n = values.length;
           const avg = values.reduce((sum, value) => sum + value, 0) / n;
           const sd = n > 1 ? Math.sqrt(values.reduce((sum, value) => sum + (value - avg) ** 2, 0) / (n - 1)) : 0;
-          return n >= 10 && sd > 0 ? { low: Math.max(0, avg - 2 * sd), high: avg + 2 * sd } : null;
+          return n >= 10 && values.some((value) => value !== values[0]) && sd > 0 ? { low: Math.max(0, avg - 2 * sd), high: avg + 2 * sd } : null;
         };
         const recent = new Set([...new Set(rows.map((row) => row.test_date))].sort().reverse().slice(0, 30));
         let compared = false;

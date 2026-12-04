@@ -141,7 +141,7 @@ test("database without the RPC (PGRST202): falls back to the per-formula feed wi
   await app.open("module=mdr&part=F1");
   await until(settled(app));
   assert.deepEqual(app.shown(), expectedShown("F1"), "the old path gives the same counts");
-  assert.deepEqual(formulaFeeds(app).map((call) => call.args.p_formula).sort(), ["OORA1", "OORA2", "OORA4", "OORA5", "OORA6"], "formulas under 10 runs are not read");
+  assert.deepEqual(formulaFeeds(app).map((call) => call.args.p_formula).sort(), ["OORA1", "OORA2", "OORA4", "OORA5", "OORA6", "OORA7"], "formulas under 10 runs are not read");
   await app.open("module=mdr&part=F2");
   await until(settled(app));
   assert.deepEqual(app.shown(), expectedShown("F2"));
@@ -162,7 +162,7 @@ test("another error or a refused right: every waiting cell shows the failed mark
     const app = setup(router((args) => (fail ? { data: null, error } : { data: summaryOf(args.p_part), error: null })));
     await app.open("module=mdr&part=F1");
     await until(settled(app));
-    assert.deepEqual(app.shown(), { OORA1: "failed", OORA2: "failed", OORA3: "none", OORA4: "failed", OORA5: "failed", OORA6: "failed" }, error.message);
+    assert.deepEqual(app.shown(), { OORA1: "failed", OORA2: "failed", OORA3: "none", OORA4: "failed", OORA5: "failed", OORA6: "failed", OORA7: "failed" }, error.message);
     assert.equal(formulaFeeds(app).length, 0);
     fail = false;
     await app.open("module=mdr&part=F1");

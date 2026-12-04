@@ -7,10 +7,12 @@
 -- กติกาเดียวกับหน้าเว็บ (modules/lab-mdr-views.js outOfRangeRuns + modules/lab-mdr-model.js normalBand, applyDisplayRules) ทุกข้อ:
 --   ค่า = MH−ML, ts2, t90 (ค่าที่ไม่มี = ไม่นับ · F2 ไม่มี ts2 จึงไม่นับเอง)
 --   ช่วงปกติ = AVG ± 2SD (SD ของตัวอย่าง n−1) ต่อ สูตร × ค่า × เงื่อนไข (เวลาทดสอบ, อุณหภูมิ) จากทุกครั้งของสูตร ไม่ขึ้นกับช่วงวัน
---   มีช่วงเมื่อ n ≥ 10 และ SD > 0 · ขอบล่างไม่ต่ำกว่า 0 · นอกช่วง = น้อยกว่าขอบล่าง หรือมากกว่าขอบบน
+--   มีช่วงเมื่อ n ≥ 10, ค่าไม่เท่ากันทุกค่า (max > min เทียบตรงทุกหลัก) และ SD > 0 · ขอบล่างไม่ต่ำกว่า 0 · นอกช่วง = น้อยกว่าขอบล่าง หรือมากกว่าขอบบน
+--   (stddev_samp ของค่าทศนิยมที่เท่ากันหมด เช่น MH−ML 14.42 ×12 อาจไม่ใช่ 0 พอดีจากการปัดเศษ จึงต้องตรวจ max > min ก่อน)
 --   F2 ยางไม่พองตัว (ML > 0 และ MH − ML < 1% ของ ML หรือ t90 ≥ เวลาทดสอบ × 60 − 10 วินาที) = ไม่นับ t90 ทั้งในช่วงปกติและการเทียบ (ML/MH ยังนับ)
 --   30 วันล่าสุด = 30 วันที่ (test_date) ล่าสุดที่สูตรนั้นมีผล ไม่ใช่วันปฏิทิน
--- คำนวณเป็น double precision แบบหน้าเว็บ (MH−ML ลบหลังแปลงค่า) ผลอาจต่างได้เฉพาะค่าที่อยู่บนขอบช่วงพอดีในระดับทศนิยมหลักที่ 12 ขึ้นไป
+-- คำนวณเป็น double precision แบบหน้าเว็บ (MH−ML ลบหลังแปลงค่า) · AVG/SD ของ Postgres ปัดเศษต่างจากหน้าเว็บในหลักท้าย ๆ
+-- ผลจึงต่างได้เฉพาะค่าที่อยู่บนขอบช่วงพอดีในระดับทศนิยมหลักที่ 12 ขึ้นไป (ค่าเท่ากันหมดตรวจด้วย max > min จึงไม่ต่าง)
 --
 -- สิทธิ์: ตรวจเหมือน app_lab_mdr_feed (20270205010000_lab_mdr_batch_lot.sql) ตามลำดับ auth.uid(), private.can_access_lab(), ชุดทดสอบ
 -- บัญชีดูอย่างเดียว (private.lab_access_employee_nos) อ่านได้เหมือนฟีด · security definer เพราะตาราง lab_mdr_tests ไม่ให้ authenticated อ่านตรง
@@ -50,7 +52,7 @@ begin
     ),
     bands as (
       select v.formula, v.set_minutes, v.temperature_c, v.metric,
-             count(*) >= 10 and coalesce(stddev_samp(v.value), 0) > 0 as has_band,
+             count(*) >= 10 and max(v.value) > min(v.value) and coalesce(stddev_samp(v.value), 0) > 0 as has_band,
              greatest(0, avg(v.value) - 2 * coalesce(stddev_samp(v.value), 0)) as low,
              avg(v.value) + 2 * coalesce(stddev_samp(v.value), 0) as high
       from vals v

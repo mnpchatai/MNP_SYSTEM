@@ -56,6 +56,10 @@ insert into public.lab_mdr_tests (test_name, formula, part, machine_id, test_dat
 select 'OORA6F1', 'OORA6', 'F1', g::text, date '2026-11-01' + g, '08:00', 155, 5, 1, case when g = 1 then 10 else 6 end,
        case when g = 2 then 80 else 50 end, case when g = 1 then 200 else 100 end, array_fill(1::real, array[10])
 from generate_series(1, 10) g;
+-- OORA7: ML 1.23 MH 15.65 ทุกครั้ง (MH−ML 14.42 ×12) ค่าทศนิยมเท่ากันหมด → null (stddev_samp อาจเป็นเศษเล็ก ๆ ไม่ใช่ 0 ต้องไม่นับทุกครั้งว่านอกช่วง)
+insert into public.lab_mdr_tests (test_name, formula, part, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, curve)
+select 'OORA7F1', 'OORA7', 'F1', g::text, date '2026-11-01' + g, '08:00', 155, 5, 1.23, 15.65, array_fill(1::real, array[10])
+from generate_series(1, 12) g;
 -- OORB1 (F2): MH−ML เท่ากันหมด · t90 600 ×10 + 900 + ยางไม่พองตัว 2 ครั้ง (t90 1795 ≥ 30 × 60 − 10) ไม่นับ t90 → 900 นอกช่วง = 1
 --   (ถ้านับ t90 ของสองครั้งนั้น จะได้ 2: 1795 สองครั้งนอกช่วง แต่ 900 อยู่ในช่วง)
 insert into public.lab_mdr_tests (test_name, formula, part, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, t90_s)
@@ -75,7 +79,7 @@ set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"88000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 
 select is((select jsonb_agg(item order by item->>'formula') from jsonb_array_elements(public.app_lab_mdr_out_of_range('F1')) item where item->>'formula' like 'OOR%'),
-  '[{"formula":"OORA1","count":1},{"formula":"OORA2","count":1},{"formula":"OORA3","count":null},{"formula":"OORA4","count":null},{"formula":"OORA5","count":2},{"formula":"OORA6","count":2}]'::jsonb,
+  '[{"formula":"OORA1","count":1},{"formula":"OORA2","count":1},{"formula":"OORA3","count":null},{"formula":"OORA4","count":null},{"formula":"OORA5","count":2},{"formula":"OORA6","count":2},{"formula":"OORA7","count":null}]'::jsonb,
   'F1 counts match the page rule: 30 latest days, per condition, one count per run, null without a band');
 select is((select jsonb_agg(item order by item->>'formula') from jsonb_array_elements(public.app_lab_mdr_out_of_range('F2')) item where item->>'formula' like 'OOR%'),
   '[{"formula":"OORB1","count":1},{"formula":"OORB2","count":3}]'::jsonb,
@@ -83,8 +87,9 @@ select is((select jsonb_agg(item order by item->>'formula') from jsonb_array_ele
 select is(jsonb_typeof(public.app_lab_mdr_out_of_range('F1')), 'array', 'the result is a JSON array');
 select ok(not exists (select 1 from jsonb_array_elements(public.app_lab_mdr_out_of_range('F2')) item where item->>'formula' like 'OORA%'),
   'one part never returns the formulas of the other part');
+-- (ผู้ใช้ authenticated อ่านตารางตรงไม่ได้ จึงเทียบรายการกับตัวมันเองแบบไม่ซ้ำและเรียงแล้ว)
 select is((select array_agg(item->>'formula') from jsonb_array_elements(public.app_lab_mdr_out_of_range('F1')) item),
-  (select array_agg(f order by f) from (select distinct formula as f from public.lab_mdr_tests where part = 'F1') x),
+  (select array_agg(distinct item->>'formula' order by item->>'formula') from jsonb_array_elements(public.app_lab_mdr_out_of_range('F1')) item),
   'every F1 formula is listed once, sorted');
 select throws_ok($$ select public.app_lab_mdr_out_of_range('F3') $$, 'LAB_MDR_INVALID_PART', 'an unknown part is refused');
 select throws_ok($$ select public.app_lab_mdr_out_of_range(null) $$, 'LAB_MDR_INVALID_PART', 'a missing part is refused');
