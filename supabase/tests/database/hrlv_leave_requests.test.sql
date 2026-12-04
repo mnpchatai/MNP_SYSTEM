@@ -206,6 +206,194 @@ select lives_ok($$ select public.app_hrlv_set_staff('LV-HR2', true) $$, 'an admi
 select is((select count(*)::int from public.app_hrlv_list_staff() where employee_no like 'LV-%'), 2, 'HR1 and HR2 are HR again');
 select throws_ok($$ select * from public.app_hrlv_list_hr() $$, '42501', null, 'an admin who is not HR cannot read all requests');
 
+-- 7. นับเวลาลา (ตัวอย่างก่อนยื่น: ไม่ผ่านกติกา = ok=false + ข้อความไทย ไม่ raise) ----------------------
+reset role;
+-- ผลของ SQL เป็นข้อความ "sqlstate ข้อความ" หรือ no error (ทำงานตามสิทธิ์ของผู้เรียก)
+create function pg_temp.err(p_sql text) returns text language plpgsql as $$
+begin execute p_sql; return 'no error';
+exception when others then return sqlstate || ' ' || sqlerrm; end $$;
+create function pg_temp.fmt(p_year integer, p_seq integer) returns text language sql security definer as $$ select private.hrlv_format_doc_no(false, p_year, p_seq) $$;
+create function pg_temp.doc(p_id text) returns text language sql security definer as $$ select doc_no from public.hrlv_requests where id = p_id::uuid $$;
+create function pg_temp.pv(p_type bigint, p_unit text, p_s date, p_e date, p_half text default null, p_st time default null, p_et time default null) returns jsonb language sql as $$
+  select public.app_hrlv_preview_minutes(p_type, p_unit, p_s, p_e, p_half, p_st, p_et) $$;
+set local role authenticated;
+select pg_temp.act(1);
+select is((pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-09-06', date '2027-09-12')->>'total_minutes')::int, 2400, 'a full-day range Monday to Sunday counts Mon, Tue, Thu, Fri, Sat only (Wednesday is a company holiday, Sunday is a day off) = 5 days = 2400 minutes');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-09-06', date '2027-09-12')->>'duration_text', '5 วัน', 'and the duration text says 5 days');
+select is((pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-09-06', date '2027-09-06')->>'total_minutes')::int, 480, 'one day is 480 minutes');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-09-12', date '2027-09-12'), jsonb_build_object('ok', false, 'error', 'ช่วงวันที่เลือกไม่มีวันทำงานเลย (เป็นวันหยุดทั้งหมด)'), 'a Sunday-only range has no working day (ok=false, no exception)');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-09-08', date '2027-09-08')->>'ok', 'false', 'a company holiday has no working day either');
+select is((pg_temp.pv(pg_temp.lt('personal'), 'half_day', date '2027-09-06', date '2027-09-06', 'am')->>'total_minutes')::int, 240, 'a half day is 240 minutes');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'half_day', date '2027-09-06', date '2027-09-06', 'am')->>'duration_text', '4 ชม.', 'shown as 4 hours');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'half_day', date '2027-09-12', date '2027-09-12', 'pm')->>'error', 'วันที่เลือกไม่ใช่วันทำงาน (วันหยุดบริษัทหรือวันอาทิตย์)', 'a half day on Sunday is refused');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'half_day', date '2027-09-06', date '2027-09-06')->>'error', 'กรุณาเลือกลาครึ่งวันเช้าหรือบ่าย', 'a half day needs am or pm');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'half_day', date '2027-09-06', date '2027-09-07', 'am')->>'error', 'ลาครึ่งวันหรือรายชั่วโมงต้องเป็นวันเดียวกัน', 'a half day must be a single day');
+select is((pg_temp.pv(pg_temp.lt('personal'), 'hours', date '2027-09-06', date '2027-09-06', null, time '09:00', time '11:00')->>'total_minutes')::int, 120, 'hours 09:00-11:00 = 120 minutes');
+select is((pg_temp.pv(pg_temp.lt('personal'), 'hours', date '2027-09-06', date '2027-09-06', null, time '11:00', time '14:00')->>'total_minutes')::int, 120, 'hours 11:00-14:00 skip the lunch break (12:00-13:00) = 120 minutes');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'hours', date '2027-09-06', date '2027-09-06', null, time '12:00', time '13:00')->>'error', 'ช่วงเวลาที่เลือกไม่มีเวลาทำงาน (เช่น อยู่ในช่วงพักเที่ยง)', 'the lunch break alone has no working time');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'hours', date '2027-09-06', date '2027-09-06', null, time '07:00', time '09:00')->>'error', 'เวลาลาต้องอยู่ในเวลาทำงาน (08:00 - 17:00)', 'hours outside working time are refused');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'hours', date '2027-09-06', date '2027-09-06', null, time '11:00', time '10:00')->>'error', 'เวลาสิ้นสุดต้องหลังเวลาเริ่ม', 'the end must be after the start');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'hours', date '2027-09-06', date '2027-09-06')->>'error', 'กรุณาระบุเวลาเริ่มและเวลาสิ้นสุด', 'hours need both times');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-12-31', date '2028-01-02')->>'error', 'ลาข้ามปีไม่ได้ กรุณาแยกเป็น 2 ใบ (ใบสิ้นปีและใบต้นปีถัดไป)', 'a request across two calendar years is refused (file two requests)');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-09-10', date '2027-09-06')->>'error', 'วันที่สิ้นสุดต้องไม่ก่อนวันที่เริ่ม', 'the end date cannot precede the start date');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'weekly', date '2027-09-06', date '2027-09-06')->>'error', 'กรุณาเลือกหน่วยการลา (ทั้งวัน / ครึ่งวัน / รายชั่วโมง)', 'an unknown unit is refused');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-09-06', date '2027-09-06', 'am')->>'error', 'ลาทั้งวันไม่ต้องระบุครึ่งวันหรือเวลา', 'a full day does not take a half-day marker');
+select is(pg_temp.pv(null, 'full_day', date '2027-09-06', date '2027-09-06')->>'error', 'กรุณาเลือกประเภทลา', 'a leave type is required');
+select is(pg_temp.pv(current_setting('t.lt_new')::bigint, 'full_day', date '2027-09-06', date '2027-09-06')->>'error', 'ประเภทลานี้ปิดใช้งานแล้ว กรุณาเลือกประเภทลาอื่น', 'a deactivated leave type cannot be used');
+select is((pg_temp.pv(pg_temp.lt('sick'), 'full_day', date '2027-09-06', date '2027-09-09')->>'attach_hint')::boolean, true, 'sick leave of 3 or more days warns to attach a document (Wednesday is a holiday: Mon, Tue, Thu = 3 days)');
+select is((pg_temp.pv(pg_temp.lt('sick'), 'full_day', date '2027-09-06', date '2027-09-07')->>'attach_hint')::boolean, false, 'two days do not warn');
+select is((pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-09-06', date '2027-09-06')->>'limited')::boolean, false, 'a type without a quota rule is unlimited');
+select pg_temp.act(12);
+select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-09-06', date '2027-09-06')->>'error', 'ยังไม่ได้ตั้งค่าข้อมูลพนักงาน (รายวัน/รายเดือน และวันเข้างาน) กรุณาติดต่อฝ่าย HR', 'the preview also asks an employee without a profile to contact HR');
+
+-- 8. สายอนุมัติรายเดือน: ผู้ลา -> ผจก.แผนก -> HR -> ผจก.ทั่วไป -----------------------------------
+select pg_temp.act(1);
+select set_config('t.r1', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(0), pg_temp.wk(0))::text, true);
+select is(pg_temp.doc(current_setting('t.r1')), pg_temp.fmt(extract(year from pg_temp.today())::int, 1), 'the first request gets LV-YY/001 (year by Thailand time) issued by the database');
+select is(pg_temp.st(current_setting('t.r1')), 'pending_dept', 'a monthly employee of a department with a manager waits for the department manager');
+select is(pg_temp.evs(current_setting('t.r1')), 'created', 'the history starts with created');
+select is(pg_temp.who(current_setting('t.r1'), '% รอคุณอนุมัติ'), 'LV-MGR', 'only the department manager is notified (not the assistant manager, not HR)');
+select is(pg_temp.total_notif(current_setting('t.r1')), 1, 'and nobody else is notified yet');
+select is(public.app_hrlv_get_detail(current_setting('t.r1')::uuid)->'allowed_actions', '["cancel", "attach"]'::jsonb, 'the requester can cancel or attach, not approve');
+select is((select count(*)::int from public.app_hrlv_list_mine()), 1, 'list_mine shows the request');
+select throws_ok($$ select public.app_hrlv_approve(current_setting('t.r1')::uuid) $$, '42501', 'ไม่สามารถอนุมัติหรือไม่อนุมัติใบลาของตัวเองได้', 'the requester cannot approve their own request');
+select pg_temp.act(3);
+select throws_ok($$ select public.app_hrlv_approve(current_setting('t.r1')::uuid) $$, '42501', 'ใบลานี้รอผู้จัดการแผนกของผู้ลาอนุมัติ คุณไม่มีสิทธิ์พิจารณาในขั้นนี้', 'the assistant department manager cannot approve (department_manager only)');
+select is((select count(*)::int from public.app_hrlv_list_pending()), 0, 'and the assistant sees nothing waiting');
+select is(public.app_hrlv_pending_count(), 0, 'with a zero badge');
+select pg_temp.act(13);
+select throws_ok($$ select public.app_hrlv_approve(current_setting('t.r1')::uuid) $$, '42501', 'ใบลานี้รอผู้จัดการแผนกของผู้ลาอนุมัติ คุณไม่มีสิทธิ์พิจารณาในขั้นนี้', 'a colleague cannot approve');
+select pg_temp.act(4);
+select throws_ok($$ select public.app_hrlv_approve(current_setting('t.r1')::uuid) $$, '42501', 'ใบลานี้รอผู้จัดการแผนกของผู้ลาอนุมัติ คุณไม่มีสิทธิ์พิจารณาในขั้นนี้', 'HR cannot jump the department step');
+select is(public.app_hrlv_get_detail(current_setting('t.r1')::uuid)->'allowed_actions', '["attach"]'::jsonb, 'HR may only attach while the department step is open');
+select pg_temp.act(2);
+select is(public.app_hrlv_pending_count(), 1, 'the department manager sees one waiting request');
+select is((select doc_no from public.app_hrlv_list_pending() limit 1), pg_temp.doc(current_setting('t.r1')), 'and it is this one');
+select is(public.app_hrlv_get_detail(current_setting('t.r1')::uuid)->'allowed_actions', '["approve", "reject"]'::jsonb, 'with approve and reject buttons');
+select lives_ok($$ select public.app_hrlv_approve(current_setting('t.r1')::uuid) $$, 'the department manager approves');
+select is(pg_temp.st(current_setting('t.r1')), 'pending_hr', 'the request moves to HR');
+select is(pg_temp.who(current_setting('t.r1'), '% รอฝ่าย HR ตรวจสอบ'), 'LV-HR1,LV-HR2', 'both HR are notified (not the manager who pressed)');
+select throws_ok($$ select public.app_hrlv_approve(current_setting('t.r1')::uuid) $$, '42501', 'ใบลานี้รออยู่ที่ขั้น HR คุณไม่มีสิทธิ์พิจารณาในขั้นนี้', 'the manager cannot press again (replay): the step is HR now');
+select pg_temp.act(4);
+select lives_ok($$ select public.app_hrlv_approve(current_setting('t.r1')::uuid) $$, 'HR approves');
+select is(pg_temp.st(current_setting('t.r1')), 'pending_final', 'the request moves to the final approver');
+select is(pg_temp.who(current_setting('t.r1'), '% รอคุณอนุมัติ'), 'LV-ACT,LV-GM,LV-MGR', 'the final step notifies the general managers (the real one and the acting one), never the factory manager');
+select pg_temp.act(7);
+select throws_ok($$ select public.app_hrlv_approve(current_setting('t.r1')::uuid) $$, '42501', 'ใบลานี้รอผู้อนุมัติขั้นสุดท้าย คุณไม่มีสิทธิ์พิจารณาในขั้นนี้', 'the factory manager cannot approve a monthly employee');
+select pg_temp.act(8);
+select throws_ok($$ select public.app_hrlv_approve(current_setting('t.r1')::uuid) $$, '42501', 'ใบลานี้รอผู้อนุมัติขั้นสุดท้าย คุณไม่มีสิทธิ์พิจารณาในขั้นนี้', 'neither can the assistant factory manager');
+select pg_temp.act(11);
+select throws_ok($$ select public.app_hrlv_approve(current_setting('t.r1')::uuid) $$, '42501', 'ใบลานี้รอผู้อนุมัติขั้นสุดท้าย คุณไม่มีสิทธิ์พิจารณาในขั้นนี้', 'a plain admin cannot approve');
+select pg_temp.act(6);
+select lives_ok($$ select public.app_hrlv_approve(current_setting('t.r1')::uuid) $$, 'the general manager approves');
+select is(pg_temp.st(current_setting('t.r1')), 'approved', 'the request is fully approved');
+select is(pg_temp.evs(current_setting('t.r1')), 'created,dept_approved,hr_approved,final_approved', 'the history lists every signature in order');
+select is(pg_temp.who(current_setting('t.r1'), '% อนุมัติครบแล้ว'), 'LV-STAFF', 'the requester is told it is approved');
+select is(public.app_hrlv_get_detail(current_setting('t.r1')::uuid)->'approvals'->'final'->>'employee_no', 'LV-GM', 'the final signature is the general manager');
+select is(public.app_hrlv_get_detail(current_setting('t.r1')::uuid)->'approvals'->'dept'->>'state', 'approved', 'the department signature is marked approved (not skipped)');
+select throws_ok($$ select public.app_hrlv_approve(current_setting('t.r1')::uuid) $$, '23514', 'ใบลานี้อนุมัติครบแล้ว', 'approving a finished request is refused');
+
+-- 8b. ผู้อนุมัติที่ทำหน้าที่แทน (acting general manager) ใช้ได้เหมือนผู้จัดการทั่วไป -----------------------
+select pg_temp.act(1);
+select set_config('t.r2', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(1), pg_temp.wk(1))::text, true);
+select pg_temp.act(2);
+select public.app_hrlv_approve(current_setting('t.r2')::uuid);
+select pg_temp.act(5);
+select public.app_hrlv_approve(current_setting('t.r2')::uuid);
+select pg_temp.act(14);
+select is(public.app_hrlv_get_detail(current_setting('t.r2')::uuid)->'allowed_actions', '["approve", "reject"]'::jsonb, 'an admin acting as general manager can decide at the final step');
+select lives_ok($$ select public.app_hrlv_approve(current_setting('t.r2')::uuid) $$, 'and approves (second HR also worked at the HR step)');
+select is(pg_temp.evs(current_setting('t.r2')), 'created,dept_approved,hr_approved,final_approved', 'the full history is written');
+
+-- 9. สายอนุมัติรายวัน: ขั้นสุดท้ายเป็นผู้จัดการโรงงานเท่านั้น -----------------------------------------
+select pg_temp.act(9);
+select set_config('t.r3', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(0), pg_temp.wk(0))::text, true);
+select pg_temp.act(2);
+select public.app_hrlv_approve(current_setting('t.r3')::uuid);
+select pg_temp.act(4);
+select public.app_hrlv_approve(current_setting('t.r3')::uuid);
+select is(pg_temp.st(current_setting('t.r3')), 'pending_final', 'a daily employee waits for the final approver after HR');
+select is(pg_temp.who(current_setting('t.r3'), '% รอคุณอนุมัติ'), 'LV-FM,LV-MGR', 'the factory manager is notified (not the general manager)');
+select pg_temp.act(6);
+select throws_ok($$ select public.app_hrlv_approve(current_setting('t.r3')::uuid) $$, '42501', 'ใบลานี้รอผู้อนุมัติขั้นสุดท้าย คุณไม่มีสิทธิ์พิจารณาในขั้นนี้', 'the general manager cannot approve a daily employee');
+select pg_temp.act(8);
+select throws_ok($$ select public.app_hrlv_approve(current_setting('t.r3')::uuid) $$, '42501', 'ใบลานี้รอผู้อนุมัติขั้นสุดท้าย คุณไม่มีสิทธิ์พิจารณาในขั้นนี้', 'the assistant factory manager cannot approve either (factory_manager only)');
+select pg_temp.act(7);
+select lives_ok($$ select public.app_hrlv_approve(current_setting('t.r3')::uuid) $$, 'the factory manager approves');
+select is(pg_temp.st(current_setting('t.r3')), 'approved', 'the daily request is approved');
+select pg_temp.act(6);
+select throws_ok($$ select public.app_hrlv_get_detail(current_setting('t.r3')::uuid) $$, '42501', 'ไม่พบใบลานี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'the general manager does not see a daily employee''s request');
+select pg_temp.act(7);
+select is(public.app_hrlv_get_detail(current_setting('t.r3')::uuid)->>'status', 'approved', 'but the factory manager does');
+select throws_ok($$ select public.app_hrlv_get_detail(current_setting('t.r1')::uuid) $$, '42501', 'ไม่พบใบลานี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'and does not see a monthly employee''s request');
+
+-- 10. ข้ามขั้น (บันทึก event ในชื่อผู้ลาพร้อมเหตุผล) ----------------------------------------------------
+-- ผู้ลาเป็นผู้จัดการแผนกเอง
+select pg_temp.act(2);
+select set_config('t.r4', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(0), pg_temp.wk(0))::text, true);
+select is(pg_temp.evs(current_setting('t.r4')), 'created,dept_skipped', 'a department manager filing their own leave skips the department step');
+select is(pg_temp.st(current_setting('t.r4')), 'pending_hr', 'and goes to HR');
+select is(public.app_hrlv_get_detail(current_setting('t.r4')::uuid)->'approvals'->'dept'->>'state' || '/' || (public.app_hrlv_get_detail(current_setting('t.r4')::uuid)->'approvals'->'dept'->>'employee_no') || '/' || (public.app_hrlv_get_detail(current_setting('t.r4')::uuid)->'approvals'->'dept'->>'reason'), 'skipped/LV-MGR/ผู้ลาเป็นผู้จัดการแผนกเอง ข้ามขั้นผู้จัดการแผนก', 'the skipped step is signed in the requester''s name with the reason');
+select is(pg_temp.who(current_setting('t.r4'), '% รอฝ่าย HR ตรวจสอบ'), 'LV-HR1,LV-HR2', 'HR is notified straight away');
+select throws_ok($$ select public.app_hrlv_approve(current_setting('t.r4')::uuid) $$, '42501', 'ไม่สามารถอนุมัติหรือไม่อนุมัติใบลาของตัวเองได้', 'the manager cannot approve their own request at any step');
+select pg_temp.act(4);
+select public.app_hrlv_approve(current_setting('t.r4')::uuid);
+select pg_temp.act(6);
+select public.app_hrlv_approve(current_setting('t.r4')::uuid);
+select is(pg_temp.st(current_setting('t.r4')), 'approved', 'the manager''s request finishes at the general manager');
+-- แผนกไม่มีผู้จัดการ
+select pg_temp.act(10);
+select set_config('t.r5', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(0), pg_temp.wk(0))::text, true);
+select is(pg_temp.evs(current_setting('t.r5')), 'created,dept_skipped', 'a department without a manager skips the department step');
+select is((select e.reason from jsonb_to_recordset(public.app_hrlv_get_detail(current_setting('t.r5')::uuid)->'events') as e(action text, reason text) where e.action = 'dept_skipped'), 'แผนกของผู้ลาไม่มีผู้จัดการแผนก ข้ามไปขั้น HR', 'with the reason that the department has no manager');
+select is(pg_temp.st(current_setting('t.r5')), 'pending_hr', 'and waits for HR');
+-- HR ลาเอง: HR อีกคนอนุมัติ
+select pg_temp.act(4);
+select set_config('t.r6', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(0), pg_temp.wk(0))::text, true);
+select is(pg_temp.st(current_setting('t.r6')), 'pending_hr', 'an HR employee''s own leave waits for another HR');
+select is(pg_temp.who(current_setting('t.r6'), '% รอฝ่าย HR ตรวจสอบ'), 'LV-HR2', 'only the other HR is notified');
+select throws_ok($$ select public.app_hrlv_approve(current_setting('t.r6')::uuid) $$, '42501', 'ไม่สามารถอนุมัติหรือไม่อนุมัติใบลาของตัวเองได้', 'HR cannot approve their own leave');
+select pg_temp.act(5);
+select public.app_hrlv_approve(current_setting('t.r6')::uuid);
+select is(pg_temp.evs(current_setting('t.r6')), 'created,dept_skipped,hr_approved', 'the other HR signs the HR step');
+-- HR ลาเอง และไม่มี HR คนอื่น: ข้ามขั้น HR
+reset role;
+delete from public.hrlv_staff where employee_id = pg_temp.eid('LV-HR2');
+set local role authenticated;
+select pg_temp.act(4);
+select set_config('t.r7', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(1), pg_temp.wk(1))::text, true);
+select is(pg_temp.evs(current_setting('t.r7')), 'created,dept_skipped,hr_skipped', 'the only HR filing their own leave skips the HR step');
+select is(pg_temp.st(current_setting('t.r7')), 'pending_final', 'and goes straight to the final approver');
+reset role;
+insert into public.hrlv_staff (employee_id, is_hr) values (pg_temp.eid('LV-HR2'), true);
+-- ผู้จัดการโรงงานลาเอง: ผู้จัดการทั่วไปอนุมัติแทน
+set local role authenticated;
+select pg_temp.act(7);
+select set_config('t.r8', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(0), pg_temp.wk(0))::text, true);
+select is(pg_temp.evs(current_setting('t.r8')), 'created,dept_skipped', 'the factory manager''s leave skips the department step (the FT department has no manager)');
+select pg_temp.act(4);
+select public.app_hrlv_approve(current_setting('t.r8')::uuid);
+select is(pg_temp.st(current_setting('t.r8')), 'pending_final', 'HR approved: the final step is open');
+select is(pg_temp.who(current_setting('t.r8'), '% รอคุณอนุมัติ'), 'LV-ACT,LV-GM', 'the general managers are notified instead of the factory manager');
+select pg_temp.act(7);
+select throws_ok($$ select public.app_hrlv_approve(current_setting('t.r8')::uuid) $$, '42501', 'ไม่สามารถอนุมัติหรือไม่อนุมัติใบลาของตัวเองได้', 'the factory manager cannot approve their own leave');
+select pg_temp.act(6);
+select lives_ok($$ select public.app_hrlv_approve(current_setting('t.r8')::uuid) $$, 'the general manager approves in their place');
+-- ผู้จัดการทั่วไปลาเอง: จบที่ขั้น HR
+select set_config('t.r9', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(0), pg_temp.wk(0))::text, true);
+select is(pg_temp.evs(current_setting('t.r9')), 'created,dept_skipped', 'the general manager''s leave skips the department step');
+select pg_temp.act(5);
+select public.app_hrlv_approve(current_setting('t.r9')::uuid);
+select is(pg_temp.evs(current_setting('t.r9')), 'created,dept_skipped,hr_approved,final_skipped', 'after HR the final step is skipped automatically');
+select is(pg_temp.st(current_setting('t.r9')), 'approved', 'the general manager''s leave ends at HR');
+select is(pg_temp.who(current_setting('t.r9'), '% อนุมัติครบแล้ว'), 'LV-GM', 'the general manager is told it is approved');
+-- ผู้ทำหน้าที่แทนผู้จัดการทั่วไปลาเอง ก็จบที่ HR เช่นกัน
+select pg_temp.act(14);
+select set_config('t.r10', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(0), pg_temp.wk(0))::text, true);
+select pg_temp.act(4);
+select public.app_hrlv_approve(current_setting('t.r10')::uuid);
+select is(pg_temp.st(current_setting('t.r10')), 'approved', 'an acting general manager''s own leave also ends at HR');
+
 -- @@MORE@@
 select * from finish();
 rollback;
