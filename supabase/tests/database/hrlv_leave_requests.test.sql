@@ -8,7 +8,7 @@
 --   E) สิทธิ์วันลา: เกินสิทธิ์ปฏิเสธ · ลา− ไม่จำกัด · อายุงานไม่ถึง · ปรับรายคน · ซ้อนทับ · ย้อนหลังลาป่วย · ยอดคงเหลือ · ทะเบียนรายปี
 --   F) การมองเห็น · ไฟล์แนบ · เลขที่เอกสาร (ตั้งเลขถัดไป ไม่ถอย แยกชุดทดสอบ) · เพิ่มได้อย่างเดียว/ลบไม่ได้
 --   G) โหมดทดสอบ: ใบทดสอบแยกจากของจริง ไม่ส่งแจ้งเตือน ล้างข้อมูลทดสอบแล้วของจริงอยู่ครบ
--- ผู้ใช้ทดสอบเป็นบัญชีจริงใหม่ (LV-*) ในแผนกทดสอบ ZLA (มีผู้จัดการ) / ZLB (ไม่มีผู้จัดการ) · วันที่ใช้ พ.ย. 2027 (ไม่มีวันหยุดราชการ) เว้นแต่ระบุ
+-- ผู้ใช้ทดสอบเป็นบัญชีจริงใหม่ (LV-*) ในแผนกทดสอบ ZLA (มีผู้จัดการ) / ZLB (ไม่มีผู้จัดการ) · วันที่ใช้ปี 2031 (ไกลพอที่วันหยุดจริงในตาราง company_holidays จะไม่มีทางมาชน · ใช้วันหยุดทดสอบที่ใส่เองตอนต้นไฟล์) เว้นแต่ระบุ
 begin;
 
 create extension if not exists pgtap with schema extensions;
@@ -16,8 +16,8 @@ select plan(414);
 
 create function pg_temp.sub(n integer) returns text language sql as $$
   select format('{"sub":"5c100000-0000-0000-0000-%s","role":"authenticated"}', lpad(n::text, 12, '0')) $$;
--- วันจันทร์ของสัปดาห์ที่ n นับจาก 01/11/2027 (จันทร์) · วันอาทิตย์ = +6
-create function pg_temp.wk(n integer) returns date language sql as $$ select date '2027-11-01' + 7 * n $$;
+-- วันจันทร์ของสัปดาห์ที่ n นับจาก 01/11/2031 (จันทร์) · วันอาทิตย์ = +6
+create function pg_temp.wk(n integer) returns date language sql as $$ select date '2031-11-03' + 7 * n $$;
 create function pg_temp.eid(p text) returns uuid language sql security definer as $$ select id from public.employees where employee_no = p $$;
 create function pg_temp.lt(p_code text) returns bigint language sql security definer as $$
   select id from public.hrlv_leave_types where code = p_code and not is_test $$;
@@ -118,8 +118,8 @@ from (values
 join public.departments d on d.code = v.dep join public.roles r on r.code = v.role;
 -- ผู้มีสิทธิ์ HR (บัญชีจริงใหม่ 2 คน)
 insert into public.hrlv_staff (employee_id, is_hr) select id, true from public.employees where employee_no in ('LV-HR1', 'LV-HR2');
--- วันหยุดบริษัทสำหรับทดสอบ: พุธ 08/09/2027 (ถ้ามีอยู่แล้วก็ถือเป็นวันหยุดเหมือนกัน)
-insert into public.company_holidays (holiday_date, name_th) values (date '2027-09-08', 'วันหยุดทดสอบใบลา') on conflict do nothing;
+-- วันหยุดบริษัทสำหรับทดสอบ: พุธ 03/09/2031 (ใส่เองในปีไกลที่ตาราง company_holidays จริงไม่มีวันหยุด · test ทั้งไฟล์ rollback จึงไม่ค้าง)
+insert into public.company_holidays (holiday_date, name_th) values (date '2031-09-03', 'วันหยุดทดสอบใบลา') on conflict do nothing;
 
 -- 3. ตั้งค่า: ผู้ที่ไม่ใช่ HR ทำไม่ได้ ------------------------------------------------
 set local role authenticated;
@@ -135,7 +135,7 @@ select throws_ok($$ select * from public.app_hrlv_list_quota_rules() $$, '42501'
 select throws_ok($$ select public.app_hrlv_save_quota_rule(null, pg_temp.lt('annual'), null, 0, 1) $$, '42501', null, 'a plain employee cannot set a quota rule');
 select throws_ok($$ select public.app_hrlv_set_profile(pg_temp.eid('LV-STAFF'), 'monthly', date '2020-01-01', null) $$, '42501', null, 'a plain employee cannot set a profile (not even their own)');
 select throws_ok($$ select * from public.app_hrlv_list_profiles() $$, '42501', null, 'a plain employee cannot list profiles');
-select throws_ok($$ select public.app_hrlv_set_quota_override(pg_temp.eid('LV-STAFF'), 2027, pg_temp.lt('annual'), 30, 'ขอเอง') $$, '42501', null, 'a plain employee cannot raise their own quota');
+select throws_ok($$ select public.app_hrlv_set_quota_override(pg_temp.eid('LV-STAFF'), 2031, pg_temp.lt('annual'), 30, 'ขอเอง') $$, '42501', null, 'a plain employee cannot raise their own quota');
 select throws_ok($$ select public.app_hrlv_save_settings('X', 'Y') $$, '42501', null, 'a plain employee cannot change the form code');
 select throws_ok($$ select public.app_hrlv_get_doc_counter() $$, '42501', null, 'a plain employee cannot read the document counter');
 select throws_ok($$ select public.app_hrlv_set_next_doc_seq(500, null) $$, '42501', null, 'a plain employee cannot set the next document number');
@@ -143,7 +143,7 @@ select throws_ok($$ select * from public.app_hrlv_list_hr() $$, '42501', 'เฉ
 select throws_ok($$ select public.app_hrlv_set_staff('LV-OTHER', true) $$, '42501', 'เฉพาะฝ่าย HR หรือผู้ดูแลระบบเท่านั้นที่ตั้งสิทธิ์ HR ได้', 'a plain employee cannot grant HR');
 select is((select count(*)::int from public.app_hrlv_list_leave_types()), 5, 'everybody can list the five active leave types');
 select is(public.app_hrlv_get_settings()->>'form_code', 'HR-FM17', 'and read the form code for printing');
-select throws_ok($$ select public.app_hrlv_employee_balance(pg_temp.eid('LV-MGR'), 2027) $$, '42501', null, 'and cannot read somebody else''s balance');
+select throws_ok($$ select public.app_hrlv_employee_balance(pg_temp.eid('LV-MGR'), 2031) $$, '42501', null, 'and cannot read somebody else''s balance');
 
 -- 4. HR: ข้อมูลพนักงานสำหรับใบลา -----------------------------------------------------
 select pg_temp.act(4);
@@ -155,7 +155,7 @@ select lives_ok($$ select public.app_hrlv_set_profile(e.id, v.t, v.d::date, null
     ('LV-STAFF', 'monthly', '2020-01-01'), ('LV-MGR', 'monthly', '2020-01-01'), ('LV-AMGR', 'monthly', '2020-01-01'), ('LV-HR1', 'monthly', '2020-01-01'),
     ('LV-HR2', 'monthly', '2020-01-01'), ('LV-GM', 'monthly', '2020-01-01'), ('LV-FM', 'daily', '2020-01-01'), ('LV-AFM', 'monthly', '2020-01-01'),
     ('LV-DAILY', 'daily', '2020-01-01'), ('LV-STAFFB', 'monthly', '2020-01-01'), ('LV-ADMIN', 'monthly', '2020-01-01'), ('LV-OTHER', 'monthly', '2020-01-01'),
-    ('LV-ACT', 'monthly', '2020-01-01'), ('LV-NEW', 'monthly', '2027-06-01'), ('LV-ADMIN2', 'monthly', '2020-01-01')) v(no, t, d)
+    ('LV-ACT', 'monthly', '2020-01-01'), ('LV-NEW', 'monthly', '2031-06-01'), ('LV-ADMIN2', 'monthly', '2020-01-01')) v(no, t, d)
   join public.employees e on e.employee_no = v.no $$, 'HR sets the profile of fifteen employees');
 select is((select count(*)::int from public.app_hrlv_list_profiles(true) where employee_no like 'LV-%'), 1, 'only LV-NOPROF is still missing a profile');
 select is((select employment_type || '/' || start_date::text from public.app_hrlv_list_profiles() where employee_no = 'LV-DAILY'), 'daily/2020-01-01', 'the profile list shows type and start date');
@@ -218,33 +218,33 @@ create function pg_temp.pv(p_type bigint, p_unit text, p_s date, p_e date, p_hal
   select public.app_hrlv_preview_minutes(p_type, p_unit, p_s, p_e, p_half, p_st, p_et) $$;
 set local role authenticated;
 select pg_temp.act(1);
-select is((pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-09-06', date '2027-09-12')->>'total_minutes')::int, 2400, 'a full-day range Monday to Sunday counts Mon, Tue, Thu, Fri, Sat only (Wednesday is a company holiday, Sunday is a day off) = 5 days = 2400 minutes');
-select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-09-06', date '2027-09-12')->>'duration_text', '5 วัน', 'and the duration text says 5 days');
-select is((pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-09-06', date '2027-09-06')->>'total_minutes')::int, 480, 'one day is 480 minutes');
-select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-09-12', date '2027-09-12'), jsonb_build_object('ok', false, 'error', 'ช่วงวันที่เลือกไม่มีวันทำงานเลย (เป็นวันหยุดทั้งหมด)'), 'a Sunday-only range has no working day (ok=false, no exception)');
-select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-09-08', date '2027-09-08')->>'ok', 'false', 'a company holiday has no working day either');
-select is((pg_temp.pv(pg_temp.lt('personal'), 'half_day', date '2027-09-06', date '2027-09-06', 'am')->>'total_minutes')::int, 240, 'a half day is 240 minutes');
-select is(pg_temp.pv(pg_temp.lt('personal'), 'half_day', date '2027-09-06', date '2027-09-06', 'am')->>'duration_text', '4 ชม.', 'shown as 4 hours');
-select is(pg_temp.pv(pg_temp.lt('personal'), 'half_day', date '2027-09-12', date '2027-09-12', 'pm')->>'error', 'วันที่เลือกไม่ใช่วันทำงาน (วันหยุดบริษัทหรือวันอาทิตย์)', 'a half day on Sunday is refused');
-select is(pg_temp.pv(pg_temp.lt('personal'), 'half_day', date '2027-09-06', date '2027-09-06')->>'error', 'กรุณาเลือกลาครึ่งวันเช้าหรือบ่าย', 'a half day needs am or pm');
-select is(pg_temp.pv(pg_temp.lt('personal'), 'half_day', date '2027-09-06', date '2027-09-07', 'am')->>'error', 'ลาครึ่งวันหรือรายชั่วโมงต้องเป็นวันเดียวกัน', 'a half day must be a single day');
-select is((pg_temp.pv(pg_temp.lt('personal'), 'hours', date '2027-09-06', date '2027-09-06', null, time '09:00', time '11:00')->>'total_minutes')::int, 120, 'hours 09:00-11:00 = 120 minutes');
-select is((pg_temp.pv(pg_temp.lt('personal'), 'hours', date '2027-09-06', date '2027-09-06', null, time '11:00', time '14:00')->>'total_minutes')::int, 120, 'hours 11:00-14:00 skip the lunch break (12:00-13:00) = 120 minutes');
-select is(pg_temp.pv(pg_temp.lt('personal'), 'hours', date '2027-09-06', date '2027-09-06', null, time '12:00', time '13:00')->>'error', 'ช่วงเวลาที่เลือกไม่มีเวลาทำงาน (เช่น อยู่ในช่วงพักเที่ยง)', 'the lunch break alone has no working time');
-select is(pg_temp.pv(pg_temp.lt('personal'), 'hours', date '2027-09-06', date '2027-09-06', null, time '07:00', time '09:00')->>'error', 'เวลาลาต้องอยู่ในเวลาทำงาน (08:00 - 17:00)', 'hours outside working time are refused');
-select is(pg_temp.pv(pg_temp.lt('personal'), 'hours', date '2027-09-06', date '2027-09-06', null, time '11:00', time '10:00')->>'error', 'เวลาสิ้นสุดต้องหลังเวลาเริ่ม', 'the end must be after the start');
-select is(pg_temp.pv(pg_temp.lt('personal'), 'hours', date '2027-09-06', date '2027-09-06')->>'error', 'กรุณาระบุเวลาเริ่มและเวลาสิ้นสุด', 'hours need both times');
-select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-12-31', date '2028-01-02')->>'error', 'ลาข้ามปีไม่ได้ กรุณาแยกเป็น 2 ใบ (ใบสิ้นปีและใบต้นปีถัดไป)', 'a request across two calendar years is refused (file two requests)');
-select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-09-10', date '2027-09-06')->>'error', 'วันที่สิ้นสุดต้องไม่ก่อนวันที่เริ่ม', 'the end date cannot precede the start date');
-select is(pg_temp.pv(pg_temp.lt('personal'), 'weekly', date '2027-09-06', date '2027-09-06')->>'error', 'กรุณาเลือกหน่วยการลา (ทั้งวัน / ครึ่งวัน / รายชั่วโมง)', 'an unknown unit is refused');
-select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-09-06', date '2027-09-06', 'am')->>'error', 'ลาทั้งวันไม่ต้องระบุครึ่งวันหรือเวลา', 'a full day does not take a half-day marker');
-select is(pg_temp.pv(null, 'full_day', date '2027-09-06', date '2027-09-06')->>'error', 'กรุณาเลือกประเภทลา', 'a leave type is required');
-select is(pg_temp.pv(current_setting('t.lt_new')::bigint, 'full_day', date '2027-09-06', date '2027-09-06')->>'error', 'ประเภทลานี้ปิดใช้งานแล้ว กรุณาเลือกประเภทลาอื่น', 'a deactivated leave type cannot be used');
-select is((pg_temp.pv(pg_temp.lt('sick'), 'full_day', date '2027-09-06', date '2027-09-09')->>'attach_hint')::boolean, true, 'sick leave of 3 or more days warns to attach a document (Wednesday is a holiday: Mon, Tue, Thu = 3 days)');
-select is((pg_temp.pv(pg_temp.lt('sick'), 'full_day', date '2027-09-06', date '2027-09-07')->>'attach_hint')::boolean, false, 'two days do not warn');
-select is((pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-09-06', date '2027-09-06')->>'limited')::boolean, false, 'a type without a quota rule is unlimited');
+select is((pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2031-09-01', date '2031-09-07')->>'total_minutes')::int, 2400, 'a full-day range Monday to Sunday counts Mon, Tue, Thu, Fri, Sat only (Wednesday is a company holiday, Sunday is a day off) = 5 days = 2400 minutes');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2031-09-01', date '2031-09-07')->>'duration_text', '5 วัน', 'and the duration text says 5 days');
+select is((pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2031-09-01', date '2031-09-01')->>'total_minutes')::int, 480, 'one day is 480 minutes');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2031-09-07', date '2031-09-07'), jsonb_build_object('ok', false, 'error', 'ช่วงวันที่เลือกไม่มีวันทำงานเลย (เป็นวันหยุดทั้งหมด)'), 'a Sunday-only range has no working day (ok=false, no exception)');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2031-09-03', date '2031-09-03')->>'ok', 'false', 'a company holiday has no working day either');
+select is((pg_temp.pv(pg_temp.lt('personal'), 'half_day', date '2031-09-01', date '2031-09-01', 'am')->>'total_minutes')::int, 240, 'a half day is 240 minutes');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'half_day', date '2031-09-01', date '2031-09-01', 'am')->>'duration_text', '4 ชม.', 'shown as 4 hours');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'half_day', date '2031-09-07', date '2031-09-07', 'pm')->>'error', 'วันที่เลือกไม่ใช่วันทำงาน (วันหยุดบริษัทหรือวันอาทิตย์)', 'a half day on Sunday is refused');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'half_day', date '2031-09-01', date '2031-09-01')->>'error', 'กรุณาเลือกลาครึ่งวันเช้าหรือบ่าย', 'a half day needs am or pm');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'half_day', date '2031-09-01', date '2031-09-02', 'am')->>'error', 'ลาครึ่งวันหรือรายชั่วโมงต้องเป็นวันเดียวกัน', 'a half day must be a single day');
+select is((pg_temp.pv(pg_temp.lt('personal'), 'hours', date '2031-09-01', date '2031-09-01', null, time '09:00', time '11:00')->>'total_minutes')::int, 120, 'hours 09:00-11:00 = 120 minutes');
+select is((pg_temp.pv(pg_temp.lt('personal'), 'hours', date '2031-09-01', date '2031-09-01', null, time '11:00', time '14:00')->>'total_minutes')::int, 120, 'hours 11:00-14:00 skip the lunch break (12:00-13:00) = 120 minutes');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'hours', date '2031-09-01', date '2031-09-01', null, time '12:00', time '13:00')->>'error', 'ช่วงเวลาที่เลือกไม่มีเวลาทำงาน (เช่น อยู่ในช่วงพักเที่ยง)', 'the lunch break alone has no working time');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'hours', date '2031-09-01', date '2031-09-01', null, time '07:00', time '09:00')->>'error', 'เวลาลาต้องอยู่ในเวลาทำงาน (08:00 - 17:00)', 'hours outside working time are refused');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'hours', date '2031-09-01', date '2031-09-01', null, time '11:00', time '10:00')->>'error', 'เวลาสิ้นสุดต้องหลังเวลาเริ่ม', 'the end must be after the start');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'hours', date '2031-09-01', date '2031-09-01')->>'error', 'กรุณาระบุเวลาเริ่มและเวลาสิ้นสุด', 'hours need both times');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2031-12-31', date '2032-01-02')->>'error', 'ลาข้ามปีไม่ได้ กรุณาแยกเป็น 2 ใบ (ใบสิ้นปีและใบต้นปีถัดไป)', 'a request across two calendar years is refused (file two requests)');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2031-09-05', date '2031-09-01')->>'error', 'วันที่สิ้นสุดต้องไม่ก่อนวันที่เริ่ม', 'the end date cannot precede the start date');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'weekly', date '2031-09-01', date '2031-09-01')->>'error', 'กรุณาเลือกหน่วยการลา (ทั้งวัน / ครึ่งวัน / รายชั่วโมง)', 'an unknown unit is refused');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2031-09-01', date '2031-09-01', 'am')->>'error', 'ลาทั้งวันไม่ต้องระบุครึ่งวันหรือเวลา', 'a full day does not take a half-day marker');
+select is(pg_temp.pv(null, 'full_day', date '2031-09-01', date '2031-09-01')->>'error', 'กรุณาเลือกประเภทลา', 'a leave type is required');
+select is(pg_temp.pv(current_setting('t.lt_new')::bigint, 'full_day', date '2031-09-01', date '2031-09-01')->>'error', 'ประเภทลานี้ปิดใช้งานแล้ว กรุณาเลือกประเภทลาอื่น', 'a deactivated leave type cannot be used');
+select is((pg_temp.pv(pg_temp.lt('sick'), 'full_day', date '2031-09-01', date '2031-09-04')->>'attach_hint')::boolean, true, 'sick leave of 3 or more days warns to attach a document (Wednesday is a holiday: Mon, Tue, Thu = 3 days)');
+select is((pg_temp.pv(pg_temp.lt('sick'), 'full_day', date '2031-09-01', date '2031-09-02')->>'attach_hint')::boolean, false, 'two days do not warn');
+select is((pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2031-09-01', date '2031-09-01')->>'limited')::boolean, false, 'a type without a quota rule is unlimited');
 select pg_temp.act(12);
-select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2027-09-06', date '2027-09-06')->>'error', 'ยังไม่ได้ตั้งค่าข้อมูลพนักงาน (รายวัน/รายเดือน และวันเข้างาน) กรุณาติดต่อฝ่าย HR', 'the preview also asks an employee without a profile to contact HR');
+select is(pg_temp.pv(pg_temp.lt('personal'), 'full_day', date '2031-09-01', date '2031-09-01')->>'error', 'ยังไม่ได้ตั้งค่าข้อมูลพนักงาน (รายวัน/รายเดือน และวันเข้างาน) กรุณาติดต่อฝ่าย HR', 'the preview also asks an employee without a profile to contact HR');
 
 -- 8. สายอนุมัติรายเดือน: ผู้ลา -> ผจก.แผนก -> HR -> ผจก.ทั่วไป -----------------------------------
 select pg_temp.act(1);
@@ -510,18 +510,18 @@ select pg_temp.act(1);
 select set_config('t.a1', pg_temp.mk(pg_temp.lt('annual'), 'full_day', pg_temp.wk(4), pg_temp.wk(4) + 4)::text, true);
 select is(pg_temp.st(current_setting('t.a1')), 'pending_dept', 'five days of annual leave fit the 6-day quota (service >= 12 months)');
 select is(pg_temp.err($$ select public.app_hrlv_create(pg_temp.lt('annual'), 'full_day', pg_temp.wk(5), pg_temp.wk(5) + 1, null, null, null, 'พักผ่อน') $$),
-          '23514 สิทธิ์พักผ่อนประจำปีปี 2570 ไม่พอ: สิทธิ์ทั้งปี 6 วัน ใช้ไป 0 วัน รออนุมัติ 5 วัน ใบนี้ 2 วัน คงเหลือ 1 วัน (ถ้าต้องการลาต่อ ให้เลือกประเภทลา− หักเงิน เช่น ลาไม่ได้รับค่าจ้าง)',
+          '23514 สิทธิ์พักผ่อนประจำปีปี 2574 ไม่พอ: สิทธิ์ทั้งปี 6 วัน ใช้ไป 0 วัน รออนุมัติ 5 วัน ใบนี้ 2 วัน คงเหลือ 1 วัน (ถ้าต้องการลาต่อ ให้เลือกประเภทลา− หักเงิน เช่น ลาไม่ได้รับค่าจ้าง)',
           'two more days exceed the quota: refused with the remaining balance (pending requests count)');
 select is(pg_temp.pv(pg_temp.lt('annual'), 'full_day', pg_temp.wk(5), pg_temp.wk(5) + 1) - 'attach_hint_days',
           jsonb_build_object('ok', true, 'error', null, 'total_minutes', 960, 'duration_text', '2 วัน', 'days', 2.00, 'limited', true, 'entitlement_source', 'rule',
                              'entitlement_minutes', 2880, 'used_minutes', 0, 'pending_minutes', 2400, 'remaining_minutes', 480, 'remaining_after_minutes', -480, 'over_quota', true,
-                             'attach_hint', false, 'year', 2027, 'employment_type', 'monthly', 'service_start_date', '2020-01-01', 'pay_group', 'plus',
+                             'attach_hint', false, 'year', 2031, 'employment_type', 'monthly', 'service_start_date', '2020-01-01', 'pay_group', 'plus',
                              'leave_type', jsonb_build_object('id', pg_temp.lt('annual'), 'name_th', 'พักผ่อนประจำปี', 'pay_group', 'plus')),
           'the preview does not raise: it flags over_quota with the balance so the page can offer unpaid leave');
 select is((select (i.item->>'entitlement_minutes') || '/' || (i.item->>'pending_minutes') || '/' || (i.item->>'used_minutes') || '/' || (i.item->>'remaining_minutes') || '/' || (i.item->>'source')
-           from jsonb_array_elements(public.app_hrlv_my_balance(2027)->'items') i(item) where i.item->>'code' = 'annual'), '2880/2400/0/480/rule', 'my_balance shows the annual entitlement, pending usage and the remainder');
-select is(jsonb_array_length(public.app_hrlv_my_balance(2027)->'items'), 5, 'the balance lists the five active types (the deactivated unused one is hidden)');
-select is((select (i.item->>'limited')::boolean from jsonb_array_elements(public.app_hrlv_my_balance(2027)->'items') i(item) where i.item->>'code' = 'unpaid'), false, 'unpaid leave is never limited');
+           from jsonb_array_elements(public.app_hrlv_my_balance(2031)->'items') i(item) where i.item->>'code' = 'annual'), '2880/2400/0/480/rule', 'my_balance shows the annual entitlement, pending usage and the remainder');
+select is(jsonb_array_length(public.app_hrlv_my_balance(2031)->'items'), 5, 'the balance lists the five active types (the deactivated unused one is hidden)');
+select is((select (i.item->>'limited')::boolean from jsonb_array_elements(public.app_hrlv_my_balance(2031)->'items') i(item) where i.item->>'code' = 'unpaid'), false, 'unpaid leave is never limited');
 select lives_ok($$ select pg_temp.mk(pg_temp.lt('unpaid'), 'full_day', pg_temp.wk(12), pg_temp.wk(12) + 1) $$, 'unpaid leave (minus) is accepted without any quota');
 select lives_ok($$ select public.app_hrlv_cancel(current_setting('t.a1')::uuid, 'เปลี่ยนแผน') $$, 'cancelling the five-day request frees the quota');
 select set_config('t.a2', pg_temp.mk(pg_temp.lt('annual'), 'full_day', pg_temp.wk(5), pg_temp.wk(5) + 1)::text, true);
@@ -536,31 +536,31 @@ select pg_temp.act(6);
 select public.app_hrlv_approve(current_setting('t.a2')::uuid);
 select pg_temp.act(1);
 select is(pg_temp.err($$ select public.app_hrlv_create(pg_temp.lt('annual'), 'half_day', pg_temp.wk(7), pg_temp.wk(7), 'am', null, null, 'พักผ่อน') $$),
-          '23514 สิทธิ์พักผ่อนประจำปีปี 2570 ไม่พอ: สิทธิ์ทั้งปี 6 วัน ใช้ไป 2 วัน รออนุมัติ 4 วัน ใบนี้ 4 ชม. คงเหลือ 0 วัน (ถ้าต้องการลาต่อ ให้เลือกประเภทลา− หักเงิน เช่น ลาไม่ได้รับค่าจ้าง)',
+          '23514 สิทธิ์พักผ่อนประจำปีปี 2574 ไม่พอ: สิทธิ์ทั้งปี 6 วัน ใช้ไป 2 วัน รออนุมัติ 4 วัน ใบนี้ 4 ชม. คงเหลือ 0 วัน (ถ้าต้องการลาต่อ ให้เลือกประเภทลา− หักเงิน เช่น ลาไม่ได้รับค่าจ้าง)',
           'even half a day more is refused: used (approved) and pending are counted separately');
 -- ปรับสิทธิ์รายคน
 select pg_temp.act(4);
-select throws_ok($$ select public.app_hrlv_set_quota_override(pg_temp.eid('LV-OTHER'), 2027, pg_temp.lt('annual'), 1, '') $$, '23514', 'กรุณาระบุเหตุผลที่ปรับสิทธิ์', 'an override needs a reason');
-select throws_ok($$ select public.app_hrlv_set_quota_override(pg_temp.eid('LV-OTHER'), 2027, pg_temp.lt('unpaid'), 1, 'ทดสอบ') $$, '23514', 'ปรับสิทธิ์วันลาได้เฉพาะประเภทลา+ (ไม่หักเงิน)', 'only plus types can be overridden');
-select lives_ok($$ select public.app_hrlv_set_quota_override(pg_temp.eid('LV-OTHER'), 2027, pg_temp.lt('annual'), 1, 'โอนสิทธิ์ไปปีก่อน') $$, 'HR lowers one employee''s annual quota to 1 day');
+select throws_ok($$ select public.app_hrlv_set_quota_override(pg_temp.eid('LV-OTHER'), 2031, pg_temp.lt('annual'), 1, '') $$, '23514', 'กรุณาระบุเหตุผลที่ปรับสิทธิ์', 'an override needs a reason');
+select throws_ok($$ select public.app_hrlv_set_quota_override(pg_temp.eid('LV-OTHER'), 2031, pg_temp.lt('unpaid'), 1, 'ทดสอบ') $$, '23514', 'ปรับสิทธิ์วันลาได้เฉพาะประเภทลา+ (ไม่หักเงิน)', 'only plus types can be overridden');
+select lives_ok($$ select public.app_hrlv_set_quota_override(pg_temp.eid('LV-OTHER'), 2031, pg_temp.lt('annual'), 1, 'โอนสิทธิ์ไปปีก่อน') $$, 'HR lowers one employee''s annual quota to 1 day');
 select pg_temp.act(13);
 select is(pg_temp.err($$ select public.app_hrlv_create(pg_temp.lt('annual'), 'full_day', pg_temp.wk(4), pg_temp.wk(4) + 1, null, null, null, 'พักผ่อน') $$),
-          '23514 สิทธิ์พักผ่อนประจำปีปี 2570 ไม่พอ: สิทธิ์ทั้งปี 1 วัน ใช้ไป 0 วัน รออนุมัติ 0 วัน ใบนี้ 2 วัน คงเหลือ 1 วัน (ถ้าต้องการลาต่อ ให้เลือกประเภทลา− หักเงิน เช่น ลาไม่ได้รับค่าจ้าง)',
+          '23514 สิทธิ์พักผ่อนประจำปีปี 2574 ไม่พอ: สิทธิ์ทั้งปี 1 วัน ใช้ไป 0 วัน รออนุมัติ 0 วัน ใบนี้ 2 วัน คงเหลือ 1 วัน (ถ้าต้องการลาต่อ ให้เลือกประเภทลา− หักเงิน เช่น ลาไม่ได้รับค่าจ้าง)',
           'the override beats the general rule');
 select pg_temp.act(4);
-select lives_ok($$ select public.app_hrlv_set_quota_override(pg_temp.eid('LV-OTHER'), 2027, pg_temp.lt('annual'), 3, 'ปรับสิทธิ์ใหม่') $$, 'the latest override wins (3 days)');
-select is((select string_agg(o.days::text || ':' || o.is_current::text, ',' order by o.id desc) from public.app_hrlv_list_quota_overrides(pg_temp.eid('LV-OTHER'), 2027) o), '3.00:true,1.00:false', 'the override history keeps both rows, only the latest is current');
-select is((select (i.item->>'entitlement_days') || '/' || (i.item->>'source') from jsonb_array_elements(public.app_hrlv_employee_balance(pg_temp.eid('LV-OTHER'), 2027)->'items') i(item) where i.item->>'code' = 'annual'), '3.00/override', 'HR reads the employee balance (override applied)');
+select lives_ok($$ select public.app_hrlv_set_quota_override(pg_temp.eid('LV-OTHER'), 2031, pg_temp.lt('annual'), 3, 'ปรับสิทธิ์ใหม่') $$, 'the latest override wins (3 days)');
+select is((select string_agg(o.days::text || ':' || o.is_current::text, ',' order by o.id desc) from public.app_hrlv_list_quota_overrides(pg_temp.eid('LV-OTHER'), 2031) o), '3.00:true,1.00:false', 'the override history keeps both rows, only the latest is current');
+select is((select (i.item->>'entitlement_days') || '/' || (i.item->>'source') from jsonb_array_elements(public.app_hrlv_employee_balance(pg_temp.eid('LV-OTHER'), 2031)->'items') i(item) where i.item->>'code' = 'annual'), '3.00/override', 'HR reads the employee balance (override applied)');
 select pg_temp.act(13);
 select lives_ok($$ select pg_temp.mk(pg_temp.lt('annual'), 'full_day', pg_temp.wk(4), pg_temp.wk(4) + 1) $$, 'two days now fit the raised quota');
 -- อายุงานยังไม่ถึงเกณฑ์
 select pg_temp.act(15);
 select is(pg_temp.err($$ select public.app_hrlv_create(pg_temp.lt('annual'), 'full_day', pg_temp.wk(6), pg_temp.wk(6), null, null, null, 'พักผ่อน') $$),
-          '23514 ยังไม่มีสิทธิ์พักผ่อนประจำปีในปี 2570 (อายุงานยังไม่ถึงเกณฑ์) ถ้าต้องการลาให้เลือกประเภทลา− (หักเงิน) เช่น ลาไม่ได้รับค่าจ้าง', 'an employee with less than 12 months of service has no annual leave yet');
+          '23514 ยังไม่มีสิทธิ์พักผ่อนประจำปีในปี 2574 (อายุงานยังไม่ถึงเกณฑ์) ถ้าต้องการลาให้เลือกประเภทลา− (หักเงิน) เช่น ลาไม่ได้รับค่าจ้าง', 'an employee with less than 12 months of service has no annual leave yet');
 select is((pg_temp.pv(pg_temp.lt('annual'), 'full_day', pg_temp.wk(6), pg_temp.wk(6))->>'over_quota')::boolean, true, 'the preview flags it as over quota');
 select lives_ok($$ select pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(6), pg_temp.wk(6)) $$, 'but personal leave (no quota rule) is fine for them');
 select pg_temp.act(4);
-select is((select (i.item->>'entitlement_days') || '/' || (i.item->>'source') from jsonb_array_elements(public.app_hrlv_employee_balance(pg_temp.eid('LV-NEW'), 2027)->'items') i(item) where i.item->>'code' = 'annual'), '0/rule_not_yet', 'HR sees 0 days with source rule_not_yet');
+select is((select (i.item->>'entitlement_days') || '/' || (i.item->>'source') from jsonb_array_elements(public.app_hrlv_employee_balance(pg_temp.eid('LV-NEW'), 2031)->'items') i(item) where i.item->>'code' = 'annual'), '0/rule_not_yet', 'HR sees 0 days with source rule_not_yet');
 
 -- 15. ซ้อนทับ ----------------------------------------------------------------------------------
 select pg_temp.act(1);
@@ -610,7 +610,7 @@ select pg_temp.act(2);
 select is((select count(*)::int from public.app_hrlv_list_pending() where doc_no = pg_temp.doc(current_setting('t.a3'))), 1, 'the department manager sees a pending request of their department');
 select is((select bool_and(department_code = 'ZLA' and status = 'pending_dept') from public.app_hrlv_list_pending()), true, 'and only requests of their own department waiting for them');
 select pg_temp.act(4);
-select is((select bool_and(status = 'approved') and count(*) >= 5 from public.app_hrlv_list_hr('approved', 2027)), true, 'HR filters all requests by status and year');
+select is((select bool_and(status = 'approved') and count(*) >= 5 from public.app_hrlv_list_hr('approved', 2031)), true, 'HR filters all requests by status and year');
 select is((select count(*)::int from public.app_hrlv_list_hr('cancelled', null) where doc_no = pg_temp.doc(current_setting('t.r1'))), 1, 'HR also sees cancelled requests');
 
 -- 17. ไฟล์แนบ (ใบรับรองแพทย์): policy ของ Storage + ลงทะเบียน --------------------------------------------
@@ -687,21 +687,21 @@ select is((select count(distinct doc_no) = count(*) from public.hrlv_requests), 
 
 -- 19. ทะเบียนรายปี (ใบลาหยุดงาน = ลา+ / ใบบันทึกหยุดงาน = ลา−) --------------------------------------------
 select pg_temp.act(1);
-select is(jsonb_array_length(public.app_hrlv_ledger(null, 2027)->'rows'), 2, 'the yearly ledger of 2027 lists the two approved requests (cancelled/rejected/pending are not included)');
-select is((select string_agg(r->>'doc_no', ',' order by r->>'start_date') from jsonb_array_elements(public.app_hrlv_ledger(null, 2027)->'rows') r),
+select is(jsonb_array_length(public.app_hrlv_ledger(null, 2031)->'rows'), 2, 'the yearly ledger of 2031 lists the two approved requests (cancelled/rejected/pending are not included)');
+select is((select string_agg(r->>'doc_no', ',' order by r->>'start_date') from jsonb_array_elements(public.app_hrlv_ledger(null, 2031)->'rows') r),
           pg_temp.doc(current_setting('t.r2')) || ',' || pg_temp.doc(current_setting('t.a2')), 'ordered by leave date');
-select is(public.app_hrlv_ledger(null, 2027)->'rows'->0->'approvals'->'final'->>'employee_no', 'LV-ACT', 'every row carries the signatures of each step (final signed by the acting general manager)');
-select is((public.app_hrlv_ledger(null, 2027)->'totals'->>'plus_minutes')::int, 1440, 'the plus total is 1 + 2 days = 1440 minutes');
-select is((public.app_hrlv_ledger(null, 2027)->'totals'->>'minus_minutes')::int, 0, 'and nothing was taken as minus leave');
-select is((select string_agg((t->>'name_th') || ':' || (t->>'minutes'), ',' order by (t->>'minutes')::int) from jsonb_array_elements(public.app_hrlv_ledger(null, 2027)->'totals'->'by_type') t), 'ลากิจ:480,พักผ่อนประจำปี:960', 'totals per leave type');
-select is(public.app_hrlv_ledger(null, 2027)->'employee'->>'employment_type', 'monthly', 'the header carries the employment type');
-select is(public.app_hrlv_ledger(null, 2027)->'form'->>'form_code', 'HR-FM17', 'and the form code');
+select is(public.app_hrlv_ledger(null, 2031)->'rows'->0->'approvals'->'final'->>'employee_no', 'LV-ACT', 'every row carries the signatures of each step (final signed by the acting general manager)');
+select is((public.app_hrlv_ledger(null, 2031)->'totals'->>'plus_minutes')::int, 1440, 'the plus total is 1 + 2 days = 1440 minutes');
+select is((public.app_hrlv_ledger(null, 2031)->'totals'->>'minus_minutes')::int, 0, 'and nothing was taken as minus leave');
+select is((select string_agg((t->>'name_th') || ':' || (t->>'minutes'), ',' order by (t->>'minutes')::int) from jsonb_array_elements(public.app_hrlv_ledger(null, 2031)->'totals'->'by_type') t), 'ลากิจ:480,พักผ่อนประจำปี:960', 'totals per leave type');
+select is(public.app_hrlv_ledger(null, 2031)->'employee'->>'employment_type', 'monthly', 'the header carries the employment type');
+select is(public.app_hrlv_ledger(null, 2031)->'form'->>'form_code', 'HR-FM17', 'and the form code');
 select is(jsonb_array_length(public.app_hrlv_ledger(null, 2020)->'rows'), 0, 'a year without leave has an empty ledger');
 select pg_temp.act(13);
-select throws_ok($$ select public.app_hrlv_ledger(pg_temp.eid('LV-STAFF'), 2027) $$, '42501', 'ดูทะเบียนลาของพนักงานคนอื่นได้เฉพาะฝ่าย HR', 'a colleague cannot read somebody else''s ledger');
+select throws_ok($$ select public.app_hrlv_ledger(pg_temp.eid('LV-STAFF'), 2031) $$, '42501', 'ดูทะเบียนลาของพนักงานคนอื่นได้เฉพาะฝ่าย HR', 'a colleague cannot read somebody else''s ledger');
 select pg_temp.act(4);
-select is(jsonb_array_length(public.app_hrlv_ledger(pg_temp.eid('LV-STAFF'), 2027)->'rows'), 2, 'HR can');
-select throws_ok($$ select public.app_hrlv_ledger(pg_temp.eid('SBX-HR-HR1'), 2027) $$, '23514', 'ไม่พบพนักงานคนนี้', 'a test persona is not found in real mode');
+select is(jsonb_array_length(public.app_hrlv_ledger(pg_temp.eid('LV-STAFF'), 2031)->'rows'), 2, 'HR can');
+select throws_ok($$ select public.app_hrlv_ledger(pg_temp.eid('SBX-HR-HR1'), 2031) $$, '23514', 'ไม่พบพนักงานคนนี้', 'a test persona is not found in real mode');
 
 -- 20. เพิ่มได้อย่างเดียว / ลบไม่ได้ / เขียนตรงไม่ได้ --------------------------------------------------------
 reset role;
@@ -741,7 +741,7 @@ select throws_ok($$ select count(*) from public.hrlv_events $$, '42501', null, '
 set local role anon;
 select throws_ok($$ select public.app_hrlv_my_role() $$, '42501', null, 'anon cannot call the role RPC');
 select throws_ok($$ select * from public.app_hrlv_list_mine() $$, '42501', null, 'anon cannot list requests');
-select throws_ok($$ select public.app_hrlv_create(1, 'full_day', date '2027-11-01', date '2027-11-01', null, null, null, 'x') $$, '42501', null, 'anon cannot file');
+select throws_ok($$ select public.app_hrlv_create(1, 'full_day', date '2031-11-03', date '2031-11-03', null, null, null, 'x') $$, '42501', null, 'anon cannot file');
 set local role authenticated;
 select set_config('request.jwt.claims', '{"role":"authenticated"}', true);
 select throws_ok($$ select public.app_hrlv_my_role() $$, '42501', 'กรุณาเข้าสู่ระบบ', 'a signed-out session is asked to log in');
