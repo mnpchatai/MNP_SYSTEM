@@ -100,7 +100,7 @@ test("status labels, badge classes and the requester's own wording", () => {
 });
 
 test("the module version is 2.02 and no text of this module says 'ใบสั่งงาน'", () => {
-  assert.equal(model.MODULE_VERSION, "2.15");
+  assert.equal(model.MODULE_VERSION, "2.16");
   assert.match(model.VERSION_DATE, /^\d{4}-\d{2}-\d{2}$/);
   for (const file of ["modules/itrp-model.js", "modules/itrp-pages.js", "modules/module-itrp.js"]) {
     // คอมเมนต์อ้างถึงใบสั่งงาน IT (โมดูลต้นแบบ) ได้ และหน้าตั้งค่ามีข้อความ 1 บรรทัดบอกว่าทีม IT แก้ที่ใบสั่งงาน IT · นอกนั้นข้อความที่ผู้ใช้เห็นต้องเป็น "ใบแจ้งซ่อม"
@@ -1194,4 +1194,28 @@ test("report costs and history cost shares: per-device split matches the dashboa
   assert.equal(model.historyTotalCost(model.historyRowsView([{ cost: null }])), null);
   assert.equal(model.historyFormValues({ cost: 12.5, device_code: "COM01" }, "COM01").cost, "12.5");
   assert.equal(model.historyFormValues({ cost: null }, "COM01").cost, "");
+});
+
+/* ---------- ลิงก์รหัสเครื่อง → แดชบอร์ด (2.16) ---------- */
+test("device dashboard link: custom range from 2016-01-01 to today, code normalised and encoded, over-long codes give no link", () => {
+  assert.equal(model.deviceDashboardUrl("com05", "2026-12-04"), "#/office?module=repair&view=dashboard&range=custom&from=2016-01-01&to=2026-12-04&device=COM05");
+  assert.equal(model.deviceDashboardUrl("A/B C", "2026-12-04"), "#/office?module=repair&view=dashboard&range=custom&from=2016-01-01&to=2026-12-04&device=A%2FB+C");
+  assert.equal(model.deviceDashboardUrl("", "2026-12-04"), "");
+  assert.equal(model.deviceDashboardUrl("X".repeat(51), "2026-12-04"), "");
+});
+
+test("device dashboard range: the real validator accepts it, and when the span grows past 15 years the start moves forward by whole years until it passes", () => {
+  const od = require("../../modules/office-dashboard.js");
+  assert.equal(od.validateCustom("2016-01-01", "2026-12-04"), null, "the owner's range passes the existing rule");
+  assert.equal(od.readRange(new URLSearchParams("range=custom&from=2016-01-01&to=2026-12-04"), "2026-12-04").bucket, "year", "this rule gives yearly points");
+  assert.deepEqual(model.deviceDashboardRange("2026-12-04", od.validateCustom), { from: "2016-01-01", to: "2026-12-04" });
+  const late = model.deviceDashboardRange("2033-06-01", od.validateCustom);
+  assert.equal(od.validateCustom(late.from, late.to), null);
+  assert.ok(late.from > "2016-01-01" && late.from.endsWith("-01-01"));
+  assert.equal(model.deviceDashboardRange("2026-12-04").from, "2016-01-01", "no validator = fixed start");
+});
+
+test("looksLikeDeviceCode: a code from an old request's name field is a link target; a name with spaces or without digits is not", () => {
+  for (const code of ["AP2026001", "COM05", "MNT-27", "UPS/09", " pc-001 "]) assert.equal(model.looksLikeDeviceCode(code), true, code);
+  for (const text of ["Dell OptiPlex", "เครื่องบัญชี", "Laptop", "", null, "A", "COM 05", "X".repeat(31) + "1"]) assert.equal(model.looksLikeDeviceCode(text), false, String(text));
 });

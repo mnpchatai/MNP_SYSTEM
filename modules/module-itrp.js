@@ -186,6 +186,7 @@
     // สคริปต์แดชบอร์ดโหลดไม่ครบ = ทำเหมือนไม่มีสิทธิ์ดูแดชบอร์ด (ไม่มีแท็บ ไม่เป็นหน้าแรก) พฤติกรรมเดิมทุกอย่าง
     // (เปลี่ยนเฉพาะเมื่อฐานข้อมูลส่งคีย์มา: itrp ใช้คีย์นี้เป็นตัวบอกว่า migration ค่าใช้จ่ายถูก apply แล้ว ห้ามทำให้ฐานข้อมูลเก่าดูเหมือนรองรับ)
     if (!dashboardReady && typeof role?.can_view_dashboard === "boolean") role = { ...role, can_view_dashboard: false };
+    setupDeviceLinks(role);
     // แท็บที่ไม่มีสิทธิ์เห็น (พิมพ์ URL เอง) พากลับ "ใบของฉัน" ก่อนเรียกข้อมูลใด ๆ (แดชบอร์ดที่ยังไม่พร้อม/ฐานข้อมูลไม่รองรับ ก็ถือว่าไม่มีแท็บ)
     if ((view === "dashboard" && !dashboardReady) || !model.viewAllowed(view, role)) {
       navigate(model.repairUrl("mine"));
@@ -253,6 +254,11 @@
   /* ---------- แดชบอร์ด ---------- */
   // ลิงก์ของแท็บแดชบอร์ดพร้อมคีย์ช่วงเวลา (range / at / from / to) และเครื่องที่กรอง (device)
   const dashboardHref = (query) => model.repairUrl("dashboard", query);
+  // รหัสเครื่องในใบ/ประวัติเป็นลิงก์ไปแดชบอร์ดของเครื่องนั้น (ช่วงตั้งแต่ปี 2016 ถึงวันนี้) เฉพาะผู้ที่ดูแดชบอร์ดได้ · คนอื่น/แดชบอร์ดไม่พร้อม = ข้อความธรรมดา
+  function setupDeviceLinks(role) {
+    const enabled = dashboardReady && model.canViewDashboard(role);
+    pages.setDeviceLinks(enabled ? (code) => model.deviceDashboardUrl(code, window.MNP_DATE_PICKER.todayIso(), OD.validateCustom) : null);
+  }
   // ความกว้างกราฟตามหน้าจอ (SVG ย่อตามกรอบเองด้วย CSS ถ้าแคบกว่านี้)
   const dashboardWidth = () => OD.heroChartWidth(window.innerWidth);
   // เครื่องที่กรองจาก URL (?device=COM05): ปรับรูปแบบรหัสให้เหมือนทั้งระบบ · ยาวเกินกำหนด = ไม่กรอง

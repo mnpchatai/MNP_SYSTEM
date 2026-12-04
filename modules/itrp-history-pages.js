@@ -72,6 +72,8 @@
     return `<div class="table-wrap itrp-hist-scroll"><table class="itrp-hist-table" aria-label="ประวัติการซ่อมของเครื่อง"><thead><tr>${FM02_COLUMNS.map((label) => `<th scope="col">${esc(label)}</th>`).join("")}${showCost ? `<th scope="col" class="itrp-hist-cost">${esc(COST_COLUMN)}</th>` : ""}${hasActions ? '<th scope="col"><span class="sr-only">จัดการ</span></th>' : ""}</tr></thead><tbody>${body}</tbody>${costFoot}</table></div>`;
   }
   const headFact = (label, value) => `<div class="definition"><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
+  // รหัสเครื่องที่คลิกไปแดชบอร์ดของเครื่องนั้นได้ (เฉพาะผู้ที่ดูแดชบอร์ดได้ · ไม่ใช่ = ข้อความธรรมดา) · ค่าว่าง/"-" ไม่เป็นลิงก์
+  const codeHtml = (code) => (code && code !== "-" ? itrpPages().deviceCodeLink(code) : esc(code));
   // data = ผลของ app_itrp_device_history · canEdit = it_admin (ปุ่มแก้ข้อมูลเครื่อง/เพิ่มเข้าทะเบียน และปุ่มจัดการแถว)
   function historyPanel(data, { canEdit = false, showCost = false } = {}) {
     const header = model.deviceHeader(data);
@@ -80,12 +82,12 @@
     const deviceButton = canEdit ? `<button type="button" class="btn secondary" data-hist-edit-device>${header.inRegistry ? "แก้ข้อมูลเครื่อง" : "เพิ่มเข้าทะเบียนเครื่อง"}</button>` : "";
     return `<section class="card itrp-hist-card" aria-labelledby="itrp-hist-title" data-code="${esc(header.code)}">
         <div class="itrp-hist-card-head">
-          <h2 id="itrp-hist-title">${esc(header.code)}${retired ? ` ${badge("ยกเลิกการใช้งาน")}` : ""}${header.inRegistry ? "" : ` ${badge("ไม่อยู่ในทะเบียน")}`}</h2>
+          <h2 id="itrp-hist-title">${codeHtml(header.code)}${retired ? ` ${badge("ยกเลิกการใช้งาน")}` : ""}${header.inRegistry ? "" : ` ${badge("ไม่อยู่ในทะเบียน")}`}</h2>
           <div class="action-panel-buttons"><a class="btn secondary" id="itrp-hist-print" href="${esc(model.historyPrintUrl(header.code))}">พิมพ์ประวัติ (A4)</a>${deviceButton}</div>
         </div>
         <dl class="definition-grid itrp-hist-head-grid">
           ${headFact("เริ่มใช้วันที่", header.startedOn)}
-          ${headFact("Computer Code", header.code)}
+          <div class="definition"><dt>Computer Code</dt><dd>${codeHtml(header.code)}</dd></div>
           ${headFact("User", header.user)}
           ${headFact("Section", header.section)}
           ${headFact("Processor", header.processor)}
