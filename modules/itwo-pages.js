@@ -736,7 +736,8 @@
   // ล้างข้อมูลใบสั่งงาน IT ทดสอบ: เฉพาะ admin ตัวจริงที่อยู่ในโหมดทดสอบ (state.sandbox ตั้งโดย app.js)
   const purgeRow = () => `<div class="itwo-purge"><button type="button" class="btn danger small" id="itwo-purge">ล้างข้อมูลใบสั่งงาน IT ทดสอบ</button></div>`;
 
-  const api = { head, newButton, tabs, page, errorCard, mineList, approvalsList, itList, orderForm, orderReview, uploadPanel, detailPage, detailHead, reworkFormCard, askFormCard, answerCard, commentsCard, printComments, reworkRoundsCard, filesAndReworks, legacyAccessSection, historyCard, actionsCard, printSheet, printPage, signatureGrid, settingsPage, staffTable, docCounterCard, purgeRow, testTag };
+  // table / emptyBlock / noLink / subText / subjectCell / fileField / REQUIRED = ตัวช่วยหน้าตาที่โมดูลสำนักงานตัวอื่น (เช่น ใบลาออนไลน์ hrlv-pages.js) เรียกใช้ต่อ ไม่ต้องคัดลอก
+  const api = { table, emptyBlock, noLink, subText, subjectCell, fileField, REQUIRED, head, newButton, tabs, page, errorCard, mineList, approvalsList, itList, orderForm, orderReview, uploadPanel, detailPage, detailHead, reworkFormCard, askFormCard, answerCard, commentsCard, printComments, reworkRoundsCard, filesAndReworks, legacyAccessSection, historyCard, actionsCard, printSheet, printPage, signatureGrid, settingsPage, staffTable, docCounterCard, purgeRow, testTag };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_ITWO_PAGES = Object.freeze(api);
 })(typeof window !== "undefined" ? window : globalThis);
