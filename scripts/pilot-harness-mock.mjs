@@ -14,7 +14,7 @@
 // real = นอกโหมดทดสอบ ให้ผู้ใช้จำลองเป็นพนักงานจริงของแผนก/ตำแหน่งเดียวกับบัญชีทดสอบชื่อนั้น (?real=rb · pp rbh gr st sr wh whh qa pk pt bg) เพื่อลองเส้นทางใช้งานจริงของ BOM / RubberFlow
 import { createItwoMock } from "./pilot-harness-itwo-mock.mjs";
 
-export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, bomDemo = false, ganttDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
+export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, bomDemo = false, ganttDemo = false, mdrTrendDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
   const YEAR = "2569";
   const DAY = 86400000;
   const startedAt = now();
@@ -4704,6 +4704,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     if (!mdrRows) {
       mdrRows = [];
       for (const test of globalThis.MNP_HARNESS_MDR_SEED ?? []) mdrAdd(test);
+      // ?mdrtrend=1 = ชุดสาธิตของสัญญาณแนวโน้ม (สูตร DEMO-*) ต่อท้ายผลตั้งต้น
+      if (mdrTrendDemo) for (const test of mdrTrendDemoTests()) mdrAdd(test);
       // ไฟล์กราฟ F2 ในโฟลเดอร์ตัวอย่าง: แนบกับผลที่ตรงกันด้วยกติกาเดียวกับ app_lab_mdr_attach_curves
       for (const item of globalThis.MNP_HARNESS_MDR_CURVES ?? []) mdrAttachOne(item);
       // รายงานทดสอบในโฟลเดอร์ตัวอย่าง (ล็อตผลิต): ตั้งล็อตด้วยกติกาเดียวกับ app_lab_mdr_set_lots (ไม่แทนที่)
@@ -4753,6 +4755,61 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     Object.assign(row, { production_date: item.production_date, lot_mill: digits[0], lot_strand: digits[1], lot_specimen: digits[2], lot_report_id: item.report_id, lot_source_file: String(item.source_file).trim(), lot_set_by: "harness", lot_set_at: now });
     return { outcome: "set", ...base, stored_production_date: null };
   }
+  // สัญญาณแนวโน้ม (20270208010000_lab_mdr_trend_alerts.sql): กติกาและวงจรของแถวใช้ model ของหน้าเว็บ (globalThis.MNP_LAB_MDR.trendEvaluate / trendApply)
+  // ซึ่ง SQL (private.lab_mdr_trend_signals / lab_mdr_trend_refresh) เขียนให้ตรงกันทุกข้อ · ไม่มี model (หน้าที่ไม่โหลด lab-mdr-model.js) = ไม่มีสัญญาณ
+  // คำนวณใหม่หลังอัปโหลด (สูตรที่เพิ่มผล แทน trigger ของฐานข้อมูล) และตอนอ่าน (ย้อนหลังของผลตั้งต้น) · ไม่มีแจ้งเตือนในกระดิ่งของ harness
+  const mdrTrendRows = [];
+  let mdrTrendSeq = 0;
+  let mdrTrendSeeded = false;
+  function mdrTrendRefresh(part, formulas = null) {
+    const kit = globalThis.MNP_LAB_MDR;
+    if (typeof kit?.trendEvaluate !== "function" || typeof kit?.trendApply !== "function") return false;
+    const byFormula = new Map();
+    for (const row of mdrTests().filter((item) => item.part === part)) {
+      if (!byFormula.has(row.formula)) byFormula.set(row.formula, []);
+      byFormula.get(row.formula).push(row);
+    }
+    for (const [formula, rows] of byFormula) {
+      if (formulas && !formulas.includes(formula)) continue;
+      kit.trendApply(mdrTrendRows, { formula, part, evaluation: kit.trendEvaluate(rows, part), now: now(), nextId: () => ++mdrTrendSeq });
+    }
+    // ชุดสาธิต: สัญญาณ edge ของ DEMO-EDGE รับทราบไว้แล้ว (แสดงสถานะ "รับทราบแล้ว โดย …")
+    if (mdrTrendDemo && !mdrTrendSeeded) {
+      mdrTrendSeeded = true;
+      for (const row of mdrTrendRows.filter((item) => item.formula === "DEMO-EDGE" && item.active)) {
+        Object.assign(row, { acknowledged_by: "demo-lab", acknowledged_by_name: "แล็บ หนึ่ง", acknowledged_at: new Date(now() - 3 * 3600 * 1000).toISOString(), ack_note: "เปลี่ยนล็อตสารตัวเร่ง ตรวจสอบแล้ว" });
+      }
+    }
+    return true;
+  }
+  // ชุดสาธิต ?mdrtrend=1 (F1 · 5 นาที · 160 °C · วันละ 3 ครั้ง ค่าเฉลี่ยของวัน = ค่าของวันพอดี) วันทดสอบเรียงถอยหลังจาก 3 ธ.ค. 2569
+  //   DEMO-SHIFT: ML 7 วันล่าสุดสูงกว่าค่าอ้างอิง (ยังไม่รับทราบ) · DEMO-TREND: t90 5 วันล่าสุดสูงขึ้นต่อเนื่อง (ยังไม่รับทราบ)
+  //   DEMO-EDGE: MH 2 ใน 3 วันล่าสุดเกินขอบบน (รับทราบแล้ว) · DEMO-OK: 14 วันไม่มีสัญญาณ (ปกติ) · DEMO-FEW: 5 วัน (ข้อมูลยังไม่พอ)
+  //   ส่วนที่แกว่งเป็นรอบ 6 วัน [0, 3, −2, 1, −3, 2] ไม่เข้ากติกาใดเอง (ไม่มี 5 วันขึ้น/ลงติดกัน ไม่เกิน 2SD)
+  function mdrTrendDemoTests() {
+    const WAVE = [0, 3, -2, 1, -3, 2];
+    const day = (index, total) => new Date(Date.UTC(2026, 11, 3) - (total - 1 - index) * 86400000).toISOString().slice(0, 10);
+    const series = (formula, total, value) => Array.from({ length: total }, (_, index) => {
+      const { ml, mh, ts2, t90 } = value(index, WAVE[index % WAVE.length]);
+      return [-1, 0, 1].map((offset, at) => {
+        const testMl = Math.round((ml + offset * 0.01) * 100) / 100;
+        const testMh = Math.round((mh + offset * 0.02) * 100) / 100;
+        return {
+          name: `${formula}F1`, machine_id: String(301 + at), test_date: day(index, total), test_time: ["08:10", "10:20", "13:30"][at], temperature_c: 160, set_minutes: 5,
+          ml: testMl, mh: testMh, ts1_s: ts2 - 10 + offset, ts2_s: ts2 + offset, t50_s: t90 - 60 + offset, t90_s: t90 + offset, vc1: null, vc2: null, result: "OK",
+          curve: Array.from({ length: 301 }, (_, second) => Math.round((testMl + (testMh - testMl) * (1 - Math.exp(-second / 70))) * 100) / 100),
+        };
+      });
+    }).flat();
+    const base = (wave) => ({ ml: 2 + wave * 0.01, mh: 8.5 + wave * 0.03, ts2: 40 + wave, t90: 180 + wave * 2 });
+    return [
+      ...series("DEMO-SHIFT", 20, (index, wave) => ({ ...base(wave), ml: index < 13 ? 2 + wave * 0.01 : 2.03 + [0, 1, -1, 0, 1, -1, 0][index - 13] * 0.005 })),
+      ...series("DEMO-TREND", 16, (index, wave) => ({ ...base(wave), t90: index < 11 ? 180 + wave * 2 : 181 + (index - 11) })),
+      ...series("DEMO-EDGE", 12, (index, wave) => ({ ...base(wave), mh: index < 9 ? 8.5 + wave * 0.03 : [8.7, 8.52, 8.72][index - 9] })),
+      ...series("DEMO-OK", 14, (_, wave) => base(wave)),
+      ...series("DEMO-FEW", 5, (_, wave) => base(wave)),
+    ];
+  }
   const MDR_RPC = {
     app_lab_mdr_set_lots({ p_rows, p_replace = false }) {
       mdrTests();
@@ -4787,6 +4844,11 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         if (!valid) throw Object.assign(new Error("LAB_MDR_INVALID_TEST"), { code: "LAB_MDR_INVALID_TEST", details: String(index + 1) });
       });
       const inserted = p_tests.filter((test) => mdrAdd(test)).length;
+      // trigger ของฐานข้อมูล: คำนวณสัญญาณแนวโน้มใหม่ของสูตรที่เพิ่มผล
+      for (const part of ["F1", "F2"]) {
+        const touched = [...new Set(p_tests.map((test) => String(test.name).trim()).filter((name) => name.endsWith(part)).map((name) => name.slice(0, -2)))];
+        if (touched.length) mdrTrendRefresh(part, touched);
+      }
       return { received: p_tests.length, inserted, duplicates: p_tests.length - inserted };
     },
     app_lab_mdr_feed({ p_part, p_formula = null, p_date = null }) {
@@ -4855,6 +4917,39 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         }
         return { formula, count: compared ? count : null };
       });
+    },
+    // สัญญาณแนวโน้ม: { min_days, formulas: [{ formula, days }], alerts: [สัญญาณที่เปิดอยู่] } รูปแบบเดียวกับ app_lab_mdr_trend
+    app_lab_mdr_trend({ p_part, p_formula = null }) {
+      if (!["F1", "F2"].includes(p_part)) fail("LAB_MDR_INVALID_PART");
+      const formula = p_formula === null || p_formula === undefined ? "" : String(p_formula).trim();
+      if (formula.length > 40) fail("LAB_MDR_INVALID_FORMULA");
+      const kit = globalThis.MNP_LAB_MDR;
+      if (!mdrTrendRefresh(p_part)) return { min_days: 9, formulas: [], alerts: [] };
+      const byFormula = new Map();
+      for (const row of mdrTests().filter((item) => item.part === p_part && (!formula || item.formula === formula))) {
+        if (!byFormula.has(row.formula)) byFormula.set(row.formula, []);
+        byFormula.get(row.formula).push(row);
+      }
+      const formulas = [...byFormula].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([name, rows]) => ({ formula: name, days: kit.trendEvaluate(rows, p_part).days }));
+      const order = (a, b) => (a.formula < b.formula ? -1 : a.formula > b.formula ? 1 : a.metric < b.metric ? -1 : a.metric > b.metric ? 1 : a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : a.id - b.id);
+      const alerts = mdrTrendRows.filter((row) => row.active && row.part === p_part && (!formula || row.formula === formula)).sort(order)
+        .map(({ id, formula: name, set_minutes, temperature_c, metric, rule, direction, first_date, last_date, points, ref_mean, ref_sd, ref_days, detected_at, acknowledged_at, acknowledged_by_name, ack_note }) => ({
+          id, formula: name, set_minutes, temperature_c, metric, rule, direction, first_date, last_date, points, ref_mean, ref_sd, ref_days, detected_at,
+          acknowledged: acknowledged_at !== null, acknowledged_at, acknowledged_by_name: acknowledged_at ? acknowledged_by_name : null, ack_note,
+        }));
+      return { min_days: 9, formulas, alerts: clone(alerts) };
+    },
+    // รับทราบ: สาเหตุ 3–500 ตัวอักษรหลังตัดช่องว่าง · สัญญาณต้องยังเปิดอยู่และยังไม่มีใครรับทราบ (ฐานข้อมูลจริงตรวจ can_write_lab และโหมดทดสอบด้วย)
+    app_lab_mdr_trend_ack({ p_id, p_note }) {
+      const note = String(p_note ?? "").trim();
+      if ([...note].length < 3 || [...note].length > 500) fail("LAB_MDR_TREND_INVALID_NOTE");
+      const row = mdrTrendRows.find((item) => item.id === Number(p_id));
+      if (!row) fail("LAB_MDR_TREND_NOT_FOUND");
+      if (!row.active) fail("LAB_MDR_TREND_NOT_ACTIVE");
+      if (row.acknowledged_at) fail("LAB_MDR_TREND_ALREADY_ACKNOWLEDGED");
+      const at = new Date(now()).toISOString();
+      Object.assign(row, { acknowledged_by: ME.id, acknowledged_by_name: personName(ME.id) ?? "ผู้ใช้จำลอง", acknowledged_at: at, ack_note: note, updated_at: at });
+      return { id: row.id, acknowledged_at: at };
     },
     // กราฟหลายวัน (20261217010000_lab_mdr_curves.sql): วันเดียว = ทุกวินาที หลายวัน = ทุก 5 วินาที ไม่เกิน 1,000 กราฟ (ตัดวันเก่าทั้งวัน)
     app_lab_mdr_curves({ p_part, p_formula, p_from, p_to }) {
@@ -6405,6 +6500,8 @@ export function installMockSupabase(win, create, options = {}) {
     bomDemo: params.has("bomdemo"),
     // ?ganttdemo=1 = ชุดสาธิตของ ?bomdemo=1 + ใบสาธิตแผนผลิต (ช้า / เสี่ยง / PT-BG คู่ขนาน) + วันหยุดบริษัทข้างหน้า · เปิดที่ #/pp?p=gantt
     ganttDemo: params.has("ganttdemo"),
+    // ?mdrtrend=1 = ชุดสาธิตของสัญญาณแนวโน้มใน MNP LAB · MDR (สูตร DEMO-SHIFT / TREND / EDGE / OK / FEW ของ F1) · เปิดที่ #/lab?module=mdr&part=F1
+    mdrTrendDemo: params.has("mdrtrend"),
     sandbox: Boolean(options.sandbox) || new win.URLSearchParams(win.location.search).has("sandbox"),
     // ?itwo=1 (ใช้คู่กับ ?sandbox=1) = ฐานข้อมูลจำลองของใบสั่งงาน IT + persona SBX-IT-*
     itwo: params.has("itwo") || Boolean(options.itwo),

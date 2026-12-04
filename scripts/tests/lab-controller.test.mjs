@@ -262,7 +262,11 @@ test("the MDR module reads its own feed per test set, opens the formula page, an
   let response = { data: feed, error: null };
   const app = setup(async () => response);
   await app.open("module=mdr");
-  assert.deepEqual(JSON.parse(JSON.stringify(app.calls)), [{ name: "app_lab_mdr_feed", args: { p_part: "F1", p_formula: null, p_date: null } }]);
+  // รายการสูตรถามสัญญาณแนวโน้มของทั้งชุดครั้งเดียว (คอลัมน์ "แนวโน้ม") · สูตรที่ผลน้อยกว่า 10 ครั้งไม่ถาม "นอกช่วง"
+  assert.deepEqual(JSON.parse(JSON.stringify(app.calls)), [
+    { name: "app_lab_mdr_feed", args: { p_part: "F1", p_formula: null, p_date: null } },
+    { name: "app_lab_mdr_trend", args: { p_part: "F1", p_formula: null } },
+  ]);
   assert.match(app.context.app.innerHTML, /<h1>รายงานทดสอบ MDR<\/h1>/);
   assert.match(app.context.app.innerHTML, /aria-label="อัปโหลดไฟล์ MDR"/);
   assert.match(app.element("#mdr-body").innerHTML, /href="#\/lab\?module=mdr&amp;part=F1&amp;formula=A2004"/);

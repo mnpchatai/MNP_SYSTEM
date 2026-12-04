@@ -4006,6 +4006,18 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
   .lab-mdr-overview thead th { white-space: normal; }
   .lab-mdr-overview thead th:last-child { min-width: 64px; }
 }
+/* คอลัมน์ "แนวโน้ม" (สัญญาณ SPC): ยังไม่รับทราบ = ป้ายเหลืองอำพันทึบ ตัวหนา · รับทราบแล้วทั้งหมด = ขอบอำพันพื้นอ่อน · ปกติ = คำสีเขียวจาง ๆ · "–" ใช้ปุ่มเดียวกับคอลัมน์ "นอกช่วง" */
+.lab-mdr-overview .lab-mdr-trend-col { white-space: nowrap; }
+.lab-mdr-trend-wait { color: var(--muted); }
+.lab-mdr-trend-ok { color: var(--success-ink); font-size: var(--text-meta); font-weight: 600; opacity: .8; }
+.lab-mdr-trend-badge { min-width: 28px; padding: 2px 9px 2px 7px; display: inline-flex; align-items: center; gap: 4px; border-radius: var(--radius-pill); font-size: var(--text-meta); font-weight: 700; line-height: 1.4; font-variant-numeric: tabular-nums; cursor: default; }
+.lab-mdr-trend-badge.is-new { color: #1f1300; background: linear-gradient(120deg, #ffc24a, #ff9f1c); box-shadow: 0 0 0 2px color-mix(in srgb, #ff9f1c 28%, transparent); }
+.lab-mdr-trend-badge.is-acked { color: var(--warning-ink); background: var(--warning-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 55%, transparent); font-weight: 600; }
+.lab-mdr-trend-icon { width: 13px; height: 13px; flex: none; }
+.lab-mdr-trend-icon path { fill: currentColor; }
+.lab-mdr-trend-icon .lab-mdr-trend-icon-mark { fill: none; stroke: #fff; stroke-width: 1.8; stroke-linecap: round; }
+.lab-mdr-trend-badge.is-new .lab-mdr-trend-icon .lab-mdr-trend-icon-mark { stroke: #ffc24a; }
+.lab-mdr-trend-badge.is-acked .lab-mdr-trend-icon .lab-mdr-trend-icon-mark { stroke: var(--warning-soft); }
 
 /* หน้าสูตร */
 .lab-mdr-head { margin-bottom: 12px; }
@@ -4088,6 +4100,39 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .lab-mdr-key-band[hidden] { display: none; }
 .lab-mdr-trend-note { margin: 2px 0 0; padding: 0 18px; color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
 .lab-mdr-trend-empty { margin: 0; padding: 32px 0; color: var(--muted); text-align: center; }
+/* สัญญาณที่แตะในแถบ: พื้นอำพันของช่วงวันที่เตือน วงรอบ AVG รายวันในช่วงนั้น เส้นค่าอ้างอิง (ประ) และเส้นขอบของกติกา edge (ประถี่) */
+.lab-mdr-run { fill: color-mix(in srgb, #ffb020 16%, transparent); stroke: #ffb020; stroke-width: 1; stroke-opacity: .55; }
+.lab-mdr-avg-pt.is-run { fill: #ffb020; stroke: #fff; stroke-width: 2.5; }
+.lab-mdr-ref { stroke: #ffd27a; stroke-width: 1.6; stroke-dasharray: 8 5; }
+.lab-mdr-limit { stroke: #ff8a3d; stroke-width: 1.6; stroke-dasharray: 3 4; }
+
+/* แถบสัญญาณแนวโน้มของหน้าสูตร: การ์ดขอบซ้ายอำพัน หนึ่งแถวต่อสัญญาณ (ข้อความแตะได้ = เน้นในกราฟ) · ยังไม่รับทราบ = พื้นอำพันอ่อน · รับทราบแล้ว = จาง */
+.lab-mdr-alerts-slot:empty { display: none; }
+.lab-mdr-alerts { margin-bottom: 12px; padding: 12px 16px 12px 18px; background: linear-gradient(100deg, color-mix(in srgb, #ffb020 16%, var(--paper)), var(--paper) 70%); border-left: 4px solid #ff9f1c; }
+.lab-mdr-alerts-title { margin: 0 0 8px; display: flex; align-items: center; gap: 8px; color: var(--warning-ink); font-size: var(--text-ui); font-weight: 700; }
+.lab-mdr-alerts-title .lab-mdr-trend-icon { width: 16px; height: 16px; color: #ff9f1c; }
+.lab-mdr-alerts-title .lab-mdr-trend-icon-mark { stroke: var(--paper); }
+.lab-mdr-alert-list { margin: 0; padding: 0; display: grid; gap: 8px; list-style: none; }
+.lab-mdr-alert { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 8px 6px 6px; border-radius: var(--radius-md); background: color-mix(in srgb, #ffb020 10%, transparent); }
+.lab-mdr-alert.is-acked { background: color-mix(in srgb, var(--line) 30%, transparent); }
+.lab-mdr-alert-main { flex: 1 1 260px; min-width: 0; min-height: 44px; padding: 4px 8px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; color: var(--ink); background: none; border: 1px solid transparent; border-radius: var(--radius-md); font: inherit; text-align: left; cursor: pointer; }
+.lab-mdr-alert-main:hover { border-color: color-mix(in srgb, #ff9f1c 45%, transparent); }
+.lab-mdr-alert-main[aria-pressed="true"] { background: color-mix(in srgb, #ffb020 22%, var(--paper)); border-color: #ff9f1c; }
+.lab-mdr-alert-main:focus-visible { outline: 3px solid var(--primary); outline-offset: 1px; }
+.lab-mdr-alert-text { font-weight: 700; }
+.lab-mdr-alert.is-acked .lab-mdr-alert-text { font-weight: 600; color: var(--muted); }
+.lab-mdr-alert-when { color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
+.lab-mdr-alert-state { color: var(--warning-ink); font-size: var(--text-caption); font-weight: 700; }
+.lab-mdr-alert-ack { margin: 0; flex: 1 1 220px; min-width: 0; color: var(--success-ink); font-size: var(--text-caption); overflow-wrap: anywhere; }
+.lab-mdr-ack-btn { min-height: 40px; }
+.lab-mdr-ack { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.lab-mdr-ack-label { font-size: var(--text-caption); font-weight: 700; }
+.lab-mdr-ack .input { flex: 1 1 220px; min-width: 0; min-height: 40px; }
+.lab-mdr-ack-actions { display: inline-flex; gap: 6px; }
+.lab-mdr-ack-msg { margin: 0; flex: 1 1 100%; color: var(--danger-ink); font-size: var(--text-caption); }
+.lab-mdr-ack-msg[hidden], .lab-mdr-alerts-notice[hidden] { display: none; }
+.lab-mdr-alerts-notice { margin: 0 0 12px; color: var(--warning-ink); font-size: var(--text-caption); font-weight: 600; }
+.lab-mdr-alerts-few { margin: 0 0 12px; color: var(--muted); font-size: var(--text-caption); }
 
 /* ตารางผลรายครั้ง: หัววันแบ่งกลุ่ม (สีของโมดูล) แถว AVG/SD เน้นใต้แต่ละวัน */
 .lab-mdr-scroll { max-height: min(70vh, 760px); }
@@ -4214,6 +4259,15 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
   .lab-mdr-trend .lab-mdr-cond { grid-area: 4 / 1 / 5 / -1; width: 100%; min-height: 40px; font-size: 16px; }
   .lab-mdr-trend-foot { padding: 2px 10px 0; }
   .lab-mdr-trend-note { padding: 0 10px; }
+  /* ปุ่มค่า 5 ปุ่ม (MH−ML · ts2 · t90 · ML · MH) ไม่พอที่ข้างชื่อการ์ด: ปุ่มเต็มแถวที่ 1 · ชื่อการ์ดกลับเป็นข้อความสำหรับโปรแกรมอ่านหน้าจอ (ปุ่มบอกค่าอยู่แล้ว) */
+  .lab-mdr-trend .lab-mdr-trend-head > #mdr-trend-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  .lab-mdr-trend .lab-mdr-trend-head > .lab-seg { grid-area: 1 / 1 / 2 / -1; justify-self: stretch; }
+  /* แถบสัญญาณ: ข้อความเต็มแถว ปุ่มรับทราบ/ช่องสาเหตุอยู่ใต้ข้อความ · ช่องสาเหตุ 16px กัน iOS ซูมหน้า */
+  .lab-mdr-alerts { padding: 10px 10px 10px 12px; }
+  .lab-mdr-alert-main { flex-basis: 100%; }
+  .lab-mdr-ack .input { flex-basis: 100%; font-size: 16px; }
+  .lab-mdr-ack-actions { flex: 1 1 100%; }
+  .lab-mdr-ack-actions .btn { flex: 1 1 0; min-height: 44px; }
 }
 /* จอแคบกว่า 375px (เช่น 360px): ปุ่มเลื่อน/ซูมกว้างลงเหลือ 36px (สูงยัง 40px) ให้ล่าสุด/ทั้งหมดกับปุ่มทั้งสี่อยู่แถวเดียวกันโดยไม่ตัดข้อความ */
 @media (max-width: 374px) {
