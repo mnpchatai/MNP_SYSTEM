@@ -298,7 +298,6 @@ create index hrlv_attachments_uploaded_by_idx on public.hrlv_attachments (upload
 comment on table public.hrlv_attachments is
   'ทะเบียนไฟล์แนบของใบลา · เพิ่มได้อย่างเดียว (trigger) เขียนผ่าน app_hrlv_add_attachment เท่านั้น';
 
--- @@PART_B_TABLES@@
 
 -- 2. ตัวช่วยภายใน (private) ส่วน A --------------------------------------------------------------
 -- ผู้ทำรายการ: persona (ถ้า admin อยู่ในโหมดทดสอบ) ไม่เช่นนั้นพนักงานจริงที่ใช้งานอยู่ของ session นี้
@@ -1365,7 +1364,6 @@ with check (bucket_id = 'hrlv-test-files' and owner_id = (select auth.uid())::te
 create policy hrlv_test_files_delete on storage.objects for delete to authenticated
 using (bucket_id = 'hrlv-test-files' and private.hrlv_storage_test_file_removable(name));
 
--- @@PART_B_HELPERS@@
 
 -- 3. trigger: โหมดทดสอบ + เพิ่มได้อย่างเดียว + ลบไม่ได้ ----------------------------------------
 do $$
@@ -1415,7 +1413,6 @@ create trigger hrlv_requests_guard before update or delete on public.hrlv_reques
 create trigger hrlv_requests_no_truncate before truncate on public.hrlv_requests
   for each statement execute function private.hrlv_request_guard();
 
--- @@PART_B_TRIGGERS@@
 
 -- 4. ปิดการเข้าถึงตรงทั้งหมด (deny-all) อ่าน/เขียนผ่าน RPC เท่านั้น --------------------------
 do $$

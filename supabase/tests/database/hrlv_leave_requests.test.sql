@@ -12,7 +12,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(@@PLAN@@);
+select plan(414);
 
 create function pg_temp.sub(n integer) returns text language sql as $$
   select format('{"sub":"5c100000-0000-0000-0000-%s","role":"authenticated"}', lpad(n::text, 12, '0')) $$;
@@ -578,6 +578,242 @@ select pg_temp.act(1);
 select lives_ok($$ select public.app_hrlv_cancel(current_setting('t.o1')::uuid, 'ยกเลิกเพื่อยื่นใหม่') $$, 'a cancelled request frees its days');
 select lives_ok($$ select pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(8), pg_temp.wk(8)) $$, 'so the same day can be filed again');
 
--- @@MORE@@
+-- 16. ใครเห็นใบไหน ----------------------------------------------------------------------------
+-- r2 = ใบรายเดือนของ LV-STAFF (แผนก ZLA) ที่อนุมัติครบแล้ว (ผจก.แผนก LV-MGR, HR LV-HR2, ผู้ทำหน้าที่แทนผจก.ทั่วไป LV-ACT)
+select pg_temp.act(13);
+select throws_ok($$ select public.app_hrlv_get_detail(current_setting('t.r2')::uuid) $$, '42501', 'ไม่พบใบลานี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'a colleague of the same department does not see it');
+select pg_temp.act(3);
+select throws_ok($$ select public.app_hrlv_get_detail(current_setting('t.r2')::uuid) $$, '42501', 'ไม่พบใบลานี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'neither does the assistant department manager');
+select pg_temp.act(7);
+select throws_ok($$ select public.app_hrlv_get_detail(current_setting('t.r2')::uuid) $$, '42501', 'ไม่พบใบลานี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'nor the factory manager (not the final approver of a monthly employee)');
+select pg_temp.act(11);
+select throws_ok($$ select public.app_hrlv_get_detail(current_setting('t.r2')::uuid) $$, '42501', 'ไม่พบใบลานี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'nor a system admin who is not HR');
+select pg_temp.act(2);
+select is(public.app_hrlv_get_detail(current_setting('t.r2')::uuid)->>'status', 'approved', 'the department manager of the employee sees it');
+select pg_temp.act(4);
+select is(public.app_hrlv_get_detail(current_setting('t.r2')::uuid)->>'doc_no', pg_temp.doc(current_setting('t.r2')), 'HR sees every request');
+select pg_temp.act(6);
+select is(public.app_hrlv_get_detail(current_setting('t.r2')::uuid)->>'status', 'approved', 'the general manager sees a monthly employee''s request');
+select pg_temp.act(14);
+select is(public.app_hrlv_get_detail(current_setting('t.r2')::uuid)->>'status', 'approved', 'so does the acting general manager');
+select pg_temp.act(2);
+select throws_ok($$ select public.app_hrlv_get_detail(current_setting('t.r5')::uuid) $$, '42501', 'ไม่พบใบลานี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'a department manager does not see another department''s request');
+select pg_temp.act(1);
+select is((select bool_and(employee_id = pg_temp.eid('LV-STAFF')) from public.app_hrlv_list_mine()), true, 'list_mine only returns the caller''s own requests');
+select throws_ok($$ select public.app_hrlv_get_detail('00000000-0000-0000-0000-000000000000'::uuid) $$, '42501', 'ไม่พบใบลานี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'an unknown request gives the same answer (existence is not revealed)');
+select pg_temp.act(6);
+select is((select count(*)::int from public.app_hrlv_list_pending() where doc_no in (pg_temp.doc(current_setting('t.r6')), pg_temp.doc(current_setting('t.r7')))), 2, 'the general manager sees the two requests waiting at the final step');
+select is(public.app_hrlv_pending_count() >= 2, true, 'and the badge counts them');
+select pg_temp.act(7);
+select is((select count(*)::int from public.app_hrlv_list_pending() where employment_type = 'monthly'), 0, 'the factory manager is never asked about monthly employees');
+select pg_temp.act(2);
+select is((select count(*)::int from public.app_hrlv_list_pending() where doc_no = pg_temp.doc(current_setting('t.a3'))), 1, 'the department manager sees a pending request of their department');
+select is((select bool_and(department_code = 'ZLA' and status = 'pending_dept') from public.app_hrlv_list_pending()), true, 'and only requests of their own department waiting for them');
+select pg_temp.act(4);
+select is((select bool_and(status = 'approved') and count(*) >= 5 from public.app_hrlv_list_hr('approved', 2027)), true, 'HR filters all requests by status and year');
+select is((select count(*)::int from public.app_hrlv_list_hr('cancelled', null) where doc_no = pg_temp.doc(current_setting('t.r1'))), 1, 'HR also sees cancelled requests');
+
+-- 17. ไฟล์แนบ (ใบรับรองแพทย์): policy ของ Storage + ลงทะเบียน --------------------------------------------
+select pg_temp.act(1);
+select set_config('t.att', pg_temp.mk(pg_temp.lt('sick'), 'full_day', pg_temp.wk(10), pg_temp.wk(10) + 2, null, null, null, 'ป่วย')::text, true);
+select lives_ok($$ insert into storage.objects (bucket_id, name, owner_id, metadata) values ('hrlv-files', current_setting('t.att') || '/aaaaaaaa-0000-0000-0000-000000000001.pdf', '5c100000-0000-0000-0000-000000000001', '{"size": 12345, "mimetype": "application/pdf"}'::jsonb) $$, 'the employee uploads a certificate into the folder of their own pending request');
+select throws_ok($$ insert into storage.objects (bucket_id, name, owner_id, metadata) values ('hrlv-files', current_setting('t.att') || '/aaaaaaaa-0000-0000-0000-000000000001.pdf', '5c100000-0000-0000-0000-000000000001', '{"size": 1}'::jsonb) $$, '23505', null, 'the same path cannot be overwritten (no upsert)');
+select throws_ok($$ insert into storage.objects (bucket_id, name, owner_id, metadata) values ('hrlv-files', current_setting('t.att') || '/มีชื่อไทย.pdf', '5c100000-0000-0000-0000-000000000001', '{"size": 1}'::jsonb) $$, '42501', null, 'a path that is not <request>/<uuid>.<ext> is refused');
+select throws_ok($$ insert into storage.objects (bucket_id, name, owner_id, metadata) values ('hrlv-files', current_setting('t.att') || '/aaaaaaaa-0000-0000-0000-000000000002.exe', '5c100000-0000-0000-0000-000000000001', '{"size": 1}'::jsonb) $$, '42501', null, 'an extension outside the allowed list is refused');
+select throws_ok($$ insert into storage.objects (bucket_id, name, owner_id, metadata) values ('hrlv-files', current_setting('t.att') || '/aaaaaaaa-0000-0000-0000-000000000003.pdf', '5c100000-0000-0000-0000-000000000002', '{"size": 1}'::jsonb) $$, '42501', null, 'the owner of the object must be the caller');
+select throws_ok($$ insert into storage.objects (bucket_id, name, owner_id, metadata) values ('hrlv-test-files', current_setting('t.att') || '/aaaaaaaa-0000-0000-0000-000000000004.pdf', '5c100000-0000-0000-0000-000000000001', '{"size": 1}'::jsonb) $$, '42501', null, 'a real request cannot be uploaded into the test bucket');
+select throws_ok($$ insert into storage.objects (bucket_id, name, owner_id, metadata) values ('hrlv-files', current_setting('t.r2') || '/aaaaaaaa-0000-0000-0000-000000000005.pdf', '5c100000-0000-0000-0000-000000000001', '{"size": 1}'::jsonb) $$, '42501', null, 'no upload into an approved request (the requester can only attach before it is final)');
+select is((select count(*)::int from storage.objects where name like current_setting('t.att') || '/%'), 1, 'the uploader can read the file');
+select pg_temp.act(13);
+select throws_ok($$ insert into storage.objects (bucket_id, name, owner_id, metadata) values ('hrlv-files', current_setting('t.att') || '/aaaaaaaa-0000-0000-0000-000000000006.pdf', '5c100000-0000-0000-0000-000000000013', '{"size": 1}'::jsonb) $$, '42501', null, 'a colleague cannot upload into the folder');
+select is((select count(*)::int from storage.objects where name like current_setting('t.att') || '/%'), 0, 'nor read it');
+select pg_temp.act(2);
+select is((select count(*)::int from storage.objects where name like current_setting('t.att') || '/%'), 1, 'the department manager reads it (an approver of that request)');
+select pg_temp.act(7);
+select is((select count(*)::int from storage.objects where name like current_setting('t.att') || '/%'), 0, 'the factory manager does not');
+select pg_temp.act(1);
+select set_config('t.fa', public.app_hrlv_add_attachment(current_setting('t.att')::uuid, current_setting('t.att') || '/aaaaaaaa-0000-0000-0000-000000000001.pdf', 'ใบรับรองแพทย์.pdf', 'image/png', 1)::text, true);
+select is(public.app_hrlv_add_attachment(current_setting('t.att')::uuid, current_setting('t.att') || '/aaaaaaaa-0000-0000-0000-000000000001.pdf', 'ใบรับรองแพทย์.pdf', null, null)::text, current_setting('t.fa'), 'registering the same file again returns the same id (safe retry)');
+select is((select (a->>'mime_type') || '/' || (a->>'size_bytes') || '/' || (a->>'bucket') from jsonb_array_elements(public.app_hrlv_get_detail(current_setting('t.att')::uuid)->'attachments') a), 'application/pdf/12345/hrlv-files', 'type and size come from Storage, not from what the caller sent');
+select is(pg_temp.err($$ select public.app_hrlv_add_attachment(current_setting('t.att')::uuid, current_setting('t.att') || '/aaaaaaaa-0000-0000-0000-0000000000ff.pdf', 'x.pdf', null, null) $$), '23514 ไม่พบไฟล์ที่อัปโหลด กรุณาอัปโหลดไฟล์ใหม่', 'a file that is not in Storage is refused');
+select is(pg_temp.err($$ select public.app_hrlv_add_attachment(current_setting('t.att')::uuid, current_setting('t.r2') || '/aaaaaaaa-0000-0000-0000-000000000001.pdf', 'x.pdf', null, null) $$), '23514 ที่อยู่ไฟล์ไม่ถูกต้อง หรือไม่ใช่ไฟล์ของใบลานี้', 'a path in another request''s folder is refused');
+select is(pg_temp.err($$ select public.app_hrlv_add_attachment(current_setting('t.att')::uuid, 'ไม่ใช่path', 'x.pdf', null, null) $$), '23514 ที่อยู่ไฟล์ไม่ถูกต้อง หรือไม่ใช่ไฟล์ของใบลานี้', 'a malformed path is refused');
+select pg_temp.act(13);
+select throws_ok($$ select public.app_hrlv_add_attachment(current_setting('t.att')::uuid, current_setting('t.att') || '/aaaaaaaa-0000-0000-0000-000000000001.pdf', 'x.pdf', null, null) $$, '42501', 'แนบไฟล์ให้ใบลานี้ไม่ได้ (ผู้ลาแนบได้ขณะรออนุมัติ ฝ่าย HR แนบได้จนกว่าใบจะจบ)', 'a colleague cannot register a file');
+select pg_temp.act(1);
+-- รูปแบบไฟล์ที่ผิด: ตรวจจาก metadata ของ Storage
+select lives_ok($$ insert into storage.objects (bucket_id, name, owner_id, metadata) values
+    ('hrlv-files', current_setting('t.att') || '/bbbbbbbb-0000-0000-0000-000000000001.pdf', '5c100000-0000-0000-0000-000000000001', '{"size": 100, "mimetype": "application/zip"}'::jsonb),
+    ('hrlv-files', current_setting('t.att') || '/bbbbbbbb-0000-0000-0000-000000000002.jpg', '5c100000-0000-0000-0000-000000000001', '{"size": 100, "mimetype": "application/pdf"}'::jsonb),
+    ('hrlv-files', current_setting('t.att') || '/bbbbbbbb-0000-0000-0000-000000000003.pdf', '5c100000-0000-0000-0000-000000000001', '{"size": 30000000, "mimetype": "application/pdf"}'::jsonb),
+    ('hrlv-files', current_setting('t.att') || '/bbbbbbbb-0000-0000-0000-000000000004.pdf', '5c100000-0000-0000-0000-000000000001', '{"size": 100}'::jsonb) $$, 'four odd files are uploaded to Storage');
+select is(pg_temp.err($$ select public.app_hrlv_add_attachment(current_setting('t.att')::uuid, current_setting('t.att') || '/bbbbbbbb-0000-0000-0000-000000000001.pdf', 'x.pdf', 'application/pdf', 1) $$), '23514 ชนิดไฟล์นี้ไม่รองรับ (รับรูปภาพ PDF Word Excel PowerPoint ข้อความ และ CSV)', 'a type outside the allowed list is refused');
+select is(pg_temp.err($$ select public.app_hrlv_add_attachment(current_setting('t.att')::uuid, current_setting('t.att') || '/bbbbbbbb-0000-0000-0000-000000000002.jpg', 'x.jpg', 'image/jpeg', 1) $$), '23514 นามสกุลไฟล์ไม่ตรงกับชนิดของไฟล์ กรุณาอัปโหลดไฟล์ใหม่', 'an extension that does not match the real type is refused');
+select is(pg_temp.err($$ select public.app_hrlv_add_attachment(current_setting('t.att')::uuid, current_setting('t.att') || '/bbbbbbbb-0000-0000-0000-000000000003.pdf', 'x.pdf', 'application/pdf', 1) $$), '23514 ไฟล์ต้องมีขนาดไม่เกิน 20 MB', 'a file over 20 MB is refused');
+select is(pg_temp.err($$ select public.app_hrlv_add_attachment(current_setting('t.att')::uuid, current_setting('t.att') || '/bbbbbbbb-0000-0000-0000-000000000004.pdf', 'x.pdf', 'application/pdf', 1) $$), '23514 ตรวจชนิดหรือขนาดของไฟล์ที่อัปโหลดไม่ได้ กรุณาอัปโหลดไฟล์ใหม่', 'a file without Storage metadata is refused');
+-- เพดาน 10 ไฟล์ต่อใบ
+select lives_ok($$ insert into storage.objects (bucket_id, name, owner_id, metadata)
+    select 'hrlv-files', current_setting('t.att') || '/' || md5('f' || n)::uuid || '.pdf', '5c100000-0000-0000-0000-000000000001', '{"size": 100, "mimetype": "application/pdf"}'::jsonb from generate_series(2, 11) n $$, 'ten more files are uploaded (still under the folder cap)');
+select lives_ok($$ select public.app_hrlv_add_attachment(current_setting('t.att')::uuid, current_setting('t.att') || '/' || md5('f' || n)::uuid || '.pdf', 'f' || n || '.pdf', null, null) from generate_series(2, 10) n $$, 'nine more files are registered (ten in total)');
+select is(pg_temp.err($$ select public.app_hrlv_add_attachment(current_setting('t.att')::uuid, current_setting('t.att') || '/' || md5('f11')::uuid || '.pdf', 'f11.pdf', null, null) $$), '23514 แนบไฟล์ได้ไม่เกิน 10 ไฟล์ต่อใบลา', 'the eleventh file is refused');
+select is(jsonb_array_length(public.app_hrlv_get_detail(current_setting('t.att')::uuid)->'attachments'), 10, 'the detail lists ten files');
+select is(public.app_hrlv_get_detail(current_setting('t.att')::uuid)->>'attach_hint', 'true', 'a sick leave of 3 days carries the attach hint');
+-- ผู้ลาแนบหลังอนุมัติครบไม่ได้ · HR แนบได้
+select is(public.app_hrlv_get_detail(current_setting('t.r2')::uuid)->'allowed_actions', '[]'::jsonb, 'an approved request offers the requester no button (no cancel, no attach)');
+select pg_temp.act(4);
+select is(public.app_hrlv_get_detail(current_setting('t.r2')::uuid)->'allowed_actions', '["cancel", "attach"]'::jsonb, 'HR can still cancel or attach on an approved request');
+select lives_ok($$ insert into storage.objects (bucket_id, name, owner_id, metadata) values ('hrlv-files', current_setting('t.r2') || '/aaaaaaaa-0000-0000-0000-000000000009.pdf', '5c100000-0000-0000-0000-000000000004', '{"size": 500, "mimetype": "application/pdf"}'::jsonb) $$, 'HR uploads into an approved request');
+select lives_ok($$ select public.app_hrlv_add_attachment(current_setting('t.r2')::uuid, current_setting('t.r2') || '/aaaaaaaa-0000-0000-0000-000000000009.pdf', 'หลักฐานเพิ่มเติม.pdf', null, null) $$, 'and registers it');
+select pg_temp.act(1);
+select is(pg_temp.err($$ select public.app_hrlv_add_attachment(current_setting('t.r2')::uuid, current_setting('t.r2') || '/aaaaaaaa-0000-0000-0000-000000000009.pdf', 'x.pdf', null, null) $$), '42501 แนบไฟล์ให้ใบลานี้ไม่ได้ (ผู้ลาแนบได้ขณะรออนุมัติ ฝ่าย HR แนบได้จนกว่าใบจะจบ)', 'the requester cannot attach to an approved request');
+select is((select count(*)::int from storage.objects where name like current_setting('t.r2') || '/%'), 1, 'but can read what HR attached');
+
+-- 18. เลขที่เอกสาร ------------------------------------------------------------------------------
+reset role;
+create function pg_temp.max_seq() returns integer language sql security definer as $$ select max(doc_seq) from public.hrlv_requests where not is_test $$;
+create function pg_temp.next_no(p_seq integer) returns text language sql security definer as $$ select private.hrlv_format_doc_no(false, extract(year from (now() at time zone 'Asia/Bangkok'))::int, p_seq) $$;
+set local role authenticated;
+select pg_temp.act(4);
+select is((public.app_hrlv_get_doc_counter()->>'next_seq')::int, pg_temp.max_seq() + 1, 'the counter says the next number is the highest issued + 1');
+select is(public.app_hrlv_get_doc_counter()->>'next_doc_no', pg_temp.next_no(pg_temp.max_seq() + 1), 'formatted as LV-YY/NNN');
+select throws_ok($$ select public.app_hrlv_set_next_doc_seq(1, null) $$, '23514', null, 'the next number can never go backwards (or repeat an issued one)');
+select throws_ok($$ select public.app_hrlv_set_next_doc_seq(10000, null) $$, '23514', 'เลขถัดไปต้องเป็นจำนวนเต็ม 1 ถึง 9999', 'out of range numbers are refused');
+select is(public.app_hrlv_set_next_doc_seq(pg_temp.max_seq() + 20, null)->>'next_doc_no', pg_temp.next_no(pg_temp.max_seq() + 20), 'HR moves the counter forward (for example to continue the paper register)');
+select pg_temp.act(13);
+select set_config('t.late', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(13), pg_temp.wk(13))::text, true);
+select is(pg_temp.doc(current_setting('t.late')), pg_temp.next_no(pg_temp.max_seq()), 'the next request takes exactly that number (and max_seq now equals it)');
+reset role;
+select is((select count(distinct doc_no) = count(*) from public.hrlv_requests), true, 'every issued document number is unique');
+
+-- 19. ทะเบียนรายปี (ใบลาหยุดงาน = ลา+ / ใบบันทึกหยุดงาน = ลา−) --------------------------------------------
+select pg_temp.act(1);
+select is(jsonb_array_length(public.app_hrlv_ledger(null, 2027)->'rows'), 2, 'the yearly ledger of 2027 lists the two approved requests (cancelled/rejected/pending are not included)');
+select is((select string_agg(r->>'doc_no', ',' order by r->>'start_date') from jsonb_array_elements(public.app_hrlv_ledger(null, 2027)->'rows') r),
+          pg_temp.doc(current_setting('t.r2')) || ',' || pg_temp.doc(current_setting('t.a2')), 'ordered by leave date');
+select is(public.app_hrlv_ledger(null, 2027)->'rows'->0->'approvals'->'final'->>'employee_no', 'LV-ACT', 'every row carries the signatures of each step (final signed by the acting general manager)');
+select is((public.app_hrlv_ledger(null, 2027)->'totals'->>'plus_minutes')::int, 1440, 'the plus total is 1 + 2 days = 1440 minutes');
+select is((public.app_hrlv_ledger(null, 2027)->'totals'->>'minus_minutes')::int, 0, 'and nothing was taken as minus leave');
+select is((select string_agg((t->>'name_th') || ':' || (t->>'minutes'), ',' order by (t->>'minutes')::int) from jsonb_array_elements(public.app_hrlv_ledger(null, 2027)->'totals'->'by_type') t), 'ลากิจ:480,พักผ่อนประจำปี:960', 'totals per leave type');
+select is(public.app_hrlv_ledger(null, 2027)->'employee'->>'employment_type', 'monthly', 'the header carries the employment type');
+select is(public.app_hrlv_ledger(null, 2027)->'form'->>'form_code', 'HR-FM17', 'and the form code');
+select is(jsonb_array_length(public.app_hrlv_ledger(null, 2020)->'rows'), 0, 'a year without leave has an empty ledger');
+select pg_temp.act(13);
+select throws_ok($$ select public.app_hrlv_ledger(pg_temp.eid('LV-STAFF'), 2027) $$, '42501', 'ดูทะเบียนลาของพนักงานคนอื่นได้เฉพาะฝ่าย HR', 'a colleague cannot read somebody else''s ledger');
+select pg_temp.act(4);
+select is(jsonb_array_length(public.app_hrlv_ledger(pg_temp.eid('LV-STAFF'), 2027)->'rows'), 2, 'HR can');
+select throws_ok($$ select public.app_hrlv_ledger(pg_temp.eid('SBX-HR-HR1'), 2027) $$, '23514', 'ไม่พบพนักงานคนนี้', 'a test persona is not found in real mode');
+
+-- 20. เพิ่มได้อย่างเดียว / ลบไม่ได้ / เขียนตรงไม่ได้ --------------------------------------------------------
+reset role;
+select set_config('request.jwt.claims', '', true);
+select throws_ok($$ update public.hrlv_events set reason = 'แก้ย้อนหลัง' $$, '42501', 'บันทึกนี้แก้ไขย้อนหลังไม่ได้ (บันทึกสำหรับ ISO)', 'an event cannot be changed');
+select throws_ok($$ delete from public.hrlv_events $$, '42501', 'บันทึกนี้ลบไม่ได้ (บันทึกสำหรับ ISO)', 'an event cannot be deleted');
+select throws_ok($$ truncate public.hrlv_events $$, '42501', 'บันทึกนี้ล้างทั้งตารางไม่ได้ (บันทึกสำหรับ ISO)', 'the event table cannot be truncated');
+select throws_ok($$ update public.hrlv_requests set reason = 'แก้เหตุผลย้อนหลัง' where id = current_setting('t.r2')::uuid $$, '42501', 'ใบลาแก้ไขเนื้อหาไม่ได้ เปลี่ยนได้แค่สถานะ (ถ้าต้องแก้ ให้ยกเลิกแล้วยื่นใหม่)', 'a request''s content cannot be edited after filing');
+select throws_ok($$ update public.hrlv_requests set total_minutes = 1 where id = current_setting('t.r2')::uuid $$, '42501', null, 'neither can the minutes');
+select throws_ok($$ delete from public.hrlv_requests where id = current_setting('t.r2')::uuid $$, '42501', 'ใบลาลบไม่ได้ เปลี่ยนได้แค่สถานะ (บันทึกสำหรับ ISO)', 'a request cannot be deleted');
+select throws_ok($$ truncate public.hrlv_requests $$, null, null, 'the request table cannot be truncated');
+select throws_ok($$ update public.hrlv_requests set status = 'pending_hr' where id = current_setting('t.r2')::uuid $$, '23514', 'เปลี่ยนสถานะใบลาจาก approved เป็น pending_hr ไม่ได้', 'an approved request cannot go back to pending');
+select throws_ok($$ update public.hrlv_requests set status = 'approved' where id = current_setting('t.r11')::uuid $$, '23514', 'เปลี่ยนสถานะใบลาจาก rejected เป็น approved ไม่ได้', 'a rejected request cannot be reopened');
+select throws_ok($$ update public.hrlv_requests set status = 'pending_dept' where id = current_setting('t.r14')::uuid $$, '23514', 'เปลี่ยนสถานะใบลาจาก cancelled เป็น pending_dept ไม่ได้', 'a cancelled request cannot be reopened');
+select throws_ok($$ update public.hrlv_admin_log set reason = 'แก้' $$, '42501', null, 'the setup history cannot be changed');
+select throws_ok($$ delete from public.hrlv_admin_log $$, '42501', null, 'or deleted');
+select throws_ok($$ delete from public.hrlv_quota_overrides $$, '42501', null, 'quota overrides cannot be deleted');
+select throws_ok($$ update public.hrlv_attachments set file_name = 'อื่น.pdf' $$, '42501', null, 'the attachment register cannot be changed');
+select throws_ok($$ delete from public.hrlv_attachments $$, '42501', null, 'or deleted');
+select throws_ok($$ delete from public.hrlv_leave_types $$, '42501', 'ข้อมูลตั้งค่านี้ลบไม่ได้ (ปิดใช้งานแทน)', 'a leave type cannot be deleted (deactivate instead)');
+select throws_ok($$ delete from public.hrlv_employee_profiles $$, '42501', null, 'an employee profile cannot be deleted');
+select is((select count(*)::int from public.hrlv_admin_log where action = 'profile_set' and not is_test), 15 + 2, 'every profile change is in the setup history (15 first-time + 2 reasoned changes of LV-STAFF)');
+select is((select count(*)::int from public.hrlv_admin_log where action = 'override_set' and not is_test), 2, 'both overrides are logged with their reason');
+select is((select count(*)::int from public.hrlv_admin_log where action in ('staff_added', 'staff_removed') and not is_test), 4, 'every HR add/removal is logged');
+select ok(exists (select 1 from public.hrlv_admin_log where action = 'doc_seq_set' and not is_test and detail ? 'new_next'), 'moving the document counter is logged');
+select ok(exists (select 1 from public.hrlv_admin_log where action = 'leave_type_changed' and detail -> 'old' ->> 'name_th' = 'ลาบวช' and detail -> 'new' ->> 'name_th' = 'ลาบวชพิเศษ'), 'leave type changes keep before and after');
+select ok(exists (select 1 from public.hrlv_admin_log where action = 'quota_rule_removed') and exists (select 1 from public.hrlv_admin_log where action = 'quota_rule_changed'), 'quota rule edits and removals are logged');
+select ok(exists (select 1 from public.hrlv_admin_log where action = 'settings_changed' and detail -> 'old' ->> 'form_rev' = 'Rev.00' and detail -> 'new' ->> 'form_rev' = 'Rev.01'), 'form code changes are logged');
+-- เขียน/อ่านตรงไม่ได้ แม้เป็นผู้ล็อกอินหรือ secret key
+set local role authenticated;
+select pg_temp.act(4);
+select throws_ok($$ select count(*) from public.hrlv_requests $$, '42501', null, 'a signed-in user (even HR) cannot read the table directly');
+select throws_ok($$ insert into public.hrlv_staff (employee_id) values (pg_temp.eid('LV-STAFF')) $$, '42501', null, 'nor write to the HR table directly');
+select throws_ok($$ update public.hrlv_leave_types set is_active = false $$, '42501', null, 'nor change leave types directly');
+set local role service_role;
+select throws_ok($$ select count(*) from public.hrlv_events $$, '42501', null, 'the secret key cannot read the history directly either');
+set local role anon;
+select throws_ok($$ select public.app_hrlv_my_role() $$, '42501', null, 'anon cannot call the role RPC');
+select throws_ok($$ select * from public.app_hrlv_list_mine() $$, '42501', null, 'anon cannot list requests');
+select throws_ok($$ select public.app_hrlv_create(1, 'full_day', date '2027-11-01', date '2027-11-01', null, null, null, 'x') $$, '42501', null, 'anon cannot file');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"role":"authenticated"}', true);
+select throws_ok($$ select public.app_hrlv_my_role() $$, '42501', 'กรุณาเข้าสู่ระบบ', 'a signed-out session is asked to log in');
+select set_config('request.jwt.claims', '{"sub":"5c100000-0000-0000-0000-000000000099","role":"authenticated"}', true);
+select throws_ok($$ select public.app_hrlv_my_role() $$, '42501', 'ไม่พบบัญชีพนักงานที่เปิดใช้งาน กรุณาเข้าสู่ระบบใหม่หรือติดต่อ IT', 'an unknown login has no employee');
+
+-- 21. โหมดทดสอบ: ใบทดสอบแยกจากของจริง ไม่ส่งแจ้งเตือน ล้างได้โดยของจริงไม่ถูกแตะ --------------------------------
+reset role;
+insert into public.employees (employee_no, first_name, last_name, email, department_id, role_id, is_active, is_test) values
+  ('SBX-LV-STAFF', 'ทดสอบ', 'พนักงาน ZLA', 'sbx-lv-staff@sandbox.local', (select id from public.departments where code = 'ZLA'), (select id from public.roles where code = 'staff'), false, true),
+  ('SBX-LV-MGR', 'ทดสอบ', 'ผจก. ZLA', 'sbx-lv-mgr@sandbox.local', (select id from public.departments where code = 'ZLA'), (select id from public.roles where code = 'department_manager'), false, true),
+  ('SBX-LV-GM', 'ทดสอบ', 'ผจก.ทั่วไป', 'sbx-lv-gm@sandbox.local', (select id from public.departments where code = 'MGT'), (select id from public.roles where code = 'general_manager'), false, true);
+create function pg_temp.real_count() returns integer language sql security definer as $$ select count(*)::int from public.hrlv_requests where not is_test $$;
+create function pg_temp.test_count() returns integer language sql security definer as $$ select count(*)::int from public.hrlv_requests where is_test $$;
+create function pg_temp.real_events() returns integer language sql security definer as $$ select count(*)::int from public.hrlv_events where not is_test $$;
+select set_config('t.real_n', pg_temp.real_count()::text, true);
+select set_config('t.real_ev', pg_temp.real_events()::text, true);
+select set_config('t.real_seq', pg_temp.max_seq()::text, true);
+set local role authenticated;
+select pg_temp.act(11);
+select lives_ok($$ select public.app_sandbox_enter(pg_temp.eid('SBX-HR-HR1')) $$, 'the admin enters the test mode as the HR persona');
+select is((public.app_hrlv_my_role()->>'is_test')::boolean and (public.app_hrlv_my_role()->>'is_hr')::boolean, true, 'the persona is HR in test mode');
+select is((select count(*)::int from public.app_hrlv_list_leave_types()), 5, 'the test side has its own five leave types');
+select is((select count(*)::int from public.app_hrlv_list_profiles() where employee_no like 'SBX-LV-%'), 3, 'HR sees only test personas in test mode');
+select lives_ok($$ select public.app_hrlv_set_profile(pg_temp.eid('SBX-LV-STAFF'), 'monthly', date '2020-01-01', null) $$, 'HR sets a test persona profile');
+select throws_ok($$ select public.app_hrlv_set_staff('LV-OTHER', true) $$, '23514', 'ตั้งสิทธิ์ HR ในโหมดทดสอบไม่ได้', 'HR rights cannot be changed in test mode');
+select lives_ok($$ select public.app_sandbox_enter(pg_temp.eid('SBX-LV-STAFF')) $$, 'switch to the employee persona');
+select set_config('t.s1', pg_temp.mk((select id from public.app_hrlv_list_leave_types() where code = 'personal'), 'full_day', pg_temp.wk(0), pg_temp.wk(0))::text, true);
+select is((public.app_hrlv_get_detail(current_setting('t.s1')::uuid)->>'doc_no'), 'TEST-' || pg_temp.fmt(extract(year from pg_temp.today())::int, 1), 'a test request gets a TEST- number from its own counter');
+select is(public.app_hrlv_get_detail(current_setting('t.s1')::uuid)->>'is_test', 'true', 'and is marked as a test request');
+select lives_ok($$ select public.app_sandbox_enter(pg_temp.eid('SBX-LV-MGR')) $$, 'switch to the department manager persona');
+select is(public.app_hrlv_pending_count(), 1, 'the persona manager sees the test request waiting');
+select lives_ok($$ select public.app_hrlv_approve(current_setting('t.s1')::uuid) $$, 'and approves it');
+select lives_ok($$ select public.app_sandbox_enter(pg_temp.eid('SBX-HR-HR1')) $$, 'switch to HR');
+select lives_ok($$ select public.app_hrlv_approve(current_setting('t.s1')::uuid) $$, 'the HR persona approves the HR step');
+select lives_ok($$ select public.app_sandbox_enter(pg_temp.eid('SBX-LV-GM')) $$, 'switch to the general manager persona');
+select lives_ok($$ select public.app_hrlv_approve(current_setting('t.s1')::uuid) $$, 'and approves the final step');
+select is(public.app_hrlv_get_detail(current_setting('t.s1')::uuid)->>'status', 'approved', 'the test request is fully approved');
+select throws_ok($$ select public.app_hrlv_get_detail(current_setting('t.r2')::uuid) $$, '42501', 'ไม่พบใบลานี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'a real request is invisible in test mode');
+select lives_ok($$ select public.app_sandbox_exit() $$, 'the admin leaves the test mode');
+reset role;
+select is(pg_temp.total_notif(current_setting('t.s1')), 0, 'no notification was created for the test request (nobody is bothered by test data)');
+select is(pg_temp.real_count(), current_setting('t.real_n')::int, 'the real requests did not change');
+select is(pg_temp.real_events(), current_setting('t.real_ev')::int, 'neither did the real history');
+select is(pg_temp.max_seq(), current_setting('t.real_seq')::int, 'and the real document counter did not move');
+select is(pg_temp.evs(current_setting('t.s1')), 'created,dept_approved,hr_approved,final_approved', 'the test history is complete');
+set local role authenticated;
+select pg_temp.act(1);
+select throws_ok($$ select public.app_hrlv_get_detail(current_setting('t.s1')::uuid) $$, '42501', 'ไม่พบใบลานี้หรือคุณไม่มีสิทธิ์ดูใบนี้', 'a real employee cannot see a test request');
+select is((select count(*)::int from public.app_hrlv_list_mine() where doc_no like 'TEST-%'), 0, 'and list_mine never shows one');
+-- ล้างข้อมูลทดสอบ
+reset role;
+insert into storage.objects (bucket_id, name, owner_id, metadata) values ('hrlv-test-files', 'ffffffff-0000-0000-0000-000000000001/aaaaaaaa-0000-0000-0000-000000000001.pdf', '5c100000-0000-0000-0000-000000000011', '{"size": 10, "mimetype": "application/pdf"}'::jsonb);
+set local role authenticated;
+select pg_temp.act(1);
+select throws_ok($$ select public.app_sandbox_purge_hrlv() $$, null, 'NOT_AUTHORIZED', 'only an admin can purge');
+select pg_temp.act(11);
+select throws_ok($$ select public.app_sandbox_purge_hrlv() $$, null, 'SANDBOX_NOT_ACTIVE', 'and only while in test mode');
+select public.app_sandbox_enter(pg_temp.eid('SBX-LV-STAFF'));
+select is((public.app_sandbox_purge_hrlv()->>'deleted')::int >= 6, true, 'the purge deletes the test requests, history, counter and setup log');
+select is(public.app_sandbox_purge_hrlv(), jsonb_build_object('deleted', 0, 'files', jsonb_build_array('ffffffff-0000-0000-0000-000000000001/aaaaaaaa-0000-0000-0000-000000000001.pdf')), 'a second purge deletes nothing more but still lists the test-bucket files for the page to remove through the Storage API');
+select public.app_sandbox_exit();
+reset role;
+select is(pg_temp.test_count(), 0, 'no test request is left');
+select is((select count(*)::int from public.hrlv_events where is_test), 0, 'no test event is left');
+select is(pg_temp.real_count(), current_setting('t.real_n')::int, 'the real requests are all still there');
+select is(pg_temp.real_events(), current_setting('t.real_ev')::int, 'and the real history is untouched');
+select is((select count(*)::int from public.hrlv_leave_types where is_test), 5, 'the test leave types stay (so testing can continue straight away)');
+select is((select count(*)::int from public.hrlv_employee_profiles where is_test and employee_id = pg_temp.eid('SBX-LV-STAFF')), 1, 'and so do the test persona profiles');
+select is((select count(*)::int from public.audit_logs where action = 'HRLV_SANDBOX_PURGE'), 2, 'each purge is written to the audit log');
+select is((select count(*)::int from public.hrlv_doc_counters where is_test), 0, 'the TEST- counter restarts');
+select is((select count(*)::int from public.hrlv_doc_counters where not is_test), 1, 'while the real counter row remains');
+
 select * from finish();
 rollback;

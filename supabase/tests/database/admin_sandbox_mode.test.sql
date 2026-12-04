@@ -35,10 +35,11 @@ select ok(
     and not has_function_privilege('authenticated', 'private.sandbox_guard_table(regclass)', 'execute'),
   'authenticated cannot call the sandbox helpers directly'
 );
-select is(
-  (select count(*)::int from public.employees where is_test and not is_active and auth_user_id is null),
-  21,
-  'twenty-one test personas exist (nine for NCR, sales and planning for production orders, stores for materials, five production line departments, the assistant factory manager for the schedule, three for the IT work orders) and none can log in (inactive, no auth user)'
+-- ไม่นับตัวเลขรวมแบบตายตัว (โมดูลใหม่เพิ่ม persona ได้โดยไม่ต้องมาแก้บรรทัดนี้): ตรวจว่าชุดที่รู้จักครบและล็อกอินไม่ได้ (ไม่ active ไม่มี auth user)
+select ok(
+  (select count(*)::int from public.employees where is_test and not is_active and auth_user_id is null) >= 23
+  and array['SBX-IT-STAFF', 'SBX-IT-ADMIN', 'SBX-IT-APPROVER', 'SBX-HR-HR1', 'SBX-HR-HR2'] <@ (select array_agg(employee_no) from public.employees where is_test and not is_active and auth_user_id is null),
+  'at least the twenty-three known test personas exist (nine for NCR, sales and planning for production orders, stores for materials, five production line departments, the assistant factory manager for the schedule, three for the IT work orders, two for the HR leave module) and none can log in (inactive, no auth user)'
 );
 select is(
   (select count(*)::int from public.employees where is_test and (is_active or auth_user_id is not null)),
