@@ -212,7 +212,9 @@ test("torque chart range: the latest test day by default, one day at least, link
   assert.match(page, /id="mdr-curve-zoom" role="toolbar" aria-label="ช่วงวันของกราฟแรงบิด" hidden/, "the torque bar is named for its chart");
   assert.match(page, /id="mdr-zoom" role="toolbar" aria-label="ช่วงวันของกราฟแนวโน้มและตาราง" hidden/, "the trend bar keeps its own name");
   assert.match(page, />วันล่าสุด</, "the torque bar's latest button");
-  assert.match(page, /id="mdr-curve-month-from" data-native-select/);
+  assert.match(page, /<input type="date" class="input lab-date" id="mdr-curve-date-from" aria-label="ตั้งแต่วันที่"/, "the torque chart picks its days from a calendar");
+  assert.match(page, /<input type="date" class="input lab-date" id="mdr-curve-date-to" aria-label="ถึงวันที่"/);
+  assert.match(page, /id="mdr-month-from" data-native-select/, "the trend chart keeps its month fields");
   assert.equal(count(page, /lab-mdr-day-flag/g), 30, "every day of the torque range shown in the table is marked as charted");
   assert.match(page, /<span class="lab-mdr-chart-when" id="mdr-curve-when"><\/span>/, "several days: no date in the heading (the day keys carry them)");
   const trendCut = views.formulaBody({ part: "F1", formula: "A2004" }, { formulas, tests: longRun, curveDate: "2026-11-09", curves: [] }, { kind: "latest" }, { kind: "custom", start: 37, end: 38, follow: false });

@@ -246,10 +246,11 @@
   // ปุ่มเส้นและกราฟวาดที่ lab-mdr-page.js (กราฟหลายวันอ่านจาก app_lab_mdr_curves) · วันเดียวของ feed วาดปุ่มเส้นไว้เลย
   function curveCard(days, dates, data, partKey = "F1") {
     const bar = rangeKit.toolbar({
-      ids: { bar: "mdr-curve-zoom", from: "mdr-curve-month-from", to: "mdr-curve-month-to" },
+      ids: { bar: "mdr-curve-zoom", from: "mdr-curve-date-from", to: "mdr-curve-date-to" },
       titles: { latest: "วันล่าสุดที่มีผลทดสอบ", all: "ทุกวันที่มีผลทดสอบ" },
       latestLabel: "วันล่าสุด",
       label: "ช่วงวันของกราฟแรงบิด",
+      picker: "dates",
     });
     const ready = dates.length === 1 && dates[0] === data.curveDate ? curveView(days, dates, data.curves, 1) : null;    const unitNote = model.findPart(partKey)?.curveUnitNote ?? "";
     return `<section class="card lab-chart-card lab-mdr-chart" aria-labelledby="mdr-curve-title">
@@ -310,10 +311,10 @@
       }));
     });
     const keys = multi
-      ? groups.map((group) => `<button type="button" class="lab-mdr-key" data-day="${esc(group.date)}" aria-pressed="true" style="--line-color:${group.color}">
+      ? groups.map((group) => `<button type="button" class="lab-mdr-key" data-day="${esc(group.date)}" aria-pressed="true" title="${KEY_TITLE}" style="--line-color:${group.color}">
         <span class="lab-mdr-swatch" aria-hidden="true"></span><span>${esc(model.formatDate(group.date))}</span><small>${group.count} ครั้ง</small>
       </button>`).join("")
-      : series.map((item) => `<button type="button" class="lab-mdr-key" data-test="${esc(item.id)}" aria-pressed="true" style="--line-color:${item.color}">
+      : series.map((item) => `<button type="button" class="lab-mdr-key" data-test="${esc(item.id)}" aria-pressed="true" title="${KEY_TITLE}" style="--line-color:${item.color}">
         <span class="lab-mdr-swatch" aria-hidden="true"></span><span>${esc(item.label)}</span><small>${esc(item.time)}</small>
       </button>`).join("");
     // keys/count ให้หน้าวาดปุ่มเส้นใหม่เมื่อข้ามเส้นแบ่งโทรศัพท์ (หมุนจอ) โดยไม่อ่านกราฟซ้ำ
@@ -324,6 +325,7 @@
   // ปุ่มเส้นเกิน 8 ปุ่ม (วันละ 15 ครั้งเป็นปกติ) กินความสูงสามแถวเหนือกราฟ: พับไว้หลังปุ่มเดียว กดแล้วกางออก (ปุ่มเปิด/ปิดของเบราว์เซอร์ ไม่ใช่ popup)
   // สีของแต่ละเส้นยังอ่านได้จากป้าย t90 ตอนชี้/แตะกราฟ
   const KEYS_OPEN_MAX = 8;
+  const KEY_TITLE = "กดเพื่อดูเฉพาะเส้นนี้ · กดเส้นอื่นเพื่อดูเพิ่ม · กดเส้นสุดท้ายที่แสดงอยู่เพื่อดูทุกเส้น";
   function legendHtml(keys, count, multi) {
     if (count <= KEYS_OPEN_MAX) return keys;
     const label = multi ? "เลือกวันที่แสดงในกราฟ" : "เลือกเส้นที่แสดงในกราฟ";
