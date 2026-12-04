@@ -21,6 +21,8 @@
 //        OD.panel({ title, hint, body, id }) กรอบการ์ดสีขาวมุมโค้ง · OD.miniChart({ type, values }) กราฟจิ๋ว · OD.icon(name) ไอคอนเส้น
 //   5) หลังวาดหน้าเรียก OD.bindCharts(document) เพื่อให้ชี้/แตะจุดบนกราฟแล้วขึ้นค่า (ไม่เรียก = ยังมี tooltip ของเบราว์เซอร์จาก <title>)
 //      ความกว้างกราฟของการ์ดใหญ่: OD.heroChartWidth(window.innerWidth)
+//   6) เปลี่ยนช่วงเวลา/แท็บโดยไม่กระพริบ (itwo 1.22 / itrp 2.15 · ดูส่วน "เปลี่ยนช่วงเวลา/แท็บโดยไม่กระพริบ" ท้ายไฟล์): OD.createCache / cacheKey (แคชผลต่อช่วง 60 วินาที) · OD.markLoading (หรี่หน้าเดิมระหว่างรอ) · OD.previewRange (ปุ่มโหมด/ป้ายช่วงเปลี่ยนทันที)
+//      · OD.swapPage(document, ".xxx-page", html) สลับเฉพาะกรอบหน้าของโมดูลครั้งเดียว คงเมนูข้าง/ตำแหน่งเลื่อน/โฟกัส (ปุ่มช่วงเวลามี data-od-key) · ไม่เรียก = พฤติกรรมเดิม
 // วันที่ทั้งหมดเป็น YYYY-MM-DD ตามเวลาไทย (Asia/Bangkok) ใช้เครื่องคิดวันของ MNP_DATE_PICKER (modules/date-picker.js) ตัวเดียวกับทั้งระบบ
 (function (root) {
   "use strict";
@@ -212,7 +214,8 @@
   // embedded = true: คืน <div> ไม่มีกรอบการ์ด (ผู้เรียกวางไว้ในการ์ดใหญ่ของตัวเอง เช่น OD.heroCard) · ค่าเริ่มต้น = การ์ดแยกเหมือนเดิม
   // แถบเดียว: [วัน|สัปดาห์|เดือน|ไตรมาส|ปี|กำหนดเอง] (ลิงก์ ไปช่วงของโหมดนั้น) + ◀ [📅 ป้ายช่วง] ▶ · กดป้ายช่วง = ปฏิทินตามโหมด (ผูกด้วย bindRangePicker หลังวาดหน้า)
   function filterBar({ range, today = todayIso(), hrefOf, embedded = false }) {
-    const link = (query, text, { active = false, label = "", className = "od-chip" } = {}) => `<a class="${className}${active ? " is-active" : ""}" href="${esc(hrefOf(query))}"${active ? ' aria-current="true"' : ""}${label ? ` aria-label="${esc(label)}"` : ""}>${text}</a>`;
+    // key = ป้ายจำปุ่มไว้คืนโฟกัสหลังสลับเนื้อหาโดยไม่วาดหน้าใหม่ (ดู swapPage)
+    const link = (query, text, { active = false, label = "", className = "od-chip", key = "" } = {}) => `<a class="${className}${active ? " is-active" : ""}" href="${esc(hrefOf(query))}"${key ? ` data-od-key="${esc(key)}"` : ""}${active ? ' aria-current="true"' : ""}${label ? ` aria-label="${esc(label)}"` : ""}>${text}</a>`;
     // เปลี่ยน preset: ช่วงปัจจุบันที่มีวันนี้อยู่ → ไปที่ช่วงปัจจุบันของ preset ใหม่ · ช่วงอื่น → ช่วงที่ครอบวันแรกของช่วงเดิม
     const anchor = range.from <= today && today <= range.to ? today : range.from;
     const presets = PRESETS.map((preset) => {
@@ -220,13 +223,13 @@
       const query = preset.key === "custom"
         ? { range: "custom", from: range.from, to: range.to }
         : rangeQuery(makeRange(preset.key, anchor, today), today);
-      return link(query, esc(preset.label), { active });
+      return link(query, esc(preset.label), { active, key: `preset-${preset.key}` });
     }).join("");
     const prev = shiftRange(range, -1, today);
     const next = shiftRange(range, 1, today);
     const nextOpen = next && next.from <= today; // ไม่เลื่อนไปช่วงที่ยังไม่เริ่ม
     const arrow = (target, symbol, name) => (target
-      ? link(rangeQuery(target, today), symbol, { className: "od-step", label: `${name} (${rangeLabel(target)})` })
+      ? link(rangeQuery(target, today), symbol, { className: "od-step", label: `${name} (${rangeLabel(target)})`, key: symbol === "◀" ? "prev" : "next" })
       : `<span class="od-step is-disabled" aria-hidden="true">${symbol}</span>`);
     const open = embedded ? '<div class="od-filter is-embedded" role="group" aria-label="เลือกช่วงเวลา">' : '<section class="card od-filter" aria-label="เลือกช่วงเวลา">';
     const close = embedded ? "</div>" : "</section>";
@@ -235,9 +238,9 @@
         <span class="od-break" aria-hidden="true"></span>
         <div class="od-stepper">
           ${arrow(prev, "◀", "ช่วงก่อนหน้า")}
-          <button type="button" class="od-range-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="od-pop" aria-label="${esc(rangeLabel(range))} · เปิดปฏิทินเพื่อเปลี่ยนช่วง" title="${esc(rangeLabel(range))}">${icon("calendar")}<strong class="od-range-label"">${esc(shortLabel(range))}</strong></button>
+          <button type="button" class="od-range-btn" data-od-key="range" aria-haspopup="dialog" aria-expanded="false" aria-controls="od-pop" aria-label="${esc(rangeLabel(range))} · เปิดปฏิทินเพื่อเปลี่ยนช่วง" title="${esc(rangeLabel(range))}">${icon("calendar")}<strong class="od-range-label"">${esc(shortLabel(range))}</strong></button>
           ${arrow(nextOpen ? next : null, "▶", "ช่วงถัดไป")}
-          ${range.isCurrent || range.preset === "custom" ? "" : link(rangeQuery(makeRange(range.preset, today, today), today), "ช่วงปัจจุบัน", { className: "od-now" })}
+          ${range.isCurrent || range.preset === "custom" ? "" : link(rangeQuery(makeRange(range.preset, today, today), today), "ช่วงปัจจุบัน", { className: "od-now", key: "now" })}
           <div class="od-pop" id="od-pop" role="dialog" aria-label="เลือกช่วงเวลา" hidden></div>
         </div>
         <p class="od-bucket-note muted small">กราฟแสดง${BUCKET_NAMES[range.bucket]} · เวลาตามเขตเวลาไทย</p>
@@ -903,12 +906,107 @@
     }
   }
 
+
+  /* ---------- เปลี่ยนช่วงเวลา/แท็บโดยไม่กระพริบ (โมดูลสำนักงานเรียกใช้ · ไม่เรียก = พฤติกรรมเดิม) ----------
+     สาเหตุที่เคยกระพริบ: ทุกครั้งที่เปลี่ยน hash โมดูลวาด "โครงหน้า + แถบโหลด" ทับทั้งหน้า (เมนูข้าง แถบบน ทุกอย่าง) แล้ววาดหน้าจริงทับอีกรอบ
+     แนวทาง: คงหน้าเดิมไว้ระหว่างรอข้อมูล (markLoading หรี่เล็กน้อย หน่วงก่อนหรี่ ถ้าข้อมูลมาเร็วจะไม่หรี่เลย) แล้วสลับเฉพาะกรอบหน้าของโมดูลครั้งเดียว (swapPage)
+     createCache / cacheKey / stripLiftedBack ไม่ใช้ DOM · swapPage / markLoading / previewRange รับ document มาเอง (ทดสอบด้วย document จำลองได้) */
+
+  // แคชในหน่วยความจำ อายุสั้น (ค่าเริ่มต้น 60 วินาที) · now ฉีดได้เพื่อเทสต์ · เก็บไม่เกิน limit รายการ (ตัวเก่าสุดออกก่อน)
+  function createCache({ ttlMs = 60000, now = () => Date.now(), limit = 30 } = {}) {
+    const store = new Map();
+    return {
+      get(key) {
+        const entry = store.get(key);
+        if (!entry) return undefined;
+        if (now() - entry.at > ttlMs) { store.delete(key); return undefined; }
+        return entry.value;
+      },
+      set(key, value) {
+        store.delete(key);
+        store.set(key, { value, at: now() });
+        while (store.size > limit) store.delete(store.keys().next().value);
+      },
+      clear() { store.clear(); },
+      get size() { return store.size; },
+    };
+  }
+  const cacheKey = (...parts) => parts.map((part) => String(part ?? "")).join("|");
+
+  // ลิงก์ "‹ กลับ" ที่อยู่ก่อนหัวเรื่อง (h1) ถูก shell() ของ app.js ยกไปไว้แถบบน · ตอนสลับเฉพาะกรอบหน้าต้องตัดออกแบบเดียวกัน (แถบบนของหน้าแท็บเดิมคงอยู่แล้ว)
+  function stripLiftedBack(html) {
+    const text = String(html);
+    const back = text.match(/<a class="request-back-link"[^>]*>[^<]*<\/a>/);
+    const headingAt = text.search(/<h1[\s>]/);
+    return back && (headingAt < 0 || back.index < headingAt) ? text.slice(0, back.index) + text.slice(back.index + back[0].length) : text;
+  }
+
+  const attrValue = (value) => String(value).replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+  // จดตำแหน่งโฟกัสที่อยู่ในกรอบหน้า (ปุ่มช่วงเวลามี data-od-key · ช่องที่มี id · ลิงก์แท็บ) เพื่อคืนให้ในหน้าใหม่ · ไม่มี = null
+  function rememberFocus(doc, container) {
+    const active = doc.activeElement;
+    if (!active || active === doc.body || !container.contains?.(active)) return null;
+    const key = active.getAttribute?.("data-od-key");
+    if (key) return { selector: `[data-od-key="${attrValue(key)}"]` };
+    if (active.id) return { selector: `[id="${attrValue(active.id)}"]` };
+    const href = active.closest?.(".view-tabs") ? active.getAttribute("href") : "";
+    return href ? { selector: `.view-tabs [href="${attrValue(href)}"]` } : null;
+  }
+
+  // สลับกรอบหน้าของโมดูล (เช่น .itwo-page) เป็นหน้าใหม่ในครั้งเดียว โดยไม่แตะเมนูข้าง/แถบบน/ตำแหน่งเลื่อน · คืน true เมื่อสลับได้
+  // ไม่มีกรอบเดิม หรือ html ใหม่ไม่มีกรอบ = false (ผู้เรียกวาดทั้งหน้าแบบเดิม)
+  function swapPage(doc, selector, html) {
+    const current = doc?.querySelector?.(selector);
+    if (!current) return false;
+    const template = doc.createElement("template");
+    template.innerHTML = stripLiftedBack(html);
+    const next = template.content.querySelector(selector);
+    if (!next) return false;
+    const focus = rememberFocus(doc, current);
+    current.replaceWith(next);
+    if (focus) next.querySelector(focus.selector)?.focus?.({ preventScroll: true });
+    return true;
+  }
+
+  // หน้าเดิมอยู่ระหว่างรอข้อมูลใหม่: ใส่คลาส is-loading + aria-busy (CSS หรี่เนื้อหาหลังหน่วง ~0.2 วินาที ไม่มี transition) · ไม่มีกรอบ = ไม่ทำอะไร
+  function markLoading(doc, selector, on = true) {
+    const page = doc?.querySelector?.(selector);
+    if (!page) return false;
+    page.classList.toggle("is-loading", on);
+    if (on) page.setAttribute("aria-busy", "true");
+    else page.removeAttribute("aria-busy");
+    return true;
+  }
+
+  // อัปเดตแถบตัวกรองเดิมทันทีที่กดเปลี่ยนช่วง (ก่อนข้อมูลมา): ปุ่มโหมดที่ใช้อยู่ ป้ายช่วง และหมายเหตุหน่วยกราฟ
+  // ไม่ใช่การวาดแถบใหม่ จึงไม่เสียโฟกัส · ไม่พบแถบ = false
+  function previewRange(doc, range) {
+    const label = doc?.querySelector?.(".od-filter .od-range-label");
+    if (!label) return false;
+    [...(doc.querySelectorAll?.(".od-filter .od-presets .od-chip") ?? [])].forEach((chip, index) => {
+      const active = PRESETS[index]?.key === range.preset;
+      chip.classList.toggle("is-active", active);
+      if (active) chip.setAttribute("aria-current", "true");
+      else chip.removeAttribute("aria-current");
+    });
+    label.textContent = shortLabel(range);
+    const button = doc.querySelector(".od-filter .od-range-btn");
+    if (button) {
+      button.setAttribute("aria-label", `${rangeLabel(range)} · เปิดปฏิทินเพื่อเปลี่ยนช่วง`);
+      button.setAttribute("title", rangeLabel(range));
+    }
+    const note = doc.querySelector(".od-filter .od-bucket-note");
+    if (note) note.textContent = `กราฟแสดง${BUCKET_NAMES[range.bucket]} · เวลาตามเขตเวลาไทย`;
+    return true;
+  }
+
   const api = {
     PRESETS, MIN_DATE, MAX_DATE, MAX_DAYS, INVALID_RANGE_NOTICE, BUCKET_NAMES,
     isRealDate, formatDate, periodOf, bucketFor, makeRange, validateCustom, readRange, rangeQuery, rpcArgs, shiftRange, rangeLabel, bucketLabel, bucketTitle,
     formatCount, formatBaht, formatBahtAxis, formatPercent,
     filterBar, shortLabel, bindRangePicker, isSelectable, pickRange, pickCustom, dayGrid, yearWindow, popoverHtml, statCards, card, emptyNote, dataTable, niceScale, lineChart, stackedBarChart, rankedBars, seriesPoints, chartWidth,
     icon, smoothPath, curveChart, mergeTop, donut, miniChart, gradientCards, panel, heroCard, timelineList, pill, statTable, heroChartWidth, bindCharts, sharesOf,
+    createCache, cacheKey, stripLiftedBack, swapPage, markLoading, previewRange,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_OFFICE_DASHBOARD = Object.freeze(api);

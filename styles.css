@@ -5702,3 +5702,9 @@ a.od-step:hover { border-color: var(--m500); }
   .home-mine .otrack-step.is-current, .home-track .otrack-step.is-current { flex-grow: 4; }
   .home-track .home-section-hint { display: none; }
 }
+
+/* ---------- เปลี่ยนแท็บ/ช่วงเวลาแดชบอร์ดโดยไม่กระพริบ (itwo 1.22 / itrp 2.15 · เจ้าของสั่ง 2026-12-04) ----------
+   ระหว่างรอข้อมูลใหม่ โมดูลคงหน้าเดิมไว้และใส่ .is-loading ที่กรอบหน้า (ดู swapPage / markLoading ใน modules/office-dashboard.js)
+   หรี่เนื้อหาเหลือ 60% หลังหน่วง 0.2 วินาที: ข้อมูลมาเร็วก็ไม่หรี่เลย · เปลี่ยนค่าทันทีไม่มี transition จึงไม่เกิดการเฟดเข้าออก · หัวหน้า/แถบแท็บ/เลขเวอร์ชันไม่หรี่ */
+@keyframes od-await { from { opacity: 1; } to { opacity: .6; } }
+:is(.itwo-page, .itrp-page).is-loading > :not(.itwo-head, .itrp-head, .view-tabs, .itwo-version, .itrp-version) { animation: od-await .01s linear .2s both; }

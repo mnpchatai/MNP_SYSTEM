@@ -639,3 +639,146 @@ test("gradientCards: a chart caption says which trend the little chart shows; st
   assert.equal((cards.match(/od-mini-cap/g) ?? []).length, 1, "no caption when none is given");
   assert.ok(OD.statTable({ columns: [{ label: "ก" }], rows: [["x"]] }).startsWith('<div class="od-stat-wrap"><div class="table-wrap od-stat-table">'));
 });
+
+/* ---------- เปลี่ยนช่วงเวลา/แท็บโดยไม่กระพริบ ---------- */
+// element จำลองแบบเล็กที่สุดที่ตัวช่วยใช้ (classList/attribute/textContent/replaceWith/contains/focus)
+function fakeEl(name, { attrs = {}, classes = [], text = "" } = {}) {
+  const attributes = new Map(Object.entries(attrs));
+  const set = new Set(classes);
+  return {
+    name, textContent: text, replacedWith: null, focused: 0, children: [],
+    classList: { toggle(c, on) { if (on) set.add(c); else set.delete(c); }, contains: (c) => set.has(c) },
+    getAttribute: (k) => (attributes.has(k) ? attributes.get(k) : null),
+    setAttribute: (k, v) => attributes.set(k, String(v)),
+    removeAttribute: (k) => attributes.delete(k),
+    replaceWith(next) { this.replacedWith = next; },
+    contains(node) { return node === this || this.children.includes(node); },
+    closest: () => null,
+    querySelector(selector) { return this.found?.[selector] ?? null; },
+    focus() { this.focused += 1; },
+    get id() { return attributes.get("id") ?? ""; },
+  };
+}
+
+test("createCache keeps a value for the ttl only, can be cleared and drops the oldest beyond its limit", () => {
+  let clock = 1000;
+  const cache = OD.createCache({ ttlMs: 60000, now: () => clock, limit: 2 });
+  assert.equal(cache.get("a"), undefined);
+  cache.set("a", { n: 1 });
+  clock += 59999;
+  assert.deepEqual(cache.get("a"), { n: 1 }, "still fresh just inside the ttl");
+  clock += 2;
+  assert.equal(cache.get("a"), undefined, "expired");
+  assert.equal(cache.size, 0, "an expired entry is removed when read");
+  cache.set("a", 1); cache.set("b", 2); cache.set("c", 3);
+  assert.equal(cache.get("a"), undefined, "oldest dropped over the limit");
+  assert.equal(cache.get("b"), 2);
+  assert.equal(cache.get("c"), 3);
+  cache.clear();
+  assert.equal(cache.get("c"), undefined);
+});
+
+test("cacheKey separates every part (account, range, bucket, device) so two ranges never share an entry", () => {
+  const a = OD.cacheKey("e1|real", "2026-12-01", "2026-12-31", "day", "");
+  assert.notEqual(a, OD.cacheKey("e1|real", "2026-12-01", "2026-12-31", "day", "COM05"));
+  assert.notEqual(a, OD.cacheKey("e1|test", "2026-12-01", "2026-12-31", "day", ""));
+  assert.notEqual(a, OD.cacheKey("e1|real", "2026-11-01", "2026-11-30", "day", ""));
+  assert.equal(a, OD.cacheKey("e1|real", "2026-12-01", "2026-12-31", "day", undefined), "no device = empty part");
+});
+
+test("stripLiftedBack removes the back link that sits before the heading (as shell() lifts it) and nothing else", () => {
+  const withBack = '<div class="itwo-page"><a class="request-back-link" href="#/x">‹ กลับ</a><h1>หัว</h1><a class="request-back-link" href="#/y">ลิงก์อื่น</a></div>';
+  assert.equal(OD.stripLiftedBack(withBack), '<div class="itwo-page"><h1>หัว</h1><a class="request-back-link" href="#/y">ลิงก์อื่น</a></div>');
+  const afterHeading = '<div class="itwo-page"><h1>หัว</h1><a class="request-back-link" href="#/y">ลิงก์</a></div>';
+  assert.equal(OD.stripLiftedBack(afterHeading), afterHeading, "a link after the heading stays in the content");
+  assert.equal(OD.stripLiftedBack("<p>x</p>"), "<p>x</p>");
+});
+
+test("swapPage replaces only the module page (once), restores focus by data-od-key, and refuses when nothing can be swapped", () => {
+  const prevButton = fakeEl("prev", { attrs: { "data-od-key": "prev" } });
+  const newPrev = fakeEl("newPrev");
+  const current = fakeEl("current-page");
+  current.children = [prevButton];
+  const next = fakeEl("next-page");
+  next.found = { '[data-od-key="prev"]': newPrev };
+  let parsed = "";
+  const doc = {
+    activeElement: prevButton, body: fakeEl("body"),
+    querySelector: (selector) => (selector === ".itwo-page" ? current : null),
+    createElement: () => ({ set innerHTML(html) { parsed = html; }, content: { querySelector: (selector) => (selector === ".itwo-page" ? next : null) } }),
+  };
+  assert.equal(OD.swapPage(doc, ".itwo-page", '<div class="itwo-page"><a class="request-back-link" href="#/x">‹ กลับ</a><h1>หัว</h1></div>'), true);
+  assert.equal(current.replacedWith, next, "the old page is replaced by the new one in a single swap");
+  assert.equal(parsed, '<div class="itwo-page"><h1>หัว</h1></div>', "the back link that the top bar already has is not drawn again");
+  assert.equal(newPrev.focused, 1, "keyboard focus returns to the same control in the new page");
+
+  // ไม่มีกรอบเดิม = ไม่สลับ (ผู้เรียกวาดทั้งหน้า)
+  assert.equal(OD.swapPage({ querySelector: () => null }, ".itwo-page", "<div></div>"), false);
+  // html ใหม่ไม่มีกรอบหน้า = ไม่แตะของเดิม
+  const keep = fakeEl("keep");
+  const noPage = { activeElement: null, querySelector: () => keep, createElement: () => ({ set innerHTML(_) {}, content: { querySelector: () => null } }) };
+  assert.equal(OD.swapPage(noPage, ".itwo-page", "<p>x</p>"), false);
+  assert.equal(keep.replacedWith, null, "the current page is left alone when the new html has no page");
+});
+
+test("swapPage restores focus by id for fields and by href for the tab links, and does nothing when focus was outside the page", () => {
+  const field = fakeEl("field", { attrs: { id: "od-device-input" } });
+  const current = fakeEl("page");
+  current.children = [field];
+  const next = fakeEl("next");
+  const newField = fakeEl("newField");
+  next.found = { '[id="od-device-input"]': newField };
+  const make = (active) => ({ activeElement: active, body: fakeEl("body"), querySelector: () => current, createElement: () => ({ set innerHTML(_) {}, content: { querySelector: () => next } }) });
+  OD.swapPage(make(field), ".itrp-page", "<div class='itrp-page'></div>");
+  assert.equal(newField.focused, 1);
+  const tab = fakeEl("tab", { attrs: { href: '#/office?module=repair&view=it' } });
+  tab.closest = (selector) => (selector === ".view-tabs" ? {} : null);
+  current.children = [tab];
+  const newTab = fakeEl("newTab");
+  next.found = { '.view-tabs [href="#/office?module=repair&view=it"]': newTab };
+  OD.swapPage(make(tab), ".itrp-page", "<div class='itrp-page'></div>");
+  assert.equal(newTab.focused, 1);
+  const outside = fakeEl("outside");
+  const untouched = fakeEl("untouched");
+  next.found = { '[id="od-device-input"]': untouched };
+  OD.swapPage(make(outside), ".itrp-page", "<div class='itrp-page'></div>");
+  assert.equal(untouched.focused, 0, "focus that was outside the swapped page is not pulled in");
+});
+
+test("markLoading toggles the class and aria-busy on the module page; no page = no-op", () => {
+  const page = fakeEl("page");
+  const doc = { querySelector: (selector) => (selector === ".itwo-page" ? page : null) };
+  assert.equal(OD.markLoading(doc, ".itwo-page", true), true);
+  assert.equal(page.classList.contains("is-loading"), true);
+  assert.equal(page.getAttribute("aria-busy"), "true");
+  OD.markLoading(doc, ".itwo-page", false);
+  assert.equal(page.classList.contains("is-loading"), false);
+  assert.equal(page.getAttribute("aria-busy"), null);
+  assert.equal(OD.markLoading({ querySelector: () => null }, ".itwo-page"), false);
+});
+
+test("previewRange updates the mode buttons, the range label and the chart-unit note in place before the data arrives", () => {
+  const chips = OD.PRESETS.map((preset, index) => fakeEl(preset.key, { classes: index === 2 ? ["od-chip", "is-active"] : ["od-chip"], attrs: index === 2 ? { "aria-current": "true" } : {} }));
+  const label = fakeEl("label", { text: "ธันวาคม 2569" });
+  const button = fakeEl("button");
+  const note = fakeEl("note");
+  const doc = {
+    querySelector: (selector) => ({ ".od-filter .od-range-label": label, ".od-filter .od-range-btn": button, ".od-filter .od-bucket-note": note })[selector] ?? null,
+    querySelectorAll: (selector) => (selector === ".od-filter .od-presets .od-chip" ? chips : []),
+  };
+  const week = OD.makeRange("week", "2026-12-03", TODAY);
+  assert.equal(OD.previewRange(doc, week), true);
+  assert.equal(chips[1].classList.contains("is-active"), true, "week button becomes active");
+  assert.equal(chips[1].getAttribute("aria-current"), "true");
+  assert.equal(chips[2].classList.contains("is-active"), false, "month button is no longer active");
+  assert.equal(chips[2].getAttribute("aria-current"), null);
+  assert.equal(label.textContent, OD.shortLabel(week));
+  assert.ok(button.getAttribute("aria-label").includes(OD.rangeLabel(week)));
+  assert.equal(note.textContent, "กราฟแสดงรายวัน · เวลาตามเขตเวลาไทย");
+  assert.equal(OD.previewRange({ querySelector: () => null }, week), false, "no filter bar = no-op");
+});
+
+test("the filter bar controls carry data-od-key so keyboard focus can come back after the content is swapped", () => {
+  const html = OD.filterBar({ range: OD.readRange(params("range=month&at=2026-03-05"), TODAY), today: TODAY, hrefOf });
+  for (const key of ["preset-day", "preset-week", "preset-month", "preset-quarter", "preset-year", "preset-custom", "prev", "next", "range", "now"]) assert.ok(html.includes(`data-od-key="${key}"`), key);
+});
