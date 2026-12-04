@@ -275,3 +275,19 @@ test("history cost: column, per-device split note and total row only when suppor
   assert.match(form, /name="cost"[^>]*value="250"/);
   assert.doesNotMatch(pages.historyFormCard({ mode: "add" }), /name="cost"/);
 });
+
+test("the panel links the machine code to its dashboard only when links are on; unknown '-' codes stay text", () => {
+  const itrpPages = globalThis.MNP_ITRP_PAGES;
+  itrpPages.setDeviceLinks(null);
+  assert.doesNotMatch(pages.historyPanel(DATA, { canEdit: false }), /itrp-device-link/);
+  itrpPages.setDeviceLinks((code) => `#/d?device=${encodeURIComponent(code)}`);
+  try {
+    const html = pages.historyPanel(DATA, { canEdit: false });
+    assert.equal(count(html, /<a class="itrp-device-link" href="#\/d\?device=COM05"/g), 2, "the title and the 'Computer Code' fact");
+    assert.doesNotMatch(pages.historyPanel({ code: "-", device: null, rows: [] }), /itrp-device-link/);
+    assert.doesNotMatch(pages.printSheet(DATA), /itrp-device-link/);
+    assert.doesNotMatch(pages.historyPanel({ code: XSS, device: null, rows: [] }), /<img/);
+  } finally {
+    itrpPages.setDeviceLinks(null);
+  }
+});

@@ -341,6 +341,20 @@
   }
 
   /* ---------- หน้ารายละเอียด ---------- */
+  // ลิงก์รหัสเครื่อง → แดชบอร์ดที่เลือกเครื่องนั้นไว้ (ดูได้ทั้งใบที่ยังซ่อมอยู่และประวัติหลังจบงาน) · เปิดเฉพาะผู้ที่ดูแดชบอร์ดได้:
+  // module-itrp.js เรียก setDeviceLinks(code => href) หลังรู้บทบาท · ไม่ตั้ง (หรือ builder คืนค่าว่าง) = ข้อความธรรมดาเหมือนเดิม · ใบพิมพ์ไม่ใช้
+  let deviceLinkBuilder = null;
+  const setDeviceLinks = (builder) => { deviceLinkBuilder = typeof builder === "function" ? builder : null; };
+  const deviceLinkTitle = "ดูแดชบอร์ดของเครื่องนี้";
+  function deviceCodeLink(code, { strong = false } = {}) {
+    const text = String(code ?? "").trim();
+    const label = strong ? `<strong>${esc(text)}</strong>` : esc(text);
+    const href = text && deviceLinkBuilder ? deviceLinkBuilder(text) : "";
+    if (!href) return label;
+    return `<a class="itrp-device-link" href="${esc(href)}" title="${deviceLinkTitle}" aria-label="${esc(`${text} — ${deviceLinkTitle}`)}">${label}<span class="itrp-device-link-icon" aria-hidden="true">${iconOf("chart")}</span></a>`;
+  }
+  // ใบเก่า: รหัสอยู่ในช่องชื่อเครื่อง (device_name) → ลิงก์เฉพาะที่หน้าตาเป็นรหัส · ชื่อที่มีช่องว่างเป็นข้อความธรรมดา
+  const deviceNameHtml = (name) => (model.looksLikeDeviceCode(name) ? deviceCodeLink(name) : esc(name));
   const fact = (label, value, wide = false) => `<div class="definition${wide ? " wide" : ""}"><dt>${esc(label)}</dt><dd${wide ? ' class="itrp-text"' : ""}>${value}</dd></div>`;
 
   function detailHead(detail, back = { href: model.repairUrl("mine"), label: "‹ ใบแจ้งซ่อม" }) {
@@ -448,7 +462,7 @@
     return `<h3 class="itrp-subhead">อุปกรณ์ที่แจ้ง</h3><div class="table-wrap"><table class="itrp-parts-table itrp-reqdev-table"><thead><tr><th scope="col">ลำดับ</th><th scope="col">ชนิด</th><th scope="col">รหัส</th><th scope="col">หมายเหตุ</th></tr></thead><tbody>${info.rows.map((device) => `<tr>
         <td data-label="ลำดับ">${esc(device.no)}</td>
         <td data-label="ชนิด">${esc(device.type)}</td>
-        <td data-label="รหัส">${device.code ? `<strong>${esc(device.code)}</strong>${device.fromRegister ? ' <span class="itrp-from-register">จากทะเบียน</span>' : ""}` : '<span class="muted">ยังไม่ระบุรหัส</span>'}</td>
+        <td data-label="รหัส">${device.code ? `${deviceCodeLink(device.code, { strong: true })}${device.fromRegister ? ' <span class="itrp-from-register">จากทะเบียน</span>' : ""}` : '<span class="muted">ยังไม่ระบุรหัส</span>'}</td>
         <td data-label="หมายเหตุ" class="itrp-text">${esc(device.note) || "—"}</td></tr>`).join("")}</tbody></table></div>`;
   }
   // เครื่อง/อุปกรณ์ที่ซ่อมในรอบนี้ (อ่านอย่างเดียว) · devices = reportView(...).devices · อาการ/การแก้ไขเฉพาะเครื่องว่าง = ใช้ของใบ (แสดง "—")
@@ -456,7 +470,7 @@
     if (!devices.length) return "";
     return `<h3 class="itrp-subhead">เครื่อง / อุปกรณ์ที่ซ่อม</h3><div class="table-wrap"><table class="itrp-parts-table itrp-devices-table"><thead><tr><th scope="col">ลำดับ</th><th scope="col">รหัสเครื่อง</th><th scope="col">อาการ (เฉพาะเครื่องนี้)</th><th scope="col">การแก้ไข (เฉพาะเครื่องนี้)</th><th scope="col">ข้อเสนอแนะ</th></tr></thead><tbody>${devices.map((device) => `<tr>
         <td data-label="ลำดับ">${esc(device.seq)}</td>
-        <td data-label="รหัสเครื่อง"><strong>${esc(device.code)}</strong></td>
+        <td data-label="รหัสเครื่อง">${deviceCodeLink(device.code, { strong: true })}</td>
         <td data-label="อาการ" class="itrp-text">${esc(device.symptom) || "—"}</td>
         <td data-label="การแก้ไข" class="itrp-text">${esc(device.action) || "—"}</td>
         <td data-label="ข้อเสนอแนะ" class="itrp-text">${esc(device.remark) || "—"}</td></tr>`).join("")}</tbody></table></div>`;
@@ -699,7 +713,7 @@
       <div class="table-wrap"><table class="itrp-parts-table"><thead><tr><th scope="col">ลำดับ</th><th scope="col">วันเวลา</th><th scope="col">เครื่อง</th><th scope="col">รายการ</th><th scope="col">ผู้บันทึก</th></tr></thead><tbody>${items.map((item) => `<tr>
         <td data-label="ลำดับ">${esc(item.no)}</td>
         <td data-label="วันเวลา">${esc(item.atText)}</td>
-        <td data-label="เครื่อง"><strong>${esc(item.host)}</strong></td>
+        <td data-label="เครื่อง">${deviceCodeLink(item.host, { strong: true })}</td>
         <td data-label="รายการ" class="itrp-text">${esc(item.text)}${item.slot ? ` <span class="muted small">· ช่อง ${esc(item.slot)}</span>` : ""}${item.note ? `<br><span class="muted small">หมายเหตุ: ${esc(item.note)}</span>` : ""}</td>
         <td data-label="ผู้บันทึก">${esc(item.by)}</td></tr>`).join("")}</tbody></table></div>
     </section>`;
@@ -837,9 +851,9 @@
           <section class="card itrp-facts" aria-labelledby="itrp-facts-title"><h2 id="itrp-facts-title">ข้อมูลใบแจ้งซ่อม</h2>
             <dl class="definition-grid">
               ${requested.isNew
-                ? fact("เครื่องคอม", esc(requested.hostText) || "—")
-                : `${fact("รหัสเครื่องคอมพิวเตอร์", esc(detail.asset_code ?? "") || "—")}
-              ${fact("ชื่อเครื่องคอมพิวเตอร์ / อุปกรณ์", esc(detail.device_name))}`}
+                ? fact("เครื่องคอม", deviceCodeLink(requested.hostText) || "—")
+                : `${fact("รหัสเครื่องคอมพิวเตอร์", deviceCodeLink(detail.asset_code ?? "") || "—")}
+              ${fact("ชื่อเครื่องคอมพิวเตอร์ / อุปกรณ์", deviceNameHtml(detail.device_name))}`}
               ${fact("ประเภทคำขอ", esc(model.requestKindText(detail.request_kind, detail.request_kind_note)))}
               ${requested.isNew ? "" : fact("ประเภทงานซ่อม", esc(model.repairTargetText(detail.repair_target, detail.repair_target_note)))}
               ${fact("อาการเสีย", esc(detail.symptom), true)}
@@ -1038,7 +1052,7 @@
   // ล้างข้อมูลใบแจ้งซ่อมทดสอบ: เฉพาะ admin ตัวจริงที่อยู่ในโหมดทดสอบ (state.sandbox ตั้งโดย app.js)
   const purgeRow = () => `<div class="itrp-purge"><button type="button" class="btn danger small" id="itrp-purge">ล้างข้อมูลใบแจ้งซ่อมทดสอบ</button></div>`;
 
-  const api = { head, newButton, tabs, page, errorCard, mineList, approvalsList, itList, orderForm, orderReview, hostStatus, pickTypes, devicePicker, requestedDevicesTable, uploadPanel, detailPage, detailHead, completeFormCard, partRow, deviceRow, devicesTable, codeOptions, vendorLabel, reworkFormCard, askFormCard, answerCard, commentsCard, reportCards, resultFilesCard, partsTable, printComments, reworkRoundsCard, filesAndReworks, historyCard, actionsCard, partChangesCard, partChangesLoadFailed, partChangeEditor, partChangesHistoryCard, spareOptions, printPartChanges, printSheet, printPage, settingsPage, staffTable, docCounterCard, purgeRow, testTag };
+  const api = { head, newButton, tabs, page, errorCard, mineList, approvalsList, itList, orderForm, orderReview, hostStatus, pickTypes, devicePicker, requestedDevicesTable, setDeviceLinks, deviceCodeLink, uploadPanel, detailPage, detailHead, completeFormCard, partRow, deviceRow, devicesTable, codeOptions, vendorLabel, reworkFormCard, askFormCard, answerCard, commentsCard, reportCards, resultFilesCard, partsTable, printComments, reworkRoundsCard, filesAndReworks, historyCard, actionsCard, partChangesCard, partChangesLoadFailed, partChangeEditor, partChangesHistoryCard, spareOptions, printPartChanges, printSheet, printPage, settingsPage, staffTable, docCounterCard, purgeRow, testTag };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_ITRP_PAGES = Object.freeze(api);
 })(typeof window !== "undefined" ? window : globalThis);
