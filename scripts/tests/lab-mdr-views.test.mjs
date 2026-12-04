@@ -212,8 +212,10 @@ test("torque chart range: the latest test day by default, one day at least, link
   assert.match(page, /id="mdr-curve-zoom" role="toolbar" aria-label="ช่วงวันของกราฟแรงบิด" hidden/, "the torque bar is named for its chart");
   assert.match(page, /id="mdr-zoom" role="toolbar" aria-label="ช่วงวันของกราฟแนวโน้มและตาราง" hidden/, "the trend bar keeps its own name");
   assert.match(page, />วันล่าสุด</, "the torque bar's latest button");
-  assert.match(page, /<input type="date" class="input lab-date" id="mdr-curve-date-from" aria-label="ตั้งแต่วันที่"/, "the torque chart picks its days from a calendar");
-  assert.match(page, /<input type="date" class="input lab-date" id="mdr-curve-date-to" aria-label="ถึงวันที่"/);
+  // the torque chart picks its days from the app's own calendar: a button per field, its popup (data-popup) in the same box for closePopup of app.js
+  assert.doesNotMatch(page, /type="date"/, "no browser date picker any more");
+  assert.match(page, /<div class="lab-cal-field"><button type="button" class="input lab-date" id="mdr-curve-date-from" aria-haspopup="dialog" aria-expanded="false" aria-controls="mdr-curve-date-from-cal" title="ตั้งแต่วันที่ \(เลือกจากปฏิทิน\)"><span class="sr-only">ตั้งแต่วันที่ <\/span><span class="lab-date-value"><\/span><\/button><div class="lab-cal" id="mdr-curve-date-from-cal" role="dialog" aria-label="ปฏิทินตั้งแต่วันที่" data-popup hidden><\/div><\/div>/);
+  assert.match(page, /id="mdr-curve-date-to" aria-haspopup="dialog"[^>]*><span class="sr-only">ถึงวันที่ <\/span>[^]*?<div class="lab-cal" id="mdr-curve-date-to-cal" role="dialog" aria-label="ปฏิทินถึงวันที่" data-popup hidden>/);
   assert.match(page, /id="mdr-month-from" data-native-select/, "the trend chart keeps its month fields");
   assert.equal(count(page, /lab-mdr-day-flag/g), 30, "every day of the torque range shown in the table is marked as charted");
   assert.match(page, /<span class="lab-mdr-chart-when" id="mdr-curve-when"><\/span>/, "several days: no date in the heading (the day keys carry them)");
@@ -717,7 +719,13 @@ test("phone: styles.css keeps the phone rules inside max-width 640px and uses no
   assert.match(block, /\.lab-mdr \.lab-steps \{ grid-area: 2 \/ 2;/);
   assert.match(block, /\.lab-mdr \.lab-months \{ grid-area: 3 \/ 1 \/ 4 \/ -1;/, "the month selects share the whole row");
   assert.match(block, /\.lab-mdr \.lab-month\.select \{ flex: 1 1 0; min-width: 0;/, "equal widths");
-  assert.match(block, /\.lab-mdr \.lab-date\.input \{ flex: 1 1 0; min-width: 0;[^}]*min-height: 40px;[^}]*font-size: 16px/, "the torque chart's calendar fields: equal widths, 16px stops iOS zoom");
+  assert.match(block, /\.lab-mdr \.lab-cal-field \{ position: static; flex: 1 1 0; min-width: 0; \}/, "the torque chart's date fields: equal widths");
+  assert.match(block, /\.lab-mdr \.lab-date\.input \{[^}]*min-height: 40px;[^}]*font-size: 16px/, "16px stops iOS zoom");
+  assert.match(block, /\.lab-mdr \.lab-cal, \.lab-mdr \.lab-cal-field:last-child \.lab-cal \{ left: 0; right: 0; width: auto; \}/, "phone: the calendar spans the row, inside the card");
+  assert.match(block, /\.lab-mdr \.lab-cal-nav \{ width: 44px; height: 44px; \}/);
+  assert.match(block, /\.lab-mdr \.lab-cal-month\.select \{ min-height: 44px; font-size: 16px; \}/);
+  assert.match(block, /\.lab-mdr \.lab-cal-day \{ height: 42px; font-size: 16px; \}/, "day targets of 40 px and more");
+  assert.match(css, /\.lab-cal-grid \{[^}]*touch-action: none;/, "a swipe on the days changes the month, the page does not scroll");
   assert.match(block, /\.lab-mdr-chart-head > \.lab-mdr-legend \{ grid-area: 4 \/ 1 \/ 5 \/ -1;/);
   assert.match(block, /\.lab-mdr-trend \.lab-seg \{ grid-area: 1 \/ 2;/);
   assert.match(block, /\.lab-mdr-trend \.lab-mdr-cond \{ grid-area: 4 \/ 1 \/ 5 \/ -1;/);
