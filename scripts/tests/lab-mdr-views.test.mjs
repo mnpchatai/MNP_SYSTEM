@@ -82,7 +82,8 @@ test("swelling formula page: the torque chart card (curves come from the separat
   assert.match(html, /id="mdr-curve-zoom"[\s\S]*id="mdr-plot"[\s\S]*id="mdr-trend"/, "same torque chart and day-range bar as F1, above the trend");
   assert.doesNotMatch(html, /mdr-date/);
   assert.doesNotMatch(html, />ts2/);
-  assert.match(html, />MH</, "no unit for swelling values (the owner has not confirmed one yet)");
+  assert.match(html, />MH \(N\.m\)</, "swelling values carry N.m (owner confirmed 2026-12-04)");
+  assert.match(html, />MH−ML \(N\.m\)</);
   assert.match(html, />t90 \(นาที:วินาที\)</, "times keep their own unit");
   assert.match(html, /34,131/);
   assert.match(html, /1,134\.9/, "SD of MH: STDEV(34131, 32526)");
@@ -760,8 +761,8 @@ test("start torque in the results table: a column before ML with the chart unit,
     { id: 3, machine_id: "113", test_date: "2026-11-05", test_time: "08:30", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, t50_s: 61, t90_s: 261, start_torque: null },
   ]), "F2");
   const f2Html = views.resultsTable("F2", model.groupByDate(f2), []);
-  assert.match(f2Html, /<th scope="col" class="num" title="แรงบิดที่วินาทีที่ 0 ของกราฟ กราฟแสดงแรงบิดเป็น N\.m[^"]*10 เท่าของกราฟ">แรงบิดเริ่มต้น \(N\.m\)<\/th><th scope="col" class="num">ML<\/th>/,
-    "F2: N.m in the header, the unit note reused in the title; ML/MH keep their header with no unit");
+  assert.match(f2Html, /<th scope="col" class="num" title="แรงบิดที่วินาทีที่ 0 ของกราฟ กราฟแสดงแรงบิดเป็น N\.m[^"]*10 เท่าของกราฟ">แรงบิดเริ่มต้น \(N\.m\)<\/th><th scope="col" class="num">ML \(N\.m\)<\/th><th scope="col" class="num">MH \(N\.m\)<\/th><th scope="col" class="num">MH−ML \(N\.m\)<\/th>/,
+    "F2: N.m in every torque header (owner confirmed 2026-12-04), the unit note reused in the title");
   assert.match(f2Html, /<td class="num">775\.5<\/td><td class="num">8,444<\/td><td class="num">34,131<\/td>/, "F2: 1 decimal; ML/MH are the result-file values, unchanged");
   assert.match(f2Html, /<td>08:20<\/td><td class="num">1,224\.5<\/td><td class="num">6,092<\/td>/, "thousands separator");
   assert.match(f2Html, /<td>08:30<\/td><td class="num">–<\/td><td class="num">8,444<\/td>/, "a test without a curve yet: a dash");
