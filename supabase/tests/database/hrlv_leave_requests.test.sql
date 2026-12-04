@@ -394,6 +394,190 @@ select pg_temp.act(4);
 select public.app_hrlv_approve(current_setting('t.r10')::uuid);
 select is(pg_temp.st(current_setting('t.r10')), 'approved', 'an acting general manager''s own leave also ends at HR');
 
+-- 11. ไม่อนุมัติ (ทุกขั้น) / ยกเลิก / HR ยกเลิก -----------------------------------------------------
+reset role;
+create function pg_temp.past_start() returns date language sql as $$
+  select case when extract(year from pg_temp.today() - 40) <> extract(year from pg_temp.today() - 33) then pg_temp.today() - 48 else pg_temp.today() - 40 end $$;
+set local role authenticated;
+select pg_temp.act(1);
+select set_config('t.r11', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(2), pg_temp.wk(2))::text, true);
+select pg_temp.act(2);
+select throws_ok($$ select public.app_hrlv_reject(current_setting('t.r11')::uuid, '  ') $$, '23514', 'กรุณาระบุเหตุผลที่ไม่อนุมัติ', 'rejecting needs a reason');
+select lives_ok($$ select public.app_hrlv_reject(current_setting('t.r11')::uuid, 'งานเร่งด่วนในแผนก') $$, 'the department manager rejects with a reason');
+select is(pg_temp.st(current_setting('t.r11')), 'rejected', 'the request is rejected (final)');
+select is(pg_temp.evs(current_setting('t.r11')), 'created,rejected', 'the history has created and rejected');
+select is((select e.step || '/' || e.reason from jsonb_to_recordset(public.app_hrlv_get_detail(current_setting('t.r11')::uuid)->'events') as e(action text, step text, reason text) where e.action = 'rejected'), 'dept/งานเร่งด่วนในแผนก', 'the rejected event records the step and the reason');
+select is(pg_temp.who(current_setting('t.r11'), '% ไม่ได้รับอนุมัติ'), 'LV-STAFF', 'the requester is told it was not approved');
+select throws_ok($$ select public.app_hrlv_approve(current_setting('t.r11')::uuid) $$, '23514', 'ใบลานี้ไม่อนุมัติไปแล้ว', 'a rejected request cannot be approved afterwards');
+select pg_temp.act(1);
+select throws_ok($$ select public.app_hrlv_cancel(current_setting('t.r11')::uuid, 'ยกเลิก') $$, '23514', 'ใบลานี้ไม่อนุมัติไปแล้ว', 'nor cancelled');
+-- ไม่อนุมัติที่ขั้น HR (ใบที่ไม่อนุมัติไม่กันช่วงเวลาเดิม จึงยื่นซ้ำช่วงเดียวกันได้)
+select set_config('t.r12', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(2), pg_temp.wk(2))::text, true);
+select is(pg_temp.st(current_setting('t.r12')), 'pending_dept', 'a rejected request does not block the same dates (filed again)');
+select pg_temp.act(2);
+select public.app_hrlv_approve(current_setting('t.r12')::uuid);
+select pg_temp.act(4);
+select lives_ok($$ select public.app_hrlv_reject(current_setting('t.r12')::uuid, 'เอกสารไม่ครบ') $$, 'HR rejects at the HR step');
+select is((select e.step from jsonb_to_recordset(public.app_hrlv_get_detail(current_setting('t.r12')::uuid)->'events') as e(action text, step text) where e.action = 'rejected'), 'hr', 'the step is recorded as hr');
+-- ไม่อนุมัติที่ขั้นสุดท้าย
+select pg_temp.act(1);
+select set_config('t.r13', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(2), pg_temp.wk(2))::text, true);
+select pg_temp.act(2);
+select public.app_hrlv_approve(current_setting('t.r13')::uuid);
+select pg_temp.act(5);
+select public.app_hrlv_approve(current_setting('t.r13')::uuid);
+select pg_temp.act(6);
+select lives_ok($$ select public.app_hrlv_reject(current_setting('t.r13')::uuid, 'ช่วงปิดงบ') $$, 'the general manager rejects at the final step');
+select is((select e.step from jsonb_to_recordset(public.app_hrlv_get_detail(current_setting('t.r13')::uuid)->'events') as e(action text, step text) where e.action = 'rejected'), 'final', 'the step is recorded as final');
+select is(pg_temp.who(current_setting('t.r13'), '% ไม่ได้รับอนุมัติ'), 'LV-STAFF', 'the requester is told again');
+-- ผู้ลายกเลิกเอง
+select pg_temp.act(1);
+select set_config('t.r14', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(2), pg_temp.wk(2))::text, true);
+select throws_ok($$ select public.app_hrlv_cancel(current_setting('t.r14')::uuid, '') $$, '23514', 'กรุณาระบุเหตุผลที่ยกเลิก', 'cancelling needs a reason');
+select pg_temp.act(13);
+select throws_ok($$ select public.app_hrlv_cancel(current_setting('t.r14')::uuid, 'ยกเลิกแทน') $$, '42501', 'เฉพาะผู้ลาเท่านั้นที่ยกเลิกใบลาได้', 'a colleague cannot cancel somebody else''s request');
+select pg_temp.act(4);
+select throws_ok($$ select public.app_hrlv_cancel(current_setting('t.r14')::uuid, 'ยกเลิกแทน') $$, '42501', 'เฉพาะผู้ลาเท่านั้นที่ยกเลิกใบลาได้', 'HR cannot cancel a pending request the employee filed themselves');
+select pg_temp.act(1);
+select lives_ok($$ select public.app_hrlv_cancel(current_setting('t.r14')::uuid, 'เปลี่ยนแผน') $$, 'the requester cancels while waiting');
+select is(pg_temp.st(current_setting('t.r14')), 'cancelled', 'the request is cancelled');
+select is(pg_temp.evs(current_setting('t.r14')), 'created,cancelled', 'with a cancelled event');
+select is(pg_temp.who(current_setting('t.r14'), '% ถูกยกเลิก'), '', 'a self-cancel notifies nobody');
+select pg_temp.act(2);
+select throws_ok($$ select public.app_hrlv_approve(current_setting('t.r14')::uuid) $$, '23514', 'ใบลานี้ถูกยกเลิกแล้ว', 'a cancelled request cannot be approved');
+select pg_temp.act(1);
+select throws_ok($$ select public.app_hrlv_cancel(current_setting('t.r14')::uuid, 'อีกครั้ง') $$, '23514', 'ใบลานี้ถูกยกเลิกแล้ว', 'and cannot be cancelled twice');
+-- ใบที่อนุมัติครบแล้ว: ผู้ลายกเลิกเองไม่ได้ HR ยกเลิกได้
+select throws_ok($$ select public.app_hrlv_cancel(current_setting('t.r1')::uuid, 'ไม่ไปแล้ว') $$, '42501', 'ใบลาที่อนุมัติครบแล้วให้ฝ่าย HR เป็นผู้ยกเลิก', 'the requester cannot cancel an approved request (HR does)');
+select pg_temp.act(4);
+select throws_ok($$ select public.app_hrlv_cancel(current_setting('t.r1')::uuid, '') $$, '23514', 'กรุณาระบุเหตุผลที่ยกเลิก', 'HR needs a reason too');
+select is(public.app_hrlv_get_detail(current_setting('t.r1')::uuid)->'allowed_actions', '["cancel", "attach"]'::jsonb, 'HR sees cancel on an approved request');
+select lives_ok($$ select public.app_hrlv_cancel(current_setting('t.r1')::uuid, 'พนักงานแจ้งเลื่อนวันลา') $$, 'HR cancels the approved request');
+select is(pg_temp.st(current_setting('t.r1')), 'cancelled', 'it is cancelled');
+select is(pg_temp.who(current_setting('t.r1'), '% ถูกยกเลิก'), 'LV-STAFF', 'the employee is told that HR cancelled it');
+select is(pg_temp.evs(current_setting('t.r1')), 'created,dept_approved,hr_approved,final_approved,cancelled', 'and the signatures stay in the history');
+select throws_ok($$ select public.app_hrlv_cancel(current_setting('t.r1')::uuid, 'อีกครั้ง') $$, '23514', 'ใบลานี้ถูกยกเลิกแล้ว', 'a cancelled request stays cancelled');
+
+-- 12. HR บันทึกใบลาแทนพนักงาน --------------------------------------------------------------------
+select pg_temp.act(1);
+select throws_ok($$ select public.app_hrlv_create_for(pg_temp.eid('LV-OTHER'), pg_temp.lt('personal'), 'full_day', pg_temp.wk(0), pg_temp.wk(0), null, null, null, 'ลา', 'พนักงานโทรแจ้ง') $$, '42501', 'เฉพาะฝ่าย HR เท่านั้นที่บันทึกใบลาแทนพนักงานได้', 'a plain employee cannot file on behalf of somebody');
+select pg_temp.act(4);
+select throws_ok($$ select public.app_hrlv_create_for(pg_temp.eid('LV-HR1'), pg_temp.lt('personal'), 'full_day', pg_temp.wk(3), pg_temp.wk(3), null, null, null, 'ลา', 'ทดสอบ') $$, '23514', 'การบันทึกแทนใช้กับพนักงานคนอื่นเท่านั้น (ใบลาของตัวเองให้ยื่นตามปกติ)', 'HR files their own leave the normal way');
+select throws_ok($$ select public.app_hrlv_create_for(pg_temp.eid('LV-OTHER'), pg_temp.lt('personal'), 'full_day', pg_temp.wk(0), pg_temp.wk(0), null, null, null, 'ลา', ' ') $$, '23514', 'กรุณาระบุเหตุผลที่บันทึกใบลาแทนพนักงาน', 'the reason for filing on behalf is required');
+select throws_ok($$ select public.app_hrlv_create_for(pg_temp.eid('LV-NOPROF'), pg_temp.lt('personal'), 'full_day', pg_temp.wk(0), pg_temp.wk(0), null, null, null, 'ลา', 'พนักงานโทรแจ้ง') $$, '23514', 'ยังไม่ได้ตั้งค่าข้อมูลพนักงาน (รายวัน/รายเดือน และวันเข้างาน) กรุณาติดต่อฝ่าย HR', 'a profile is needed for the employee too');
+select throws_ok($$ select public.app_hrlv_create_for(pg_temp.eid('SBX-HR-HR2'), pg_temp.lt('personal'), 'full_day', pg_temp.wk(0), pg_temp.wk(0), null, null, null, 'ลา', 'ทดสอบ') $$, '23514', 'ไม่พบพนักงานคนนี้', 'a test persona cannot be filed for in real mode');
+select set_config('t.r15', (select id::text from public.app_hrlv_create_for(pg_temp.eid('LV-OTHER'), pg_temp.lt('personal'), 'full_day', pg_temp.wk(0), pg_temp.wk(0), null, null, null, 'ขาดงานไม่ได้แจ้ง', 'พนักงานโทรแจ้งเมื่อเช้า')), true);
+select is(pg_temp.evs(current_setting('t.r15')), 'filed_by_hr', 'the first event is filed_by_hr (the employee did not sign)');
+select is(pg_temp.st(current_setting('t.r15')), 'pending_dept', 'then it walks the normal chain');
+select is(public.app_hrlv_get_detail(current_setting('t.r15')::uuid)->'filed_by'->>'employee_no', 'LV-HR1', 'the detail names who filed it');
+select is(public.app_hrlv_get_detail(current_setting('t.r15')::uuid)->>'filed_reason', 'พนักงานโทรแจ้งเมื่อเช้า', 'and why');
+select is(public.app_hrlv_get_detail(current_setting('t.r15')::uuid)->'allowed_actions', '["cancel", "attach"]'::jsonb, 'HR can cancel the request it filed while it is pending');
+select is(pg_temp.who(current_setting('t.r15'), '% ฝ่าย HR บันทึกใบลาให้คุณ'), 'LV-OTHER', 'the employee is told that HR filed it');
+select is(pg_temp.who(current_setting('t.r15'), '% รอคุณอนุมัติ'), 'LV-MGR', 'and the department manager is asked to approve');
+select pg_temp.act(13);
+select is((select count(*)::int from public.app_hrlv_list_mine()), 1, 'the employee sees it in their own list');
+select is((select filed_by_name is not null from public.app_hrlv_list_mine() limit 1), true, 'with the HR name');
+select lives_ok($$ select public.app_hrlv_cancel(current_setting('t.r15')::uuid, 'พนักงานแจ้งว่าไม่ได้ลา') $$, 'the employee can cancel it too');
+-- เพดานยื่นย้อนหลัง: ลาป่วยย้อนหลัง > 7 วัน พนักงานยื่นเองไม่ได้ แต่ HR บันทึกแทนได้
+select pg_temp.act(16);
+select is(pg_temp.err($$ select public.app_hrlv_create(pg_temp.lt('sick'), 'full_day', pg_temp.past_start(), pg_temp.past_start() + 7, null, null, null, 'ป่วยหนัก') $$),
+          '23514 ใบลาป่วยยื่นย้อนหลังได้ไม่เกิน 7 วัน (ถ้าเลยกำหนด กรุณาติดต่อฝ่าย HR ให้บันทึกแทน)', 'an employee cannot file a sick leave older than 7 days');
+select pg_temp.act(4);
+select lives_ok($$ select public.app_hrlv_create_for(pg_temp.eid('LV-ADMIN2'), pg_temp.lt('sick'), 'full_day', pg_temp.past_start(), pg_temp.past_start() + 7, null, null, null, 'ป่วยหนัก', 'พนักงานส่งใบรับรองแพทย์ภายหลัง') $$, 'but HR can file it on their behalf (no back-dating limit)');
+
+-- 13. สายอนุมัติต้องเดินได้ (ไม่มี HR / ไม่มีผู้อนุมัติขั้นสุดท้าย = ยื่นไม่ได้) --------------------------------
+reset role;
+update public.employees set is_active = false where employee_no in ('LV-HR1', 'LV-HR2');
+set local role authenticated;
+select pg_temp.act(1);
+select is(pg_temp.err($$ select public.app_hrlv_create(pg_temp.lt('personal'), 'full_day', pg_temp.wk(11), pg_temp.wk(11), null, null, null, 'ธุระ') $$),
+          '23514 ยังไม่มีผู้ดูแลฝ่าย HR ที่ใช้งานอยู่ กรุณาติดต่อ IT', 'filing is refused while no HR is working (the request would be stuck)');
+reset role;
+update public.employees set is_active = true where employee_no in ('LV-HR1', 'LV-HR2');
+update public.employees set is_active = false where employee_no = 'LV-FM';
+set local role authenticated;
+select pg_temp.act(9);
+select is(pg_temp.err($$ select public.app_hrlv_create(pg_temp.lt('personal'), 'full_day', pg_temp.wk(11), pg_temp.wk(11), null, null, null, 'ธุระ') $$),
+          '23514 ยังไม่มีผู้จัดการโรงงานที่ใช้งานอยู่ (ผู้อนุมัติขั้นสุดท้าย) กรุณาติดต่อ IT', 'a daily employee cannot file while there is no factory manager');
+select pg_temp.act(1);
+select is(pg_temp.err($$ select public.app_hrlv_create(pg_temp.lt('personal'), 'full_day', pg_temp.wk(11), pg_temp.wk(11), null, null, null, 'ธุระ') $$), 'no error', 'a monthly employee is not affected (the general manager is the final approver)');
+reset role;
+update public.employees set is_active = true where employee_no = 'LV-FM';
+set local role authenticated;
+
+-- 14. สิทธิ์วันลาต่อปี (ลา+ เกินสิทธิ์ปฏิเสธ · ลา− ไม่จำกัด · อายุงาน · ปรับรายคน) -----------------------------
+select pg_temp.act(1);
+select set_config('t.a1', pg_temp.mk(pg_temp.lt('annual'), 'full_day', pg_temp.wk(4), pg_temp.wk(4) + 4)::text, true);
+select is(pg_temp.st(current_setting('t.a1')), 'pending_dept', 'five days of annual leave fit the 6-day quota (service >= 12 months)');
+select is(pg_temp.err($$ select public.app_hrlv_create(pg_temp.lt('annual'), 'full_day', pg_temp.wk(5), pg_temp.wk(5) + 1, null, null, null, 'พักผ่อน') $$),
+          '23514 สิทธิ์พักผ่อนประจำปีปี 2570 ไม่พอ: สิทธิ์ทั้งปี 6 วัน ใช้ไป 0 วัน รออนุมัติ 5 วัน ใบนี้ 2 วัน คงเหลือ 1 วัน (ถ้าต้องการลาต่อ ให้เลือกประเภทลา− หักเงิน เช่น ลาไม่ได้รับค่าจ้าง)',
+          'two more days exceed the quota: refused with the remaining balance (pending requests count)');
+select is(pg_temp.pv(pg_temp.lt('annual'), 'full_day', pg_temp.wk(5), pg_temp.wk(5) + 1) - 'attach_hint_days',
+          jsonb_build_object('ok', true, 'error', null, 'total_minutes', 960, 'duration_text', '2 วัน', 'days', 2.00, 'limited', true, 'entitlement_source', 'rule',
+                             'entitlement_minutes', 2880, 'used_minutes', 0, 'pending_minutes', 2400, 'remaining_minutes', 480, 'remaining_after_minutes', -480, 'over_quota', true,
+                             'attach_hint', false, 'year', 2027, 'employment_type', 'monthly', 'service_start_date', '2020-01-01', 'pay_group', 'plus',
+                             'leave_type', jsonb_build_object('id', pg_temp.lt('annual'), 'name_th', 'พักผ่อนประจำปี', 'pay_group', 'plus')),
+          'the preview does not raise: it flags over_quota with the balance so the page can offer unpaid leave');
+select is((select (i.item->>'entitlement_minutes') || '/' || (i.item->>'pending_minutes') || '/' || (i.item->>'used_minutes') || '/' || (i.item->>'remaining_minutes') || '/' || (i.item->>'source')
+           from jsonb_array_elements(public.app_hrlv_my_balance(2027)->'items') i(item) where i.item->>'code' = 'annual'), '2880/2400/0/480/rule', 'my_balance shows the annual entitlement, pending usage and the remainder');
+select is(jsonb_array_length(public.app_hrlv_my_balance(2027)->'items'), 5, 'the balance lists the five active types (the deactivated unused one is hidden)');
+select is((select (i.item->>'limited')::boolean from jsonb_array_elements(public.app_hrlv_my_balance(2027)->'items') i(item) where i.item->>'code' = 'unpaid'), false, 'unpaid leave is never limited');
+select lives_ok($$ select pg_temp.mk(pg_temp.lt('unpaid'), 'full_day', pg_temp.wk(12), pg_temp.wk(12) + 1) $$, 'unpaid leave (minus) is accepted without any quota');
+select lives_ok($$ select public.app_hrlv_cancel(current_setting('t.a1')::uuid, 'เปลี่ยนแผน') $$, 'cancelling the five-day request frees the quota');
+select set_config('t.a2', pg_temp.mk(pg_temp.lt('annual'), 'full_day', pg_temp.wk(5), pg_temp.wk(5) + 1)::text, true);
+select is(pg_temp.err($$ select pg_temp.mk(pg_temp.lt('unpaid'), 'full_day', pg_temp.wk(5), pg_temp.wk(5) + 1) $$) like '23514 ช่วงเวลานี้ซ้อนทับกับใบลาเลขที่ %', true, 'a second request over the same days is refused even for another type (unpaid vs annual)');
+select set_config('t.a3', pg_temp.mk(pg_temp.lt('annual'), 'full_day', pg_temp.wk(6), pg_temp.wk(6) + 3)::text, true);
+select is(pg_temp.st(current_setting('t.a3')), 'pending_dept', 'a request that uses exactly the remaining quota (2 + 4 = 6 days) is accepted');
+select pg_temp.act(2);
+select public.app_hrlv_approve(current_setting('t.a2')::uuid);
+select pg_temp.act(4);
+select public.app_hrlv_approve(current_setting('t.a2')::uuid);
+select pg_temp.act(6);
+select public.app_hrlv_approve(current_setting('t.a2')::uuid);
+select pg_temp.act(1);
+select is(pg_temp.err($$ select public.app_hrlv_create(pg_temp.lt('annual'), 'half_day', pg_temp.wk(7), pg_temp.wk(7), 'am', null, null, 'พักผ่อน') $$),
+          '23514 สิทธิ์พักผ่อนประจำปีปี 2570 ไม่พอ: สิทธิ์ทั้งปี 6 วัน ใช้ไป 2 วัน รออนุมัติ 4 วัน ใบนี้ 4 ชม. คงเหลือ 0 วัน (ถ้าต้องการลาต่อ ให้เลือกประเภทลา− หักเงิน เช่น ลาไม่ได้รับค่าจ้าง)',
+          'even half a day more is refused: used (approved) and pending are counted separately');
+-- ปรับสิทธิ์รายคน
+select pg_temp.act(4);
+select throws_ok($$ select public.app_hrlv_set_quota_override(pg_temp.eid('LV-OTHER'), 2027, pg_temp.lt('annual'), 1, '') $$, '23514', 'กรุณาระบุเหตุผลที่ปรับสิทธิ์', 'an override needs a reason');
+select throws_ok($$ select public.app_hrlv_set_quota_override(pg_temp.eid('LV-OTHER'), 2027, pg_temp.lt('unpaid'), 1, 'ทดสอบ') $$, '23514', 'ปรับสิทธิ์วันลาได้เฉพาะประเภทลา+ (ไม่หักเงิน)', 'only plus types can be overridden');
+select lives_ok($$ select public.app_hrlv_set_quota_override(pg_temp.eid('LV-OTHER'), 2027, pg_temp.lt('annual'), 1, 'โอนสิทธิ์ไปปีก่อน') $$, 'HR lowers one employee''s annual quota to 1 day');
+select pg_temp.act(13);
+select is(pg_temp.err($$ select public.app_hrlv_create(pg_temp.lt('annual'), 'full_day', pg_temp.wk(4), pg_temp.wk(4) + 1, null, null, null, 'พักผ่อน') $$),
+          '23514 สิทธิ์พักผ่อนประจำปีปี 2570 ไม่พอ: สิทธิ์ทั้งปี 1 วัน ใช้ไป 0 วัน รออนุมัติ 0 วัน ใบนี้ 2 วัน คงเหลือ 1 วัน (ถ้าต้องการลาต่อ ให้เลือกประเภทลา− หักเงิน เช่น ลาไม่ได้รับค่าจ้าง)',
+          'the override beats the general rule');
+select pg_temp.act(4);
+select lives_ok($$ select public.app_hrlv_set_quota_override(pg_temp.eid('LV-OTHER'), 2027, pg_temp.lt('annual'), 3, 'ปรับสิทธิ์ใหม่') $$, 'the latest override wins (3 days)');
+select is((select string_agg(o.days::text || ':' || o.is_current::text, ',' order by o.id desc) from public.app_hrlv_list_quota_overrides(pg_temp.eid('LV-OTHER'), 2027) o), '3.00:true,1.00:false', 'the override history keeps both rows, only the latest is current');
+select is((select (i.item->>'entitlement_days') || '/' || (i.item->>'source') from jsonb_array_elements(public.app_hrlv_employee_balance(pg_temp.eid('LV-OTHER'), 2027)->'items') i(item) where i.item->>'code' = 'annual'), '3.00/override', 'HR reads the employee balance (override applied)');
+select pg_temp.act(13);
+select lives_ok($$ select pg_temp.mk(pg_temp.lt('annual'), 'full_day', pg_temp.wk(4), pg_temp.wk(4) + 1) $$, 'two days now fit the raised quota');
+-- อายุงานยังไม่ถึงเกณฑ์
+select pg_temp.act(15);
+select is(pg_temp.err($$ select public.app_hrlv_create(pg_temp.lt('annual'), 'full_day', pg_temp.wk(6), pg_temp.wk(6), null, null, null, 'พักผ่อน') $$),
+          '23514 ยังไม่มีสิทธิ์พักผ่อนประจำปีในปี 2570 (อายุงานยังไม่ถึงเกณฑ์) ถ้าต้องการลาให้เลือกประเภทลา− (หักเงิน) เช่น ลาไม่ได้รับค่าจ้าง', 'an employee with less than 12 months of service has no annual leave yet');
+select is((pg_temp.pv(pg_temp.lt('annual'), 'full_day', pg_temp.wk(6), pg_temp.wk(6))->>'over_quota')::boolean, true, 'the preview flags it as over quota');
+select lives_ok($$ select pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(6), pg_temp.wk(6)) $$, 'but personal leave (no quota rule) is fine for them');
+select pg_temp.act(4);
+select is((select (i.item->>'entitlement_days') || '/' || (i.item->>'source') from jsonb_array_elements(public.app_hrlv_employee_balance(pg_temp.eid('LV-NEW'), 2027)->'items') i(item) where i.item->>'code' = 'annual'), '0/rule_not_yet', 'HR sees 0 days with source rule_not_yet');
+
+-- 15. ซ้อนทับ ----------------------------------------------------------------------------------
+select pg_temp.act(1);
+select set_config('t.o1', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(8), pg_temp.wk(8))::text, true);
+select is(pg_temp.err($$ select pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(8), pg_temp.wk(8)) $$), '23514 ช่วงเวลานี้ซ้อนทับกับใบลาเลขที่ ' || pg_temp.doc(current_setting('t.o1')) || ' ที่ยังไม่ถูกยกเลิกหรือไม่อนุมัติ', 'the same day twice is refused and names the existing request');
+select is(pg_temp.err($$ select pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(8), pg_temp.wk(8) + 2) $$) like '23514 ช่วงเวลานี้ซ้อนทับกับใบลาเลขที่ %', true, 'a longer range that covers it is refused');
+select set_config('t.o2', pg_temp.mk(pg_temp.lt('personal'), 'half_day', pg_temp.wk(9), pg_temp.wk(9), 'am')::text, true);
+select lives_ok($$ select pg_temp.mk(pg_temp.lt('personal'), 'half_day', pg_temp.wk(9), pg_temp.wk(9), 'pm') $$, 'a morning half day and an afternoon half day on the same date do not overlap');
+select is(pg_temp.err($$ select pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(9), pg_temp.wk(9)) $$), '23514 ช่วงเวลานี้ซ้อนทับกับใบลาเลขที่ ' || pg_temp.doc(current_setting('t.o2')) || ' ที่ยังไม่ถูกยกเลิกหรือไม่อนุมัติ', 'a full day over the two half days is refused');
+select is(pg_temp.err($$ select pg_temp.mk(pg_temp.lt('personal'), 'hours', pg_temp.wk(9), pg_temp.wk(9), null, time '09:00', time '10:00') $$) like '23514 ช่วงเวลานี้ซ้อนทับกับใบลาเลขที่ %', true, 'hours inside the morning half day are refused');
+select is(pg_temp.err($$ select pg_temp.mk(pg_temp.lt('personal'), 'hours', pg_temp.wk(9), pg_temp.wk(9), null, time '14:00', time '15:00') $$) like '23514 ช่วงเวลานี้ซ้อนทับกับใบลาเลขที่ %', true, 'and hours inside the afternoon half day');
+select pg_temp.act(13);
+select lives_ok($$ select pg_temp.mk(pg_temp.lt('personal'), 'half_day', pg_temp.wk(9), pg_temp.wk(9), 'am') $$, 'another employee can take the same half day');
+select pg_temp.act(1);
+select lives_ok($$ select public.app_hrlv_cancel(current_setting('t.o1')::uuid, 'ยกเลิกเพื่อยื่นใหม่') $$, 'a cancelled request frees its days');
+select lives_ok($$ select pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(8), pg_temp.wk(8)) $$, 'so the same day can be filed again');
+
 -- @@MORE@@
 select * from finish();
 rollback;
