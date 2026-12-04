@@ -137,34 +137,44 @@
     const rows = new Map([...tbody.querySelectorAll("tr[data-formula]")].map((row) => [row.dataset.formula, row]));
     const names = current.data.formulas.map((item) => item.formula);
     const order = oorSorted ? views.sortByOutOfRange(names, current.oor) : names;
+    // แถวเหตุผลที่เปิดอยู่ปิดก่อนเรียง (ไม่ค้างใต้แถวอื่น) · ย้ายเฉพาะเมื่อลำดับเปลี่ยน และคืนโฟกัส (appendChild ของโหนดที่โฟกัสอยู่ทำให้โฟกัสหลุด)
+    closeOorWhy(tbody);
+    const now = [...tbody.querySelectorAll("tr[data-formula]")].map((row) => row.dataset.formula);
+    if (now.join("\n") === order.join("\n")) return;
+    const focused = document.activeElement;
     for (const name of order) { const row = rows.get(name); if (row) tbody.appendChild(row); }
+    if (focused && focused !== document.activeElement && tbody.contains?.(focused)) focused.focus?.();
+  }
+  function closeOorWhy(scope) {
+    scope.querySelectorAll(".lab-mdr-oor-whyrow").forEach((row) => row.remove());
+    scope.querySelectorAll("[data-oor-why]").forEach((button) => button.setAttribute("aria-expanded", "false"));
   }
   function bindOverview() {
     const section = document.querySelector(".lab-mdr-formulas");
     if (!section) return;
-    const why = section.querySelector("#mdr-oor-why");
     section.addEventListener("click", (event) => {
       const sort = event.target.closest?.("#mdr-oor-sort");
       if (sort) {
         oorSorted = !oorSorted;
         const head = sort.closest("th");
         if (oorSorted) head?.setAttribute("aria-sort", "descending"); else head?.removeAttribute("aria-sort");
-        sort.setAttribute("aria-pressed", String(oorSorted));
-        sort.title = sort.title.replace(/ · กดเพื่อ.*$/, ` · กดเพื่อ${oorSorted ? "กลับลำดับเดิม" : "เรียงจากมากไปน้อย"}`);
+        sort.title = sort.title.replace(/ · กดเพื่อ.*$/, ` · กดเพื่อ${views.sortAction(oorSorted)}`);
         const mark = sort.querySelector(".lab-mdr-sort-mark");
         if (mark) mark.textContent = oorSorted ? "↓" : "↕";
+        const said = sort.querySelector(".lab-mdr-sort-sr");
+        if (said) said.textContent = ` กดเพื่อ${views.sortAction(oorSorted)}`;
         reorderOverview();
         return;
       }
+      // "–": เหตุผลขึ้นในแถวใต้แถวนั้นเอง (เห็นทันทีบนโทรศัพท์แม้รายการยาว) แตะซ้ำ = ซ่อน · เปิดได้ทีละแถว
       const dash = event.target.closest?.("[data-oor-why]");
-      if (!dash || !why) return;
+      const row = dash?.closest("tr");
+      if (!dash || !row) return;
       const open = dash.getAttribute("aria-expanded") === "true";
-      section.querySelectorAll("[data-oor-why]").forEach((button) => button.setAttribute("aria-expanded", "false"));
-      if (open) { why.hidden = true; why.textContent = ""; return; }
-      const formula = dash.closest("tr")?.dataset.formula ?? "";
+      closeOorWhy(section);
+      if (open) return;
       dash.setAttribute("aria-expanded", "true");
-      why.textContent = `${formula}: ${views.oorReason({ [dash.dataset.oorWhy]: true })}`;
-      why.hidden = false;
+      row.insertAdjacentHTML("afterend", views.outOfRangeWhyRow(row.dataset.formula ?? "", views.oorReason({ [dash.dataset.oorWhy]: true })));
     });
   }
 

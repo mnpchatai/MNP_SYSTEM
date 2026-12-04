@@ -883,9 +883,9 @@ test("formula list: the out-of-range column shows a red badge, a muted 0, a dash
     { formula: "F4", tests: 40, days: 40, last_date: "2026-10-10" },
   ];
   const html = views.overview("F1", list, { outOfRange: new Map([["B0005", { count: 4 }], ["C1", { count: 0 }], ["D2", { none: true }], ["E3", { failed: true }]]) });
-  assert.match(html, /<th scope="col" class="num lab-mdr-oor-head"><button type="button" class="lab-mdr-sort" id="mdr-oor-sort" aria-pressed="false" title="[^"]*30 วันล่าสุด[^"]*ค่าใดค่าหนึ่ง[^"]*เงื่อนไขการทดสอบใดก็ตาม[^"]*AVG ± 2SD[^"]*หนึ่งครั้งต่อหนึ่งครั้งทดสอบ · กดเพื่อเรียงจากมากไปน้อย">นอกช่วง \(30 วัน\)<span class="lab-mdr-sort-mark" aria-hidden="true">↕<\/span><\/button><\/th>/, "the column head is a sort button, not sorted by default");
-  assert.doesNotMatch(html, /aria-sort/);
-  assert.match(html, /<p class="lab-mdr-oor-why" id="mdr-oor-why" role="status" hidden><\/p>/, "one hidden line under the table for the tapped reason");
+  assert.match(html, /<th scope="col" class="num lab-mdr-oor-head"><button type="button" class="lab-mdr-sort" id="mdr-oor-sort" title="[^"]*30 วันล่าสุด[^"]*ค่าใดค่าหนึ่ง[^"]*เงื่อนไขการทดสอบใดก็ตาม[^"]*AVG ± 2SD[^"]*หนึ่งครั้งต่อหนึ่งครั้งทดสอบ · กดเพื่อเรียงจากมากไปน้อย">นอกช่วง \(30 วัน\)<span class="lab-mdr-sort-mark" aria-hidden="true">↕<\/span><span class="sr-only lab-mdr-sort-sr"> กดเพื่อเรียงจากมากไปน้อย<\/span><\/button><\/th>/, "the column head is a sort button whose action screen readers hear, not sorted by default");
+  assert.doesNotMatch(html, /aria-sort|aria-pressed|id="mdr-oor-why"/, "no reason line until a dash is tapped");
+  assert.equal(views.outOfRangeWhyRow("A<1", "เหตุผล"), '<tr class="lab-mdr-oor-whyrow"><td colspan="5" id="mdr-oor-why" role="status">A&lt;1: เหตุผล</td></tr>', "the tapped reason goes in a row right under the tapped row");
   const cell = (name) => html.match(new RegExp(`data-oor="${name}">([\\s\\S]*?)</td>`))[1];
   assert.match(cell("A2004"), /^<button type="button" class="lab-mdr-oor-na" data-oor-why="none" aria-controls="mdr-oor-why" aria-expanded="false" title="[^"]*อย่างน้อย 10 ครั้ง[^"]*">–<span class="sr-only"> ยังไม่มีช่วงปกติ[^<]*อย่างน้อย 10 ครั้ง[^<]*<\/span><\/button>$/, "under 10 runs: a tappable dash with the reason, also as screen-reader text, no feed needed");
   assert.equal(cell("B0005"), '<span class="lab-mdr-oor-badge">4</span>');
@@ -904,7 +904,7 @@ test("formula list sorted by the out-of-range column: most first, then 0, still 
   assert.deepEqual(views.sortByOutOfRange(list.map((item) => item.formula), results), ["E", "B", "C", "D", "A", "F"]);
   const html = views.overview("F1", list, { outOfRange: results, sorted: true });
   assert.deepEqual([...html.matchAll(/<tr data-formula="([^"]+)">/g)].map((match) => match[1]), ["E", "B", "C", "D", "A", "F"]);
-  assert.match(html, /<th scope="col" class="num lab-mdr-oor-head" aria-sort="descending"><button [^>]*aria-pressed="true"[^>]*กดเพื่อกลับลำดับเดิม">นอกช่วง \(30 วัน\)<span class="lab-mdr-sort-mark" aria-hidden="true">↓<\/span>/);
+  assert.match(html, /<th scope="col" class="num lab-mdr-oor-head" aria-sort="descending"><button [^>]*กดเพื่อกลับลำดับเดิม">นอกช่วง \(30 วัน\)<span class="lab-mdr-sort-mark" aria-hidden="true">↓<\/span><span class="sr-only lab-mdr-sort-sr"> กดเพื่อกลับลำดับเดิม<\/span>/);
   assert.equal(views.oorReason({ failed: true }), "อ่านผลของสูตรนี้ไม่สำเร็จ");
   assert.match(views.oorReason({ none: true }), /^ยังไม่มีช่วงปกติ/);
   assert.equal(views.oorReason({ count: 1 }), "");
@@ -913,7 +913,7 @@ test("formula list sorted by the out-of-range column: most first, then 0, still 
 test("results table: a value outside its normal band (the same rule as the trend chart's red triangles) is red with ▲/▼ and screen-reader text", () => {
   const all = model.groupByDate(oorRun(oorOutliers));
   const html = views.resultsTable("F1", all.slice(0, 20), [], all);
-  const outCells = [...html.matchAll(/<td class="num lab-mdr-out" title="([^"]+)"><span class="lab-mdr-out-mark" aria-hidden="true">([▲▼])<\/span>([^<]+)<span class="sr-only"> \1<\/span><\/td>/g)];
+  const outCells = [...html.matchAll(/<td class="num lab-mdr-out" title="([^"]+)"><span class="lab-mdr-out-mark" aria-hidden="true">([▲▼])<\/span>([^<]+)<span class="sr-only"> (สูงกว่า|ต่ำกว่า)ช่วงปกติ<\/span><\/td>/g)];
   // วันล่าสุด 20 วัน (index 20–39): MH−ML ของ 25 และ 39 สูงกว่าช่วง · t90 ของ 25 และ 20 สูงกว่าช่วง
   assert.equal(outCells.length, 4);
   assert.ok(outCells.every((match) => match[2] === "▲" && /^สูงกว่าช่วงปกติ \([^)]*AVG ± 2SD/.test(match[1])));

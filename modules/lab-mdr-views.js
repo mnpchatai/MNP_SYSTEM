@@ -85,7 +85,7 @@
     }
     return out;
   }
-  // "–" เป็นปุ่ม: แตะ/คลิกแล้วเหตุผลขึ้นในบรรทัดเดียวใต้ตาราง (#mdr-oor-why ผูกที่ lab-mdr-page.js) เพราะ title ไม่ขึ้นบนจอสัมผัส · เมาส์ยังเห็น title
+  // "–" เป็นปุ่ม: แตะ/คลิกแล้วเหตุผลขึ้นในแถวใต้แถวนั้น (outOfRangeWhyRow, #mdr-oor-why ผูกที่ lab-mdr-page.js) เพราะ title ไม่ขึ้นบนจอสัมผัส · เมาส์ยังเห็น title
   const OOR_FAILED_TITLE = "อ่านผลของสูตรนี้ไม่สำเร็จ";
   const oorReason = (result) => (result?.failed ? OOR_FAILED_TITLE : result?.none ? OOR_NONE_TITLE : "");
   function outOfRangeCell(result) {
@@ -104,9 +104,12 @@
       .sort((a, b) => b.rank - a.rank || a.index - b.index)
       .map((item) => item.formula);
   }
-  // หัวคอลัมน์ "นอกช่วง" เป็นปุ่มเรียง (กดอีกครั้ง = กลับลำดับเดิม) · sorted = กำลังเรียงตามคอลัมน์นี้
+  // แถวเหตุผลใต้แถวของสูตรที่แตะ "–" (5 คอลัมน์ของรายการ) · ข้อความเป็นข้อความล้วน
+  const outOfRangeWhyRow = (formula, reason) => `<tr class="lab-mdr-oor-whyrow"><td colspan="5" id="mdr-oor-why" role="status">${esc(formula)}: ${esc(reason)}</td></tr>`;
+  // หัวคอลัมน์ "นอกช่วง" เป็นปุ่มเรียง (กดอีกครั้ง = กลับลำดับเดิม) · sorted = กำลังเรียงตามคอลัมน์นี้ (aria-sort บน th) · การกระทำของปุ่มบอกโปรแกรมอ่านหน้าจอด้วย sr-only
+  const sortAction = (sorted) => (sorted ? "กลับลำดับเดิม" : "เรียงจากมากไปน้อย");
   function outOfRangeHead(sorted) {
-    return `<th scope="col" class="num lab-mdr-oor-head"${sorted ? ` aria-sort="descending"` : ""}><button type="button" class="lab-mdr-sort" id="mdr-oor-sort" aria-pressed="${sorted ? "true" : "false"}" title="${esc(`${oorTitle()} · กดเพื่อ${sorted ? "กลับลำดับเดิม" : "เรียงจากมากไปน้อย"}`)}">นอกช่วง (${TREND_DEFAULT_DAYS} วัน)<span class="lab-mdr-sort-mark" aria-hidden="true">${sorted ? "↓" : "↕"}</span></button></th>`;
+    return `<th scope="col" class="num lab-mdr-oor-head"${sorted ? ` aria-sort="descending"` : ""}><button type="button" class="lab-mdr-sort" id="mdr-oor-sort" title="${esc(`${oorTitle()} · กดเพื่อ${sortAction(sorted)}`)}">นอกช่วง (${TREND_DEFAULT_DAYS} วัน)<span class="lab-mdr-sort-mark" aria-hidden="true">${sorted ? "↓" : "↕"}</span><span class="sr-only lab-mdr-sort-sr"> กดเพื่อ${sortAction(sorted)}</span></button></th>`;
   }
 
   // outOfRange = Map สูตร → result ที่รู้แล้ว (ที่เหลือแสดงว่ากำลังคำนวณ)
@@ -134,7 +137,6 @@
         <thead><tr><th scope="col">สูตร (Formula)</th><th scope="col" class="num">จำนวนครั้ง</th><th scope="col" class="num">จำนวนวัน</th><th scope="col">ทดสอบล่าสุด</th>${outOfRangeHead(sorted)}</tr></thead>
         <tbody>${rows}</tbody>
       </table></div>
-      <p class="lab-mdr-oor-why" id="mdr-oor-why" role="status" hidden></p>
     </section>`;
   }
 
@@ -411,7 +413,7 @@
       if (band?.isOut(value)) {
         const below = value < band.low;
         const note = `${below ? "ต่ำกว่า" : "สูงกว่า"}ช่วงปกติ (${model.formatMetric(metric, band.low, partKey)}–${model.formatMetric(metric, band.high, partKey)} = AVG ± 2SD ของทุกครั้งในเงื่อนไขเดียวกัน)`;
-        return `<td class="num lab-mdr-out" title="${esc(note)}"><span class="lab-mdr-out-mark" aria-hidden="true">${below ? "▼" : "▲"}</span>${esc(text)}<span class="sr-only"> ${esc(note)}</span></td>`;
+        return `<td class="num lab-mdr-out" title="${esc(note)}"><span class="lab-mdr-out-mark" aria-hidden="true">${below ? "▼" : "▲"}</span>${esc(text)}<span class="sr-only"> ${below ? "ต่ำกว่า" : "สูงกว่า"}ช่วงปกติ</span></td>`;
       }
       return `<td class="num">${esc(text)}</td>`;
     };
@@ -909,7 +911,7 @@
   }
 
   const api = {
-    LINE_COLORS, TREND_MODES, TREND_DEFAULT_DAYS, TREND_MIN_DAYS, trendModes, trendRange, bandLookup, outOfRangeRuns, outOfRangeCell, oorReason, sortByOutOfRange, outOfRangeKnown, outOfRangeFromSummary, trendCondition, rangeDays, formatMonth, formatMonthShort, rangeAnnouncement, trendCard, trendSvg, lineColor,
+    LINE_COLORS, TREND_MODES, TREND_DEFAULT_DAYS, TREND_MIN_DAYS, trendModes, trendRange, bandLookup, outOfRangeRuns, outOfRangeCell, oorReason, sortByOutOfRange, outOfRangeWhyRow, sortAction, outOfRangeKnown, outOfRangeFromSummary, trendCondition, rangeDays, formatMonth, formatMonthShort, rangeAnnouncement, trendCard, trendSvg, lineColor,
     CURVE_DEFAULT_DAYS, CURVE_MIN_DAYS, KEYS_OPEN_MAX, TIP_ROWS, curveDefaultZoom, curveRange, curveRangeDates, curveZoomFor, toDayZoom, fromDayZoom, curveView, legendHtml, curveWhen, legendLabel, plotLabel, dayTipRows, dayTipHtml, curveNote,
     page, partTabs, lotForm, lotChip, lotCell, lotSummary, overview, formulaBody, resultsTable, uploadResult, uploadProgress, chartSvg, tipHtml, niceStep, PICK_RADIUS, TOUCH_PICK_RADIUS, pickRadius, PHONE_QUERY, plotPadding, phoneChartHeight, STRIP_HINT, stripHtml, stripCursorHtml, curveSample, nearestCurve, pickTipHtml,
   };

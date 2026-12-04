@@ -3956,10 +3956,10 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 /* "–" เป็นปุ่ม (แตะบนโทรศัพท์แล้วเหตุผลขึ้นใต้ตาราง) แต่ดูเหมือนเครื่องหมายเดิม · พื้นที่แตะ ≥ 32px */
 .lab-mdr-oor-na { min-width: 32px; min-height: 32px; padding: 0 8px; font: inherit; background: none; border: 0; border-radius: var(--radius-pill); cursor: help; }
 .lab-mdr-oor-na:hover, .lab-mdr-oor-na[aria-expanded="true"] { color: var(--ink); background: color-mix(in srgb, var(--m400) 12%, transparent); }
-.lab-mdr-oor-why { margin: 0; padding: 10px 16px; color: var(--muted); font-size: var(--text-caption); border-top: 1px solid var(--line); }
+.lab-mdr-overview .lab-mdr-oor-whyrow td { padding: 8px 12px; color: var(--muted); font-size: var(--text-caption); text-align: left; white-space: normal; background: color-mix(in srgb, var(--m400) 6%, var(--paper)); }
 /* หัวคอลัมน์ "นอกช่วง" = ปุ่มเรียง */
 .lab-mdr-oor-head { padding-top: 0; padding-bottom: 0; }
-.lab-mdr-sort { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0; color: inherit; font: inherit; font-weight: inherit; background: none; border: 0; cursor: pointer; white-space: nowrap; }
+.lab-mdr-sort { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0; color: inherit; font: inherit; font-weight: inherit; background: none; border: 0; cursor: pointer; text-align: inherit; }
 .lab-mdr-sort:hover { color: var(--m800); }
 .lab-mdr-sort-mark { color: var(--muted); font-size: 0.9em; }
 .lab-mdr-sort[aria-pressed="true"] .lab-mdr-sort-mark { color: var(--m800); }
