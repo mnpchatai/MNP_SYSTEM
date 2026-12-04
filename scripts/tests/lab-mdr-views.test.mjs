@@ -883,9 +883,11 @@ test("formula list: the out-of-range column shows a red badge, a muted 0, a dash
     { formula: "F4", tests: 40, days: 40, last_date: "2026-10-10" },
   ];
   const html = views.overview("F1", list, { outOfRange: new Map([["B0005", { count: 4 }], ["C1", { count: 0 }], ["D2", { none: true }], ["E3", { failed: true }]]) });
-  assert.match(html, /<th scope="col" class="num" title="[^"]*30 วันล่าสุด[^"]*ค่าใดค่าหนึ่ง[^"]*เงื่อนไขการทดสอบใดก็ตาม[^"]*AVG ± 2SD[^"]*หนึ่งครั้งต่อหนึ่งครั้งทดสอบ">นอกช่วง \(30 วัน\)<\/th>/);
+  assert.match(html, /<th scope="col" class="num lab-mdr-oor-head"><button type="button" class="lab-mdr-sort" id="mdr-oor-sort" title="[^"]*30 วันล่าสุด[^"]*ค่าใดค่าหนึ่ง[^"]*เงื่อนไขการทดสอบใดก็ตาม[^"]*AVG ± 2SD[^"]*หนึ่งครั้งต่อหนึ่งครั้งทดสอบ · กดเพื่อเรียงจากมากไปน้อย">นอกช่วง \(30 วัน\)<span class="lab-mdr-sort-mark" aria-hidden="true">↕<\/span><span class="sr-only lab-mdr-sort-sr"> กดเพื่อเรียงจากมากไปน้อย<\/span><\/button><\/th>/, "the column head is a sort button whose action screen readers hear, not sorted by default");
+  assert.doesNotMatch(html, /aria-sort|aria-pressed|id="mdr-oor-why"/, "no reason line until a dash is tapped");
+  assert.equal(views.outOfRangeWhyRow("A<1", "เหตุผล"), '<tr class="lab-mdr-oor-whyrow"><td colspan="5" id="mdr-oor-why" role="status">A&lt;1: เหตุผล</td></tr>', "the tapped reason goes in a row right under the tapped row");
   const cell = (name) => html.match(new RegExp(`data-oor="${name}">([\\s\\S]*?)</td>`))[1];
-  assert.match(cell("A2004"), /^<span class="lab-mdr-oor-na" title="[^"]*อย่างน้อย 10 ครั้ง[^"]*">–<span class="sr-only"> ยังไม่มีช่วงปกติ[^<]*อย่างน้อย 10 ครั้ง[^<]*<\/span><\/span>$/, "under 10 runs: a dash with the reason, also as screen-reader text, no feed needed");
+  assert.match(cell("A2004"), /^<button type="button" class="lab-mdr-oor-na" data-oor-why="none" aria-expanded="false" title="[^"]*อย่างน้อย 10 ครั้ง[^"]*">–<span class="sr-only"> ยังไม่มีช่วงปกติ[^<]*อย่างน้อย 10 ครั้ง[^<]*<\/span><\/button>$/, "under 10 runs: a tappable dash with the reason, also as screen-reader text, no feed needed");
   assert.equal(cell("B0005"), '<span class="lab-mdr-oor-badge">4</span>');
   assert.equal(cell("C1"), '<span class="lab-mdr-oor-zero">0</span>');
   assert.match(cell("D2"), /lab-mdr-oor-na/);
@@ -894,4 +896,42 @@ test("formula list: the out-of-range column shows a red badge, a muted 0, a dash
   assert.deepEqual(views.outOfRangeKnown(list[0]), { none: true });
   assert.equal(views.outOfRangeKnown(list[1]), undefined);
   assert.deepEqual([...html.matchAll(/lab-name"><a href="[^"]*formula=([^"]+)"/g)].map((match) => match[1]), list.map((item) => item.formula), "the order of the list is unchanged");
+});
+
+test("formula list sorted by the out-of-range column: most first, then 0, still calculating, dash last; ties keep the list order", () => {
+  const list = ["A", "B", "C", "D", "E", "F"].map((formula) => ({ formula, tests: 40, days: 40, last_date: "2026-10-10" }));
+  const results = new Map([["A", { none: true }], ["B", { count: 2 }], ["C", { count: 0 }], ["E", { count: 5 }], ["F", { failed: true }]]);
+  assert.deepEqual(views.sortByOutOfRange(list.map((item) => item.formula), results), ["E", "B", "C", "D", "A", "F"]);
+  const html = views.overview("F1", list, { outOfRange: results, sorted: true });
+  assert.deepEqual([...html.matchAll(/<tr data-formula="([^"]+)">/g)].map((match) => match[1]), ["E", "B", "C", "D", "A", "F"]);
+  assert.match(html, /<th scope="col" class="num lab-mdr-oor-head" aria-sort="descending"><button [^>]*กดเพื่อกลับลำดับเดิม">นอกช่วง \(30 วัน\)<span class="lab-mdr-sort-mark" aria-hidden="true">↓<\/span><span class="sr-only lab-mdr-sort-sr"> กดเพื่อกลับลำดับเดิม<\/span>/);
+  assert.equal(views.oorReason({ failed: true }), "อ่านผลของสูตรนี้ไม่สำเร็จ");
+  assert.match(views.oorReason({ none: true }), /^ยังไม่มีช่วงปกติ/);
+  assert.equal(views.oorReason({ count: 1 }), "");
+});
+
+test("results table: a value outside its normal band (the same rule as the trend chart's red triangles) is red with ▲/▼ and screen-reader text", () => {
+  const all = model.groupByDate(oorRun(oorOutliers));
+  const html = views.resultsTable("F1", all.slice(0, 20), [], all);
+  const outCells = [...html.matchAll(/<td class="num lab-mdr-out" title="([^"]+)"><span class="lab-mdr-out-mark" aria-hidden="true">([▲▼])<\/span>([^<]+)<span class="sr-only"> (สูงกว่า|ต่ำกว่า)ช่วงปกติ<\/span><\/td>/g)];
+  // วันล่าสุด 20 วัน (index 20–39): MH−ML ของ 25 และ 39 สูงกว่าช่วง · t90 ของ 25 และ 20 สูงกว่าช่วง
+  assert.equal(outCells.length, 4);
+  assert.ok(outCells.every((match) => match[2] === "▲" && /^สูงกว่าช่วงปกติ \([^)]*AVG ± 2SD/.test(match[1])));
+  assert.deepEqual(outCells.map((match) => match[3]).sort(), ["10:00", "10:00", "20.00", "20.00"]);
+  // the band comes from every day of the formula, not only the shown ones: 5 shown days alone have no band (fewer than 10 runs)
+  assert.match(views.resultsTable("F1", all.slice(0, 1), [], all), /lab-mdr-out/, "day 39 alone is still marked against the whole history");
+  assert.doesNotMatch(views.resultsTable("F1", all.slice(0, 5)), /lab-mdr-out/);
+  const below = model.groupByDate(oorRun({ 30: { mh: 4 } }));
+  assert.match(views.resultsTable("F1", below, [], below), /<span class="lab-mdr-out-mark" aria-hidden="true">▼<\/span>2\.00<span class="sr-only"> ต่ำกว่าช่วงปกติ/);
+  // no band (fewer than 10 runs) = no marks
+  const few = model.groupByDate(oorRun({ 2: { mh: 22 } }, 9));
+  assert.doesNotMatch(views.resultsTable("F1", few, [], few), /lab-mdr-out/);
+  // ML/MH are not trend values: never marked
+  assert.doesNotMatch(html, /lab-mdr-out[^>]*>[^<]*<[^>]*>[▲▼]<\/span>22\.00/);
+});
+
+test("upload result: short formula names are listed as a warning (saved anyway), not as skipped", () => {
+  const html = views.uploadResult({ added: { F1: 0, F2: 3 }, duplicates: 0, skipped: [], failed: null, nameWarnings: [{ formula: "A", files: ["2026-10-31/AF2$0000.ini"] }] });
+  assert.match(html, /<summary>ควรตรวจชื่อสูตร 1 สูตร<\/summary><ul><li><strong>สูตร “A” ชื่อสั้นผิดปกติ \(ไม่ถึง 3 ตัว\)<\/strong> · 1 ไฟล์ — บันทึกตามปกติแล้ว[^<]*<small>2026-10-31\/AF2\$0000\.ini<\/small>/);
+  assert.doesNotMatch(views.uploadResult({ added: { F1: 1, F2: 0 }, duplicates: 0, skipped: [], failed: null }), /ควรตรวจชื่อสูตร/);
 });

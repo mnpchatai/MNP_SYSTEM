@@ -116,10 +116,66 @@
       curveZoom = route.date ? views.curveZoomFor(model.groupByDate(data.tests), route.date) : route.lot ? { kind: "latest" } : views.curveDefaultZoom(route.part);
     }
     const known = new Map(data.formulas.flatMap((item) => (outOfRangeCache.has(outOfRangeKey(route.part, item)) ? [[item.formula, outOfRangeCache.get(outOfRangeKey(route.part, item))]] : [])));
-    body.innerHTML = route.formula ? views.formulaBody(route, data, trendZoom, curveZoom, trendCondition) : views.overview(route.part, data.formulas, { canUpload: state.employee?.labWrite !== false, outOfRange: known });
+    // ผลที่รู้แล้วของคอลัมน์ "นอกช่วง" (สำหรับเรียงแถว): จาก cache และสูตรที่ผลน้อยเกินจะมีช่วงปกติ · loadOutOfRange เติมที่เหลือ
+    for (const item of data.formulas) { const none = views.outOfRangeKnown(item); if (none) known.set(item.formula, none); }
+    current.oor = known;
+    body.innerHTML = route.formula ? views.formulaBody(route, data, trendZoom, curveZoom, trendCondition) : views.overview(route.part, data.formulas, { canUpload: state.employee?.labWrite !== false, outOfRange: known, sorted: oorSorted });
     bindLotForm();
     if (route.formula) bindFormula();
-    else void loadOutOfRange(route, data.formulas, mine, ticket);
+    else {
+      bindOverview();
+      void loadOutOfRange(route, data.formulas, mine, ticket);
+    }
+  }
+
+  // รายการสูตร: ปุ่มเรียงตามคอลัมน์ "นอกช่วง" (จำไว้จนโหลดหน้าใหม่ ใช้กับทั้ง F1 และ F2) · ปุ่ม "–" แสดงเหตุผลในบรรทัดใต้ตาราง (แตะซ้ำ = ซ่อน)
+  // ผลที่มาทีหลัง (loadOutOfRange) เรียงแถวใหม่ด้วย reorderOverview เมื่อกำลังเรียงอยู่
+  let oorSorted = false;
+  function reorderOverview() {
+    const tbody = document.querySelector(".lab-mdr-overview tbody");
+    if (!tbody || !current || current.route.formula) return;
+    const rows = new Map([...tbody.querySelectorAll("tr[data-formula]")].map((row) => [row.dataset.formula, row]));
+    const names = current.data.formulas.map((item) => item.formula);
+    const order = oorSorted ? views.sortByOutOfRange(names, current.oor) : names;
+    // แถวเหตุผลที่เปิดอยู่ปิดก่อนเรียง (ไม่ค้างใต้แถวอื่น) · ย้ายเฉพาะเมื่อลำดับเปลี่ยน และคืนโฟกัส (appendChild ของโหนดที่โฟกัสอยู่ทำให้โฟกัสหลุด)
+    const now = [...tbody.querySelectorAll("tr[data-formula]")].map((row) => row.dataset.formula);
+    if (now.join("\n") === order.join("\n")) return;
+    closeOorWhy(tbody);
+    const focused = document.activeElement;
+    for (const name of order) { const row = rows.get(name); if (row) tbody.appendChild(row); }
+    if (focused && focused !== document.activeElement && tbody.contains?.(focused)) focused.focus?.();
+  }
+  function closeOorWhy(scope) {
+    scope.querySelectorAll(".lab-mdr-oor-whyrow").forEach((row) => row.remove());
+    scope.querySelectorAll("[data-oor-why]").forEach((button) => button.setAttribute("aria-expanded", "false"));
+  }
+  function bindOverview() {
+    const section = document.querySelector(".lab-mdr-formulas");
+    if (!section) return;
+    section.addEventListener("click", (event) => {
+      const sort = event.target.closest?.("#mdr-oor-sort");
+      if (sort) {
+        oorSorted = !oorSorted;
+        const head = sort.closest("th");
+        if (oorSorted) head?.setAttribute("aria-sort", "descending"); else head?.removeAttribute("aria-sort");
+        sort.title = sort.title.replace(/ · กดเพื่อ.*$/, ` · กดเพื่อ${views.sortAction(oorSorted)}`);
+        const mark = sort.querySelector(".lab-mdr-sort-mark");
+        if (mark) mark.textContent = oorSorted ? "↓" : "↕";
+        const said = sort.querySelector(".lab-mdr-sort-sr");
+        if (said) said.textContent = ` กดเพื่อ${views.sortAction(oorSorted)}`;
+        reorderOverview();
+        return;
+      }
+      // "–": เหตุผลขึ้นในแถวใต้แถวนั้นเอง (เห็นทันทีบนโทรศัพท์แม้รายการยาว) แตะซ้ำ = ซ่อน · เปิดได้ทีละแถว
+      const dash = event.target.closest?.("[data-oor-why]");
+      const row = dash?.closest("tr");
+      if (!dash || !row) return;
+      const open = dash.getAttribute("aria-expanded") === "true";
+      closeOorWhy(section);
+      if (open) return;
+      dash.setAttribute("aria-expanded", "true");
+      row.insertAdjacentHTML("afterend", views.outOfRangeWhyRow(row.dataset.formula ?? "", views.oorReason({ [dash.dataset.oorWhy]: true })));
+    });
   }
 
   // คอลัมน์ "นอกช่วง" ของรายการสูตร: อ่านผลของทุกสูตรในชุดครั้งเดียวจาก app_lab_mdr_out_of_range (20270207010000) แล้วใส่ผลลงช่อง
@@ -131,8 +187,19 @@
     const todo = formulas.filter((item) => !views.outOfRangeKnown(item) && !outOfRangeCache.has(outOfRangeKey(route.part, item)));
     const alive = () => mine === version && ticket === paintSeq && !current?.route.formula;
     if (!todo.length) return;
-    const fill = (item, result) => document.querySelectorAll("[data-oor]").forEach((cell) => { if (cell.dataset.oor === item.formula) cell.innerHTML = views.outOfRangeCell(result); });
-    const failWaiting = () => document.querySelectorAll(".lab-mdr-oor-wait").forEach((wait) => { wait.outerHTML = views.outOfRangeCell({ failed: true }); });
+    const fill = (item, result) => {
+      current?.oor?.set(item.formula, result);
+      document.querySelectorAll("[data-oor]").forEach((cell) => { if (cell.dataset.oor === item.formula) cell.innerHTML = views.outOfRangeCell(result); });
+      if (oorSorted) reorderOverview();
+    };
+    const failWaiting = () => {
+      document.querySelectorAll(".lab-mdr-oor-wait").forEach((wait) => {
+        const formula = wait.closest?.("[data-oor]")?.dataset.oor;
+        if (formula) current?.oor?.set(formula, { failed: true });
+        wait.outerHTML = views.outOfRangeCell({ failed: true });
+      });
+      if (oorSorted) reorderOverview();
+    };
     if (summaryMissing) return loadOutOfRangeEach(route, todo, alive, fill, failWaiting);
     const employee = state.employee;
     let summary = null;
@@ -240,7 +307,7 @@
       if (!table || (next[0] === tableShown[0] && next[1] === tableShown[1])) return;
       const rowsChanged = next[0] !== tableShown[0];
       tableShown = next;
-      table.innerHTML = views.resultsTable(route.part, views.rangeDays(days, views.trendRange(trendZoom, days)), curveDates());
+      table.innerHTML = views.resultsTable(route.part, views.rangeDays(days, views.trendRange(trendZoom, days)), curveDates(), days);
       if (rowsChanged) table.scrollTop = 0;
     }
     const observers = [];
@@ -916,6 +983,9 @@
     }
     if (mine !== version) return; // ออกจากหน้าระหว่างส่งชุดสุดท้าย: ไม่วาดผลทับหน้าใหม่
     summary.skipped = model.groupSkipped(skipped);
+    // ไฟล์ที่ฐานข้อมูลปฏิเสธอยู่ใน skipped แล้ว ไม่ต้องเตือนชื่อซ้ำ
+    const rejected = new Set(skipped.map((item) => item.file));
+    summary.nameWarnings = summary.failed ? [] : model.shortFormulaWarnings(accepted.filter((item) => !rejected.has(item.file)));
     button.disabled = false;
     showResult(result, summary, () => replaceLots(result, summary, skipped, button, mine, denied));
     const attached = summary.curves?.tally.attached.length ?? 0;

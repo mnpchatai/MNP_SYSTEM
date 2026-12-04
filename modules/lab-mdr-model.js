@@ -92,6 +92,7 @@
     reportNoSheet: "ไม่พบชีตรายงานทดสอบ (แถวแรกต้องขึ้นต้นด้วย ID, Name, TestDate, Time)",
     reportNoRows: "ชีตรายงานไม่มีแถวผลทดสอบ",
     reportTooMany: "รายงานมีเกิน 5,000 แถว",
+    futureDate: "วันทดสอบในไฟล์อยู่ในอนาคต (เกินพรุ่งนี้) ตรวจวันที่ของเครื่อง MDR",
     reportBadName: "ชื่อไฟล์ต้องเป็น “ชื่อสูตร วัน-เดือน-ปี” เช่น B0005F1 5-11-26 และเป็นวันที่ที่มีจริง (ไม่เกินพรุ่งนี้)",
   });
 
@@ -145,7 +146,9 @@
 
   // อ่านไฟล์หนึ่งไฟล์ → { ok: true, test } หรือ { ok: false, reason, name }
   // test = รูปแบบเดียวกับที่ app_lab_mdr_upload รับ + formula/part/key สำหรับหน้าเว็บ
-  function parseIni(text) {
+  // วันทดสอบ (Testdate ในหัวไฟล์) ต้องไม่เกินพรุ่งนี้ตามวันที่ของเครื่องผู้ใช้ ข้ามก่อนส่งพร้อมเหตุผลที่อ่านเข้าใจ · app_lab_mdr_upload ใช้ current_date + 1 ของฐานข้อมูล (UTC)
+  // ช่วง 00:00–07:00 เวลาไทย ไฟล์ที่ลงวันพรุ่งนี้ตามเวลาไทยผ่านหน้าเว็บแต่ฐานข้อมูลปฏิเสธ ซึ่งหน้าอัปโหลดข้ามเป็นรายไฟล์อยู่แล้ว (INVALID_TEST)
+  function parseIni(text, now = Date.now()) {
     const lines = String(text ?? "").split(/\r?\n/);
     const header = {};
     let row = 0;
@@ -164,6 +167,7 @@
     }
     const named = splitName(header.Name);
     if (named.error) return { ok: false, reason: named.error, name: named.name };
+    if (date > localDate(now + DAY_MS)) return { ok: false, reason: SKIP.futureDate, name: named.name };
 
     const curve = [];
     for (row += 1; row < lines.length; row += 1) {
@@ -297,13 +301,27 @@
         curves.push({ file: fileName, ...curve.item });
         continue;
       }
-      const parsed = parseIni(file.text);
+      const parsed = parseIni(file.text, now);
       if (!parsed.ok) { skipped.push({ file: fileName, name: parsed.name, reason: parsed.reason }); continue; }
       if (seen.has(parsed.key)) { skipped.push({ file: fileName, name: parsed.test.name, reason: SKIP.sameInBatch }); continue; }
       seen.add(parsed.key);
       accepted.push({ file: fileName, ...parsed });
     }
     return { accepted, skipped, curves };
+  }
+
+  // ชื่อสูตรสั้นผิดปกติ (เช่น "A" จากไฟล์ AF2): รับไว้ตามปกติ (อาจเป็นสูตรทดลองจริง) แต่เตือนในสรุปหลังอัปโหลดให้ LAB ตรวจ (เจ้าของงาน 2026-12-04)
+  // accepted = classifyFiles().accepted → [{ formula, files }] เรียงตามชื่อสูตร
+  const SHORT_FORMULA_CHARS = 3;
+  function shortFormulaWarnings(accepted) {
+    const found = new Map();
+    for (const item of Array.isArray(accepted) ? accepted : []) {
+      const formula = String(item?.formula ?? "");
+      if (!formula || formula.length >= SHORT_FORMULA_CHARS) continue;
+      if (!found.has(formula)) found.set(formula, []);
+      found.get(formula).push(String(item.file ?? ""));
+    }
+    return [...found].sort((a, b) => a[0].localeCompare(b[0])).map(([formula, files]) => ({ formula, files }));
   }
 
   // รายการที่ส่งเข้า app_lab_mdr_attach_curves (เฉพาะที่ฐานข้อมูลรู้จัก ไม่ส่งชื่อไฟล์)
@@ -818,7 +836,7 @@
 
   const api = {
     MAX_FILE_BYTES, MAX_POINTS, UPLOAD_BATCH, CURVE_BATCH, CURVE_BATCH_POINTS, CURVE_OUTCOMES, CURVE_SLACK_S, NO_SWELL_RISE, NO_SWELL_END_S, MIN_BAND_TESTS, PARTS, METRICS, SKIP, findPart,
-    parseClock, splitName, cureFromCurve, parseIni, testKey, classifyFiles, groupSkipped, chunk,
+    parseClock, splitName, cureFromCurve, parseIni, testKey, classifyFiles, groupSkipped, chunk, SHORT_FORMULA_CHARS, shortFormulaWarnings,
     looksLikeCurveFile, parseCurveFile, curveDate, curvePayload, chunkCurves, newCurveTally, tallyCurveOutcomes,
     mean, sampleSd, normalBand, metricValue, summarize, groupByDate, hasMetric, normalizeTests, noSwell, applyDisplayRules,
     conditionKey, conditionsOf, formatCondition,

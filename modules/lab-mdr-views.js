@@ -85,31 +85,56 @@
     }
     return out;
   }
+  // "–" เป็นปุ่ม: แตะ/คลิกแล้วเหตุผลขึ้นในแถวใต้แถวนั้น (outOfRangeWhyRow, #mdr-oor-why ผูกที่ lab-mdr-page.js) เพราะ title ไม่ขึ้นบนจอสัมผัส · เมาส์ยังเห็น title
+  const OOR_FAILED_TITLE = "อ่านผลของสูตรนี้ไม่สำเร็จ";
+  const oorReason = (result) => (result?.failed ? OOR_FAILED_TITLE : result?.none ? OOR_NONE_TITLE : "");
   function outOfRangeCell(result) {
     if (!result) return `<span class="lab-mdr-oor-wait" title="กำลังคำนวณ">…</span>`;
-    if (result.failed) return `<span class="lab-mdr-oor-na" title="อ่านผลของสูตรนี้ไม่สำเร็จ">–<span class="sr-only"> อ่านผลของสูตรนี้ไม่สำเร็จ</span></span>`;
-    if (result.none) return `<span class="lab-mdr-oor-na" title="${esc(OOR_NONE_TITLE)}">–<span class="sr-only"> ${esc(OOR_NONE_TITLE)}</span></span>`;
+    if (result.failed || result.none) {
+      const reason = oorReason(result);
+      return `<button type="button" class="lab-mdr-oor-na" data-oor-why="${result.failed ? "failed" : "none"}" aria-expanded="false" title="${esc(reason)}">–<span class="sr-only"> ${esc(reason)}</span></button>`;
+    }
     return result.count > 0 ? `<span class="lab-mdr-oor-badge">${esc(result.count)}</span>` : `<span class="lab-mdr-oor-zero">0</span>`;
+  }
+  // เรียงรายการตามคอลัมน์ "นอกช่วง": มากก่อน · 0 · ยังคำนวณอยู่ · "–" ท้ายสุด · เท่ากัน = ลำดับเดิมของรายการ (ฐานข้อมูลเรียงมาแล้ว)
+  // formulas = [ชื่อสูตร] ตามลำดับเดิม · results = Map สูตร → result ของ outOfRangeCell → [ชื่อสูตร] ลำดับใหม่
+  const oorRank = (result) => (!result ? -1 : result.failed || result.none ? -2 : Number(result.count) || 0);
+  function sortByOutOfRange(formulas, results) {
+    return formulas.map((formula, index) => ({ formula, index, rank: oorRank(results.get(formula)) }))
+      .sort((a, b) => b.rank - a.rank || a.index - b.index)
+      .map((item) => item.formula);
+  }
+  // แถวเหตุผลใต้แถวของสูตรที่แตะ "–" (5 คอลัมน์ของรายการ) · ข้อความเป็นข้อความล้วน
+  const outOfRangeWhyRow = (formula, reason) => `<tr class="lab-mdr-oor-whyrow"><td colspan="5" id="mdr-oor-why" role="status">${esc(formula)}: ${esc(reason)}</td></tr>`;
+  // หัวคอลัมน์ "นอกช่วง" เป็นปุ่มเรียง (กดอีกครั้ง = กลับลำดับเดิม) · sorted = กำลังเรียงตามคอลัมน์นี้ (aria-sort บน th) · การกระทำของปุ่มบอกโปรแกรมอ่านหน้าจอด้วย sr-only
+  const sortAction = (sorted) => (sorted ? "กลับลำดับเดิม" : "เรียงจากมากไปน้อย");
+  function outOfRangeHead(sorted) {
+    return `<th scope="col" class="num lab-mdr-oor-head"${sorted ? ` aria-sort="descending"` : ""}><button type="button" class="lab-mdr-sort" id="mdr-oor-sort" title="${esc(`${oorTitle()} · กดเพื่อ${sortAction(sorted)}`)}">นอกช่วง (${TREND_DEFAULT_DAYS} วัน)<span class="lab-mdr-sort-mark" aria-hidden="true">${sorted ? "↓" : "↕"}</span><span class="sr-only lab-mdr-sort-sr"> กดเพื่อ${sortAction(sorted)}</span></button></th>`;
   }
 
   // outOfRange = Map สูตร → result ที่รู้แล้ว (ที่เหลือแสดงว่ากำลังคำนวณ)
-  function overview(partKey, formulas, { canUpload = true, outOfRange = new Map() } = {}) {
+  // sorted = เรียงตามคอลัมน์ "นอกช่วง" (sortByOutOfRange ด้วยผลที่รู้แล้ว) · data-formula ให้หน้าเว็บเรียงแถวใหม่เมื่อผลมาทีหลัง
+  function overview(partKey, formulas, { canUpload = true, outOfRange = new Map(), sorted = false } = {}) {
     const part = model.findPart(partKey);
     if (!formulas.length) {
       const hint = canUpload ? { hint: "กด “อัปโหลดไฟล์ MDR” แล้วเลือกไฟล์หรือโฟลเดอร์ของวันจากเครื่อง MDR" } : {};
       return `<section class="card">${sections.emptyBlock(`ยังไม่มีผล${part.label}`, hint)}</section>`;
     }
-    const rows = formulas.map((item) => `<tr>
+    const resultOf = (item) => outOfRangeKnown(item) ?? outOfRange.get(item.formula);
+    const known = new Map(formulas.map((item) => [item.formula, resultOf(item)]));
+    const byName = new Map(formulas.map((item) => [item.formula, item]));
+    const ordered = sorted ? sortByOutOfRange(formulas.map((item) => item.formula), known).map((name) => byName.get(name)) : formulas;
+    const rows = ordered.map((item) => `<tr data-formula="${esc(item.formula)}">
         <th scope="row" class="lab-name"><a href="${esc(model.routeUrl({ part: partKey, formula: item.formula }))}">${esc(item.formula)}</a></th>
         <td class="num">${esc(item.tests)}</td>
         <td class="num">${esc(item.days)}</td>
         <td>${esc(model.formatDate(item.last_date))}</td>
-        <td class="num lab-mdr-oor" data-oor="${esc(item.formula)}">${outOfRangeCell(outOfRangeKnown(item) ?? outOfRange.get(item.formula))}</td>
+        <td class="num lab-mdr-oor" data-oor="${esc(item.formula)}">${outOfRangeCell(resultOf(item))}</td>
       </tr>`).join("");
     return `<div class="lab-head lab-mdr-head">${lotForm()}</div>
     <section class="card flush lab-mdr-formulas">
       <div class="table-wrap"><table class="lab-table lab-mdr-overview"><caption class="sr-only">สูตรที่มีผล${esc(part.label)}</caption>
-        <thead><tr><th scope="col">สูตร (Formula)</th><th scope="col" class="num">จำนวนครั้ง</th><th scope="col" class="num">จำนวนวัน</th><th scope="col">ทดสอบล่าสุด</th><th scope="col" class="num" title="${esc(oorTitle())}">นอกช่วง (${TREND_DEFAULT_DAYS} วัน)</th></tr></thead>
+        <thead><tr><th scope="col">สูตร (Formula)</th><th scope="col" class="num">จำนวนครั้ง</th><th scope="col" class="num">จำนวนวัน</th><th scope="col">ทดสอบล่าสุด</th>${outOfRangeHead(sorted)}</tr></thead>
         <tbody>${rows}</tbody>
       </table></div>
     </section>`;
@@ -162,7 +187,7 @@
       ${part.hasCurve ? curveCard(days, curveDates, data, route.part) : ""}${trendCard(route, days, trendCondition(data.tests, condition))}
       <section class="card flush lab-results-card" aria-labelledby="mdr-table-title">
         <div class="card-heading"><div class="lab-table-head"><h2 id="mdr-table-title" title="แสดงวันในช่วงเดียวกับกราฟแนวโน้ม (เลือกช่วงที่แถบของกราฟแนวโน้ม)">ผลทดสอบรายครั้ง<span class="sr-only"> ช่วงวันเดียวกับกราฟแนวโน้ม</span></h2></div></div>
-        <div class="lab-table-scroll lab-mdr-scroll" id="mdr-table-scroll" tabindex="0" role="region" aria-labelledby="mdr-table-title">${resultsTable(route.part, shownDays, curveDates)}</div>
+        <div class="lab-table-scroll lab-mdr-scroll" id="mdr-table-scroll" tabindex="0" role="region" aria-labelledby="mdr-table-title">${resultsTable(route.part, shownDays, curveDates, days)}</div>
       </section>`;
   }
 
@@ -358,8 +383,10 @@
   // curveDates = วันที่อยู่ในกราฟแรงบิดตอนนี้ (รายการ หรือวันเดียว) วันนั้นมีป้าย "ในกราฟแรงบิด" วันอื่นมีปุ่ม "ดูกราฟ"
   // เงื่อนไข (เวลาทดสอบ · อุณหภูมิ) บอกครั้งเดียวในที่ที่กว้างที่สุดที่ยังเหมือนกัน: ทั้งตาราง > ทั้งวัน (หัววัน) > กลุ่มในวัน (หัวกลุ่ม)
   // AVG/SD ต่อกลุ่มเงื่อนไขในวัน: วันที่มีสองเงื่อนไขมี AVG/SD สองชุด แต่ละชุดอยู่ใต้หัวกลุ่มของตัวเอง
-  function resultsTable(partKey, days, curveDates) {
+  // allDays = ทุกวันของสูตร (ไม่ระบุ = days) ใช้คำนวณช่วงปกติแบบเดียวกับกราฟแนวโน้ม: ค่า (MH−ML, ts2, t90) ที่อยู่นอกช่วงของเงื่อนไขนั้นมีสีแดง + ▲/▼ + ข้อความสำหรับโปรแกรมอ่านหน้าจอ
+  function resultsTable(partKey, days, curveDates, allDays = days) {
     const charted = new Set(Array.isArray(curveDates) ? curveDates : curveDates ? [curveDates] : []);
+    const { keys: bandKeys, bandFor } = bandLookup(allDays);
     const part = model.findPart(partKey);
     // ครั้งที่ยางไม่พองตัว: คอลัมน์ t90 คงไว้แม้ทุกครั้งไม่นับ (เห็น "–" พร้อมเหตุผล ไม่ใช่คอลัมน์หายไปเฉย ๆ)
     const noSwell = days.some((day) => day.tests.some((test) => test.no_swell));
@@ -381,7 +408,14 @@
     const cell = (metric, test) => {
       const value = model.metricValue(test, metric.key);
       if (test.no_swell && metric.key === "t90_s") return `<td class="num lab-mdr-unmeasured" title="${esc(NO_SWELL_NOTE)}">–<span class="sr-only"> ${esc(NO_SWELL_NOTE)}</span></td>`;
-      return `<td class="num">${esc(model.formatMetric(metric, value, partKey))}</td>`;
+      const text = model.formatMetric(metric, value, partKey);
+      const band = value !== null && bandKeys.includes(metric.key) ? bandFor(metric.key, test) : null;
+      if (band?.isOut(value)) {
+        const below = value < band.low;
+        const note = `${below ? "ต่ำกว่า" : "สูงกว่า"}ช่วงปกติ (${model.formatMetric(metric, band.low, partKey)}–${model.formatMetric(metric, band.high, partKey)} = AVG ± 2SD ของทุกครั้งในเงื่อนไขเดียวกัน)`;
+        return `<td class="num lab-mdr-out" title="${esc(note)}"><span class="lab-mdr-out-mark" aria-hidden="true">${below ? "▼" : "▲"}</span>${esc(text)}<span class="sr-only"> ${below ? "ต่ำกว่า" : "สูงกว่า"}ช่วงปกติ</span></td>`;
+      }
+      return `<td class="num">${esc(text)}</td>`;
     };
     const result = (test) => (showResult ? (notOk(test.result) ? `<td class="lab-mdr-result-bad">${esc(test.result)}</td>` : `<td class="lab-mdr-result-ok">${esc(test.result ?? "–")}</td>`) : "");
     const body = days.map((day) => {
@@ -505,7 +539,10 @@
       lotted.lines,
     ].join("");
     const skipped = skippedTotal > 0 ? `<details class="lab-mdr-skipped"><summary>ข้าม ${skippedTotal} ไฟล์</summary><ul>${summary.skipped.map((group) => `<li><strong>${esc(group.reason)}</strong> · ${group.files.length} ไฟล์<small>${listFiles(group.files)}</small></li>`).join("")}</ul></details>` : "";
-    return `<div class="lab-mdr-result-body">${lines}${lotted.conflicts}${curved.problems}${lotted.problems}${lotted.warnings}${skipped}</div><button type="button" class="btn secondary small lab-mdr-result-close" id="mdr-result-close" aria-label="ปิดผลการอัปโหลด">ปิด</button>`;
+    // ชื่อสูตรสั้นผิดปกติ (model.shortFormulaWarnings): บันทึกแล้ว แค่เตือนให้ตรวจ
+    const short = Array.isArray(summary.nameWarnings) ? summary.nameWarnings : [];
+    const names = short.length > 0 ? `<details class="lab-mdr-skipped"><summary>ควรตรวจชื่อสูตร ${short.length} สูตร</summary><ul>${short.map((entry) => `<li><strong>สูตร “${esc(entry.formula)}” ชื่อสั้นผิดปกติ (ไม่ถึง ${model.SHORT_FORMULA_CHARS} ตัว)</strong> · ${entry.files.length} ไฟล์ — บันทึกตามปกติแล้ว ตรวจว่าเป็นสูตรจริงหรือพิมพ์ชื่อผิดในเครื่อง MDR<small>${listFiles(entry.files)}</small></li>`).join("")}</ul></details>` : "";
+    return `<div class="lab-mdr-result-body">${lines}${lotted.conflicts}${curved.problems}${lotted.problems}${lotted.warnings}${names}${skipped}</div><button type="button" class="btn secondary small lab-mdr-result-close" id="mdr-result-close" aria-label="ปิดผลการอัปโหลด">ปิด</button>`;
   }
 
   function uploadProgress(done, total) {
@@ -536,7 +573,9 @@
   // ครั้งทดสอบในช่วงเริ่มต้นของกราฟแนวโน้ม (ล่าสุด 30 วัน) ที่ค่าใดค่าหนึ่งที่กราฟมีปุ่มให้ดู (trendModes: F1 MH−ML ts2 t90 · F2 ตามที่สูตรนั้นมีค่า) อยู่นอกช่วงปกติ
   // ช่วงปกติเป็นของแต่ละค่า × เงื่อนไข (conditionKey) คำนวณจากทุกครั้งของสูตร ไม่ขึ้นกับช่วงวัน เหมือน trendSvg ทุกประการ (model.normalBand)
   // days = model.groupByDate (ล่าสุดก่อน) · คืน { count, runs } หรือ null เมื่อไม่มีครั้งไหนในช่วงที่มีช่วงปกติให้เทียบ (ผลน้อยกว่า MIN_BAND_TESTS ในเงื่อนไขนั้น หรือค่าเท่ากันหมด)
-  function outOfRangeRuns(days) {
+  // ช่วงปกติของแต่ละค่าในกราฟแนวโน้ม × เงื่อนไข จากทุกครั้งของสูตร (days = model.groupByDate ของทุกครั้ง ไม่ใช่เฉพาะช่วงที่แสดง)
+  // คืน { keys, bandFor(key, test) } · ใช้ร่วมกันโดยคอลัมน์ "นอกช่วง" ของรายการสูตร และเครื่องหมายนอกช่วงในตารางผลรายครั้ง
+  function bandLookup(days) {
     const keys = trendModes(days).map((mode) => mode.key);
     const all = days.flatMap((day) => day.tests);
     const bands = new Map();
@@ -545,6 +584,10 @@
       if (!bands.has(id)) bands.set(id, model.normalBand(all.filter((item) => model.conditionKey(item) === model.conditionKey(test)).map((item) => model.metricValue(item, key)).filter((value) => value !== null)));
       return bands.get(id);
     };
+    return { keys, bandFor };
+  }
+  function outOfRangeRuns(days) {
+    const { keys, bandFor } = bandLookup(days);
     const range = trendRange({ kind: "latest" }, days);
     const shown = oldestFirst(days).slice(range.start, range.end).flatMap((day) => day.tests);
     let compared = false;
@@ -868,7 +911,7 @@
   }
 
   const api = {
-    LINE_COLORS, TREND_MODES, TREND_DEFAULT_DAYS, TREND_MIN_DAYS, trendModes, trendRange, outOfRangeRuns, outOfRangeCell, outOfRangeKnown, outOfRangeFromSummary, trendCondition, rangeDays, formatMonth, formatMonthShort, rangeAnnouncement, trendCard, trendSvg, lineColor,
+    LINE_COLORS, TREND_MODES, TREND_DEFAULT_DAYS, TREND_MIN_DAYS, trendModes, trendRange, bandLookup, outOfRangeRuns, outOfRangeCell, oorReason, sortByOutOfRange, outOfRangeWhyRow, sortAction, outOfRangeKnown, outOfRangeFromSummary, trendCondition, rangeDays, formatMonth, formatMonthShort, rangeAnnouncement, trendCard, trendSvg, lineColor,
     CURVE_DEFAULT_DAYS, CURVE_MIN_DAYS, KEYS_OPEN_MAX, TIP_ROWS, curveDefaultZoom, curveRange, curveRangeDates, curveZoomFor, toDayZoom, fromDayZoom, curveView, legendHtml, curveWhen, legendLabel, plotLabel, dayTipRows, dayTipHtml, curveNote,
     page, partTabs, lotForm, lotChip, lotCell, lotSummary, overview, formulaBody, resultsTable, uploadResult, uploadProgress, chartSvg, tipHtml, niceStep, PICK_RADIUS, TOUCH_PICK_RADIUS, pickRadius, PHONE_QUERY, plotPadding, phoneChartHeight, STRIP_HINT, stripHtml, stripCursorHtml, curveSample, nearestCurve, pickTipHtml,
   };
