@@ -717,6 +717,7 @@ test("phone: styles.css keeps the phone rules inside max-width 640px and uses no
   assert.match(block, /\.lab-mdr \.lab-steps \{ grid-area: 2 \/ 2;/);
   assert.match(block, /\.lab-mdr \.lab-months \{ grid-area: 3 \/ 1 \/ 4 \/ -1;/, "the month selects share the whole row");
   assert.match(block, /\.lab-mdr \.lab-month\.select \{ flex: 1 1 0; min-width: 0;/, "equal widths");
+  assert.match(block, /\.lab-mdr \.lab-date\.input \{ flex: 1 1 0; min-width: 0;[^}]*min-height: 40px;[^}]*font-size: 16px/, "the torque chart's calendar fields: equal widths, 16px stops iOS zoom");
   assert.match(block, /\.lab-mdr-chart-head > \.lab-mdr-legend \{ grid-area: 4 \/ 1 \/ 5 \/ -1;/);
   assert.match(block, /\.lab-mdr-trend \.lab-seg \{ grid-area: 1 \/ 2;/);
   assert.match(block, /\.lab-mdr-trend \.lab-mdr-cond \{ grid-area: 4 \/ 1 \/ 5 \/ -1;/);

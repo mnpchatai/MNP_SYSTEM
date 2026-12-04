@@ -391,6 +391,13 @@ test("MDR torque chart: its own range bar (latest day by default), several days 
   await flush();
   assert.equal(dateTo.value, "2026-11-03", "the end follows the start");
   assert.equal(urls.at(-1), "#/lab?module=mdr&part=F1&formula=A2004", "the newest day alone is the default view: no date in the link");
+  // 3 to 5 Nov: the newest day is the only test day inside, so it is the default view too
+  dateFrom.value = "2026-11-03";
+  dateTo.value = "2026-11-05";
+  bar.listeners.change({ target: dateTo });
+  await flush();
+  assert.equal(urls.at(-1), "#/lab?module=mdr&part=F1&formula=A2004", "only the newest day inside: no date in the link");
+  assert.equal(dateTo.value, "2026-11-03", "the field shows the test day drawn");
   // a range with no test day: the nearest test day alone
   dateFrom.value = "2026-10-20";
   dateTo.value = "2026-10-25";

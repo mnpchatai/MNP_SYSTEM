@@ -396,15 +396,14 @@
     }
 
     // ช่องวันที่: วันแรก/วันสุดท้ายของช่วงที่แสดง เลือกได้ตั้งแต่วันแรกถึงวันล่าสุดที่มีผลทดสอบ (days เรียงใหม่ → เก่า)
-    // ช่องที่ผู้ใช้กำลังพิมพ์อยู่ (โฟกัส) ไม่ถูกตั้งค่าทับ
+    // ตั้งค่าทุกครั้งที่วาด (รวมช่องที่โฟกัสอยู่): ช่องตรงกับช่วงที่กราฟแสดงจริงเสมอ ค่าที่ยังพิมพ์ไม่ครบไม่เปลี่ยนช่วง (pickDates) จึงไม่ถูกตั้งทับระหว่างพิมพ์
     function paintDates(now) {
       if (!monthFrom || !monthTo) return;
       const oldest = days[total - 1]?.date ?? "";
       const newest = days[0]?.date ?? "";
       [monthFrom, monthTo].forEach((input) => { input.min = oldest; input.max = newest; });
-      const focused = typeof document !== "undefined" ? document.activeElement : null;
-      if (monthFrom !== focused) monthFrom.value = days[total - 1 - now.start]?.date ?? "";
-      if (monthTo !== focused) monthTo.value = days[total - now.end]?.date ?? "";
+      monthFrom.value = days[total - 1 - now.start]?.date ?? "";
+      monthTo.value = days[total - now.end]?.date ?? "";
     }
 
     // เลือกวันจากปฏิทิน: วันเริ่มหลังวันจบ = อีกช่องย้ายตามมา · ช่วงที่ไม่มีวันทดสอบเลย = วันทดสอบที่ใกล้วันที่เลือกที่สุดวันเดียว
@@ -418,7 +417,12 @@
       if (!valid(from)) from = to;
       if (!valid(to)) to = from;
       if (from > to) { if (changed === "from") to = from; else from = to; }
-      if (!days.some((day) => day.date >= from && day.date <= to)) {
+      const inside = days.filter((day) => day.date >= from && day.date <= to).map((day) => day.date);
+      if (inside.length) {
+        // ช่วงที่เก็บ = วันทดสอบแรก/สุดท้ายในช่วงที่เลือก (ช่วงที่จบวันล่าสุดวันเดียวจึงเป็น "วันล่าสุด" ด้านล่าง)
+        from = inside.at(-1);
+        to = inside[0];
+      } else {
         const time = (date) => Date.parse(`${date}T00:00:00Z`);
         const nearest = days.reduce((best, day) => (!best || Math.abs(time(day.date) - time(picked)) < Math.abs(time(best.date) - time(picked)) ? day : best), null);
         if (!nearest) return false;
