@@ -651,20 +651,22 @@
   }
 
   // ช่วงปกติ (AVG ± 2SD) ของชุดค่า: ใช้ทั้งกราฟแนวโน้ม (จุดสามเหลี่ยมแดง) และคอลัมน์ "นอกช่วง" ของรายการสูตร จึงต้องเป็นกติกาเดียวกัน
-  // ต้องมีอย่างน้อย MIN_BAND_TESTS ค่า และค่าต่างกัน (SD > 0) · ทุกค่าที่แสดง (MH−ML, ts2, t90) ติดลบไม่ได้ ขอบล่างจึงไม่ต่ำกว่า 0
+  // ต้องมีอย่างน้อย MIN_BAND_TESTS ค่า และค่าไม่เท่ากันทุกค่า (เทียบตรงทุกหลัก) และ SD > 0 · ทุกค่าที่แสดง (MH−ML, ts2, t90) ติดลบไม่ได้ ขอบล่างจึงไม่ต่ำกว่า 0
+  // "ไม่เท่ากันทุกค่า" ไม่ใช้ SD > 0 อย่างเดียว เพราะค่าทศนิยมที่เท่ากันหมด (MH−ML 14.42 ทุกครั้ง) ให้ SD เศษเล็ก ๆ ตามการปัดเศษ (ตรงกับ app_lab_mdr_out_of_range)
   // ไม่มีช่วง (hasBand = false) = isOut เป็น false เสมอ
   function normalBand(values) {
     const average = mean(values);
     const spread = sampleSd(values) ?? 0;
     const enough = values.length >= MIN_BAND_TESTS;
-    const hasBand = enough && spread > 0;
+    const hasBand = enough && values.some((value) => value !== values[0]) && spread > 0;
     const low = hasBand ? Math.max(0, average - 2 * spread) : average;
     const high = hasBand ? average + 2 * spread : average;
     return { n: values.length, average, spread, enough, hasBand, low, high, isOut: (value) => hasBand && (value < low || value > high) };
   }
 
   const metricValue = (test, key) => {
-    if (key === "delta") return Number.isFinite(test.mh) && Number.isFinite(test.ml) ? test.mh - test.ml : null;
+    // MH−ML ปัดที่ทศนิยม 6 ตำแหน่ง (ค่าในไฟล์มีไม่เกินนี้): 15.65−1.23 กับ 15.66−1.24 ต้องได้ค่าเดียวกันทุกบิต เหมือน (mh − ml)::double precision ใน app_lab_mdr_out_of_range
+    if (key === "delta") return Number.isFinite(test.mh) && Number.isFinite(test.ml) ? Math.round((test.mh - test.ml) * 1e6) / 1e6 : null;
     const value = test[key];
     return value === null || value === undefined || !Number.isFinite(Number(value)) ? null : Number(value);
   };

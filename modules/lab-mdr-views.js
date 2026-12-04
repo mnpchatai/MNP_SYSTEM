@@ -65,12 +65,26 @@
 
   // canUpload: false = บัญชีดูอย่างเดียว ไม่บอกให้กดปุ่มอัปโหลดที่ไม่มี
   // คอลัมน์ "นอกช่วง (30 วัน)": จำนวนครั้งใน 30 วันล่าสุดที่มีผลทดสอบ ที่ค่าในกราฟแนวโน้ม (MH−ML, ts2, t90) อยู่นอกช่วงปกติ (AVG ± 2SD) ใช้ฟังก์ชันเดียวกับกราฟ
-  // outOfRangeRuns คำนวณจากผลทุกครั้งของสูตร (ฟีดของรายการสูตรไม่มีผลรายครั้ง) หน้าเว็บอ่านทีละสูตรหลังวาดรายการ แล้วใส่ผลลงช่อง
+  // หน้าเว็บอ่านผลของทุกสูตรครั้งเดียวจาก app_lab_mdr_out_of_range (กติกาเดียวกับ outOfRangeRuns คำนวณในฐานข้อมูล) หลังวาดรายการ แล้วใส่ผลลงช่อง
+  // ฐานข้อมูลที่ยังไม่มีฟังก์ชันนั้น: อ่านฟีดทีละสูตรแล้วคำนวณด้วย outOfRangeRuns แบบเดิม
   // result: undefined = กำลังคำนวณ · { count } · { none } = ยังคำนวณช่วงปกติไม่ได้ · { failed } = อ่านผลของสูตรนี้ไม่สำเร็จ
   const oorTitle = () => `จำนวนครั้งใน ${TREND_DEFAULT_DAYS} วันล่าสุดที่มีผลทดสอบ ที่ค่าใดค่าหนึ่งของกราฟแนวโน้ม (MH−ML, ts2, t90) ในเงื่อนไขการทดสอบใดก็ตาม อยู่นอกช่วงปกติ AVG ± 2SD ของทุกครั้งในเงื่อนไขเดียวกัน (เหมือนจุดสามเหลี่ยมสีแดงในกราฟ) นับหนึ่งครั้งต่อหนึ่งครั้งทดสอบ`;
   const OOR_NONE_TITLE = `ยังไม่มีช่วงปกติ: ต้องมีผลอย่างน้อย ${model.MIN_BAND_TESTS} ครั้งในเงื่อนไขเดียวกัน และค่าต้องไม่เท่ากันทุกครั้ง`;
   // สูตรที่มีผลน้อยกว่าเกณฑ์ของช่วงปกติไม่มีทางมีช่วงได้ ไม่ต้องอ่านผลรายครั้ง
   const outOfRangeKnown = (item) => (Number(item.tests) < model.MIN_BAND_TESTS ? { none: true } : undefined);
+  // คำตอบของ app_lab_mdr_out_of_range (20270207010000) [{ formula, count }] → Map สูตร → result ของ outOfRangeCell
+  // count = จำนวนเต็ม ≥ 0 → { count } · null → { none } · รูปแบบอื่นหรือสูตรว่าง = ข้าม (หน้าเว็บอ่านสูตรนั้นทีละสูตรแทน) · ไม่ใช่อาร์เรย์ = null
+  function outOfRangeFromSummary(rows) {
+    if (!Array.isArray(rows)) return null;
+    const out = new Map();
+    for (const row of rows) {
+      const formula = typeof row?.formula === "string" ? row.formula : "";
+      if (!formula) continue;
+      if (row.count === null) out.set(formula, { none: true });
+      else if (Number.isInteger(row.count) && row.count >= 0) out.set(formula, { count: row.count });
+    }
+    return out;
+  }
   function outOfRangeCell(result) {
     if (!result) return `<span class="lab-mdr-oor-wait" title="กำลังคำนวณ">…</span>`;
     if (result.failed) return `<span class="lab-mdr-oor-na" title="อ่านผลของสูตรนี้ไม่สำเร็จ">–<span class="sr-only"> อ่านผลของสูตรนี้ไม่สำเร็จ</span></span>`;
@@ -854,7 +868,7 @@
   }
 
   const api = {
-    LINE_COLORS, TREND_MODES, TREND_DEFAULT_DAYS, TREND_MIN_DAYS, trendModes, trendRange, outOfRangeRuns, outOfRangeCell, outOfRangeKnown, trendCondition, rangeDays, formatMonth, formatMonthShort, rangeAnnouncement, trendCard, trendSvg, lineColor,
+    LINE_COLORS, TREND_MODES, TREND_DEFAULT_DAYS, TREND_MIN_DAYS, trendModes, trendRange, outOfRangeRuns, outOfRangeCell, outOfRangeKnown, outOfRangeFromSummary, trendCondition, rangeDays, formatMonth, formatMonthShort, rangeAnnouncement, trendCard, trendSvg, lineColor,
     CURVE_DEFAULT_DAYS, CURVE_MIN_DAYS, KEYS_OPEN_MAX, TIP_ROWS, curveDefaultZoom, curveRange, curveRangeDates, curveZoomFor, toDayZoom, fromDayZoom, curveView, legendHtml, curveWhen, legendLabel, plotLabel, dayTipRows, dayTipHtml, curveNote,
     page, partTabs, lotForm, lotChip, lotCell, lotSummary, overview, formulaBody, resultsTable, uploadResult, uploadProgress, chartSvg, tipHtml, niceStep, PICK_RADIUS, TOUCH_PICK_RADIUS, pickRadius, PHONE_QUERY, plotPadding, phoneChartHeight, STRIP_HINT, stripHtml, stripCursorHtml, curveSample, nearestCurve, pickTipHtml,
   };

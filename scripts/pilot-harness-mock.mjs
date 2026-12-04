@@ -4815,6 +4815,47 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       const curves = mine.filter((row) => row.test_date === curveDate && Array.isArray(row.curve)).sort(order).map((row) => ({ id: row.id, curve: row.curve }));
       return { formulas, tests, curve_date: curveDate, curves };
     },
+    // คอลัมน์ "นอกช่วง (30 วัน)" ของรายการสูตร (20270207010000_lab_mdr_out_of_range.sql) — เขียนตาม SQL ไม่ใช้โค้ดของหน้าเว็บ
+    // [{ formula, count }] ทุกสูตรของชุด เรียงตามสูตร · count = null เมื่อไม่มีครั้งใดใน 30 วันล่าสุดที่มีช่วงปกติให้เทียบ
+    // ค่า MH−ML, ts2, t90 (F2 ยางไม่พองตัว = ไม่นับ t90) · ช่วง AVG ± 2SD ต่อ สูตร × ค่า × (เวลาทดสอบ, อุณหภูมิ) จากทุกครั้ง · n ≥ 10, ค่าไม่เท่ากันทุกค่า และ SD > 0
+    app_lab_mdr_out_of_range({ p_part }) {
+      if (!["F1", "F2"].includes(p_part)) fail("LAB_MDR_INVALID_PART");
+      const byFormula = new Map();
+      for (const row of mdrTests().filter((item) => item.part === p_part)) {
+        if (!byFormula.has(row.formula)) byFormula.set(row.formula, []);
+        byFormula.get(row.formula).push(row);
+      }
+      const noSwell = (row) => p_part === "F2" && ((row.ml > 0 && row.mh - row.ml < 0.01 * row.ml) || (Number.isFinite(row.t90_s) && row.t90_s >= row.set_minutes * 60 - 10));
+      const metrics = (row) => [["delta", Math.round((row.mh - row.ml) * 1e6) / 1e6], ["ts2", row.ts2_s], ["t90", noSwell(row) ? null : row.t90_s]].filter(([, value]) => Number.isFinite(value));
+      return [...byFormula].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([formula, rows]) => {
+        const bands = new Map();
+        for (const row of rows) for (const [metric, value] of metrics(row)) {
+          const id = `${metric}|${row.set_minutes}|${row.temperature_c}`;
+          if (!bands.has(id)) bands.set(id, []);
+          bands.get(id).push(value);
+        }
+        const band = (values) => {
+          const n = values.length;
+          const avg = values.reduce((sum, value) => sum + value, 0) / n;
+          const sd = n > 1 ? Math.sqrt(values.reduce((sum, value) => sum + (value - avg) ** 2, 0) / (n - 1)) : 0;
+          return n >= 10 && values.some((value) => value !== values[0]) && sd > 0 ? { low: Math.max(0, avg - 2 * sd), high: avg + 2 * sd } : null;
+        };
+        const recent = new Set([...new Set(rows.map((row) => row.test_date))].sort().reverse().slice(0, 30));
+        let compared = false;
+        let count = 0;
+        for (const row of rows.filter((item) => recent.has(item.test_date))) {
+          let out = false;
+          for (const [metric, value] of metrics(row)) {
+            const limits = band(bands.get(`${metric}|${row.set_minutes}|${row.temperature_c}`));
+            if (!limits) continue;
+            compared = true;
+            if (value < limits.low || value > limits.high) out = true;
+          }
+          if (out) count += 1;
+        }
+        return { formula, count: compared ? count : null };
+      });
+    },
     // กราฟหลายวัน (20261217010000_lab_mdr_curves.sql): วันเดียว = ทุกวินาที หลายวัน = ทุก 5 วินาที ไม่เกิน 1,000 กราฟ (ตัดวันเก่าทั้งวัน)
     app_lab_mdr_curves({ p_part, p_formula, p_from, p_to }) {
       if (!["F1", "F2"].includes(p_part)) fail("LAB_MDR_INVALID_PART");
