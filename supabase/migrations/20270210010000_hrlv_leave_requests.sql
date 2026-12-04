@@ -10,7 +10,7 @@
 --
 -- สายอนุมัติ (ตัดสินที่ฐานข้อมูลทั้งหมด · เจ้าของยืนยัน 04/12/2026)
 --   status: pending_dept -> pending_hr -> pending_final -> approved · ปลายทางอื่น rejected / cancelled
---   1) ขั้นแผนก   = พนักงานแผนกเดียวกับผู้ลาที่ role_id = department_manager "เท่านั้น" (ผู้ช่วยผู้จัดการไม่ได้ ต่างจาก itwo) ใครกดก่อนนับ
+--   1) ขั้นแผนก   = พนักงานแผนกเดียวกับผู้ลาที่ทำหน้าที่ department_manager (coalesce(acting_role_id, role_id)) "เท่านั้น" (ผู้ช่วยผู้จัดการไม่ได้ ต่างจาก itwo) ใครกดก่อนนับ
 --                   ผู้ลาเป็น department_manager ของแผนกตัวเอง หรือแผนกไม่มี department_manager ที่ใช้งานอยู่ -> ข้ามขั้น (บันทึก event dept_skipped พร้อมเหตุผล)
 --   2) ขั้น HR    = แถวใน hrlv_staff · ผู้ลาเป็น HR เอง -> ต้องเป็น HR คนอื่น ถ้าไม่มี HR คนอื่นเลย -> ข้ามขั้น (hr_skipped)
 --   3) ขั้นสุดท้าย = รายเดือน: ผู้จัดการทั่วไป (coalesce(acting_role_id, role_id) = general_manager ตามแบบ #492 admin ตั้งคนทำแทนได้ในหน้า Admin)
@@ -267,7 +267,8 @@ comment on table public.hrlv_requests is
 -- ประวัติสำหรับ ISO (ลายเซ็นอิเล็กทรอนิกส์): เพิ่มได้อย่างเดียว id (identity) เรียงตามลำดับเหตุการณ์จริง
 --   ใบหนึ่งมีเหตุการณ์แรกเป็น created (ผู้ลายื่นเอง) หรือ filed_by_hr (HR บันทึกแทน) อย่างใดอย่างหนึ่ง
 --   *_skipped = ข้ามขั้น (บันทึกในชื่อผู้ลาอัตโนมัติ พร้อมเหตุผลว่าข้ามเพราะอะไร) · rejected.step บอกว่าไม่อนุมัติที่ขั้นไหน
---   hr_reclassified = HR เปลี่ยนประเภทลาที่ขั้น HR (ไม่เดินขั้น): detail = {"from": {id, code, name_th, pay_group}, "to": {...}} ณ ตอนนั้น (ชื่อประเภทลาเปลี่ยนทีหลังก็ไม่กระทบประวัติ)
+--   evidence_requested = HR ขอหลักฐาน (detail = {"due_date": "YYYY-MM-DD"}, reason = หมายเหตุ ไม่บังคับ) · attachment_added = มีการแนบไฟล์ (detail = {attachment_id, file_name}) · ทั้งสองไม่เดินขั้น
+--   hr_reclassified = HR เปลี่ยนประเภทลา (ขั้น HR หรือหลังอนุมัติครบ ไม่เดินขั้น): detail = {"from": {id, code, name_th, pay_group}, "to": {...}} ณ ตอนนั้น (ชื่อประเภทลาเปลี่ยนทีหลังก็ไม่กระทบประวัติ)
 create table public.hrlv_events (
   id bigint generated always as identity primary key,
   is_test boolean not null default false,
@@ -275,7 +276,7 @@ create table public.hrlv_events (
   actor_id uuid not null references public.employees(id),
   action text not null check (action in (
     'created', 'filed_by_hr', 'dept_approved', 'dept_skipped', 'hr_approved', 'hr_skipped',
-    'final_approved', 'final_skipped', 'rejected', 'cancelled', 'hr_reclassified')),
+    'final_approved', 'final_skipped', 'rejected', 'cancelled', 'hr_reclassified', 'evidence_requested', 'attachment_added')),
   step text check (step is null or step in ('dept', 'hr', 'final')),
   reason text check (reason is null or char_length(reason) <= 500),
   -- รายละเอียดของเหตุการณ์ (ใช้กับ hr_reclassified เท่านั้น: ประเภทลาเดิม -> ใหม่) · เหตุการณ์อื่นต้องเป็น null
@@ -283,7 +284,7 @@ create table public.hrlv_events (
   created_at timestamptz not null default now(),
   foreign key (request_id, is_test) references public.hrlv_requests (id, is_test),
   constraint hrlv_events_step_match check (
-    (action in ('created', 'filed_by_hr', 'cancelled', 'hr_reclassified') and step is null)
+    (action in ('created', 'filed_by_hr', 'cancelled', 'hr_reclassified', 'evidence_requested', 'attachment_added') and step is null)
     or (action in ('dept_approved', 'dept_skipped') and step = 'dept')
     or (action in ('hr_approved', 'hr_skipped') and step = 'hr')
     or (action in ('final_approved', 'final_skipped') and step = 'final')
@@ -292,13 +293,15 @@ create table public.hrlv_events (
   constraint hrlv_events_reason_required check (
     action not in ('rejected', 'cancelled', 'dept_skipped', 'hr_skipped', 'final_skipped', 'filed_by_hr', 'hr_reclassified')
     or (reason is not null and btrim(reason) <> '')),
-  -- เปลี่ยนประเภทลาต้องบันทึกประเภทเดิมและใหม่เสมอ (from/to มี id + ชื่อ + pay_group) · เหตุการณ์อื่นห้ามมี detail
+  -- detail: เปลี่ยนประเภทลา = ประเภทเดิมและใหม่ (from/to มี id + ชื่อ + pay_group) · ขอหลักฐาน = due_date · แนบไฟล์ = attachment_id + file_name · เหตุการณ์อื่นห้ามมี detail
   constraint hrlv_events_detail_match check (
     (action = 'hr_reclassified'
        and detail is not null and jsonb_typeof(detail) = 'object'
        and jsonb_typeof(detail -> 'from') = 'object' and jsonb_typeof(detail -> 'to') = 'object'
        and (detail -> 'from') ?& array['id', 'name_th', 'pay_group'] and (detail -> 'to') ?& array['id', 'name_th', 'pay_group'])
-    or (action <> 'hr_reclassified' and detail is null))
+    or (action = 'evidence_requested' and detail is not null and jsonb_typeof(detail) = 'object' and detail ? 'due_date')
+    or (action = 'attachment_added' and detail is not null and jsonb_typeof(detail) = 'object' and detail ?& array['attachment_id', 'file_name'])
+    or (action not in ('hr_reclassified', 'evidence_requested', 'attachment_added') and detail is null))
 );
 create index hrlv_events_request_idx on public.hrlv_events (request_id, is_test, id);
 create index hrlv_events_actor_idx on public.hrlv_events (actor_id);
@@ -481,8 +484,8 @@ $$;
 revoke all on function private.hrlv_hr_ids(boolean) from public, anon, authenticated;
 
 -- "ถือบทบาทผู้อนุมัติขั้นแผนก" ไหม = จุดตัดสินเดียวของโมดูล (ทั้งหาผู้อนุมัติ ข้ามขั้นเมื่อผู้ลาเป็นผู้จัดการเอง ปุ่มในเมนู)
---   ตอนนี้ = role_id เป็น department_manager เท่านั้น (ไม่นับผู้ช่วย ไม่นับ acting_role_id ต่างจาก itwo)
---   ถ้าเจ้าของตัดสินให้นับ acting department_manager ด้วย: แก้ที่ฟังก์ชันนี้ที่เดียว (เช่นเปลี่ยนเป็น private.employee_working_role_code(p_employee_id) = 'department_manager')
+--   = บทบาทที่ทำงาน (coalesce(acting_role_id, role_id) ผ่านของกลาง private.employee_working_role_code ตามแบบ #492 admin ตั้งคนทำแทนได้) เป็น department_manager
+--   (เจ้าของตัดสิน 04/12/2026) · ผู้ช่วยผู้จัดการแผนก (assistant_department_manager) ยังไม่นับ ต่างจาก itwo
 create or replace function private.hrlv_is_dept_approver(p_employee_id uuid)
 returns boolean
 language sql
@@ -490,9 +493,7 @@ stable
 security definer
 set search_path = ''
 as $$
-  select exists (
-    select 1 from public.employees e join public.roles r on r.id = e.role_id
-    where e.id = p_employee_id and r.code = 'department_manager')
+  select private.employee_working_role_code(p_employee_id) = 'department_manager'
 $$;
 revoke all on function private.hrlv_is_dept_approver(uuid) from public, anon, authenticated;
 
@@ -655,7 +656,7 @@ revoke all on function private.hrlv_entitlement(uuid, bigint, integer, date) fro
 -- 2b. ตัวช่วยภายใน (private) ส่วน B: ใบลา -----------------------------------------------------------
 -- ใบลา: ลบไม่ได้ · แก้ได้เฉพาะ status ตามตารางการเปลี่ยนสถานะ (ปลายทาง rejected / cancelled เปิดใหม่ไม่ได้)
 --   ข้อยกเว้นเดียว: leave_type_id + pay_group (snapshot ประเภทลา) เปลี่ยนได้เมื่อ HR เปลี่ยนประเภทลาที่ขั้น HR เท่านั้น =
---   อยู่ใน app_hrlv_reclassify (ตั้ง hrlv.reclassify = on แบบ transaction-local) · ใบต้องเป็น pending_hr และสถานะต้องไม่เปลี่ยนในคำสั่งเดียวกัน
+--   อยู่ใน app_hrlv_reclassify (ตั้ง hrlv.reclassify = on แบบ transaction-local) · ใบต้องเป็น pending_hr หรือ approved และสถานะต้องไม่เปลี่ยนในคำสั่งเดียวกัน
 create or replace function private.hrlv_request_guard()
 returns trigger
 language plpgsql
@@ -682,8 +683,8 @@ begin
     raise exception 'ใบลาแก้ไขเนื้อหาไม่ได้ เปลี่ยนได้แค่สถานะ (ถ้าต้องแก้ ให้ยกเลิกแล้วยื่นใหม่)' using errcode = 'insufficient_privilege';
   end if;
   if (new.leave_type_id, new.pay_group) is distinct from (old.leave_type_id, old.pay_group) then
-    if coalesce(current_setting('hrlv.reclassify', true), '') <> 'on' or old.status <> 'pending_hr' or new.status <> old.status then
-      raise exception 'ประเภทลาเปลี่ยนได้เฉพาะตอนฝ่าย HR เปลี่ยนประเภทลาที่ขั้น HR (ใบที่อนุมัติหรือจบแล้วเปลี่ยนไม่ได้)' using errcode = 'insufficient_privilege';
+    if coalesce(current_setting('hrlv.reclassify', true), '') <> 'on' or old.status not in ('pending_hr', 'approved') or new.status <> old.status then
+      raise exception 'ประเภทลาเปลี่ยนได้เฉพาะตอนฝ่าย HR เปลี่ยนประเภทลา (ที่ขั้น HR หรือหลังอนุมัติครบ) ใบที่ไม่อนุมัติหรือยกเลิกแล้วเปลี่ยนไม่ได้' using errcode = 'insufficient_privilege';
     end if;
   end if;
 
@@ -1045,7 +1046,7 @@ $$;
 revoke all on function private.hrlv_hr_step_ids(public.hrlv_requests) from public, anon, authenticated;
 
 -- ผู้ทำรายการเป็นผู้อนุมัติขั้นสุดท้ายของใบนี้ไหม (รายเดือน = ผู้จัดการทั่วไป รายวัน = ผู้จัดการโรงงาน รวมคนทำแทน) · ใช้ทั้งตอนพิจารณาและตอนเห็นใบ
---   เห็นใบได้แค่ไหนของผู้อนุมัติขั้นสุดท้าย = แก้ที่ฟังก์ชันนี้ที่เดียว (ตอนนี้เห็นทุกใบที่ตนเป็นผู้อนุมัติขั้นสุดท้ายของผู้ลาคนนั้น ทุกสถานะ)
+--   เป็นแค่การตรวจบทบาท (ไม่ดูสถานะ) · ขอบเขตการ "เห็นใบ" ของผู้อนุมัติขั้นสุดท้ายตัดสินใน private.hrlv_can_view (เฉพาะ pending_final หรือเคยทำรายการ)
 create or replace function private.hrlv_is_final_holder(p_req public.hrlv_requests, p_actor_id uuid)
 returns boolean
 language plpgsql
@@ -1111,7 +1112,9 @@ begin
   if exists (select 1 from private.hrlv_dept_manager_ids(p_req.department_id, p_req.is_test) m(id) where m.id = p_actor.id) then
     return true;
   end if;
-  if private.hrlv_is_final_holder(p_req, p_actor.id) then
+  -- ผู้อนุมัติขั้นสุดท้าย (GM/FM รวม acting) เห็นเฉพาะใบที่ถึงขั้นสุดท้ายแล้ว (pending_final) หรือที่ตนเคยทำรายการ (ข้างล่าง)
+  --   ใบที่ยังรอขั้นแผนก/HR หรือจบแล้วโดยไม่เคยแตะ = ไม่เห็น · policy ของ Storage ใช้ฟังก์ชันนี้ จึงตรงกัน
+  if p_req.status = 'pending_final' and private.hrlv_is_final_holder(p_req, p_actor.id) then
     return true;
   end if;
   return exists (select 1 from public.hrlv_events e where e.request_id = p_req.id and e.actor_id = p_actor.id);
@@ -1119,7 +1122,41 @@ end;
 $$;
 revoke all on function private.hrlv_can_view(public.hrlv_requests, public.employees) from public, anon, authenticated;
 
--- แนบไฟล์ได้ไหม (ตามสถานะ+บทบาท · เพดานจำนวนไฟล์ตรวจใน RPC): ผู้ลาแนบได้ก่อนจบ (ขณะรออนุมัติ) · HR แนบได้ขณะรออนุมัติและหลังอนุมัติครบ
+-- สถานะหลักฐานของใบ คำนวณจาก events ล้วน (ไม่เก็บซ้ำ): ดูคำขอ evidence_requested ล่าสุด (id มากสุด ค่าล่าสุดชนะ)
+--   none = ไม่เคยถูกขอ · requested = มีคำขอและยังไม่มีการแนบไฟล์ (attachment_added โดยผู้ลาหรือ HR) หลังคำขอนั้น · received = แนบแล้วหลังคำขอ
+--   overdue = requested และเลยวันกำหนดส่ง (วันนี้ตามเวลาไทย > due_date) · ไม่หยุดสายอนุมัติ · ใบ rejected/cancelled ยังคำนวณได้แต่รายการของ HR ไม่แสดง
+create or replace function private.hrlv_evidence(p_request_id uuid, out status text, out due_date date, out requested_at timestamptz, out requested_by uuid, out note text)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_ev public.hrlv_events%rowtype;
+begin
+  select * into v_ev from public.hrlv_events e
+  where e.request_id = p_request_id and e.action = 'evidence_requested' order by e.id desc limit 1;
+  if v_ev.id is null then
+    status := 'none';
+    return;
+  end if;
+  due_date := (v_ev.detail ->> 'due_date')::date;
+  requested_at := v_ev.created_at;
+  requested_by := v_ev.actor_id;
+  note := v_ev.reason;
+  if exists (select 1 from public.hrlv_events e where e.request_id = p_request_id and e.action = 'attachment_added' and e.id > v_ev.id) then
+    status := 'received';
+  elsif (now() at time zone 'Asia/Bangkok')::date > due_date then
+    status := 'overdue';
+  else
+    status := 'requested';
+  end if;
+end;
+$$;
+revoke all on function private.hrlv_evidence(uuid) from public, anon, authenticated;
+
+-- แนบไฟล์ได้ไหม (ตามสถานะ+บทบาท · เพดานจำนวนไฟล์ตรวจใน RPC): ผู้ลาแนบได้ขณะรออนุมัติ และหลังอนุมัติครบจนถึงวันสุดท้ายที่ลา + 30 วัน (เวลาไทย)
+--   (หลักฐานตามหลัง เช่นใบรับรองแพทย์) · HR แนบได้ขณะรออนุมัติและหลังอนุมัติครบ (ไม่มีกำหนดเวลา) · ใบ rejected/cancelled แนบไม่ได้ทุกคน
 create or replace function private.hrlv_attach_open(p_req public.hrlv_requests, p_actor public.employees)
 returns boolean
 language sql
@@ -1128,7 +1165,9 @@ security definer
 set search_path = ''
 as $$
   select p_req.id is not null and p_req.is_test = p_actor.is_test and (
-    (p_req.employee_id = p_actor.id and p_req.status in ('pending_dept', 'pending_hr', 'pending_final'))
+    (p_req.employee_id = p_actor.id and (
+       p_req.status in ('pending_dept', 'pending_hr', 'pending_final')
+       or (p_req.status = 'approved' and (now() at time zone 'Asia/Bangkok')::date <= p_req.end_date + 30)))
     or (private.hrlv_is_hr(p_actor.id) and p_req.status in ('pending_dept', 'pending_hr', 'pending_final', 'approved'))
   )
 $$;
@@ -1136,7 +1175,8 @@ revoke all on function private.hrlv_attach_open(public.hrlv_requests, public.emp
 
 -- การกระทำที่ผู้ทำรายการทำได้กับใบนี้ตอนนี้ (ให้หน้ารายละเอียดแสดงปุ่ม · ตรรกะเดียวกับ RPC แต่ละตัว)
 --   cancel: ผู้ลา (ขณะรออนุมัติ) · HR ของใบที่ผู้ลาเป็นคนอื่น (ใบอนุมัติครบแล้ว หรือใบที่ยังรออนุมัติทุกขั้น เช่นผู้อนุมัติหายระหว่างทาง) · HR ยกเลิกใบของตัวเองที่อนุมัติครบแล้วไม่ได้
---   reclassify: HR ที่กดขั้น HR ของใบนี้ได้ ขณะใบอยู่ที่ขั้น HR (pending_hr)
+--   reclassify: HR ที่กดขั้น HR ของใบนี้ได้ ขณะใบอยู่ที่ขั้น HR (pending_hr) · หรือ HR คนใดก็ได้ที่ไม่ใช่ผู้ลา เมื่ออนุมัติครบแล้ว (approved)
+--   request_evidence: HR ที่ไม่ใช่ผู้ลา ทุกสถานะยกเว้น rejected/cancelled
 create or replace function private.hrlv_allowed_actions(p_req public.hrlv_requests, p_actor public.employees)
 returns text[]
 language plpgsql
@@ -1156,8 +1196,12 @@ begin
   if private.hrlv_can_decide(p_req, p_actor.id) then
     v_actions := v_actions || array['approve', 'reject'];
   end if;
-  if p_req.status = 'pending_hr' and v_is_hr and 'approve' = any (v_actions) then
+  if (p_req.status = 'pending_hr' and v_is_hr and 'approve' = any (v_actions))
+     or (p_req.status = 'approved' and v_is_hr and p_req.employee_id <> p_actor.id) then
     v_actions := array_append(v_actions, 'reclassify');
+  end if;
+  if v_is_hr and p_req.employee_id <> p_actor.id and p_req.status not in ('rejected', 'cancelled') then
+    v_actions := array_append(v_actions, 'request_evidence');
   end if;
   if (p_req.employee_id = p_actor.id and v_pending)
      or (v_is_hr and p_req.employee_id <> p_actor.id and (p_req.status = 'approved' or v_pending)) then
@@ -1460,8 +1504,8 @@ $$;
 revoke all on function private.hrlv_storage_can_read(text, boolean) from public, anon;
 grant execute on function private.hrlv_storage_can_read(text, boolean) to authenticated;
 
--- อัปโหลดได้: ผู้ที่แนบไฟล์ให้ใบนั้นได้ตามสถานะ+บทบาท (hrlv_attach_open) · ไฟล์ในโฟลเดอร์ของใบไม่เกิน 20 ไฟล์กัน spam
---   (เพดานจริง 10 ไฟล์ต่อใบบังคับที่ app_hrlv_add_attachment ตรงนี้เผื่ออัปโหลดแล้วลงทะเบียนไม่สำเร็จ)
+-- อัปโหลดได้: ผู้ที่แนบไฟล์ให้ใบนั้นได้ตามสถานะ+บทบาท (hrlv_attach_open) · ไฟล์ในโฟลเดอร์ของใบไม่เกิน 40 ไฟล์กัน spam
+--   (เพดานจริง 30 ไฟล์ต่อใบบังคับที่ app_hrlv_add_attachment ตรงนี้เผื่ออัปโหลดแล้วลงทะเบียนไม่สำเร็จ · เพดาน ≤10 ไฟล์ "ต่อการอัปโหลดหนึ่งครั้ง" เป็นหน้าที่ของหน้าเว็บ)
 create or replace function private.hrlv_storage_can_upload(p_name text, p_is_test boolean)
 returns boolean
 language plpgsql
@@ -1492,7 +1536,7 @@ begin
     select count(*) from storage.objects o
     where o.bucket_id = case when p_is_test then 'hrlv-test-files' else 'hrlv-files' end
       and starts_with(o.name, v_id::text || '/')
-  ) < 20;
+  ) < 40;
 end;
 $$;
 revoke all on function private.hrlv_storage_can_upload(text, boolean) from public, anon;
@@ -2698,8 +2742,9 @@ begin
 end;
 $$;
 
--- HR เปลี่ยนประเภทลาที่ขั้น HR (เจ้าของสั่ง 04/12/2026: HR เป็นผู้ตัดสินว่าลานี้เป็นลา+ หรือลา− เช่นลาป่วยที่ไม่มีสิทธิ์ -> ลาไม่ได้รับค่าจ้าง)
---   เฉพาะ HR ที่กดขั้น HR ของใบนั้นได้ (private.hrlv_can_decide) ขณะ pending_hr · ใบของตัวเองไม่ได้ · เหตุผลบังคับ
+-- HR เปลี่ยนประเภทลา (เจ้าของสั่ง 04/12/2026: HR เป็นผู้ตัดสินว่าลานี้เป็นลา+ หรือลา− เช่นลาป่วยที่ไม่มีสิทธิ์ -> ลาไม่ได้รับค่าจ้าง)
+--   ขณะ pending_hr: เฉพาะ HR ที่กดขั้น HR ของใบนั้นได้ (private.hrlv_can_decide) · หลังอนุมัติครบ (approved เช่นไม่ส่งหลักฐานตามกำหนด): HR คนใดก็ได้ที่ไม่ใช่ผู้ลา
+--   ใบของตัวเองไม่ได้ · เหตุผลบังคับ · สถานะอื่น (pending_dept/pending_final/rejected/cancelled) ไม่ได้
 --   ประเภทใหม่ต้องเปิดใช้งานและฝั่งเดียวกับใบ · เปลี่ยนเป็นลา− ได้เสมอ · เปลี่ยนเป็นลา+ ต้องผ่านเช็กสิทธิ์วันลา (ไม่นับใบนี้ซ้ำ ล็อกต่อพนักงานแบบเดียวกับตอนยื่น)
 --   บันทึก event hr_reclassified (detail = ประเภทเดิม -> ใหม่ id/ชื่อ/pay_group ณ ตอนนั้น) + อัปเดต snapshot ของใบ (leave_type_id/pay_group) · ไม่เดินขั้น HR ต้องกดอนุมัติเอง
 --   แจ้งผู้ลา (trigger แจ้งเตือน) · ทะเบียนรายปี/ยอดคงเหลือใช้ประเภทปัจจุบันของใบ
@@ -2743,15 +2788,15 @@ begin
   if v_req.employee_id = v_actor.id then
     raise exception 'เปลี่ยนประเภทลาของใบตัวเองไม่ได้ ให้ HR คนอื่นเป็นผู้พิจารณา' using errcode = 'insufficient_privilege';
   end if;
-  if v_req.status <> 'pending_hr' then
+  if v_req.status not in ('pending_hr', 'approved') then
     raise exception '%', case v_req.status
       when 'pending_dept' then 'ใบลานี้ยังรอผู้จัดการแผนก เปลี่ยนประเภทลาได้เมื่อใบมาถึงขั้น HR'
-      when 'pending_final' then 'ใบลานี้ผ่านขั้น HR ไปแล้ว เปลี่ยนประเภทลาไม่ได้'
-      when 'approved' then 'ใบลานี้อนุมัติครบแล้ว เปลี่ยนประเภทลาไม่ได้'
+      when 'pending_final' then 'ใบลานี้ผ่านขั้น HR ไปแล้วและรออนุมัติขั้นสุดท้าย เปลี่ยนประเภทลาได้อีกครั้งเมื่ออนุมัติครบ'
       when 'rejected' then 'ใบลานี้ไม่อนุมัติไปแล้ว'
       else 'ใบลานี้ถูกยกเลิกแล้ว' end using errcode = 'check_violation';
   end if;
-  if not private.hrlv_can_decide(v_req, v_actor.id) then
+  -- ที่ขั้น HR: เฉพาะ HR ที่กดขั้น HR ของใบนี้ได้ (รวมกฎกันลายเซ็นซ้ำ) · หลังอนุมัติครบ: HR คนใดก็ได้ที่ไม่ใช่ผู้ลา (ตรวจแล้วข้างบน)
+  if v_req.status = 'pending_hr' and not private.hrlv_can_decide(v_req, v_actor.id) then
     raise exception 'คุณไม่มีสิทธิ์พิจารณาใบนี้ที่ขั้น HR (ผู้บันทึกแทนหรือผู้อนุมัติขั้นแผนกของใบนี้ต้องให้ HR คนอื่นพิจารณา) จึงเปลี่ยนประเภทลาไม่ได้' using errcode = 'insufficient_privilege';
   end if;
 
@@ -2777,7 +2822,7 @@ begin
     end if;
   end if;
 
-  perform set_config('hrlv.reclassify', 'on', true);
+  perform set_config('hrlv.reclassify', 'on', true);  -- ใช้ได้ทั้ง pending_hr และ approved (trigger ตรวจสถานะซ้ำ)
   update public.hrlv_requests set leave_type_id = v_new.id, pay_group = v_new.pay_group where id = v_req.id;
   perform set_config('hrlv.reclassify', 'off', true);
   insert into public.hrlv_events (is_test, request_id, actor_id, action, reason, detail)
@@ -2785,6 +2830,54 @@ begin
           jsonb_build_object(
             'from', jsonb_build_object('id', v_old.id, 'code', v_old.code, 'name_th', v_old.name_th, 'pay_group', v_req.pay_group),
             'to', jsonb_build_object('id', v_new.id, 'code', v_new.code, 'name_th', v_new.name_th, 'pay_group', v_new.pay_group)));
+end;
+$$;
+
+-- HR ขอหลักฐาน (เช่นใบรับรองแพทย์ตามหลัง) ทุกสถานะยกเว้น rejected/cancelled · ใบของตัวเองไม่ได้ · ไม่หยุดสายอนุมัติ
+--   p_due_date = วันกำหนดส่ง (หน้าเว็บส่งค่าเริ่มต้น วันนี้ + 7) ต้องไม่ย้อนอดีต (เวลาไทย) และไม่เกิน 1 ปี · p_note ไม่บังคับ ≤ 500
+--   บันทึก event evidence_requested (detail.due_date) + แจ้งผู้ลา · ขอซ้ำได้ (คำขอล่าสุดชนะ) · สถานะ requested/received/overdue คำนวณจาก events ที่ private.hrlv_evidence
+create or replace function public.app_hrlv_request_evidence(p_request_id uuid, p_due_date date, p_note text default null)
+returns void
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_actor public.employees%rowtype;
+  v_note text := private.hrlv_clean(p_note);
+  v_req public.hrlv_requests%rowtype;
+  v_today date := (now() at time zone 'Asia/Bangkok')::date;
+begin
+  perform private.lab_only_block();
+  v_actor := private.hrlv_actor();
+  select * into v_req from public.hrlv_requests r where r.id = p_request_id for update;
+  if v_req.id is null or not private.hrlv_can_view(v_req, v_actor) then
+    raise exception 'ไม่พบใบลานี้' using errcode = 'check_violation';
+  end if;
+  if not private.hrlv_is_hr(v_actor.id) then
+    raise exception 'เฉพาะฝ่าย HR เท่านั้นที่ขอหลักฐานได้' using errcode = 'insufficient_privilege';
+  end if;
+  if v_req.employee_id = v_actor.id then
+    raise exception 'ขอหลักฐานจากใบลาของตัวเองไม่ได้ ให้ HR คนอื่นเป็นผู้ขอ' using errcode = 'insufficient_privilege';
+  end if;
+  if v_req.status in ('rejected', 'cancelled') then
+    raise exception '%', case v_req.status when 'rejected' then 'ใบลานี้ไม่อนุมัติไปแล้ว' else 'ใบลานี้ถูกยกเลิกแล้ว' end using errcode = 'check_violation';
+  end if;
+  if p_due_date is null then
+    raise exception 'กรุณาระบุวันกำหนดส่งหลักฐาน' using errcode = 'check_violation';
+  end if;
+  if p_due_date < v_today then
+    raise exception 'วันกำหนดส่งหลักฐานย้อนหลังไม่ได้' using errcode = 'check_violation';
+  end if;
+  if p_due_date > v_today + 366 then
+    raise exception 'วันกำหนดส่งหลักฐานต้องไม่เกิน 1 ปีนับจากวันนี้' using errcode = 'check_violation';
+  end if;
+  if v_note is not null and char_length(v_note) > 500 then
+    raise exception 'หมายเหตุต้องไม่เกิน 500 ตัวอักษร' using errcode = 'check_violation';
+  end if;
+  insert into public.hrlv_events (is_test, request_id, actor_id, action, reason, detail)
+  values (v_req.is_test, v_req.id, v_actor.id, 'evidence_requested', v_note, jsonb_build_object('due_date', p_due_date));
 end;
 $$;
 
@@ -2823,7 +2916,7 @@ begin
     raise exception 'ไม่พบใบลานี้' using errcode = 'check_violation';
   end if;
   if not private.hrlv_attach_open(v_req, v_actor) then
-    raise exception 'แนบไฟล์ให้ใบลานี้ไม่ได้ (ผู้ลาแนบได้ขณะรออนุมัติ ฝ่าย HR แนบได้จนกว่าใบจะจบ)' using errcode = 'insufficient_privilege';
+    raise exception 'แนบไฟล์ให้ใบลานี้ไม่ได้ (ผู้ลาแนบได้ขณะรออนุมัติ และหลังอนุมัติครบจนถึง 30 วันหลังวันสุดท้ายที่ลา · ฝ่าย HR แนบได้จนกว่าใบจะจบ · ใบที่ไม่อนุมัติหรือยกเลิกแล้วแนบไม่ได้)' using errcode = 'insufficient_privilege';
   end if;
   -- path ต้องอยู่ใต้โฟลเดอร์ของใบนี้ และรูปแบบถูกต้อง
   if p_storage_path is null or private.itwo_file_path_order_id(p_storage_path) is distinct from v_req.id then
@@ -2844,8 +2937,8 @@ begin
     end if;
     raise exception 'ไฟล์นี้ถูกลงทะเบียนไว้แล้ว' using errcode = 'check_violation';
   end if;
-  if (select count(*) from public.hrlv_attachments a where a.request_id = v_req.id) >= 10 then
-    raise exception 'แนบไฟล์ได้ไม่เกิน 10 ไฟล์ต่อใบลา' using errcode = 'check_violation';
+  if (select count(*) from public.hrlv_attachments a where a.request_id = v_req.id) >= 30 then
+    raise exception 'แนบไฟล์ได้ไม่เกิน 30 ไฟล์ต่อใบลา' using errcode = 'check_violation';
   end if;
 
   -- ไฟล์ต้องอยู่ใน Storage จริง ในบัคเก็ตตามโหมดของใบ และผู้เรียกเป็นคนอัปโหลดเอง
@@ -2876,6 +2969,9 @@ begin
   insert into public.hrlv_attachments (is_test, request_id, storage_path, file_name, mime_type, size_bytes, uploaded_by)
   values (v_req.is_test, v_req.id, p_storage_path, v_file_name, v_mime, v_size, v_actor.id)
   returning hrlv_attachments.id into v_id;
+  -- ทุกการแนบลงประวัติ (ลงทะเบียนซ้ำ path เดิมคืนก่อนถึงตรงนี้ จึงไม่มี event ซ้ำ) · ใช้คำนวณสถานะหลักฐาน และแจ้ง HR (trigger)
+  insert into public.hrlv_events (is_test, request_id, actor_id, action, detail)
+  values (v_req.is_test, v_req.id, v_actor.id, 'attachment_added', jsonb_build_object('attachment_id', v_id, 'file_name', v_file_name));
   return v_id;
 end;
 $$;
@@ -2958,6 +3054,11 @@ begin
       join public.employees a on a.id = ev.actor_id
       where ev.request_id = v_req.id),
     'approvals', private.hrlv_approvals_json(v_req.id),
+    -- สถานะหลักฐาน (none/requested/received/overdue) + คำขอล่าสุด · แนบได้ถึง end_date + 30 วัน (attach_until) เฉพาะผู้ลาหลังอนุมัติ
+    'evidence', (select jsonb_build_object('status', ev.status, 'due_date', ev.due_date, 'requested_at', ev.requested_at,
+                   'requested_by_name', (select q.first_name || ' ' || q.last_name from public.employees q where q.id = ev.requested_by), 'note', ev.note)
+                 from private.hrlv_evidence(v_req.id) ev),
+    'attach_until', v_req.end_date + 30,
     'attachments', (
       select coalesce(jsonb_agg(jsonb_build_object(
                'id', att.id,
@@ -3002,7 +3103,10 @@ create type public.hrlv_request_row as (
   department_name text,
   employment_type text,
   attachment_count integer,
-  filed_by_name text
+  filed_by_name text,
+  -- สถานะหลักฐาน: none | requested | received | overdue (ดู private.hrlv_evidence) · วันกำหนดส่งของคำขอล่าสุด
+  evidence_status text,
+  evidence_due_date date
 );
 
 create or replace function private.hrlv_row(p_req public.hrlv_requests)
@@ -3020,8 +3124,9 @@ as $$
          p_req.total_minutes, p_req.reason, p_req.created_at, p_req.employee_id,
          e.employee_no, e.first_name || ' ' || e.last_name, d.code, d.name_th, p_req.employment_type,
          (select count(*)::integer from public.hrlv_attachments a where a.request_id = p_req.id),
-         (select f.first_name || ' ' || f.last_name from public.employees f where f.id = p_req.filed_by)
-  from public.employees e, public.departments d
+         (select f.first_name || ' ' || f.last_name from public.employees f where f.id = p_req.filed_by),
+         ev.status, ev.due_date
+  from public.employees e, public.departments d, private.hrlv_evidence(p_req.id) ev
   where e.id = p_req.employee_id and d.id = p_req.department_id
 $$;
 revoke all on function private.hrlv_row(public.hrlv_requests) from public, anon, authenticated;
@@ -3119,6 +3224,34 @@ begin
     and (p_status is null or r.status = p_status)
     and (p_year is null or extract(year from r.start_date)::integer = p_year)
   order by r.created_at desc, r.doc_year desc, r.doc_seq desc;
+end;
+$$;
+
+-- รายการใบที่มีคำขอหลักฐาน สำหรับ HR: p_only_open = true (ค่าเริ่มต้น) เฉพาะที่ยังรอ (requested) หรือเลยกำหนด (overdue) · false = ทุกใบที่เคยถูกขอ (รวม received)
+--   ไม่รวมใบ rejected/cancelled (แนบไม่ได้แล้ว) · เกินกำหนดก่อน แล้วเรียงตามวันกำหนดส่ง
+create or replace function public.app_hrlv_list_evidence(p_only_open boolean default true)
+returns setof public.hrlv_request_row
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_actor public.employees%rowtype;
+begin
+  perform private.lab_only_block();
+  v_actor := private.hrlv_actor();
+  if not private.hrlv_is_hr(v_actor.id) then
+    raise exception 'เฉพาะฝ่าย HR เท่านั้นที่ดูรายการหลักฐานที่ขอได้' using errcode = 'insufficient_privilege';
+  end if;
+  return query
+  select x.*
+  from public.hrlv_requests r
+  cross join lateral private.hrlv_row(r) x
+  where r.is_test = v_actor.is_test and r.status not in ('rejected', 'cancelled')
+    and x.evidence_status <> 'none'
+    and (not coalesce(p_only_open, true) or x.evidence_status in ('requested', 'overdue'))
+  order by (x.evidence_status = 'overdue') desc, x.evidence_due_date, r.created_at, r.doc_seq;
 end;
 $$;
 
@@ -3334,6 +3467,7 @@ $$;
 --   final_approved / final_skipped -> ผู้ลา "อนุมัติครบแล้ว" (ผู้จัดการทั่วไปลาเอง = จบที่ HR ได้ข้อความนี้ด้วย)
 --   rejected -> ผู้ลา "ไม่ได้รับอนุมัติ" พร้อมขั้น เหตุผล และผู้กด
 --   filed_by_hr -> ผู้ลา "HR บันทึกใบลาให้คุณ" · cancelled โดยคนอื่น (HR) -> ผู้ลา "ถูกยกเลิก" · hr_reclassified -> ผู้ลา "ฝ่าย HR เปลี่ยนประเภทลา" (จาก->เป็น เหตุผล ผู้กด; ไม่เดินขั้น ไม่แจ้งผู้อนุมัติ)
+--   evidence_requested -> ผู้ลา "ฝ่าย HR ขอหลักฐานเพิ่มเติม" (วันกำหนดส่ง หมายเหตุ ผู้กด) · attachment_added โดยคนที่ไม่ใช่ HR -> HR ทุกคนที่ใช้งานอยู่ "ผู้ลาแนบหลักฐานเพิ่ม" (ไม่แจ้งเมื่อ HR แนบเอง · แนบรัวภายใน 10 นาทีแจ้งครั้งเดียว)
 --   ผู้รับแจ้งขั้น HR = private.hrlv_hr_step_ids (HR ที่กดขั้น HR ของใบนั้นได้จริง)
 --   ไม่แจ้ง: ผู้ลายกเลิกเอง
 -- ปลายทางเมื่อกด: action_url = '/office/leave/<uuid ใบ>' (หน้าเว็บ/notify-email/notify-push ต้องแปลงเป็นหน้าใบลา — แก้ฝั่งโค้ดแยก)
@@ -3420,6 +3554,24 @@ begin
     elsif new.action = 'filed_by_hr' then
       perform private.office_notify(v_req.employee_id, v_title || ' ฝ่าย HR บันทึกใบลาให้คุณ',
         concat_ws(' · ', v_summary, 'เหตุผลที่บันทึกแทน: ' || private.office_clip(new.reason, 150)), v_url);
+    elsif new.action = 'evidence_requested' and new.actor_id <> v_req.employee_id then
+      perform private.office_notify(v_req.employee_id, v_title || ' ฝ่าย HR ขอหลักฐานเพิ่มเติม',
+        concat_ws(' · ', 'ส่งภายใน ' || private.office_format_date((new.detail ->> 'due_date')::date),
+                  private.office_clip(new.reason, 200), 'โดย ' || v_actor_name),
+        v_url);
+    elsif new.action = 'attachment_added' then
+      -- แจ้ง HR เมื่อ "ไม่ใช่ HR เป็นคนแนบ" (HR แนบเองไม่แจ้ง) · แนบหลายไฟล์ติดกันภายใน 10 นาทีของคนเดียวกันแจ้งครั้งเดียว (กัน spam)
+      if not private.hrlv_is_hr(new.actor_id)
+         and not exists (select 1 from public.hrlv_events p
+                         where p.request_id = new.request_id and p.action = 'attachment_added' and p.actor_id = new.actor_id
+                           and p.id < new.id and p.created_at > new.created_at - interval '10 minutes') then
+        for v_id in
+          select h.id from private.hrlv_hr_ids(false) h(id) where h.id <> new.actor_id order by h.id
+        loop
+          perform private.office_notify(v_id, v_title || ' ผู้ลาแนบหลักฐานเพิ่ม',
+            concat_ws(' · ', v_summary, 'โดย ' || v_actor_name), v_url);
+        end loop;
+      end if;
     elsif new.action = 'hr_reclassified' and new.actor_id <> v_req.employee_id then
       perform private.office_notify(v_req.employee_id, v_title || ' ฝ่าย HR เปลี่ยนประเภทลา',
         concat_ws(' · ',
