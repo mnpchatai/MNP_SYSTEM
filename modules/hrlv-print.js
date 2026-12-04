@@ -37,6 +37,9 @@
     return `<tr class="hrlv-total-row"><th scope="row" colspan="2">${esc(label)}</th>${columns.map((column) => unitCells(totals[column.id])).join("")}<td colspan="${tail}"></td></tr>`;
   }
 
+  // ความกว้างคอลัมน์กำหนดด้วย colgroup (ตารางแบบ table-layout: fixed อ่านความกว้างจากแถวแรกของหัวตาราง ซึ่งมีเซลล์รวมคอลัมน์ จึงต้องบอกแยกทุกคอลัมน์) · เหตุผลรับส่วนที่เหลือ
+  const colgroup = (columns, withDocNo) => `<colgroup><col class="hrlv-col-date"><col class="hrlv-col-period">${columns.map(() => '<col class="hrlv-col-num"><col class="hrlv-col-num">').join("")}<col class="hrlv-col-reason">${withDocNo ? '<col class="hrlv-col-docno">' : ""}<col class="hrlv-col-sign"><col class="hrlv-col-sign"><col class="hrlv-col-sign"><col class="hrlv-col-sign"></colgroup>`;
+
   // แผ่นเดียวของฟอร์ม · sheets = model.ledgerSheets(...) · employmentType = ประเภทพนักงาน (ติ๊กช่อง รายเดือน/รายวัน)
   function sheetHtml({ sheets, sheet, head, balanceText, employmentType, isTest }) {
     const { columns, group, doc } = sheets;
@@ -60,6 +63,7 @@
         ${balanceText ? `<tr><th scope="row">สิทธิการลา</th><td colspan="4">${esc(balanceText)}</td></tr>` : ""}
       </tbody></table>
       <table class="hrlv-table">
+        ${colgroup(columns, withDocNo)}
         <thead>
           <tr><th rowspan="2" class="hrlv-date">วันที่เขียนใบลา</th><th rowspan="2" class="hrlv-period">วันที่ลา</th>${typeHead}<th rowspan="2" class="hrlv-reason">เหตุผล</th>${withDocNo ? '<th rowspan="2" class="hrlv-docno">เอกสารเลขที่</th>' : ""}<th colspan="4" class="hrlv-signs-head">ลายเซ็น</th></tr>
           <tr>${unitHead}<th class="hrlv-sign">พนักงานผู้ลา</th><th class="hrlv-sign">หัวหน้า / ผู้จัดการแผนก</th><th class="hrlv-sign">ทรัพยากรบุคคล</th><th class="hrlv-sign">${esc(model.finalApproverLabel(employmentType))}</th></tr>
