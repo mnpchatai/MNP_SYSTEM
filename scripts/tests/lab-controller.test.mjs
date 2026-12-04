@@ -34,7 +34,7 @@ function setup(respond) {
     } },
     shell: (html) => html, bindShell() {}, loadingShell() {}, renderNotFound() { denied += 1; }, zoomIntoContent() {},
   });
-  for (const file of ["lab-range.js", "lab-mooney-model.js", "lab-mooney-chart.js", "lab-sections.js", "lab-mooney-views.js", "lab-mdr-model.js", "lab-mdr-views.js", "lab-mdr-page.js", "module-lab.js"]) {
+  for (const file of ["date-picker.js", "lab-range.js", "lab-calendar.js", "lab-mooney-model.js", "lab-mooney-chart.js", "lab-sections.js", "lab-mooney-views.js", "lab-mdr-model.js", "lab-mdr-views.js", "lab-mdr-page.js", "module-lab.js"]) {
     vm.runInContext(readFileSync(new URL(`../../modules/${file}`, import.meta.url), "utf8"), context);
   }
   const frame = () => { const pending = [...frames.values()]; frames.clear(); pending.forEach((fn) => fn()); return pending.length; };
@@ -370,48 +370,58 @@ test("MDR torque chart: its own range bar (latest day by default), several days 
   assert.deepEqual(curveCalls().at(-1), { p_part: "F1", p_formula: "A2004", p_from: "2026-11-01", p_to: "2026-11-01" }, "the table's ดูกราฟ = that one day");
   assert.match(app.element("#mdr-curve-when").textContent, /1 พ.ย. 2569/);
 
-  // the calendar fields: they show the day drawn, limited to the first and newest test days; picking a range reads exactly those days
+  // the date fields open the app's own calendar (lab-calendar.js): they show the day drawn; picking a day keeps every range rule of #506
   const dateFrom = app.element("#mdr-curve-date-from");
   const dateTo = app.element("#mdr-curve-date-to");
+  const calFrom = app.element("#mdr-curve-date-from-cal");
+  const calTo = app.element("#mdr-curve-date-to-cal");
+  // a day button inside the calendar, as event.target.closest() finds it
+  const dayTarget = (date) => ({ closest: (selector) => (selector === "[data-date]" ? { dataset: { date }, disabled: false } : null) });
+  const pickDay = (button, popup, date) => {
+    button.listeners.click();
+    assert.equal(popup.hidden, false, "the field opens its calendar");
+    popup.listeners.click({ target: dayTarget(date) });
+    assert.equal(popup.hidden, true, "picking a day closes it");
+  };
   assert.equal(dateFrom.value, "2026-11-01");
   assert.equal(dateTo.value, "2026-11-01");
-  assert.equal(dateFrom.min, "2026-11-01");
-  assert.equal(dateTo.max, "2026-11-03");
-  dateFrom.value = "2026-11-02";
-  dateTo.value = "2026-11-03";
-  bar.listeners.change({ target: dateTo });
+  calFrom.hidden = true;
+  dateFrom.listeners.click();
+  assert.equal(calFrom.hidden, false);
+  assert.match(calFrom.innerHTML, /<option value="2026-11" selected>พฤศจิกายน 2569<\/option><\/select>/, "the month select lists the months that have tests, Buddhist-era years");
+  assert.match(calFrom.innerHTML, /class="lab-cal-day is-test" data-date="2026-11-01" tabindex="0" aria-pressed="true"/, "the day drawn is selected and focused, marked as a test day");
+  assert.match(calFrom.innerHTML, /data-date="2026-11-04" tabindex="-1" aria-pressed="false" disabled/, "after the newest test day: not pickable");
+  assert.match(calFrom.innerHTML, /data-date="2026-10-31" tabindex="-1" aria-pressed="false" disabled/, "before the first test day: not pickable");
+  calFrom.listeners.keydown({ key: "Escape", target: {}, preventDefault() {}, stopPropagation() {} });
+  assert.equal(calFrom.hidden, true, "Escape closes the calendar");
+  const before = curveCalls().length;
+  pickDay(dateFrom, calFrom, "2026-11-02");
   await flush();
-  assert.equal((legend.innerHTML.match(/data-day=/g) ?? []).length, 2, "2 to 3 Nov: a key per day (read earlier with −, so from the page's memory)");
+  pickDay(dateTo, calTo, "2026-11-03");
+  await flush();
+  assert.equal(curveCalls().length, before, "2 to 3 Nov was read earlier with −: from the page's memory");
+  assert.equal((legend.innerHTML.match(/data-day=/g) ?? []).length, 2, "2 to 3 Nov: a key per day");
   assert.match(legend.innerHTML, /data-day="2026-11-02"/);
   assert.equal(dateFrom.value, "2026-11-02");
   assert.equal(dateTo.value, "2026-11-03");
   // a start after the end moves the end along
-  dateFrom.value = "2026-11-03";
-  bar.listeners.change({ target: dateFrom });
+  pickDay(dateFrom, calFrom, "2026-11-03");
   await flush();
   assert.equal(dateTo.value, "2026-11-03", "the end follows the start");
   assert.equal(urls.at(-1), "#/lab?module=mdr&part=F1&formula=A2004", "the newest day alone is the default view: no date in the link");
-  // 3 to 5 Nov: the newest day is the only test day inside, so it is the default view too
-  dateFrom.value = "2026-11-03";
-  dateTo.value = "2026-11-05";
-  bar.listeners.change({ target: dateTo });
+  // an end before the start moves the start along
+  pickDay(dateTo, calTo, "2026-11-01");
   await flush();
-  assert.equal(urls.at(-1), "#/lab?module=mdr&part=F1&formula=A2004", "only the newest day inside: no date in the link");
-  assert.equal(dateTo.value, "2026-11-03", "the field shows the test day drawn");
-  // a range with no test day: the nearest test day alone
-  dateFrom.value = "2026-10-20";
-  dateTo.value = "2026-10-25";
-  bar.listeners.change({ target: dateTo });
-  await flush();
-  assert.equal(dateFrom.value, "2026-11-01", "nearest test day to 25 Oct");
-  assert.equal(dateTo.value, "2026-11-01");
-  // a value still being typed (year 0002) changes nothing and the field goes back to the range drawn
+  assert.equal(dateFrom.value, "2026-11-01", "the start follows the end");
+  assert.equal(urls.at(-1), "#/lab?module=mdr&part=F1&formula=A2004&date=2026-11-01");
+  // a day outside the test days is refused by the calendar: nothing is read
   const reads = curveCalls().length;
-  dateFrom.value = "0002-11-01";
-  bar.listeners.change({ target: dateFrom });
+  dateFrom.listeners.click();
+  calFrom.listeners.click({ target: dayTarget("2026-11-05") });
   await flush();
   assert.equal(curveCalls().length, reads);
-  assert.equal(dateFrom.value, "2026-11-01");
+  assert.equal(calFrom.hidden, false, "the calendar stays open");
+  calFrom.hidden = true;
 
   press({ range: "all" });
   await flush();
@@ -997,8 +1007,8 @@ test("MDR formula page: crossing the 640 px breakpoint repaints the month labels
   const legend = app.element("#mdr-legend");
   const plot = app.element("#mdr-plot");
   assert.equal(mql.handlers.length, 1, "one listener for the page");
-  assert.equal(from.innerHTML, "", "the torque chart picks days from a calendar field, there are no month labels to repaint");
-  assert.equal(from.value, "2026-11-03", "the calendar field shows the day drawn");
+  assert.equal(from.innerHTML, "", "the torque chart picks days from a calendar, there are no month labels to repaint");
+  assert.equal(from.value, "2026-11-03", "the date field shows the day drawn");
   assert.match(trendFrom.innerHTML, /พ\.ย\. 69</);
   assert.doesNotMatch(legend.innerHTML, /keys-toggle/, "phone: one row of chips, no fold");
   assert.match(plot.innerHTML, /height="348"/, "phone: the chart height follows the screen (58% of the 600 px default)");
