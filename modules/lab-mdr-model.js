@@ -658,6 +658,27 @@
     return out;
   }
 
+  // แบ่งชุดอัปโหลดโดยไม่ผ่ากลุ่ม (สูตร + วันทดสอบ): ฐานข้อมูลคิดแนวโน้มใหม่ต่อคำขอ ถ้าผลของวันเดียวกันไปคนละคำขอ
+  // ค่าเฉลี่ยรายวันที่ยังไม่ครบอาจเตือนผิดชั่วคราว · กลุ่มที่ใหญ่กว่า size ถูกแบ่งตามเดิม
+  function chunkGroups(items, keyOf, size = UPLOAD_BATCH) {
+    const groups = new Map();
+    for (const item of items) {
+      const key = keyOf(item);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(item);
+    }
+    const out = [];
+    let open = [];
+    for (const key of [...groups.keys()].sort()) {
+      const group = groups.get(key);
+      if (open.length && open.length + group.length > size) { out.push(open); open = []; }
+      if (group.length > size) out.push(...chunk(group, size));
+      else open.push(...group);
+    }
+    if (open.length) out.push(open);
+    return out;
+  }
+
   /* ---------- สถิติ ---------- */
 
   const mean = (values) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null);
@@ -776,6 +797,182 @@
     });
   }
 
+  /* ---------- สัญญาณแนวโน้ม (SPC run rules) ---------- */
+  // กติกาเดียวกันสามที่: ที่นี่ (หน้าเว็บและ Supabase จำลอง) · SQL ใน 20270211010000_lab_mdr_trend_alerts.sql (private.lab_mdr_trend_days / lab_mdr_trend_signals)
+  // เจ้าของงานยืนยัน 2026-12-04: หนึ่งจุด = ค่าเฉลี่ยของหนึ่งวันทดสอบ ต่อ สูตร × ชุดทดสอบ × เงื่อนไข (เวลาทดสอบ, อุณหภูมิ) × ค่า (ML, MH, ts2, t90)
+  //   ค่าต่อครั้งเหมือน app_lab_mdr_out_of_range: ค่าที่ไม่มี = ไม่นับ · F2 ยางไม่พองตัว = ไม่นับ t90 · วันที่ไม่มีค่าของค่านั้น = ไม่มีจุด
+  //   ตัดสินที่จุดล่าสุดเท่านั้น (เตือนเรื่องตอนนี้ ไม่ใช่ช่วงในอดีต) · ต้องมีจุดอ้างอิงอย่างน้อย 6 วันก่อนช่วงที่ตรวจ
+  //   shift = 7 จุดล่าสุดอยู่เหนือ (หรือใต้) ค่าเฉลี่ยของจุดก่อนหน้าทั้งหมด (เท่ากับค่าเฉลี่ย = ไม่นับ) · ต้องมี ≥ 13 จุด
+  //   trend = 5 จุดล่าสุดสูงขึ้น (หรือต่ำลง) ทุกจุด · ต้องมี ≥ 11 จุด
+  //   edge = 2 ใน 3 จุดล่าสุดเกิน AVG + 2SD (หรือต่ำกว่า AVG − 2SD) ของจุดก่อนหน้าทั้งหมด (SD ของตัวอย่าง n−1 ต้อง > 0) · ต้องมี ≥ 9 จุด
+  // ตัวเลขตรงทุกหลักทั้งสองฝั่ง: ค่าต่อครั้งปัดเป็นหน่วยล้านส่วน (×1,000,000 ปัดครึ่งขึ้น) ค่าเฉลี่ยรายวันปัดแบบเดียวกันเป็นจำนวนเต็ม (BigInt)
+  //   แล้วเทียบด้วยจำนวนเต็มล้วน (ไม่หาร ไม่ถอดราก) — ฐานข้อมูลใช้ numeric ซึ่งตรงทุกหลักเหมือนกัน ผลจึงไม่ต่างกันที่ค่าบนเส้นพอดี
+  const TREND_METRICS = Object.freeze(["ml", "mh", "ts2_s", "t90_s"]);
+  const TREND_RULES = Object.freeze(["shift", "trend", "edge"]);
+  const TREND_REF_DAYS = 6;
+  const TREND_RUN = Object.freeze({ shift: 7, trend: 5, edge: 3 });
+  const TREND_MIN_DAYS = TREND_REF_DAYS + TREND_RUN.edge; // ค่าที่มีจุดถึงเท่านี้ = ตรวจได้อย่างน้อยหนึ่งกติกา ("ข้อมูลพอ")
+  const TREND_QUIET_MS = 12 * 3600 * 1000; // กุญแจที่หายไปไม่ถึง 12 ชม. แล้วกลับมา = เปิดแถวเดิมเงียบ ๆ (LAB อัปโหลดวันเดียวกันหลายไฟล์)
+  const TREND_METRIC_LABELS = Object.freeze({ ml: "ML", mh: "MH", ts2_s: "ts2", t90_s: "t90" });
+
+  // ค่าของหนึ่งครั้งสำหรับสัญญาณแนวโน้ม (null = ไม่นับ) · partKey = F1/F2
+  function trendValue(test, metric, partKey) {
+    if (metric === "t90_s" && partKey === "F2" && noSwell(test)) return null;
+    const value = test?.[metric];
+    return value === null || value === undefined || value === "" || !Number.isFinite(Number(value)) ? null : Number(value);
+  }
+  // ค่า (ไม่ติดลบ) → จำนวนเต็มหน่วยล้านส่วน (round ของ numeric ใน SQL = ครึ่งปัดออกจากศูนย์ ซึ่งเท่ากับปัดครึ่งขึ้นเมื่อไม่ติดลบ)
+  const trendMicro = (value) => BigInt(Math.round(value * 1e6));
+
+  // ผลทดสอบ (normalizeTests) → [{ key, set_minutes, temperature_c, metric, points: [{ date, k }] }] จุดเรียงตามวัน · k = ค่าเฉลี่ยของวันเป็นหน่วยล้านส่วน (BigInt)
+  // ค่าเฉลี่ยของวัน = floor((2·ผลรวม + n) / 2n) = ผลรวม/n ปัดครึ่งขึ้น (div ของ numeric ใน SQL) · กลุ่มเรียงตาม เวลาทดสอบ อุณหภูมิ ค่า
+  function trendDays(tests, partKey) {
+    const groups = new Map();
+    for (const test of Array.isArray(tests) ? tests : []) {
+      for (const metric of TREND_METRICS) {
+        const value = trendValue(test, metric, partKey);
+        if (value === null || value < 0 || !/^\d{4}-\d{2}-\d{2}$/.test(String(test.test_date ?? ""))) continue;
+        const key = `${conditionKey(test)}|${metric}`;
+        if (!groups.has(key)) groups.set(key, { key, set_minutes: test.set_minutes ?? null, temperature_c: test.temperature_c ?? null, metric, days: new Map() });
+        const days = groups.get(key).days;
+        const day = days.get(test.test_date) ?? { sum: 0n, n: 0n };
+        day.sum += trendMicro(value);
+        day.n += 1n;
+        days.set(test.test_date, day);
+      }
+    }
+    return [...groups.values()]
+      .sort((a, b) => (a.set_minutes ?? 0) - (b.set_minutes ?? 0) || (a.temperature_c ?? 0) - (b.temperature_c ?? 0) || TREND_METRICS.indexOf(a.metric) - TREND_METRICS.indexOf(b.metric))
+      .map(({ days, ...group }) => ({
+        ...group,
+        points: [...days].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([date, day]) => ({ date, k: (2n * day.sum + day.n) / (2n * day.n) })),
+      }));
+  }
+
+  // ค่าอ้างอิงสำหรับแสดง (ไม่ใช้ตัดสิน): ค่าเฉลี่ยและ SD ของจุดอ้างอิงในหน่วยของค่า ปัดทศนิยม 6 ตำแหน่ง (SD = null เมื่อมีจุดเดียว)
+  function trendReference(ks) {
+    const r = BigInt(ks.length);
+    const sum = ks.reduce((total, k) => total + k, 0n);
+    const squares = ks.reduce((total, k) => total + k * k, 0n);
+    const mean = Math.round(Number(sum) / ks.length) / 1e6;
+    const spread = ks.length > 1 ? Math.round(Math.sqrt(Math.max(0, Number(r * squares - sum * sum)) / (ks.length * (ks.length - 1)))) / 1e6 : null;
+    return { mean, sd: spread, days: ks.length };
+  }
+
+  // จุดของหนึ่งกลุ่ม (เรียงตามวัน) → สัญญาณ ณ จุดล่าสุด [{ rule, direction: up|down, first_date, last_date, points, ref_mean, ref_sd, ref_days }] ลำดับ shift trend edge
+  // first_date = วันของจุดแรกของช่วง (จุดแรกของ 7 / 5 / 3) · points = จำนวนจุดของช่วง
+  function trendSignals(points) {
+    const ks = (Array.isArray(points) ? points : []).map((point) => point.k);
+    const dates = (Array.isArray(points) ? points : []).map((point) => point.date);
+    const n = ks.length;
+    const out = [];
+    const signal = (rule, direction, run, refCount) => {
+      const ref = trendReference(ks.slice(0, refCount));
+      out.push({ rule, direction, first_date: dates[n - run], last_date: dates[n - 1], points: run, ref_mean: ref.mean, ref_sd: ref.sd, ref_days: ref.days });
+    };
+    if (n >= TREND_REF_DAYS + TREND_RUN.shift) {
+      const r = n - TREND_RUN.shift;
+      const sum = ks.slice(0, r).reduce((total, k) => total + k, 0n);
+      const run = ks.slice(r);
+      // k > ค่าเฉลี่ย ⟺ k·r > ผลรวม (จำนวนเต็มล้วน) · เท่ากับค่าเฉลี่ย = ไม่ใช่ทั้งสูงและต่ำ
+      if (run.every((k) => k * BigInt(r) > sum)) signal("shift", "up", TREND_RUN.shift, r);
+      else if (run.every((k) => k * BigInt(r) < sum)) signal("shift", "down", TREND_RUN.shift, r);
+    }
+    if (n >= TREND_REF_DAYS + TREND_RUN.trend) {
+      const run = ks.slice(n - TREND_RUN.trend);
+      if (run.every((k, index) => index === 0 || k > run[index - 1])) signal("trend", "up", TREND_RUN.trend, n - TREND_RUN.trend);
+      else if (run.every((k, index) => index === 0 || k < run[index - 1])) signal("trend", "down", TREND_RUN.trend, n - TREND_RUN.trend);
+    }
+    if (n >= TREND_REF_DAYS + TREND_RUN.edge) {
+      const r = BigInt(n - TREND_RUN.edge);
+      const ref = ks.slice(0, n - TREND_RUN.edge);
+      const sum = ref.reduce((total, k) => total + k, 0n);
+      const spread = r * ref.reduce((total, k) => total + k * k, 0n) - sum * sum; // = r(r−1)·SD² · > 0 ⟺ SD > 0
+      if (spread > 0n) {
+        // k − AVG > 2SD ⟺ d > 0 และ d²(r−1) > 4r(rΣk² − (Σk)²) โดย d = r·k − Σk (จำนวนเต็มล้วน)
+        const beyond = (k) => { const d = r * k - sum; return d * d * (r - 1n) > 4n * r * spread ? (d > 0n ? 1 : -1) : 0; };
+        const marks = ks.slice(n - TREND_RUN.edge).map(beyond);
+        if (marks.filter((mark) => mark === 1).length >= 2) signal("edge", "up", TREND_RUN.edge, n - TREND_RUN.edge);
+        else if (marks.filter((mark) => mark === -1).length >= 2) signal("edge", "down", TREND_RUN.edge, n - TREND_RUN.edge);
+      }
+    }
+    return out;
+  }
+
+  // ผลของหนึ่งสูตร (ชุดเดียว) → { days: จำนวนจุดมากที่สุดของกลุ่มใด ๆ, enough: days ≥ TREND_MIN_DAYS, signals: [{ set_minutes, temperature_c, metric, ...สัญญาณ }] }
+  function trendEvaluate(tests, partKey) {
+    const groups = trendDays(tests, partKey);
+    const signals = groups.flatMap((group) => trendSignals(group.points).map((item) => ({ set_minutes: group.set_minutes, temperature_c: group.temperature_c, metric: group.metric, ...item })));
+    const days = groups.reduce((best, group) => Math.max(best, group.points.length), 0);
+    return { days, enough: days >= TREND_MIN_DAYS, signals, groups };
+  }
+
+  // วงจรของแถวสัญญาณ (เหมือน private.lab_mdr_trend_refresh ทุกข้อ) ใช้กับ Supabase จำลองและเทสต์ · rows = แถวของทุกสูตร (ถูกแก้ในที่)
+  // ยังเป็นอยู่ทางเดิม = ขยายช่วง (last_date, points, ค่าอ้างอิง) · กลับทิศ = ปิดแถวเดิม เปิดแถวใหม่ · หายไป = ปิด (active false, resolved_at)
+  // แถวที่ปิดไม่ถึง 12 ชม. ทางเดียวกัน = เปิดแถวเดิมเงียบ ๆ (คงการรับทราบ ไม่แจ้งซ้ำ) · คืน แถวที่เปิดใหม่ (ผู้เรียกแจ้งเตือนเฉพาะแถวเหล่านี้)
+  function trendApply(rows, { formula, part, evaluation, now = Date.now(), nextId }) {
+    const sameKey = (row, signal) => row.formula === formula && row.part === part && Number(row.set_minutes) === Number(signal.set_minutes)
+      && Number(row.temperature_c) === Number(signal.temperature_c) && row.metric === signal.metric && row.rule === signal.rule;
+    const iso = new Date(now).toISOString();
+    const opened = [];
+    const seen = new Set();
+    const dates = new Map(evaluation.groups.map((group) => [`${group.set_minutes}|${group.temperature_c}|${group.metric}`, group.points.map((point) => point.date)]));
+    const countIn = (signal, from) => (dates.get(`${signal.set_minutes}|${signal.temperature_c}|${signal.metric}`) ?? []).filter((date) => date >= from && date <= signal.last_date).length;
+    const refresh = (row, signal, first) => Object.assign(row, {
+      first_date: first, last_date: signal.last_date, points: countIn(signal, first), ref_mean: signal.ref_mean, ref_sd: signal.ref_sd, ref_days: signal.ref_days, updated_at: iso,
+    });
+    for (const signal of evaluation.signals) {
+      const active = rows.find((row) => row.active && sameKey(row, signal));
+      if (active && active.direction === signal.direction) {
+        refresh(active, signal, active.first_date < signal.first_date ? active.first_date : signal.first_date);
+        seen.add(active);
+        continue;
+      }
+      if (active) Object.assign(active, { active: false, resolved_at: iso, updated_at: iso });
+      const quiet = rows.filter((row) => !row.active && sameKey(row, signal) && row.direction === signal.direction && row.resolved_at && now - Date.parse(row.resolved_at) < TREND_QUIET_MS)
+        .sort((a, b) => Date.parse(b.resolved_at) - Date.parse(a.resolved_at) || b.id - a.id)[0];
+      if (quiet) {
+        Object.assign(quiet, { active: true, resolved_at: null });
+        refresh(quiet, signal, quiet.first_date < signal.first_date ? quiet.first_date : signal.first_date);
+        seen.add(quiet);
+        continue;
+      }
+      const row = {
+        id: nextId(), formula, part, set_minutes: signal.set_minutes, temperature_c: signal.temperature_c, metric: signal.metric, rule: signal.rule, direction: signal.direction,
+        first_date: signal.first_date, last_date: signal.last_date, points: signal.points, ref_mean: signal.ref_mean, ref_sd: signal.ref_sd, ref_days: signal.ref_days,
+        active: true, detected_at: iso, resolved_at: null, notified_at: null, acknowledged_by: null, acknowledged_by_name: null, acknowledged_at: null, ack_note: null, updated_at: iso,
+      };
+      rows.push(row);
+      seen.add(row);
+      opened.push(row);
+    }
+    for (const row of rows) {
+      if (row.active && row.formula === formula && row.part === part && !seen.has(row)) Object.assign(row, { active: false, resolved_at: iso, updated_at: iso });
+    }
+    return opened;
+  }
+
+  // ข้อความของหนึ่งสัญญาณ (ตรงกับข้อความแจ้งเตือนที่ private.lab_mdr_trend_message ประกอบ) · alert = { metric, rule, direction, points }
+  function trendAlertText(alert) {
+    const label = TREND_METRIC_LABELS[alert?.metric] ?? String(alert?.metric ?? "");
+    const up = alert?.direction === "up";
+    if (alert?.rule === "shift") return `${label} ${up ? "สูงกว่า" : "ต่ำกว่า"}ค่าอ้างอิง ${alert.points} วันทดสอบติดกัน`;
+    if (alert?.rule === "trend") return `${label} ${up ? "สูงขึ้น" : "ต่ำลง"}ต่อเนื่อง ${alert.points} วันทดสอบ`;
+    return `${label} ${up ? "เกินขอบบน" : "ต่ำกว่าขอบล่าง"} 2 ใน 3 วันทดสอบล่าสุด`;
+  }
+  // ช่วงวันแบบสั้น: 12–28 พ.ย. 2569 · 28 ต.ค.–3 พ.ย. 2569 · 28 ธ.ค. 2568–3 ม.ค. 2569 · วันเดียว = 12 พ.ย. 2569
+  function formatDateRange(from, to) {
+    const a = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(from ?? ""));
+    const b = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(to ?? ""));
+    if (!a || !b) return formatDate(from || to);
+    if (from === to) return formatDate(from);
+    const year = (match) => Number(match[1]) + 543;
+    const month = (match) => THAI_MONTHS[Number(match[2]) - 1];
+    if (a[1] !== b[1]) return `${formatDate(from)}–${formatDate(to)}`;
+    if (a[2] !== b[2]) return `${Number(a[3])} ${month(a)}–${Number(b[3])} ${month(b)} ${year(b)}`;
+    return `${Number(a[3])}–${Number(b[3])} ${month(b)} ${year(b)}`;
+  }
+
   /* ---------- รูปแบบตัวเลข ---------- */
 
   function formatClock(seconds) {
@@ -836,9 +1033,10 @@
 
   const api = {
     MAX_FILE_BYTES, MAX_POINTS, UPLOAD_BATCH, CURVE_BATCH, CURVE_BATCH_POINTS, CURVE_OUTCOMES, CURVE_SLACK_S, NO_SWELL_RISE, NO_SWELL_END_S, MIN_BAND_TESTS, PARTS, METRICS, SKIP, findPart,
-    parseClock, splitName, cureFromCurve, parseIni, testKey, classifyFiles, groupSkipped, chunk, SHORT_FORMULA_CHARS, shortFormulaWarnings,
+    parseClock, splitName, cureFromCurve, parseIni, testKey, classifyFiles, groupSkipped, chunk, chunkGroups, SHORT_FORMULA_CHARS, shortFormulaWarnings,
     looksLikeCurveFile, parseCurveFile, curveDate, curvePayload, chunkCurves, newCurveTally, tallyCurveOutcomes,
     mean, sampleSd, normalBand, metricValue, summarize, groupByDate, hasMetric, normalizeTests, noSwell, applyDisplayRules,
+    TREND_METRICS, TREND_RULES, TREND_REF_DAYS, TREND_RUN, TREND_MIN_DAYS, TREND_QUIET_MS, TREND_METRIC_LABELS, trendValue, trendDays, trendSignals, trendEvaluate, trendApply, trendAlertText, formatDateRange,
     conditionKey, conditionsOf, formatCondition,
     formatClock, formatTorque, formatMetric, formatSd, formatStartTorque, formatDate, readRoute, routeUrl,
     REPORT_MAX_BYTES, REPORT_MAX_ROWS, LOT_BATCH, LOT_OLD_DAYS, LOT_OUTCOMES, fileKind, parseReportFileName, reportColumns, reportDate, reportTime, parseReportRows, readReportFile, classifyReportFiles,

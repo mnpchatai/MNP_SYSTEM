@@ -29,6 +29,9 @@ export function pushUrlFor(row: PushRow): string {
   // แจ้งเตือนแผนผลิตของฝ่ายขาย (ใบเลยกำหนด / กลับมาทัน) เปิดหน้าใบของฝ่ายขาย · สรุปเช้าเปิดรายการใบของฝ่ายขาย
   if (action.startsWith("/sa/order/") && action.length > "/sa/order/".length) return `#/sa?order=${encodeURIComponent(action.slice("/sa/order/".length))}`;
   if (action === "/sa/orders") return "#/sa?tab=orders";
+  // สัญญาณแนวโน้มของรายงานทดสอบ MDR (MNP LAB) เปิดหน้าสูตรนั้น (/lab/mdr/<F1|F2>/<สูตร>)
+  const labMdr = /^\/lab\/mdr\/(F[12])\/([A-Za-z0-9][A-Za-z0-9._-]{0,38})$/.exec(action);
+  if (labMdr) return `#/lab?module=mdr&part=${labMdr[1]}&formula=${encodeURIComponent(labMdr[2])}`;
   if (action === "/") {
     // สรุปงานค้าง (reminder) ที่มีงานเดียวพาไปที่งานนั้นเลย (สำเนาถึงหัวหน้า kind=escalation ไปหน้าหลักเสมอ เพราะอาจไม่มีสิทธิ์เปิดเอกสาร)
     const items = Array.isArray(row.digest) ? row.digest : [];
