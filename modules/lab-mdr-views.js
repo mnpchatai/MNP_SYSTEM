@@ -99,22 +99,138 @@
   // เรียงรายการตามคอลัมน์ "นอกช่วง": มากก่อน · 0 · ยังคำนวณอยู่ · "–" ท้ายสุด · เท่ากัน = ลำดับเดิมของรายการ (ฐานข้อมูลเรียงมาแล้ว)
   // formulas = [ชื่อสูตร] ตามลำดับเดิม · results = Map สูตร → result ของ outOfRangeCell → [ชื่อสูตร] ลำดับใหม่
   const oorRank = (result) => (!result ? -1 : result.failed || result.none ? -2 : Number(result.count) || 0);
-  function sortByOutOfRange(formulas, results) {
-    return formulas.map((formula, index) => ({ formula, index, rank: oorRank(results.get(formula)) }))
-      .sort((a, b) => b.rank - a.rank || a.index - b.index)
-      .map((item) => item.formula);
-  }
-  // แถวเหตุผลใต้แถวของสูตรที่แตะ "–" (5 คอลัมน์ของรายการ) · ข้อความเป็นข้อความล้วน
-  const outOfRangeWhyRow = (formula, reason) => `<tr class="lab-mdr-oor-whyrow"><td colspan="5" id="mdr-oor-why" role="status">${esc(formula)}: ${esc(reason)}</td></tr>`;
+  const sortByRank = (formulas, results, rank) => formulas.map((formula, index) => ({ formula, index, rank: rank(results.get(formula)) }))
+    .sort((a, b) => b.rank - a.rank || a.index - b.index)
+    .map((item) => item.formula);
+  const sortByOutOfRange = (formulas, results) => sortByRank(formulas, results, oorRank);
+  // แถวเหตุผลใต้แถวของสูตรที่แตะ "–" (span = จำนวนคอลัมน์ของรายการ: 5 หรือ 6 เมื่อมีคอลัมน์ "แนวโน้ม") · ข้อความเป็นข้อความล้วน
+  const outOfRangeWhyRow = (formula, reason, span = 5) => `<tr class="lab-mdr-oor-whyrow"><td colspan="${Number(span) || 5}" id="mdr-oor-why" role="status">${esc(formula)}: ${esc(reason)}</td></tr>`;
   // หัวคอลัมน์ "นอกช่วง" เป็นปุ่มเรียง (กดอีกครั้ง = กลับลำดับเดิม) · sorted = กำลังเรียงตามคอลัมน์นี้ (aria-sort บน th) · การกระทำของปุ่มบอกโปรแกรมอ่านหน้าจอด้วย sr-only
   const sortAction = (sorted) => (sorted ? "กลับลำดับเดิม" : "เรียงจากมากไปน้อย");
   function outOfRangeHead(sorted) {
     return `<th scope="col" class="num lab-mdr-oor-head"${sorted ? ` aria-sort="descending"` : ""}><button type="button" class="lab-mdr-sort" id="mdr-oor-sort" title="${esc(`${oorTitle()} · กดเพื่อ${sortAction(sorted)}`)}">นอกช่วง (${TREND_DEFAULT_DAYS} วัน)<span class="lab-mdr-sort-mark" aria-hidden="true">${sorted ? "↓" : "↕"}</span><span class="sr-only lab-mdr-sort-sr"> กดเพื่อ${sortAction(sorted)}</span></button></th>`;
   }
 
+  /* ---------- สัญญาณแนวโน้ม (SPC run rules) ---------- */
+  // คอลัมน์ "แนวโน้ม" ของรายการสูตร และแถบสัญญาณของหน้าสูตร จาก app_lab_mdr_trend (20270211010000) · กติกา = model.trendSignals = private.lab_mdr_trend_signals
+  // result: undefined = กำลังอ่าน · { alerts, count, unacked } = มีสัญญาณ · { ok, days } = ปกติ · { few, days, min } = ข้อมูลยังไม่พอ · { failed } = อ่านไม่สำเร็จ
+  const TREND_TITLE = `สัญญาณแนวโน้มของค่าเฉลี่ยรายวัน (ML, MH, ts2, t90) ในแต่ละเงื่อนไขการทดสอบ: สูงหรือต่ำกว่าค่าอ้างอิง ${model.TREND_RUN.shift} วันทดสอบติดกัน · สูงขึ้นหรือต่ำลงต่อเนื่อง ${model.TREND_RUN.trend} วันทดสอบ · หรือ 2 ใน 3 วันทดสอบล่าสุดเกิน AVG ± 2SD ของวันก่อนหน้า (ต้องมีอย่างน้อย ${model.TREND_MIN_DAYS} วันทดสอบ)`;
+  const TREND_FAILED_TITLE = "อ่านสัญญาณแนวโน้มไม่สำเร็จ";
+  const trendFewReason = (days, min = model.TREND_MIN_DAYS) => `ข้อมูลยังไม่พอ: มี ${Number(days) || 0} วันทดสอบ ต้องมีอย่างน้อย ${min}`;
+  const trendReason = (result) => (result?.few ? trendFewReason(result.days, result.min) : result?.failed ? TREND_FAILED_TITLE : "");
+  const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+  const finiteOrNull = (value) => (value === null || value === undefined || value === "" || !Number.isFinite(Number(value)) ? null : Number(value));
+  // แถวสัญญาณหนึ่งแถวของคำตอบ → รูปแบบที่หน้าเว็บใช้ (แถวที่รูปแบบผิด = null ข้ามไป)
+  function readAlert(row) {
+    const id = Number(row?.id);
+    if (!Number.isSafeInteger(id) || typeof row.formula !== "string" || !row.formula || !model.TREND_METRICS.includes(row.metric) || !model.TREND_RULES.includes(row.rule)
+      || !["up", "down"].includes(row.direction) || !ISO_DATE.test(String(row.first_date ?? "")) || !ISO_DATE.test(String(row.last_date ?? ""))) return null;
+    return {
+      id, formula: row.formula, set_minutes: finiteOrNull(row.set_minutes), temperature_c: finiteOrNull(row.temperature_c), metric: row.metric, rule: row.rule, direction: row.direction,
+      first_date: row.first_date, last_date: row.last_date, points: Number.isInteger(row.points) ? row.points : model.TREND_RUN[row.rule],
+      ref_mean: finiteOrNull(row.ref_mean), ref_sd: finiteOrNull(row.ref_sd), ref_days: Number.isInteger(row.ref_days) ? row.ref_days : null,
+      acknowledged: row.acknowledged === true, acknowledged_at: typeof row.acknowledged_at === "string" ? row.acknowledged_at : null,
+      acknowledged_by_name: typeof row.acknowledged_by_name === "string" ? row.acknowledged_by_name : "", ack_note: typeof row.ack_note === "string" ? row.ack_note : "",
+    };
+  }
+  // คำตอบของ app_lab_mdr_trend → { minDays, days: Map สูตร → จำนวนวันทดสอบ, alerts } · รูปแบบอื่น = null (อ่านไม่สำเร็จ)
+  function trendFromSummary(data) {
+    if (!data || typeof data !== "object" || !Array.isArray(data.formulas) || !Array.isArray(data.alerts)) return null;
+    const minDays = Number.isInteger(data.min_days) && data.min_days > 0 ? data.min_days : model.TREND_MIN_DAYS;
+    const days = new Map();
+    for (const row of data.formulas) if (typeof row?.formula === "string" && row.formula && Number.isInteger(row.days) && row.days >= 0) days.set(row.formula, row.days);
+    return { minDays, days, alerts: data.alerts.map(readAlert).filter(Boolean) };
+  }
+  // ผลของหนึ่งสูตร (trendFromSummary) สำหรับช่องในรายการและแถบของหน้าสูตร
+  function trendResult(summary, formula) {
+    if (!summary) return { failed: true };
+    const alerts = summary.alerts.filter((alert) => alert.formula === formula);
+    if (alerts.length) return { alerts, count: alerts.length, unacked: alerts.filter((alert) => !alert.acknowledged).length };
+    const days = summary.days.get(formula) ?? 0;
+    return days >= summary.minDays ? { ok: true, days } : { few: true, days, min: summary.minDays };
+  }
+  const alertWhen = (alert) => model.formatDateRange(alert.first_date, alert.last_date);
+  const WARN_ICON = `<svg class="lab-mdr-trend-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 15 14H1z"/><path class="lab-mdr-trend-icon-mark" d="M8 6v4M8 11.6v.4"/></svg>`;
+  // ช่อง "แนวโน้ม": จำนวนสัญญาณ (ยังไม่รับทราบ = สีเข้ม · รับทราบแล้วทั้งหมด = สีอ่อน) · ปกติ · "–" เป็นปุ่มเหตุผลแบบเดียวกับคอลัมน์ "นอกช่วง"
+  // ข้อความของสัญญาณอยู่ใน title (เมาส์) และหน้าสูตร (แตะชื่อสูตร) ไม่ซ้ำในรายการ
+  function trendCell(result) {
+    if (!result) return `<span class="lab-mdr-trend-wait" title="กำลังอ่าน">…</span>`;
+    if (result.failed || result.few) {
+      const reason = trendReason(result);
+      return `<button type="button" class="lab-mdr-oor-na" data-trend-why="${result.failed ? "failed" : "few"}" aria-expanded="false" title="${esc(reason)}">–<span class="sr-only"> ${esc(reason)}</span></button>`;
+    }
+    if (result.ok) return `<span class="lab-mdr-trend-ok">ปกติ</span>`;
+    const lines = result.alerts.map((alert) => `${model.trendAlertText(alert)} · ${alertWhen(alert)}${alert.acknowledged ? " (รับทราบแล้ว)" : ""}`);
+    const said = result.unacked ? `สัญญาณ ยังไม่รับทราบ ${result.unacked}` : "สัญญาณ รับทราบแล้วทั้งหมด";
+    return `<span class="lab-mdr-trend-badge ${result.unacked ? "is-new" : "is-acked"}" title="${esc(lines.join("\n"))}">${WARN_ICON}${esc(result.count)}<span class="sr-only"> ${esc(said)}</span></span>`;
+  }
+  // เรียงตาม "แนวโน้ม": ยังไม่รับทราบมากก่อน · จำนวนสัญญาณ · ปกติ · กำลังอ่าน · "–" ท้ายสุด · เท่ากัน = ลำดับเดิม
+  const trendRank = (result) => (!result ? -1 : result.failed || result.few ? -2 : result.ok ? 0 : 1 + result.unacked * 1000 + result.count);
+  const sortByTrend = (formulas, results) => sortByRank(formulas, results, trendRank);
+  function trendHead(sorted) {
+    return `<th scope="col" class="num lab-mdr-trend-col"${sorted ? ` aria-sort="descending"` : ""}><button type="button" class="lab-mdr-sort" id="mdr-trend-sort" title="${esc(`${TREND_TITLE} · กดเพื่อ${sortAction(sorted)}`)}">แนวโน้ม<span class="lab-mdr-sort-mark" aria-hidden="true">${sorted ? "↓" : "↕"}</span><span class="sr-only lab-mdr-sort-sr"> กดเพื่อ${sortAction(sorted)}</span></button></th>`;
+  }
+
+  // แถบสัญญาณของหน้าสูตร (เหนือกราฟ) · result = trendResult ของสูตรนี้ · ปกติ / อ่านไม่สำเร็จ = ไม่มีแถบ · ข้อมูลยังไม่พอ = บรรทัดเดียว
+  // แตะสัญญาณ = กราฟแนวโน้มแสดงค่านั้นและเน้นช่วงที่เตือน (focused = id ที่เน้นอยู่) · ผู้เขียนของ LAB (canAck) กด "รับทราบ" แล้วพิมพ์สาเหตุในแถบเอง (ackOpen = id ที่เปิดช่องอยู่ ไม่มี popup)
+  // conditions = จำนวนเงื่อนไขการทดสอบของสูตร: มากกว่าหนึ่ง = บอกเงื่อนไขของสัญญาณ (เงื่อนไขเดียวบอกในตารางแล้ว)
+  const ACK_MIN = 3;
+  const ACK_MAX = 500;
+  // notice = ข้อความสถานะใต้แถบ (เช่น สัญญาณหายไประหว่างพิมพ์สาเหตุ) แสดงแม้ไม่มีแถบแล้ว
+  function trendStrip(result, { canAck = false, conditions = 1, focused = null, ackOpen = null, notice = "" } = {}) {
+    const noticeHtml = notice ? `<p class="lab-mdr-alerts-notice" role="status">${esc(notice)}</p>` : "";
+    if (!result || result.failed || result.ok) return noticeHtml;
+    if (result.few) return `<p class="lab-mdr-alerts-few" title="${esc(TREND_TITLE)}">แนวโน้ม: ${esc(trendFewReason(result.days, result.min))}</p>${noticeHtml}`;
+    const items = result.alerts.map((alert) => {
+      const where = conditions > 1 ? ` · ${model.formatCondition(alert)}` : "";
+      const main = `<button type="button" class="lab-mdr-alert-main" data-trend-alert="${esc(alert.id)}" aria-pressed="${focused === alert.id}" title="แตะเพื่อดูช่วงนี้ในกราฟแนวโน้ม (แตะซ้ำ = เลิกเน้น)"><span class="lab-mdr-alert-text">${esc(model.trendAlertText(alert))}</span><span class="lab-mdr-alert-when">${esc(alertWhen(alert) + where)}</span></button>`;
+      let side;
+      if (alert.acknowledged) {
+        const at = alert.acknowledged_at ? new Date(alert.acknowledged_at) : null;
+        const title = at && !Number.isNaN(at.getTime()) ? ` title="${esc(`รับทราบเมื่อ ${at.toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" })}`)}"` : "";
+        side = `<p class="lab-mdr-alert-ack"${title}>รับทราบแล้ว โดย ${esc(alert.acknowledged_by_name || "–")} · ${esc(alert.ack_note)}</p>`;
+      } else if (!canAck) {
+        side = `<span class="lab-mdr-alert-state">ยังไม่รับทราบ</span>`;
+      } else if (ackOpen === alert.id) {
+        side = `<form class="lab-mdr-ack" data-ack-form="${esc(alert.id)}" novalidate>
+          <label class="lab-mdr-ack-label" for="mdr-ack-note">สาเหตุ (จำเป็น)</label>
+          <input class="input" id="mdr-ack-note" name="note" maxlength="${ACK_MAX}" autocomplete="off" enterkeyhint="done" aria-describedby="mdr-ack-msg" title="พิมพ์สาเหตุ ${ACK_MIN}–${ACK_MAX} ตัวอักษร เช่น เปลี่ยนล็อตสารตัวเร่ง" />
+          <span class="lab-mdr-ack-actions"><button type="submit" class="btn">บันทึก</button><button type="button" class="btn secondary" data-ack-cancel>ยกเลิก</button></span>
+          <p class="lab-mdr-ack-msg" id="mdr-ack-msg" role="alert" hidden></p>
+        </form>`;
+      } else {
+        side = `<button type="button" class="btn secondary lab-mdr-ack-btn" data-trend-ack="${esc(alert.id)}" aria-expanded="false">รับทราบ</button>`;
+      }
+      return `<li class="lab-mdr-alert ${alert.acknowledged ? "is-acked" : "is-new"}" data-alert="${esc(alert.id)}">${main}${side}</li>`;
+    }).join("");
+    return `<section class="card lab-mdr-alerts" aria-labelledby="mdr-alerts-title">
+      <h2 class="lab-mdr-alerts-title" id="mdr-alerts-title" title="${esc(TREND_TITLE)}">${WARN_ICON}สัญญาณแนวโน้ม</h2>
+      <ul class="lab-mdr-alert-list">${items}</ul>
+    </section>${noticeHtml}`;
+  }
+  // สาเหตุของการรับทราบ: ตัดช่องว่างหน้าหลัง แล้วต้องยาว 3–500 ตัวอักษร (นับแบบเดียวกับ char_length ของฐานข้อมูล)
+  function ackNote(value) {
+    const note = String(value ?? "").trim();
+    const length = [...note].length;
+    if (length < ACK_MIN) return { ok: false, message: `พิมพ์สาเหตุอย่างน้อย ${ACK_MIN} ตัวอักษร` };
+    if (length > ACK_MAX) return { ok: false, message: `สาเหตุยาวได้ไม่เกิน ${ACK_MAX} ตัวอักษร` };
+    return { ok: true, note };
+  }
+  // ข้อผิดพลาดของ app_lab_mdr_trend_ack → ข้อความสำหรับผู้ใช้ · refresh = อ่านสัญญาณใหม่ (สถานะเปลี่ยนไปแล้ว) · null = ใช้ friendlyError ของ app.js
+  function ackError(error) {
+    const text = String(error?.message ?? "");
+    if (/LAB_MDR_TREND_INVALID_NOTE/.test(text)) return { message: `สาเหตุต้องยาว ${ACK_MIN}–${ACK_MAX} ตัวอักษร`, refresh: false };
+    if (/LAB_MDR_TREND_ALREADY_ACKNOWLEDGED/.test(text)) return { message: "มีผู้รับทราบสัญญาณนี้แล้ว", refresh: true };
+    if (/LAB_MDR_TREND_NOT_ACTIVE|LAB_MDR_TREND_NOT_FOUND/.test(text)) return { message: "สัญญาณนี้หายไปแล้ว (ผลใหม่ไม่เข้ากติกาแล้ว)", refresh: true };
+    if (/SANDBOX_MODULE_UNSUPPORTED/.test(text)) return { message: "โหมดทดสอบรับทราบสัญญาณไม่ได้", refresh: false };
+    if (/NOT_AUTHORIZED/.test(text)) return { message: "บัญชีนี้ดูได้อย่างเดียว รับทราบสัญญาณไม่ได้", refresh: false };
+    return null;
+  }
+
   // outOfRange = Map สูตร → result ที่รู้แล้ว (ที่เหลือแสดงว่ากำลังคำนวณ)
   // sorted = เรียงตามคอลัมน์ "นอกช่วง" (sortByOutOfRange ด้วยผลที่รู้แล้ว) · data-formula ให้หน้าเว็บเรียงแถวใหม่เมื่อผลมาทีหลัง
-  function overview(partKey, formulas, { canUpload = true, outOfRange = new Map(), sorted = false } = {}) {
+  // trend = Map สูตร → result ของ trendCell (null = ไม่มีคอลัมน์ "แนวโน้ม": ฐานข้อมูลยังไม่มี app_lab_mdr_trend) · trendSorted = เรียงตามคอลัมน์นั้น (เรียงได้ทีละคอลัมน์)
+  function overview(partKey, formulas, { canUpload = true, outOfRange = new Map(), sorted = false, trend = null, trendSorted = false } = {}) {
     const part = model.findPart(partKey);
     if (!formulas.length) {
       const hint = canUpload ? { hint: "กด “อัปโหลดไฟล์ MDR” แล้วเลือกไฟล์หรือโฟลเดอร์ของวันจากเครื่อง MDR" } : {};
@@ -123,18 +239,22 @@
     const resultOf = (item) => outOfRangeKnown(item) ?? outOfRange.get(item.formula);
     const known = new Map(formulas.map((item) => [item.formula, resultOf(item)]));
     const byName = new Map(formulas.map((item) => [item.formula, item]));
-    const ordered = sorted ? sortByOutOfRange(formulas.map((item) => item.formula), known).map((name) => byName.get(name)) : formulas;
+    const names = formulas.map((item) => item.formula);
+    const byTrend = Boolean(trend && trendSorted);
+    const ordered = byTrend ? sortByTrend(names, trend).map((name) => byName.get(name))
+      : sorted ? sortByOutOfRange(names, known).map((name) => byName.get(name)) : formulas;
     const rows = ordered.map((item) => `<tr data-formula="${esc(item.formula)}">
         <th scope="row" class="lab-name"><a href="${esc(model.routeUrl({ part: partKey, formula: item.formula }))}">${esc(item.formula)}</a></th>
         <td class="num">${esc(item.tests)}</td>
         <td class="num">${esc(item.days)}</td>
         <td>${esc(model.formatDate(item.last_date))}</td>
-        <td class="num lab-mdr-oor" data-oor="${esc(item.formula)}">${outOfRangeCell(resultOf(item))}</td>
+        <td class="num lab-mdr-oor" data-oor="${esc(item.formula)}">${outOfRangeCell(resultOf(item))}</td>${trend ? `
+        <td class="num lab-mdr-trend-col" data-trend-cell="${esc(item.formula)}">${trendCell(trend.get(item.formula))}</td>` : ""}
       </tr>`).join("");
     return `<div class="lab-head lab-mdr-head">${lotForm()}</div>
     <section class="card flush lab-mdr-formulas">
       <div class="table-wrap"><table class="lab-table lab-mdr-overview"><caption class="sr-only">สูตรที่มีผล${esc(part.label)}</caption>
-        <thead><tr><th scope="col">สูตร (Formula)</th><th scope="col" class="num">จำนวนครั้ง</th><th scope="col" class="num">จำนวนวัน</th><th scope="col">ทดสอบล่าสุด</th>${outOfRangeHead(sorted)}</tr></thead>
+        <thead><tr><th scope="col">สูตร (Formula)</th><th scope="col" class="num">จำนวนครั้ง</th><th scope="col" class="num">จำนวนวัน</th><th scope="col">ทดสอบล่าสุด</th>${outOfRangeHead(sorted && !byTrend)}${trend ? trendHead(byTrend) : ""}</tr></thead>
         <tbody>${rows}</tbody>
       </table></div>
     </section>`;
@@ -183,7 +303,9 @@
     }
     const curveDates = part.hasCurve ? curveRangeDates(days, curveRange(curveZoom, days)) : [];
     const shownDays = rangeDays(days, trendRange(zoom, days));
+    // #mdr-alerts = แถบสัญญาณแนวโน้ม (trendStrip) หน้าเว็บเติมหลังอ่าน app_lab_mdr_trend · ว่าง = ไม่มีแถบ
     return `${formulaHead(route, data.formulas)}
+      <div class="lab-mdr-alerts-slot" id="mdr-alerts"></div>
       ${part.hasCurve ? curveCard(days, curveDates, data, route.part) : ""}${trendCard(route, days, trendCondition(data.tests, condition))}
       <section class="card flush lab-results-card" aria-labelledby="mdr-table-title">
         <div class="card-heading"><div class="lab-table-head"><h2 id="mdr-table-title" title="แสดงวันในช่วงเดียวกับกราฟแนวโน้ม (เลือกช่วงที่แถบของกราฟแนวโน้ม)">ผลทดสอบรายครั้ง<span class="sr-only"> ช่วงวันเดียวกับกราฟแนวโน้ม</span></h2></div></div>
@@ -354,7 +476,7 @@
   // การ์ดนี้เป็นมุมมองข้ามวันของทั้งสองชุด แถบของการ์ดนี้แยกจากแถบของกราฟแรงบิด (คนละการ์ด คนละช่วง)
   // condition = เงื่อนไขที่กราฟแสดง (trendCondition) · สูตรที่มีหลายเงื่อนไขมีช่องเลือกเงื่อนไข (<select> ของเบราว์เซอร์) เงื่อนไขเดียวไม่มีช่อง (บอกในตารางแล้ว)
   function trendCard(route, days, condition = null) {
-    const modes = trendModes(days);
+    const modes = chartModes(days);
     const conditions = model.conditionsOf(days.flatMap((day) => day.tests));
     const picker = conditions.length > 1
       ? `<select class="select lab-month lab-mdr-cond" id="mdr-cond" data-native-select aria-label="เงื่อนไขการทดสอบของกราฟแนวโน้ม (เวลาทดสอบ · อุณหภูมิ)">${conditions.map((item) => `<option value="${esc(item.key)}"${item.key === condition ? " selected" : ""}>${esc(model.formatCondition(item))} (${item.n} ครั้ง)</option>`).join("")}</select>`
@@ -563,6 +685,15 @@
     const present = TREND_MODES.filter((mode) => model.hasMetric(days, mode.key));
     return present.length ? present : TREND_MODES.slice(0, 1);
   };
+  // ปุ่มของกราฟ = TREND_MODES แล้วต่อด้วย ML และ MH (ค่าที่สัญญาณแนวโน้มตรวจ) · ML/MH ไม่มีช่วงปกติและไม่นับในคอลัมน์ "นอกช่วง" หรือ ▲▼ ของตาราง
+  // (trendModes ข้างบนยังเป็นชุดของช่วงปกติ: bandLookup / outOfRangeRuns / app_lab_mdr_out_of_range ใช้ชุดเดียวกัน)
+  const EXTRA_CHART_MODES = Object.freeze([
+    Object.freeze({ key: "ml", label: "ML" }),
+    Object.freeze({ key: "mh", label: "MH" }),
+  ]);
+  const CHART_MODES = Object.freeze([...TREND_MODES, ...EXTRA_CHART_MODES]);
+  const chartModes = (days) => [...trendModes(days), ...EXTRA_CHART_MODES.filter((mode) => model.hasMetric(days, mode.key))];
+  const hasNormalBand = (metricKey) => TREND_MODES.some((mode) => mode.key === metricKey);
 
   /* ---------- ช่วงวันของกราฟแนวโน้ม ---------- */
   // หน่วยของช่วง = วันที่มีผลทดสอบ (ไม่ใช่วันปฏิทิน) เรียงเก่า → ใหม่ · เริ่มที่ 30 วันล่าสุด (สูตรที่ทดสอบบ่อยมีราว 16 วันต่อเดือน) ซูมเข้าได้ถึง 3 วัน
@@ -625,7 +756,9 @@
   // แถบ = AVG ± 2SD ของทุกครั้งของสูตรในเงื่อนไขนั้น ไม่ขึ้นกับช่วงที่วาด (สถิติจากประวัติ ไม่ใช่สเปก) ต้องมีอย่างน้อย model.MIN_BAND_TESTS ครั้ง
   // จุดนอกแถบเป็นสามเหลี่ยมสีแดง · คืน { svg, note, height, hasBand }
   // phone = { height } จาก phoneChartHeight: กราฟสูงตามจอ และแกนตั้งแคบเท่าที่ป้ายต้องใช้ (ป้ายแกน ≥ 11px)
-  function trendSvg(days, metricKey, width, partKey, range = null, condition = null, phone = null) {
+  // highlight = สัญญาณแนวโน้มที่แตะในแถบ (trendStrip) ของค่านี้: พื้นช่วงวันที่เตือน วงรอบ AVG รายวันในช่วงนั้น เส้นค่าอ้างอิง (และเส้นขอบ AVG ± 2SD ของกติกา edge)
+  //   ค่าอ้างอิงมาจากฐานข้อมูล (AVG/SD ของค่าเฉลี่ยรายวันก่อนช่วงที่เตือน) ไม่คำนวณใหม่จากช่วงที่วาด · ML/MH ไม่มีช่วงปกติ (hasNormalBand)
+  function trendSvg(days, metricKey, width, partKey, range = null, condition = null, phone = null, highlight = null) {
     const metric = model.METRICS.find((item) => item.key === metricKey);
     const kept = (test) => !condition || model.conditionKey(test) === condition;
     const withValues = (list) => list.map((day) => ({ date: day.date, points: day.tests.filter(kept).map((test) => ({ test, value: model.metricValue(test, metricKey) })).filter((point) => point.value !== null) }))
@@ -636,18 +769,26 @@
     // เตี้ยกว่ากราฟแรงบิด: ตารางผลรายครั้งใต้กราฟนี้ต้องเลื่อนถึงได้ไม่ไกล
     const height = phone ? Math.round(phone.height) : Math.round(Math.min(280, Math.max(180, width * 0.28)));
     // note = ข้อความใต้กราฟ (ช่วงปกติ หรือเหตุที่ไม่มี) อยู่นอก role="img" ของกราฟ โปรแกรมอ่านหน้าจอจึงอ่านได้
-    if (!all.length) return { svg: "", note: `ไม่มีค่า ${metric.label} ในผล${condition ? "ของเงื่อนไขนี้" : "ของสูตรนี้"}`, height, hasBand: false };
-    if (!series.length) return { svg: "", note: `ไม่มีค่า ${metric.label} ในช่วงวันที่เลือก`, height, hasBand: false };
+    if (!all.length) return { svg: "", note: `ไม่มีค่า ${metric.label} ในผล${condition ? "ของเงื่อนไขนี้" : "ของสูตรนี้"}`, height, hasBand: false, highlighted: false };
+    if (!series.length) return { svg: "", note: `ไม่มีค่า ${metric.label} ในช่วงวันที่เลือก`, height, hasBand: false, highlighted: false };
     const bandValues = all.flatMap((day) => day.points.map((point) => point.value));
     const values = series.flatMap((day) => day.points.map((point) => point.value));
     // ช่วงปกติต้องมีผลพอ (3 ครั้งของวันเดียวให้ช่วงแคบจนดูเหมือนสเปก) และค่าต่างกัน — กติกาเดียวกับคอลัมน์ "นอกช่วง" ของรายการสูตร (model.normalBand)
-    const { enough, hasBand, low, high, isOut } = model.normalBand(bandValues);
+    const { enough, hasBand, low, high, isOut } = hasNormalBand(metricKey) ? model.normalBand(bandValues)
+      : { enough: false, hasBand: false, low: Infinity, high: -Infinity, isOut: () => false };
     const pad = phone ? { left: 50, right: 10, top: 16, bottom: 34 } : { left: 62, right: 16, top: 16, bottom: 34 };
     const gutter = phone ? 6 : 8;
     const plotW = Math.max(120, width - pad.left - pad.right);
     const plotH = height - pad.top - pad.bottom;
-    const min = Math.min(low, ...values);
-    const max = Math.max(high, ...values);
+    // สัญญาณของค่านี้: เส้นค่าอ้างอิง (และขอบของ edge) ต้องอยู่ในแกนด้วย
+    const signal = highlight && highlight.metric === metricKey && (!condition || model.conditionKey(highlight) === condition) ? highlight : null;
+    const refLines = [];
+    if (signal && Number.isFinite(signal.ref_mean)) {
+      refLines.push({ value: signal.ref_mean, kind: "ref" });
+      if (signal.rule === "edge" && Number.isFinite(signal.ref_sd)) refLines.push({ value: signal.ref_mean + (signal.direction === "up" ? 2 : -2) * signal.ref_sd, kind: "limit" });
+    }
+    const min = Math.min(low, ...values, ...refLines.map((line) => line.value));
+    const max = Math.max(high, ...values, ...refLines.map((line) => line.value));
     // เวลา: ขั้นแกนเป็นวินาทีที่อ่านง่าย (15 วิ, 30 วิ, 1 นาที, …) แทนตัวเลขกลม ๆ ของฐานสิบ
     const step = metric.kind === "time"
       ? [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800].find((candidate) => (max - min) / candidate <= 6) ?? 3600
@@ -663,6 +804,21 @@
       parts.push(`<line class="lab-grid" x1="${pad.left}" x2="${pad.left + plotW}" y1="${y(value).toFixed(1)}" y2="${y(value).toFixed(1)}"/><text class="lab-tick" x="${pad.left - gutter}" y="${(y(value) + 4).toFixed(1)}" text-anchor="end">${esc(label(value))}</text>`);
     }
     if (hasBand) parts.push(`<rect class="lab-mdr-band" x="${pad.left}" width="${plotW}" y="${y(high).toFixed(1)}" height="${Math.max(0, y(low) - y(high)).toFixed(1)}"/>`);
+    // ช่วงวันที่เตือน (เฉพาะวันที่อยู่ในช่วงที่วาด) และเส้นค่าอ้างอิง
+    const inRun = (day) => Boolean(signal) && day.date >= signal.first_date && day.date <= signal.last_date;
+    const runIndexes = series.map((day, index) => (inRun(day) ? index : -1)).filter((index) => index >= 0);
+    if (runIndexes.length) {
+      const left = x(runIndexes[0]) - slot / 2;
+      const right = x(runIndexes.at(-1)) + slot / 2;
+      parts.push(`<rect class="lab-mdr-run" x="${left.toFixed(1)}" width="${(right - left).toFixed(1)}" y="${pad.top}" height="${plotH}"><title>${esc(`${model.trendAlertText(signal)} · ${alertWhen(signal)}`)}</title></rect>`);
+    }
+    for (const line of refLines) {
+      if (line.value < yMin || line.value > yMax) continue;
+      const title = line.kind === "ref"
+        ? `ค่าอ้างอิง ${metric.label} ${label(line.value)} (AVG รายวันของ ${signal.ref_days ?? "–"} วันทดสอบก่อนช่วงที่เตือน)`
+        : `ขอบ${signal.direction === "up" ? "บน" : "ล่าง"} ${metric.label} ${label(line.value)} (AVG ${signal.direction === "up" ? "+" : "−"} 2SD ของวันทดสอบก่อนช่วงที่เตือน)`;
+      parts.push(`<line class="lab-mdr-${line.kind}" x1="${pad.left}" x2="${pad.left + plotW}" y1="${y(line.value).toFixed(1)}" y2="${y(line.value).toFixed(1)}"><title>${esc(title)}</title></line>`);
+    }
     // ป้ายวันที่: จอแคบหรือหลายวัน แสดงทุก n วัน นับถอยจากวันล่าสุด (วันล่าสุดมีป้ายเสมอ และไม่มีป้ายสองอันชิดกัน)
     const every = Math.max(1, Math.ceil(series.length / Math.max(1, Math.floor(plotW / 70))));
     series.forEach((day, index) => {
@@ -683,13 +839,17 @@
           : `<circle class="lab-mdr-dot" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4"><title>${esc(tip)}</title></circle>`);
       });
     });
-    avgPoints.forEach((point) => parts.push(`<circle class="lab-mdr-avg-pt" cx="${point.cx.toFixed(1)}" cy="${point.cy.toFixed(1)}" r="5"><title>${esc(`${model.formatDate(point.day.date)} · AVG ${metric.label} ${label(model.mean(point.day.points.map((item) => item.value)))} (${point.day.points.length} ครั้ง)`)}</title></circle>`));
+    avgPoints.forEach((point) => parts.push(`<circle class="lab-mdr-avg-pt${inRun(point.day) ? " is-run" : ""}" cx="${point.cx.toFixed(1)}" cy="${point.cy.toFixed(1)}" r="${inRun(point.day) ? 7 : 5}"><title>${esc(`${model.formatDate(point.day.date)} · AVG ${metric.label} ${label(model.mean(point.day.points.map((item) => item.value)))} (${point.day.points.length} ครั้ง)`)}</title></circle>`));
     const svg = `<svg class="lab-svg lab-mdr-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">${parts.join("")}</svg>`;
     const n = bandValues.length;
-    const note = hasBand ? `ช่วงปกติ ${metric.label} ${label(low)} – ${label(high)} (AVG ± 2SD จาก ${n} ครั้ง)`
-      : enough ? `ยังคำนวณช่วงปกติไม่ได้: ทั้ง ${n} ครั้งได้ ${metric.label} เท่ากัน`
-        : `ยังไม่มีช่วงปกติ: มีผล ${metric.label} ${n} ครั้ง ต้องมีอย่างน้อย ${model.MIN_BAND_TESTS} ครั้ง`;
-    return { svg, note, height, hasBand };
+    const bandNote = !hasNormalBand(metricKey) ? ""
+      : hasBand ? `ช่วงปกติ ${metric.label} ${label(low)} – ${label(high)} (AVG ± 2SD จาก ${n} ครั้ง)`
+        : enough ? `ยังคำนวณช่วงปกติไม่ได้: ทั้ง ${n} ครั้งได้ ${metric.label} เท่ากัน`
+          : `ยังไม่มีช่วงปกติ: มีผล ${metric.label} ${n} ครั้ง ต้องมีอย่างน้อย ${model.MIN_BAND_TESTS} ครั้ง`;
+    // สัญญาณที่เน้นอยู่แต่ช่วงวันที่เลือกไม่มีวันของช่วงนั้น: บอกให้รู้ (หน้าเว็บเลื่อนช่วงให้เองเมื่อแตะสัญญาณ)
+    const runNote = signal && !runIndexes.length ? `ช่วงที่เตือน (${alertWhen(signal)}) อยู่นอกช่วงวันที่เลือก` : "";
+    const note = [bandNote, runNote].filter(Boolean).join(" · ");
+    return { svg, note, height, hasBand, highlighted: runIndexes.length > 0 };
   }
 
   /* ---------- กราฟแรงบิด ---------- */
@@ -916,6 +1076,7 @@
     LINE_COLORS, TREND_MODES, TREND_DEFAULT_DAYS, TREND_MIN_DAYS, trendModes, trendRange, bandLookup, outOfRangeRuns, outOfRangeCell, oorReason, sortByOutOfRange, outOfRangeWhyRow, sortAction, outOfRangeKnown, outOfRangeFromSummary, trendCondition, rangeDays, formatMonth, formatMonthShort, rangeAnnouncement, trendCard, trendSvg, lineColor,
     CURVE_DEFAULT_DAYS, CURVE_MIN_DAYS, KEYS_OPEN_MAX, TIP_ROWS, curveDefaultZoom, curveRange, curveRangeDates, curveZoomFor, toDayZoom, fromDayZoom, curveView, legendHtml, curveWhen, legendLabel, plotLabel, dayTipRows, dayTipHtml, curveNote,
     page, partTabs, lotForm, lotChip, lotCell, lotSummary, overview, formulaBody, resultsTable, uploadResult, uploadProgress, chartSvg, tipHtml, niceStep, PICK_RADIUS, TOUCH_PICK_RADIUS, pickRadius, PHONE_QUERY, plotPadding, phoneChartHeight, STRIP_HINT, stripHtml, stripCursorHtml, curveSample, nearestCurve, pickTipHtml,
+    CHART_MODES, chartModes, hasNormalBand, TREND_TITLE, TREND_FAILED_TITLE, ACK_MIN, ACK_MAX, trendFewReason, trendReason, readAlert, trendFromSummary, trendResult, trendCell, sortByTrend, trendHead, trendStrip, ackNote, ackError,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_LAB_MDR_VIEWS = api;

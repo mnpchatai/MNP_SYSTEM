@@ -3,6 +3,7 @@
 //
 // สิทธิ์จริงอยู่ที่ RPC: app_lab_mdr_feed, app_lab_mdr_curves และ app_lab_mdr_out_of_range ตรวจ private.can_access_lab ทุกครั้ง · app_lab_mdr_upload ตรวจ
 // private.can_write_lab (admin และบัญชี lab-only อัปโหลดได้ · ID ในรายชื่อ private.lab_access_employee_nos ดูได้อย่างเดียว)
+// สัญญาณแนวโน้ม (20270211010000): app_lab_mdr_trend อ่าน (can_access_lab · หัวหน้าแผนก RB ดูได้อย่างเดียว) · app_lab_mdr_trend_ack รับทราบ (can_write_lab)
 // ไฟล์กราฟของ F2 (`<ชื่อ>$<ID>.ini` ไม่มีหัวไฟล์) เลือกพร้อมไฟล์ผลได้ในครั้งเดียว: ส่งไฟล์ผลก่อน แล้วแนบกราฟกับผลที่มีอยู่ด้วย app_lab_mdr_attach_curves
 // (20270119010000 · ถ้าฐานข้อมูลยังไม่มีฟังก์ชันนี้ ไฟล์ผลยังบันทึกตามปกติและสรุปบอกว่ายังบันทึกกราฟไม่ได้)
 // ไฟล์รายงานทดสอบของผู้ทดสอบ (xlsx แม้นามสกุล .xls) เลือกพร้อมไฟล์อื่นได้ในครั้งเดียว: ดูไบต์แรกของไฟล์ที่ไม่ใช่ .ini แล้วอ่านด้วย bom-xlsx.js (window.MNP_BOM_XLSX)
@@ -23,7 +24,7 @@
   let version = 0;
   let current = null; // หน้าสูตร/รายการที่วาดอยู่: { route, data, observer, hidden:Set, mine, denied }
   let lastRoute = null;
-  // route ล่าสุดที่ขอ (lastRoute: ใช้วาดใหม่หลังอัปโหลด แม้การอ่านครั้งก่อนล้มเหลว) · trendMode = ค่าที่ผู้ใช้เลือกให้กราฟแนวโน้มแสดง (views.TREND_MODES)
+  // route ล่าสุดที่ขอ (lastRoute: ใช้วาดใหม่หลังอัปโหลด แม้การอ่านครั้งก่อนล้มเหลว) · trendMode = ค่าที่ผู้ใช้เลือกให้กราฟแนวโน้มแสดง (views.CHART_MODES)
   let trendMode = "delta";
   // ช่วงวันของกราฟแนวโน้มและตาราง (views.trendRange) และของกราฟแรงบิด (views.curveRange) คงไว้เมื่อวาดสูตรเดิมใหม่ (หลังอัปโหลด)
   // เปลี่ยนสูตร/ชุดทดสอบ หรือเปิดหน้าใหม่ = เริ่มที่ล่าสุดใหม่ (กราฟแรงบิด: วันของ ?date= ถ้ามี)
@@ -113,6 +114,8 @@
       zoomOwner = owner;
       trendZoom = { kind: "latest" };
       trendCondition = null;
+      trendFocus = null;
+      ackOpen = null;
       // ล็อตที่ไม่ระบุวัน = กราฟแรงบิดของวันทดสอบล่าสุดของล็อตนั้น (ไม่ใช่ค่าเริ่มต้นของชุด)
       curveZoom = route.date ? views.curveZoomFor(model.groupByDate(data.tests), route.date) : route.lot ? { kind: "latest" } : views.curveDefaultZoom(route.part);
     }
@@ -120,12 +123,20 @@
     // ผลที่รู้แล้วของคอลัมน์ "นอกช่วง" (สำหรับเรียงแถว): จาก cache และสูตรที่ผลน้อยเกินจะมีช่วงปกติ · loadOutOfRange เติมที่เหลือ
     for (const item of data.formulas) { const none = views.outOfRangeKnown(item); if (none) known.set(item.formula, none); }
     current.oor = known;
-    body.innerHTML = route.formula ? views.formulaBody(route, data, trendZoom, curveZoom, trendCondition) : views.overview(route.part, data.formulas, { canUpload: state.employee?.labWrite !== false, outOfRange: known, sorted: oorSorted });
+    // คอลัมน์ "แนวโน้ม": Map ว่าง = ทุกช่องรออ่าน (loadTrendList) · null = ฐานข้อมูลยังไม่มี app_lab_mdr_trend ไม่มีคอลัมน์
+    current.trend = trendMissing ? null : new Map();
+    current.trendResult = null;
+    body.innerHTML = route.formula ? views.formulaBody(route, data, trendZoom, curveZoom, trendCondition)
+      : views.overview(route.part, data.formulas, { canUpload: state.employee?.labWrite !== false, outOfRange: known, sorted: oorSorted, trend: current.trend, trendSorted });
     bindLotForm();
-    if (route.formula) bindFormula();
-    else {
+    if (route.formula) {
+      // ถามสัญญาณก่อนผูกกราฟ (คำขอออกพร้อมกับกราฟแรงบิด) · คำตอบมาหลัง bindFormula เสมอ จึงวาดแถบและเน้นกราฟได้
+      void loadTrendFormula(route, mine, ticket);
+      bindFormula();
+    } else {
       bindOverview();
       void loadOutOfRange(route, data.formulas, mine, ticket);
+      void loadTrendList(route, data.formulas, mine, ticket);
     }
   }
 
@@ -137,7 +148,7 @@
     if (!tbody || !current || current.route.formula) return;
     const rows = new Map([...tbody.querySelectorAll("tr[data-formula]")].map((row) => [row.dataset.formula, row]));
     const names = current.data.formulas.map((item) => item.formula);
-    const order = oorSorted ? views.sortByOutOfRange(names, current.oor) : names;
+    const order = trendSorted && current.trend ? views.sortByTrend(names, current.trend) : oorSorted ? views.sortByOutOfRange(names, current.oor) : names;
     // แถวเหตุผลที่เปิดอยู่ปิดก่อนเรียง (ไม่ค้างใต้แถวอื่น) · ย้ายเฉพาะเมื่อลำดับเปลี่ยน และคืนโฟกัส (appendChild ของโหนดที่โฟกัสอยู่ทำให้โฟกัสหลุด)
     const now = [...tbody.querySelectorAll("tr[data-formula]")].map((row) => row.dataset.formula);
     if (now.join("\n") === order.join("\n")) return;
@@ -148,34 +159,45 @@
   }
   function closeOorWhy(scope) {
     scope.querySelectorAll(".lab-mdr-oor-whyrow").forEach((row) => row.remove());
-    scope.querySelectorAll("[data-oor-why]").forEach((button) => button.setAttribute("aria-expanded", "false"));
+    scope.querySelectorAll("[data-oor-why], [data-trend-why]").forEach((button) => button.setAttribute("aria-expanded", "false"));
+  }
+  // สถานะของปุ่มเรียงบนหัวคอลัมน์ (aria-sort ที่ th · ลูกศร · คำบอกการกระทำ)
+  function paintSort(button, on) {
+    if (!button) return;
+    const head = button.closest?.("th");
+    if (on) head?.setAttribute("aria-sort", "descending"); else head?.removeAttribute("aria-sort");
+    button.title = button.title.replace(/ · กดเพื่อ.*$/, ` · กดเพื่อ${views.sortAction(on)}`);
+    const mark = button.querySelector(".lab-mdr-sort-mark");
+    if (mark) mark.textContent = on ? "↓" : "↕";
+    const said = button.querySelector(".lab-mdr-sort-sr");
+    if (said) said.textContent = ` กดเพื่อ${views.sortAction(on)}`;
   }
   function bindOverview() {
     const section = document.querySelector(".lab-mdr-formulas");
     if (!section) return;
     section.addEventListener("click", (event) => {
-      const sort = event.target.closest?.("#mdr-oor-sort");
+      // เรียงได้ทีละคอลัมน์: กดคอลัมน์หนึ่ง = อีกคอลัมน์เลิกเรียง
+      const sort = event.target.closest?.("#mdr-oor-sort, #mdr-trend-sort");
       if (sort) {
-        oorSorted = !oorSorted;
-        const head = sort.closest("th");
-        if (oorSorted) head?.setAttribute("aria-sort", "descending"); else head?.removeAttribute("aria-sort");
-        sort.title = sort.title.replace(/ · กดเพื่อ.*$/, ` · กดเพื่อ${views.sortAction(oorSorted)}`);
-        const mark = sort.querySelector(".lab-mdr-sort-mark");
-        if (mark) mark.textContent = oorSorted ? "↓" : "↕";
-        const said = sort.querySelector(".lab-mdr-sort-sr");
-        if (said) said.textContent = ` กดเพื่อ${views.sortAction(oorSorted)}`;
+        if (sort.id === "mdr-trend-sort") { trendSorted = !trendSorted; if (trendSorted) oorSorted = false; }
+        else { oorSorted = !oorSorted; if (oorSorted) trendSorted = false; }
+        paintSort(section.querySelector("#mdr-oor-sort"), oorSorted);
+        paintSort(section.querySelector("#mdr-trend-sort"), trendSorted);
         reorderOverview();
         return;
       }
       // "–": เหตุผลขึ้นในแถวใต้แถวนั้นเอง (เห็นทันทีบนโทรศัพท์แม้รายการยาว) แตะซ้ำ = ซ่อน · เปิดได้ทีละแถว
-      const dash = event.target.closest?.("[data-oor-why]");
+      const dash = event.target.closest?.("[data-oor-why], [data-trend-why]");
       const row = dash?.closest("tr");
       if (!dash || !row) return;
       const open = dash.getAttribute("aria-expanded") === "true";
       closeOorWhy(section);
       if (open) return;
       dash.setAttribute("aria-expanded", "true");
-      row.insertAdjacentHTML("afterend", views.outOfRangeWhyRow(row.dataset.formula ?? "", views.oorReason({ [dash.dataset.oorWhy]: true })));
+      const reason = dash.dataset.trendWhy
+        ? views.trendReason(current?.trend?.get(row.dataset.formula ?? "") ?? { failed: true })
+        : views.oorReason({ [dash.dataset.oorWhy]: true });
+      row.insertAdjacentHTML("afterend", views.outOfRangeWhyRow(row.dataset.formula ?? "", reason, row.cells?.length || 5));
     });
   }
 
@@ -261,6 +283,145 @@
     await Promise.all(Array.from({ length: Math.min(OUT_OF_RANGE_PARALLEL, todo.length) }, worker));
   }
 
+  /* ---------- สัญญาณแนวโน้ม (app_lab_mdr_trend · 20270211010000) ---------- */
+  // ฐานข้อมูลที่ยังไม่มีฟังก์ชันนี้ (PGRST202/42883): จำไว้ไม่ถามอีกจนโหลดหน้าใหม่ · รายการไม่มีคอลัมน์ "แนวโน้ม" และหน้าสูตรไม่มีแถบสัญญาณ (ไม่มีข้อความเตือน)
+  // อ่านไม่สำเร็จด้วยเหตุอื่น = ช่อง "–" (เหตุผล: อ่านไม่สำเร็จ) และไม่มีแถบ · ไม่เรียก denied(): ฟีดของหน้าเป็นตัวตัดสินสิทธิ์ของหน้า
+  // trendSorted = เรียงรายการตามคอลัมน์ "แนวโน้ม" · trendFocus = id ของสัญญาณที่เน้นในกราฟแนวโน้ม · ackOpen = id ของสัญญาณที่เปิดช่องสาเหตุอยู่
+  let trendMissing = false;
+  let trendSorted = false;
+  let trendFocus = null;
+  let ackOpen = null;
+  async function loadTrend(part, formula) {
+    if (trendMissing) return { missing: true };
+    const employee = state.employee;
+    try {
+      const { data, error } = await sb.rpc("app_lab_mdr_trend", { p_part: part, p_formula: formula || null });
+      if (error) throw error;
+      if (state.employee !== employee) throw new Error("AUTH_REQUIRED");
+      const summary = views.trendFromSummary(data);
+      return summary ? { summary } : { failed: true };
+    } catch (error) {
+      if (isMissingRpc(error)) {
+        trendMissing = true;
+        return { missing: true };
+      }
+      return { failed: true };
+    }
+  }
+
+  async function loadTrendList(route, formulas, mine, ticket) {
+    const alive = () => mine === version && ticket === paintSeq && !current?.route.formula;
+    const answer = await loadTrend(route.part, null);
+    if (!alive() || !current.trend) return;
+    if (answer.missing) {
+      current.trend = null;
+      trendSorted = false;
+      closeOorWhy(document);
+      document.querySelectorAll(".lab-mdr-trend-col").forEach((cell) => cell.remove());
+      reorderOverview();
+      return;
+    }
+    for (const item of formulas) current.trend.set(item.formula, views.trendResult(answer.summary ?? null, item.formula));
+    document.querySelectorAll("[data-trend-cell]").forEach((cell) => {
+      const result = current.trend.get(cell.dataset.trendCell);
+      if (result) cell.innerHTML = views.trendCell(result);
+    });
+    if (trendSorted) reorderOverview();
+  }
+
+  // หน้าสูตร: อ่านสัญญาณของสูตรนี้แล้ววาดแถบ (#mdr-alerts) · notice = ข้อความสถานะใต้แถบ (เช่น สัญญาณหายไประหว่างพิมพ์สาเหตุ)
+  async function loadTrendFormula(route, mine, ticket, notice = "") {
+    const alive = () => mine === version && ticket === paintSeq && current?.route.formula === route.formula;
+    const answer = await loadTrend(route.part, route.formula);
+    if (!alive()) return;
+    current.trendResult = answer.summary ? views.trendResult(answer.summary, route.formula) : null;
+    const alerts = current.trendResult?.alerts ?? [];
+    if (trendFocus !== null && !alerts.some((alert) => alert.id === trendFocus)) trendFocus = null;
+    if (ackOpen !== null && !alerts.some((alert) => alert.id === ackOpen && !alert.acknowledged)) ackOpen = null;
+    paintAlerts(notice);
+    current.trendView?.redraw();
+  }
+  function paintAlerts(notice = "") {
+    const slot = document.querySelector("#mdr-alerts");
+    if (!slot || !current) return;
+    slot.innerHTML = views.trendStrip(current.trendResult, {
+      canAck: state.employee?.labWrite !== false, conditions: model.conditionsOf(current.data.tests).length, focused: trendFocus, ackOpen, notice,
+    });
+  }
+  const focusedAlert = () => current?.trendResult?.alerts?.find((alert) => alert.id === trendFocus) ?? null;
+  // แตะสัญญาณ = กราฟแนวโน้มแสดงค่าและเงื่อนไขของสัญญาณนั้น เน้นช่วงที่เตือน แล้วเลื่อนกราฟเข้ามาในจอ · แตะซ้ำ = เลิกเน้น
+  function focusAlert(id) {
+    const alert = current?.trendResult?.alerts?.find((item) => item.id === id);
+    if (!alert) return;
+    trendFocus = trendFocus === id ? null : id;
+    document.querySelectorAll("[data-trend-alert]").forEach((button) => button.setAttribute("aria-pressed", String(Number(button.dataset.trendAlert) === trendFocus)));
+    if (trendFocus === null) current.trendView?.redraw();
+    else current.trendView?.focus(alert);
+  }
+  // แถบสัญญาณ: ผูกครั้งเดียวต่อการวาดหน้าสูตร (แถบถูกวาดใหม่ภายในกล่องเดิม)
+  function bindAlerts(route) {
+    const slot = document.querySelector("#mdr-alerts");
+    if (!slot) return;
+    slot.addEventListener("click", (event) => {
+      const main = event.target.closest?.("[data-trend-alert]");
+      if (main) { focusAlert(Number(main.dataset.trendAlert)); return; }
+      const open = event.target.closest?.("[data-trend-ack]");
+      if (open) {
+        ackOpen = Number(open.dataset.trendAck);
+        paintAlerts();
+        slot.querySelector("#mdr-ack-note")?.focus();
+        return;
+      }
+      if (event.target.closest?.("[data-ack-cancel]")) {
+        const id = ackOpen;
+        ackOpen = null;
+        paintAlerts();
+        slot.querySelector(`[data-trend-ack="${id}"]`)?.focus();
+      }
+    });
+    slot.addEventListener("submit", (event) => {
+      const form = event.target.closest?.("[data-ack-form]");
+      if (!form) return;
+      event.preventDefault();
+      void sendAck(form, route);
+    });
+  }
+  // รับทราบ: ตรวจสาเหตุก่อนส่ง · สำเร็จ = อ่านสัญญาณใหม่ (ชื่อ เวลา และสาเหตุมาจากฐานข้อมูล) · ข้อผิดพลาดบอกใต้ช่อง
+  // สถานะเปลี่ยนไปแล้ว (มีคนรับทราบก่อน / สัญญาณหายไป) = อ่านใหม่ แล้วบอกเหตุใต้แถบ
+  async function sendAck(form, route) {
+    const id = Number(form.dataset.ackForm);
+    const input = form.querySelector("#mdr-ack-note");
+    const message = form.querySelector("#mdr-ack-msg");
+    const say = (text) => { if (message) { message.textContent = text; message.hidden = !text; } };
+    const checked = views.ackNote(input?.value);
+    if (!checked.ok) { say(checked.message); input?.focus(); return; }
+    const buttons = [...form.querySelectorAll("button")];
+    buttons.forEach((button) => { button.disabled = true; });
+    say("");
+    const self = current;
+    let error = null;
+    try {
+      ({ error } = await sb.rpc("app_lab_mdr_trend_ack", { p_id: id, p_note: checked.note }));
+    } catch (thrown) {
+      error = thrown;
+    }
+    if (self !== current) return;
+    if (error) {
+      const known = views.ackError(error);
+      if (known?.refresh) {
+        ackOpen = null;
+        await loadTrendFormula(route, self.mine, paintSeq, known.message);
+        return;
+      }
+      buttons.forEach((button) => { button.disabled = false; });
+      say(known?.message ?? friendlyError(error));
+      return;
+    }
+    ackOpen = null;
+    await loadTrendFormula(route, self.mine, paintSeq);
+    document.querySelector(`[data-trend-alert="${id}"]`)?.focus();
+  }
+
   // ค้นหาล็อต (Batch lot): อ่านข้อความเทียบกับสูตรของชุดทดสอบนี้ แล้วเปิดหน้าสูตรของล็อตนั้น (อ่านไม่ได้ = บอกใต้ช่อง ไม่เปลี่ยนหน้า)
   function bindLotForm() {
     const form = document.querySelector("#mdr-lot-form");
@@ -316,7 +477,11 @@
     const chart = plot ? bindChart(plot, days, refreshTable, (dates) => { drawn = dates; refreshTable(); }) : null;
     if (chart) observers.push(chart);
     const trend = document.querySelector("#mdr-trend");
-    if (trend) observers.push(bindTrend(trend, route.part, days, refreshTable));
+    if (trend) {
+      current.trendView = bindTrend(trend, route.part, days, refreshTable);
+      observers.push(current.trendView);
+    }
+    bindAlerts(route);
     // ปุ่ม "ดูกราฟ" ในตาราง = กราฟแรงบิดของวันนั้นวันเดียว (ผูกที่กล่องตาราง เพราะตารางถูกวาดใหม่เมื่อช่วงวันเปลี่ยน)
     table?.addEventListener("click", (event) => {
       const button = event.target.closest?.("[data-show-date]");
@@ -514,12 +679,33 @@
       const next = `${width}|${phone?.height ?? ""}`;
       if (width <= 0 || (next === shape && !force)) return;
       shape = next;
-      const chart = views.trendSvg(days, shownMode(), width, partKey, now, condition(), phone);
+      const highlight = focusedAlert();
+      const chart = views.trendSvg(days, shownMode(), width, partKey, now, condition(), phone, highlight);
       plot.innerHTML = chart.svg;
       if (note) note.textContent = chart.note;
       if (bandKey) bandKey.hidden = !chart.hasBand;
-      const mode = views.TREND_MODES.find((item) => item.key === shownMode());
-      plot.setAttribute("aria-label", `${baseLabel} ค่า ${mode?.label ?? ""} รายครั้งและค่าเฉลี่ยรายวัน`);
+      const mode = views.CHART_MODES.find((item) => item.key === shownMode());
+      const focusLabel = chart.highlighted ? ` เน้นช่วงที่เตือน: ${model.trendAlertText(highlight)}` : "";
+      plot.setAttribute("aria-label", `${baseLabel} ค่า ${mode?.label ?? ""} รายครั้งและค่าเฉลี่ยรายวัน${focusLabel}`);
+    }
+
+    // สัญญาณที่แตะในแถบ: ค่า เงื่อนไข และช่วงวันของกราฟตามสัญญาณ (ช่วงที่เลือกไม่ครอบช่วงที่เตือน = ล่าสุด 30 วัน หรือทั้งหมดถ้ายังไม่ครอบ)
+    function focus(alert) {
+      if (modes.includes(alert.metric)) trendMode = alert.metric;
+      const key = model.conditionKey(alert);
+      if (model.conditionsOf(days.flatMap((day) => day.tests)).some((item) => item.key === key)) {
+        trendCondition = key;
+        if (picker) picker.value = key;
+      }
+      const covers = (zoom) => {
+        const range = resolve(zoom);
+        const dates = [...days].reverse().slice(range.start, range.end).map((day) => day.date);
+        return dates.length > 0 && dates[0] <= alert.first_date && dates.at(-1) >= alert.last_date;
+      };
+      if (!covers(trendZoom)) trendZoom = covers({ kind: "latest" }) ? { kind: "latest" } : { kind: "all" };
+      draw(true);
+      if (announcer) announcer.textContent = views.rangeAnnouncement(days, resolve(trendZoom));
+      plot.closest?.(".lab-mdr-trend")?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
     }
 
     buttons.forEach((button) => button.addEventListener("click", () => {
@@ -532,7 +718,7 @@
     });
 
     draw(true);
-    return { plot, draw: () => draw(), phoneChanged: () => { bar.relabel(); draw(true); } };
+    return { plot, draw: () => draw(), redraw: () => draw(true), focus, phoneChanged: () => { bar.relabel(); draw(true); } };
   }
 
   // กราฟหลายวันจาก app_lab_mdr_curves (20261217010000): step = วินาทีต่อจุด (หลายวัน = 5) · truncated = เกิน 1,000 กราฟ ตัดวันเก่าออก (from = วันแรกที่ได้)
@@ -1000,7 +1186,7 @@
       plan = model.planLots(reports);
       total = accepted.length + curves.length + plan.items.length;
       for (const part of model.PARTS) {
-        for (const batch of model.chunk(accepted.filter((item) => item.part === part.key))) {
+        for (const batch of model.chunkGroups(accepted.filter((item) => item.part === part.key), (item) => `${item.formula}|${item.test.test_date}`)) {
           let pending = batch;
           while (pending.length) {
             if (mine !== version) return;

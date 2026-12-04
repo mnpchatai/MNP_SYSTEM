@@ -5190,6 +5190,9 @@ function notificationHref(item) {
   // แจ้งเตือนแผนผลิตของฝ่ายขาย (ฝ่ายขายเปิดแผนผลิตไม่ได้): ใบเลยกำหนด / กลับมาทัน = หน้าใบของฝ่ายขาย · สรุปเช้า = รายการใบของฝ่ายขาย · notify-email linkFor และ notify-push pushUrlFor ต้องตรงกัน
   if (item.action_url?.startsWith("/sa/order/") && item.action_url.length > "/sa/order/".length) return `#/sa?order=${encodeURIComponent(item.action_url.slice("/sa/order/".length))}`;
   if (item.action_url === "/sa/orders") return "#/sa?tab=orders";
+  // สัญญาณแนวโน้มของรายงานทดสอบ MDR (MNP LAB) เปิดหน้าสูตรนั้น (/lab/mdr/<F1|F2>/<สูตร>) · notify-email linkFor และ notify-push pushUrlFor ต้องตรงกัน
+  const labMdr = /^\/lab\/mdr\/(F[12])\/([A-Za-z0-9][A-Za-z0-9._-]{0,38})$/.exec(item.action_url ?? "");
+  if (labMdr) return `#/lab?module=mdr&part=${labMdr[1]}&formula=${encodeURIComponent(labMdr[2])}`;
   // อีเมลสรุปงานค้าง (kind reminder/escalation): มีงานเดียวพาไปที่งานนั้นเลย (เฉพาะ reminder ซึ่งผู้รับคือผู้ถือลูก
   // และเปิดงานได้แน่นอน — สำเนาถึงหัวหน้าอาจไม่มีสิทธิ์อ่านเอกสาร) ถ้าหลายงานพาไปหน้าหลักที่มีการ์ด "งานที่ต้องจัดการ"
   if (item.action_url === "/") {

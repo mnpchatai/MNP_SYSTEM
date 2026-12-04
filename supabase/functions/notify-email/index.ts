@@ -167,6 +167,9 @@ function linkFor(row: PendingNotification) {
   // แจ้งเตือนแผนผลิตของฝ่ายขาย: หน้าใบของฝ่ายขาย / สรุปเช้า = รายการใบของฝ่ายขาย
   if (row.action_url?.startsWith("/sa/order/") && row.action_url.length > "/sa/order/".length) return `${base}/#/sa?order=${encodeURIComponent(row.action_url.slice("/sa/order/".length))}`;
   if (row.action_url === "/sa/orders") return `${base}/#/sa?tab=orders`;
+  // สัญญาณแนวโน้มของรายงานทดสอบ MDR (MNP LAB) = หน้าสูตรนั้น (แถวนี้ส่งแบบ email_status 'skipped' จึงไม่มีอีเมลจริง ใส่ไว้ให้ตรงกับ app.js)
+  const labMdr = /^\/lab\/mdr\/(F[12])\/([A-Za-z0-9][A-Za-z0-9._-]{0,38})$/.exec(row.action_url ?? "");
+  if (labMdr) return `${base}/#/lab?module=mdr&part=${labMdr[1]}&formula=${encodeURIComponent(labMdr[2])}`;
   if (row.action_url === "/") return `${base}/#/dashboard`;
   return `${base}/#/notifications`;
 }
