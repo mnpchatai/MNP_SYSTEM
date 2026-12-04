@@ -41,7 +41,7 @@
   const LOT_OLD_DAYS = 60; // วันผลิตก่อนวันทดสอบเกินนี้ = เตือน
   const DAY_MS = 24 * 3600 * 1000;
 
-  // ชุดทดสอบ: ลำดับนี้ = ลำดับแท็บในหน้า · unit = หน่วยของ ML/MH (F2 เครื่องไม่ระบุหน่วย จึงไม่แสดง)
+  // ชุดทดสอบ: ลำดับนี้ = ลำดับแท็บในหน้า · unit = หน่วยของ ML/MH/MH−ML ในตาราง (F2: ไฟล์ผลเป็น 10 เท่าของกราฟ N.m = dNm เหมือน F1 เครื่องไม่ได้ระบุหน่วยไว้เอง)
   // hasCurve = หน้าสูตรมีกราฟแรงบิด · curveInFile = กราฟมาในไฟล์ผล (F1 บังคับ) · F2 ไฟล์ผลไม่มีกราฟ กราฟมาทีหลังจากไฟล์กราฟแยก (แนบกับผลที่มีอยู่)
   // curveUnit = หน่วยแกนแรงบิดของกราฟ · curveUnitNote = คำอธิบายหน่วยของกราฟ (ไม่ว่าง = แสดงเป็น title ที่หัวกราฟ/ป้ายหน่วย)
   // กราฟ F2 วาดตามค่าในไฟล์กราฟ (N.m ตรงกับหน้าจอเครื่อง) ส่วน ML/MH ในตารางเป็นค่าหัวไฟล์ผล ซึ่งเป็น 10 เท่าของกราฟ จึงบอกความต่างไว้ครั้งเดียว
@@ -49,7 +49,7 @@
   const PARTS = Object.freeze([
     Object.freeze({ key: "F1", label: "ทดสอบการสุกของยาง", unit: "dNm", hasCurve: true, curveInFile: true, curveUnit: "dNm", curveUnitNote: "" }),
     Object.freeze({
-      key: "F2", label: "ทดสอบการพองตัวของยาง", unit: "", hasCurve: true, curveInFile: false, curveUnit: "N.m",
+      key: "F2", label: "ทดสอบการพองตัวของยาง", unit: "dNm", hasCurve: true, curveInFile: false, curveUnit: "N.m",
       curveUnitNote: "กราฟแสดงแรงบิดเป็น N.m ตามไฟล์กราฟ ส่วน ML/MH ในตารางเป็นค่าจากไฟล์ผล ซึ่งเป็น 10 เท่าของกราฟ",
     }),
   ]);
@@ -650,6 +650,19 @@
     return Math.sqrt(values.reduce((sum, value) => sum + (value - average) ** 2, 0) / (values.length - 1));
   }
 
+  // ช่วงปกติ (AVG ± 2SD) ของชุดค่า: ใช้ทั้งกราฟแนวโน้ม (จุดสามเหลี่ยมแดง) และคอลัมน์ "นอกช่วง" ของรายการสูตร จึงต้องเป็นกติกาเดียวกัน
+  // ต้องมีอย่างน้อย MIN_BAND_TESTS ค่า และค่าต่างกัน (SD > 0) · ทุกค่าที่แสดง (MH−ML, ts2, t90) ติดลบไม่ได้ ขอบล่างจึงไม่ต่ำกว่า 0
+  // ไม่มีช่วง (hasBand = false) = isOut เป็น false เสมอ
+  function normalBand(values) {
+    const average = mean(values);
+    const spread = sampleSd(values) ?? 0;
+    const enough = values.length >= MIN_BAND_TESTS;
+    const hasBand = enough && spread > 0;
+    const low = hasBand ? Math.max(0, average - 2 * spread) : average;
+    const high = hasBand ? average + 2 * spread : average;
+    return { n: values.length, average, spread, enough, hasBand, low, high, isOut: (value) => hasBand && (value < low || value > high) };
+  }
+
   const metricValue = (test, key) => {
     if (key === "delta") return Number.isFinite(test.mh) && Number.isFinite(test.ml) ? test.mh - test.ml : null;
     const value = test[key];
@@ -805,7 +818,7 @@
     MAX_FILE_BYTES, MAX_POINTS, UPLOAD_BATCH, CURVE_BATCH, CURVE_BATCH_POINTS, CURVE_OUTCOMES, CURVE_SLACK_S, NO_SWELL_RISE, NO_SWELL_END_S, MIN_BAND_TESTS, PARTS, METRICS, SKIP, findPart,
     parseClock, splitName, cureFromCurve, parseIni, testKey, classifyFiles, groupSkipped, chunk,
     looksLikeCurveFile, parseCurveFile, curveDate, curvePayload, chunkCurves, newCurveTally, tallyCurveOutcomes,
-    mean, sampleSd, metricValue, summarize, groupByDate, hasMetric, normalizeTests, noSwell, applyDisplayRules,
+    mean, sampleSd, normalBand, metricValue, summarize, groupByDate, hasMetric, normalizeTests, noSwell, applyDisplayRules,
     conditionKey, conditionsOf, formatCondition,
     formatClock, formatTorque, formatMetric, formatSd, formatStartTorque, formatDate, readRoute, routeUrl,
     REPORT_MAX_BYTES, REPORT_MAX_ROWS, LOT_BATCH, LOT_OLD_DAYS, LOT_OUTCOMES, fileKind, parseReportFileName, reportColumns, reportDate, reportTime, parseReportRows, readReportFile, classifyReportFiles,
