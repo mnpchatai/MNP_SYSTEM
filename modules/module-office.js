@@ -42,9 +42,10 @@
   // loadCardSummary ล้ม/คืน null = openCount เป็น null (การ์ดแสดง "ดูสถานะ") · โมดูลที่ไม่มี loadCardSummary = ไม่มีป้ายตัวเลข
   // การ์ดทะเบียนอุปกรณ์ IT (ประกาศแค่เลขเวอร์ชัน/ป้ายกำลังพัฒนา ไม่มีตัวเลขงาน) เก็บข้อมูลไว้ก่อนโดยไม่รอผลสิทธิ์ · การแสดงจริงตัดสินที่ itSupportPage ด้วย modeAllowed (ไม่มีสิทธิ์ = ไม่แสดงการ์ด)
   const poolAllowed = (code) => (isGated(code) ? deptModuleAllowed(code) : modeAllowed(code));
-  async function loadDeclaredCards() {
+  // cards = การ์ดของหน้าที่กำลังวาดเท่านั้น (หน้า IT SUPPORT ส่งการ์ด IT · หน้า HR ส่งการ์ด HR) · ไม่เรียก loadCardSummary ของการ์ดที่ไม่อยู่ในหน้านั้น
+  async function loadDeclaredCards(cards = sections.visibleCards(poolAllowed)) {
     const declared = window.MNP_OFFICE_CARDS ?? {};
-    const entries = await Promise.all([...sections.visibleCards(poolAllowed), ...sections.visibleHrCards(poolAllowed)].filter((card) => declared[card.code]).map(async (card) => {
+    const entries = await Promise.all(cards.filter((card) => declared[card.code]).map(async (card) => {
       const provider = declared[card.code];
       const info = { version: provider.version || undefined, inDevelopment: Boolean(provider.inDevelopment) };
       if (typeof provider.loadCardSummary === "function") {
@@ -117,7 +118,7 @@
     // หน้า ทรัพยากรบุคคล (HR) เมื่อเปิดโมดูลใบลา: การ์ดใบลาออนไลน์ (ไม่เปิด = หน้า "ระบบกำลังพัฒนา" ตามเดิมด้านล่าง)
     if (section === "hr" && leaveEnabled()) {
       loadingShell(PATH, TITLE);
-      const modules = await loadDeclaredCards();
+      const modules = await loadDeclaredCards(sections.visibleHrCards(poolAllowed));
       return paint(sections.hrPage({ modules, allowed: modeAllowed }), "ทรัพยากรบุคคล (HR)", version);
     }
     if (section === "it-support") {

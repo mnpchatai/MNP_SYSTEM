@@ -538,3 +538,12 @@ test("the office menu opens the HR card only in test mode and leaves it 'under d
   assert.match(sections.hrPage({ allowed: allow, modules: { HR_LEAVE: { version: "1.00", inDevelopment: true, openCount: 3, waiting: "1 รอคุณ" } } }), /href="#\/office\?module=leave"[^>]*data-module="pk"[\s\S]*กำลังพัฒนา[\s\S]*3 ยังไม่จบ[\s\S]*1 รอคุณ[\s\S]*V1\.00/);
   assert.doesNotMatch(sections.hrPage({ allowed: (code) => code !== "HR_LEAVE" }), /module=leave/, "a department without the module sees no card");
 });
+
+test("each office page loads the card summaries of its own cards only (IT SUPPORT never asks the leave module, the HR page never asks the IT cards)", () => {
+  const source = read("modules/module-office.js");
+  assert.match(source, /async function loadDeclaredCards\(cards = sections\.visibleCards\(poolAllowed\)\)/);
+  assert.match(source, /loadDeclaredCards\(sections\.visibleHrCards\(poolAllowed\)\)/);
+  const css = read("styles.css");
+  assert.match(css, /\.hrlv-page \.view-tabs/);
+  assert.match(css, /\.hrlv-page :is\(\.register-no, \.request-no\)/);
+});

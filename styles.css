@@ -4299,13 +4299,13 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 /* ---------- ใบสั่งงาน IT (itwo) + ใบแจ้งซ่อม (itrp): ปรับตามความกว้างจอ/การซูม ----------
    ทุกกฎขึ้นต้นด้วย .itwo-page / .itrp-page / .itar-page (ไม่แตะกฎกลางที่โมดูลของเพื่อนใช้ร่วม) · ไม่มีกฎใดอยู่ใน @media print (ใบพิมพ์ A4 ไม่เปลี่ยน)
    หลักการ: เลขที่เอกสาร/รหัสเครื่อง/วันที่ ไม่ตัดกลางคำ · ตารางกว้างเลื่อนแนวนอนในกรอบของตัวเอง · ข้อความยาวตัดบรรทัดตามคำ */
-.itwo-page .view-tabs, .itrp-page .view-tabs, .itar-page .view-tabs { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
-.itwo-page .view-tabs::-webkit-scrollbar, .itrp-page .view-tabs::-webkit-scrollbar, .itar-page .view-tabs::-webkit-scrollbar { display: none; }
-.itwo-page .view-tab, .itrp-page .view-tab, .itar-page .view-tab { flex: 0 0 auto; white-space: nowrap; }
-.itwo-page :is(.register-no, .request-no), .itrp-page :is(.register-no, .request-no), .itar-page :is(.register-no, .request-no) { white-space: nowrap; }
+.itwo-page .view-tabs, .itrp-page .view-tabs, .itar-page .view-tabs, .hrlv-page .view-tabs { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.itwo-page .view-tabs::-webkit-scrollbar, .itrp-page .view-tabs::-webkit-scrollbar, .itar-page .view-tabs::-webkit-scrollbar, .hrlv-page .view-tabs::-webkit-scrollbar { display: none; }
+.itwo-page .view-tab, .itrp-page .view-tab, .itar-page .view-tab, .hrlv-page .view-tab { flex: 0 0 auto; white-space: nowrap; }
+.itwo-page :is(.register-no, .request-no), .itrp-page :is(.register-no, .request-no), .itar-page :is(.register-no, .request-no), .hrlv-page :is(.register-no, .request-no) { white-space: nowrap; }
 /* จอกลาง (แถบเมนูซ้ายยังกินที่): บรรทัดรองของแถวรายการตัดเป็น 2 บรรทัดแทนที่จะดันตารางให้กว้างจนป้ายสถานะถูกตัด */
 @media (min-width: 761px) and (max-width: 1279px) {
-  .itwo-page .register-sub, .itrp-page .register-sub, .itar-page .register-sub { max-width: 36ch; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
+  .itwo-page .register-sub, .itrp-page .register-sub, .itar-page .register-sub, .hrlv-page .register-sub { max-width: 36ch; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
   /* ตัดที่ 2 บรรทัดได้จริงต้องมี overflow: hidden · กฎกลาง .register-status .register-sub (จอ 761px ขึ้นไป) ตั้ง overflow: visible ไว้ ต้องแรงกว่าเฉพาะใน itwo */
   .itwo-page .register-sub, .itwo-page .register-status .register-sub { overflow: hidden; }
 }
@@ -4329,27 +4329,27 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 /* ป้ายช่องบังคับ: "*จำเป็น" ตัวหนาสีแดง (ข้อความ "(จำเป็น)" ที่เครื่องอ่านหน้าจออ่านอยู่ใน .sr-only ในป้ายเดียวกัน) · --danger-ink อ่านออกทั้งธีมสว่าง (6.9:1 บนขาว) และธีมมืด */
 .field-required.office-required { margin-left: 2px; color: var(--danger-ink); font-size: var(--text-meta); font-weight: 800; white-space: nowrap; }
 /* หัวโมดูลและการ์ดเมนู: แสงขาวมุมขวาบน + เงาเข้มมุมซ้ายล่าง ให้พื้นสีมีมิติ (ธีมสว่างเท่านั้น · ธีมมืดมีแสงของตัวเองใน --mod-surface) · เงาเข้มมุมซ้ายล่างทำให้ตัวอักษรขาวอ่านชัดขึ้น ไม่ลดลง */
-:root:not([data-theme="dark"]) :is(.office-page, .itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) :is(.request-module-header, .type-card)::before {
+:root:not([data-theme="dark"]) :is(.office-page, .itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page, .hrlv-page) :is(.request-module-header, .type-card)::before {
   content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
   background: radial-gradient(60% 130% at 100% 0%, rgba(255, 255, 255, .22), transparent 62%), radial-gradient(55% 110% at 0% 100%, rgba(0, 0, 0, .2), transparent 70%);
 }
-:is(.office-page, .itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) .request-module-header { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), var(--mod-shadow); }
+:is(.office-page, .itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page, .hrlv-page) .request-module-header { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), var(--mod-shadow); }
 /* การ์ดเนื้อหา: เส้นสีโมดูลด้านบน · หัวส่วน (พับได้) และหัวขั้นของฟอร์มมีจุด/แถบสีโมดูล */
-:is(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) .card { box-shadow: inset 0 3px 0 0 var(--m500), var(--elev-1); }
-:root[data-theme="dark"] :is(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) .card { box-shadow: inset 0 3px 0 0 color-mix(in srgb, var(--m500) 80%, transparent), var(--elev-1); }
-:is(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) .detail-section > summary h2::before {
+:is(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page, .hrlv-page) .card { box-shadow: inset 0 3px 0 0 var(--m500), var(--elev-1); }
+:root[data-theme="dark"] :is(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page, .hrlv-page) .card { box-shadow: inset 0 3px 0 0 color-mix(in srgb, var(--m500) 80%, transparent), var(--elev-1); }
+:is(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page, .hrlv-page) .detail-section > summary h2::before {
   content: ""; width: 10px; height: 10px; flex: none; border-radius: 50%;
   background: linear-gradient(135deg, var(--m400), var(--m700)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--m500) 22%, transparent);
 }
-:is(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) :is(.form-step-title, .itar-step-title) { padding-left: 12px; border-left: 4px solid var(--m500); border-radius: 2px; line-height: 1.35; }
+:is(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page, .hrlv-page) :is(.form-step-title, .itar-step-title) { padding-left: 12px; border-left: 4px solid var(--m500); border-radius: 2px; line-height: 1.35; }
 /* ปุ่มหลักใช้สีโมดูล (ปุ่มรอง/อนุมัติเขียว/ไม่อนุมัติแดง/เตือน คงสีเดิม) · ใช้ :where() ให้ความเฉพาะเจาะจงต่ำสุด: ปุ่มในหัวโมดูลยังใช้ --mod-cta/--mod-btn เดิมของ .request-module-header .btn (ชนะ) · m700→m800 ตัวขาวผ่าน 4.5:1 ทุกจานสี */
-:where(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) .btn:where(:not(.secondary, .success, .danger, .danger-solid, .warning)) {
+:where(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page, .hrlv-page) .btn:where(:not(.secondary, .success, .danger, .danger-solid, .warning)) {
   color: #fff; background: linear-gradient(135deg, var(--m700), var(--m800)); border-color: var(--m800);
   box-shadow: 0 6px 14px -9px color-mix(in srgb, var(--m800) 85%, transparent);
 }
-:where(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) .btn:where(:not(.secondary, .success, .danger, .danger-solid, .warning)):hover:not(:disabled) { background: linear-gradient(135deg, var(--m700), var(--m800)); border-color: var(--m800); filter: brightness(1.12); }
+:where(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page, .hrlv-page) .btn:where(:not(.secondary, .success, .danger, .danger-solid, .warning)):hover:not(:disabled) { background: linear-gradient(135deg, var(--m700), var(--m800)); border-color: var(--m800); filter: brightness(1.12); }
 /* ช่องกรอกที่โฟกัสอยู่ใช้สีโมดูล (ช่องที่ผิด aria-invalid ยังเป็นกรอบแดง) */
-:is(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page) :is(.input, .select, .textarea):focus:not([aria-invalid="true"]) { border-color: var(--m500); box-shadow: 0 0 0 3px color-mix(in srgb, var(--m500) 24%, transparent); }
+:is(.itwo-page, .itrp-page, .itar-page, .itas-page, .itua-page, .hrlv-page) :is(.input, .select, .textarea):focus:not([aria-invalid="true"]) { border-color: var(--m500); box-shadow: 0 0 0 3px color-mix(in srgb, var(--m500) 24%, transparent); }
 /* เลขจำนวนบนแท็บ: สีโมดูล (ตัวแปรเดียวกับป้ายจำนวนของแท็บทั่วไป ตรวจ contrast แล้วทั้งสองธีม) · แท็บที่เลือกอยู่ใช้กฎเดิม */
 .view-tab :is(.itwo-tab-count, .itrp-tab-count, .itar-tab-count) { color: var(--mod-count-ink); background: var(--mod-count); }
 /* ทะเบียนอุปกรณ์: แถว/ป้ายของ "เครื่องคอม" ใช้สีโมดูลแทนน้ำเงินกลาง */
@@ -4358,11 +4358,11 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .itua-page .itua-tab:hover { color: var(--mod-link); }
 .itua-page .itua-tab.is-current { color: var(--mod-link); border-bottom-color: var(--m500); }
 /* ไทม์ไลน์: จุดและกล่องข้อความถามตอบเป็นสีโมดูล */
-:is(.itwo-page, .itrp-page, .itar-page) .timeline-item::before { background: var(--m600); }
-:is(.itwo-page, .itrp-page, .itar-page) .timeline-item .timeline-item-message { background: color-mix(in srgb, var(--m500) 10%, var(--paper)); }
+:is(.itwo-page, .itrp-page, .itar-page, .hrlv-page) .timeline-item::before { background: var(--m600); }
+:is(.itwo-page, .itrp-page, .itar-page, .hrlv-page) .timeline-item .timeline-item-message { background: color-mix(in srgb, var(--m500) 10%, var(--paper)); }
 /* ป้ายสถานะ (ตัวทึบตัวขาว + สัญลักษณ์ ตามกติกาเดิม): เหลือง รออนุมัติ/ขอข้อมูล · ฟ้า อนุมัติแล้ว/กำลังทำ · ม่วง ส่งงานแล้วรอผู้แจ้งยืนยัน · เขียว จบ · เทา ยกเลิก · แดง ไม่อนุมัติ/ด่วน · สีทึบตัวขาวผ่าน 4.5:1 (ม่วง 7.0:1, เทา 5.8:1) */
-:is(.itwo-page, .itrp-page, .itar-page, .itua-page) .badge.pending_verify { background: #6d28d9; }
-:is(.itwo-page, .itrp-page, .itar-page, .itua-page) .badge.cancelled { background: #5b6678; }
+:is(.itwo-page, .itrp-page, .itar-page, .itua-page, .hrlv-page) .badge.pending_verify { background: #6d28d9; }
+:is(.itwo-page, .itrp-page, .itar-page, .itua-page, .hrlv-page) .badge.cancelled { background: #5b6678; }
 
 /* ---------- ทะเบียนอุปกรณ์ IT (itas) · modules/itas-pages.js ---------- */
 .badge.itas-test-tag { color: var(--warning-ink); background: var(--warning-soft); border: 1px solid var(--warning); }
