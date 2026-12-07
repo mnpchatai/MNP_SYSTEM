@@ -121,7 +121,7 @@ test("a task becomes a queue row the same shape as the NCR row, link only (kind 
   assert.deepEqual({ ...shape, request: { ...item.request, request_type: { ...item.request.request_type } } }, {
     kind: "office", id: "id-1", href: task.href, task: "รออนุมัติ", flag: "ด่วน", meta: "สมหญิง · การตลาด",
     request: { request_no: "IT06-26/080", title: "ออกแบบกล่อง", request_type: { code: "IT_WORK_ORDER", name_th: "ใบสั่งงาน IT" } },
-    priority: "urgent", palette: "itwo", createdAt: "2026-11-27T01:00:00Z",
+    priority: "urgent", palette: "itwo", createdAt: "2026-11-27T01:00:00Z", officeStep: null,
   });
   const normal = rules.queueItem({ ...task, urgent: false, meta: undefined });
   assert.equal(normal.flag, null);
@@ -222,7 +222,7 @@ test("index.html loads office-home.js before app.js with the same cache token as
   assert.ok(position("modules/office-home.js") >= 0, "office-home.js is loaded");
   assert.ok(position("modules/office-home.js") < position("app.js"), "before app.js");
   assert.equal(new Set(scripts.map((script) => script.token)).size, 1, "one token for every script");
-  assert.equal(scripts[0].token, "20261207mtfiles");
+  assert.equal(scripts[0].token, "20261207taskstep");
 });
 
 test("each office module announces its home work under the same code as its card, and the department rule keeps the work-order module away from department ID", () => {

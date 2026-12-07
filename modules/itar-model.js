@@ -20,8 +20,8 @@
   const MAX_FILES = 10; // ต่อหนึ่งครั้งที่ส่ง (ตอนยื่น หรือแต่ละข้อความถาม/ตอบ)
   const MAX_FILE_BYTES = 20 * 1024 * 1024; // ต่อไฟล์ ตรงกับ bucket
   // เลขเวอร์ชันของโมดูล (แสดงที่การ์ดและท้ายทุกหน้า) กติกาเดียวกับใบสั่งงาน/ใบแจ้งซ่อม: ย่อย +0.01 · ใหญ่ ขึ้นหลักหน่วย
-  const MODULE_VERSION = "1.08";
-  const VERSION_DATE = "2026-12-03";
+  const MODULE_VERSION = "1.09";
+  const VERSION_DATE = "2026-12-07";
   // ธง "กำลังพัฒนา" (จุดเดียว): true = การ์ดใบขอสิทธิ์ IT มีป้าย "กำลังพัฒนา" และทุกหน้ามีแถบข้อความว่ายังไม่เปิดใช้งานจริง · ถอดเมื่อเจ้าของสั่งเปิดใช้: เปลี่ยนเป็น false ที่นี่ที่เดียว
   const IN_DEVELOPMENT = true;
 
@@ -1181,11 +1181,16 @@
   function homeWork({ role, approvals = [], it = [], mine = [], paperAckIds = [] }) {
     const tasks = [];
     const taken = new Set();
-    const addTask = (row, task, meta) => {
+    // แถบขั้นตอนใต้แถว (modules/office-stepper.js · ข้อมูลไม่ครบ/stepper ไม่โหลด = ไม่มีแถบ) · requesterWord = คำเรียกผู้ยื่นในป้าย "รอ…ตอบ"
+    const stepOf = (row, requesterWord) => {
+      const stepper = globalThis.MNP_OFFICE_STEPPER;
+      return stepper?.compute?.({ stages: HOME_STAGES, status: homeProgressStatus(row), needInfo: row.status === "need_info", flags: stepper.flagsOf?.(row) ?? {}, requesterWord }) ?? null;
+    };
+    const addTask = (row, task, meta, requesterWord = "ผู้ยื่น") => {
       const id = String(row.id);
       if (taken.has(id)) return;
       taken.add(id);
-      tasks.push({ id: row.id, docNo: row.doc_no, typeCode: HOME_TYPE_CODE, typeName: HOME_TYPE_NAME, title: homeTitle(row), task, href: accessUrl("order", { id: row.id }), urgent: false, createdAt: row.created_at, stageSince: row.stage_since ?? null, meta });
+      tasks.push({ id: row.id, docNo: row.doc_no, typeCode: HOME_TYPE_CODE, typeName: HOME_TYPE_NAME, title: homeTitle(row), task, href: accessUrl("order", { id: row.id }), urgent: false, createdAt: row.created_at, stageSince: row.stage_since ?? null, meta, step: stepOf(row, requesterWord) });
     };
     if (canApprove(role)) {
       for (const row of listOf(approvals)) {
@@ -1205,8 +1210,8 @@
     }
     const mineRows = listOf(mine);
     for (const row of mineRows) {
-      if (row.status === "need_info" && row.is_requester) addTask(row, myStatusLabel(row.status, row), "");
-      else if (row.status === "awaiting_ack" && row.needs_my_ack) addTask(row, myStatusLabel(row.status, row), "");
+      if (row.status === "need_info" && row.is_requester) addTask(row, myStatusLabel(row.status, row), "", "คุณ");
+      else if (row.status === "awaiting_ack" && row.needs_my_ack) addTask(row, myStatusLabel(row.status, row), "", "คุณ");
     }
     // ใบของฉันที่ยังไม่จบ: ตัดใบที่อยู่ในคิว "ต้องจัดการ" แล้ว (กันซ้ำ)
     const mineOpen = mineRows
