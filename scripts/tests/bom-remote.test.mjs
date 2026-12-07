@@ -2960,7 +2960,7 @@ test("a transfer receipt does not touch the BOM job; when pieces pass finishing 
   const requested = await saved(rf(asker).run("requestChemicals", { lines: [{ materialCode: "EPDM-55", qtyKg: 40 }, { materialCode: "CB-N550", qtyKg: 40 }] }));
   const st = await asPersona(scene, "persona-st");
   await rf(st).ensureLoaded();
-  for (const code of ["EPDM-55", "CB-N550"]) await saved(rf(st).run("receiveMaterial", { materialCode: code, qtyKg: 40, expiry: NOW + 30 * 86400000 }));
+  for (const code of ["EPDM-55", "CB-N550"]) await saved(rf(st).run("receiveMaterial", { materialCode: code, qtyKg: 40, expiry: Date.now() + 30 * 86400000 })); // วันหมดอายุเทียบกับเวลาจริง ไม่ใช่ NOW ของเทสต์
   await saved(rf(st).run("issueChemicals", { id: requested.result, kgs: [40, 40] }));
   // สถานีผลิตและ SR ใช้เวลาจริงของเครื่อง (เวลาบ่มของยางเทียบกับเวลาของหน้าและของฐานข้อมูลจำลองต้องเป็นนาฬิกาเดียวกัน)
   const realClock = { mockOptions: { now: () => Date.now() } };
