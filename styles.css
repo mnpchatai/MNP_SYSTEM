@@ -4006,6 +4006,32 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
   .lab-mdr-overview thead th { white-space: normal; }
   .lab-mdr-overview thead th:last-child { min-width: 64px; }
 }
+/* คอลัมน์ เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง: ค่าเป็นตัวเลขความกว้างเท่ากัน · "+N" = เงื่อนไขอื่นของสูตร · "ยังไม่นิ่ง" = ป้ายม่วงทึบ (ต่างจากสีแดงของนอกช่วงและอำพันของแนวโน้ม) · "–" ใช้ปุ่มเดียวกับคอลัมน์ "นอกช่วง" */
+/* 9 คอลัมน์: ระยะห่างข้างของช่องแคบลง (16 → 12px) ให้ตารางพอดีจอ 1440 */
+@media (min-width: 641px) {
+  .lab-mdr-overview th, .lab-mdr-overview td { padding-left: 12px; padding-right: 12px; }
+  .lab-mdr-overview thead th:first-child, .lab-mdr-overview tr[data-formula] > :first-child { padding-left: 16px; }
+}
+.lab-mdr-overview .lab-mdr-cure-col { white-space: nowrap; }
+.lab-mdr-cure-value { font-variant-numeric: tabular-nums; }
+.lab-mdr-cure-wait { color: var(--muted); }
+/* หัวคอลัมน์สองบรรทัด (ชื่อ / เฉลี่ย · สูงสุด) ให้ตารางพอดีจอ 1440 โดยไม่ต้องเลื่อนข้าง */
+.lab-mdr-cure-label { display: inline-flex; flex-direction: column; align-items: flex-end; line-height: 1.25; }
+.lab-mdr-cure-unit { color: var(--muted); font-size: var(--text-caption); font-weight: 500; }
+.lab-mdr-cure-n { margin-left: 6px; color: var(--muted); font-size: var(--text-caption); }
+.lab-mdr-cure-more, .lab-mdr-cure-rising { min-height: 28px; margin-left: 6px; padding: 2px 9px; display: inline-flex; align-items: center; font: inherit; font-size: var(--text-meta); font-weight: 700; line-height: 1.4; border: 0; border-radius: var(--radius-pill); cursor: pointer; font-variant-numeric: tabular-nums; }
+.lab-mdr-cure-more { color: var(--m800); background: color-mix(in srgb, var(--m400) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--m400) 45%, transparent); }
+.lab-mdr-cure-more:hover, .lab-mdr-cure-more[aria-expanded="true"] { background: color-mix(in srgb, var(--m400) 30%, transparent); }
+:root[data-theme="dark"] .lab-mdr-cure-more { color: var(--m400); }
+.lab-mdr-cure-rising { color: #fff; background: linear-gradient(120deg, #8b5cf6, #6d28d9); }
+.lab-mdr-cure-rising:first-child { margin-left: 0; }
+.lab-mdr-cure-rising:hover, .lab-mdr-cure-rising[aria-expanded="true"] { box-shadow: 0 0 0 2px color-mix(in srgb, #8b5cf6 35%, transparent); }
+.lab-mdr-cure-detail { position: sticky; left: 12px; width: fit-content; max-width: min(100%, calc(100vw - 60px)); }
+.lab-mdr-cure-lines { margin: 4px 0 0; padding-left: 18px; }
+.lab-mdr-cure-lines li + li { margin-top: 2px; }
+@media (max-width: 640px) {
+  .lab-mdr-cure-more, .lab-mdr-cure-rising { min-height: 32px; }
+}
 /* คอลัมน์ "แนวโน้ม" (สัญญาณ SPC): ยังไม่รับทราบ = ป้ายเหลืองอำพันทึบ ตัวหนา · รับทราบแล้วทั้งหมด = ขอบอำพันพื้นอ่อน · ปกติ = คำสีเขียวจาง ๆ · "–" ใช้ปุ่มเดียวกับคอลัมน์ "นอกช่วง" */
 .lab-mdr-overview .lab-mdr-trend-col { white-space: nowrap; }
 .lab-mdr-trend-wait { color: var(--muted); }

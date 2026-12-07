@@ -114,6 +114,101 @@
     return `<th scope="col" class="num lab-mdr-oor-head"${sorted ? ` aria-sort="descending"` : ""}><button type="button" class="lab-mdr-sort" id="mdr-oor-sort" title="${esc(`${oorTitle()} · กดเพื่อ${sortAction(sorted)}`)}">นอกช่วงอ้างอิง (${TREND_DEFAULT_DAYS} วัน)<span class="lab-mdr-sort-mark" aria-hidden="true">${sorted ? "↓" : "↕"}</span><span class="sr-only lab-mdr-sort-sr"> กดเพื่อ${sortAction(sorted)}</span></button></th>`;
   }
 
+  /* ---------- เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง (app_lab_mdr_cure_times · 20270214010000) ---------- */
+  // สามคอลัมน์ของรายการสูตร ให้เทียบ t90 และนาทีที่กราฟนิ่งกับเวลาทดสอบของทุกสูตรในหน้าเดียว (เจ้าของงานต้องการลดเวลาทดสอบ 2026-12-07)
+  // หนึ่งแถว = เงื่อนไขที่ทดสอบล่าสุดของสูตร (วันเดียวกัน = ผลมากกว่า) ไม่รวมเงื่อนไขเข้าด้วยกัน · เงื่อนไขอื่นและเหตุผลของ "–" อยู่ในแถวใต้แถวนั้นเมื่อแตะ (cureDetailRow)
+  // result: undefined = กำลังอ่าน · { rows } = แถวของสูตร (model.cureTimes เรียงแล้ว แถวแรก = ที่แสดง) · { failed } = อ่านไม่สำเร็จ
+  const HOLD_MINUTES = model.PLATEAU_HOLD_S / 60;
+  const COND_TITLE = "เวลาทดสอบและอุณหภูมิที่ตั้งไว้ของการทดสอบล่าสุดของสูตร · สูตรที่ทดสอบมากกว่าหนึ่งเงื่อนไข: แตะ +N เพื่อดูเงื่อนไขอื่น (ไม่นำค่ามารวมกัน)";
+  const T90_TITLE = "t90 เฉลี่ย / สูงสุด ของทุกครั้งในเงื่อนไขที่แสดง (นาที:วินาที) · ไม่นับครั้งที่ไม่มีค่า และ F2 ที่ยางไม่พองตัว";
+  const PLATEAU_TITLE = `นาทีที่กราฟนิ่ง = นาทีแรกที่แรงบิดขึ้นถึง ${model.PLATEAU_PERCENT}% ของช่วง ML ถึง MH (หลังจุดนี้แรงบิดไม่สูงขึ้นอีกเกิน ${100 - model.PLATEAU_PERCENT}% จนจบการทดสอบ นับรวมกราฟที่ขึ้นถึงสูงสุดแล้วลดลง) · จุดนั้นอยู่ใน ${HOLD_MINUTES} นาทีสุดท้ายของการทดสอบ = ยังไม่นิ่งภายในเวลาทดสอบ · แสดงค่าเฉลี่ย / สูงสุด ของทุกครั้งในเงื่อนไขที่แสดง (นาที:วินาที)`;
+  const CURE_FAILED_TITLE = "อ่านค่า t90 และนาทีที่กราฟนิ่งไม่สำเร็จ";
+  const countOrNull = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
+  const secondsOrNull = (value) => (Number.isFinite(value) && value >= 0 ? value : null);
+  // แถวหนึ่งแถวของคำตอบ → รูปแบบที่หน้าเว็บใช้ (แถวที่รูปแบบผิด = null ข้ามไป)
+  function readCure(row) {
+    if (!row || typeof row.formula !== "string" || !row.formula || !ISO_DATE.test(String(row.last_date ?? ""))) return null;
+    const counts = Object.fromEntries(["tests", "t90_n", "plateau_n", "not_flat", "no_swell", "no_curve"].map((key) => [key, countOrNull(row[key])]));
+    if (Object.values(counts).includes(null) || counts.tests < 1) return null;
+    const out = { formula: row.formula, set_minutes: finiteOrNull(row.set_minutes), temperature_c: finiteOrNull(row.temperature_c), last_date: String(row.last_date), ...counts };
+    for (const key of ["t90_avg", "t90_max", "plateau_avg", "plateau_max"]) out[key] = secondsOrNull(finiteOrNull(row[key]));
+    if ((out.t90_n > 0 && (out.t90_avg === null || out.t90_max === null)) || (out.plateau_n > 0 && (out.plateau_avg === null || out.plateau_max === null))) return null;
+    return out;
+  }
+  // คำตอบของ app_lab_mdr_cure_times → Map สูตร → [แถวของแต่ละเงื่อนไข] แถวแรก = เงื่อนไขที่แสดง · ไม่ใช่อาร์เรย์ = null (อ่านไม่สำเร็จ)
+  function cureFromSummary(data) {
+    if (!Array.isArray(data)) return null;
+    const out = new Map();
+    for (const row of data.map(readCure).filter(Boolean).sort(model.cureOrder)) {
+      if (!out.has(row.formula)) out.set(row.formula, []);
+      out.get(row.formula).push(row);
+    }
+    return out;
+  }
+  const cureResult = (summary, formula) => (summary?.get(formula)?.length ? { rows: summary.get(formula) } : { failed: true });
+  // ข้อความของหนึ่งเงื่อนไข (แถวรายละเอียดและ title): ค่าพร้อมจำนวนครั้งที่ใช้คิด และครั้งที่ไม่นับพร้อมเหตุผล
+  function cureLine(row) {
+    const clock = model.formatClock;
+    const from = (n) => (n !== row.tests ? ` จาก ${n} ครั้ง` : "");
+    const parts = [`${model.formatCondition(row)} · ${row.tests} ครั้ง · ล่าสุด ${model.formatDate(row.last_date)}`];
+    parts.push(row.t90_n > 0 ? `t90 เฉลี่ย ${clock(row.t90_avg)} สูงสุด ${clock(row.t90_max)}${from(row.t90_n)}` : "ไม่มีค่า t90");
+    if (row.plateau_n > 0) parts.push(`กราฟนิ่ง เฉลี่ย ${clock(row.plateau_avg)} สูงสุด ${clock(row.plateau_max)}${from(row.plateau_n)}`);
+    if (row.not_flat > 0) parts.push(`ยังไม่นิ่งภายในเวลาทดสอบ ${row.not_flat} ครั้ง (แรงบิดยังขึ้นอยู่ใน ${HOLD_MINUTES} นาทีสุดท้าย)`);
+    if (row.no_swell > 0) parts.push(`ยางไม่พองตัว ${row.no_swell} ครั้ง (ไม่นับ)`);
+    if (row.no_curve > 0) parts.push(`ยังไม่มีไฟล์กราฟ ${row.no_curve} ครั้ง`);
+    if (row.plateau_n + row.not_flat + row.no_swell + row.no_curve === 0) parts.push("คิดนาทีที่กราฟนิ่งไม่ได้ (แรงบิดไม่ขึ้น)");
+    return parts.join(" · ");
+  }
+  const cureLines = (result) => (result?.rows ? result.rows.map(cureLine) : [CURE_FAILED_TITLE]);
+  // ปุ่มที่เปิดแถวรายละเอียด (แตะได้บนจอสัมผัส · เมาส์เห็น title) · said = ข้อความสำหรับโปรแกรมอ่านหน้าจอ
+  const cureButton = (result, label, { cls = "lab-mdr-oor-na", said = "" } = {}) => `<button type="button" class="${cls}" data-cure-why aria-expanded="false" title="${esc(cureLines(result).join("\n"))}">${esc(label)}${said ? `<span class="sr-only"> ${esc(said)}</span>` : ""}</button>`;
+  const cureWait = `<span class="lab-mdr-cure-wait" title="กำลังอ่าน">…</span>`; // ไม่ใช้ชั้น lab-mdr-oor-wait: loadOutOfRange แทนที่ทุกช่องของชั้นนั้นเมื่ออ่านไม่สำเร็จ
+  const cureCount = (n) => `<small class="lab-mdr-cure-n">${esc(n)} ครั้ง</small>`;
+  const cureSpan = (avg, max) => `<span class="lab-mdr-cure-value">${esc(model.formatClock(avg))} / ${esc(model.formatClock(max))}</span>`;
+  // ช่องของหนึ่งสูตร · kind = cond | t90 | plateau · item = แถวของรายการสูตร (จำนวนครั้งทั้งหมดของสูตร ใช้ตัดสินว่าต้องบอกจำนวนครั้งของเงื่อนไขหรือไม่)
+  function cureCell(kind, result, item) {
+    if (!result) return cureWait;
+    if (result.failed) return cureButton(result, "–", { said: CURE_FAILED_TITLE });
+    const [shown, ...others] = result.rows;
+    if (kind === "cond") {
+      const count = shown.tests !== Number(item?.tests) ? cureCount(shown.tests) : "";
+      const more = others.length ? cureButton(result, `+${others.length}`, { cls: "lab-mdr-cure-more", said: "เงื่อนไขอื่น แตะเพื่อดู" }) : "";
+      return `<span class="lab-mdr-cure-cond">${esc(model.formatCondition(shown))}</span>${count}${more}`;
+    }
+    if (kind === "t90") {
+      if (shown.t90_n < 1) return cureButton(result, "–", { said: shown.no_swell === shown.tests ? "ยางไม่พองตัวทุกครั้ง" : "ไม่มีค่า t90" });
+      return `${cureSpan(shown.t90_avg, shown.t90_max)}${shown.t90_n !== shown.tests ? cureCount(shown.t90_n) : ""}`;
+    }
+    const rising = shown.not_flat > 0 ? cureButton(result, shown.not_flat !== shown.tests ? `ยังไม่นิ่ง ${shown.not_flat}` : "ยังไม่นิ่ง", { cls: "lab-mdr-cure-rising", said: `ยังไม่นิ่งภายในเวลาทดสอบ ${shown.not_flat} ครั้ง แตะเพื่อดู` }) : "";
+    if (shown.plateau_n < 1) return rising || cureButton(result, "–", { said: shown.no_swell === shown.tests ? "ยางไม่พองตัวทุกครั้ง" : shown.no_curve > 0 ? "ยังไม่มีไฟล์กราฟ" : "ไม่มีค่านาทีที่กราฟนิ่ง" });
+    return `${cureSpan(shown.plateau_avg, shown.plateau_max)}${shown.plateau_n + shown.not_flat !== shown.tests ? cureCount(shown.plateau_n) : ""}${rising}`;
+  }
+  // เรียงตาม t90 สูงสุด หรือนาทีที่กราฟนิ่งสูงสุด ของเงื่อนไขที่แสดง: มากก่อน (ยังไม่นิ่ง = ต้องใช้เวลานานที่สุด อยู่บนสุด · ยังไม่นิ่งทุกครั้งอยู่เหนือยังไม่นิ่งบางครั้ง) · กำลังอ่าน · "–" ท้ายสุด
+  function cureRank(kind, result) {
+    if (!result) return -1;
+    const shown = result.rows?.[0];
+    if (!shown) return -2;
+    if (kind === "t90") return shown.t90_n > 0 ? shown.t90_max : -2;
+    if (shown.not_flat > 0) return 1e9 + (shown.plateau_n > 0 ? shown.plateau_max : 1e6);
+    return shown.plateau_n > 0 ? shown.plateau_max : -2;
+  }
+  const sortByCure = (formulas, results, kind) => sortByRank(formulas, results, (result) => cureRank(kind, result));
+  const cureSortHead = (id, label, title, sorted) => `<th scope="col" class="num lab-mdr-cure-col lab-mdr-oor-head"${sorted ? ` aria-sort="descending"` : ""}><button type="button" class="lab-mdr-sort" id="${id}" title="${esc(`${title} · กดเพื่อ${sortAction(sorted)}`)}">${label}<span class="lab-mdr-sort-mark" aria-hidden="true">${sorted ? "↓" : "↕"}</span><span class="sr-only lab-mdr-sort-sr"> กดเพื่อ${sortAction(sorted)}</span></button></th>`;
+  // sorted = "" | "t90" | "plateau"
+  function cureHeads(sorted = "") {
+    return `<th scope="col" class="lab-mdr-cure-col" title="${esc(COND_TITLE)}">เงื่อนไขทดสอบ</th>`
+      + cureSortHead("mdr-t90-sort", `<span class="lab-mdr-cure-label">t90 <span class="lab-mdr-cure-unit">เฉลี่ย / สูงสุด</span></span>`, T90_TITLE, sorted === "t90")
+      + cureSortHead("mdr-plateau-sort", `<span class="lab-mdr-cure-label">นาทีที่กราฟนิ่ง <span class="lab-mdr-cure-unit">เฉลี่ย / สูงสุด</span></span>`, PLATEAU_TITLE, sorted === "plateau");
+  }
+  const cureCells = (result, item) => ["cond", "t90", "plateau"].map((kind) => `
+        <td class="${kind === "cond" ? "" : "num "}lab-mdr-cure-col" data-cure-cell="${kind}" data-cure-formula="${esc(item.formula)}">${cureCell(kind, result, item)}</td>`).join("");
+  // แถวรายละเอียดใต้แถวของสูตร: ทุกเงื่อนไขของสูตร (แถวแรก = ที่แสดงในรายการ) พร้อมจำนวนครั้งและเหตุผลของครั้งที่ไม่นับ · ใช้ชั้นและ id เดียวกับแถวเหตุผลของ "–" · เนื้อหาอยู่ในกล่องที่เกาะขอบซ้ายของจอ (ตารางกว้างกว่าจอโทรศัพท์ ข้อความต้องอ่านได้โดยไม่เลื่อนข้าง)
+  function cureDetailRow(formula, result, span = 7) {
+    const lines = cureLines(result);
+    const body = lines.length > 1 ? `<ul class="lab-mdr-cure-lines">${lines.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>` : esc(lines[0]);
+    return `<tr class="lab-mdr-oor-whyrow"><td colspan="${Number(span) || 7}" id="mdr-oor-why" role="status"><div class="lab-mdr-cure-detail">${esc(formula)}: ${body}</div></td></tr>`;
+  }
+
   /* ---------- สัญญาณแนวโน้ม (SPC run rules) ---------- */
   // คอลัมน์ "แนวโน้ม" ของรายการสูตร และแถบสัญญาณของหน้าสูตร จาก app_lab_mdr_trend (20270211010000) · กติกา = model.trendSignals = private.lab_mdr_trend_signals
   // result: undefined = กำลังอ่าน · { alerts, count, unacked } = มีสัญญาณ · { ok, days } = ปกติ · { few, days, min } = ข้อมูลยังไม่พอ · { failed } = อ่านไม่สำเร็จ
@@ -232,8 +327,9 @@
 
   // outOfRange = Map สูตร → result ที่รู้แล้ว (ที่เหลือแสดงว่ากำลังคำนวณ)
   // sorted = เรียงตามคอลัมน์ "นอกช่วง" (sortByOutOfRange ด้วยผลที่รู้แล้ว) · data-formula ให้หน้าเว็บเรียงแถวใหม่เมื่อผลมาทีหลัง
+  // cure = Map สูตร → result ของ cureCell (null = ไม่มีสามคอลัมน์ เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง: ฐานข้อมูลยังไม่มี app_lab_mdr_cure_times) · cureSorted = "" | "t90" | "plateau"
   // trend = Map สูตร → result ของ trendCell (null = ไม่มีคอลัมน์ "แนวโน้ม": ฐานข้อมูลยังไม่มี app_lab_mdr_trend) · trendSorted = เรียงตามคอลัมน์นั้น (เรียงได้ทีละคอลัมน์)
-  function overview(partKey, formulas, { canUpload = true, outOfRange = new Map(), sorted = false, trend = null, trendSorted = false } = {}) {
+  function overview(partKey, formulas, { canUpload = true, outOfRange = new Map(), sorted = false, trend = null, trendSorted = false, cure = null, cureSorted = "" } = {}) {
     const part = model.findPart(partKey);
     if (!formulas.length) {
       const hint = canUpload ? { hint: "กด “อัปโหลดไฟล์ MDR” แล้วเลือกไฟล์หรือโฟลเดอร์ของวันจากเครื่อง MDR" } : {};
@@ -243,21 +339,23 @@
     const known = new Map(formulas.map((item) => [item.formula, resultOf(item)]));
     const byName = new Map(formulas.map((item) => [item.formula, item]));
     const names = formulas.map((item) => item.formula);
-    const byTrend = Boolean(trend && trendSorted);
-    const ordered = byTrend ? sortByTrend(names, trend).map((name) => byName.get(name))
+    const byCure = cure && (cureSorted === "t90" || cureSorted === "plateau") ? cureSorted : "";
+    const byTrend = !byCure && Boolean(trend && trendSorted);
+    const ordered = byCure ? sortByCure(names, cure, byCure).map((name) => byName.get(name))
+      : byTrend ? sortByTrend(names, trend).map((name) => byName.get(name))
       : sorted ? sortByOutOfRange(names, known).map((name) => byName.get(name)) : formulas;
     const rows = ordered.map((item) => `<tr data-formula="${esc(item.formula)}">
         <th scope="row" class="lab-name"><a href="${esc(model.routeUrl({ part: partKey, formula: item.formula }))}">${esc(item.formula)}</a></th>
         <td class="num">${esc(item.tests)}</td>
         <td class="num">${esc(item.days)}</td>
-        <td>${esc(model.formatDate(item.last_date))}</td>
+        <td>${esc(model.formatDate(item.last_date))}</td>${cure ? cureCells(cure.get(item.formula), item) : ""}
         <td class="num lab-mdr-oor" data-oor="${esc(item.formula)}">${outOfRangeCell(resultOf(item))}</td>${trend ? `
         <td class="num lab-mdr-trend-col" data-trend-cell="${esc(item.formula)}">${trendCell(trend.get(item.formula))}</td>` : ""}
       </tr>`).join("");
     return `<div class="lab-head lab-mdr-head">${lotForm()}</div>
     <section class="card flush lab-mdr-formulas">
       <div class="table-wrap"><table class="lab-table lab-mdr-overview"><caption class="sr-only">สูตรที่มีผล${esc(part.label)}</caption>
-        <thead><tr><th scope="col">สูตร (Formula)</th><th scope="col" class="num">จำนวนครั้ง</th><th scope="col" class="num">จำนวนวัน</th><th scope="col">ทดสอบล่าสุด</th>${outOfRangeHead(sorted && !byTrend)}${trend ? trendHead(byTrend) : ""}</tr></thead>
+        <thead><tr><th scope="col">สูตร (Formula)</th><th scope="col" class="num">จำนวนครั้ง</th><th scope="col" class="num">จำนวนวัน</th><th scope="col">ทดสอบล่าสุด</th>${cure ? cureHeads(byCure) : ""}${outOfRangeHead(sorted && !byTrend && !byCure)}${trend ? trendHead(byTrend) : ""}</tr></thead>
         <tbody>${rows}</tbody>
       </table></div>
     </section>`;
@@ -1430,6 +1528,7 @@
     GAP_DAYS, RUN_MIN, OUT_LABELS, trendFewText, nearestTrendPoint, trendPointOrder, trendTipHtml, TREND_STRIP_HINT, trendStripHtml,
     REF_NOT_SPEC, REF_NOTE_MIN, REF_NOTE_MAX, readReference, referenceFromSummary, referenceCount, referenceEnough, referenceCountText, referencePopup, referenceNote, referenceError,
     CHART_MODES, chartModes, hasNormalBand, TREND_TITLE, TREND_FAILED_TITLE, ACK_MIN, ACK_MAX, trendFewReason, trendReason, readAlert, trendFromSummary, trendResult, trendCell, sortByTrend, trendHead, trendStrip, ackNote, ackError,
+    COND_TITLE, T90_TITLE, PLATEAU_TITLE, CURE_FAILED_TITLE, cureFromSummary, cureResult, cureLine, cureLines, cureCell, cureCells, cureRank, sortByCure, cureHeads, cureDetailRow,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_LAB_MDR_VIEWS = api;

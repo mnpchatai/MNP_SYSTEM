@@ -830,6 +830,69 @@
     return tests.map((test) => (noSwell(test) ? { ...test, t50_s: null, t90_s: null, no_swell: true, t90_raw: test.t90_s } : test));
   }
 
+  /* ---------- นาทีที่กราฟนิ่ง และ t90 ต่อเงื่อนไข (รายการสูตร) ---------- */
+  // เจ้าของงานยืนยัน 2026-12-07 (ตรวจกับกราฟจริง 382 เส้น: ส่วนใหญ่ขึ้นถึงสูงสุดแล้วค่อย ๆ ลดลง ไม่ได้นิ่งจริง):
+  //   นาทีที่กราฟนิ่งของหนึ่งครั้ง = วินาทีแรก นับจากจุด ML ที่แรงบิด ≥ ML + 99% ของ (MH − ML)
+  //   ML = แรงบิดต่ำสุดของกราฟ (ครั้งแรกที่พบ) · MH = แรงบิดสูงสุดตั้งแต่จุดนั้น (เหมือน cureFromCurve: ไม่นับยอดตอนปิดแม่พิมพ์ที่วินาที 0)
+  //   จุดนั้นอยู่ใน 5 นาทีสุดท้ายของการทดสอบ (เกิน วินาทีสุดท้าย − 300) = ยังไม่นิ่งภายในเวลาทดสอบ ไม่ให้ตัวเลข (flat = false)
+  //   กราฟที่ลดลงหลังจุดสูงสุด (reversion) ได้จุดก่อนถึงยอด · MH ไม่สูงกว่า ML หรือกราฟว่าง = ไม่มีค่า (null)
+  // กติกาเดียวกันสองที่: ที่นี่ (หน้าเว็บและ Supabase จำลอง) และ private.lab_mdr_plateau_s ใน 20270214010000_lab_mdr_cure_times.sql
+  //   ฐานข้อมูลเก็บกราฟเป็น real (float32) แล้วเทียบ 100 × (v − ML) ≥ 99 × (MH − ML) แบบ double precision
+  //   ที่นี่ปัดค่าเป็น float32 ก่อน (Math.fround = ค่าที่ฐานข้อมูลเก็บ) แล้วคิดเลข double แบบเดียวกัน ผลจึงตรงกันทุกบิต แม้ค่าที่อยู่บนเส้น 99% พอดี
+  const PLATEAU_PERCENT = 99;
+  const PLATEAU_HOLD_S = 300;
+  function plateauOf(curve) {
+    if (!Array.isArray(curve)) return null;
+    const values = curve.map((value) => { const stored = typeof value === "number" ? Math.fround(value) : NaN; return Number.isFinite(stored) ? stored : null; });
+    let low = -1;
+    for (let index = 0; index < values.length; index += 1) if (values[index] !== null && (low < 0 || values[index] < values[low])) low = index;
+    if (low < 0) return null;
+    let high = values[low];
+    for (let index = low; index < values.length; index += 1) if (values[index] !== null && values[index] > high) high = values[index];
+    if (!(high > values[low])) return null;
+    const need = PLATEAU_PERCENT * (high - values[low]);
+    for (let index = low; index < values.length; index += 1) {
+      if (values[index] !== null && 100 * (values[index] - values[low]) >= need) return { second: index, flat: index <= curve.length - 1 - PLATEAU_HOLD_S };
+    }
+    return null;
+  }
+
+  // สรุปต่อ สูตร × เงื่อนไข (เวลาทดสอบ, อุณหภูมิ) ของหนึ่งชุดทดสอบ = คำตอบของ app_lab_mdr_cure_times (Supabase จำลองเรียกฟังก์ชันนี้)
+  // rows = แถวดิบของชุดนั้น { formula, set_minutes, temperature_c, test_date, ml, mh, t90_s, curve }
+  //   F2 ยางไม่พองตัว (noSwell) = ไม่นับทั้ง t90 และกราฟนิ่ง (no_swell) · t90 ว่าง = ไม่นับ t90 · ไม่มีกราฟ = no_curve
+  //   t90_avg / plateau_avg = ค่าเฉลี่ยปัดเป็นวินาทีเต็ม · plateau_* นับเฉพาะครั้งที่นิ่ง (flat) · not_flat = ครั้งที่ยังไม่นิ่งภายในเวลาทดสอบ
+  // เรียงตามสูตร แล้วเงื่อนไขที่ทดสอบล่าสุดก่อน (วันเดียวกัน = ผลมากกว่าก่อน แล้วเวลาทดสอบสั้นก่อน)
+  const cureOrder = (a, b) => (a.formula < b.formula ? -1 : a.formula > b.formula ? 1 : 0)
+    || (a.last_date < b.last_date ? 1 : a.last_date > b.last_date ? -1 : 0) || b.tests - a.tests
+    || (a.set_minutes ?? Infinity) - (b.set_minutes ?? Infinity) || (a.temperature_c ?? Infinity) - (b.temperature_c ?? Infinity);
+  function cureTimes(rows, partKey) {
+    const groups = new Map();
+    const stat = (values) => ({ n: values.length, avg: values.length ? Math.round(mean(values)) : null, max: values.length ? Math.max(...values) : null });
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const test = { set_minutes: num(row.set_minutes), temperature_c: num(row.temperature_c), ml: num(row.ml), mh: num(row.mh), t90_s: num(row.t90_s) };
+      const key = `${row.formula}|${conditionKey(test)}`;
+      if (!groups.has(key)) groups.set(key, { formula: String(row.formula), set_minutes: test.set_minutes, temperature_c: test.temperature_c, tests: 0, last_date: "", t90: [], flat: [], not_flat: 0, no_swell: 0, no_curve: 0 });
+      const group = groups.get(key);
+      group.tests += 1;
+      if (String(row.test_date) > group.last_date) group.last_date = String(row.test_date);
+      if (partKey === "F2" && noSwell(test)) { group.no_swell += 1; continue; }
+      if (test.t90_s !== null) group.t90.push(test.t90_s);
+      if (!Array.isArray(row.curve)) { group.no_curve += 1; continue; }
+      const plateau = plateauOf(row.curve);
+      if (plateau?.flat) group.flat.push(plateau.second);
+      else if (plateau) group.not_flat += 1;
+    }
+    return [...groups.values()].map((group) => {
+      const t90 = stat(group.t90);
+      const flat = stat(group.flat);
+      return {
+        formula: group.formula, set_minutes: group.set_minutes, temperature_c: group.temperature_c, tests: group.tests, last_date: group.last_date,
+        t90_n: t90.n, t90_avg: t90.avg, t90_max: t90.max, plateau_n: flat.n, plateau_avg: flat.avg, plateau_max: flat.max,
+        not_flat: group.not_flat, no_swell: group.no_swell, no_curve: group.no_curve,
+      };
+    }).sort(cureOrder);
+  }
+
   // ฟีดจากฐานข้อมูล → ตัวเลขเป็น number (numeric ของ Postgres อาจมาเป็นข้อความ)
   // formula = สูตรของฟีด (ฟีดไม่ส่งชื่อสูตรต่อครั้ง) ใช้ประกอบล็อต · production_date / lot_* : feed รุ่นเก่า (ก่อน 20270205010000) ไม่มีคีย์เหล่านี้ = ไม่มีล็อต (null)
   function normalizeTests(rows, formula = "") {
@@ -1090,7 +1153,7 @@
     looksLikeCurveFile, parseCurveFile, curveDate, curvePayload, chunkCurves, newCurveTally, tallyCurveOutcomes,
     mean, sampleSd, normalBand, MIN_REF_DAYS, referenceBand, referenceKey, referenceFor, referenceOf, metricValue, summarize, groupByDate, hasMetric, normalizeTests, noSwell, applyDisplayRules,
     TREND_METRICS, TREND_RULES, TREND_REF_DAYS, TREND_RUN, TREND_MIN_DAYS, TREND_QUIET_MS, TREND_METRIC_LABELS, trendValue, trendDays, trendSignals, trendEvaluate, trendApply, trendAlertText, formatDateRange,
-    conditionKey, conditionsOf, formatCondition,
+    conditionKey, conditionsOf, formatCondition, PLATEAU_PERCENT, PLATEAU_HOLD_S, plateauOf, cureOrder, cureTimes,
     formatClock, formatTorque, formatMetric, formatSd, formatStartTorque, formatDate, readRoute, routeUrl,
     REPORT_MAX_BYTES, REPORT_MAX_ROWS, LOT_BATCH, LOT_OLD_DAYS, LOT_OUTCOMES, fileKind, parseReportFileName, reportColumns, reportDate, reportTime, parseReportRows, readReportFile, classifyReportFiles,
     compareNames, planLots, lotPayload, newLotTally, tallyLotOutcomes, lotReport, ddmmyy, formatLot, lotLabel, idDiffers, parseLotQuery, lotError, lotFilter, inLot,
