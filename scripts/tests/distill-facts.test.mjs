@@ -342,7 +342,7 @@ test("round 16: editing an assignment does not force dates, and the page has one
   assert.match(mt, /const dueCardShown = canRecordProgress && \["assigned", "in_progress"\]\.includes\(request\.status\);/);
   assert.match(mt, /วันเริ่มงาน\$\{reassign \? " \(ถ้ามี\)" : REQUIRED\}/);
   assert.match(mt, /\$\{dueCardShown \? "" : `<div class="field" data-field="work_expected_date">/, "the due-date card is the one place to move the due date");
-  assert.match(mt, /\$\{reassign \? "" : extraFilesFieldHtml\("assign-files"\)\}/);
+  assert.match(mt, /\$\{reassign \? "" : extraFilesFieldHtml\("assign-files", undefined, \{ accumulate: true \}\)\}/);
   assert.doesNotMatch(mt, /extraFilesFieldHtml\("expected-date-files"\)/, "files go on the attachments card");
   // ขั้นรอมอบหมาย: ไฟล์ส่งพร้อมการมอบหมายทางเดียว การ์ดไฟล์แนบชี้ไปที่ฟอร์มนั้น (แบบเดียวกับฟอร์มจบงานและการ์ดตรวจรับ)
   assert.match(app, /\?\? document\.querySelector\("#assign-files"\);/);
