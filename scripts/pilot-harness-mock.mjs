@@ -4885,6 +4885,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       };
     };
     const run = (formula, part, date, count, minutes, ml, mh, shape, extra) => Array.from({ length: count }, (_, at) => test(formula, part, date, at, minutes, ml + at * 0.02, mh + at * 0.05, typeof shape === "function" ? shape : shape[at], extra));
+    // count รูปร่าง "ขึ้นแล้วนิ่ง" ที่ tau เพิ่มทีละ step (กราฟนิ่งที่ราว 4.6 × tau + 25 วินาที)
+    const plateaus = (count, tau, step) => Array.from({ length: count }, (_, at) => shapes.plateau(tau + at * step));
     return [
       ...run("CURE-PLATEAU", "F1", "2026-12-02", 3, 30, 1.8, 9.2, [shapes.plateau(70), shapes.plateau(76), shapes.plateau(82)]),
       ...run("CURE-PLATEAU", "F1", "2026-12-03", 3, 30, 1.8, 9.3, [shapes.plateau(72), shapes.plateau(78), shapes.plateau(90)]),
@@ -4902,6 +4904,17 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       ...run("CURE-NOCURVE", "F2", "2026-12-03", 3, 30, 0.23, 0.51, shapes.plateau(115), { noCurve: true }),
       ...run("CURE-NOSWELL", "F2", "2026-12-03", 3, 30, 0.3, 0.3, shapes.none()),
       ...run("CURE-PARTIAL", "F2", "2026-12-03", 3, 30, 0.24, 0.5, [shapes.plateau(120), shapes.plateau(128), shapes.none()]),
+      // เวลาทดสอบแนะนำ (ต้องมีผลที่มีกราฟนิ่งอย่างน้อย 10 ครั้ง): CURE-SHORT ลดได้ (15 นาที) · CURE-KEEP กราฟนิ่งช้า = คงเดิม (10 ครั้งพอดี)
+      //   CURE-MULTI10: เงื่อนไขล่าสุด 30 นาที 10 ครั้ง (20 นาที) + เงื่อนไขเก่า 40 นาที 4 ครั้ง (ยังไม่แนะนำ) · F2 CURE-F2SHORT ลดได้ · F2 CURE-HALFCURVE มีกราฟ 6 ใน 12 ครั้ง
+      ...run("CURE-SHORT", "F1", "2026-12-04", 6, 30, 1.8, 9.0, plateaus(6, 70, 4)),
+      ...run("CURE-SHORT", "F1", "2026-12-05", 6, 30, 1.8, 9.1, plateaus(6, 72, 3)),
+      ...run("CURE-KEEP", "F1", "2026-12-05", 10, 30, 1.7, 9.4, plateaus(10, 260, 4)),
+      ...run("CURE-MULTI10", "F1", "2026-11-27", 4, 40, 1.9, 10.2, plateaus(4, 230, 5)),
+      ...run("CURE-MULTI10", "F1", "2026-12-04", 5, 30, 1.9, 10.0, plateaus(5, 140, 4)),
+      ...run("CURE-MULTI10", "F1", "2026-12-05", 5, 30, 1.9, 10.1, plateaus(5, 145, 3)),
+      ...run("CURE-F2SHORT", "F2", "2026-12-05", 10, 30, 0.21, 0.5, plateaus(10, 100, 2)),
+      ...run("CURE-HALFCURVE", "F2", "2026-12-04", 6, 30, 0.22, 0.51, plateaus(6, 110, 3)),
+      ...run("CURE-HALFCURVE", "F2", "2026-12-05", 6, 30, 0.22, 0.51, shapes.plateau(115), { noCurve: true }),
     ];
   }
   // ช่วงอ้างอิงที่ตั้งไว้ของชุดสาธิต: DEMO-SET ใช้วันที่ 7–11 อยู่ (ช่วงก่อนหน้า วันที่ 1–5 เลิกใช้แล้ว)
@@ -6674,7 +6687,7 @@ export function installMockSupabase(win, create, options = {}) {
     ganttDemo: params.has("ganttdemo"),
     // ?mdrtrend=1 = ชุดสาธิตของสัญญาณแนวโน้มใน MNP LAB · MDR (สูตร DEMO-SHIFT / TREND / EDGE / OK / FEW และกราฟช่วงอ้างอิง DEMO-DROP / OUTLIER / 1DAY / SET ของ F1) · เปิดที่ #/lab?module=mdr&part=F1
     mdrTrendDemo: params.has("mdrtrend"),
-    // ?mdrcure=1 = ชุดสาธิตของคอลัมน์ เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง ของรายการสูตร (สูตร CURE-* ของ F1 และ F2) · เปิดที่ #/lab?module=mdr&part=F1
+    // ?mdrcure=1 = ชุดสาธิตของคอลัมน์ เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง · เวลาทดสอบแนะนำ ของรายการสูตร (สูตร CURE-* ของ F1 และ F2) · เปิดที่ #/lab?module=mdr&part=F1
     mdrCureDemo: params.has("mdrcure"),
     sandbox: Boolean(options.sandbox) || new win.URLSearchParams(win.location.search).has("sandbox"),
     // ?itwo=1 (ใช้คู่กับ ?sandbox=1) = ฐานข้อมูลจำลองของใบสั่งงาน IT + persona SBX-IT-*
