@@ -27,7 +27,8 @@
   // F2 ที่ยางไม่พองตัว (ค่าตั้งต้นที่เสนอเจ้าของงาน 2026-11-23): MH−ML น้อยกว่า 1% ของ ML หรือ t90 ถึงเวลาทดสอบ − 10 วินาที = เครื่องเขียน t50/t90 เป็นเวลาจบการทดสอบ
   const NO_SWELL_RISE = 0.01;
   const NO_SWELL_END_S = 10;
-  const MIN_BAND_TESTS = 10; // ช่วงปกติ (AVG ± 2SD) ต้องมีผลอย่างน้อยเท่านี้ในเงื่อนไขเดียวกัน
+  const MIN_BAND_TESTS = 10; // ช่วงอ้างอิง (AVG ± 2SD ของผลช่วงอ้างอิง) ต้องมีผลอย่างน้อยเท่านี้ในเงื่อนไขเดียวกัน
+  const MIN_REF_DAYS = 2; // และอย่างน้อยเท่านี้วันทดสอบ (วันเดียวให้ช่วงแคบจนดูเหมือนสเปก)
   const CURVE_BATCH = 25; // ไฟล์กราฟ F2 ต่อคำขอ (ฐานข้อมูลรับไม่เกิน 25)
   const CURVE_BATCH_POINTS = 40000; // และจำนวนจุดรวมต่อคำขอ: กราฟ 30 นาที 1,801 จุดราว 13 KB ชุดละไม่เกิน ~300 KB
   const CURVE_MIN_VALUE = -100; // ช่วงค่าแรงบิดที่ฐานข้อมูลรับ (app_lab_mdr_attach_curves)
@@ -689,7 +690,7 @@
     return Math.sqrt(values.reduce((sum, value) => sum + (value - average) ** 2, 0) / (values.length - 1));
   }
 
-  // ช่วงปกติ (AVG ± 2SD) ของชุดค่า: ใช้ทั้งกราฟแนวโน้ม (จุดสามเหลี่ยมแดง) และคอลัมน์ "นอกช่วง" ของรายการสูตร จึงต้องเป็นกติกาเดียวกัน
+  // คณิตของช่วง AVG ± 2SD ของชุดค่า (ไม่รู้ว่าค่ามาจากวันไหน): referenceBand ข้างล่างเลือกค่าของช่วงอ้างอิงแล้วเรียกฟังก์ชันนี้
   // ต้องมีอย่างน้อย MIN_BAND_TESTS ค่า และค่าไม่เท่ากันทุกค่า (เทียบตรงทุกหลัก) และ SD > 0 · ทุกค่าที่แสดง (MH−ML, ts2, t90) ติดลบไม่ได้ ขอบล่างจึงไม่ต่ำกว่า 0
   // "ไม่เท่ากันทุกค่า" ไม่ใช้ SD > 0 อย่างเดียว เพราะค่าทศนิยมที่เท่ากันหมด (MH−ML 14.42 ทุกครั้ง) ให้ SD เศษเล็ก ๆ ตามการปัดเศษ (ตรงกับ app_lab_mdr_out_of_range)
   // ไม่มีช่วง (hasBand = false) = isOut เป็น false เสมอ
@@ -701,6 +702,58 @@
     const low = hasBand ? Math.max(0, average - 2 * spread) : average;
     const high = hasBand ? average + 2 * spread : average;
     return { n: values.length, average, spread, enough, hasBand, low, high, isOut: (value) => hasBand && (value < low || value > high) };
+  }
+
+  /* ---------- ช่วงอ้างอิง (Reference range) ---------- */
+  // เจ้าของงานยืนยัน 2026-12-07: ช่วงอ้างอิงคิดจากผลของช่วงอ้างอิง (ไม่ใช่ทุกผล ไม่ใช่สเปก) กติกาเดียวกันสี่ที่: กราฟแนวโน้ม · ▲▼ ในตาราง
+  //   · คอลัมน์ "นอกช่วงอ้างอิง (30 วัน)" (views.outOfRangeRuns) · app_lab_mdr_out_of_range ใน 20270212010000_lab_mdr_reference_periods.sql (และ Supabase จำลอง)
+  // กลุ่ม = สูตร × ชุด × เงื่อนไข (เวลาทดสอบ, อุณหภูมิ) × ค่า · "วัน" = วันทดสอบที่มีค่าของค่านั้นอย่างน้อยหนึ่งค่า
+  //   ตั้งเอง (setting ที่ใช้อยู่ของเงื่อนไขนั้น จาก app_lab_mdr_reference) = ค่าของวันทดสอบในช่วง ref_from–ref_to (รวมสองวันนั้น) ใช้กับทุกค่าของเงื่อนไข
+  //   อัตโนมัติ = วันทดสอบแรก ๆ ทั้งวัน: วันที่ i (เริ่ม 1) อยู่ในช่วงเมื่อ i ≤ 2 หรือจำนวนค่าของวันก่อนหน้ายังไม่ถึง 10 (= วันแรก ๆ จนครบ 2 วันและ 10 ผล)
+  // มีช่วง = ผลช่วงอ้างอิง ≥ MIN_BAND_TESTS และ ≥ MIN_REF_DAYS วัน และค่าไม่เท่ากันทุกค่า และ SD > 0 · ทุกผลของกลุ่ม (รวมวันในช่วงอ้างอิง) เทียบกับช่วงนี้
+  // items = [{ date: "YYYY-MM-DD", value }] ของหนึ่งกลุ่ม (ลำดับใดก็ได้ ค่าที่ไม่ใช่ตัวเลข = ไม่นับ) · setting = { ref_from, ref_to } หรือ null
+  // คืน normalBand ของผลช่วงอ้างอิง + { hasBand, enough (ผลและวันพอ), centre (ค่าอ้างอิง = AVG ของผลช่วงอ้างอิง, null เมื่อไม่มีผล), days, dates, from, to, manual }
+  function referenceBand(items, setting = null) {
+    const byDate = new Map();
+    for (const item of Array.isArray(items) ? items : []) {
+      const value = item?.value;
+      if (typeof value !== "number" || !Number.isFinite(value) || !validDate(item.date)) continue;
+      if (!byDate.has(item.date)) byDate.set(item.date, []);
+      byDate.get(item.date).push(value);
+    }
+    const all = [...byDate.keys()].sort();
+    const manual = Boolean(setting) && validDate(setting.ref_from) && validDate(setting.ref_to);
+    let dates;
+    if (manual) dates = all.filter((date) => date >= setting.ref_from && date <= setting.ref_to);
+    else {
+      dates = [];
+      let before = 0;
+      for (const date of all) {
+        if (dates.length >= MIN_REF_DAYS && before >= MIN_BAND_TESTS) break;
+        dates.push(date);
+        before += byDate.get(date).length;
+      }
+    }
+    const values = dates.flatMap((date) => byDate.get(date));
+    const band = normalBand(values);
+    const enough = band.enough && dates.length >= MIN_REF_DAYS;
+    const hasBand = band.hasBand && enough;
+    const low = hasBand ? band.low : band.average;
+    const high = hasBand ? band.high : band.average;
+    return {
+      ...band, enough, hasBand, low, high, centre: band.average, days: dates.length, dates, from: dates[0] ?? null, to: dates.at(-1) ?? null, manual, totalDays: all.length,
+      isOut: (value) => hasBand && (value < low || value > high),
+    };
+  }
+  // setting ที่ใช้อยู่ของเงื่อนไข (conditionKey) จากรายการของ app_lab_mdr_reference (active) · ไม่มี = null (อัตโนมัติ)
+  const referenceKey = (setting) => conditionKey({ set_minutes: num(setting?.set_minutes), temperature_c: num(setting?.temperature_c) });
+  function referenceFor(settings, condition) {
+    return (Array.isArray(settings) ? settings : []).find((setting) => setting && referenceKey(setting) === condition && validDate(setting.ref_from) && validDate(setting.ref_to)) ?? null;
+  }
+  // ช่วงอ้างอิงของค่า key ในเงื่อนไข condition จากผลทุกครั้งของสูตร (tests เรียงอย่างไรก็ได้) · settings = รายการ active ของ app_lab_mdr_reference
+  function referenceOf(tests, key, condition, settings = []) {
+    const items = (Array.isArray(tests) ? tests : []).filter((test) => conditionKey(test) === condition).map((test) => ({ date: test.test_date, value: metricValue(test, key) }));
+    return referenceBand(items, referenceFor(settings, condition));
   }
 
   const metricValue = (test, key) => {
@@ -764,7 +817,7 @@
 
   /* ---------- F2: ยางไม่พองตัว ---------- */
   // เครื่องเขียน t50/t90 = เวลาจบการทดสอบ เมื่อแรงบิดแทบไม่ขึ้น (A2401 F2 14 พ.ย.: ML 6092 / MH 6097 t90 29:57) ค่านั้นไม่ใช่ผลวัด
-  // ใช้ตอนแสดงผลกับแถวที่เก็บไว้ ไม่แก้ข้อมูลในฐานข้อมูล: t50/t90 = null (แสดง "–" ไม่นับใน AVG/SD กราฟ และช่วงปกติ) ML/MH คงไว้
+  // ใช้ตอนแสดงผลกับแถวที่เก็บไว้ ไม่แก้ข้อมูลในฐานข้อมูล: t50/t90 = null (แสดง "–" ไม่นับใน AVG/SD กราฟ และช่วงอ้างอิง) ML/MH คงไว้
   function noSwell(test) {
     const { ml, mh } = test;
     const flat = Number.isFinite(ml) && Number.isFinite(mh) && ml > 0 && mh - ml < NO_SWELL_RISE * ml;
@@ -1035,7 +1088,7 @@
     MAX_FILE_BYTES, MAX_POINTS, UPLOAD_BATCH, CURVE_BATCH, CURVE_BATCH_POINTS, CURVE_OUTCOMES, CURVE_SLACK_S, NO_SWELL_RISE, NO_SWELL_END_S, MIN_BAND_TESTS, PARTS, METRICS, SKIP, findPart,
     parseClock, splitName, cureFromCurve, parseIni, testKey, classifyFiles, groupSkipped, chunk, chunkGroups, SHORT_FORMULA_CHARS, shortFormulaWarnings,
     looksLikeCurveFile, parseCurveFile, curveDate, curvePayload, chunkCurves, newCurveTally, tallyCurveOutcomes,
-    mean, sampleSd, normalBand, metricValue, summarize, groupByDate, hasMetric, normalizeTests, noSwell, applyDisplayRules,
+    mean, sampleSd, normalBand, MIN_REF_DAYS, referenceBand, referenceKey, referenceFor, referenceOf, metricValue, summarize, groupByDate, hasMetric, normalizeTests, noSwell, applyDisplayRules,
     TREND_METRICS, TREND_RULES, TREND_REF_DAYS, TREND_RUN, TREND_MIN_DAYS, TREND_QUIET_MS, TREND_METRIC_LABELS, trendValue, trendDays, trendSignals, trendEvaluate, trendApply, trendAlertText, formatDateRange,
     conditionKey, conditionsOf, formatCondition,
     formatClock, formatTorque, formatMetric, formatSd, formatStartTorque, formatDate, readRoute, routeUrl,

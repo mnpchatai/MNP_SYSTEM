@@ -140,15 +140,26 @@ test("swelling trend chart: one value at a time (MH−ML or t90), a dot per test
   assert.equal(count(delta, /class="lab-mdr-avg-pt"/g), 2, "an AVG point per day");
   assert.doesNotMatch(delta, /lab-mdr-band/, "4 tests are not enough for a normal band");
   assert.ok(delta.indexOf("3 พ.ย.") < delta.indexOf("12 พ.ย."), "oldest day on the left");
-  assert.match(delta, /ID 111 15:12 · MH−ML 25,687/);
+  assert.doesNotMatch(delta, /<title>/, "no native tooltip on points: the page shows its own tip at once");
+  const chart = views.trendSvg(days, "delta", 600, "F2");
+  const first = chart.geometry.points.find((point) => point.kind === "test" && point.test.machine_id === "111" && point.date === "2026-11-03");
+  assert.equal(first.value, 25687);
+  assert.match(delta, new RegExp(`data-pt="${chart.geometry.points.indexOf(first)}"`), "each geometry point is a data-pt in the SVG");
+  const tip = views.trendTipHtml(first, "delta", "F2");
+  assert.match(tip, /15:12/);
+  assert.match(tip, /ID 111/);
+  assert.match(tip, /MH−ML<b>25,687/);
+  assert.match(views.trendTipHtml(chart.geometry.points.find((point) => point.kind === "avg"), "delta", "F2"), /AVG MH−ML[\s\S]*SD[\s\S]*จำนวน<b>2 ครั้ง/);
+  assert.match(delta, /lab-mdr-gap-label[^>]*>เว้น 8 วัน</, "3 → 12 Nov: the axis breaks and says how many days were skipped");
+  assert.match(delta, /class="lab-mdr-avg is-gap"/, "the AVG line is dashed across the break");
   const time = views.trendSvg(days, "t90_s", 600, "F2").svg;
   assert.equal(count(time, /class="lab-mdr-dot/g), 3, "a test without t90 is left out, not drawn as zero");
   assert.match(time, />[0-9]+:[0-5][05]<\/text>/, "time ticks are m:ss");
   assert.match(views.trendSvg([], "t90_s", 600, "F2").note, /ไม่มีค่า t90/);
-  assert.equal(views.trendSvg(days, "delta", 600, "F2").note, "ยังไม่มีช่วงปกติ: มีผล MH−ML 4 ครั้ง ต้องมีอย่างน้อย 10 ครั้ง");
+  assert.equal(views.trendSvg(days, "delta", 600, "F2").note, "ยังไม่มีช่วงอ้างอิง: ต้องมีผลอย่างน้อย 10 ผลใน 2 วันทดสอบ มี 4 ผล 2 วัน");
   const one = views.trendSvg(model.groupByDate(swelling.slice(0, 1)), "delta", 600, "F2");
   assert.doesNotMatch(one.svg, /lab-mdr-band/, "one test: no normal band");
-  assert.match(one.note, /^ยังไม่มีช่วงปกติ: มีผล MH−ML 1 ครั้ง/);
+  assert.match(one.note, /^ยังไม่มีช่วงอ้างอิง: ต้องมีผลอย่างน้อย 10 ผลใน 2 วันทดสอบ มี 1 ผล 1 วัน$/);
   const spread = model.normalizeTests([10, 300, 15, 12].map((t90, i) => ({ id: i, machine_id: String(i), test_date: "2026-11-0" + (i + 1), test_time: "08:00", ml: 1, mh: 2, t90_s: t90 })));
   assert.doesNotMatch(views.trendSvg(model.groupByDate(spread), "t90_s", 400, "F2").svg, />-d|y="-/, "no negative axis or band for values that cannot be negative");
   const many = model.normalizeTests(Array.from({ length: 11 }, (_, i) => ({ id: i, machine_id: "1", test_date: "2026-11-" + String(i + 1).padStart(2, "0"), test_time: "08:00", ml: 1, mh: 2 + i, t90_s: 100 })));
@@ -329,11 +340,14 @@ test("D: the normal band needs 10 tests of one condition and says how many it is
   const nine = views.trendSvg(make(9), "delta", 600, "F1");
   assert.equal(nine.hasBand, false);
   assert.doesNotMatch(nine.svg, /lab-mdr-band/);
-  assert.equal(nine.note, "ยังไม่มีช่วงปกติ: มีผล MH−ML 9 ครั้ง ต้องมีอย่างน้อย 10 ครั้ง");
+  assert.equal(nine.note, "ยังไม่มีช่วงอ้างอิง: ต้องมีผลอย่างน้อย 10 ผลใน 2 วันทดสอบ มี 9 ผล 9 วัน");
+  assert.equal(nine.hasCentre, false, "no reference value either");
   const ten = views.trendSvg(make(10), "delta", 600, "F1");
   assert.equal(ten.hasBand, true);
   assert.match(ten.svg, /lab-mdr-band/);
-  assert.match(ten.note, /^ช่วงปกติ MH−ML [\d.]+ – [\d.]+ \(AVG ± 2SD จาก 10 ครั้ง\)$/);
+  assert.match(ten.note, /^ช่วงอ้างอิง MH−ML [\d.]+ – [\d.]+ · ค่าอ้างอิง [\d.]+ · จาก 10 ผล 9 วันทดสอบ .+ · อัตโนมัติ$/);
+  assert.match(ten.svg, /class="lab-mdr-centre"/, "the reference value line is drawn with the band");
+  assert.match(ten.svg, /class="lab-mdr-refday"/, "the reference days are marked under the axis");
   const page = views.formulaBody({ part: "F1", formula: "A2004" }, { formulas, tests, curveDate: null, curves: [] });
   assert.match(page, /<span class="lab-mdr-key-band" id="mdr-band-key" hidden>/, "the band key waits until a band is drawn");
   assert.match(page, /<h2 id="mdr-table-title" title="แสดงวันในช่วงเดียวกับกราฟแนวโน้ม[^"]*">ผลทดสอบรายครั้ง<span class="sr-only">/, "the table's link to the trend range is a title and screen-reader text, not permanent text");
@@ -847,18 +861,19 @@ test("start torque on the phone strip: styles.css hides the year under 380px and
 
 /* ---------- คอลัมน์ "นอกช่วง" ของรายการสูตร ---------- */
 
-// 40 วัน วันละ 1 ครั้ง (เรียงเก่า → ใหม่ วัน 0..39): ค่าปกติ MH−ML ≈ 6 และ t90 = 170 · MH−ML ผิดปกติวัน 5, 25, 39 · t90 ผิดปกติวัน 20, 25
+// 40 วัน วันละ 1 ครั้ง (เรียงเก่า → ใหม่ วัน 0..39): ค่าปกติ MH−ML 5.9 / 6.1 และ t90 168 / 172 · MH−ML ผิดปกติวัน 5, 25, 39 · t90 ผิดปกติวัน 20, 25
+// ช่วงอ้างอิงอัตโนมัติ = วัน 0..9 (รวม MH−ML 20 ของวัน 5: ช่วงกว้างขึ้นแต่ 20 ยังสูงกว่า)
 // ช่วงเริ่มต้นของกราฟ = 30 วันล่าสุด (วัน 10..39): วัน 5 อยู่นอกช่วง จึงนับ วัน 39 (MH−ML), 25 (ทั้งสองค่า นับครั้งเดียว), 20 (t90) = 3
 const dayIso = (index) => new Date(Date.UTC(2026, 8, 1 + index)).toISOString().slice(0, 10);
 function oorRun(overrides = {}, count = 40, extra = {}) {
   return model.normalizeTests(Array.from({ length: count }, (_, index) => {
-    const base = { id: index + 1, machine_id: "1", test_date: dayIso(index), test_time: "08:00", set_minutes: 30, temperature_c: 155, ml: 2, mh: 8 + (index % 2 ? 0.1 : -0.1), t90_s: 170, ...extra };
+    const base = { id: index + 1, machine_id: "1", test_date: dayIso(index), test_time: "08:00", set_minutes: 30, temperature_c: 155, ml: 2, mh: 8 + (index % 2 ? 0.1 : -0.1), t90_s: 170 + (index % 2 ? 2 : -2), ...extra };
     return { ...base, ...(overrides[index] ?? {}) };
   }));
 }
 const oorOutliers = { 5: { mh: 22 }, 25: { mh: 22, t90_s: 600 }, 39: { mh: 22 }, 20: { t90_s: 600 } };
 
-test("out-of-range runs: latest 30 days, any plotted value outside its AVG ± 2SD band (the band of the whole history), a run counted once", () => {
+test("out-of-range runs: latest 30 days, any plotted value outside its reference range (AVG ± 2SD of the reference days), a run counted once", () => {
   const days = model.groupByDate(oorRun(oorOutliers));
   assert.deepEqual(views.outOfRangeRuns(days), { count: 3, runs: 30 });
   // the same rule as the chart: the red triangles of MH−ML and of t90 over the same window, joined by run
@@ -870,7 +885,8 @@ test("out-of-range runs: latest 30 days, any plotted value outside its AVG ± 2S
 
 test("out-of-range runs: no band (under 10 runs of the condition, or every value equal) gives null; each condition has its own band", () => {
   assert.equal(views.outOfRangeRuns(model.groupByDate(oorRun({ 3: { mh: 30 } }, 9))), null, "9 runs: no band yet");
-  assert.equal(views.outOfRangeRuns(model.groupByDate(oorRun({}, 40, { mh: 8, ml: 2 }))), null, "all equal: SD is 0, no band");
+  assert.equal(views.outOfRangeRuns(model.groupByDate(oorRun({}, 40, { mh: 8, ml: 2, t90_s: 170 }))), null, "all equal: SD is 0, no band");
+  assert.equal(views.outOfRangeRuns(model.groupByDate(oorRun({}, 12).map((test) => ({ ...test, test_date: dayIso(0) })))), null, "12 runs on one test day: no band (2 days needed)");
   // 40 runs at 30 min plus 3 runs at 40 min with a far higher MH: the 40 min runs have no band of their own and are not judged by the 30 min band
   const mixed = [...oorRun(oorOutliers), ...model.normalizeTests([0, 1, 2].map((index) => ({ id: 900 + index, machine_id: "9", test_date: dayIso(38 + index % 2), test_time: `1${index}:00`, set_minutes: 40, temperature_c: 155, ml: 2, mh: 60, t90_s: 900 })))];
   assert.equal(views.outOfRangeRuns(model.groupByDate(mixed)).count, 3);
@@ -894,11 +910,11 @@ test("formula list: the out-of-range column shows a red badge, a muted 0, a dash
     { formula: "F4", tests: 40, days: 40, last_date: "2026-10-10" },
   ];
   const html = views.overview("F1", list, { outOfRange: new Map([["B0005", { count: 4 }], ["C1", { count: 0 }], ["D2", { none: true }], ["E3", { failed: true }]]) });
-  assert.match(html, /<th scope="col" class="num lab-mdr-oor-head"><button type="button" class="lab-mdr-sort" id="mdr-oor-sort" title="[^"]*30 วันล่าสุด[^"]*ค่าใดค่าหนึ่ง[^"]*เงื่อนไขการทดสอบใดก็ตาม[^"]*AVG ± 2SD[^"]*หนึ่งครั้งต่อหนึ่งครั้งทดสอบ · กดเพื่อเรียงจากมากไปน้อย">นอกช่วง \(30 วัน\)<span class="lab-mdr-sort-mark" aria-hidden="true">↕<\/span><span class="sr-only lab-mdr-sort-sr"> กดเพื่อเรียงจากมากไปน้อย<\/span><\/button><\/th>/, "the column head is a sort button whose action screen readers hear, not sorted by default");
+  assert.match(html, /<th scope="col" class="num lab-mdr-oor-head"><button type="button" class="lab-mdr-sort" id="mdr-oor-sort" title="[^"]*30 วันล่าสุด[^"]*ค่าใดค่าหนึ่ง[^"]*เงื่อนไขการทดสอบใดก็ตาม[^"]*หนึ่งครั้งต่อหนึ่งครั้งทดสอบ[^"]*AVG ± 2SD ของผลช่วงอ้างอิง[^"]*ไม่ใช่สเปก[^"]* · กดเพื่อเรียงจากมากไปน้อย">นอกช่วงอ้างอิง \(30 วัน\)<span class="lab-mdr-sort-mark" aria-hidden="true">↕<\/span><span class="sr-only lab-mdr-sort-sr"> กดเพื่อเรียงจากมากไปน้อย<\/span><\/button><\/th>/, "the column head is a sort button whose action screen readers hear, not sorted by default");
   assert.doesNotMatch(html, /aria-sort|aria-pressed|id="mdr-oor-why"/, "no reason line until a dash is tapped");
   assert.equal(views.outOfRangeWhyRow("A<1", "เหตุผล"), '<tr class="lab-mdr-oor-whyrow"><td colspan="5" id="mdr-oor-why" role="status">A&lt;1: เหตุผล</td></tr>', "the tapped reason goes in a row right under the tapped row");
   const cell = (name) => html.match(new RegExp(`data-oor="${name}">([\\s\\S]*?)</td>`))[1];
-  assert.match(cell("A2004"), /^<button type="button" class="lab-mdr-oor-na" data-oor-why="none" aria-expanded="false" title="[^"]*อย่างน้อย 10 ครั้ง[^"]*">–<span class="sr-only"> ยังไม่มีช่วงปกติ[^<]*อย่างน้อย 10 ครั้ง[^<]*<\/span><\/button>$/, "under 10 runs: a tappable dash with the reason, also as screen-reader text, no feed needed");
+  assert.match(cell("A2004"), /^<button type="button" class="lab-mdr-oor-na" data-oor-why="none" aria-expanded="false" title="[^"]*อย่างน้อย 10 ครั้งใน 2 วันทดสอบ[^"]*">–<span class="sr-only"> ยังไม่มีช่วงอ้างอิง[^<]*อย่างน้อย 10 ครั้งใน 2 วันทดสอบ[^<]*<\/span><\/button>$/, "under 10 runs: a tappable dash with the reason, also as screen-reader text, no feed needed");
   assert.equal(cell("B0005"), '<span class="lab-mdr-oor-badge">4</span>');
   assert.equal(cell("C1"), '<span class="lab-mdr-oor-zero">0</span>');
   assert.match(cell("D2"), /lab-mdr-oor-na/);
@@ -906,6 +922,7 @@ test("formula list: the out-of-range column shows a red badge, a muted 0, a dash
   assert.match(cell("F4"), /lab-mdr-oor-wait/, "not read yet: waiting mark");
   assert.deepEqual(views.outOfRangeKnown(list[0]), { none: true });
   assert.equal(views.outOfRangeKnown(list[1]), undefined);
+  assert.deepEqual(views.outOfRangeKnown({ formula: "G", tests: 12, days: 1 }), { none: true }, "one test day can never have a reference range");
   assert.deepEqual([...html.matchAll(/lab-name"><a href="[^"]*formula=([^"]+)"/g)].map((match) => match[1]), list.map((item) => item.formula), "the order of the list is unchanged");
 });
 
@@ -915,25 +932,25 @@ test("formula list sorted by the out-of-range column: most first, then 0, still 
   assert.deepEqual(views.sortByOutOfRange(list.map((item) => item.formula), results), ["E", "B", "C", "D", "A", "F"]);
   const html = views.overview("F1", list, { outOfRange: results, sorted: true });
   assert.deepEqual([...html.matchAll(/<tr data-formula="([^"]+)">/g)].map((match) => match[1]), ["E", "B", "C", "D", "A", "F"]);
-  assert.match(html, /<th scope="col" class="num lab-mdr-oor-head" aria-sort="descending"><button [^>]*กดเพื่อกลับลำดับเดิม">นอกช่วง \(30 วัน\)<span class="lab-mdr-sort-mark" aria-hidden="true">↓<\/span><span class="sr-only lab-mdr-sort-sr"> กดเพื่อกลับลำดับเดิม<\/span>/);
+  assert.match(html, /<th scope="col" class="num lab-mdr-oor-head" aria-sort="descending"><button [^>]*กดเพื่อกลับลำดับเดิม">นอกช่วงอ้างอิง \(30 วัน\)<span class="lab-mdr-sort-mark" aria-hidden="true">↓<\/span><span class="sr-only lab-mdr-sort-sr"> กดเพื่อกลับลำดับเดิม<\/span>/);
   assert.equal(views.oorReason({ failed: true }), "อ่านผลของสูตรนี้ไม่สำเร็จ");
-  assert.match(views.oorReason({ none: true }), /^ยังไม่มีช่วงปกติ/);
+  assert.match(views.oorReason({ none: true }), /^ยังไม่มีช่วงอ้างอิง/);
   assert.equal(views.oorReason({ count: 1 }), "");
 });
 
 test("results table: a value outside its normal band (the same rule as the trend chart's red triangles) is red with ▲/▼ and screen-reader text", () => {
   const all = model.groupByDate(oorRun(oorOutliers));
   const html = views.resultsTable("F1", all.slice(0, 20), [], all);
-  const outCells = [...html.matchAll(/<td class="num lab-mdr-out" title="([^"]+)"><span class="lab-mdr-out-mark" aria-hidden="true">([▲▼])<\/span>([^<]+)<span class="sr-only"> (สูงกว่า|ต่ำกว่า)ช่วงปกติ<\/span><\/td>/g)];
+  const outCells = [...html.matchAll(/<td class="num lab-mdr-out" title="([^"]+)"><span class="lab-mdr-out-mark" aria-hidden="true">([▲▼])<\/span>([^<]+)<span class="sr-only"> (สูงกว่า|ต่ำกว่า)ช่วงอ้างอิง<\/span><\/td>/g)];
   // วันล่าสุด 20 วัน (index 20–39): MH−ML ของ 25 และ 39 สูงกว่าช่วง · t90 ของ 25 และ 20 สูงกว่าช่วง
   assert.equal(outCells.length, 4);
-  assert.ok(outCells.every((match) => match[2] === "▲" && /^สูงกว่าช่วงปกติ \([^)]*AVG ± 2SD/.test(match[1])));
+  assert.ok(outCells.every((match) => match[2] === "▲" && /^สูงกว่าช่วงอ้างอิง \([^)]*คิดจากผลทดสอบช่วงอ้างอิง ไม่ใช่สเปก\)$/.test(match[1])));
   assert.deepEqual(outCells.map((match) => match[3]).sort(), ["10:00", "10:00", "20.00", "20.00"]);
   // the band comes from every day of the formula, not only the shown ones: 5 shown days alone have no band (fewer than 10 runs)
   assert.match(views.resultsTable("F1", all.slice(0, 1), [], all), /lab-mdr-out/, "day 39 alone is still marked against the whole history");
   assert.doesNotMatch(views.resultsTable("F1", all.slice(0, 5)), /lab-mdr-out/);
   const below = model.groupByDate(oorRun({ 30: { mh: 4 } }));
-  assert.match(views.resultsTable("F1", below, [], below), /<span class="lab-mdr-out-mark" aria-hidden="true">▼<\/span>2\.00<span class="sr-only"> ต่ำกว่าช่วงปกติ/);
+  assert.match(views.resultsTable("F1", below, [], below), /<span class="lab-mdr-out-mark" aria-hidden="true">▼<\/span>2\.00<span class="sr-only"> ต่ำกว่าช่วงอ้างอิง/);
   // no band (fewer than 10 runs) = no marks
   const few = model.groupByDate(oorRun({ 2: { mh: 22 } }, 9));
   assert.doesNotMatch(views.resultsTable("F1", few, [], few), /lab-mdr-out/);
@@ -945,4 +962,201 @@ test("upload result: short formula names are listed as a warning (saved anyway),
   const html = views.uploadResult({ added: { F1: 0, F2: 3 }, duplicates: 0, skipped: [], failed: null, nameWarnings: [{ formula: "A", files: ["2026-10-31/AF2$0000.ini"] }] });
   assert.match(html, /<summary>ควรตรวจชื่อสูตร 1 สูตร<\/summary><ul><li><strong>สูตร “A” ชื่อสั้นผิดปกติ \(ไม่ถึง 3 ตัว\)<\/strong> · 1 ไฟล์ — บันทึกตามปกติแล้ว[^<]*<small>2026-10-31\/AF2\$0000\.ini<\/small>/);
   assert.doesNotMatch(views.uploadResult({ added: { F1: 1, F2: 0 }, duplicates: 0, skipped: [], failed: null }), /ควรตรวจชื่อสูตร/);
+});
+
+/* ---------- ช่วงอ้างอิง (Reference range · 20270212010000) ---------- */
+
+const refItems = (spec) => spec.flatMap(([date, values]) => values.map((value) => ({ date, value })));
+
+test("reference range (automatic): the first test days until 2 days and 10 results, whole days; centre = their mean", () => {
+  // วันแรกมี 10 ผลแล้ว แต่ยังต้องมีวันที่ 2 (ทั้งวัน) · วันที่ 3 ไม่อยู่ในช่วง
+  const two = model.referenceBand(refItems([["2026-11-01", [5, 5.2, 5, 5.2, 5, 5.2, 5, 5.2, 5, 5.2]], ["2026-11-02", [5.6, 5.6]], ["2026-11-03", [5.6]]]));
+  assert.deepEqual([two.n, two.days, two.dates, two.manual, two.totalDays], [12, 2, ["2026-11-01", "2026-11-02"], false, 3]);
+  assert.equal(two.hasBand, true);
+  assert.ok(Math.abs(two.centre - 62.2 / 12) < 1e-9, "centre = mean of the reference results");
+  assert.equal(two.isOut(5.6), false, "5.6 is inside (with day 1 alone it would be out)");
+  assert.equal(model.referenceBand(refItems([["2026-11-01", [5, 5.2, 5, 5.2, 5, 5.2, 5, 5.2, 5, 5.2]]])).hasBand, false, "one test day is never enough");
+  // วันละน้อย: วันที่ i อยู่ในช่วงเมื่อผลของวันก่อนหน้ายังไม่ถึง 10
+  const small = model.referenceBand(refItems([["2026-11-01", [1, 2, 3, 4, 5]], ["2026-11-02", [1, 2, 3]], ["2026-11-03", [1, 2, 3, 4]], ["2026-11-04", [99]]]));
+  assert.deepEqual([small.n, small.days, small.to], [12, 3, "2026-11-03"], "day 3 joins (8 results before it), day 4 does not (12 before it)");
+  assert.equal(small.isOut(99), true);
+  const unordered = model.referenceBand([{ date: "2026-11-04", value: 99 }, ...refItems([["2026-11-03", [1, 2, 3, 4]], ["2026-11-01", [1, 2, 3, 4, 5]], ["2026-11-02", [1, 2, 3]]])]);
+  assert.equal(unordered.n, 12, "the order of the items does not matter");
+  const flat = model.referenceBand(refItems([["2026-11-01", [5, 5, 5, 5, 5]], ["2026-11-02", [5, 5, 5, 5, 5]]]));
+  assert.deepEqual([flat.enough, flat.hasBand, flat.centre, flat.isOut(9)], [true, false, 5, false], "all equal: a reference value but no range");
+  const nine = model.referenceBand(refItems([["2026-11-01", [1, 2, 3, 4]], ["2026-11-02", [1, 2, 3, 4, 5]]]));
+  assert.deepEqual([nine.enough, nine.hasBand], [false, false], "9 results: nothing yet");
+  assert.equal(model.referenceBand([{ date: "2026-11-01", value: null }, { date: "bad", value: 1 }]).n, 0, "missing values and bad dates are skipped");
+  assert.equal(model.referenceBand(refItems([["2026-11-01", [8, 9, 10, 11, 12]], ["2026-11-02", [8, 9, 10, 11, 12]]])).low >= 0, true);
+});
+
+test("reference range (set): only the results in the period count; an unknown or invalid setting falls back to automatic", () => {
+  const items = refItems([["2026-11-01", [5, 5.2, 5, 5.2, 5]], ["2026-11-02", [5, 5.2, 5, 5.2, 5]], ["2026-11-10", [7, 7.2, 7, 7.2, 7]], ["2026-11-11", [7, 7.2, 7, 7.2, 7]]]);
+  const set = model.referenceBand(items, { ref_from: "2026-11-10", ref_to: "2026-11-11" });
+  assert.deepEqual([set.manual, set.n, set.from, set.to, set.isOut(5.1), set.isOut(7.1)], [true, 10, "2026-11-10", "2026-11-11", true, false]);
+  assert.equal(model.referenceBand(items, { ref_from: "2026-11-10", ref_to: "2026-11-10" }).hasBand, false, "a period with one test day has no range");
+  assert.equal(model.referenceBand(items, { ref_from: "x", ref_to: "2026-11-10" }).manual, false);
+  const settings = [{ formula: "A", set_minutes: "5", temperature_c: 160, ref_from: "2026-11-10", ref_to: "2026-11-11" }, { formula: "A", set_minutes: 5, temperature_c: 170, ref_from: "bad", ref_to: "2026-11-11" }];
+  assert.equal(model.referenceFor(settings, "5|160"), settings[0], "the setting of the same condition (numbers compared as numbers)");
+  assert.equal(model.referenceFor(settings, "5|170"), null, "a setting with a bad date is ignored");
+  assert.equal(model.referenceFor(null, "5|160"), null);
+  assert.equal(model.referenceKey({ set_minutes: 5, temperature_c: 160 }), model.conditionKey({ set_minutes: 5, temperature_c: 160 }));
+});
+
+// แบบสูตร B0005: สองวันแรก (6 + 5 ผล) แล้วหายไป 19 วัน และต่ำลงทุกวัน
+const dropTests = () => {
+  let id = 0;
+  return model.normalizeTests([["2026-10-31", 6, 6.61], ["2026-11-01", 5, 6.37], ["2026-11-20", 3, 4.22], ["2026-11-22", 3, 5.22], ["2026-11-25", 3, 4.73], ["2026-11-28", 3, 3.65], ["2026-12-03", 3, 4.63]]
+    .flatMap(([date, n, average]) => Array.from({ length: n }, (_, at) => ({
+      id: ++id, machine_id: String(301 + at), test_date: date, test_time: `${String(8 + at).padStart(2, "0")}:15`, set_minutes: 5, temperature_c: 160,
+      ml: 1.5, mh: Math.round((1.5 + average + (at - (n - 1) / 2) * 0.08) * 100) / 100, ts2_s: 40, t90_s: 180,
+    }))));
+};
+
+test("trend chart signals: reference range and centre line, reference days under the axis, an axis break, the run label, a few labelled outliers", () => {
+  const days = model.groupByDate(dropTests());
+  const chart = views.trendSvg(days, "delta", 900, "F1", null, "5|160");
+  assert.equal(chart.hasBand, true);
+  assert.equal(chart.hasCentre, true);
+  assert.equal(chart.note, "ช่วงอ้างอิง MH−ML 6.14 – 6.87 · ค่าอ้างอิง 6.50 · จาก 11 ผล 2 วันทดสอบ 31 ต.ค.–1 พ.ย. 2569 · อัตโนมัติ");
+  assert.equal(count(chart.svg, /class="lab-mdr-centre"/g), 1);
+  assert.match(chart.svg, /<rect class="lab-mdr-refday"[^>]*><title>วันทดสอบของช่วงอ้างอิง \(31 ต.ค.–1 พ.ย. 2569\)<\/title><\/rect>/, "the two reference days are one mark");
+  assert.match(chart.svg, /class="lab-tick lab-mdr-gap-label"[^>]*>เว้น 18 วัน</);
+  assert.equal(count(chart.svg, /class="lab-mdr-break"/g), 1, "one break (the other gaps are 7 days or less)");
+  assert.match(chart.svg, /<path class="lab-mdr-avg is-gap" d="M[^"]+"\/>/);
+  assert.equal(chart.runText, "ต่ำกว่าค่าอ้างอิง 6 วันทดสอบติดกัน", "the 6 newest day averages are below the reference value");
+  assert.match(chart.svg, /class="lab-val lab-mdr-label is-run"[^>]*>ต่ำกว่าค่าอ้างอิง 6 วันทดสอบติดกัน</);
+  assert.match(chart.svg, /class="lab-mdr-runmark"/);
+  assert.ok(count(chart.svg, /lab-mdr-label is-out/g) >= 1 && count(chart.svg, /lab-mdr-label is-out/g) <= 3, "at most 3 outlier labels");
+  assert.match(chart.svg, /lab-mdr-label is-out"[^>]*>3\.57 · ID 301</, "the farthest result: value · lot (or ID)");
+  assert.doesNotMatch(chart.svg, /<(circle|path)[^>]*data-pt="\d+"[^>]*>\s*<title>/, "no native tooltip on points");
+  // ป้ายไม่ทับกัน: กรอบของป้ายบนกราฟ (ประมาณ) ไม่ซ้อนกัน
+  const boxes = [...chart.svg.matchAll(/<text class="lab-val lab-mdr-label[^"]*" x="([\d.]+)" y="([\d.]+)" text-anchor="(start|end|middle)">([^<]*)<\/text>/g)].map(([, x, y, anchor, text]) => {
+    const w = [...text].length * 6;
+    const x1 = anchor === "end" ? Number(x) - w : anchor === "middle" ? Number(x) - w / 2 : Number(x);
+    return { x1, x2: x1 + w, y1: Number(y) - 11, y2: Number(y) + 3 };
+  });
+  assert.ok(boxes.every((a, i) => boxes.every((b, j) => i === j || !(a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2))), "labels never overlap");
+  // ML: เส้นค่าอ้างอิงอย่างเดียว ไม่มีแถบ ไม่มีจุดนอกช่วง
+  const ml = views.trendSvg(days, "ml", 900, "F1", null, "5|160");
+  assert.deepEqual([ml.hasBand, ml.hasCentre], [false, true]);
+  assert.match(ml.note, /^ค่าอ้างอิง ML 1\.50 · จาก 11 ผล 2 วันทดสอบ/);
+  assert.doesNotMatch(ml.svg, /lab-mdr-band|is-out/);
+  // ช่วงที่ตั้งไว้: ข้อความบอกผู้ตั้ง วันที่ และเหตุผล · ช่วงนั้นเปลี่ยนจุดนอกช่วง
+  const references = [{ id: 1, formula: "B0005", set_minutes: 5, temperature_c: 160, ref_from: "2026-11-20", ref_to: "2026-12-03", note: "เปลี่ยนสูตร", set_by_name: "แล็บ หนึ่ง", set_at: "2026-12-04T03:00:00Z", active: true }];
+  const set = views.trendSvg(days, "delta", 900, "F1", null, "5|160", null, null, { references });
+  assert.equal(set.note, "ช่วงอ้างอิง MH−ML 3.39 – 5.59 · ค่าอ้างอิง 4.49 · จาก 15 ผล 5 วันทดสอบ 20 พ.ย.–3 ธ.ค. 2569 · ตั้งโดย แล็บ หนึ่ง 4 ธ.ค. 2569 (เปลี่ยนสูตร)");
+  assert.equal(views.trendSvg(days, "delta", 900, "F1", null, "5|170", null, null, { references }).note, "ไม่มีค่า MH−ML ในผลของเงื่อนไขนี้", "a setting of another condition is not used");
+  assert.match(views.trendSvg(days, "delta", 900, "F1", null, "5|160", null, null, { referenceFailed: true }).note, / · อ่านช่วงอ้างอิงที่ตั้งไว้ไม่สำเร็จ จึงใช้แบบอัตโนมัติ$/);
+  // ตั้งไว้แต่ผลในช่วงไม่พอ: บอกว่าใช้ช่วงที่ตั้งไว้
+  const thin = views.trendSvg(days, "delta", 900, "F1", null, "5|160", null, null, { references: [{ ...references[0], ref_from: "2026-12-03", ref_to: "2026-12-03" }] });
+  assert.match(thin.note, /^ยังไม่มีช่วงอ้างอิง: ต้องมีผลอย่างน้อย 10 ผลใน 2 วันทดสอบ มี 3 ผล 1 วัน ในช่วงที่ตั้งไว้ 3 ธ.ค. 2569 \(ตั้งโดย แล็บ หนึ่ง/);
+});
+
+test("trend chart axis: a far result becomes an edge arrow with its real value; normal scatter of one day is never cut", () => {
+  const out = model.normalizeTests(Array.from({ length: 14 }, (_, d) => [0, 1, 2].map((k) => ({
+    id: d * 3 + k, machine_id: String(301 + k), test_date: `2026-11-${String(1 + d).padStart(2, "0")}`, test_time: `0${8 + k}:00`, set_minutes: 5, temperature_c: 160,
+    ml: 2, mh: d === 11 && k === 1 ? 14.2 : 8.5 + (k - 1) * 0.03 + (d % 3) * 0.02, ts2_s: 40, t90_s: 180,
+  }))).flat());
+  const chart = views.trendSvg(model.groupByDate(out), "delta", 900, "F1", null, "5|160");
+  const clipped = chart.geometry.points.filter((point) => point.clipped);
+  assert.equal(clipped.length, 1);
+  assert.deepEqual([clipped[0].clipped, clipped[0].value, clipped[0].out], ["top", 12.2, 1]);
+  assert.match(chart.svg, /<path class="lab-mdr-clip is-out" data-pt="\d+" d="M[\d.]+ 16l6 10h-12z"\/>/, "an arrow at the top edge");
+  assert.match(chart.svg, /lab-mdr-label is-clip"[^>]*>12\.20 · ID 302</, "the arrow carries the real value");
+  const ticks = [...chart.svg.matchAll(/<text class="lab-tick" x="[\d.]+" y="[\d.]+" text-anchor="end">([^<]+)<\/text>/g)].map((match) => Number(match[1]));
+  assert.ok(ticks.length > 1 && Math.max(...ticks) < 9, "the axis covers the day averages (8.4 with the outlier), not the outlier (12.2)");
+  // ยังไม่มีแถบและมีวันเดียว: ไม่ตัด
+  const one = views.trendSvg(model.groupByDate(out.slice(33, 36)), "delta", 900, "F1", null, "5|160");
+  assert.equal(one.geometry.points.filter((point) => point.clipped).length, 0);
+  // สองวันที่ AVG ใกล้กันมาก: ผลปกติของวันไม่ถูกตัด
+  const near = model.normalizeTests([[1, 7.24], [2, 7.16], [3, 7.12], [4, 7.2]].map(([i, mh]) => ({ id: i, machine_id: String(i), test_date: i < 4 ? "2026-11-10" : "2026-11-11", test_time: `1${i}:00`, set_minutes: 30, temperature_c: 155, ml: 1.95, mh })));
+  assert.equal(views.trendSvg(model.groupByDate(near), "delta", 600, "F1").geometry.points.filter((point) => point.clipped).length, 0);
+});
+
+test("trend chart points: geometry for the tooltip, nearest point within the radius, arrow-key order, tooltip and phone strip text", () => {
+  const days = model.groupByDate(dropTests());
+  const { geometry } = views.trendSvg(days, "delta", 900, "F1", null, "5|160");
+  assert.equal(geometry.points.length, 26 + 7, "every test and every day average");
+  const target = geometry.points[3];
+  assert.equal(views.nearestTrendPoint(geometry.points, { x: target.x + 1, y: target.y - 1 }), 3);
+  assert.equal(views.nearestTrendPoint(geometry.points, { x: -100, y: -100 }), -1, "nothing within the radius");
+  assert.equal(views.nearestTrendPoint(null, { x: 0, y: 0 }), -1);
+  const order = views.trendPointOrder(geometry.points);
+  assert.equal(order.length, geometry.points.length);
+  assert.equal(geometry.points[order[0]].kind, "avg", "the first day's average comes first");
+  assert.ok(order.every((index, at) => at === 0 || geometry.points[order[at - 1]].day <= geometry.points[index].day), "day by day, oldest first");
+  const low = geometry.points.find((point) => point.kind === "test" && point.out < 0);
+  assert.match(views.trendTipHtml(low, "delta", "F1"), /<span class="lab-mdr-tip-out">ต่ำกว่าช่วงอ้างอิง<\/span>$/);
+  assert.match(views.trendStripHtml(low, "delta", "F1"), /<span class="lab-mdr-tip-out">ต่ำกว่าช่วงอ้างอิง<\/span><\/span>$/);
+  const avg = geometry.points.find((point) => point.kind === "avg");
+  assert.match(views.trendTipHtml(avg, "delta", "F1"), /^<span class="lab-tip-when">31 ต.ค. 2569<\/span>.*AVG MH−ML<b>6.61 dNm<\/b>.*จำนวน<b>6 ครั้ง<\/b>/);
+  assert.match(views.trendStripHtml(avg, "delta", "F1"), /AVG รายวัน/);
+  assert.equal(views.trendTipHtml(null, "delta", "F1"), "");
+});
+
+test("trend chart: too few test days for trend warnings is said once, for the shown value and condition", () => {
+  const days = model.groupByDate(dropTests());
+  assert.equal(views.trendFewText(days, "delta", "5|160", 9), "ยังเตือนแนวโน้มไม่ได้: ต้องมีผลอีก 2 วันทดสอบ (มี 7 จาก 9)");
+  assert.equal(views.trendFewText(days, "delta", "5|170", 9), "ยังเตือนแนวโน้มไม่ได้: ต้องมีผลอีก 9 วันทดสอบ (มี 0 จาก 9)");
+  assert.equal(views.trendFewText(days, "delta", "5|160", 7), "", "enough days: nothing");
+  const card = views.trendCard({ formula: "B0005" }, days);
+  assert.equal(count(card, /id="mdr-trend-few"/g), 1);
+  assert.match(card, /<p class="lab-mdr-trend-few" id="mdr-trend-few"[^>]*hidden><\/p>/, "the page fills it once it knows the minimum from the database");
+});
+
+test("trend card: the tooltip sits in the plot wrap, a phone strip above, keys for the reference value and range, a hidden set-reference popup", () => {
+  const card = views.trendCard({ formula: "B0005" }, model.groupByDate(dropTests()));
+  assert.match(card, /<div class="lab-mdr-strip" id="mdr-trend-strip"><\/div>\s*<div class="lab-plot-wrap">\s*<div class="lab-plot lab-mdr-trend-plot" id="mdr-trend" tabindex="0" role="img"[^>]*><\/div>\s*<div class="lab-tip lab-mdr-tip" id="mdr-trend-tip" hidden><\/div>/);
+  assert.match(card, /id="mdr-centre-key" hidden><span class="lab-mdr-k lab-mdr-k-centre"><\/span><span title="[^"]*คิดจากผลทดสอบช่วงอ้างอิง ไม่ใช่สเปก[^"]*">ค่าอ้างอิง \(Reference\)<\/span>/);
+  assert.match(card, /id="mdr-band-key" hidden><span class="lab-mdr-k lab-mdr-k-band"><\/span><span title="[^"]*">ช่วงอ้างอิง \(Reference range\)<\/span>/);
+  assert.match(card, /<div class="lab-mdr-refset" id="mdr-refset" hidden>\s*<button type="button" class="btn secondary small lab-mdr-refset-btn" id="mdr-refset-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="mdr-refset-pop"[^>]*>ตั้งช่วงอ้างอิง<\/button>\s*<div class="lab-mdr-refpop" id="mdr-refset-pop" role="dialog" aria-labelledby="mdr-refpop-title" data-popup hidden><\/div>/,
+    "the popup is a data-popup next to its button (shared closePopup rule)");
+  assert.doesNotMatch(card, /ช่วงปกติ/, "the old wording is gone");
+});
+
+test("set reference: popup form, reason rules, count of results in the period, history, database errors in Thai", () => {
+  const tests = dropTests();
+  assert.deepEqual(views.referenceCount(tests, "5|160", "2026-11-20", "2026-12-03"), { n: 15, days: 5 });
+  assert.deepEqual(views.referenceCount(tests, "5|160", "2026-12-03", "2026-12-03"), { n: 3, days: 1 });
+  assert.equal(views.referenceEnough({ n: 15, days: 5 }), true);
+  assert.equal(views.referenceEnough({ n: 12, days: 1 }), false);
+  assert.equal(views.referenceCountText({ n: 3, days: 1 }), "ในช่วงนี้มี 3 ผล 1 วันทดสอบ — ยังไม่พอ: ต้องมีอย่างน้อย 10 ผลใน 2 วันทดสอบ");
+  assert.equal(views.referenceCountText({ n: 15, days: 5 }), "ในช่วงนี้มี 15 ผล 5 วันทดสอบ");
+  const active = { id: 2, formula: "B0005", set_minutes: 5, temperature_c: 160, ref_from: "2026-11-20", ref_to: "2026-12-03", note: "เปลี่ยน <สูตร>", set_by_name: "แล็บ หนึ่ง", set_at: "2026-12-04T03:00:00Z", active: true, ended_at: "", ended_by_name: "", end_note: "" };
+  const ended = { ...active, id: 1, ref_from: "2026-10-31", ref_to: "2026-11-01", note: "ช่วงแรก", active: false, ended_at: "2026-12-04T03:00:00Z", ended_by_name: "แล็บ หนึ่ง", end_note: "" };
+  const popup = views.referencePopup({ conditionLabel: "5 นาที · 160 °C", count: { n: 15, days: 5 }, active, history: [active, ended] });
+  assert.match(popup, /<h3 class="lab-mdr-refpop-title" id="mdr-refpop-title"[^>]*>ตั้งช่วงอ้างอิงใหม่<small>5 นาที · 160 °C<\/small><\/h3>/);
+  assert.equal(count(popup, /class="lab-cal" id="mdr-ref-(from|to)-cal" role="dialog"[^>]*data-popup hidden/g), 2, "two app calendars, each a data-popup");
+  assert.match(popup, /<label class="lab-mdr-ack-label" for="mdr-ref-note">เหตุผล \(จำเป็น\)<\/label>/);
+  assert.match(popup, /<button type="submit" class="btn">บันทึก<\/button><button type="button" class="btn secondary" data-ref-auto[^>]*>กลับไปใช้อัตโนมัติ<\/button><button type="button" class="btn secondary" data-ref-cancel>ยกเลิก<\/button>/);
+  assert.match(popup, /<summary>ประวัติการตั้งช่วงอ้างอิง 2 ครั้ง<\/summary>/);
+  assert.match(popup, /เปลี่ยน &lt;สูตร&gt;<small>ใช้อยู่<\/small>/, "the reason is escaped");
+  assert.match(popup, /ช่วงแรก<small>เลิกใช้ [^<]+ \(ตั้งช่วงใหม่\)<\/small>/);
+  assert.match(views.referencePopup({ history: [{ ...ended, end_note: "ผิดพลาด" }] }), /<small>กลับไปใช้อัตโนมัติ โดย แล็บ หนึ่ง [^<]+ · ผิดพลาด<\/small>/);
+  const auto = views.referencePopup({ count: { n: 3, days: 1 } });
+  assert.doesNotMatch(auto, /data-ref-auto|<details/, "no back-to-automatic button and no history when nothing was set");
+  assert.match(auto, /ยังไม่พอ/);
+  assert.deepEqual(views.referenceNote("  ab "), { ok: false, message: "พิมพ์เหตุผลอย่างน้อย 3 ตัวอักษร" });
+  assert.deepEqual(views.referenceNote(" เปลี่ยนสูตร "), { ok: true, note: "เปลี่ยนสูตร" });
+  assert.equal(views.referenceNote("ก".repeat(501)).message, "เหตุผลยาวได้ไม่เกิน 500 ตัวอักษร");
+  assert.equal(views.referenceError({ message: "LAB_MDR_REF_TOO_FEW" }), "ช่วงนี้มีผลไม่พอ: ต้องมีอย่างน้อย 10 ผลใน 2 วันทดสอบ");
+  assert.match(views.referenceError({ message: "NOT_AUTHORIZED" }), /ดูได้อย่างเดียว/);
+  assert.match(views.referenceError({ message: "SANDBOX_MODULE_UNSUPPORTED" }), /โหมดทดสอบ/);
+  assert.equal(views.referenceError({ message: "timeout" }), null, "anything else goes to friendlyError");
+});
+
+test("set reference: the read answer is checked row by row; the same setting drives the out-of-range count and the table marks", () => {
+  const row = { id: "3", formula: "B0005", set_minutes: 5, temperature_c: 160, ref_from: "2026-11-20", ref_to: "2026-12-03", note: "x", set_by_name: null, set_at: "2026-12-04T03:00:00Z", active: true };
+  const read = views.referenceFromSummary({ active: [row, { ...row, ref_from: "bad" }, null], history: [] });
+  assert.equal(read.active.length, 1);
+  assert.deepEqual([read.active[0].id, read.active[0].set_by_name, read.active[0].end_note], [3, "", ""]);
+  assert.equal(views.referenceFromSummary([]), null, "not the expected shape = read failed");
+  assert.equal(views.referenceFromSummary(null), null);
+  const days = model.groupByDate(dropTests());
+  assert.equal(views.outOfRangeRuns(days).count, 15, "automatic: every result after the break is below the range");
+  assert.equal(views.outOfRangeRuns(days, read.active).count, 11, "set to the later days: the first two days are above it");
+  const table = views.resultsTable("F1", days, [], days, read.active);
+  assert.equal(count(table, /class="num lab-mdr-out"/g), 11, "the table marks the same 11 results");
+  assert.match(table, /title="สูงกว่าช่วงอ้างอิง \(3\.39–5\.59 คิดจากผลทดสอบช่วงอ้างอิง ไม่ใช่สเปก\)"/);
 });
