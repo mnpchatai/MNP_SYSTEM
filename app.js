@@ -2732,12 +2732,14 @@ function homeQueueItemHtml(item, { selected, directory, hidden }) {
   // ทุกแถวบอกว่าต้องทำอะไร: ชิปสีโมดูลของใบท้ายบรรทัดเลขที่ (ไม่เบียดชื่อเรื่อง) · งานที่ลงมือในหน้าของใบเองมีลูกศร (พาไปหน้านั้น)
   // แถวอนุมัติเปิดในคิวจึงไม่มีลูกศร
   const chip = `<span class="queue-item-task${item.kind === "approval" ? " is-decide" : ""}" data-module="${palette}">${escapeHtml(queueTaskLabel(item))}</span>`;
+  // แถบขั้นตอนแบบจุดของงานระบบสำนักงาน (modules/office-stepper.js) ใต้บรรทัดชื่อ · แถวคำร้องของเพื่อนไม่มี officeStep จึงไม่เปลี่ยน
+  const officeStepper = item.kind === "office" && item.officeStep ? window.MNP_OFFICE_STEPPER?.html?.(item.officeStep, escapeHtml) ?? "" : "";
   const head = `<span class="queue-item-icon" data-module="${palette}" title="${escapeHtml(type?.name_th ?? "")}" aria-hidden="true">${requestTypeIcon(type?.code)}</span>
     <span class="queue-item-copy">
       <span class="queue-item-top"><span class="request-no">${escapeHtml(request.request_no)}</span>${type?.name_th ? `<span class="sr-only">${escapeHtml(type.name_th)}</span>` : ""}${flag ? `<span class="badge urgent-flag">${escapeHtml(flag)}</span>` : ""}<span class="queue-item-due">${chip}<span class="queue-item-age" data-age="${rules.waitingTier(waitedDays)}">${escapeHtml(age)}</span></span></span>
       <strong class="queue-item-title">${keepCodesTogether(escapeHtml(request.title))}</strong>
       ${meta ? `<span class="queue-item-meta">${escapeHtml(meta)}</span>` : ""}
-    </span>`;
+    </span>${officeStepper}`;
   const hiddenAttr = hidden ? " hidden" : "";
   // งานที่ต้องลงมือในหน้าของใบเอง (งานซ่อม, ขั้นของ NCR): แถวเป็นลิงก์ไปหน้านั้น ไม่มีแถบตัดสินใจในคิว
   if (item.kind === "repair" || item.kind === "ncr" || item.kind === "office") {

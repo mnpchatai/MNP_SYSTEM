@@ -5920,50 +5920,56 @@ a.od-step:hover { border-color: var(--m500); }
    ออกแบบเองของเรา (ไม่ใช่ .progress-track ของระบบเพื่อน) ใช้ร่วมกันทั้งใบสั่งงาน IT / ใบแจ้งซ่อม IT / ใบขอสิทธิ์ IT · วาดโดย modules/office-stepper.js
    ขั้นที่ผ่านแล้ว = จุดทึบสีโมดูล + เครื่องหมายถูก + เส้นเชื่อมสีโมดูล · ขั้นปัจจุบัน = จุดใหญ่มีวงแหวน (กะพริบเบา ๆ ยกเว้นผู้ใช้ปิดแอนิเมชัน) · ขั้นที่ยังไม่ถึง = จุดโปร่ง
    ป้ายสถานะพิเศษ (รอผู้แจ้งตอบ / ขอแก้ไขงาน / อนุมัติตามหลัง / รอเริ่มงาน) อยู่ใต้ชื่อของขั้นปัจจุบัน · มือถือซ่อนชื่อขั้นอื่น (ผู้อ่านหน้าจอยังอ่านได้) เหลือชื่อขั้นปัจจุบัน
-   ทุกกฎผูกกับ .home-mine / .home-track (มีเฉพาะหน้าแรก) · กฎของแถบขั้นตอนเขียนซ้ำสองราก (.home-mine กับ .home-track) ให้เทสต์ขอบเขต CSS ตรวจได้ · แก้แล้วต้องแก้ทั้งสองราก */
-.home-mine .otrack, .home-track .otrack { margin-top: 10px; max-width: 680px; }
-.home-mine .otrack-list, .home-track .otrack-list { display: flex; margin: 0; padding: 0; list-style: none; }
-.home-mine .otrack-step, .home-track .otrack-step { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+   ทุกกฎผูกกับ .home-mine / .home-track / .home-queue (มีเฉพาะหน้าแรก) · กฎของแถบขั้นตอนเขียนซ้ำทั้งสามราก (.home-mine = ใบของฉัน · .home-track = งานที่กำลังติดตาม · .home-queue = ต้องจัดการ) ให้เทสต์ขอบเขต CSS ตรวจได้ · แก้แล้วต้องแก้ทั้งสามราก */
+.home-mine .otrack, .home-track .otrack, .home-queue .otrack { margin-top: 10px; max-width: 680px; }
+.home-mine .otrack-list, .home-track .otrack-list, .home-queue .otrack-list { display: flex; margin: 0; padding: 0; list-style: none; }
+.home-mine .otrack-step, .home-track .otrack-step, .home-queue .otrack-step { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
 /* เส้นเชื่อม: ครึ่งซ้ายของจุดนี้ (::before) กับครึ่งขวา (::after) · เส้นของขั้นปัจจุบันและขั้นที่ยังไม่ถึงเป็นเส้นจาง */
-.home-mine .otrack-step::before, .home-track .otrack-step::before, .home-mine .otrack-step::after, .home-track .otrack-step::after { content: ""; position: absolute; top: 10px; width: 50%; height: 3px; margin-top: -1.5px; background: color-mix(in srgb, var(--quiet) 38%, var(--paper)); }
-.home-mine .otrack-step::before, .home-track .otrack-step::before { left: 0; }
-.home-mine .otrack-step::after, .home-track .otrack-step::after { right: 0; }
-.home-mine .otrack-step:first-child::before, .home-track .otrack-step:first-child::before { display: none; }
-.home-mine .otrack-step:last-child::after, .home-track .otrack-step:last-child::after { display: none; }
-.home-mine .otrack-step.is-done::after, .home-track .otrack-step.is-done::after { background: var(--m600, var(--primary)); }
-.home-mine .otrack-step.is-done + .otrack-step.is-done::before, .home-track .otrack-step.is-done + .otrack-step.is-done::before { background: var(--m600, var(--primary)); }
-.home-mine .otrack-step.is-done + .otrack-step.is-current::before, .home-track .otrack-step.is-done + .otrack-step.is-current::before { background: var(--m600, var(--primary)); }
-.home-mine .otrack-step.is-done:has(+ .otrack-step.is-todo)::after, .home-track .otrack-step.is-done:has(+ .otrack-step.is-todo)::after { background: color-mix(in srgb, var(--quiet) 38%, var(--paper)); }
-.home-mine .otrack-dot, .home-track .otrack-dot { position: relative; z-index: 1; box-sizing: border-box; display: block; width: 14px; height: 14px; margin-top: 3px; border-radius: 50%; }
-.home-mine .otrack-step.is-done .otrack-dot, .home-track .otrack-step.is-done .otrack-dot { background: var(--m600, var(--primary)); }
-.home-mine .otrack-step.is-done .otrack-dot::after, .home-track .otrack-step.is-done .otrack-dot::after { content: ""; position: absolute; left: 4.5px; top: 2px; width: 3px; height: 6px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
-.home-mine .otrack-step.is-current .otrack-dot, .home-track .otrack-step.is-current .otrack-dot { width: 20px; height: 20px; margin-top: 0; background: var(--m600, var(--primary)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--m600, var(--primary)) 24%, transparent); }
-.home-mine .otrack-step.is-current .otrack-dot::after, .home-track .otrack-step.is-current .otrack-dot::after { content: ""; position: absolute; inset: 7px; border-radius: 50%; background: #fff; }
-.home-mine .otrack-step.is-todo .otrack-dot, .home-track .otrack-step.is-todo .otrack-dot { background: var(--paper); border: 2px solid color-mix(in srgb, var(--quiet) 80%, var(--paper)); }
+.home-mine .otrack-step::before, .home-track .otrack-step::before, .home-mine .otrack-step::after, .home-track .otrack-step::after, .home-queue .otrack-step::before, .home-queue .otrack-step::after { content: ""; position: absolute; top: 10px; width: 50%; height: 3px; margin-top: -1.5px; background: color-mix(in srgb, var(--quiet) 38%, var(--paper)); }
+.home-mine .otrack-step::before, .home-track .otrack-step::before, .home-queue .otrack-step::before { left: 0; }
+.home-mine .otrack-step::after, .home-track .otrack-step::after, .home-queue .otrack-step::after { right: 0; }
+.home-mine .otrack-step:first-child::before, .home-track .otrack-step:first-child::before, .home-queue .otrack-step:first-child::before { display: none; }
+.home-mine .otrack-step:last-child::after, .home-track .otrack-step:last-child::after, .home-queue .otrack-step:last-child::after { display: none; }
+.home-mine .otrack-step.is-done::after, .home-track .otrack-step.is-done::after, .home-queue .otrack-step.is-done::after { background: var(--m600, var(--primary)); }
+.home-mine .otrack-step.is-done + .otrack-step.is-done::before, .home-track .otrack-step.is-done + .otrack-step.is-done::before, .home-queue .otrack-step.is-done + .otrack-step.is-done::before { background: var(--m600, var(--primary)); }
+.home-mine .otrack-step.is-done + .otrack-step.is-current::before, .home-track .otrack-step.is-done + .otrack-step.is-current::before, .home-queue .otrack-step.is-done + .otrack-step.is-current::before { background: var(--m600, var(--primary)); }
+.home-mine .otrack-step.is-done:has(+ .otrack-step.is-todo)::after, .home-track .otrack-step.is-done:has(+ .otrack-step.is-todo)::after, .home-queue .otrack-step.is-done:has(+ .otrack-step.is-todo)::after { background: color-mix(in srgb, var(--quiet) 38%, var(--paper)); }
+.home-mine .otrack-dot, .home-track .otrack-dot, .home-queue .otrack-dot { position: relative; z-index: 1; box-sizing: border-box; display: block; width: 14px; height: 14px; margin-top: 3px; border-radius: 50%; }
+.home-mine .otrack-step.is-done .otrack-dot, .home-track .otrack-step.is-done .otrack-dot, .home-queue .otrack-step.is-done .otrack-dot { background: var(--m600, var(--primary)); }
+.home-mine .otrack-step.is-done .otrack-dot::after, .home-track .otrack-step.is-done .otrack-dot::after, .home-queue .otrack-step.is-done .otrack-dot::after { content: ""; position: absolute; left: 4.5px; top: 2px; width: 3px; height: 6px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.home-mine .otrack-step.is-current .otrack-dot, .home-track .otrack-step.is-current .otrack-dot, .home-queue .otrack-step.is-current .otrack-dot { width: 20px; height: 20px; margin-top: 0; background: var(--m600, var(--primary)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--m600, var(--primary)) 24%, transparent); }
+.home-mine .otrack-step.is-current .otrack-dot::after, .home-track .otrack-step.is-current .otrack-dot::after, .home-queue .otrack-step.is-current .otrack-dot::after { content: ""; position: absolute; inset: 7px; border-radius: 50%; background: #fff; }
+.home-mine .otrack-step.is-todo .otrack-dot, .home-track .otrack-step.is-todo .otrack-dot, .home-queue .otrack-step.is-todo .otrack-dot { background: var(--paper); border: 2px solid color-mix(in srgb, var(--quiet) 80%, var(--paper)); }
 /* ธีมมืด: สีโมดูลเฉดอ่อนกว่า เครื่องหมายถูก/จุดกลางเป็นสีพื้นกระดาษมืด */
-:root[data-theme="dark"] .home-mine .otrack-step.is-done .otrack-dot, :root[data-theme="dark"] .home-track .otrack-step.is-done .otrack-dot { background: var(--m400, var(--primary)); }
-:root[data-theme="dark"] .home-mine .otrack-step.is-current .otrack-dot, :root[data-theme="dark"] .home-track .otrack-step.is-current .otrack-dot { background: var(--m400, var(--primary)); }
-:root[data-theme="dark"] .home-mine .otrack-step.is-done::after, :root[data-theme="dark"] .home-track .otrack-step.is-done::after { background: var(--m400, var(--primary)); }
-:root[data-theme="dark"] .home-mine .otrack-step.is-done + .otrack-step.is-done::before, :root[data-theme="dark"] .home-track .otrack-step.is-done + .otrack-step.is-done::before { background: var(--m400, var(--primary)); }
-:root[data-theme="dark"] .home-mine .otrack-step.is-done + .otrack-step.is-current::before, :root[data-theme="dark"] .home-track .otrack-step.is-done + .otrack-step.is-current::before { background: var(--m400, var(--primary)); }
-:root[data-theme="dark"] .home-mine .otrack-step.is-done:has(+ .otrack-step.is-todo)::after, :root[data-theme="dark"] .home-track .otrack-step.is-done:has(+ .otrack-step.is-todo)::after { background: color-mix(in srgb, var(--quiet) 38%, var(--paper)); }
-:root[data-theme="dark"] .home-mine .otrack-step.is-done .otrack-dot::after, :root[data-theme="dark"] .home-track .otrack-step.is-done .otrack-dot::after { border-color: #08111f; }
-:root[data-theme="dark"] .home-mine .otrack-step.is-current .otrack-dot::after, :root[data-theme="dark"] .home-track .otrack-step.is-current .otrack-dot::after { background: #08111f; }
-.home-mine .otrack-name, .home-track .otrack-name { max-width: 100%; color: var(--muted); font-size: var(--text-caption); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
-.home-mine .otrack-step.is-current .otrack-name, .home-track .otrack-step.is-current .otrack-name { color: var(--m800, var(--primary-ink)); font-weight: 700; }
-.home-mine .otrack-step.is-todo .otrack-name, .home-track .otrack-step.is-todo .otrack-name { color: var(--quiet); }
-:root[data-theme="dark"] .home-mine .otrack-step.is-current .otrack-name, :root[data-theme="dark"] .home-track .otrack-step.is-current .otrack-name { color: var(--m200, var(--primary-ink)); }
-.home-mine .otrack-badges, .home-track .otrack-badges { display: flex; flex-direction: column; align-items: center; gap: 3px; }
-.home-mine .otrack-badge, .home-track .otrack-badge { white-space: nowrap; padding: 1px 9px; color: var(--muted); background: var(--shell); border: 1px solid var(--line); border-radius: var(--radius-pill); font-size: var(--text-caption); font-weight: 700; line-height: 1.5; }
-.home-mine .otrack-badge[data-kind="info"], .home-track .otrack-badge[data-kind="info"] { color: var(--warning-ink); background: var(--warning-soft); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
-.home-mine .otrack-badge[data-kind="rework"], .home-track .otrack-badge[data-kind="rework"] { color: #9a3412; background: #ffedd5; border-color: #fdba74; }
-:root[data-theme="dark"] .home-mine .otrack-badge[data-kind="rework"], :root[data-theme="dark"] .home-track .otrack-badge[data-kind="rework"] { color: #fed7aa; background: color-mix(in srgb, #f97316 22%, var(--paper)); border-color: color-mix(in srgb, #f97316 55%, transparent); }
+:root[data-theme="dark"] .home-mine .otrack-step.is-done .otrack-dot, :root[data-theme="dark"] .home-track .otrack-step.is-done .otrack-dot, :root[data-theme="dark"] .home-queue .otrack-step.is-done .otrack-dot { background: var(--m400, var(--primary)); }
+:root[data-theme="dark"] .home-mine .otrack-step.is-current .otrack-dot, :root[data-theme="dark"] .home-track .otrack-step.is-current .otrack-dot, :root[data-theme="dark"] .home-queue .otrack-step.is-current .otrack-dot { background: var(--m400, var(--primary)); }
+:root[data-theme="dark"] .home-mine .otrack-step.is-done::after, :root[data-theme="dark"] .home-track .otrack-step.is-done::after, :root[data-theme="dark"] .home-queue .otrack-step.is-done::after { background: var(--m400, var(--primary)); }
+:root[data-theme="dark"] .home-mine .otrack-step.is-done + .otrack-step.is-done::before, :root[data-theme="dark"] .home-track .otrack-step.is-done + .otrack-step.is-done::before, :root[data-theme="dark"] .home-queue .otrack-step.is-done + .otrack-step.is-done::before { background: var(--m400, var(--primary)); }
+:root[data-theme="dark"] .home-mine .otrack-step.is-done + .otrack-step.is-current::before, :root[data-theme="dark"] .home-track .otrack-step.is-done + .otrack-step.is-current::before, :root[data-theme="dark"] .home-queue .otrack-step.is-done + .otrack-step.is-current::before { background: var(--m400, var(--primary)); }
+:root[data-theme="dark"] .home-mine .otrack-step.is-done:has(+ .otrack-step.is-todo)::after, :root[data-theme="dark"] .home-track .otrack-step.is-done:has(+ .otrack-step.is-todo)::after, :root[data-theme="dark"] .home-queue .otrack-step.is-done:has(+ .otrack-step.is-todo)::after { background: color-mix(in srgb, var(--quiet) 38%, var(--paper)); }
+:root[data-theme="dark"] .home-mine .otrack-step.is-done .otrack-dot::after, :root[data-theme="dark"] .home-track .otrack-step.is-done .otrack-dot::after, :root[data-theme="dark"] .home-queue .otrack-step.is-done .otrack-dot::after { border-color: #08111f; }
+:root[data-theme="dark"] .home-mine .otrack-step.is-current .otrack-dot::after, :root[data-theme="dark"] .home-track .otrack-step.is-current .otrack-dot::after, :root[data-theme="dark"] .home-queue .otrack-step.is-current .otrack-dot::after { background: #08111f; }
+.home-mine .otrack-name, .home-track .otrack-name, .home-queue .otrack-name { max-width: 100%; color: var(--muted); font-size: var(--text-caption); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.home-mine .otrack-step.is-current .otrack-name, .home-track .otrack-step.is-current .otrack-name, .home-queue .otrack-step.is-current .otrack-name { color: var(--m800, var(--primary-ink)); font-weight: 700; }
+.home-mine .otrack-step.is-todo .otrack-name, .home-track .otrack-step.is-todo .otrack-name, .home-queue .otrack-step.is-todo .otrack-name { color: var(--quiet); }
+:root[data-theme="dark"] .home-mine .otrack-step.is-current .otrack-name, :root[data-theme="dark"] .home-track .otrack-step.is-current .otrack-name, :root[data-theme="dark"] .home-queue .otrack-step.is-current .otrack-name { color: var(--m200, var(--primary-ink)); }
+.home-mine .otrack-badges, .home-track .otrack-badges, .home-queue .otrack-badges { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.home-mine .otrack-badge, .home-track .otrack-badge, .home-queue .otrack-badge { white-space: nowrap; padding: 1px 9px; color: var(--muted); background: var(--shell); border: 1px solid var(--line); border-radius: var(--radius-pill); font-size: var(--text-caption); font-weight: 700; line-height: 1.5; }
+.home-mine .otrack-badge[data-kind="info"], .home-track .otrack-badge[data-kind="info"], .home-queue .otrack-badge[data-kind="info"] { color: var(--warning-ink); background: var(--warning-soft); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
+.home-mine .otrack-badge[data-kind="rework"], .home-track .otrack-badge[data-kind="rework"], .home-queue .otrack-badge[data-kind="rework"] { color: #9a3412; background: #ffedd5; border-color: #fdba74; }
+:root[data-theme="dark"] .home-mine .otrack-badge[data-kind="rework"], :root[data-theme="dark"] .home-track .otrack-badge[data-kind="rework"], :root[data-theme="dark"] .home-queue .otrack-badge[data-kind="rework"] { color: #fed7aa; background: color-mix(in srgb, #f97316 22%, var(--paper)); border-color: color-mix(in srgb, #f97316 55%, transparent); }
 @media (prefers-reduced-motion: no-preference) {
-  .home-mine .otrack-step.is-current .otrack-dot, .home-track .otrack-step.is-current .otrack-dot { animation: otrack-pulse 2.4s ease-out infinite; }
+  .home-mine .otrack-step.is-current .otrack-dot, .home-track .otrack-step.is-current .otrack-dot, .home-queue .otrack-step.is-current .otrack-dot { animation: otrack-pulse 2.4s ease-out infinite; }
 }
 /* ข้อความสถานะใต้แถบของ "ใบของฉัน" (เช่น "รอผู้จัดการแผนก") */
 .home-mine .home-mine-state { margin-top: 2px; color: var(--m800); font-size: var(--text-caption); font-weight: 600; }
 :root[data-theme="dark"] .home-mine .home-mine-state { color: var(--m200); }
+
+/* แถบขั้นตอนในแถว "ต้องจัดการ" ของงานสำนักงาน (วาดต่อท้าย .queue-item-copy โดย app.js homeQueueItemHtml) */
+.home-queue .queue-item-main > .otrack { grid-column: 2; min-width: 0; margin-top: 6px; }
+@media (max-width: 600px) {
+  .home-queue .queue-item-main > .otrack { grid-column: 1 / -1; }
+}
 
 /* ส่วน "งานที่กำลังติดตาม" (ผู้ดูแลงาน IT): การ์ดหัวแถบเทียล ต่างจาก ใบของฉัน (ฟ้า) และ ต้องจัดการ (ส้ม) */
 .home-track { --home-500: #14b8a6; --home-700: #0f766e; --home-ink: #134e4a; margin-bottom: 26px; padding-bottom: 18px; background: var(--paper); border: 1px solid color-mix(in srgb, var(--home-500) 28%, var(--line)); border-radius: var(--radius-lg); box-shadow: var(--elev-1); }
@@ -5995,7 +6001,7 @@ a.od-step:hover { border-color: var(--m500); }
 }
 @media (max-width: 600px) {
   /* มือถือ: เหลือชื่อขั้นปัจจุบันอย่างเดียว (ชื่ออื่นยังอยู่ให้ผู้อ่านหน้าจอ) และให้ขั้นปัจจุบันกว้างพอใส่ป้าย */
-  .home-mine .otrack-step:not(.is-current) .otrack-name, .home-track .otrack-step:not(.is-current) .otrack-name { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-  .home-mine .otrack-step.is-current, .home-track .otrack-step.is-current { flex-grow: 4; }
+  .home-mine .otrack-step:not(.is-current) .otrack-name, .home-track .otrack-step:not(.is-current) .otrack-name, .home-queue .otrack-step:not(.is-current) .otrack-name { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .home-mine .otrack-step.is-current, .home-track .otrack-step.is-current, .home-queue .otrack-step.is-current { flex-grow: 4; }
   .home-track .home-section-hint { display: none; }
 }

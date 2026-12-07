@@ -6,8 +6,9 @@
 //   - รหัสโมดูลต้องตรงกับรหัสใน modules/department-access.js (แผนกที่จำกัดโมดูล เช่นแผนก ID ไม่เห็นโมดูลที่ไม่อยู่ในรายการ · app.js กรองให้ก่อนเรียก load)
 //   - load ไม่ต้องกันข้อผิดพลาดเอง: ล้ม/ช้าเกิน LOAD_TIMEOUT_MS = ซ่อนเฉพาะโมดูลนั้นและแจ้งผู้ใช้ หน้าแรกของส่วนอื่นขึ้นตามปกติ
 //   - tasks = งานที่ "ต้องกดทำ" ขึ้นคิว "ต้องจัดการ" เป็นลิงก์ไปหน้าของใบ (ไม่มีปุ่มตัดสินใจบนหน้าแรก)
-//       { id, docNo, typeCode, typeName, title, task, href, urgent, createdAt, stageSince?, meta }
+//       { id, docNo, typeCode, typeName, title, task, href, urgent, createdAt, stageSince?, meta, step? }
 //       stageSince = เวลาที่ใบมาถึงขั้นที่รอผู้ใช้ (ใช้นับ "ค้าง N วัน") · ไม่ส่ง = นับจาก createdAt
+//       step? = (ไม่บังคับ) แถบขั้นตอนแบบจุดใต้แถว สร้างด้วย taskStepOf (MNP_OFFICE_STEPPER.compute) · ไม่ส่ง = แถวไม่มีแถบ
 //   - mine = ใบที่ผู้ใช้แจ้งเองและยังไม่จบ (ไม่ซ้ำกับ tasks) ขึ้น "ใบของฉันที่ยังไม่จบ" พร้อมแถบขั้นตอน
 //       { id, at, docNo, typeCode, typeName, title, href, urgent, progressStatus, stages, label, actions? }
 //       actions? = (ไม่บังคับ) ปุ่มลัดต่อท้ายแถว [{ key, label, href, icon? }] · model.homeActionsOf(row) ของโมดูลเป็นคนสร้าง (ไม่มี = ไม่มีปุ่ม) · href ต้องเป็นหน้าในแอป (#/…) · วาดเป็นลิงก์แยกจากลิงก์ของแถว (ไม่ซ้อน <a>)
@@ -44,6 +45,22 @@
   function progressStatusOf(row) {
     if (row?.status !== "need_info") return row?.status ?? "";
     return row.info_return_status || INFO_STAGE_STATUS[row.info_stage] || row.status;
+  }
+
+  // แถบขั้นตอนของแถวใน "ต้องจัดการ" (modules/office-stepper.js) · ใช้ลำดับขั้น/ป้ายเดียวกับ "ใบของฉัน" และ "งานที่กำลังติดตาม"
+  // ข้อมูลที่แถวมีไม่ครบ (เช่น list_mine ไม่มีว่าอนุมัติครบหรือยัง) = ใช้เท่าที่มี ไม่เดา · stepper ไม่โหลด/สถานะไม่อยู่ในลำดับขั้น = null (แถวไม่มีแถบ)
+  //   statusOf = ตัวหาสถานะที่ชี้ขั้น (ใบรอผู้แจ้งตอบชี้ขั้นที่ใบจะกลับไป) · requesterWord = คำเรียกผู้แจ้งในป้าย "รอ…ตอบ"
+  function taskStepOf(row, { stages = PROGRESS_STAGES, statusOf = progressStatusOf, requesterWord = "ผู้แจ้ง" } = {}) {
+    const stepper = root.MNP_OFFICE_STEPPER;
+    if (typeof stepper?.compute !== "function") return null;
+    return stepper.compute({
+      stages,
+      status: statusOf(row),
+      needInfo: row?.status === "need_info",
+      reworkRound: row?.rework_round,
+      flags: stepper.flagsOf?.(row) ?? {},
+      requesterWord,
+    });
   }
 
   // งานที่ IT (ผู้ดูแลงาน) ต้องกดทำของแถวในรายการงาน IT · คืน null = ไม่ใช่งานที่ต้องกด (รออนุมัติปกติ / รอผู้แจ้ง / จบแล้ว) ใช้กลุ่มเดียวกับตัวเลขบนแท็บ/การ์ด (model.itGroupOf)
@@ -130,7 +147,7 @@
   function build({ model, role, approvals, it, mine, source }) {
     const tasks = [];
     const taken = new Set();
-    const addTask = (row, task, meta) => {
+    const addTask = (row, task, meta, requesterWord) => {
       const id = String(row.id);
       if (taken.has(id)) return;
       taken.add(id);
@@ -147,6 +164,7 @@
         // เวลาที่ใบมาถึงขั้นปัจจุบัน (ฐานข้อมูลคำนวณจาก event ล่าสุด) · ยังไม่มีคอลัมน์นี้ (ก่อน apply migration) = ไม่มี → ใช้ createdAt
         stageSince: row.stage_since ?? null,
         meta,
+        step: taskStepOf(row, { requesterWord }),
       });
     };
     if (model.canApprove(role)) {
@@ -163,7 +181,7 @@
     }
     const mineRows = list(mine);
     for (const row of mineRows) {
-      if (row.status === "need_info" || row.status === "it_closed") addTask(row, model.myStatusLabel(row.status), "");
+      if (row.status === "need_info" || row.status === "it_closed") addTask(row, model.myStatusLabel(row.status), "", "คุณ");
     }
     // ใบของฉันที่ยังไม่จบ: ตัดใบที่อยู่ในคิว "ต้องจัดการ" แล้ว (กันซ้ำ)
     const mineOpen = mineRows
@@ -287,6 +305,8 @@
       priority: task.urgent ? "urgent" : null,
       palette: paletteOf(task.typeCode),
       createdAt: task.createdAt,
+      // แถบขั้นตอนแบบจุดใต้แถว (ไม่ใช้ชื่อ step เพราะ item.step ของแถวอนุมัติคำร้องเพื่อนหมายถึงขั้นอนุมัติ) · ไม่มี = ไม่แสดง
+      officeStep: task.step ?? null,
       // ค้างกี่วันนับเฉพาะวันทำงาน (ไม่รวมอาทิตย์/วันหยุดบริษัท) · app.js ใช้ค่านี้แทนการนับตามปฏิทิน
       // นับจากเวลาที่ใบมาถึงขั้นนี้ (stageSince) ไม่ใช่วันที่แจ้ง · ไม่มี/อ่านไม่ได้ = วันที่แจ้ง (createdAt)
       waitingDays: workingDaysWaited(task.stageSince ?? task.createdAt, Date.now(), root.MNP_WORKING_TIME?.holidays?.()),
@@ -320,5 +340,5 @@
     return `<li><a class="home-track-row" data-module="${escapeHtml(palette)}" href="${escapeHtml(row.href)}"><span class="home-track-head"><span class="queue-item-icon" data-module="${escapeHtml(palette)}" title="${escapeHtml(row.typeName)}" aria-hidden="true">${requestTypeIcon(row.typeCode)}</span><span class="request-no">${escapeHtml(row.docNo)}</span>${urgent}<span class="home-track-age" data-age="${escapeHtml(waitingTier(days))}">${escapeHtml(waitingLabel(days))}</span></span><strong>${escapeHtml(row.title)}</strong>${row.meta ? `<span class="home-track-meta">${escapeHtml(row.meta)}</span>` : ""}${row.waiting ? `<span class="home-track-wait"><span class="home-track-wait-tag">รอ</span>${escapeHtml(row.waiting)}</span>` : ""}${stepper}</a></li>`;
   }
 
-  root.MNP_OFFICE_HOME_RULES = Object.freeze({ LOAD_TIMEOUT_MS, OFFICE_PALETTES, paletteOf, PROGRESS_STAGES, progressStatusOf, itTaskLabel, build, buildTrack, sortTrack, defaultWaiting, collect, queueItem, mineRowHtml, trackRowHtml, workingDaysWaited, preloadHolidays });
+  root.MNP_OFFICE_HOME_RULES = Object.freeze({ LOAD_TIMEOUT_MS, OFFICE_PALETTES, paletteOf, PROGRESS_STAGES, progressStatusOf, taskStepOf, itTaskLabel, build, buildTrack, sortTrack, defaultWaiting, collect, queueItem, mineRowHtml, trackRowHtml, workingDaysWaited, preloadHolidays });
 })(typeof window !== "undefined" ? window : globalThis);
