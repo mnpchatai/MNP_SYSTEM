@@ -94,7 +94,9 @@
     body.setAttribute("aria-busy", "true");
     let data;
     try {
-      data = await loadFeed(route);
+      // หน้าสูตร: ช่วงอ้างอิงที่ตั้งไว้อ่านพร้อมฟีด (กราฟแนวโน้มและ ▲▼ ของตารางวาดครั้งแรกด้วยช่วงที่ถูกต้อง) · loadReferences ไม่โยนข้อผิดพลาด
+      const [feed, references] = await Promise.all([loadFeed(route), route.formula ? loadReferences(route.part, route.formula) : null]);
+      data = references ? { ...feed, references } : feed;
     } catch (error) {
       if (mine !== version || ticket !== paintSeq) return;
       if (isDenied(error)) { denied(); return; }
@@ -254,7 +256,10 @@
 
   // ทางเดิม (ก่อน 20270207010000): ฟีดของรายการไม่มีผลรายครั้ง จึงอ่านทีละสูตร (app_lab_mdr_feed ของสูตรนั้น ทีละ 3 สูตร) แล้วคำนวณด้วย views.outOfRangeRuns
   // อ่านไม่สำเร็จ = "–" เฉพาะสูตรนั้น
+  // ช่วงอ้างอิงที่ตั้งไว้ของทั้งชุด (ถ้าฐานข้อมูลมี) อ่านครั้งเดียวก่อน ให้ผลตรงกับ app_lab_mdr_out_of_range
   async function loadOutOfRangeEach(route, todo, alive, fill, failWaiting) {
+    const references = (await loadReferences(route.part, null)).active;
+    if (!alive()) return;
     let next = 0;
     async function worker() {
       while (next < todo.length && alive()) {
@@ -263,7 +268,7 @@
         let result;
         try {
           const feed = await loadFeed({ part: route.part, formula: item.formula });
-          const runs = views.outOfRangeRuns(model.groupByDate(feed.tests));
+          const runs = views.outOfRangeRuns(model.groupByDate(feed.tests), references.filter((row) => row.formula === item.formula));
           result = runs ? { count: runs.count } : { none: true };
           // ตรวจก่อนจำ: worker ที่หมดอายุ (อัปโหลดล้าง cache แล้ววาดใหม่) ต้องไม่เติม cache ด้วยผลเก่า
           if (alive()) outOfRangeCache.set(outOfRangeKey(route.part, item), result);
@@ -329,12 +334,35 @@
     if (trendSorted) reorderOverview();
   }
 
+  /* ---------- ช่วงอ้างอิงที่ตั้งไว้ (app_lab_mdr_reference · 20270212010000) ---------- */
+  // คืน { active, history } · ฐานข้อมูลที่ยังไม่มีฟังก์ชันนี้ (PGRST202/42883) = { missing } จำไว้ไม่ถามอีกจนโหลดหน้าใหม่ · อ่านไม่สำเร็จด้วยเหตุอื่น = { failed }
+  // ทั้งสองกรณี active ว่าง = ช่วงอ้างอิงอัตโนมัติทุกเงื่อนไข และไม่มีปุ่ม "ตั้งช่วงอ้างอิง" · formula = null คืนช่วงที่ใช้อยู่ของทุกสูตรในชุด (ไม่มีประวัติ)
+  let referenceMissing = false;
+  async function loadReferences(part, formula) {
+    if (referenceMissing) return { active: [], history: [], missing: true };
+    const employee = state.employee;
+    try {
+      const { data, error } = await sb.rpc("app_lab_mdr_reference", { p_part: part, p_formula: formula || null });
+      if (error) throw error;
+      if (state.employee !== employee) throw new Error("AUTH_REQUIRED");
+      return views.referenceFromSummary(data) ?? { active: [], history: [], failed: true };
+    } catch (error) {
+      if (isMissingRpc(error)) {
+        referenceMissing = true;
+        return { active: [], history: [], missing: true };
+      }
+      return { active: [], history: [], failed: true };
+    }
+  }
+
   // หน้าสูตร: อ่านสัญญาณของสูตรนี้แล้ววาดแถบ (#mdr-alerts) · notice = ข้อความสถานะใต้แถบ (เช่น สัญญาณหายไประหว่างพิมพ์สาเหตุ)
   async function loadTrendFormula(route, mine, ticket, notice = "") {
     const alive = () => mine === version && ticket === paintSeq && current?.route.formula === route.formula;
     const answer = await loadTrend(route.part, route.formula);
     if (!alive()) return;
     current.trendResult = answer.summary ? views.trendResult(answer.summary, route.formula) : null;
+    // จำนวนวันทดสอบขั้นต่ำของสัญญาณ (min_days): การ์ดกราฟแนวโน้มบอก "ยังเตือนแนวโน้มไม่ได้" ของค่าและเงื่อนไขที่แสดง · null = ไม่มีข้อมูลสัญญาณ (ฐานข้อมูลเก่า / อ่านไม่สำเร็จ)
+    current.trendMinDays = answer.summary ? answer.summary.minDays : null;
     const alerts = current.trendResult?.alerts ?? [];
     if (trendFocus !== null && !alerts.some((alert) => alert.id === trendFocus)) trendFocus = null;
     if (ackOpen !== null && !alerts.some((alert) => alert.id === ackOpen && !alert.acknowledged)) ackOpen = null;
@@ -462,14 +490,17 @@
     // เกิน 1,000 กราฟ วันเก่าถูกตัด ไม่ได้ป้าย) ก่อนอ่านเสร็จ = วันในช่วงของกราฟแรงบิด (formulaBody วาดครั้งแรกด้วยช่วงเดียวกัน)
     let drawn = null;
     const curveDates = () => (hasCurve ? drawn ?? views.curveRangeDates(days, views.curveRange(curveZoom, days)) : []);
-    const tableKey = () => { const range = views.trendRange(trendZoom, days); return [`${range.start}-${range.end}`, curveDates().join(",")]; };
+    // epoch = ช่วงอ้างอิงที่ตั้งไว้เปลี่ยน (บันทึกจากปุ่ม "ตั้งช่วงอ้างอิง"): ▲▼ ของตารางเปลี่ยน แต่แถวเดิม (ไม่เลื่อนกลับบนสุด)
+    let tableEpoch = 0;
+    const tableKey = () => { const range = views.trendRange(trendZoom, days); return [`${range.start}-${range.end}`, curveDates().join(","), tableEpoch]; };
     let tableShown = tableKey();
-    function refreshTable() {
+    function refreshTable(force = false) {
+      if (force) tableEpoch += 1;
       const next = tableKey();
-      if (!table || (next[0] === tableShown[0] && next[1] === tableShown[1])) return;
+      if (!table || next.every((part, index) => part === tableShown[index])) return;
       const rowsChanged = next[0] !== tableShown[0];
       tableShown = next;
-      table.innerHTML = views.resultsTable(route.part, views.rangeDays(days, views.trendRange(trendZoom, days)), curveDates(), days);
+      table.innerHTML = views.resultsTable(route.part, views.rangeDays(days, views.trendRange(trendZoom, days)), curveDates(), days, data.references?.active ?? []);
       if (rowsChanged) table.scrollTop = 0;
     }
     const observers = [];
@@ -643,19 +674,35 @@
 
   // กราฟแนวโน้มรายวัน (F1 และ F2): ปุ่มค่าสลับค่าในกราฟเดียว โหมดที่เลือกคงไว้เมื่อเปลี่ยนสูตร (trendMode) ถ้าสูตรนั้นมีค่านั้น
   // แถบช่วงวัน: เริ่มที่ล่าสุด 30 วัน ช่วงที่เลือกกำหนดทั้งวันที่วาดและแถวในตาราง
+  // ป้ายของจุด: กลไกเดียวกับกราฟแรงบิด (bindChart) ชี้/แตะจุดใดก็ได้ (ผลเดี่ยว AVG รายวัน สามเหลี่ยมนอกช่วง ลูกศรที่ถูกตัด) ขึ้นทันที
+  //   จุดที่ใกล้ที่สุดในรัศมี views.pickRadius · จอกว้าง = ป้ายลอย #mdr-trend-tip ข้างจุด · โทรศัพท์ = แถบ #mdr-trend-strip เหนือกราฟ
+  //   ซ่อนเมื่อเมาส์ออกจากกราฟ กด Esc หรือแตะ/คลิกนอกกราฟ (ไม่ซ่อนจาก blur: iPhone ไม่ย้ายโฟกัสตอนแตะ) · แป้นลูกศร/Home/End เลื่อนทีละจุด (views.trendPointOrder)
+  // refreshTable(force) = วาดตารางใหม่ (force = ช่วงอ้างอิงที่ตั้งไว้เปลี่ยน)
   function bindTrend(plot, partKey, days, refreshTable) {
+    const self = current;
     const buttons = [...document.querySelectorAll("[data-trend]")];
     const modes = buttons.map((button) => button.dataset.trend);
     // ค่าที่ผู้ใช้เลือก (trendMode) ไม่ถูกเขียนทับ: สูตรที่ไม่มีค่านั้น (เช่น ts2 ของ F2) แสดงค่าแรกแทนชั่วคราว
     const shownMode = () => (modes.includes(trendMode) ? trendMode : modes[0] ?? "delta");
     const note = document.querySelector("#mdr-trend-note");
     const bandKey = document.querySelector("#mdr-band-key");
+    const centreKey = document.querySelector("#mdr-centre-key");
+    const few = document.querySelector("#mdr-trend-few");
+    const tip = document.querySelector("#mdr-trend-tip");
+    const strip = document.querySelector("#mdr-trend-strip");
     const picker = document.querySelector("#mdr-cond");
-    const condition = () => views.trendCondition(days.flatMap((day) => day.tests), trendCondition);
+    const tests = days.flatMap((day) => day.tests);
+    const condition = () => views.trendCondition(tests, trendCondition);
     const announcer = document.querySelector("#mdr-range-announce");
     const baseLabel = plot.getAttribute("aria-label");
     const resolve = (zoom) => views.trendRange(zoom, days);
+    const stale = () => self !== current || self.mine !== version;
     let shape = ""; // ขนาดที่วาดอยู่ (ความกว้าง + โหมดโทรศัพท์ + ความสูง): เปลี่ยนเมื่อไรวาดใหม่
+    let geometry = null; // views.trendSvg(...).geometry ของกราฟที่วาดอยู่
+    let picked = -1; // ลำดับใน geometry.points ของจุดที่ชี้อยู่ · −1 = ไม่มี
+    let frame = 0; // pointermove รวมเป็นหนึ่งครั้งต่อเฟรม
+    let queued = null;
+    let beforeTouch = null; // จุดที่ชี้ก่อน pointerdown ของนิ้ว/ปากกา: คืนเมื่อเบราว์เซอร์ยกเลิก (เริ่มเลื่อนหน้า)
 
     const bar = bindRangeBar({
       bar: document.querySelector("#mdr-zoom"), monthFrom: document.querySelector("#mdr-month-from"), monthTo: document.querySelector("#mdr-month-to"),
@@ -674,26 +721,269 @@
       const now = resolve(trendZoom);
       bar.paint();
       refreshTable();
+      paintFew();
+      paintRefset();
       const phone = phoneShape();
       const width = Math.floor(plot.clientWidth - views.plotPadding(Boolean(phone)));
       const next = `${width}|${phone?.height ?? ""}`;
       if (width <= 0 || (next === shape && !force)) return;
       shape = next;
       const highlight = focusedAlert();
-      const chart = views.trendSvg(days, shownMode(), width, partKey, now, condition(), phone, highlight);
+      const references = self.data.references;
+      const chart = views.trendSvg(days, shownMode(), width, partKey, now, condition(), phone, highlight, { references: references?.active ?? [], referenceFailed: Boolean(references?.failed) });
       plot.innerHTML = chart.svg;
+      geometry = chart.geometry;
+      hideTip();
       if (note) note.textContent = chart.note;
       if (bandKey) bandKey.hidden = !chart.hasBand;
+      if (centreKey) centreKey.hidden = !chart.hasCentre;
       const mode = views.CHART_MODES.find((item) => item.key === shownMode());
       const focusLabel = chart.highlighted ? ` เน้นช่วงที่เตือน: ${model.trendAlertText(highlight)}` : "";
-      plot.setAttribute("aria-label", `${baseLabel} ค่า ${mode?.label ?? ""} รายครั้งและค่าเฉลี่ยรายวัน${focusLabel}`);
+      const runLabel = chart.runText ? ` ${chart.runText}` : "";
+      plot.setAttribute("aria-label", `${baseLabel} ค่า ${mode?.label ?? ""} รายครั้งและค่าเฉลี่ยรายวัน${runLabel}${focusLabel} ชี้หรือแตะจุดเพื่อดูค่า หรือกดปุ่มลูกศรเพื่อเลื่อนทีละจุด`);
     }
+
+    // ยังเตือนแนวโน้มไม่ได้ (ค่าและเงื่อนไขที่แสดง) · ไม่มีข้อมูลสัญญาณ (ฐานข้อมูลเก่า / อ่านไม่สำเร็จ) = ไม่บอก
+    function paintFew() {
+      if (!few) return;
+      const text = Number.isInteger(self.trendMinDays) ? views.trendFewText(days, shownMode(), condition(), self.trendMinDays) : "";
+      few.textContent = text;
+      few.hidden = !text;
+    }
+
+    /* ---------- ป้ายของจุด ---------- */
+    function cancelFrame() {
+      if (frame) window.cancelAnimationFrame(frame);
+      frame = 0;
+      queued = null;
+    }
+    function markPicked(index) {
+      plot.querySelectorAll?.(".lab-mdr-svg .is-picked").forEach((element) => element.classList.toggle("is-picked", false));
+      if (index >= 0) plot.querySelector?.(`[data-pt="${index}"]`)?.classList?.toggle("is-picked", true);
+      plot.classList.toggle("is-picking", index >= 0);
+    }
+    // โทรศัพท์: แถบเหนือกราฟแสดงจุดที่แตะ หรือคำแนะนำ · จอกว้าง/ไม่มีจุด = ว่าง (CSS ซ่อน)
+    function paintStrip(point = null) {
+      if (!strip) return;
+      strip.innerHTML = isPhone() && geometry?.points?.length ? views.trendStripHtml(point, shownMode(), partKey) : "";
+    }
+    function hideTip() {
+      cancelFrame();
+      picked = -1;
+      markPicked(-1);
+      if (tip) tip.hidden = true;
+      paintStrip(null);
+    }
+    function showPoint(index, { announce = false } = {}) {
+      const point = geometry?.points?.[index];
+      if (!point) { hideTip(); return; }
+      picked = index;
+      markPicked(index);
+      if (isPhone()) {
+        if (tip) tip.hidden = true;
+        paintStrip(point);
+        if (announce && announcer) announcer.textContent = strip?.textContent ?? "";
+        return;
+      }
+      if (!tip) return;
+      tip.innerHTML = views.trendTipHtml(point, shownMode(), partKey);
+      tip.hidden = false;
+      if (announce && announcer) announcer.textContent = tip.textContent ?? "";
+      // ข้างจุด: ขวาของจุด ไม่พอที่ = ซ้าย · แนวตั้งกึ่งกลางที่จุด ไม่ล้นกรอบของกราฟ
+      const box = plot.querySelector("svg")?.getBoundingClientRect?.();
+      const wrap = plot.parentElement?.getBoundingClientRect?.();
+      if (!box || !wrap || !box.width) return;
+      const scale = box.width / geometry.width;
+      const px = box.left - wrap.left + point.x * scale;
+      const py = box.top - wrap.top + point.y * scale;
+      const left = px + 14 + tip.offsetWidth > wrap.width - 4 ? px - 14 - tip.offsetWidth : px + 14;
+      tip.style.left = `${Math.max(4, left)}px`;
+      tip.style.top = `${Math.max(4, Math.min(wrap.height - tip.offsetHeight - 4, py - tip.offsetHeight / 2))}px`;
+    }
+    // ตำแหน่งบนจอ → หน่วยของ geometry (SVG ย่อ/ขยายด้วย CSS ทั้งสองแกนเท่ากัน) · scale = หน่วยกราฟต่อพิกเซลบนจอ
+    function locate(clientX, clientY) {
+      const box = plot.querySelector("svg")?.getBoundingClientRect?.();
+      if (!box || !geometry || !box.width) return null;
+      const scale = geometry.width / box.width;
+      return { x: (clientX - box.left) * scale, y: (clientY - box.top) * scale, scale };
+    }
+    function pickAt(clientX, clientY, pointerType) {
+      const at = locate(clientX, clientY);
+      if (!at) return;
+      const index = views.nearestTrendPoint(geometry.points, at, views.pickRadius(pointerType, at.scale));
+      if (index < 0) hideTip();
+      else if (index !== picked || (tip?.hidden && !isPhone())) showPoint(index);
+    }
+    plot.addEventListener("pointermove", (event) => {
+      queued = { x: event.clientX, y: event.clientY, type: event.pointerType };
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        const at = queued;
+        queued = null;
+        if (at && !stale()) pickAt(at.x, at.y, at.type);
+      });
+    });
+    // แตะครั้งเดียวบน iPhone ไม่มี pointermove: pointerdown แสดงทันที · แตะที่ว่าง = ซ่อน
+    plot.addEventListener("pointerdown", (event) => {
+      cancelFrame();
+      beforeTouch = event.pointerType === "mouse" ? null : { picked };
+      pickAt(event.clientX, event.clientY, event.pointerType);
+    });
+    plot.addEventListener("pointerup", () => { beforeTouch = null; });
+    plot.addEventListener("pointercancel", (event) => {
+      if (event.pointerType === "mouse" || !beforeTouch) return;
+      const saved = beforeTouch;
+      beforeTouch = null;
+      if (saved.picked >= 0) showPoint(saved.picked); else hideTip();
+    });
+    plot.addEventListener("pointerleave", (event) => { if (event.pointerType === "mouse") hideTip(); });
+    plot.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") { hideTip(); event.preventDefault(); return; }
+      const order = geometry?.points?.length ? views.trendPointOrder(geometry.points) : [];
+      if (!order.length) return;
+      const at = order.indexOf(picked);
+      let next;
+      if (event.key === "ArrowRight") next = at < 0 ? 0 : Math.min(order.length - 1, at + 1);
+      else if (event.key === "ArrowLeft") next = at < 0 ? order.length - 1 : Math.max(0, at - 1);
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = order.length - 1;
+      else return;
+      event.preventDefault();
+      cancelFrame();
+      showPoint(order[next], { announce: true });
+    });
+    // แตะ/คลิกที่อื่นของหน้า (นอกกราฟ) = ซ่อน · ตัวฟังอยู่ที่ document จึงถอดตัวเองเมื่อหน้านี้ถูกแทนที่
+    const outside = (event) => {
+      if (stale()) { document.removeEventListener("pointerdown", outside, true); return; }
+      if (picked >= 0 && !plot.contains(event.target)) hideTip();
+    };
+    document.addEventListener("pointerdown", outside, true);
+
+    /* ---------- ตั้งช่วงอ้างอิง (ผู้เขียนของ LAB · ฐานข้อมูลมี app_lab_mdr_reference) ---------- */
+    const refset = document.querySelector("#mdr-refset");
+    const refButton = document.querySelector("#mdr-refset-btn");
+    const refPop = document.querySelector("#mdr-refset-pop");
+    const refForm = { condition: "", from: "", to: "" };
+    let refCalendars = [];
+    // หน้าที่กรองล็อตเห็นผลแค่บางส่วนของสูตร จำนวนผลในช่วงที่นับได้จึงไม่ตรงกับฐานข้อมูล ตั้งช่วงอ้างอิงได้จากหน้าสูตรเต็มเท่านั้น
+    const canSetReference = () => {
+      if (self.data.lot) return false;
+      const references = self.data.references;
+      return Boolean(references && !references.missing && !references.failed && calendarKit && refButton && refPop) && state.employee?.labWrite !== false;
+    };
+    function paintRefset() {
+      if (!refset) return;
+      const can = canSetReference();
+      refset.hidden = !can;
+      if (!can && refPop?.hidden === false) closePopup(refPop);
+    }
+    function paintRefCount() {
+      const count = refPop?.querySelector("#mdr-ref-count");
+      if (count) count.textContent = views.referenceCountText(views.referenceCount(tests, refForm.condition, refForm.from, refForm.to));
+      refCalendars.forEach((calendar) => calendar.paint());
+    }
+    // เลือกวันจากปฏิทิน: วันเริ่มหลังวันสุดท้าย = อีกช่องย้ายตามมา
+    function pickRefDate(which, iso) {
+      refForm[which] = iso;
+      if (refForm.from > refForm.to) refForm[which === "from" ? "to" : "from"] = iso;
+      paintRefCount();
+    }
+    function openRefset() {
+      const cond = condition();
+      if (!cond || !refPop) return;
+      const references = self.data.references;
+      const setting = model.referenceFor(references.active, cond);
+      const ref = model.referenceOf(tests, shownMode(), cond, references.active);
+      const dates = [...new Set(tests.filter((test) => model.conditionKey(test) === cond).map((test) => test.test_date))].sort();
+      // ค่าเริ่มต้นของสองช่อง = ช่วงอ้างอิงที่ใช้อยู่ (ตั้งไว้ หรืออัตโนมัติของค่าที่แสดง)
+      Object.assign(refForm, { condition: cond, from: setting?.ref_from ?? ref.from ?? dates[0] ?? "", to: setting?.ref_to ?? ref.to ?? dates.at(-1) ?? "" });
+      const conditions = model.conditionsOf(tests);
+      refPop.innerHTML = views.referencePopup({
+        conditionLabel: conditions.length > 1 ? model.formatCondition(conditions.find((item) => item.key === cond)) : "",
+        count: views.referenceCount(tests, cond, refForm.from, refForm.to),
+        active: setting,
+        history: references.history.filter((row) => model.referenceKey(row) === cond),
+      });
+      const testDays = new Set(dates);
+      refCalendars = [["from", "#mdr-ref-from"], ["to", "#mdr-ref-to"]].map(([which, id]) => {
+        const button = refPop.querySelector(id);
+        const popup = refPop.querySelector(`${id}-cal`);
+        return button && popup ? calendarKit.attach({ button, popup, state: () => ({ value: refForm[which], first: dates[0] ?? "", last: dates.at(-1) ?? "", tests: testDays }), onPick: (iso) => pickRefDate(which, iso) }) : null;
+      }).filter(Boolean);
+      refPop.hidden = false;
+      refButton.setAttribute("aria-expanded", "true");
+      paintRefCount();
+      refPop.querySelector("#mdr-ref-from")?.focus();
+    }
+    function closeRefset(restore) {
+      if (refPop?.hidden !== false) return;
+      closePopup(refPop);
+      if (restore) refButton?.focus();
+    }
+    // บันทึก (auto = กลับไปใช้อัตโนมัติ): ตรวจเหตุผลและจำนวนผลก่อนส่ง · สำเร็จ = อ่านช่วงที่ตั้งไว้ใหม่ แล้ววาดกราฟและตารางใหม่ · ข้อผิดพลาดบอกใต้ช่อง
+    async function sendReference(auto) {
+      const input = refPop.querySelector("#mdr-ref-note");
+      const message = refPop.querySelector("#mdr-ref-msg");
+      const say = (text) => { if (message) { message.textContent = text; message.hidden = !text; } };
+      const checked = views.referenceNote(input?.value);
+      if (!checked.ok) { say(checked.message); input?.focus(); return; }
+      if (!auto && !views.referenceEnough(views.referenceCount(tests, refForm.condition, refForm.from, refForm.to))) {
+        say(views.referenceError({ message: "LAB_MDR_REF_TOO_FEW" }));
+        return;
+      }
+      const sample = tests.find((test) => model.conditionKey(test) === refForm.condition);
+      if (!sample) return;
+      const controls = [...refPop.querySelectorAll("button")];
+      controls.forEach((button) => { button.disabled = true; });
+      say("");
+      let error = null;
+      try {
+        ({ error } = await sb.rpc("app_lab_mdr_reference_set", {
+          p_part: partKey, p_formula: self.route.formula, p_set_minutes: sample.set_minutes, p_temperature_c: sample.temperature_c,
+          p_from: auto ? null : refForm.from, p_to: auto ? null : refForm.to, p_note: checked.note,
+        }));
+      } catch (thrown) {
+        error = thrown;
+      }
+      if (stale()) return;
+      if (error) {
+        controls.forEach((button) => { button.disabled = false; });
+        say(views.referenceError(error) ?? friendlyError(error));
+        return;
+      }
+      closeRefset(true);
+      const answer = await loadReferences(partKey, self.route.formula);
+      if (stale()) return;
+      self.data.references = answer;
+      outOfRangeCache.clear(); // คอลัมน์ "นอกช่วงอ้างอิง" ของรายการสูตรต้องคำนวณใหม่
+      draw(true);
+      refreshTable(true);
+      if (announcer) announcer.textContent = auto ? "กลับไปใช้ช่วงอ้างอิงอัตโนมัติแล้ว" : "บันทึกช่วงอ้างอิงแล้ว";
+    }
+    refButton?.addEventListener("click", () => {
+      if (refPop?.hidden === false) { closeRefset(false); return; }
+      openRefset();
+    });
+    refPop?.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") { event.preventDefault(); closeRefset(true); }
+    });
+    // ปิด popup (ปุ่ม ยกเลิก แตะนอกกรอบ Esc) = ปิดปฏิทินที่ซ้อนอยู่ด้วย
+    refPop?.addEventListener("popup-close", () => { refCalendars.forEach((calendar) => calendar.close()); });
+    refPop?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void sendReference(false);
+    });
+    refPop?.addEventListener("click", (event) => {
+      if (event.target.closest?.("[data-ref-cancel]")) closeRefset(true);
+      else if (event.target.closest?.("[data-ref-auto]")) void sendReference(true);
+    });
 
     // สัญญาณที่แตะในแถบ: ค่า เงื่อนไข และช่วงวันของกราฟตามสัญญาณ (ช่วงที่เลือกไม่ครอบช่วงที่เตือน = ล่าสุด 30 วัน หรือทั้งหมดถ้ายังไม่ครอบ)
     function focus(alert) {
       if (modes.includes(alert.metric)) trendMode = alert.metric;
       const key = model.conditionKey(alert);
-      if (model.conditionsOf(days.flatMap((day) => day.tests)).some((item) => item.key === key)) {
+      if (model.conditionsOf(tests).some((item) => item.key === key)) {
         trendCondition = key;
         if (picker) picker.value = key;
       }

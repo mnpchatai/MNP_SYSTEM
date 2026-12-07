@@ -4758,6 +4758,23 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   // สัญญาณแนวโน้ม (20270211010000_lab_mdr_trend_alerts.sql): กติกาและวงจรของแถวใช้ model ของหน้าเว็บ (globalThis.MNP_LAB_MDR.trendEvaluate / trendApply)
   // ซึ่ง SQL (private.lab_mdr_trend_signals / lab_mdr_trend_refresh) เขียนให้ตรงกันทุกข้อ · ไม่มี model (หน้าที่ไม่โหลด lab-mdr-model.js) = ไม่มีสัญญาณ
   // คำนวณใหม่หลังอัปโหลด (สูตรที่เพิ่มผล แทน trigger ของฐานข้อมูล) และตอนอ่าน (ย้อนหลังของผลตั้งต้น) · ไม่มีแจ้งเตือนในกระดิ่งของ harness
+  // ช่วงอ้างอิงที่ตั้งไว้ (20270212010000_lab_mdr_reference_periods.sql) · ตั้งต้น = globalThis.MNP_HARNESS_MDR_REFERENCES (เทสต์) และช่วงสาธิตของ ?mdrtrend=1
+  let mdrReferenceList = null;
+  let mdrReferenceSeq = 0;
+  function mdrReferenceRows() {
+    if (!mdrReferenceList) {
+      mdrReferenceList = [];
+      const seed = [...(globalThis.MNP_HARNESS_MDR_REFERENCES ?? []), ...(mdrTrendDemo ? mdrTrendDemoReferences() : [])];
+      for (const item of seed) {
+        mdrReferenceList.push({
+          id: ++mdrReferenceSeq, part: item.part, formula: item.formula, set_minutes: item.set_minutes, temperature_c: item.temperature_c, ref_from: item.ref_from, ref_to: item.ref_to,
+          note: item.note ?? "ตั้งต้นของชุดจำลอง", set_by: "demo-lab", set_by_name: item.set_by_name ?? "แล็บ หนึ่ง", set_at: item.set_at ?? new Date(now() - 2 * 86400000).toISOString(),
+          active: item.active !== false, ended_at: item.active === false ? new Date(now() - 86400000).toISOString() : null, ended_by: null, ended_by_name: item.active === false ? "แล็บ หนึ่ง" : null, end_note: null,
+        });
+      }
+    }
+    return mdrReferenceList;
+  }
   const mdrTrendRows = [];
   let mdrTrendSeq = 0;
   let mdrTrendSeeded = false;
@@ -4786,28 +4803,57 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   //   DEMO-SHIFT: ML 7 วันล่าสุดสูงกว่าค่าอ้างอิง (ยังไม่รับทราบ) · DEMO-TREND: t90 5 วันล่าสุดสูงขึ้นต่อเนื่อง (ยังไม่รับทราบ)
   //   DEMO-EDGE: MH 2 ใน 3 วันล่าสุดเกินขอบบน (รับทราบแล้ว) · DEMO-OK: 14 วันไม่มีสัญญาณ (ปกติ) · DEMO-FEW: 5 วัน (ข้อมูลยังไม่พอ)
   //   ส่วนที่แกว่งเป็นรอบ 6 วัน [0, 3, −2, 1, −3, 2] ไม่เข้ากติกาใดเอง (ไม่มี 5 วันขึ้น/ลงติดกัน ไม่เกิน 2SD)
+  // กราฟช่วงอ้างอิง (20270212010000):
+  //   DEMO-DROP: แบบสูตร B0005 — MH−ML สองวันแรก (6 + 5 ครั้ง) = ช่วงอ้างอิงอัตโนมัติ แล้วหายไป 19 วัน (รอยตัด "เว้น 18 วัน") และต่ำกว่าค่าอ้างอิง 5 วันทดสอบติดกัน
+  //   DEMO-OUTLIER: 14 วันปกติ ผลหนึ่งครั้ง MH 14.2 (ไกลเกินแกน = ลูกศรที่ขอบพร้อมค่าจริง) · DEMO-1DAY: วันเดียว (ยังไม่มีช่วงอ้างอิง)
+  //   DEMO-SET: 6 วันแรกเป็นสูตรเดิม ช่วงอ้างอิงตั้งไว้ที่วันที่ 7–11 (mdrTrendDemoReferences มีประวัติช่วงก่อนหน้าหนึ่งครั้ง)
+  const curveOf = (ml, mh) => Array.from({ length: 301 }, (_, second) => Math.round((ml + (mh - ml) * (1 - Math.exp(-second / 70))) * 100) / 100);
+  const demoDay = (index, total) => new Date(Date.UTC(2026, 11, 3) - (total - 1 - index) * 86400000).toISOString().slice(0, 10);
   function mdrTrendDemoTests() {
     const WAVE = [0, 3, -2, 1, -3, 2];
-    const day = (index, total) => new Date(Date.UTC(2026, 11, 3) - (total - 1 - index) * 86400000).toISOString().slice(0, 10);
     const series = (formula, total, value) => Array.from({ length: total }, (_, index) => {
       const { ml, mh, ts2, t90 } = value(index, WAVE[index % WAVE.length]);
       return [-1, 0, 1].map((offset, at) => {
         const testMl = Math.round((ml + offset * 0.01) * 100) / 100;
         const testMh = Math.round((mh + offset * 0.02) * 100) / 100;
         return {
-          name: `${formula}F1`, machine_id: String(301 + at), test_date: day(index, total), test_time: ["08:10", "10:20", "13:30"][at], temperature_c: 160, set_minutes: 5,
+          name: `${formula}F1`, machine_id: String(301 + at), test_date: demoDay(index, total), test_time: ["08:10", "10:20", "13:30"][at], temperature_c: 160, set_minutes: 5,
           ml: testMl, mh: testMh, ts1_s: ts2 - 10 + offset, ts2_s: ts2 + offset, t50_s: t90 - 60 + offset, t90_s: t90 + offset, vc1: null, vc2: null, result: "OK",
-          curve: Array.from({ length: 301 }, (_, second) => Math.round((testMl + (testMh - testMl) * (1 - Math.exp(-second / 70))) * 100) / 100),
+          curve: curveOf(testMl, testMh),
         };
       });
     }).flat();
+    // วันที่และจำนวนครั้งต่อวันกำหนดเอง: MH−ML ของวัน = average (ครั้งในวันกระจาย ±0.08 สมมาตร ค่าเฉลี่ยตรงพอดี)
+    const days = (formula, items) => items.flatMap(({ date, count, average }) => Array.from({ length: count }, (_, at) => {
+      const mh = Math.round((1.5 + average + (at - (count - 1) / 2) * 0.08) * 100) / 100;
+      return {
+        name: `${formula}F1`, machine_id: String(301 + at), test_date: date, test_time: `${String(8 + at).padStart(2, "0")}:15`, temperature_c: 160, set_minutes: 5,
+        ml: 1.5, mh, ts1_s: 30 + at, ts2_s: 40 + at, t50_s: 120 + at, t90_s: 180 + at, vc1: null, vc2: null, result: "OK", curve: curveOf(1.5, mh),
+      };
+    }));
     const base = (wave) => ({ ml: 2 + wave * 0.01, mh: 8.5 + wave * 0.03, ts2: 40 + wave, t90: 180 + wave * 2 });
+    const outlierDate = demoDay(11, 14);
     return [
       ...series("DEMO-SHIFT", 20, (index, wave) => ({ ...base(wave), ml: index < 13 ? 2 + wave * 0.01 : 2.03 + [0, 1, -1, 0, 1, -1, 0][index - 13] * 0.005 })),
       ...series("DEMO-TREND", 16, (index, wave) => ({ ...base(wave), t90: index < 11 ? 180 + wave * 2 : 181 + (index - 11) })),
       ...series("DEMO-EDGE", 12, (index, wave) => ({ ...base(wave), mh: index < 9 ? 8.5 + wave * 0.03 : [8.7, 8.52, 8.72][index - 9] })),
       ...series("DEMO-OK", 14, (_, wave) => base(wave)),
       ...series("DEMO-FEW", 5, (_, wave) => base(wave)),
+      ...days("DEMO-DROP", [
+        { date: "2026-10-31", count: 6, average: 6.61 }, { date: "2026-11-01", count: 5, average: 6.37 }, { date: "2026-11-20", count: 3, average: 4.22 },
+        { date: "2026-11-22", count: 3, average: 5.22 }, { date: "2026-11-25", count: 3, average: 4.73 }, { date: "2026-11-28", count: 3, average: 3.65 }, { date: "2026-12-03", count: 3, average: 4.63 },
+      ]),
+      ...series("DEMO-OUTLIER", 14, (_, wave) => base(wave)).map((test) => (test.test_date === outlierDate && test.machine_id === "302" ? { ...test, mh: 14.2, curve: curveOf(test.ml, 14.2) } : test)),
+      ...series("DEMO-1DAY", 1, (_, wave) => base(wave)),
+      ...series("DEMO-SET", 16, (index, wave) => (index < 6 ? { ...base(wave), mh: 7.9 + wave * 0.03, ts2: 52 + wave } : base(wave))),
+    ];
+  }
+  // ช่วงอ้างอิงที่ตั้งไว้ของชุดสาธิต: DEMO-SET ใช้วันที่ 7–11 อยู่ (ช่วงก่อนหน้า วันที่ 1–5 เลิกใช้แล้ว)
+  function mdrTrendDemoReferences() {
+    const condition = { part: "F1", formula: "DEMO-SET", set_minutes: 5, temperature_c: 160 };
+    return [
+      { ...condition, ref_from: demoDay(0, 16), ref_to: demoDay(4, 16), note: "ช่วงแรกของสูตร", active: false, set_at: new Date(now() - 5 * 86400000).toISOString() },
+      { ...condition, ref_from: demoDay(6, 16), ref_to: demoDay(10, 16), note: `เปลี่ยนสูตรตั้งแต่ ${demoDay(6, 16)}`, active: true },
     ];
   }
   const MDR_RPC = {
@@ -4877,9 +4923,11 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       const curves = mine.filter((row) => row.test_date === curveDate && Array.isArray(row.curve)).sort(order).map((row) => ({ id: row.id, curve: row.curve }));
       return { formulas, tests, curve_date: curveDate, curves };
     },
-    // คอลัมน์ "นอกช่วง (30 วัน)" ของรายการสูตร (20270207010000_lab_mdr_out_of_range.sql) — เขียนตาม SQL ไม่ใช้โค้ดของหน้าเว็บ
-    // [{ formula, count }] ทุกสูตรของชุด เรียงตามสูตร · count = null เมื่อไม่มีครั้งใดใน 30 วันล่าสุดที่มีช่วงปกติให้เทียบ
-    // ค่า MH−ML, ts2, t90 (F2 ยางไม่พองตัว = ไม่นับ t90) · ช่วง AVG ± 2SD ต่อ สูตร × ค่า × (เวลาทดสอบ, อุณหภูมิ) จากทุกครั้ง · n ≥ 10, ค่าไม่เท่ากันทุกค่า และ SD > 0
+    // คอลัมน์ "นอกช่วงอ้างอิง (30 วัน)" ของรายการสูตร (20270212010000_lab_mdr_reference_periods.sql) — เขียนตาม SQL ไม่ใช้โค้ดของหน้าเว็บ
+    // [{ formula, count }] ทุกสูตรของชุด เรียงตามสูตร · count = null เมื่อไม่มีครั้งใดใน 30 วันล่าสุดที่มีช่วงอ้างอิงให้เทียบ
+    // ค่า MH−ML, ts2, t90 (F2 ยางไม่พองตัว = ไม่นับ t90) ต่อ สูตร × ค่า × (เวลาทดสอบ, อุณหภูมิ)
+    // ช่วงอ้างอิง = ช่วงที่ตั้งไว้ (mdrRefRows ที่ active) หรืออัตโนมัติ: วันทดสอบที่ i อยู่ในช่วงเมื่อ i ≤ 2 หรือผลของวันก่อนหน้า < 10
+    // มีช่วง = ผล ≥ 10, วัน ≥ 2, ค่าไม่เท่ากันทุกค่า และ SD > 0 · ช่วง = AVG ± 2SD ของผลช่วงอ้างอิง (ขอบล่างไม่ต่ำกว่า 0)
     app_lab_mdr_out_of_range({ p_part }) {
       if (!["F1", "F2"].includes(p_part)) fail("LAB_MDR_INVALID_PART");
       const byFormula = new Map();
@@ -4889,26 +4937,39 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       }
       const noSwell = (row) => p_part === "F2" && ((row.ml > 0 && row.mh - row.ml < 0.01 * row.ml) || (Number.isFinite(row.t90_s) && row.t90_s >= row.set_minutes * 60 - 10));
       const metrics = (row) => [["delta", Math.round((row.mh - row.ml) * 1e6) / 1e6], ["ts2", row.ts2_s], ["t90", noSwell(row) ? null : row.t90_s]].filter(([, value]) => Number.isFinite(value));
+      const band = (items, setting) => {
+        const counts = new Map();
+        for (const item of items) counts.set(item.date, (counts.get(item.date) ?? 0) + 1);
+        const dates = [...counts.keys()].sort();
+        const chosen = new Set();
+        let before = 0;
+        dates.forEach((date, index) => {
+          const inside = setting ? date >= setting.ref_from && date <= setting.ref_to : index < 2 || before < 10;
+          if (inside) chosen.add(date);
+          before += counts.get(date);
+        });
+        const values = items.filter((item) => chosen.has(item.date)).map((item) => item.value);
+        const n = values.length;
+        const avg = values.reduce((sum, value) => sum + value, 0) / (n || 1);
+        const sd = n > 1 ? Math.sqrt(values.reduce((sum, value) => sum + (value - avg) ** 2, 0) / (n - 1)) : 0;
+        return n >= 10 && chosen.size >= 2 && values.some((value) => value !== values[0]) && sd > 0 ? { low: Math.max(0, avg - 2 * sd), high: avg + 2 * sd } : null;
+      };
+      const settingOf = (formula, row) => mdrReferenceRows().find((ref) => ref.active && ref.part === p_part && ref.formula === formula && Number(ref.set_minutes) === Number(row.set_minutes) && Number(ref.temperature_c) === Number(row.temperature_c)) ?? null;
       return [...byFormula].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([formula, rows]) => {
-        const bands = new Map();
+        const groups = new Map();
         for (const row of rows) for (const [metric, value] of metrics(row)) {
           const id = `${metric}|${row.set_minutes}|${row.temperature_c}`;
-          if (!bands.has(id)) bands.set(id, []);
-          bands.get(id).push(value);
+          if (!groups.has(id)) groups.set(id, { setting: settingOf(formula, row), items: [] });
+          groups.get(id).items.push({ date: row.test_date, value });
         }
-        const band = (values) => {
-          const n = values.length;
-          const avg = values.reduce((sum, value) => sum + value, 0) / n;
-          const sd = n > 1 ? Math.sqrt(values.reduce((sum, value) => sum + (value - avg) ** 2, 0) / (n - 1)) : 0;
-          return n >= 10 && values.some((value) => value !== values[0]) && sd > 0 ? { low: Math.max(0, avg - 2 * sd), high: avg + 2 * sd } : null;
-        };
+        const bands = new Map([...groups].map(([id, group]) => [id, band(group.items, group.setting)]));
         const recent = new Set([...new Set(rows.map((row) => row.test_date))].sort().reverse().slice(0, 30));
         let compared = false;
         let count = 0;
         for (const row of rows.filter((item) => recent.has(item.test_date))) {
           let out = false;
           for (const [metric, value] of metrics(row)) {
-            const limits = band(bands.get(`${metric}|${row.set_minutes}|${row.temperature_c}`));
+            const limits = bands.get(`${metric}|${row.set_minutes}|${row.temperature_c}`);
             if (!limits) continue;
             compared = true;
             if (value < limits.low || value > limits.high) out = true;
@@ -4917,6 +4978,55 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         }
         return { formula, count: compared ? count : null };
       });
+    },
+    // ช่วงอ้างอิงที่ตั้งไว้ (20270212010000): { active, history } · p_formula ว่าง = active ของทุกสูตรในชุด history ว่าง
+    app_lab_mdr_reference({ p_part, p_formula = null }) {
+      if (!["F1", "F2"].includes(p_part)) fail("LAB_MDR_INVALID_PART");
+      const formula = p_formula === null || p_formula === undefined ? "" : String(p_formula).trim();
+      if (formula.length > 40) fail("LAB_MDR_INVALID_FORMULA");
+      const shape = (row) => ({
+        id: row.id, formula: row.formula, set_minutes: row.set_minutes, temperature_c: row.temperature_c, ref_from: row.ref_from, ref_to: row.ref_to,
+        note: row.note, set_by_name: row.set_by_name, set_at: row.set_at, active: row.active,
+        ended_at: row.ended_at, ended_by_name: row.ended_by_name, end_note: row.end_note,
+      });
+      const rows = mdrReferenceRows().filter((row) => row.part === p_part && (!formula || row.formula === formula));
+      const order = (a, b) => (a.formula < b.formula ? -1 : a.formula > b.formula ? 1 : a.set_minutes - b.set_minutes || a.temperature_c - b.temperature_c);
+      return {
+        active: clone(rows.filter((row) => row.active).sort(order).map(shape)),
+        history: formula ? clone(rows.sort((a, b) => b.id - a.id).slice(0, 50).map(shape)) : [],
+      };
+    },
+    // ตั้งช่วงอ้างอิง (p_from/p_to) หรือกลับไปใช้อัตโนมัติ (ทั้งสองว่าง) ของ สูตร × เงื่อนไข · เหตุผล 3–500 ตัวอักษร
+    // ช่วงต้องมีผลของเงื่อนไขนั้น ≥ 10 ครั้งใน ≥ 2 วันทดสอบ · ช่วงเดิมที่ใช้อยู่ถูกเลิกใช้ (ฐานข้อมูลจริงตรวจ can_write_lab และโหมดทดสอบด้วย)
+    app_lab_mdr_reference_set({ p_part, p_formula, p_set_minutes, p_temperature_c, p_from = null, p_to = null, p_note }) {
+      if (!["F1", "F2"].includes(p_part)) fail("LAB_MDR_INVALID_PART");
+      const formula = String(p_formula ?? "").trim();
+      if (!formula || formula.length > 40) fail("LAB_MDR_INVALID_FORMULA");
+      const note = String(p_note ?? "").trim();
+      if ([...note].length < 3 || [...note].length > 500) fail("LAB_MDR_REF_INVALID_NOTE");
+      const sameCondition = (row) => Number(row.set_minutes) === Number(p_set_minutes) && Number(row.temperature_c) === Number(p_temperature_c);
+      const tests = mdrTests().filter((row) => row.part === p_part && row.formula === formula && sameCondition(row));
+      if (!tests.length) fail("LAB_MDR_REF_NO_TESTS");
+      const current = mdrReferenceRows().find((row) => row.active && row.part === p_part && row.formula === formula && sameCondition(row));
+      const at = new Date(now()).toISOString();
+      const me = { id: ME.id, name: personName(ME.id) ?? "ผู้ใช้จำลอง" };
+      if ((p_from === null) !== (p_to === null)) fail("LAB_MDR_REF_INVALID_RANGE");
+      if (p_from === null) {
+        if (!current) fail("LAB_MDR_REF_NOT_ACTIVE");
+        Object.assign(current, { active: false, ended_at: at, ended_by: me.id, ended_by_name: me.name, end_note: note });
+        return { id: current.id, active: false };
+      }
+      const tomorrow = new Date(now() + 24 * 3600 * 1000).toISOString().slice(0, 10);
+      if (!mdrRealDate(p_from, tomorrow) || !mdrRealDate(p_to, tomorrow) || p_from > p_to) fail("LAB_MDR_REF_INVALID_RANGE");
+      const inside = tests.filter((row) => row.test_date >= p_from && row.test_date <= p_to);
+      if (inside.length < 10 || new Set(inside.map((row) => row.test_date)).size < 2) fail("LAB_MDR_REF_TOO_FEW");
+      if (current) Object.assign(current, { active: false, ended_at: at, ended_by: me.id, ended_by_name: me.name, end_note: null });
+      const row = {
+        id: ++mdrReferenceSeq, part: p_part, formula, set_minutes: Number(p_set_minutes), temperature_c: Number(p_temperature_c), ref_from: p_from, ref_to: p_to,
+        note, set_by: me.id, set_by_name: me.name, set_at: at, active: true, ended_at: null, ended_by: null, ended_by_name: null, end_note: null,
+      };
+      mdrReferenceRows().push(row);
+      return { id: row.id, active: true };
     },
     // สัญญาณแนวโน้ม: { min_days, formulas: [{ formula, days }], alerts: [สัญญาณที่เปิดอยู่] } รูปแบบเดียวกับ app_lab_mdr_trend
     app_lab_mdr_trend({ p_part, p_formula = null }) {
@@ -6500,7 +6610,7 @@ export function installMockSupabase(win, create, options = {}) {
     bomDemo: params.has("bomdemo"),
     // ?ganttdemo=1 = ชุดสาธิตของ ?bomdemo=1 + ใบสาธิตแผนผลิต (ช้า / เสี่ยง / PT-BG คู่ขนาน) + วันหยุดบริษัทข้างหน้า · เปิดที่ #/pp?p=gantt
     ganttDemo: params.has("ganttdemo"),
-    // ?mdrtrend=1 = ชุดสาธิตของสัญญาณแนวโน้มใน MNP LAB · MDR (สูตร DEMO-SHIFT / TREND / EDGE / OK / FEW ของ F1) · เปิดที่ #/lab?module=mdr&part=F1
+    // ?mdrtrend=1 = ชุดสาธิตของสัญญาณแนวโน้มใน MNP LAB · MDR (สูตร DEMO-SHIFT / TREND / EDGE / OK / FEW และกราฟช่วงอ้างอิง DEMO-DROP / OUTLIER / 1DAY / SET ของ F1) · เปิดที่ #/lab?module=mdr&part=F1
     mdrTrendDemo: params.has("mdrtrend"),
     sandbox: Boolean(options.sandbox) || new win.URLSearchParams(win.location.search).has("sandbox"),
     // ?itwo=1 (ใช้คู่กับ ?sandbox=1) = ฐานข้อมูลจำลองของใบสั่งงาน IT + persona SBX-IT-*

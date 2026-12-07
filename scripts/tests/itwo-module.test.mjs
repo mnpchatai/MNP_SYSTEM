@@ -526,7 +526,7 @@ test("'แก้ไขงาน': the button opens the form, the rework is sent 
   assert.deepEqual(w.calls.fieldErrors.map((error) => error.message), ["วันที่ต้องการให้แก้ไขเสร็จต้องเป็นวันนี้หรือหลังจากนี้"]);
   assert.equal(w.names().includes("app_itwo_request_rework"), false);
 
-  w.elements["#itwo-rework-due"].value = "2026-12-05";
+  w.elements["#itwo-rework-due"].value = dayPlus(30);
   w.answers.confirm = false;
   await submit();
   assert.equal(w.calls.confirms.at(-1).title, "ส่งใบกลับให้ IT แก้ไขงาน?");
@@ -534,21 +534,21 @@ test("'แก้ไขงาน': the button opens the form, the rework is sent 
   w.answers.confirm = true;
   await submit();
   await flush();
-  assert.deepEqual(w.calls.rpc.find((call) => call.name === "app_itwo_request_rework").args, { p_work_order_id: order.id, p_details: "สีโลโก้ไม่ตรง", p_due_date: "2026-12-05" });
+  assert.deepEqual(w.calls.rpc.find((call) => call.name === "app_itwo_request_rework").args, { p_work_order_id: order.id, p_details: "สีโลโก้ไม่ตรง", p_due_date: dayPlus(30) });
   assert.deepEqual(w.calls.toasts.at(-1), { message: "ส่งใบกลับให้ IT แก้ไขแล้ว · แก้ไขครั้งที่ 1", kind: "info" });
   assert.equal(w.calls.uploads.length, 0, "no files chosen: nothing uploaded");
 
   // หน้าโหลดใหม่: ใบกลับเป็นกำลังดำเนินการ มีป้ายรอบแก้ไข + ประวัติรอบ + ไทม์ไลน์
   assert.match(w.html, /กำลังดำเนินการ/);
-  assert.match(w.html, /<span class="badge itwo-rework-tag">แก้ไขครั้งที่ 1 · กำหนด 05\/12\/2569<\/span>/);
-  assert.match(visibleText(w.html), /ประวัติการแก้ไขงาน 1 แก้ไขครั้งที่ 1 · กำหนดเสร็จ 05\/12\/2569 สีโลโก้ไม่ตรง/);
+  assert.ok(w.html.includes(`<span class="badge itwo-rework-tag">แก้ไขครั้งที่ 1 · กำหนด ${dueThai()}</span>`));
+  assert.ok(visibleText(w.html).includes(`ประวัติการแก้ไขงาน 1 แก้ไขครั้งที่ 1 · กำหนดเสร็จ ${dueThai()} สีโลโก้ไม่ตรง`));
   assert.match(w.html, /ผู้แจ้งขอแก้ไขงาน/);
   assert.deepEqual(w.buttons(), ["extend_deadline"], "back in progress after the rework: the requester cannot cancel (receipt is always the last step) nor receive yet, but can extend the rework deadline");
 
   // IT เห็นป้ายในงาน IT แล้วปิดงานอีกครั้ง (อนุมัติไม่ต้องทำใหม่)
   w.as("itadm");
   await w.open("view=it");
-  assert.match(w.html, /แก้ไขครั้งที่ 1 · กำหนด 05\/12\/2569/);
+  assert.ok(w.html.includes(`แก้ไขครั้งที่ 1 · กำหนด ${dueThai()}`));
   assert.equal(w.html.includes('data-group="in_progress"'), true);
   await w.open(query);
   assert.deepEqual(w.buttons(), ["request_info", "complete"]);
@@ -567,7 +567,7 @@ test("a rework request that the database refuses keeps the form and its text, sh
   await w.open(`view=order&id=${order.id}`);
   await w.click("request_rework");
   w.elements["#itwo-rework-details"].value = "แก้สี";
-  w.elements["#itwo-rework-due"].value = "2026-12-05";
+  w.elements["#itwo-rework-due"].value = dayPlus(30);
   const submit = () => w.elements["#itwo-rework-form"].listeners.submit[0]({ preventDefault() {} });
   w.rpcFail.set("app_itwo_request_rework", Object.assign(new Error("ขอแก้ไขงานได้เมื่อ IT ปิดงานแล้วเท่านั้น"), { code: "23514" }));
   await submit();
@@ -586,7 +586,7 @@ test("a rework with files: the round is created first, then each file is uploade
   await w.open(`view=order&id=${order.id}`);
   await w.click("request_rework");
   w.elements["#itwo-rework-details"].value = "แก้สีตามไฟล์";
-  w.elements["#itwo-rework-due"].value = "2026-12-05";
+  w.elements["#itwo-rework-due"].value = dayPlus(30);
   w.elements["#itwo-rework-files"].files = [noFile("ตัวอย่างสี.pdf", 2048), noFile("รูป.JPG", 4096)];
   await w.elements["#itwo-rework-form"].listeners.submit[0]({ preventDefault() {} });
   await flush();
@@ -612,7 +612,7 @@ test("a rework file that cannot be uploaded does not undo the rework: the panel 
   await w.open(`view=order&id=${order.id}`);
   await w.click("request_rework");
   w.elements["#itwo-rework-details"].value = "แก้";
-  w.elements["#itwo-rework-due"].value = "2026-12-05";
+  w.elements["#itwo-rework-due"].value = dayPlus(30);
   w.elements["#itwo-rework-files"].files = [noFile("a.pdf"), noFile("b.pdf")];
   w.fail.upload = (path, file) => (file.name === "b.pdf" ? Object.assign(new Error("Failed to fetch"), { code: "" }) : null);
   await w.elements["#itwo-rework-form"].listeners.submit[0]({ preventDefault() {} });
@@ -1015,7 +1015,7 @@ test("the rework form is novalidate too: it does not send while a picture is sti
   await w.open(`view=order&id=${order.id}`);
   await w.click("request_rework");
   w.elements["#itwo-rework-details"].value = "แก้";
-  w.elements["#itwo-rework-due"].value = "2026-12-05";
+  w.elements["#itwo-rework-due"].value = dayPlus(30);
   w.elements["#itwo-rework-files"].files = [noFile("รูป.heic", 800)];
   w.elements["#itwo-rework-files"].validationMessage = "กำลังเตรียมรูป กรุณารอสักครู่";
   await w.elements["#itwo-rework-form"].listeners.submit[0]({ preventDefault() {} });
@@ -1975,6 +1975,8 @@ test("leaving the upload panel with no file attached asks first (the order alrea
 /* ---------- ขยายเวลา (รุ่น 1.20): ผู้แจ้งเลื่อนวันที่ต้องการงานเมื่องานค้างรอบุคคลที่สาม ---------- */
 // วันที่สัมพัทธ์กับวันนี้ตามเวลาไทยจริง (ฟอร์มตรวจ min/max จากนาฬิกาจริง · ฐานข้อมูลจำลองใช้ NOW เก่ากว่า จึงรับทุกวันที่เหล่านี้) เทสต์จึงไม่เสื่อมตามเวลา
 const realToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
+// วันกำหนดเสร็จของเทสต์งานแก้ไข = วันนี้ + 30 (เดิมเขียนตายตัว 2026-12-05 จึงล้มเมื่อวันจริงเลยวันนั้น) · dueThai = รูปแบบที่หน้าแสดง วว/ดด/พ.ศ.
+const dueThai = () => { const [y, m, d] = dayPlus(30).split("-"); return `${d}/${m}/${Number(y) + 543}`; };
 const dayPlus = (n) => { const [y, m, d] = realToday().split("-").map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
 const thai = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${Number(iso.slice(0, 4)) + 543}`;
 const submitExtend = (w) => w.elements["#itwo-extend-form"].listeners.submit[0]({ preventDefault() {} });
