@@ -4026,6 +4026,9 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .lab-mdr-cure-rising { color: #fff; background: linear-gradient(120deg, #8b5cf6, #6d28d9); }
 .lab-mdr-cure-rising:first-child { margin-left: 0; }
 .lab-mdr-cure-rising:hover, .lab-mdr-cure-rising[aria-expanded="true"] { box-shadow: 0 0 0 2px color-mix(in srgb, #8b5cf6 35%, transparent); }
+/* ตัวเลขของ "เวลาทดสอบแนะนำ" เป็นปุ่ม (แตะเปิดแถวรายละเอียด) แต่ดูเหมือนค่าอื่นในตาราง ไม่ใช่ป้าย */
+.lab-mdr-cure-rec { min-width: 32px; min-height: 32px; padding: 0 6px; font: inherit; font-variant-numeric: tabular-nums; color: inherit; background: none; border: 0; border-radius: var(--radius-pill); cursor: pointer; }
+.lab-mdr-cure-rec:hover, .lab-mdr-cure-rec[aria-expanded="true"] { background: color-mix(in srgb, var(--m400) 12%, transparent); }
 .lab-mdr-cure-detail { position: sticky; left: 12px; width: fit-content; max-width: min(100%, calc(100vw - 60px)); }
 .lab-mdr-cure-lines { margin: 4px 0 0; padding-left: 18px; }
 .lab-mdr-cure-lines li + li { margin-top: 2px; }

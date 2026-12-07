@@ -115,7 +115,7 @@
   }
 
   /* ---------- เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง (app_lab_mdr_cure_times · 20270214010000) ---------- */
-  // สามคอลัมน์ของรายการสูตร ให้เทียบ t90 และนาทีที่กราฟนิ่งกับเวลาทดสอบของทุกสูตรในหน้าเดียว (เจ้าของงานต้องการลดเวลาทดสอบ 2026-12-07)
+  // สี่คอลัมน์ของรายการสูตร ให้เทียบ t90 และนาทีที่กราฟนิ่งกับเวลาทดสอบของทุกสูตรในหน้าเดียว พร้อมเวลาทดสอบแนะนำ (เจ้าของงานต้องการลดเวลาทดสอบ 2026-12-07)
   // หนึ่งแถว = เงื่อนไขที่ทดสอบล่าสุดของสูตร (วันเดียวกัน = ผลมากกว่า) ไม่รวมเงื่อนไขเข้าด้วยกัน · เงื่อนไขอื่นและเหตุผลของ "–" อยู่ในแถวใต้แถวนั้นเมื่อแตะ (cureDetailRow)
   // result: undefined = กำลังอ่าน · { rows } = แถวของสูตร (model.cureTimes เรียงแล้ว แถวแรก = ที่แสดง) · { failed } = อ่านไม่สำเร็จ
   const HOLD_MINUTES = model.PLATEAU_HOLD_S / 60;
@@ -123,6 +123,21 @@
   const T90_TITLE = "t90 เฉลี่ย / สูงสุด ของทุกครั้งในเงื่อนไขที่แสดง (นาที:วินาที) · ไม่นับครั้งที่ไม่มีค่า และ F2 ที่ยางไม่พองตัว";
   const PLATEAU_TITLE = `นาทีที่กราฟนิ่ง = นาทีแรกที่แรงบิดขึ้นถึง ${model.PLATEAU_PERCENT}% ของช่วง ML ถึง MH (หลังจุดนี้แรงบิดไม่สูงขึ้นอีกเกิน ${100 - model.PLATEAU_PERCENT}% จนจบการทดสอบ นับรวมกราฟที่ขึ้นถึงสูงสุดแล้วลดลง) · จุดนั้นอยู่ใน ${HOLD_MINUTES} นาทีสุดท้ายของการทดสอบ = ยังไม่นิ่งภายในเวลาทดสอบ · แสดงค่าเฉลี่ย / สูงสุด ของทุกครั้งในเงื่อนไขที่แสดง (นาที:วินาที)`;
   const CURE_FAILED_TITLE = "อ่านค่า t90 และนาทีที่กราฟนิ่งไม่สำเร็จ";
+  // คอลัมน์ที่สี่ "เวลาทดสอบแนะนำ" (model.recommendedTestTime · เจ้าของงานยืนยัน 2026-12-07) คำนวณจากแถวเดียวกัน ไม่ถามฐานข้อมูลเพิ่ม · ไม่เรียงได้
+  const REC_MARGIN_MINUTES = model.REC_MARGIN_S / 60;
+  const REC_TITLE = `ค่าที่มากกว่าระหว่าง t90 สูงสุด × ${model.REC_T90_MULTIPLIER} กับ นาทีที่กราฟนิ่งช้าสุด + ${REC_MARGIN_MINUTES} นาที ปัดขึ้นทีละ ${model.REC_STEP_MIN} นาที ไม่ต่ำกว่า ${model.REC_FLOOR_MIN} นาที · ต้องมีผลที่กราฟนิ่งอย่างน้อย ${model.REC_MIN_TESTS} ครั้ง · เป็นคำแนะนำ ไม่เปลี่ยนค่าที่เครื่องหรือข้อมูล`;
+  // ข้อความสั้นของคำแนะนำของหนึ่งเงื่อนไข ต่อท้ายบรรทัดของเงื่อนไขนั้นใน cureLine: บอกเฉพาะสิ่งที่บรรทัดยังไม่บอก
+  // (ไม่ซ้ำเวลาที่ตั้ง จำนวนครั้ง ครั้งที่ยังไม่นิ่ง ยางไม่พองตัว หรือไฟล์กราฟที่ยังไม่มี) · เหตุผลเต็ม (rec.reason) อยู่ในข้อความสำหรับโปรแกรมอ่านหน้าจอของปุ่ม "–"
+  function recLine(row, rec = model.recommendedTestTime(row)) {
+    const clock = model.formatClock;
+    const figures = () => [rec.t90_s > 0 ? `t90 สูงสุด × ${model.REC_T90_MULTIPLIER} = ${clock(rec.t90_s)}` : "", `กราฟนิ่งช้าสุด + ${REC_MARGIN_MINUTES} นาที = ${clock(rec.plateau_s)}`].filter(Boolean).join(" · ");
+    if (rec.kind === "shorten") return `เวลาทดสอบแนะนำ ${rec.minutes} นาที (${figures()})`;
+    if (rec.kind === "keep") return `เวลาทดสอบแนะนำ: คงเดิม (${figures()})`;
+    if (rec.kind === "not_flat") return "เวลาทดสอบแนะนำ: ยังไม่ควรลด";
+    if (rec.cause === "few") return `ยังไม่แนะนำเวลาทดสอบ: ต้องมีผลที่กราฟนิ่งอย่างน้อย ${model.REC_MIN_TESTS} ครั้ง`;
+    if (rec.cause === "no_swell") return "ยังไม่แนะนำเวลาทดสอบ";
+    return `ยังไม่แนะนำเวลาทดสอบ: ${rec.reason}`;
+  }
   const countOrNull = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
   const secondsOrNull = (value) => (Number.isFinite(value) && value >= 0 ? value : null);
   // แถวหนึ่งแถวของคำตอบ → รูปแบบที่หน้าเว็บใช้ (แถวที่รูปแบบผิด = null ข้ามไป)
@@ -157,6 +172,7 @@
     if (row.no_swell > 0) parts.push(`ยางไม่พองตัว ${row.no_swell} ครั้ง (ไม่นับ)`);
     if (row.no_curve > 0) parts.push(`ยังไม่มีไฟล์กราฟ ${row.no_curve} ครั้ง`);
     if (row.plateau_n + row.not_flat + row.no_swell + row.no_curve === 0) parts.push("คิดนาทีที่กราฟนิ่งไม่ได้ (แรงบิดไม่ขึ้น)");
+    parts.push(recLine(row));
     return parts.join(" · ");
   }
   const cureLines = (result) => (result?.rows ? result.rows.map(cureLine) : [CURE_FAILED_TITLE]);
@@ -165,7 +181,7 @@
   const cureWait = `<span class="lab-mdr-cure-wait" title="กำลังอ่าน">…</span>`; // ไม่ใช้ชั้น lab-mdr-oor-wait: loadOutOfRange แทนที่ทุกช่องของชั้นนั้นเมื่ออ่านไม่สำเร็จ
   const cureCount = (n) => `<small class="lab-mdr-cure-n">${esc(n)} ครั้ง</small>`;
   const cureSpan = (avg, max) => `<span class="lab-mdr-cure-value">${esc(model.formatClock(avg))} / ${esc(model.formatClock(max))}</span>`;
-  // ช่องของหนึ่งสูตร · kind = cond | t90 | plateau · item = แถวของรายการสูตร (จำนวนครั้งทั้งหมดของสูตร ใช้ตัดสินว่าต้องบอกจำนวนครั้งของเงื่อนไขหรือไม่)
+  // ช่องของหนึ่งสูตร · kind = cond | t90 | plateau | rec · item = แถวของรายการสูตร (จำนวนครั้งทั้งหมดของสูตร ใช้ตัดสินว่าต้องบอกจำนวนครั้งของเงื่อนไขหรือไม่)
   function cureCell(kind, result, item) {
     if (!result) return cureWait;
     if (result.failed) return cureButton(result, "–", { said: CURE_FAILED_TITLE });
@@ -178,6 +194,14 @@
     if (kind === "t90") {
       if (shown.t90_n < 1) return cureButton(result, "–", { said: shown.no_swell === shown.tests ? "ยางไม่พองตัวทุกครั้ง" : "ไม่มีค่า t90" });
       return `${cureSpan(shown.t90_avg, shown.t90_max)}${shown.t90_n !== shown.tests ? cureCount(shown.t90_n) : ""}`;
+    }
+    // เวลาทดสอบแนะนำ: ตัวเลขอย่างเดียว (ไม่ซ้ำเวลาที่ตั้ง) · ทุกแบบเป็นปุ่มเปิดแถวรายละเอียด (ที่มาและเหตุผลแตะได้บนจอสัมผัส) ตัวเลขยังดูเหมือนค่าอื่นของตาราง
+    if (kind === "rec") {
+      const rec = model.recommendedTestTime(shown);
+      if (rec.kind === "shorten") return cureButton(result, String(rec.minutes), { cls: "lab-mdr-cure-value lab-mdr-cure-rec", said: "แตะเพื่อดูที่มา" });
+      if (rec.kind === "keep") return cureButton(result, "คงเดิม", { said: "แตะเพื่อดูเหตุผล" });
+      if (rec.kind === "not_flat") return cureButton(result, "ยังไม่ควรลด", { cls: "lab-mdr-cure-rising", said: "แตะเพื่อดูเหตุผล" });
+      return cureButton(result, "–", { said: `ยังไม่แนะนำเวลาทดสอบ: ${rec.reason}` });
     }
     const rising = shown.not_flat > 0 ? cureButton(result, shown.not_flat !== shown.tests ? `ยังไม่นิ่ง ${shown.not_flat}` : "ยังไม่นิ่ง", { cls: "lab-mdr-cure-rising", said: `ยังไม่นิ่งภายในเวลาทดสอบ ${shown.not_flat} ครั้ง แตะเพื่อดู` }) : "";
     if (shown.plateau_n < 1) return rising || cureButton(result, "–", { said: shown.no_swell === shown.tests ? "ยางไม่พองตัวทุกครั้ง" : shown.no_curve > 0 ? "ยังไม่มีไฟล์กราฟ" : "ไม่มีค่านาทีที่กราฟนิ่ง" });
@@ -198,15 +222,16 @@
   function cureHeads(sorted = "") {
     return `<th scope="col" class="lab-mdr-cure-col" title="${esc(COND_TITLE)}">เงื่อนไขทดสอบ</th>`
       + cureSortHead("mdr-t90-sort", `<span class="lab-mdr-cure-label">t90 <span class="lab-mdr-cure-unit">เฉลี่ย / สูงสุด</span></span>`, T90_TITLE, sorted === "t90")
-      + cureSortHead("mdr-plateau-sort", `<span class="lab-mdr-cure-label">นาทีที่กราฟนิ่ง <span class="lab-mdr-cure-unit">เฉลี่ย / สูงสุด</span></span>`, PLATEAU_TITLE, sorted === "plateau");
+      + cureSortHead("mdr-plateau-sort", `<span class="lab-mdr-cure-label">นาทีที่กราฟนิ่ง <span class="lab-mdr-cure-unit">เฉลี่ย / สูงสุด</span></span>`, PLATEAU_TITLE, sorted === "plateau")
+      + `<th scope="col" class="num lab-mdr-cure-col" title="${esc(REC_TITLE)}"><span class="lab-mdr-cure-label">เวลาทดสอบแนะนำ <span class="lab-mdr-cure-unit">นาที</span></span></th>`;
   }
-  const cureCells = (result, item) => ["cond", "t90", "plateau"].map((kind) => `
+  const cureCells = (result, item) => ["cond", "t90", "plateau", "rec"].map((kind) => `
         <td class="${kind === "cond" ? "" : "num "}lab-mdr-cure-col" data-cure-cell="${kind}" data-cure-formula="${esc(item.formula)}">${cureCell(kind, result, item)}</td>`).join("");
   // แถวรายละเอียดใต้แถวของสูตร: ทุกเงื่อนไขของสูตร (แถวแรก = ที่แสดงในรายการ) พร้อมจำนวนครั้งและเหตุผลของครั้งที่ไม่นับ · ใช้ชั้นและ id เดียวกับแถวเหตุผลของ "–" · เนื้อหาอยู่ในกล่องที่เกาะขอบซ้ายของจอ (ตารางกว้างกว่าจอโทรศัพท์ ข้อความต้องอ่านได้โดยไม่เลื่อนข้าง)
-  function cureDetailRow(formula, result, span = 7) {
+  function cureDetailRow(formula, result, span = 9) {
     const lines = cureLines(result);
     const body = lines.length > 1 ? `<ul class="lab-mdr-cure-lines">${lines.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>` : esc(lines[0]);
-    return `<tr class="lab-mdr-oor-whyrow"><td colspan="${Number(span) || 7}" id="mdr-oor-why" role="status"><div class="lab-mdr-cure-detail">${esc(formula)}: ${body}</div></td></tr>`;
+    return `<tr class="lab-mdr-oor-whyrow"><td colspan="${Number(span) || 9}" id="mdr-oor-why" role="status"><div class="lab-mdr-cure-detail">${esc(formula)}: ${body}</div></td></tr>`;
   }
 
   /* ---------- สัญญาณแนวโน้ม (SPC run rules) ---------- */
@@ -327,7 +352,7 @@
 
   // outOfRange = Map สูตร → result ที่รู้แล้ว (ที่เหลือแสดงว่ากำลังคำนวณ)
   // sorted = เรียงตามคอลัมน์ "นอกช่วง" (sortByOutOfRange ด้วยผลที่รู้แล้ว) · data-formula ให้หน้าเว็บเรียงแถวใหม่เมื่อผลมาทีหลัง
-  // cure = Map สูตร → result ของ cureCell (null = ไม่มีสามคอลัมน์ เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง: ฐานข้อมูลยังไม่มี app_lab_mdr_cure_times) · cureSorted = "" | "t90" | "plateau"
+  // cure = Map สูตร → result ของ cureCell (null = ไม่มีสี่คอลัมน์ เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง · เวลาทดสอบแนะนำ: ฐานข้อมูลยังไม่มี app_lab_mdr_cure_times) · cureSorted = "" | "t90" | "plateau"
   // trend = Map สูตร → result ของ trendCell (null = ไม่มีคอลัมน์ "แนวโน้ม": ฐานข้อมูลยังไม่มี app_lab_mdr_trend) · trendSorted = เรียงตามคอลัมน์นั้น (เรียงได้ทีละคอลัมน์)
   function overview(partKey, formulas, { canUpload = true, outOfRange = new Map(), sorted = false, trend = null, trendSorted = false, cure = null, cureSorted = "" } = {}) {
     const part = model.findPart(partKey);
@@ -1528,7 +1553,7 @@
     GAP_DAYS, RUN_MIN, OUT_LABELS, trendFewText, nearestTrendPoint, trendPointOrder, trendTipHtml, TREND_STRIP_HINT, trendStripHtml,
     REF_NOT_SPEC, REF_NOTE_MIN, REF_NOTE_MAX, readReference, referenceFromSummary, referenceCount, referenceEnough, referenceCountText, referencePopup, referenceNote, referenceError,
     CHART_MODES, chartModes, hasNormalBand, TREND_TITLE, TREND_FAILED_TITLE, ACK_MIN, ACK_MAX, trendFewReason, trendReason, readAlert, trendFromSummary, trendResult, trendCell, sortByTrend, trendHead, trendStrip, ackNote, ackError,
-    COND_TITLE, T90_TITLE, PLATEAU_TITLE, CURE_FAILED_TITLE, cureFromSummary, cureResult, cureLine, cureLines, cureCell, cureCells, cureRank, sortByCure, cureHeads, cureDetailRow,
+    COND_TITLE, T90_TITLE, PLATEAU_TITLE, CURE_FAILED_TITLE, REC_TITLE, recLine, cureFromSummary, cureResult, cureLine, cureLines, cureCell, cureCells, cureRank, sortByCure, cureHeads, cureDetailRow,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_LAB_MDR_VIEWS = api;

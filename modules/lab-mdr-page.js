@@ -129,7 +129,7 @@
     // คอลัมน์ "แนวโน้ม": Map ว่าง = ทุกช่องรออ่าน (loadTrendList) · null = ฐานข้อมูลยังไม่มี app_lab_mdr_trend ไม่มีคอลัมน์
     current.trend = trendMissing ? null : new Map();
     current.trendResult = null;
-    // สามคอลัมน์ เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง: Map ว่าง = ทุกช่องรออ่าน (loadCureList) · null = ฐานข้อมูลยังไม่มี app_lab_mdr_cure_times ไม่มีคอลัมน์
+    // สี่คอลัมน์ เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง · เวลาทดสอบแนะนำ: Map ว่าง = ทุกช่องรออ่าน (loadCureList) · null = ฐานข้อมูลยังไม่มี app_lab_mdr_cure_times ไม่มีคอลัมน์
     current.cure = cureMissing ? null : new Map();
     body.innerHTML = route.formula ? views.formulaBody(route, data, trendZoom, curveZoom, trendCondition)
       : views.overview(route.part, data.formulas, { canUpload: state.employee?.labWrite !== false, outOfRange: known, sorted: oorSorted, trend: current.trend, trendSorted, cure: current.cure, cureSorted });
@@ -204,9 +204,9 @@
       closeOorWhy(section);
       if (open) return;
       dash.setAttribute("aria-expanded", "true");
-      // ปุ่มของสามคอลัมน์ t90/กราฟนิ่ง: ทุกเงื่อนไขของสูตรในแถวเดียว (views.cureDetailRow)
+      // ปุ่มของสี่คอลัมน์ t90/กราฟนิ่ง/เวลาทดสอบแนะนำ: ทุกเงื่อนไขของสูตรในแถวเดียว (views.cureDetailRow)
       if (dash.hasAttribute("data-cure-why")) {
-        row.insertAdjacentHTML("afterend", views.cureDetailRow(row.dataset.formula ?? "", current?.cure?.get(row.dataset.formula ?? "") ?? { failed: true }, row.cells?.length || 7));
+        row.insertAdjacentHTML("afterend", views.cureDetailRow(row.dataset.formula ?? "", current?.cure?.get(row.dataset.formula ?? "") ?? { failed: true }, row.cells?.length || 9));
         return;
       }
       const reason = dash.dataset.trendWhy
@@ -348,7 +348,7 @@
   }
 
   /* ---------- เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง ของรายการสูตร (app_lab_mdr_cure_times · 20270214010000) ---------- */
-  // อ่านครั้งเดียวต่อการวาดรายการ (ไม่จำไว้: คำตอบเล็กและเปลี่ยนเมื่อมีคนอัปโหลด) · ฐานข้อมูลที่ยังไม่มีฟังก์ชันนี้ (PGRST202/42883): จำไว้ไม่ถามอีกจนโหลดหน้าใหม่ และสามคอลัมน์หายไป
+  // อ่านครั้งเดียวต่อการวาดรายการ (ไม่จำไว้: คำตอบเล็กและเปลี่ยนเมื่อมีคนอัปโหลด) · ฐานข้อมูลที่ยังไม่มีฟังก์ชันนี้ (PGRST202/42883): จำไว้ไม่ถามอีกจนโหลดหน้าใหม่ และสี่คอลัมน์หายไป
   // อ่านไม่สำเร็จด้วยเหตุอื่น หรือสูตรที่คำตอบไม่มี (เพิ่งอัปโหลดหลังอ่านรายการ) = "–" (เหตุผล: อ่านไม่สำเร็จ) · ไม่เรียก denied(): ฟีดของหน้าเป็นตัวตัดสินสิทธิ์ของหน้า
   // cureSorted = เรียงรายการตาม t90 สูงสุด ("t90") หรือนาทีที่กราฟนิ่งสูงสุด ("plateau") · "" = ไม่เรียงตามสองคอลัมน์นี้
   const CURE_SORTS = { "mdr-t90-sort": "t90", "mdr-plateau-sort": "plateau" };

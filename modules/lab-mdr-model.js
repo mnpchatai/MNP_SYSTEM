@@ -893,6 +893,43 @@
     }).sort(cureOrder);
   }
 
+  // เวลาทดสอบแนะนำของหนึ่งแถวของ cureTimes (สูตร × เงื่อนไข) — คำแนะนำเท่านั้น ไม่เปลี่ยนค่าที่เครื่องหรือข้อมูล (เจ้าของงานยืนยัน 2026-12-07)
+  // ตรวจตามลำดับ: ไม่ทราบเวลาทดสอบที่ตั้ง → มีครั้งที่ยังไม่นิ่ง (ยังไม่ควรลด ไม่ให้ตัวเลขไม่ว่ามีกี่ครั้ง) → ยางไม่พองตัวทุกครั้ง → ผลที่กราฟนิ่งน้อยกว่า 10 ครั้ง
+  //   แล้ว วินาที = มากกว่าระหว่าง t90 สูงสุด × 2 (ไม่มี t90 = 0) กับ นาทีที่กราฟนิ่งช้าสุด + 300 วินาที → นาที = ปัดขึ้นทีละ 5 นาที ไม่ต่ำกว่า 10
+  //   นาทีนั้นไม่สั้นกว่าเวลาที่ตั้ง = คงเดิม (ไม่แนะนำให้ยาวขึ้น) · สั้นกว่า = shorten
+  // คืน { kind: "none" | "not_flat" | "keep" | "shorten", minutes (เฉพาะ shorten), set_minutes, t90_s, plateau_s (สองค่าที่เทียบ · null เมื่อไม่ได้คิด), measured, not_flat, cause, reason }
+  //   cause ของ "none": no_set = ไม่ทราบเวลาที่ตั้ง · no_swell = ยางไม่พองตัวทุกครั้ง · few = ผลที่กราฟนิ่งน้อยกว่าเกณฑ์ ("" เมื่อไม่ใช่ none)
+  const REC_T90_MULTIPLIER = 2;
+  const REC_MARGIN_S = 300;
+  const REC_STEP_MIN = 5;
+  const REC_FLOOR_MIN = 10;
+  const REC_MIN_TESTS = 10;
+  function recommendedTestTime(row) {
+    const set = num(row?.set_minutes);
+    const count = (key) => { const value = num(row?.[key]); return value !== null && value > 0 ? value : 0; };
+    const measured = count("plateau_n");
+    const notFlat = count("not_flat");
+    const noCurve = count("no_curve");
+    const base = { kind: "none", minutes: null, set_minutes: set, t90_s: null, plateau_s: null, measured, not_flat: notFlat, cause: "", reason: "" };
+    if (set === null || !(set > 0)) return { ...base, cause: "no_set", reason: "ไม่ทราบเวลาทดสอบที่ตั้ง" };
+    if (notFlat > 0) return { ...base, kind: "not_flat" };
+    if (count("tests") > 0 && count("no_swell") === count("tests")) return { ...base, cause: "no_swell", reason: "ยางไม่พองตัวทุกครั้ง" };
+    const plateauMax = num(row?.plateau_max);
+    if (measured < REC_MIN_TESTS || plateauMax === null) {
+      const reason = noCurve > 0
+        ? `มีผลที่กราฟนิ่ง ${measured} ครั้ง ยังไม่มีไฟล์กราฟ ${noCurve} ครั้ง ต้องมีอย่างน้อย ${REC_MIN_TESTS} ครั้ง`
+        : `มีผลที่กราฟนิ่ง ${measured} ครั้ง ต้องมีอย่างน้อย ${REC_MIN_TESTS} ครั้ง`;
+      return { ...base, cause: "few", reason };
+    }
+    const t90Max = num(row?.t90_max);
+    const t90 = count("t90_n") > 0 && t90Max !== null ? REC_T90_MULTIPLIER * t90Max : 0;
+    const plateau = plateauMax + REC_MARGIN_S;
+    const step = REC_STEP_MIN * 60;
+    const minutes = Math.max(REC_FLOOR_MIN, Math.ceil(Math.max(t90, plateau) / step) * REC_STEP_MIN);
+    const figures = { ...base, t90_s: t90, plateau_s: plateau };
+    return minutes >= set ? { ...figures, kind: "keep" } : { ...figures, kind: "shorten", minutes };
+  }
+
   // ฟีดจากฐานข้อมูล → ตัวเลขเป็น number (numeric ของ Postgres อาจมาเป็นข้อความ)
   // formula = สูตรของฟีด (ฟีดไม่ส่งชื่อสูตรต่อครั้ง) ใช้ประกอบล็อต · production_date / lot_* : feed รุ่นเก่า (ก่อน 20270205010000) ไม่มีคีย์เหล่านี้ = ไม่มีล็อต (null)
   function normalizeTests(rows, formula = "") {
@@ -1154,6 +1191,7 @@
     mean, sampleSd, normalBand, MIN_REF_DAYS, referenceBand, referenceKey, referenceFor, referenceOf, metricValue, summarize, groupByDate, hasMetric, normalizeTests, noSwell, applyDisplayRules,
     TREND_METRICS, TREND_RULES, TREND_REF_DAYS, TREND_RUN, TREND_MIN_DAYS, TREND_QUIET_MS, TREND_METRIC_LABELS, trendValue, trendDays, trendSignals, trendEvaluate, trendApply, trendAlertText, formatDateRange,
     conditionKey, conditionsOf, formatCondition, PLATEAU_PERCENT, PLATEAU_HOLD_S, plateauOf, cureOrder, cureTimes,
+    REC_T90_MULTIPLIER, REC_MARGIN_S, REC_STEP_MIN, REC_FLOOR_MIN, REC_MIN_TESTS, recommendedTestTime,
     formatClock, formatTorque, formatMetric, formatSd, formatStartTorque, formatDate, readRoute, routeUrl,
     REPORT_MAX_BYTES, REPORT_MAX_ROWS, LOT_BATCH, LOT_OLD_DAYS, LOT_OUTCOMES, fileKind, parseReportFileName, reportColumns, reportDate, reportTime, parseReportRows, readReportFile, classifyReportFiles,
     compareNames, planLots, lotPayload, newLotTally, tallyLotOutcomes, lotReport, ddmmyy, formatLot, lotLabel, idDiffers, parseLotQuery, lotError, lotFilter, inLot,
