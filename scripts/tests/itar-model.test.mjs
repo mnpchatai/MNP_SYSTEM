@@ -515,9 +515,9 @@ test("development flag and version are plain constants the card can read", () =>
 });
 
 /* ---------- รอบที่ 1 หลังลองใช้งาน (1/12/2026) ---------- */
-test("the version is 1.08 dated 2026-12-03", () => {
-  assert.equal(model.MODULE_VERSION, "1.08");
-  assert.equal(model.VERSION_DATE, "2026-12-03");
+test("the version is 1.09 dated 2026-12-07", () => {
+  assert.equal(model.MODULE_VERSION, "1.09");
+  assert.equal(model.VERSION_DATE, "2026-12-07");
 });
 
 test("the 'my rights' tab shows only when the database has the function; every viewer may open it, nobody may print", () => {

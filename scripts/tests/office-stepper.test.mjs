@@ -297,7 +297,7 @@ test("index.html loads the stepper before office-home.js with the same cache tok
 
 test("styles: the stepper respects reduced motion, the section has its own colour, and the rules stay on the home page", () => {
   const css = read("styles.css");
-  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\s*\.home-mine \.otrack-step\.is-current \.otrack-dot, \.home-track \.otrack-step\.is-current \.otrack-dot \{ animation: otrack-pulse/);
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\s*\.home-mine \.otrack-step\.is-current \.otrack-dot, \.home-track \.otrack-step\.is-current \.otrack-dot, \.home-queue \.otrack-step\.is-current \.otrack-dot \{ animation: otrack-pulse/);
   assert.equal(css.match(/animation: otrack-pulse/g)?.length, 1, "the only animation sits inside the no-preference query");
   assert.match(css, /\.home-track \{ --home-500: #14b8a6;/);
   assert.doesNotMatch(css, /^\.otrack-step\.is-current \.otrack-dot \{[^}]*animation/m, "no motion outside the no-preference media query");

@@ -51,6 +51,18 @@
     return { index, total, final, steps, badges, summary };
   }
 
+  // flags (ผู้อนุมัติขั้นไหนกดแล้ว) ของแถวที่มาจากรายการของ RPC · แถวไหนไม่มีข้อมูล = ไม่รู้ (undefined) ไม่เดา
+  //   has_dept_approved / has_it_mgr_approved มีใน list_it · list_pending_approvals ไม่มี แต่บอก pending_step (dept / it_mgr) = ขั้นที่ผู้ดูรอตัวเองกด จึงรู้ว่าขั้นนั้นยังไม่ได้กด (false)
+  //   ใช้กับแถว "ต้องจัดการ" บนหน้าแรกให้งานด่วนที่ IT เริ่มก่อนอนุมัติแสดงจุดอนุมัติที่ค้างเป็นจุดโปร่ง
+  const asFlag = (value) => (typeof value === "boolean" ? value : undefined);
+  function flagsOf(row) {
+    let dept = asFlag(row?.has_dept_approved);
+    let itMgr = asFlag(row?.has_it_mgr_approved);
+    if (row?.pending_step === "dept" && dept === undefined) dept = false;
+    if (row?.pending_step === "it_mgr" && itMgr === undefined) itMgr = false;
+    return { dept, itMgr };
+  }
+
   const STATE_TEXT = Object.freeze({ done: "เสร็จแล้ว", current: "ขั้นปัจจุบัน", todo: "ยังไม่ถึง" });
 
   // HTML ของแถบ · ทุกข้อความที่มาจากข้างนอก (ชื่อขั้น/ป้าย) escape ด้วยตัวที่ผู้เรียกส่งมา
@@ -68,5 +80,5 @@
     return `<div class="otrack"${step.final ? ' data-final="true"' : ""}><p class="sr-only">${escapeHtml(step.summary)}</p><ol class="otrack-list" role="list">${items}</ol></div>`;
   }
 
-  root.MNP_OFFICE_STEPPER = Object.freeze({ BADGE_KINDS, compute, html });
+  root.MNP_OFFICE_STEPPER = Object.freeze({ BADGE_KINDS, compute, flagsOf, html });
 })(typeof window !== "undefined" ? window : globalThis);
