@@ -125,14 +125,17 @@
   const CURE_FAILED_TITLE = "อ่านค่า t90 และนาทีที่กราฟนิ่งไม่สำเร็จ";
   // คอลัมน์ที่สี่ "เวลาทดสอบแนะนำ" (model.recommendedTestTime · เจ้าของงานยืนยัน 2026-12-07) คำนวณจากแถวเดียวกัน ไม่ถามฐานข้อมูลเพิ่ม · ไม่เรียงได้
   const REC_MARGIN_MINUTES = model.REC_MARGIN_S / 60;
-  const REC_TITLE = `ค่าที่มากกว่าระหว่าง t90 สูงสุด × ${model.REC_T90_MULTIPLIER} กับ นาทีที่กราฟนิ่งช้าสุด + ${REC_MARGIN_MINUTES} นาที ปัดขึ้นทีละ ${model.REC_STEP_MIN} นาที ไม่ต่ำกว่า ${model.REC_FLOOR_MIN} นาที · ต้องมีผลที่มีกราฟอย่างน้อย ${model.REC_MIN_TESTS} ครั้ง · เป็นคำแนะนำ ไม่เปลี่ยนค่าที่เครื่องหรือข้อมูล`;
-  // ข้อความของคำแนะนำของหนึ่งเงื่อนไข (ต่อท้ายบรรทัดของเงื่อนไขนั้นใน cureLine) · ไม่ซ้ำจำนวนครั้งที่บรรทัดบอกแล้ว
+  const REC_TITLE = `ค่าที่มากกว่าระหว่าง t90 สูงสุด × ${model.REC_T90_MULTIPLIER} กับ นาทีที่กราฟนิ่งช้าสุด + ${REC_MARGIN_MINUTES} นาที ปัดขึ้นทีละ ${model.REC_STEP_MIN} นาที ไม่ต่ำกว่า ${model.REC_FLOOR_MIN} นาที · ต้องมีผลที่กราฟนิ่งอย่างน้อย ${model.REC_MIN_TESTS} ครั้ง · เป็นคำแนะนำ ไม่เปลี่ยนค่าที่เครื่องหรือข้อมูล`;
+  // ข้อความสั้นของคำแนะนำของหนึ่งเงื่อนไข ต่อท้ายบรรทัดของเงื่อนไขนั้นใน cureLine: บอกเฉพาะสิ่งที่บรรทัดยังไม่บอก
+  // (ไม่ซ้ำเวลาที่ตั้ง จำนวนครั้ง ครั้งที่ยังไม่นิ่ง ยางไม่พองตัว หรือไฟล์กราฟที่ยังไม่มี) · เหตุผลเต็ม (rec.reason) อยู่ในข้อความสำหรับโปรแกรมอ่านหน้าจอของปุ่ม "–"
   function recLine(row, rec = model.recommendedTestTime(row)) {
     const clock = model.formatClock;
     const figures = () => [rec.t90_s > 0 ? `t90 สูงสุด × ${model.REC_T90_MULTIPLIER} = ${clock(rec.t90_s)}` : "", `กราฟนิ่งช้าสุด + ${REC_MARGIN_MINUTES} นาที = ${clock(rec.plateau_s)}`].filter(Boolean).join(" · ");
     if (rec.kind === "shorten") return `เวลาทดสอบแนะนำ ${rec.minutes} นาที (${figures()})`;
-    if (rec.kind === "keep") return `เวลาทดสอบแนะนำ: คงเวลาเดิม ${rec.set_minutes} นาที (${figures()})`;
-    if (rec.kind === "not_flat") return "เวลาทดสอบแนะนำ: ยังไม่ควรลด เพราะมีครั้งที่กราฟยังไม่นิ่งภายในเวลาทดสอบ";
+    if (rec.kind === "keep") return `เวลาทดสอบแนะนำ: คงเดิม (${figures()})`;
+    if (rec.kind === "not_flat") return "เวลาทดสอบแนะนำ: ยังไม่ควรลด";
+    if (rec.cause === "few") return `ยังไม่แนะนำเวลาทดสอบ: ต้องมีผลที่กราฟนิ่งอย่างน้อย ${model.REC_MIN_TESTS} ครั้ง`;
+    if (rec.cause === "no_swell") return "ยังไม่แนะนำเวลาทดสอบ";
     return `ยังไม่แนะนำเวลาทดสอบ: ${rec.reason}`;
   }
   const countOrNull = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
@@ -192,13 +195,13 @@
       if (shown.t90_n < 1) return cureButton(result, "–", { said: shown.no_swell === shown.tests ? "ยางไม่พองตัวทุกครั้ง" : "ไม่มีค่า t90" });
       return `${cureSpan(shown.t90_avg, shown.t90_max)}${shown.t90_n !== shown.tests ? cureCount(shown.t90_n) : ""}`;
     }
-    // เวลาทดสอบแนะนำ: ตัวเลขอย่างเดียว (ไม่ซ้ำเวลาที่ตั้ง) · คงเดิม / ยังไม่ควรลด / "–" เป็นปุ่มเปิดแถวรายละเอียด (เหตุผลแตะได้บนจอสัมผัส)
+    // เวลาทดสอบแนะนำ: ตัวเลขอย่างเดียว (ไม่ซ้ำเวลาที่ตั้ง) · ทุกแบบเป็นปุ่มเปิดแถวรายละเอียด (ที่มาและเหตุผลแตะได้บนจอสัมผัส) ตัวเลขยังดูเหมือนค่าอื่นของตาราง
     if (kind === "rec") {
       const rec = model.recommendedTestTime(shown);
-      if (rec.kind === "shorten") return `<span class="lab-mdr-cure-value" title="${esc(recLine(shown, rec))}">${esc(rec.minutes)}</span>`;
+      if (rec.kind === "shorten") return cureButton(result, String(rec.minutes), { cls: "lab-mdr-cure-value lab-mdr-cure-rec", said: "แตะเพื่อดูที่มา" });
       if (rec.kind === "keep") return cureButton(result, "คงเดิม", { said: "แตะเพื่อดูเหตุผล" });
       if (rec.kind === "not_flat") return cureButton(result, "ยังไม่ควรลด", { cls: "lab-mdr-cure-rising", said: "แตะเพื่อดูเหตุผล" });
-      return cureButton(result, "–", { said: recLine(shown, rec) });
+      return cureButton(result, "–", { said: `ยังไม่แนะนำเวลาทดสอบ: ${rec.reason}` });
     }
     const rising = shown.not_flat > 0 ? cureButton(result, shown.not_flat !== shown.tests ? `ยังไม่นิ่ง ${shown.not_flat}` : "ยังไม่นิ่ง", { cls: "lab-mdr-cure-rising", said: `ยังไม่นิ่งภายในเวลาทดสอบ ${shown.not_flat} ครั้ง แตะเพื่อดู` }) : "";
     if (shown.plateau_n < 1) return rising || cureButton(result, "–", { said: shown.no_swell === shown.tests ? "ยางไม่พองตัวทุกครั้ง" : shown.no_curve > 0 ? "ยังไม่มีไฟล์กราฟ" : "ไม่มีค่านาทีที่กราฟนิ่ง" });

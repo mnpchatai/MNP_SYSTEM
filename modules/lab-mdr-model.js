@@ -894,10 +894,11 @@
   }
 
   // เวลาทดสอบแนะนำของหนึ่งแถวของ cureTimes (สูตร × เงื่อนไข) — คำแนะนำเท่านั้น ไม่เปลี่ยนค่าที่เครื่องหรือข้อมูล (เจ้าของงานยืนยัน 2026-12-07)
-  // ตรวจตามลำดับ: ไม่ทราบเวลาทดสอบที่ตั้ง → มีครั้งที่ยังไม่นิ่ง (ยังไม่ควรลด ไม่ให้ตัวเลขไม่ว่ามีกี่ครั้ง) → ยางไม่พองตัวทุกครั้ง → ผลที่มีกราฟนิ่งน้อยกว่า 10 ครั้ง
+  // ตรวจตามลำดับ: ไม่ทราบเวลาทดสอบที่ตั้ง → มีครั้งที่ยังไม่นิ่ง (ยังไม่ควรลด ไม่ให้ตัวเลขไม่ว่ามีกี่ครั้ง) → ยางไม่พองตัวทุกครั้ง → ผลที่กราฟนิ่งน้อยกว่า 10 ครั้ง
   //   แล้ว วินาที = มากกว่าระหว่าง t90 สูงสุด × 2 (ไม่มี t90 = 0) กับ นาทีที่กราฟนิ่งช้าสุด + 300 วินาที → นาที = ปัดขึ้นทีละ 5 นาที ไม่ต่ำกว่า 10
   //   นาทีนั้นไม่สั้นกว่าเวลาที่ตั้ง = คงเดิม (ไม่แนะนำให้ยาวขึ้น) · สั้นกว่า = shorten
-  // คืน { kind: "none" | "not_flat" | "keep" | "shorten", minutes (เฉพาะ shorten), set_minutes, t90_s, plateau_s (สองค่าที่เทียบ · null เมื่อไม่ได้คิด), measured, not_flat, reason }
+  // คืน { kind: "none" | "not_flat" | "keep" | "shorten", minutes (เฉพาะ shorten), set_minutes, t90_s, plateau_s (สองค่าที่เทียบ · null เมื่อไม่ได้คิด), measured, not_flat, cause, reason }
+  //   cause ของ "none": no_set = ไม่ทราบเวลาที่ตั้ง · no_swell = ยางไม่พองตัวทุกครั้ง · few = ผลที่กราฟนิ่งน้อยกว่าเกณฑ์ ("" เมื่อไม่ใช่ none)
   const REC_T90_MULTIPLIER = 2;
   const REC_MARGIN_S = 300;
   const REC_STEP_MIN = 5;
@@ -909,16 +910,16 @@
     const measured = count("plateau_n");
     const notFlat = count("not_flat");
     const noCurve = count("no_curve");
-    const base = { kind: "none", minutes: null, set_minutes: set, t90_s: null, plateau_s: null, measured, not_flat: notFlat, reason: "" };
-    if (set === null || !(set > 0)) return { ...base, reason: "ไม่ทราบเวลาทดสอบที่ตั้ง" };
+    const base = { kind: "none", minutes: null, set_minutes: set, t90_s: null, plateau_s: null, measured, not_flat: notFlat, cause: "", reason: "" };
+    if (set === null || !(set > 0)) return { ...base, cause: "no_set", reason: "ไม่ทราบเวลาทดสอบที่ตั้ง" };
     if (notFlat > 0) return { ...base, kind: "not_flat" };
-    if (count("tests") > 0 && count("no_swell") === count("tests")) return { ...base, reason: "ยางไม่พองตัวทุกครั้ง" };
+    if (count("tests") > 0 && count("no_swell") === count("tests")) return { ...base, cause: "no_swell", reason: "ยางไม่พองตัวทุกครั้ง" };
     const plateauMax = num(row?.plateau_max);
     if (measured < REC_MIN_TESTS || plateauMax === null) {
       const reason = noCurve > 0
-        ? `มีผลที่มีกราฟ ${measured} ครั้ง ยังไม่มีไฟล์กราฟ ${noCurve} ครั้ง ต้องมีอย่างน้อย ${REC_MIN_TESTS} ครั้ง`
-        : `มีผลที่ใช้คิดได้ ${measured} ครั้ง ต้องมีอย่างน้อย ${REC_MIN_TESTS} ครั้ง`;
-      return { ...base, reason };
+        ? `มีผลที่กราฟนิ่ง ${measured} ครั้ง ยังไม่มีไฟล์กราฟ ${noCurve} ครั้ง ต้องมีอย่างน้อย ${REC_MIN_TESTS} ครั้ง`
+        : `มีผลที่กราฟนิ่ง ${measured} ครั้ง ต้องมีอย่างน้อย ${REC_MIN_TESTS} ครั้ง`;
+      return { ...base, cause: "few", reason };
     }
     const t90Max = num(row?.t90_max);
     const t90 = count("t90_n") > 0 && t90Max !== null ? REC_T90_MULTIPLIER * t90Max : 0;

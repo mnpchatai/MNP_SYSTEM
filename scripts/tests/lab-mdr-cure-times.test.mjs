@@ -89,8 +89,8 @@ test("the ?mdrcure=1 demo set shows every case of the list: several conditions, 
     assert.deepEqual(f1.get("CURE-MULTI10").map((row) => [row.set_minutes, row.tests]), [[30, 10], [40, 4]]);
     assert.deepEqual([rec(f1, "CURE-MULTI10").kind, rec(f1, "CURE-MULTI10").minutes, rec(f1, "CURE-MULTI10", 1).kind], ["shorten", 20, "none"]);
     assert.deepEqual([rec(f2, "CURE-F2SHORT").kind, rec(f2, "CURE-F2SHORT").minutes], ["shorten", 15]);
-    assert.equal(rec(f2, "CURE-HALFCURVE").reason, "มีผลที่มีกราฟ 6 ครั้ง ยังไม่มีไฟล์กราฟ 6 ครั้ง ต้องมีอย่างน้อย 10 ครั้ง");
-    assert.equal(rec(f2, "CURE-NOCURVE").reason, "มีผลที่มีกราฟ 0 ครั้ง ยังไม่มีไฟล์กราฟ 3 ครั้ง ต้องมีอย่างน้อย 10 ครั้ง");
+    assert.equal(rec(f2, "CURE-HALFCURVE").reason, "มีผลที่กราฟนิ่ง 6 ครั้ง ยังไม่มีไฟล์กราฟ 6 ครั้ง ต้องมีอย่างน้อย 10 ครั้ง");
+    assert.equal(rec(f2, "CURE-NOCURVE").reason, "มีผลที่กราฟนิ่ง 0 ครั้ง ยังไม่มีไฟล์กราฟ 3 ครั้ง ต้องมีอย่างน้อย 10 ครั้ง");
     assert.equal(rec(f2, "CURE-NOSWELL").reason, "ยางไม่พองตัวทุกครั้ง");
     // วันที่ของชุดสาธิตไม่อยู่ในอนาคต (ไม่พังเมื่อเวลาผ่านไป)
     const today = new Date().toISOString().slice(0, 10);
@@ -133,7 +133,7 @@ test("cureCell: the shown condition only; counts appear only when they differ; e
   // F2: ยางไม่พองตัวไม่นับ จำนวนครั้งที่ใช้คิดต่างจากของเงื่อนไข จึงบอก
   assert.equal(text(cell("t90", "CUREB1", 4)), "10:20 / 10:402 ครั้ง");
   assert.equal(text(cell("plateau", "CUREB1", 4)), "6:56 / 6:561 ครั้ง");
-  assert.match(views.cureLines(views.cureResult(map, "CUREB1"))[0], /ยางไม่พองตัว 2 ครั้ง \(ไม่นับ\) · ยังไม่มีไฟล์กราฟ 1 ครั้ง · ยังไม่แนะนำเวลาทดสอบ: มีผลที่มีกราฟ 1 ครั้ง ยังไม่มีไฟล์กราฟ 1 ครั้ง ต้องมีอย่างน้อย 10 ครั้ง$/);
+  assert.match(views.cureLines(views.cureResult(map, "CUREB1"))[0], /ยางไม่พองตัว 2 ครั้ง \(ไม่นับ\) · ยังไม่มีไฟล์กราฟ 1 ครั้ง · ยังไม่แนะนำเวลาทดสอบ: ต้องมีผลที่กราฟนิ่งอย่างน้อย 10 ครั้ง$/);
   // กำลังอ่าน และอ่านไม่สำเร็จ
   assert.match(views.cureCell("t90", undefined, { tests: 1 }), /lab-mdr-cure-wait/);
   assert.match(views.cureCell("plateau", { failed: true }, { tests: 1 }), /data-cure-why[^>]*title="อ่านค่า t90 และนาทีที่กราฟนิ่งไม่สำเร็จ"/);
@@ -156,7 +156,7 @@ test("recommendedTestTime: max(t90 max × 2, slowest plateau + 5 min) rounded up
     assert.deepEqual([rec.kind, rec.minutes], minutes === null ? ["keep", null] : ["shorten", minutes], `${t90}/${plateau}`);
     assert.deepEqual([rec.t90_s, rec.plateau_s], [t90 * 2, plateau + 300]);
   }
-  assert.deepEqual(recOf({}), { kind: "shorten", minutes: 20, set_minutes: 30, t90_s: 494, plateau_s: 1195, measured: 12, not_flat: 0, reason: "" });
+  assert.deepEqual(recOf({}), { kind: "shorten", minutes: 20, set_minutes: 30, t90_s: 494, plateau_s: 1195, measured: 12, not_flat: 0, cause: "", reason: "" });
   // ขอบ: วินาทีลงตัวที่ 5 นาทีพอดี (900 + 300 = 1200 = 20 นาที ไม่ปัดเป็น 25) · t90 × 2 มากกว่า · ไม่มี t90 = ใช้กราฟนิ่งอย่างเดียว
   assert.equal(recOf({ t90_max: 100, plateau_max: 900 }).minutes, 20);
   assert.equal(recOf({ t90_max: 600, plateau_max: 901 }).minutes, 25, "1201 s rounds up");
@@ -169,36 +169,44 @@ test("recommendedTestTime: max(t90 max × 2, slowest plateau + 5 min) rounded up
   assert.equal(recOf({ set_minutes: 5, t90_max: 10, plateau_max: 30 }).kind, "keep");
   // จำนวนครั้ง: 10 ครั้งพอดี = แนะนำได้ · 9 ครั้ง = ยังไม่แนะนำ (เหตุผลบอกจำนวนที่มี และไฟล์กราฟที่ยังไม่มีเมื่อมี)
   assert.equal(recOf({ tests: 10, t90_n: 10, plateau_n: 10 }).kind, "shorten");
-  assert.deepEqual(recOf({ tests: 9, t90_n: 9, plateau_n: 9 }), { kind: "none", minutes: null, set_minutes: 30, t90_s: null, plateau_s: null, measured: 9, not_flat: 0, reason: "มีผลที่ใช้คิดได้ 9 ครั้ง ต้องมีอย่างน้อย 10 ครั้ง" });
-  assert.equal(recOf({ plateau_n: 6, no_curve: 6 }).reason, "มีผลที่มีกราฟ 6 ครั้ง ยังไม่มีไฟล์กราฟ 6 ครั้ง ต้องมีอย่างน้อย 10 ครั้ง");
+  assert.deepEqual(recOf({ tests: 9, t90_n: 9, plateau_n: 9 }), { kind: "none", minutes: null, set_minutes: 30, t90_s: null, plateau_s: null, measured: 9, not_flat: 0, cause: "few", reason: "มีผลที่กราฟนิ่ง 9 ครั้ง ต้องมีอย่างน้อย 10 ครั้ง" });
+  assert.equal(recOf({ plateau_n: 6, no_curve: 6 }).reason, "มีผลที่กราฟนิ่ง 6 ครั้ง ยังไม่มีไฟล์กราฟ 6 ครั้ง ต้องมีอย่างน้อย 10 ครั้ง");
   assert.equal(recOf({ plateau_n: 0, plateau_avg: null, plateau_max: null }).kind, "none");
   // ยังไม่นิ่งชนะทุกอย่างหลังเวลาที่ตั้ง (ไม่ว่ามีกี่ครั้ง) · ไม่พองตัวทุกครั้ง · ไม่ทราบเวลาที่ตั้ง
   assert.deepEqual([recOf({ not_flat: 1 }).kind, recOf({ not_flat: 1 }).minutes, recOf({ not_flat: 1 }).not_flat], ["not_flat", null, 1]);
   assert.equal(recOf({ tests: 1, t90_n: 1, plateau_n: 0, plateau_max: null, not_flat: 1 }).kind, "not_flat", "not_flat wins over the count");
   assert.deepEqual([recOf({ tests: 3, no_swell: 3, t90_n: 0, t90_max: null, plateau_n: 0, plateau_max: null }).kind, recOf({ tests: 3, no_swell: 3, t90_n: 0, plateau_n: 0 }).reason], ["none", "ยางไม่พองตัวทุกครั้ง"]);
-  assert.match(recOf({ tests: 3, no_swell: 2, plateau_n: 1 }).reason, /^มีผลที่ใช้คิดได้ 1 ครั้ง/);
+  assert.match(recOf({ tests: 3, no_swell: 2, plateau_n: 1 }).reason, /^มีผลที่กราฟนิ่ง 1 ครั้ง ต้องมี/);
   for (const set of [null, 0, -5, "x"]) assert.deepEqual([recOf({ set_minutes: set }).kind, recOf({ set_minutes: set }).reason], ["none", "ไม่ทราบเวลาทดสอบที่ตั้ง"], String(set));
   assert.equal(recOf({ set_minutes: null, not_flat: 2 }).kind, "none", "unknown set time is checked first");
   assert.equal(model.recommendedTestTime(null).reason, "ไม่ทราบเวลาทดสอบที่ตั้ง");
 });
 
-test("the recommendation cell: the number only, or a button (คงเดิม / ยังไม่ควรลด / –) that opens the detail row", () => {
+test("the recommendation cell: the number only or คงเดิม / ยังไม่ควรลด / –, every one a button that opens the detail row", () => {
   const cell = (over) => views.cureCell("rec", { rows: [recRow(over)] }, { formula: "REC", tests: 12 });
-  assert.equal(cell({}), `<span class="lab-mdr-cure-value" title="เวลาทดสอบแนะนำ 20 นาที (t90 สูงสุด × 2 = 8:14 · กราฟนิ่งช้าสุด + 5 นาที = 19:55)">20</span>`);
-  assert.doesNotMatch(cell({}), /<button|30|ประหยัด/, "no set time, no saving, no count");
-  assert.match(cell({ t90_max: 184, plateau_max: 1405 }), /^<button type="button" class="lab-mdr-oor-na" data-cure-why aria-expanded="false" title="[^"]*คงเวลาเดิม 30 นาที[^"]*">คงเดิม<span class="sr-only"> แตะเพื่อดูเหตุผล<\/span><\/button>$/);
+  assert.match(cell({}), /^<button type="button" class="lab-mdr-cure-value lab-mdr-cure-rec" data-cure-why aria-expanded="false" title="[^"]*เวลาทดสอบแนะนำ 20 นาที \(t90 สูงสุด × 2 = 8:14 · กราฟนิ่งช้าสุด \+ 5 นาที = 19:55\)">20<span class="sr-only"> แตะเพื่อดูที่มา<\/span><\/button>$/);
+  assert.equal(text(cell({})), "20 แตะเพื่อดูที่มา");
+  assert.doesNotMatch(cell({}).replace(/ title="[^"]*"/, ""), /30|ประหยัด|ครั้ง/, "no set time, no saving, no count");
+  assert.match(cell({ t90_max: 184, plateau_max: 1405 }), /^<button type="button" class="lab-mdr-oor-na" data-cure-why aria-expanded="false" title="[^"]*เวลาทดสอบแนะนำ: คงเดิม \(t90[^"]*">คงเดิม<span class="sr-only"> แตะเพื่อดูเหตุผล<\/span><\/button>$/);
   assert.match(cell({ not_flat: 1 }), /^<button type="button" class="lab-mdr-cure-rising" data-cure-why aria-expanded="false" title="[^"]*">ยังไม่ควรลด<span class="sr-only"> แตะเพื่อดูเหตุผล<\/span><\/button>$/);
-  assert.match(cell({ plateau_n: 4 }), /^<button type="button" class="lab-mdr-oor-na" data-cure-why[^>]*>–<span class="sr-only"> ยังไม่แนะนำเวลาทดสอบ: มีผลที่ใช้คิดได้ 4 ครั้ง ต้องมีอย่างน้อย 10 ครั้ง<\/span><\/button>$/);
+  assert.match(cell({ plateau_n: 4 }), /^<button type="button" class="lab-mdr-oor-na" data-cure-why[^>]*>–<span class="sr-only"> ยังไม่แนะนำเวลาทดสอบ: มีผลที่กราฟนิ่ง 4 ครั้ง ต้องมีอย่างน้อย 10 ครั้ง<\/span><\/button>$/);
   assert.equal(text(cell({ tests: 3, no_swell: 3, t90_n: 0, t90_max: null, plateau_n: 0, plateau_max: null })), "– ยังไม่แนะนำเวลาทดสอบ: ยางไม่พองตัวทุกครั้ง");
   assert.match(views.cureCell("rec", undefined, { tests: 1 }), /lab-mdr-cure-wait/);
   assert.match(views.cureCell("rec", { failed: true }, { tests: 1 }), /data-cure-why[^>]*title="อ่านค่า t90 และนาทีที่กราฟนิ่งไม่สำเร็จ"/);
   // ค่าในหัวคอลัมน์มาจากค่าคงที่ของกติกา
-  assert.equal(views.REC_TITLE, "ค่าที่มากกว่าระหว่าง t90 สูงสุด × 2 กับ นาทีที่กราฟนิ่งช้าสุด + 5 นาที ปัดขึ้นทีละ 5 นาที ไม่ต่ำกว่า 10 นาที · ต้องมีผลที่มีกราฟอย่างน้อย 10 ครั้ง · เป็นคำแนะนำ ไม่เปลี่ยนค่าที่เครื่องหรือข้อมูล");
+  assert.equal(views.REC_TITLE, "ค่าที่มากกว่าระหว่าง t90 สูงสุด × 2 กับ นาทีที่กราฟนิ่งช้าสุด + 5 นาที ปัดขึ้นทีละ 5 นาที ไม่ต่ำกว่า 10 นาที · ต้องมีผลที่กราฟนิ่งอย่างน้อย 10 ครั้ง · เป็นคำแนะนำ ไม่เปลี่ยนค่าที่เครื่องหรือข้อมูล");
 });
 
-test("the detail row ends every condition's line with its own recommendation, never mixing conditions", () => {
-  assert.equal(views.recLine(recRow({ t90_max: 184, plateau_max: 1405 })), "เวลาทดสอบแนะนำ: คงเวลาเดิม 30 นาที (t90 สูงสุด × 2 = 6:08 · กราฟนิ่งช้าสุด + 5 นาที = 28:25)");
-  assert.equal(views.recLine(recRow({ not_flat: 1 })), "เวลาทดสอบแนะนำ: ยังไม่ควรลด เพราะมีครั้งที่กราฟยังไม่นิ่งภายในเวลาทดสอบ");
+test("the detail row ends every condition's line with its own short recommendation (nothing the line already says), never mixing conditions", () => {
+  assert.equal(views.recLine(recRow({ t90_max: 184, plateau_max: 1405 })), "เวลาทดสอบแนะนำ: คงเดิม (t90 สูงสุด × 2 = 6:08 · กราฟนิ่งช้าสุด + 5 นาที = 28:25)");
+  assert.equal(views.recLine(recRow({ not_flat: 1 })), "เวลาทดสอบแนะนำ: ยังไม่ควรลด");
+  assert.equal(views.recLine(recRow({ tests: 3, no_swell: 3, t90_n: 0, t90_max: null, plateau_n: 0, plateau_max: null })), "ยังไม่แนะนำเวลาทดสอบ");
+  assert.equal(views.recLine(recRow({ plateau_n: 6, no_curve: 6 })), "ยังไม่แนะนำเวลาทดสอบ: ต้องมีผลที่กราฟนิ่งอย่างน้อย 10 ครั้ง");
+  // บรรทัดของแต่ละเงื่อนไขบอกเงื่อนไข จำนวนครั้ง และเหตุผลแล้ว: คำแนะนำไม่ซ้ำเวลาที่ตั้งหรือจำนวนครั้ง
+  const kept = views.cureLine(recRow({ t90_max: 184, plateau_max: 1405 }));
+  assert.equal((kept.match(/30 นาที/g) ?? []).length, 1, kept);
+  const rising = views.cureLine(recRow({ not_flat: 1 }));
+  assert.equal((rising.match(/ยังไม่นิ่ง/g) ?? []).length, 1, rising);
   assert.equal(views.recLine(recRow({ t90_n: 0, t90_avg: null, t90_max: null })), "เวลาทดสอบแนะนำ 20 นาที (กราฟนิ่งช้าสุด + 5 นาที = 19:55)", "no t90 figure without t90");
   assert.equal(views.recLine(recRow({ set_minutes: null })), "ยังไม่แนะนำเวลาทดสอบ: ไม่ทราบเวลาทดสอบที่ตั้ง");
   const rows = [recRow(), recRow({ set_minutes: 40, tests: 4, t90_n: 4, plateau_n: 4, plateau_max: 1100, last_date: "2026-11-01" })];
@@ -207,7 +215,7 @@ test("the detail row ends every condition's line with its own recommendation, ne
   const lines = [...html.matchAll(/<li>([^<]*)<\/li>/g)].map((match) => match[1]);
   assert.equal(lines.length, 2);
   assert.ok(lines[0].startsWith("30 นาที · 155 °C · 12 ครั้ง") && lines[0].endsWith(" · เวลาทดสอบแนะนำ 20 นาที (t90 สูงสุด × 2 = 8:14 · กราฟนิ่งช้าสุด + 5 นาที = 19:55)"), lines[0]);
-  assert.ok(lines[1].startsWith("40 นาที · 155 °C · 4 ครั้ง") && lines[1].endsWith(" · ยังไม่แนะนำเวลาทดสอบ: มีผลที่ใช้คิดได้ 4 ครั้ง ต้องมีอย่างน้อย 10 ครั้ง"), lines[1]);
+  assert.ok(lines[1].startsWith("40 นาที · 155 °C · 4 ครั้ง") && lines[1].endsWith(" · ยังไม่แนะนำเวลาทดสอบ: ต้องมีผลที่กราฟนิ่งอย่างน้อย 10 ครั้ง"), lines[1]);
   assert.equal((html.match(/เวลาทดสอบแนะนำ|แนะนำเวลาทดสอบ/g) ?? []).length, 2, "one recommendation per condition");
 });
 
@@ -319,7 +327,7 @@ test("list page: one app_lab_mdr_cure_times call per paint fills the four cells 
   assert.equal(shown["CURE1 cond"], "30 นาที · 155 °C3 ครั้ง+2 เงื่อนไขอื่น แตะเพื่อดู");
   assert.equal(shown["CURE1 plateau"], "7:29 / 10:14");
   assert.equal(shown["CURE3 t90"], "1:50 / 2:00");
-  assert.equal(shown["CURE1 rec"], "– ยังไม่แนะนำเวลาทดสอบ: มีผลที่ใช้คิดได้ 3 ครั้ง ต้องมีอย่างน้อย 10 ครั้ง");
+  assert.equal(shown["CURE1 rec"], "– ยังไม่แนะนำเวลาทดสอบ: มีผลที่กราฟนิ่ง 3 ครั้ง ต้องมีอย่างน้อย 10 ครั้ง");
   assert.equal(shown["CURE2 rec"], "ยังไม่ควรลด แตะเพื่อดูเหตุผล");
   await app.open("module=mdr&part=F2");
   await until(() => "CUREB1 t90" in app.shown() && settled(app)());
