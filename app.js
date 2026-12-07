@@ -833,9 +833,10 @@ async function uploadAttachmentThumbnail(bucket, storagePath, file) {
 // แล้ว uploadExtraFiles หลัง RPC สำเร็จ — ไฟล์พลาดไม่ย้อนการกระทำ แต่ต้องบอกผู้ใช้ให้แนบใหม่
 // ไฟล์เข้า request_attachments ของคำร้องเดิม และขึ้นในลำดับเหตุการณ์ (attachmentTimelineEvents)
 // hint: false เมื่อหน้าเดียวกันแสดงคำแนะนำไฟล์แนบไว้แล้ว (แสดงข้อความเดียวกันครั้งเดียวต่อหน้า)
-function extraFilesFieldHtml(id, label = "แนบไฟล์เพิ่มเติม (ถ้ามี)", { hint = true } = {}) {
+// accumulate: true (opt-in ค่าเริ่มต้นเหมือนเดิม) = เลือกไฟล์หลายครั้งแล้วต่อท้ายชุดเดิม ไม่ทับ (data-attachment-accumulate ใน modules/attachment-image.js) · ตอนนี้ใบแจ้งซ่อม MT เปิดใช้
+function extraFilesFieldHtml(id, label = "แนบไฟล์เพิ่มเติม (ถ้ามี)", { hint = true, accumulate = false } = {}) {
   // ปุ่มภาษาไทยแบบเดียวกับฟอร์ม แทนช่อง "Choose Files" ของเบราว์เซอร์; แบบไม่มีคำแนะนำอยู่ใต้หัวข้อที่พับได้ ("แนบไฟล์ประกอบ") จึงไม่ซ้ำหัวข้อ
-  return `<div class="field">${hint ? `<span class="field-label">${label}</span>` : ""}<label class="btn secondary file-pick" for="${id}" title="${escapeHtml(ATTACHMENT_HINT)}">${uiIcon("camera")} ถ่ายรูป / เลือกไฟล์</label><input class="file-pick-input" id="${id}" name="extra_files" type="file" multiple accept="image/*,.heic,.heif,.pdf,.txt,.docx,.xlsx">${hint ? `<small>${ATTACHMENT_HINT_SHORT}</small>` : ""}</div>`;
+  return `<div class="field">${hint ? `<span class="field-label">${label}</span>` : ""}<label class="btn secondary file-pick" for="${id}" title="${escapeHtml(ATTACHMENT_HINT)}">${uiIcon("camera")} ถ่ายรูป / เลือกไฟล์</label><input class="file-pick-input" id="${id}" name="extra_files" type="file" multiple${accumulate ? " data-attachment-accumulate" : ""} accept="image/*,.heic,.heif,.pdf,.txt,.docx,.xlsx">${hint ? `<small>${ATTACHMENT_HINT_SHORT}</small>` : ""}</div>`;
 }
 
 // หน้าที่ฟอร์มขั้นของผู้ดูมีช่องไฟล์ของตัวเอง (ฟอร์มจบงานของช่าง ฟอร์มใน "สิ่งที่คุณต้องดำเนินการ" ของ NCR):
