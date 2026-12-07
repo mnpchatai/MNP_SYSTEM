@@ -179,7 +179,7 @@
       if (shown.t90_n < 1) return cureButton(result, "–", { said: shown.no_swell === shown.tests ? "ยางไม่พองตัวทุกครั้ง" : "ไม่มีค่า t90" });
       return `${cureSpan(shown.t90_avg, shown.t90_max)}${shown.t90_n !== shown.tests ? cureCount(shown.t90_n) : ""}`;
     }
-    const rising = shown.not_flat > 0 ? cureButton(result, shown.plateau_n > 0 ? `ยังไม่นิ่ง ${shown.not_flat}` : "ยังไม่นิ่ง", { cls: "lab-mdr-cure-rising", said: `ยังไม่นิ่งภายในเวลาทดสอบ ${shown.not_flat} ครั้ง แตะเพื่อดู` }) : "";
+    const rising = shown.not_flat > 0 ? cureButton(result, shown.not_flat !== shown.tests ? `ยังไม่นิ่ง ${shown.not_flat}` : "ยังไม่นิ่ง", { cls: "lab-mdr-cure-rising", said: `ยังไม่นิ่งภายในเวลาทดสอบ ${shown.not_flat} ครั้ง แตะเพื่อดู` }) : "";
     if (shown.plateau_n < 1) return rising || cureButton(result, "–", { said: shown.no_swell === shown.tests ? "ยางไม่พองตัวทุกครั้ง" : shown.no_curve > 0 ? "ยังไม่มีไฟล์กราฟ" : "ไม่มีค่านาทีที่กราฟนิ่ง" });
     return `${cureSpan(shown.plateau_avg, shown.plateau_max)}${shown.plateau_n + shown.not_flat !== shown.tests ? cureCount(shown.plateau_n) : ""}${rising}`;
   }

@@ -4010,7 +4010,7 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 /* 9 คอลัมน์: ระยะห่างข้างของช่องแคบลง (16 → 12px) ให้ตารางพอดีจอ 1440 */
 @media (min-width: 641px) {
   .lab-mdr-overview th, .lab-mdr-overview td { padding-left: 12px; padding-right: 12px; }
-  .lab-mdr-overview th:first-child, .lab-mdr-overview td:first-child { padding-left: 16px; }
+  .lab-mdr-overview thead th:first-child, .lab-mdr-overview tr[data-formula] > :first-child { padding-left: 16px; }
 }
 .lab-mdr-overview .lab-mdr-cure-col { white-space: nowrap; }
 .lab-mdr-cure-value { font-variant-numeric: tabular-nums; }
