@@ -64,14 +64,17 @@
   /* ---------- รายการสูตร ---------- */
 
   // canUpload: false = บัญชีดูอย่างเดียว ไม่บอกให้กดปุ่มอัปโหลดที่ไม่มี
-  // คอลัมน์ "นอกช่วง (30 วัน)": จำนวนครั้งใน 30 วันล่าสุดที่มีผลทดสอบ ที่ค่าในกราฟแนวโน้ม (MH−ML, ts2, t90) อยู่นอกช่วงปกติ (AVG ± 2SD) ใช้ฟังก์ชันเดียวกับกราฟ
+  // คอลัมน์ "นอกช่วงอ้างอิง (30 วัน)": จำนวนครั้งใน 30 วันล่าสุดที่มีผลทดสอบ ที่ค่าในกราฟแนวโน้ม (MH−ML, ts2, t90) อยู่นอกช่วงอ้างอิง (model.referenceBand) ใช้กติกาเดียวกับกราฟ
   // หน้าเว็บอ่านผลของทุกสูตรครั้งเดียวจาก app_lab_mdr_out_of_range (กติกาเดียวกับ outOfRangeRuns คำนวณในฐานข้อมูล) หลังวาดรายการ แล้วใส่ผลลงช่อง
   // ฐานข้อมูลที่ยังไม่มีฟังก์ชันนั้น: อ่านฟีดทีละสูตรแล้วคำนวณด้วย outOfRangeRuns แบบเดิม
-  // result: undefined = กำลังคำนวณ · { count } · { none } = ยังคำนวณช่วงปกติไม่ได้ · { failed } = อ่านผลของสูตรนี้ไม่สำเร็จ
-  const oorTitle = () => `จำนวนครั้งใน ${TREND_DEFAULT_DAYS} วันล่าสุดที่มีผลทดสอบ ที่ค่าใดค่าหนึ่งของกราฟแนวโน้ม (MH−ML, ts2, t90) ในเงื่อนไขการทดสอบใดก็ตาม อยู่นอกช่วงปกติ AVG ± 2SD ของทุกครั้งในเงื่อนไขเดียวกัน (เหมือนจุดสามเหลี่ยมสีแดงในกราฟ) นับหนึ่งครั้งต่อหนึ่งครั้งทดสอบ`;
-  const OOR_NONE_TITLE = `ยังไม่มีช่วงปกติ: ต้องมีผลอย่างน้อย ${model.MIN_BAND_TESTS} ครั้งในเงื่อนไขเดียวกัน และค่าต้องไม่เท่ากันทุกครั้ง`;
-  // สูตรที่มีผลน้อยกว่าเกณฑ์ของช่วงปกติไม่มีทางมีช่วงได้ ไม่ต้องอ่านผลรายครั้ง
-  const outOfRangeKnown = (item) => (Number(item.tests) < model.MIN_BAND_TESTS ? { none: true } : undefined);
+  // result: undefined = กำลังคำนวณ · { count } · { none } = ยังคำนวณช่วงอ้างอิงไม่ได้ · { failed } = อ่านผลของสูตรนี้ไม่สำเร็จ
+  // คำอธิบายที่เจ้าของงานเลือก (2026-12-07): ช่วงอ้างอิงคิดจากผลทดสอบช่วงอ้างอิง ไม่ใช่สเปก (อยู่ใน title / aria ไม่ใช่ข้อความถาวร)
+  const REF_NOT_SPEC = "คิดจากผลทดสอบช่วงอ้างอิง ไม่ใช่สเปก";
+  const REF_RULE = `ช่วงอ้างอิง = AVG ± 2SD ของผลช่วงอ้างอิง (${REF_NOT_SPEC}) · อัตโนมัติ = วันทดสอบแรก ๆ จนครบ ${model.MIN_REF_DAYS} วันและ ${model.MIN_BAND_TESTS} ผล · ผู้เขียนของ LAB ตั้งช่วงวันที่เองได้`;
+  const oorTitle = () => `จำนวนครั้งใน ${TREND_DEFAULT_DAYS} วันล่าสุดที่มีผลทดสอบ ที่ค่าใดค่าหนึ่งของกราฟแนวโน้ม (MH−ML, ts2, t90) ในเงื่อนไขการทดสอบใดก็ตาม อยู่นอกช่วงอ้างอิงของเงื่อนไขนั้น (เหมือนจุดสามเหลี่ยมสีแดงในกราฟ) นับหนึ่งครั้งต่อหนึ่งครั้งทดสอบ · ${REF_RULE}`;
+  const OOR_NONE_TITLE = `ยังไม่มีช่วงอ้างอิง: ต้องมีผลอย่างน้อย ${model.MIN_BAND_TESTS} ครั้งใน ${model.MIN_REF_DAYS} วันทดสอบของเงื่อนไขเดียวกัน และค่าต้องไม่เท่ากันทุกครั้ง`;
+  // สูตรที่มีผลน้อยกว่าเกณฑ์ของช่วงอ้างอิงไม่มีทางมีช่วงได้ ไม่ต้องอ่านผลรายครั้ง
+  const outOfRangeKnown = (item) => (Number(item.tests) < model.MIN_BAND_TESTS || Number(item.days) < model.MIN_REF_DAYS ? { none: true } : undefined);
   // คำตอบของ app_lab_mdr_out_of_range (20270207010000) [{ formula, count }] → Map สูตร → result ของ outOfRangeCell
   // count = จำนวนเต็ม ≥ 0 → { count } · null → { none } · รูปแบบอื่นหรือสูตรว่าง = ข้าม (หน้าเว็บอ่านสูตรนั้นทีละสูตรแทน) · ไม่ใช่อาร์เรย์ = null
   function outOfRangeFromSummary(rows) {
@@ -108,7 +111,7 @@
   // หัวคอลัมน์ "นอกช่วง" เป็นปุ่มเรียง (กดอีกครั้ง = กลับลำดับเดิม) · sorted = กำลังเรียงตามคอลัมน์นี้ (aria-sort บน th) · การกระทำของปุ่มบอกโปรแกรมอ่านหน้าจอด้วย sr-only
   const sortAction = (sorted) => (sorted ? "กลับลำดับเดิม" : "เรียงจากมากไปน้อย");
   function outOfRangeHead(sorted) {
-    return `<th scope="col" class="num lab-mdr-oor-head"${sorted ? ` aria-sort="descending"` : ""}><button type="button" class="lab-mdr-sort" id="mdr-oor-sort" title="${esc(`${oorTitle()} · กดเพื่อ${sortAction(sorted)}`)}">นอกช่วง (${TREND_DEFAULT_DAYS} วัน)<span class="lab-mdr-sort-mark" aria-hidden="true">${sorted ? "↓" : "↕"}</span><span class="sr-only lab-mdr-sort-sr"> กดเพื่อ${sortAction(sorted)}</span></button></th>`;
+    return `<th scope="col" class="num lab-mdr-oor-head"${sorted ? ` aria-sort="descending"` : ""}><button type="button" class="lab-mdr-sort" id="mdr-oor-sort" title="${esc(`${oorTitle()} · กดเพื่อ${sortAction(sorted)}`)}">นอกช่วงอ้างอิง (${TREND_DEFAULT_DAYS} วัน)<span class="lab-mdr-sort-mark" aria-hidden="true">${sorted ? "↓" : "↕"}</span><span class="sr-only lab-mdr-sort-sr"> กดเพื่อ${sortAction(sorted)}</span></button></th>`;
   }
 
   /* ---------- สัญญาณแนวโน้ม (SPC run rules) ---------- */
@@ -171,7 +174,8 @@
     return `<th scope="col" class="num lab-mdr-trend-col"${sorted ? ` aria-sort="descending"` : ""}><button type="button" class="lab-mdr-sort" id="mdr-trend-sort" title="${esc(`${TREND_TITLE} · กดเพื่อ${sortAction(sorted)}`)}">แนวโน้ม<span class="lab-mdr-sort-mark" aria-hidden="true">${sorted ? "↓" : "↕"}</span><span class="sr-only lab-mdr-sort-sr"> กดเพื่อ${sortAction(sorted)}</span></button></th>`;
   }
 
-  // แถบสัญญาณของหน้าสูตร (เหนือกราฟ) · result = trendResult ของสูตรนี้ · ปกติ / อ่านไม่สำเร็จ = ไม่มีแถบ · ข้อมูลยังไม่พอ = บรรทัดเดียว
+  // แถบสัญญาณของหน้าสูตร (เหนือกราฟ) · result = trendResult ของสูตรนี้ · ปกติ / อ่านไม่สำเร็จ / ข้อมูลยังไม่พอ = ไม่มีแถบ
+  // (ข้อมูลยังไม่พอ บอกที่การ์ดกราฟแนวโน้มแทน ตามค่าและเงื่อนไขที่กราฟแสดง: trendFewText · เจ้าของงานไม่เห็นบรรทัดเดิมที่อยู่เหนือกราฟแรงบิด)
   // แตะสัญญาณ = กราฟแนวโน้มแสดงค่านั้นและเน้นช่วงที่เตือน (focused = id ที่เน้นอยู่) · ผู้เขียนของ LAB (canAck) กด "รับทราบ" แล้วพิมพ์สาเหตุในแถบเอง (ackOpen = id ที่เปิดช่องอยู่ ไม่มี popup)
   // conditions = จำนวนเงื่อนไขการทดสอบของสูตร: มากกว่าหนึ่ง = บอกเงื่อนไขของสัญญาณ (เงื่อนไขเดียวบอกในตารางแล้ว)
   const ACK_MIN = 3;
@@ -179,8 +183,7 @@
   // notice = ข้อความสถานะใต้แถบ (เช่น สัญญาณหายไประหว่างพิมพ์สาเหตุ) แสดงแม้ไม่มีแถบแล้ว
   function trendStrip(result, { canAck = false, conditions = 1, focused = null, ackOpen = null, notice = "" } = {}) {
     const noticeHtml = notice ? `<p class="lab-mdr-alerts-notice" role="status">${esc(notice)}</p>` : "";
-    if (!result || result.failed || result.ok) return noticeHtml;
-    if (result.few) return `<p class="lab-mdr-alerts-few" title="${esc(TREND_TITLE)}">แนวโน้ม: ${esc(trendFewReason(result.days, result.min))}</p>${noticeHtml}`;
+    if (!result || result.failed || result.ok || result.few) return noticeHtml;
     const items = result.alerts.map((alert) => {
       const where = conditions > 1 ? ` · ${model.formatCondition(alert)}` : "";
       const main = `<button type="button" class="lab-mdr-alert-main" data-trend-alert="${esc(alert.id)}" aria-pressed="${focused === alert.id}" title="แตะเพื่อดูช่วงนี้ในกราฟแนวโน้ม (แตะซ้ำ = เลิกเน้น)"><span class="lab-mdr-alert-text">${esc(model.trendAlertText(alert))}</span><span class="lab-mdr-alert-when">${esc(alertWhen(alert) + where)}</span></button>`;
@@ -290,6 +293,7 @@
   }
 
   // zoom = ช่วงที่เลือกของกราฟแนวโน้ม (ดู trendRange) ตารางแสดงเฉพาะวันในช่วงนั้น
+  // data.references = คำตอบของ app_lab_mdr_reference (referenceFromSummary) ไม่มี = ช่วงอ้างอิงอัตโนมัติทุกเงื่อนไข
   // curveZoom = ช่วงวันของกราฟแรงบิด F1 (ดู curveRange) วันในช่วงนั้นมีป้าย "ในกราฟแรงบิด" ในตาราง (หน้าเว็บแก้ป้ายตามวันที่วาดได้จริงหลังอ่านกราฟ)
   // condition = เงื่อนไขของกราฟแนวโน้ม (model.conditionKey) ไม่ระบุ/ไม่พบ = เงื่อนไขที่มีผลมากที่สุด
   function formulaBody(route, data, zoom, curveZoom = curveDefaultZoom(route.part), condition = null) {
@@ -309,7 +313,7 @@
       ${part.hasCurve ? curveCard(days, curveDates, data, route.part) : ""}${trendCard(route, days, trendCondition(data.tests, condition))}
       <section class="card flush lab-results-card" aria-labelledby="mdr-table-title">
         <div class="card-heading"><div class="lab-table-head"><h2 id="mdr-table-title" title="แสดงวันในช่วงเดียวกับกราฟแนวโน้ม (เลือกช่วงที่แถบของกราฟแนวโน้ม)">ผลทดสอบรายครั้ง<span class="sr-only"> ช่วงวันเดียวกับกราฟแนวโน้ม</span></h2></div></div>
-        <div class="lab-table-scroll lab-mdr-scroll" id="mdr-table-scroll" tabindex="0" role="region" aria-labelledby="mdr-table-title">${resultsTable(route.part, shownDays, curveDates, days)}</div>
+        <div class="lab-table-scroll lab-mdr-scroll" id="mdr-table-scroll" tabindex="0" role="region" aria-labelledby="mdr-table-title">${resultsTable(route.part, shownDays, curveDates, days, data.references?.active ?? [])}</div>
       </section>`;
   }
 
@@ -475,6 +479,9 @@
   // กราฟแนวโน้มรายวัน (ทีละค่า สลับด้วยปุ่ม) + แถบช่วงวัน (lab-range.js) วาดและผูกที่ lab-mdr-page.js ด้วย trendSvg
   // การ์ดนี้เป็นมุมมองข้ามวันของทั้งสองชุด แถบของการ์ดนี้แยกจากแถบของกราฟแรงบิด (คนละการ์ด คนละช่วง)
   // condition = เงื่อนไขที่กราฟแสดง (trendCondition) · สูตรที่มีหลายเงื่อนไขมีช่องเลือกเงื่อนไข (<select> ของเบราว์เซอร์) เงื่อนไขเดียวไม่มีช่อง (บอกในตารางแล้ว)
+  // ป้ายของจุดที่ชี้/แตะ (#mdr-trend-tip) และแถบเหนือกราฟของโทรศัพท์ (#mdr-trend-strip) ใช้กลไกเดียวกับกราฟแรงบิด (lab-mdr-page.js bindTrend)
+  // #mdr-refset = ปุ่ม "ตั้งช่วงอ้างอิง" + popup (data-popup ในกรอบเดียวกับปุ่ม ปิดด้วย closePopup ของ app.js) หน้าเว็บแสดงเฉพาะผู้เขียนของ LAB เมื่อฐานข้อมูลมี app_lab_mdr_reference
+  // #mdr-trend-few = ยังเตือนแนวโน้มไม่ได้ของค่าและเงื่อนไขที่กราฟแสดง (trendFewText) หน้าเว็บเติมหลังอ่าน app_lab_mdr_trend
   function trendCard(route, days, condition = null) {
     const modes = chartModes(days);
     const conditions = model.conditionsOf(days.flatMap((day) => day.tests));
@@ -494,11 +501,20 @@
           ${picker}
           ${bar}
         </div>
-        <div class="lab-plot lab-mdr-trend-plot" id="mdr-trend" role="img" aria-label="กราฟแนวโน้มรายวันของสูตร ${esc(route.formula)}"></div>
-        <div class="lab-mdr-trend-foot">
-          <p class="lab-mdr-trend-key"><span class="lab-mdr-k lab-mdr-k-dot"></span>แต่ละครั้ง<span class="lab-mdr-k lab-mdr-k-avg"></span>AVG รายวัน<span class="lab-mdr-key-band" id="mdr-band-key" hidden><span class="lab-mdr-k lab-mdr-k-band"></span><span title="AVG ± 2SD ของทุกครั้งในเงื่อนไขนี้ ไม่เปลี่ยนตามช่วงวันที่เลือก">ช่วงปกติ</span><span class="lab-mdr-k lab-mdr-k-out"></span>นอกช่วง</span></p>
-          <p class="lab-mdr-trend-note" id="mdr-trend-note" aria-live="polite"></p>
+        <div class="lab-mdr-strip" id="mdr-trend-strip"></div>
+        <div class="lab-plot-wrap">
+          <div class="lab-plot lab-mdr-trend-plot" id="mdr-trend" tabindex="0" role="img" aria-label="กราฟแนวโน้มรายวันของสูตร ${esc(route.formula)}"></div>
+          <div class="lab-tip lab-mdr-tip" id="mdr-trend-tip" hidden></div>
         </div>
+        <div class="lab-mdr-trend-foot">
+          <p class="lab-mdr-trend-key"><span class="lab-mdr-k lab-mdr-k-dot"></span>แต่ละครั้ง<span class="lab-mdr-k lab-mdr-k-avg"></span>AVG รายวัน<span class="lab-mdr-key-band" id="mdr-centre-key" hidden><span class="lab-mdr-k lab-mdr-k-centre"></span><span title="${esc(`AVG ของผลช่วงอ้างอิง (${REF_NOT_SPEC})`)}">ค่าอ้างอิง (Reference)</span></span><span class="lab-mdr-key-band" id="mdr-band-key" hidden><span class="lab-mdr-k lab-mdr-k-band"></span><span title="${esc(`${REF_RULE} · ไม่เปลี่ยนตามช่วงวันที่เลือก`)}">ช่วงอ้างอิง (Reference range)</span><span class="lab-mdr-k lab-mdr-k-out"></span>นอกช่วง</span></p>
+          <p class="lab-mdr-trend-note" id="mdr-trend-note" aria-live="polite"></p>
+          <div class="lab-mdr-refset" id="mdr-refset" hidden>
+            <button type="button" class="btn secondary small lab-mdr-refset-btn" id="mdr-refset-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="mdr-refset-pop" title="${esc(`เลือกช่วงวันที่ของผลที่ใช้เป็นช่วงอ้างอิงของเงื่อนไขที่กราฟแสดง (${REF_NOT_SPEC})`)}">ตั้งช่วงอ้างอิง</button>
+            <div class="lab-mdr-refpop" id="mdr-refset-pop" role="dialog" aria-labelledby="mdr-refpop-title" data-popup hidden></div>
+          </div>
+        </div>
+        <p class="lab-mdr-trend-few" id="mdr-trend-few" title="${esc(TREND_TITLE)}" hidden></p>
         <p class="sr-only" id="mdr-range-announce" aria-live="polite"></p>
       </section>`;
   }
@@ -507,10 +523,11 @@
   // curveDates = วันที่อยู่ในกราฟแรงบิดตอนนี้ (รายการ หรือวันเดียว) วันนั้นมีป้าย "ในกราฟแรงบิด" วันอื่นมีปุ่ม "ดูกราฟ"
   // เงื่อนไข (เวลาทดสอบ · อุณหภูมิ) บอกครั้งเดียวในที่ที่กว้างที่สุดที่ยังเหมือนกัน: ทั้งตาราง > ทั้งวัน (หัววัน) > กลุ่มในวัน (หัวกลุ่ม)
   // AVG/SD ต่อกลุ่มเงื่อนไขในวัน: วันที่มีสองเงื่อนไขมี AVG/SD สองชุด แต่ละชุดอยู่ใต้หัวกลุ่มของตัวเอง
-  // allDays = ทุกวันของสูตร (ไม่ระบุ = days) ใช้คำนวณช่วงปกติแบบเดียวกับกราฟแนวโน้ม: ค่า (MH−ML, ts2, t90) ที่อยู่นอกช่วงของเงื่อนไขนั้นมีสีแดง + ▲/▼ + ข้อความสำหรับโปรแกรมอ่านหน้าจอ
-  function resultsTable(partKey, days, curveDates, allDays = days) {
+  // allDays = ทุกวันของสูตร (ไม่ระบุ = days) ใช้คำนวณช่วงอ้างอิงแบบเดียวกับกราฟแนวโน้ม: ค่า (MH−ML, ts2, t90) ที่อยู่นอกช่วงของเงื่อนไขนั้นมีสีแดง + ▲/▼ + ข้อความสำหรับโปรแกรมอ่านหน้าจอ
+  // references = ช่วงอ้างอิงที่ตั้งไว้ (active ของ app_lab_mdr_reference) ไม่มี = อัตโนมัติ
+  function resultsTable(partKey, days, curveDates, allDays = days, references = []) {
     const charted = new Set(Array.isArray(curveDates) ? curveDates : curveDates ? [curveDates] : []);
-    const { keys: bandKeys, bandFor } = bandLookup(allDays);
+    const { keys: bandKeys, bandFor } = bandLookup(allDays, references);
     const part = model.findPart(partKey);
     // ครั้งที่ยางไม่พองตัว: คอลัมน์ t90 คงไว้แม้ทุกครั้งไม่นับ (เห็น "–" พร้อมเหตุผล ไม่ใช่คอลัมน์หายไปเฉย ๆ)
     const noSwell = days.some((day) => day.tests.some((test) => test.no_swell));
@@ -536,8 +553,8 @@
       const band = value !== null && bandKeys.includes(metric.key) ? bandFor(metric.key, test) : null;
       if (band?.isOut(value)) {
         const below = value < band.low;
-        const note = `${below ? "ต่ำกว่า" : "สูงกว่า"}ช่วงปกติ (${model.formatMetric(metric, band.low, partKey)}–${model.formatMetric(metric, band.high, partKey)} = AVG ± 2SD ของทุกครั้งในเงื่อนไขเดียวกัน)`;
-        return `<td class="num lab-mdr-out" title="${esc(note)}"><span class="lab-mdr-out-mark" aria-hidden="true">${below ? "▼" : "▲"}</span>${esc(text)}<span class="sr-only"> ${below ? "ต่ำกว่า" : "สูงกว่า"}ช่วงปกติ</span></td>`;
+        const note = `${below ? "ต่ำกว่า" : "สูงกว่า"}ช่วงอ้างอิง (${model.formatMetric(metric, band.low, partKey)}–${model.formatMetric(metric, band.high, partKey)} ${REF_NOT_SPEC})`;
+        return `<td class="num lab-mdr-out" title="${esc(note)}"><span class="lab-mdr-out-mark" aria-hidden="true">${below ? "▼" : "▲"}</span>${esc(text)}<span class="sr-only"> ${below ? "ต่ำกว่า" : "สูงกว่า"}ช่วงอ้างอิง</span></td>`;
       }
       return `<td class="num">${esc(text)}</td>`;
     };
@@ -563,7 +580,7 @@
       return `<tbody>${dayHead}${blocks}</tbody>`;
     }).join("");
     const all = oneCondition ? `<p class="lab-mdr-cond-all">ทุกครั้งทดสอบ ${esc(model.formatCondition(conditions[0]))}</p>` : "";
-    const swellNote = noSwell ? `<p class="lab-mdr-cond-all lab-mdr-swell-note">t90 “–” = ${esc(NO_SWELL_NOTE)} (ไม่นับใน AVG/SD กราฟ และช่วงปกติ)</p>` : "";
+    const swellNote = noSwell ? `<p class="lab-mdr-cond-all lab-mdr-swell-note">t90 “–” = ${esc(NO_SWELL_NOTE)} (ไม่นับใน AVG/SD กราฟ และช่วงอ้างอิง)</p>` : "";
     return `${all}${swellNote}<table class="lab-table lab-mdr-table"><caption class="sr-only">ผล${esc(part.label)}รายครั้ง แบ่งตามวันและเงื่อนไขการทดสอบ พร้อมค่าเฉลี่ย (AVG) และส่วนเบี่ยงเบนมาตรฐาน (SD) ของแต่ละกลุ่ม</caption><thead>${head}</thead>${body}</table>`;
   }
   // คอลัมน์แรกของตาราง = ป้ายล็อตของครั้งนั้น (บรรทัดบน ล็อต · บรรทัดล่าง ชิ้นที่ หรือ ID ของเครื่อง) · ยังไม่มีล็อต = "ID …" กับป้ายเล็กใต้ (เฉพาะตาราง ครั้งละหนึ่งแถว)
@@ -685,8 +702,8 @@
     const present = TREND_MODES.filter((mode) => model.hasMetric(days, mode.key));
     return present.length ? present : TREND_MODES.slice(0, 1);
   };
-  // ปุ่มของกราฟ = TREND_MODES แล้วต่อด้วย ML และ MH (ค่าที่สัญญาณแนวโน้มตรวจ) · ML/MH ไม่มีช่วงปกติและไม่นับในคอลัมน์ "นอกช่วง" หรือ ▲▼ ของตาราง
-  // (trendModes ข้างบนยังเป็นชุดของช่วงปกติ: bandLookup / outOfRangeRuns / app_lab_mdr_out_of_range ใช้ชุดเดียวกัน)
+  // ปุ่มของกราฟ = TREND_MODES แล้วต่อด้วย ML และ MH (ค่าที่สัญญาณแนวโน้มตรวจ) · ML/MH มีแค่เส้นค่าอ้างอิง ไม่มีช่วงอ้างอิงและไม่นับในคอลัมน์ "นอกช่วงอ้างอิง" หรือ ▲▼ ของตาราง
+  // (trendModes ข้างบนยังเป็นชุดของช่วงอ้างอิง: bandLookup / outOfRangeRuns / app_lab_mdr_out_of_range ใช้ชุดเดียวกัน)
   const EXTRA_CHART_MODES = Object.freeze([
     Object.freeze({ key: "ml", label: "ML" }),
     Object.freeze({ key: "mh", label: "MH" }),
@@ -703,24 +720,25 @@
   const oldestFirst = (days) => [...days].reverse();
   // เลือกเดือน = เฉพาะวันของเดือนนั้นจริง แม้น้อยกว่า 3 วัน (exactMonths) · 3 วันจำกัดแค่การซูมเข้าด้วยปุ่ม +
   const trendRange = (zoom, days) => resolveRange(zoom, days, { latest: TREND_DEFAULT_DAYS, min: TREND_MIN_DAYS });
-  // ครั้งทดสอบในช่วงเริ่มต้นของกราฟแนวโน้ม (ล่าสุด 30 วัน) ที่ค่าใดค่าหนึ่งที่กราฟมีปุ่มให้ดู (trendModes: F1 MH−ML ts2 t90 · F2 ตามที่สูตรนั้นมีค่า) อยู่นอกช่วงปกติ
-  // ช่วงปกติเป็นของแต่ละค่า × เงื่อนไข (conditionKey) คำนวณจากทุกครั้งของสูตร ไม่ขึ้นกับช่วงวัน เหมือน trendSvg ทุกประการ (model.normalBand)
-  // days = model.groupByDate (ล่าสุดก่อน) · คืน { count, runs } หรือ null เมื่อไม่มีครั้งไหนในช่วงที่มีช่วงปกติให้เทียบ (ผลน้อยกว่า MIN_BAND_TESTS ในเงื่อนไขนั้น หรือค่าเท่ากันหมด)
-  // ช่วงปกติของแต่ละค่าในกราฟแนวโน้ม × เงื่อนไข จากทุกครั้งของสูตร (days = model.groupByDate ของทุกครั้ง ไม่ใช่เฉพาะช่วงที่แสดง)
-  // คืน { keys, bandFor(key, test) } · ใช้ร่วมกันโดยคอลัมน์ "นอกช่วง" ของรายการสูตร และเครื่องหมายนอกช่วงในตารางผลรายครั้ง
-  function bandLookup(days) {
+  // ครั้งทดสอบในช่วงเริ่มต้นของกราฟแนวโน้ม (ล่าสุด 30 วัน) ที่ค่าใดค่าหนึ่งที่กราฟมีปุ่มให้ดู (trendModes: F1 MH−ML ts2 t90 · F2 ตามที่สูตรนั้นมีค่า) อยู่นอกช่วงอ้างอิง
+  // ช่วงอ้างอิงเป็นของแต่ละค่า × เงื่อนไข (conditionKey) จากผลช่วงอ้างอิงของสูตร ไม่ขึ้นกับช่วงวันที่เลือก เหมือน trendSvg ทุกประการ (model.referenceBand)
+  // days = model.groupByDate (ล่าสุดก่อน) · references = ช่วงที่ตั้งไว้ (active ของ app_lab_mdr_reference) · คืน { count, runs } หรือ null เมื่อไม่มีครั้งไหนในช่วงที่มีช่วงอ้างอิงให้เทียบ
+  // ช่วงอ้างอิงของแต่ละค่าในกราฟแนวโน้ม × เงื่อนไข จากทุกครั้งของสูตร (days = model.groupByDate ของทุกครั้ง ไม่ใช่เฉพาะช่วงที่แสดง)
+  // คืน { keys, bandFor(key, test) } · ใช้ร่วมกันโดยคอลัมน์ "นอกช่วงอ้างอิง" ของรายการสูตร และเครื่องหมายนอกช่วงในตารางผลรายครั้ง
+  function bandLookup(days, references = []) {
     const keys = trendModes(days).map((mode) => mode.key);
     const all = days.flatMap((day) => day.tests);
     const bands = new Map();
     const bandFor = (key, test) => {
-      const id = `${key}|${model.conditionKey(test)}`;
-      if (!bands.has(id)) bands.set(id, model.normalBand(all.filter((item) => model.conditionKey(item) === model.conditionKey(test)).map((item) => model.metricValue(item, key)).filter((value) => value !== null)));
+      const condition = model.conditionKey(test);
+      const id = `${key}|${condition}`;
+      if (!bands.has(id)) bands.set(id, model.referenceOf(all, key, condition, references));
       return bands.get(id);
     };
     return { keys, bandFor };
   }
-  function outOfRangeRuns(days) {
-    const { keys, bandFor } = bandLookup(days);
+  function outOfRangeRuns(days, references = []) {
+    const { keys, bandFor } = bandLookup(days, references);
     const range = trendRange({ kind: "latest" }, days);
     const shown = oldestFirst(days).slice(range.start, range.end).flatMap((day) => day.tests);
     let compared = false;
@@ -753,12 +771,31 @@
 
   // days = model.groupByDate (ล่าสุดก่อน) → กราฟเรียงเก่าไปใหม่ซ้ายไปขวา หนึ่งจุดต่อครั้ง เส้น AVG ต่อวัน · range = ช่วงวันที่วาด (ไม่ระบุ = ทุกวัน)
   // condition = model.conditionKey ของครั้งที่นำมาวาด (ไม่ระบุ = ทุกครั้ง) · ผลต่างเวลาทดสอบ/อุณหภูมิไม่เฉลี่ยรวมกัน
-  // แถบ = AVG ± 2SD ของทุกครั้งของสูตรในเงื่อนไขนั้น ไม่ขึ้นกับช่วงที่วาด (สถิติจากประวัติ ไม่ใช่สเปก) ต้องมีอย่างน้อย model.MIN_BAND_TESTS ครั้ง
-  // จุดนอกแถบเป็นสามเหลี่ยมสีแดง · คืน { svg, note, height, hasBand }
+  // ช่วงอ้างอิง (model.referenceBand) ของค่านี้ในเงื่อนไขนั้น ไม่ขึ้นกับช่วงที่วาด (สถิติจากผลช่วงอ้างอิง ไม่ใช่สเปก): แถบ (MH−ML ts2 t90) และเส้นค่าอ้างอิงเสมอเมื่อมีช่วงอ้างอิง
+  //   ML/MH มีแค่เส้นค่าอ้างอิง (ไม่มีแถบ ไม่มีจุดนอกช่วง) · วันทดสอบของช่วงอ้างอิงมีแถบบาง ๆ ใต้แกนวัน · จุดนอกแถบเป็นสามเหลี่ยมสีแดง
+  // ป้ายบนกราฟ: AVG รายวันล่าสุดที่อยู่ข้างเดียวของค่าอ้างอิงติดกันตั้งแต่ 3 วันทดสอบ = วงเล็บเหนือ/ใต้วันเหล่านั้น (บอกอย่างเดียว ไม่แจ้งเตือน ไม่มีแถวสัญญาณ)
+  //   · จุดนอกช่วงที่ไกลจากแถบที่สุดไม่เกิน 3 จุด = "ค่า · ล็อต" (ป้ายที่จะทับป้ายอื่นถูกข้าม)
+  // แกนวัน: วันทดสอบติดกันในกราฟที่ห่างกันเกิน 7 วันปฏิทิน = รอยตัดบนแกน + "เว้น N วัน" และเส้น AVG ข้ามรอยตัดเป็นเส้นประ
+  // แกนค่า: แกนหลัก = ขอบแถบ ค่าอ้างอิง AVG รายวัน (และเส้นของสัญญาณที่แตะ) · ผลเดี่ยวที่ออกนอกแกนหลักเกินครึ่งหนึ่งของความกว้างแกนหลัก
+  //   (และเกินการกระจายปกติในวัน) = ลูกศรที่ขอบกราฟพร้อมค่าจริง
+  //   แกนจึงครอบแกนหลักและผลที่ไม่ถูกตัด · ไม่มีแถบและมีวันเดียว = ไม่ตัด
+  // คืน { svg, note, height, hasBand, hasCentre, highlighted, geometry } · geometry = { width, height, points } ให้ป้ายตอนชี้/แตะ (lab-mdr-page.js bindTrend)
+  //   points[i] = { x, y, day, kind: "test" | "avg", date, value, test?, n?, sd?, out (−1 ต่ำกว่า · 0 · 1 สูงกว่าช่วงอ้างอิง), clipped ("top" | "bottom" | null) } = data-pt="i" ใน SVG
+  //   ไม่มี <title> ที่จุด: ค่าของจุดขึ้นในป้ายของหน้าเว็บทันทีที่ชี้/แตะ
   // phone = { height } จาก phoneChartHeight: กราฟสูงตามจอ และแกนตั้งแคบเท่าที่ป้ายต้องใช้ (ป้ายแกน ≥ 11px)
-  // highlight = สัญญาณแนวโน้มที่แตะในแถบ (trendStrip) ของค่านี้: พื้นช่วงวันที่เตือน วงรอบ AVG รายวันในช่วงนั้น เส้นค่าอ้างอิง (และเส้นขอบ AVG ± 2SD ของกติกา edge)
-  //   ค่าอ้างอิงมาจากฐานข้อมูล (AVG/SD ของค่าเฉลี่ยรายวันก่อนช่วงที่เตือน) ไม่คำนวณใหม่จากช่วงที่วาด · ML/MH ไม่มีช่วงปกติ (hasNormalBand)
-  function trendSvg(days, metricKey, width, partKey, range = null, condition = null, phone = null, highlight = null) {
+  // highlight = สัญญาณแนวโน้มที่แตะในแถบ (trendStrip) ของค่านี้: พื้นช่วงวันที่เตือน วงรอบ AVG รายวันในช่วงนั้น เส้นค่าอ้างอิงของสัญญาณ (และเส้นขอบ AVG ± 2SD ของกติกา edge)
+  //   ค่าอ้างอิงของสัญญาณมาจากฐานข้อมูล (AVG/SD ของค่าเฉลี่ยรายวันก่อนช่วงที่เตือน) ซึ่งเป็นกติกาของสัญญาณแนวโน้ม ไม่ใช่ช่วงอ้างอิงของกราฟ
+  // options.references = ช่วงที่ตั้งไว้ (active ของ app_lab_mdr_reference) · options.referenceFailed = อ่านช่วงที่ตั้งไว้ไม่สำเร็จ (ใช้อัตโนมัติและบอกในข้อความใต้กราฟ)
+  const GAP_DAYS = 7;
+  const GAP_SLOTS = 0.8; // ความกว้างของรอยตัด (เท่าของช่องหนึ่งวัน)
+  const RUN_MIN = 3;
+  const OUT_LABELS = 3;
+  const dayNumber = (iso) => Math.round(Date.parse(`${iso}T00:00:00Z`) / 86400000);
+  // ความกว้างโดยประมาณของข้อความ 12px (ไม่วัดจาก DOM เพราะ SVG เป็นข้อความ): สระบน/ล่างและวรรณยุกต์ไทยไม่กินที่ ประมาณเผื่อไว้ ป้ายจึงไม่ทับกันจริง
+  const textWidth = (text) => [...String(text)].filter((ch) => !/[ัิ-ฺ็-๎]/.test(ch)).length * 7.2;
+  const overlaps = (a, b) => a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
+  const fix = (value) => value.toFixed(1);
+  function trendSvg(days, metricKey, width, partKey, range = null, condition = null, phone = null, highlight = null, { references = [], referenceFailed = false } = {}) {
     const metric = model.METRICS.find((item) => item.key === metricKey);
     const kept = (test) => !condition || model.conditionKey(test) === condition;
     const withValues = (list) => list.map((day) => ({ date: day.date, points: day.tests.filter(kept).map((test) => ({ test, value: model.metricValue(test, metricKey) })).filter((point) => point.value !== null) }))
@@ -768,18 +805,26 @@
     const series = range ? withValues(ordered.slice(range.start, range.end)) : all;
     // เตี้ยกว่ากราฟแรงบิด: ตารางผลรายครั้งใต้กราฟนี้ต้องเลื่อนถึงได้ไม่ไกล
     const height = phone ? Math.round(phone.height) : Math.round(Math.min(280, Math.max(180, width * 0.28)));
-    // note = ข้อความใต้กราฟ (ช่วงปกติ หรือเหตุที่ไม่มี) อยู่นอก role="img" ของกราฟ โปรแกรมอ่านหน้าจอจึงอ่านได้
-    if (!all.length) return { svg: "", note: `ไม่มีค่า ${metric.label} ในผล${condition ? "ของเงื่อนไขนี้" : "ของสูตรนี้"}`, height, hasBand: false, highlighted: false };
-    if (!series.length) return { svg: "", note: `ไม่มีค่า ${metric.label} ในช่วงวันที่เลือก`, height, hasBand: false, highlighted: false };
-    const bandValues = all.flatMap((day) => day.points.map((point) => point.value));
-    const values = series.flatMap((day) => day.points.map((point) => point.value));
-    // ช่วงปกติต้องมีผลพอ (3 ครั้งของวันเดียวให้ช่วงแคบจนดูเหมือนสเปก) และค่าต่างกัน — กติกาเดียวกับคอลัมน์ "นอกช่วง" ของรายการสูตร (model.normalBand)
-    const { enough, hasBand, low, high, isOut } = hasNormalBand(metricKey) ? model.normalBand(bandValues)
-      : { enough: false, hasBand: false, low: Infinity, high: -Infinity, isOut: () => false };
-    const pad = phone ? { left: 50, right: 10, top: 16, bottom: 34 } : { left: 62, right: 16, top: 16, bottom: 34 };
+    // note = ข้อความใต้กราฟ (ช่วงอ้างอิง หรือเหตุที่ไม่มี) อยู่นอก role="img" ของกราฟ โปรแกรมอ่านหน้าจอจึงอ่านได้
+    const empty = { svg: "", height, hasBand: false, hasCentre: false, highlighted: false, geometry: null };
+    if (!all.length) return { ...empty, note: `ไม่มีค่า ${metric.label} ในผล${condition ? "ของเงื่อนไขนี้" : "ของสูตรนี้"}` };
+    if (!series.length) return { ...empty, note: `ไม่มีค่า ${metric.label} ในช่วงวันที่เลือก` };
+    const setting = condition ? model.referenceFor(references, condition) : null;
+    const ref = model.referenceBand(all.flatMap((day) => day.points.map((point) => ({ date: day.date, value: point.value }))), setting);
+    const banded = hasNormalBand(metricKey);
+    const hasBand = banded && ref.hasBand;
+    const hasCentre = ref.enough && Number.isFinite(ref.centre);
+    const outOf = (value) => (hasBand && ref.isOut(value) ? (value < ref.low ? -1 : 1) : 0);
+    const dayAvg = (day) => model.mean(day.points.map((point) => point.value));
+    // รอยตัดของแกนวัน: gaps[i] = จำนวนวันปฏิทินจากวันก่อนหน้าในกราฟ
+    const gaps = series.map((day, index) => (index > 0 ? dayNumber(day.date) - dayNumber(series[index - 1].date) : 0));
+    const isBreak = (index) => gaps[index] > GAP_DAYS;
+    const breaks = series.map((_, index) => index).filter(isBreak);
+    const pad = phone ? { left: 50, right: 10, top: 16, bottom: breaks.length ? 48 : 34 } : { left: 62, right: 16, top: 16, bottom: breaks.length ? 48 : 34 };
     const gutter = phone ? 6 : 8;
     const plotW = Math.max(120, width - pad.left - pad.right);
     const plotH = height - pad.top - pad.bottom;
+    const base = pad.top + plotH;
     // สัญญาณของค่านี้: เส้นค่าอ้างอิง (และขอบของ edge) ต้องอยู่ในแกนด้วย
     const signal = highlight && highlight.metric === metricKey && (!condition || model.conditionKey(highlight) === condition) ? highlight : null;
     const refLines = [];
@@ -787,69 +832,375 @@
       refLines.push({ value: signal.ref_mean, kind: "ref" });
       if (signal.rule === "edge" && Number.isFinite(signal.ref_sd)) refLines.push({ value: signal.ref_mean + (signal.direction === "up" ? 2 : -2) * signal.ref_sd, kind: "limit" });
     }
-    const min = Math.min(low, ...values, ...refLines.map((line) => line.value));
-    const max = Math.max(high, ...values, ...refLines.map((line) => line.value));
+    // แกนหลัก แล้วผลที่ไม่ไกลเกินครึ่งความกว้างของแกนหลัก
+    const averages = series.map(dayAvg);
+    const core = [...averages, ...refLines.map((line) => line.value)];
+    if (hasBand) core.push(ref.low, ref.high);
+    if (hasCentre) core.push(ref.centre);
+    const coreMin = Math.min(...core);
+    const coreMax = Math.max(...core);
+    const span = coreMax - coreMin;
+    // ระยะที่ยังไม่ถือว่าไกล = ครึ่งหนึ่งของแกนหลัก แต่ไม่น้อยกว่าการกระจายปกติของผลในวันเดียวกัน (3 × 1.4826 × มัธยฐานของ |ผล − AVG ของวัน|)
+    //   ไม่เช่นนั้นสองวันที่ AVG ใกล้กันมาก (ยังไม่มีแถบ) จะตัดผลปกติของวันนั้นเป็นลูกศร · มัธยฐานไม่ถูกผลที่ไกลจริงดึง
+    const deviations = series.flatMap((day, index) => day.points.map((point) => Math.abs(point.value - averages[index]))).sort((a, b) => a - b);
+    const middle = deviations.length ? (deviations[Math.floor((deviations.length - 1) / 2)] + deviations[Math.ceil((deviations.length - 1) / 2)]) / 2 : 0;
+    const margin = Math.max(span / 2, 3 * 1.4826 * middle);
+    const clipping = (hasBand || series.length >= 2) && span > 0;
+    const far = (value) => clipping && (value > coreMax + margin || value < coreMin - margin);
+    const near = series.flatMap((day) => day.points.map((point) => point.value)).filter((value) => !far(value));
+    const min = Math.min(coreMin, ...near);
+    const max = Math.max(coreMax, ...near);
     // เวลา: ขั้นแกนเป็นวินาทีที่อ่านง่าย (15 วิ, 30 วิ, 1 นาที, …) แทนตัวเลขกลม ๆ ของฐานสิบ
     const step = metric.kind === "time"
       ? [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800].find((candidate) => (max - min) / candidate <= 6) ?? 3600
       : niceStep(max - min || 1, 5);
     const yMin = Math.max(0, Math.floor(min / step) * step);
     const yMax = Math.ceil(max / step) * step;
-    const slot = plotW / series.length;
-    const x = (index) => pad.left + slot * (index + 0.5);
+    const clipOf = (value) => (value > yMax ? "top" : value < yMin ? "bottom" : null);
+    // ตำแหน่งวัน: ช่องเท่ากันต่อวันทดสอบ รอยตัดกว้าง GAP_SLOTS ช่อง
+    const shifts = [];
+    let shift = 0;
+    series.forEach((_, index) => { if (isBreak(index)) shift += GAP_SLOTS; shifts.push(shift); });
+    const slot = plotW / (series.length + shift);
+    const x = (index) => pad.left + slot * (index + 0.5 + shifts[index]);
     const y = (value) => pad.top + plotH - ((value - yMin) / (yMax - yMin || 1)) * plotH;
     const label = (value) => model.formatMetric(metric, value, partKey);
     const parts = [];
     for (let value = yMin; value <= yMax + step / 1000; value += step) {
-      parts.push(`<line class="lab-grid" x1="${pad.left}" x2="${pad.left + plotW}" y1="${y(value).toFixed(1)}" y2="${y(value).toFixed(1)}"/><text class="lab-tick" x="${pad.left - gutter}" y="${(y(value) + 4).toFixed(1)}" text-anchor="end">${esc(label(value))}</text>`);
+      parts.push(`<line class="lab-grid" x1="${pad.left}" x2="${pad.left + plotW}" y1="${fix(y(value))}" y2="${fix(y(value))}"/><text class="lab-tick" x="${pad.left - gutter}" y="${fix(y(value) + 4)}" text-anchor="end">${esc(label(value))}</text>`);
     }
-    if (hasBand) parts.push(`<rect class="lab-mdr-band" x="${pad.left}" width="${plotW}" y="${y(high).toFixed(1)}" height="${Math.max(0, y(low) - y(high)).toFixed(1)}"/>`);
-    // ช่วงวันที่เตือน (เฉพาะวันที่อยู่ในช่วงที่วาด) และเส้นค่าอ้างอิง
+    if (hasBand) parts.push(`<rect class="lab-mdr-band" x="${pad.left}" width="${plotW}" y="${fix(y(ref.high))}" height="${fix(Math.max(0, y(ref.low) - y(ref.high)))}"/>`);
+    // ช่วงวันที่เตือน (เฉพาะวันที่อยู่ในช่วงที่วาด) และเส้นค่าอ้างอิงของสัญญาณ
     const inRun = (day) => Boolean(signal) && day.date >= signal.first_date && day.date <= signal.last_date;
     const runIndexes = series.map((day, index) => (inRun(day) ? index : -1)).filter((index) => index >= 0);
     if (runIndexes.length) {
       const left = x(runIndexes[0]) - slot / 2;
       const right = x(runIndexes.at(-1)) + slot / 2;
-      parts.push(`<rect class="lab-mdr-run" x="${left.toFixed(1)}" width="${(right - left).toFixed(1)}" y="${pad.top}" height="${plotH}"><title>${esc(`${model.trendAlertText(signal)} · ${alertWhen(signal)}`)}</title></rect>`);
+      parts.push(`<rect class="lab-mdr-run" x="${fix(left)}" width="${fix(right - left)}" y="${pad.top}" height="${plotH}"><title>${esc(`${model.trendAlertText(signal)} · ${alertWhen(signal)}`)}</title></rect>`);
     }
     for (const line of refLines) {
       if (line.value < yMin || line.value > yMax) continue;
       const title = line.kind === "ref"
         ? `ค่าอ้างอิง ${metric.label} ${label(line.value)} (AVG รายวันของ ${signal.ref_days ?? "–"} วันทดสอบก่อนช่วงที่เตือน)`
         : `ขอบ${signal.direction === "up" ? "บน" : "ล่าง"} ${metric.label} ${label(line.value)} (AVG ${signal.direction === "up" ? "+" : "−"} 2SD ของวันทดสอบก่อนช่วงที่เตือน)`;
-      parts.push(`<line class="lab-mdr-${line.kind}" x1="${pad.left}" x2="${pad.left + plotW}" y1="${y(line.value).toFixed(1)}" y2="${y(line.value).toFixed(1)}"><title>${esc(title)}</title></line>`);
+      parts.push(`<line class="lab-mdr-${line.kind}" x1="${pad.left}" x2="${pad.left + plotW}" y1="${fix(y(line.value))}" y2="${fix(y(line.value))}"><title>${esc(title)}</title></line>`);
     }
+    // เส้นค่าอ้างอิง (Reference) ของช่วงอ้างอิง: เห็นเสมอเมื่อมีช่วงอ้างอิง
+    if (hasCentre) parts.push(`<line class="lab-mdr-centre" x1="${pad.left}" x2="${pad.left + plotW}" y1="${fix(y(ref.centre))}" y2="${fix(y(ref.centre))}"/>`);
+    // แกนวัน: เส้นแกนขาดที่รอยตัด + เครื่องหมาย // + เส้นจางตลอดความสูง · "เว้น N วัน" แถวที่สองใต้ป้ายวันที่ (ป้ายที่ชิดกันเกินไปถูกข้าม)
+    const cuts = breaks.map((index) => ({ at: (x(index - 1) + x(index)) / 2, skipped: gaps[index] - 1 }));
+    let axisFrom = pad.left;
+    for (const cut of cuts) {
+      parts.push(`<line class="lab-axis" x1="${fix(axisFrom)}" x2="${fix(cut.at - 7)}" y1="${base}" y2="${base}"/>`);
+      axisFrom = cut.at + 7;
+    }
+    parts.push(`<line class="lab-axis" x1="${fix(axisFrom)}" x2="${pad.left + plotW}" y1="${base}" y2="${base}"/>`);
+    let gapRight = -Infinity;
+    for (const cut of cuts) {
+      parts.push(`<line class="lab-mdr-gap" x1="${fix(cut.at)}" x2="${fix(cut.at)}" y1="${pad.top}" y2="${base}"/><path class="lab-mdr-break" d="M${fix(cut.at - 7)} ${base + 5}l4 -10M${fix(cut.at + 1)} ${base + 5}l4 -10"/>`);
+      const text = `เว้น ${cut.skipped} วัน`;
+      const half = textWidth(text) / 2;
+      const at = Math.min(Math.max(cut.at, pad.left + half), pad.left + plotW - half);
+      if (at - half < gapRight + 6) continue;
+      gapRight = at + half;
+      parts.push(`<text class="lab-tick lab-mdr-gap-label" x="${fix(at)}" y="${base + 36}" text-anchor="middle">${esc(text)}</text>`);
+    }
+    // วันทดสอบของช่วงอ้างอิงที่อยู่ในกราฟ: แถบบางใต้แกน (วันติดกันรวมเป็นแถบเดียว ไม่ข้ามรอยตัด)
+    const refDays = new Set(hasCentre ? ref.dates : []);
+    const refWhen = ref.manual ? model.formatDateRange(setting.ref_from, setting.ref_to) : model.formatDateRange(ref.from, ref.to);
+    let refStart = -1;
+    series.forEach((day, index) => {
+      if (!refDays.has(day.date)) return;
+      if (refStart < 0) refStart = index;
+      const last = index === series.length - 1 || !refDays.has(series[index + 1].date) || isBreak(index + 1);
+      if (!last) return;
+      const left = x(refStart) - slot * 0.45;
+      const right = x(index) + slot * 0.45;
+      parts.push(`<rect class="lab-mdr-refday" x="${fix(left)}" width="${fix(right - left)}" y="${base + 3}" height="3"><title>${esc(`วันทดสอบของช่วงอ้างอิง (${refWhen})`)}</title></rect>`);
+      refStart = -1;
+    });
     // ป้ายวันที่: จอแคบหรือหลายวัน แสดงทุก n วัน นับถอยจากวันล่าสุด (วันล่าสุดมีป้ายเสมอ และไม่มีป้ายสองอันชิดกัน)
     const every = Math.max(1, Math.ceil(series.length / Math.max(1, Math.floor(plotW / 70))));
     series.forEach((day, index) => {
-      if ((series.length - 1 - index) % every === 0) parts.push(`<text class="lab-tick" x="${x(index).toFixed(1)}" y="${pad.top + plotH + 20}" text-anchor="middle">${esc(model.formatDate(day.date).replace(/ \d{4}$/, ""))}</text>`);
+      if ((series.length - 1 - index) % every === 0) parts.push(`<text class="lab-tick" x="${fix(x(index))}" y="${base + 20}" text-anchor="middle">${esc(model.formatDate(day.date).replace(/ \d{4}$/, ""))}</text>`);
     });
-    const avgPoints = series.map((day, index) => ({ cx: x(index), cy: y(model.mean(day.points.map((point) => point.value))), day }));
-    parts.push(`<path class="lab-mdr-avg" d="${avgPoints.map((point, index) => `${index ? "L" : "M"}${point.cx.toFixed(1)} ${point.cy.toFixed(1)}`).join("")}"/>`);
+    // เส้น AVG รายวัน: ช่วงที่ข้ามรอยตัดเป็นเส้นประแยก
+    const avgPoints = series.map((day, index) => ({ cx: x(index), cy: y(averages[index]), day, index }));
+    let solid = "";
+    let dashed = "";
+    avgPoints.forEach((point, index) => {
+      const at = `${fix(point.cx)} ${fix(point.cy)}`;
+      if (index && isBreak(index)) dashed += `M${fix(avgPoints[index - 1].cx)} ${fix(avgPoints[index - 1].cy)}L${at}`;
+      solid += `${index && !isBreak(index) ? "L" : "M"}${at}`;
+    });
+    if (solid.includes("L")) parts.push(`<path class="lab-mdr-avg" d="${solid}"/>`);
+    if (dashed) parts.push(`<path class="lab-mdr-avg is-gap" d="${dashed}"/>`);
+    // จุด: ผลเดี่ยว (วงกลม · สามเหลี่ยมแดงเมื่อนอกช่วง · ลูกศรที่ขอบเมื่อถูกตัด) แล้ว AVG รายวันทับด้านบน
+    const points = [];
     const spreadX = Math.min(slot * 0.32, 18);
     series.forEach((day, index) => {
       day.points.forEach((point, at) => {
         const offset = day.points.length > 1 ? (at / (day.points.length - 1) - 0.5) * 2 * spreadX : 0;
         const cx = x(index) + offset;
+        const clipped = clipOf(point.value);
+        const out = outOf(point.value);
+        const id = points.length;
+        if (clipped) {
+          const tip = clipped === "top" ? pad.top : base;
+          points.push({ x: cx, y: clipped === "top" ? tip + 6 : tip - 6, day: index, kind: "test", date: day.date, value: point.value, test: point.test, out, clipped });
+          parts.push(`<path class="lab-mdr-clip${out ? " is-out" : ""}" data-pt="${id}" d="M${fix(cx)} ${tip}l6 ${clipped === "top" ? 10 : -10}h-12z"/>`);
+          return;
+        }
         const cy = y(point.value);
-        const out = isOut(point.value);
-        const tip = `${model.formatDate(day.date)} · ${model.lotLabel(point.test).text} ${point.test.test_time} · ${metric.label} ${label(point.value)}${out ? " (นอกช่วงปกติ)" : ""}`;
+        points.push({ x: cx, y: cy, day: index, kind: "test", date: day.date, value: point.value, test: point.test, out, clipped: null });
         parts.push(out
-          ? `<path class="lab-mdr-dot is-out" d="M${cx.toFixed(1)} ${(cy - 5).toFixed(1)}l5 9h-10z"><title>${esc(tip)}</title></path>`
-          : `<circle class="lab-mdr-dot" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4"><title>${esc(tip)}</title></circle>`);
+          ? `<path class="lab-mdr-dot is-out" data-pt="${id}" d="M${fix(cx)} ${fix(cy - 5)}l5 9h-10z"/>`
+          : `<circle class="lab-mdr-dot" data-pt="${id}" cx="${fix(cx)}" cy="${fix(cy)}" r="4"/>`);
       });
     });
-    avgPoints.forEach((point) => parts.push(`<circle class="lab-mdr-avg-pt${inRun(point.day) ? " is-run" : ""}" cx="${point.cx.toFixed(1)}" cy="${point.cy.toFixed(1)}" r="${inRun(point.day) ? 7 : 5}"><title>${esc(`${model.formatDate(point.day.date)} · AVG ${metric.label} ${label(model.mean(point.day.points.map((item) => item.value)))} (${point.day.points.length} ครั้ง)`)}</title></circle>`));
+    avgPoints.forEach((point) => {
+      const id = points.length;
+      const values = point.day.points.map((item) => item.value);
+      points.push({ x: point.cx, y: point.cy, day: point.index, kind: "avg", date: point.day.date, value: averages[point.index], n: values.length, sd: model.sampleSd(values), out: 0, clipped: null });
+      parts.push(`<circle class="lab-mdr-avg-pt${inRun(point.day) ? " is-run" : ""}" data-pt="${id}" cx="${fix(point.cx)}" cy="${fix(point.cy)}" r="${inRun(point.day) ? 7 : 5}"/>`);
+    });
+    // ป้ายบนกราฟ (ข้อความล้วนผ่าน esc) · boxes = กรอบของป้ายที่วางแล้ว ป้ายใหม่ที่ทับกรอบเดิมถูกข้าม (ลูกศรที่ถูกตัดขยับหาที่ว่างก่อน แล้ววางแม้ทับ)
+    const boxes = [];
+    const labels = [];
+    // ป้ายต้องอยู่ในความกว้างของกราฟ (ไม่ล้นขอบขวาหรือทับแกนค่า) · force = วางแม้ทับป้ายอื่น แต่เลื่อนให้อยู่ในกราฟ
+    const place = (text, ax, ay, anchor, kind, force = false) => {
+      const w = textWidth(text);
+      let x1 = anchor === "end" ? ax - w : anchor === "middle" ? ax - w / 2 : ax;
+      const inside = x1 >= pad.left && x1 + w <= width - 2;
+      if (!inside && !force) return false;
+      if (!inside) {
+        const moved = Math.min(Math.max(x1, pad.left), width - 2 - w);
+        ax += moved - x1;
+        x1 = moved;
+      }
+      const box = { x1, x2: x1 + w, y1: ay - 11, y2: ay + 3 };
+      if (!force && boxes.some((other) => overlaps(box, other))) return false;
+      boxes.push(box);
+      labels.push(`<text class="lab-val lab-mdr-label is-${kind}" x="${fix(ax)}" y="${fix(ay)}" text-anchor="${anchor}">${esc(text)}</text>`);
+      return true;
+    };
+    const right = pad.left + plotW;
+    // ช่วง AVG รายวันล่าสุดที่อยู่ข้างเดียวของค่าอ้างอิง (นับจากวันล่าสุดของเงื่อนไข ไม่ใช่ของช่วงที่วาด) · เท่ากับค่าอ้างอิง = จบช่วง
+    let run = 0;
+    let side = 0;
+    if (hasCentre) {
+      for (let index = all.length - 1; index >= 0; index -= 1) {
+        const average = dayAvg(all[index]);
+        const now = average > ref.centre ? 1 : average < ref.centre ? -1 : 0;
+        if (!now || (side && now !== side)) break;
+        side = now;
+        run += 1;
+      }
+    }
+    const runDates = new Set(run >= RUN_MIN ? all.slice(-run).map((day) => day.date) : []);
+    const runShown = series.map((day, index) => (runDates.has(day.date) ? index : -1)).filter((index) => index >= 0);
+    let runText = "";
+    if (runShown.length) {
+      runText = `${side > 0 ? "สูงกว่า" : "ต่ำกว่า"}ค่าอ้างอิง ${run} วันทดสอบติดกัน`;
+      const from = x(runShown[0]) - slot * 0.4;
+      const to = x(runShown.at(-1)) + slot * 0.4;
+      // ช่วงที่ต่ำ = ป้ายด้านบน (ที่ว่างเหนือจุดเหล่านั้น) · ช่วงที่สูง = ป้ายด้านล่าง
+      const top = side < 0;
+      const bar = top ? pad.top + 16 : base - 16;
+      const lip = top ? 5 : -5;
+      parts.push(`<path class="lab-mdr-runmark" d="M${fix(from)} ${bar + lip}V${bar}H${fix(to)}V${bar + lip}"/>`);
+      const ay = top ? pad.top + 11 : base - 4;
+      const w = textWidth(runText);
+      if (to - w >= pad.left) place(runText, to, ay, "end", "run", true);
+      else place(runText, Math.min(from, right - w), ay, "start", "run", true);
+    }
+    // จุดนอกช่วงที่ไกลจากแถบที่สุด (เฉพาะที่อยู่ในกราฟ) ป้าย "ค่า · ล็อต"
+    const farthest = new Set(points.filter((point) => point.kind === "test" && point.out)
+      .sort((a, b) => (b.out > 0 ? b.value - ref.high : ref.low - b.value) - (a.out > 0 ? a.value - ref.high : ref.low - a.value))
+      .slice(0, OUT_LABELS));
+    const pointText = (point) => (farthest.has(point) ? `${label(point.value)} · ${model.lotLabel(point.test).main}` : label(point.value));
+    // ลูกศรที่ถูกตัดมีค่าจริงเสมอ: ขวาของลูกศร (ชิดขอบขวา = ซ้าย) เลื่อนลง/ขึ้นทีละบรรทัดหาที่ว่าง
+    for (const point of points.filter((item) => item.clipped)) {
+      const text = pointText(point);
+      const w = textWidth(text);
+      const anchor = point.x + 8 + w > right ? "end" : "start";
+      const ax = anchor === "end" ? point.x - 8 : point.x + 8;
+      const first = point.clipped === "top" ? pad.top + 10 : base - 2;
+      const tries = [0, 1, 2, 3].map((line) => first + (point.clipped === "top" ? 13 : -13) * line);
+      if (!tries.some((ay) => place(text, ax, ay, anchor, "clip"))) place(text, ax, first, anchor, "clip", true);
+    }
+    for (const point of [...farthest].filter((item) => !item.clipped)) {
+      const text = pointText(point);
+      const w = textWidth(text);
+      const sides = point.x + 8 + w > right ? ["end", "start"] : ["start", "end"];
+      sides.some((anchor) => place(text, anchor === "end" ? point.x - 8 : point.x + 8, point.y + 4, anchor, "out"));
+    }
+    parts.push(...labels);
     const svg = `<svg class="lab-svg lab-mdr-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">${parts.join("")}</svg>`;
-    const n = bandValues.length;
-    const bandNote = !hasNormalBand(metricKey) ? ""
-      : hasBand ? `ช่วงปกติ ${metric.label} ${label(low)} – ${label(high)} (AVG ± 2SD จาก ${n} ครั้ง)`
-        : enough ? `ยังคำนวณช่วงปกติไม่ได้: ทั้ง ${n} ครั้งได้ ${metric.label} เท่ากัน`
-          : `ยังไม่มีช่วงปกติ: มีผล ${metric.label} ${n} ครั้ง ต้องมีอย่างน้อย ${model.MIN_BAND_TESTS} ครั้ง`;
+    // ข้อความใต้กราฟ: ช่วง (หรือค่า) อ้างอิง · จำนวนผลและวันทดสอบ · วันที่ของช่วงอ้างอิง · อัตโนมัติ หรือผู้ตั้ง วันที่ตั้ง และเหตุผล
+    const n = ref.n;
+    const setAt = setting?.set_at ? model.formatDate(String(setting.set_at).slice(0, 10)) : "";
+    const source = ref.manual ? `ตั้งโดย ${setting.set_by_name || "–"}${setAt ? ` ${setAt}` : ""}${setting.note ? ` (${setting.note})` : ""}` : "อัตโนมัติ";
+    const basis = `จาก ${n} ผล ${ref.days} วันทดสอบ ${refWhen} · ${source}`;
+    let refNote;
+    if (hasBand) refNote = `ช่วงอ้างอิง ${metric.label} ${label(ref.low)} – ${label(ref.high)} · ค่าอ้างอิง ${label(ref.centre)} · ${basis}`;
+    else if (hasCentre && banded) refNote = `ค่าอ้างอิง ${metric.label} ${label(ref.centre)} · ยังคำนวณช่วงอ้างอิงไม่ได้: ทั้ง ${n} ผลได้ ${metric.label} เท่ากัน · ${basis}`;
+    else if (hasCentre) refNote = `ค่าอ้างอิง ${metric.label} ${label(ref.centre)} · ${basis}`;
+    else {
+      const what = banded ? "ช่วงอ้างอิง" : "ค่าอ้างอิง";
+      const inSet = ref.manual ? ` ในช่วงที่ตั้งไว้ ${refWhen} (${source})` : "";
+      refNote = `ยังไม่มี${what}: ต้องมีผลอย่างน้อย ${model.MIN_BAND_TESTS} ผลใน ${model.MIN_REF_DAYS} วันทดสอบ มี ${n} ผล ${ref.days} วัน${inSet}`;
+    }
+    if (referenceFailed) refNote += " · อ่านช่วงอ้างอิงที่ตั้งไว้ไม่สำเร็จ จึงใช้แบบอัตโนมัติ";
     // สัญญาณที่เน้นอยู่แต่ช่วงวันที่เลือกไม่มีวันของช่วงนั้น: บอกให้รู้ (หน้าเว็บเลื่อนช่วงให้เองเมื่อแตะสัญญาณ)
     const runNote = signal && !runIndexes.length ? `ช่วงที่เตือน (${alertWhen(signal)}) อยู่นอกช่วงวันที่เลือก` : "";
-    const note = [bandNote, runNote].filter(Boolean).join(" · ");
-    return { svg, note, height, hasBand, highlighted: runIndexes.length > 0 };
+    const note = [refNote, runNote].filter(Boolean).join(" · ");
+    return { svg, note, height, hasBand, hasCentre, highlighted: runIndexes.length > 0, runText, geometry: { width, height, points } };
+  }
+
+  // ยังเตือนแนวโน้มไม่ได้ของค่าและเงื่อนไขที่กราฟแสดง: จำนวนวันทดสอบที่มีค่านั้น (ทุกวันของเงื่อนไข ไม่ใช่เฉพาะช่วงที่วาด) น้อยกว่า minDays · พอแล้ว = ""
+  // (สัญญาณแนวโน้มตรวจ ML MH ts2 t90 · MH−ML มีวันเท่ากับ ML/MH จึงนับแบบเดียวกัน) · days = model.groupByDate
+  function trendFewText(days, metricKey, condition = null, minDays = model.TREND_MIN_DAYS) {
+    const count = days.filter((day) => day.tests.some((test) => (!condition || model.conditionKey(test) === condition) && model.metricValue(test, metricKey) !== null)).length;
+    if (count >= minDays) return "";
+    return `ยังเตือนแนวโน้มไม่ได้: ต้องมีผลอีก ${minDays - count} วันทดสอบ (มี ${count} จาก ${minDays})`;
+  }
+
+  /* ---------- ป้ายของจุดในกราฟแนวโน้ม (ชี้/แตะ) ---------- */
+  // จุดที่ใกล้ตำแหน่งที่ชี้ที่สุดในรัศมี (หน่วยเดียวกับ geometry ของ trendSvg) · คืนลำดับใน points หรือ −1
+  function nearestTrendPoint(points, at, radius = PICK_RADIUS) {
+    if (!Array.isArray(points) || !Number.isFinite(at?.x) || !Number.isFinite(at?.y)) return -1;
+    let best = -1;
+    let distance = Infinity;
+    points.forEach((point, index) => {
+      const now = Math.hypot(point.x - at.x, point.y - at.y);
+      if (now <= radius && now < distance) { best = index; distance = now; }
+    });
+    return best;
+  }
+  // ลำดับของแป้นลูกศร: ทีละวัน (เก่า → ใหม่) ในวัน AVG ก่อน แล้วผลเดี่ยวซ้ายไปขวา
+  const trendPointOrder = (points) => points.map((_, index) => index)
+    .sort((a, b) => points[a].day - points[b].day || (points[a].kind === "avg" ? 0 : 1) - (points[b].kind === "avg" ? 0 : 1) || points[a].x - points[b].x);
+  const metricOf = (key) => model.METRICS.find((item) => item.key === key);
+  // ค่าพร้อมหน่วย: แรงบิด = หน่วยของชุดทดสอบ (dNm / N.m) · เวลา = m:ss (หน่วยอยู่ในชื่อค่า)
+  const metricValueText = (metric, value, partKey) => {
+    const unit = metric.kind === "time" ? "" : model.findPart(partKey)?.unit ?? "";
+    return `${model.formatMetric(metric, value, partKey)}${unit ? ` ${unit}` : ""}`;
+  };
+  const metricName = (metric) => (metric.kind === "time" ? `${metric.label} (นาที:วินาที)` : metric.label);
+  const outText = (out) => (out > 0 ? "สูงกว่าช่วงอ้างอิง" : out < 0 ? "ต่ำกว่าช่วงอ้างอิง" : "");
+  // ป้ายลอย (จอกว้าง): ผลเดี่ยว = วันที่ · เวลา / ล็อต / ค่าพร้อมหน่วย / สูงหรือต่ำกว่าช่วงอ้างอิง · AVG รายวัน = วันที่ / AVG / SD / จำนวนครั้ง
+  function trendTipHtml(point, metricKey, partKey = "F1") {
+    const metric = metricOf(metricKey);
+    if (!point || !metric) return "";
+    const row = (name, value) => `<span class="lab-mdr-tip-row">${name}<b>${value}</b></span>`;
+    if (point.kind === "avg") {
+      return `<span class="lab-tip-when">${esc(model.formatDate(point.date))}</span>`
+        + row(`AVG ${esc(metricName(metric))}`, esc(metricValueText(metric, point.value, partKey)))
+        + row("SD", esc(model.formatSd(metric, point.sd, partKey)))
+        + row("จำนวน", `${esc(point.n)} ครั้ง`);
+    }
+    return `<span class="lab-tip-when">${esc(model.formatDate(point.date))} · ${esc(point.test?.test_time ?? "")}</span>`
+      + `<span class="lab-mdr-tip-row"><span class="lab-mdr-lotname">${esc(model.lotLabel(point.test).text)}</span></span>`
+      + row(esc(metricName(metric)), esc(metricValueText(metric, point.value, partKey)))
+      + (point.out ? `<span class="lab-mdr-tip-out">${outText(point.out)}</span>` : "");
+  }
+  // แถบเหนือกราฟของโทรศัพท์ (สองบรรทัดเหมือนกราฟแรงบิด) · ไม่มีจุดที่แตะ = คำแนะนำ
+  const TREND_STRIP_HINT = "แตะหรือชี้ที่จุดเพื่อดูค่า";
+  function trendStripHtml(point, metricKey, partKey = "F1") {
+    const metric = metricOf(metricKey);
+    if (!point || !metric) return `<span class="lab-mdr-strip-hint">${TREND_STRIP_HINT}</span>`;
+    const row = (name, value) => `<span class="lab-mdr-tip-row">${name}<b>${value}</b></span>`;
+    // ปี พ.ศ. อยู่ใน .lab-mdr-year: จอแคบกว่า 380px ซ่อนด้วย CSS (ยังอ่านออกเสียงได้)
+    const day = esc(model.formatDate(point.date)).replace(/ (\d{4})$/, ' <span class="lab-mdr-year">$1</span>');
+    if (point.kind === "avg") {
+      return `<span class="lab-mdr-strip-line"><span class="lab-mdr-tip-row">AVG รายวัน</span><span class="lab-tip-when">${day}</span></span>`
+        + `<span class="lab-mdr-strip-line">${row(esc(metric.label), esc(metricValueText(metric, point.value, partKey)))}${row("SD", esc(model.formatSd(metric, point.sd, partKey)))}${row("จำนวน", `${esc(point.n)} ครั้ง`)}</span>`;
+    }
+    return `<span class="lab-mdr-strip-line"><span class="lab-mdr-tip-row"><span class="lab-mdr-lotname">${esc(model.lotLabel(point.test).text)}</span></span><span class="lab-tip-when">${day} · ${esc(point.test?.test_time ?? "")}</span></span>`
+      + `<span class="lab-mdr-strip-line">${row(esc(metric.label), esc(metricValueText(metric, point.value, partKey)))}${point.out ? `<span class="lab-mdr-tip-out">${outText(point.out)}</span>` : ""}</span>`;
+  }
+
+  /* ---------- ตั้งช่วงอ้างอิง (app_lab_mdr_reference · app_lab_mdr_reference_set · 20270212010000) ---------- */
+  const REF_NOTE_MIN = 3;
+  const REF_NOTE_MAX = 500;
+  const textOrEmpty = (value) => (typeof value === "string" ? value : "");
+  // แถวหนึ่งของคำตอบ → รูปแบบที่หน้าเว็บใช้ (รูปแบบผิด = null)
+  function readReference(row) {
+    const id = Number(row?.id);
+    if (!Number.isSafeInteger(id) || typeof row.formula !== "string" || !row.formula || !ISO_DATE.test(String(row.ref_from ?? "")) || !ISO_DATE.test(String(row.ref_to ?? ""))
+      || finiteOrNull(row.set_minutes) === null || finiteOrNull(row.temperature_c) === null) return null;
+    return {
+      id, formula: row.formula, set_minutes: finiteOrNull(row.set_minutes), temperature_c: finiteOrNull(row.temperature_c), ref_from: row.ref_from, ref_to: row.ref_to,
+      note: textOrEmpty(row.note), set_by_name: textOrEmpty(row.set_by_name), set_at: textOrEmpty(row.set_at), active: row.active === true,
+      ended_at: textOrEmpty(row.ended_at), ended_by_name: textOrEmpty(row.ended_by_name), end_note: textOrEmpty(row.end_note),
+    };
+  }
+  // คำตอบของ app_lab_mdr_reference → { active, history } (แถวที่รูปแบบผิดถูกข้าม) · รูปแบบอื่น = null (อ่านไม่สำเร็จ)
+  function referenceFromSummary(data) {
+    if (!data || typeof data !== "object" || !Array.isArray(data.active) || !Array.isArray(data.history)) return null;
+    return { active: data.active.map(readReference).filter(Boolean), history: data.history.map(readReference).filter(Boolean) };
+  }
+  // ผลของเงื่อนไขในช่วงวันที่ที่เลือก (ก่อนบันทึก): ครั้งทดสอบที่มีค่าที่ใช้คิดช่วงอ้างอิงอย่างน้อยหนึ่งค่า และจำนวนวันทดสอบ
+  function referenceCount(tests, condition, from, to) {
+    const keys = TREND_MODES.map((mode) => mode.key);
+    const inside = (Array.isArray(tests) ? tests : []).filter((test) => model.conditionKey(test) === condition && test.test_date >= from && test.test_date <= to
+      && keys.some((key) => model.metricValue(test, key) !== null));
+    return { n: inside.length, days: new Set(inside.map((test) => test.test_date)).size };
+  }
+  const referenceEnough = (count) => count.n >= model.MIN_BAND_TESTS && count.days >= model.MIN_REF_DAYS;
+  const referenceCountText = (count) => (!count ? "" : `ในช่วงนี้มี ${count.n} ผล ${count.days} วันทดสอบ${referenceEnough(count) ? "" : ` — ยังไม่พอ: ต้องมีอย่างน้อย ${model.MIN_BAND_TESTS} ผลใน ${model.MIN_REF_DAYS} วันทดสอบ`}`);
+  const stamp = (value) => {
+    const at = value ? new Date(value) : null;
+    return at && !Number.isNaN(at.getTime()) ? at.toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" }) : "–";
+  };
+  // ประวัติของเงื่อนไขนี้ (ใหม่ก่อน): ช่วง · ผู้ตั้ง เวลา เหตุผล · ใช้อยู่ / เลิกใช้เมื่อตั้งช่วงใหม่ / กลับไปใช้อัตโนมัติ (ผู้สั่ง เวลา เหตุผล)
+  function referenceHistoryHtml(history) {
+    if (!history.length) return "";
+    const items = history.map((row) => {
+      const state = row.active ? "ใช้อยู่"
+        : row.end_note ? `กลับไปใช้อัตโนมัติ โดย ${row.ended_by_name || "–"} ${stamp(row.ended_at)} · ${row.end_note}`
+          : `เลิกใช้ ${stamp(row.ended_at)} (ตั้งช่วงใหม่)`;
+      return `<li><strong>${esc(model.formatDateRange(row.ref_from, row.ref_to))}</strong> · ตั้งโดย ${esc(row.set_by_name || "–")} ${esc(stamp(row.set_at))} · ${esc(row.note)}<small>${esc(state)}</small></li>`;
+    }).join("");
+    return `<details class="lab-mdr-skipped lab-mdr-refhist"><summary>ประวัติการตั้งช่วงอ้างอิง ${history.length} ครั้ง</summary><ul>${items}</ul></details>`;
+  }
+  // เนื้อหา popup (#mdr-refset-pop): ช่องวันที่สองช่อง (ปฏิทินของแอป lab-calendar.js เป็น popup ซ้อนในกรอบของช่อง) · จำนวนผลในช่วง · เหตุผล (จำเป็น)
+  // บันทึก · กลับไปใช้อัตโนมัติ (เมื่อมีช่วงที่ตั้งไว้) · ยกเลิก · ประวัติ · conditionLabel = เงื่อนไข (เฉพาะสูตรที่มีหลายเงื่อนไข: เงื่อนไขเดียวบอกในตารางแล้ว)
+  function referencePopup({ conditionLabel = "", count = null, active = null, history = [] } = {}) {
+    const field = (id, name) => `<div class="lab-cal-field"><button type="button" class="input lab-date" id="${id}" aria-haspopup="dialog" aria-expanded="false" aria-controls="${id}-cal" title="${esc(name)} (เลือกจากปฏิทิน)"><span class="sr-only">${esc(name)} </span><span class="lab-date-value"></span></button><div class="lab-cal" id="${id}-cal" role="dialog" aria-label="ปฏิทิน${esc(name)}" data-popup hidden></div></div>`;
+    const where = conditionLabel ? `<small>${esc(conditionLabel)}</small>` : "";
+    const auto = active ? `<button type="button" class="btn secondary" data-ref-auto title="เลิกใช้ช่วงที่ตั้งไว้ กลับไปใช้วันทดสอบแรก ๆ จนครบ ${model.MIN_REF_DAYS} วันและ ${model.MIN_BAND_TESTS} ผล (ใช้เหตุผลในช่องเดียวกัน)">กลับไปใช้อัตโนมัติ</button>` : "";
+    return `<form class="lab-mdr-refform" id="mdr-refform" novalidate>
+      <h3 class="lab-mdr-refpop-title" id="mdr-refpop-title" title="${esc(REF_RULE)}">ตั้งช่วงอ้างอิงใหม่${where}</h3>
+      <div class="lab-months lab-dates lab-mdr-refdates" role="group" aria-label="ช่วงวันที่ของผลที่ใช้เป็นช่วงอ้างอิง">${field("mdr-ref-from", "ตั้งแต่วันที่")}<span class="lab-month-to" aria-hidden="true">ถึง</span>${field("mdr-ref-to", "ถึงวันที่")}</div>
+      <p class="lab-mdr-refcount" id="mdr-ref-count" role="status">${esc(referenceCountText(count))}</p>
+      <label class="lab-mdr-ack-label" for="mdr-ref-note">เหตุผล (จำเป็น)</label>
+      <input class="input" id="mdr-ref-note" name="note" maxlength="${REF_NOTE_MAX}" autocomplete="off" enterkeyhint="done" aria-describedby="mdr-ref-msg" title="พิมพ์เหตุผล ${REF_NOTE_MIN}–${REF_NOTE_MAX} ตัวอักษร เช่น เปลี่ยนสูตรตั้งแต่ 20 พ.ย." />
+      <p class="lab-mdr-ack-msg" id="mdr-ref-msg" role="alert" hidden></p>
+      <div class="lab-mdr-refpop-actions"><button type="submit" class="btn">บันทึก</button>${auto}<button type="button" class="btn secondary" data-ref-cancel>ยกเลิก</button></div>
+      ${referenceHistoryHtml(history)}
+    </form>`;
+  }
+  // เหตุผล: ตัดช่องว่างหน้าหลัง แล้วต้องยาว 3–500 ตัวอักษร (นับแบบ char_length ของฐานข้อมูล)
+  function referenceNote(value) {
+    const note = String(value ?? "").trim();
+    const length = [...note].length;
+    if (length < REF_NOTE_MIN) return { ok: false, message: `พิมพ์เหตุผลอย่างน้อย ${REF_NOTE_MIN} ตัวอักษร` };
+    if (length > REF_NOTE_MAX) return { ok: false, message: `เหตุผลยาวได้ไม่เกิน ${REF_NOTE_MAX} ตัวอักษร` };
+    return { ok: true, note };
+  }
+  // ข้อผิดพลาดของ app_lab_mdr_reference_set → ข้อความสำหรับผู้ใช้ · null = ใช้ friendlyError ของ app.js
+  function referenceError(error) {
+    const text = String(error?.message ?? "");
+    if (/LAB_MDR_REF_TOO_FEW/.test(text)) return `ช่วงนี้มีผลไม่พอ: ต้องมีอย่างน้อย ${model.MIN_BAND_TESTS} ผลใน ${model.MIN_REF_DAYS} วันทดสอบ`;
+    if (/LAB_MDR_REF_INVALID_NOTE/.test(text)) return `เหตุผลต้องยาว ${REF_NOTE_MIN}–${REF_NOTE_MAX} ตัวอักษร`;
+    if (/LAB_MDR_REF_INVALID_RANGE/.test(text)) return "ช่วงวันที่ไม่ถูกต้อง: วันเริ่มต้องไม่หลังวันสุดท้าย และไม่เลยพรุ่งนี้";
+    if (/LAB_MDR_REF_NO_TESTS/.test(text)) return "ไม่พบผลของเงื่อนไขนี้";
+    if (/LAB_MDR_REF_NOT_ACTIVE/.test(text)) return "ไม่มีช่วงที่ตั้งไว้แล้ว (ใช้อัตโนมัติอยู่)";
+    if (/SANDBOX_MODULE_UNSUPPORTED/.test(text)) return "โหมดทดสอบตั้งช่วงอ้างอิงไม่ได้";
+    if (/NOT_AUTHORIZED/.test(text)) return "บัญชีนี้ดูได้อย่างเดียว ตั้งช่วงอ้างอิงไม่ได้";
+    return null;
   }
 
   /* ---------- กราฟแรงบิด ---------- */
@@ -1076,6 +1427,8 @@
     LINE_COLORS, TREND_MODES, TREND_DEFAULT_DAYS, TREND_MIN_DAYS, trendModes, trendRange, bandLookup, outOfRangeRuns, outOfRangeCell, oorReason, sortByOutOfRange, outOfRangeWhyRow, sortAction, outOfRangeKnown, outOfRangeFromSummary, trendCondition, rangeDays, formatMonth, formatMonthShort, rangeAnnouncement, trendCard, trendSvg, lineColor,
     CURVE_DEFAULT_DAYS, CURVE_MIN_DAYS, KEYS_OPEN_MAX, TIP_ROWS, curveDefaultZoom, curveRange, curveRangeDates, curveZoomFor, toDayZoom, fromDayZoom, curveView, legendHtml, curveWhen, legendLabel, plotLabel, dayTipRows, dayTipHtml, curveNote,
     page, partTabs, lotForm, lotChip, lotCell, lotSummary, overview, formulaBody, resultsTable, uploadResult, uploadProgress, chartSvg, tipHtml, niceStep, PICK_RADIUS, TOUCH_PICK_RADIUS, pickRadius, PHONE_QUERY, plotPadding, phoneChartHeight, STRIP_HINT, stripHtml, stripCursorHtml, curveSample, nearestCurve, pickTipHtml,
+    GAP_DAYS, RUN_MIN, OUT_LABELS, trendFewText, nearestTrendPoint, trendPointOrder, trendTipHtml, TREND_STRIP_HINT, trendStripHtml,
+    REF_NOT_SPEC, REF_NOTE_MIN, REF_NOTE_MAX, readReference, referenceFromSummary, referenceCount, referenceEnough, referenceCountText, referencePopup, referenceNote, referenceError,
     CHART_MODES, chartModes, hasNormalBand, TREND_TITLE, TREND_FAILED_TITLE, ACK_MIN, ACK_MAX, trendFewReason, trendReason, readAlert, trendFromSummary, trendResult, trendCell, sortByTrend, trendHead, trendStrip, ackNote, ackError,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

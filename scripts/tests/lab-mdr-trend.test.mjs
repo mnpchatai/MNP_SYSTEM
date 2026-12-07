@@ -178,7 +178,7 @@ test("formula list: the trend column sits after the out-of-range column, is hidd
   const formulas = [{ formula: "A2004", tests: 60, days: 20, last_date: "2026-12-01" }, { formula: "B0005", tests: 40, days: 14, last_date: "2026-12-02" }];
   const results = new Map([["A2004", { ok: true, days: 20 }], ["B0005", { alerts: [ALERT], count: 1, unacked: 1 }]]);
   const html = views.overview("F1", formulas, { trend: results });
-  assert.match(html, /นอกช่วง \(30 วัน\)[\s\S]*id="mdr-trend-sort"[^>]*>แนวโน้ม/);
+  assert.match(html, /นอกช่วงอ้างอิง \(30 วัน\)[\s\S]*id="mdr-trend-sort"[^>]*>แนวโน้ม/);
   assert.match(html, /data-oor="A2004">[\s\S]*?<\/td>\s*<td class="num lab-mdr-trend-col" data-trend-cell="A2004"><span class="lab-mdr-trend-ok">ปกติ<\/span><\/td>/);
   assert.doesNotMatch(views.overview("F1", formulas, { trend: null }), /data-trend-cell|mdr-trend-sort/, "no RPC = no column");
   const sorted = views.overview("F1", formulas, { trend: results, trendSorted: true, sorted: true });
@@ -209,7 +209,7 @@ test("formula page strip: plain-text alerts, a รับทราบ button with
   assert.doesNotMatch(acked, /data-trend-ack/);
   assert.equal(views.trendStrip(views.trendResult(summary, "B0005")), "", "normal: no strip");
   assert.equal(views.trendStrip({ failed: true }), "");
-  assert.match(views.trendStrip(views.trendResult(summary, "C0001")), /<p class="lab-mdr-alerts-few"[^>]*>แนวโน้ม: ข้อมูลยังไม่พอ: มี 4 วันทดสอบ ต้องมีอย่างน้อย 9<\/p>/);
+  assert.equal(views.trendStrip(views.trendResult(summary, "C0001")), "", "too few days: said once under the chart (views.trendFewText), not in the strip");
   assert.match(views.trendStrip({ ok: true }, { notice: "สัญญาณนี้หายไปแล้ว" }), /<p class="lab-mdr-alerts-notice" role="status">สัญญาณนี้หายไปแล้ว<\/p>/);
 });
 
@@ -236,7 +236,8 @@ test("trend chart: ML and MH are extra buttons after t90 without a normal band; 
   assert.match(views.trendCard({ formula: "A2004" }, days), /data-trend="t90_s" aria-pressed="false">t90<\/button><button[^>]*data-trend="ml"[^>]*>ML<\/button><button[^>]*data-trend="mh"[^>]*>MH</);
   const plain = views.trendSvg(days, "ml", 800, "F2");
   assert.equal(plain.hasBand, false);
-  assert.equal(plain.note, "", "ML has no normal band, so no band note");
+  assert.equal(plain.note, "ยังไม่มีค่าอ้างอิง: ต้องมีผลอย่างน้อย 10 ผลใน 2 วันทดสอบ มี 9 ผล 9 วัน", "ML never gets a band; with too few results it has no reference value either");
+  assert.equal(plain.hasCentre, false);
   assert.doesNotMatch(plain.svg, /lab-mdr-band|is-out/);
   const [signal] = signalsOf(tests);
   const alert = { ...signal, id: 1 };

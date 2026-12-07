@@ -4105,6 +4105,45 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .lab-mdr-avg-pt.is-run { fill: #ffb020; stroke: #fff; stroke-width: 2.5; }
 .lab-mdr-ref { stroke: #ffd27a; stroke-width: 1.6; stroke-dasharray: 8 5; }
 .lab-mdr-limit { stroke: #ff8a3d; stroke-width: 1.6; stroke-dasharray: 3 4; }
+/* ช่วงอ้างอิงของกราฟ: เส้นค่าอ้างอิง (ฟ้าทึบ) · วันทดสอบของช่วงอ้างอิงเป็นแถบบางใต้แกนวัน · รอยตัดแกนวัน (// + เส้นจาง + "เว้น N วัน") และเส้น AVG ข้ามรอยตัดเป็นเส้นประ */
+.lab-mdr-k-centre { width: 16px; height: 2px; background: #4ea8ff; border-radius: 1px; }
+.lab-mdr-centre { stroke: #4ea8ff; stroke-width: 1.6; }
+.lab-mdr-refday { fill: #4ea8ff; fill-opacity: .7; }
+.lab-mdr-gap { stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 4; }
+.lab-mdr-break { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; }
+.lab-mdr-gap-label { font-style: italic; }
+.lab-mdr-avg.is-gap { stroke-dasharray: 5 5; stroke-opacity: .7; }
+/* ผลที่ไกลเกินแกน: ลูกศรที่ขอบกราฟ (ค่าจริงอยู่ในป้ายข้างลูกศร) · วงเล็บของช่วงที่อยู่ข้างเดียวของค่าอ้างอิง · ป้ายบนกราฟ (ขอบมืดจาก .lab-val) */
+.lab-mdr-clip { fill: #c9d4e3; }
+.lab-mdr-clip.is-out { fill: #ff5c5c; }
+.lab-mdr-runmark { fill: none; stroke: #ffb020; stroke-width: 1.6; stroke-linejoin: round; }
+.lab-mdr-label { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.lab-mdr-label.is-run { fill: #ffc24a; font-weight: 700; }
+.lab-mdr-label.is-out, .lab-mdr-label.is-clip { fill: #ffb3b3; }
+/* ป้ายตอนชี้/แตะจุด: จุดที่ชี้ขยายด้วยเส้นขอบ · "สูงกว่า/ต่ำกว่าช่วงอ้างอิง" สีแดงอ่อน */
+.lab-mdr-trend-plot { cursor: crosshair; }
+.lab-mdr-trend-plot [data-pt].is-picked { stroke: #fff; stroke-width: 2.5; }
+.lab-mdr-tip-out { color: #ff8f8f; font-weight: 700; }
+.lab-mdr-trend-few { margin: 4px 0 0; padding: 0 18px; color: #ffc24a; font-size: var(--text-caption); font-weight: 600; }
+.lab-mdr-trend-few[hidden] { display: none; }
+/* ตั้งช่วงอ้างอิง (ผู้บันทึกของ LAB): ปุ่มท้ายแถวใต้กราฟ popup ลอยใต้ปุ่ม ชิดขวา (ปฏิทินซ้อนอยู่ในกรอบของช่องวันที่) */
+.lab-mdr-trend-foot { position: relative; }
+.lab-mdr-refset { position: relative; margin-left: auto; }
+.lab-mdr-refset[hidden] { display: none; }
+.lab-mdr-refpop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; width: min(380px, calc(100vw - 24px)); padding: 12px 14px; color: var(--ink); background: #101b2d; border: 1px solid #2d3e5c; border-radius: var(--radius-lg); box-shadow: 0 14px 32px rgb(0 0 0 / .5); }
+.lab-mdr-refpop[hidden] { display: none; }
+.lab-chart-card:has(.lab-mdr-refpop:not([hidden])) { overflow: visible; }
+.lab-mdr-refform { display: grid; gap: 8px; }
+.lab-mdr-refpop-title { margin: 0; display: grid; font-size: var(--text-ui); font-weight: 700; }
+.lab-mdr-refpop-title small { color: var(--muted); font-size: var(--text-caption); font-weight: 600; }
+.lab-mdr-refdates { display: flex; align-items: center; gap: 6px; }
+.lab-mdr-refdates .lab-cal-field { flex: 1 1 0; min-width: 0; }
+.lab-mdr-refdates .lab-date.input { width: 100%; }
+.lab-mdr-refcount { margin: 0; color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
+.lab-mdr-refpop-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.lab-mdr-refhist { font-size: var(--text-caption); }
+.lab-mdr-refhist ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.lab-mdr-refhist small { margin-left: 6px; color: var(--muted); }
 
 /* แถบสัญญาณแนวโน้มของหน้าสูตร: การ์ดขอบซ้ายอำพัน หนึ่งแถวต่อสัญญาณ (ข้อความแตะได้ = เน้นในกราฟ) · ยังไม่รับทราบ = พื้นอำพันอ่อน · รับทราบแล้ว = จาง */
 .lab-mdr-alerts-slot:empty { display: none; }
@@ -4259,6 +4298,12 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
   .lab-mdr-trend .lab-mdr-cond { grid-area: 4 / 1 / 5 / -1; width: 100%; min-height: 40px; font-size: 16px; }
   .lab-mdr-trend-foot { padding: 2px 10px 0; }
   .lab-mdr-trend-note { padding: 0 10px; }
+  .lab-mdr-trend-few { padding: 0 10px; }
+  /* ตั้งช่วงอ้างอิง: popup กว้างเต็มแถวใต้กราฟ (ยึดกับ .lab-mdr-trend-foot) · ช่องเหตุผล 16px กัน iOS ซูมหน้า · ปุ่มสูง 44px */
+  .lab-mdr-refset { position: static; }
+  .lab-mdr-refpop { left: 0; right: 0; width: auto; }
+  .lab-mdr-refpop #mdr-ref-note { font-size: 16px; }
+  .lab-mdr-refpop-actions .btn { flex: 1 1 0; min-height: 44px; }
   /* ปุ่มค่า 5 ปุ่ม (MH−ML · ts2 · t90 · ML · MH) ไม่พอที่ข้างชื่อการ์ด: ปุ่มเต็มแถวที่ 1 · ชื่อการ์ดกลับเป็นข้อความสำหรับโปรแกรมอ่านหน้าจอ (ปุ่มบอกค่าอยู่แล้ว) */
   .lab-mdr-trend .lab-mdr-trend-head > #mdr-trend-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
   .lab-mdr-trend .lab-mdr-trend-head > .lab-seg { grid-area: 1 / 1 / 2 / -1; justify-self: stretch; }

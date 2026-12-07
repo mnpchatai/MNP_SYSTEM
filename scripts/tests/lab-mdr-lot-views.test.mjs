@@ -84,10 +84,16 @@ test("torque chart buttons carry the same label; the picked-line tooltip, the ph
   }
 });
 
-test("trend chart: the point tooltip names the test by its label", () => {
-  const { svg } = views.trendSvg(days, "t90_s", 600, "F1");
-  assert.match(svg, /<title>10 พ\.ย\. 2569 · 051126-T0001-1-2 · ชิ้นที่ 3 08:23 · t90 2:40<\/title>/);
-  assert.match(svg, /<title>10 พ\.ย\. 2569 · ID 11&lt;b&gt; 09:00 · t90 2:40<\/title>/);
+test("trend chart: the point tooltip names the test by its label (the page's own tip, no native <title> on points)", () => {
+  const chart = views.trendSvg(days, "t90_s", 600, "F1");
+  assert.doesNotMatch(chart.svg, /<title>/);
+  const points = chart.geometry.points.filter((point) => point.kind === "test");
+  const tips = points.map((point) => views.trendTipHtml(point, "t90_s", "F1"));
+  assert.ok(tips.some((tip) => /10 พ\.ย\. 2569 · 08:23[\s\S]*051126-T0001-1-2 · ชิ้นที่ 3[\s\S]*t90 \(นาที:วินาที\)<b>2:40</.test(tip)), "date, time, lot label and value");
+  assert.ok(tips.some((tip) => /10 พ\.ย\. 2569 · 09:00[\s\S]*ID 11&lt;b&gt;/.test(tip)), "a test without a lot is named by its escaped ID");
+  const strips = points.map((point) => views.trendStripHtml(point, "t90_s", "F1"));
+  assert.ok(strips.some((strip) => /051126-T0001-1-2 · ชิ้นที่ 3[\s\S]*10 พ\.ย\. <span class="lab-mdr-year">2569<\/span> · 08:23[\s\S]*t90<b>2:40</.test(strip)), "the phone strip: label and date on line 1, value on line 2");
+  assert.equal(views.trendStripHtml(null, "t90_s", "F1"), '<span class="lab-mdr-strip-hint">แตะหรือชี้ที่จุดเพื่อดูค่า</span>');
 });
 
 test("lot search form on the overview and the formula page; the active lot is a chip that clears the filter; the other tab keeps the lot", () => {

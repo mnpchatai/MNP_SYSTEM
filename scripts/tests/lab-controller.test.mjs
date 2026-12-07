@@ -33,6 +33,7 @@ function setup(respond) {
       calls.push({ name, args }); return respond(name, args);
     } },
     shell: (html) => html, bindShell() {}, loadingShell() {}, renderNotFound() { denied += 1; }, zoomIntoContent() {},
+    closePopup: (popup) => { popup.hidden = true; },
   });
   for (const file of ["date-picker.js", "lab-range.js", "lab-calendar.js", "lab-mooney-model.js", "lab-mooney-chart.js", "lab-sections.js", "lab-mooney-views.js", "lab-mdr-model.js", "lab-mdr-views.js", "lab-mdr-page.js", "module-lab.js"]) {
     vm.runInContext(readFileSync(new URL(`../../modules/${file}`, import.meta.url), "utf8"), context);
@@ -586,6 +587,7 @@ test("MDR torque chart: going back to the drawn range while another range is sti
   const gate = new Promise((resolve) => { release = resolve; });
   const app = setup(async (name, args) => {
     if (name === "app_lab_mdr_feed") return { data: feed, error: null };
+    if (name === "app_lab_mdr_reference") return { data: null, error: { code: "PGRST202" } }; // ฐานข้อมูลก่อน 20270212010000
     await gate;
     const inRange = rows.filter((row) => row.test_date >= args.p_from && row.test_date <= args.p_to);
     return { data: { step: 5, from: args.p_from, to: args.p_to, truncated: false, curves: inRange.map((row) => ({ id: row.id, curve: curve.filter((_, i) => i % 5 === 0) })) }, error: null };
@@ -616,7 +618,7 @@ test("MDR torque chart: a tap anywhere outside the chart hides the t90 tooltip (
   const tip = app.element("#mdr-tip");
   const plot = app.element("#mdr-plot");
   const taps = () => app.documentEvents.pointerdown ?? [];
-  assert.equal(taps().length, 1, "one document listener per chart");
+  assert.equal(taps().length, 2, "one document listener per chart (torque chart + daily trend chart)");
   tip.hidden = false;
   taps().forEach((fn) => fn({ target: plot }));
   assert.equal(tip.hidden, false, "a tap on the chart itself keeps the tooltip");
@@ -625,9 +627,9 @@ test("MDR torque chart: a tap anywhere outside the chart hides the t90 tooltip (
   app.element("#mdr-formula").listeners.change({ target: { value: "A2004" } }); // วาดสูตรใหม่ในหน้าเดิม (ไม่ผ่าน dispose)
   await flush();
   await flush();
-  assert.equal(taps().length, 2, "the new chart adds its own listener");
+  assert.equal(taps().length, 4, "the new charts add their own listeners");
   [...taps()].forEach((fn) => fn({ target: app.element("#mdr-table-scroll") }));
-  assert.equal(taps().length, 1, "the replaced chart's listener removed itself on the next tap: no pile-up");
+  assert.equal(taps().length, 2, "the replaced charts' listeners removed themselves on the next tap: no pile-up");
   await app.open("module=mdr&part=F2"); // หน้าอื่น (รายการสูตร ไม่มีกราฟ) แทนที่หน้านี้
   [...taps()].forEach((fn) => fn({ target: app.element("#mdr-table-scroll") }));
   assert.equal(taps().length, 0, "after leaving the page the listener removes itself");
