@@ -866,7 +866,9 @@
     const refPop = document.querySelector("#mdr-refset-pop");
     const refForm = { condition: "", from: "", to: "" };
     let refCalendars = [];
+    // หน้าที่กรองล็อตเห็นผลแค่บางส่วนของสูตร จำนวนผลในช่วงที่นับได้จึงไม่ตรงกับฐานข้อมูล ตั้งช่วงอ้างอิงได้จากหน้าสูตรเต็มเท่านั้น
     const canSetReference = () => {
+      if (self.data.lot) return false;
       const references = self.data.references;
       return Boolean(references && !references.missing && !references.failed && calendarKit && refButton && refPop) && state.employee?.labWrite !== false;
     };
