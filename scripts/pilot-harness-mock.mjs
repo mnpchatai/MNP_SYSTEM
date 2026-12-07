@@ -14,7 +14,7 @@
 // real = นอกโหมดทดสอบ ให้ผู้ใช้จำลองเป็นพนักงานจริงของแผนก/ตำแหน่งเดียวกับบัญชีทดสอบชื่อนั้น (?real=rb · pp rbh gr st sr wh whh qa pk pt bg) เพื่อลองเส้นทางใช้งานจริงของ BOM / RubberFlow
 import { createItwoMock } from "./pilot-harness-itwo-mock.mjs";
 
-export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, bomDemo = false, ganttDemo = false, mdrTrendDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
+export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, bomDemo = false, ganttDemo = false, mdrTrendDemo = false, mdrCureDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
   const YEAR = "2569";
   const DAY = 86400000;
   const startedAt = now();
@@ -4706,6 +4706,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       for (const test of globalThis.MNP_HARNESS_MDR_SEED ?? []) mdrAdd(test);
       // ?mdrtrend=1 = ชุดสาธิตของสัญญาณแนวโน้ม (สูตร DEMO-*) ต่อท้ายผลตั้งต้น
       if (mdrTrendDemo) for (const test of mdrTrendDemoTests()) mdrAdd(test);
+      // ?mdrcure=1 = ชุดสาธิตของคอลัมน์ เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง (สูตร CURE-*) ต่อท้ายผลตั้งต้น
+      if (mdrCureDemo) for (const test of mdrCureDemoTests()) mdrAdd(test);
       // ไฟล์กราฟ F2 ในโฟลเดอร์ตัวอย่าง: แนบกับผลที่ตรงกันด้วยกติกาเดียวกับ app_lab_mdr_attach_curves
       for (const item of globalThis.MNP_HARNESS_MDR_CURVES ?? []) mdrAttachOne(item);
       // รายงานทดสอบในโฟลเดอร์ตัวอย่าง (ล็อตผลิต): ตั้งล็อตด้วยกติกาเดียวกับ app_lab_mdr_set_lots (ไม่แทนที่)
@@ -4848,6 +4850,60 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       ...series("DEMO-SET", 16, (index, wave) => (index < 6 ? { ...base(wave), mh: 7.9 + wave * 0.03, ts2: 52 + wave } : base(wave))),
     ];
   }
+  // ชุดสาธิต ?mdrcure=1 (20270214010000_lab_mdr_cure_times.sql): กราฟสังเคราะห์วินาทีละจุด (Settime × 60 + 1 จุด) รูปร่างตามกราฟจริงของเครื่อง · ML, MH และ t90 อ่านจากกราฟเอง
+  //   CURE-PLATEAU: ขึ้นแล้วนิ่ง · CURE-REVERT: ขึ้นถึงสูงสุดแล้วลดลง · CURE-SPIKE: แรงบิดกระชากที่วินาทีแรก (แม่พิมพ์ปิด) ไม่นับเป็นจุดสูงสุด
+  //   CURE-MULTI: สามเงื่อนไข (30 นาทีล่าสุด · 20 และ 40 นาทีก่อนหน้า) · CURE-CREEP: ยังขึ้นอยู่จนจบการทดสอบ (ยังไม่นิ่ง) · CURE-MIXED: นิ่ง 2 ครั้ง ยังไม่นิ่ง 1 ครั้ง
+  //   F2 CURE-NOCURVE: ยังไม่แนบไฟล์กราฟ (F1 มีกราฟเสมอ) · F2 CURE-NOSWELL: ยางไม่พองตัวทุกครั้ง · F2 CURE-PARTIAL: ไม่พองตัว 1 ใน 3 ครั้ง
+  function mdrCureDemoTests() {
+    const round = (value) => Math.round(value * 1000) / 1000;
+    // shape(x) = สัดส่วนของช่วง ML–MH ที่วินาที x หลังจุดต่ำสุด (วินาทีที่ 25) · 25 วินาทีแรกแรงบิดลดลงสู่ ML
+    const curve = (minutes, ml, mh, shape, spike = 0) => Array.from({ length: minutes * 60 + 1 }, (_, second) => {
+      if (second === 0 && spike) return round(spike);
+      if (second < 25) return round(ml + 0.3 * ml * (1 - second / 25));
+      const x = second - 25;
+      return round(ml + (mh - ml) * (shape(x, minutes * 60 - 25) + (x > 0 ? 0.0005 * Math.sin(second * 1.7) : 0)));
+    });
+    const shapes = {
+      plateau: (tau) => (x) => 1 - Math.exp(-x / tau),
+      revert: (tau, drop) => (x) => (1 - Math.exp(-x / tau)) * (1 - drop * (1 - Math.exp(-x / 900))),
+      creep: () => (x, total) => 0.7 * (1 - Math.exp(-x / 120)) + 0.3 * (x / total),
+      none: () => () => 0,
+    };
+    const test = (formula, part, date, at, minutes, ml, mh, shape, extra = {}) => {
+      const points = curve(minutes, ml, mh, shape, extra.spike);
+      let low = 0;
+      points.forEach((value, index) => { if (value < points[low]) low = index; });
+      const peak = points.slice(low).reduce((best, value) => Math.max(best, value), -Infinity);
+      const reach = (share) => points.findIndex((value, index) => index >= low && value - points[low] >= share * (peak - points[low]));
+      const flat = peak - points[low] < 0.01 * points[low];
+      // F2: กราฟเก็บเป็นแรงบิดของเครื่อง (MH = 10 × จุดสูงสุด) เหมือนไฟล์กราฟจริง
+      const scale = part === "F2" ? 10 : 1;
+      return {
+        name: `${formula}${part}`, machine_id: String(401 + at), test_date: date, test_time: `${String(9 + at).padStart(2, "0")}:05`, temperature_c: extra.temperature ?? 155, set_minutes: minutes,
+        ml: round(points[low] * scale), mh: round(peak * scale), ts1_s: flat ? null : reach(0.1), ts2_s: flat ? null : reach(0.2), t50_s: flat ? minutes * 60 - 3 : reach(0.5), t90_s: flat ? minutes * 60 - 3 : reach(0.9),
+        vc1: null, vc2: null, result: "OK", curve: extra.noCurve ? null : points,
+      };
+    };
+    const run = (formula, part, date, count, minutes, ml, mh, shape, extra) => Array.from({ length: count }, (_, at) => test(formula, part, date, at, minutes, ml + at * 0.02, mh + at * 0.05, typeof shape === "function" ? shape : shape[at], extra));
+    return [
+      ...run("CURE-PLATEAU", "F1", "2026-12-02", 3, 30, 1.8, 9.2, [shapes.plateau(70), shapes.plateau(76), shapes.plateau(82)]),
+      ...run("CURE-PLATEAU", "F1", "2026-12-03", 3, 30, 1.8, 9.3, [shapes.plateau(72), shapes.plateau(78), shapes.plateau(90)]),
+      ...run("CURE-REVERT", "F1", "2026-12-03", 3, 30, 1.6, 8.4, [shapes.revert(45, 0.25), shapes.revert(48, 0.3), shapes.revert(52, 0.2)]),
+      ...run("CURE-SPIKE", "F1", "2026-12-03", 3, 30, 2.1, 7.6, shapes.plateau(60), { spike: 14 }),
+      ...run("CURE-MULTI", "F1", "2026-11-20", 2, 40, 1.9, 10.4, [shapes.plateau(230), shapes.plateau(240)]),
+      ...run("CURE-MULTI", "F1", "2026-11-26", 3, 20, 1.9, 9.6, [shapes.plateau(150), shapes.plateau(155), shapes.plateau(160)]),
+      ...run("CURE-MULTI", "F1", "2026-12-03", 3, 30, 1.9, 10.1, [shapes.plateau(200), shapes.plateau(210), shapes.plateau(215)]),
+      ...run("CURE-CREEP", "F1", "2026-12-03", 3, 30, 1.7, 8.8, shapes.creep()),
+      ...run("CURE-MIXED", "F1", "2026-12-03", 3, 30, 1.7, 9.0, [shapes.plateau(140), shapes.plateau(170), shapes.creep()]),
+      ...run("CURE-PLATEAU", "F2", "2026-12-03", 3, 30, 0.21, 0.52, [shapes.plateau(110), shapes.plateau(118), shapes.plateau(125)]),
+      ...run("CURE-REVERT", "F2", "2026-12-03", 3, 30, 0.2, 0.47, [shapes.revert(90, 0.2), shapes.revert(95, 0.15), shapes.revert(100, 0.25)]),
+      ...run("CURE-MULTI", "F2", "2026-11-26", 2, 40, 0.22, 0.55, [shapes.plateau(150), shapes.plateau(160)]),
+      ...run("CURE-MULTI", "F2", "2026-12-03", 3, 30, 0.22, 0.54, [shapes.plateau(130), shapes.plateau(138), shapes.plateau(142)]),
+      ...run("CURE-NOCURVE", "F2", "2026-12-03", 3, 30, 0.23, 0.51, shapes.plateau(115), { noCurve: true }),
+      ...run("CURE-NOSWELL", "F2", "2026-12-03", 3, 30, 0.3, 0.3, shapes.none()),
+      ...run("CURE-PARTIAL", "F2", "2026-12-03", 3, 30, 0.24, 0.5, [shapes.plateau(120), shapes.plateau(128), shapes.none()]),
+    ];
+  }
   // ช่วงอ้างอิงที่ตั้งไว้ของชุดสาธิต: DEMO-SET ใช้วันที่ 7–11 อยู่ (ช่วงก่อนหน้า วันที่ 1–5 เลิกใช้แล้ว)
   function mdrTrendDemoReferences() {
     const condition = { part: "F1", formula: "DEMO-SET", set_minutes: 5, temperature_c: 160 };
@@ -4922,6 +4978,12 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         }));
       const curves = mine.filter((row) => row.test_date === curveDate && Array.isArray(row.curve)).sort(order).map((row) => ({ id: row.id, curve: row.curve }));
       return { formulas, tests, curve_date: curveDate, curves };
+    },
+    // คอลัมน์ เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง ของรายการสูตร (20270214010000_lab_mdr_cure_times.sql): หนึ่งแถวต่อ สูตร × (เวลาทดสอบ, อุณหภูมิ)
+    // กติกาเดียวกับ SQL อยู่ที่ model ของหน้าเว็บ (globalThis.MNP_LAB_MDR.cureTimes · scripts/tests/lab-mdr-cure-times.test.mjs ยืนยันเวกเตอร์เดียวกับ pgTAP)
+    app_lab_mdr_cure_times({ p_part }) {
+      if (!["F1", "F2"].includes(p_part)) fail("LAB_MDR_INVALID_PART");
+      return clone(globalThis.MNP_LAB_MDR.cureTimes(mdrTests().filter((item) => item.part === p_part), p_part));
     },
     // คอลัมน์ "นอกช่วงอ้างอิง (30 วัน)" ของรายการสูตร (20270212010000_lab_mdr_reference_periods.sql) — เขียนตาม SQL ไม่ใช้โค้ดของหน้าเว็บ
     // [{ formula, count }] ทุกสูตรของชุด เรียงตามสูตร · count = null เมื่อไม่มีครั้งใดใน 30 วันล่าสุดที่มีช่วงอ้างอิงให้เทียบ
@@ -6612,6 +6674,8 @@ export function installMockSupabase(win, create, options = {}) {
     ganttDemo: params.has("ganttdemo"),
     // ?mdrtrend=1 = ชุดสาธิตของสัญญาณแนวโน้มใน MNP LAB · MDR (สูตร DEMO-SHIFT / TREND / EDGE / OK / FEW และกราฟช่วงอ้างอิง DEMO-DROP / OUTLIER / 1DAY / SET ของ F1) · เปิดที่ #/lab?module=mdr&part=F1
     mdrTrendDemo: params.has("mdrtrend"),
+    // ?mdrcure=1 = ชุดสาธิตของคอลัมน์ เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง ของรายการสูตร (สูตร CURE-* ของ F1 และ F2) · เปิดที่ #/lab?module=mdr&part=F1
+    mdrCureDemo: params.has("mdrcure"),
     sandbox: Boolean(options.sandbox) || new win.URLSearchParams(win.location.search).has("sandbox"),
     // ?itwo=1 (ใช้คู่กับ ?sandbox=1) = ฐานข้อมูลจำลองของใบสั่งงาน IT + persona SBX-IT-*
     itwo: params.has("itwo") || Boolean(options.itwo),

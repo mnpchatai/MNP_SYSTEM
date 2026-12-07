@@ -3,6 +3,7 @@
 //
 // สิทธิ์จริงอยู่ที่ RPC: app_lab_mdr_feed, app_lab_mdr_curves และ app_lab_mdr_out_of_range ตรวจ private.can_access_lab ทุกครั้ง · app_lab_mdr_upload ตรวจ
 // private.can_write_lab (admin และบัญชี lab-only อัปโหลดได้ · ID ในรายชื่อ private.lab_access_employee_nos ดูได้อย่างเดียว)
+// เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง ของรายการสูตร (20270214010000): app_lab_mdr_cure_times อ่าน (can_access_lab)
 // สัญญาณแนวโน้ม (20270211010000): app_lab_mdr_trend อ่าน (can_access_lab · หัวหน้าแผนก RB ดูได้อย่างเดียว) · app_lab_mdr_trend_ack รับทราบ (can_write_lab)
 // ไฟล์กราฟของ F2 (`<ชื่อ>$<ID>.ini` ไม่มีหัวไฟล์) เลือกพร้อมไฟล์ผลได้ในครั้งเดียว: ส่งไฟล์ผลก่อน แล้วแนบกราฟกับผลที่มีอยู่ด้วย app_lab_mdr_attach_curves
 // (20270119010000 · ถ้าฐานข้อมูลยังไม่มีฟังก์ชันนี้ ไฟล์ผลยังบันทึกตามปกติและสรุปบอกว่ายังบันทึกกราฟไม่ได้)
@@ -128,8 +129,10 @@
     // คอลัมน์ "แนวโน้ม": Map ว่าง = ทุกช่องรออ่าน (loadTrendList) · null = ฐานข้อมูลยังไม่มี app_lab_mdr_trend ไม่มีคอลัมน์
     current.trend = trendMissing ? null : new Map();
     current.trendResult = null;
+    // สามคอลัมน์ เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง: Map ว่าง = ทุกช่องรออ่าน (loadCureList) · null = ฐานข้อมูลยังไม่มี app_lab_mdr_cure_times ไม่มีคอลัมน์
+    current.cure = cureMissing ? null : new Map();
     body.innerHTML = route.formula ? views.formulaBody(route, data, trendZoom, curveZoom, trendCondition)
-      : views.overview(route.part, data.formulas, { canUpload: state.employee?.labWrite !== false, outOfRange: known, sorted: oorSorted, trend: current.trend, trendSorted });
+      : views.overview(route.part, data.formulas, { canUpload: state.employee?.labWrite !== false, outOfRange: known, sorted: oorSorted, trend: current.trend, trendSorted, cure: current.cure, cureSorted });
     bindLotForm();
     if (route.formula) {
       // ถามสัญญาณก่อนผูกกราฟ (คำขอออกพร้อมกับกราฟแรงบิด) · คำตอบมาหลัง bindFormula เสมอ จึงวาดแถบและเน้นกราฟได้
@@ -139,6 +142,7 @@
       bindOverview();
       void loadOutOfRange(route, data.formulas, mine, ticket);
       void loadTrendList(route, data.formulas, mine, ticket);
+      void loadCureList(route, data.formulas, mine, ticket);
     }
   }
 
@@ -150,7 +154,7 @@
     if (!tbody || !current || current.route.formula) return;
     const rows = new Map([...tbody.querySelectorAll("tr[data-formula]")].map((row) => [row.dataset.formula, row]));
     const names = current.data.formulas.map((item) => item.formula);
-    const order = trendSorted && current.trend ? views.sortByTrend(names, current.trend) : oorSorted ? views.sortByOutOfRange(names, current.oor) : names;
+    const order = cureSorted && current.cure ? views.sortByCure(names, current.cure, cureSorted) : trendSorted && current.trend ? views.sortByTrend(names, current.trend) : oorSorted ? views.sortByOutOfRange(names, current.oor) : names;
     // แถวเหตุผลที่เปิดอยู่ปิดก่อนเรียง (ไม่ค้างใต้แถวอื่น) · ย้ายเฉพาะเมื่อลำดับเปลี่ยน และคืนโฟกัส (appendChild ของโหนดที่โฟกัสอยู่ทำให้โฟกัสหลุด)
     const now = [...tbody.querySelectorAll("tr[data-formula]")].map((row) => row.dataset.formula);
     if (now.join("\n") === order.join("\n")) return;
@@ -161,7 +165,7 @@
   }
   function closeOorWhy(scope) {
     scope.querySelectorAll(".lab-mdr-oor-whyrow").forEach((row) => row.remove());
-    scope.querySelectorAll("[data-oor-why], [data-trend-why]").forEach((button) => button.setAttribute("aria-expanded", "false"));
+    scope.querySelectorAll("[data-oor-why], [data-trend-why], [data-cure-why]").forEach((button) => button.setAttribute("aria-expanded", "false"));
   }
   // สถานะของปุ่มเรียงบนหัวคอลัมน์ (aria-sort ที่ th · ลูกศร · คำบอกการกระทำ)
   function paintSort(button, on) {
@@ -179,23 +183,32 @@
     if (!section) return;
     section.addEventListener("click", (event) => {
       // เรียงได้ทีละคอลัมน์: กดคอลัมน์หนึ่ง = อีกคอลัมน์เลิกเรียง
-      const sort = event.target.closest?.("#mdr-oor-sort, #mdr-trend-sort");
+      const sort = event.target.closest?.("#mdr-oor-sort, #mdr-trend-sort, #mdr-t90-sort, #mdr-plateau-sort");
       if (sort) {
-        if (sort.id === "mdr-trend-sort") { trendSorted = !trendSorted; if (trendSorted) oorSorted = false; }
-        else { oorSorted = !oorSorted; if (oorSorted) trendSorted = false; }
+        const kind = CURE_SORTS[sort.id];
+        if (kind) { cureSorted = cureSorted === kind ? "" : kind; if (cureSorted) { oorSorted = false; trendSorted = false; } }
+        else if (sort.id === "mdr-trend-sort") { trendSorted = !trendSorted; if (trendSorted) { oorSorted = false; cureSorted = ""; } }
+        else { oorSorted = !oorSorted; if (oorSorted) { trendSorted = false; cureSorted = ""; } }
         paintSort(section.querySelector("#mdr-oor-sort"), oorSorted);
         paintSort(section.querySelector("#mdr-trend-sort"), trendSorted);
+        paintSort(section.querySelector("#mdr-t90-sort"), cureSorted === "t90");
+        paintSort(section.querySelector("#mdr-plateau-sort"), cureSorted === "plateau");
         reorderOverview();
         return;
       }
       // "–": เหตุผลขึ้นในแถวใต้แถวนั้นเอง (เห็นทันทีบนโทรศัพท์แม้รายการยาว) แตะซ้ำ = ซ่อน · เปิดได้ทีละแถว
-      const dash = event.target.closest?.("[data-oor-why], [data-trend-why]");
+      const dash = event.target.closest?.("[data-oor-why], [data-trend-why], [data-cure-why]");
       const row = dash?.closest("tr");
       if (!dash || !row) return;
       const open = dash.getAttribute("aria-expanded") === "true";
       closeOorWhy(section);
       if (open) return;
       dash.setAttribute("aria-expanded", "true");
+      // ปุ่มของสามคอลัมน์ t90/กราฟนิ่ง: ทุกเงื่อนไขของสูตรในแถวเดียว (views.cureDetailRow)
+      if (dash.hasAttribute("data-cure-why")) {
+        row.insertAdjacentHTML("afterend", views.cureDetailRow(row.dataset.formula ?? "", current?.cure?.get(row.dataset.formula ?? "") ?? { failed: true }, row.cells?.length || 7));
+        return;
+      }
       const reason = dash.dataset.trendWhy
         ? views.trendReason(current?.trend?.get(row.dataset.formula ?? "") ?? { failed: true })
         : views.oorReason({ [dash.dataset.oorWhy]: true });
@@ -332,6 +345,44 @@
       if (result) cell.innerHTML = views.trendCell(result);
     });
     if (trendSorted) reorderOverview();
+  }
+
+  /* ---------- เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง ของรายการสูตร (app_lab_mdr_cure_times · 20270214010000) ---------- */
+  // อ่านครั้งเดียวต่อการวาดรายการ (ไม่จำไว้: คำตอบเล็กและเปลี่ยนเมื่อมีคนอัปโหลด) · ฐานข้อมูลที่ยังไม่มีฟังก์ชันนี้ (PGRST202/42883): จำไว้ไม่ถามอีกจนโหลดหน้าใหม่ และสามคอลัมน์หายไป
+  // อ่านไม่สำเร็จด้วยเหตุอื่น หรือสูตรที่คำตอบไม่มี (เพิ่งอัปโหลดหลังอ่านรายการ) = "–" (เหตุผล: อ่านไม่สำเร็จ) · ไม่เรียก denied(): ฟีดของหน้าเป็นตัวตัดสินสิทธิ์ของหน้า
+  // cureSorted = เรียงรายการตาม t90 สูงสุด ("t90") หรือนาทีที่กราฟนิ่งสูงสุด ("plateau") · "" = ไม่เรียงตามสองคอลัมน์นี้
+  const CURE_SORTS = { "mdr-t90-sort": "t90", "mdr-plateau-sort": "plateau" };
+  let cureMissing = false;
+  let cureSorted = "";
+  async function loadCureList(route, formulas, mine, ticket) {
+    const alive = () => mine === version && ticket === paintSeq && !current?.route.formula;
+    if (cureMissing || !current?.cure) return;
+    const employee = state.employee;
+    let summary = null;
+    try {
+      const { data, error } = await sb.rpc("app_lab_mdr_cure_times", { p_part: route.part });
+      if (error) throw error;
+      if (state.employee !== employee) throw new Error("AUTH_REQUIRED");
+      summary = views.cureFromSummary(data);
+    } catch (error) {
+      if (isMissingRpc(error)) cureMissing = true;
+    }
+    if (!alive() || !current.cure) return;
+    if (cureMissing) {
+      current.cure = null;
+      cureSorted = "";
+      closeOorWhy(document);
+      document.querySelectorAll(".lab-mdr-cure-col").forEach((cell) => cell.remove());
+      reorderOverview();
+      return;
+    }
+    const tests = new Map(formulas.map((item) => [item.formula, item]));
+    for (const item of formulas) current.cure.set(item.formula, views.cureResult(summary, item.formula));
+    document.querySelectorAll("[data-cure-cell]").forEach((cell) => {
+      const result = current.cure.get(cell.dataset.cureFormula);
+      if (result) cell.innerHTML = views.cureCell(cell.dataset.cureCell, result, tests.get(cell.dataset.cureFormula));
+    });
+    if (cureSorted) reorderOverview();
   }
 
   /* ---------- ช่วงอ้างอิงที่ตั้งไว้ (app_lab_mdr_reference · 20270212010000) ---------- */
