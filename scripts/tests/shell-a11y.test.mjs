@@ -113,7 +113,7 @@ test("the request detail page attaches files with the same Thai picker as the fo
   assert.doesNotMatch(mt, /finish-parts-file/);
   // ฟอร์ม novalidate ไม่ถูกเบราว์เซอร์กันส่งระหว่างเตรียมรูป ตัวอ่านไฟล์กลางจึงกันเอง
   assert.match(app, /if \(input\.validity\?\.customError\) throw new Error\(input\.validationMessage\);/, "actions wait until a picked photo is ready");
-  assert.match(mt, /\$\{extraFilesFieldHtml\("finish-files", "รูปใบเสร็จ \/ ไฟล์เพิ่มเติม \(ถ้ามี\)"\)\}/);
+  assert.match(mt, /\$\{extraFilesFieldHtml\("finish-files", "รูปใบเสร็จ \/ ไฟล์เพิ่มเติม \(ถ้ามี\)", \{ accumulate: true \}\)\}/);
 });
 
 function minHeight(selector) {

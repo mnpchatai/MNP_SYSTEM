@@ -181,7 +181,7 @@
               <label class="progress-choice-option"><input type="radio" name="receipt_mode" value="later"> ระบุวันที่คาดว่าของจะมาส่ง</label>
             </div>
             <div class="field" data-field="expected_on"><input class="input progress-expected-input" type="date" name="expected_on" aria-label="วันที่คาดว่าของจะมาส่ง" disabled></div>
-            ${extraFilesFieldHtml(`progress-order-files-${escapeHtml(step.id)}`, "แนบหลักฐานการสั่งซื้อ (ถ้ามี)")}
+            ${extraFilesFieldHtml(`progress-order-files-${escapeHtml(step.id)}`, "แนบหลักฐานการสั่งซื้อ (ถ้ามี)", { accumulate: true })}
             <div class="form-actions"><button class="btn warning small" type="submit">บันทึก</button></div>
           </form>
         </div>
@@ -197,7 +197,7 @@
           <form class="progress-reschedule-form hidden" id="progress-reschedule-${escapeHtml(step.id)}" data-step="${escapeHtml(step.id)}" novalidate>
             <div class="field" data-field="expected_on"><label class="field-label" for="progress-reschedule-date-${escapeHtml(step.id)}">วันที่คาดว่าของจะมาส่งใหม่${REQUIRED}</label>
             <input class="input" id="progress-reschedule-date-${escapeHtml(step.id)}" type="date" name="expected_on" required></div>
-            ${extraFilesFieldHtml(`progress-reschedule-files-${escapeHtml(step.id)}`)}
+            ${extraFilesFieldHtml(`progress-reschedule-files-${escapeHtml(step.id)}`, undefined, { accumulate: true })}
             <button class="btn small" type="submit">บันทึกวันที่ใหม่</button>
           </form>
         </div>
@@ -488,7 +488,7 @@
             <div class="field full">
               <span class="field-label">รูปหรือไฟล์ประกอบ (ถ้ามี)</span>
               <label class="btn secondary file-pick" for="repair-attachment" title="${escapeHtml(ATTACHMENT_HINT)}">${uiIcon("camera")} ถ่ายรูป / เลือกไฟล์</label>
-              <input class="file-pick-input" id="repair-attachment" name="attachment" type="file" multiple accept="image/*,.heic,.heif,.pdf,.txt,.docx,.xlsx">
+              <input class="file-pick-input" id="repair-attachment" name="attachment" type="file" multiple data-attachment-accumulate accept="image/*,.heic,.heif,.pdf,.txt,.docx,.xlsx">
               <small>${ATTACHMENT_HINT_SHORT}</small>
             </div>
             <div class="field full"><label class="switch-label" for="repair-urgent"><input type="checkbox" id="repair-urgent" name="is_urgent"> แจ้งด่วน</label></div>
@@ -885,7 +885,7 @@
           <div class="field" data-field="inspector_opinion"><label for="assign-opinion">ความคิดเห็นของช่างผู้ตรวจสอบ${REQUIRED}</label><select class="select" id="assign-opinion" name="inspector_opinion" required><option value="">เลือกความคิดเห็นของช่างผู้ตรวจสอบ</option>${Object.entries(inspectorOpinionLabels).map(([value,label]) => `<option value="${value}"${request.inspector_opinion === value ? " selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select></div>
           <div class="field" data-field="work_started_date"><label for="assign-start-date">วันเริ่มงาน${reassign ? " (ถ้ามี)" : REQUIRED}</label><input class="input" id="assign-start-date" name="work_started_date" type="date" value="${escapeHtml(request.work_started_date ?? "")}"${reassign ? ' title="เว้นว่างไว้ ระบบคงวันเริ่มงานเดิม"' : " required"}></div>
           ${dueCardShown ? "" : `<div class="field" data-field="work_expected_date"><label for="assign-expected-date">กำหนดเสร็จ${reassign ? " (ถ้ามี)" : REQUIRED}</label><input class="input" id="assign-expected-date" name="work_expected_date" type="date" value="${escapeHtml(request.work_expected_date ?? "")}"${reassign ? "" : " required"}></div>`}
-          ${reassign ? "" : extraFilesFieldHtml("assign-files")}
+          ${reassign ? "" : extraFilesFieldHtml("assign-files", undefined, { accumulate: true })}
           <div class="form-actions"><button class="btn" type="submit">${request.status === "pending_assign" ? "มอบหมายงาน" : "บันทึกการเปลี่ยนแปลง"}</button></div>
         </form>${assignClose}` : "";
       return {
@@ -925,10 +925,10 @@
         ${canFinishWork ? `<div class="detail-action" id="repair-finish"><h3>บันทึกผลและเสร็จสิ้นงาน</h3><form id="finish-form" novalidate>
           <div class="field" data-field="cause_analysis"><label for="finish-cause">วิเคราะห์สาเหตุ${REQUIRED}</label><textarea class="textarea" id="finish-cause" name="cause_analysis" minlength="3" maxlength="5000" required data-min-length="3" aria-describedby="finish-cause-hint">${escapeHtml(request.cause_analysis ?? "")}</textarea><small class="field-hint" id="finish-cause-hint">อย่างน้อย 3 ตัวอักษร</small></div>
           <div class="field parts-field"><label>รายการอะไหล่ / วัสดุที่ใช้ (ถ้ามี)</label><div class="table-wrap parts-table-wrap"><table class="parts-table"><thead><tr><th>ลำดับ</th><th>รายการ</th><th>จำนวน</th><th>หน่วย</th><th>ราคา (บาท)</th><th>ชื่อร้าน</th><th>หมายเหตุ</th><th></th></tr></thead><tbody id="finish-parts-rows">${(Array.isArray(request.parts_used_items) && request.parts_used_items.length ? request.parts_used_items : [{}]).map((item) => partsRowHtml(item)).join("")}</tbody></table></div><button type="button" class="btn secondary small" id="finish-parts-add"><span class="plus-icon" aria-hidden="true"></span> เพิ่มรายการ</button><p class="parts-attachment muted small">หรือแนบรูปใบเสร็จในช่องไฟล์ด้านล่างแทนการกรอกทีละแถว</p></div>
-          ${extraFilesFieldHtml("finish-files", "รูปใบเสร็จ / ไฟล์เพิ่มเติม (ถ้ามี)")}
+          ${extraFilesFieldHtml("finish-files", "รูปใบเสร็จ / ไฟล์เพิ่มเติม (ถ้ามี)", { accumulate: true })}
           <div class="form-actions"><button class="btn secondary" type="button" id="finish-save-button">บันทึกไว้ทำต่อ</button><button class="btn success" type="submit">เสร็จสิ้นงาน</button></div>
         </form></div>` : ""}
-        ${canVerify ? `<div class="detail-action" id="repair-verify"><h3>ตรวจรับงาน</h3>${verifySummaryHtml(request)}<div class="field" data-field="verify_note"><label for="verify-note">หมายเหตุ <span class="field-required">(จำเป็นเมื่อไม่ผ่าน)</span></label><textarea class="textarea" id="verify-note" maxlength="1000" aria-describedby="verify-note-hint"></textarea><small class="field-hint" id="verify-note-hint">อย่างน้อย 3 ตัวอักษร</small></div>${extraFilesFieldHtml("verify-files")}<div class="approval-actions"><button class="btn danger verify-button" data-result="fail">${uiIcon("close")} ไม่ผ่าน</button><button class="btn success verify-button" data-result="pass">${uiIcon("check")} ผ่าน</button></div></div>` : ""}`,
+        ${canVerify ? `<div class="detail-action" id="repair-verify"><h3>ตรวจรับงาน</h3>${verifySummaryHtml(request)}<div class="field" data-field="verify_note"><label for="verify-note">หมายเหตุ <span class="field-required">(จำเป็นเมื่อไม่ผ่าน)</span></label><textarea class="textarea" id="verify-note" maxlength="1000" aria-describedby="verify-note-hint"></textarea><small class="field-hint" id="verify-note-hint">อย่างน้อย 3 ตัวอักษร</small></div>${extraFilesFieldHtml("verify-files", undefined, { accumulate: true })}<div class="approval-actions"><button class="btn danger verify-button" data-result="fail">${uiIcon("close")} ไม่ผ่าน</button><button class="btn success verify-button" data-result="pass">${uiIcon("check")} ผ่าน</button></div></div>` : ""}`,
         // ปุ่มของขั้นที่ผู้ใช้ต้องทำอยู่ที่เดียวกับปุ่มอนุมัติ (app.js วางใน action-panel ของคอลัมน์ขวา มือถือเป็นแถบล่าง)
         asideHtml: `${canStartWork ? `<section class="card action-panel step-panel" id="repair-start-panel" aria-labelledby="repair-start-title"><div class="action-panel-head"><h2 id="repair-start-title">สิ่งที่คุณต้องดำเนินการ</h2></div><div class="approval-actions action-panel-buttons"><button class="btn is-primary start-work-button" title="กดเมื่อเริ่มลงมือซ่อมจริง">เริ่มงาน</button></div></section>` : ""}`,
       };
