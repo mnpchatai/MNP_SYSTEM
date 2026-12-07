@@ -4137,6 +4137,8 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .lab-mdr-refpop-title { margin: 0; display: grid; font-size: var(--text-ui); font-weight: 700; }
 .lab-mdr-refpop-title small { color: var(--muted); font-size: var(--text-caption); font-weight: 600; }
 .lab-mdr-refdates { display: flex; align-items: center; gap: 6px; }
+/* กฎจอแคบของแถบเดือน (.lab-months: order 3 / grid-area แถว 3) ต้องไม่ย้ายช่องวันที่ใน popup ไปไว้ท้ายฟอร์ม */
+.lab-mdr-refpop .lab-mdr-refform .lab-mdr-refdates { order: 0; grid-area: auto; flex: none; }
 .lab-mdr-refdates .lab-cal-field { flex: 1 1 0; min-width: 0; }
 .lab-mdr-refdates .lab-date.input { width: 100%; }
 .lab-mdr-refcount { margin: 0; color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
