@@ -28,6 +28,13 @@ test("real values that are not rubber lots give nothing", () => {
   }
 });
 
+test("an ordinary word followed by a date is not a lot: a formula needs at least one digit", () => {
+  for (const value of ["LOT 19/11/26", "MFG 19/11/2026", "PO 20-11-26", "EXP 01/12/26", "NCR 05/12/69", "ผลิต 191126-LOT-1-2"]) {
+    assert.deepEqual(read(value), [], value);
+  }
+  assert.deepEqual(read("PO 20/11/26 B0005-19-11-26 1-2"), ["B0005 2026-11-19 1/2"], "the real lot beside it is still read");
+});
+
 test("tolerant reading: separators, spaces, brackets, one-digit day or month, Buddhist year", () => {
   assert.deepEqual(read("b0005 19/11/26 (1-2) (3-1)"), ["B0005 2026-11-19 1/2", "B0005 2026-11-19 3/1"], "lower case, slashes, brackets");
   assert.deepEqual(read("B0005 - 5 - 1 - 26   1 - 2"), ["B0005 2026-01-05 1/2"], "one-digit day and month, spaces around dashes");
