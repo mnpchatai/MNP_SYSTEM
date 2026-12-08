@@ -1234,11 +1234,17 @@
       ...parts, filesSection,
       ...(lossesInWork ? [] : [lossesSection]),
     ];
+    // ผล Lab ของล็อตนี้ (รอบ 1): เฉพาะผู้ดูแลระบบในระบบจริง และเฉพาะใบที่อ่านล็อตยางได้ — ผู้ใช้อื่นไม่มีองค์ประกอบนี้และไม่เรียก RPC
+    // การ์ดว่างซ่อนไว้ใต้ส่วนที่ 1 แล้วเติมหลังหน้าแสดง (loadLabLots) ผล Lab ช้าหรือผิดพลาดต้องไม่ทำให้ใบ NCR ช้าหรือพัง
+    const labLots = roleCode(employee) === "admin" && !employee?.isSandbox && !ncr.is_test && window.MNP_NCR_LAB_LOTS
+      ? window.MNP_NCR_LAB_LOTS.parseLots(ncr.lot_no, ncr.description) : [];
+    if (labLots.length) main.splice(main.indexOf(part1) + 1, 0, `<section class="card ncr-card ncr-lab-card" id="ncr-lab-lots" data-module="ncr" hidden></section>`);
     const content = `${heading}<div class="detail-grid ncr-detail-grid"><div class="stack">${main.join("")}</div><aside class="stack">${historySection}</aside></div>`;
     // เลขที่ NCR เป็นหัวเรื่องของหน้าแล้ว แถบบนบอกทะเบียน ส่วนชื่อแท็บยังเป็นเลขที่
     app.innerHTML = shell(content, "ncr", "NCR/CAR", ncr.ncr_no);
     bindShell();
     bindDetail(ncr, lossResult.data ?? []);
+    if (labLots.length) void loadLabLots(ncr.id, labLots);
     document.querySelector("#attachment-gallery")?.addEventListener("click", (event) => {
       const trigger = event.target.closest("[data-attachment-open]");
       if (trigger) openAttachmentLightbox(trigger.dataset.attachmentOpen);
@@ -1250,6 +1256,26 @@
       window.MNP_NCR_SHEET_SYNC.sync(window.MNP_NCR_SHEET_SYNC.buildRecord(ncr, { directory, statusLabel: statusLabel(ncr) }));
     } catch (error) {
       console.warn("เตรียมข้อมูล NCR สำหรับสเปรดชีตไม่สำเร็จ", error);
+    }
+  }
+
+  // เติมการ์ด "ผล Lab ของล็อตนี้" (public.app_ncr_lab_lots · admin เท่านั้น) — ฐานข้อมูลที่ยังไม่มีฟังก์ชันนี้หรือเรียกไม่สำเร็จ = ไม่แสดงการ์ด
+  async function loadLabLots(ncrId, lots) {
+    const card = document.querySelector("#ncr-lab-lots");
+    if (!card) return;
+    try {
+      const { data, error } = await sb.rpc("app_ncr_lab_lots", { p_ncr_id: ncrId, p_lots: window.MNP_NCR_LAB_LOTS.payload(lots) });
+      if (error) throw error;
+      // หน้าถูกวาดใหม่ระหว่างรอ (ส่งขั้นตอน เปลี่ยนใบ): การ์ดเดิมไม่อยู่ในหน้าแล้ว ไม่เติม
+      if (!card.isConnected) return;
+      const html = window.MNP_NCR_LAB_LOTS.cardHtml(data, {
+        escapeHtml, formatDate, formatTorque: window.MNP_LAB_MDR.formatTorque, formatClock: window.MNP_LAB_MDR.formatClock, routeUrl: window.MNP_LAB_MDR.routeUrl,
+      });
+      if (!html) return;
+      card.innerHTML = html;
+      card.hidden = false;
+    } catch (error) {
+      console.warn("โหลดผล Lab ของล็อตไม่สำเร็จ", error);
     }
   }
 
