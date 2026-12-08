@@ -344,10 +344,10 @@ test("F1 not cured (MH − ML under 1 dNm): t90 shows the machine's value in gre
   const days = model.groupByDate(f1);
   const html = views.resultsTable("F1", days, []);
   assert.match(html, /<td class="num">7\.93<\/td><td class="num">8\.40<\/td>/, "ML and MH stay visible");
-  assert.match(html, /<td class="num lab-mdr-unmeasured" title="ยางไม่สุก: MH−ML น้อยกว่า 1 dNm \(ไม่นับใน AVG\/SD\)">27:41<small class="lab-mdr-unmeasured-tag" aria-hidden="true">ยางไม่สุก<\/small><span class="sr-only"> ยางไม่สุก: MH−ML น้อยกว่า 1 dNm ไม่นับใน AVG\/SD<\/span><\/td>/, "the machine's t90 shows in grey with the label");
+  assert.match(html, /<td class="num lab-mdr-unmeasured" title="ยางไม่สุก: MH−ML น้อยกว่า 1 dNm \(ไม่นับใน AVG\/SD\)">27:41<small class="lab-mdr-unmeasured-tag" aria-hidden="true">ยางไม่สุก<\/small><span class="sr-only"> ยางไม่สุก: MH−ML น้อยกว่า 1 dNm · ไม่นับใน AVG\/SD<\/span><\/td>/, "the machine's t90 shows in grey with the label");
   assert.match(html, /<td class="num lab-mdr-unmeasured" title="ยางไม่สุก: MH−ML น้อยกว่า 1 dNm">–<span class="sr-only"> ยางไม่สุก: MH−ML น้อยกว่า 1 dNm<\/span><\/td>/, "no stored t90 = dash");
   assert.equal(count(html, /lab-mdr-swell-note/g), 1, "explained once above the table");
-  assert.match(html, /t90 สีเทา = ยางไม่สุก: MH−ML น้อยกว่า 1 dNm \(ค่าที่เครื่องวัดได้\) \(ไม่นับใน AVG\/SD กราฟ และช่วงอ้างอิง\)/);
+  assert.match(html, /t90 สีเทา = ยางไม่สุก: MH−ML น้อยกว่า 1 dNm เป็นค่าที่เครื่องวัดได้ \(ไม่นับใน AVG\/SD กราฟ และช่วงอ้างอิง\)/);
   assert.doesNotMatch(html, /t90 “–”/, "the note no longer calls the not-cured t90 a dash");
   assert.doesNotMatch(html, /ยางไม่พองตัว/, "no swelling wording on a cure test");
   assert.match(html, /<td class="num">1:58<\/td>/, "the cured test keeps its t90");

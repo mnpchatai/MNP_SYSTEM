@@ -682,7 +682,7 @@
         const note = test.no_swell ? NO_SWELL_NOTE : NOT_CURED_NOTE;
         // F1 ยางไม่สุก: แสดง t90 ที่เครื่องวัดได้ (t90_raw) เป็นสีเทาพร้อมป้าย ให้รู้ว่าเครื่องได้ผลอะไร แต่ไม่นับ (เจ้าของงาน 2026-12-08) · ไม่มีค่า = "–"
         const raw = test.not_cured && Number.isFinite(test.t90_raw) ? model.formatMetric(metric, test.t90_raw, partKey) : "";
-        if (raw) return `<td class="num lab-mdr-unmeasured" title="${esc(`${note} (${NOT_COUNTED})`)}">${esc(raw)}<small class="lab-mdr-unmeasured-tag" aria-hidden="true">ยางไม่สุก</small><span class="sr-only"> ${esc(note)} ${NOT_COUNTED}</span></td>`;
+        if (raw) return `<td class="num lab-mdr-unmeasured" title="${esc(`${note} (${NOT_COUNTED})`)}">${esc(raw)}<small class="lab-mdr-unmeasured-tag" aria-hidden="true">ยางไม่สุก</small><span class="sr-only"> ${esc(note)} · ${NOT_COUNTED}</span></td>`;
         return `<td class="num lab-mdr-unmeasured" title="${esc(note)}">–<span class="sr-only"> ${esc(note)}</span></td>`;
       }
       const text = model.formatMetric(metric, value, partKey);
@@ -716,7 +716,7 @@
       return `<tbody>${dayHead}${blocks}</tbody>`;
     }).join("");
     const all = oneCondition ? `<p class="lab-mdr-cond-all">ทุกครั้งทดสอบ ${esc(model.formatCondition(conditions[0]))}</p>` : "";
-    const leftOut = [noSwell ? `t90 “–” = ${NO_SWELL_NOTE}` : "", notCured ? `t90 สีเทา = ${NOT_CURED_NOTE} (ค่าที่เครื่องวัดได้)` : ""].filter(Boolean).join(" · ");
+    const leftOut = [noSwell ? `t90 “–” = ${NO_SWELL_NOTE}` : "", notCured ? `t90 สีเทา = ${NOT_CURED_NOTE} เป็นค่าที่เครื่องวัดได้` : ""].filter(Boolean).join(" · ");
     const swellNote = leftOut ? `<p class="lab-mdr-cond-all lab-mdr-swell-note">${esc(leftOut)} (ไม่นับใน AVG/SD กราฟ และช่วงอ้างอิง)</p>` : "";
     return `${all}${swellNote}<table class="lab-table lab-mdr-table"><caption class="sr-only">ผล${esc(part.label)}รายครั้ง แบ่งตามวันและเงื่อนไขการทดสอบ พร้อมค่าเฉลี่ย (AVG) และส่วนเบี่ยงเบนมาตรฐาน (SD) ของแต่ละกลุ่ม</caption><thead>${head}</thead>${body}</table>`;
   }
