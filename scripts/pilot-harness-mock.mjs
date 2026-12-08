@@ -4854,6 +4854,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   //   CURE-PLATEAU: ขึ้นแล้วนิ่ง · CURE-REVERT: ขึ้นถึงสูงสุดแล้วลดลง · CURE-SPIKE: แรงบิดกระชากที่วินาทีแรก (แม่พิมพ์ปิด) ไม่นับเป็นจุดสูงสุด
   //   CURE-MULTI: สามเงื่อนไข (30 นาทีล่าสุด · 20 และ 40 นาทีก่อนหน้า) · CURE-CREEP: ยังขึ้นอยู่จนจบการทดสอบ (ยังไม่นิ่ง) · CURE-MIXED: นิ่ง 2 ครั้ง ยังไม่นิ่ง 1 ครั้ง
   //   F2 CURE-NOCURVE: ยังไม่แนบไฟล์กราฟ (F1 มีกราฟเสมอ) · F2 CURE-NOSWELL: ยางไม่พองตัวทุกครั้ง · F2 CURE-PARTIAL: ไม่พองตัว 1 ใน 3 ครั้ง
+  //   F1 CURE-NOTCURED: ยางไม่สุกทุกครั้ง (MH − ML ต่ำกว่า 1 dNm · 20270215010000_lab_mdr_f1_mh_after_min.sql)
   function mdrCureDemoTests() {
     const round = (value) => Math.round(value * 1000) / 1000;
     // shape(x) = สัดส่วนของช่วง ML–MH ที่วินาที x หลังจุดต่ำสุด (วินาทีที่ 25) · 25 วินาทีแรกแรงบิดลดลงสู่ ML
@@ -4897,6 +4898,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       ...run("CURE-MULTI", "F1", "2026-12-03", 3, 30, 1.9, 10.1, [shapes.plateau(200), shapes.plateau(210), shapes.plateau(215)]),
       ...run("CURE-CREEP", "F1", "2026-12-03", 3, 30, 1.7, 8.8, shapes.creep()),
       ...run("CURE-MIXED", "F1", "2026-12-03", 3, 30, 1.7, 9.0, [shapes.plateau(140), shapes.plateau(170), shapes.creep()]),
+      ...run("CURE-NOTCURED", "F1", "2026-12-03", 3, 30, 8.9, 9.5, shapes.plateau(90)),
       ...run("CURE-PLATEAU", "F2", "2026-12-03", 3, 30, 0.21, 0.52, [shapes.plateau(110), shapes.plateau(118), shapes.plateau(125)]),
       ...run("CURE-REVERT", "F2", "2026-12-03", 3, 30, 0.2, 0.47, [shapes.revert(90, 0.2), shapes.revert(95, 0.15), shapes.revert(100, 0.25)]),
       ...run("CURE-MULTI", "F2", "2026-11-26", 2, 40, 0.22, 0.55, [shapes.plateau(150), shapes.plateau(160)]),
@@ -5000,7 +5002,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     },
     // คอลัมน์ "นอกช่วงอ้างอิง (30 วัน)" ของรายการสูตร (20270212010000_lab_mdr_reference_periods.sql) — เขียนตาม SQL ไม่ใช้โค้ดของหน้าเว็บ
     // [{ formula, count }] ทุกสูตรของชุด เรียงตามสูตร · count = null เมื่อไม่มีครั้งใดใน 30 วันล่าสุดที่มีช่วงอ้างอิงให้เทียบ
-    // ค่า MH−ML, ts2, t90 (F2 ยางไม่พองตัว = ไม่นับ t90) ต่อ สูตร × ค่า × (เวลาทดสอบ, อุณหภูมิ)
+    // ค่า MH−ML, ts2, t90 (F2 ยางไม่พองตัว · F1 ยางไม่สุก MH−ML < 1 = ไม่นับ t90 · 20270215010000) ต่อ สูตร × ค่า × (เวลาทดสอบ, อุณหภูมิ)
     // ช่วงอ้างอิง = ช่วงที่ตั้งไว้ (mdrRefRows ที่ active) หรืออัตโนมัติ: วันทดสอบที่ i อยู่ในช่วงเมื่อ i ≤ 2 หรือผลของวันก่อนหน้า < 10
     // มีช่วง = ผล ≥ 10, วัน ≥ 2, ค่าไม่เท่ากันทุกค่า และ SD > 0 · ช่วง = AVG ± 2SD ของผลช่วงอ้างอิง (ขอบล่างไม่ต่ำกว่า 0)
     app_lab_mdr_out_of_range({ p_part }) {
@@ -5011,7 +5013,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         byFormula.get(row.formula).push(row);
       }
       const noSwell = (row) => p_part === "F2" && ((row.ml > 0 && row.mh - row.ml < 0.01 * row.ml) || (Number.isFinite(row.t90_s) && row.t90_s >= row.set_minutes * 60 - 10));
-      const metrics = (row) => [["delta", Math.round((row.mh - row.ml) * 1e6) / 1e6], ["ts2", row.ts2_s], ["t90", noSwell(row) ? null : row.t90_s]].filter(([, value]) => Number.isFinite(value));
+      const notCured = (row) => p_part === "F1" && Math.round((row.mh - row.ml) * 1e6) / 1e6 < 1;
+      const metrics = (row) => [["delta", Math.round((row.mh - row.ml) * 1e6) / 1e6], ["ts2", row.ts2_s], ["t90", noSwell(row) || notCured(row) ? null : row.t90_s]].filter(([, value]) => Number.isFinite(value));
       const band = (items, setting) => {
         const counts = new Map();
         for (const item of items) counts.set(item.date, (counts.get(item.date) ?? 0) + 1);

@@ -47,9 +47,27 @@ test("shifted T labels in the header (T10 … T90, no T100) do not change cure r
 test("the crossing is searched after the minimum, so the falling start of the curve is never read as a crossing", () => {
   const parsed = model.parseIni(iniText());
   assert.ok(parsed.test.ts1_s > 10, "torque is above ML + 1 during the first seconds, but ts1 is after the minimum");
-  const curve = [9, 5, 3, 2, 2.5, 3.1, 4.2, 6, 7, 7.5, 7.5];
-  assert.deepEqual(model.cureFromCurve(curve), { ml: 2, mh: 9, ts1_s: 5, ts2_s: 6, t50_s: 7, t90_s: null },
-    "a level never reached after the minimum (MH is the first sample here) is null, not a wrong time");
+  const curve = [7, 5, 3, 2, 2.5, 3.1, 4.2, 6, 7, 9, 9];
+  assert.deepEqual(model.cureFromCurve([2.4, 2.2, 2, 2, 2.5, 2.6, 2.6, 2.6, 2.6, 2.6]), { ml: 2, mh: 2.6, ts1_s: null, ts2_s: null, t50_s: 4, t90_s: 5 },
+    "a level never reached after the minimum is null, not a wrong time; ML is the first of equal lows");
+  assert.deepEqual(model.cureFromCurve(curve), { ml: 2, mh: 9, ts1_s: 5, ts2_s: 6, t50_s: 7, t90_s: 9 });
+});
+
+test("MH is the highest torque at or after the lowest point: a curve that starts high (die closing) and falls gives MH, t50 and t90 like the machine", () => {
+  // ปิดแม่พิมพ์: วินาที 0 สูงสุดของทั้งกราฟ แรงบิดลดลงถึงต่ำสุด แล้วขึ้นเล็กน้อย (ยางไม่สุก) · ข้อมูลสมมติ
+  const falling = [9, 5, 3, 2, 2.5, 3.1, 4.2, 6, 7, 7.5, 7.5];
+  assert.deepEqual(model.cureFromCurve(falling), { ml: 2, mh: 7.5, ts1_s: 5, ts2_s: 6, t50_s: 7, t90_s: 8 },
+    "MH = 7.5 (the 9 at second 0 is before the minimum), so t50/t90 exist");
+  const slight = [10.6, 9.8, 9.3, 9.1, 9.05, 9.0, 9.1, 9.3, 9.5, 9.6, 9.65, 9.7, 9.7];
+  assert.deepEqual(model.cureFromCurve(slight), { ml: 9, mh: 9.7, ts1_s: null, ts2_s: null, t50_s: 8, t90_s: 10 },
+    "starts high, falls, rises 0.7 dNm: MH 9.7 not 10.6, ts1 never reached");
+  // กราฟที่ค่าสูงสุดอยู่หลังจุดต่ำสุดอยู่แล้ว: ผลเหมือนกติกาเดิม (สูงสุดของทั้งกราฟ)
+  const parsed = model.parseIni(iniText());
+  assert.deepEqual([parsed.test.ml, parsed.test.mh, parsed.test.t50_s, parsed.test.t90_s], [2, 8, 70, 118]);
+  const late = [3, 2.5, 2, 4, 6, 8, 8.5, 8.4, 8.4, 8.4];
+  assert.deepEqual(model.cureFromCurve(late), { ml: 2, mh: 8.5, ts1_s: 3, ts2_s: 3, t50_s: 4, t90_s: 5 });
+  // ค่าสูงสุดเท่ากันทั้งก่อนและหลังจุดต่ำสุด: MH เท่าเดิม
+  assert.equal(model.cureFromCurve([8, 4, 2, 5, 8, 8, 8, 8, 8, 8]).mh, 8);
 });
 
 test("names: trimmed, F1 = cure, F2 = swelling, formula without the suffix; anything else is skipped with a reason", () => {
@@ -190,9 +208,40 @@ test("C: an F2 test where the rubber did not swell keeps ML/MH but its t50/t90 a
   assert.equal(f2[0].t90_s, 1797, "the stored rows are not changed");
   assert.equal(model.noSwell({ ml: 8000, mh: 8100, set_minutes: 30, t90_s: 1789 }), false, "1.25 % rise and t90 11 s before the end: a real result");
   assert.equal(model.noSwell({ ml: 8000, mh: 8100, set_minutes: 30, t90_s: 1790 }), true, "t90 10 s before the end");
-  assert.equal(model.applyDisplayRules(f2, "F1"), f2, "cure tests are not touched");
+  assert.equal(model.applyDisplayRules(f2, "F1"), f2, "the swelling rule is not applied to cure tests (nothing changes: the same array)");
   const day = model.groupByDate(shown.slice(2))[0];
   assert.equal(day.groups[0].stats.t90_s.n, 1, "a test that did not swell is left out of AVG/SD");
+});
+
+test("F1 not cured (MH − ML under 1 dNm): ML/MH stay, t50/t90 are not counted in AVG/SD, the trend or the cure-time columns", () => {
+  assert.equal(model.NOT_CURED_RISE, 1);
+  const f1 = model.normalizeTests([
+    { id: 1, machine_id: "1", test_date: "2026-11-14", test_time: "09:00", set_minutes: 30, temperature_c: 155, ml: "9.263", mh: "10.002", t50_s: 32, t90_s: 48 },
+    { id: 2, machine_id: "2", test_date: "2026-11-14", test_time: "09:30", set_minutes: 30, temperature_c: 155, ml: "1.23", mh: "15.65", t50_s: 70, t90_s: 118 },
+    { id: 3, machine_id: "3", test_date: "2026-11-14", test_time: "10:00", set_minutes: 30, temperature_c: 155, ml: "7.001", mh: "8.001", t50_s: 27, t90_s: 55 },
+    { id: 4, machine_id: "4", test_date: "2026-11-14", test_time: "10:30", set_minutes: 30, temperature_c: 155, ml: "7.831", mh: "7.831", t50_s: 1724, t90_s: 1724 },
+  ], "XNC01");
+  assert.deepEqual(f1.map(model.notCured), [true, false, false, true], "0.739 and 0 dNm are not cured; exactly 1 dNm (8.001 − 7.001 = 0.9999999999999991 in floating point) is cured");
+  assert.equal(model.notCured({ ml: 2, mh: 2.999999 }), true);
+  assert.equal(model.notCured({ ml: null, mh: 3 }), false, "no value = no rule");
+  const shown = model.applyDisplayRules(f1, "F1");
+  assert.deepEqual(shown.map((test) => [test.not_cured === true, test.t50_s, test.t90_s]), [[true, null, null], [false, 70, 118], [false, 27, 55], [true, null, null]]);
+  assert.deepEqual([shown[0].ml, shown[0].mh, shown[0].t90_raw], [9.263, 10.002, 48], "ML/MH stay, the machine's t90 is kept aside");
+  assert.equal(f1[0].t90_s, 48, "the stored rows are not changed");
+  assert.equal(model.applyDisplayRules(f1, "F2").some((test) => test.not_cured), false, "the cure rule is for F1 only");
+  const stats = model.groupByDate(shown)[0].groups[0].stats;
+  assert.deepEqual([stats.t90_s.n, stats.t90_s.avg, stats.mh.n], [2, 86.5, 4], "left out of the t90 AVG/SD, still in MH");
+  // แนวโน้ม: ไม่นับ t90 ของครั้งที่ยางไม่สุก (ค่าดิบจากฟีด) · ML/MH ยังนับ
+  assert.equal(model.trendValue(f1[0], "t90_s", "F1"), null);
+  assert.equal(model.trendValue(f1[0], "mh", "F1"), 10.002);
+  assert.equal(model.trendValue(f1[1], "t90_s", "F1"), 118);
+  assert.equal(model.trendValue({ ml: 6092, mh: 6092.5, t90_s: 300, set_minutes: 30 }, "t90_s", "F2"), null, "F2 keeps its own rule (0.5 < 1% of ML)");
+  assert.equal(model.trendValue({ ml: 8000, mh: 8000.5, t90_s: 300, set_minutes: 30 }, "t90_s", "F1"), null);
+  const points = model.trendDays(f1, "F1").find((group) => group.metric === "t90_s").points;
+  assert.deepEqual(points.map((point) => point.k), [86500000n], "the day's t90 average uses the cured tests only");
+  // ช่วงอ้างอิง: ค่า t90 ของครั้งที่ยางไม่สุกไม่อยู่ในชุดค่า
+  const ref = model.referenceOf(shown, "t90_s", model.conditionKey(shown[0]));
+  assert.equal(ref.n, 2);
 });
 
 test("G: a curve shorter than the set time (machine stopped early) is skipped with a reason", () => {

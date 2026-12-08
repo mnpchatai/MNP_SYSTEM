@@ -86,6 +86,9 @@ insert into public.lab_mdr_tests (test_name, formula, part, machine_id, test_dat
   -- CURE4: แรงบิดไม่ขึ้น ไม่มี t90 · CURE5: ทดสอบ 4 นาที (สั้นกว่า 5 นาที = ยังไม่นิ่งเสมอ)
   ('CURE4F1', 'CURE4', 'F1', '1', date '2026-11-10', '08:00', 155, 30, 1, 6, null, pg_temp.cure_curve('flat', 1801)),
   ('CURE5F1', 'CURE5', 'F1', '1', date '2026-11-10', '08:00', 155, 4, 1, 6, 90, pg_temp.cure_curve('plateau', 241, 100)),
+  -- CURE6: ยางไม่สุก (MH − ML 0.5 < 1 dNm) ไม่นับทั้ง t90 และกราฟนิ่ง · MH − ML 1 พอดี = สุก นับตามปกติ (20270215010000_lab_mdr_f1_mh_after_min.sql)
+  ('CURE6F1', 'CURE6', 'F1', '1', date '2026-11-10', '08:00', 155, 30, 1, 1.5, 250, pg_temp.cure_curve('plateau', 1801, 400)),
+  ('CURE6F1', 'CURE6', 'F1', '2', date '2026-11-10', '08:00', 155, 30, 1, 2, 300, pg_temp.cure_curve('plateau', 1801, 400)),
   -- CUREB1 (F2 · 30 นาที): ปกติมีกราฟ · ยางไม่พองตัวแบบ t90 ≥ 30 × 60 − 10 (มีกราฟ ไม่นับ)
   ('CUREB1F2', 'CUREB1', 'F2', '1', date '2026-11-10', '08:00', 155, 30, 1000, 2000, 600, pg_temp.cure_curve('plateau', 1801, 400)),
   ('CUREB1F2', 'CUREB1', 'F2', '2', date '2026-11-10', '08:00', 155, 30, 1000, 2000, 1790, pg_temp.cure_curve('plateau', 1801, 300));
@@ -100,15 +103,16 @@ set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"88100000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 
 select is((select jsonb_agg(u.item order by u.at) from jsonb_array_elements(public.app_lab_mdr_cure_times('F1')) with ordinality as u(item, at) where u.item->>'formula' like 'CURE%'),
-  '[{"formula":"CURE1","set_minutes":30,"temperature_c":155,"tests":3,"last_date":"2026-11-10","t90_n":2,"t90_avg":206,"t90_max":211,"plateau_n":3,"plateau_avg":449,"plateau_max":614,"not_flat":0,"no_swell":0,"no_curve":0},
-    {"formula":"CURE1","set_minutes":30,"temperature_c":165,"tests":1,"last_date":"2026-11-10","t90_n":1,"t90_avg":180,"t90_max":180,"plateau_n":1,"plateau_avg":317,"plateau_max":317,"not_flat":0,"no_swell":0,"no_curve":0},
-    {"formula":"CURE1","set_minutes":20,"temperature_c":155,"tests":1,"last_date":"2026-11-05","t90_n":1,"t90_avg":150,"t90_max":150,"plateau_n":1,"plateau_avg":416,"plateau_max":416,"not_flat":0,"no_swell":0,"no_curve":0},
-    {"formula":"CURE2","set_minutes":30,"temperature_c":155,"tests":3,"last_date":"2026-11-10","t90_n":3,"t90_avg":903,"t90_max":1210,"plateau_n":1,"plateau_avg":416,"plateau_max":416,"not_flat":2,"no_swell":0,"no_curve":0},
-    {"formula":"CURE4","set_minutes":30,"temperature_c":155,"tests":1,"last_date":"2026-11-10","t90_n":0,"t90_avg":null,"t90_max":null,"plateau_n":0,"plateau_avg":null,"plateau_max":null,"not_flat":0,"no_swell":0,"no_curve":0},
-    {"formula":"CURE5","set_minutes":4,"temperature_c":155,"tests":1,"last_date":"2026-11-10","t90_n":1,"t90_avg":90,"t90_max":90,"plateau_n":0,"plateau_avg":null,"plateau_max":null,"not_flat":1,"no_swell":0,"no_curve":0}]'::jsonb,
-  'F1: one row per formula and condition, the latest condition first (same day: more runs first), conditions never mixed, still-rising runs counted apart');
+  '[{"formula":"CURE1","set_minutes":30,"temperature_c":155,"tests":3,"last_date":"2026-11-10","t90_n":2,"t90_avg":206,"t90_max":211,"plateau_n":3,"plateau_avg":449,"plateau_max":614,"not_flat":0,"no_swell":0,"not_cured":0,"no_curve":0},
+    {"formula":"CURE1","set_minutes":30,"temperature_c":165,"tests":1,"last_date":"2026-11-10","t90_n":1,"t90_avg":180,"t90_max":180,"plateau_n":1,"plateau_avg":317,"plateau_max":317,"not_flat":0,"no_swell":0,"not_cured":0,"no_curve":0},
+    {"formula":"CURE1","set_minutes":20,"temperature_c":155,"tests":1,"last_date":"2026-11-05","t90_n":1,"t90_avg":150,"t90_max":150,"plateau_n":1,"plateau_avg":416,"plateau_max":416,"not_flat":0,"no_swell":0,"not_cured":0,"no_curve":0},
+    {"formula":"CURE2","set_minutes":30,"temperature_c":155,"tests":3,"last_date":"2026-11-10","t90_n":3,"t90_avg":903,"t90_max":1210,"plateau_n":1,"plateau_avg":416,"plateau_max":416,"not_flat":2,"no_swell":0,"not_cured":0,"no_curve":0},
+    {"formula":"CURE4","set_minutes":30,"temperature_c":155,"tests":1,"last_date":"2026-11-10","t90_n":0,"t90_avg":null,"t90_max":null,"plateau_n":0,"plateau_avg":null,"plateau_max":null,"not_flat":0,"no_swell":0,"not_cured":0,"no_curve":0},
+    {"formula":"CURE5","set_minutes":4,"temperature_c":155,"tests":1,"last_date":"2026-11-10","t90_n":1,"t90_avg":90,"t90_max":90,"plateau_n":0,"plateau_avg":null,"plateau_max":null,"not_flat":1,"no_swell":0,"not_cured":0,"no_curve":0},
+    {"formula":"CURE6","set_minutes":30,"temperature_c":155,"tests":2,"last_date":"2026-11-10","t90_n":1,"t90_avg":300,"t90_max":300,"plateau_n":1,"plateau_avg":416,"plateau_max":416,"not_flat":0,"no_swell":0,"not_cured":1,"no_curve":0}]'::jsonb,
+  'F1: one row per formula and condition, the latest condition first (same day: more runs first), conditions never mixed, still-rising runs counted apart, not-cured runs (MH − ML under 1) left out of t90 and the plateau');
 select is((select jsonb_agg(u.item order by u.at) from jsonb_array_elements(public.app_lab_mdr_cure_times('F2')) with ordinality as u(item, at) where u.item->>'formula' like 'CURE%'),
-  '[{"formula":"CUREB1","set_minutes":30,"temperature_c":155,"tests":4,"last_date":"2026-11-10","t90_n":2,"t90_avg":620,"t90_max":640,"plateau_n":1,"plateau_avg":416,"plateau_max":416,"not_flat":0,"no_swell":2,"no_curve":1}]'::jsonb,
+  '[{"formula":"CUREB1","set_minutes":30,"temperature_c":155,"tests":4,"last_date":"2026-11-10","t90_n":2,"t90_avg":620,"t90_max":640,"plateau_n":1,"plateau_avg":416,"plateau_max":416,"not_flat":0,"no_swell":2,"not_cured":0,"no_curve":1}]'::jsonb,
   'F2: no-swell runs (both rules) give neither t90 nor a plateau even with a curve; a normal run without a curve file keeps its t90');
 select is(jsonb_typeof(public.app_lab_mdr_cure_times('F1')), 'array', 'the result is a JSON array');
 select ok(not exists (select 1 from jsonb_array_elements(public.app_lab_mdr_cure_times('F2')) item where item->>'formula' in ('CURE1', 'CURE2', 'CURE4', 'CURE5')),

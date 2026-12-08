@@ -7,7 +7,7 @@
 // สูตร = ชื่อที่ตัด F1/F2 ออก (A2004F1 → A2004) ซ้ำกันเมื่อชื่อ + วันที่ + เวลา + ID ตรงกัน (ฐานข้อมูลใช้คีย์เดียวกัน)
 //
 // F1: หัวไฟล์บางไฟล์ใส่ชื่อ T ผิดตำแหน่ง (T10 T30 T50 T90 ไม่มี T100 ทั้งที่ค่าจริงคือ T30 T50 T90 T100) จึงคำนวณจากกราฟ:
-//   ML/MH = แรงบิดต่ำสุด/สูงสุด, ts1/ts2 = วินาทีแรกหลังจุดต่ำสุดที่แรงบิด ≥ ML+1/ML+2 dNm, tx = วินาทีแรกหลังจุดต่ำสุดที่ ≥ ML + x%·(MH−ML)
+//   ML = แรงบิดต่ำสุด (ครั้งแรกที่พบ) · MH = แรงบิดสูงสุดตั้งแต่จุดนั้น (ไม่นับยอดตอนปิดแม่พิมพ์ช่วงต้นกราฟ เหมือนเครื่อง), ts1/ts2 = วินาทีแรกหลังจุดต่ำสุดที่แรงบิด ≥ ML+1/ML+2 dNm, tx = วินาทีแรกหลังจุดต่ำสุดที่ ≥ ML + x%·(MH−ML)
 //   ตรวจกับไฟล์จริง 141 ไฟล์ (ส.ค.–พ.ย. 2569) ตรงกับค่าที่เครื่องแสดงทุกไฟล์ ยกเว้น 2 ค่าที่ต่างกัน 1 วินาที
 // F2: ไฟล์ผลมีเฉพาะหัวไฟล์ (ไม่มีกราฟ ไม่มี TS) จึงใช้ค่าจากหัวไฟล์ เวลา 0:00 = ไม่ได้วัด และแก้ชื่อ T ที่เลื่อนแบบเดียวกัน
 // กราฟของ F2 อยู่อีกไฟล์ `<ชื่อ>$<ID>.ini` ในโฟลเดอร์ชื่อวันที่ (YYYY-MM-DD): ไม่มีหัวไฟล์ มีแต่แถว "วินาทีก่อน แรงบิดก่อน วินาที แรงบิด" ทุกวินาที
@@ -27,6 +27,8 @@
   // F2 ที่ยางไม่พองตัว (ค่าตั้งต้นที่เสนอเจ้าของงาน 2026-11-23): MH−ML น้อยกว่า 1% ของ ML หรือ t90 ถึงเวลาทดสอบ − 10 วินาที = เครื่องเขียน t50/t90 เป็นเวลาจบการทดสอบ
   const NO_SWELL_RISE = 0.01;
   const NO_SWELL_END_S = 10;
+  // F1 ที่ยางไม่สุก (เจ้าของงานยืนยัน 2026-12-08): MH − ML น้อยกว่า 1 dNm = แรงบิดแทบไม่ขึ้น t50/t90 ที่คิดได้จากช่วงแคบนั้นไม่ใช่ผลวัด
+  const NOT_CURED_RISE = 1;
   const MIN_BAND_TESTS = 10; // ช่วงอ้างอิง (AVG ± 2SD ของผลช่วงอ้างอิง) ต้องมีผลอย่างน้อยเท่านี้ในเงื่อนไขเดียวกัน
   const MIN_REF_DAYS = 2; // และอย่างน้อยเท่านี้วันทดสอบ (วันเดียวให้ช่วงแคบจนดูเหมือนสเปก)
   const CURVE_BATCH = 25; // ไฟล์กราฟ F2 ต่อคำขอ (ฐานข้อมูลรับไม่เกิน 25)
@@ -119,13 +121,14 @@
   }
 
   // ผลการสุกจากกราฟ (แรงบิดทุก 1 วินาที เริ่มวินาที 0) เวลาที่ไม่ถึงเกณฑ์ภายในการทดสอบ = null
+  // ML = จุดต่ำสุดครั้งแรก · MH = สูงสุดตั้งแต่จุดนั้น (เจ้าของงานยืนยัน 2026-12-08: บางกราฟเริ่มสูงที่วินาที 0 ตอนปิดแม่พิมพ์แล้วแรงบิดลดลง
+  //   MH จากทั้งกราฟจึงสูงเกินจริงและ t50/t90 ไม่มีค่า) กติกาเดียวกับ plateauOf และ app_lab_mdr_upload / private.lab_mdr_f1_recompute_mh
+  //   ใน 20270215010000_lab_mdr_f1_mh_after_min.sql
   function cureFromCurve(curve) {
     let low = 0;
-    let high = 0;
-    for (let index = 1; index < curve.length; index += 1) {
-      if (curve[index] < curve[low]) low = index;
-      if (curve[index] > curve[high]) high = index;
-    }
+    for (let index = 1; index < curve.length; index += 1) if (curve[index] < curve[low]) low = index;
+    let high = low;
+    for (let index = low + 1; index < curve.length; index += 1) if (curve[index] > curve[high]) high = index;
     const ml = curve[low];
     const mh = curve[high];
     const reach = (threshold) => {
@@ -825,9 +828,22 @@
     const atEnd = end !== null && Number.isFinite(test.t90_s) && test.t90_s >= end;
     return flat || atEnd;
   }
+  /* ---------- F1: ยางไม่สุก ---------- */
+  // MH − ML น้อยกว่า NOT_CURED_RISE dNm (กติกาเดียวกับ F2 ยางไม่พองตัว: ใช้ตอนแสดงผล ไม่แก้ข้อมูล ML/MH คงไว้ t50/t90 = null)
+  // MH − ML ปัดที่ทศนิยม 6 ตำแหน่งก่อนเทียบ (เหมือน metricValue · ค่าจากไฟล์มีทศนิยมไม่เกินนั้น) จึงตรงกับ mh − ml < 1 แบบ numeric ในฐานข้อมูล
+  //   เช่น 8.001 − 7.001 ได้ 0.9999999999999991 ใน double แต่เป็น 1 พอดี = สุก
+  //   (app_lab_mdr_out_of_range · private.lab_mdr_trend_days · app_lab_mdr_cure_times ใน 20270215010000_lab_mdr_f1_mh_after_min.sql)
+  function notCured(test) {
+    const ml = test?.ml;
+    const mh = test?.mh;
+    return Number.isFinite(ml) && Number.isFinite(mh) && Math.round((mh - ml) * 1e6) / 1e6 < NOT_CURED_RISE;
+  }
+  // ผลที่แสดง: F2 ยางไม่พองตัว (no_swell) · F1 ยางไม่สุก (not_cured) = t50/t90 เป็น null (ไม่นับใน AVG/SD กราฟ และช่วงอ้างอิง) ค่าเดิมของ t90 อยู่ที่ t90_raw
+  // ชุดที่ไม่มีครั้งไหนเข้ากติกา = อาร์เรย์เดิม (ไม่คัดลอก)
   function applyDisplayRules(tests, partKey) {
-    if (partKey !== "F2") return tests;
-    return tests.map((test) => (noSwell(test) ? { ...test, t50_s: null, t90_s: null, no_swell: true, t90_raw: test.t90_s } : test));
+    if (partKey === "F2") return tests.map((test) => (noSwell(test) ? { ...test, t50_s: null, t90_s: null, no_swell: true, t90_raw: test.t90_s } : test));
+    if (partKey === "F1" && tests.some(notCured)) return tests.map((test) => (notCured(test) ? { ...test, t50_s: null, t90_s: null, not_cured: true, t90_raw: test.t90_s } : test));
+    return tests;
   }
 
   /* ---------- นาทีที่กราฟนิ่ง และ t90 ต่อเงื่อนไข (รายการสูตร) ---------- */
@@ -859,7 +875,7 @@
 
   // สรุปต่อ สูตร × เงื่อนไข (เวลาทดสอบ, อุณหภูมิ) ของหนึ่งชุดทดสอบ = คำตอบของ app_lab_mdr_cure_times (Supabase จำลองเรียกฟังก์ชันนี้)
   // rows = แถวดิบของชุดนั้น { formula, set_minutes, temperature_c, test_date, ml, mh, t90_s, curve }
-  //   F2 ยางไม่พองตัว (noSwell) = ไม่นับทั้ง t90 และกราฟนิ่ง (no_swell) · t90 ว่าง = ไม่นับ t90 · ไม่มีกราฟ = no_curve
+  //   F2 ยางไม่พองตัว (noSwell) = ไม่นับทั้ง t90 และกราฟนิ่ง (no_swell) · F1 ยางไม่สุก (notCured) = เช่นเดียวกัน (not_cured) · t90 ว่าง = ไม่นับ t90 · ไม่มีกราฟ = no_curve
   //   t90_avg / plateau_avg = ค่าเฉลี่ยปัดเป็นวินาทีเต็ม · plateau_* นับเฉพาะครั้งที่นิ่ง (flat) · not_flat = ครั้งที่ยังไม่นิ่งภายในเวลาทดสอบ
   // เรียงตามสูตร แล้วเงื่อนไขที่ทดสอบล่าสุดก่อน (วันเดียวกัน = ผลมากกว่าก่อน แล้วเวลาทดสอบสั้นก่อน)
   const cureOrder = (a, b) => (a.formula < b.formula ? -1 : a.formula > b.formula ? 1 : 0)
@@ -871,11 +887,12 @@
     for (const row of Array.isArray(rows) ? rows : []) {
       const test = { set_minutes: num(row.set_minutes), temperature_c: num(row.temperature_c), ml: num(row.ml), mh: num(row.mh), t90_s: num(row.t90_s) };
       const key = `${row.formula}|${conditionKey(test)}`;
-      if (!groups.has(key)) groups.set(key, { formula: String(row.formula), set_minutes: test.set_minutes, temperature_c: test.temperature_c, tests: 0, last_date: "", t90: [], flat: [], not_flat: 0, no_swell: 0, no_curve: 0 });
+      if (!groups.has(key)) groups.set(key, { formula: String(row.formula), set_minutes: test.set_minutes, temperature_c: test.temperature_c, tests: 0, last_date: "", t90: [], flat: [], not_flat: 0, no_swell: 0, not_cured: 0, no_curve: 0 });
       const group = groups.get(key);
       group.tests += 1;
       if (String(row.test_date) > group.last_date) group.last_date = String(row.test_date);
       if (partKey === "F2" && noSwell(test)) { group.no_swell += 1; continue; }
+      if (partKey === "F1" && notCured(test)) { group.not_cured += 1; continue; }
       if (test.t90_s !== null) group.t90.push(test.t90_s);
       if (!Array.isArray(row.curve)) { group.no_curve += 1; continue; }
       const plateau = plateauOf(row.curve);
@@ -888,17 +905,17 @@
       return {
         formula: group.formula, set_minutes: group.set_minutes, temperature_c: group.temperature_c, tests: group.tests, last_date: group.last_date,
         t90_n: t90.n, t90_avg: t90.avg, t90_max: t90.max, plateau_n: flat.n, plateau_avg: flat.avg, plateau_max: flat.max,
-        not_flat: group.not_flat, no_swell: group.no_swell, no_curve: group.no_curve,
+        not_flat: group.not_flat, no_swell: group.no_swell, not_cured: group.not_cured, no_curve: group.no_curve,
       };
     }).sort(cureOrder);
   }
 
   // เวลาทดสอบแนะนำของหนึ่งแถวของ cureTimes (สูตร × เงื่อนไข) — คำแนะนำเท่านั้น ไม่เปลี่ยนค่าที่เครื่องหรือข้อมูล (เจ้าของงานยืนยัน 2026-12-07)
-  // ตรวจตามลำดับ: ไม่ทราบเวลาทดสอบที่ตั้ง → มีครั้งที่ยังไม่นิ่ง (ยังไม่ควรลด ไม่ให้ตัวเลขไม่ว่ามีกี่ครั้ง) → ยางไม่พองตัวทุกครั้ง → ผลที่กราฟนิ่งน้อยกว่า 10 ครั้ง
+  // ตรวจตามลำดับ: ไม่ทราบเวลาทดสอบที่ตั้ง → มีครั้งที่ยังไม่นิ่ง (ยังไม่ควรลด ไม่ให้ตัวเลขไม่ว่ามีกี่ครั้ง) → ยางไม่พองตัว / ยางไม่สุกทุกครั้ง → ผลที่กราฟนิ่งน้อยกว่า 10 ครั้ง
   //   แล้ว วินาที = มากกว่าระหว่าง t90 สูงสุด × 2 (ไม่มี t90 = 0) กับ นาทีที่กราฟนิ่งช้าสุด + 300 วินาที → นาที = ปัดขึ้นทีละ 5 นาที ไม่ต่ำกว่า 10
   //   นาทีนั้นไม่สั้นกว่าเวลาที่ตั้ง = คงเดิม (ไม่แนะนำให้ยาวขึ้น) · สั้นกว่า = shorten
   // คืน { kind: "none" | "not_flat" | "keep" | "shorten", minutes (เฉพาะ shorten), set_minutes, t90_s, plateau_s (สองค่าที่เทียบ · null เมื่อไม่ได้คิด), measured, not_flat, cause, reason }
-  //   cause ของ "none": no_set = ไม่ทราบเวลาที่ตั้ง · no_swell = ยางไม่พองตัวทุกครั้ง · few = ผลที่กราฟนิ่งน้อยกว่าเกณฑ์ ("" เมื่อไม่ใช่ none)
+  //   cause ของ "none": no_set = ไม่ทราบเวลาที่ตั้ง · no_swell = ยางไม่พองตัวทุกครั้ง · not_cured = ยางไม่สุกทุกครั้ง (แถวจากฐานข้อมูลเก่าไม่มี not_cured = 0) · few = ผลที่กราฟนิ่งน้อยกว่าเกณฑ์ ("" เมื่อไม่ใช่ none)
   const REC_T90_MULTIPLIER = 2;
   const REC_MARGIN_S = 300;
   const REC_STEP_MIN = 5;
@@ -914,6 +931,7 @@
     if (set === null || !(set > 0)) return { ...base, cause: "no_set", reason: "ไม่ทราบเวลาทดสอบที่ตั้ง" };
     if (notFlat > 0) return { ...base, kind: "not_flat" };
     if (count("tests") > 0 && count("no_swell") === count("tests")) return { ...base, cause: "no_swell", reason: "ยางไม่พองตัวทุกครั้ง" };
+    if (count("tests") > 0 && count("not_cured") === count("tests")) return { ...base, cause: "not_cured", reason: "ยางไม่สุกทุกครั้ง" };
     const plateauMax = num(row?.plateau_max);
     if (measured < REC_MIN_TESTS || plateauMax === null) {
       const reason = noCurve > 0
@@ -953,7 +971,7 @@
   /* ---------- สัญญาณแนวโน้ม (SPC run rules) ---------- */
   // กติกาเดียวกันสามที่: ที่นี่ (หน้าเว็บและ Supabase จำลอง) · SQL ใน 20270211010000_lab_mdr_trend_alerts.sql (private.lab_mdr_trend_days / lab_mdr_trend_signals)
   // เจ้าของงานยืนยัน 2026-12-04: หนึ่งจุด = ค่าเฉลี่ยของหนึ่งวันทดสอบ ต่อ สูตร × ชุดทดสอบ × เงื่อนไข (เวลาทดสอบ, อุณหภูมิ) × ค่า (ML, MH, ts2, t90)
-  //   ค่าต่อครั้งเหมือน app_lab_mdr_out_of_range: ค่าที่ไม่มี = ไม่นับ · F2 ยางไม่พองตัว = ไม่นับ t90 · วันที่ไม่มีค่าของค่านั้น = ไม่มีจุด
+  //   ค่าต่อครั้งเหมือน app_lab_mdr_out_of_range: ค่าที่ไม่มี = ไม่นับ · F2 ยางไม่พองตัว / F1 ยางไม่สุก = ไม่นับ t90 · วันที่ไม่มีค่าของค่านั้น = ไม่มีจุด
   //   ตัดสินที่จุดล่าสุดเท่านั้น (เตือนเรื่องตอนนี้ ไม่ใช่ช่วงในอดีต) · ต้องมีจุดอ้างอิงอย่างน้อย 6 วันก่อนช่วงที่ตรวจ
   //   shift = 7 จุดล่าสุดอยู่เหนือ (หรือใต้) ค่าเฉลี่ยของจุดก่อนหน้าทั้งหมด (เท่ากับค่าเฉลี่ย = ไม่นับ) · ต้องมี ≥ 13 จุด
   //   trend = 5 จุดล่าสุดสูงขึ้น (หรือต่ำลง) ทุกจุด · ต้องมี ≥ 11 จุด
@@ -970,7 +988,7 @@
 
   // ค่าของหนึ่งครั้งสำหรับสัญญาณแนวโน้ม (null = ไม่นับ) · partKey = F1/F2
   function trendValue(test, metric, partKey) {
-    if (metric === "t90_s" && partKey === "F2" && noSwell(test)) return null;
+    if (metric === "t90_s" && ((partKey === "F2" && noSwell(test)) || (partKey === "F1" && notCured(test)))) return null;
     const value = test?.[metric];
     return value === null || value === undefined || value === "" || !Number.isFinite(Number(value)) ? null : Number(value);
   }
@@ -1185,10 +1203,10 @@
   }
 
   const api = {
-    MAX_FILE_BYTES, MAX_POINTS, UPLOAD_BATCH, CURVE_BATCH, CURVE_BATCH_POINTS, CURVE_OUTCOMES, CURVE_SLACK_S, NO_SWELL_RISE, NO_SWELL_END_S, MIN_BAND_TESTS, PARTS, METRICS, SKIP, findPart,
+    MAX_FILE_BYTES, MAX_POINTS, UPLOAD_BATCH, CURVE_BATCH, CURVE_BATCH_POINTS, CURVE_OUTCOMES, CURVE_SLACK_S, NO_SWELL_RISE, NO_SWELL_END_S, NOT_CURED_RISE, MIN_BAND_TESTS, PARTS, METRICS, SKIP, findPart,
     parseClock, splitName, cureFromCurve, parseIni, testKey, classifyFiles, groupSkipped, chunk, chunkGroups, SHORT_FORMULA_CHARS, shortFormulaWarnings,
     looksLikeCurveFile, parseCurveFile, curveDate, curvePayload, chunkCurves, newCurveTally, tallyCurveOutcomes,
-    mean, sampleSd, normalBand, MIN_REF_DAYS, referenceBand, referenceKey, referenceFor, referenceOf, metricValue, summarize, groupByDate, hasMetric, normalizeTests, noSwell, applyDisplayRules,
+    mean, sampleSd, normalBand, MIN_REF_DAYS, referenceBand, referenceKey, referenceFor, referenceOf, metricValue, summarize, groupByDate, hasMetric, normalizeTests, noSwell, notCured, applyDisplayRules,
     TREND_METRICS, TREND_RULES, TREND_REF_DAYS, TREND_RUN, TREND_MIN_DAYS, TREND_QUIET_MS, TREND_METRIC_LABELS, trendValue, trendDays, trendSignals, trendEvaluate, trendApply, trendAlertText, formatDateRange,
     conditionKey, conditionsOf, formatCondition, PLATEAU_PERCENT, PLATEAU_HOLD_S, plateauOf, cureOrder, cureTimes,
     REC_T90_MULTIPLIER, REC_MARGIN_S, REC_STEP_MIN, REC_FLOOR_MIN, REC_MIN_TESTS, recommendedTestTime,
