@@ -658,7 +658,7 @@
     const charted = new Set(Array.isArray(curveDates) ? curveDates : curveDates ? [curveDates] : []);
     const { keys: bandKeys, bandFor } = bandLookup(allDays, references);
     const part = model.findPart(partKey);
-    // ครั้งที่ยางไม่พองตัว (F2) / ยางไม่สุก (F1): คอลัมน์ t90 คงไว้แม้ทุกครั้งไม่นับ (เห็น "–" พร้อมเหตุผล ไม่ใช่คอลัมน์หายไปเฉย ๆ)
+    // ครั้งที่ยางไม่พองตัว (F2) / ยางไม่สุก (F1): คอลัมน์ t90 คงไว้แม้ทุกครั้งไม่นับ (ไม่พองตัว = "–" · ไม่สุก = ค่าที่เครื่องวัดสีเทา พร้อมเหตุผล ไม่ใช่คอลัมน์หายไปเฉย ๆ)
     const noSwell = days.some((day) => day.tests.some((test) => test.no_swell));
     const notCured = days.some((day) => day.tests.some((test) => test.not_cured));
     // แรงบิดเริ่มต้นเหมือนคอลัมน์อื่น: ไม่มีค่าเลย (feed รุ่นเก่า / F2 ที่ยังไม่แนบกราฟ) = ไม่แสดงคอลัมน์ ส่วนแถวที่ไม่มีค่าในคอลัมน์ที่แสดงเป็น "–"
@@ -680,6 +680,9 @@
       const value = model.metricValue(test, metric.key);
       if ((test.no_swell || test.not_cured) && metric.key === "t90_s") {
         const note = test.no_swell ? NO_SWELL_NOTE : NOT_CURED_NOTE;
+        // F1 ยางไม่สุก: แสดง t90 ที่เครื่องวัดได้ (t90_raw) เป็นสีเทาพร้อมป้าย ให้รู้ว่าเครื่องได้ผลอะไร แต่ไม่นับ (เจ้าของงาน 2026-12-08) · ไม่มีค่า = "–"
+        const raw = test.not_cured && Number.isFinite(test.t90_raw) ? model.formatMetric(metric, test.t90_raw, partKey) : "";
+        if (raw) return `<td class="num lab-mdr-unmeasured" title="${esc(`${note} (${NOT_COUNTED})`)}">${esc(raw)}<small class="lab-mdr-unmeasured-tag" aria-hidden="true">ยางไม่สุก</small><span class="sr-only"> ${esc(note)} · ${NOT_COUNTED}</span></td>`;
         return `<td class="num lab-mdr-unmeasured" title="${esc(note)}">–<span class="sr-only"> ${esc(note)}</span></td>`;
       }
       const text = model.formatMetric(metric, value, partKey);
@@ -713,8 +716,8 @@
       return `<tbody>${dayHead}${blocks}</tbody>`;
     }).join("");
     const all = oneCondition ? `<p class="lab-mdr-cond-all">ทุกครั้งทดสอบ ${esc(model.formatCondition(conditions[0]))}</p>` : "";
-    const leftOut = [noSwell ? NO_SWELL_NOTE : "", notCured ? NOT_CURED_NOTE : ""].filter(Boolean).join(" · ");
-    const swellNote = leftOut ? `<p class="lab-mdr-cond-all lab-mdr-swell-note">t90 “–” = ${esc(leftOut)} (ไม่นับใน AVG/SD กราฟ และช่วงอ้างอิง)</p>` : "";
+    const leftOut = [noSwell ? `t90 “–” = ${NO_SWELL_NOTE}` : "", notCured ? `t90 สีเทา = ${NOT_CURED_NOTE} เป็นค่าที่เครื่องวัดได้` : ""].filter(Boolean).join(" · ");
+    const swellNote = leftOut ? `<p class="lab-mdr-cond-all lab-mdr-swell-note">${esc(leftOut)} (ไม่นับใน AVG/SD กราฟ และช่วงอ้างอิง)</p>` : "";
     return `${all}${swellNote}<table class="lab-table lab-mdr-table"><caption class="sr-only">ผล${esc(part.label)}รายครั้ง แบ่งตามวันและเงื่อนไขการทดสอบ พร้อมค่าเฉลี่ย (AVG) และส่วนเบี่ยงเบนมาตรฐาน (SD) ของแต่ละกลุ่ม</caption><thead>${head}</thead>${body}</table>`;
   }
   // คอลัมน์แรกของตาราง = ป้ายล็อตของครั้งนั้น (บรรทัดบน ล็อต · บรรทัดล่าง ชิ้นที่ หรือ ID ของเครื่อง) · ยังไม่มีล็อต = "ID …" กับป้ายเล็กใต้ (เฉพาะตาราง ครั้งละหนึ่งแถว)
@@ -735,6 +738,7 @@
   const notOk = (value) => value !== null && value !== undefined && String(value).trim() !== "" && String(value).trim().toUpperCase() !== "OK";
   const NO_SWELL_NOTE = "ยางไม่พองตัว: MH−ML น้อยกว่า 1% ของ ML หรือ t90 ถึงเวลาจบการทดสอบ";
   const NOT_CURED_NOTE = `ยางไม่สุก: MH−ML น้อยกว่า ${model.NOT_CURED_RISE} dNm`;
+  const NOT_COUNTED = "ไม่นับใน AVG/SD";
   const START_KEY = "start_torque";
   const START_NOTE = "แรงบิดที่วินาทีที่ 0 ของกราฟ";
 
