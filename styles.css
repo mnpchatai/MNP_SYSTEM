@@ -4218,6 +4218,8 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .lab-mdr-cond-row th { padding: 6px 12px 6px 22px; text-align: left; color: var(--m800); background: color-mix(in srgb, var(--m400) 6%, var(--paper)); border-left: 4px solid var(--m400); font-size: var(--text-caption); font-weight: 700; font-variant-numeric: tabular-nums; }
 :root[data-theme="dark"] .lab-mdr-cond-row th { color: var(--m400); }
 .lab-mdr-unmeasured { color: var(--muted); cursor: help; }
+/* F1 ยางไม่สุก: ค่า t90 ที่เครื่องวัดได้ (สีเทา ไม่นับ) + ป้ายสั้นบรรทัดล่าง */
+.lab-mdr-unmeasured-tag { display: block; font-size: 0.75em; font-weight: 600; line-height: 1.2; white-space: nowrap; }
 /* ค่านอกช่วงปกติในตารางผลรายครั้ง (เหมือนสามเหลี่ยมแดงของกราฟแนวโน้ม): พื้นแดงอ่อน ตัวแดงเข้ม ▲ สูงกว่า / ▼ ต่ำกว่า */
 .lab-mdr-table td.lab-mdr-out { color: var(--danger-ink); font-weight: 700; background: var(--danger-soft); cursor: help; }
 .lab-mdr-out-mark { margin-right: 4px; font-size: 0.75em; vertical-align: 0.1em; }
