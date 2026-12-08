@@ -14,7 +14,7 @@
 // real = นอกโหมดทดสอบ ให้ผู้ใช้จำลองเป็นพนักงานจริงของแผนก/ตำแหน่งเดียวกับบัญชีทดสอบชื่อนั้น (?real=rb · pp rbh gr st sr wh whh qa pk pt bg) เพื่อลองเส้นทางใช้งานจริงของ BOM / RubberFlow
 import { createItwoMock } from "./pilot-harness-itwo-mock.mjs";
 
-export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, bomDemo = false, ganttDemo = false, mdrTrendDemo = false, mdrCureDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
+export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, ncrLab = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, bomDemo = false, ganttDemo = false, mdrTrendDemo = false, mdrCureDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
   const YEAR = "2569";
   const DAY = 86400000;
   const startedAt = now();
@@ -30,12 +30,13 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   const warned = new Set();
   const warnOnce = (key, message) => { if (!warned.has(key)) { warned.add(key); warn(message); } };
 
-  const ME_ID = ncr && /^e([1-9]|1[01])$/.test(String(as ?? "")) ? as : "e1";
+  // ?ncrlab=1 (NCR ↔ ผล Lab ตามล็อต): สถานการณ์ NCR + ผู้ดูแลระบบ e12 (ผู้ใช้เริ่มต้น) + NCR ที่ระบุล็อตยาง + ผล MDR ของล็อตนั้น
+  const ME_ID = ncr && /^e([1-9]|1[01])$/.test(String(as ?? "")) ? as : ncrLab ? "e12" : "e1";
   const roles = [
     ["role-dm", "department_manager", "ผู้จัดการแผนก"], ["role-sup", "supervisor", "หัวหน้างาน"], ["role-tech", "technician", "ช่าง"],
     ["role-staff", "staff", "พนักงาน"], ["role-fm", "factory_manager", "ผู้จัดการโรงงาน"], ["role-gm", "general_manager", "ผู้จัดการทั่วไป"],
     // admin มีเฉพาะโหมดทดสอบ (?sandbox=1) โหมดปกติรายการบทบาทเหมือนเดิม
-    ...(sandbox || master ? [["role-admin", "admin", "ผู้ดูแลระบบ"]] : []),
+    ...(sandbox || master || ncrLab ? [["role-admin", "admin", "ผู้ดูแลระบบ"]] : []),
   ].map(([id, code, name_th], index) => ({ id, code, name_th, sort_order: index + 1 }));
   // แผนกที่เป็นจุดแจ้งซ่อมได้ต้องมีรหัสตรงกับ REPAIR_DEPARTMENT_OPTIONS ของ modules/module-mt.js ปุ่มเลือกแผนกจึงขึ้น
   const departments = [
@@ -64,6 +65,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       ["e10", "E030", "สุภาพร", "ผลิตผล", "ผู้จัดการแผนกขึ้นรูปยาง", "dep-rb", "role-dm"],
       ["e11", "E020", "อรทัย", "มาตรฐาน", "ผู้จัดการแผนก QA", "dep-qa", "role-dm"],
     ] : []),
+    ...(ncrLab ? [["e12", "E000", "ธิติ", "ผู้ดูแล", "ผู้ดูแลระบบ", "dep-it", "role-admin"]] : []),
   ].map(([id, employee_no, first_name, last_name, job_title, department_id, role_id], index) => ({
     id, employee_no, first_name, last_name, job_title, department_id, role_id, acting_role_id: null, manager_id: null,
     email: `${id}@example.test`, phone: "", is_active: true, is_master: false, auth_user_id: `u${index + 1}`,
@@ -265,7 +267,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
 
   // ---- สถานการณ์ NCR (?ncr=1): NCR ครบทุกขั้นของ workflow และทุกบทบาท เก็บลง storage (คีย์ mnp-harness-ncr) ----
   // แถว ncr_reports เก็บความสัมพันธ์ที่หน้าเว็บ embed (ncr_responsibilities, defect_type, reporter_department) ไว้ในตัว
-  const NCR_KEY = "mnp-harness-ncr";
+  const NCR_KEY = ncrLab ? "mnp-harness-ncrlab" : "mnp-harness-ncr";
   const NCR_TABLES = ["ncr_reports", "ncr_status_history", "ncr_info_requests", "ncr_edit_history"];
   const bangkokDate = (ms) => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
   const addDays = (date, days) => { const value = new Date(`${date}T00:00:00Z`); value.setUTCDate(value.getUTCDate() + days); return value.toISOString().slice(0, 10); };
@@ -305,6 +307,19 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       report("QA045/26", "awaiting_info", "ยางขอบกระจก WS-40", "e3", 20, { ...disposed([responsibility("dep-rb")], 19), ...answered(15, "ตรวจความหนืดยางทุกล็อต"), followed_up_by: "e3", followed_up_at: ago(8), signoff_qa_by: "e11", signoff_qa_at: ago(7) }),
       report("QA040/26", "closed", "จุกยางขวด CP-05", "e9", 30, { ...disposed([responsibility("dep-rb")], 29), ...answered(25, "เปลี่ยนสูตรยาง"), followed_up_by: "e3", followed_up_at: ago(20), signoff_qa_by: "e11", signoff_qa_at: ago(19), signoff_factory_by: "e5", signoff_factory_at: ago(18), signoff_gm_by: "e7", signoff_gm_at: ago(17), closed_at: ago(17) }),
     ];
+    // ?ncrlab=1: NCR ของยางที่พิมพ์ล็อตหลายแบบ (รูปแบบที่พบจริงใน lot_no) คู่กับผล MDR ของ ncrLabDemoTests
+    //   QA066 มีผล Lab + ใกล้เคียง (ไม่มีโม่-เส้นนั้น) · QA065 ยังไม่มีผล Lab · QA064 สูตรพิมพ์ตก 0 (B005) · QA063 ล็อตอยู่ในรายละเอียด มียางไม่สุก · QA062 ไม่ใช่ล็อตยาง
+    if (ncrLab) {
+      rows.unshift(
+        report("QA066/26", "awaiting_response", "ยางท่อน RB-50 แข็งกว่าสเปค", "e3", 2, { ...disposed([responsibility("dep-rb")], 1), lot_no: "B0005-19-11-26 1-2,3-1,2-1",
+          description: "ความแข็ง 78 Shore A สเปค 70±5 พบจากการสุ่มตรวจก่อนเจียร 12 จาก 50 ท่อน" }),
+        report("QA065/26", "awaiting_disposition", "ยางท่อน RB-65 ผิวเป็นคลื่น", "e9", 1, { lot_no: "B0007-27-11-26-1(1-1)" }),
+        report("QA064/26", "awaiting_disposition", "ยางท่อน RB-50 มีฟองอากาศ", "e3", 1, { lot_no: "B005-19-11-26 1-2" }),
+        report("QA063/26", "awaiting_response", "ยางแผ่นรองเครื่อง MT-90 เนื้อยางนิ่ม", "e3", 4, { ...disposed([responsibility("dep-rb")], 3), lot_no: null,
+          description: "เนื้อยางนิ่มผิดปกติ กดแล้วไม่คืนตัว ใช้ยางล็อต B0009-20-11-26 2-2 พบ 12 จาก 200 ชิ้น" }),
+        report("QA062/26", "awaiting_disposition", "ปลอกเหล็ก SL-12 ขนาดผิด", "e9", 1, { lot_no: "1297 ,1298" }),
+      );
+    }
     for (const row of rows) if (row.responded_at) Object.assign(row, { correction_due: row.response_due, prevention_due: addDays(row.response_due, 7) });
     // แก้ล่าสุด = การกระทำล่าสุดของใบ (หน้าหลักนับ "ค้างกี่วัน" จาก updated_at) · QA045/26 ถูกขอข้อมูลเพิ่ม 2 วันก่อน
     for (const row of rows) row.updated_at = [row.created_at, row.disposed_at, row.responded_at, row.followed_up_at, row.signoff_qa_at, row.signoff_factory_at, row.closed_at].filter(Boolean).sort().pop();
@@ -4407,7 +4422,82 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     const outcome = (db.ncr_outcomes ?? []).find((item) => item.ncr_id === row.id);
     return outcome ? { sorted: Number(outcome.qty_sorted ?? 0), handled: ["qty_repaired", "qty_scrapped", "qty_returned", "qty_accepted"].reduce((sum, key) => sum + Number(outcome[key] ?? 0), 0) } : null;
   };
+  // ผล MDR ของ ?ncrlab=1: B0005 ผลิต 19 พ.ย. 2026 โม่ 1 เส้น 2 (F1 3 ครั้ง + F2 2 ครั้ง) และโม่ 2 เส้น 1 (F1 2 ครั้ง) — ไม่มีโม่ 3 เส้น 1
+  //   B0009 ผลิต 20 พ.ย. 2026 โม่ 2 เส้น 2 (F1 3 ครั้ง ยางไม่สุก 2 ครั้ง) · กราฟ F1 = ลดลงสู่ ML 25 วินาที แล้วขึ้นแบบ 1 − e^(−x/τ)
+  function ncrLabDemoTests() {
+    const round = (value) => Math.round(value * 1000) / 1000;
+    const lot = (formula, part, id, productionDate, testDate, time, ml, mh, t90, tau = 75) => {
+      const [mill, strand, specimen] = String(id).split("").map(Number);
+      const curve = part === "F1" ? Array.from({ length: 1801 }, (_, second) => round(second < 25 ? ml + 0.3 * ml * (1 - second / 25) : ml + (mh - ml) * (1 - Math.exp(-(second - 25) / tau)))) : null;
+      return {
+        name: `${formula}${part}`, machine_id: String(id), test_date: testDate, test_time: time, temperature_c: 155, set_minutes: 30, ml, mh,
+        ts1_s: null, ts2_s: Math.round(t90 * 0.35), t50_s: Math.round(t90 * 0.6), t90_s: t90, vc1: null, vc2: null, result: "OK", curve,
+        production_date: productionDate, lot_mill: mill, lot_strand: strand, lot_specimen: specimen, lot_report_id: String(id),
+        lot_source_file: `${formula}${part} ${productionDate.slice(8)}-${productionDate.slice(5, 7)}-${productionDate.slice(2, 4)}.xls`, lot_set_by: "harness", lot_set_at: ago(5), lot_history: [],
+      };
+    };
+    return [
+      lot("B0005", "F1", 121, "2026-11-19", "2026-11-20", "09:05", 1.82, 9.24, 196),
+      lot("B0005", "F1", 122, "2026-11-19", "2026-11-20", "09:40", 1.86, 9.41, 203),
+      lot("B0005", "F1", 123, "2026-11-19", "2026-11-20", "10:15", 1.79, 9.1, 189),
+      lot("B0005", "F1", 211, "2026-11-19", "2026-11-20", "10:50", 1.9, 9.6, 210),
+      lot("B0005", "F1", 212, "2026-11-19", "2026-11-20", "11:25", 1.88, 9.52, 207),
+      lot("B0005", "F2", 121, "2026-11-19", "2026-11-20", "13:05", 2140, 5210, 612),
+      lot("B0005", "F2", 122, "2026-11-19", "2026-11-20", "13:40", 2180, 5290, 630),
+      lot("B0009", "F1", 221, "2026-11-20", "2026-11-21", "09:05", 1.6, 8.4, 240),
+      lot("B0009", "F1", 222, "2026-11-20", "2026-11-21", "09:40", 8.9, 9.4, 1500, 400),
+      lot("B0009", "F1", 223, "2026-11-20", "2026-11-21", "10:15", 9.1, 9.7, 1480, 400),
+    ];
+  }
+  // public.app_ncr_lab_lots (20270216010000_ncr_lab_lots.sql): admin เท่านั้น · สูตรต้องอยู่ในข้อความของใบ · match / near / none ตามกติกาเดียวกับ SQL
+  function ncrLabLots({ p_ncr_id, p_lots }) {
+    if (roleOf(ME) !== "admin") fail("NOT_AUTHORIZED");
+    if (sandbox) fail("SANDBOX_MODULE_UNSUPPORTED");
+    const report = db.ncr_reports.find((item) => item.id === p_ncr_id && !item.is_test) ?? fail("NCR_NOT_FOUND");
+    const text = `${report.lot_no ?? ""} ${report.description ?? ""}`.toUpperCase();
+    if (!Array.isArray(p_lots) || p_lots.length > 30) fail("NCR_LAB_LOTS_INVALID");
+    const digit = (value) => Number.isInteger(value) && value >= 1 && value <= 9;
+    const zeroless = (formula) => formula.toUpperCase().replace(/^([A-Z]+)0+/, "$1");
+    const average = (values, digits) => (values.length ? Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 10 ** digits) / 10 ** digits : null);
+    return p_lots.map((item) => {
+      const keys = item && typeof item === "object" && !Array.isArray(item) ? Object.keys(item).sort().join() : "";
+      const { formula, production_date: date, mill, strand } = item ?? {};
+      if (keys !== "formula,mill,production_date,strand" || typeof formula !== "string" || !/^[A-Z][A-Z0-9]{1,11}$/.test(formula)
+        || !mdrRealDate(date, "2099-12-31") || !((mill === null && strand === null) || (digit(mill) && digit(strand))) || !text.includes(formula)) fail("NCR_LAB_LOTS_INVALID");
+      const all = mdrTests();
+      const day = all.filter((row) => row.formula.toUpperCase() === formula && row.production_date === date);
+      const hit = day.filter((row) => mill === null || (row.lot_mill === mill && row.lot_strand === strand));
+      const answer = { formula, production_date: date, mill, strand, level: "none", lab_formula: null, parts: [], near: null };
+      if (hit.length) {
+        const parts = ["F1", "F2"].map((part) => {
+          const rows = hit.filter((row) => row.part === part).map((row) => ({
+            ...row,
+            not_cured: part === "F1" && row.mh - row.ml < 1,
+            no_swell: part === "F2" && ((row.ml > 0 && row.mh - row.ml < 0.01 * row.ml) || (row.t90_s !== null && row.t90_s >= row.set_minutes * 60 - 10)),
+          }));
+          const counted = rows.filter((row) => !row.not_cured && !row.no_swell && row.t90_s !== null).map((row) => row.t90_s);
+          return {
+            part, tests: rows.length, ml: average(rows.map((row) => row.ml), 4), mh: average(rows.map((row) => row.mh), 4), t90_s: average(counted, 1), t90_n: counted.length,
+            not_cured: rows.filter((row) => row.not_cured).length, no_swell: rows.filter((row) => row.no_swell).length,
+          };
+        }).filter((part) => part.tests > 0);
+        return { ...answer, level: "match", lab_formula: hit[0].formula, parts };
+      }
+      if (day.length) {
+        const lots = [...new Set(day.filter((row) => row.lot_mill !== null && row.lot_mill !== undefined).map((row) => `${row.lot_mill}-${row.lot_strand}`))].sort()
+          .map((key) => ({ mill: Number(key[0]), strand: Number(key[2]) }));
+        return { ...answer, level: "near", lab_formula: day[0].formula, near: { kind: "lots", tests: day.length, lots } };
+      }
+      if (!all.some((row) => row.formula.toUpperCase() === formula)) {
+        const close = [...new Set(all.filter((row) => zeroless(row.formula) === zeroless(formula)).map((row) => row.formula))].sort()
+          .map((name) => ({ formula: name, tests: all.filter((row) => row.formula === name && row.production_date === date).length }));
+        if (close.length) return { ...answer, level: "near", near: { kind: "formula", formulas: close } };
+      }
+      return answer;
+    });
+  }
   const NCR_RPC = {
+    app_ncr_lab_lots: ncrLabLots,
     app_ncr_issue(args) {
       if (!ncr) fail("NOT_AUTHORIZED");
       const defect = NCR_DEFECT_TYPES.find((row) => row.code === args.p_defect_type_code) ?? fail("INVALID_DEFECT_TYPE");
@@ -4708,6 +4798,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       if (mdrTrendDemo) for (const test of mdrTrendDemoTests()) mdrAdd(test);
       // ?mdrcure=1 = ชุดสาธิตของคอลัมน์ เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง (สูตร CURE-*) ต่อท้ายผลตั้งต้น
       if (mdrCureDemo) for (const test of mdrCureDemoTests()) mdrAdd(test);
+      // ?ncrlab=1 = ผล MDR ที่มีล็อตผลิต ของ NCR สาธิต (สูตร B0005 / B0009)
+      if (ncrLab) for (const test of ncrLabDemoTests()) mdrAdd(test);
       // ไฟล์กราฟ F2 ในโฟลเดอร์ตัวอย่าง: แนบกับผลที่ตรงกันด้วยกติกาเดียวกับ app_lab_mdr_attach_curves
       for (const item of globalThis.MNP_HARNESS_MDR_CURVES ?? []) mdrAttachOne(item);
       // รายงานทดสอบในโฟลเดอร์ตัวอย่าง (ล็อตผลิต): ตั้งล็อตด้วยกติกาเดียวกับ app_lab_mdr_set_lots (ไม่แทนที่)
@@ -6094,7 +6186,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     ...TRAINING_RPC,
     ...NCR_RPC,
     app_my_approval_modules: () => request_types.map(({ code }) => ({ code })),
-    app_lab_access: () => false,
+    // ?ncrlab=1: ผู้ดูแลระบบเข้า MNP LAB ได้ (ลิงก์ "เปิดกราฟใน Lab" ของการ์ดผล Lab ในใบ NCR)
+    app_lab_access: () => ncrLab && ME.role_id === "role-admin",
     app_lab_only: () => false,
     ...MASTER_RPC,
     // ใช้ได้ทั้งโหมดทดสอบและใช้งานจริง (20261130010000) ข้อมูลของแต่ละโหมดแยกกัน (BOM_KEY)
@@ -6674,7 +6767,9 @@ export function installMockSupabase(win, create, options = {}) {
   const { client } = create({
     empty: params.has("empty"),
     // ?ncr=1 = สถานการณ์ NCR อย่างเดียว · ?as=e5 = เข้าระบบเป็นพนักงานจำลองคนนั้น
-    ncr: params.has("ncr"),
+    ncr: params.has("ncr") || params.has("ncrlab"),
+    // ?ncrlab=1 = สถานการณ์ NCR + NCR ที่ระบุล็อตยาง + ผล MDR ของล็อตนั้น เข้าระบบเป็นผู้ดูแลระบบ (e12) · ?ncrlab=1&as=e5 = บทบาทอื่น (ไม่เห็นการ์ดผล Lab)
+    ncrLab: params.has("ncrlab"),
     // ?master=1 = ผู้ใช้จำลองเป็นบัญชี master เห็นหน้า #/master
     master: params.has("master"),
     as: params.get("as"),

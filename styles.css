@@ -1776,6 +1776,33 @@ a.machine-history-no:hover { text-decoration: underline; }
 .ncr-quantity-values > div { min-width: 0; }
 .ncr-detail-part .ncr-quantity-values dd { margin-top: 4px; font-size: var(--text-page); line-height: 1.4; font-weight: 600; font-variant-numeric: tabular-nums; }
 .ncr-detail-part .ncr-quantity-defect dt, .ncr-detail-part .ncr-quantity-defect dd { color: var(--danger); }
+/* ผล Lab ของล็อตนี้ (modules/ncr-lab-lots.js · เฉพาะ admin): หนึ่งแถวต่อล็อตที่ระบบอ่านได้ ป้ายสถานะทึบแบบเดียวกับ .badge */
+.ncr-lab-card > h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
+.ncr-lab-admin { color: var(--warning-ink); background: var(--warning-soft); border: 1px solid var(--warning); font-weight: 600; }
+.ncr-lab-intro { margin: 0 0 14px; font-size: var(--text-meta); }
+.ncr-lab-lots { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.ncr-lab-lot { min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-inline-start: 4px solid var(--line); border-radius: var(--radius-md); background: color-mix(in srgb, var(--shell) 70%, var(--paper)); }
+.ncr-lab-lot[data-level="match"] { border-inline-start-color: var(--success-strong); }
+.ncr-lab-lot[data-level="near"] { border-inline-start-color: var(--warning-strong); }
+.ncr-lab-lot-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.ncr-lab-chip { min-width: 0; font-weight: 700; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.ncr-lab-status--success { color: #fff; background: var(--success-strong); }
+.ncr-lab-status--warning { color: #fff; background: var(--warning-strong); }
+.ncr-lab-status--muted { color: var(--muted); background: var(--paper); border: 1px solid var(--line); }
+.ncr-lab-link { margin-inline-start: auto; min-height: 32px; display: inline-flex; align-items: center; font-size: var(--text-meta); font-weight: 600; white-space: nowrap; }
+.ncr-lab-note { margin: 8px 0 0; font-size: var(--text-ui); line-height: 1.7; }
+.ncr-lab-part { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.ncr-lab-part-title { margin: 0 0 6px; font-size: var(--text-meta); font-weight: 600; }
+.ncr-lab-part-title .muted { font-weight: 400; }
+.ncr-lab-flag { margin-inline-start: 6px; padding: 1px 7px; color: var(--danger-ink); background: var(--danger-soft); border-radius: var(--radius-sm); font-size: var(--text-caption); font-weight: 600; white-space: nowrap; }
+.ncr-lab-values { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 0; }
+.ncr-lab-values > div { min-width: 0; }
+.ncr-lab-values dt { color: var(--muted); font-size: var(--text-caption); line-height: 1.5; }
+.ncr-lab-values dd { margin: 2px 0 0; font-size: var(--text-title); font-weight: 600; line-height: 1.4; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .ncr-lab-values { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ncr-lab-link { margin-inline-start: 0; flex-basis: 100%; min-height: 44px; }
+}
 :root[data-theme="dark"] .ncr-detail-part { --ncr-part-accent: var(--m300); box-shadow: 0 4px 8px rgba(0, 0, 0, .12), 0 14px 30px -12px rgba(0, 0, 0, .5); }
 @media (max-width: 640px) {
   .ncr-detail-part { border-radius: var(--radius-lg); margin-bottom: 18px; }
