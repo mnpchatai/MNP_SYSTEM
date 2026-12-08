@@ -120,14 +120,14 @@
   // result: undefined = กำลังอ่าน · { rows } = แถวของสูตร (model.cureTimes เรียงแล้ว แถวแรก = ที่แสดง) · { failed } = อ่านไม่สำเร็จ
   const HOLD_MINUTES = model.PLATEAU_HOLD_S / 60;
   const COND_TITLE = "เวลาทดสอบและอุณหภูมิที่ตั้งไว้ของการทดสอบล่าสุดของสูตร · สูตรที่ทดสอบมากกว่าหนึ่งเงื่อนไข: แตะ +N เพื่อดูเงื่อนไขอื่น (ไม่นำค่ามารวมกัน)";
-  const T90_TITLE = "t90 เฉลี่ย / สูงสุด ของทุกครั้งในเงื่อนไขที่แสดง (นาที:วินาที) · ไม่นับครั้งที่ไม่มีค่า และ F2 ที่ยางไม่พองตัว";
+  const T90_TITLE = "t90 เฉลี่ย / สูงสุด ของทุกครั้งในเงื่อนไขที่แสดง (นาที:วินาที) · ไม่นับครั้งที่ไม่มีค่า ยางไม่สุก (F1) และยางไม่พองตัว (F2)";
   const PLATEAU_TITLE = `นาทีที่กราฟนิ่ง = นาทีแรกที่แรงบิดขึ้นถึง ${model.PLATEAU_PERCENT}% ของช่วง ML ถึง MH (หลังจุดนี้แรงบิดไม่สูงขึ้นอีกเกิน ${100 - model.PLATEAU_PERCENT}% จนจบการทดสอบ นับรวมกราฟที่ขึ้นถึงสูงสุดแล้วลดลง) · จุดนั้นอยู่ใน ${HOLD_MINUTES} นาทีสุดท้ายของการทดสอบ = ยังไม่นิ่งภายในเวลาทดสอบ · แสดงค่าเฉลี่ย / สูงสุด ของทุกครั้งในเงื่อนไขที่แสดง (นาที:วินาที)`;
   const CURE_FAILED_TITLE = "อ่านค่า t90 และนาทีที่กราฟนิ่งไม่สำเร็จ";
   // คอลัมน์ที่สี่ "เวลาทดสอบแนะนำ" (model.recommendedTestTime · เจ้าของงานยืนยัน 2026-12-07) คำนวณจากแถวเดียวกัน ไม่ถามฐานข้อมูลเพิ่ม · ไม่เรียงได้
   const REC_MARGIN_MINUTES = model.REC_MARGIN_S / 60;
   const REC_TITLE = `ค่าที่มากกว่าระหว่าง t90 สูงสุด × ${model.REC_T90_MULTIPLIER} กับ นาทีที่กราฟนิ่งช้าสุด + ${REC_MARGIN_MINUTES} นาที ปัดขึ้นทีละ ${model.REC_STEP_MIN} นาที ไม่ต่ำกว่า ${model.REC_FLOOR_MIN} นาที · ต้องมีผลที่กราฟนิ่งอย่างน้อย ${model.REC_MIN_TESTS} ครั้ง · เป็นคำแนะนำ ไม่เปลี่ยนค่าที่เครื่องหรือข้อมูล`;
   // ข้อความสั้นของคำแนะนำของหนึ่งเงื่อนไข ต่อท้ายบรรทัดของเงื่อนไขนั้นใน cureLine: บอกเฉพาะสิ่งที่บรรทัดยังไม่บอก
-  // (ไม่ซ้ำเวลาที่ตั้ง จำนวนครั้ง ครั้งที่ยังไม่นิ่ง ยางไม่พองตัว หรือไฟล์กราฟที่ยังไม่มี) · เหตุผลเต็ม (rec.reason) อยู่ในข้อความสำหรับโปรแกรมอ่านหน้าจอของปุ่ม "–"
+  // (ไม่ซ้ำเวลาที่ตั้ง จำนวนครั้ง ครั้งที่ยังไม่นิ่ง ยางไม่พองตัว ยางไม่สุก หรือไฟล์กราฟที่ยังไม่มี) · เหตุผลเต็ม (rec.reason) อยู่ในข้อความสำหรับโปรแกรมอ่านหน้าจอของปุ่ม "–"
   function recLine(row, rec = model.recommendedTestTime(row)) {
     const clock = model.formatClock;
     const figures = () => [rec.t90_s > 0 ? `t90 สูงสุด × ${model.REC_T90_MULTIPLIER} = ${clock(rec.t90_s)}` : "", `กราฟนิ่งช้าสุด + ${REC_MARGIN_MINUTES} นาที = ${clock(rec.plateau_s)}`].filter(Boolean).join(" · ");
@@ -135,17 +135,20 @@
     if (rec.kind === "keep") return `เวลาทดสอบแนะนำ: คงเดิม (${figures()})`;
     if (rec.kind === "not_flat") return "เวลาทดสอบแนะนำ: ยังไม่ควรลด";
     if (rec.cause === "few") return `ยังไม่แนะนำเวลาทดสอบ: ต้องมีผลที่กราฟนิ่งอย่างน้อย ${model.REC_MIN_TESTS} ครั้ง`;
-    if (rec.cause === "no_swell") return "ยังไม่แนะนำเวลาทดสอบ";
+    if (rec.cause === "no_swell" || rec.cause === "not_cured") return "ยังไม่แนะนำเวลาทดสอบ";
     return `ยังไม่แนะนำเวลาทดสอบ: ${rec.reason}`;
   }
   const countOrNull = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
   const secondsOrNull = (value) => (Number.isFinite(value) && value >= 0 ? value : null);
   // แถวหนึ่งแถวของคำตอบ → รูปแบบที่หน้าเว็บใช้ (แถวที่รูปแบบผิด = null ข้ามไป)
+  // not_cured (F1 ยางไม่สุก · 20270215010000) ไม่มีในคำตอบของฐานข้อมูลเก่า = 0
   function readCure(row) {
     if (!row || typeof row.formula !== "string" || !row.formula || !ISO_DATE.test(String(row.last_date ?? ""))) return null;
     const counts = Object.fromEntries(["tests", "t90_n", "plateau_n", "not_flat", "no_swell", "no_curve"].map((key) => [key, countOrNull(row[key])]));
     if (Object.values(counts).includes(null) || counts.tests < 1) return null;
-    const out = { formula: row.formula, set_minutes: finiteOrNull(row.set_minutes), temperature_c: finiteOrNull(row.temperature_c), last_date: String(row.last_date), ...counts };
+    const notCured = row.not_cured === undefined ? 0 : countOrNull(row.not_cured);
+    if (notCured === null) return null;
+    const out = { formula: row.formula, set_minutes: finiteOrNull(row.set_minutes), temperature_c: finiteOrNull(row.temperature_c), last_date: String(row.last_date), ...counts, not_cured: notCured };
     for (const key of ["t90_avg", "t90_max", "plateau_avg", "plateau_max"]) out[key] = secondsOrNull(finiteOrNull(row[key]));
     if ((out.t90_n > 0 && (out.t90_avg === null || out.t90_max === null)) || (out.plateau_n > 0 && (out.plateau_avg === null || out.plateau_max === null))) return null;
     return out;
@@ -170,8 +173,9 @@
     if (row.plateau_n > 0) parts.push(`กราฟนิ่ง เฉลี่ย ${clock(row.plateau_avg)} สูงสุด ${clock(row.plateau_max)}${from(row.plateau_n)}`);
     if (row.not_flat > 0) parts.push(`ยังไม่นิ่งภายในเวลาทดสอบ ${row.not_flat} ครั้ง (แรงบิดยังขึ้นอยู่ใน ${HOLD_MINUTES} นาทีสุดท้าย)`);
     if (row.no_swell > 0) parts.push(`ยางไม่พองตัว ${row.no_swell} ครั้ง (ไม่นับ)`);
+    if (row.not_cured > 0) parts.push(`ยางไม่สุก ${row.not_cured} ครั้ง (ไม่นับ)`);
     if (row.no_curve > 0) parts.push(`ยังไม่มีไฟล์กราฟ ${row.no_curve} ครั้ง`);
-    if (row.plateau_n + row.not_flat + row.no_swell + row.no_curve === 0) parts.push("คิดนาทีที่กราฟนิ่งไม่ได้ (แรงบิดไม่ขึ้น)");
+    if (row.plateau_n + row.not_flat + row.no_swell + row.not_cured + row.no_curve === 0) parts.push("คิดนาทีที่กราฟนิ่งไม่ได้ (แรงบิดไม่ขึ้น)");
     parts.push(recLine(row));
     return parts.join(" · ");
   }
@@ -181,6 +185,8 @@
   const cureWait = `<span class="lab-mdr-cure-wait" title="กำลังอ่าน">…</span>`; // ไม่ใช้ชั้น lab-mdr-oor-wait: loadOutOfRange แทนที่ทุกช่องของชั้นนั้นเมื่ออ่านไม่สำเร็จ
   const cureCount = (n) => `<small class="lab-mdr-cure-n">${esc(n)} ครั้ง</small>`;
   const cureSpan = (avg, max) => `<span class="lab-mdr-cure-value">${esc(model.formatClock(avg))} / ${esc(model.formatClock(max))}</span>`;
+  // ทุกครั้งของเงื่อนไขไม่ถูกนับเพราะยางไม่พองตัว (F2) / ยางไม่สุก (F1) → ข้อความนั้น · ไม่ใช่ = ""
+  const allLeftOut = (row) => (row.no_swell === row.tests ? "ยางไม่พองตัวทุกครั้ง" : row.not_cured === row.tests ? "ยางไม่สุกทุกครั้ง" : "");
   // ช่องของหนึ่งสูตร · kind = cond | t90 | plateau | rec · item = แถวของรายการสูตร (จำนวนครั้งทั้งหมดของสูตร ใช้ตัดสินว่าต้องบอกจำนวนครั้งของเงื่อนไขหรือไม่)
   function cureCell(kind, result, item) {
     if (!result) return cureWait;
@@ -192,7 +198,7 @@
       return `<span class="lab-mdr-cure-cond">${esc(model.formatCondition(shown))}</span>${count}${more}`;
     }
     if (kind === "t90") {
-      if (shown.t90_n < 1) return cureButton(result, "–", { said: shown.no_swell === shown.tests ? "ยางไม่พองตัวทุกครั้ง" : "ไม่มีค่า t90" });
+      if (shown.t90_n < 1) return cureButton(result, "–", { said: allLeftOut(shown) || "ไม่มีค่า t90" });
       return `${cureSpan(shown.t90_avg, shown.t90_max)}${shown.t90_n !== shown.tests ? cureCount(shown.t90_n) : ""}`;
     }
     // เวลาทดสอบแนะนำ: ตัวเลขอย่างเดียว (ไม่ซ้ำเวลาที่ตั้ง) · ทุกแบบเป็นปุ่มเปิดแถวรายละเอียด (ที่มาและเหตุผลแตะได้บนจอสัมผัส) ตัวเลขยังดูเหมือนค่าอื่นของตาราง
@@ -204,7 +210,7 @@
       return cureButton(result, "–", { said: `ยังไม่แนะนำเวลาทดสอบ: ${rec.reason}` });
     }
     const rising = shown.not_flat > 0 ? cureButton(result, shown.not_flat !== shown.tests ? `ยังไม่นิ่ง ${shown.not_flat}` : "ยังไม่นิ่ง", { cls: "lab-mdr-cure-rising", said: `ยังไม่นิ่งภายในเวลาทดสอบ ${shown.not_flat} ครั้ง แตะเพื่อดู` }) : "";
-    if (shown.plateau_n < 1) return rising || cureButton(result, "–", { said: shown.no_swell === shown.tests ? "ยางไม่พองตัวทุกครั้ง" : shown.no_curve > 0 ? "ยังไม่มีไฟล์กราฟ" : "ไม่มีค่านาทีที่กราฟนิ่ง" });
+    if (shown.plateau_n < 1) return rising || cureButton(result, "–", { said: allLeftOut(shown) || (shown.no_curve > 0 ? "ยังไม่มีไฟล์กราฟ" : "ไม่มีค่านาทีที่กราฟนิ่ง") });
     return `${cureSpan(shown.plateau_avg, shown.plateau_max)}${shown.plateau_n + shown.not_flat !== shown.tests ? cureCount(shown.plateau_n) : ""}${rising}`;
   }
   // เรียงตาม t90 สูงสุด หรือนาทีที่กราฟนิ่งสูงสุด ของเงื่อนไขที่แสดง: มากก่อน (ยังไม่นิ่ง = ต้องใช้เวลานานที่สุด อยู่บนสุด · ยังไม่นิ่งทุกครั้งอยู่เหนือยังไม่นิ่งบางครั้ง) · กำลังอ่าน · "–" ท้ายสุด
@@ -652,10 +658,11 @@
     const charted = new Set(Array.isArray(curveDates) ? curveDates : curveDates ? [curveDates] : []);
     const { keys: bandKeys, bandFor } = bandLookup(allDays, references);
     const part = model.findPart(partKey);
-    // ครั้งที่ยางไม่พองตัว: คอลัมน์ t90 คงไว้แม้ทุกครั้งไม่นับ (เห็น "–" พร้อมเหตุผล ไม่ใช่คอลัมน์หายไปเฉย ๆ)
+    // ครั้งที่ยางไม่พองตัว (F2) / ยางไม่สุก (F1): คอลัมน์ t90 คงไว้แม้ทุกครั้งไม่นับ (เห็น "–" พร้อมเหตุผล ไม่ใช่คอลัมน์หายไปเฉย ๆ)
     const noSwell = days.some((day) => day.tests.some((test) => test.no_swell));
+    const notCured = days.some((day) => day.tests.some((test) => test.not_cured));
     // แรงบิดเริ่มต้นเหมือนคอลัมน์อื่น: ไม่มีค่าเลย (feed รุ่นเก่า / F2 ที่ยังไม่แนบกราฟ) = ไม่แสดงคอลัมน์ ส่วนแถวที่ไม่มีค่าในคอลัมน์ที่แสดงเป็น "–"
-    const metrics = model.METRICS.filter((metric) => model.hasMetric(days, metric.key) || (noSwell && metric.key === "t90_s"));
+    const metrics = model.METRICS.filter((metric) => model.hasMetric(days, metric.key) || ((noSwell || notCured) && metric.key === "t90_s"));
     const unit = part.unit ? ` (${part.unit})` : "";
     const conditions = model.conditionsOf(days.flatMap((day) => day.tests));
     const oneCondition = conditions.length === 1;
@@ -671,7 +678,10 @@
     const span = 2 + metrics.length + (showResult ? 1 : 0);
     const cell = (metric, test) => {
       const value = model.metricValue(test, metric.key);
-      if (test.no_swell && metric.key === "t90_s") return `<td class="num lab-mdr-unmeasured" title="${esc(NO_SWELL_NOTE)}">–<span class="sr-only"> ${esc(NO_SWELL_NOTE)}</span></td>`;
+      if ((test.no_swell || test.not_cured) && metric.key === "t90_s") {
+        const note = test.no_swell ? NO_SWELL_NOTE : NOT_CURED_NOTE;
+        return `<td class="num lab-mdr-unmeasured" title="${esc(note)}">–<span class="sr-only"> ${esc(note)}</span></td>`;
+      }
       const text = model.formatMetric(metric, value, partKey);
       const band = value !== null && bandKeys.includes(metric.key) ? bandFor(metric.key, test) : null;
       if (band?.isOut(value)) {
@@ -703,7 +713,8 @@
       return `<tbody>${dayHead}${blocks}</tbody>`;
     }).join("");
     const all = oneCondition ? `<p class="lab-mdr-cond-all">ทุกครั้งทดสอบ ${esc(model.formatCondition(conditions[0]))}</p>` : "";
-    const swellNote = noSwell ? `<p class="lab-mdr-cond-all lab-mdr-swell-note">t90 “–” = ${esc(NO_SWELL_NOTE)} (ไม่นับใน AVG/SD กราฟ และช่วงอ้างอิง)</p>` : "";
+    const leftOut = [noSwell ? NO_SWELL_NOTE : "", notCured ? NOT_CURED_NOTE : ""].filter(Boolean).join(" · ");
+    const swellNote = leftOut ? `<p class="lab-mdr-cond-all lab-mdr-swell-note">t90 “–” = ${esc(leftOut)} (ไม่นับใน AVG/SD กราฟ และช่วงอ้างอิง)</p>` : "";
     return `${all}${swellNote}<table class="lab-table lab-mdr-table"><caption class="sr-only">ผล${esc(part.label)}รายครั้ง แบ่งตามวันและเงื่อนไขการทดสอบ พร้อมค่าเฉลี่ย (AVG) และส่วนเบี่ยงเบนมาตรฐาน (SD) ของแต่ละกลุ่ม</caption><thead>${head}</thead>${body}</table>`;
   }
   // คอลัมน์แรกของตาราง = ป้ายล็อตของครั้งนั้น (บรรทัดบน ล็อต · บรรทัดล่าง ชิ้นที่ หรือ ID ของเครื่อง) · ยังไม่มีล็อต = "ID …" กับป้ายเล็กใต้ (เฉพาะตาราง ครั้งละหนึ่งแถว)
@@ -723,6 +734,7 @@
   // ผลของเครื่องที่ควรเห็น: มีค่าและไม่ใช่ OK
   const notOk = (value) => value !== null && value !== undefined && String(value).trim() !== "" && String(value).trim().toUpperCase() !== "OK";
   const NO_SWELL_NOTE = "ยางไม่พองตัว: MH−ML น้อยกว่า 1% ของ ML หรือ t90 ถึงเวลาจบการทดสอบ";
+  const NOT_CURED_NOTE = `ยางไม่สุก: MH−ML น้อยกว่า ${model.NOT_CURED_RISE} dNm`;
   const START_KEY = "start_torque";
   const START_NOTE = "แรงบิดที่วินาทีที่ 0 ของกราฟ";
 

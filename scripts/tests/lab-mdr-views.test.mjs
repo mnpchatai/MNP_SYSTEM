@@ -335,6 +335,24 @@ test("C: t90 of a test that did not swell shows a dash with the reason and stays
   assert.match(none, /t90 \(นาที:วินาที\)/, "the t90 column stays even when no test of the range swelled");
 });
 
+test("F1 not cured (MH − ML under 1 dNm): t90 shows a dash with the reason, ML/MH stay, AVG and the trend leave it out", () => {
+  const f1 = model.applyDisplayRules(model.normalizeTests([
+    { id: 1, machine_id: "1", test_date: "2026-11-14", test_time: "09:00", set_minutes: 30, temperature_c: 155, ml: 7.926, mh: 8.4, t50_s: 1634, t90_s: 1661 },
+    { id: 2, machine_id: "2", test_date: "2026-11-14", test_time: "09:40", set_minutes: 30, temperature_c: 155, ml: 2, mh: 8, t50_s: 70, t90_s: 118 },
+  ]), "F1");
+  const days = model.groupByDate(f1);
+  const html = views.resultsTable("F1", days, []);
+  assert.match(html, /<td class="num">7\.93<\/td><td class="num">8\.40<\/td>/, "ML and MH stay visible");
+  assert.match(html, /<td class="num lab-mdr-unmeasured" title="ยางไม่สุก: MH−ML น้อยกว่า 1 dNm">–<span class="sr-only"> ยางไม่สุก: MH−ML น้อยกว่า 1 dNm<\/span><\/td>/);
+  assert.equal(count(html, /lab-mdr-swell-note/g), 1, "the dash is explained once above the table");
+  assert.doesNotMatch(html, /ยางไม่พองตัว/, "no swelling wording on a cure test");
+  assert.match(html, /<td class="num">1:58<\/td>/, "the cured test keeps its t90");
+  assert.equal(days[0].groups[0].stats.t90_s.n, 1, "AVG/SD of t90 only from the cured test");
+  assert.equal(count(views.trendSvg(days, "t90_s", 600, "F1").svg, /class="lab-mdr-dot/g), 1);
+  const none = views.resultsTable("F1", model.groupByDate(f1.slice(0, 1)), []);
+  assert.match(none, /t90 \(นาที:วินาที\)/, "the t90 column stays even when no test of the range cured");
+});
+
 test("D: the normal band needs 10 tests of one condition and says how many it is based on", () => {
   const make = (n) => model.groupByDate(model.normalizeTests(Array.from({ length: n }, (_, i) => ({ id: i, machine_id: "1", test_date: `2026-11-${String(1 + (i % 9)).padStart(2, "0")}`, test_time: `0${i % 9}:00`, set_minutes: 30, temperature_c: 155, ml: 1, mh: 6 + (i % 3) * 0.2 }))));
   const nine = views.trendSvg(make(9), "delta", 600, "F1");

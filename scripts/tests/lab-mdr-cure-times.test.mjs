@@ -43,6 +43,8 @@ test("cureTimes: one row per formula × condition, no-swell and missing values l
   assert.deepEqual(model.cureTimes(asText, "F2"), CURE_EXPECTED.F2);
   // กติกายางไม่พองตัวใช้กับ F2 เท่านั้น
   assert.equal(model.cureTimes(CURE_ROWS.filter((row) => row.part === "F2"), "F1")[0].no_swell, 0);
+  // กติกายางไม่สุกใช้กับ F1 เท่านั้น
+  assert.equal(model.cureTimes(CURE_ROWS.filter((row) => row.formula === "CURE6"), "F2")[0].not_cured, 0);
   assert.deepEqual(model.cureTimes(null, "F1"), []);
 });
 
@@ -79,6 +81,8 @@ test("the ?mdrcure=1 demo set shows every case of the list: several conditions, 
     assert.deepEqual([f2.get("CURE-NOCURVE")[0].no_curve, f2.get("CURE-NOCURVE")[0].t90_n], [3, 3]);
     assert.deepEqual([f2.get("CURE-NOSWELL")[0].no_swell, f2.get("CURE-NOSWELL")[0].t90_n], [3, 0]);
     assert.deepEqual([f2.get("CURE-PARTIAL")[0].no_swell, f2.get("CURE-PARTIAL")[0].t90_n, f2.get("CURE-PARTIAL")[0].plateau_n], [1, 2, 2]);
+    assert.deepEqual([f1.get("CURE-NOTCURED")[0].not_cured, f1.get("CURE-NOTCURED")[0].t90_n, f1.get("CURE-NOTCURED")[0].plateau_n], [3, 0, 0]);
+    assert.equal(model.recommendedTestTime(f1.get("CURE-NOTCURED")[0]).reason, "ยางไม่สุกทุกครั้ง");
     // เวลาทดสอบแนะนำ: ลดได้ · คงเดิม (10 ครั้งพอดี) · น้อยกว่า 10 ครั้ง · ยังไม่นิ่ง · ไม่มีไฟล์กราฟ · ไม่พองตัว · สองเงื่อนไขที่เงื่อนไขล่าสุดครบ 10 ครั้ง
     const rec = (map, formula, index = 0) => model.recommendedTestTime(map.get(formula)[index]);
     assert.deepEqual([rec(f1, "CURE-SHORT").kind, rec(f1, "CURE-SHORT").minutes, f1.get("CURE-SHORT")[0].tests], ["shorten", 15, 12]);
@@ -102,8 +106,13 @@ test("the ?mdrcure=1 demo set shows every case of the list: several conditions, 
 
 test("cureFromSummary: rows grouped per formula in display order, malformed rows skipped, not an array → null", () => {
   const good = CURE_EXPECTED.F1;
-  const map = views.cureFromSummary([...good].reverse().concat([null, { formula: "X" }, { ...good[0], formula: "BAD1", tests: 0 }, { ...good[0], formula: "BAD2", last_date: "10/11/2026" }, { ...good[0], formula: "BAD3", t90_avg: null }, { ...good[0], formula: "BAD4", not_flat: -1 }]));
-  assert.deepEqual([...map.keys()], ["CURE1", "CURE2", "CURE3", "CURE4", "CURE5"]);
+  const map = views.cureFromSummary([...good].reverse().concat([null, { formula: "X" }, { ...good[0], formula: "BAD1", tests: 0 }, { ...good[0], formula: "BAD2", last_date: "10/11/2026" }, { ...good[0], formula: "BAD3", t90_avg: null }, { ...good[0], formula: "BAD4", not_flat: -1 }, { ...good[0], formula: "BAD5", not_cured: 1.5 }]));
+  assert.deepEqual([...map.keys()], ["CURE1", "CURE2", "CURE3", "CURE4", "CURE5", "CURE6"]);
+  // ฐานข้อมูลก่อน 20270215010000 ไม่ส่ง not_cured = 0 (ไม่ทิ้งแถว)
+  const old = { ...good[0] };
+  delete old.not_cured;
+  assert.equal(views.cureFromSummary([old]).get("CURE1")[0].not_cured, 0);
+  assert.equal(views.cureFromSummary(CURE_EXPECTED.F1).get("CURE6")[0].not_cured, 1);
   assert.deepEqual(map.get("CURE1").map((row) => [row.set_minutes, row.temperature_c]), [[30, 155], [30, 165], [20, 155]]);
   assert.equal(views.cureFromSummary({ rows: [] }), null);
   assert.equal(views.cureFromSummary(null), null);
@@ -191,6 +200,16 @@ test("the recommendation cell: the number only or คงเดิม / ยัง
   assert.match(cell({ not_flat: 1 }), /^<button type="button" class="lab-mdr-cure-rising" data-cure-why aria-expanded="false" title="[^"]*">ยังไม่ควรลด<span class="sr-only"> แตะเพื่อดูเหตุผล<\/span><\/button>$/);
   assert.match(cell({ plateau_n: 4 }), /^<button type="button" class="lab-mdr-oor-na" data-cure-why[^>]*>–<span class="sr-only"> ยังไม่แนะนำเวลาทดสอบ: มีผลที่กราฟนิ่ง 4 ครั้ง ต้องมีอย่างน้อย 10 ครั้ง<\/span><\/button>$/);
   assert.equal(text(cell({ tests: 3, no_swell: 3, t90_n: 0, t90_max: null, plateau_n: 0, plateau_max: null })), "– ยังไม่แนะนำเวลาทดสอบ: ยางไม่พองตัวทุกครั้ง");
+  assert.equal(text(cell({ tests: 3, not_cured: 3, t90_n: 0, t90_max: null, plateau_n: 0, plateau_max: null })), "– ยังไม่แนะนำเวลาทดสอบ: ยางไม่สุกทุกครั้ง");
+  // ยางไม่สุกบางครั้ง: ไม่นับครั้งนั้น ครั้งที่เหลือยังให้คำแนะนำ
+  assert.equal(model.recommendedTestTime(recRow({ tests: 13, not_cured: 1 })).kind, "shorten");
+  // t90 / กราฟนิ่ง ของเงื่อนไขที่ยางไม่สุกทุกครั้ง: "–" พร้อมเหตุผล
+  const allNotCured = { rows: [recRow({ tests: 3, not_cured: 3, t90_n: 0, t90_avg: null, t90_max: null, plateau_n: 0, plateau_avg: null, plateau_max: null })] };
+  assert.equal(text(views.cureCell("t90", allNotCured, { tests: 3 })), "– ยางไม่สุกทุกครั้ง");
+  assert.equal(text(views.cureCell("plateau", allNotCured, { tests: 3 })), "– ยางไม่สุกทุกครั้ง");
+  assert.match(views.cureLine(allNotCured.rows[0]), /ยางไม่สุก 3 ครั้ง \(ไม่นับ\)/);
+  assert.doesNotMatch(views.cureLine(allNotCured.rows[0]), /คิดนาทีที่กราฟนิ่งไม่ได้/, "the reason is already given once");
+  assert.equal(views.recLine(allNotCured.rows[0]), "ยังไม่แนะนำเวลาทดสอบ");
   assert.match(views.cureCell("rec", undefined, { tests: 1 }), /lab-mdr-cure-wait/);
   assert.match(views.cureCell("rec", { failed: true }, { tests: 1 }), /data-cure-why[^>]*title="อ่านค่า t90 และนาทีที่กราฟนิ่งไม่สำเร็จ"/);
   // ค่าในหัวคอลัมน์มาจากค่าคงที่ของกติกา
@@ -323,12 +342,13 @@ test("list page: one app_lab_mdr_cure_times call per paint fills the four cells 
   await until(() => Object.keys(app.shown()).length > 0 && settled(app)());
   assert.deepEqual(cureCalls(app).map((call) => call.args), [{ p_part: "F1" }]);
   const shown = app.shown();
-  assert.equal(Object.keys(shown).length, 20);
+  assert.equal(Object.keys(shown).length, 24);
   assert.equal(shown["CURE1 cond"], "30 นาที · 155 °C3 ครั้ง+2 เงื่อนไขอื่น แตะเพื่อดู");
   assert.equal(shown["CURE1 plateau"], "7:29 / 10:14");
   assert.equal(shown["CURE3 t90"], "1:50 / 2:00");
   assert.equal(shown["CURE1 rec"], "– ยังไม่แนะนำเวลาทดสอบ: มีผลที่กราฟนิ่ง 3 ครั้ง ต้องมีอย่างน้อย 10 ครั้ง");
   assert.equal(shown["CURE2 rec"], "ยังไม่ควรลด แตะเพื่อดูเหตุผล");
+  assert.equal(shown["CURE6 t90"], "5:00 / 5:001 ครั้ง", "the not-cured run is left out: 1 of 2 runs");
   await app.open("module=mdr&part=F2");
   await until(() => "CUREB1 t90" in app.shown() && settled(app)());
   assert.equal(app.shown()["CUREB1 t90"], "10:20 / 10:402 ครั้ง");

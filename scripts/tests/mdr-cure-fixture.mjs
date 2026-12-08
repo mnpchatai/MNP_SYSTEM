@@ -49,6 +49,9 @@ export const CURE_ROWS = [
   row("CURE3", "F1", "2", "2026-11-10", 30, 155, 120, null),
   row("CURE4", "F1", "1", "2026-11-10", 30, 155, null, cureCurve("flat", 1801)),
   row("CURE5", "F1", "1", "2026-11-10", 4, 155, 90, cureCurve("plateau", 241, 100)),
+  // CURE6: ยางไม่สุก (MH − ML 0.5 < 1 dNm) ไม่นับทั้ง t90 และกราฟนิ่ง · MH − ML 1 พอดี = สุก นับตามปกติ (20270215010000_lab_mdr_f1_mh_after_min.sql)
+  row("CURE6", "F1", "1", "2026-11-10", 30, 155, 250, cureCurve("plateau", 1801, 400), { ml: 1, mh: 1.5 }),
+  row("CURE6", "F1", "2", "2026-11-10", 30, 155, 300, cureCurve("plateau", 1801, 400), { ml: 1, mh: 2 }),
   // CUREB1 (F2 · 30 นาที): ปกติมีกราฟ · ยางไม่พองตัวแบบ t90 ≥ 30 × 60 − 10 (มีกราฟ ไม่นับ) · ไม่พองตัวแบบ MH − ML < 1% ของ ML · ปกติไม่มีกราฟ
   row("CUREB1", "F2", "1", "2026-11-10", 30, 155, 600, cureCurve("plateau", 1801, 400), { ml: 1000, mh: 2000 }),
   row("CUREB1", "F2", "2", "2026-11-10", 30, 155, 1790, cureCurve("plateau", 1801, 300), { ml: 1000, mh: 2000 }),
@@ -56,10 +59,10 @@ export const CURE_ROWS = [
   row("CUREB1", "F2", "4", "2026-11-10", 30, 155, 640, null, { ml: 1000, mh: 2000 }),
 ];
 
-const out = (formula, minutes, temperature, tests, last, t90, plateau, notFlat, noSwell, noCurve) => ({
+const out = (formula, minutes, temperature, tests, last, t90, plateau, notFlat, noSwell, noCurve, notCured = 0) => ({
   formula, set_minutes: minutes, temperature_c: temperature, tests, last_date: last,
   t90_n: t90[0], t90_avg: t90[1] ?? null, t90_max: t90[2] ?? null, plateau_n: plateau[0], plateau_avg: plateau[1] ?? null, plateau_max: plateau[2] ?? null,
-  not_flat: notFlat, no_swell: noSwell, no_curve: noCurve,
+  not_flat: notFlat, no_swell: noSwell, not_cured: notCured, no_curve: noCurve,
 });
 // คำตอบของ app_lab_mdr_cure_times ตามลำดับ: สูตร · วันล่าสุดใหม่ก่อน · ผลมากก่อน · เวลาทดสอบ · อุณหภูมิ (t90 เฉลี่ย 205.5 ปัดเป็น 206)
 export const CURE_EXPECTED = {
@@ -71,6 +74,7 @@ export const CURE_EXPECTED = {
     out("CURE3", 30, 155, 2, "2026-11-10", [2, 110, 120], [0], 0, 0, 2),
     out("CURE4", 30, 155, 1, "2026-11-10", [0], [0], 0, 0, 0),
     out("CURE5", 4, 155, 1, "2026-11-10", [1, 90, 90], [0], 1, 0, 0),
+    out("CURE6", 30, 155, 2, "2026-11-10", [1, 300, 300], [1, 416, 416], 0, 0, 0, 1),
   ],
   F2: [out("CUREB1", 30, 155, 4, "2026-11-10", [2, 620, 640], [1, 416, 416], 0, 2, 1)],
 };
