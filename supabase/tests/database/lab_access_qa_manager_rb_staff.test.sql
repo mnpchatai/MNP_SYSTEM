@@ -5,7 +5,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(35);
+select plan(36);
 
 -- 1. โครงสร้าง ------------------------------------------------------------------
 select ok(
@@ -38,7 +38,7 @@ from (values
   ('8f000000-0000-0000-0000-000000000104', 'LRQA03', 'lab-rule-4@mnp.local', 'QA', 'assistant_department_manager', '8f000000-0000-0000-0000-000000000004', true, false, null),
   ('8f000000-0000-0000-0000-000000000105', 'LRGR01', 'lab-rule-5@mnp.local', 'GR', 'department_manager', '8f000000-0000-0000-0000-000000000005', true, false, null),
   ('8f000000-0000-0000-0000-000000000106', 'LRRB02', 'lab-rule-6@mnp.local', 'RB', 'staff', '8f000000-0000-0000-0000-000000000006', false, false, null),
-  ('8f000000-0000-0000-0000-000000000107', 'LRRB03', 'lab-rule-7@mnp.local', 'RB', 'staff', '8f000000-0000-0000-0000-000000000007', true, true, null),
+  ('8f000000-0000-0000-0000-000000000107', 'LRRB03', 'lab-rule-7@mnp.local', 'RB', 'staff', null, false, true, null),
   ('8f000000-0000-0000-0000-000000000108', 'LRRB04', 'lab-rule-8@mnp.local', 'RB', 'staff', '8f000000-0000-0000-0000-000000000008', true, false, '2026-12-01'),
   ('8f000000-0000-0000-0000-000000000109', 'LRQA04', 'lab-rule-9@mnp.local', 'QA', 'department_manager', '8f000000-0000-0000-0000-000000000009', false, false, null)
 ) as v(id, no, email, dept, role, auth, active, test, deleted);
@@ -88,8 +88,11 @@ select pg_temp.as_user('8f000000-0000-0000-0000-000000000006');
 select is(public.app_lab_access(), false, 'a deactivated RB staff member has no LAB access');
 select pg_temp.as_user('8f000000-0000-0000-0000-000000000009');
 select is(public.app_lab_access(), false, 'a deactivated QA manager has no LAB access');
+-- ถูกลบแต่ยัง active และผูกบัญชีล็อกอิน: current_employee_id ไม่กรอง deleted_at จึงถึงกติกาจริง
+select pg_temp.as_user('8f000000-0000-0000-0000-000000000008');
+select is(public.app_lab_access(), false, 'a deleted RB staff member has no LAB access');
 reset role;
--- บัญชีทดสอบ / ถูกลบ: ตรวจที่กติกาโดยตรง (current_employee_id ของบัญชีเหล่านี้อาจถูกกรองก่อนถึงกติกา)
+-- บัญชีทดสอบ (CHECK employees_test_persona_inert บังคับ inactive ไม่มีล็อกอิน) และบัญชีที่ถูกลบ: ตรวจที่กติกาโดยตรงด้วย
 select is(private.is_lab_rule_viewer('8f000000-0000-0000-0000-000000000107'), false, 'a test RB account is not a LAB viewer');
 select is(private.is_lab_rule_viewer('8f000000-0000-0000-0000-000000000108'), false, 'a deleted RB account is not a LAB viewer');
 
