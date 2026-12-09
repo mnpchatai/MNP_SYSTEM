@@ -28,9 +28,18 @@
     return alerts.sort((a, b) => rank[a.tone] - rank[b.tone]);
   }
 
-  // รหัสที่สแกน/พิมพ์หมายถึงอะไร: ใบสั่งผลิต ล็อต กล่อง ล็อตวัตถุดิบ ใบเบิก ใบส่งมอบ หรือแม่พิมพ์
+  // QR บนป้ายเก็บลิงก์ของ Pilot Web (…#/rubberflow?scan=<รหัส>): สแกนลิงก์นั้นด้วยเครื่องสแกน/กล้องในแอป หรือวางลงช่องสแกน = ใช้รหัสใน scan=
+  // ข้อความอื่นคืนเดิม (ตัดช่องว่างหัวท้าย)
+  function scanCodeOf(raw) {
+    const text = String(raw ?? "").trim();
+    const match = /#\/rubberflow\?(.*)$/.exec(text);
+    if (!match) return text;
+    return String(new URLSearchParams(match[1]).get("scan") ?? "").trim();
+  }
+
+  // รหัสที่สแกน/พิมพ์หมายถึงอะไร: ใบสั่งผลิต ล็อต กล่อง ล็อตวัตถุดิบ ใบเบิก ใบส่งมอบ หรือแม่พิมพ์ (ลิงก์จาก QR ของป้ายใช้รหัสใน scan=)
   function lookupCode(d, raw) {
-    const code = String(raw ?? "").trim().toUpperCase();
+    const code = scanCodeOf(raw).toUpperCase();
     if (!code) return null;
     const order = d.orders.find((item) => item.id === code);
     if (order) return { kind: "order", item: order };
@@ -92,7 +101,7 @@
     return fromLot(start.item, 0);
   }
 
-  const api = { buildAlerts, lookupCode, parentLotIds, childLots, backwardTree, forwardTree };
+  const api = { buildAlerts, scanCodeOf, lookupCode, parentLotIds, childLots, backwardTree, forwardTree };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_RUBBERFLOW_DERIVE = api;
 })(typeof window !== "undefined" ? window : globalThis);

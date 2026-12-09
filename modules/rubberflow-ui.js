@@ -1,5 +1,5 @@
 // RubberFlow MES (แผนก RB โหมดทดสอบ) — ชิ้นส่วน HTML ที่ใช้ร่วมกันทุกหน้า (ui.jsx ของต้นแบบ แปลงจาก React เป็นสตริง HTML)
-// รวมกราฟ SVG (แทน recharts) และบาร์โค้ด Code 39 (แทน QR ของต้นแบบ: ไม่ต้องใช้ไลบรารี พิมพ์ได้ และกล้อง BarcodeDetector อ่านได้)
+// รวมกราฟ SVG (แทน recharts) และบาร์โค้ด Code 39 (เครื่องสแกนแบบยิงและกล้อง BarcodeDetector อ่านได้ · ป้ายมี QR คู่กันด้วย ดู rubberflow-documents.js)
 // ไม่แตะ DOM เอง: ทุกฟังก์ชันคืน HTML ส่วนการผูก event อยู่ที่ modules/module-rubberflow.js
 // โหลดหลัง modules/rubberflow-rules.js ก่อนไฟล์หน้า — ใช้ escapeHtml ของ app.js (เทสต์ส่ง stub เข้ามาทาง globalThis)
 (function (root) {

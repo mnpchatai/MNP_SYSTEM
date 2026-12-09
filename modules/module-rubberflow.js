@@ -703,7 +703,7 @@
     });
     root.querySelector("[data-rf-scan]")?.addEventListener("submit", (event) => {
       event.preventDefault();
-      const code = String(new FormData(event.currentTarget).get("code") ?? "").trim().slice(0, 60);
+      const code = derive.scanCodeOf(new FormData(event.currentTarget).get("code")).slice(0, 60); // ลิงก์จาก QR ของป้าย = รหัสใน scan=
       event.currentTarget.reset();
       openDialog("scan", { code }, ctx);
     });
@@ -737,9 +737,49 @@
     if (page === "trace") return { tab: "trace", q: params.get("q") };
     return null;
   }
+  // ---------- QR บนป้าย (#/rubberflow?scan=<รหัส>) · ดูอย่างเดียว ไม่สั่งงานใด ๆ ----------
+  // ผู้เปิดหน้า RubberFlow ได้: ตัด scan= ออกจาก URL (ย้อนกลับไม่วน) แล้วเปิด dialog สแกนพร้อมรหัสเมื่อข้อมูลพร้อม (pendingScan)
+  // ผู้เปิดไม่ได้ (WH QA ST SR): พาไปหน้าเดียวกันในโมดูลแผนกของตัวเองที่เปิดได้ (MNP_RUBBERFLOW_SCAN_OUTSIDE) ไม่มี = ข้อความว่าเปิดไม่ได้
+  // pendingScan = { code, hash }: เปิดเฉพาะเมื่อยังอยู่ที่ hash ที่พามา (ผู้ใช้ไปหน้าอื่นก่อนข้อมูลโหลดเสร็จ = ทิ้ง ไม่เด้งขึ้นภายหลัง)
+  let pendingScan = null;
+  // ออกไปโมดูลอื่นระหว่างรอ (หน้านี้ไม่ได้วาดใหม่ จึงต้องล้างตอนเปลี่ยน hash ไม่ใช่ตอนวาด)
+  window.addEventListener?.("hashchange", () => { if (pendingScan && location.hash !== pendingScan.hash) pendingScan = null; });
+  const replaceHash = (hash) => location.replace(`${location.pathname}${location.search}${hash}`);
+  function renderScanOutside(code) {
+    store.ensureLoaded();
+    if (store.status() === "ready") {
+      const { found, href } = window.MNP_RUBBERFLOW_SCAN_OUTSIDE(rules.activeData(store.data()), code);
+      if (href) { replaceHash(href); return undefined; }
+      return renderNotFound(found ? `บัญชีนี้เปิดรายการ ${code} ไม่ได้` : `ไม่พบรหัส “${code}” ในระบบ`);
+    }
+    // กำลังโหลด: store แจ้ง loaded / load-failed แล้ว renderRoute วาดใหม่ (ยังอยู่ที่ #/rubberflow) · โหลดไม่สำเร็จ = ปุ่มลองใหม่ (ensureLoaded ไม่โหลดซ้ำเอง)
+    const failed = store.status() === "error";
+    const body = failed
+      ? `<div class="empty"><h2>โหลดข้อมูลไม่สำเร็จ</h2><button class="btn" type="button" data-rf-scan-retry>ลองใหม่</button></div>`
+      : `<div class="empty" role="status"><h2>${escapeHtml(`กำลังค้นหารหัส ${code}…`)}</h2></div>`;
+    app.innerHTML = shell(body, "", "สแกนป้าย");
+    bindShell();
+    document.querySelector("[data-rf-scan-retry]")?.addEventListener("click", () => { store.reload(); renderRoute(); });
+    return undefined;
+  }
+  function takeScanParam(params) {
+    const code = derive.scanCodeOf(params.get("scan")).slice(0, 60);
+    if (!storeApi.canOpenRubberFlowPage(state.employee)) return code ? renderScanOutside(code) : renderNotFound();
+    const next = new URLSearchParams(params);
+    next.delete("scan");
+    const user = store.user();
+    // หน้าที่ลิงก์ชี้ (ภาพรวม) บัญชีนี้ไม่เห็น = หน้าแรกของบทบาท
+    const page = currentPage(next);
+    const hash = user && !(page && storeApi.canSee(user, page)) ? url(storeApi.homeOf(user)) : `#/${PATH}${next.toString() ? `?${next}` : ""}`;
+    pendingScan = code ? { code, hash } : null;
+    replaceHash(hash);
+    return undefined;
+  }
+
   async function renderRubberFlow(params) {
     // ประตูข้อมูล (โหมดทดสอบ · นอกโหมดทดสอบยังปิดทุกคน): ไม่ผ่าน = ไม่เจอหน้า
     if (!storeApi.usesRubberFlow(state.employee)) return renderNotFound();
+    if (params.has("scan")) return takeScanParam(params);
     // ลิงก์เก่าที่ย้ายไปโมดูลแผนกอื่นพาไปหน้าใหม่เองก่อนตรวจว่าเห็นหน้า RubberFlow หรือไม่ (ผู้ใช้เดิมของลิงก์เหล่านั้นคือ QA / WH ซึ่งไม่เห็น RubberFlow แล้ว)
     // p=quality / p=spc / p=trace: งาน QA ย้ายไปโมดูล QA (#/qa · โรงงานขั้น 5) · ผู้ที่เปิดโมดูล QA ได้ไปที่แท็บเดียวกัน · คนอื่นที่เปิดหน้า RubberFlow ได้เห็นข้อความบรรทัดเดียวบอกว่าย้ายไปไหน (ไม่มีสำเนาหน้าที่สอง)
     const moved = movedToQa(params);
@@ -805,6 +845,12 @@
     ui.enhanceDates(root);
     ui.labelTables(root);
     bind?.(root, ctx);
+    if (pendingScan && pendingScan.hash !== location.hash) pendingScan = null;
+    if (pendingScan && user && entry && storeApi.canSee(user, page) && store.status() === "ready") {
+      const { code } = pendingScan;
+      pendingScan = null;
+      openDialog("scan", { code }, ctx);
+    }
     scheduleReadyRefresh();
     // ระหว่างแก้ฟอร์มมีข้อมูลใหม่ของผู้อื่นค้าง (store ไม่ได้รวมให้): ฟอร์มจบแล้ว รวมตอนนี้ (ยังเปิด dialog อยู่ = ค้างต่อ)
     if (store.hasNewer()) store.catchUp();
