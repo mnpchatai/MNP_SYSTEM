@@ -829,6 +829,7 @@
         ["ชนิด", esc(kindLabel(ctx, selected.kind))], ["แผนกเจ้าของ (ใช้แยกงาน)", esc(`${selected.ownerDept} · ${rules.DEPT_LABEL[selected.ownerDept] ?? ""}`)], ["หน่วย", esc(uomText(ctx, selected.uom))],
         selected.weightG ? ["น้ำหนัก", esc(`${rules.fmtQty(selected.weightG)} กรัม`)] : null,
         rubber?.compound ? ["สูตรยาง", `${ui.link(rubber.compound, ctx.url("compounds", { q: rubber.compound }), "rf-mono")} ${data.compounds.find((c) => c.code === rubber.compound)?.recipeId ? ui.badge("good", "ผูก RubberFlow แล้ว") : ui.badge("warn", "ยังไม่ผูกสูตร RubberFlow")}`] : null,
+        pages.restDaysFact(ctx, selected),
         rubber && selected.kind === "RB" ? ["การตัด (GR)", esc(`ตัด ${rubber.cutLengthCm || "-"} ซม. · ${rubber.pcsPerRoll || "-"} ชิ้น/เส้น · ${rubber.sePerGr || 1} SE ต่อ 1 GR · ${rubber.kgPerRoll || "-"} กก./เส้น → ${rules.fmtQty(rules.rbPerSe({ pcsPerRoll: rubber.pcsPerRoll, sePerGr: rubber.sePerGr, uom: selected.uom, weightG: selected.weightG }))} เส้นต่อ 1 SE`)] : null,
         ["ใช้ใน", whereUsed(ctx, selected.code).length ? whereUsed(ctx, selected.code).map((code) => ui.link(code, ctx.url("items", { sel: code }), "rf-mono")).join(", ") : '<span class="muted">ไม่มีพ่อ</span>'],
         selected.legacyCodes.length ? ["รหัสเดิมในชีต", esc(selected.legacyCodes.join(", "))] : null,
@@ -1542,6 +1543,90 @@
       ? `<button class="btn rf-btn secondary" type="button" data-bom-item-toggle data-rf-confirm="${attr(retired ? `เปิดใช้ ${item.code} อีกครั้ง? ชิ้นงานจะกลับมาอยู่ในตัวเลือกตามปกติ` : `เลิกใช้ ${item.code}? ชิ้นงานจะไม่แสดงในตัวเลือกเมื่อเพิ่มส่วนประกอบหรือสินค้าในใบสั่งผลิตใหม่ ส่วน BOM และใบสั่งผลิตเดิมที่ใช้ชิ้นนี้ยังใช้ได้ตามปกติ`)}" data-rf-success="${attr(retired ? `เปิดใช้ ${item.code} อีกครั้งแล้ว` : `เลิกใช้ ${item.code} แล้ว`)}">${toggleText}</button>`
       : "";
     return { html: ui.dialog("itemEdit", item ? `แก้ข้อมูล ${item.code}${retired ? " (เลิกใช้)" : ""}` : "เพิ่มชิ้นงานเดี่ยว", body, { wide: true, footer: `${toggle}${ui.closeButton()}<button class="btn rf-btn" type="submit" form="bom-item-form">บันทึก</button>` }), bind };
+  };
+
+  // ---------- วันพักยางก่อน QA ปล่อย (แผนผลิต · app_gantt_settings / app_gantt_rest_days_save ของ 20270220010000) ----------
+  // เฉพาะเส้นยาง (RB) · ค่าจากฐานข้อมูลผ่าน modules/gantt-data.js (โหลดครั้งแรกแล้ววาดหน้าใหม่) · ไม่ตั้ง = ค่าตั้งต้น (4 วันตามปฏิทิน)
+  // แก้ได้: ผู้จัดการแผนก QA / RB · ฝ่ายวางแผน · ผู้จัดการโรงงาน · ผู้ช่วยผู้จัดการโรงงาน · admin (rights.restDays จากฐานข้อมูล ซ่อนแค่ปุ่ม สิทธิ์จริงตัดสินที่ฐานข้อมูล)
+  // ทุกการแก้ต้องมีเหตุผล · ประวัติของชิ้นนี้อยู่ในหน้าต่างแก้ · ฐานข้อมูลยังไม่มี RPC / โหลดไม่สำเร็จ / ยังโหลดไม่เสร็จ = ไม่มีแถวและปุ่ม
+  // force = หลังบันทึกจากหน้าต่างนี้ (ล้างสถานะกำลังแก้ของหน้า BOM ก่อน ไม่เช่นนั้นการพิมพ์ในหน้าต่างทำให้หน้าไม่ถูกวาดใหม่) · ไม่ force = โหลดเสร็จครั้งแรก (ไม่วาดทับฟอร์มที่แก้ค้าง)
+  const restRepaint = (force = false) => {
+    try {
+      if (typeof renderRoute !== "function") return;
+      if (force) root.MNP_BOM?.clearEditing?.();
+      else if (root.MNP_BOM?.isEditing?.()) return;
+      renderRoute();
+    } catch { /* ออกจากหน้าแล้ว */ }
+  };
+  function ganttSettingsNow() {
+    const D = root.MNP_GANTT_DATA;
+    if (typeof D?.settings !== "function") return null;
+    try {
+      if (D.needsSettings()) D.loadSettings().then((state) => { if (state?.status === "ready") restRepaint(); }, () => {});
+      const state = D.settings();
+      return state.status === "ready" && state.data ? state.data : null;
+    } catch { return null; }
+  }
+  const restDaysOf = (settings, code) => (Object.hasOwn(settings.restDays, code) ? settings.restDays[code] : null);
+  // แถว [ป้าย, HTML] ของรายการข้อเท็จจริง (ui.kv) · ไม่ใช่เส้นยาง / ยังไม่มีค่า = null
+  pages.restDaysFact = (ctx, item) => {
+    if (!item || item.kind !== "RB") return null;
+    const settings = ganttSettingsNow();
+    if (!settings) return null;
+    const own = restDaysOf(settings, item.code);
+    const text = own === null ? `${settings.defaultRestDays} วัน (ค่าตั้งต้น)` : `${own} วัน`;
+    const edit = settings.rights.restDays ? ` ${ctx.ui.openButton("แก้", "restDaysEdit", { code: item.code }, { className: "secondary small", ariaLabel: `แก้วันพักยางของ ${item.code}` })}` : "";
+    return ["พักยางก่อน QA ปล่อย", `${esc(text)}${edit}`];
+  };
+  // ข้อความค่าวันพักในประวัติ (null = ค่าตั้งต้น)
+  const restText = (value, settings) => (value === null || value === undefined ? `ค่าตั้งต้น ${settings.defaultRestDays} วัน` : `${value} วัน`);
+  dialogs.restDaysEdit = (ctx, { code = "" }) => {
+    const { ui, rules } = ctx;
+    const settings = ganttSettingsNow();
+    const item = code ? itemOf(ctx, code) : null;
+    if (!settings?.rights.restDays || !item || item.kind !== "RB") return null;
+    const own = restDaysOf(settings, item.code);
+    const history = settings.history.filter((row) => row.kind === "rest_days" && row.itemCode === item.code);
+    const historyHtml = history.length
+      ? `<ol class="bom-rest-history">${history.map((row) => `<li><span class="small muted">${esc(`${rules.fmtDateTime(row.at)} · ${row.actorName}`)}</span><div>${esc(`${restText(row.oldValue, settings)} → ${restText(row.newValue, settings)}`)}</div><div class="small">${esc(row.reason)}</div></li>`).join("")}</ol>`
+      : '<p class="small muted">ยังไม่เคยแก้</p>';
+    const body = `<form novalidate id="bom-rest-form" data-bom-rest-form>
+      ${ui.field("วันพักยาง (วันตามปฏิทิน 0–30)", ui.input("restDays", { type: "number", step: "1", min: "0", max: "30", value: String(own ?? settings.defaultRestDays), required: true, extra: 'inputmode="numeric"' }), { required: true, hint: own === null ? esc(`ยังไม่ได้ตั้ง ใช้ค่าตั้งต้น ${settings.defaultRestDays} วัน`) : "" })}
+      ${own === null ? "" : `<label class="bom-confirm-line"><input type="checkbox" name="useDefault" data-bom-rest-default> กลับไปใช้ค่าตั้งต้น ${esc(String(settings.defaultRestDays))} วัน</label>`}
+      ${ui.field("เหตุผล", `<textarea class="textarea rf-textarea" name="reason" rows="2" maxlength="500" required></textarea>`, { required: true })}
+      <p class="bom-rest-error" role="alert" data-bom-rest-error hidden></p>
+    </form>
+    <h4 class="bom-h3">ประวัติการแก้</h4>${historyHtml}`;
+    const bind = (dialog) => {
+      const form = dialog.querySelector("[data-bom-rest-form]");
+      const input = form?.querySelector('input[name="restDays"]');
+      const reset = form?.querySelector("[data-bom-rest-default]");
+      const error = form?.querySelector("[data-bom-rest-error]");
+      const show = (message) => { if (!error) return; error.textContent = message; error.hidden = !message; };
+      reset?.addEventListener("change", () => { if (input) input.disabled = reset.checked; });
+      form?.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const D = root.MNP_GANTT_DATA;
+        const useDefault = reset?.checked === true;
+        const raw = String(input?.value ?? "").trim();
+        const days = useDefault ? null : Number(raw);
+        if (!useDefault && (raw === "" || !Number.isInteger(days) || days < 0 || days > 30)) { show("กรอกวันพักยางเป็นจำนวนเต็ม 0–30"); input?.focus?.(); return; }
+        if (!useDefault && days === own) { show("ค่าเท่าเดิม ไม่มีอะไรต้องบันทึก"); return; }
+        const reason = String(form.querySelector('[name="reason"]')?.value ?? "");
+        const clean = D?.cleanReason ? D.cleanReason(reason) : reason.trim();
+        if (!clean) { show("กรุณาระบุเหตุผล 3–500 ตัวอักษร"); form.querySelector('[name="reason"]')?.focus?.(); return; }
+        if (typeof D?.saveRestDays !== "function") { show("บันทึกไม่ได้ในหน้านี้"); return; }
+        const buttons = [...dialog.querySelectorAll('button[type="submit"]')];
+        buttons.forEach((button) => { button.disabled = true; });
+        const saved = await D.saveRestDays({ itemCode: item.code, restDays: days, reason: clean });
+        buttons.forEach((button) => { button.disabled = false; });
+        if (!saved.ok) { show(saved.message); return; }
+        showToast(`บันทึกวันพักยางของ ${item.code} แล้ว`);
+        dialog.close?.();
+        restRepaint(true);
+      });
+    };
+    return { html: ui.dialog("restDaysEdit", `วันพักยางก่อน QA ปล่อย · ${item.code}`, body, { footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="bom-rest-form">บันทึก</button>` }), bind };
   };
 
   // ---------- สูตรยาง ↔ RubberFlow ----------

@@ -447,10 +447,11 @@ test("order progress is sum(qtyDone) / sum(qtyPlanned) of its real jobs; horizon
 test("result shape of a stage and an order", () => {
   const result = P.buildSchedule(base({ orders: [order("O1", FAR)], jobs: [job("O1", "RB", "RBX", 25, { id: "rb", dueAt: at("2026-12-01T00:00:00") })] }));
   // เฟส 2 เพิ่ม queueIndex / pendingIndex / rank / urgent / locked / startNotBefore / movable · เฟส 3 เพิ่ม groupId / laneId / unit / workStart / readyAt
-  const keys = ["actualFinish", "actualStart", "dept", "done", "dueAt", "groupId", "hold", "hours", "id", "itemCode", "jobId", "kind", "laneId", "lateDept", "locked", "movable", "name", "orderId",
+  const keys = ["actualFinish", "actualSource", "actualStart", "dept", "done", "dueAt", "groupId", "hold", "hours", "id", "itemCode", "jobId", "kind", "laneId", "lateDept", "locked", "movable", "name", "orderId",
     "pendingIndex", "plannedFinish", "plannedStart", "progress", "qtyDone", "qtyPlanned", "qtyReject", "queueIndex", "rank", "readyAt", "reason", "source", "startNotBefore", "state", "status", "synthetic", "unit", "uom", "urgent", "workStart"];
   assert.deepEqual(Object.keys(stageOf(result, "rb")).sort(), keys);
   assert.deepEqual(Object.keys(stageOf(result, "WH:O1")).sort(), keys, "synthetic stages have the same fields");
+  assert.deepEqual(Object.keys(stageOf(result, "QA:O1")).sort(), [...keys, "restDays", "restEnd", "restStart"].sort(), "QA adds the rest window and the order's rest days");
   assert.deepEqual(Object.keys(result.orders[0]).sort(), ["customer", "daysLate", "finish", "hasFallback", "id", "late", "no", "progress", "stageIds", "start", "status", "whDue"]);
   assert.deepEqual(result.orders[0].stageIds, ["rb", "SR:O1", "QA:O1", "WH:O1"]);
   assert.equal(stageOf(result, "WH:O1").synthetic, true);
@@ -727,9 +728,11 @@ const capacity = (groups, items = [], overtime = []) => ({
   machines: [], rights: { pp: false, depts: [] },
 });
 const NEW_STAGE_KEYS = ["groupId", "laneId", "unit", "workStart", "readyAt"];
+// งานค้างของแผนผลิต (20270220010000): ช่องใหม่ที่ไม่เปลี่ยนเวลาเมื่อไม่มีค่าที่ตั้ง / ข้อมูลจริง (ที่มาของเวลาจริง · วันพักยางของใบ · ค่าที่ใช้คำนวณ)
+const LEFTOVER_STAGE_KEYS = ["actualSource", "restDays"];
 // ผลแบบเฟส 2: ตัด result.lanes และช่องของเฟส 3 ในแต่ละช่วงออก
 const withoutKeys = (value, keys) => Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
-const phase2View = (result) => ({ ...withoutKeys(result, ["lanes"]), stages: result.stages.map((stage) => withoutKeys(stage, NEW_STAGE_KEYS)) });
+const phase2View = (result) => ({ ...withoutKeys(result, ["lanes", "settings"]), stages: result.stages.map((stage) => withoutKeys(stage, [...NEW_STAGE_KEYS, ...LEFTOVER_STAGE_KEYS])) });
 const canonical = (value) => JSON.stringify(value, (key, inner) => (inner && typeof inner === "object" && !Array.isArray(inner) ? Object.fromEntries(Object.keys(inner).sort().map((name) => [name, inner[name]])) : inner));
 const digest = (result) => createHash("sha256").update(canonical(phase2View(result))).digest("hex").slice(0, 16);
 // ชุดข้อมูลผสม: ทุกแผนก งานเริ่มแล้ว / พัก / เสร็จ / กำหนดของงาน / ลำดับที่จัด / งานด่วน / เริ่มได้ไม่ก่อน / วันหยุด
@@ -1082,4 +1085,177 @@ test("materialShortages: a held job that has not started takes stock at its draw
   const startedHold = { stages: [shortStage("H", { status: "hold", hold: true, actualStart: MON_8 - 3600000, plannedStart: MON_8 + 3600000 }), shortStage("A", { plannedStart: MON_8 })] };
   const startedMarks = P.materialShortages(startedHold, [{ kind: "chemical", onHand: [{ code: "M1", qty: 3 }], needs: needs.slice(0, 2) }]);
   assert.deepEqual(startedMarks.A?.[0], { kind: "chemical", code: "M1", name: "", uom: "", need: 3, available: 1, short: 2 });
+});
+
+// ---------- งานค้างของแผนผลิต (20270220010000): ค่าที่เจ้าของแก้ได้ · วันพักยางต่อชิ้น · เวลาจริงของ RB / SR / QA · rbMinutes ของฝ่ายขาย ----------
+test("settingsOf: owner values replace the constants, bad values keep the constant, rest days per item default to 4", () => {
+  const plain = P.settingsOf(null);
+  assert.deepEqual({ ...plain.fixedDays }, { ...P.FIXED_STAGE_DAYS });
+  assert.deepEqual({ ...plain.fallbackDays }, { ...P.FALLBACK_DAYS });
+  assert.equal(plain.defaultRestDays, 4);
+  assert.equal(plain.restOf("RBX"), 4);
+  const set = P.settingsOf({ fixedDays: { ST: 2, SR: 0.5, QA: 0, WH: 30 }, fallbackDays: { RB: 5, GR: 1.5 }, restDays: { RBX: 6, RBNW: 0 }, defaultRestDays: 4 });
+  assert.deepEqual({ ...set.fixedDays }, { ST: 2, SR: 0.5, QA: 0, WH: 30 });
+  assert.deepEqual({ ...set.fallbackDays }, { RB: 5, GR: 1.5, PT: 2, BG: 2, PK: 2 });
+  assert.deepEqual([set.restOf("RBX"), set.restOf("RBNW"), set.restOf("OTHER")], [6, 0, 4]);
+  const bad = P.settingsOf({ fixedDays: { SR: -1, QA: 0.3, WH: "x", ZZ: 3 }, fallbackDays: { RB: 31, GR: null }, defaultRestDays: 2.5, restDays: { RBX: 1.5, "": 3, RBNC: "7" } });
+  assert.deepEqual({ ...bad.fixedDays }, { ...P.FIXED_STAGE_DAYS });
+  assert.deepEqual({ ...bad.fallbackDays }, { ...P.FALLBACK_DAYS });
+  assert.equal(bad.defaultRestDays, 4);
+  assert.deepEqual([...bad.restDays], [["RBNC", 7]]);
+  assert.deepEqual([...P.settingsOf({ restDays: new Map([["RBX", 2]]) }).restDays], [["RBX", 2]], "a Map works too");
+});
+
+test("settings: fixed and fallback days change the plan at once, ST uses its fixed days", () => {
+  const settings = { fixedDays: { ST: 2 }, fallbackDays: { GR: 3 } };
+  assert.deepEqual(P.jobHours(job("O", "GR", "NOT", 10), base({ settings })), { hours: 24, source: "fallback", reason: "no-target" });
+  assert.deepEqual(P.jobHours(job("O", "ST", "BOXP", 10), base({ settings })), { hours: 16, source: "fixed", reason: "" });
+  assert.equal(P.jobHours(job("O", "GR", "SEX", 120), base({ settings })).hours, 6, "a job with a standard ignores the fallback days");
+  const orders = [order("O1", FAR)];
+  const jobs = [job("O1", "RB", "RBX", 25, { id: "rb" }), job("O1", "GR", "SEX", 120, { id: "gr" })];
+  const result = P.buildSchedule(base({ orders, jobs, settings: { fixedDays: { SR: 0.5, QA: 2, WH: 0.5 }, restDays: { RBX: 2 } } }));
+  assert.deepEqual(span(result, "rb"), ["2026-11-23T08:00", "2026-11-23T09:00"]);
+  assert.deepEqual(span(result, "SR:O1"), ["2026-11-23T09:00", "2026-11-23T14:00"], "ครึ่งวันทำงาน = 4 ชม. ข้ามพักเที่ยง");
+  const qa = stageOf(result, "QA:O1");
+  assert.deepEqual([show(qa.restStart), show(qa.restEnd), qa.restDays], ["2026-11-23T09:00", "2026-11-25T09:00", 2], "พักยางของ RBX 2 วันปฏิทิน");
+  assert.deepEqual(span(result, "QA:O1"), ["2026-11-25T09:00", "2026-11-27T09:00"], "QA 2 วันทำงาน");
+  assert.deepEqual(span(result, "WH:O1"), ["2026-11-27T16:00", "2026-11-28T11:00"]);
+  assert.deepEqual(result.settings.fixedDays, { ST: 1, SR: 0.5, QA: 2, WH: 0.5 });
+  assert.equal(result.settings.defaultRestDays, 4);
+  // ชิ้นอื่นที่ตั้งวันพักไว้ไม่กระทบใบนี้ · ใบที่มีหลายชิ้น: QA รอการพักที่จบช้าสุด และ restDays = นานสุด
+  const other = P.buildSchedule(base({ orders, jobs, settings: { restDays: { RBNW: 9 } } }));
+  assert.equal(show(stageOf(other, "QA:O1").restEnd), "2026-11-27T09:00");
+  const mixed = P.buildSchedule(base({ orders, jobs: [...jobs, job("O1", "RB", "RBNW", 10, { id: "rb2" })], settings: { restDays: { RBX: 6, RBNW: 1 } } }));
+  const rbx = stageOf(mixed, "rb");
+  assert.equal(stageOf(mixed, "QA:O1").restDays, 6);
+  assert.equal(stageOf(mixed, "QA:O1").restEnd, Math.max(rbx.plannedFinish + 6 * 86400000, stageOf(mixed, "rb2").plannedFinish + 86400000));
+});
+
+// ผลรวมต่องาน RB รูปแบบเดียวกับ app_gantt_actuals().rod (ฐานข้อมูลคำนวณจากล็อต · ไม่มีข้อมูลรายล็อต)
+const rodRow = (over = {}) => ({ srFirstAt: null, srLastAt: null, srPending: false, qaReleaseAt: null, qaBlocked: false, ...over });
+const rbDoneJob = () => job("O1", "RB", "RBX", 25, { id: "rb", status: "done", qtyDone: 25, doneAt: at("2026-11-18T10:00:00"), reports: [{ at: at("2026-11-18T09:00:00"), good: 25 }] });
+const iso = (local) => new Date(at(local)).toISOString();
+const LATE_NOW = at("2026-12-10T09:00:00"); // นานหลังแผน QA ที่คำนวณจากเวลา (ทางเดิมจะบอกว่าเสร็จแล้ว)
+
+test("actuals: RB starts at the first RubberFlow lot when it is earlier than the reports", () => {
+  const orders = [order("O1", FAR)];
+  const early = P.buildSchedule(base({ orders, jobs: [rbDoneJob()], rbLotStarts: { rb: iso("2026-11-17T13:00:00") } }));
+  assert.deepEqual([show(stageOf(early, "rb").actualStart), stageOf(early, "rb").actualSource], ["2026-11-17T13:00", "rf_lot"]);
+  const late = P.buildSchedule(base({ orders, jobs: [rbDoneJob()], rbLotStarts: { rb: iso("2026-11-18T09:30:00") } }));
+  assert.deepEqual([show(stageOf(late, "rb").actualStart), stageOf(late, "rb").actualSource], ["2026-11-18T09:00", null], "รายงานเร็วกว่า = ใช้รายงาน");
+  assert.equal(P.actualsOf(rbDoneJob(), { rbLotStarts: { rb: iso("2026-11-17T13:00:00") } }).source, "rf_lot");
+  assert.equal(P.actualsOf(job("O1", "GR", "SEX", 1, { id: "rb" }), { rbLotStarts: { rb: iso("2026-11-17T13:00:00") } }).start, null, "ล็อต RubberFlow ใช้กับงาน RB เท่านั้น");
+  // ทางสำรอง (ไม่มีคิวจากฐานข้อมูล): งาน RB ที่มีล็อตแล้วนับว่าเริ่ม แม้ยังไม่มีรายงาน
+  const queued = P.buildSchedule(base({ orders, jobs: [job("O1", "RB", "RBX", 25, { id: "rb" })], rbLotStarts: { rb: iso("2026-11-23T07:00:00") } }));
+  assert.deepEqual([stageOf(queued, "rb").state, stageOf(queued, "rb").movable, show(stageOf(queued, "rb").plannedStart)], ["progress", false, "2026-11-23T07:00"]);
+});
+
+test("rodIndex: per-job aggregates only; bad rows and unknown fields are dropped", () => {
+  const index = P.rodIndex({
+    rb: { srFirstAt: iso("2026-11-18T11:00:00"), srLastAt: iso("2026-11-18T16:00:00"), srPending: "yes", qaReleaseAt: "bad", qaBlocked: true, status: "held", qcResult: "fail" },
+    bad: "x", "": rodRow(),
+  });
+  assert.deepEqual([...index.keys()], ["rb"]);
+  assert.deepEqual(index.get("rb"), { srFirstAt: at("2026-11-18T11:00:00"), srLastAt: at("2026-11-18T16:00:00"), srPending: false, qaReleaseAt: null, qaBlocked: true });
+  assert.equal(P.rodIndex(null).size, 0);
+  assert.equal(P.rodIndex([rodRow()]).size, 0, "a list is not the aggregate shape");
+});
+
+test("actuals: SR from the first and last receipt; QA done at the release time (the QA accept time of a held lot or the rest days after a pass)", () => {
+  const orders = [order("O1", FAR)];
+  // ฐานข้อมูลคำนวณแล้ว: ล็อตที่กักแล้วหัวหน้า QA รับเมื่อ 21 11:00 ปล่อยช้าสุด
+  const rod = { rb: rodRow({ srFirstAt: iso("2026-11-18T11:00:00"), srLastAt: iso("2026-11-18T16:00:00"), qaReleaseAt: iso("2026-11-21T11:00:00") }) };
+  const input = base({ orders, jobs: [rbDoneJob(), job("O1", "GR", "SEX", 120, { id: "gr" })], rod, settings: { restDays: { RBX: 3 } } });
+  const result = P.buildSchedule(input);
+  const sr = stageOf(result, "SR:O1");
+  assert.deepEqual([show(sr.actualStart), show(sr.actualFinish), sr.actualSource, sr.done], ["2026-11-18T11:00", "2026-11-18T16:00", "rod_receive", true]);
+  assert.deepEqual(span(result, "SR:O1"), ["2026-11-18T11:00", "2026-11-18T16:00"]);
+  const qa = stageOf(result, "QA:O1");
+  assert.deepEqual([show(qa.actualStart), show(qa.actualFinish), qa.actualSource, qa.done, qa.state], ["2026-11-21T11:00", "2026-11-21T11:00", "qa_release", true, "done"]);
+  assert.deepEqual(span(result, "gr"), ["2026-11-23T08:00", "2026-11-23T15:00"], "GR เริ่มได้ทันทีหลัง QA ปล่อยจริง");
+  // ยังไม่ถึงเวลาปล่อย (อนาคต): QA ยังไม่เสร็จ แผนเสร็จไม่ก่อนเวลาปล่อย
+  const midway = P.buildSchedule({ ...input, now: at("2026-11-20T08:00:00") });
+  const open = stageOf(midway, "QA:O1");
+  assert.deepEqual([open.actualFinish, open.actualSource, open.done], [null, null, false]);
+  assert.ok(open.plannedFinish >= at("2026-11-21T11:00:00"));
+});
+
+test("actuals: a held lot without a QA decision keeps QA open long after the planned finish, and GR waits for now", () => {
+  const orders = [order("O1", FAR)];
+  const jobs = [rbDoneJob(), job("O1", "GR", "SEX", 120, { id: "gr" })];
+  const inferred = P.buildSchedule(base({ now: LATE_NOW, orders, jobs }));
+  assert.equal(stageOf(inferred, "QA:O1").done, true, "ทางเดิม (ไม่มีข้อมูลจริง): เวลาผ่านไปแล้ว = เสร็จ");
+  const rod = { rb: rodRow({ srFirstAt: iso("2026-11-18T11:00:00"), srLastAt: iso("2026-11-18T15:00:00"), qaBlocked: true }) };
+  const held = P.buildSchedule(base({ now: LATE_NOW, orders, jobs, rod }));
+  const qa = stageOf(held, "QA:O1");
+  assert.deepEqual([qa.done, qa.actualFinish, qa.actualSource], [false, null, null]);
+  assert.ok(qa.plannedFinish >= LATE_NOW, "แผนเสร็จของ QA ไม่ก่อนตอนนี้");
+  assert.equal(stageOf(held, "SR:O1").done, true, "SR รับครบแล้ว");
+  assert.ok(stageOf(held, "gr").plannedStart >= LATE_NOW, "GR ไม่เริ่มก่อนตอนนี้");
+  assert.ok(stageOf(held, "gr").plannedStart >= qa.plannedFinish, "GR รอ QA");
+});
+
+test("actuals: a passed lot still resting, or every lot scrapped / returned, is not released", () => {
+  const orders = [order("O1", FAR)];
+  const jobs = [rbDoneJob(), job("O1", "GR", "SEX", 120, { id: "gr" })];
+  const restingUntil = LATE_NOW + 2 * 86400000;
+  const resting = P.buildSchedule(base({ now: LATE_NOW, orders, jobs, rod: { rb: rodRow({ srFirstAt: iso("2026-12-08T11:00:00"), srLastAt: iso("2026-12-08T11:00:00"), qaReleaseAt: new Date(restingUntil).toISOString() }) } }));
+  const qa = stageOf(resting, "QA:O1");
+  assert.deepEqual([qa.done, qa.actualFinish], [false, null]);
+  assert.ok(qa.plannedFinish >= restingUntil, "แผนเสร็จไม่ก่อนเวลาที่พักยางครบ");
+  assert.ok(stageOf(resting, "gr").plannedStart >= restingUntil);
+  const gone = P.buildSchedule(base({ now: LATE_NOW, orders, jobs, rod: { rb: rodRow({ srFirstAt: iso("2026-11-18T11:00:00"), srLastAt: iso("2026-11-18T12:00:00"), qaBlocked: true }) } }));
+  assert.deepEqual([stageOf(gone, "QA:O1").done, stageOf(gone, "QA:O1").actualFinish], [false, null], "ทุกล็อตถูกคืน / ทิ้ง = ยังไม่มียางให้ GR");
+  assert.ok(stageOf(gone, "QA:O1").plannedFinish >= LATE_NOW);
+});
+
+test("actuals: a lot SR has not received keeps SR (and QA) open even when the time says done", () => {
+  const orders = [order("O1", FAR)];
+  const jobs = [rbDoneJob(), job("O1", "GR", "SEX", 120, { id: "gr" })];
+  const rod = { rb: rodRow({ srFirstAt: iso("2026-11-18T11:00:00"), srLastAt: iso("2026-11-18T12:00:00"), srPending: true, qaReleaseAt: iso("2026-11-21T11:00:00") }) };
+  const result = P.buildSchedule(base({ now: LATE_NOW, orders, jobs, rod }));
+  const sr = stageOf(result, "SR:O1");
+  assert.deepEqual([sr.done, sr.actualFinish, show(sr.actualStart), sr.actualSource], [false, null, "2026-11-18T11:00", "rod_receive"]);
+  assert.ok(sr.plannedFinish >= LATE_NOW);
+  assert.equal(stageOf(result, "QA:O1").done, false, "QA รอ SR");
+  assert.ok(stageOf(result, "gr").plannedStart >= LATE_NOW);
+});
+
+test("actuals: an order with several rubber items waits for every RB job before QA is done", () => {
+  const orders = [order("O1", FAR)];
+  const rb2 = job("O1", "RB", "RBNW", 10, { id: "rb2", status: "done", qtyDone: 10, doneAt: at("2026-11-18T11:00:00") });
+  const jobs = [rbDoneJob(), rb2, job("O1", "GR", "SEX", 120, { id: "gr" })];
+  const released = rodRow({ srFirstAt: iso("2026-11-18T11:00:00"), srLastAt: iso("2026-11-18T12:00:00"), qaReleaseAt: iso("2026-11-21T11:00:00") });
+  const waiting = P.buildSchedule(base({ now: LATE_NOW, orders, jobs, rod: { rb: released, rb2: rodRow({ srFirstAt: iso("2026-11-18T13:00:00"), srLastAt: iso("2026-11-18T13:00:00"), qaBlocked: true }) } }));
+  const qa = stageOf(waiting, "QA:O1");
+  assert.deepEqual([qa.done, show(qa.actualStart), qa.actualFinish, qa.actualSource], [false, "2026-11-21T11:00", null, "qa_release"], "งานแรกปล่อยแล้ว งานที่สองยังติด");
+  assert.ok(qa.plannedFinish >= LATE_NOW);
+  const both = P.buildSchedule(base({ now: LATE_NOW, orders, jobs, rod: { rb: released, rb2: rodRow({ srFirstAt: iso("2026-11-18T13:00:00"), srLastAt: iso("2026-11-18T14:00:00"), qaReleaseAt: iso("2026-11-22T09:00:00") }) } }));
+  const done = stageOf(both, "QA:O1");
+  assert.deepEqual([done.done, show(done.actualStart), show(done.actualFinish)], [true, "2026-11-21T11:00", "2026-11-22T09:00"], "เสร็จเมื่องานสุดท้ายปล่อย");
+  assert.deepEqual([show(stageOf(both, "SR:O1").actualFinish), stageOf(both, "SR:O1").done], ["2026-11-18T14:00", true]);
+});
+
+test("actuals: SR is not finished while RB is still running; no rod data = the phase 1 inference", () => {
+  const orders = [order("O1", FAR)];
+  const running = job("O1", "RB", "RBX", 50, { id: "rb", status: "in_progress", qtyDone: 25, reports: [{ at: at("2026-11-20T09:00:00"), good: 25 }] });
+  const rod = { rb: rodRow({ srFirstAt: iso("2026-11-20T15:00:00"), srLastAt: iso("2026-11-20T15:00:00"), qaReleaseAt: iso("2026-11-24T15:00:00") }) };
+  const result = P.buildSchedule(base({ orders, jobs: [running], rod }));
+  const sr = stageOf(result, "SR:O1");
+  assert.deepEqual([show(sr.actualStart), sr.actualFinish, sr.done, sr.state, show(sr.plannedStart)], ["2026-11-20T15:00", null, false, "progress", "2026-11-20T15:00"]);
+  assert.ok(sr.plannedFinish >= stageOf(result, "rb").plannedFinish, "SR จบหลัง RB ที่เหลือ");
+  assert.equal(stageOf(result, "QA:O1").actualSource, null, "ล็อตผ่านแต่ยังพักไม่ครบ");
+  const without = P.buildSchedule(base({ orders, jobs: [running] }));
+  assert.deepEqual([stageOf(without, "SR:O1").actualStart, stageOf(without, "SR:O1").actualSource, stageOf(without, "QA:O1").actualSource], [null, null, null]);
+  const ignored = P.buildSchedule(base({ orders, jobs: [running], rod: { rb: "x", other: rodRow({ srFirstAt: iso("2026-11-20T15:00:00") }) } }));
+  assert.equal(stageOf(ignored, "SR:O1").actualStart, null, "แถวผิดรูป / งานอื่นไม่นับ");
+});
+
+test("rbMinutes (sales forecast inputs): standard minutes of the whole job when the item is unknown, null falls back", () => {
+  const input = base({ items: [], boms: [], compounds: [], recipes: null, standards: null });
+  assert.deepEqual(P.jobHours(job("O", "RB", "RBQ", 50, { rbMinutes: 120 }), input), { hours: 2, source: "standard", reason: "" });
+  assert.equal(P.jobHours(job("O", "RB", "RBQ", 50, { rbMinutes: 120, qtyDone: 25, status: "in_progress" }), input).hours, 1);
+  assert.deepEqual(P.jobHours(job("O", "RB", "RBQ", 50, { rbMinutes: null }), input), { hours: 32, source: "fallback", reason: "no-standard" });
+  assert.deepEqual(P.jobHours(job("O", "RB", "RBQ", 50), input), { hours: 32, source: "fallback", reason: "no-access" }, "ไม่มี rbMinutes = ทางเดิม");
+  assert.equal(P.jobHours(job("O", "RB", "RBX", 50, { rbMinutes: 999 }), base()).hours, 2, "ชิ้นที่หน้ารู้จัก = ทางเดิม (สูตร + เวลามาตรฐาน)");
 });

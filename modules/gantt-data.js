@@ -11,6 +11,9 @@
 // เฟส 4 M3 (20270130010000): alerts() = { status, data: { test, alerts: [{ at, kind, title, body, url }] } } ของ app_gantt_alerts (โหมดทดสอบ = รายการของบัญชีทดสอบที่สวมอยู่ · โหมดจริง = [])
 //   syncAlerts(state) = ส่งสถานะปัจจุบัน (engine.alertState) ให้ app_gantt_alerts_sync · ส่งเมื่อชุดเปลี่ยน หรือชุดเดิมเกิน SYNC_REPEAT_MS · ห่างกันอย่างน้อย SYNC_GAP_MS
 //     (ชุดที่มาเร็วกว่ารอส่งชุดล่าสุดเมื่อครบเวลา) · ฐานข้อมูลยังไม่มี RPC / ไม่มีสิทธิ์ = หยุดส่งจนเปลี่ยนผู้ใช้ · ส่งสำเร็จ = รายการแจ้งเตือนของผู้เรียกที่ RPC คืนมา
+// งานค้าง (20270220010000): settings() = app_gantt_settings (ค่าตั้งต้นของแผนผลิต · วันพักยางต่อชิ้น · ประวัติ · rights { settings, restDays })
+//   actuals() = app_gantt_actuals (ล็อตแรกของ RubberFlow ต่องาน RB · ผลรวมของล็อตยางเส้นยาวต่องาน RB) · forecastInputs() = app_gantt_forecast_inputs (ฝ่ายขายที่อ่าน BOM ไม่ได้)
+//   saveSettings / saveRestDays = app_gantt_settings_save / app_gantt_rest_days_save (เหตุผล 3–500 · สำเร็จ = ใช้ค่าที่คืนมาทันที) · ไม่มี RPC = unavailable (หน้าใช้ค่าคงที่)
 // เปลี่ยนผู้ใช้ / บัญชีทดสอบ (state.employee.id) = ทิ้งข้อมูลที่ถือไว้ · สิทธิ์จริงตัดสินที่ฐานข้อมูล (rights ที่ RPC ส่งมาใช้แค่ซ่อน / แสดงปุ่ม)
 // ไฟล์นี้ไม่แตะ DOM: modules/gantt-pages.js เรียกตอนวาด · เทสต์ด้วย node --test (scripts/tests/gantt-pages.test.mjs ใช้ createGanttData กับ rpc จำลอง)
 (function (root) {
@@ -50,6 +53,13 @@
     GANTT_NO_CHANGE: "แผนตั้งต้นเท่าเดิม ไม่มีอะไรต้องเก็บ",
     GANTT_INVALID: "ข้อมูลแผนตั้งต้นไม่ถูกต้อง โหลดหน้าใหม่แล้วลองอีกครั้ง",
   });
+  // ข้อความของค่าตั้งต้นของแผนผลิตและวันพักยาง (app_gantt_settings_save / app_gantt_rest_days_save · 20270220010000)
+  const SETTINGS_MESSAGES = Object.freeze({
+    BOM_FORBIDDEN: "บัญชีนี้ไม่มีสิทธิ์แก้ค่านี้",
+    GANTT_STALE: "มีคนบันทึกค่านี้พร้อมกัน โหลดค่าล่าสุดแล้ว ตรวจแล้วลองอีกครั้ง",
+    GANTT_INVALID: "ค่าไม่ถูกต้อง (จำนวนวัน 0–30 · ค่าตั้งต้นทีละครึ่งวัน · วันพักยางเป็นจำนวนเต็ม) โหลดหน้าใหม่แล้วลองอีกครั้ง",
+    GANTT_NO_CHANGE: "ไม่มีอะไรเปลี่ยนจากค่าเดิม",
+  });
   const CODES = Object.keys(MESSAGES);
   const textOf = (error) => [error?.message, error?.details, error?.hint, error?.code].map((part) => String(part ?? "")).join(" ");
   // รหัสของฐานข้อมูลอยู่ใน error.message (หรือ details / hint) · ไม่รู้จัก = ""
@@ -57,6 +67,7 @@
   const errorText = (code) => MESSAGES[code] ?? "ติดต่อฐานข้อมูลไม่สำเร็จ ลองอีกครั้ง";
   const capacityErrorText = (code) => CAPACITY_MESSAGES[code] ?? errorText(code);
   const baselineErrorText = (code) => BASELINE_MESSAGES[code] ?? errorText(code);
+  const settingsErrorText = (code) => SETTINGS_MESSAGES[code] ?? errorText(code);
   // RPC ยังไม่มีในฐานข้อมูล (PostgREST PGRST202 / Postgres 42883 / ไม่พบฟังก์ชัน)
   const isMissing = (error) => {
     const text = textOf(error);
@@ -78,7 +89,9 @@
     const pp = data?.rights?.pp === true;
     return { pp, depts: pp ? [...QUEUE_DEPTS] : deptsOf(data?.rights?.depts), machineDepts: deptsOf(data?.rights?.machineDepts), baseline: data?.rights?.baseline === true };
   };
+  // เวลา ISO หรือมิลลิวินาที (app_gantt_forecast_inputs ส่งเป็นมิลลิวินาทีแบบ app_bom_master)
   const msOrNull = (value) => {
+    if (typeof value === "number") return Number.isFinite(value) ? value : null;
     const ms = Date.parse(String(value ?? ""));
     return Number.isFinite(ms) ? ms : null;
   };
@@ -174,6 +187,109 @@
     const missing = arrayOf(data?.missing).filter((row) => row?.compound).map((row) => ({ compound: String(row.compound), reason: String(row.reason ?? "") }));
     return { rates, missing };
   }
+  // ---------- งานค้างของแผนผลิต (20270220010000) ----------
+  // ค่าตั้งต้นของแผนผลิต: วันคงที่ของ ST / SR / QA / WH และวันสำรองของ RB / GR / PT / BG / PK (0–30 ทีละ 0.5) · วันพักยางต่อชิ้น (จำนวนเต็ม 0–30 · ไม่ตั้ง = 4)
+  const FIXED_DEFAULT = Object.freeze({ ST: 1, SR: 1, QA: 1, WH: 1 });
+  const FALLBACK_DEFAULT = Object.freeze({ RB: 4, GR: 2, PT: 2, BG: 2, PK: 2 });
+  const DEFAULT_REST_DAYS = 4;
+  const MAX_SETTING_DAYS = 30;
+  const SETTING_KINDS = Object.freeze(["rest_days", "settings"]);
+  const HISTORY_MAX = 100;
+  const numberOr = (value) => (value === null || value === undefined || value === "" || typeof value === "boolean" ? NaN : Number(value));
+  // วันทีละครึ่งวัน 0–30 · ไม่ใช่ = null
+  const halfDay = (value) => { const n = numberOr(value); return Number.isFinite(n) && n >= 0 && n <= MAX_SETTING_DAYS && Number.isInteger(n * 2) ? n : null; };
+  // วันเต็ม 0–30 · ไม่ใช่ = null
+  const wholeDay = (value) => { const n = numberOr(value); return Number.isInteger(n) && n >= 0 && n <= MAX_SETTING_DAYS ? n : null; };
+  const daysOf = (given, defaults) => Object.fromEntries(Object.keys(defaults).map((key) => [key, halfDay(given?.[key]) ?? defaults[key]]));
+  // ค่าเก่า / ใหม่ในประวัติ: วันพักยาง = ตัวเลขหรือ null (กลับเป็นค่าตั้งต้น) · ค่าตั้งต้น = { fixedDays, fallbackDays } เฉพาะช่องที่อ่านได้
+  function historyValue(kind, value) {
+    if (kind === "rest_days") return wholeDay(value);
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const part = (given, keys) => Object.fromEntries(keys.map((key) => [key, halfDay(given?.[key])]).filter(([, days]) => days !== null));
+    return { fixedDays: part(value.fixedDays, Object.keys(FIXED_DEFAULT)), fallbackDays: part(value.fallbackDays, Object.keys(FALLBACK_DEFAULT)) };
+  }
+  // app_gantt_settings() → { fixedDays, fallbackDays, restDays: { รหัส: วัน }, defaultRestDays, history (ใหม่สุดก่อน ไม่เกิน 100), rights: { settings, restDays } }
+  //   ช่องที่ผิดรูปใช้ค่าตั้งต้น · แถวประวัติที่ชนิดไม่รู้จักทิ้ง
+  function normalizeSettings(data) {
+    const restDays = {};
+    const raw = data?.restDays && typeof data.restDays === "object" && !Array.isArray(data.restDays) ? data.restDays : {};
+    for (const [code, days] of Object.entries(raw)) {
+      const value = wholeDay(days);
+      if (String(code).trim() && value !== null) restDays[String(code)] = value;
+    }
+    const history = arrayOf(data?.history).filter((row) => row && typeof row === "object" && SETTING_KINDS.includes(row.kind)).slice(0, HISTORY_MAX).map((row) => ({
+      at: msOrNull(row.at), actorName: String(row.actorName ?? ""), kind: row.kind, itemCode: row.itemCode === null || row.itemCode === undefined || row.itemCode === "" ? null : String(row.itemCode),
+      oldValue: historyValue(row.kind, row.oldValue), newValue: historyValue(row.kind, row.newValue), reason: String(row.reason ?? ""),
+    }));
+    return {
+      fixedDays: daysOf(data?.fixedDays, FIXED_DEFAULT), fallbackDays: daysOf(data?.fallbackDays, FALLBACK_DEFAULT), restDays,
+      defaultRestDays: wholeDay(data?.defaultRestDays) ?? DEFAULT_REST_DAYS, history,
+      rights: { settings: data?.rights?.settings === true, restDays: data?.rights?.restDays === true },
+    };
+  }
+  // app_gantt_actuals() → { rbLotStarts: { jobId: ms }, rod: { jobId: { srFirstAt, srLastAt, srPending, qaReleaseAt, qaBlocked } } } (เวลาเป็น ms)
+  //   rod = ผลรวมต่องาน RB ที่ฐานข้อมูลคำนวณ (ไม่มีผลวัด สถานะ คำตัดสิน เลขล็อต หรือจำนวนล็อต) · คีย์อื่นที่ส่งมาทิ้ง
+  function normalizeActuals(data) {
+    const rbLotStarts = {};
+    const raw = data?.rbLotStarts && typeof data.rbLotStarts === "object" && !Array.isArray(data.rbLotStarts) ? data.rbLotStarts : {};
+    for (const [jobId, at] of Object.entries(raw)) {
+      const ms = msOrNull(at);
+      if (String(jobId).trim() && ms !== null) rbLotStarts[String(jobId)] = ms;
+    }
+    const rod = {};
+    const rawRod = data?.rod && typeof data.rod === "object" && !Array.isArray(data.rod) ? data.rod : {};
+    for (const [jobId, row] of Object.entries(rawRod)) {
+      if (!String(jobId).trim() || !row || typeof row !== "object" || Array.isArray(row)) continue;
+      rod[String(jobId)] = {
+        srFirstAt: msOrNull(row.srFirstAt), srLastAt: msOrNull(row.srLastAt), srPending: row.srPending === true,
+        qaReleaseAt: msOrNull(row.qaReleaseAt), qaBlocked: row.qaBlocked === true,
+      };
+    }
+    return { rbLotStarts, rod };
+  }
+  // app_gantt_forecast_inputs() (ฝ่ายขายที่อ่าน BOM ไม่ได้) → ใบ งาน เป้า แผน ผลรายวัน การส่งงาน รูปเดียวกับ store ของ BOM (เวลาเป็น ms) · ไม่มีชื่อสูตร น้ำหนัก ราคา หรือชื่อคน
+  //   งานมี rbMinutes (นาทีมาตรฐานของทั้ง qtyPlanned · null = ไม่มีมาตรฐาน · เครื่องคำนวณคิดตามจำนวนที่เหลือ) แทนสูตร / น้ำหนักที่ฝ่ายขายไม่เห็น
+  //   linked = งานผูก WO ของ RubberFlow แล้ว → externalRef { woId: null } (เครื่องคำนวณดูแค่ว่ามี · ไม่รู้สถานะ WO = ไม่นับว่าเริ่ม)
+  //   grConfig = แถวที่บันทึกไว้เท่านั้น (แผนกที่ไม่มีแถว = ค่าตั้งต้นของ rules.grConfig ตอนวาด)
+  function normalizeForecastInputs(data) {
+    const text = (value) => (value === null || value === undefined ? "" : String(value));
+    const num = (value) => { const n = numberOr(value); return Number.isFinite(n) ? n : 0; };
+    const orders = arrayOf(data?.orders).filter((row) => row && idOr(row.id)).map((row) => ({
+      id: idOr(row.id), status: text(row.status), whDue: msOrNull(row.whDue), orderedAt: msOrNull(row.orderedAt), completedAt: msOrNull(row.completedAt), customer: text(row.customer),
+    }));
+    const jobs = arrayOf(data?.jobs).filter((row) => row && idOr(row.id)).map((row) => {
+      const minutes = numberOr(row.rbMinutes);
+      return {
+        id: idOr(row.id), orderId: idOr(row.orderId), dept: text(row.dept), itemCode: text(row.itemCode), name: text(row.itemCode), kind: "", uom: "",
+        qtyPlanned: num(row.qtyPlanned), qtyDone: num(row.qtyDone), qtyReject: num(row.qtyReject), status: text(row.status) || "queued", externalRef: row.linked === true ? { woId: null } : null,
+        doneAt: msOrNull(row.doneAt), dueAt: msOrNull(row.dueAt), createdAt: msOrNull(row.createdAt),
+        reports: arrayOf(row.reports).filter((report) => report && typeof report === "object").map((report) => ({ at: msOrNull(report.at), kind: report.kind === null || report.kind === undefined ? null : String(report.kind) })),
+        rbMinutes: Number.isFinite(minutes) && minutes >= 0 ? minutes : null,
+      };
+    });
+    const grConfig = arrayOf(data?.grConfig).filter((row) => row && typeof row === "object" && text(row.dept)).map((row) => ({
+      dept: text(row.dept), steps: arrayOf(row.steps).filter((step) => step && typeof step === "object"),
+      targets: arrayOf(row.targets).filter((target) => target && text(target.itemCode) && text(target.stepCode) && numberOr(target.perHour) > 0)
+        .map((target) => ({ itemCode: text(target.itemCode), stepCode: text(target.stepCode), perHour: Number(target.perHour), people: 1 })),
+    }));
+    const grPlans = arrayOf(data?.grPlans).filter((row) => row && idOr(row.jobId)).map((row) => ({ jobId: idOr(row.jobId), steps: arrayOf(row.steps).filter((step) => step && typeof step === "object") }));
+    const grRecords = arrayOf(data?.grRecords).filter((row) => row && idOr(row.jobId)).map((row) => ({ jobId: idOr(row.jobId), workDate: text(row.workDate), createdAt: msOrNull(row.createdAt), status: text(row.status) }));
+    const grHandovers = arrayOf(data?.grHandovers).filter((row) => row && idOr(row.jobId)).map((row) => ({ jobId: idOr(row.jobId), sentAt: msOrNull(row.sentAt), status: text(row.status) }));
+    return { orders, jobs, grConfig, grPlans, grRecords, grHandovers };
+  }
+  // ค่าที่จะส่งให้ app_gantt_settings_save: ครบทุกช่อง เป็นวันทีละครึ่งวัน 0–30 · ไม่ครบ / ผิด = null
+  function settingsPayload(fixedDays, fallbackDays) {
+    const exact = (given, defaults) => {
+      if (!given || typeof given !== "object" || Array.isArray(given)) return null;
+      const keys = Object.keys(defaults);
+      if (Object.keys(given).length !== keys.length || !keys.every((key) => halfDay(given[key]) !== null)) return null;
+      return Object.fromEntries(keys.map((key) => [key, halfDay(given[key])]));
+    };
+    const fixed = exact(fixedDays, FIXED_DEFAULT);
+    const fallback = exact(fallbackDays, FALLBACK_DEFAULT);
+    return fixed && fallback ? { fixedDays: fixed, fallbackDays: fallback } : null;
+  }
+
   // เหตุผลที่ส่ง: ตัดช่องว่างหัวท้าย 3–500 ตัวอักษร (ตรงกับ app_gantt_save) · ไม่ผ่าน = ""
   const cleanReason = (value) => {
     const text = String(value ?? "").trim();
@@ -189,7 +305,10 @@
     let rateState = blank();
     let capState = blank();
     let alertsState = blank();
-    const inflight = { plan: null, rates: null, capacity: null, alerts: null };
+    let settingsState = blank();
+    let actualsState = blank();
+    let forecastState = blank();
+    const inflight = { plan: null, rates: null, capacity: null, alerts: null, settings: null, actuals: null, forecast: null };
     // การส่งสถานะแจ้งเตือน: ลายเซ็น / เวลาของครั้งล่าสุดที่สำเร็จ · ชุดที่รอส่ง · หยุดส่ง (ไม่มี RPC / ไม่มีสิทธิ์) · ผู้ฟังเมื่อส่งชุดที่รอสำเร็จ
     const blankSync = () => ({ signature: "", sending: "", at: 0, busy: false, pending: null, timer: null, off: false, listener: null });
     let sync = blankSync();
@@ -202,6 +321,12 @@
       rateState = { ...blank(), version: rateState.version + 1 };
       capState = { ...blank(), version: capState.version + 1 };
       alertsState = { ...blank(), version: alertsState.version + 1 };
+      settingsState = { ...blank(), version: settingsState.version + 1 };
+      actualsState = { ...blank(), version: actualsState.version + 1 };
+      forecastState = { ...blank(), version: forecastState.version + 1 };
+      inflight.settings = null;
+      inflight.actuals = null;
+      inflight.forecast = null;
       inflight.plan = null;
       inflight.rates = null;
       inflight.capacity = null;
@@ -236,6 +361,43 @@
     const loadRates = loader("rates", "app_gantt_rb_rates", normalizeRates, () => rateState, (next) => { rateState = next; });
     const loadCapacity = loader("capacity", "app_gantt_capacity", normalizeCapacity, () => capState, (next) => { capState = next; });
     const loadAlerts = loader("alerts", "app_gantt_alerts", normalizeAlerts, () => alertsState, (next) => { alertsState = next; });
+    // งานค้าง (20270220010000): ค่าตั้งต้น + วันพักยาง · เวลาจริงของ RB / SR / QA · ข้อมูลคาดการณ์ของฝ่ายขาย · ไม่มี RPC = unavailable (หน้าใช้ค่าคงที่ / ทางเดิม)
+    const loadSettings = loader("settings", "app_gantt_settings", normalizeSettings, () => settingsState, (next) => { settingsState = next; });
+    const loadActuals = loader("actuals", "app_gantt_actuals", normalizeActuals, () => actualsState, (next) => { actualsState = next; });
+    const loadForecastInputs = loader("forecast", "app_gantt_forecast_inputs", normalizeForecastInputs, () => forecastState, (next) => { forecastState = next; });
+
+    // บันทึกค่าตั้งต้นของแผนผลิต / วันพักยางของชิ้น · คืน { ok: true } หรือ { ok: false, code, message } · สำเร็จ = ใช้ค่าที่ RPC คืน (รวมประวัติล่าสุด) ทันที
+    async function saveSettingsCall(name, args) {
+      const version = settingsState.version;
+      try {
+        const data = await call(name, args);
+        if (settingsState.version === version) settingsState = { ...settingsState, status: "ready", error: null, at: now(), data: normalizeSettings(data) };
+        return { ok: true };
+      } catch (error) {
+        const code = errorCode(error);
+        if (code === "GANTT_STALE") await loadSettings({ force: true }); // มีคนบันทึกพร้อมกัน: ใช้ค่าล่าสุดก่อนให้ลองใหม่
+        return { ok: false, code, message: settingsErrorText(code) };
+      }
+    }
+    // fixedDays = { ST, SR, QA, WH } · fallbackDays = { RB, GR, PT, BG, PK } (ครบทุกช่อง 0–30 ทีละ 0.5) · reason 3–500
+    async function saveSettings({ fixedDays, fallbackDays, reason } = {}) {
+      checkOwner();
+      const text = cleanReason(reason);
+      if (!text) return { ok: false, code: "GANTT_REASON_REQUIRED", message: settingsErrorText("GANTT_REASON_REQUIRED") };
+      const payload = settingsPayload(fixedDays, fallbackDays);
+      if (!payload) return { ok: false, code: "GANTT_INVALID", message: settingsErrorText("GANTT_INVALID") };
+      return saveSettingsCall("app_gantt_settings_save", { p_fixed_days: payload.fixedDays, p_fallback_days: payload.fallbackDays, p_reason: text });
+    }
+    // restDays = จำนวนเต็ม 0–30 หรือ null (กลับเป็นค่าตั้งต้น 4 วัน) · reason 3–500
+    async function saveRestDays({ itemCode, restDays, reason } = {}) {
+      checkOwner();
+      const text = cleanReason(reason);
+      if (!text) return { ok: false, code: "GANTT_REASON_REQUIRED", message: settingsErrorText("GANTT_REASON_REQUIRED") };
+      const code = String(itemCode ?? "").trim();
+      const days = restDays === null ? null : wholeDay(restDays);
+      if (!code || (restDays !== null && days === null)) return { ok: false, code: "GANTT_INVALID", message: settingsErrorText("GANTT_INVALID") };
+      return saveSettingsCall("app_gantt_rest_days_save", { p_item_code: code, p_rest_days: days, p_reason: text });
+    }
 
     // ส่งสถานะแจ้งเตือน · คืน { ok, sent, changed?, deferred?, code? } · changed = รายการแจ้งเตือนของผู้เรียกเปลี่ยน (หน้าวาดใหม่เฉพาะตอนนี้)
     // listener = เรียกเมื่อชุดที่รอส่งภายหลังสำเร็จ "และ" รายการเปลี่ยน (ไม่เช่นนั้นการวาดใหม่ → ส่งใหม่ → วาดใหม่ วนไม่จบ)
@@ -358,14 +520,21 @@
       needsRates: () => { checkOwner(); return !inflight.rates && stale(rateState); },
       needsCapacity: () => { checkOwner(); return !inflight.capacity && stale(capState); },
       needsAlerts: () => { checkOwner(); return !inflight.alerts && stale(alertsState); },
-      loadPlan, loadRates, loadCapacity, loadAlerts, save, saveCapacity, saveBaseline, syncAlerts,
+      settings: () => { checkOwner(); return settingsState; },
+      actuals: () => { checkOwner(); return actualsState; },
+      forecastInputs: () => { checkOwner(); return forecastState; },
+      needsSettings: () => { checkOwner(); return !inflight.settings && stale(settingsState); },
+      needsActuals: () => { checkOwner(); return !inflight.actuals && stale(actualsState); },
+      needsForecastInputs: () => { checkOwner(); return !inflight.forecast && stale(forecastState); },
+      loadPlan, loadRates, loadCapacity, loadAlerts, loadSettings, loadActuals, loadForecastInputs, save, saveCapacity, saveBaseline, saveSettings, saveRestDays, syncAlerts,
       reset: () => { who = "\u0000"; checkOwner(); },
     };
   }
 
   const api = {
-    QUEUE_DEPTS, MESSAGES, CAPACITY_MESSAGES, BASELINE_MESSAGES, CAPACITY_KINDS, ALERT_KINDS, SYNC_GAP_MS, SYNC_REPEAT_MS, REASON_MIN, REASON_MAX, errorCode, errorText, capacityErrorText, baselineErrorText, isMissing, statusOf,
-    normalizePlan, normalizeRates, normalizeCapacity, normalizeAlerts, alertsKey, cleanReason, createGanttData,
+    QUEUE_DEPTS, MESSAGES, CAPACITY_MESSAGES, BASELINE_MESSAGES, SETTINGS_MESSAGES, CAPACITY_KINDS, ALERT_KINDS, SYNC_GAP_MS, SYNC_REPEAT_MS, REASON_MIN, REASON_MAX, errorCode, errorText, capacityErrorText, baselineErrorText, settingsErrorText, isMissing, statusOf,
+    FIXED_DEFAULT, FALLBACK_DEFAULT, DEFAULT_REST_DAYS, MAX_SETTING_DAYS, halfDay, wholeDay,
+    normalizePlan, normalizeRates, normalizeCapacity, normalizeAlerts, normalizeSettings, normalizeActuals, normalizeForecastInputs, settingsPayload, alertsKey, cleanReason, createGanttData,
   };
   if (isNode) { module.exports = api; return; }
   // ตัวที่หน้าใช้: sb / state เป็น global ของ app.js (อ้างตอนเรียกเท่านั้น)

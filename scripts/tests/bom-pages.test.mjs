@@ -946,7 +946,7 @@ test("the structure page rolls up minutes per department without money, edits st
   assert.match(html, /GR · ตัด\/เจาะชิ้นยาง<\/td><td class="num">6<\/td><td class="num">8<\/td>/, "6 min per set × 80 sets = 8 hours");
   // ตามผังงานบริษัท: ฝ่ายขาย (1) → วางแผน (2) → ST (3) อยู่หัวสุด · เส้นยาง (4) → SR รับยางเส้นยาว (5) → QA ตรวจขนาด (6) → GR (7) · สินค้า (10) → WH (11) ปิดท้าย
   assert.match(html, /<div class="bom-flow"><div class="bom-flow-node"><div class="bom-flow-step is-flow"[^>]*><span class="bom-flow-order"[^>]*>ลำดับ 1<\/span><span class="bom-flow-dept">ฝ่ายขาย<\/span><span class="bom-flow-step-name">ออกใบสั่งผลิตให้แผนกวางแผน<\/span><\/div>[\s\S]*?ลำดับ 2<\/span><span class="bom-flow-dept">ฝ่ายวางแผน<\/span>[\s\S]*?ลำดับ 3<\/span><span class="bom-flow-dept">ST · คลังวัตถุดิบ<\/span>/, "the flow opens with sales, planning and ST");
-  assert.match(html, /aria-label="ลำดับ 4 · RB · รีดเส้นยาง · RB-DM01-02-OR01-202-18-70[\s\S]*?<div class="bom-flow-step is-flow"[^>]*><span class="bom-flow-order"[^>]*>ลำดับ 5<\/span><span class="bom-flow-dept">SR · คลังยางเส้นยาว<\/span>[\s\S]*?ลำดับ 6<\/span><span class="bom-flow-dept">QA · ตรวจขนาดยาง<\/span>[\s\S]*?aria-label="ลำดับ 7 · GR · ตัด\/เจาะชิ้นยาง · SE-TP01-OR01-100-18-65/, "rod (4) → receive (5) → check (6) → rubber part (7)");
+  assert.match(html, /aria-label="ลำดับ 4 · RB · รีดเส้นยาง · RB-DM01-02-OR01-202-18-70[\s\S]*?<div class="bom-flow-step is-flow"[^>]*><span class="bom-flow-order"[^>]*>ลำดับ 5<\/span><span class="bom-flow-dept">SR · รับและวัดยางเส้นยาว<\/span>[\s\S]*?ลำดับ 6<\/span><span class="bom-flow-dept">QA · ปล่อยยาง<\/span>[\s\S]*?aria-label="ลำดับ 7 · GR · ตัด\/เจาะชิ้นยาง · SE-TP01-OR01-100-18-65/, "rod (4) → receive (5) → check (6) → rubber part (7)");
   assert.match(html, /aria-label="ลำดับ 10 · PK · บรรจุ\/ประกอบ · DEMO-TP-01\(P\)-Y[\s\S]*?ลำดับ 11<\/span><span class="bom-flow-dept">WH · คลังสินค้าสำเร็จรูป<\/span><span class="bom-flow-step-name">รับสินค้าจาก PK เข้าคลังสินค้าสำเร็จรูป<\/span><\/div><\/div><\/div>/, "the product card is followed by the warehouse step");
   const laneOrder = [...html.matchAll(/<details class="bom-flow-lane" open><summary><span class="rf-mono">([A-Z]{2})-/g)].map((match) => match[1]).filter((prefix) => prefix !== "RB"); // สาย RB ซ้อนอยู่ในสาย SE
   assert.deepEqual(laneOrder, ["SE", "SE", "SE", "PT", "XP"], "rubber lanes (GR, 7) come before the plastic lane (PT, 8) and the PK sub-part (10)");
@@ -1028,8 +1028,8 @@ test("the structure page rolls up minutes per department without money, edits st
   assert.deepEqual([stepOrders[0], stepOrders.at(-1)], [1, 11]);
   assert.deepEqual(stepOrders, [...stepOrders].sort((a, b) => a - b), "rows run from the first order");
   assert.ok(stepOrders.includes(8) && stepOrders.indexOf(8) > stepOrders.lastIndexOf(7), "the plastic part (PT, 8) comes after every rubber part (GR, 7) as in the company flow");
-  assert.match(stepList, /<td class="nowrap">SR · คลังยางเส้นยาว<\/td><td><span class="rf-mono">RB-DM01-01-OR01-200-0-72<\/span><div class="small">รับยางเส้นยาวเข้าคลัง<\/div><\/td><td class="num nowrap">[^<]+<\/td><td><span class="bom-flow-order is-quiet">จากลำดับ 4<\/span>/, "each rubber rod is received");
-  assert.match(stepList, /<td class="nowrap">QA · ตรวจขนาดยาง<\/td><td><span class="rf-mono">RB-DM01-01-OR01-200-0-72<\/span><div class="small">ตรวจเช็คขนาดยางขณะรับเข้าคลัง<\/div><\/td><td class="num nowrap">[^<]+<\/td><td><span class="bom-flow-order is-quiet">จากลำดับ 5<\/span>/, "and checked by QA");
+  assert.match(stepList, /<td class="nowrap">SR · รับและวัดยางเส้นยาว<\/td><td><span class="rf-mono">RB-DM01-01-OR01-200-0-72<\/span><div class="small">รับยางเส้นยาวเข้าคลัง<\/div><\/td><td class="num nowrap">[^<]+<\/td><td><span class="bom-flow-order is-quiet">จากลำดับ 4<\/span>/, "each rubber rod is received");
+  assert.match(stepList, /<td class="nowrap">QA · ปล่อยยาง<\/td><td><span class="rf-mono">RB-DM01-01-OR01-200-0-72<\/span><div class="small">ตรวจเช็คขนาดยางขณะรับเข้าคลัง<\/div><\/td><td class="num nowrap">[^<]+<\/td><td><span class="bom-flow-order is-quiet">จากลำดับ 5<\/span>/, "and checked by QA");
   const lastRows = stepList.split("<tr><td><span class=\"bom-flow-order\"").slice(-3);
   assert.match(lastRows[0], /^[^>]*>ลำดับ 10<\/span><\/td><td class="nowrap">PK · บรรจุ\/ประกอบ<\/td><td><span class="rf-mono">XP-00001<\/span>/, "the PK sub-part comes before the product it goes into (same order 10)");
   assert.match(lastRows[1], /^[^>]*>ลำดับ 10<\/span><\/td><td class="nowrap">PK · บรรจุ\/ประกอบ<\/td><td><span class="rf-mono">DEMO-TP-01\(P\)-Y<\/span>/, "PK assembles the product just before the warehouse");
@@ -4365,4 +4365,38 @@ test("the production-flow view has no price badge, baht figure or cost warning f
   assert.doesNotMatch(flow, /ไม่มีราคา|บาท|bom-cost-warn/, "no price badge, no baht figure, no cost warning");
   assert.doesNotMatch(hidden, /ต้นทุนยังไม่ครบ|view=table|data-rf-open="itemCost"/, "and no cost table, cost callout or price button on the page");
   assert.match(hidden, /เวลาผลิตต่อแผนก/, "the minutes per department stay");
+});
+
+test("gantt leftovers: the rod item page shows its rest days before QA release (default 4 when unset); only rights.restDays gets the edit dialog with a reason and the item's history", async () => {
+  const env = load();
+  env.store.setUser("B03");
+  const ROD = "RB-DM03-03-YE03-3000-3-130";
+  const settings = (rights, restDays = {}, history = []) => ({ fixedDays: { ST: 1, SR: 1, QA: 1, WH: 1 }, fallbackDays: { RB: 4, GR: 2, PT: 2, BG: 2, PK: 2 }, restDays, defaultRestDays: 4, history, rights: { settings: false, restDays: rights } });
+  const saves = [];
+  const fake = (data) => ({ settings: () => ({ status: "ready", data }), needsSettings: () => false, loadSettings: async () => ({ status: "ready" }), cleanReason: (value) => String(value ?? "").trim(), saveRestDays: async (args) => { saves.push(args); return { ok: true }; } });
+  // ไม่มีตัวโหลด (ฐานข้อมูลก่อน migration / หน้าไม่ได้โหลด gantt-data) = ไม่มีแถว
+  let html = await env.render(`p=items&sel=${ROD}`);
+  assert.doesNotMatch(html, /พักยางก่อน QA ปล่อย/);
+  env.context.MNP_GANTT_DATA = fake(settings(false));
+  html = await env.render(`p=items&sel=${ROD}`);
+  assert.match(html, /พักยางก่อน QA ปล่อย[\s\S]*?4 วัน \(ค่าตั้งต้น\)/);
+  assert.doesNotMatch(html, /data-rf-open="restDaysEdit"/, "no right = no edit button");
+  html = await env.render("p=items&sel=SE-TP01-OR01-100-18-65");
+  assert.doesNotMatch(html, /พักยางก่อน QA ปล่อย/, "only rods rest before QA");
+  const history = [{ at: Date.parse("2026-12-08T03:00:00Z"), actorName: `หัวหน้า ${XSS}`, kind: "rest_days", itemCode: ROD, oldValue: null, newValue: 6, reason: XSS }];
+  env.context.MNP_GANTT_DATA = fake(settings(true, { [ROD]: 6 }, history));
+  html = await env.render(`p=items&sel=${ROD}`);
+  assert.match(html, /พักยางก่อน QA ปล่อย[\s\S]*?6 วัน/);
+  assert.match(html, /data-rf-open="restDaysEdit"/);
+  env.context.MNP_BOM.openDialog("restDaysEdit", { code: ROD }, env.ctx());
+  const dialog = env.log.dialogs.at(-1);
+  assert.match(dialog, /วันพักยางก่อน QA ปล่อย · RB-DM03-03-YE03-3000-3-130/);
+  assert.match(dialog, /name="reason"/);
+  assert.match(dialog, /กลับไปใช้ค่าตั้งต้น 4 วัน/);
+  assert.match(dialog, /ค่าตั้งต้น 4 วัน → 6 วัน/);
+  assert.ok(!dialog.includes(XSS) && dialog.includes(escapeHtml(XSS)), "history is escaped");
+  const count = env.log.dialogs.length;
+  env.context.MNP_GANTT_DATA = fake(settings(false, { [ROD]: 6 }));
+  env.context.MNP_BOM.openDialog("restDaysEdit", { code: ROD }, env.ctx());
+  assert.equal(env.log.dialogs.length, count, "no right = the dialog does not open");
 });
