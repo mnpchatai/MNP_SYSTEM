@@ -742,6 +742,8 @@
   // ผู้เปิดไม่ได้ (WH QA ST SR): พาไปหน้าเดียวกันในโมดูลแผนกของตัวเองที่เปิดได้ (MNP_RUBBERFLOW_SCAN_OUTSIDE) ไม่มี = ข้อความว่าเปิดไม่ได้
   // pendingScan = { code, hash }: เปิดเฉพาะเมื่อยังอยู่ที่ hash ที่พามา (ผู้ใช้ไปหน้าอื่นก่อนข้อมูลโหลดเสร็จ = ทิ้ง ไม่เด้งขึ้นภายหลัง)
   let pendingScan = null;
+  // ออกไปโมดูลอื่นระหว่างรอ (หน้านี้ไม่ได้วาดใหม่ จึงต้องล้างตอนเปลี่ยน hash ไม่ใช่ตอนวาด)
+  window.addEventListener?.("hashchange", () => { if (pendingScan && location.hash !== pendingScan.hash) pendingScan = null; });
   const replaceHash = (hash) => location.replace(`${location.pathname}${location.search}${hash}`);
   function renderScanOutside(code) {
     store.ensureLoaded();
