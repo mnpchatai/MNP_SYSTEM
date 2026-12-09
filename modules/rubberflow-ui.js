@@ -1,5 +1,5 @@
 // RubberFlow MES (แผนก RB โหมดทดสอบ) — ชิ้นส่วน HTML ที่ใช้ร่วมกันทุกหน้า (ui.jsx ของต้นแบบ แปลงจาก React เป็นสตริง HTML)
-// รวมกราฟ SVG (แทน recharts) และบาร์โค้ด Code 39 (เครื่องสแกนแบบยิงและกล้อง BarcodeDetector อ่านได้ · ป้ายมี QR คู่กันด้วย ดู rubberflow-documents.js)
+// รวมกราฟ SVG (แทน recharts) และบาร์โค้ด Code 39 (เครื่องสแกนแบบยิงและกล้องอ่านได้ · ตัวอ่านจากกล้องใช้ตาราง CODE39 ตัวเดียวกัน ดู rubberflow-scanner.js · ป้ายมี QR คู่กันด้วย ดู rubberflow-documents.js)
 // ไม่แตะ DOM เอง: ทุกฟังก์ชันคืน HTML ส่วนการผูก event อยู่ที่ modules/module-rubberflow.js
 // โหลดหลัง modules/rubberflow-rules.js ก่อนไฟล์หน้า — ใช้ escapeHtml ของ app.js (เทสต์ส่ง stub เข้ามาทาง globalThis)
 (function (root) {
@@ -353,7 +353,7 @@
     module: "",
     STATUS, ICONS, icon, badge, status, statusLabel, pageHead, headingWithNote, card, stat, stats, callout, empty, kv, progress, table, tabs, mono,
     field, input, textarea, select, specInput, formErrors, validateForm, submitButton, button, confirmOptions, openButton, link, dialog, closeButton,
-    barcode, dualChart, controlChart, histogram, labelTables, urgent, filePick, enhanceDates,
+    CODE39, barcode, dualChart, controlChart, histogram, labelTables, urgent, filePick, enhanceDates,
   };
   root.MNP_RUBBERFLOW_UI = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -15,6 +15,7 @@ const FILES = [
   "modules/rubberflow-seed.js",
   "modules/rubberflow-store.js",
   "modules/rubberflow-ui.js",
+  "modules/rubberflow-scanner.js",
   "modules/rubberflow-pages-plan.js",
   "modules/rubberflow-pages-line.js",
   "modules/rubberflow-pages-quality.js",
@@ -1868,4 +1869,155 @@ test("after login the app keeps a deep link the user opened, except the home pag
   for (const hash of ["#/rubberflow?scan=BOX-1", "#/wh?lot=FN-1", "#/requests?id=5"]) assert.equal(context.keep(hash), true, hash);
   for (const hash of ["", "#", "#/", "#/dashboard", "#/dashboard?x=1", "#/set-password?token=abc", "#//evil.example", "#/?x"]) assert.equal(context.keep(hash), false, hash);
   assert.match(app, /if \(!keepsDeepLinkAfterLogin\(location\.hash\)\) go\(homePath\(\)\);\s*await renderRoute\(\);\s*focusRouteStart\(/);
+});
+
+// ---------- กล้องในหน้าต่างสแกน: ทุกเบราว์เซอร์ (BarcodeDetector หรือ jsQR + Code 39 · modules/rubberflow-scanner.js) ----------
+// dialog สแกนที่ผูก event แล้ว กับช่องที่ bind ใช้จริง · click() = กดปุ่มเปิดกล้อง
+function scanDialog(env, code = "") {
+  const made = env.context.MNP_RUBBERFLOW_DIALOGS.scan(env.ctx(), { code });
+  const el = (extra = {}) => ({ handlers: {}, hidden: false, innerHTML: "", textContent: "", value: "", addEventListener(type, handler) { this.handlers[type] = handler; }, querySelectorAll: () => [], querySelector: () => null, ...extra });
+  const video = el({ srcObject: null, played: 0, async play() { this.played += 1; }, videoWidth: 640, videoHeight: 480 });
+  const cameraBox = el({ hidden: true, querySelector: (selector) => (selector === "video" ? video : null) });
+  const input = el({ value: code });
+  const form = el({ querySelector: (selector) => (selector === '[name="code"]' ? input : null) });
+  const result = el();
+  const camera = el({ textContent: "เปิดกล้อง" });
+  const parts = { "[data-rf-scan-form]": form, "[data-rf-scan-result]": result, "[data-rf-camera-box]": cameraBox, "[data-rf-camera]": camera };
+  const dialog = el({ isConnected: true, open: true, close() { this.open = false; this.handlers.close?.(); }, querySelector: (selector) => parts[selector] ?? null });
+  made.bind(dialog, env.ctx());
+  return { made, dialog, input, result, cameraBox, camera, video, form, click: () => camera.handlers.click({ currentTarget: camera }) };
+}
+// สตรีมกล้องจำลอง: นับว่าปิดทุก track แล้วหรือยัง
+function fakeStream() {
+  const track = { stopped: false, stop() { this.stopped = true; } };
+  return { track, getTracks: () => [track] };
+}
+
+test("the scan dialog always offers เปิดกล้อง, even where the browser has no BarcodeDetector, and opens no camera by itself", () => {
+  const env = load();
+  env.store.setUser("U01");
+  let asked = 0;
+  env.context.navigator = { mediaDevices: { getUserMedia: async () => { asked += 1; return fakeStream(); } } };
+  assert.equal(typeof env.context.BarcodeDetector, "undefined");
+  const scan = scanDialog(env);
+  assert.match(scan.made.html, /<button class="btn rf-btn secondary" type="button" data-rf-camera title="[^"]+">เปิดกล้อง<\/button>/);
+  assert.match(scan.made.html, /<div data-rf-camera-box hidden><\/div>/);
+  assert.equal(asked, 0, "the camera opens only when the button is pressed (owner, 2026-12-09)");
+});
+
+test("no camera API or a refused permission shows the existing warning and leaves no camera running", async () => {
+  const env = load();
+  env.store.setUser("U01");
+  env.context.navigator = {};
+  const none = scanDialog(env);
+  await none.click();
+  assert.match(none.cameraBox.innerHTML, /เปิดกล้องไม่ได้ \(ไม่ได้รับอนุญาตหรือไม่มีกล้อง\)/);
+  assert.equal(none.camera.textContent, "เปิดกล้อง");
+
+  env.context.navigator = { mediaDevices: { getUserMedia: async () => { throw Object.assign(new Error("denied"), { name: "NotAllowedError" }); } } };
+  const denied = scanDialog(env);
+  await denied.click();
+  assert.match(denied.cameraBox.innerHTML, /เปิดกล้องไม่ได้/);
+  assert.equal(denied.camera.textContent, "เปิดกล้อง");
+});
+
+test("a QR scanned by the browser's BarcodeDetector fills the box with the code from the link and shows the same result as typing it", async () => {
+  const env = load();
+  env.store.setUser("U01");
+  const box = env.store.data().fgBoxes[0].id;
+  const stream = fakeStream();
+  env.context.navigator = { mediaDevices: { getUserMedia: async (constraints) => { assert.equal(constraints.video.facingMode, "environment"); return stream; } } };
+  env.context.BarcodeDetector = class {
+    static async getSupportedFormats() { return ["qr_code", "code_39"]; }
+    async detect() { return [{ rawValue: `https://pilot.example/MNP_SYSTEM/#/rubberflow?scan=${encodeURIComponent(box)}` }]; }
+  };
+  const scan = scanDialog(env);
+  await scan.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(scan.input.value, box);
+  const typed = scanDialog(env, box);
+  assert.ok(scan.result.innerHTML.length > 0 && typed.made.html.includes(`<div data-rf-scan-result>${scan.result.innerHTML}</div>`), "same lookup as the text box");
+  assert.match(scan.result.innerHTML, /กล่องสินค้าสำเร็จรูป/);
+  assert.equal(stream.track.stopped, true, "camera closed after a hit");
+  assert.equal(scan.cameraBox.hidden, true);
+  assert.equal(scan.camera.textContent, "เปิดกล้อง");
+});
+
+test("without BarcodeDetector (iPhone Safari, Windows Edge) the frame is read by jsQR, and closing the dialog stops the camera", async () => {
+  const env = load();
+  env.store.setUser("U01");
+  const lot = env.store.data().lots.find((row) => row.stage === "mixing").id;
+  env.context.document.createElement = (tag) => {
+    assert.equal(tag, "canvas");
+    return { width: 0, height: 0, getContext: () => ({ drawImage() {}, getImageData: (x, y, width, height) => ({ data: new Uint8ClampedArray(width * height * 4), width, height }) }) };
+  };
+  let reads = 0;
+  env.context.jsQR = (data, width, height) => { reads += 1; assert.equal(data.length, width * height * 4); return { data: `https://pilot.example/MNP_SYSTEM/#/rubberflow?scan=${lot}` }; };
+  const stream = fakeStream();
+  env.context.navigator = { mediaDevices: { getUserMedia: async () => stream } };
+  const scan = scanDialog(env);
+  await scan.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reads, 1);
+  assert.equal(scan.input.value, lot);
+  assert.match(scan.result.innerHTML, /ล็อตงานระหว่างผลิต/);
+  assert.equal(stream.track.stopped, true);
+
+  // ยังไม่เจอรหัส: ปิด dialog = ปิดกล้อง และกดปุ่มอีกครั้ง = ปิดกล้อง
+  env.context.jsQR = () => null;
+  env.context.setTimeout = () => 0;
+  const idle = fakeStream();
+  env.context.navigator = { mediaDevices: { getUserMedia: async () => idle } };
+  const open = scanDialog(env);
+  await open.click();
+  assert.equal(open.camera.textContent, "ปิดกล้อง");
+  assert.equal(open.video.played, 1);
+  open.dialog.close();
+  assert.equal(idle.track.stopped, true);
+  const again = fakeStream();
+  env.context.navigator = { mediaDevices: { getUserMedia: async () => again } };
+  const toggle = scanDialog(env);
+  await toggle.click();
+  await toggle.click();
+  assert.equal(again.track.stopped, true);
+  assert.equal(toggle.camera.textContent, "เปิดกล้อง");
+  assert.equal(toggle.cameraBox.hidden, true);
+});
+
+test("asks for a sharp picture, and a video that will not play shows the warning and lets the next press try again", async () => {
+  const env = load();
+  env.store.setUser("U01");
+  const asked = [];
+  env.context.BarcodeDetector = class { static async getSupportedFormats() { return ["qr_code"]; } async detect() { return []; } };
+  env.context.navigator = { mediaDevices: { getUserMedia: async (constraints) => { const stream = fakeStream(); asked.push([constraints, stream]); return stream; } } };
+  const scan = scanDialog(env);
+  scan.video.play = async () => { throw new Error("NotAllowedError"); };
+  await scan.click();
+  assert.equal(asked[0][0].video.width.ideal, 1920);
+  assert.equal(asked[0][0].video.height.ideal, 1080);
+  assert.equal(asked[0][1].track.stopped, true);
+  assert.match(scan.cameraBox.innerHTML, /เปิดกล้องไม่ได้/);
+  assert.equal(scan.camera.textContent, "เปิดกล้อง");
+  await scan.click();
+  assert.equal(asked.length, 2, "the second press opens the camera again");
+});
+
+test("pressing เปิดกล้อง twice while the permission prompt is open asks for one camera only", async () => {
+  const env = load();
+  env.store.setUser("U01");
+  let asked = 0;
+  let grant;
+  env.context.BarcodeDetector = class { static async getSupportedFormats() { return ["qr_code"]; } async detect() { return []; } };
+  env.context.navigator = { mediaDevices: { getUserMedia: () => { asked += 1; return new Promise((resolve) => { grant = resolve; }); } } };
+  const scan = scanDialog(env);
+  const first = scan.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  await scan.click();
+  assert.equal(asked, 1);
+  const stream = fakeStream();
+  grant(stream);
+  await first;
+  assert.equal(scan.camera.textContent, "ปิดกล้อง");
+  scan.dialog.close();
+  assert.equal(stream.track.stopped, true);
 });
