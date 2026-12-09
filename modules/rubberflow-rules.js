@@ -14,7 +14,7 @@
     mixing: "ผสมยาง",
     extrusion: "ฉีดขึ้นรูป",
     curing: "อบ HCM",
-    finishing: "ตกแต่งและบรรจุ",
+    finishing: "ส่งมอบและบรรจุ",
     fg: "คลังสินค้าสำเร็จรูป",
   });
   const NEXT_STAGE = Object.freeze({ mixing: "extrusion", extrusion: "curing", curing: "finishing" });
