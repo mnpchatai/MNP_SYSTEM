@@ -395,6 +395,43 @@ test("t100: a column right after t90, left out like t90 when not cured / not swe
   assert.equal(views.bandLookup(days).keys.includes("t100_s"), false);
 });
 
+test("t100 0:00 (the machine wrote 0:00, stored as 0 by 20270218010000): grey 0:00 with the reason, not counted in AVG/SD, the column kept", () => {
+  const zeroCell = /<td class="num lab-mdr-unmeasured" title="เครื่องเขียน T100 เป็น 0:00 \(ไม่มีค่า\) \(ไม่นับใน AVG\/SD\)">0:00<span class="sr-only"> เครื่องเขียน T100 เป็น 0:00 \(ไม่มีค่า\) · ไม่นับใน AVG\/SD<\/span><\/td>/g;
+  const f2 = model.applyDisplayRules(model.normalizeTests([
+    { id: 1, machine_id: "111", test_date: "2026-11-14", test_time: "09:00", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, t90_s: 261, t100_s: 0 },
+    { id: 2, machine_id: "112", test_date: "2026-11-14", test_time: "09:40", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, t90_s: 261, t100_s: 425 },
+    { id: 3, machine_id: "113", test_date: "2026-11-14", test_time: "10:20", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, t90_s: 261, t100_s: 435 },
+  ]), "F2");
+  const days = model.groupByDate(f2);
+  const html = views.resultsTable("F2", days, []);
+  assert.equal(count(html, zeroCell), 1, "the 0:00 test: grey with the reason in title and for screen readers");
+  assert.match(html, /<td class="num">4:21<\/td><td class="num">7:05<\/td>/, "a measured t100 is unchanged");
+  assert.deepEqual([days[0].groups[0].stats.t100_s.n, days[0].groups[0].stats.t100_s.avg], [2, 430], "AVG/SD of t100 skip the 0:00 test");
+  assert.match(html.match(/<tr class="lab-mdr-stat"><th[^>]*>AVG<\/th>.*?<\/tr>/)[0], /<td class="num">7:10<\/td>/, "AVG row = 7:10, not pulled down by 0");
+  assert.equal(count(html, /t100 0:00 สีเทา = เครื่องไม่ได้ให้ค่า T100/g), 1, "one short clause above the table");
+  // ทุกครั้งเป็น 0:00: คอลัมน์ t100 ยังอยู่ AVG/SD เป็น "–"
+  const allZero = model.groupByDate(model.normalizeTests([
+    { id: 1, machine_id: "111", test_date: "2026-11-14", test_time: "09:00", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, t90_s: 261, t100_s: 0 },
+    { id: 2, machine_id: "112", test_date: "2026-11-14", test_time: "09:40", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, t90_s: 270, t100_s: 0 },
+  ]));
+  const allHtml = views.resultsTable("F2", allZero, []);
+  assert.match(allHtml, /<th scope="col" class="num">t100 \(นาที:วินาที\)<\/th>/, "the column stays when every t100 is 0:00");
+  assert.equal(count(allHtml, zeroCell), 2);
+  assert.match(allHtml.match(/<tr class="lab-mdr-stat"><th[^>]*>AVG<\/th>.*?<\/tr>/)[0], /<td class="num">–<\/td><\/tr>$/, "AVG of t100 = –");
+  // ไม่มี 0:00: ไม่มีข้อความเพิ่ม
+  const plain = views.resultsTable("F2", model.groupByDate(f2.slice(1)), []);
+  assert.doesNotMatch(plain, /เครื่องไม่ได้ให้ค่า T100|เครื่องเขียน T100/);
+  // F1 ยางไม่สุกที่เครื่องเขียน 0:00: ช่อง t100 = 0:00 สีเทาแบบยางไม่สุก (ไม่ใช่ข้อความ 0:00 ของเครื่อง) · ไม่มีข้อความ 0:00 เหนือตาราง
+  const f1 = model.applyDisplayRules(model.normalizeTests([
+    { id: 1, machine_id: "1", test_date: "2026-11-14", test_time: "09:00", set_minutes: 30, temperature_c: 155, ml: 7.926, mh: 8.4, t90_s: 1661, t100_s: 0 },
+    { id: 2, machine_id: "2", test_date: "2026-11-14", test_time: "09:40", set_minutes: 30, temperature_c: 155, ml: 2, mh: 8, ts2_s: 50, t90_s: 118, t100_s: 130 },
+  ]), "F1");
+  const f1Html = views.resultsTable("F1", model.groupByDate(f1), []);
+  assert.match(f1Html, /<td class="num lab-mdr-unmeasured" title="ยางไม่สุก: MH−ML น้อยกว่า 1 dNm \(ไม่นับใน AVG\/SD\)">0:00<span class="sr-only">/, "not cured: the machine's 0:00 in grey as not cured");
+  assert.doesNotMatch(f1Html, /เครื่องไม่ได้ให้ค่า T100/);
+  assert.match(f1Html, /<td class="num">1:58<\/td><td class="num">2:10<\/td>/);
+});
+
 test("D: the normal band needs 10 tests of one condition and says how many it is based on", () => {
   const make = (n) => model.groupByDate(model.normalizeTests(Array.from({ length: n }, (_, i) => ({ id: i, machine_id: "1", test_date: `2026-11-${String(1 + (i % 9)).padStart(2, "0")}`, test_time: `0${i % 9}:00`, set_minutes: 30, temperature_c: 155, ml: 1, mh: 6 + (i % 3) * 0.2 }))));
   const nine = views.trendSvg(make(9), "delta", 600, "F1");

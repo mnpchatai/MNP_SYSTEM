@@ -5052,7 +5052,9 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
           && (String(test.name).trim().endsWith("F2") || (Array.isArray(test.curve) && test.curve.length >= 10 && test.curve.length <= 7201));
         if (!valid) throw Object.assign(new Error("LAB_MDR_INVALID_TEST"), { code: "LAB_MDR_INVALID_TEST", details: String(index + 1) });
       });
-      const inserted = p_tests.filter((test) => mdrAdd(test)).length;
+      // 20270218010000_lab_mdr_t100_zero.sql: หัวไฟล์ T100 (ชื่อเลื่อน: T90) เป็น 0:00 = เก็บ t100_s = 0 ไม่ว่าหน้าเว็บส่งค่าใด
+      const zeroT100 = (test) => (globalThis.MNP_LAB_MDR?.headerT100IsZero(test.header) ? { ...test, t100_s: 0 } : test);
+      const inserted = p_tests.filter((test) => mdrAdd(zeroT100(test))).length;
       // trigger ของฐานข้อมูล: คำนวณสัญญาณแนวโน้มใหม่ของสูตรที่เพิ่มผล
       for (const part of ["F1", "F2"]) {
         const touched = [...new Set(p_tests.map((test) => String(test.name).trim()).filter((name) => name.endsWith(part)).map((name) => name.slice(0, -2)))];
@@ -5079,10 +5081,11 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       const tests = [...mine].sort((a, b) => (a.test_date !== b.test_date ? (a.test_date < b.test_date ? 1 : -1) : order(a, b)))
         // start_torque = จุดแรกของกราฟ (วินาทีที่ 0) · แถวที่ไม่มีกราฟ = null (20270122010000_lab_mdr_start_torque.sql)
         // ล็อตผลิต: production_date, lot_mill, lot_strand, lot_specimen, lot_report_id = null เมื่อยังไม่ระบุ (20270205010000_lab_mdr_batch_lot.sql)
-        // t100_s (20270217010000_lab_mdr_t100.sql): ค่าที่อัปโหลด · ผลตั้งต้นที่ไม่มีค่า: F1 คิดจากกราฟแบบ private.lab_mdr_t100 · F2 = null
-        .map(({ id, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, ts1_s, ts2_s, t50_s, t90_s, t100_s, vc1, vc2, result, curve, production_date, lot_mill, lot_strand, lot_specimen, lot_report_id }) => ({
+        // t100_s (20270217010000_lab_mdr_t100.sql): หัวไฟล์ T100 0:00 = 0 ทุกแถว (เหมือน backfill ของ 20270218010000) · อย่างอื่น = ค่าที่อัปโหลด
+        //   ผลตั้งต้นที่ไม่มีค่า: F1 คิดจากกราฟแบบ private.lab_mdr_t100 · F2 = null
+        .map(({ id, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, ts1_s, ts2_s, t50_s, t90_s, t100_s, vc1, vc2, result, curve, header, production_date, lot_mill, lot_strand, lot_specimen, lot_report_id }) => ({
           id, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, ts1_s, ts2_s, t50_s, t90_s,
-          t100_s: t100_s !== undefined ? t100_s : p_part === "F1" && Array.isArray(curve) && curve.length > 0 ? globalThis.MNP_LAB_MDR?.cureFromCurve(curve).t100_s ?? null : null,
+          t100_s: globalThis.MNP_LAB_MDR?.headerT100IsZero(header) ? 0 : t100_s !== undefined ? t100_s : p_part === "F1" && Array.isArray(curve) && curve.length > 0 ? globalThis.MNP_LAB_MDR?.cureFromCurve(curve).t100_s ?? null : null,
           vc1, vc2, result, start_torque: Array.isArray(curve) && curve.length > 0 ? curve[0] : null,
           production_date: production_date ?? null, lot_mill: lot_mill ?? null, lot_strand: lot_strand ?? null, lot_specimen: lot_specimen ?? null, lot_report_id: lot_report_id ?? null,
         }));

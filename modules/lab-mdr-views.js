@@ -665,8 +665,10 @@
     const notCured = leftOutTests.some((test) => test.not_cured);
     const keptLeftOut = (key) => key in LEFT_OUT_RAW && leftOutTests.length > 0
       && (key === "t90_s" || leftOutTests.some((test) => Number.isFinite(test[LEFT_OUT_RAW[key]])));
+    // เครื่องเขียน T100 0:00 (t100_s = 0 · 20270218010000): ไม่นับใน AVG/SD แต่คอลัมน์ t100 คงไว้แม้ทุกครั้งเป็น 0:00
+    const noT100 = days.some((day) => day.tests.some(model.machineNoT100));
     // แรงบิดเริ่มต้นเหมือนคอลัมน์อื่น: ไม่มีค่าเลย (feed รุ่นเก่า / F2 ที่ยังไม่แนบกราฟ) = ไม่แสดงคอลัมน์ ส่วนแถวที่ไม่มีค่าในคอลัมน์ที่แสดงเป็น "–"
-    const metrics = model.METRICS.filter((metric) => model.hasMetric(days, metric.key) || keptLeftOut(metric.key));
+    const metrics = model.METRICS.filter((metric) => model.hasMetric(days, metric.key) || keptLeftOut(metric.key) || (metric.key === "t100_s" && noT100));
     const unit = part.unit ? ` (${part.unit})` : "";
     const conditions = model.conditionsOf(days.flatMap((day) => day.tests));
     const oneCondition = conditions.length === 1;
@@ -690,6 +692,10 @@
         const raw = test.not_cured && Number.isFinite(stored) ? model.formatMetric(metric, stored, partKey) : "";
         if (raw) return `<td class="num lab-mdr-unmeasured" title="${esc(`${note} (${NOT_COUNTED})`)}">${esc(raw)}${metric.key === "t90_s" ? `<small class="lab-mdr-unmeasured-tag" aria-hidden="true">ยางไม่สุก</small>` : ""}<span class="sr-only"> ${esc(note)} · ${NOT_COUNTED}</span></td>`;
         return `<td class="num lab-mdr-unmeasured" title="${esc(note)}">–<span class="sr-only"> ${esc(note)}</span></td>`;
+      }
+      // เครื่องเขียน T100 0:00: แสดง "0:00" สีเทาแบบค่าที่ไม่นับ (เจ้าของงาน 2026-12-09)
+      if (metric.key === "t100_s" && model.machineNoT100(test)) {
+        return `<td class="num lab-mdr-unmeasured" title="${esc(`${NO_T100_NOTE} (${NOT_COUNTED})`)}">${esc(model.formatClock(0))}<span class="sr-only"> ${esc(NO_T100_NOTE)} · ${NOT_COUNTED}</span></td>`;
       }
       const text = model.formatMetric(metric, value, partKey);
       const band = value !== null && bandKeys.includes(metric.key) ? bandFor(metric.key, test) : null;
@@ -724,7 +730,9 @@
     const all = oneCondition ? `<p class="lab-mdr-cond-all">ทุกครั้งทดสอบ ${esc(model.formatCondition(conditions[0]))}</p>` : "";
     // ชื่อคอลัมน์ที่ไม่นับซึ่งแสดงอยู่ (t90 หรือ t90 / t100) บอกครั้งเดียวในหมายเหตุเหนือตาราง
     const leftOutNames = metrics.filter((metric) => metric.key in LEFT_OUT_RAW).map((metric) => metric.label).join(" / ");
-    const leftOut = [noSwell ? `${leftOutNames} “–” = ${NO_SWELL_NOTE}` : "", notCured ? `${leftOutNames} สีเทา = ${NOT_CURED_NOTE} เป็นค่าที่เครื่องวัดได้` : ""].filter(Boolean).join(" · ");
+    // t100 "0:00" สีเทา: บอกในบรรทัดเดียวกัน เฉพาะเมื่อมีครั้งแบบนั้น (บนโทรศัพท์ไม่มี title ให้ชี้)
+    const leftOut = [noSwell ? `${leftOutNames} “–” = ${NO_SWELL_NOTE}` : "", notCured ? `${leftOutNames} สีเทา = ${NOT_CURED_NOTE} เป็นค่าที่เครื่องวัดได้` : "",
+      noT100 ? "t100 0:00 สีเทา = เครื่องไม่ได้ให้ค่า T100" : ""].filter(Boolean).join(" · ");
     const swellNote = leftOut ? `<p class="lab-mdr-cond-all lab-mdr-swell-note">${esc(leftOut)} (ไม่นับใน AVG/SD กราฟ และช่วงอ้างอิง)</p>` : "";
     return `${all}${swellNote}<table class="lab-table lab-mdr-table"><caption class="sr-only">ผล${esc(part.label)}รายครั้ง แบ่งตามวันและเงื่อนไขการทดสอบ พร้อมค่าเฉลี่ย (AVG) และส่วนเบี่ยงเบนมาตรฐาน (SD) ของแต่ละกลุ่ม</caption><thead>${head}</thead>${body}</table>`;
   }
@@ -747,6 +755,7 @@
   const NO_SWELL_NOTE = "ยางไม่พองตัว: MH−ML น้อยกว่า 1% ของ ML หรือ t90 ถึงเวลาจบการทดสอบ";
   const NOT_CURED_NOTE = `ยางไม่สุก: MH−ML น้อยกว่า ${model.NOT_CURED_RISE} dNm`;
   const NOT_COUNTED = "ไม่นับใน AVG/SD";
+  const NO_T100_NOTE = "เครื่องเขียน T100 เป็น 0:00 (ไม่มีค่า)";
   // ค่าเวลาที่ไม่นับเมื่อยางไม่พองตัว (F2) / ยางไม่สุก (F1) → ชื่อค่าเดิมที่ model.applyDisplayRules เก็บไว้ · ทั้งสองค่าใช้ช่องแบบเดียวกันในตาราง
   const LEFT_OUT_RAW = Object.freeze({ t90_s: "t90_raw", t100_s: "t100_raw" });
   const START_KEY = "start_torque";
