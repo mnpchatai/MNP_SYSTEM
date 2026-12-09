@@ -191,6 +191,14 @@ test("lookupCode finds every document kind by code (case-insensitive) and tracea
   assert.equal(derive.lookupCode(d, "MD-OR-24").kind, "mold");
   assert.equal(derive.lookupCode(d, "nope"), null);
   assert.equal(derive.lookupCode(d, "  "), null);
+  // QR บนป้ายเก็บลิงก์ …#/rubberflow?scan=<รหัส>: อ่านด้วยกล้องในแอป/เครื่องสแกน หรือวางลิงก์ลงช่องสแกน = ใช้รหัสใน scan=
+  const scannedBox = d.fgBoxes[0].id;
+  assert.equal(derive.scanCodeOf(` https://example.github.io/MNP_SYSTEM/#/rubberflow?scan=${encodeURIComponent(scannedBox)} `), scannedBox);
+  assert.equal(derive.scanCodeOf(`http://localhost:5181/#/rubberflow?p=orders&scan=${scannedBox}&x=1`), scannedBox);
+  assert.equal(derive.lookupCode(d, `https://example.github.io/#/rubberflow?scan=${scannedBox.toLowerCase()}`).kind, "box");
+  assert.equal(derive.scanCodeOf("https://example.github.io/#/rubberflow?p=orders"), "", "a RubberFlow link without scan= is no code");
+  assert.equal(derive.scanCodeOf("  LOT-1 "), "LOT-1");
+  assert.equal(derive.scanCodeOf(null), "");
 
   const box = d.fgBoxes.find((row) => row.status === "in_stock");
   const finishing = d.lots.find((lot) => lot.id === box.lotId);

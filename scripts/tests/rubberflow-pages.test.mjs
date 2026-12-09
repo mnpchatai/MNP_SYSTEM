@@ -6,6 +6,7 @@ import vm from "node:vm";
 // โหลดโมดูล RubberFlow ทั้งชุด (modules/rubberflow-*.js + module-rubberflow.js, script ธรรมดาใน browser) เข้า context จำลองที่มี helper ของ app.js
 // แบบ stub และ localStorage จำลอง แล้ววาดทุกหน้า × ทุกบทบาท เรียก dialog ทุกตัว และยิงฟอร์ม/ปุ่มผ่านกติกา data-rf-* ของไฟล์หลัก
 const FILES = [
+  "vendor/qrcode-generator/qrcode.js",
   "modules/ui-icons.js",
   "modules/department-access.js",
   "modules/rubberflow-rules.js",
@@ -28,7 +29,7 @@ const PAGES = ["dashboard", "orders", "recipes", "requisition", "mixing", "extru
 function load({ sandbox = true, route = "", storage = new Map() } = {}) {
   const context = vm.createContext({});
   const app = { innerHTML: "" };
-  const log = { toasts: [], renders: 0, notFound: 0, hash: `#/rubberflow${route ? `?${route}` : ""}`, dialogs: [], confirms: [], confirmAnswer: true };
+  const log = { toasts: [], renders: 0, notFound: 0, hash: `#/rubberflow${route ? `?${route}` : ""}`, dialogs: [], confirms: [], confirmAnswer: true, replaced: [] };
   const fakes = {};
   const node = () => ({
     handlers: {}, dataset: {}, value: "", disabled: false, hidden: false, textContent: "", innerHTML: "", tagName: "DIV", classList: { toggle() {} },
@@ -43,7 +44,7 @@ function load({ sandbox = true, route = "", storage = new Map() } = {}) {
   Object.assign(context, {
     window: context, escapeHtml, showToast: (message, kind) => log.toasts.push([message, kind ?? "ok"]), friendlyError: (error) => String(error?.message ?? error),
     renderRoute: async () => { log.renders += 1; }, confirmDialog: async (options) => { log.confirms.push(options); return log.confirmAnswer; }, URLSearchParams, Intl, Date, structuredClone, setInterval: () => 0, requestAnimationFrame: () => 0,
-    location: { get hash() { return log.hash; }, set hash(value) { log.hash = value.startsWith("#") ? value : `#${value}`; } },
+    location: { origin: "https://pilot.example", pathname: "/MNP_SYSTEM/", search: "", get hash() { return log.hash; }, set hash(value) { log.hash = value.startsWith("#") ? value : `#${value}`; }, replace(value) { log.replaced.push(value); log.hash = value.slice(value.indexOf("#")); } },
     app, state: { employee: { isSandbox: sandbox, role: { code: "admin" }, department: { code: "PP" } } }, // โรงงานขั้น 6: เห็นหน้า RubberFlow = แผนก RB · PP · ผู้จัดการ (ตัวช่วยนี้ใช้ admin ของแผนก PP)
     shell: (content, path, title) => `<shell path="${path}" title="${escapeHtml(title)}">${content}</shell>`,
     bindShell() {}, loadingShell() {}, renderNotFound: () => { log.notFound += 1; app.innerHTML = "<notfound></notfound>"; },
@@ -1785,4 +1786,86 @@ test("batch 1: prototype leftovers are gone (silent machine / shift defaults, fa
     env.store.run("receiveTransfer", { id, qtyReceived: 1 });
     assert.match(await env.render("p=finishing"), /name="scrapReason"/);
   }
+});
+
+// ---------- QR บนป้าย: ลิงก์ …#/rubberflow?scan=<รหัส> (ดูอย่างเดียว) ----------
+test("the traveler tag carries a QR of the scan link next to the Code 39 barcode", () => {
+  const env = load();
+  env.store.setUser("U01");
+  const box = env.store.data().fgBoxes[0].id;
+  const html = env.context.MNP_RUBBERFLOW_DIALOGS.tag(env.ctx(), { kind: "box", id: box }).html;
+  assert.match(html, /<div class="rf-tag-qr"><svg[^>]*>[\s\S]*<\/svg><\/div>/, "QR from vendor/qrcode-generator");
+  assert.match(html, /<div class="rf-tag-barcode"><svg class="rf-barcode"/, "Code 39 stays for handheld scanners");
+  // QR เก็บลิงก์เต็มของหน้านี้ (ต้นทาง + path + #/rubberflow?scan=<รหัส>)
+  const made = [];
+  const real = env.context.qrcode;
+  env.context.qrcode = (type, level) => { const qr = real(type, level); const add = qr.addData.bind(qr); qr.addData = (text) => { made.push([text, level]); add(text); }; return qr; };
+  env.context.MNP_RUBBERFLOW_DIALOGS.tag(env.ctx(), { kind: "box", id: box });
+  env.context.qrcode = real;
+  assert.deepEqual(made, [[`https://pilot.example/MNP_SYSTEM/#/rubberflow?scan=${encodeURIComponent(box)}`, "M"]]);
+});
+
+test("a scan link opens the scan dialog once for RubberFlow users and drops scan= from the history entry", async () => {
+  const env = load();
+  env.store.setUser("U01");
+  const box = env.store.data().fgBoxes[0].id;
+  await env.render(`scan=${encodeURIComponent(box)}`);
+  assert.equal(env.log.replaced.length, 1, "location.replace: Back does not return to the scan link");
+  assert.equal(env.log.hash, "#/rubberflow");
+  await env.module.pages.rubberflow(new URLSearchParams(""));
+  const scans = env.log.dialogs.filter((html) => html.includes('data-rf-dialog="scan"'));
+  assert.equal(scans.length, 1, "opened once, not on every repaint");
+  assert.match(scans[0], new RegExp(`value="${box}"`));
+  assert.match(scans[0], /กล่องสินค้าสำเร็จรูป/);
+  await env.module.pages.rubberflow(new URLSearchParams(""));
+  assert.equal(env.log.dialogs.filter((html) => html.includes('data-rf-dialog="scan"')).length, 1);
+});
+
+test("a pending scan is dropped when the user has moved to another page", async () => {
+  const env = load();
+  env.store.setUser("U01");
+  await env.render(`scan=${encodeURIComponent(env.store.data().fgBoxes[0].id)}`);
+  await env.render("p=orders"); // ไปหน้าอื่นก่อนที่ dialog จะเปิด
+  await env.render("");
+  assert.equal(env.log.dialogs.filter((html) => html.includes('data-rf-dialog="scan"')).length, 0);
+});
+
+test("staff who cannot open RubberFlow go to the record in their own module, or get a message", async () => {
+  const routeUrl = (path, query) => { const text = new URLSearchParams(Object.entries(query ?? {}).filter(([, value]) => value)).toString(); return `#/${path}${text ? `?${text}` : ""}`; };
+  const asDept = (dept) => {
+    const env = load();
+    env.context.state.employee = { isSandbox: true, role: { code: "staff" }, department: { code: dept } };
+    env.context.MNP_FACTORY = { routeUrl, canOpenDeptModule: (employee, target) => String(employee?.department?.code) === target };
+    return env;
+  };
+  const data = load().store.data();
+  const box = data.fgBoxes[0];
+  const wh = asDept("WH");
+  await wh.render(`scan=${encodeURIComponent(box.id)}`);
+  assert.equal(wh.log.hash, routeUrl("wh", { lot: box.lotId }), "box → WH lot page");
+  assert.equal(wh.log.replaced.length, 1);
+  const lot = data.lots[0];
+  const qa = asDept("QA");
+  await qa.render(`scan=${encodeURIComponent(lot.id)}`);
+  assert.equal(qa.log.hash, routeUrl("qa", { tab: "trace", q: lot.id }), "lot → QA trace");
+  // SR เปิดหน้าของล็อตในโมดูลอื่นไม่ได้ / รหัสที่ไม่มี: ข้อความ ไม่พาไปไหน
+  const messages = [];
+  const sr = asDept("SR");
+  sr.context.renderNotFound = (message) => { messages.push(message); };
+  await sr.render(`scan=${encodeURIComponent(lot.id)}`);
+  await sr.render("scan=NOPE-1");
+  await sr.render(`scan=${encodeURIComponent(XSS)}`);
+  assert.deepEqual(messages, [`บัญชีนี้เปิดรายการ ${lot.id} ไม่ได้`, "ไม่พบรหัส “NOPE-1” ในระบบ", `ไม่พบรหัส “${XSS}” ในระบบ`], "renderNotFound escapes the message itself");
+  assert.equal(sr.log.replaced.length, 0);
+});
+
+test("after login the app keeps a deep link the user opened, except the home page and the password setup page", () => {
+  const app = fs.readFileSync("app.js", "utf8").replace(/\r\n/g, "\n");
+  const start = app.indexOf("function keepsDeepLinkAfterLogin(");
+  const source = app.slice(start, app.indexOf("\n}\n", start) + 2);
+  const context = vm.createContext({});
+  vm.runInContext(`${source}\nthis.keep = keepsDeepLinkAfterLogin;`, context);
+  for (const hash of ["#/rubberflow?scan=BOX-1", "#/wh?lot=FN-1", "#/requests?id=5"]) assert.equal(context.keep(hash), true, hash);
+  for (const hash of ["", "#", "#/", "#/dashboard", "#/dashboard?x=1", "#/set-password?token=abc", "#//evil.example", "#/?x"]) assert.equal(context.keep(hash), false, hash);
+  assert.match(app, /if \(!keepsDeepLinkAfterLogin\(location\.hash\)\) go\(homePath\(\)\);\s*await renderRoute\(\);\s*focusRouteStart\(/);
 });

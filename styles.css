@@ -2717,6 +2717,9 @@ button.rf-badge:hover, a.rf-badge:hover { border-color: var(--m500, var(--primar
 .rf-tag-code { font-size: var(--text-heading); font-weight: 700; }
 .rf-tag-table td { padding: 2px 8px 2px 0; border: 0; color: #000; background: #fff; }
 .rf-barcode { display: block; max-width: 100%; height: auto; color: #000; }
+.rf-tag-qr { width: 128px; background: #fff; }
+.rf-tag-qr svg { display: block; width: 100%; height: auto; }
+.rf-tag-barcode { grid-column: 1 / -1; justify-self: center; max-width: 100%; }
 .rf-doc { padding: 24px; color: #000; background: #fff; border: 1px solid var(--line); }
 .rf-doc h2 { margin: 0; font-size: var(--text-title); }
 .rf-doc .rf-kv dt, .rf-doc .rf-kv dd { color: #000; }

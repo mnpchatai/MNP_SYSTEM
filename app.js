@@ -1918,6 +1918,12 @@ async function renderAuth(message = "") {
   refreshInstallBanner();
 }
 
+// ลิงก์ที่เปิดค้างไว้ตอนเข้าระบบ: เฉพาะหน้าที่ระบุชัด (#/<หน้า>…) ไม่ใช่หน้าหลัก และไม่ใช่หน้าตั้งรหัสผ่าน
+function keepsDeepLinkAfterLogin(hash) {
+  const match = /^#\/([a-z][a-z0-9-]*)/i.exec(String(hash ?? ""));
+  return Boolean(match) && !["dashboard", "set-password"].includes(match[1].toLowerCase());
+}
+
 async function handleAuthSubmit(event) {
   event.preventDefault();
   const form = event.currentTarget;
@@ -1933,8 +1939,11 @@ async function handleAuthSubmit(event) {
     if (error) throw error;
     state.session = data.session;
     await loadEmployee();
-    go(homePath());
+    // เปิดลิงก์ของรายการก่อนเข้าระบบ (เช่น สแกน QR บนป้าย RubberFlow ด้วยกล้องมือถือ) = เข้าระบบแล้วไปที่ลิงก์นั้นต่อ · renderRoute ตรวจสิทธิ์ของหน้าเอง
+    // ไม่มีลิงก์ (หรือเป็นหน้าหลัก) = หน้าแรกของบัญชีเหมือนเดิม
+    if (!keepsDeepLinkAfterLogin(location.hash)) go(homePath());
     await renderRoute();
+    focusRouteStart({ samePath: false, beforeId: "" }); // ฟอร์มเข้าระบบหายไปแล้ว: โฟกัสหัวเรื่องของหน้าแทนที่จะหลุดไปที่ body
   } catch (error) {
     message.innerHTML = `<div class="form-message error">${escapeHtml(friendlyError(error))}</div>`;
   } finally {

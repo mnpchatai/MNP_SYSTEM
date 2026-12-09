@@ -1,6 +1,6 @@
 // RubberFlow MES (แผนก RB โหมดทดสอบ) — dialog เอกสาร: สแกนรหัส (รวมกล้อง BarcodeDetector) · ป้ายติดตามงาน (Traveler Tag) ·
 // ใบรับรองผลวิเคราะห์ (CoA) · รายการแจ้งเตือน ยกมาจาก components/Documents.jsx และส่วนแจ้งเตือนของ App.jsx ของต้นแบบ
-// ป้ายใช้บาร์โค้ด Code 39 (modules/rubberflow-ui.js) แทน QR พิมพ์ด้วย window.print() (CSS @media print ซ่อนทุกอย่างนอก .rf-printable)
+// ป้ายมี QR (ลิงก์ …#/rubberflow?scan=<รหัส> ให้กล้องมือถือเปิดผลการสแกน · vendor/qrcode-generator) คู่กับบาร์โค้ด Code 39 (เครื่องสแกนแบบยิง · modules/rubberflow-ui.js) พิมพ์ด้วย window.print() (CSS @media print ซ่อนทุกอย่างนอก .rf-printable)
 // ลงทะเบียนใน window.MNP_RUBBERFLOW_DIALOGS กติกา event อยู่ที่ modules/module-rubberflow.js — โหลดหลัง modules/rubberflow-ui.js
 (function (root) {
   const dialogs = (root.MNP_RUBBERFLOW_DIALOGS ??= {});
@@ -28,14 +28,40 @@
   // ลิงก์ของการแจ้งเตือน: โมดูลแผนกที่เป็นเจ้าของเรื่องก่อน (alert.target) ไม่ได้ก็หน้าของ RubberFlow (alert.module)
   const alertHref = (ctx, alert) => deptTarget(alert.target) ?? rfPageHref(ctx, alert.module, alert.params);
   // ลิงก์ของรหัสที่สแกน: ล็อต → สืบย้อนกลับที่ QA · กล่อง → ล็อตของ WH · ล็อตวัตถุดิบ → เคมีในคลัง ST · ไม่ได้ก็หน้าของ RubberFlow
+  function deptScanHref(hit) {
+    const code = codeOf(hit);
+    if (hit.kind === "lot") return deptTarget({ dept: "QA", query: { tab: "trace", q: code } });
+    if (hit.kind === "box") return deptTarget({ dept: "WH", query: { lot: hit.item.lotId } });
+    if (hit.kind === "material") return deptTarget({ dept: "ST", query: { tab: "stock", kind: "chem", q: code } });
+    return null;
+  }
   function scanHref(ctx, hit) {
     const code = codeOf(hit);
     const page = KIND_PAGE[hit.kind];
     const param = KIND_PARAM[hit.kind];
-    if (hit.kind === "lot") return deptTarget({ dept: "QA", query: { tab: "trace", q: code } }) ?? rfPageHref(ctx, hit.item.stage, { q: code });
-    if (hit.kind === "box") return deptTarget({ dept: "WH", query: { lot: hit.item.lotId } }) ?? rfPageHref(ctx, page, { q: hit.item.lotId });
-    if (hit.kind === "material") return deptTarget({ dept: "ST", query: { tab: "stock", kind: "chem", q: code } }) ?? rfPageHref(ctx, page, { q: code });
+    const dept = deptScanHref(hit);
+    if (dept) return dept;
+    if (hit.kind === "lot") return rfPageHref(ctx, hit.item.stage, { q: code });
+    if (hit.kind === "box") return rfPageHref(ctx, page, { q: hit.item.lotId });
     return rfPageHref(ctx, page, param ? { [param]: code } : {});
+  }
+  // QR บนป้ายของผู้ที่เปิดหน้า RubberFlow ไม่ได้ (WH QA ST SR): หน้าเดียวกันในโมดูลแผนกของตัวเอง (เฉพาะที่บัญชีนั้นเปิดได้) · module-rubberflow.js ใช้ตอนเปิดลิงก์ ?scan=
+  // คืน { found: พบรหัสหรือไม่, href: ลิงก์ หรือ null = บัญชีนี้ไม่มีหน้าที่เปิดรายการนี้ได้ }
+  root.MNP_RUBBERFLOW_SCAN_OUTSIDE = (data, code) => {
+    const hit = root.MNP_RUBBERFLOW_DERIVE?.lookupCode?.(data, code) ?? null;
+    return { found: Boolean(hit), href: hit ? deptScanHref(hit) : null };
+  };
+  // ลิงก์เต็มของ QR บนป้าย: เปิดด้วยกล้องมือถือปกติแล้วมาที่ผลการสแกนของรหัสนี้ (ต้นทางเดียวกับหน้าที่พิมพ์ป้าย)
+  const scanLink = (ctx, code) => `${root.location.origin}${root.location.pathname}${ctx.url("dashboard", { scan: code })}`;
+  // QR ของลิงก์ด้วย vendor/qrcode-generator (MIT ตัวเดียวกับป้ายล็อตของ SR · modules/module-sr.js) ระดับแก้ข้อผิดพลาด M · ไลบรารีไม่โหลด = ไม่มี QR (ป้ายยังมี Code 39)
+  function qrSvg(text) {
+    try {
+      if (typeof root.qrcode !== "function") return "";
+      const qr = root.qrcode(0, "M");
+      qr.addData(text);
+      qr.make();
+      return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true, title: "QR สแกนด้วยกล้องมือถือเพื่อเปิดรายการนี้" });
+    } catch { return ""; }
   }
   const printButton = (ui, text = "พิมพ์") => `<button class="btn rf-btn" type="button" data-rf-print>${esc(text)}</button>`;
   const bindPrint = (dialog) => dialog.querySelector("[data-rf-print]")?.addEventListener("click", () => window.print());
@@ -85,8 +111,10 @@
       const cameraBox = dialog.querySelector("[data-rf-camera-box]");
       let stop = null;
       const show = (value) => {
-        input.value = value;
-        result.innerHTML = scanResult(context, String(value ?? "").trim().slice(0, 60));
+        // ลิงก์จาก QR ของป้าย (กล้องในแอปหรือเครื่องสแกนอ่าน QR) = รหัสใน scan=
+        const code = context.derive.scanCodeOf(value).slice(0, 60);
+        input.value = code;
+        result.innerHTML = scanResult(context, code);
         root.MNP_RUBBERFLOW_BIND?.(result, context);
         result.querySelectorAll("[data-rf-close]").forEach((link) => link.addEventListener("click", () => dialog.close()));
       };
@@ -151,7 +179,9 @@
         <div><strong>${esc(KIND_LABEL[kind])}</strong>${order && kind !== "order" ? ` · ${esc(order.id)}` : ""}</div>
         ${order ? `<div class="small">${esc(`${rules.orderLabel(order)} · ${order.customer}`)}</div>` : ""}
         <table class="rf-tag-table small"><tbody>${rows.map(([key, value]) => `<tr><td>${esc(key)}</td><td><strong>${esc(value ?? "-")}</strong></td></tr>`).join("")}</tbody></table>
-        <div class="small">พิมพ์เมื่อ ${esc(fmtDateTime(Date.now()))}</div></div>${ui.barcode(code)}</div>`;
+        <div class="small">พิมพ์เมื่อ ${esc(fmtDateTime(Date.now()))}</div></div>
+        <div class="rf-tag-qr">${qrSvg(scanLink(ctx, code))}</div>
+        <div class="rf-tag-barcode">${ui.barcode(code)}</div></div>`;
     const html = ui.dialog("tag", "ป้ายติดตามงาน (Traveler Tag)", body, { footer: `${ui.closeButton("ปิด")}${printButton(ui)}` });
     return { html, bind: bindPrint };
   };
