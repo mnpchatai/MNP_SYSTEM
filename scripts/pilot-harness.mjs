@@ -111,6 +111,14 @@ async function harnessPage() {
     // state.sandbox = admin ตัวจริงอยู่ในโหมดทดสอบ (ปุ่ม "ล้างข้อมูล BOM ทดสอบ" ของ BOM เห็นเฉพาะกรณีนี้) · persona เลือกได้ที่แถบข้าง "ทำหน้าที่เป็น" (โหลดจาก app_sandbox_status ของ Supabase จำลอง)
     // labAccess: เปิด MNP LAB (#/lab) ได้ เหมือนบัญชี admin ที่ app_lab_access ตอบ true
     const state = { employee: { isSandbox: true, labAccess: true, id: "persona-1", employee_no: "E001", first_name: "ปกรณ์", last_name: "ศรีวัฒนา", display_name: "harness", role: { code: "admin" }, department: { code: "MT" } }, sandbox: { active: true } };
+    // ?as=qa-manager | ?as=rb-staff (ใส่ก่อน #): ผู้ดู MNP LAB แบบดูอย่างเดียวตามกติกา private.is_lab_rule_viewer (20270219010000)
+    // labWrite false = app_lab_can_write ตอบ false หน้าเว็บจึงซ่อนปุ่มอัปโหลด / รับทราบ / ตั้งช่วงอ้างอิง (Supabase จำลองไม่ตรวจสิทธิ์เขียนเอง)
+    const labViewers = {
+      "qa-manager": { first_name: "ผู้จัดการ", last_name: "QA (จำลอง)", role: { code: "department_manager" }, department: { code: "QA" }, labAccess: true, labWrite: false },
+      "rb-staff": { first_name: "พนักงาน", last_name: "RB (จำลอง)", role: { code: "staff" }, department: { code: "RB" }, labAccess: true, labWrite: false },
+    };
+    const labViewer = labViewers[new URLSearchParams(location.search).get("as")] || null;
+    if (labViewer) Object.assign(state.employee, labViewer);
     // sb ของ app.js: RPC ข้อมูลหลัก BOM ไปที่ Supabase จำลองตัวเดียวกับ /pilot-shell.html (สคริปต์ /harness-mock-sandbox.js) ข้อมูลเก็บใน localStorage ของพอร์ตนี้
     // from = อ่านตาราง (เช่น company_holidays ของ working-time.js · แผนผลิตส่งสถานะแจ้งเตือนหลังโหลดวันหยุดแล้วเท่านั้น)
     const sb = { rpc: (name, args) => window.supabase.createClient().rpc(name, args), from: (table) => window.supabase.createClient().from(table) };
@@ -119,7 +127,7 @@ async function harnessPage() {
       const { data } = await sb.rpc("app_sandbox_status");
       if (!data || !data.persona) return;
       personas = data.personas || [];
-      state.employee = { ...data.persona, isSandbox: true, labAccess: true };
+      state.employee = { ...data.persona, isSandbox: true, labAccess: true, ...(labViewer || {}) };
     }
     let app = null;
     const escapeHtml = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
@@ -147,7 +155,7 @@ async function harnessPage() {
         return heading + "<div><a href=\\"#/" + item.path + "\\">" + escapeHtml(item.label) + "</a>" + ((item.subnav && item.subnav(path)) || "") + "</div>";
       }).join("");
       const picker = personas.length ? "<div><label class=\\"h-note\\" for=\\"h-persona\\">ทำหน้าที่เป็น</label><select id=\\"h-persona\\" style=\\"width:100%\\">" + personas.map((persona) => "<option value=\\"" + escapeHtml(persona.id) + "\\"" + (persona.id === state.employee.id ? " selected" : "") + ">" + escapeHtml((persona.job_title || persona.first_name) + " · " + ((persona.department && persona.department.code) || "")) + "</option>").join("") + "</select></div>" : "";
-      return "<div class=\\"h-shell\\"><aside class=\\"h-side\\"><strong>Pilot harness</strong><div class=\\"h-note\\">โหมดทดสอบจำลอง ไม่มี Supabase</div>" + picker + nav + "</aside><main class=\\"content\\">" + content + "</main></div>";
+      return "<div class=\\"h-shell\\"><aside class=\\"h-side\\"><strong>Pilot harness</strong><div class=\\"h-note\\">โหมดทดสอบจำลอง ไม่มี Supabase</div>" + (labViewer ? "<div class=\\"h-note\\">ดู MNP LAB ในนาม " + escapeHtml(state.employee.first_name + " " + state.employee.last_name) + " · ดูอย่างเดียว</div>" : picker) + nav + "</aside><main class=\\"content\\">" + content + "</main></div>";
     };
     const bindShell = () => {};
     const loadingShell = () => {};
