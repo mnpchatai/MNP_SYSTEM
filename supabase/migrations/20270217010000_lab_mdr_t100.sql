@@ -10,7 +10,7 @@
 --     = ค่าจริง T30 T50 T90 T100) ใช้ T90 · "m:ss" (นาที 1–3 หลัก วินาที 2 หลัก ตัดช่องว่าง) · 0:00 หรืออ่านไม่ได้ = null
 --     (กติกาเดียวกับ headerTimes / parseClock ของหน้าเว็บ) กราฟ F2 ที่แนบทีหลัง (app_lab_mdr_attach_curves) ไม่เปลี่ยน t100
 --
--- 1. public.lab_mdr_tests.t100_s integer (null ได้) + check lab_mdr_tests_t100_s_range (≥ 0) · เพิ่มซ้ำได้ (if not exists)
+-- 1. public.lab_mdr_tests.t100_s integer (null ได้) + check lab_mdr_tests_t100_s_range (0–36000 เหมือน ts1/ts2/t50/t90) · เพิ่มซ้ำได้ (if not exists)
 -- 2. private.lab_mdr_t100(part, curve, header): กติกาข้างบน immutable search_path ว่าง ไม่ใช่ security definer · revoke จาก public/anon/authenticated
 --    F1 เทียบกับค่าสูงสุดจริงของกราฟ (real) ที่คิดในฟังก์ชัน ไม่ใช่ mh ที่เก็บ (numeric): real กับ numeric เท่ากันไม่ตรงทุกบิต (เช่น mh 11.5028)
 -- 3. เติมค่าแถวเดิม: private.lab_mdr_t100_backfill() แก้เฉพาะแถวที่ t100_s ต่างจากค่าของ private.lab_mdr_t100 (รันซ้ำ = 0 แถว)
