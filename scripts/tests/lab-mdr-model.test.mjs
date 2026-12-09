@@ -96,6 +96,38 @@ test("F2 t100 comes from the header: T100, or T90 in a shifted header (T10 … T
   assert.deepEqual([shifted.test.t90_s, shifted.test.t100_s], [261, 540]);
 });
 
+test("the machine wrote T100 0:00: headerT100IsZero (same rule as private.lab_mdr_t100 in 20270218010000) and the stored 0 is not counted", () => {
+  assert.equal(model.headerT100IsZero({ T90: "4:21", T100: "0:00" }), true, "T100 0:00");
+  assert.equal(model.headerT100IsZero({ T100: " 0:00 " }), true, "spaces are trimmed");
+  assert.equal(model.headerT100IsZero({ T10: "0:34", T50: "4:21", T90: "0:00" }), true, "a shifted header: T90 = the real T100");
+  assert.equal(model.headerT100IsZero({ T90: "0:00" }), false, "T90 0:00 without T10 is not the T100");
+  assert.equal(model.headerT100IsZero({ T10: "0:34", T90: "0:00", T100: "7:05" }), false, "T100 present = not shifted");
+  assert.equal(model.headerT100IsZero({ T100: "7:05" }), false);
+  assert.equal(model.headerT100IsZero({ T100: "abc" }), false, "unreadable");
+  assert.equal(model.headerT100IsZero({}), false);
+  assert.equal(model.headerT100IsZero(null), false);
+  // ค่าที่หน้าเว็บส่งตอนอัปโหลดไม่เปลี่ยน: F1 ค่าจากกราฟ · F2 null (ฐานข้อมูลเก็บ 0 เอง)
+  assert.equal(model.parseIni(iniText({ header: { T100: "0:00" } })).test.t100_s, 130);
+  assert.equal(model.parseIni(iniText({ name: "A2004F2", rows: [], header: { MH: "34131.000", ML: "8444.000", T100: "0:00" } })).test.t100_s, null);
+  // t100_s = 0 ไม่นับ: metricValue = null · AVG/SD และ n จากครั้งที่มีค่าเท่านั้น
+  const zero = { t100_s: 0 };
+  assert.equal(model.metricValue(zero, "t100_s"), null);
+  assert.equal(model.machineNoT100(zero), true);
+  assert.equal(model.machineNoT100({ t100_s: null }), false);
+  assert.equal(model.machineNoT100({ t100_s: 400 }), false);
+  assert.equal(model.metricValue({ t90_s: 0 }, "t90_s"), 0, "only t100 treats 0 as no value");
+  const stats = model.summarize(model.normalizeTests([{ t100_s: 0 }, { t100_s: "400" }, { t100_s: 410 }, { t100_s: 0 }]));
+  assert.deepEqual([stats.t100_s.n, stats.t100_s.avg], [2, 405]);
+  assert.equal(Math.round(stats.t100_s.sd * 1000) / 1000, 7.071);
+  const allZero = model.summarize([{ t100_s: 0 }, { t100_s: 0 }]);
+  assert.deepEqual([allZero.t100_s.n, allZero.t100_s.avg], [0, null]);
+  const days = model.groupByDate(model.normalizeTests([{ id: 1, machine_id: "1", test_date: "2026-11-14", test_time: "09:00", ml: 2, mh: 8, t100_s: 0 }]));
+  assert.equal(model.hasMetric(days, "t100_s"), false, "0 alone is not a measured value (the table keeps the column itself)");
+  // ยางไม่สุก: t100 0 ของเครื่องเก็บไว้ที่ t100_raw เหมือนค่าอื่น
+  const shown = model.applyDisplayRules(model.normalizeTests([{ id: 1, machine_id: "1", test_date: "2026-11-14", test_time: "09:00", ml: 5, mh: 5.2, t90_s: 30, t100_s: 0 }]), "F1");
+  assert.deepEqual([shown[0].not_cured, shown[0].t100_s, shown[0].t100_raw], [true, null, 0]);
+});
+
 test("names: trimmed, F1 = cure, F2 = swelling, formula without the suffix; anything else is skipped with a reason", () => {
   assert.deepEqual(model.splitName("B0005F2 "), { name: "B0005F2", formula: "B0005", part: "F2" });
   assert.deepEqual(model.splitName("AF2"), { name: "AF2", formula: "A", part: "F2" });

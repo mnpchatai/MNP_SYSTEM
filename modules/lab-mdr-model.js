@@ -107,12 +107,15 @@
     const parsed = Number(String(value).trim());
     return Number.isFinite(parsed) ? parsed : null;
   };
+  // "m:ss" → วินาที (รวม 0) · อ่านไม่ได้ = null
+  function clockSeconds(value) {
+    const match = /^(\d{1,3}):([0-5]\d)$/.exec(String(value ?? "").trim());
+    return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+  }
   // "m:ss" → วินาที · "0:00" = ไม่ได้วัด (null)
   function parseClock(value) {
-    const match = /^(\d{1,3}):([0-5]\d)$/.exec(String(value ?? "").trim());
-    if (!match) return null;
-    const seconds = Number(match[1]) * 60 + Number(match[2]);
-    return seconds > 0 ? seconds : null;
+    const seconds = clockSeconds(value);
+    return seconds !== null && seconds > 0 ? seconds : null;
   }
 
   function splitName(rawName) {
@@ -144,12 +147,19 @@
   }
 
   // หัวไฟล์ที่ชื่อ T เลื่อน (มี T10 ไม่มี T100) → ชื่อจริงของแต่ละค่า (ชื่อ T10 T30 T50 T90 = ค่าจริง T30 T50 T90 T100)
+  const shiftedHeader = (header) => !("T100" in header) && "T10" in header;
   function headerTimes(header) {
-    const shifted = !("T100" in header) && "T10" in header;
+    const shifted = shiftedHeader(header);
     const pick = (label) => parseClock(header[label]);
     return shifted
       ? { t50_s: pick("T30"), t90_s: pick("T50"), t100_s: pick("T90") }
       : { t50_s: pick("T50"), t90_s: pick("T90"), t100_s: pick("T100") };
+  }
+  // เครื่องเขียน T100 (หัวไฟล์ชื่อเลื่อน: T90) เป็น 0:00 → ฐานข้อมูลเก็บ t100_s = 0 ทั้ง F1 และ F2 (เจ้าของงาน 2026-12-09)
+  //   กติกาเดียวกับ private.lab_mdr_t100 ใน 20270218010000_lab_mdr_t100_zero.sql · ค่าที่หน้าเว็บส่งตอนอัปโหลด (parseIni) ไม่เปลี่ยน
+  function headerT100IsZero(header) {
+    if (!header || typeof header !== "object" || Array.isArray(header)) return false;
+    return clockSeconds(header[shiftedHeader(header) ? "T90" : "T100"]) === 0;
   }
 
   // อ่านไฟล์หนึ่งไฟล์ → { ok: true, test } หรือ { ok: false, reason, name }
@@ -767,8 +777,13 @@
     // MH−ML ปัดที่ทศนิยม 6 ตำแหน่ง (ค่าในไฟล์มีไม่เกินนี้): 15.65−1.23 กับ 15.66−1.24 ต้องได้ค่าเดียวกันทุกบิต เหมือน (mh − ml)::double precision ใน app_lab_mdr_out_of_range
     if (key === "delta") return Number.isFinite(test.mh) && Number.isFinite(test.ml) ? Math.round((test.mh - test.ml) * 1e6) / 1e6 : null;
     const value = test[key];
-    return value === null || value === undefined || !Number.isFinite(Number(value)) ? null : Number(value);
+    if (value === null || value === undefined || !Number.isFinite(Number(value))) return null;
+    // t100_s = 0: เครื่องเขียน T100 เป็น 0:00 ไม่ใช่ค่าที่วัดได้ → ไม่นับใน AVG/SD (ตารางแสดง "0:00" สีเทา · 20270218010000)
+    if (key === "t100_s" && Number(value) === 0) return null;
+    return Number(value);
   };
+  // ครั้งที่เครื่องเขียน T100 เป็น 0:00 (ฐานข้อมูลเก็บ 0 · ก่อน 20270218010000 ไม่มีแถวแบบนี้)
+  const machineNoT100 = (test) => test?.t100_s === 0;
 
   function summarize(tests) {
     const out = {};
@@ -1209,9 +1224,9 @@
 
   const api = {
     MAX_FILE_BYTES, MAX_POINTS, UPLOAD_BATCH, CURVE_BATCH, CURVE_BATCH_POINTS, CURVE_OUTCOMES, CURVE_SLACK_S, NO_SWELL_RISE, NO_SWELL_END_S, NOT_CURED_RISE, MIN_BAND_TESTS, PARTS, METRICS, SKIP, findPart,
-    parseClock, splitName, cureFromCurve, headerTimes, parseIni, testKey, classifyFiles, groupSkipped, chunk, chunkGroups, SHORT_FORMULA_CHARS, shortFormulaWarnings,
+    parseClock, splitName, cureFromCurve, headerTimes, headerT100IsZero, parseIni, testKey, classifyFiles, groupSkipped, chunk, chunkGroups, SHORT_FORMULA_CHARS, shortFormulaWarnings,
     looksLikeCurveFile, parseCurveFile, curveDate, curvePayload, chunkCurves, newCurveTally, tallyCurveOutcomes,
-    mean, sampleSd, normalBand, MIN_REF_DAYS, referenceBand, referenceKey, referenceFor, referenceOf, metricValue, summarize, groupByDate, hasMetric, normalizeTests, noSwell, notCured, applyDisplayRules,
+    mean, sampleSd, normalBand, MIN_REF_DAYS, referenceBand, referenceKey, referenceFor, referenceOf, metricValue, machineNoT100, summarize, groupByDate, hasMetric, normalizeTests, noSwell, notCured, applyDisplayRules,
     TREND_METRICS, TREND_RULES, TREND_REF_DAYS, TREND_RUN, TREND_MIN_DAYS, TREND_QUIET_MS, TREND_METRIC_LABELS, trendValue, trendDays, trendSignals, trendEvaluate, trendApply, trendAlertText, formatDateRange,
     conditionKey, conditionsOf, formatCondition, PLATEAU_PERCENT, PLATEAU_HOLD_S, plateauOf, cureOrder, cureTimes,
     REC_T90_MULTIPLIER, REC_MARGIN_S, REC_STEP_MIN, REC_FLOOR_MIN, REC_MIN_TESTS, recommendedTestTime,
