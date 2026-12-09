@@ -24,7 +24,7 @@
     { id: "mixing", label: "1 · ผสมยาง", group: "สายการผลิต" },
     { id: "extrusion", label: "2 · ฉีดขึ้นรูป", group: "สายการผลิต" },
     { id: "curing", label: "3 · อบ HCM", group: "สายการผลิต" },
-    { id: "finishing", label: "4 · ตกแต่งและบรรจุ", group: "สายการผลิต" },
+    { id: "finishing", label: "4 · ส่งมอบและบรรจุ", group: "สายการผลิต" },
     { id: "wip", label: "ส่งมอบ WIP", group: "สายการผลิต" },
     { id: "ncr", label: "NCR ที่ RB ต้องตอบ", group: "คุณภาพ" },
     { id: "warehouse", label: "คลังเคมี RB", group: "คลังเคมีและเครื่องมือ" },

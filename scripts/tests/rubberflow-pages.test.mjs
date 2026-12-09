@@ -166,7 +166,7 @@ test("the dashboard, stations and quality pages show the prototype's facts from 
   assert.match(dashboard, /ภาพรวม RB/);
   assert.doesNotMatch(dashboard, /ภาพรวมโรงงาน|สินค้าพร้อมส่งในคลัง|รอ WH รับเข้า/, "no finished-goods box counts on the RB overview");
   assert.match(dashboard, /ล็อตรอส่งมอบ WIP \d+/, "the RB fact that replaces the warehouse card");
-  assert.match(dashboard, /1\. ผสมยาง[\s\S]*4\. ตกแต่งและบรรจุ/);
+  assert.match(dashboard, /1\. ผสมยาง[\s\S]*4\. ส่งมอบและบรรจุ/);
   assert.equal((dashboard.match(/ล็อตทั้งหมด|งานรอเข้า/g) ?? []).length, 0, "station labels are table column heads, not repeated on every card");
   assert.match(await env.render(), /rf-chart-area[\s\S]*rf-chart-bar/, "both SVG charts are drawn");
   const mixing = await env.render("p=mixing");
@@ -224,7 +224,7 @@ test("the dashboard, stations and quality pages show the prototype's facts from 
   assert.match(trace, /rf-node is-hit/);
   const wip = text(await env.render("p=wip"));
   assert.match(wip, /รอรับมอบ/);
-  assert.match(wip, /ผสมยาง[\s\S]*ตกแต่งและบรรจุ/, "the stations are the rows of one table");
+  assert.match(wip, /ผสมยาง[\s\S]*ส่งมอบและบรรจุ/, "the stations are the rows of one table");
   assert.equal((wip.match(/รับแล้วรอใช้/g) ?? []).length, 1, "each column name is printed once, not on every station card");
   // the finished-goods tab is gone (step 6): the old link tab=fg gets one line when the account cannot open the WH module (the redirect for those who can is tested in factory-menu.test.mjs)
   const warehouse = await env.render("p=warehouse&tab=fg");
