@@ -5079,8 +5079,11 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       const tests = [...mine].sort((a, b) => (a.test_date !== b.test_date ? (a.test_date < b.test_date ? 1 : -1) : order(a, b)))
         // start_torque = จุดแรกของกราฟ (วินาทีที่ 0) · แถวที่ไม่มีกราฟ = null (20270122010000_lab_mdr_start_torque.sql)
         // ล็อตผลิต: production_date, lot_mill, lot_strand, lot_specimen, lot_report_id = null เมื่อยังไม่ระบุ (20270205010000_lab_mdr_batch_lot.sql)
-        .map(({ id, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, ts1_s, ts2_s, t50_s, t90_s, vc1, vc2, result, curve, production_date, lot_mill, lot_strand, lot_specimen, lot_report_id }) => ({
-          id, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, ts1_s, ts2_s, t50_s, t90_s, vc1, vc2, result, start_torque: Array.isArray(curve) && curve.length > 0 ? curve[0] : null,
+        // t100_s (20270217010000_lab_mdr_t100.sql): ค่าที่อัปโหลด · ผลตั้งต้นที่ไม่มีค่า: F1 คิดจากกราฟแบบ private.lab_mdr_t100 · F2 = null
+        .map(({ id, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, ts1_s, ts2_s, t50_s, t90_s, t100_s, vc1, vc2, result, curve, production_date, lot_mill, lot_strand, lot_specimen, lot_report_id }) => ({
+          id, machine_id, test_date, test_time, temperature_c, set_minutes, ml, mh, ts1_s, ts2_s, t50_s, t90_s,
+          t100_s: t100_s !== undefined ? t100_s : p_part === "F1" && Array.isArray(curve) && curve.length > 0 ? globalThis.MNP_LAB_MDR?.cureFromCurve(curve).t100_s ?? null : null,
+          vc1, vc2, result, start_torque: Array.isArray(curve) && curve.length > 0 ? curve[0] : null,
           production_date: production_date ?? null, lot_mill: lot_mill ?? null, lot_strand: lot_strand ?? null, lot_specimen: lot_specimen ?? null, lot_report_id: lot_report_id ?? null,
         }));
       const curves = mine.filter((row) => row.test_date === curveDate && Array.isArray(row.curve)).sort(order).map((row) => ({ id: row.id, curve: row.curve }));

@@ -547,7 +547,7 @@
 
   // เส้นของกราฟแรงบิดในช่วงวัน dates (เก่า → ใหม่) · curves = [{ id, curve }] จาก feed (ทุกวินาที) หรือ app_lab_mdr_curves (step วินาทีต่อจุด)
   // วันของแต่ละเส้นมาจากผลทดสอบ (days) ไม่ใช่จากกราฟ เส้นที่ไม่มีผลทดสอบคู่ หรืออยู่นอกช่วง ไม่วาด
-  // คืน { multi, series: [{ id, day, color, curve, step, t90, machineId }], legend } ลำดับเส้น = ลำดับตาราง (วันเก่าก่อนเมื่อหลายวัน)
+  // คืน { multi, series: [{ id, day, color, curve, step, t90, t100, machineId }], legend } ลำดับเส้น = ลำดับตาราง (วันเก่าก่อนเมื่อหลายวัน)
   // ค่ากราฟตามไฟล์ทุกประการ ไม่แปลงค่า
   // fold = false (โทรศัพท์): ปุ่มเส้นทุกปุ่มอยู่ในแถวเลื่อนแนวนอนแถวเดียว ไม่พับไว้หลังปุ่มเปิด/ปิด
   function curveView(days, dates, curves, step = 1, { fold = true } = {}) {
@@ -562,7 +562,7 @@
       groups.push({ date, color: dayColor, count: tests.length });
       tests.forEach((test) => series.push({
         id: String(test.id), day: date, color: multi ? dayColor : lineColor(series.length), curve: byId.get(String(test.id)), step,
-        t90: test.t90_s ?? null, machineId: test.machine_id ?? "", label: model.lotLabel(test).text, time: test.test_time ?? "",
+        t90: test.t90_s ?? null, t100: test.t100_s ?? null, machineId: test.machine_id ?? "", label: model.lotLabel(test).text, time: test.test_time ?? "",
       }));
     });
     const keys = multi
@@ -658,11 +658,15 @@
     const charted = new Set(Array.isArray(curveDates) ? curveDates : curveDates ? [curveDates] : []);
     const { keys: bandKeys, bandFor } = bandLookup(allDays, references);
     const part = model.findPart(partKey);
-    // ครั้งที่ยางไม่พองตัว (F2) / ยางไม่สุก (F1): คอลัมน์ t90 คงไว้แม้ทุกครั้งไม่นับ (ไม่พองตัว = "–" · ไม่สุก = ค่าที่เครื่องวัดสีเทา พร้อมเหตุผล ไม่ใช่คอลัมน์หายไปเฉย ๆ)
-    const noSwell = days.some((day) => day.tests.some((test) => test.no_swell));
-    const notCured = days.some((day) => day.tests.some((test) => test.not_cured));
+    // ครั้งที่ยางไม่พองตัว (F2) / ยางไม่สุก (F1): คอลัมน์ t90 และ t100 (LEFT_OUT_RAW) คงไว้แม้ทุกครั้งไม่นับ (ไม่พองตัว = "–" · ไม่สุก = ค่าที่เครื่องวัดสีเทา พร้อมเหตุผล ไม่ใช่คอลัมน์หายไปเฉย ๆ)
+    //   t100 คงไว้เฉพาะเมื่อมีค่าที่เครื่องวัดได้ (t100_raw): ฐานข้อมูลก่อน 20270217010000 ไม่มี t100 จึงไม่มีคอลัมน์ "–" ทั้งคอลัมน์
+    const leftOutTests = days.flatMap((day) => day.tests.filter((test) => test.no_swell || test.not_cured));
+    const noSwell = leftOutTests.some((test) => test.no_swell);
+    const notCured = leftOutTests.some((test) => test.not_cured);
+    const keptLeftOut = (key) => key in LEFT_OUT_RAW && leftOutTests.length > 0
+      && (key === "t90_s" || leftOutTests.some((test) => Number.isFinite(test[LEFT_OUT_RAW[key]])));
     // แรงบิดเริ่มต้นเหมือนคอลัมน์อื่น: ไม่มีค่าเลย (feed รุ่นเก่า / F2 ที่ยังไม่แนบกราฟ) = ไม่แสดงคอลัมน์ ส่วนแถวที่ไม่มีค่าในคอลัมน์ที่แสดงเป็น "–"
-    const metrics = model.METRICS.filter((metric) => model.hasMetric(days, metric.key) || ((noSwell || notCured) && metric.key === "t90_s"));
+    const metrics = model.METRICS.filter((metric) => model.hasMetric(days, metric.key) || keptLeftOut(metric.key));
     const unit = part.unit ? ` (${part.unit})` : "";
     const conditions = model.conditionsOf(days.flatMap((day) => day.tests));
     const oneCondition = conditions.length === 1;
@@ -678,10 +682,11 @@
     const span = 2 + metrics.length + (showResult ? 1 : 0);
     const cell = (metric, test) => {
       const value = model.metricValue(test, metric.key);
-      if ((test.no_swell || test.not_cured) && metric.key === "t90_s") {
+      if ((test.no_swell || test.not_cured) && metric.key in LEFT_OUT_RAW) {
         const note = test.no_swell ? NO_SWELL_NOTE : NOT_CURED_NOTE;
-        // F1 ยางไม่สุก: แสดง t90 ที่เครื่องวัดได้ (t90_raw) เป็นสีเทาพร้อมป้าย ให้รู้ว่าเครื่องได้ผลอะไร แต่ไม่นับ (เจ้าของงาน 2026-12-08) · ไม่มีค่า = "–"
-        const raw = test.not_cured && Number.isFinite(test.t90_raw) ? model.formatMetric(metric, test.t90_raw, partKey) : "";
+        // F1 ยางไม่สุก: แสดง t90 / t100 ที่เครื่องวัดได้ (t90_raw / t100_raw) เป็นสีเทาพร้อมป้าย ให้รู้ว่าเครื่องได้ผลอะไร แต่ไม่นับ (เจ้าของงาน 2026-12-08) · ไม่มีค่า = "–"
+        const stored = test[LEFT_OUT_RAW[metric.key]];
+        const raw = test.not_cured && Number.isFinite(stored) ? model.formatMetric(metric, stored, partKey) : "";
         if (raw) return `<td class="num lab-mdr-unmeasured" title="${esc(`${note} (${NOT_COUNTED})`)}">${esc(raw)}<small class="lab-mdr-unmeasured-tag" aria-hidden="true">ยางไม่สุก</small><span class="sr-only"> ${esc(note)} · ${NOT_COUNTED}</span></td>`;
         return `<td class="num lab-mdr-unmeasured" title="${esc(note)}">–<span class="sr-only"> ${esc(note)}</span></td>`;
       }
@@ -716,7 +721,9 @@
       return `<tbody>${dayHead}${blocks}</tbody>`;
     }).join("");
     const all = oneCondition ? `<p class="lab-mdr-cond-all">ทุกครั้งทดสอบ ${esc(model.formatCondition(conditions[0]))}</p>` : "";
-    const leftOut = [noSwell ? `t90 “–” = ${NO_SWELL_NOTE}` : "", notCured ? `t90 สีเทา = ${NOT_CURED_NOTE} เป็นค่าที่เครื่องวัดได้` : ""].filter(Boolean).join(" · ");
+    // ชื่อคอลัมน์ที่ไม่นับซึ่งแสดงอยู่ (t90 หรือ t90 / t100) บอกครั้งเดียวในหมายเหตุเหนือตาราง
+    const leftOutNames = metrics.filter((metric) => metric.key in LEFT_OUT_RAW).map((metric) => metric.label).join(" / ");
+    const leftOut = [noSwell ? `${leftOutNames} “–” = ${NO_SWELL_NOTE}` : "", notCured ? `${leftOutNames} สีเทา = ${NOT_CURED_NOTE} เป็นค่าที่เครื่องวัดได้` : ""].filter(Boolean).join(" · ");
     const swellNote = leftOut ? `<p class="lab-mdr-cond-all lab-mdr-swell-note">${esc(leftOut)} (ไม่นับใน AVG/SD กราฟ และช่วงอ้างอิง)</p>` : "";
     return `${all}${swellNote}<table class="lab-table lab-mdr-table"><caption class="sr-only">ผล${esc(part.label)}รายครั้ง แบ่งตามวันและเงื่อนไขการทดสอบ พร้อมค่าเฉลี่ย (AVG) และส่วนเบี่ยงเบนมาตรฐาน (SD) ของแต่ละกลุ่ม</caption><thead>${head}</thead>${body}</table>`;
   }
@@ -739,6 +746,8 @@
   const NO_SWELL_NOTE = "ยางไม่พองตัว: MH−ML น้อยกว่า 1% ของ ML หรือ t90 ถึงเวลาจบการทดสอบ";
   const NOT_CURED_NOTE = `ยางไม่สุก: MH−ML น้อยกว่า ${model.NOT_CURED_RISE} dNm`;
   const NOT_COUNTED = "ไม่นับใน AVG/SD";
+  // ค่าเวลาที่ไม่นับเมื่อยางไม่พองตัว (F2) / ยางไม่สุก (F1) → ชื่อค่าเดิมที่ model.applyDisplayRules เก็บไว้ · ทั้งสองค่าใช้ช่องแบบเดียวกันในตาราง
+  const LEFT_OUT_RAW = Object.freeze({ t90_s: "t90_raw", t100_s: "t100_raw" });
   const START_KEY = "start_torque";
   const START_NOTE = "แรงบิดที่วินาทีที่ 0 ของกราฟ";
 
@@ -1479,7 +1488,7 @@
     return best;
   }
 
-  // ป้ายของเส้นที่ชี้ (เส้นเดียว): วันที่ (เฉพาะกราฟหลายวัน: วันเดียวมีวันที่ที่หัวการ์ดแล้ว) · เวลาทดสอบ / ID ของเครื่อง / เวลาที่ชี้ / แรงบิด ณ วินาทีนั้นพร้อมหน่วยของกราฟ / t90 (ถ้ามี)
+  // ป้ายของเส้นที่ชี้ (เส้นเดียว): วันที่ (เฉพาะกราฟหลายวัน: วันเดียวมีวันที่ที่หัวการ์ดแล้ว) · เวลาทดสอบ / ID ของเครื่อง / เวลาที่ชี้ / แรงบิด ณ วินาทีนั้นพร้อมหน่วยของกราฟ / t90 / t100 (ถ้ามี)
   // เวลาที่ชี้เป็นนาที:วินาทีนับจากเริ่มทดสอบ (ป้ายบอกหน่วยเหมือนป้าย t90) ไม่ให้อ่านปนกับเวลาทดสอบที่เป็นนาฬิกา
   // F1 = dNm 2 ตำแหน่ง · F2 = N.m 1 ตำแหน่งมีจุลภาคหลักพัน (ชื่อสูตรและหน่วยอยู่ที่หัวการ์ด/แกนแล้ว จึงไม่ซ้ำในป้ายนอกจากหน่วยของค่าแรงบิด)
   // แรงบิดเริ่มต้นของเส้น = จุดแรกของกราฟที่วาด (วินาทีที่ 0 ทั้งกราฟวันเดียวและกราฟหลายวันที่สุ่มทุก step วินาที) · "" เมื่อไม่มีค่า
@@ -1504,14 +1513,16 @@
       + row("เวลา (นาที:วินาที)", esc(model.formatClock(pick.second)))
       + row("แรงบิด", `${esc(model.formatTorque(pick.torque, partKey, partKey === "F2" ? 1 : 0))}${unit ? ` ${esc(unit)}` : ""}`)
       + (start ? row("เริ่มต้น", start) : "")
-      + (Number.isFinite(item.t90) ? row("t90", esc(model.formatClock(item.t90))) : "");
+      + (Number.isFinite(item.t90) ? row("t90", esc(model.formatClock(item.t90))) : "")
+      + (Number.isFinite(item.t100) ? row("t100", esc(model.formatClock(item.t100))) : "");
   }
 
   // โทรศัพท์: แถบเหนือกราฟ (ความสูงคงที่ ไม่ลอยทับเส้น) แสดงเส้นที่ชี้ ไม่มีเส้นที่ชี้ = คำแนะนำสั้น ๆ · ไม่แสดงรายการ t90 ของทุกครั้ง (สูงเกินแถบ)
   const STRIP_HINT = "แตะหรือชี้ที่เส้นเพื่อดูว่าเป็นครั้งไหน";
   // "แรงบิด" ของแถบ: จอแคบกว่า 340px (320px) ซ่อนด้วย CSS (ยังอ่านออกเสียงได้) เพราะค่ามีหน่วย N.m / dNm กำกับอยู่แล้ว และบรรทัดที่ 2 ของเส้น F2 ไม่พอที่
   const TORQUE_LABEL = `<span class="lab-mdr-narrow-label">แรงบิด</span>`;
-  // เส้นที่ชี้ = สองบรรทัดเสมอ: ① สีเส้น · ID · วันที่ (หลายวันเท่านั้น) · เวลาทดสอบ ② เวลาที่ชี้ · แรงบิดพร้อมหน่วย · t90 (ถ้ามี)
+  // เส้นที่ชี้ = สองบรรทัดเสมอ: ① สีเส้น · ID · วันที่ (หลายวันเท่านั้น) · เวลาทดสอบ ② เวลาที่ชี้ · แรงบิดพร้อมหน่วย · t90 · t100 (ถ้ามี)
+  // t100 อยู่ใน .lab-mdr-strip-t100: จอแคบกว่า 420px ไม่พอที่ในบรรทัดที่ 2 ซ่อนด้วย CSS (ยังอ่านออกเสียงได้ ค่าอยู่ในตารางผลรายครั้งแล้ว)
   // "(นาที:วินาที)" ของเวลาที่ชี้อยู่ใน .lab-mdr-unit: จอแคบมากซ่อนด้วย CSS (ยังอ่านออกเสียงได้) คำอธิบายเต็มอยู่ที่ title ของแถว
   function stripHtml(pick, partKey = "F1", { multi = false } = {}) {
     if (!pick) return `<span class="lab-mdr-strip-hint">${STRIP_HINT}</span>`;
@@ -1527,6 +1538,7 @@
       + row(`นาทีที่<span class="lab-mdr-unit"> (นาที:วินาที)</span>`, esc(model.formatClock(pick.second)), "เวลา (นาที:วินาที) นับจากเริ่มทดสอบ")
       + row(TORQUE_LABEL, `${esc(model.formatTorque(pick.torque, partKey, partKey === "F2" ? 1 : 0))}${unit ? ` ${esc(unit)}` : ""}`)
       + (Number.isFinite(item.t90) ? row("t90", esc(model.formatClock(item.t90)), "t90 (นาที:วินาที)") : "")
+      + (Number.isFinite(item.t100) ? `<span class="lab-mdr-strip-t100">${row("t100", esc(model.formatClock(item.t100)), "t100 (นาที:วินาที)")}</span>` : "")
       + `</span>`;
     return first + second;
   }
