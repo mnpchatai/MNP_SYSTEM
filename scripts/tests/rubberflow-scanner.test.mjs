@@ -117,9 +117,19 @@ test("jsQR is fetched next to the modules folder with the page's ?v=, so the har
 
 test("the browser's BarcodeDetector is used only when it can read QR; otherwise jsQR then Code 39 read a canvas frame", async () => {
   const frames = [];
+  // canvas จำลอง: drawImage ไม่วาดจริง (บันทึกขนาด) · getImageData คืนส่วนของภาพตั้งต้น (นอกภาพ = สีขาว)
   const canvasFor = (image) => ({
     width: 0, height: 0,
-    getContext: () => ({ drawImage: (...args) => frames.push(args.slice(1)), getImageData: () => image }),
+    getContext: () => ({
+      drawImage: (...args) => frames.push(args.slice(1)),
+      getImageData: (left, top, width, height) => {
+        const data = new Uint8ClampedArray(width * height * 4).fill(255);
+        for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
+          if (top + y < image.height && left + x < image.width) data.set(image.data.subarray(((top + y) * image.width + left + x) * 4, ((top + y) * image.width + left + x) * 4 + 4), (y * width + x) * 4);
+        }
+        return { data, width, height };
+      },
+    }),
   });
   // ตัวอ่านของเบราว์เซอร์ที่อ่าน QR ได้
   class Native {
@@ -137,7 +147,7 @@ test("the browser's BarcodeDetector is used only when it can read QR; otherwise 
   class Empty { static async getSupportedFormats() { return []; } }
   const context = load({ BarcodeDetector: Empty });
   const row = code39Row(context, "RM-NBR-001");
-  context.document = { createElement: () => canvasFor(imageOf(row, 120, 30, 90)) };
+  context.document = { createElement: () => canvasFor(imageOf(row, 1080, 400, 700)) };
   const fallback = await context.MNP_RUBBERFLOW_SCANNER.createDetector();
   assert.equal(fallback.native, false);
   assert.equal(await fallback.detect({ videoWidth: 0, videoHeight: 0 }), null, "video not ready yet");
@@ -149,7 +159,7 @@ test("the browser's BarcodeDetector is used only when it can read QR; otherwise 
   const scripts = [];
   offline.document = {
     head: { append: (script) => { scripts.push(script); script.onerror(); } },
-    createElement: (tag) => (tag === "script" ? { remove() {} } : canvasFor(imageOf(code39Row(offline, "FG-1"), 60, 10, 50))),
+    createElement: (tag) => (tag === "script" ? { remove() {} } : canvasFor(imageOf(code39Row(offline, "FG-1"), 480, 100, 300))),
   };
   const noQr = await offline.MNP_RUBBERFLOW_SCANNER.createDetector();
   assert.equal(scripts.length, 1);

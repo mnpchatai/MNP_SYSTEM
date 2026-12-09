@@ -4,8 +4,10 @@
 // โหลดหลัง modules/rubberflow-ui.js (ใช้ตาราง CODE39 ตัวเดียวกับที่วาดบาร์โค้ด) · ลงทะเบียนใน window.MNP_RUBBERFLOW_SCANNER
 (function (root) {
   const NATIVE_FORMATS = ["qr_code", "code_39", "code_128", "ean_13"];
-  // ภาพกล้องย่อด้านยาวไม่เกินนี้ก่อนอ่าน (jsQR เร็วพอบนมือถือ · บาร์โค้ดยังกว้างพอให้แยกแท่งแคบได้)
-  const MAX_SIDE = 960;
+  // jsQR อ่านภาพที่ย่อด้านยาวไม่เกิน QR_SIDE (เร็วพอบนมือถือ) · Code 39 อ่านแถวจากภาพเต็มไม่เกิน FULL_SIDE
+  // (ย่อภาพแล้วแท่งแคบเหลือ 1–2 px ขอบเบลอจนแยกแคบ/กว้างไม่ออก ลองกับป้ายจริงใน harness 2026-12-09)
+  const QR_SIDE = 960;
+  const FULL_SIDE = 1920;
   // jsQR อยู่โฟลเดอร์ vendor ข้างโฟลเดอร์ของไฟล์นี้ ใช้ ?v= เดียวกับไฟล์นี้ (index.html) · ใช้ได้ทั้งหน้าเว็บจริงและ harness ที่หน้าอยู่คนละ path
   const OWN_SRC = (() => { try { return root.document?.currentScript?.src ?? ""; } catch { return ""; } })();
   function jsQrUrl(ownSrc = OWN_SRC) {
@@ -87,14 +89,18 @@
   function decodeCode39Image(image) {
     const { data, width, height } = image;
     if (!width || !height) return null;
+    return decodeCode39Lines((y) => data.subarray(y * width * 4, (y + 1) * width * 4), width, height);
+  }
+  // readRow(y) → RGBA ของแถว y (กว้าง width) · ไล่แถวช่วงกลางภาพ 15–85% ราว 48 แถว
+  function decodeCode39Lines(readRow, width, height) {
     const counts = new Map();
     const row = new Uint8ClampedArray(width);
     const step = Math.max(1, Math.floor(height / 48));
     for (let y = Math.floor(height * 0.15); y < height * 0.85; y += step) {
-      const offset = y * width * 4;
+      const rgba = readRow(y);
       for (let x = 0; x < width; x += 1) {
-        const at = offset + x * 4;
-        row[x] = (data[at] * 77 + data[at + 1] * 150 + data[at + 2] * 29) >> 8;
+        const at = x * 4;
+        row[x] = (rgba[at] * 77 + rgba[at + 1] * 150 + rgba[at + 2] * 29) >> 8;
       }
       const text = decodeCode39Row(row);
       if (!text) continue;
@@ -144,24 +150,34 @@
     const native = await nativeDetector();
     if (native) return native;
     const jsQR = await loadJsQr().catch(() => null);
-    const canvas = root.document.createElement("canvas");
-    const graphics = canvas.getContext("2d", { willReadFrequently: true });
+    const full = root.document.createElement("canvas");
+    const fullGraphics = full.getContext("2d", { willReadFrequently: true });
+    const small = root.document.createElement("canvas");
+    const smallGraphics = small.getContext("2d", { willReadFrequently: true });
+    const fit = (canvas, sourceWidth, sourceHeight, side) => {
+      const scale = Math.min(1, side / Math.max(sourceWidth, sourceHeight));
+      const width = Math.round(sourceWidth * scale);
+      const height = Math.round(sourceHeight * scale);
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+      return [width, height];
+    };
     return {
       native: false,
       detect: async (video) => {
         const sourceWidth = video.videoWidth;
         const sourceHeight = video.videoHeight;
-        if (!graphics || !sourceWidth || !sourceHeight) return null;
-        const scale = Math.min(1, MAX_SIDE / Math.max(sourceWidth, sourceHeight));
-        const width = Math.round(sourceWidth * scale);
-        const height = Math.round(sourceHeight * scale);
-        if (canvas.width !== width) canvas.width = width;
-        if (canvas.height !== height) canvas.height = height;
-        graphics.drawImage(video, 0, 0, width, height);
-        const image = graphics.getImageData(0, 0, width, height);
-        const qr = jsQR ? jsQR(image.data, image.width, image.height, { inversionAttempts: "dontInvert" }) : null;
-        if (qr?.data) return qr.data;
-        return decodeCode39Image(image);
+        if (!fullGraphics || !smallGraphics || !sourceWidth || !sourceHeight) return null;
+        const [width, height] = fit(full, sourceWidth, sourceHeight, FULL_SIDE);
+        fullGraphics.drawImage(video, 0, 0, width, height);
+        if (jsQR) {
+          const [qrWidth, qrHeight] = fit(small, width, height, QR_SIDE);
+          smallGraphics.drawImage(full, 0, 0, qrWidth, qrHeight);
+          const image = smallGraphics.getImageData(0, 0, qrWidth, qrHeight);
+          const qr = jsQR(image.data, image.width, image.height, { inversionAttempts: "dontInvert" });
+          if (qr?.data) return qr.data;
+        }
+        return decodeCode39Lines((y) => fullGraphics.getImageData(0, y, width, 1).data, width, height);
       },
     };
   }
