@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
@@ -100,7 +101,11 @@ test("the vendored jsQR reads the QR the traveler tag prints (full scan link), a
 
 test("jsQR is vendored unchanged with its Apache-2.0 licence and is not loaded on every page", () => {
   assert.match(fs.readFileSync("vendor/jsqr/LICENSE", "utf8"), /Apache License\s+Version 2\.0/);
-  assert.match(fs.readFileSync("vendor/jsqr/README.md", "utf8"), /1\.4\.0/);
+  const readme = fs.readFileSync("vendor/jsqr/README.md", "utf8");
+  assert.match(readme, /1\.4\.0/);
+  // ไฟล์ตรงกับ dist/jsQR.js ของ npm (hash ใน README · checkout บน Windows เป็น CRLF จึงเทียบแบบ LF)
+  const sha = createHash("sha256").update(fs.readFileSync("vendor/jsqr/jsQR.js", "utf8").replace(/\r\n/g, "\n")).digest("hex");
+  assert.ok(readme.includes(sha), `jsQR.js sha256 ${sha} is the one in README`);
   const html = fs.readFileSync("index.html", "utf8");
   assert.doesNotMatch(html, /vendor\/jsqr/, "loaded only when the camera is opened");
   const scanner = html.indexOf("modules/rubberflow-scanner.js");

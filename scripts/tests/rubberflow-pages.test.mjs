@@ -1984,6 +1984,24 @@ test("without BarcodeDetector (iPhone Safari, Windows Edge) the frame is read by
   assert.equal(toggle.cameraBox.hidden, true);
 });
 
+test("asks for a sharp picture, and a video that will not play shows the warning and lets the next press try again", async () => {
+  const env = load();
+  env.store.setUser("U01");
+  const asked = [];
+  env.context.BarcodeDetector = class { static async getSupportedFormats() { return ["qr_code"]; } async detect() { return []; } };
+  env.context.navigator = { mediaDevices: { getUserMedia: async (constraints) => { const stream = fakeStream(); asked.push([constraints, stream]); return stream; } } };
+  const scan = scanDialog(env);
+  scan.video.play = async () => { throw new Error("NotAllowedError"); };
+  await scan.click();
+  assert.equal(asked[0][0].video.width.ideal, 1920);
+  assert.equal(asked[0][0].video.height.ideal, 1080);
+  assert.equal(asked[0][1].track.stopped, true);
+  assert.match(scan.cameraBox.innerHTML, /เปิดกล้องไม่ได้/);
+  assert.equal(scan.camera.textContent, "เปิดกล้อง");
+  await scan.click();
+  assert.equal(asked.length, 2, "the second press opens the camera again");
+});
+
 test("pressing เปิดกล้อง twice while the permission prompt is open asks for one camera only", async () => {
   const env = load();
   env.store.setUser("U01");

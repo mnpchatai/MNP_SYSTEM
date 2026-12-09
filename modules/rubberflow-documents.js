@@ -135,7 +135,8 @@
           const media = root.navigator?.mediaDevices;
           if (typeof media?.getUserMedia !== "function") throw new Error("no camera");
           // ขอกล้องก่อน (ยังอยู่ในจังหวะที่ผู้ใช้กด) แล้วเตรียมตัวอ่านคู่กัน: BarcodeDetector ของเบราว์เซอร์ หรือ jsQR + Code 39 (rubberflow-scanner.js)
-          const asking = media.getUserMedia({ video: { facingMode: "environment" } });
+          // ขอภาพละเอียด (มือถือหลายรุ่นให้ 640×480 ถ้าไม่ขอ · แท่งแคบของ Code 39 ต้องกว้างพอ) · ideal = กล้องที่ทำไม่ได้ก็ยังเปิดได้
+          const asking = media.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } } });
           asking.catch(() => {}); // ปฏิเสธสิทธิ์ระหว่างเตรียมตัวอ่าน: จัดการที่ await ด้านล่าง
           let detector;
           try {
@@ -167,6 +168,8 @@
           button.textContent = "ปิดกล้อง";
         } catch {
           stream?.getTracks().forEach((track) => track.stop());
+          stop = null; // เช่น video.play() ไม่สำเร็จหลังได้สตรีม: กดครั้งถัดไปต้องเปิดกล้องใหม่ ไม่ใช่ปิด
+          button.textContent = "เปิดกล้อง";
           cameraBox.innerHTML = ui.callout("warn", "เปิดกล้องไม่ได้ (ไม่ได้รับอนุญาตหรือไม่มีกล้อง)");
         } finally {
           starting = false;
