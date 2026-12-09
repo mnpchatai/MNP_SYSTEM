@@ -1,8 +1,11 @@
 -- แผนผลิต (Gantt) งานค้าง A–E (20270220010000_gantt_leftovers.sql)
 --   A วันพักยางต่อชิ้น: หัวหน้า QA · หัวหน้า RB · แผนก PP · ผู้จัดการโรงงาน · ผู้ช่วยผู้จัดการโรงงาน · admin แก้ได้ (เหตุผล + ประวัติ · ไม่ได้ตั้ง = 4)
 --   B วันคงที่ / วันสำรอง: แผนก PP · ผู้จัดการโรงงาน · admin แก้ได้ (เหตุผล + ประวัติ)
---   C app_gantt_actuals: ล็อตยางเส้นยาวที่ SR รับ (ผลวัด · คำตัดสินของหัวหน้า QA) + ล็อตแรกของ RubberFlow ต่องาน RB
+--   C app_gantt_actuals: ผลรวมต่องาน RB ของล็อตยางเส้นยาว (รับแรก / ล่าสุด · ค้างรับ · เวลาปล่อยหลังพักยาง / QA รับ · ติดล็อตกัก / คืนทิ้งหมด) + ล็อตแรกของ RubberFlow ต่องาน RB
+--     ไม่มีข้อมูลรายล็อต ผลวัด สถานะ คำตัดสิน หรือจำนวน
+--   A วันพักยางแก้ได้เฉพาะชิ้นชนิด RB
 --   E app_gantt_forecast_inputs: ข้อมูลเข้าเครื่องคำนวณของฝ่ายขาย ไม่มีชื่อคอมปาวด์ kg สูตร ราคา ชื่อพนักงาน ล็อต · rbMinutes คำนวณที่ฐานข้อมูล
+--     เฉพาะใบที่ปล่อย / กำลังผลิต และใบที่ปิดภายใน 60 วัน
 --   ตรวจทั้งฝั่งอนุญาตและปฏิเสธ: โครงสร้าง / สิทธิ์ตาราง / lab-only / โหมดทดสอบ / anon · ทุกบทบาทในรายชื่อของเจ้าของ · รูปของคำขอ · ประวัติ
 -- ข้อควรระวัง: ถ้าอ่านตารางตรงในนาม authenticated นอก throws_ok จะเกิด 42501 และทำให้ทั้งไฟล์ล้ม ("No plan found") อ่านตารางด้วย reset role เท่านั้น
 begin;
@@ -163,11 +166,13 @@ insert into public.rf_recipes (is_test, recipe_code, revision, product_code, uom
    '[{"materialCode":"GM-1","phr":100,"stage":1}]'::jsonb, 'approved');
 insert into public.rf_station_standards (is_test, product_code, effective_from, steps) values
   (true, 'LP-1', (now() at time zone 'Asia/Bangkok')::date - 30, gl_t.steps(array[10, 5, 5, 0, 10, 5, 5]));
--- ใบ: GL-PI-1 ปล่อยผลิต · GL-PI-2 ปิดแล้ว · GL-PI-3 ร่าง (ไม่อยู่ในข้อมูลคาดการณ์) · GL-REAL-PI = ข้อมูลจริง
+-- ใบ: GL-PI-1 ปล่อยผลิต · GL-PI-2 ปิดเมื่อ 10 วันก่อน · GL-PI-3 ร่าง · GL-PI-4 ปิดเมื่อ 61 วันก่อน (สองใบหลังไม่อยู่ในข้อมูลคาดการณ์) · GL-REAL-PI = ข้อมูลจริง
+--   เวลาปิดนับจาก now() ของธุรกรรมนี้ (ไม่ใช้วันที่ตายตัว: ช่วง 60 วันเทียบกับวันที่รันเทสต์)
 insert into public.bom_orders (is_test, pi_no, customer, country, order_type, ordered_at, wh_due, status, completed_at) values
   (true, 'GL-PI-1', 'ลูกค้าสาธิต', 'TH', 'SA', 1762300000000, 1762500000000, 'released', null),
-  (true, 'GL-PI-2', 'ลูกค้าสาธิต', 'TH', 'SA', 1762300000000, 1762600000000, 'completed', timestamptz '2026-12-07 02:00:00+00'),
-  (true, 'GL-PI-3', 'ลูกค้าสาธิต', 'TH', 'SA', 1762300000000, 1762700000000, 'draft', null);
+  (true, 'GL-PI-2', 'ลูกค้าสาธิต', 'TH', 'SA', 1762300000000, 1762600000000, 'completed', now() - interval '10 days'),
+  (true, 'GL-PI-3', 'ลูกค้าสาธิต', 'TH', 'SA', 1762300000000, 1762700000000, 'draft', null),
+  (true, 'GL-PI-4', 'ลูกค้าสาธิต', 'TH', 'SA', 1762300000000, 1762400000000, 'completed', now() - interval '61 days');
 insert into public.bom_orders (pi_no, customer, country, order_type, ordered_at, wh_due, status) values
   ('GL-REAL-PI', 'ลูกค้าจริง', 'TH', 'SA', 1762300000000, 1762500000000, 'released');
 insert into public.bom_jobs (is_test, job_no, order_pk, dept, item_code, name, kind, uom, qty_planned, qty_required, status, done_at, external_ref, reports)
@@ -179,7 +184,10 @@ from (values
   ('GL-RJ3', 'GL-PI-1', 'RB', 'GL-RB3', 'RB', 'rod', 5, 'queued', null, null, '[]'::jsonb),
   ('GL-GJ1', 'GL-PI-1', 'GR', 'GL-FG1', 'FG', 'pcs', 10, 'queued', null, null, '[]'::jsonb),
   ('GL-KJ2', 'GL-PI-2', 'PK', 'GL-FG1', 'FG', 'pcs', 4, 'done', timestamptz '2026-12-06 09:00:00+00', null, '[]'::jsonb),
-  ('GL-DJ3', 'GL-PI-3', 'GR', 'GL-FG1', 'FG', 'pcs', 3, 'queued', null, null, '[]'::jsonb)
+  ('GL-DJ3', 'GL-PI-3', 'GR', 'GL-FG1', 'FG', 'pcs', 3, 'queued', null, null, '[]'::jsonb),
+  ('GL-RJ4', 'GL-PI-3', 'RB', 'GL-RB3', 'RB', 'rod', 5, 'queued', null, null, '[]'::jsonb),
+  ('GL-RJ5', 'GL-PI-3', 'RB', 'GL-RB3', 'RB', 'rod', 5, 'queued', null, null, '[]'::jsonb),
+  ('GL-GJ4', 'GL-PI-4', 'GR', 'GL-FG1', 'FG', 'pcs', 2, 'done', now() - interval '62 days', null, '[]'::jsonb)
 ) v(job_no, pi_no, dept, item, kind, uom, qty, status, done_at, ref, reports)
 join public.bom_orders o on o.is_test and o.pi_no = v.pi_no;
 insert into public.bom_jobs (job_no, order_pk, dept, item_code, name, kind, uom, qty_planned, qty_required)
@@ -193,18 +201,33 @@ insert into public.rf_lots (is_test, lot_no, stage, order_no, uom, good_qty, cre
   (true, 'MX-GL-1', 'mixing', 'WO-GL-1', 'kg', 20, timestamptz '2026-12-01 01:00:00+00', null, null),
   (true, 'EX-GL-1', 'extrusion', 'WO-GL-1', 'rod', 10, timestamptz '2026-12-02 01:00:00+00', null, null),
   (true, 'MX-GL-9', 'mixing', 'WO-GL-X', 'kg', 20, timestamptz '2026-11-29 01:00:00+00', null, null);
--- ล็อตยางเส้นยาว: ผ่าน (stored) · ไม่ผ่านแล้วหัวหน้า QA รับ (accept) · ยังไม่รับ (pending · ไม่ส่ง) · ล็อตนอกใบสั่ง (ไม่ส่ง)
+-- ล็อตยางเส้นยาว (app_gantt_actuals ส่งแค่ผลรวมต่องาน · วันพักยางตามส่วนที่ 6: GL-RB1 = 3 · GL-RB2 = 0 · GL-RB3 = ค่าตั้งต้น 4):
+--   GL-RJ1: ผ่าน (รับ 12-03 02:00 → ปล่อย 12-06 02:00) · ไม่ผ่านแล้วหัวหน้า QA รับ (ตัดสิน 12-06 05:00 = ปล่อยช้าสุด) · ยังไม่รับ (srPending)
+--   GL-RJ2: ผ่านสองล็อต พัก 0 วัน (ปล่อยเมื่อรับ) · GL-RJ3: ผ่าน (พัก 4 วัน) + คืน RB (ไม่นับในการปล่อย แต่นับเวลารับ) + RB ยกเลิกก่อนรับ (ไม่นับเลย ไม่ทำให้ค้างรับ)
+--   GL-RJ4 (ใบร่าง): ผ่าน + กักไว้ยังไม่ตัดสิน (qaBlocked) · GL-RJ5 (ใบร่าง): คืน + ทิ้งทุกล็อต (qaBlocked) · ล็อตนอกใบสั่ง (ไม่นับ)
 insert into public.bom_rod_lots (is_test, lot_no, item_code, order_pk, job_no, wo_no, recipe_code, uom, qty_sent, status, qty_received, qc, received_at,
                                  decision, decision_note, decided_at)
-select true, v.lot_no, 'GL-RB1', o.id, 'GL-RJ1', 'WO-GL-1', 'LRC-1', 'rod', 10, v.status, v.qty_received, v.qc, v.received_at, v.decision, v.note, v.decided_at
+select true, v.lot_no, v.item, o.id, v.job_no, v.wo_no, 'LRC-1', 'rod', 10, v.status, v.qty_received, v.qc, v.received_at, v.decision, v.note, v.decided_at
 from (values
-  ('ROD-GL-1', 'stored', 10::numeric, '{"values":{"thickness":2.1},"result":"pass","note":"วัดลับ"}'::jsonb, timestamptz '2026-12-03 02:00:00+00',
-   null::text, null::text, null::timestamptz),
-  ('ROD-GL-2', 'stored', 10, '{"values":{"thickness":2.6},"result":"fail","note":"หนาเกิน"}'::jsonb, timestamptz '2026-12-03 03:00:00+00',
-   'accept', 'ใช้ได้ตามดุลยพินิจ', timestamptz '2026-12-04 03:00:00+00'),
-  ('ROD-GL-3', 'pending', null, null, null, null, null, null)
-) v(lot_no, status, qty_received, qc, received_at, decision, note, decided_at)
-cross join (select id from public.bom_orders where is_test and pi_no = 'GL-PI-1') o;
+  ('ROD-GL-1', 'GL-PI-1', 'GL-RJ1', 'GL-RB1', 'WO-GL-1', 'stored', 10::numeric, '{"values":{"thickness":2.1},"result":"pass","note":"วัดลับ"}'::jsonb,
+   timestamptz '2026-12-03 02:00:00+00', null::text, null::text, null::timestamptz),
+  ('ROD-GL-2', 'GL-PI-1', 'GL-RJ1', 'GL-RB1', 'WO-GL-1', 'stored', 10, '{"values":{"thickness":2.6},"result":"fail","note":"หนาเกิน"}'::jsonb,
+   timestamptz '2026-12-03 03:00:00+00', 'accept', 'ใช้ได้ตามดุลยพินิจ', timestamptz '2026-12-06 05:00:00+00'),
+  ('ROD-GL-3', 'GL-PI-1', 'GL-RJ1', 'GL-RB1', 'WO-GL-1', 'pending', null, null, null, null, null, null),
+  ('ROD-GL-4', 'GL-PI-1', 'GL-RJ2', 'GL-RB2', 'WO-GL-X', 'stored', 8, '{"result":"pass"}'::jsonb, timestamptz '2026-12-05 01:00:00+00', null, null, null),
+  ('ROD-GL-5', 'GL-PI-1', 'GL-RJ2', 'GL-RB2', 'WO-GL-X', 'stored', 8, '{"result":"pass"}'::jsonb, timestamptz '2026-12-05 02:00:00+00', null, null, null),
+  ('ROD-GL-6', 'GL-PI-1', 'GL-RJ3', 'GL-RB3', 'WO-GL-3', 'stored', 5, '{"result":"pass"}'::jsonb, timestamptz '2026-12-05 01:00:00+00', null, null, null),
+  ('ROD-GL-7', 'GL-PI-1', 'GL-RJ3', 'GL-RB3', 'WO-GL-3', 'returned', 5, '{"result":"fail"}'::jsonb, timestamptz '2026-12-06 01:00:00+00',
+   'return', 'คืนแก้', timestamptz '2026-12-06 05:00:00+00'),
+  ('ROD-GL-8', 'GL-PI-1', 'GL-RJ3', 'GL-RB3', 'WO-GL-3', 'cancelled', null, null, null, null, null, null),
+  ('ROD-GL-9', 'GL-PI-3', 'GL-RJ4', 'GL-RB3', 'WO-GL-4', 'stored', 5, '{"result":"pass"}'::jsonb, timestamptz '2026-12-02 01:00:00+00', null, null, null),
+  ('ROD-GL-10', 'GL-PI-3', 'GL-RJ4', 'GL-RB3', 'WO-GL-4', 'held', 5, '{"result":"fail"}'::jsonb, timestamptz '2026-12-02 03:00:00+00', null, null, null),
+  ('ROD-GL-11', 'GL-PI-3', 'GL-RJ5', 'GL-RB3', 'WO-GL-5', 'returned', 5, '{"result":"fail"}'::jsonb, timestamptz '2026-12-02 01:00:00+00',
+   'return', 'คืนแก้', timestamptz '2026-12-02 05:00:00+00'),
+  ('ROD-GL-12', 'GL-PI-3', 'GL-RJ5', 'GL-RB3', 'WO-GL-5', 'scrapped', 5, '{"result":"fail"}'::jsonb, timestamptz '2026-12-02 02:00:00+00',
+   'scrap', 'ทิ้ง', timestamptz '2026-12-02 06:00:00+00')
+) v(lot_no, pi_no, job_no, item, wo_no, status, qty_received, qc, received_at, decision, note, decided_at)
+join public.bom_orders o on o.is_test and o.pi_no = v.pi_no;
 insert into public.bom_rod_lots (is_test, lot_no, item_code, uom, qty_sent, status, qty_received, received_at, source, source_note)
 values (true, 'ROD-GL-OPEN', 'GL-RB1', 'rod', 5, 'stored', 5, timestamptz '2026-12-02 02:00:00+00', 'opening', 'ยกยอดสาธิต');
 -- GR: ตั้งค่า (เป้า 20 ชิ้น/ชม. · people ไม่ส่ง) · ขั้นตอนของงาน · ผลรายวัน 2 แถววันเดียวกัน + 1 แถวยกเลิก · การส่งงานให้ PK
@@ -224,6 +247,13 @@ from (values
 cross join (select id from public.bom_jobs where is_test and job_no = 'GL-GJ1') j;
 insert into public.bom_gr_handovers (is_test, job_id, order_pk, item_code, qty, from_dept, to_dept, note, sent_at)
 select true, j.id, j.order_pk, 'GL-FG1', 4, 'GR', 'PK', 'ส่งลับ', timestamptz '2026-12-06 02:00:00+00' from public.bom_jobs j where j.is_test and j.job_no = 'GL-GJ1';
+-- งาน GR ของใบที่ปิดเมื่อ 61 วันก่อน (GL-PI-4): ผลรายวันและการส่งงานไม่อยู่ในข้อมูลคาดการณ์
+insert into public.bom_gr_records (id, is_test, job_id, step_code, work_date, worker_id, hours, people, good, reject, note, status, created_at)
+select gen_random_uuid(), true, j.id, 'G1', (now() at time zone 'Asia/Bangkok')::date - 63, current_setting('test.p_sbx_gr_staff')::uuid, 2, 1, 2, 0, '', 'active',
+       now() - interval '63 days'
+from public.bom_jobs j where j.is_test and j.job_no = 'GL-GJ4';
+insert into public.bom_gr_handovers (is_test, job_id, order_pk, item_code, qty, from_dept, to_dept, note, sent_at)
+select true, j.id, j.order_pk, 'GL-FG1', 2, 'GR', 'PK', '', now() - interval '62 days' from public.bom_jobs j where j.is_test and j.job_no = 'GL-GJ4';
 
 set local role authenticated;
 
@@ -376,12 +406,12 @@ select throws_ok($$ select public.app_gantt_rest_days_save('GL-RB1', 31, 'นา
 select throws_ok($$ select public.app_gantt_rest_days_save('GL-RB1', -1, 'ติดลบ') $$, 'GANTT_INVALID', 'negative days are refused');
 select throws_ok($$ select public.app_gantt_rest_days_save('NO-SUCH-ITEM', 2, 'ไม่มีชิ้นนี้') $$, 'GANTT_INVALID', 'an unknown item is refused');
 select throws_ok($$ select public.app_gantt_rest_days_save('GL-REAL', 2, 'ชิ้นของข้อมูลจริง') $$, 'GANTT_INVALID', 'an item of the real data is unknown in test mode');
-select throws_ok($$ select public.app_gantt_rest_days_save('   ', 2, 'ไม่มีรหัส') $$, 'GANTT_INVALID', 'an empty item code is refused');
+select throws_ok($$ select public.app_gantt_rest_days_save('GL-FG1', 2, 'ชิ้นที่ไม่ใช่เส้นยาง') $$, 'GANTT_INVALID', 'an item that is not a rubber rod (kind RB) has no rest days');select throws_ok($$ select public.app_gantt_rest_days_save('   ', 2, 'ไม่มีรหัส') $$, 'GANTT_INVALID', 'an empty item code is refused');
 select throws_ok($$ select public.app_gantt_rest_days_save(null, 2, 'ไม่มีรหัส') $$, 'GANTT_INVALID', 'a missing item code is refused');
 select throws_ok($$ select public.app_gantt_rest_days_save('GL-RB1', 3, 'ab') $$, 'GANTT_REASON_REQUIRED', 'a reason shorter than 3 characters is refused');
 select throws_ok($$ select public.app_gantt_rest_days_save('GL-RB1', 3, null) $$, 'GANTT_REASON_REQUIRED', 'no reason is refused');
 select throws_ok($$ select public.app_gantt_rest_days_save('GL-RB1', 2, 'ค่าเดิม') $$, 'GANTT_NO_CHANGE', 'the same value is not saved again');
-select throws_ok($$ select public.app_gantt_rest_days_save('GL-FG1', null, 'ลบค่าที่ไม่มี') $$, 'GANTT_NO_CHANGE', 'removing a value that was never set changes nothing');
+select throws_ok($$ select public.app_gantt_rest_days_save('GL-RB2', null, 'ลบค่าที่ไม่มี') $$, 'GANTT_NO_CHANGE', 'removing a value that was never set changes nothing');
 select is(jsonb_array_length(gl_t.hist()), 4, 'the refused requests left no history (3 settings + 1 rest-day row)');
 
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_mgr')::uuid);
@@ -435,27 +465,56 @@ select is(public.app_gantt_settings(),
   'SA staff read the values the forecast needs, without the history (no names, no reasons)');
 
 -- 8. C เวลาจริง ---------------------------------------------------------------------------------------------------------------------
+-- ผลรวมต่องาน (คำนวณที่ฐานข้อมูล): ไม่มีรายล็อต ผลวัด สถานะ คำตัดสิน เลขล็อต หรือจำนวน
 select set_config('test.actuals',
   '{"rbLotStarts":{"GL-RJ1":"2026-12-01T01:00:00.000Z"},
-    "rodLots":[{"jobId":"GL-RJ1","orderId":"GL-PI-1","itemCode":"GL-RB1","receivedAt":"2026-12-03T02:00:00.000Z","qcResult":"pass","status":"stored","decision":null,"decidedAt":null},
-               {"jobId":"GL-RJ1","orderId":"GL-PI-1","itemCode":"GL-RB1","receivedAt":"2026-12-03T03:00:00.000Z","qcResult":"fail","status":"stored","decision":"accept","decidedAt":"2026-12-04T03:00:00.000Z"}]}',
+    "rod":{
+      "GL-RJ1":{"srFirstAt":"2026-12-03T02:00:00.000Z","srLastAt":"2026-12-03T03:00:00.000Z","srPending":true,"qaReleaseAt":"2026-12-06T05:00:00.000Z","qaBlocked":false},
+      "GL-RJ2":{"srFirstAt":"2026-12-05T01:00:00.000Z","srLastAt":"2026-12-05T02:00:00.000Z","srPending":false,"qaReleaseAt":"2026-12-05T02:00:00.000Z","qaBlocked":false},
+      "GL-RJ3":{"srFirstAt":"2026-12-05T01:00:00.000Z","srLastAt":"2026-12-06T01:00:00.000Z","srPending":false,"qaReleaseAt":"2026-12-09T01:00:00.000Z","qaBlocked":false},
+      "GL-RJ4":{"srFirstAt":"2026-12-02T01:00:00.000Z","srLastAt":"2026-12-02T03:00:00.000Z","srPending":false,"qaReleaseAt":null,"qaBlocked":true},
+      "GL-RJ5":{"srFirstAt":"2026-12-02T01:00:00.000Z","srLastAt":"2026-12-02T02:00:00.000Z","srPending":false,"qaReleaseAt":null,"qaBlocked":true}}}',
   true);
 select is(public.app_gantt_actuals(), current_setting('test.actuals')::jsonb,
-  'SA staff read the actuals: the first non-cancelled RubberFlow lot of a live WO per RB job · received rod lots with the SR result and the QA decision only');
+  'SA staff read the actuals: the first non-cancelled RubberFlow lot of a live WO per RB job · per-job rod aggregates only');
+select is(public.app_gantt_actuals() -> 'rod' -> 'GL-RJ1',
+  '{"srFirstAt":"2026-12-03T02:00:00.000Z","srLastAt":"2026-12-03T03:00:00.000Z","srPending":true,"qaReleaseAt":"2026-12-06T05:00:00.000Z","qaBlocked":false}'::jsonb,
+  'a lot not yet received = srPending · the QA accept time of a held lot (12-06 05:00) is later than the passed lot after its 3 rest days (12-06 02:00)');
+select is(public.app_gantt_actuals() -> 'rod' -> 'GL-RJ2' ->> 'qaReleaseAt', '2026-12-05T02:00:00.000Z',
+  'the item rest days apply (0 days = released when received)');
+select is(public.app_gantt_actuals() -> 'rod' -> 'GL-RJ3',
+  '{"srFirstAt":"2026-12-05T01:00:00.000Z","srLastAt":"2026-12-06T01:00:00.000Z","srPending":false,"qaReleaseAt":"2026-12-09T01:00:00.000Z","qaBlocked":false}'::jsonb,
+  'no rest days set = 4 days · a returned lot counts as received but not for the release · a lot RB cancelled before receipt is not pending');
+select is(public.app_gantt_actuals() -> 'rod' -> 'GL-RJ4' -> 'qaBlocked', 'true'::jsonb, 'a held lot without a QA decision blocks the release');
+select is(public.app_gantt_actuals() -> 'rod' -> 'GL-RJ4' -> 'qaReleaseAt', 'null'::jsonb, 'and leaves no release time');
+select is(public.app_gantt_actuals() -> 'rod' -> 'GL-RJ5' -> 'qaBlocked', 'true'::jsonb, 'every received lot returned or scrapped = blocked');
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_mgr')::uuid);
 select is(public.app_gantt_actuals(), current_setting('test.actuals')::jsonb, 'a BOM reader gets the same actuals');
+select is((select string_agg(k, ',' order by k) from jsonb_object_keys(public.app_gantt_actuals()) k), 'rbLotStarts,rod', 'the actuals have only the two parts');
+select is((select coalesce(string_agg(k, ',' order by k), '') from gl_t.keys(public.app_gantt_actuals()) k
+           where k not in ('rbLotStarts', 'rod', 'srFirstAt', 'srLastAt', 'srPending', 'qaReleaseAt', 'qaBlocked') and k not like 'GL-RJ_'), '',
+  'every key of the actuals is a part name, an RB job id or one of the five aggregate fields');
+select ok(not exists (select 1 from gl_t.keys(public.app_gantt_actuals()) k
+                      where k in ('qcResult', 'qc', 'result', 'status', 'decision', 'decidedAt', 'receivedAt', 'lot', 'lots', 'lotNo', 'rodLots',
+                                  'count', 'qty', 'qtyReceived', 'orderId', 'itemCode', 'note', 'values')),
+  'no qc result, status, decision, lot or count key');
 select ok(position('ROD-GL' in public.app_gantt_actuals()::text) = 0 and position('วัดลับ' in public.app_gantt_actuals()::text) = 0
-          and position('ใช้ได้ตามดุลยพินิจ' in public.app_gantt_actuals()::text) = 0 and position('thickness' in public.app_gantt_actuals()::text) = 0,
-  'no lot number, measured value, note or decision note');
+          and position('ใช้ได้ตามดุลยพินิจ' in public.app_gantt_actuals()::text) = 0 and position('thickness' in public.app_gantt_actuals()::text) = 0
+          and position('"pass"' in public.app_gantt_actuals()::text) = 0 and position('"fail"' in public.app_gantt_actuals()::text) = 0
+          and position('accept' in public.app_gantt_actuals()::text) = 0 and position('held' in public.app_gantt_actuals()::text) = 0
+          and position('stored' in public.app_gantt_actuals()::text) = 0,
+  'no lot number, measured value, qc result, status, decision, note or decision note anywhere in the text');
 
 -- 9. E ข้อมูลเข้าเครื่องคำนวณของฝ่ายขาย ---------------------------------------------------------------------------------------------
 select public.app_sandbox_enter(current_setting('test.p_sbx_sa_staff')::uuid);
 select is(jsonb_path_query_array(public.app_gantt_forecast_inputs(), '$.orders[*].id'), '["GL-PI-1","GL-PI-2"]'::jsonb,
-  'released, in-progress and completed orders of test mode (no draft, no real data) by warehouse due');
+  'released and in-progress orders plus orders completed within 60 days, of test mode (no draft, no older completed order, no real data) by warehouse due');
 select is((select o from jsonb_array_elements(public.app_gantt_forecast_inputs() -> 'orders') o where o ->> 'id' = 'GL-PI-2'),
   jsonb_build_object('id', 'GL-PI-2', 'status', 'completed', 'whDue', 1762600000000, 'orderedAt', 1762300000000,
-                     'completedAt', gl_t.ms(timestamptz '2026-12-07 02:00:00+00'), 'customer', 'ลูกค้าสาธิต'),
+                     'completedAt', gl_t.ms(now() - interval '10 days'), 'customer', 'ลูกค้าสาธิต'),
   'an order carries only id, status, warehouse due, order date, completion time and customer');
+select ok(position('GL-PI-4' in public.app_gantt_forecast_inputs()::text) = 0 and position('GL-GJ4' in public.app_gantt_forecast_inputs()::text) = 0,
+  'an order completed 61 days ago is left out together with its job, daily records and hand-overs');
 select is(jsonb_path_query_array(public.app_gantt_forecast_inputs(), '$.jobs[*].id'), '["GL-GJ1","GL-RJ1","GL-RJ2","GL-RJ3","GL-KJ2"]'::jsonb,
   'the jobs of those orders (not of the draft)');
 select is(gl_t.job('GL-RJ1'),

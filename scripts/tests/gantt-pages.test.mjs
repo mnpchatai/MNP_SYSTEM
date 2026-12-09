@@ -1904,10 +1904,15 @@ test("gantt data: settings, actuals and forecast inputs are checked field by fie
   assert.deepEqual(set.history[0].newValue, { fixedDays: { SR: 0.5 }, fallbackDays: {} });
   assert.equal(G.settingsChangeText(set.history[0]), "SR 1 → 0.5 วัน");
   assert.equal(D.normalizeSettings({ history: [{ kind: "rest_days", itemCode: "A", oldValue: null, newValue: 6, reason: "r" }] }).history[0].newValue, 6);
-  const actuals = D.normalizeActuals({ rbLotStarts: { J1: "2026-12-01T01:00:00Z", J2: "bad" }, rodLots: [{ jobId: "J1", orderId: "O", itemCode: "RB", receivedAt: "2026-12-02T01:00:00Z", qcResult: "pass", status: "stored", decision: null, decidedAt: null, qtyReceived: 9 }, { jobId: "J1", receivedAt: null }] });
+  const actuals = D.normalizeActuals({
+    rbLotStarts: { J1: "2026-12-01T01:00:00Z", J2: "bad" },
+    rod: { J1: { srFirstAt: "2026-12-02T01:00:00Z", srLastAt: "2026-12-02T02:00:00Z", srPending: true, qaReleaseAt: null, qaBlocked: "yes", qcResult: "pass", status: "stored", lots: 3 }, J2: "x", "": {} },
+    rodLots: [{ jobId: "J1", receivedAt: "2026-12-02T01:00:00Z", qcResult: "pass" }],
+  });
   assert.deepEqual(actuals.rbLotStarts, { J1: Date.parse("2026-12-01T01:00:00Z") });
-  assert.equal(actuals.rodLots.length, 1, "never received = dropped");
-  assert.equal(Object.hasOwn(actuals.rodLots[0], "qtyReceived"), false);
+  assert.deepEqual(actuals.rod, { J1: { srFirstAt: Date.parse("2026-12-02T01:00:00Z"), srLastAt: Date.parse("2026-12-02T02:00:00Z"), srPending: true, qaReleaseAt: null, qaBlocked: false } },
+    "only the five aggregate fields per job · only true counts");
+  assert.deepEqual(Object.keys(actuals), ["rbLotStarts", "rod"], "per-lot rows are never kept");
   const forecast = D.normalizeForecastInputs({
     orders: [{ id: "O1", status: "released", whDue: 1797724800000, orderedAt: 1797000000000, completedAt: null, customer: "ลูกค้า", price: 9 }],
     jobs: [{ id: "J1", orderId: "O1", dept: "RB", itemCode: "RB-Q", qtyPlanned: "100", qtyDone: 0, qtyReject: 0, status: "queued", linked: true, reports: [{ at: Date.parse("2026-12-01T01:00:00Z"), kind: null, by: "ชื่อคน" }], rbMinutes: 480, compound: "SECRET", kg: 5 }],
@@ -1957,9 +1962,10 @@ test("gantt data: saving settings and rest days sends the contract arguments, ne
 test("popup: QA shows the order's rest days and where the actual times came from; RB names the RubberFlow lot; rest-day buttons only for rights.restDays", () => {
   const order = { id: "PI-R", customer: "ลูกค้า อาร์", whDue: NOW + 20 * DAY, orderedAt: NOW - 9 * DAY, status: "in_progress" };
   const rb = { id: "J-RB", orderId: "PI-R", dept: "RB", itemCode: "RB-Q", name: "", kind: "RB", uom: "rod", qtyPlanned: 100, qtyDone: 100, qtyReject: 0, status: "done", doneAt: NOW - 6 * DAY, createdAt: NOW - 9 * DAY, reports: [{ at: NOW - 7 * DAY, good: 100 }], rbMinutes: 480 };
-  const rodLots = [{ jobId: "J-RB", orderId: "PI-R", itemCode: "RB-Q", receivedAt: NOW - 6 * DAY, qcResult: "pass", status: "stored", decision: null, decidedAt: null }];
+  // ผลรวมของ app_gantt_actuals: รับเมื่อ 6 วันก่อน · พัก 3 วัน → ปล่อยเมื่อ 3 วันก่อน
+  const rod = { "J-RB": { srFirstAt: NOW - 6 * DAY, srLastAt: NOW - 6 * DAY, srPending: false, qaReleaseAt: NOW - 3 * DAY, qaBlocked: false } };
   const settings = settingsData();
-  const result = P.buildSchedule({ ...G.engineInput({ data: { orders: [order], jobs: [rb] }, rules, now: NOW, holidays: new Set(), settings, actuals: { rbLotStarts: { "J-RB": NOW - 8 * DAY }, rodLots } }) });
+  const result = P.buildSchedule({ ...G.engineInput({ data: { orders: [order], jobs: [rb] }, rules, now: NOW, holidays: new Set(), settings, actuals: { rbLotStarts: { "J-RB": NOW - 8 * DAY }, rod } }) });
   const m = G.buildModel({ result, items: [], labels: LABELS, filters: filters("gv=order&st=late,risk,progress,todo,done") });
   const rows = m.groups.flatMap((group) => group.rows);
   const lines = (dept) => Object.fromEntries(G.popupModel(rows.find((row) => row.dept === dept), m, LABELS, rules.UOMS, result.settings.fallbackDays).lines);
@@ -2003,7 +2009,7 @@ test("order forecast (SA without BOM read): built from app_gantt_forecast_inputs
     grPlans: [], grRecords: [], grHandovers: [],
   });
   const settings = settingsData({ restDays: { "RB-Q": 2 } });
-  const actuals = { rbLotStarts: {}, rodLots: [] };
+  const actuals = { rbLotStarts: {}, rod: {} };
   const sales = { id: "u-sa", role: "sa", dept: "SA", roleCode: "staff", name: "ฝ่ายขาย" };
   const expected = P.buildSchedule(G.engineInput({ data: forecast, rules, now: NOW, holidays: new Set(), settings, actuals }));
   assert.equal(expected.stages.find((stage) => stage.id === "S-RB").hours, 8, "480 minutes");

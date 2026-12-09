@@ -5,8 +5,9 @@
 --      แก้ในหน้าชิ้นงาน · ต้องมีเหตุผล · มีประวัติ · ไม่ได้ตั้ง = 4 วันปฏิทิน (defaultRestDays)
 --   B) วันคงที่ของ ST / SR / QA / WH (ค่าตั้งต้น 1 วันทำงาน) และวันสำรองของ RB (4) GR / PT / BG / PK (2): ฝ่ายวางแผน (แผนก PP) · ผู้จัดการโรงงาน · admin
 --      ต้องมีเหตุผล · มีประวัติ · หน้าเว็บคำนวณแผนใหม่ทันที (แผนคำนวณในเบราว์เซอร์เสมอ)
---   C) เวลาจริง: ล็อตยางเส้นยาวที่ SR รับ / วัด (bom_rod_lots: received_at · ผล qc · คำตัดสินของหัวหน้า QA decided_at) ·
---      RB เริ่มจริง = ล็อตแรกของ RubberFlow (rf_lots.created_at) ของ WO ที่ผูกงาน (rf_orders.source_job_no = bom_jobs.job_no) · หน้าเว็บตัดสินกติกา C
+--   C) เวลาจริง: ผลรวมต่องาน RB ของล็อตยางเส้นยาวที่ SR รับ / วัด และหัวหน้า QA ตัดสิน (bom_rod_lots) คำนวณที่ฐานข้อมูล
+--      (รับล็อตแรก / ล่าสุด · ยังมีล็อตที่ไม่รับ · เวลาปล่อยหลังพักยาง · ติดล็อตที่รอตัดสิน) ไม่ส่งข้อมูลรายล็อต ·
+--      RB เริ่มจริง = ล็อตแรกของ RubberFlow (rf_lots.created_at) ของ WO ที่ผูกงาน (rf_orders.source_job_no = bom_jobs.job_no) · หน้าเว็บวางแผนตามกติกา C
 --   E) ฝ่ายขาย (private.bom_can_sell) อ่านข้อมูลที่เครื่องคำนวณแผนผลิตต้องใช้ผ่าน RPC แคบ (app_gantt_forecast_inputs) ไม่ผ่าน app_bom_master
 --      ไม่ส่งชื่อคอมปาวด์ kg น้ำหนัก สูตร บรรทัด BOM ราคา ต้นทุนต่อหน่วย รูป ชื่อผู้ทำ ล็อต / สต็อก · นาทีมาตรฐานของ RB (rbMinutes) คำนวณที่ฐานข้อมูล
 --   ยังเป็นโหมดทดสอบเท่านั้น: ไม่แตะ private.bom_real_open() (false) · private.bom_actor() · private.bom_can_read() · private.bom_reader()
@@ -368,10 +369,10 @@ revoke all on function public.app_gantt_settings_save(jsonb, jsonb, text) from p
 grant execute on function public.app_gantt_settings_save(jsonb, jsonb, text) to authenticated;
 
 -- บันทึกวันพักยางของชิ้น (A)
---   p_item_code = รหัสชิ้นใน bom_items ของโหมดผู้เรียก (ตัดช่องว่าง 1-60 ตัวอักษร) · p_rest_days = วันปฏิทิน 0-30 · null = ลบ (กลับเป็นค่าตั้งต้น 4)
+--   p_item_code = รหัสชิ้นชนิด RB (เส้นยาง) ใน bom_items ของโหมดผู้เรียก (ตัดช่องว่าง 1-60 ตัวอักษร · ชิ้นชนิดอื่น = GANTT_INVALID) · p_rest_days = วันปฏิทิน 0-30 · null = ลบ (กลับเป็นค่าตั้งต้น 4)
 --   p_reason 3-500 ตัวอักษร · ค่าเท่าเดิม (รวมลบค่าที่ไม่ได้ตั้ง) = GANTT_NO_CHANGE · หนึ่งแถวประวัติ 'rest_days' ต่อการบันทึก (ค่าเดิม → ค่าใหม่ · null = ค่าตั้งต้น)
 -- ลำดับตรวจ: ผู้ทำ (BOM_TEST_MODE_ONLY) -> สิทธิ์ (BOM_FORBIDDEN) -> รหัส / จำนวนวัน (GANTT_INVALID) -> เหตุผล (GANTT_REASON_REQUIRED)
---   -> ชิ้นไม่พบในโหมดนี้ (GANTT_INVALID) -> ไม่มีอะไรเปลี่ยน (GANTT_NO_CHANGE) -> เขียน (มีคนตั้งครั้งแรกพร้อมกัน = GANTT_STALE) · คืนรูปเดียวกับ app_gantt_settings
+--   -> ชิ้นไม่พบในโหมดนี้ / ไม่ใช่ชนิด RB (GANTT_INVALID) -> ไม่มีอะไรเปลี่ยน (GANTT_NO_CHANGE) -> เขียน (มีคนตั้งครั้งแรกพร้อมกัน = GANTT_STALE) · คืนรูปเดียวกับ app_gantt_settings
 create or replace function public.app_gantt_rest_days_save(p_item_code text, p_rest_days integer, p_reason text)
 returns jsonb
 language plpgsql
@@ -397,8 +398,8 @@ begin
   v_test := private.bom_test_mode();
   v_name := btrim(coalesce(v_actor.first_name, '') || ' ' || coalesce(v_actor.last_name, ''));
 
-  -- ชิ้นต้องมีในโหมดนี้ (ล็อกไม่ให้ถูกลบระหว่างบันทึก) แล้วล็อกค่าที่ตั้งไว้
-  perform 1 from public.bom_items i where i.code = v_item and i.is_test = v_test for key share;
+  -- ชิ้นต้องมีในโหมดนี้และเป็นเส้นยาง (kind RB · ชิ้นอื่นไม่ผ่านการพักยาง) (ล็อกไม่ให้ถูกลบระหว่างบันทึก) แล้วล็อกค่าที่ตั้งไว้
+  perform 1 from public.bom_items i where i.code = v_item and i.is_test = v_test and i.kind = 'RB' for key share;
   if not found then raise exception 'GANTT_INVALID'; end if;
   select r.rest_days into v_old from public.bom_item_rest_days r where r.item_code = v_item and r.is_test = v_test for update;
   v_exists := found;
@@ -425,11 +426,16 @@ revoke all on function public.app_gantt_rest_days_save(text, integer, text) from
 grant execute on function public.app_gantt_rest_days_save(text, integer, text) to authenticated;
 
 -- 5. RPC เวลาจริงของ SR / QA / RB (C) -------------------------------------------------------------------------------------------------
--- { rbLotStarts {"<jobId>": "<ISO UTC>"}, rodLots [{jobId, orderId, itemCode, receivedAt, qcResult, status, decision, decidedAt}] }
+-- { rbLotStarts {"<jobId>": "<ISO UTC>"}, rod {"<jobId>": {srFirstAt, srLastAt, srPending, qaReleaseAt, qaBlocked}} }
 --   rbLotStarts = เวลาสร้างล็อตแรกของ RubberFlow (ทุกสถานี · ไม่นับล็อตที่ยกเลิก) ของ WO ที่ผูกงาน (rf_orders.source_job_no = bom_jobs.job_no · ไม่นับ WO ที่ยกเลิก)
---   rodLots = ล็อตยางเส้นยาวของใบสั่ง (source order) ที่ SR รับแล้ว (received_at มีค่า) · qcResult = ผลวัดของ SR 'pass' | 'fail' | null
---     status = pending / held / stored / returned / scrapped (pending / cancelled ไม่มีเพราะยังไม่ได้รับ) · decision = คำตัดสินของหัวหน้า QA (accept / return / scrap | null)
---     ไม่ส่งเลขล็อต จำนวน ค่าที่วัด สเปก ตำแหน่ง ชื่อผู้รับ / ผู้ตัดสิน หรือหมายเหตุ · เวลาเป็น ISO UTC
+--   rod = ผลรวมต่องานของล็อตยางเส้นยาวของใบสั่ง (source order) ที่เป็นของงานนั้น (job_no และใบเดียวกัน · ไม่นับล็อตที่ RB ยกเลิก) คำนวณที่ฐานข้อมูลทั้งหมด:
+--     srFirstAt / srLastAt = เวลารับล็อตแรก / ล่าสุดของ SR (null = ยังไม่รับเลย) · srPending = ยังมีล็อตที่ SR ยังไม่รับ (pending)
+--     ล็อตที่ยังใช้ได้ = รับแล้วและไม่ถูกคืน RB / ทิ้ง · เวลาปล่อยของล็อตที่ยังใช้ได้ (กติกาเจ้าของ 2026-12-09):
+--       หัวหน้า QA ตัดสินรับ (accept) = decided_at · SR วัดผ่านและไม่ถูกกัก = received_at + วันพักยางของชิ้นของงาน (bom_item_rest_days · ไม่ตั้ง = 4 วันปฏิทิน)
+--       กักไว้และยังไม่ตัดสิน = ยังปล่อยไม่ได้
+--     qaBlocked = มีล็อตที่ยังใช้ได้ที่ยังปล่อยไม่ได้ หรือมีล็อตที่รับแล้วแต่ทุกล็อตถูกคืน / ทิ้ง
+--     qaReleaseAt = เวลาปล่อยช้าสุดของล็อตที่ยังใช้ได้ เมื่อไม่ qaBlocked และมีล็อตที่ยังใช้ได้อย่างน้อยหนึ่งล็อต (อาจเป็นอนาคตระหว่างพักยาง) · อื่น ๆ = null
+--     ไม่ส่งรายล็อต ผลวัด สถานะ คำตัดสิน เลขล็อต จำนวนล็อต / จำนวนที่รับ สเปก ตำแหน่ง ชื่อผู้รับ / ผู้ตัดสิน หรือหมายเหตุ · เวลาเป็น ISO UTC
 --   ผู้อ่าน BOM หรือฝ่ายขาย · ข้อมูลของโหมดผู้เรียก
 create or replace function public.app_gantt_actuals()
 returns jsonb
@@ -456,17 +462,37 @@ begin
         join public.bom_jobs j on j.job_no = w.source_job_no and j.is_test = v_test
         where l.is_test = v_test and l.cancelled_at is null and w.status <> 'cancelled'
         group by j.job_no) s), '{}'::jsonb),
-    'rodLots', coalesce((
-      select jsonb_agg(jsonb_build_object(
-          'jobId', l.job_no, 'orderId', o.pi_no, 'itemCode', l.item_code,
-          'receivedAt', to_char(l.received_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-          'qcResult', case when l.qc ->> 'result' in ('pass', 'fail') then l.qc ->> 'result' end,
-          'status', l.status, 'decision', l.decision,
-          'decidedAt', to_char(l.decided_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
-        order by l.received_at, l.job_no collate "C", l.id)
-      from public.bom_rod_lots l
-      join public.bom_orders o on o.id = l.order_pk and o.is_test = v_test
-      where l.is_test = v_test and l.source = 'order' and l.job_no is not null and l.received_at is not null), '[]'::jsonb));
+    'rod', coalesce((
+      select jsonb_object_agg(a.job_no, jsonb_build_object(
+          'srFirstAt', to_char(a.sr_first at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+          'srLastAt', to_char(a.sr_last at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+          'srPending', a.sr_pending,
+          'qaReleaseAt', case when not a.qa_blocked and a.live_received > 0
+                              then to_char(a.release_max at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') end,
+          'qaBlocked', a.qa_blocked))
+      from (
+        select x.job_no,
+               min(x.received_at) as sr_first,
+               max(x.received_at) as sr_last,
+               bool_or(x.status = 'pending') as sr_pending,
+               count(*) filter (where x.live) as live_received,
+               max(x.release_at) filter (where x.live) as release_max,
+               (count(*) filter (where x.live and x.release_at is null) > 0
+                or (count(*) filter (where x.received_at is not null) > 0 and count(*) filter (where x.live) = 0)) as qa_blocked
+        from (
+          select l.job_no, l.status, l.received_at,
+                 -- ล็อตที่ยังใช้ได้: รับแล้ว ไม่ถูกคืน / ทิ้ง
+                 (l.received_at is not null and l.status not in ('returned', 'scrapped')) as live,
+                 case when l.received_at is null or l.status in ('returned', 'scrapped') then null
+                      when l.decision = 'accept' then l.decided_at
+                      when l.decision is null and l.status = 'stored' and l.qc ->> 'result' = 'pass'
+                        then l.received_at + make_interval(days => coalesce(rd.rest_days, 4))
+                 end as release_at
+          from public.bom_rod_lots l
+          join public.bom_jobs j on j.job_no = l.job_no and j.order_pk = l.order_pk and j.is_test = v_test
+          left join public.bom_item_rest_days rd on rd.item_code = j.item_code and rd.is_test = v_test
+          where l.is_test = v_test and l.source = 'order' and l.status <> 'cancelled') x
+        group by x.job_no) a), '{}'::jsonb));
 end;
 $$;
 revoke all on function public.app_gantt_actuals() from public, anon;
@@ -474,8 +500,10 @@ grant execute on function public.app_gantt_actuals() to authenticated;
 
 -- 6. RPC ข้อมูลเข้าเครื่องคำนวณของฝ่ายขาย (E) ---------------------------------------------------------------------------------------
 -- เฉพาะสิ่งที่ modules/production-schedule.js ใช้คำนวณวันเสร็จ · เวลาเป็นมิลลิวินาที (แบบ app_bom_master) · ผู้อ่าน BOM หรือฝ่ายขาย · ข้อมูลของโหมดผู้เรียก
---   orders [{id (pi_no), status, whDue, orderedAt, completedAt, customer}] = ใบที่ปล่อยผลิต / กำลังผลิต / ปิดแล้ว ของทุกที่มา (ฝ่ายขายและฝ่ายวางแผน · คิวใช้ร่วมกัน)
+--   orders [{id (pi_no), status, whDue, orderedAt, completedAt, customer}] = ใบที่ปล่อยผลิต / กำลังผลิต และใบที่ปิดภายใน 60 วันที่ผ่านมา (completed_at)
+--     ของทุกที่มา (ฝ่ายขายและฝ่ายวางแผน · คิวใช้ร่วมกัน) · ใบที่ปิดนานกว่านั้นไม่ส่ง (ไม่กระทบคิว · ไม่ส่งประวัติทั้งหมดให้ฝ่ายขาย)
 --   jobs [{id, orderId, dept, itemCode, qtyPlanned, qtyDone, qtyReject, status, doneAt, dueAt, createdAt, linked, reports [{at, kind}], rbMinutes}] = งานของใบเหล่านั้น
+--     (grPlans / grRecords / grHandovers ก็เฉพาะงานของใบเหล่านั้น)
 --     linked = งานผูก WO ของ RubberFlow แล้ว (ไม่ส่ง externalRef ที่มี kg) · reports ไม่มีชื่อผู้รายงาน ยอด หรือหมายเหตุ
 --     rbMinutes (เฉพาะงาน RB) = นาทีมาตรฐานของ qtyPlanned = qtyPlanned × kg ต่อหน่วย × นาทีต่อ kg ของคอมปาวด์ (app_gantt_rb_rates) · ไม่รู้ส่วนใด = null · งานแผนกอื่น = null
 --       kg ต่อหน่วยและคอมปาวด์ตามกติกาเดียวกับ modules/cost-rules.js (rbKgPerUnit / rbCompoundOf) ของ BOM ที่อนุมัติ revision สูงสุดของชิ้น
@@ -506,7 +534,8 @@ begin
   with ord as (
     select o.id, o.pi_no, o.status, o.wh_due, o.ordered_at, o.completed_at, o.customer
     from public.bom_orders o
-    where o.is_test = v_test and o.status in ('released', 'in_progress', 'completed')
+    where o.is_test = v_test
+      and (o.status in ('released', 'in_progress') or (o.status = 'completed' and o.completed_at >= now() - interval '60 days'))
   ),
   job as (
     select j.id, j.job_no, od.pi_no, j.dept, j.item_code, j.qty_planned, j.qty_done, j.qty_reject, j.status, j.done_at, j.due_at, j.created_at,

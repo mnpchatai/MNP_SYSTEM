@@ -1413,7 +1413,8 @@ test("gantt leftovers (20270220010000): settings / rest days / actuals / forecas
     globalThis.MNP_RUBBERFLOW_SEED = require("../../modules/rubberflow-seed.js");
     globalThis.MNP_COST_RULES = require("../../modules/cost-rules.js");
     const D = require("../../modules/gantt-data.js");
-    const { client: sb } = createMockSupabase({ sandbox: true, ganttDemo: true, as: "persona-pp", now: () => NOW });
+    let clock = NOW; // เลื่อนนาฬิกาท้ายเทสต์เพื่อตรวจช่วง 60 วันของใบที่ปิดแล้ว
+    const { client: sb } = createMockSupabase({ sandbox: true, ganttDemo: true, as: "persona-pp", now: () => clock });
     const rpc = async (name, args = {}) => sb.rpc(name, args);
     const as = async (persona) => assert.equal((await rpc("app_sandbox_enter", { p_persona_id: persona })).error, null);
     const code = async (name, args) => (await rpc(name, args)).error?.message ?? null;
@@ -1425,8 +1426,15 @@ test("gantt leftovers (20270220010000): settings / rest days / actuals / forecas
     assert.deepEqual(set.history.map((row) => row.kind), ["settings", "rest_days"], "newest first");
     const actuals = D.normalizeActuals((await rpc("app_gantt_actuals")).data);
     assert.ok(actuals.rbLotStarts[rb.id] > 0, "the RubberFlow lot start of DEMO-G01");
-    const demoLots = actuals.rodLots.filter((lot) => lot.jobId === rb.id);
-    assert.deepEqual(demoLots.map((lot) => [lot.qcResult, lot.decision]), [["pass", null], ["fail", "accept"]]);
+    // ผลรวมต่องานของล็อตสาธิต: ผ่าน (รับ 0.6 วันก่อน + พัก 3 วัน = ยังพักอยู่) · กักแล้วหัวหน้า QA รับ (0.2 วันก่อน) → ปล่อยช้าสุด = ล็อตที่ยังพัก
+    const raw = (await rpc("app_gantt_actuals")).data;
+    assert.deepEqual(Object.keys(raw).sort(), ["rbLotStarts", "rod"]);
+    assert.deepEqual(raw.rod[rb.id], {
+      srFirstAt: new Date(NOW - 0.6 * 86400000).toISOString(), srLastAt: new Date(NOW - 0.5 * 86400000).toISOString(), srPending: false,
+      qaReleaseAt: new Date(NOW - 0.6 * 86400000 + 3 * 86400000).toISOString(), qaBlocked: false,
+    });
+    assert.ok(Object.values(raw.rod).every((row) => Object.keys(row).sort().join() === "qaBlocked,qaReleaseAt,srFirstAt,srLastAt,srPending"), "no per-lot fields");
+    assert.deepEqual(actuals.rod[rb.id].qaReleaseAt, NOW + 2.4 * 86400000);
     // ค่าตั้งต้นของแผน: ตรวจตามลำดับ
     const fixed = { ST: 1, SR: 1, QA: 1, WH: 1 };
     const fallback = { RB: 4, GR: 2, PT: 2, BG: 2, PK: 2 };
@@ -1441,6 +1449,9 @@ test("gantt leftovers (20270220010000): settings / rest days / actuals / forecas
     assert.deepEqual([after.data.fixedDays.SR, after.data.fallbackDays.GR, after.data.history[0].reason], [1, 2.5, "ปรับตามจริง"]);
     // วันพักยาง
     assert.equal(await code("app_gantt_rest_days_save", { p_item_code: "NO-SUCH", p_rest_days: 2, p_reason: "ยางแข็ง" }), "GANTT_INVALID");
+    const notRod = master.items.find((item) => item.kind !== "RB");
+    assert.ok(notRod, "the demo master has an item that is not a rubber rod");
+    assert.equal(await code("app_gantt_rest_days_save", { p_item_code: notRod.code, p_rest_days: 2, p_reason: "ยางแข็ง" }), "GANTT_INVALID", "rest days are for RB items only");
     assert.equal(await code("app_gantt_rest_days_save", { p_item_code: "NO-SUCH", p_rest_days: 2, p_reason: "x" }), "GANTT_REASON_REQUIRED", "the reason before the item lookup");
     assert.equal(await code("app_gantt_rest_days_save", { p_item_code: rb.itemCode, p_rest_days: 40, p_reason: "x" }), "GANTT_INVALID", "days before the reason");
     assert.equal(await code("app_gantt_rest_days_save", { p_item_code: rb.itemCode, p_rest_days: 31, p_reason: "ยางแข็ง" }), "GANTT_INVALID");
@@ -1464,7 +1475,10 @@ test("gantt leftovers (20270220010000): settings / rest days / actuals / forecas
     assert.deepEqual((await rpc("app_gantt_settings")).data.history, [], "SA alone sees no names or reasons");
     // ฝ่ายขายอ่านข้อมูลคาดการณ์ได้ (เฉพาะช่องตามสัญญา · เวลาเป็นมิลลิวินาที · เฉพาะใบที่ปล่อย / กำลังผลิต / ปิดแล้ว)
     const forecast = (await rpc("app_gantt_forecast_inputs")).data;
-    assert.ok(forecast.orders.every((order) => ["released", "in_progress", "completed"].includes(order.status)));
+    assert.ok(forecast.orders.every((order) => ["released", "in_progress"].includes(order.status) || (order.status === "completed" && order.completedAt >= NOW - 60 * 86400000)),
+      "released / in progress, or completed within the last 60 days");
+    const done = master.orders.find((order) => order.status === "completed");
+    assert.ok(done && forecast.orders.some((order) => order.id === done.id) && forecast.jobs.some((job) => job.orderId === done.id), "a recently completed order is in, with its jobs");
     assert.ok(forecast.orders.every((order) => typeof order.whDue === "number" && typeof order.orderedAt === "number"));
     assert.ok(forecast.jobs.every((job) => typeof job.createdAt === "number" && typeof job.linked === "boolean"));
     assert.ok(forecast.grConfig.every((row) => row.steps.every((step) => Object.keys(step).sort().join() === "active,code,kind,name,seq")));
@@ -1472,6 +1486,14 @@ test("gantt leftovers (20270220010000): settings / rest days / actuals / forecas
     assert.deepEqual(Object.keys(forecast.jobs[0]).sort(), ["createdAt", "dept", "doneAt", "dueAt", "id", "itemCode", "linked", "orderId", "qtyDone", "qtyPlanned", "qtyReject", "reports", "status", "rbMinutes"].sort());
     assert.deepEqual(Object.keys(forecast.orders[0]).sort(), ["completedAt", "customer", "id", "orderedAt", "status", "whDue"]);
     assert.ok(forecast.jobs.some((job) => job.dept === "RB" && job.rbMinutes > 0), "RB minutes from the demo rates");
+    // 61 วันหลังปิด: ใบนั้นและงาน / ผลรายวัน / การส่งงานของมันไม่อยู่ในข้อมูลคาดการณ์แล้ว
+    clock = done.completedAt + 61 * 86400000;
+    const later = (await rpc("app_gantt_forecast_inputs")).data;
+    const doneJobs = new Set(master.jobs.filter((job) => job.orderId === done.id).map((job) => job.id));
+    assert.ok(!later.orders.some((order) => order.id === done.id) && !later.jobs.some((job) => job.orderId === done.id), "an order completed over 60 days ago is left out with its jobs");
+    assert.ok([...later.grPlans, ...later.grRecords, ...later.grHandovers].every((row) => !doneJobs.has(row.jobId)), "and with its plans, daily records and hand-overs");
+    assert.ok(later.orders.length > 0 && later.orders.every((order) => order.status !== "completed"));
+    clock = NOW;
     await as("persona-qah");
     assert.equal((await rpc("app_gantt_rest_days_save", { p_item_code: rb.itemCode, p_rest_days: 5, p_reason: "ยางแข็ง" })).data.restDays[rb.itemCode], 5);
   } finally {

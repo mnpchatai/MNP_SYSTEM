@@ -548,7 +548,7 @@
 
   // ---------- ข้อมูลเข้าเครื่องคำนวณ ----------
   // plan = { plans, queues } ของ app_gantt_plan (หรือแค่ plans) · rbRates = app_gantt_rb_rates() (เฟส 2 · null = แบบเฟส 1) · capacity = app_gantt_capacity() (เฟส 3 · null = แบบเฟส 2)
-  // งานค้าง (20270220010000): settings = app_gantt_settings() (null = ค่าคงที่) · actuals = app_gantt_actuals() { rbLotStarts, rodLots } (null = ทางเดิม)
+  // งานค้าง (20270220010000): settings = app_gantt_settings() (null = ค่าคงที่) · actuals = app_gantt_actuals() { rbLotStarts, rod } (null = ทางเดิม)
   //   grConfig = [{ dept, steps, targets }] ที่เตรียมแล้ว (ข้อมูลคาดการณ์ของฝ่ายขาย app_gantt_forecast_inputs) · null = rules.grConfig(data, dept) ของแต่ละแผนก
   function engineInput({ data, rules, now, holidays, recipes = null, standards = null, plan = null, rbRates = null, capacity = null, settings = null, actuals = null }) {
     const stepDepts = rules?.STEP_DEPTS ?? STEP_DEPTS_DEFAULT;
@@ -556,7 +556,7 @@
     return {
       now, orders: arrayOf(data?.orders), jobs: arrayOf(data?.jobs), holidays, grConfig: configs, grPlans: arrayOf(data?.grPlans), grRecords: arrayOf(data?.grRecords),
       grHandovers: arrayOf(data?.grHandovers), items: arrayOf(data?.items), boms: arrayOf(data?.boms), compounds: arrayOf(data?.compounds), recipes, standards, plan, rbRates, capacity,
-      settings, rbLotStarts: actuals?.rbLotStarts ?? null, rodLots: actuals?.rodLots ?? null,
+      settings, rbLotStarts: actuals?.rbLotStarts ?? null, rod: actuals?.rod ?? null,
     };
   }
 

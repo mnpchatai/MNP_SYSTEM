@@ -12,7 +12,7 @@
 //   syncAlerts(state) = ส่งสถานะปัจจุบัน (engine.alertState) ให้ app_gantt_alerts_sync · ส่งเมื่อชุดเปลี่ยน หรือชุดเดิมเกิน SYNC_REPEAT_MS · ห่างกันอย่างน้อย SYNC_GAP_MS
 //     (ชุดที่มาเร็วกว่ารอส่งชุดล่าสุดเมื่อครบเวลา) · ฐานข้อมูลยังไม่มี RPC / ไม่มีสิทธิ์ = หยุดส่งจนเปลี่ยนผู้ใช้ · ส่งสำเร็จ = รายการแจ้งเตือนของผู้เรียกที่ RPC คืนมา
 // งานค้าง (20270220010000): settings() = app_gantt_settings (ค่าตั้งต้นของแผนผลิต · วันพักยางต่อชิ้น · ประวัติ · rights { settings, restDays })
-//   actuals() = app_gantt_actuals (ล็อตแรกของ RubberFlow ต่องาน RB · ล็อตยางเส้นยาวที่ SR รับแล้ว) · forecastInputs() = app_gantt_forecast_inputs (ฝ่ายขายที่อ่าน BOM ไม่ได้)
+//   actuals() = app_gantt_actuals (ล็อตแรกของ RubberFlow ต่องาน RB · ผลรวมของล็อตยางเส้นยาวต่องาน RB) · forecastInputs() = app_gantt_forecast_inputs (ฝ่ายขายที่อ่าน BOM ไม่ได้)
 //   saveSettings / saveRestDays = app_gantt_settings_save / app_gantt_rest_days_save (เหตุผล 3–500 · สำเร็จ = ใช้ค่าที่คืนมาทันที) · ไม่มี RPC = unavailable (หน้าใช้ค่าคงที่)
 // เปลี่ยนผู้ใช้ / บัญชีทดสอบ (state.employee.id) = ทิ้งข้อมูลที่ถือไว้ · สิทธิ์จริงตัดสินที่ฐานข้อมูล (rights ที่ RPC ส่งมาใช้แค่ซ่อน / แสดงปุ่ม)
 // ไฟล์นี้ไม่แตะ DOM: modules/gantt-pages.js เรียกตอนวาด · เทสต์ด้วย node --test (scripts/tests/gantt-pages.test.mjs ใช้ createGanttData กับ rpc จำลอง)
@@ -227,7 +227,8 @@
       rights: { settings: data?.rights?.settings === true, restDays: data?.rights?.restDays === true },
     };
   }
-  // app_gantt_actuals() → { rbLotStarts: { jobId: ms }, rodLots: [{ jobId, orderId, itemCode, receivedAt, qcResult, status, decision, decidedAt }] } (เวลาเป็น ms · ล็อตที่ไม่มีเวลารับทิ้ง)
+  // app_gantt_actuals() → { rbLotStarts: { jobId: ms }, rod: { jobId: { srFirstAt, srLastAt, srPending, qaReleaseAt, qaBlocked } } } (เวลาเป็น ms)
+  //   rod = ผลรวมต่องาน RB ที่ฐานข้อมูลคำนวณ (ไม่มีผลวัด สถานะ คำตัดสิน เลขล็อต หรือจำนวนล็อต) · คีย์อื่นที่ส่งมาทิ้ง
   function normalizeActuals(data) {
     const rbLotStarts = {};
     const raw = data?.rbLotStarts && typeof data.rbLotStarts === "object" && !Array.isArray(data.rbLotStarts) ? data.rbLotStarts : {};
@@ -235,12 +236,16 @@
       const ms = msOrNull(at);
       if (String(jobId).trim() && ms !== null) rbLotStarts[String(jobId)] = ms;
     }
-    const rodLots = arrayOf(data?.rodLots).filter((row) => row && typeof row === "object" && msOrNull(row.receivedAt) !== null).map((row) => ({
-      jobId: idOr(row.jobId), orderId: idOr(row.orderId), itemCode: String(row.itemCode ?? ""), receivedAt: msOrNull(row.receivedAt),
-      qcResult: row.qcResult === "pass" || row.qcResult === "fail" ? row.qcResult : null, status: String(row.status ?? ""), decision: row.decision === null || row.decision === undefined ? null : String(row.decision),
-      decidedAt: msOrNull(row.decidedAt),
-    }));
-    return { rbLotStarts, rodLots };
+    const rod = {};
+    const rawRod = data?.rod && typeof data.rod === "object" && !Array.isArray(data.rod) ? data.rod : {};
+    for (const [jobId, row] of Object.entries(rawRod)) {
+      if (!String(jobId).trim() || !row || typeof row !== "object" || Array.isArray(row)) continue;
+      rod[String(jobId)] = {
+        srFirstAt: msOrNull(row.srFirstAt), srLastAt: msOrNull(row.srLastAt), srPending: row.srPending === true,
+        qaReleaseAt: msOrNull(row.qaReleaseAt), qaBlocked: row.qaBlocked === true,
+      };
+    }
+    return { rbLotStarts, rod };
   }
   // app_gantt_forecast_inputs() (ฝ่ายขายที่อ่าน BOM ไม่ได้) → ใบ งาน เป้า แผน ผลรายวัน การส่งงาน รูปเดียวกับ store ของ BOM (เวลาเป็น ms) · ไม่มีชื่อสูตร น้ำหนัก ราคา หรือชื่อคน
   //   งานมี rbMinutes (นาทีมาตรฐานของทั้ง qtyPlanned · null = ไม่มีมาตรฐาน · เครื่องคำนวณคิดตามจำนวนที่เหลือ) แทนสูตร / น้ำหนักที่ฝ่ายขายไม่เห็น

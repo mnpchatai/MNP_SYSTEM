@@ -5551,10 +5551,11 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   //   วันพักยางต่อชิ้น (private.gantt_rest_days_writer): หัวหน้าแผนก QA / RB (bom_gr_is_head) · แผนก PP · ผู้จัดการโรงงาน · ผู้ช่วยผู้จัดการโรงงาน · admin (ไม่รวมผู้จัดการทั่วไป)
   //   ผู้แก้ต้องเป็นผู้อ่าน BOM ด้วย
   // ลำดับการตรวจเท่ากับฐานข้อมูล: ค่าตั้งต้น = สิทธิ์ (BOM_FORBIDDEN) → ค่า (GANTT_INVALID) → เหตุผล 3–500 (GANTT_REASON_REQUIRED) → เท่าค่าที่ใช้อยู่ทั้งชุด (GANTT_NO_CHANGE)
-  //   วันพักยาง = สิทธิ์ → รหัส 1–60 / วัน 0–30 (GANTT_INVALID) → เหตุผล → ชิ้นไม่พบ (GANTT_INVALID) → เท่าเดิม รวมลบค่าที่ไม่ได้ตั้ง (GANTT_NO_CHANGE) · คืนรูปเดียวกับ app_gantt_settings()
+  //   วันพักยาง = สิทธิ์ → รหัส 1–60 / วัน 0–30 (GANTT_INVALID) → เหตุผล → ชิ้นไม่พบ / ไม่ใช่ชนิด RB (GANTT_INVALID) → เท่าเดิม รวมลบค่าที่ไม่ได้ตั้ง (GANTT_NO_CHANGE) · คืนรูปเดียวกับ app_gantt_settings()
   // ?ganttdemo=1: ชุดสาธิตครั้งเดียว (seeded) = วันพักยางของเส้นยาง RB ของ DEMO-G01 3 วัน (หัวหน้า RB) · ฝ่ายวางแผนแก้ SR เป็นครึ่งวัน
   //   + เวลาจริงสาธิตของงาน RB ของ DEMO-G01 (ล็อตแรกใน RubberFlow 1.5 วันก่อน · ล็อตแท่งผ่าน 1 ล็อต + ล็อตที่กักแล้วหัวหน้า QA รับ 1 ล็อต)
-  //   เวลาจริงอื่นมาจากข้อมูลของ mock เอง (bomLoad().rodLots ของใบที่รับแล้ว · rfLoad().lots ที่ไม่ยกเลิกของ WO ที่ผูกงานและไม่ยกเลิก)
+  //   เวลาจริงอื่นมาจากข้อมูลของ mock เอง (bomLoad().rodLots ของใบ · rfLoad().lots ที่ไม่ยกเลิกของ WO ที่ผูกงานและไม่ยกเลิก) · ล็อตสาธิตเก็บรายล็อตไว้ในเครื่อง
+  //   แต่ app_gantt_actuals ส่งแค่ผลรวมต่องาน (ganttRodOut) เหมือนฐานข้อมูล
   const GANTT_LEFT_KEY = sandbox ? "mnp-harness-gantt-left" : "mnp-harness-gantt-left-real";
   const GANTT_FIXED = { ST: 1, SR: 1, QA: 1, WH: 1 };
   const GANTT_FALLBACK = { RB: 4, GR: 2, PT: 2, BG: 2, PK: 2 };
@@ -5643,7 +5644,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     if (code.length < 1 || code.length > 60 || /[\u0000-\u001f\u007f]/.test(code)) fail("GANTT_INVALID");
     if (p_rest_days !== null && p_rest_days !== undefined && !(Number.isInteger(p_rest_days) && p_rest_days >= 0 && p_rest_days <= 30)) fail("GANTT_INVALID");
     const reason = ganttLeftReason(p_reason);
-    if (!bomLoad().items.some((item) => item.code === code)) fail("GANTT_INVALID");
+    if (!bomLoad().items.some((item) => item.code === code && item.kind === "RB")) fail("GANTT_INVALID"); // เฉพาะเส้นยาง (kind RB) ที่ผ่านการพักยาง
     const days = p_rest_days ?? null;
     const store = ganttLeftLoad();
     const before = Object.hasOwn(store.restDays, code) ? store.restDays[code] : null;
@@ -5653,12 +5654,47 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     ganttLeftPersist();
     return ganttLeftOut(actor);
   }
-  const ganttIso = (value) => {
-    if (typeof value === "number" && Number.isFinite(value)) return iso(value);
-    if (typeof value === "string" && Number.isFinite(Date.parse(value))) return iso(Date.parse(value));
-    return null;
+  // rbLotStarts = ล็อตแรกที่ไม่ยกเลิกของ WO ที่ผูกงานและไม่ยกเลิก (rf_orders.source_job_no)
+  // rod = ผลรวมต่องานของล็อตแท่งของใบ (source order · ล็อตของงานในใบเดียวกัน · ไม่นับล็อตที่ยกเลิก) กติกาเดียวกับ app_gantt_actuals:
+  //   srFirstAt / srLastAt = รับแรก / ล่าสุด · srPending = มีล็อต pending · ล็อตที่ยังใช้ได้ = รับแล้วและไม่ returned / scrapped
+  //   ปล่อย = QA รับ (accept) → decidedAt · stored ผ่าน ไม่มีคำตัดสิน → receivedAt + วันพักยางของชิ้นของงาน (ไม่ตั้ง = 4) · อื่น ๆ = ยังปล่อยไม่ได้
+  //   qaBlocked = มีล็อตที่ยังใช้ได้ที่ยังปล่อยไม่ได้ หรือรับแล้วแต่ไม่มีล็อตที่ยังใช้ได้ · qaReleaseAt = ปล่อยช้าสุดเมื่อไม่ blocked และมีล็อตที่ยังใช้ได้
+  //   ไม่มีรายล็อต ผลวัด สถานะ คำตัดสิน หรือจำนวน
+  const ganttRodOut = (store, master) => {
+    const jobOf = new Map(master.jobs.map((job) => [job.id, job]));
+    const rows = [
+      ...master.rodLots.filter((lot) => lot.source === "order" && lot.jobNo).map((lot) => ({
+        jobId: lot.jobNo, orderId: lot.orderId ?? null, status: lot.status, receivedAt: ganttMs(lot.receivedAt), pass: lot.qc?.result === "pass", decision: lot.decision ?? null, decidedAt: ganttMs(lot.decidedAt),
+      })),
+      ...store.demo.rodLots.map((lot) => ({
+        jobId: lot.jobId, orderId: lot.orderId ?? null, status: lot.status, receivedAt: ganttMs(lot.receivedAt), pass: lot.qcResult === "pass", decision: lot.decision ?? null, decidedAt: ganttMs(lot.decidedAt),
+      })),
+    ];
+    const byJob = new Map();
+    for (const row of rows) {
+      const job = jobOf.get(row.jobId);
+      if (!job || (row.orderId !== null && job.orderId !== row.orderId) || row.status === "cancelled") continue;
+      if (!byJob.has(job.id)) byJob.set(job.id, { job, lots: [] });
+      byJob.get(job.id).lots.push(row);
+    }
+    const out = {};
+    for (const [jobId, { job, lots }] of [...byJob].sort((a, b) => bomCmp(a[0], b[0]))) {
+      const rest = Object.hasOwn(store.restDays, job.itemCode) ? store.restDays[job.itemCode] : 4;
+      const received = lots.filter((lot) => lot.receivedAt !== null);
+      const live = received.filter((lot) => lot.status !== "returned" && lot.status !== "scrapped");
+      const releaseOf = (lot) => (lot.decision === "accept" && lot.decidedAt !== null ? lot.decidedAt
+        : lot.decision === null && lot.status === "stored" && lot.pass ? lot.receivedAt + rest * DAY : null);
+      const releases = live.map(releaseOf);
+      const blocked = releases.some((ms) => ms === null) || (received.length > 0 && live.length === 0);
+      const times = received.map((lot) => lot.receivedAt);
+      out[jobId] = {
+        srFirstAt: times.length ? iso(Math.min(...times)) : null, srLastAt: times.length ? iso(Math.max(...times)) : null,
+        srPending: lots.some((lot) => lot.status === "pending"),
+        qaReleaseAt: !blocked && live.length ? iso(Math.max(...releases)) : null, qaBlocked: blocked,
+      };
+    }
+    return out;
   };
-  // rbLotStarts = ล็อตแรกที่ไม่ยกเลิกของ WO ที่ผูกงานและไม่ยกเลิก (rf_orders.source_job_no) · rodLots = ล็อตแท่งของใบที่รับแล้ว เรียงตามเวลารับ (ไม่มีชื่อ จำนวน ค่าที่วัด)
   const ganttActualsOut = () => {
     const store = ganttLeftLoad();
     const master = bomLoad();
@@ -5671,13 +5707,9 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       if (first !== undefined && (rbLotStarts[wo.sourceJobId] === undefined || iso(first) < rbLotStarts[wo.sourceJobId])) rbLotStarts[wo.sourceJobId] = iso(first);
     }
     for (const [jobId, at] of Object.entries(store.demo.rbLotStarts)) if (jobs.has(jobId) && (rbLotStarts[jobId] === undefined || at < rbLotStarts[jobId])) rbLotStarts[jobId] = at;
-    const rodLots = master.rodLots.filter((lot) => lot.source === "order" && lot.jobNo && ganttIso(lot.receivedAt) !== null).map((lot) => ({
-      jobId: lot.jobNo, orderId: lot.orderId ?? null, itemCode: lot.itemCode, receivedAt: ganttIso(lot.receivedAt), qcResult: ["pass", "fail"].includes(lot.qc?.result) ? lot.qc.result : null, status: lot.status, decision: lot.decision ?? null, decidedAt: ganttIso(lot.decidedAt),
-    }));
-    const all = [...rodLots, ...store.demo.rodLots.filter((lot) => jobs.has(lot.jobId))].sort((a, b) => (a.receivedAt < b.receivedAt ? -1 : a.receivedAt > b.receivedAt ? 1 : bomCmp(a.jobId, b.jobId)));
-    return clone({ rbLotStarts, rodLots: all });
+    return clone({ rbLotStarts, rod: ganttRodOut(store, master) });
   };
-  // เฉพาะที่เครื่องคำนวณใช้ (เวลาเป็นมิลลิวินาที): ใบที่ปล่อยผลิต / กำลังผลิต / ปิดแล้ว และงานของใบเหล่านั้น · ไม่มีสูตร kg น้ำหนัก ราคา รูป ชื่อพนักงาน ล็อต / สต็อก
+  // เฉพาะที่เครื่องคำนวณใช้ (เวลาเป็นมิลลิวินาที): ใบที่ปล่อยผลิต / กำลังผลิต / ปิดภายใน 60 วัน และงานของใบเหล่านั้น · ไม่มีสูตร kg น้ำหนัก ราคา รูป ชื่อพนักงาน ล็อต / สต็อก
   //   rbMinutes = นาทีมาตรฐานของทั้ง qtyPlanned (qtyPlanned × kg ต่อหน่วย × นาทีต่อ kg ของ ganttRates · ไม่มี = null) · linked = งานผูก WO แล้ว
   //   grConfig = แถวที่บันทึกไว้เท่านั้น · grRecords = หนึ่งแถวต่อ งาน × วันที่ × สถานะ (เวลาบันทึกแรก) · grHandovers = หนึ่งแถวต่อ งาน × สถานะ (เวลาส่งแรก)
   const ganttForecastOut = () => {
@@ -5695,7 +5727,9 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       const kg = cost.rbKgPerUnit(item, bomOf(job.itemCode));
       return perKg > 0 && kg > 0 ? Math.round(Number(job.qtyPlanned) * kg * perKg * 1e6) / 1e6 : null;
     };
-    const orders = master.orders.filter((order) => ["released", "in_progress", "completed"].includes(order.status));
+    // ใบที่ปล่อย / กำลังผลิต + ใบที่ปิดภายใน 60 วัน (completedAt) · ใบที่ปิดนานกว่านั้นไม่ส่ง (พร้อมงาน ผลรายวัน การส่งงาน)
+    const recent = now() - 60 * DAY;
+    const orders = master.orders.filter((order) => ["released", "in_progress"].includes(order.status) || (order.status === "completed" && (ganttMs(order.completedAt) ?? -Infinity) >= recent));
     const live = new Set(orders.map((order) => order.id));
     const jobs = master.jobs.filter((job) => live.has(job.orderId));
     const jobIds = new Set(jobs.map((job) => job.id));
