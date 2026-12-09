@@ -70,7 +70,7 @@ from (values
   -- หัวหน้าแผนก RB ที่ไม่ active · หัวหน้าแผนก RB ที่ยังไม่ผูกบัญชีล็อกอิน
   ('8e000000-0000-0000-0000-000000000013', 'TRRB03', 'เลิก', 'อาร์บี', 'trend-rb-inactive@mnp.local', 'RB', 'department_manager', '8e000000-0000-0000-0000-000000000003', false),
   ('8e000000-0000-0000-0000-000000000017', 'TRRB04', 'ไม่มี', 'บัญชี', 'trend-rb-nologin@mnp.local', 'RB', 'department_manager', null, true),
-  -- หัวหน้าแผนก QA (ไม่ใช่ผู้รับ ไม่มีสิทธิ์ LAB)
+  -- หัวหน้าแผนก QA (ไม่ใช่ผู้รับ ดู LAB ได้อย่างเดียวตั้งแต่ 20270219010000)
   ('8e000000-0000-0000-0000-000000000014', 'TRQA01', 'หัวหน้า', 'คิวเอ', 'trend-qa-head@mnp.local', 'QA', 'department_manager', '8e000000-0000-0000-0000-000000000004', true),
   -- บัญชี lab-only อยู่ในแผนก RB ตำแหน่งผู้จัดการแผนก: ผ่านเงื่อนไขหัวหน้าแผนก แต่ต้องไม่ได้รับแจ้งเตือน
   ('8e000000-0000-0000-0000-000000000015', 'MNPLAB002', 'แล็บ', 'สอง', 'trend-lab-only@mnp.local', 'RB', 'department_manager', '8e000000-0000-0000-0000-000000000005', true),
@@ -164,13 +164,13 @@ select throws_ok($$ select public.app_lab_mdr_upload('[]'::jsonb) $$, 'NOT_AUTHO
 select pg_temp.as_user('8e000000-0000-0000-0000-000000000002');
 select is(public.app_lab_access(), true, 'the RB assistant head has MNP LAB access too');
 
--- หัวหน้าแผนก RB ที่ไม่ active · หัวหน้าแผนก QA · staff: ไม่มีสิทธิ์
+-- หัวหน้าแผนก RB ที่ไม่ active · staff: ไม่มีสิทธิ์ · หัวหน้าแผนก QA ดูได้อย่างเดียว (20270219010000)
 select pg_temp.as_user('8e000000-0000-0000-0000-000000000003');
 select is(public.app_lab_access(), false, 'an inactive RB head has no LAB access');
 select throws_ok($$ select public.app_lab_mdr_trend('F2') $$, 'NOT_AUTHORIZED', 'an inactive RB head cannot read the trend');
 select pg_temp.as_user('8e000000-0000-0000-0000-000000000004');
-select is(public.app_lab_access(), false, 'a QA head has no LAB access');
-select throws_ok($$ select public.app_lab_mdr_trend('F2') $$, 'NOT_AUTHORIZED', 'a QA head cannot read the trend');
+select is(public.app_lab_access(), true, 'a QA head has view-only LAB access (20270219010000)');
+select lives_ok($$ select public.app_lab_mdr_trend('F2') $$, 'a QA head can read the trend');
 select throws_ok(format('select public.app_lab_mdr_trend_ack(%s, %L)', current_setting('test.shift_id'), 'ยางล็อตใหม่'),
   'NOT_AUTHORIZED', 'a QA head cannot acknowledge');
 select pg_temp.as_user('8e000000-0000-0000-0000-000000000008');
