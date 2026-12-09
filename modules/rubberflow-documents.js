@@ -1,4 +1,4 @@
-// RubberFlow MES (แผนก RB โหมดทดสอบ) — dialog เอกสาร: สแกนรหัส (รวมกล้อง BarcodeDetector) · ป้ายติดตามงาน (Traveler Tag) ·
+// RubberFlow MES (แผนก RB โหมดทดสอบ) — dialog เอกสาร: สแกนรหัส (รวมกล้อง · ตัวอ่านภาพอยู่ที่ modules/rubberflow-scanner.js) · ป้ายติดตามงาน (Traveler Tag) ·
 // ใบรับรองผลวิเคราะห์ (CoA) · รายการแจ้งเตือน ยกมาจาก components/Documents.jsx และส่วนแจ้งเตือนของ App.jsx ของต้นแบบ
 // ป้ายมี QR (ลิงก์ …#/rubberflow?scan=<รหัส> ให้กล้องมือถือเปิดผลการสแกน · vendor/qrcode-generator) คู่กับบาร์โค้ด Code 39 (เครื่องสแกนแบบยิง · modules/rubberflow-ui.js) พิมพ์ด้วย window.print() (CSS @media print ซ่อนทุกอย่างนอก .rf-printable)
 // ลงทะเบียนใน window.MNP_RUBBERFLOW_DIALOGS กติกา event อยู่ที่ modules/module-rubberflow.js — โหลดหลัง modules/rubberflow-ui.js
@@ -98,8 +98,8 @@
   dialogs.scan = (ctx, { code = "" } = {}) => {
     const { data, ui } = ctx;
     const samples = [data.fgBoxes[0]?.id, data.lots.find((lot) => lot.stage === "mixing")?.id, data.materialLots[0]?.lotNo, data.orders[0]?.id].filter(Boolean);
-    const hasCamera = typeof root.BarcodeDetector === "function" && Boolean(root.navigator?.mediaDevices?.getUserMedia);
-    const body = `<form novalidate class="rf-row rf-scan-form" data-rf-scan-form><div class="rf-grow">${ui.input("code", { value: code, placeholder: "ใช้เครื่องสแกนยิงรหัส หรือพิมพ์แล้วกด Enter" })}</div><button class="btn rf-btn" type="submit">ค้นหา</button>${hasCamera ? `<button class="btn rf-btn secondary" type="button" data-rf-camera>เปิดกล้อง</button>` : ""}</form>
+    // ปุ่มเปิดกล้องมีทุกเบราว์เซอร์ (กล้องเปิดเมื่อกดเท่านั้น ไม่ถามสิทธิ์กล้องทุกครั้งที่ค้นหา · เจ้าของเลือก 2026-12-09) ไม่มีกล้องหรือไม่ได้รับอนุญาต = คำเตือนหลังกด
+    const body = `<form novalidate class="rf-row rf-scan-form" data-rf-scan-form><div class="rf-grow">${ui.input("code", { value: code, placeholder: "ใช้เครื่องสแกนยิงรหัส หรือพิมพ์แล้วกด Enter" })}</div><button class="btn rf-btn" type="submit">ค้นหา</button><button class="btn rf-btn secondary" type="button" data-rf-camera title="สแกน QR หรือบาร์โค้ดบนป้ายด้วยกล้องของเครื่องนี้">เปิดกล้อง</button></form>
       <div data-rf-camera-box hidden></div>
       <div class="rf-row small muted rf-samples">ตัวอย่างรหัส: ${samples.map((sample) => `<button class="rf-badge" type="button" data-rf-sample="${esc(sample)}">${esc(sample)}</button>`).join("")}</div>
       <div data-rf-scan-result>${scanResult(ctx, code)}</div>`;
@@ -110,6 +110,7 @@
       const result = dialog.querySelector("[data-rf-scan-result]");
       const cameraBox = dialog.querySelector("[data-rf-camera-box]");
       let stop = null;
+      let starting = false;
       const show = (value) => {
         // ลิงก์จาก QR ของป้าย (กล้องในแอปหรือเครื่องสแกนอ่าน QR) = รหัสใน scan=
         const code = context.derive.scanCodeOf(value).slice(0, 60);
@@ -122,15 +123,28 @@
       dialog.querySelectorAll("[data-rf-sample]").forEach((button) => button.addEventListener("click", () => show(button.dataset.rfSample)));
       dialog.querySelector("[data-rf-camera]")?.addEventListener("click", async (event) => {
         const button = event.currentTarget;
+        if (starting) return; // กดซ้ำระหว่างรอสิทธิ์กล้อง
         if (stop) { stop(); stop = null; cameraBox.hidden = true; button.textContent = "เปิดกล้อง"; return; }
         cameraBox.hidden = false;
         cameraBox.innerHTML = `<video class="rf-camera" muted playsinline></video>`;
         const video = cameraBox.querySelector("video");
         let stream = null;
         let halted = false;
+        starting = true;
         try {
-          const detector = new root.BarcodeDetector({ formats: ["qr_code", "code_128", "code_39", "ean_13"] });
-          stream = await root.navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+          const media = root.navigator?.mediaDevices;
+          if (typeof media?.getUserMedia !== "function") throw new Error("no camera");
+          // ขอกล้องก่อน (ยังอยู่ในจังหวะที่ผู้ใช้กด) แล้วเตรียมตัวอ่านคู่กัน: BarcodeDetector ของเบราว์เซอร์ หรือ jsQR + Code 39 (rubberflow-scanner.js)
+          const asking = media.getUserMedia({ video: { facingMode: "environment" } });
+          asking.catch(() => {}); // ปฏิเสธสิทธิ์ระหว่างเตรียมตัวอ่าน: จัดการที่ await ด้านล่าง
+          let detector;
+          try {
+            detector = await root.MNP_RUBBERFLOW_SCANNER.createDetector();
+          } catch (error) {
+            asking.then((granted) => granted.getTracks().forEach((track) => track.stop()), () => {}); // ไม่มีตัวอ่าน = ปิดกล้องที่ได้มา
+            throw error;
+          }
+          stream = await asking;
           // กำหนด stop ก่อนเริ่มวนอ่านภาพ: ถ้า dialog ถูกปิด/ถอดระหว่างรอสิทธิ์กล้อง สตรีมที่เพิ่งมาถึงต้องถูกปิดทันที
           stop = () => { halted = true; stream?.getTracks().forEach((track) => track.stop()); };
           if (!dialog.isConnected || !dialog.open) { stop(); stop = null; return; }
@@ -141,16 +155,21 @@
             if (halted) return;
             if (!dialog.isConnected) { stop?.(); return; } // dialog ถูกถอดโดยไม่เกิด close (เช่น hash เปลี่ยน) → ปิดกล้อง
             try {
-              const codes = await detector.detect(video);
-              if (codes[0]) { show(codes[0].rawValue); stop?.(); stop = null; cameraBox.hidden = true; button.textContent = "เปิดกล้อง"; return; }
+              const value = await detector.detect(video);
+              if (halted) return;
+              if (value) { show(value); stop?.(); stop = null; cameraBox.hidden = true; button.textContent = "เปิดกล้อง"; return; }
             } catch { /* เฟรมยังไม่พร้อม */ }
-            root.requestAnimationFrame(tick);
+            // ตัวอ่านของเบราว์เซอร์ทุกเฟรม · jsQR + Code 39 อ่านด้วย CPU จึงเว้นระยะ ไม่ให้มือถือร้อน
+            if (detector.native) root.requestAnimationFrame(tick);
+            else root.setTimeout(tick, 150);
           };
           tick();
           button.textContent = "ปิดกล้อง";
         } catch {
           stream?.getTracks().forEach((track) => track.stop());
           cameraBox.innerHTML = ui.callout("warn", "เปิดกล้องไม่ได้ (ไม่ได้รับอนุญาตหรือไม่มีกล้อง)");
+        } finally {
+          starting = false;
         }
       });
       result.querySelectorAll("[data-rf-close]").forEach((link) => link.addEventListener("click", () => dialog.close()));
