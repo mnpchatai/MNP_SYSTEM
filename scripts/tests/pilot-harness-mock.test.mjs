@@ -1398,3 +1398,83 @@ test("gantt phase 4 M3.1: with ?ganttdemo=1 sales sees a late-order alert and a 
     for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
   }
 });
+
+test("gantt leftovers (20270220010000): settings / rest days / actuals / forecast inputs follow the contract rights and checks; ?ganttdemo=1 seeds one custom item, one settings change and demo actuals", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const keys = ["MNP_BOM_RULES", "MNP_BOM_ACTIONS", "MNP_BOM_SEED", "MNP_RUBBERFLOW_RULES", "MNP_RUBBERFLOW_ACTIONS", "MNP_RUBBERFLOW_SEED", "MNP_COST_RULES"];
+  const saved = Object.fromEntries(keys.map((key) => [key, globalThis[key]]));
+  try {
+    globalThis.MNP_BOM_RULES = require("../../modules/bom-rules.js");
+    globalThis.MNP_RUBBERFLOW_RULES = require("../../modules/rubberflow-rules.js");
+    globalThis.MNP_BOM_ACTIONS = require("../../modules/bom-actions.js");
+    globalThis.MNP_BOM_SEED = require("../../modules/bom-seed.js");
+    globalThis.MNP_RUBBERFLOW_ACTIONS = require("../../modules/rubberflow-actions.js");
+    globalThis.MNP_RUBBERFLOW_SEED = require("../../modules/rubberflow-seed.js");
+    globalThis.MNP_COST_RULES = require("../../modules/cost-rules.js");
+    const D = require("../../modules/gantt-data.js");
+    const { client: sb } = createMockSupabase({ sandbox: true, ganttDemo: true, as: "persona-pp", now: () => NOW });
+    const rpc = async (name, args = {}) => sb.rpc(name, args);
+    const as = async (persona) => assert.equal((await rpc("app_sandbox_enter", { p_persona_id: persona })).error, null);
+    const code = async (name, args) => (await rpc(name, args)).error?.message ?? null;
+    const master = (await rpc("app_bom_master")).data;
+    const rb = master.jobs.find((job) => job.orderId === "DEMO-G01" && job.dept === "RB");
+    // ชุดสาธิต
+    const set = (await rpc("app_gantt_settings")).data;
+    assert.deepEqual([set.fixedDays.SR, set.restDays[rb.itemCode], set.defaultRestDays, set.rights], [0.5, 3, 4, { settings: true, restDays: true }]);
+    assert.deepEqual(set.history.map((row) => row.kind), ["settings", "rest_days"], "newest first");
+    const actuals = D.normalizeActuals((await rpc("app_gantt_actuals")).data);
+    assert.ok(actuals.rbLotStarts[rb.id] > 0, "the RubberFlow lot start of DEMO-G01");
+    const demoLots = actuals.rodLots.filter((lot) => lot.jobId === rb.id);
+    assert.deepEqual(demoLots.map((lot) => [lot.qcResult, lot.decision]), [["pass", null], ["fail", "accept"]]);
+    // ค่าตั้งต้นของแผน: ตรวจตามลำดับ
+    const fixed = { ST: 1, SR: 1, QA: 1, WH: 1 };
+    const fallback = { RB: 4, GR: 2, PT: 2, BG: 2, PK: 2 };
+    assert.equal(await code("app_gantt_settings_save", { p_fixed_days: { ...fixed, WH: 0.3 }, p_fallback_days: fallback, p_reason: " x " }), "GANTT_INVALID", "values are checked before the reason");
+    assert.equal(await code("app_gantt_settings_save", { p_fixed_days: fixed, p_fallback_days: fallback, p_reason: " x " }), "GANTT_REASON_REQUIRED");
+    assert.equal(await code("app_gantt_settings_save", { p_fixed_days: { ...fixed, SR: 0.5 }, p_fallback_days: fallback, p_reason: "ปรับตามจริง" }), "GANTT_NO_CHANGE", "the same values as in use");
+    assert.equal(await code("app_gantt_settings_save", { p_fixed_days: { ...fixed, WH: "1" }, p_fallback_days: fallback, p_reason: "ปรับตามจริง" }), "GANTT_INVALID", "numbers only");
+    assert.equal(await code("app_gantt_settings_save", { p_fixed_days: { ...fixed, XX: 1 }, p_fallback_days: fallback, p_reason: "ปรับตามจริง" }), "GANTT_INVALID");
+    assert.equal(await code("app_gantt_settings_save", { p_fixed_days: fixed, p_fallback_days: { ...fallback, GR: 31 }, p_reason: "ปรับตามจริง" }), "GANTT_INVALID");
+    const after = await rpc("app_gantt_settings_save", { p_fixed_days: fixed, p_fallback_days: { ...fallback, GR: 2.5 }, p_reason: "ปรับตามจริง" });
+    assert.equal(after.error, null);
+    assert.deepEqual([after.data.fixedDays.SR, after.data.fallbackDays.GR, after.data.history[0].reason], [1, 2.5, "ปรับตามจริง"]);
+    // วันพักยาง
+    assert.equal(await code("app_gantt_rest_days_save", { p_item_code: "NO-SUCH", p_rest_days: 2, p_reason: "ยางแข็ง" }), "GANTT_INVALID");
+    assert.equal(await code("app_gantt_rest_days_save", { p_item_code: "NO-SUCH", p_rest_days: 2, p_reason: "x" }), "GANTT_REASON_REQUIRED", "the reason before the item lookup");
+    assert.equal(await code("app_gantt_rest_days_save", { p_item_code: rb.itemCode, p_rest_days: 40, p_reason: "x" }), "GANTT_INVALID", "days before the reason");
+    assert.equal(await code("app_gantt_rest_days_save", { p_item_code: rb.itemCode, p_rest_days: 31, p_reason: "ยางแข็ง" }), "GANTT_INVALID");
+    assert.equal(await code("app_gantt_rest_days_save", { p_item_code: rb.itemCode, p_rest_days: 3, p_reason: "ยางแข็ง" }), "GANTT_NO_CHANGE");
+    const cleared = await rpc("app_gantt_rest_days_save", { p_item_code: rb.itemCode, p_rest_days: null, p_reason: "กลับค่าเดิม" });
+    assert.equal(Object.hasOwn(cleared.data.restDays, rb.itemCode), false, "null = back to the default");
+    assert.deepEqual([cleared.data.history[0].oldValue, cleared.data.history[0].newValue], [3, null]);
+    // สิทธิ์
+    const rights = {};
+    for (const persona of ["persona-qah", "persona-rbh", "persona-fm", "persona-afm", "persona-gm", "persona-grh", "persona-qa", "persona-sa"]) {
+      await as(persona);
+      rights[persona] = (await rpc("app_gantt_settings")).data.rights;
+    }
+    assert.deepEqual(rights, {
+      "persona-qah": { settings: false, restDays: true }, "persona-rbh": { settings: false, restDays: true }, "persona-fm": { settings: true, restDays: true },
+      "persona-afm": { settings: false, restDays: true }, "persona-gm": { settings: false, restDays: false }, "persona-grh": { settings: false, restDays: false },
+      "persona-qa": { settings: false, restDays: false }, "persona-sa": { settings: false, restDays: false },
+    });
+    assert.equal(await code("app_gantt_rest_days_save", { p_item_code: rb.itemCode, p_rest_days: 5, p_reason: "ยางแข็ง" }), "BOM_FORBIDDEN", "SA cannot edit");
+    assert.equal(await code("app_gantt_settings_save", { p_fixed_days: fixed, p_fallback_days: fallback, p_reason: "ปรับตามจริง" }), "BOM_FORBIDDEN");
+    assert.deepEqual((await rpc("app_gantt_settings")).data.history, [], "SA alone sees no names or reasons");
+    // ฝ่ายขายอ่านข้อมูลคาดการณ์ได้ (เฉพาะช่องตามสัญญา · เวลาเป็นมิลลิวินาที · เฉพาะใบที่ปล่อย / กำลังผลิต / ปิดแล้ว)
+    const forecast = (await rpc("app_gantt_forecast_inputs")).data;
+    assert.ok(forecast.orders.every((order) => ["released", "in_progress", "completed"].includes(order.status)));
+    assert.ok(forecast.orders.every((order) => typeof order.whDue === "number" && typeof order.orderedAt === "number"));
+    assert.ok(forecast.jobs.every((job) => typeof job.createdAt === "number" && typeof job.linked === "boolean"));
+    assert.ok(forecast.grConfig.every((row) => row.steps.every((step) => Object.keys(step).sort().join() === "active,code,kind,name,seq")));
+    assert.deepEqual(Object.keys(forecast).sort(), ["grConfig", "grHandovers", "grPlans", "grRecords", "jobs", "orders"]);
+    assert.deepEqual(Object.keys(forecast.jobs[0]).sort(), ["createdAt", "dept", "doneAt", "dueAt", "id", "itemCode", "linked", "orderId", "qtyDone", "qtyPlanned", "qtyReject", "reports", "status", "rbMinutes"].sort());
+    assert.deepEqual(Object.keys(forecast.orders[0]).sort(), ["completedAt", "customer", "id", "orderedAt", "status", "whDue"]);
+    assert.ok(forecast.jobs.some((job) => job.dept === "RB" && job.rbMinutes > 0), "RB minutes from the demo rates");
+    await as("persona-qah");
+    assert.equal((await rpc("app_gantt_rest_days_save", { p_item_code: rb.itemCode, p_rest_days: 5, p_reason: "ยางแข็ง" })).data.restDays[rb.itemCode], 5);
+  } finally {
+    for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
+  }
+});

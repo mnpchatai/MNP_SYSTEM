@@ -3,8 +3,12 @@
 // กติกา (สรุป):
 // - แผนก RB / GR / PT / BG / PK เป็นคิวเดียวต่อแผนก (งานหนึ่งทำเสร็จก่อนงานถัดไป) · ST ไม่เข้าคิว (1 วันทำงานต่อรายการ)
 // - ลำดับ: ST / PT / BG ป้อน PK คู่ขนาน · RB → SR → พักยาง (วันปฏิทิน) → QA → GR → PK → WH (SR / QA / WH ไม่มีแถวใน jobs จึงเป็น "ช่วงสังเคราะห์" ต่อใบ)
-// - งานที่ยังไม่มีเวลามาตรฐาน (เป้า / สูตร) ใช้เวลาสำรอง FALLBACK_DAYS และเข้าคิวของแผนกเหมือนงานที่มีมาตรฐาน (กติกาเจ้าของ: แต่ละแผนกทำทีละงานต่อกัน เป็นคิวเดียว) · ค่าตั้งต้นทั้งหมดอยู่ในบล็อกค่าคงที่ข้างล่าง เฟสถัดไปจะให้เจ้าของแก้เองได้
-// - เฟส 1 ยังไม่อ่านข้อมูลจริงของ SR / QA / WH (คลังมีข้อมูลล็อตและการเคลื่อนไหวของยางเส้นยาว rodLots / rodMoves แล้ว แต่เฟสนี้ยังไม่ใช้): ช่วงสังเคราะห์คำนวณจากเวลา RB เสร็จจริง และทำเครื่องหมายเสร็จจากเวลาที่ผ่านไป / สถานะของงาน GR (ดู buildSchedule)
+// - งานที่ยังไม่มีเวลามาตรฐาน (เป้า / สูตร) ใช้เวลาสำรอง FALLBACK_DAYS และเข้าคิวของแผนกเหมือนงานที่มีมาตรฐาน (กติกาเจ้าของ: แต่ละแผนกทำทีละงานต่อกัน เป็นคิวเดียว) · ค่าคงที่ในไฟล์นี้เป็นค่าตั้งต้น
+// - ไม่มีข้อมูลจริงของ SR / QA: ช่วงสังเคราะห์คำนวณจากเวลา RB เสร็จจริง และทำเครื่องหมายเสร็จจากเวลาที่ผ่านไป / สถานะของงาน GR (ดู buildSchedule) · WH เสร็จเมื่อใบปิด
+// งานค้างของแผนผลิต (กติกาเจ้าของ 2026-12-09 · RPC ของ 20270220010000):
+//   input.settings = app_gantt_settings() { fixedDays, fallbackDays, restDays, defaultRestDays } หรือ null (= ค่าคงที่) · วันพักยางต่อชิ้นใช้กับช่วง QA ของใบ (settingsOf)
+//   input.rbLotStarts / input.rodLots = app_gantt_actuals(): เวลาจริงของ RB (ล็อตแรกใน RubberFlow) · SR (รับล็อตยางเส้นยาว) · QA (ปล่อยล็อต) · ไม่มี = ทางเดิมของเฟส 1
+//   ช่วงมี actualSource ("rf_lot" | "rod_receive" | "qa_release" | null) บอกว่าเวลาจริงมาจากข้อมูลไหน · งานอาจมี rbMinutes (ข้อมูลคาดการณ์ของฝ่ายขาย: ไม่มีชิ้น / สูตร / น้ำหนัก)
 // เฟส 2 (แก้แผน · RPC app_gantt_plan / app_gantt_rb_rates ของ 20270114010000): input.plan = { plans, queues } ของ app_gantt_plan (หรือแค่ plans) · input.rbRates = นาทีต่อ kg ของสูตรยาง (ทุกคนที่อ่าน BOM ได้)
 //   plans = ลำดับที่จัดไว้ งานด่วน ล็อกตำแหน่ง และ "เริ่มได้ไม่ก่อน" ต่องาน · queues = งานที่ยังไม่เริ่มของแต่ละแผนกตามลำดับที่ใช้จริง (private.gantt_queue): ฐานข้อมูลเป็นที่เดียวที่ตัดสินคิวที่รอทำ
 //   ทั้งสองเป็น null ได้ (ฐานข้อมูลก่อน migration / ยังโหลดไม่เสร็จ) = ลำดับตามกำหนดส่งแบบเฟส 1 · เครื่องนี้ไม่เก็บอะไร คำนวณใหม่ทุกครั้งที่วาด
@@ -56,6 +60,12 @@
   // งานยาวเกินที่ addWorkingHours สแกนได้ (NaN): ถือว่าเสร็จอีกไกลมาก (วันตามปฏิทิน) จึงเลยกำหนดทุกใบ แต่ยังเป็นตัวเลขจำกัด
   const BEYOND_SCAN_DAYS = 3650;
   const SCHEDULED_ORDER_STATUS = Object.freeze(["released", "in_progress"]);
+  // ค่าที่เจ้าของแก้ได้ (app_gantt_settings · 20270220010000): วันคงที่ / วันสำรอง 0–30 ทีละ 0.5 · วันพักยางต่อชิ้น จำนวนเต็ม 0–30 · ค่าผิดรูป = ค่าคงที่ข้างบน
+  const SETTING_MAX_DAYS = 30;
+  // ล็อตยางเส้นยาวที่ไม่ต้องรอ QA ปล่อย (คืน RB แก้ไข · ทิ้ง · RB ยกเลิกล็อต)
+  const ROD_GONE = Object.freeze(["returned", "scrapped", "cancelled"]);
+  // ที่มาของเวลาจริงของช่วง (stage.actualSource): ล็อตแรกของ RubberFlow (RB) · การรับยางเส้นยาวเข้าคลัง (SR) · การปล่อยล็อต (QA)
+  const ACTUAL_SOURCES = Object.freeze(["rf_lot", "rod_receive", "qa_release"]);
 
   // ---------- ตัวช่วย ----------
   const arrayOf = (value) => (Array.isArray(value) ? value : []);
@@ -75,6 +85,59 @@
     const value = msOf(ms);
     if (value === null) return NaN;
     return (Math.floor((value + BANGKOK_OFFSET_MS) / DAY_MS) + 1) * DAY_MS - 1 - BANGKOK_OFFSET_MS;
+  }
+
+  // ---------- ค่าที่เจ้าของแก้ได้ (input.settings = app_gantt_settings() หรือ null) ----------
+  // { fixedDays: { ST, SR, QA, WH }, fallbackDays: { RB, GR, PT, BG, PK }, restDays: Map รหัสชิ้น → วัน, defaultRestDays, restOf(รหัส) }
+  //   แต่ละช่องที่ไม่ใช่ตัวเลข 0–30 ทีละ 0.5 (วันพักยาง = จำนวนเต็ม 0–30) ใช้ค่าคงที่ของไฟล์นี้ · restDays รับวัตถุ { รหัส: วัน } หรือ Map
+  const halfDays = (value) => {
+    const n = value === null || value === undefined || value === "" ? NaN : Number(value);
+    return Number.isFinite(n) && n >= 0 && n <= SETTING_MAX_DAYS && Number.isInteger(n * 2) ? n : null;
+  };
+  const wholeDays = (value) => {
+    const n = value === null || value === undefined || value === "" ? NaN : Number(value);
+    return Number.isInteger(n) && n >= 0 && n <= SETTING_MAX_DAYS ? n : null;
+  };
+  function settingsOf(raw) {
+    const source = raw && typeof raw === "object" ? raw : {};
+    const pick = (defaults, given) => Object.freeze(Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, halfDays(given?.[key]) ?? value])));
+    const fixedDays = pick(FIXED_STAGE_DAYS, source.fixedDays);
+    const fallbackDays = pick(FALLBACK_DAYS, source.fallbackDays);
+    const defaultRestDays = wholeDays(source.defaultRestDays) ?? RUBBER_REST_DAYS;
+    const restDays = new Map();
+    const entries = source.restDays instanceof Map ? [...source.restDays] : source.restDays && typeof source.restDays === "object" ? Object.entries(source.restDays) : [];
+    for (const [code, days] of entries) {
+      const value = wholeDays(days);
+      if (code && value !== null) restDays.set(String(code), value);
+    }
+    const restOf = (code) => restDays.get(String(code ?? "")) ?? defaultRestDays;
+    return { fixedDays, fallbackDays, restDays, defaultRestDays, restOf };
+  }
+
+  // ---------- ข้อมูลจริงของ RB / SR / QA (input.rbLotStarts · input.rodLots = app_gantt_actuals()) ----------
+  // rbLotStarts = { jobId: เวลาสร้างล็อตแรกของ RubberFlow } (หรือ Map) → Map jobId → ms
+  function lotStartIndex(value) {
+    const out = new Map();
+    const entries = value instanceof Map ? [...value] : value && typeof value === "object" && !Array.isArray(value) ? Object.entries(value) : [];
+    for (const [jobId, at] of entries) {
+      const ms = msOf(at);
+      if (jobId && ms !== null) out.set(String(jobId), ms);
+    }
+    return out;
+  }
+  // rodLots → แถวที่รับเข้าคลังแล้ว (receivedAt อ่านได้) { jobId, orderId, itemCode, receivedAt, qcResult, status, decision, decidedAt } (เวลาเป็น ms)
+  function rodLotRows(value) {
+    return arrayOf(value).filter((row) => row && typeof row === "object").map((row) => ({
+      jobId: row.jobId === null || row.jobId === undefined ? "" : String(row.jobId), orderId: row.orderId === null || row.orderId === undefined ? "" : String(row.orderId),
+      itemCode: String(row.itemCode ?? ""), receivedAt: msOf(row.receivedAt), qcResult: row.qcResult === "pass" || row.qcResult === "fail" ? row.qcResult : null,
+      status: String(row.status ?? ""), decision: String(row.decision ?? ""), decidedAt: msOf(row.decidedAt),
+    })).filter((row) => row.receivedAt !== null);
+  }
+  // เวลาที่ QA ปล่อยล็อตหนึ่ง (กติกาเจ้าของ 2026-12-09): ล็อตที่ QA ตัดสินรับ = เวลาตัดสิน · ล็อตที่ SR วัดผ่าน = เวลารับเข้า + วันพักยางของชิ้น (วันปฏิทิน) · อื่น ๆ = null (ยังไม่ปล่อย)
+  function lotReleaseAt(lot, restOf) {
+    if (lot.decision === "accept" && lot.decidedAt !== null) return lot.decidedAt;
+    if (lot.qcResult === "pass" && lot.decision !== "return" && lot.decision !== "scrap") return lot.receivedAt + restOf(lot.itemCode) * DAY_MS;
+    return null;
   }
 
   // ---------- งานเริ่มแล้ว (กติกาเดียวกับฐานข้อมูล) ----------
@@ -205,6 +268,7 @@
     const recipeCache = new Map(); // recipeId → { recipe, batchKg, minutes } (หนึ่งสูตรคำนวณครั้งเดียว)
     const rates = rbRateIndex(input?.rbRates); // null = ไม่มีนาทีต่อ kg จากฐานข้อมูล (ใช้ทางเดิม: สูตร + เวลามาตรฐาน)
     const itemOf = (code) => items.get(code) ?? null;
+    const { fixedDays, fallbackDays } = settingsOf(input?.settings);
 
     // สูตรยาง → น้ำหนักต่อชุดผสม (batchKg ไม่ขึ้นกับราคา จึงส่งราคาว่าง) + นาทีมาตรฐานรวมทุกขั้นของรหัสสินค้าของสูตร ณ วันนี้
     function recipeFacts(recipeId) {
@@ -222,7 +286,7 @@
     const fallback = (job, reason) => {
       const planned = Math.max(0, numOf(job?.qtyPlanned));
       const done = job?.status === "done";
-      let hours = (FALLBACK_DAYS[job?.dept] ?? 2) * HOURS_PER_DAY;
+      let hours = (fallbackDays[job?.dept] ?? 2) * HOURS_PER_DAY;
       if (!done && planned > 0 && numOf(job?.qtyDone) > 0) hours *= Math.max(0, planned - numOf(job?.qtyDone)) / planned; // งานที่เริ่มแล้ว: เหลือตามสัดส่วน
       if (!done) hours = Math.max(1, hours);
       return { hours, source: "fallback", reason };
@@ -231,7 +295,7 @@
     // หน้าที่เดียว: jobHours ของงานหนึ่ง
     return function jobHours(job) {
       const dept = String(job?.dept ?? "");
-      if (dept === "ST") return { hours: FIXED_STAGE_DAYS.ST * HOURS_PER_DAY, source: "fixed", reason: "" };
+      if (dept === "ST") return { hours: fixedDays.ST * HOURS_PER_DAY, source: "fixed", reason: "" };
       const planned = Math.max(0, numOf(job?.qtyPlanned));
       const qty = job?.status === "done" ? planned : Math.max(0, planned - numOf(job?.qtyDone));
 
@@ -253,6 +317,13 @@
       }
 
       if (dept === "RB") {
+        // ข้อมูลคาดการณ์ของฝ่ายขาย (app_gantt_forecast_inputs): ไม่มีทะเบียนชิ้น / สูตร / น้ำหนัก แต่งานมี rbMinutes = นาทีมาตรฐานของทั้ง qtyPlanned ที่ฐานข้อมูลคิดให้ (null = ไม่มีมาตรฐาน)
+        //   ชั่วโมง = rbMinutes × ส่วนที่เหลือ ÷ qtyPlanned ÷ 60 · ใช้เมื่อหน้าไม่รู้จักชิ้นนี้เท่านั้น (ผู้อ่าน BOM ใช้ทางเดิม)
+        if (job && Object.hasOwn(job, "rbMinutes") && !itemOf(job.itemCode)) {
+          const minutes = job.rbMinutes === null || job.rbMinutes === "" ? NaN : Number(job.rbMinutes);
+          if (!(minutes > 0) || !(planned > 0)) return fallback(job, "no-standard");
+          return { hours: ((minutes / 60) * qty) / planned, source: "standard", reason: "" };
+        }
         if (rates) {
           // นาทีต่อ kg จาก app_gantt_rb_rates (ไม่มีสูตร น้ำหนัก ราคา) · ชั่วโมง = จำนวน × kg ต่อหน่วย × นาทีต่อ kg ÷ 60 (= ชุดผสม × นาทีต่อชุด ÷ 60)
           const item = itemOf(job?.itemCode);
@@ -302,17 +373,23 @@
     for (const row of arrayOf(input?.grHandovers)) if (row && row.status !== "cancelled") note(row.jobId, msOf(row.sentAt));
     return first;
   }
-  function actualsFrom(job, first) {
+  // lotStarts = Map jobId → เวลาสร้างล็อตแรกของ RubberFlow (lotStartIndex) · ใช้กับงาน RB เท่านั้น
+  function actualsFrom(job, first, lotStarts = null) {
     const planned = numOf(job?.qtyPlanned);
     const done = job?.status === "done";
     let start = first.get(job?.id) ?? null;
     for (const report of arrayOf(job?.reports)) if (report && report.kind !== "hold") start = minOf(start, msOf(report.at)); // รายงานพักงานไม่ใช่การเริ่มทำ
+    // RB: เริ่มจริง = เร็วสุดของล็อตแรกใน RubberFlow กับรายงาน (กติกาเจ้าของ 2026-12-09) · ล็อตเป็นตัวตัดสิน = source "rf_lot"
+    const lotStart = job?.dept === "RB" && lotStarts instanceof Map ? lotStarts.get(String(job?.id)) ?? null : null;
+    let source = null;
+    if (lotStart !== null && (start === null || lotStart <= start)) { start = lotStart; source = "rf_lot"; }
     const progress = done ? 1 : planned > 0 ? Math.min(1, Math.max(0, numOf(job?.qtyDone) / planned)) : 0;
-    return { start, finish: done ? msOf(job?.doneAt) : null, progress };
+    return { start, finish: done ? msOf(job?.doneAt) : null, progress, source };
   }
-  // { start, finish, progress } ของงานหนึ่ง: start = เร็วสุดของรายงาน / ผลรายวัน / การส่งงาน (null = ยังไม่เริ่ม) · finish = doneAt เมื่อเสร็จ · progress = qtyDone ÷ qtyPlanned (0–1)
+  // { start, finish, progress, source } ของงานหนึ่ง: start = เร็วสุดของรายงาน / ผลรายวัน / การส่งงาน / ล็อตแรกของ RubberFlow (งาน RB · input.rbLotStarts) (null = ยังไม่เริ่ม)
+  //   finish = doneAt เมื่อเสร็จ · progress = qtyDone ÷ qtyPlanned (0–1) · source = "rf_lot" เมื่อเวลาเริ่มมาจากล็อตของ RubberFlow ไม่เช่นนั้น null
   function actualsOf(job, input) {
-    return actualsFrom(job, firstRecordTimes(input));
+    return actualsFrom(job, firstRecordTimes(input), lotStartIndex(input?.rbLotStarts));
   }
 
   // ---------- สถานะของช่วง ----------
@@ -355,6 +432,9 @@
     const holidays = holidaySetOf(input.holidays);
     const hoursOf = hoursContext(input, now);
     const firstTimes = firstRecordTimes(input);
+    const settings = settingsOf(input.settings);
+    const lotStarts = lotStartIndex(input.rbLotStarts);
+    const rodLots = rodLotRows(input.rodLots);
     const plans = planIndex(input.plan);
     const serverQueues = serverQueuesOf(input.plan);
     const listed = new Map([...serverQueues].map(([dept, ids]) => [dept, new Set(ids)]));
@@ -407,13 +487,14 @@
     for (const job of arrayOf(input.jobs)) {
       if (!job || typeof job !== "object" || !job.id || !orderById.has(job.orderId) || !JOB_DEPTS.includes(job.dept) || job.status === "cancelled") continue;
       const order = orderById.get(job.orderId);
-      const actual = actualsFrom(job, firstTimes);
+      const actual = actualsFrom(job, firstTimes, lotStarts);
       const done = job.status === "done" || order.status === "completed"; // งานของใบที่ปิดแล้วนับว่าจบ (ไม่นับเป็นงานค้าง)
       // มีคิวจากฐานข้อมูล: อยู่ในรายการ = รอทำ · ไม่อยู่ (ไม่เสร็จ ไม่พัก) = เริ่มแล้ว · ไม่มี: เริ่มแล้วตาม isJobStarted (ไม่รู้สถานะ WO = ไม่นับการผูก) · งานพักแยกออก (ไม่อยู่ในคิว)
       const queue = listed.get(job.dept) ?? null;
       const inQueue = !done && queue !== null && queue.has(String(job.id));
       const hold = !done && !inQueue && job.status === "hold";
-      const started = !done && !hold && !inQueue && (queue !== null || isJobStarted(job, rfOrders, false));
+      // ทางสำรอง: งาน RB ที่มีล็อตใน RubberFlow แล้ว = เริ่มแล้ว (ล็อตเกิดหลังเริ่มผสม) แม้หน้าไม่รู้สถานะ WO
+      const started = !done && !hold && !inQueue && (queue !== null || isJobStarted(job, rfOrders, false) || (job.dept === "RB" && lotStarts.has(String(job.id))));
       // คิวที่โหลดไว้ยังไม่รู้จักงานนี้ ทั้งที่ในหน้าไม่มีร่องรอยว่าเริ่ม (เช่น ใบเพิ่งปล่อยหลังโหลดแผน) = แผนที่โหลดไว้ตามไม่ทัน · งานที่ผูก WO ไม่นับ (หน้าไม่รู้สถานะ WO)
       if (started && queue !== null && job.externalRef == null && !isJobStarted(job, null, false)) planBehind = true;
       const entry = { job, order, actual, hours: hoursOf(job), done, hold, inQueue, started, created: msOf(job.createdAt), plan: done ? NO_PLAN : plans.get(String(job.id)) ?? NO_PLAN, lane: laneOf(job) };
@@ -452,7 +533,7 @@
         synthetic: false, jobId: String(job.id), status: String(job.status ?? ""), hold: !entry.inQueue && job.status === "hold", done: entry.done,
         qtyPlanned: numOf(job.qtyPlanned), qtyDone: numOf(job.qtyDone), qtyReject: numOf(job.qtyReject), dueAt,
         plannedStart, plannedFinish, hours: hours.hours, source: hours.source, reason: hours.reason,
-        actualStart: actual.start, actualFinish: actual.finish, progress: entry.done ? 1 : actual.progress,
+        actualStart: actual.start, actualFinish: actual.finish, progress: entry.done ? 1 : actual.progress, actualSource: actual.source ?? null,
         lateDept: false, state: "todo",
         queueIndex, pendingIndex, rank: plan.rank, urgent: plan.urgent, locked: plan.locked, startNotBefore: plan.startNotBefore,
         movable: queueIndex !== null && !entry.done && !entry.hold && !entry.started,
@@ -605,16 +686,22 @@
     const syntheticStage = (order, dept, plannedStart, plannedFinish, done, extra = {}) => ({
       id: `${dept}:${order.id}`, orderId: order.id, dept, itemCode: "", name: SYNTHETIC_NAME[dept], kind: "", uom: "", synthetic: true, jobId: null,
       status: done ? "done" : "todo", hold: false, done, qtyPlanned: 0, qtyDone: 0, qtyReject: 0, dueAt: null,
-      plannedStart, plannedFinish, hours: HOURS_PER_DAY * FIXED_STAGE_DAYS[dept], source: "fixed", reason: "",
-      actualStart: null, actualFinish: null, progress: done ? 1 : 0, lateDept: false, state: "todo",
+      plannedStart, plannedFinish, hours: HOURS_PER_DAY * settings.fixedDays[dept], source: "fixed", reason: "",
+      actualStart: null, actualFinish: null, progress: done ? 1 : 0, actualSource: null, lateDept: false, state: "todo",
       queueIndex: null, pendingIndex: null, rank: null, urgent: false, locked: false, startNotBefore: null, movable: false,
       groupId: null, laneId: null, unit: null, workStart: plannedStart, readyAt: null, ...extra,
     });
 
     placeDept("ST");
     placeDept("RB");
-    // SR + QA: เฉพาะใบที่มีงาน RB · SR เริ่มเมื่อ RB เสร็จ · QA ปล่อยหลังพักยาง RUBBER_REST_DAYS วันปฏิทิน (นับเวลา 24 ชม. ไม่ใช่เวลาทำงาน) และหลัง SR
-    // เฟส 1 ยังไม่อ่านข้อมูลจริงของ SR / QA: คำนวณจากเวลา RB เสร็จจริง (ไม่ถูกเลื่อนมาที่ "ตอนนี้" เมื่อ RB เสร็จนานแล้ว) · แต่ละช่วงเสร็จเมื่อเวลาที่คำนวณผ่านไปแล้ว หรือเมื่อมีงาน GR ของใบเริ่ม / เสร็จแล้ว (SR และ QA เสร็จทั้งคู่)
+    // SR + QA: เฉพาะใบที่มีงาน RB · SR เริ่มเมื่อ RB เสร็จ · QA ปล่อยหลังพักยาง (วันปฏิทิน นับเวลา 24 ชม. ไม่ใช่เวลาทำงาน) และหลัง SR
+    //   วันพักยางต่อชิ้น (settings.restOf · ไม่ตั้ง = defaultRestDays 4): แต่ละงาน RB พักนับจากเวลาเสร็จของงานนั้น · QA ของใบรอการพักที่จบช้าสุด · restDays ของช่วง QA = วันพักที่นานสุดของใบ
+    // ไม่มีข้อมูลจริง (ทางเดิมของเฟส 1): คำนวณจากเวลา RB เสร็จจริง (ไม่ถูกเลื่อนมาที่ "ตอนนี้" เมื่อ RB เสร็จนานแล้ว) · แต่ละช่วงเสร็จเมื่อเวลาที่คำนวณผ่านไปแล้ว หรือเมื่อมีงาน GR ของใบเริ่ม / เสร็จแล้ว (SR และ QA เสร็จทั้งคู่)
+    // ข้อมูลจริง (input.rodLots ของ app_gantt_actuals · กติกาเจ้าของ 2026-12-09) ของล็อตยางเส้นยาวที่ SR รับแล้วของงาน RB ในใบนี้:
+    //   SR เริ่ม = รับล็อตแรก · SR เสร็จ = รับล็อตสุดท้าย เมื่องาน RB ของใบเสร็จทุกงานและทุกงานมีล็อตที่รับแล้ว (actualSource "rod_receive")
+    //   QA ปล่อยล็อต = เวลาตัดสินรับของ QA (ล็อตที่กัก) หรือเวลารับเข้า + วันพักยางของชิ้น (ล็อตที่วัดผ่าน) · QA เริ่ม = ล็อตแรกที่ปล่อยแล้ว
+    //   QA เสร็จ = ล็อตสุดท้ายที่ปล่อย เมื่อ SR เสร็จตามข้อมูลจริง และทุกล็อตที่ไม่ได้คืน / ทิ้ง / ยกเลิกปล่อยแล้ว ไม่ใช่เวลาในอนาคต (actualSource "qa_release")
+    //   ข้อมูลจริงยังไม่บอกว่าเสร็จ = เสร็จตามทางเดิม (เวลาที่คำนวณผ่านไปแล้ว หรืองาน GR เริ่มแล้ว) · แท่งเริ่มที่เวลาจริง
     // ช่วงที่เริ่มแล้วแต่ยังไม่เสร็จ = "progress" · RB ยังไม่เสร็จทุกงาน = ตามเวลา RB ที่วางแผน (ซึ่งไม่ก่อนตอนนี้อยู่แล้ว)
     for (const order of orders) {
       const rb = stagesByOrder.get(order.id).filter((stage) => stage.dept === "RB");
@@ -622,17 +709,46 @@
       const rbFinish = Math.max(...rb.map((stage) => stage.plannedFinish));
       const allRbDone = rb.every((stage) => stage.done);
       const grStarted = (entriesByOrder.get(order.id) ?? []).some((entry) => entry.job.dept === "GR" && (entry.done || entry.started));
-      const restEnd = rbFinish + RUBBER_REST_DAYS * DAY_MS;
+      const restDays = Math.max(...rb.map((stage) => settings.restOf(stage.itemCode)));
+      const restEnd = Math.max(...rb.map((stage) => stage.plannedFinish + settings.restOf(stage.itemCode) * DAY_MS));
       let srStart = workFrom(rbFinish);
       if (!Number.isFinite(srStart)) srStart = now;
-      const srFinish = addDays(srStart, FIXED_STAGE_DAYS.SR);
+      let srFinish = addDays(srStart, settings.fixedDays.SR);
+      let srDone = allRbDone && (grStarted || srFinish <= now);
+      // ข้อมูลจริงของใบนี้: ล็อตที่ผูกงาน RB ของใบ (ล็อตที่ไม่ผูกงาน = ตามเลขใบ)
+      const rbIds = new Set(rb.map((stage) => stage.jobId));
+      const lots = rodLots.filter((lot) => (lot.jobId ? rbIds.has(lot.jobId) : lot.orderId === String(order.id)));
+      const sr = { actualStart: null, actualFinish: null, actualSource: null };
+      const qa = { actualStart: null, actualFinish: null, actualSource: null };
+      if (lots.length) {
+        const received = lots.map((lot) => lot.receivedAt);
+        const everyJobReceived = rb.every((stage) => lots.some((lot) => !lot.jobId || lot.jobId === stage.jobId));
+        sr.actualStart = Math.min(...received);
+        sr.actualSource = "rod_receive";
+        if (allRbDone && everyJobReceived) { sr.actualFinish = Math.max(...received); srDone = true; }
+        srStart = sr.actualStart;
+        srFinish = Math.max(sr.actualFinish ?? srFinish, srStart);
+      }
       let qaStart = workFrom(Math.max(srFinish, restEnd));
       if (!Number.isFinite(qaStart)) qaStart = now;
-      const qaFinish = addDays(qaStart, FIXED_STAGE_DAYS.QA);
-      const srDone = allRbDone && (grStarted || srFinish <= now);
-      const qaDone = allRbDone && (grStarted || qaFinish <= now);
-      addStage(order, syntheticStage(order, "SR", srStart, srFinish, srDone));
-      addStage(order, syntheticStage(order, "QA", qaStart, qaFinish, qaDone, { restStart: rbFinish, restEnd }));
+      let qaFinish = addDays(qaStart, settings.fixedDays.QA);
+      let qaDone = allRbDone && (grStarted || qaFinish <= now);
+      if (lots.length) {
+        const live = lots.filter((lot) => !ROD_GONE.includes(lot.status));
+        const releases = live.map((lot) => lotReleaseAt(lot, settings.restOf));
+        const released = releases.filter((ms) => ms !== null && ms <= now);
+        if (released.length) {
+          qa.actualStart = Math.min(...released);
+          qa.actualSource = "qa_release";
+          if (sr.actualFinish !== null && released.length === live.length) { qa.actualFinish = Math.max(...released); qaDone = true; }
+          qaStart = qa.actualStart;
+          qaFinish = Math.max(qa.actualFinish ?? qaFinish, qaStart);
+        }
+      }
+      const srStage = syntheticStage(order, "SR", srStart, srFinish, srDone, sr);
+      const qaStage = syntheticStage(order, "QA", qaStart, qaFinish, qaDone, { ...qa, restStart: rbFinish, restEnd: qa.actualFinish !== null ? Math.max(rbFinish, Math.min(restEnd, qa.actualFinish)) : restEnd, restDays });
+      addStage(order, srStage);
+      addStage(order, qaStage);
     }
     placeDept("GR");
     placeDept("PT");
@@ -648,7 +764,7 @@
       const after = Number.isFinite(latestFinish) ? latestFinish : now;
       let start = workFrom(done ? after : Math.max(now, after));
       if (!Number.isFinite(start)) start = now;
-      let finish = addDays(start, FIXED_STAGE_DAYS.WH);
+      let finish = addDays(start, settings.fixedDays.WH);
       if (done && completedAt !== null) { finish = completedAt; start = Math.min(start, finish); }
       const stage = syntheticStage(order, "WH", start, finish, done);
       if (done && completedAt !== null) stage.actualFinish = completedAt;
@@ -670,8 +786,8 @@
         stage.lateDept = !stage.synthetic && Number.isFinite(jobDue) && stage.plannedFinish > jobDue;
         const limit = !stage.synthetic && Number.isFinite(jobDue) ? jobDue : dueEnd;
         const stageLate = Number.isFinite(limit) && stage.plannedFinish > limit;
-        // SR / QA ไม่มีข้อมูลจริง: ถือว่าเริ่มแล้วเมื่อเวลาที่คำนวณจากการเสร็จของ RB ผ่านจุดเริ่มไปแล้ว (WH เริ่มเมื่อ PK เสร็จจริง ไม่นับ)
-        const started = stage.synthetic ? (stage.dept === "SR" || stage.dept === "QA") && stage.plannedStart < now : stage.actualStart !== null || stage.status === "in_progress";
+        // SR / QA: มีข้อมูลจริง (รับล็อต / ปล่อยล็อตแล้ว) หรือเวลาที่คำนวณจากการเสร็จของ RB ผ่านจุดเริ่มไปแล้ว = เริ่มแล้ว (WH เริ่มเมื่อ PK เสร็จจริง ไม่นับ)
+        const started = stage.synthetic ? (stage.dept === "SR" || stage.dept === "QA") && (stage.actualStart !== null || stage.plannedStart < now) : stage.actualStart !== null || stage.status === "in_progress";
         stage.state = stageState({ done: stage.done, started, orderLate: late, stageLate, lateDept: stage.lateDept });
       }
       const real = own.filter((stage) => !stage.synthetic);
@@ -706,6 +822,8 @@
     return {
       now, horizon: { start: start ?? now, end: end ?? now },
       stages, orders: orderRows, byDept, queues: Object.fromEntries(QUEUE_DEPTS.map((dept) => [dept, queueLists[dept] ?? []])), planBehind,
+      // ค่าที่ใช้คำนวณรอบนี้ (ค่าที่เจ้าของตั้ง หรือค่าคงที่) · หน้าใช้บอกจำนวนวันในรายละเอียด
+      settings: { fixedDays: settings.fixedDays, fallbackDays: settings.fallbackDays, defaultRestDays: settings.defaultRestDays },
       // ช่องทางทุกช่องของแผนกที่มีคิว ตามลำดับแผนก (QUEUE_DEPTS) → กลุ่มตามลำดับที่ตั้ง → "ยังไม่ระบุกลุ่มเครื่อง" (เมื่อมีงาน)
       lanes: QUEUE_DEPTS.flatMap((dept) => [...deptLanes.get(dept), ...(unassignedLanes.has(dept) && openUnassigned.has(`${dept}:none`) ? [unassignedLanes.get(dept)] : [])])
         .map((lane) => ({ id: lane.id, dept: lane.dept, name: lane.name, units: lane.units, assigned: lane.assigned, virtual: lane.virtual })),
@@ -1260,8 +1378,8 @@
   }
 
   const api = {
-    QUEUE_DEPTS, PREDECESSORS, FIXED_STAGE_DAYS, RUBBER_REST_DAYS, FALLBACK_DAYS, STAGE_DEPTS,
-    endOfBangkokDay, jobHours, actualsOf, stageState, buildSchedule, isJobStarted, queueOrder, compareSchedules, capacityLoad,
+    QUEUE_DEPTS, PREDECESSORS, FIXED_STAGE_DAYS, RUBBER_REST_DAYS, FALLBACK_DAYS, STAGE_DEPTS, SETTING_MAX_DAYS, ACTUAL_SOURCES,
+    settingsOf, lotReleaseAt, endOfBangkokDay, jobHours, actualsOf, stageState, buildSchedule, isJobStarted, queueOrder, compareSchedules, capacityLoad,
     partNeeds, materialShortages,
     TRIAL_ORDER_PREFIX, daysBetween, trialOrder, applyTrials, whatIf, planReportRows, lateReportRows, loadReportRows, baselineIndex, baselineReportRows, historyReportRows, baselineCandidates,
     alertState,

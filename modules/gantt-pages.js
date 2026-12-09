@@ -44,6 +44,11 @@
 // เฟส 4 M3.1 (กติกาเจ้าของ 2026-12-03 · 20270131010000_gantt_phase4_m3_1_sa_links.sql): ฝ่ายขายเห็นแจ้งเตือนบนหน้าของฝ่ายขาย (ไม่ได้หน้าแผนผลิต)
 //   ลิงก์ต่อผู้รับจากฐานข้อมูล (url): ฝ่ายขาย '/sa/order/<เลขใบ>' → #/sa?order= · '/sa/orders' → #/sa?tab=orders · คนอื่น '/pp/gantt'
 //   orderAlerts() / alertChipHtml / alertsBoxHtml = ชิปต่อใบและกล่องรายการที่ modules/sa-pages.js ใช้ (สีและป้ายเดียวกับกล่องของหน้านี้)
+// งานค้างของแผนผลิต (กติกาเจ้าของ 2026-12-09 · 20270220010000 · modules/gantt-data.js):
+//   ค่าตั้งต้นของแผน (app_gantt_settings): ปุ่ม "ค่าตั้งต้นของแผน" ในแถบเครื่องมือเฉพาะ rights.settings (ฝ่ายวางแผน · ผู้จัดการโรงงาน · admin) → หน้าต่างเดียว 9 ช่อง + เหตุผล + ประวัติ
+//   วันพักยางต่อชิ้น: แก้ที่หน้าชิ้นงาน (bom-pages restDaysEdit) และจากรายละเอียดของ QA ในแผนนี้ (rights.restDays · ผู้จัดการแผนก QA / RB ไม่มีเมนูของฝ่ายวางแผน)
+//   เวลาจริงของ RB / SR / QA (app_gantt_actuals) → เครื่องคำนวณ · รายละเอียดบอกที่มาของเวลาจริงหนึ่งบรรทัด (เฉพาะเมื่อใช้ข้อมูลจริง)
+//   ฐานข้อมูลยังไม่มี RPC = ค่าคงที่และทางเดิม ไม่มีปุ่ม ไม่มีข้อความเตือน
 // โหลดหลัง modules/production-schedule.js (ใช้ตอนวาด)
 (function (root) {
   const isNode = typeof module !== "undefined" && module.exports;
@@ -266,14 +271,22 @@
       source: stages.some((stage) => stage.source === "fallback") ? "fallback" : stages.every((stage) => stage.source === "fixed") ? "fixed" : "standard",
       hold: stages.some((stage) => stage.hold),
       actualStart: starts.length ? Math.min(...starts) : null, actualFinish: finishes.every(Number.isFinite) ? Math.max(...finishes) : null,
-      restStart: rest?.restStart ?? null, restEnd: rest?.restEnd ?? null, dueAt: null,
+      restStart: rest?.restStart ?? null, restEnd: rest?.restEnd ?? null, restDays: rest?.restDays ?? null, dueAt: null,
     };
   }
   const stageRow = (stage) => ({
     kind: "stage", id: stage.id, orderId: stage.orderId, dept: stage.dept, stages: [stage], count: 1, start: stage.plannedStart, finish: stage.plannedFinish,
     state: stage.state, progress: num(stage.progress), source: stage.source, hold: stage.hold, actualStart: stage.actualStart, actualFinish: stage.actualFinish,
-    restStart: stage.restStart ?? null, restEnd: stage.restEnd ?? null, dueAt: stage.dueAt,
+    restStart: stage.restStart ?? null, restEnd: stage.restEnd ?? null, restDays: stage.restDays ?? null, dueAt: stage.dueAt,
   });
+  // วันพักยางของแถว: ค่าของใบจากเครื่องคำนวณ (วันพักยางต่อชิ้น · 20270220010000) · เครื่องคำนวณเก่าไม่ส่ง = นับจากช่วงพัก
+  const restDaysOf = (row) => (Number.isFinite(row?.restDays) ? row.restDays : Math.max(1, Math.round((row.restEnd - row.restStart) / DAY)));
+  // ที่มาของเวลาจริง (stage.actualSource) → ข้อความสั้น · แถวรวมที่ทุกงานใช้ที่มาเดียวกันเท่านั้น
+  const ACTUAL_SOURCE_TEXT = Object.freeze({ rf_lot: "ล็อตแรกใน RubberFlow", rod_receive: "การรับยางเส้นยาวเข้าคลัง (SR)", qa_release: "การปล่อยล็อตหลังพักยาง / QA ตัดสิน" });
+  function actualSourceText(row) {
+    const sources = [...new Set(arrayOf(row?.stages).map((stage) => stage?.actualSource ?? null))];
+    return sources.length === 1 && sources[0] && ACTUAL_SOURCE_TEXT[sources[0]] ? ACTUAL_SOURCE_TEXT[sources[0]] : "";
+  }
 
   // ค้นหา: เลขใบ ลูกค้า รหัสสินค้า ชื่อสินค้า (ตัวพิมพ์เล็กใหญ่ไม่ต่างกัน · includes ธรรมดา ไม่ตัดคำไทย)
   const searchText = (stage, order, itemName) => [order?.no, order?.customer, stage.itemCode, itemName].filter(Boolean).join(" ").toLowerCase();
@@ -439,8 +452,12 @@
     lines.push(["แผน", `${fmtDateTime(row.start)} – ${fmtDateTime(row.finish)}`]);
     const base = baselineLine(row, extra.baselines);
     if (base) lines.push(base);
-    if (row.actualStart !== null || row.actualFinish !== null) lines.push(["ทำจริง", `เริ่ม ${fmtDateTime(row.actualStart)}${row.actualFinish !== null ? ` · เสร็จ ${fmtDateTime(row.actualFinish)}` : ""}`]);
-    if (Number.isFinite(row.restStart)) lines.push(["พักยาง", `${Math.max(1, Math.round((row.restEnd - row.restStart) / DAY))} วัน`]);
+    if (row.actualStart !== null || row.actualFinish !== null) {
+      lines.push(["ทำจริง", `เริ่ม ${fmtDateTime(row.actualStart)}${row.actualFinish !== null ? ` · เสร็จ ${fmtDateTime(row.actualFinish)}` : ""}`]);
+      const from = actualSourceText(row);
+      if (from) lines.push(["เวลาจริงจาก", from]);
+    }
+    if (Number.isFinite(row.restStart)) lines.push(["พักยาง", `${restDaysOf(row)} วัน`]);
     if (row.kind === "stage" && Number.isFinite(row.dueAt)) lines.push(["กำหนดเสร็จของแผนก", fmtDate(row.dueAt)]);
     lines.push(["กำหนดส่งเข้าคลัง", fmtDate(order.whDue)]);
     const state = row.kind === "agg" ? stateWords({ state: row.state, progress: row.progress, hold: row.hold }, order) : stateWords(stage, order);
@@ -508,17 +525,38 @@
     }
     return lines;
   }
+  // งานค้าง (20270220010000): รายละเอียดของ QA (พักยางและปล่อยล็อต) สำหรับผู้แก้วันพักยางได้ (rights.restDays: ผู้จัดการแผนก QA / RB · ฝ่ายวางแผน · ผู้จัดการโรงงาน · ผู้ช่วย · admin)
+  //   ปุ่มต่อเส้นยางของใบนี้ (ไม่เกิน 6) เปิดหน้าต่างเดียวกับหน้าชิ้นงาน (dialogs.restDaysEdit ของ bom-pages) เพราะผู้จัดการแผนก QA / RB ไม่มีเมนูของฝ่ายวางแผน
+  //   จำนวนวันอยู่ในบรรทัด "พักยาง" แล้ว ปุ่มจึงบอกแค่รหัส
+  const REST_BUTTONS_MAX = 6;
+  function restActionsHtml(row, model, settings) {
+    if (!settings?.rights?.restDays || row?.dept !== "QA" || !Number.isFinite(row.restStart)) return "";
+    const order = model?.orderById?.get(row.orderId);
+    const codes = [...new Set(arrayOf(order?.stageIds).map((id) => model.stageById?.get(id)).filter((stage) => stage?.dept === "RB" && stage.itemCode).map((stage) => String(stage.itemCode)))].slice(0, REST_BUTTONS_MAX);
+    if (!codes.length) return "";
+    return `<div class="gantt-edit" role="group" aria-label="วันพักยางของเส้นยางในใบนี้">${codes.map((code) => `<button type="button" class="btn rf-btn secondary" data-gantt-rest="${esc(code)}" aria-haspopup="dialog">แก้วันพักยาง ${esc(code)}</button>`).join("")}</div>`;
+  }
+  function openRestDays(code) {
+    const B = root.MNP_BOM;
+    try {
+      if (typeof B?.openDialog !== "function" || typeof B?.context !== "function") throw new Error("no BOM");
+      B.openDialog("restDaysEdit", { code }, B.context(new URLSearchParams()));
+    } catch { toast("เปิดหน้าต่างแก้วันพักยางไม่ได้ในหน้านี้", "error"); }
+  }
   // actionsHtml = ส่วนแก้แผน (editPanelHtml · สร้างจากค่าที่ผ่าน esc แล้ว) ต่อท้ายรายละเอียด
   const popupHtml = (view, actionsHtml = "") => `<div class="gantt-popup-head"><div><strong>${esc(view.title)}</strong>${view.subtitle ? `<span class="gantt-popup-sub">${esc(view.subtitle)}</span>` : ""}</div><button type="button" class="gantt-popup-close" data-gantt-close aria-label="ปิดรายละเอียด">×</button></div><dl class="gantt-popup-list">${view.lines.map(([label, text]) => `<div><dt>${esc(label)}</dt><dd>${esc(text)}</dd></div>`).join("")}</dl>${actionsHtml}`;
 
   // ---------- ข้อมูลเข้าเครื่องคำนวณ ----------
   // plan = { plans, queues } ของ app_gantt_plan (หรือแค่ plans) · rbRates = app_gantt_rb_rates() (เฟส 2 · null = แบบเฟส 1) · capacity = app_gantt_capacity() (เฟส 3 · null = แบบเฟส 2)
-  function engineInput({ data, rules, now, holidays, recipes = null, standards = null, plan = null, rbRates = null, capacity = null }) {
+  // งานค้าง (20270220010000): settings = app_gantt_settings() (null = ค่าคงที่) · actuals = app_gantt_actuals() { rbLotStarts, rodLots } (null = ทางเดิม)
+  //   grConfig = [{ dept, steps, targets }] ที่เตรียมแล้ว (ข้อมูลคาดการณ์ของฝ่ายขาย app_gantt_forecast_inputs) · null = rules.grConfig(data, dept) ของแต่ละแผนก
+  function engineInput({ data, rules, now, holidays, recipes = null, standards = null, plan = null, rbRates = null, capacity = null, settings = null, actuals = null }) {
     const stepDepts = rules?.STEP_DEPTS ?? STEP_DEPTS_DEFAULT;
     const configs = stepDepts.map((dept) => (typeof rules?.grConfig === "function" ? rules.grConfig(data, dept) : { dept, steps: [], targets: [] }));
     return {
       now, orders: arrayOf(data?.orders), jobs: arrayOf(data?.jobs), holidays, grConfig: configs, grPlans: arrayOf(data?.grPlans), grRecords: arrayOf(data?.grRecords),
       grHandovers: arrayOf(data?.grHandovers), items: arrayOf(data?.items), boms: arrayOf(data?.boms), compounds: arrayOf(data?.compounds), recipes, standards, plan, rbRates, capacity,
+      settings, rbLotStarts: actuals?.rbLotStarts ?? null, rodLots: actuals?.rodLots ?? null,
     };
   }
 
@@ -1109,7 +1147,7 @@
     if (!geometry) return html;
     if (Number.isFinite(row.restStart) && Number.isFinite(row.restEnd)) {
       const rest = barGeometry(row.restStart, row.restEnd, range, dayPx);
-      if (rest) html += `<span class="gantt-rest" style="left:${px(rest.left)};width:${px(rest.width)}" title="พักยาง ${Math.max(1, Math.round((row.restEnd - row.restStart) / DAY))} วัน"></span>`;
+      if (rest) html += `<span class="gantt-rest" style="left:${px(rest.left)};width:${px(rest.width)}" title="พักยาง ${esc(restDaysOf(row))} วัน"></span>`;
     }
     if (row.actualStart !== null && Number.isFinite(row.actualStart)) {
       const actual = barGeometry(row.actualStart, row.actualFinish ?? layout.now, range, dayPx);
@@ -1288,6 +1326,19 @@
     try {
       if (D.needsCapacity()) D.loadCapacity().then(() => repaintIfStill(routeKey), () => {});
       const state = D.capacity();
+      return { status: state.status, data: state.status === "ready" ? state.data : null };
+    } catch { return none; }
+  }
+  // งานค้าง (20270220010000): ค่าตั้งต้น + วันพักยาง (app_gantt_settings) · เวลาจริงของ RB / SR / QA (app_gantt_actuals) · ข้อมูลคาดการณ์ของฝ่ายขาย (app_gantt_forecast_inputs)
+  //   โหลดครั้งแรกแล้ววาดใหม่ · ไม่มีไฟล์ / ฐานข้อมูลยังไม่มี RPC / ไม่มีสิทธิ์ = data null (เครื่องคำนวณใช้ค่าคงที่และทางเดิม ไม่มีข้อความเตือน)
+  function leftoverInputs(routeKey, key) {
+    const D = root.MNP_GANTT_DATA;
+    const names = { settings: ["settings", "needsSettings", "loadSettings"], actuals: ["actuals", "needsActuals", "loadActuals"], forecast: ["forecastInputs", "needsForecastInputs", "loadForecastInputs"] }[key];
+    const none = { status: "none", data: null };
+    if (!names || typeof D?.[names[0]] !== "function") return none;
+    try {
+      if (D[names[1]]()) D[names[2]]().then(() => repaintIfStill(routeKey), () => {});
+      const state = D[names[0]]();
       return { status: state.status, data: state.status === "ready" ? state.data : null };
     } catch { return none; }
   }
@@ -1499,22 +1550,33 @@
   // orderForecast(ctx) = Map(order.id → { finish, late, daysLate }) จากเครื่องคำนวณตัวเดียวกับหน้าแผนผลิต (คิว / กลุ่มเครื่อง / นาทีต่อ kg จาก RPC ที่ฝ่ายขายอ่านได้ตั้งแต่ 20270127010000)
   //   ฐานข้อมูลยังไม่ให้ฝ่ายขายอ่าน (BOM_FORBIDDEN) หรือยังโหลดไม่เสร็จ = ลำดับตามกำหนดส่งแบบเฟส 1 (ยังคาดการณ์ได้ แต่อาจต่างจากที่ฝ่ายวางแผนเห็น)
   //   ไม่อ่านสูตร / เวลามาตรฐาน / ต้นทุน (ฝ่ายขายไม่มีสิทธิ์) · ใบที่ไม่อยู่ในตาราง (ร่าง ยกเลิก ปิดแล้ว) ไม่มีค่า · จำผลไว้จนข้อมูลเปลี่ยนหรือผ่านไป 1 นาที
+  //   งานค้าง (20270220010000): ค่าตั้งต้น / วันพักยาง (app_gantt_settings) และเวลาจริงของ RB / SR / QA (app_gantt_actuals) ชุดเดียวกับฝ่ายวางแผน
+  //   ฝ่ายขายล้วน (helpers.salesOnly · อ่าน app_bom_master ไม่ได้นอกโหมดทดสอบ) ใช้ app_gantt_forecast_inputs แทนใบ / งานของ BOM เมื่อโหลดได้ (งาน RB คิดจาก rbMinutes)
+  //   ฐานข้อมูลยังไม่มี RPC / ยังโหลดไม่เสร็จ = ข้อมูลของหน้า (ctx.data) แบบเดิม
   const forecastMemo = { key: null, value: new Map() };
+  function forecastSource(ctx, routeKey) {
+    const helpers = ctx?.helpers ?? root.MNP_BOM_ACTIONS?.helpers ?? null;
+    const salesOnly = typeof helpers?.salesOnly === "function" && helpers.salesOnly(ctx?.user ?? null) === true;
+    const inputs = salesOnly ? leftoverInputs(routeKey, "forecast").data : null;
+    return inputs ?? ctx?.data ?? {}; // grConfig ของข้อมูลคาดการณ์ = แถวที่บันทึกไว้ (rules.grConfig เติมค่าตั้งต้นของแผนกที่ไม่มีแถว)
+  }
   function orderForecast(ctx) {
-    const data = ctx?.data ?? {};
     const rules = ctx?.rules ?? root.MNP_BOM_RULES ?? {};
     const now = Number.isFinite(ctx?.now) ? ctx.now : Date.now();
     const routeKey = routeKeyNow();
+    const data = forecastSource(ctx, routeKey);
     const holidays = holidaysNow(routeKey);
     const planInfo = planInputs(routeKey);
     const capInfo = capacityInputs(routeKey);
+    const settings = leftoverInputs(routeKey, "settings").data;
+    const actuals = leftoverInputs(routeKey, "actuals").data;
     const minute = Math.floor(now / 60000);
-    const key = [data, planInfo.data, planInfo.rates, capInfo.data, holidays.size, minute];
+    const key = [data, planInfo.data, planInfo.rates, capInfo.data, settings, actuals, holidays.size, minute];
     if (forecastMemo.key && forecastMemo.key.every((value, index) => value === key[index])) return forecastMemo.value;
     const out = new Map();
     try {
       const planInput = planInfo.data ? { plans: planInfo.data.plans, queues: planInfo.data.queues } : null;
-      const result = engine().buildSchedule(engineInput({ data, rules, now, holidays, plan: planInput, rbRates: planInfo.rates, capacity: capInfo.data }));
+      const result = engine().buildSchedule(engineInput({ data, rules, now, holidays, plan: planInput, rbRates: planInfo.rates, capacity: capInfo.data, settings, actuals }));
       for (const row of arrayOf(result?.orders)) {
         if (Number.isFinite(row?.finish)) out.set(row.id, { finish: row.finish, late: row.late === true, daysLate: Math.max(0, num(row.daysLate)) });
       }
@@ -1546,7 +1608,10 @@
     // คิวที่รอทำมาจากฐานข้อมูล (queues): งานไหนรอทำ / เริ่มแล้ว (รวมงาน RB ที่ผูก WO) ตัดสินที่ฐานข้อมูล หน้าไม่ต้องโหลด WO ของ RubberFlow
     const rights = editRights(planInfo.data, ctx.user ?? null, helpers);
     const planInput = planInfo.data ? { plans: planInfo.data.plans, queues: planInfo.data.queues } : null;
-    const input = engineInput({ data, rules, now, holidays, recipes, standards, plan: planInput, rbRates: planInfo.rates, capacity: capInfo.data });
+    // งานค้าง: ค่าตั้งต้น + วันพักยาง · เวลาจริงของ RB / SR / QA (ไม่มี = ค่าคงที่ / ทางเดิม)
+    const settingsData = leftoverInputs(routeKey, "settings").data;
+    const actualsData = leftoverInputs(routeKey, "actuals").data;
+    const input = engineInput({ data, rules, now, holidays, recipes, standards, plan: planInput, rbRates: planInfo.rates, capacity: capInfo.data, settings: settingsData, actuals: actualsData });
     const result = engine().buildSchedule(input);
     // แผนที่โหลดไว้ไม่รู้จักงานใหม่ในหน้า: โหลดแผนใหม่ครั้งเดียวต่อชุดที่โหลด (กันวนซ้ำ) แล้ววาดใหม่
     if (result.planBehind && planInfo.at && planInfo.at !== lastBehindReload) {
@@ -1613,13 +1678,15 @@
       filters.view === "history" ? "" : `<button type="button" class="btn rf-btn secondary gantt-trial-toggle" data-gantt-trial-toggle aria-pressed="${run ? "true" : "false"}" title="${esc(run ? "เลิกลองจัดแผน ทิ้งการลองแก้ทั้งหมด" : "ลองแก้แผนโดยไม่บันทึก แล้วดูว่าใบไหนเสร็จช้าลง")}">${icon("layers")}${run ? "เลิกลองจัดแผน" : "ลองจัดแผน"}</button>`,
       timeline && baselineJobs.length ? baselineButtonHtml(baselineJobs.length) : "",
       exportMenuHtml(exportItems(report)),
+      // งานค้าง: ค่าตั้งต้นของแผน (ผู้มีสิทธิ์ตามฐานข้อมูลเท่านั้น · ไม่แสดงระหว่างลองจัดแผน)
+      !run && settingsData?.rights?.settings === true ? settingsButtonHtml() : "",
     ].join("");
     const toolbar = toolbarHtml(filters, { ...model.counts, short: model.shortCount }, urlFor, labels, { history: Boolean(planInfo.data), capacity: Boolean(capData), capEdit: !run && capRights.depts.length > 0, tools });
     const trialGroups = trialCap ? queueDepts().flatMap((dept) => groupsOfDept(trialCap, dept).map((group) => ({ id: group.id, label: `${labels.dept?.[dept] ?? dept} · ${group.name}` }))) : [];
     const trialPanel = run ? trialPanelHtml({ view: trialPanelModel(run, trialMem.trials, model, labels, trialCap), items: trialOrderItems(data), groups: trialGroups, now, labels }) : "";
     const baselineHost = timeline && canBaseline ? `<div class="gantt-confirm-host" data-gantt-baseline-host></div>` : "";
     const toolsEnv = {
-      routeKey, rules, report, input, now, holidays, trial: run ? { run, cap: trialCap } : null,
+      routeKey, rules, report, input, now, holidays, trial: run ? { run, cap: trialCap } : null, settings: { data: settingsData, labels, routeKey },
       baseline: { can: canBaseline, jobs: baselineJobs, index: baseIndex ?? new Map(), result, orderNo: (id) => String(model.orderById.get(id)?.no ?? id ?? "") },
     };
     // เฟส 3: มุมมองกำลังการผลิต (ทุกคนที่อ่านแผนได้) · ตั้งค่าเฉพาะผู้มีสิทธิ์ (host ของหน้าต่างตั้งค่า)
@@ -1708,6 +1775,14 @@
           return;
         }
         if (target.closest("[data-gantt-close]")) { const popup = target.closest("[data-popup]"); if (popup) closeOne(popup); return; }
+        // งานค้าง: แก้วันพักยางของชิ้นจากรายละเอียดของ QA (หน้าต่างเดียวกับหน้าชิ้นงาน) · ปิดรายละเอียดก่อน หน้าจึงวาดแผนใหม่ได้หลังบันทึก
+        const restButton = target.closest("[data-gantt-rest]");
+        if (restButton) {
+          const popup = restButton.closest("[data-popup]");
+          if (popup) closeOne(popup);
+          openRestDays(restButton.getAttribute("data-gantt-rest"));
+          return;
+        }
         // เฟส 2: ปุ่มเลื่อนของแถว · ปุ่มแก้ในรายละเอียด (หน้าต่างยืนยันจัดการปุ่มของตัวเอง)
         if (edit && !target.closest("[data-gantt-confirm-host]")) {
           const move = target.closest("[data-gantt-move]");
@@ -1752,7 +1827,7 @@
         const orderJobs = row.kind === "order" && canBaseline ? engine().baselineCandidates(result, baseIndex, { orderId: row.orderId, all: true }) : [];
         const again = orderJobs.some((job) => baseIndex?.has(String(job.jobId)));
         const orderAction = orderJobs.length ? `<div class="gantt-edit"><button type="button" class="btn rf-btn secondary" data-gantt-baseline-order="${esc(row.orderId)}" aria-haspopup="dialog">${icon("calendar")}${again ? "เก็บแผนตั้งต้นของใบนี้ใหม่" : "เก็บแผนตั้งต้นของใบนี้"}</button></div>` : "";
-        popup.innerHTML = popupHtml(popupModel(row, model, labels, rules.UOMS, engine().FALLBACK_DAYS, { editing, baselines: baseIndex }), editing ? editPanelHtml(stage, edit, now) : orderAction);
+        popup.innerHTML = popupHtml(popupModel(row, model, labels, rules.UOMS, shown.settings?.fallbackDays ?? engine().FALLBACK_DAYS, { editing, baselines: baseIndex }), `${editing ? editPanelHtml(stage, edit, now) : orderAction}${run ? "" : restActionsHtml(row, model, settingsData)}`);
         popup.hidden = false;
         bar.setAttribute("aria-expanded", "true");
         placePopup(popup, bar);
@@ -2400,8 +2475,119 @@
   }
   // env = { routeKey, rules, report (env ของ reportCsv), trial: { run, cap, groups } | null, input (ข้อมูลจริง), now, holidays,
   //   baseline: { can, jobs, index, result, orderNo(id) } }
+  // ---------- งานค้าง (20270220010000): ค่าตั้งต้นของแผนผลิต ----------
+  // ฝ่ายวางแผน · ผู้จัดการโรงงาน · admin (rights.settings จากฐานข้อมูล) แก้วันคงที่ของ ST / SR / QA / WH และวันสำรองของ RB / GR / PT / BG / PK (0–30 ทีละครึ่งวัน)
+  //   หน้าต่างเดียว (data-popup เต็มจอ · จอแคบ = แผ่นล่าง): ตัวเลข 9 ช่อง + เหตุผล (จำเป็น) + ประวัติการแก้ · บันทึกแล้ววาดแผนใหม่ทันที (แผนคำนวณใหม่ทุกครั้งที่วาด)
+  const SETTING_FIXED = Object.freeze(["ST", "SR", "QA", "WH"]);
+  const SETTING_FALLBACK = Object.freeze(["RB", "GR", "PT", "BG", "PK"]);
+  const settingsButtonHtml = () => `<button type="button" class="btn rf-btn secondary" data-gantt-settings-open aria-haspopup="dialog">${icon("settings")}ค่าตั้งต้นของแผน</button>`;
+  // ข้อความของค่าที่เปลี่ยนในแถวประวัติ (เฉพาะช่องที่ต่างกัน): "SR 1 → 0.5 วัน"
+  function settingsChangeText(row) {
+    const parts = [];
+    for (const [group, keys] of [["fixedDays", SETTING_FIXED], ["fallbackDays", SETTING_FALLBACK]]) {
+      for (const key of keys) {
+        const before = row.oldValue?.[group]?.[key];
+        const after = row.newValue?.[group]?.[key];
+        if (before === after || after === undefined) continue;
+        const name = group === "fallbackDays" ? `${key} (สำรอง)` : key;
+        parts.push(`${name} ${before ?? "-"} → ${after} วัน`);
+      }
+    }
+    return parts.join(" · ") || "แก้ค่าตั้งต้น";
+  }
+  function settingsDialogHtml(settings, labels, values = null, error = "") {
+    const value = (group, key) => values?.[group]?.[key] ?? settings[group][key];
+    const field = (group, key) => {
+      const name = labels.dept?.[key] ?? key;
+      return `<label class="gantt-edit-field gantt-set-field"><span>${esc(name)}</span><input class="input" type="number" inputmode="decimal" min="0" max="30" step="0.5" value="${esc(value(group, key))}" data-gantt-set="${esc(group)}" data-key="${esc(key)}" aria-label="${esc(`${name} (วันทำงาน)`)}" /></label>`;
+    };
+    const history = arrayOf(settings.history).filter((row) => row.kind === "settings");
+    const historyHtml = history.length
+      ? `<ol class="gantt-set-history">${history.map((row) => `<li><span class="gantt-hist-meta">${esc(`${fmtDateTime(row.at)} · ${row.actorName}`)}</span><span>${esc(settingsChangeText(row))}</span><p class="gantt-hist-reason">${esc(row.reason)}</p></li>`).join("")}</ol>`
+      : `<p class="gantt-note">ยังไม่เคยแก้ · ใช้ค่าตั้งต้นของระบบ</p>`;
+    return `<div class="gantt-confirm-panel gantt-cap-panel gantt-set-panel"><div class="gantt-cap-head"><h2 class="gantt-confirm-title">ค่าตั้งต้นของแผนผลิต</h2><button type="button" class="gantt-popup-close" data-gantt-settings-close aria-label="ปิดค่าตั้งต้นของแผนผลิต">×</button></div>
+      <section class="gantt-cap-sec" aria-labelledby="gantt-set-fixed"><h3 id="gantt-set-fixed">วันทำงานต่อรายการ (แผนกที่ไม่มีเวลามาตรฐาน)</h3><div class="gantt-set-grid">${SETTING_FIXED.map((key) => field("fixedDays", key)).join("")}</div></section>
+      <section class="gantt-cap-sec" aria-labelledby="gantt-set-fallback"><h3 id="gantt-set-fallback">วันทำงานสำรอง (งานที่ยังไม่มีเวลามาตรฐาน)</h3><div class="gantt-set-grid">${SETTING_FALLBACK.map((key) => field("fallbackDays", key)).join("")}</div></section>
+      <label class="gantt-edit-field gantt-reason"><span>เหตุผล (จำเป็น)</span><textarea class="input" rows="2" maxlength="500" data-gantt-settings-reason></textarea></label>
+      <p class="gantt-confirm-error" role="alert"${error ? "" : " hidden"}>${esc(error)}</p>
+      <div class="gantt-confirm-actions"><button type="button" class="btn rf-btn secondary" data-gantt-settings-close>ยกเลิก</button><button type="button" class="btn rf-btn" data-gantt-settings-save>บันทึก</button></div>
+      <section class="gantt-cap-sec" aria-labelledby="gantt-set-history"><h3 id="gantt-set-history">ประวัติการแก้</h3>${historyHtml}</section></div>`;
+  }
+  // ค่าในฟอร์ม → { values, problem } · problem = ข้อความเมื่อมีช่องที่ไม่ใช่ 0–30 ทีละ 0.5
+  function readSettingsForm(panel, labels) {
+    const values = { fixedDays: {}, fallbackDays: {} };
+    let problem = "";
+    for (const input of panel.querySelectorAll("[data-gantt-set]")) {
+      const group = input.getAttribute("data-gantt-set");
+      const key = input.getAttribute("data-key");
+      const raw = String(input.value ?? "").trim();
+      const n = raw === "" ? NaN : Number(raw);
+      if (!(Number.isFinite(n) && n >= 0 && n <= 30 && Number.isInteger(n * 2))) { if (!problem) problem = `${labels.dept?.[key] ?? key}: กรอก 0–30 วัน ทีละครึ่งวัน`; continue; }
+      if (values[group]) values[group][key] = n;
+    }
+    return { values, problem };
+  }
+  function bindSettings(section, env) {
+    const settings = env?.data;
+    const button = section.querySelector("[data-gantt-settings-open]");
+    if (!button || !settings?.rights?.settings) return { escape: () => false };
+    let popup = null;
+    const close = (focus = true) => {
+      if (!popup) return;
+      popup.remove();
+      popup = null;
+      if (focus) button.focus?.();
+    };
+    async function save() {
+      const panel = popup;
+      if (!panel) return;
+      const { values, problem } = readSettingsForm(panel, env.labels);
+      const error = panel.querySelector(".gantt-confirm-error");
+      const show = (message) => { if (error) { error.textContent = message; error.hidden = !message; } };
+      if (problem) { show(problem); return; }
+      const same = SETTING_FIXED.every((key) => values.fixedDays[key] === settings.fixedDays[key]) && SETTING_FALLBACK.every((key) => values.fallbackDays[key] === settings.fallbackDays[key]);
+      if (same) { show(messageOfSettings("GANTT_NO_CHANGE")); return; }
+      const D = root.MNP_GANTT_DATA;
+      const reason = panel.querySelector("[data-gantt-settings-reason]");
+      const clean = D?.cleanReason ? D.cleanReason(reason?.value) : String(reason?.value ?? "").trim();
+      if (!clean) { show(messageOfSettings("GANTT_REASON_REQUIRED")); reason?.focus?.(); return; }
+      if (typeof D?.saveSettings !== "function") { show("บันทึกไม่ได้ในหน้านี้"); return; }
+      const buttons = [...panel.querySelectorAll("button")];
+      buttons.forEach((node) => { node.disabled = true; });
+      const saved = await D.saveSettings({ fixedDays: values.fixedDays, fallbackDays: values.fallbackDays, reason: clean });
+      if (popup !== panel) return;
+      buttons.forEach((node) => { node.disabled = false; });
+      if (!saved.ok) { show(saved.message); return; }
+      toast("บันทึกค่าตั้งต้นของแผนแล้ว");
+      close(false);
+      repaintNow(env.routeKey);
+    }
+    button.addEventListener("click", () => {
+      if (popup) { close(); return; }
+      popup = document.createElement("div");
+      popup.className = "gantt-confirm gantt-cap-modal";
+      popup.setAttribute("data-popup", "");
+      popup.setAttribute("role", "dialog");
+      popup.setAttribute("aria-modal", "true");
+      popup.setAttribute("aria-label", "ค่าตั้งต้นของแผนผลิต");
+      popup.innerHTML = settingsDialogHtml(settings, env.labels);
+      section.appendChild(popup);
+      popup.addEventListener("popup-close", () => close(false)); // กฎกลางของ app.js (ไม่น่าเกิด: หน้าต่างคลุมทั้งจอ)
+      popup.addEventListener("click", (event) => {
+        const target = event.target;
+        if (target === popup || target?.closest?.("[data-gantt-settings-close]")) { close(); return; } // แตะพื้นหลัง / ปิด
+        if (target?.closest?.("[data-gantt-settings-save]")) save();
+      });
+      popup.querySelector("[data-gantt-set]")?.focus?.();
+    });
+    section.addEventListener("keydown", (event) => { if (event.key === "Escape" && popup) { event.stopPropagation(); close(); } });
+    return { escape: () => { if (!popup) return false; close(); return true; } };
+  }
+  const messageOfSettings = (code) => (nodeData ?? root.MNP_GANTT_DATA)?.settingsErrorText?.(code) ?? messageOf(code);
+
   function bindTools(section, env) {
     if (!section?.addEventListener) return;
+    bindSettings(section, env.settings);
     const host = section.querySelector("[data-gantt-baseline-host]");
     const closeMenu = () => {
       const menu = section.querySelector(".gantt-export-menu:not([hidden])");
@@ -2577,6 +2763,7 @@
     exportItems, reportCsv, exportMenuHtml, baselineRights, baselineAsk, baselineConfirmHtml, bindTools,
     ALERT_WEEKS, ALERT_LABEL, ALERTS_HELP, alertSyncState, alertsPanelHtml,
     SA_ORDER_PATH, SA_ORDERS_PATH, alertOrderOf, alertsBoxHtml, orderAlertsOf, orderAlerts, alertChipHtml,
+    ACTUAL_SOURCE_TEXT, actualSourceText, restDaysOf, restActionsHtml, settingsButtonHtml, settingsDialogHtml, settingsChangeText, readSettingsForm, bindSettings, forecastSource,
   };
   if (isNode) { module.exports = api; return; }
   root.MNP_GANTT_PAGES = Object.freeze(api);

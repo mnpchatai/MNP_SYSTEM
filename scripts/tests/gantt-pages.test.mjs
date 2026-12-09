@@ -1869,3 +1869,150 @@ test("SA alerts (M3.1): the shared box takes its own hook and open state and lin
   assert.doesNotMatch(G.alertsPanelHtml({ test: true, alerts }), /<a href=/, "the plan page box has no links");
   assert.match(G.alertsPanelHtml({ test: true, alerts }), /^<details class="gantt-alerts" data-gantt-alerts>/);
 });
+
+// ---------- งานค้างของแผนผลิต (20270220010000): ค่าตั้งต้น · วันพักยาง · เวลาจริง · ฝ่ายขาย · ป้ายแผนก ----------
+// ตัวโหลดจำลองของงานค้าง (ready) · ส่วนที่ไม่ใส่ = unavailable (ฐานข้อมูลก่อน migration)
+function withLeftovers(parts, run, base = {}) {
+  const saved = globalThis.MNP_GANTT_DATA;
+  const state = (value) => () => ({ status: value ? "ready" : "unavailable", data: value ?? null });
+  globalThis.MNP_GANTT_DATA = {
+    ...D, ...base, settings: state(parts.settings), actuals: state(parts.actuals), forecastInputs: state(parts.forecast),
+    needsSettings: () => false, needsActuals: () => false, needsForecastInputs: () => false,
+  };
+  try { return run(); } finally { if (saved === undefined) delete globalThis.MNP_GANTT_DATA; else globalThis.MNP_GANTT_DATA = saved; }
+}
+const settingsData = (over = {}) => D.normalizeSettings({ restDays: { "RB-Q": 3 }, history: [], rights: { settings: false, restDays: false }, ...over });
+
+test("labels (owner D): QA releases the rubber, SR receives and measures the long rods", () => {
+  assert.equal(rules.DEPT_LABEL.QA, "QA · ปล่อยยาง");
+  assert.equal(rules.DEPT_LABEL.SR, "SR · รับและวัดยางเส้นยาว");
+});
+
+test("gantt data: settings, actuals and forecast inputs are checked field by field; forecast inputs keep only what the engine needs", () => {
+  const plain = D.normalizeSettings(null);
+  assert.deepEqual([plain.fixedDays, plain.fallbackDays, plain.restDays, plain.defaultRestDays, plain.history, plain.rights],
+    [{ ST: 1, SR: 1, QA: 1, WH: 1 }, { RB: 4, GR: 2, PT: 2, BG: 2, PK: 2 }, {}, 4, [], { settings: false, restDays: false }], "missing row = defaults");
+  const set = D.normalizeSettings({
+    fixedDays: { ST: 2, SR: 0.5, QA: "x", WH: 31 }, fallbackDays: { RB: 5 }, restDays: { A: 6, B: 1.5, "": 2 }, defaultRestDays: 4, rights: { settings: true, restDays: "yes" },
+    history: [{ at: "2026-12-09T03:00:00Z", actorName: "PP", kind: "settings", itemCode: null, oldValue: { fixedDays: { SR: 1 } }, newValue: { fixedDays: { SR: 0.5 } }, reason: "ปรับตามจริง" }, { kind: "other" }],
+  });
+  assert.deepEqual(set.fixedDays, { ST: 2, SR: 0.5, QA: 1, WH: 1 });
+  assert.deepEqual(set.fallbackDays, { RB: 5, GR: 2, PT: 2, BG: 2, PK: 2 });
+  assert.deepEqual(set.restDays, { A: 6 });
+  assert.deepEqual(set.rights, { settings: true, restDays: false }, "only true counts");
+  assert.equal(set.history.length, 1);
+  assert.deepEqual(set.history[0].newValue, { fixedDays: { SR: 0.5 }, fallbackDays: {} });
+  assert.equal(G.settingsChangeText(set.history[0]), "SR 1 → 0.5 วัน");
+  assert.equal(D.normalizeSettings({ history: [{ kind: "rest_days", itemCode: "A", oldValue: null, newValue: 6, reason: "r" }] }).history[0].newValue, 6);
+  const actuals = D.normalizeActuals({ rbLotStarts: { J1: "2026-12-01T01:00:00Z", J2: "bad" }, rodLots: [{ jobId: "J1", orderId: "O", itemCode: "RB", receivedAt: "2026-12-02T01:00:00Z", qcResult: "pass", status: "stored", decision: null, decidedAt: null, qtyReceived: 9 }, { jobId: "J1", receivedAt: null }] });
+  assert.deepEqual(actuals.rbLotStarts, { J1: Date.parse("2026-12-01T01:00:00Z") });
+  assert.equal(actuals.rodLots.length, 1, "never received = dropped");
+  assert.equal(Object.hasOwn(actuals.rodLots[0], "qtyReceived"), false);
+  const forecast = D.normalizeForecastInputs({
+    orders: [{ id: "O1", status: "released", whDue: 1797724800000, orderedAt: 1797000000000, completedAt: null, customer: "ลูกค้า", price: 9 }],
+    jobs: [{ id: "J1", orderId: "O1", dept: "RB", itemCode: "RB-Q", qtyPlanned: "100", qtyDone: 0, qtyReject: 0, status: "queued", linked: true, reports: [{ at: Date.parse("2026-12-01T01:00:00Z"), kind: null, by: "ชื่อคน" }], rbMinutes: 480, compound: "SECRET", kg: 5 }],
+    grConfig: [{ dept: "GR", steps: [{ code: "GR-04" }], targets: [{ itemCode: "SE", stepCode: "GR-04", perHour: 30, people: 3 }, { itemCode: "SE", stepCode: "GR-05", perHour: 0 }] }],
+    grPlans: [], grRecords: [], grHandovers: [],
+  });
+  assert.deepEqual(Object.keys(forecast.orders[0]).sort(), ["completedAt", "customer", "id", "orderedAt", "status", "whDue"]);
+  assert.deepEqual([forecast.orders[0].whDue, forecast.orders[0].orderedAt], [1797724800000, 1797000000000], "times arrive in ms like app_bom_master");
+  assert.deepEqual([forecast.jobs[0].externalRef, D.normalizeForecastInputs({ jobs: [{ id: "J" }] }).jobs[0].externalRef], [{ woId: null }, null], "linked = a WO exists (status unknown)");
+  assert.equal(Object.hasOwn(forecast.jobs[0], "compound") || Object.hasOwn(forecast.jobs[0], "kg"), false);
+  assert.deepEqual([forecast.jobs[0].qtyPlanned, forecast.jobs[0].rbMinutes, forecast.jobs[0].reports], [100, 480, [{ at: Date.parse("2026-12-01T01:00:00Z"), kind: null }]]);
+  assert.equal(forecast.grConfig[0].targets.length, 1);
+  assert.equal(D.normalizeForecastInputs({ jobs: [{ id: "J", rbMinutes: null }] }).jobs[0].rbMinutes, null);
+  assert.deepEqual(D.settingsPayload({ ST: 1, SR: 1, QA: 1, WH: 1 }, { RB: 4, GR: 2, PT: 2, BG: 2, PK: 2.5 }), { fixedDays: { ST: 1, SR: 1, QA: 1, WH: 1 }, fallbackDays: { RB: 4, GR: 2, PT: 2, BG: 2, PK: 2.5 } });
+  assert.equal(D.settingsPayload({ ST: 1, SR: 1, QA: 1 }, { RB: 4, GR: 2, PT: 2, BG: 2, PK: 2 }), null, "every key is required");
+  assert.equal(D.settingsPayload({ ST: 1, SR: 1, QA: 1, WH: 0.3 }, { RB: 4, GR: 2, PT: 2, BG: 2, PK: 2 }), null, "half days only");
+  assert.equal(D.settingsPayload({ ST: 1, SR: 1, QA: 1, WH: 1, XX: 1 }, { RB: 4, GR: 2, PT: 2, BG: 2, PK: 2 }), null, "no extra keys");
+});
+
+test("gantt data: saving settings and rest days sends the contract arguments, needs a reason and takes the returned state; a missing RPC is unavailable", async () => {
+  const calls = [];
+  const answer = { fixedDays: { ST: 1, SR: 0.5, QA: 1, WH: 1 }, fallbackDays: { RB: 4, GR: 2, PT: 2, BG: 2, PK: 2 }, restDays: { "RB-Q": 3 }, defaultRestDays: 4, history: [], rights: { settings: true, restDays: true } };
+  const data = D.createGanttData({ rpc: async (name, args) => { calls.push([name, args]); return { data: answer, error: null }; }, owner: () => "e1" });
+  const fixed = { ST: 1, SR: 0.5, QA: 1, WH: 1 };
+  const fallback = { RB: 4, GR: 2, PT: 2, BG: 2, PK: 2 };
+  assert.deepEqual(await data.saveSettings({ fixedDays: fixed, fallbackDays: fallback, reason: " " }), { ok: false, code: "GANTT_REASON_REQUIRED", message: D.errorText("GANTT_REASON_REQUIRED") });
+  assert.equal((await data.saveSettings({ fixedDays: { ...fixed, SR: 0.3 }, fallbackDays: fallback, reason: "ปรับตามจริง" })).code, "GANTT_INVALID");
+  assert.equal(calls.length, 0, "nothing is sent before the checks pass");
+  assert.deepEqual(await data.saveSettings({ fixedDays: fixed, fallbackDays: fallback, reason: "  ปรับตามจริง " }), { ok: true });
+  assert.deepEqual(calls.at(-1), ["app_gantt_settings_save", { p_fixed_days: fixed, p_fallback_days: fallback, p_reason: "ปรับตามจริง" }]);
+  assert.equal(data.settings().status, "ready");
+  assert.equal(data.settings().data.fixedDays.SR, 0.5);
+  assert.deepEqual(await data.saveRestDays({ itemCode: "RB-Q", restDays: 3, reason: "ยางแข็ง" }), { ok: true });
+  assert.deepEqual(calls.at(-1), ["app_gantt_rest_days_save", { p_item_code: "RB-Q", p_rest_days: 3, p_reason: "ยางแข็ง" }]);
+  await data.saveRestDays({ itemCode: "RB-Q", restDays: null, reason: "กลับค่าเดิม" });
+  assert.deepEqual(calls.at(-1)[1], { p_item_code: "RB-Q", p_rest_days: null, p_reason: "กลับค่าเดิม" }, "null = back to the default");
+  assert.equal((await data.saveRestDays({ itemCode: "RB-Q", restDays: 1.5, reason: "ยางแข็ง" })).code, "GANTT_INVALID");
+  const denied = D.createGanttData({ rpc: async () => ({ data: null, error: { message: "BOM_FORBIDDEN" } }) });
+  assert.deepEqual(await denied.saveRestDays({ itemCode: "RB-Q", restDays: 2, reason: "ยางแข็ง" }), { ok: false, code: "BOM_FORBIDDEN", message: D.SETTINGS_MESSAGES.BOM_FORBIDDEN });
+  const old = D.createGanttData({ rpc: async () => ({ data: null, error: { code: "PGRST202", message: "Could not find the function public.app_gantt_settings" } }) });
+  for (const [load, get] of [["loadSettings", "settings"], ["loadActuals", "actuals"], ["loadForecastInputs", "forecastInputs"]]) {
+    await old[load]();
+    assert.equal(old[get]().status, "unavailable", get);
+  }
+});
+
+test("popup: QA shows the order's rest days and where the actual times came from; RB names the RubberFlow lot; rest-day buttons only for rights.restDays", () => {
+  const order = { id: "PI-R", customer: "ลูกค้า อาร์", whDue: NOW + 20 * DAY, orderedAt: NOW - 9 * DAY, status: "in_progress" };
+  const rb = { id: "J-RB", orderId: "PI-R", dept: "RB", itemCode: "RB-Q", name: "", kind: "RB", uom: "rod", qtyPlanned: 100, qtyDone: 100, qtyReject: 0, status: "done", doneAt: NOW - 6 * DAY, createdAt: NOW - 9 * DAY, reports: [{ at: NOW - 7 * DAY, good: 100 }], rbMinutes: 480 };
+  const rodLots = [{ jobId: "J-RB", orderId: "PI-R", itemCode: "RB-Q", receivedAt: NOW - 6 * DAY, qcResult: "pass", status: "stored", decision: null, decidedAt: null }];
+  const settings = settingsData();
+  const result = P.buildSchedule({ ...G.engineInput({ data: { orders: [order], jobs: [rb] }, rules, now: NOW, holidays: new Set(), settings, actuals: { rbLotStarts: { "J-RB": NOW - 8 * DAY }, rodLots } }) });
+  const m = G.buildModel({ result, items: [], labels: LABELS, filters: filters("gv=order&st=late,risk,progress,todo,done") });
+  const rows = m.groups.flatMap((group) => group.rows);
+  const lines = (dept) => Object.fromEntries(G.popupModel(rows.find((row) => row.dept === dept), m, LABELS, rules.UOMS, result.settings.fallbackDays).lines);
+  assert.equal(lines("QA")["พักยาง"], "3 วัน");
+  assert.equal(lines("QA")["เวลาจริงจาก"], "การปล่อยล็อตหลังพักยาง / QA ตัดสิน");
+  assert.equal(lines("SR")["เวลาจริงจาก"], "การรับยางเส้นยาวเข้าคลัง (SR)");
+  assert.equal(lines("RB")["เวลาจริงจาก"], "ล็อตแรกใน RubberFlow");
+  assert.equal(lines("WH")["เวลาจริงจาก"], undefined, "no line when no record was used");
+  const qa = rows.find((row) => row.dept === "QA");
+  assert.equal(G.restActionsHtml(qa, m, settings), "", "no right = no button");
+  const editor = settingsData({ rights: { settings: false, restDays: true } });
+  assert.equal(G.restActionsHtml(qa, m, editor), '<div class="gantt-edit" role="group" aria-label="วันพักยางของเส้นยางในใบนี้"><button type="button" class="btn rf-btn secondary" data-gantt-rest="RB-Q" aria-haspopup="dialog">แก้วันพักยาง RB-Q</button></div>');
+  assert.equal(G.restActionsHtml(rows.find((row) => row.dept === "SR"), m, editor), "", "only the QA row");
+  // เครื่องคำนวณเก่า (ไม่มี restDays) = นับจากช่วงพัก
+  assert.equal(G.restDaysOf({ restStart: 0, restEnd: 4 * DAY }), 4);
+});
+
+test("settings dialog: nine numbers labelled with the department, a required reason and the readable history; the toolbar button only for rights.settings", () => {
+  const settings = settingsData({ rights: { settings: true, restDays: false }, history: [{ at: "2026-12-09T03:00:00Z", actorName: "ฝ่าย <PP>", kind: "settings", oldValue: { fallbackDays: { GR: 2 } }, newValue: { fallbackDays: { GR: 3 } }, reason: "<b>เป้าใหม่</b>" }] });
+  const html = G.settingsDialogHtml(settings, LABELS);
+  assert.equal((html.match(/data-gantt-set="/g) ?? []).length, 9);
+  assert.ok(html.includes(`<span>${LABELS.dept.QA}</span>`) && html.includes("QA · ปล่อยยาง"));
+  assert.ok(html.includes("เหตุผล (จำเป็น)"));
+  assert.ok(html.includes("GR (สำรอง) 2 → 3 วัน"));
+  assert.ok(html.includes("&lt;b&gt;เป้าใหม่&lt;/b&gt;") && html.includes("ฝ่าย &lt;PP&gt;"), "history is escaped");
+  const data = queueData();
+  const render = (rights) => withPlan(planData([], { pp: true, depts: ALL_DEPTS }), () => withLeftovers({ settings: settingsData({ rights }) }, () => G.render({ ...ctxOf("", data), user: USERS.pp, helpers }, {}).html, globalThis.MNP_GANTT_DATA));
+  assert.ok(render({ settings: true, restDays: false }).includes("data-gantt-settings-open"));
+  assert.ok(!render({ settings: false, restDays: true }).includes("data-gantt-settings-open"));
+  assert.ok(!withPlan(planData([], { pp: true, depts: ALL_DEPTS }), () => G.render({ ...ctxOf("", data), user: USERS.pp, helpers }, {}).html).includes("data-gantt-settings-open"), "no RPC = no button");
+});
+
+test("order forecast (SA without BOM read): built from app_gantt_forecast_inputs + actuals + settings; RB time from rbMinutes; others keep the page data", () => {
+  const forecast = D.normalizeForecastInputs({
+    orders: [{ id: "PI-S1", status: "released", whDue: NOW + 10 * DAY, orderedAt: NOW - 2 * DAY, completedAt: null, customer: "ลูกค้า เอส" }],
+    jobs: [
+      { id: "S-RB", orderId: "PI-S1", dept: "RB", itemCode: "RB-Q", qtyPlanned: 100, qtyDone: 0, qtyReject: 0, status: "queued", createdAt: NOW - DAY, reports: [], rbMinutes: 480 },
+      { id: "S-GR", orderId: "PI-S1", dept: "GR", itemCode: "SE-Q", qtyPlanned: 60, qtyDone: 0, qtyReject: 0, status: "queued", createdAt: NOW - DAY, reports: [], rbMinutes: null },
+    ],
+    grConfig: [{ dept: "GR", steps: [{ code: "GR-04", name: "ตัด", seq: 1 }], targets: [{ itemCode: "SE-Q", stepCode: "GR-04", perHour: 30 }] }],
+    grPlans: [], grRecords: [], grHandovers: [],
+  });
+  const settings = settingsData({ restDays: { "RB-Q": 2 } });
+  const actuals = { rbLotStarts: {}, rodLots: [] };
+  const sales = { id: "u-sa", role: "sa", dept: "SA", roleCode: "staff", name: "ฝ่ายขาย" };
+  const expected = P.buildSchedule(G.engineInput({ data: forecast, rules, now: NOW, holidays: new Set(), settings, actuals }));
+  assert.equal(expected.stages.find((stage) => stage.id === "S-RB").hours, 8, "480 minutes");
+  assert.equal(expected.stages.find((stage) => stage.id === "S-GR").hours, 2, "60 / 30 per hour");
+  assert.equal(expected.stages.find((stage) => stage.id === "QA:PI-S1").restDays, 2);
+  const got = withLeftovers({ settings, actuals, forecast }, () => G.orderForecast({ ...ctxOf("", {}), user: sales, helpers }));
+  assert.deepEqual(got.get("PI-S1"), { finish: expected.orders[0].finish, late: expected.orders[0].late, daysLate: expected.orders[0].daysLate });
+  // ผู้วางแผน (ไม่ใช่ฝ่ายขายล้วน) ใช้ข้อมูลของหน้า · ฝ่ายขายที่ RPC ยังไม่มี = ข้อมูลของหน้าเหมือนเดิม
+  assert.equal(withLeftovers({ settings, actuals, forecast }, () => G.orderForecast({ ...ctxOf("", { orders: [], jobs: [] }), user: USERS.pp, helpers })).size, 0);
+  const page = { orders: [] };
+  assert.equal(withLeftovers({}, () => G.forecastSource({ ...ctxOf("", page), user: sales, helpers }, "")), page);
+});

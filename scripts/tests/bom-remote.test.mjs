@@ -212,7 +212,8 @@ test("the persona (state.employee of the sandbox) decides the BOM role: admin, m
 test("the company flow uses the PP planning and QA inspection department codes while the Thai labels stay", () => {
   assert.deepEqual(rules.PROCESS_FLOW.map((step) => step.dept), ["SA", "PP", "ST", "RB", "SR", "QA", "GR", "PT", "BG", "PK", "WH"]);
   assert.equal(rules.DEPT_LABEL.PP, "ฝ่ายวางแผน");
-  assert.match(rules.DEPT_LABEL.QA, /ตรวจขนาดยาง/);
+  assert.equal(rules.DEPT_LABEL.QA, "QA · ปล่อยยาง");
+  assert.equal(rules.DEPT_LABEL.SR, "SR · รับและวัดยางเส้นยาว");
   assert.equal(rules.DEPT_LABEL.PL, undefined);
   assert.equal(rules.DEPT_LABEL.QC, undefined);
   assert.ok(rules.FLOW_DEPTS.includes("QA") && !rules.FLOW_DEPTS.includes("QC"));

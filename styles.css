@@ -3349,6 +3349,11 @@ table.bom-tree td.right { white-space: nowrap; }
 .bom-compound-change p { margin: 0 0 8px; }
 .bom-confirm-line { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 700; cursor: pointer; }
 .bom-confirm-line input { width: 20px; height: 20px; flex: none; }
+/* หน้าต่างวันพักยางก่อน QA ปล่อย (แผนผลิต · 20270220010000): ข้อผิดพลาด + ประวัติการแก้ของชิ้น */
+.bom-rest-error { margin: 0; color: var(--danger-ink); font-size: var(--text-meta); font-weight: 600; }
+.bom-rest-error[hidden] { display: none; }
+.bom-rest-history { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.bom-rest-history li { display: grid; gap: 2px; padding: 8px 10px; background: color-mix(in srgb, var(--primary) 5%, var(--paper)); border-left: 3px solid var(--primary); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
 /* ตัวอย่างก่อนบันทึกของหน้าต่างวางจาก Excel และคัดลอกโครงสร้าง */
 .bom-paste-text { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .bom-preview { margin: 0 0 12px; }
@@ -5281,6 +5286,13 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .gantt-cap-jobs-head { margin: 10px 0 4px; color: var(--muted); font-size: var(--text-caption); font-weight: 700; }
 .gantt-cap-jobs { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .gantt-cap-jobs li { display: grid; gap: 1px; }
+
+/* งานค้างของแผนผลิต: หน้าต่างค่าตั้งต้นของแผน (โครงเดียวกับหน้าต่างตั้งค่ากลุ่มเครื่อง) */
+.gantt-set-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.gantt-set-field .input { width: 100%; font-variant-numeric: tabular-nums; }
+.gantt-set-history { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.gantt-set-history li { display: grid; gap: 2px; padding: 8px 10px; font-size: var(--text-meta); background: color-mix(in srgb, var(--primary) 5%, var(--paper)); border-left: 3px solid var(--primary); border-radius: var(--radius-sm); }
+@media (pointer: coarse) { .gantt-set-field .input { min-height: 44px; } }
 
 /* หน้าต่างตั้งค่ากลุ่มเครื่อง (data-popup เต็มจอ · จอแคบ = แผ่นล่างตาม .gantt-confirm) */
 .gantt-cap-modal .gantt-cap-panel { width: min(640px, 100%); }

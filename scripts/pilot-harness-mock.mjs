@@ -5545,6 +5545,191 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     return { version: version + 1 };
   }
 
+  // ---- งานค้างของแผนผลิต (20270220010000): app_gantt_settings / _settings_save / _rest_days_save / app_gantt_actuals / app_gantt_forecast_inputs ----
+  // ผู้อ่าน (ทั้งห้า): ผู้อ่าน BOM หรือฝ่ายขาย (ganttReadActor) · ฝ่ายขายอย่างเดียว = history [] (ไม่มีชื่อและเหตุผล)
+  //   ค่าตั้งต้นของแผน (private.gantt_settings_writer): แผนก PP · ผู้จัดการโรงงาน · admin (ไม่รวมผู้ช่วยผู้จัดการโรงงาน / ผู้จัดการทั่วไป)
+  //   วันพักยางต่อชิ้น (private.gantt_rest_days_writer): หัวหน้าแผนก QA / RB (bom_gr_is_head) · แผนก PP · ผู้จัดการโรงงาน · ผู้ช่วยผู้จัดการโรงงาน · admin (ไม่รวมผู้จัดการทั่วไป)
+  //   ผู้แก้ต้องเป็นผู้อ่าน BOM ด้วย
+  // ลำดับการตรวจเท่ากับฐานข้อมูล: ค่าตั้งต้น = สิทธิ์ (BOM_FORBIDDEN) → ค่า (GANTT_INVALID) → เหตุผล 3–500 (GANTT_REASON_REQUIRED) → เท่าค่าที่ใช้อยู่ทั้งชุด (GANTT_NO_CHANGE)
+  //   วันพักยาง = สิทธิ์ → รหัส 1–60 / วัน 0–30 (GANTT_INVALID) → เหตุผล → ชิ้นไม่พบ (GANTT_INVALID) → เท่าเดิม รวมลบค่าที่ไม่ได้ตั้ง (GANTT_NO_CHANGE) · คืนรูปเดียวกับ app_gantt_settings()
+  // ?ganttdemo=1: ชุดสาธิตครั้งเดียว (seeded) = วันพักยางของเส้นยาง RB ของ DEMO-G01 3 วัน (หัวหน้า RB) · ฝ่ายวางแผนแก้ SR เป็นครึ่งวัน
+  //   + เวลาจริงสาธิตของงาน RB ของ DEMO-G01 (ล็อตแรกใน RubberFlow 1.5 วันก่อน · ล็อตแท่งผ่าน 1 ล็อต + ล็อตที่กักแล้วหัวหน้า QA รับ 1 ล็อต)
+  //   เวลาจริงอื่นมาจากข้อมูลของ mock เอง (bomLoad().rodLots ของใบที่รับแล้ว · rfLoad().lots ที่ไม่ยกเลิกของ WO ที่ผูกงานและไม่ยกเลิก)
+  const GANTT_LEFT_KEY = sandbox ? "mnp-harness-gantt-left" : "mnp-harness-gantt-left-real";
+  const GANTT_FIXED = { ST: 1, SR: 1, QA: 1, WH: 1 };
+  const GANTT_FALLBACK = { RB: 4, GR: 2, PT: 2, BG: 2, PK: 2 };
+  let ganttLeft = null;
+  const ganttLeftPersist = () => { try { storage?.setItem?.(GANTT_LEFT_KEY, JSON.stringify(ganttLeft)); } catch { warnOnce("gantt-left-storage", "[pilot harness] เก็บค่าตั้งต้นของแผนผลิตลง storage ไม่ได้ ข้อมูลอยู่แค่ในหน่วยความจำ"); } };
+  function ganttLeftLoad() {
+    if (!ganttLeft) {
+      try { ganttLeft = JSON.parse(storage?.getItem?.(GANTT_LEFT_KEY) ?? "null"); } catch { ganttLeft = null; }
+      if (!ganttLeft || typeof ganttLeft !== "object") ganttLeft = {};
+      if (!ganttLeft.restDays || typeof ganttLeft.restDays !== "object") ganttLeft.restDays = {};
+      if (!Array.isArray(ganttLeft.history)) ganttLeft.history = [];
+      if (!ganttLeft.demo || typeof ganttLeft.demo !== "object") ganttLeft.demo = { rbLotStarts: {}, rodLots: [] };
+    }
+    if (ganttDemo && !ganttLeft.seeded) ganttLeftSeed();
+    return ganttLeft;
+  }
+  function ganttLeftSeed() {
+    const master = bomLoad();
+    const rb = master.jobs.find((job) => job.orderId === "DEMO-G01" && job.dept === "RB");
+    if (!rb) return;
+    ganttLeft.seeded = true;
+    const at = (days) => iso(startedAt - days * DAY);
+    ganttLeft.restDays[rb.itemCode] = 3;
+    ganttLeft.settings = { fixedDays: { ...GANTT_FIXED, SR: 0.5 }, fallbackDays: { ...GANTT_FALLBACK } };
+    ganttLeft.history = [
+      { at: at(0.3), actorName: "สมศรี วางแผน", kind: "settings", itemCode: null, oldValue: { fixedDays: { ...GANTT_FIXED }, fallbackDays: { ...GANTT_FALLBACK } }, newValue: clone(ganttLeft.settings), reason: "SR รับและวัดเสร็จในครึ่งวัน (ข้อมูลสาธิต)" },
+      { at: at(2), actorName: "หัวหน้า RB สาธิต", kind: "rest_days", itemCode: rb.itemCode, oldValue: null, newValue: 3, reason: "สูตรนี้คืนตัวเร็ว พัก 3 วันพอ (ข้อมูลสาธิต)" },
+    ];
+    ganttLeft.demo = {
+      rbLotStarts: { [rb.id]: at(1.5) },
+      rodLots: [
+        { jobId: rb.id, orderId: rb.orderId, itemCode: rb.itemCode, receivedAt: at(0.6), qcResult: "pass", status: "stored", decision: null, decidedAt: null },
+        { jobId: rb.id, orderId: rb.orderId, itemCode: rb.itemCode, receivedAt: at(0.5), qcResult: "fail", status: "stored", decision: "accept", decidedAt: at(0.2) },
+      ],
+    };
+    ganttLeftPersist();
+  }
+  const ganttSettingsRight = (actor) => bomCanRead(actor) && (actor.dept === "PP" || ["factory_manager", "admin"].includes(actor.role));
+  const ganttRestRight = (actor) => bomCanRead(actor) && (ganttIsHead(actor, "QA") || ganttIsHead(actor, "RB") || actor.dept === "PP" || ["factory_manager", "assistant_factory_manager", "admin"].includes(actor.role));
+  const ganttSettingsNow = (store) => clone(store.settings ?? { fixedDays: GANTT_FIXED, fallbackDays: GANTT_FALLBACK });
+  const ganttLeftOut = (actor) => {
+    const store = ganttLeftLoad();
+    const history = bomCanRead(actor) ? [...store.history].reverse().sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, 100) : [];
+    const current = ganttSettingsNow(store);
+    return clone({
+      fixedDays: current.fixedDays, fallbackDays: current.fallbackDays, restDays: store.restDays, defaultRestDays: 4, history,
+      rights: { settings: ganttSettingsRight(actor), restDays: ganttRestRight(actor) },
+    });
+  };
+  const ganttLeftReason = (value) => {
+    const reason = typeof value === "string" ? value.trim() : "";
+    if (reason.length < 3 || reason.length > 500) fail("GANTT_REASON_REQUIRED");
+    return reason;
+  };
+  // ครบทุกคีย์ ไม่มีคีย์เกิน · ตัวเลข 0–30 ทีละครึ่งวัน (ข้อความตัวเลขไม่รับ เหมือน jsonb number) · ไม่ผ่าน = null
+  const ganttLeftDays = (value, keys) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const given = Object.keys(value);
+    if (given.length !== keys.length || !keys.every((key) => given.includes(key))) return null;
+    for (const key of keys) {
+      const n = value[key];
+      if (typeof n !== "number" || !Number.isFinite(n) || n < 0 || n > 30 || !Number.isInteger(n * 2)) return null;
+    }
+    return Object.fromEntries(keys.map((key) => [key, value[key]]));
+  };
+  function ganttSettingsSave({ p_fixed_days, p_fallback_days, p_reason }) {
+    const actor = ganttReadActor();
+    if (!ganttSettingsRight(actor)) fail("BOM_FORBIDDEN");
+    const fixedDays = ganttLeftDays(p_fixed_days, Object.keys(GANTT_FIXED));
+    const fallbackDays = ganttLeftDays(p_fallback_days, Object.keys(GANTT_FALLBACK));
+    if (!fixedDays || !fallbackDays) fail("GANTT_INVALID");
+    const reason = ganttLeftReason(p_reason);
+    const store = ganttLeftLoad();
+    const oldValue = ganttSettingsNow(store);
+    const newValue = { fixedDays, fallbackDays };
+    if (bomCanon(oldValue) === bomCanon(newValue)) fail("GANTT_NO_CHANGE");
+    store.settings = clone(newValue);
+    store.history.push({ at: iso(now()), actorName: actor.name, kind: "settings", itemCode: null, oldValue, newValue: clone(newValue), reason });
+    ganttLeftPersist();
+    return ganttLeftOut(actor);
+  }
+  function ganttRestDaysSave({ p_item_code, p_rest_days, p_reason }) {
+    const actor = ganttReadActor();
+    if (!ganttRestRight(actor)) fail("BOM_FORBIDDEN");
+    const code = typeof p_item_code === "string" ? p_item_code.trim() : "";
+    if (code.length < 1 || code.length > 60 || /[\u0000-\u001f\u007f]/.test(code)) fail("GANTT_INVALID");
+    if (p_rest_days !== null && p_rest_days !== undefined && !(Number.isInteger(p_rest_days) && p_rest_days >= 0 && p_rest_days <= 30)) fail("GANTT_INVALID");
+    const reason = ganttLeftReason(p_reason);
+    if (!bomLoad().items.some((item) => item.code === code)) fail("GANTT_INVALID");
+    const days = p_rest_days ?? null;
+    const store = ganttLeftLoad();
+    const before = Object.hasOwn(store.restDays, code) ? store.restDays[code] : null;
+    if (before === days) fail("GANTT_NO_CHANGE");
+    if (days === null) delete store.restDays[code]; else store.restDays[code] = days;
+    store.history.push({ at: iso(now()), actorName: actor.name, kind: "rest_days", itemCode: code, oldValue: before, newValue: days, reason });
+    ganttLeftPersist();
+    return ganttLeftOut(actor);
+  }
+  const ganttIso = (value) => {
+    if (typeof value === "number" && Number.isFinite(value)) return iso(value);
+    if (typeof value === "string" && Number.isFinite(Date.parse(value))) return iso(Date.parse(value));
+    return null;
+  };
+  // rbLotStarts = ล็อตแรกที่ไม่ยกเลิกของ WO ที่ผูกงานและไม่ยกเลิก (rf_orders.source_job_no) · rodLots = ล็อตแท่งของใบที่รับแล้ว เรียงตามเวลารับ (ไม่มีชื่อ จำนวน ค่าที่วัด)
+  const ganttActualsOut = () => {
+    const store = ganttLeftLoad();
+    const master = bomLoad();
+    const rf = rfLoad();
+    const jobs = new Set(master.jobs.map((job) => job.id));
+    const rbLotStarts = {};
+    for (const wo of rf.orders) {
+      if (!wo?.sourceJobId || !jobs.has(wo.sourceJobId) || wo.status === "cancelled") continue;
+      const first = rf.lots.filter((lot) => lot?.orderId === wo.id && !lot.cancelled).map((lot) => Number(lot.createdAt)).filter(Number.isFinite).sort((a, b) => a - b)[0];
+      if (first !== undefined && (rbLotStarts[wo.sourceJobId] === undefined || iso(first) < rbLotStarts[wo.sourceJobId])) rbLotStarts[wo.sourceJobId] = iso(first);
+    }
+    for (const [jobId, at] of Object.entries(store.demo.rbLotStarts)) if (jobs.has(jobId) && (rbLotStarts[jobId] === undefined || at < rbLotStarts[jobId])) rbLotStarts[jobId] = at;
+    const rodLots = master.rodLots.filter((lot) => lot.source === "order" && lot.jobNo && ganttIso(lot.receivedAt) !== null).map((lot) => ({
+      jobId: lot.jobNo, orderId: lot.orderId ?? null, itemCode: lot.itemCode, receivedAt: ganttIso(lot.receivedAt), qcResult: ["pass", "fail"].includes(lot.qc?.result) ? lot.qc.result : null, status: lot.status, decision: lot.decision ?? null, decidedAt: ganttIso(lot.decidedAt),
+    }));
+    const all = [...rodLots, ...store.demo.rodLots.filter((lot) => jobs.has(lot.jobId))].sort((a, b) => (a.receivedAt < b.receivedAt ? -1 : a.receivedAt > b.receivedAt ? 1 : bomCmp(a.jobId, b.jobId)));
+    return clone({ rbLotStarts, rodLots: all });
+  };
+  // เฉพาะที่เครื่องคำนวณใช้ (เวลาเป็นมิลลิวินาที): ใบที่ปล่อยผลิต / กำลังผลิต / ปิดแล้ว และงานของใบเหล่านั้น · ไม่มีสูตร kg น้ำหนัก ราคา รูป ชื่อพนักงาน ล็อต / สต็อก
+  //   rbMinutes = นาทีมาตรฐานของทั้ง qtyPlanned (qtyPlanned × kg ต่อหน่วย × นาทีต่อ kg ของ ganttRates · ไม่มี = null) · linked = งานผูก WO แล้ว
+  //   grConfig = แถวที่บันทึกไว้เท่านั้น · grRecords = หนึ่งแถวต่อ งาน × วันที่ × สถานะ (เวลาบันทึกแรก) · grHandovers = หนึ่งแถวต่อ งาน × สถานะ (เวลาส่งแรก)
+  const ganttForecastOut = () => {
+    const master = bomLoad();
+    const cost = globalThis.MNP_COST_RULES;
+    const rates = new Map(ganttRates().rates.map((row) => [row.compound, row.minutesPerKg]));
+    const itemOf = (code) => master.items.find((item) => item.code === code) ?? null;
+    const bomOf = (code) => master.boms.filter((bom) => bom.itemCode === code && bom.status === "approved").sort((a, b) => (Number(b.revision) || 0) - (Number(a.revision) || 0))[0] ?? null;
+    const rbMinutes = (job) => {
+      if (job.dept !== "RB" || !cost) return null;
+      const item = itemOf(job.itemCode);
+      if (!item) return null;
+      const compound = cost.rbCompoundOf(item, bomOf(job.itemCode), itemOf);
+      const perKg = rates.get(compound);
+      const kg = cost.rbKgPerUnit(item, bomOf(job.itemCode));
+      return perKg > 0 && kg > 0 ? Math.round(Number(job.qtyPlanned) * kg * perKg * 1e6) / 1e6 : null;
+    };
+    const orders = master.orders.filter((order) => ["released", "in_progress", "completed"].includes(order.status));
+    const live = new Set(orders.map((order) => order.id));
+    const jobs = master.jobs.filter((job) => live.has(job.orderId));
+    const jobIds = new Set(jobs.map((job) => job.id));
+    const deptOf = (row) => row?.dept ?? (row?.key && row.key !== "gr" ? String(row.key).toUpperCase() : "GR");
+    const firstBy = (rows, keyOf, timeOf) => {
+      const out = new Map();
+      for (const row of rows) {
+        const key = keyOf(row);
+        const at = ganttMs(timeOf(row));
+        const prev = out.get(key);
+        if (!prev || (at !== null && (prev.at === null || at < prev.at))) out.set(key, { row, at });
+      }
+      return [...out.values()];
+    };
+    return clone({
+      orders: orders.map((order) => ({ id: order.id, status: order.status, whDue: ganttMs(order.whDue), orderedAt: ganttMs(order.orderedAt), completedAt: ganttMs(order.completedAt), customer: order.customer ?? "" })),
+      jobs: jobs.map((job) => ({
+        id: job.id, orderId: job.orderId, dept: job.dept, itemCode: job.itemCode, qtyPlanned: Number(job.qtyPlanned) || 0, qtyDone: Number(job.qtyDone) || 0, qtyReject: Number(job.qtyReject) || 0,
+        status: job.status, doneAt: ganttMs(job.doneAt), dueAt: ganttMs(job.dueAt), createdAt: ganttMs(job.createdAt), linked: job.externalRef !== null && job.externalRef !== undefined,
+        reports: (job.reports ?? []).filter((report) => report && typeof report === "object").map((report) => ({ at: report.at ?? null, kind: report.kind ?? null })), rbMinutes: rbMinutes(job),
+      })),
+      grConfig: (master.grConfig ?? []).map((row) => ({
+        dept: deptOf(row),
+        steps: (row.steps ?? []).filter((step) => step && typeof step === "object").map((step) => ({ code: step.code ?? null, name: step.name ?? null, kind: step.kind ?? null, seq: step.seq ?? null, active: step.active ?? null })),
+        targets: (row.targets ?? []).filter((target) => target && typeof target === "object").map((target) => ({ itemCode: target.itemCode ?? null, stepCode: target.stepCode ?? null, perHour: target.perHour ?? null })),
+      })),
+      grPlans: (master.grPlans ?? []).filter((plan) => jobIds.has(plan.jobId)).map((plan) => ({ jobId: plan.jobId, steps: (plan.steps ?? []).filter((step) => step && typeof step === "object").map((step) => ({ code: step.code ?? null, qtyTarget: step.qtyTarget ?? null })) })),
+      grRecords: firstBy((master.grRecords ?? []).filter((row) => jobIds.has(row.jobId)), (row) => `${row.jobId}|${row.workDate}|${row.status ?? ""}`, (row) => row.createdAt)
+        .map(({ row, at }) => ({ jobId: row.jobId, workDate: row.workDate, createdAt: at, status: row.status ?? "" })),
+      grHandovers: firstBy((master.grHandovers ?? []).filter((row) => jobIds.has(row.jobId)), (row) => `${row.jobId}|${row.status ?? ""}`, (row) => row.sentAt)
+        .map(({ row, at }) => ({ jobId: row.jobId, sentAt: at, status: row.status ?? "" })),
+    });
+  };
+
   // ---- แผนผลิต เฟส 4 M2 (20270129010000): app_gantt_baseline_save + baselines ของ app_gantt_plan ----
   // ลำดับการตรวจเท่ากับฐานข้อมูล: สิทธิ์ (ผู้อ่าน BOM ที่จัดคิวได้ทุกแผนก) = BOM_FORBIDDEN → อาร์เรย์ 1–5000 แถว = GANTT_INVALID → เหตุผลที่ส่งมา 3–500 = GANTT_REASON_REQUIRED
   //   → ทีละแถว: รูป / รหัสซ้ำ / เวลา ISO / วันที่ไม่มีจริง / เสร็จก่อนเริ่ม / นอกช่วง 3 ปีก่อน – 5 ปีหลัง = GANTT_INVALID · งานไม่มี / ยกเลิก / ใบไม่ใช่ released, in_progress = GANTT_STALE
@@ -6187,6 +6372,21 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       const actor = ganttReadActor();
       ganttAlertDemoSeed(actor);
       return clone({ test: sandbox, alerts: ganttAlertFeed(actor) });
+    },
+    // งานค้างของแผนผลิต (ดู ganttLeftOut)
+    app_gantt_settings() {
+      const actor = ganttReadActor();
+      return ganttLeftOut(actor);
+    },
+    app_gantt_settings_save: (args) => ganttSettingsSave(args ?? {}),
+    app_gantt_rest_days_save: (args) => ganttRestDaysSave(args ?? {}),
+    app_gantt_actuals() {
+      ganttReadActor();
+      return ganttActualsOut();
+    },
+    app_gantt_forecast_inputs() {
+      ganttReadActor();
+      return ganttForecastOut();
     },
     ...MDR_RPC,
     ...TRAINING_RPC,

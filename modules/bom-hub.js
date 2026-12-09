@@ -191,7 +191,7 @@
     const table = ui.table([{ label: "ส่วนประกอบ" }, { label: "ใช้ต่อชิ้นแม่ 1 หน่วย", className: "right", title: "ปริมาณที่ใช้ทำชิ้นที่อยู่เหนือบรรทัดนี้ 1 หน่วย รวมเผื่อเสียแล้ว" }, { label: "ต้องใช้รวม", className: "right", title: "ปริมาณรวมสำหรับจำนวนในช่อง “คำนวณสำหรับ”" }], body, { emptyText, className: "bom-tree" });
     const warn = missing.length ? ui.callout("warn", `ไม่พบชิ้นงานในทะเบียน: ${esc(missing.join(", "))}`) : "";
     // เส้นยางเปิดหน้าของตัวเอง: สูตรและข้อมูลการตัดอยู่ในการ์ดนี้ (แก้ได้ที่ปุ่มเดียว) ต้นไม้ข้างล่างมีแค่บรรทัดสูตรยาง
-    const rodCard = isRod ? ui.card(ui.kv(rubberFacts(ctx, item)), { title: "ข้อมูลเส้นยาง", actions: canEdit ? ui.openButton("แก้ข้อมูลเส้นยาง", "rubberEdit", { code: item.code }, { className: "" }) : "" }) : "";
+    const rodCard = isRod ? ui.card(ui.kv([...rubberFacts(ctx, item), pages.restDaysFact?.(ctx, item) ?? null]), { title: "ข้อมูลเส้นยาง", actions: canEdit ? ui.openButton("แก้ข้อมูลเส้นยาง", "rubberEdit", { code: item.code }, { className: "" }) : "" }) : "";
     // แผงข้างไม่เป็น aria-live (อ่านซ้ำทั้งแผงทุกครั้งที่คลิก): โปรแกรมอ่านจอได้ยินแค่ชื่อบรรทัดที่เลือกจาก [data-tree-status] และบรรทัดที่เลือกมี aria-current
     const aside = `<aside class="card rf-card bom-tree-side" data-tree-side aria-label="รายละเอียดของบรรทัดที่เลือก"><p class="muted">เลือกบรรทัดเพื่อดูรายละเอียด</p></aside>`;
     // แถบลากระหว่างต้นไม้กับแผงรายละเอียด (จอกว้าง): ลาก หรือลูกศรซ้าย/ขวา ปรับความกว้างของแผง ดับเบิลคลิกคืนค่าเดิม · จำค่าไว้ในเบราว์เซอร์นี้
