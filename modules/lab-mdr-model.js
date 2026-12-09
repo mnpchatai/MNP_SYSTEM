@@ -68,6 +68,9 @@
     Object.freeze({ key: "delta", label: "MH−ML", kind: "torque" }),
     Object.freeze({ key: "ts2_s", label: "ts2", kind: "time" }),
     Object.freeze({ key: "t90_s", label: "t90", kind: "time" }),
+    // t100 (เจ้าของงานขอ 2026-12-08): ตารางผลรายครั้ง AVG/SD และป้ายกราฟแรงบิดเท่านั้น ไม่อยู่ในกราฟแนวโน้ม ช่วงอ้างอิง สัญญาณแนวโน้ม
+    //   นอกช่วงอ้างอิง หรือเวลาทดสอบแนะนำ (ชุดเหล่านั้นเลือกค่าเองด้วย TREND_METRICS และ TREND_MODES ของ lab-mdr-views.js ไม่ได้วนจาก METRICS)
+    Object.freeze({ key: "t100_s", label: "t100", kind: "time" }),
   ]);
 
   const SKIP = Object.freeze({
@@ -124,6 +127,7 @@
   // ML = จุดต่ำสุดครั้งแรก · MH = สูงสุดตั้งแต่จุดนั้น (เจ้าของงานยืนยัน 2026-12-08: บางกราฟเริ่มสูงที่วินาที 0 ตอนปิดแม่พิมพ์แล้วแรงบิดลดลง
   //   MH จากทั้งกราฟจึงสูงเกินจริงและ t50/t90 ไม่มีค่า) กติกาเดียวกับ plateauOf และ app_lab_mdr_upload / private.lab_mdr_f1_recompute_mh
   //   ใน 20270215010000_lab_mdr_f1_mh_after_min.sql
+  // t100 = วินาทีแรกตั้งแต่จุดต่ำสุดที่แรงบิดถึง MH (ตรงกับ T100 ในหัวไฟล์ของเครื่องทุกแถวที่เครื่องเขียนค่าไว้ · private.lab_mdr_t100 ใน 20270217010000_lab_mdr_t100.sql)
   function cureFromCurve(curve) {
     let low = 0;
     for (let index = 1; index < curve.length; index += 1) if (curve[index] < curve[low]) low = index;
@@ -136,16 +140,16 @@
       return null;
     };
     const at = (percent) => reach(ml + (percent / 100) * (mh - ml));
-    return { ml, mh, ts1_s: reach(ml + 1), ts2_s: reach(ml + 2), t50_s: at(50), t90_s: at(90) };
+    return { ml, mh, ts1_s: reach(ml + 1), ts2_s: reach(ml + 2), t50_s: at(50), t90_s: at(90), t100_s: reach(mh) };
   }
 
-  // หัวไฟล์ที่ชื่อ T เลื่อน (มี T10 ไม่มี T100) → ชื่อจริงของแต่ละค่า
+  // หัวไฟล์ที่ชื่อ T เลื่อน (มี T10 ไม่มี T100) → ชื่อจริงของแต่ละค่า (ชื่อ T10 T30 T50 T90 = ค่าจริง T30 T50 T90 T100)
   function headerTimes(header) {
     const shifted = !("T100" in header) && "T10" in header;
     const pick = (label) => parseClock(header[label]);
     return shifted
-      ? { t50_s: pick("T30"), t90_s: pick("T50") }
-      : { t50_s: pick("T50"), t90_s: pick("T90") };
+      ? { t50_s: pick("T30"), t90_s: pick("T50"), t100_s: pick("T90") }
+      : { t50_s: pick("T50"), t90_s: pick("T90"), t100_s: pick("T100") };
   }
 
   // อ่านไฟล์หนึ่งไฟล์ → { ok: true, test } หรือ { ok: false, reason, name }
@@ -838,11 +842,12 @@
     const mh = test?.mh;
     return Number.isFinite(ml) && Number.isFinite(mh) && Math.round((mh - ml) * 1e6) / 1e6 < NOT_CURED_RISE;
   }
-  // ผลที่แสดง: F2 ยางไม่พองตัว (no_swell) · F1 ยางไม่สุก (not_cured) = t50/t90 เป็น null (ไม่นับใน AVG/SD กราฟ และช่วงอ้างอิง) ค่าเดิมของ t90 อยู่ที่ t90_raw
-  // ชุดที่ไม่มีครั้งไหนเข้ากติกา = อาร์เรย์เดิม (ไม่คัดลอก)
+  // ผลที่แสดง: F2 ยางไม่พองตัว (no_swell) · F1 ยางไม่สุก (not_cured) = t50/t90/t100 เป็น null (ไม่นับใน AVG/SD กราฟ และช่วงอ้างอิง)
+  //   ค่าเดิมของ t90 / t100 อยู่ที่ t90_raw / t100_raw · ชุดที่ไม่มีครั้งไหนเข้ากติกา = อาร์เรย์เดิม (ไม่คัดลอก)
+  const notMeasured = (test, flag) => ({ ...test, t50_s: null, t90_s: null, t100_s: null, [flag]: true, t90_raw: test.t90_s, t100_raw: test.t100_s ?? null });
   function applyDisplayRules(tests, partKey) {
-    if (partKey === "F2") return tests.map((test) => (noSwell(test) ? { ...test, t50_s: null, t90_s: null, no_swell: true, t90_raw: test.t90_s } : test));
-    if (partKey === "F1" && tests.some(notCured)) return tests.map((test) => (notCured(test) ? { ...test, t50_s: null, t90_s: null, not_cured: true, t90_raw: test.t90_s } : test));
+    if (partKey === "F2") return tests.map((test) => (noSwell(test) ? notMeasured(test, "no_swell") : test));
+    if (partKey === "F1" && tests.some(notCured)) return tests.map((test) => (notCured(test) ? notMeasured(test, "not_cured") : test));
     return tests;
   }
 
@@ -951,8 +956,8 @@
   // ฟีดจากฐานข้อมูล → ตัวเลขเป็น number (numeric ของ Postgres อาจมาเป็นข้อความ)
   // formula = สูตรของฟีด (ฟีดไม่ส่งชื่อสูตรต่อครั้ง) ใช้ประกอบล็อต · production_date / lot_* : feed รุ่นเก่า (ก่อน 20270205010000) ไม่มีคีย์เหล่านี้ = ไม่มีล็อต (null)
   function normalizeTests(rows, formula = "") {
-    // start_torque: feed รุ่นเก่า (ก่อน 20270122010000) ไม่มีคีย์นี้ = ไม่มีค่า
-    const numeric = ["temperature_c", "set_minutes", "ml", "mh", "ts1_s", "ts2_s", "t50_s", "t90_s", "vc1", "vc2", "start_torque"];
+    // start_torque: feed รุ่นเก่า (ก่อน 20270122010000) ไม่มีคีย์นี้ = ไม่มีค่า · t100_s เช่นกัน (ก่อน 20270217010000)
+    const numeric = ["temperature_c", "set_minutes", "ml", "mh", "ts1_s", "ts2_s", "t50_s", "t90_s", "t100_s", "vc1", "vc2", "start_torque"];
     const digit = (value) => { const parsed = num(value); return Number.isInteger(parsed) && parsed >= 1 && parsed <= 9 ? parsed : null; };
     return (Array.isArray(rows) ? rows : []).map((row) => {
       const test = { ...row, machine_id: String(row.machine_id ?? ""), test_date: String(row.test_date ?? ""), test_time: String(row.test_time ?? "").slice(0, 5) };
@@ -1204,7 +1209,7 @@
 
   const api = {
     MAX_FILE_BYTES, MAX_POINTS, UPLOAD_BATCH, CURVE_BATCH, CURVE_BATCH_POINTS, CURVE_OUTCOMES, CURVE_SLACK_S, NO_SWELL_RISE, NO_SWELL_END_S, NOT_CURED_RISE, MIN_BAND_TESTS, PARTS, METRICS, SKIP, findPart,
-    parseClock, splitName, cureFromCurve, parseIni, testKey, classifyFiles, groupSkipped, chunk, chunkGroups, SHORT_FORMULA_CHARS, shortFormulaWarnings,
+    parseClock, splitName, cureFromCurve, headerTimes, parseIni, testKey, classifyFiles, groupSkipped, chunk, chunkGroups, SHORT_FORMULA_CHARS, shortFormulaWarnings,
     looksLikeCurveFile, parseCurveFile, curveDate, curvePayload, chunkCurves, newCurveTally, tallyCurveOutcomes,
     mean, sampleSd, normalBand, MIN_REF_DAYS, referenceBand, referenceKey, referenceFor, referenceOf, metricValue, summarize, groupByDate, hasMetric, normalizeTests, noSwell, notCured, applyDisplayRules,
     TREND_METRICS, TREND_RULES, TREND_REF_DAYS, TREND_RUN, TREND_MIN_DAYS, TREND_QUIET_MS, TREND_METRIC_LABELS, trendValue, trendDays, trendSignals, trendEvaluate, trendApply, trendAlertText, formatDateRange,

@@ -341,17 +341,17 @@ set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"8b000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 select is((public.app_lab_mdr_feed('F1', 'T0001')->'tests'->0) - array[
     'id', 'machine_id', 'test_date', 'test_time', 'temperature_c', 'set_minutes', 'ml', 'mh',
-    'ts1_s', 'ts2_s', 't50_s', 't90_s', 'vc1', 'vc2', 'result', 'start_torque'],
+    'ts1_s', 'ts2_s', 't50_s', 't90_s', 't100_s', 'vc1', 'vc2', 'result', 'start_torque'],
   '{"production_date":"2026-11-05","lot_mill":1,"lot_strand":2,"lot_specimen":1,"lot_report_id":"121"}'::jsonb,
   'a test with a lot carries exactly the five new keys with values');
 select is((select t - array[
     'id', 'machine_id', 'test_date', 'test_time', 'temperature_c', 'set_minutes', 'ml', 'mh',
-    'ts1_s', 'ts2_s', 't50_s', 't90_s', 'vc1', 'vc2', 'result', 'start_torque']
+    'ts1_s', 'ts2_s', 't50_s', 't90_s', 't100_s', 'vc1', 'vc2', 'result', 'start_torque']
            from jsonb_array_elements(public.app_lab_mdr_feed('F2', 'T0004')->'tests') t where t->>'machine_id' = '311'),
   '{"production_date":null,"lot_mill":null,"lot_strand":null,"lot_specimen":null,"lot_report_id":null}'::jsonb,
   'a test without a lot carries the five keys as JSON nulls');
-select is((select count(*)::integer from jsonb_object_keys(public.app_lab_mdr_feed('F1', 'T0001')->'tests'->0)), 21,
-  'a test carries the 16 earlier keys plus the five lot keys and nothing else');
+select is((select count(*)::integer from jsonb_object_keys(public.app_lab_mdr_feed('F1', 'T0001')->'tests'->0)), 22,
+  'a test carries the 16 earlier keys plus the five lot keys and t100_s (20270217010000) and nothing else');
 select ok(public.app_lab_mdr_feed('F1', 'T0001')->'tests'->0 ?& array[
     'id', 'machine_id', 'test_date', 'test_time', 'temperature_c', 'set_minutes', 'ml', 'mh',
     'ts1_s', 'ts2_s', 't50_s', 't90_s', 'vc1', 'vc2', 'result', 'start_torque'],

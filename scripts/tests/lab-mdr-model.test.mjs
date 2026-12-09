@@ -48,26 +48,52 @@ test("the crossing is searched after the minimum, so the falling start of the cu
   const parsed = model.parseIni(iniText());
   assert.ok(parsed.test.ts1_s > 10, "torque is above ML + 1 during the first seconds, but ts1 is after the minimum");
   const curve = [7, 5, 3, 2, 2.5, 3.1, 4.2, 6, 7, 9, 9];
-  assert.deepEqual(model.cureFromCurve([2.4, 2.2, 2, 2, 2.5, 2.6, 2.6, 2.6, 2.6, 2.6]), { ml: 2, mh: 2.6, ts1_s: null, ts2_s: null, t50_s: 4, t90_s: 5 },
+  assert.deepEqual(model.cureFromCurve([2.4, 2.2, 2, 2, 2.5, 2.6, 2.6, 2.6, 2.6, 2.6]), { ml: 2, mh: 2.6, ts1_s: null, ts2_s: null, t50_s: 4, t90_s: 5, t100_s: 5 },
     "a level never reached after the minimum is null, not a wrong time; ML is the first of equal lows");
-  assert.deepEqual(model.cureFromCurve(curve), { ml: 2, mh: 9, ts1_s: 5, ts2_s: 6, t50_s: 7, t90_s: 9 });
+  assert.deepEqual(model.cureFromCurve(curve), { ml: 2, mh: 9, ts1_s: 5, ts2_s: 6, t50_s: 7, t90_s: 9, t100_s: 9 });
 });
 
 test("MH is the highest torque at or after the lowest point: a curve that starts high (die closing) and falls gives MH, t50 and t90 like the machine", () => {
   // ปิดแม่พิมพ์: วินาที 0 สูงสุดของทั้งกราฟ แรงบิดลดลงถึงต่ำสุด แล้วขึ้นเล็กน้อย (ยางไม่สุก) · ข้อมูลสมมติ
   const falling = [9, 5, 3, 2, 2.5, 3.1, 4.2, 6, 7, 7.5, 7.5];
-  assert.deepEqual(model.cureFromCurve(falling), { ml: 2, mh: 7.5, ts1_s: 5, ts2_s: 6, t50_s: 7, t90_s: 8 },
+  assert.deepEqual(model.cureFromCurve(falling), { ml: 2, mh: 7.5, ts1_s: 5, ts2_s: 6, t50_s: 7, t90_s: 8, t100_s: 9 },
     "MH = 7.5 (the 9 at second 0 is before the minimum), so t50/t90 exist");
   const slight = [10.6, 9.8, 9.3, 9.1, 9.05, 9.0, 9.1, 9.3, 9.5, 9.6, 9.65, 9.7, 9.7];
-  assert.deepEqual(model.cureFromCurve(slight), { ml: 9, mh: 9.7, ts1_s: null, ts2_s: null, t50_s: 8, t90_s: 10 },
+  assert.deepEqual(model.cureFromCurve(slight), { ml: 9, mh: 9.7, ts1_s: null, ts2_s: null, t50_s: 8, t90_s: 10, t100_s: 11 },
     "starts high, falls, rises 0.7 dNm: MH 9.7 not 10.6, ts1 never reached");
   // กราฟที่ค่าสูงสุดอยู่หลังจุดต่ำสุดอยู่แล้ว: ผลเหมือนกติกาเดิม (สูงสุดของทั้งกราฟ)
   const parsed = model.parseIni(iniText());
   assert.deepEqual([parsed.test.ml, parsed.test.mh, parsed.test.t50_s, parsed.test.t90_s], [2, 8, 70, 118]);
   const late = [3, 2.5, 2, 4, 6, 8, 8.5, 8.4, 8.4, 8.4];
-  assert.deepEqual(model.cureFromCurve(late), { ml: 2, mh: 8.5, ts1_s: 3, ts2_s: 3, t50_s: 4, t90_s: 5 });
+  assert.deepEqual(model.cureFromCurve(late), { ml: 2, mh: 8.5, ts1_s: 3, ts2_s: 3, t50_s: 4, t90_s: 5, t100_s: 6 });
   // ค่าสูงสุดเท่ากันทั้งก่อนและหลังจุดต่ำสุด: MH เท่าเดิม
   assert.equal(model.cureFromCurve([8, 4, 2, 5, 8, 8, 8, 8, 8, 8]).mh, 8);
+});
+
+test("t100 = the first second at or after the lowest point where the torque reaches MH (same rule as private.lab_mdr_t100)", () => {
+  // กราฟคงที่หลังถึงยอด: วินาทีแรกที่ถึงยอด ไม่ใช่วินาทีสุดท้าย · ไฟล์จำลองขึ้นถึง 8.0 ที่วินาที 130 (= T100 "2:10" ในหัวไฟล์)
+  assert.equal(model.cureFromCurve([3, 2, 4, 6, 8, 8, 8, 8, 8, 8]).t100_s, 4, "a plateau: the first second at MH");
+  assert.equal(model.parseIni(iniText()).test.t100_s, 130);
+  // ค่าสูงสุดอยู่ที่วินาทีสุดท้าย (marching modulus)
+  assert.equal(model.cureFromCurve([3, 2, 3, 4, 5, 6, 7, 8, 8.5, 9]).t100_s, 9, "the maximum at the last second");
+  // ยอดตอนปิดแม่พิมพ์ที่วินาที 0 สูงกว่า MH: ไม่ใช่ t100 (ค้นตั้งแต่จุดต่ำสุด)
+  const spike = [12, 6, 2, 4, 6, 7, 7.5, 7.4, 7.4, 7.4];
+  assert.deepEqual([model.cureFromCurve(spike).mh, model.cureFromCurve(spike).t100_s], [7.5, 6], "the 12 at second 0 is before the minimum");
+  // ไฟล์ที่หัวไฟล์เขียน T100 0:00: t100 ยังมาจากกราฟ
+  assert.equal(model.parseIni(iniText({ header: { T100: "0:00" } })).test.t100_s, 130, "the machine wrote 0:00, the curve still gives t100");
+  assert.ok("t100_s" in model.parseIni(iniText()).test, "the upload payload (test) carries t100_s");
+});
+
+test("F2 t100 comes from the header: T100, or T90 in a shifted header (T10 … T90 = real T30 … T100); 0:00 = no value", () => {
+  assert.deepEqual(model.headerTimes({ T50: "1:01", T90: "4:21", T100: "6:40" }), { t50_s: 61, t90_s: 261, t100_s: 400 });
+  assert.deepEqual(model.headerTimes({ T10: "0:34", T30: "1:01", T50: "4:21", T90: "9:00" }), { t50_s: 61, t90_s: 261, t100_s: 540 }, "shifted names");
+  assert.deepEqual(model.headerTimes({ T50: "1:01", T90: "4:21", T100: "0:00" }), { t50_s: 61, t90_s: 261, t100_s: null }, "0:00 = not measured");
+  assert.equal(model.headerTimes({ T50: "1:01", T90: "4:21" }).t100_s, null, "no T100 and no T10: no value");
+  const rows = [];
+  const normal = model.parseIni(iniText({ name: "A2004F2", rows, header: { MH: "34131.000", ML: "8444.000", T100: "7:05", T50: "1:01", T90: "4:21" } }));
+  assert.deepEqual([normal.ok, normal.test.t90_s, normal.test.t100_s], [true, 261, 425]);
+  const shifted = model.parseIni(iniText({ name: "SEP001F2", rows, header: { MH: "17983.000", ML: "6192.000", T10: "0:34", T30: "1:01", T50: "4:21", T90: "9:00", T100: undefined } }));
+  assert.deepEqual([shifted.test.t90_s, shifted.test.t100_s], [261, 540]);
 });
 
 test("names: trimmed, F1 = cure, F2 = swelling, formula without the suffix; anything else is skipped with a reason", () => {
@@ -196,15 +222,16 @@ test("B: tests with different set times (or temperatures) are averaged per group
 
 test("C: an F2 test where the rubber did not swell keeps ML/MH but its t50/t90 are not measured", () => {
   const f2 = model.normalizeTests([
-    { id: 1, machine_id: "111", test_date: "2026-11-14", test_time: "09:00", set_minutes: 30, temperature_c: 155, ml: 6092, mh: 6097, t50_s: 1793, t90_s: 1797 },
+    { id: 1, machine_id: "111", test_date: "2026-11-14", test_time: "09:00", set_minutes: 30, temperature_c: 155, ml: 6092, mh: 6097, t50_s: 1793, t90_s: 1797, t100_s: 1799 },
     { id: 2, machine_id: "112", test_date: "2026-11-16", test_time: "10:45", set_minutes: 40, temperature_c: 155, ml: 6337, mh: 6900, t50_s: 2400, t90_s: 2400 },
-    { id: 3, machine_id: "113", test_date: "2026-11-03", test_time: "15:12", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, t50_s: 61, t90_s: 261 },
+    { id: 3, machine_id: "113", test_date: "2026-11-03", test_time: "15:12", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, t50_s: 61, t90_s: 261, t100_s: 400 },
     { id: 4, machine_id: "114", test_date: "2026-11-03", test_time: "15:40", set_minutes: 30, temperature_c: 155, ml: 8000, mh: 8070, t50_s: 120, t90_s: 400 },
   ]);
   const shown = model.applyDisplayRules(f2, "F2");
   assert.deepEqual(shown.map((test) => [test.no_swell === true, test.t90_s]), [[true, null], [true, null], [false, 261], [true, null]],
     "MH−ML under 1% of ML (A2401 14 Nov), or t90 at the set time (SNBR002 40 min), or both");
   assert.deepEqual([shown[0].ml, shown[0].mh, shown[0].t50_s, shown[0].t90_raw], [6092, 6097, null, 1797], "ML/MH stay, the machine's t90 is kept aside");
+  assert.deepEqual([shown[0].t100_s, shown[0].t100_raw, shown[2].t100_s, shown[2].t100_raw], [null, 1799, 400, undefined], "t100 is left out the same way, kept aside as t100_raw");
   assert.equal(f2[0].t90_s, 1797, "the stored rows are not changed");
   assert.equal(model.noSwell({ ml: 8000, mh: 8100, set_minutes: 30, t90_s: 1789 }), false, "1.25 % rise and t90 11 s before the end: a real result");
   assert.equal(model.noSwell({ ml: 8000, mh: 8100, set_minutes: 30, t90_s: 1790 }), true, "t90 10 s before the end");
@@ -216,7 +243,7 @@ test("C: an F2 test where the rubber did not swell keeps ML/MH but its t50/t90 a
 test("F1 not cured (MH − ML under 1 dNm): ML/MH stay, t50/t90 are not counted in AVG/SD, the trend or the cure-time columns", () => {
   assert.equal(model.NOT_CURED_RISE, 1);
   const f1 = model.normalizeTests([
-    { id: 1, machine_id: "1", test_date: "2026-11-14", test_time: "09:00", set_minutes: 30, temperature_c: 155, ml: "9.263", mh: "10.002", t50_s: 32, t90_s: 48 },
+    { id: 1, machine_id: "1", test_date: "2026-11-14", test_time: "09:00", set_minutes: 30, temperature_c: 155, ml: "9.263", mh: "10.002", t50_s: 32, t90_s: 48, t100_s: 61 },
     { id: 2, machine_id: "2", test_date: "2026-11-14", test_time: "09:30", set_minutes: 30, temperature_c: 155, ml: "1.23", mh: "15.65", t50_s: 70, t90_s: 118 },
     { id: 3, machine_id: "3", test_date: "2026-11-14", test_time: "10:00", set_minutes: 30, temperature_c: 155, ml: "7.001", mh: "8.001", t50_s: 27, t90_s: 55 },
     { id: 4, machine_id: "4", test_date: "2026-11-14", test_time: "10:30", set_minutes: 30, temperature_c: 155, ml: "7.831", mh: "7.831", t50_s: 1724, t90_s: 1724 },
@@ -227,6 +254,8 @@ test("F1 not cured (MH − ML under 1 dNm): ML/MH stay, t50/t90 are not counted 
   const shown = model.applyDisplayRules(f1, "F1");
   assert.deepEqual(shown.map((test) => [test.not_cured === true, test.t50_s, test.t90_s]), [[true, null, null], [false, 70, 118], [false, 27, 55], [true, null, null]]);
   assert.deepEqual([shown[0].ml, shown[0].mh, shown[0].t90_raw], [9.263, 10.002, 48], "ML/MH stay, the machine's t90 is kept aside");
+  assert.deepEqual([shown[0].t100_s, shown[0].t100_raw, shown[3].t100_raw], [null, 61, null], "t100 too: null, the stored value kept as t100_raw (no value = null)");
+  assert.equal(f1[0].t100_s, 61, "the stored t100 is not changed");
   assert.equal(f1[0].t90_s, 48, "the stored rows are not changed");
   assert.equal(model.applyDisplayRules(f1, "F2").some((test) => test.not_cured), false, "the cure rule is for F1 only");
   const stats = model.groupByDate(shown)[0].groups[0].stats;
@@ -374,6 +403,9 @@ test("F2 now has the torque chart, but its result files still need no curve", ()
 });
 
 test("start torque: the first column, hidden when empty like the others; numbers from the feed (text or number), a missing key is no value; AVG/SD over the rows that have one", () => {
+  assert.deepEqual(model.METRICS.map((metric) => metric.key), ["start_torque", "ml", "mh", "delta", "ts2_s", "t90_s", "t100_s"], "t100 right after t90");
+  assert.deepEqual(model.METRICS.at(-1), { key: "t100_s", label: "t100", kind: "time" });
+  assert.deepEqual([...model.TREND_METRICS], ["ml", "mh", "ts2_s", "t90_s"], "t100 is not in the trend signals");
   const start = model.METRICS[0];
   assert.deepEqual([start.key, start.label, start.kind], ["start_torque", "แรงบิดเริ่มต้น", "torque"], "first, before ML");
   assert.ok(model.METRICS.every((metric) => !("always" in metric)), "no column is forced to show");
@@ -385,6 +417,7 @@ test("start torque: the first column, hidden when empty like the others; numbers
     { id: 5, machine_id: "115", test_date: "2026-11-05", test_time: "08:50", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, start_torque: 0 },
   ]);
   assert.deepEqual(rows.map((row) => row.start_torque), [775.5, 1224.5, null, null, 0], "text becomes a number, null and a missing key stay no value, 0 is a value");
+  assert.deepEqual(model.normalizeTests([{ t100_s: "400" }, { t100_s: null }, {}]).map((row) => row.t100_s), [400, null, null], "t100: a feed before 20270217010000 has no key = no value");
   assert.deepEqual(rows.map((row) => model.metricValue(row, "start_torque")), [775.5, 1224.5, null, null, 0]);
   const stats = model.groupByDate(rows)[0].groups[0].stats.start_torque;
   assert.equal(stats.n, 3, "rows without a value are left out, not counted as zero");

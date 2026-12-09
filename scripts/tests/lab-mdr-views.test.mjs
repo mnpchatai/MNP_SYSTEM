@@ -359,6 +359,42 @@ test("F1 not cured (MH − ML under 1 dNm): t90 shows the machine's value in gre
   assert.match(none, />27:41<small/, "all not cured: the machine's value still shows");
 });
 
+test("t100: a column right after t90, left out like t90 when not cured / not swelled, absent on a database without t100, never in the trend or reference range", () => {
+  const f1 = model.applyDisplayRules(model.normalizeTests([
+    { id: 1, machine_id: "1", test_date: "2026-11-14", test_time: "09:00", set_minutes: 30, temperature_c: 155, ml: 7.926, mh: 8.4, t90_s: 1661, t100_s: 1700 },
+    { id: 2, machine_id: "2", test_date: "2026-11-14", test_time: "09:40", set_minutes: 30, temperature_c: 155, ml: 2, mh: 8, ts2_s: 50, t90_s: 118, t100_s: 130 },
+    { id: 3, machine_id: "3", test_date: "2026-11-14", test_time: "10:20", set_minutes: 30, temperature_c: 155, ml: 5, mh: 5.2, t90_s: null, t100_s: null },
+  ]), "F1");
+  const days = model.groupByDate(f1);
+  const html = views.resultsTable("F1", days, []);
+  assert.match(html, /<th scope="col" class="num">t90 \(นาที:วินาที\)<\/th><th scope="col" class="num">t100 \(นาที:วินาที\)<\/th>/, "t100 right after t90");
+  assert.match(html, />27:41<small class="lab-mdr-unmeasured-tag" aria-hidden="true">ยางไม่สุก<\/small>.*?<\/td><td class="num lab-mdr-unmeasured" title="ยางไม่สุก: MH−ML น้อยกว่า 1 dNm \(ไม่นับใน AVG\/SD\)">28:20<span class="sr-only">/, "not cured: the machine's t100 in grey, like t90, without a second label");
+  assert.equal(count(html, /<small class="lab-mdr-unmeasured-tag"/g), count(html, />27:41<small/g), "one ยางไม่สุก label per row");
+  assert.match(html, /<td class="num">1:58<\/td><td class="num">2:10<\/td>/, "the cured test keeps its t100");
+  assert.equal(count(html, /title="ยางไม่สุก: MH−ML น้อยกว่า 1 dNm">–/g), 2, "no stored t90 or t100 = dash in both");
+  assert.match(html, /t90 \/ t100 สีเทา = ยางไม่สุก/, "one note names both columns");
+  assert.equal(days[0].groups[0].stats.t100_s.n, 1, "AVG/SD of t100 only from the cured test");
+  // ฐานข้อมูลก่อน 20270217010000: ฟีดไม่มี t100_s = ไม่มีคอลัมน์ (แม้มีครั้งที่ยางไม่สุก)
+  const old = model.applyDisplayRules(model.normalizeTests([
+    { id: 1, machine_id: "1", test_date: "2026-11-14", test_time: "09:00", set_minutes: 30, temperature_c: 155, ml: 7.926, mh: 8.4, t90_s: 1661 },
+    { id: 2, machine_id: "2", test_date: "2026-11-14", test_time: "09:40", set_minutes: 30, temperature_c: 155, ml: 2, mh: 8, t90_s: 118 },
+  ]), "F1");
+  const oldHtml = views.resultsTable("F1", model.groupByDate(old), []);
+  assert.doesNotMatch(oldHtml, /t100/, "no t100 column and no t100 in the note");
+  assert.match(oldHtml, /t90 สีเทา = ยางไม่สุก/);
+  // F2 ยางไม่พองตัว: t100 เป็น "–" พร้อมเหตุผล เหมือน t90
+  const f2 = model.applyDisplayRules(model.normalizeTests([
+    { id: 1, machine_id: "111", test_date: "2026-11-14", test_time: "09:00", set_minutes: 30, temperature_c: 155, ml: 6092, mh: 6097, t90_s: 1797, t100_s: 1799 },
+    { id: 2, machine_id: "112", test_date: "2026-11-14", test_time: "09:40", set_minutes: 30, temperature_c: 155, ml: 8444, mh: 34131, t90_s: 261, t100_s: 425 },
+  ]), "F2");
+  const f2Html = views.resultsTable("F2", model.groupByDate(f2), []);
+  assert.equal(count(f2Html, /<td class="num lab-mdr-unmeasured" title="ยางไม่พองตัว[^"]*">–/g), 2, "t90 and t100 of the test that did not swell");
+  assert.match(f2Html, /<td class="num">4:21<\/td><td class="num">7:05<\/td>/);
+  // กราฟแนวโน้ม ช่วงอ้างอิง และนอกช่วงอ้างอิง ไม่มี t100
+  assert.equal(views.TREND_MODES.some((mode) => mode.key === "t100_s"), false);
+  assert.equal(views.bandLookup(days).keys.includes("t100_s"), false);
+});
+
 test("D: the normal band needs 10 tests of one condition and says how many it is based on", () => {
   const make = (n) => model.groupByDate(model.normalizeTests(Array.from({ length: n }, (_, i) => ({ id: i, machine_id: "1", test_date: `2026-11-${String(1 + (i % 9)).padStart(2, "0")}`, test_time: `0${i % 9}:00`, set_minutes: 30, temperature_c: 155, ml: 1, mh: 6 + (i % 3) * 0.2 }))));
   const nine = views.trendSvg(make(9), "delta", 600, "F1");
@@ -634,6 +670,9 @@ test("the picked line's tooltip: test time, machine ID, elapsed time, torque wit
   assert.equal(count(f1, /dNm/g), 1);
   const bare = views.pickTipHtml({ item: { ...item, t90: null, time: "" }, second: 65, torque: 1234.56 }, "F2");
   assert.doesNotMatch(bare, /lab-tip-when/, "one day and no test time: no empty header line");
+  const t100 = views.pickTipHtml({ item: { ...item, t100: 210 }, second: 155, torque: 6.789 }, "F1");
+  assert.match(visibleText(t100), / t90 2:57 t100 3:30 $/, "t100 right after t90");
+  assert.doesNotMatch(f1, /t100/, "no t100: no t100 row");
 });
 
 test("phone: the touch pick radius is 40 screen px converted to chart units, the mouse keeps 24 chart units", () => {
@@ -694,6 +733,10 @@ test("phone: the strip above the plot shows the picked line, otherwise only the 
   const multi = views.stripHtml(pick, "F1", { multi: true }).split('<span class="lab-mdr-strip-line">').slice(1);
   assert.match(visibleText(multi[0]), /^ ID 11&lt;b&gt; 2 พ\.ย\. 2569 · 15:49 $/, "several days: the date joins line 1");
   assert.doesNotMatch(views.stripHtml({ ...pick, item: { ...item, t90: null } }, "F1"), /t90/, "no t90 in the line when the curve never reached 90%");
+  const withT100 = views.stripHtml({ ...pick, item: { ...item, t100: 210 } }, "F1").split('<span class="lab-mdr-strip-line">').slice(1);
+  assert.match(visibleText(withT100[1]), / t90 2:57 t100 3:30 $/, "t100 after t90 on line 2");
+  assert.match(withT100[1], /<span class="lab-mdr-strip-t100"><span class="lab-mdr-tip-row" title="t100 \(นาที:วินาที\)">t100<b>3:30<\/b><\/span><\/span>/, "in its own wrapper (narrow phones hide it by CSS)");
+  assert.doesNotMatch(one, /t100/);
   assert.doesNotMatch(one, /lab-mdr-tip-rows|วันก่อนหน้า/, "no list");
   const hint = views.stripHtml(null, "F1", { multi: true });
   assert.equal(visibleText(hint).trim(), "แตะหรือชี้ที่เส้นเพื่อดูว่าเป็นครั้งไหน", "the hint fits a finger and a mouse");
