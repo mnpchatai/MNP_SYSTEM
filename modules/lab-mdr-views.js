@@ -684,10 +684,11 @@
       const value = model.metricValue(test, metric.key);
       if ((test.no_swell || test.not_cured) && metric.key in LEFT_OUT_RAW) {
         const note = test.no_swell ? NO_SWELL_NOTE : NOT_CURED_NOTE;
-        // F1 ยางไม่สุก: แสดง t90 / t100 ที่เครื่องวัดได้ (t90_raw / t100_raw) เป็นสีเทาพร้อมป้าย ให้รู้ว่าเครื่องได้ผลอะไร แต่ไม่นับ (เจ้าของงาน 2026-12-08) · ไม่มีค่า = "–"
+        // F1 ยางไม่สุก: แสดง t90 / t100 ที่เครื่องวัดได้ (t90_raw / t100_raw) เป็นสีเทา ให้รู้ว่าเครื่องได้ผลอะไร แต่ไม่นับ (เจ้าของงาน 2026-12-08) · ไม่มีค่า = "–"
+        //   ป้าย "ยางไม่สุก" เฉพาะช่อง t90 (บอกครั้งเดียวต่อแถว) ช่อง t100 มีเหตุผลใน title และข้อความสำหรับโปรแกรมอ่านหน้าจอ
         const stored = test[LEFT_OUT_RAW[metric.key]];
         const raw = test.not_cured && Number.isFinite(stored) ? model.formatMetric(metric, stored, partKey) : "";
-        if (raw) return `<td class="num lab-mdr-unmeasured" title="${esc(`${note} (${NOT_COUNTED})`)}">${esc(raw)}<small class="lab-mdr-unmeasured-tag" aria-hidden="true">ยางไม่สุก</small><span class="sr-only"> ${esc(note)} · ${NOT_COUNTED}</span></td>`;
+        if (raw) return `<td class="num lab-mdr-unmeasured" title="${esc(`${note} (${NOT_COUNTED})`)}">${esc(raw)}${metric.key === "t90_s" ? `<small class="lab-mdr-unmeasured-tag" aria-hidden="true">ยางไม่สุก</small>` : ""}<span class="sr-only"> ${esc(note)} · ${NOT_COUNTED}</span></td>`;
         return `<td class="num lab-mdr-unmeasured" title="${esc(note)}">–<span class="sr-only"> ${esc(note)}</span></td>`;
       }
       const text = model.formatMetric(metric, value, partKey);

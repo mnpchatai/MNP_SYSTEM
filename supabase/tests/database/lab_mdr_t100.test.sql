@@ -13,7 +13,7 @@ select no_plan();
 select has_column('public', 'lab_mdr_tests', 't100_s', 'lab_mdr_tests has t100_s');
 select col_type_is('public', 'lab_mdr_tests', 't100_s', 'integer', 't100_s is an integer (seconds)');
 select col_is_null('public', 'lab_mdr_tests', 't100_s', 't100_s may be null (no value)');
-select ok(exists (select 1 from pg_constraint where conrelid = 'public.lab_mdr_tests'::regclass and conname = 'lab_mdr_tests_t100_s_nonneg' and contype = 'c'),
+select ok(exists (select 1 from pg_constraint where conrelid = 'public.lab_mdr_tests'::regclass and conname = 'lab_mdr_tests_t100_s_range' and contype = 'c'),
   'the named check constraint exists');
 select ok(not has_function_privilege('anon', 'private.lab_mdr_t100(text,real[],jsonb)', 'execute')
           and not has_function_privilege('authenticated', 'private.lab_mdr_t100(text,real[],jsonb)', 'execute')

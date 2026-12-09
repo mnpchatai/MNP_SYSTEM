@@ -368,7 +368,8 @@ test("t100: a column right after t90, left out like t90 when not cured / not swe
   const days = model.groupByDate(f1);
   const html = views.resultsTable("F1", days, []);
   assert.match(html, /<th scope="col" class="num">t90 \(นาที:วินาที\)<\/th><th scope="col" class="num">t100 \(นาที:วินาที\)<\/th>/, "t100 right after t90");
-  assert.match(html, />27:41<small class="lab-mdr-unmeasured-tag" aria-hidden="true">ยางไม่สุก<\/small>.*?<\/td><td class="num lab-mdr-unmeasured" title="ยางไม่สุก: MH−ML น้อยกว่า 1 dNm \(ไม่นับใน AVG\/SD\)">28:20<small class="lab-mdr-unmeasured-tag"/, "not cured: the machine's t100 in grey, like t90");
+  assert.match(html, />27:41<small class="lab-mdr-unmeasured-tag" aria-hidden="true">ยางไม่สุก<\/small>.*?<\/td><td class="num lab-mdr-unmeasured" title="ยางไม่สุก: MH−ML น้อยกว่า 1 dNm \(ไม่นับใน AVG\/SD\)">28:20<span class="sr-only">/, "not cured: the machine's t100 in grey, like t90, without a second label");
+  assert.equal(count(html, /<small class="lab-mdr-unmeasured-tag"/g), count(html, />27:41<small/g), "one ยางไม่สุก label per row");
   assert.match(html, /<td class="num">1:58<\/td><td class="num">2:10<\/td>/, "the cured test keeps its t100");
   assert.equal(count(html, /title="ยางไม่สุก: MH−ML น้อยกว่า 1 dNm">–/g), 2, "no stored t90 or t100 = dash in both");
   assert.match(html, /t90 \/ t100 สีเทา = ยางไม่สุก/, "one note names both columns");
