@@ -186,7 +186,7 @@ from (values
   ('GL-KJ2', 'GL-PI-2', 'PK', 'GL-FG1', 'FG', 'pcs', 4, 'done', timestamptz '2026-12-06 09:00:00+00', null, '[]'::jsonb),
   ('GL-DJ3', 'GL-PI-3', 'GR', 'GL-FG1', 'FG', 'pcs', 3, 'queued', null, null, '[]'::jsonb),
   ('GL-RJ4', 'GL-PI-3', 'RB', 'GL-RB3', 'RB', 'rod', 5, 'queued', null, null, '[]'::jsonb),
-  ('GL-RJ5', 'GL-PI-3', 'RB', 'GL-RB3', 'RB', 'rod', 5, 'queued', null, null, '[]'::jsonb),
+  ('GL-RJ5', 'GL-PI-3', 'RB', 'GL-RB1', 'RB', 'rod', 5, 'queued', null, null, '[]'::jsonb),
   ('GL-GJ4', 'GL-PI-4', 'GR', 'GL-FG1', 'FG', 'pcs', 2, 'done', now() - interval '62 days', null, '[]'::jsonb)
 ) v(job_no, pi_no, dept, item, kind, uom, qty, status, done_at, ref, reports)
 join public.bom_orders o on o.is_test and o.pi_no = v.pi_no;
@@ -222,9 +222,9 @@ from (values
   ('ROD-GL-8', 'GL-PI-1', 'GL-RJ3', 'GL-RB3', 'WO-GL-3', 'cancelled', null, null, null, null, null, null),
   ('ROD-GL-9', 'GL-PI-3', 'GL-RJ4', 'GL-RB3', 'WO-GL-4', 'stored', 5, '{"result":"pass"}'::jsonb, timestamptz '2026-12-02 01:00:00+00', null, null, null),
   ('ROD-GL-10', 'GL-PI-3', 'GL-RJ4', 'GL-RB3', 'WO-GL-4', 'held', 5, '{"result":"fail"}'::jsonb, timestamptz '2026-12-02 03:00:00+00', null, null, null),
-  ('ROD-GL-11', 'GL-PI-3', 'GL-RJ5', 'GL-RB3', 'WO-GL-5', 'returned', 5, '{"result":"fail"}'::jsonb, timestamptz '2026-12-02 01:00:00+00',
+  ('ROD-GL-11', 'GL-PI-3', 'GL-RJ5', 'GL-RB1', 'WO-GL-5', 'returned', 5, '{"result":"fail"}'::jsonb, timestamptz '2026-12-02 01:00:00+00',
    'return', 'คืนแก้', timestamptz '2026-12-02 05:00:00+00'),
-  ('ROD-GL-12', 'GL-PI-3', 'GL-RJ5', 'GL-RB3', 'WO-GL-5', 'scrapped', 5, '{"result":"fail"}'::jsonb, timestamptz '2026-12-02 02:00:00+00',
+  ('ROD-GL-12', 'GL-PI-3', 'GL-RJ5', 'GL-RB1', 'WO-GL-5', 'scrapped', 5, '{"result":"fail"}'::jsonb, timestamptz '2026-12-02 02:00:00+00',
    'scrap', 'ทิ้ง', timestamptz '2026-12-02 06:00:00+00')
 ) v(lot_no, pi_no, job_no, item, wo_no, status, qty_received, qc, received_at, decision, note, decided_at)
 join public.bom_orders o on o.is_test and o.pi_no = v.pi_no;
