@@ -512,7 +512,7 @@ function fakeDom() {
   const make = (tag = "div") => {
     const el = {
       tag, children: [], parentElement: null, attrs: new Map(), listeners: {}, style: {}, hidden: false, innerHTML: "", className: "",
-      classList: { set: new Set(), toggle(name, on) { if (on) this.set.add(name); else this.set.delete(name); }, contains(name) { return this.set.has(name); } },
+      classList: { set: new Set(), toggle(name, on) { if (on) this.set.add(name); else this.set.delete(name); }, contains(name) { return this.set.has(name); }, add(name) { this.set.add(name); }, remove(name) { this.set.delete(name); } },
       setAttribute(name, value) { this.attrs.set(name, String(value)); }, getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; },
       hasAttribute(name) { return this.attrs.has(name); }, removeAttribute(name) { this.attrs.delete(name); },
       appendChild(child) { child.parentElement = this; this.children.push(child); return child; },
@@ -533,6 +533,10 @@ function fakeDom() {
   const matches = (node, selector) => selector.split(",").map((part) => part.trim()).some((part) => {
     const popup = /^\[data-popup\](:not\(\[hidden\]\))?$/.exec(part);
     if (popup) return node.hasAttribute("data-popup") && (!popup[1] || !node.hidden);
+    // .คลาส (จาก classList) · ชื่อแท็ก
+    const cls = /^\.([\w-]+)$/.exec(part);
+    if (cls) return node.classList.set.has(cls[1]);
+    if (/^[a-z]+$/.test(part)) return node.tag === part;
     const attr = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(part);
     return attr ? node.hasAttribute(attr[1]) && (attr[2] === undefined || node.getAttribute(attr[1]) === attr[2]) : false;
   });
@@ -604,6 +608,8 @@ test("bind: tapping a bar creates a data-popup inside that bar's wrapper, sets a
     second.appendChild(closer);
     click(closer);
     assert.equal(second.hidden, true);
+    // แตะที่ว่างในแผนผัง = เลิกเลือกแท่ง (แท่งที่เลือกไม่ค้างในหน่วยความจำไปเทสต์อื่น)
+    click(rowsNode);
   } finally {
     delete globalThis.document;
     delete globalThis.closePopup;
@@ -2750,8 +2756,154 @@ test("manual days html: the end handle shows only in the department view, for ed
   const handleRule = /\.gantt-days-handle \{([^}]*)\}/.exec(css)?.[1] ?? "";
   assert.match(handleRule, /touch-action: none/);
   assert.match(handleRule, /width: (2[4-9]|[3-9]\d)px/);
-  assert.match(css, /\.gantt-bar-wrap:hover > \.gantt-days-handle, \.gantt-bar-wrap:focus-within > \.gantt-days-handle, \.gantt-bar\[aria-expanded="true"\] ~ \.gantt-days-handle/);
+  assert.match(css, /\.gantt-bar-wrap:hover > \.gantt-days-handle, \.gantt-bar-wrap:focus-within > \.gantt-days-handle, \.gantt-bar\[aria-expanded="true"\] ~ \.gantt-days-handle, \.gantt-bar-wrap\.is-picked > \.gantt-days-handle/);
   assert.doesNotMatch(/\.gantt-bar \{([^}]*)\}/.exec(css)?.[1] ?? "", /touch-action/, "the bar itself still scrolls the chart");
+  // ที่จับคลุมปลายแท่งไม่เกิน 4 px (แท่งสั้นยังคลิกตัวแท่งได้) · กว้าง ≥ 24 px · จอสัมผัส ≥ 32 px
+  const overlap = (rule) => {
+    const width = Number(/width: (\d+)px/.exec(rule)?.[1]);
+    const right = Number(/right: (-?\d+)px/.exec(rule)?.[1]);
+    return { width, overlap: width + right };
+  };
+  const fine = overlap(handleRule);
+  assert.ok(fine.width >= 24 && fine.overlap <= 4 && fine.overlap > 0, JSON.stringify(fine));
+  const coarse = overlap(/@media \(pointer: coarse\) \{ \.gantt-days-handle \{([^}]*)\}/.exec(css)?.[1] ?? "");
+  assert.ok(coarse.width >= 32 && coarse.overlap <= 4 && coarse.overlap > 0, JSON.stringify(coarse));
+});
+
+test("manual days release: a job without an override is proposed even at its rounded length (compared with the drawn end); an override compares the days", () => {
+  const start = at("2026-11-30T08:00:00"); // จันทร์
+  const none = new Set();
+  const partial = { manualDays: null, plannedStart: start, plannedFinish: at("2026-12-01T11:00:00") }; // 11 ชม. ทำงาน = 1.4 วัน
+  assert.equal(G.currentDays(partial, none), 1);
+  assert.equal(G.resizeChanged(partial, 1, none, 36), true, "dragged to the rounded 1 day: the bar does change (1.4 → 1 day), so it is proposed");
+  const whole = { manualDays: null, plannedStart: start, plannedFinish: at("2026-12-01T17:00:00") };
+  assert.equal(G.resizeChanged(whole, 2, none, 36), false, "the same end as drawn");
+  assert.equal(G.resizeChanged(whole, 3, none, 36), true);
+  assert.equal(G.resizeChanged({ ...whole, plannedFinish: at("2026-12-01T16:00:00") }, 2, none, 36), false, "an hour apart = 1.5 px at the day zoom: not a change");
+  assert.equal(G.resizeChanged({ ...whole, plannedFinish: at("2026-12-01T16:00:00") }, 2, none, 120), true, "the same hour is 5 px when zoomed in");
+  const manual = { ...whole, manualDays: 2 };
+  assert.equal(G.resizeChanged(manual, 2, none, 36), false, "an override: same days = no change");
+  assert.equal(G.resizeChanged(manual, 3, none, 36), true);
+  assert.equal(G.resizeChanged(whole, null, none, 36), false, "never moved far enough to snap");
+  assert.equal(G.resizeChanged(whole, 0, none, 36), false);
+  assert.equal(G.TAP_SLOP_PX, 4);
+});
+
+test("manual days bind: a handle tap opens the bar's popup like a bar tap; a tapped bar stays picked across repaints until empty space, another bar or a view change; popup-close of the confirm snaps the bar back; Esc on document ends a drag", () => {
+  const { make } = fakeDom();
+  const data = queueData();
+  const plans = daysPlans();
+  const query = "st=late,risk,progress,todo,done";
+  const ctx = (extra = "") => ({ ...ctxOf(`${query}${extra}`, data), user: USERS.pp, helpers });
+  const render = (extra = "") => withPlan(withDaysFlag(planData(plans)), () => G.render(ctx(extra), { dept: "GR" }));
+  const pickedIds = (html) => [...html.matchAll(/<span class="gantt-bar-wrap is-picked"[^>]*><button [^>]*data-gantt-bar="stage" data-id="([^"]+)"/g)].map((match) => match[1]);
+  // DOM จำลอง: section > scroller > rows > track > wrap (.gantt-bar-wrap) > ปุ่มแท่ง + ที่จับ · host ของหน้าต่างยืนยัน
+  const section = make("section");
+  section.setAttribute("data-gantt-ui", "");
+  const scroller = make();
+  scroller.setAttribute("data-gantt-scroll", "");
+  const rowsNode = make();
+  rowsNode.setAttribute("data-gantt-rows", "");
+  scroller.appendChild(rowsNode);
+  section.appendChild(scroller);
+  const host = make();
+  host.setAttribute("data-gantt-confirm-host", "");
+  section.appendChild(host);
+  const bars = Object.fromEntries(["J4", "J5"].map((id) => {
+    const track = make();
+    const wrap = make("span");
+    wrap.classList.add("gantt-bar-wrap");
+    const bar = make("button");
+    bar.classList.add("gantt-bar");
+    bar.setAttribute("data-gantt-bar", "stage");
+    bar.setAttribute("data-id", id);
+    bar.setAttribute("aria-expanded", "false");
+    const handle = make("span");
+    handle.setAttribute("data-gantt-days", "");
+    handle.setAttribute("data-id", id);
+    wrap.appendChild(bar);
+    wrap.appendChild(handle);
+    track.appendChild(wrap);
+    rowsNode.appendChild(track);
+    return [id, { track, wrap, bar, handle }];
+  }));
+  const docKeys = new Set();
+  globalThis.document = {
+    createElement: () => make("div"), querySelector: () => null,
+    addEventListener: (type, fn) => { if (type === "keydown") docKeys.add(fn); }, removeEventListener: (type, fn) => { if (type === "keydown") docKeys.delete(fn); },
+  };
+  globalThis.closePopup = (popup) => {
+    popup.hidden = true;
+    popup.parentElement.querySelector("[aria-expanded]")?.setAttribute("aria-expanded", "false");
+    for (const fn of popup.listeners["popup-close"] ?? []) fn();
+  };
+  const fire = (type, event) => (section.listeners[type] ?? []).forEach((handler) => handler(event));
+  const pointer = (target, clientX, over = {}) => ({ target, pointerType: "mouse", button: 0, pointerId: 1, clientX, clientY: 40, prevented: false, preventDefault() { this.prevented = true; }, ...over });
+  const popupOf = (wrap) => wrap.children.find((child) => child.hasAttribute("data-popup")) ?? null;
+  try {
+    withPlan(withDaysFlag(planData(plans)), () => render().bind(section));
+    // 1(b) แตะที่จับโดยไม่ลาก (ขยับ 2 px): เปิดรายละเอียดของแท่งเหมือนแตะแท่ง · เลือกแท่งนี้
+    const down = pointer(bars.J4.handle, 300);
+    fire("pointerdown", down);
+    assert.equal(down.prevented, true);
+    fire("pointermove", pointer(bars.J4.handle, 302));
+    assert.equal(bars.J4.wrap.classList.contains("is-resizing"), false, "under the tap slop: no drag yet");
+    fire("pointerup", pointer(bars.J4.handle, 302));
+    assert.equal(popupOf(bars.J4.wrap)?.hidden, false, "the bar's popup opened");
+    assert.equal(bars.J4.bar.getAttribute("aria-expanded"), "true");
+    assert.equal(bars.J4.wrap.classList.contains("is-picked"), true);
+    assert.equal(host.children.length, 0, "no confirm dialog");
+    // แตะที่จับอีกครั้ง = ปิด (สลับเหมือนแตะแท่ง) แต่ยังเลือกไว้
+    fire("pointerdown", pointer(bars.J4.handle, 300));
+    fire("pointerup", pointer(bars.J4.handle, 300));
+    assert.equal(popupOf(bars.J4.wrap).hidden, true);
+    assert.equal(bars.J4.wrap.classList.contains("is-picked"), true, "closing the popup keeps the bar picked (the handle stays visible on touch)");
+    // 2: แท่งที่เลือกอยู่ข้ามการวาดใหม่ (วาดแถวใหม่ และวาดทั้งหน้าใหม่)
+    // 5: Esc ระหว่างลากผูกกับ document (ถอดเมื่อจบ) → แท่งกลับที่เดิม (วาดแถวใหม่)
+    fire("pointerdown", pointer(bars.J4.handle, 300));
+    assert.equal(docKeys.size, 1, "Escape listens on the document while dragging");
+    fire("pointermove", pointer(bars.J4.handle, 400));
+    assert.equal(bars.J4.wrap.classList.contains("is-resizing"), true);
+    rowsNode.innerHTML = "stretched";
+    [...docKeys].forEach((fn) => fn({ key: "Escape", preventDefault() {} }));
+    assert.equal(docKeys.size, 0, "removed when the drag ends");
+    assert.notEqual(rowsNode.innerHTML, "stretched", "the rows were repainted (bar back)");
+    assert.deepEqual(pickedIds(rowsNode.innerHTML), ["J4"], "the repaint keeps the pick");
+    assert.match(rowsNode.innerHTML, /<span class="gantt-bar-wrap is-picked"[^>]*><button [^>]*data-id="J4"[\s\S]*?<span class="gantt-days-handle" data-gantt-days data-id="J4"/, "the picked bar carries its handle");
+    fire("pointerup", pointer(bars.J4.handle, 400));
+    assert.equal(host.children.length, 0, "the drag was cancelled: nothing proposed");
+    assert.deepEqual(pickedIds(render().html), ["J4"], "a full repaint of the page keeps it too");
+    // 3 + 4: ลาก J5 (ไม่มีค่าที่กำหนด) ไกล → หน้าต่างยืนยัน · กฎกลางปิดหน้าต่าง (popup-close) = ยกเลิก แท่งกลับที่เดิมครั้งเดียว
+    fire("pointerdown", pointer(bars.J5.handle, 300));
+    fire("pointermove", pointer(bars.J5.handle, 900));
+    fire("pointerup", pointer(bars.J5.handle, 900));
+    const confirm = host.children.find((child) => child.hasAttribute("data-popup"));
+    assert.ok(confirm, "the confirm dialog opened");
+    assert.equal(docKeys.size, 0);
+    rowsNode.innerHTML = "stretched";
+    globalThis.closePopup(confirm);
+    assert.notEqual(rowsNode.innerHTML, "stretched", "popup-close snaps the bar back");
+    rowsNode.innerHTML = "stretched";
+    for (const fn of confirm.listeners["popup-close"]) fn();
+    assert.equal(rowsNode.innerHTML, "stretched", "a second close does not repaint again");
+    assert.equal(bars.J4.wrap.classList.contains("is-picked"), true, "a drag does not move the pick");
+    // แตะแท่งอื่น = เลือกแท่งนั้น · แตะที่ว่างในแผนผัง = เลิกเลือก
+    fire("click", { target: bars.J5.bar });
+    assert.deepEqual([bars.J4.wrap.classList.contains("is-picked"), bars.J5.wrap.classList.contains("is-picked")], [false, true]);
+    fire("click", { target: bars.J5.handle });
+    assert.equal(bars.J5.wrap.classList.contains("is-picked"), true, "the click that follows a handle press is not empty space");
+    fire("click", { target: bars.J4.track });
+    assert.deepEqual([bars.J4.wrap.classList.contains("is-picked"), bars.J5.wrap.classList.contains("is-picked")], [false, false]);
+    assert.deepEqual(pickedIds(render().html), []);
+    // เปลี่ยนมุมมอง = เลิกเลือก
+    fire("click", { target: bars.J4.bar });
+    assert.deepEqual(pickedIds(render().html), ["J4"]);
+    assert.deepEqual(pickedIds(render("&gv=order").html), []);
+    assert.deepEqual(pickedIds(render().html), [], "back on the department view the pick is gone");
+  } finally {
+    delete globalThis.document;
+    delete globalThis.closePopup;
+  }
 });
 
 test("manual days panel and proposal: a days field with ล้าง for editors, the same rights and confirm flow as the drag; titles, history and popup words", () => {

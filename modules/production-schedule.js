@@ -867,6 +867,7 @@
         standard: stages.filter((stage) => stage.source === "standard").length,
         fallback: stages.filter((stage) => stage.source === "fallback").length,
         fixed: stages.filter((stage) => stage.source === "fixed").length,
+        manual: stages.filter((stage) => stage.source === "manual").length, // กำหนดจำนวนวันเอง (standard + fallback + fixed + manual = stages)
         lateOrders: orderRows.filter((row) => row.late).length,
         riskStages: stages.filter((stage) => stage.state === "risk").length,
       },

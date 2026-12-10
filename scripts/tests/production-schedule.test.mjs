@@ -440,7 +440,7 @@ test("order progress is sum(qtyDone) / sum(qtyPlanned) of its real jobs; horizon
   assert.equal(result.now, MON_8);
   const empty = P.buildSchedule(base());
   assert.deepEqual(empty.horizon, { start: MON_8, end: MON_8 });
-  assert.deepEqual(empty.counts, { stages: 0, standard: 0, fallback: 0, fixed: 0, lateOrders: 0, riskStages: 0 });
+  assert.deepEqual(empty.counts, { stages: 0, standard: 0, fallback: 0, fixed: 0, manual: 0, lateOrders: 0, riskStages: 0 });
   assert.deepEqual(Object.keys(empty.byDept), [...P.STAGE_DEPTS]);
 });
 
@@ -595,6 +595,10 @@ test("manual days (20270221010000): N working days replace the computed time, no
   assert.deepEqual([g1.computedHours, g1.computedSource, g1.computedReason], [1, "standard", ""]);
   assert.deepEqual(span(result, "g2"), ["2026-11-25T08:00", "2026-11-25T09:00"]);
   assert.equal(result.orders.find((row) => row.id === "O1").hasFallback, false, "a manual duration is not an estimate");
+  // จำนวนตามที่มาของเวลา: งานที่กำหนดเองนับแยก ทุกงานนับครั้งเดียว
+  const c = result.counts;
+  assert.deepEqual([c.standard, c.fallback, c.fixed, c.manual], [result.stages.filter((stage) => stage.source === "standard").length, result.stages.filter((stage) => stage.source === "fallback").length, result.stages.filter((stage) => stage.source === "fixed").length, 1]);
+  assert.equal(c.standard + c.fallback + c.fixed + c.manual, c.stages, "standard + fallback + fixed + manual = stages");
   const g2 = stageOf(result, "g2");
   assert.deepEqual([g2.manualDays, g2.computedHours, g2.computedSource], [null, g2.hours, g2.source], "without an override the computed time is the time used");
   // งานที่ไม่มีเวลามาตรฐาน (ประมาณการ): กำหนดเองแทน · เวลาที่คำนวณยังบอกเหตุผลของประมาณการ
@@ -770,7 +774,8 @@ const LEFTOVER_STAGE_KEYS = ["actualSource", "restDays"];
 const MANUAL_DAYS_STAGE_KEYS = ["manualDays", "computedHours", "computedSource", "computedReason"];
 // ผลแบบเฟส 2: ตัด result.lanes และช่องของเฟส 3 ในแต่ละช่วงออก
 const withoutKeys = (value, keys) => Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
-const phase2View = (result) => ({ ...withoutKeys(result, ["lanes", "settings"]), stages: result.stages.map((stage) => withoutKeys(stage, [...NEW_STAGE_KEYS, ...LEFTOVER_STAGE_KEYS, ...MANUAL_DAYS_STAGE_KEYS])) });
+//   counts.manual (20270221010000) = 0 เมื่อไม่มีงานที่กำหนดวันเอง: ตัดออกเหมือนช่องใหม่ของช่วง
+const phase2View = (result) => ({ ...withoutKeys(result, ["lanes", "settings"]), counts: withoutKeys(result.counts, ["manual"]), stages: result.stages.map((stage) => withoutKeys(stage, [...NEW_STAGE_KEYS, ...LEFTOVER_STAGE_KEYS, ...MANUAL_DAYS_STAGE_KEYS])) });
 const canonical = (value) => JSON.stringify(value, (key, inner) => (inner && typeof inner === "object" && !Array.isArray(inner) ? Object.fromEntries(Object.keys(inner).sort().map((name) => [name, inner[name]])) : inner));
 const digest = (result) => createHash("sha256").update(canonical(phase2View(result))).digest("hex").slice(0, 16);
 // ชุดข้อมูลผสม: ทุกแผนก งานเริ่มแล้ว / พัก / เสร็จ / กำหนดของงาน / ลำดับที่จัด / งานด่วน / เริ่มได้ไม่ก่อน / วันหยุด

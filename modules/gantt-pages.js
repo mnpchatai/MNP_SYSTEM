@@ -57,7 +57,7 @@
 //   แทนเวลามาตรฐาน / ประมาณการ (ไม่ใช่ประมาณการ ขอบไม่เป็นเส้นประ) จนกว่าจะล้าง · ปัดเป็นวันทำงานเต็มนับจากวันเริ่มตามแผน (working-time.js: วันอาทิตย์ / วันหยุดไม่นับ) 1–120 วัน
 //   ปล่อย = หน้าต่างยืนยันเดิม (ผลต่อใบสั่งผลิต · เหตุผล) → app_gantt_save patch { days: N | null } · ยกเลิก / Esc = แท่งกลับที่เดิม · ลองจัดแผน = เพิ่มรายการที่ลอง ไม่บันทึก
 //   สิทธิ์เดียวกับการแก้คิว (rights.depts) · ผู้จัดการแผนกแก้งานที่ฝ่ายวางแผนล็อกไม่ได้ · ฐานข้อมูลเก่า (app_gantt_plan ไม่ส่ง manualDays: true) = ไม่มีที่จับ ไม่มีช่องจำนวนวัน
-//   ที่จับ (data-gantt-days) เห็นเมื่อชี้ / โฟกัสในแท่ง / แท่งที่เลือกอยู่ (แตะ) · ช่องจำนวนวัน + "ล้าง" ในรายละเอียดงานเป็นทางของแป้นพิมพ์
+//   ที่จับ (data-gantt-days) เห็นเมื่อชี้ / โฟกัสในแท่ง / แท่งที่แตะเลือกไว้ (.is-picked อยู่ข้ามการวาดใหม่ จนแตะแท่งอื่น / ที่ว่าง / เปลี่ยนมุมมองหรือแผนก) · แตะที่จับโดยไม่ลาก = แตะแท่ง · ช่องจำนวนวัน + "ล้าง" ในรายละเอียดงานเป็นทางของแป้นพิมพ์
 //   แท่งที่กำหนดเองมีวงเล็บท้ายแท่ง (.gantt-manual) · รายละเอียดบอกทั้งจำนวนวันที่กำหนดและเวลาที่คำนวณได้
 // โหลดหลัง modules/production-schedule.js และ modules/working-time.js (ใช้ตอนวาด)
 (function (root) {
@@ -893,6 +893,8 @@
   // ---------- กำหนดจำนวนวันเอง (20270221010000): ส่วนล้าง ไม่แตะ DOM ----------
   const validDays = (value) => Number.isInteger(value) && value >= DAYS_MIN && value <= DAYS_MAX;
   const clampDays = (value) => Math.max(DAYS_MIN, Math.min(DAYS_MAX, value));
+  // N วัน = N × 8 ชม. ทำงาน (HOURS_PER_DAY ของ working-time.js) ทั้งที่นี่และในเครื่องคำนวณ (manualHours)
+  //   OT ของกลุ่มเครื่องเพิ่มชั่วโมงในวันนั้น แท่งที่คำนวณหลังยืนยันจึงอาจจบก่อนภาพตัวอย่างระหว่างลาก (ยังไม่ปรับ: รอเจ้าของตัดสิน)
   // จำนวนวันทำงานจากวันเริ่มตามแผนถึงจุดที่ลาก: ปัดเป็นวันเต็มที่ใกล้สุด (วันอาทิตย์ / วันหยุดบริษัทไม่นับ) 1–120
   function snapDays(startMs, atMs, holidays) {
     const W = workTime();
@@ -906,6 +908,18 @@
   }
   // จำนวนวันของแท่งตอนนี้: ที่กำหนดเอง · ไม่มี = วันทำงานของช่วงแผน (ปัดเป็นวันเต็ม อย่างน้อย 1)
   const currentDays = (stage, holidays) => (validDays(stage?.manualDays) ? stage.manualDays : snapDays(stage?.plannedStart, stage?.plannedFinish, holidays));
+  // ปล่อยที่จับหลังลาก: เสนอการแก้หรือไม่ · มีค่าที่กำหนดเอง = จำนวนวันต่างจากเดิม
+  //   ไม่มี = ปลายที่ปัดเป็นวันเต็มห่างจากปลายที่วาดอยู่ (ไม่ปัด) เกิน RESIZE_SNAP_PX: ลากไปที่จำนวนวันเท่าค่าปัดของแท่งเดิมก็กำหนดได้
+  const RESIZE_SNAP_PX = 3;
+  function resizeChanged(stage, days, holidays, dayPx) {
+    if (!validDays(days) || !stage) return false;
+    if (validDays(stage.manualDays)) return days !== stage.manualDays;
+    const end = daysFinish(stage.plannedStart, days, holidays);
+    if (!Number.isFinite(end) || !Number.isFinite(stage.plannedFinish) || !(dayPx > 0)) return true;
+    return (Math.abs(end - stage.plannedFinish) / DAY) * dayPx > RESIZE_SNAP_PX;
+  }
+  // ระยะที่ตัวชี้ขยับได้โดยยังนับเป็นการแตะ (ไม่ใช่การลาก) ของที่จับ
+  const TAP_SLOP_PX = 4;
   // ลาก / แก้จำนวนวันได้: ฐานข้อมูลรับแล้ว (edit.days) · แผนกที่แก้ได้ · งานที่ยังไม่เริ่มในคิว · ผู้จัดการแผนกไม่ได้งานที่ฝ่ายวางแผนล็อก (ลองจัดแผน: pp = true)
   function daysEditable(edit, stage) {
     if (!edit?.days || !stage || stage.synthetic || !stage.movable || !arrayOf(edit.depts).includes(stage.dept)) return false;
@@ -1434,7 +1448,8 @@
   //   lane = ช่องในแถบของภาพรวม (null = แถวปกติ)
   //   resize = ลากปลายแท่งเพื่อกำหนดจำนวนวันได้ (daysEditable) · ที่จับอยู่ในกรอบเดียวกับแท่งหลังป้าย (ไม่มี aria-expanded · aria-hidden: แป้นพิมพ์ใช้ช่องในรายละเอียด)
   //   แท่งที่กำหนดจำนวนวันเอง (แถวงาน) = วงเล็บท้ายแท่ง (.gantt-manual) นอกขอบ: ไม่แตะสีพื้น (ลูกค้า) และสีขอบ (สถานะ)
-  const barItem = (row, geometry, model, labels, kind, label = null, lane = null, resize = false) => {
+  //   picked = แท่งที่แตะเลือกไว้ (.is-picked · ที่จับเห็นค้างหลังปิดรายละเอียด: ทางของนิ้วบนจอสัมผัส)
+  const barItem = (row, geometry, model, labels, kind, label = null, lane = null, resize = false, picked = false) => {
     const fill = row.progress > 0 && row.state !== "todo" && kind !== "order" ? `<span class="gantt-fill" style="width:${Math.round(Math.min(1, row.progress) * 100)}%"></span>` : "";
     // เฟส 4 M1: งานที่วัตถุดิบไม่พอ = เครื่องหมายบนแท่ง + คำต่อท้ายชื่อที่อ่านออกเสียง / title (สีพื้นและสีขอบของแท่งไม่เปลี่ยน)
     const short = kind !== "order" && row.short?.length ? SHORT_LABEL : "";
@@ -1453,7 +1468,7 @@
     const shape = `${geometry.width < THIN_BAR_PX ? " is-thin" : ""}${geometry.cutStart ? " is-cut-start" : ""}${geometry.cutEnd ? " is-cut-end" : ""}`;
     const manual = kind === "stage" && row.source === "manual" && !geometry.cutEnd ? '<span class="gantt-manual" aria-hidden="true"></span>' : "";
     const handle = resize && kind === "stage" && !geometry.cutEnd ? `<span class="gantt-days-handle" data-gantt-days data-id="${esc(row.id)}" title="ลากปลายแท่งเพื่อกำหนดจำนวนวันทำงาน" aria-hidden="true"><span class="gantt-days-badge"></span></span>` : "";
-    return `<span class="gantt-bar-wrap" style="left:${px(geometry.left)};width:${px(geometry.width)}${laneStyle}"><button type="button" class="gantt-bar ${kind === "order" ? `is-span ${stateClass({ ...row, source: "standard", hold: false, short: null })}` : stateClass(row)} ${customerClass(order, model.customerTones)}${shape}" ${dataAttrs} aria-expanded="false" aria-haspopup="dialog" aria-label="${esc(name)}" title="${esc(title)}">${EDGE}${fill}${mark}${inner}</button>${outer}${manual}${after}${handle}</span>`;
+    return `<span class="gantt-bar-wrap${picked ? " is-picked" : ""}" style="left:${px(geometry.left)};width:${px(geometry.width)}${laneStyle}"><button type="button" class="gantt-bar ${kind === "order" ? `is-span ${stateClass({ ...row, source: "standard", hold: false, short: null })}` : stateClass(row)} ${customerClass(order, model.customerTones)}${shape}" ${dataAttrs} aria-expanded="false" aria-haspopup="dialog" aria-label="${esc(name)}" title="${esc(title)}">${EDGE}${fill}${mark}${inner}</button>${outer}${manual}${after}${handle}</span>`;
   };
   // เฟส 4 M2: แท่งจางของแผนก่อนลองจัด (layout.ghostOf(row) = { start, finish } เมื่อวันต่างจากแผนที่ลอง · อื่น ๆ = null)
   // lane = ช่องในแถบของภาพรวม (null = แถวปกติ) · ตำแหน่งแนวตั้งของช่องมาจาก --lane ใน CSS
@@ -1496,7 +1511,9 @@
     // มุมมองใบ: แท่งแผนกมีป้ายสั้น "GR 40%" (ในแท่ง หรือข้างแท่งเมื่อแท่งแคบ)
     const label = row.kind === "agg" ? placeLabel(deptBarTexts(row), geometry, chartWidth(range, dayPx), { zoom: layout.zoom, reserve: row.short?.length ? SHORT_MARK_PX : 0 }) : null;
     const resize = row.kind === "stage" && daysEditable(edit, row.stages[0]);
-    return html + barItem(row, geometry, model, labels, row.kind, label, null, resize);
+    // layout.picked = id ของแท่งงานที่แตะเลือกไว้ (อยู่ข้ามการวาดใหม่ · memory.picked)
+    const picked = row.kind === "stage" && layout.picked != null && row.id === layout.picked;
+    return html + barItem(row, geometry, model, labels, row.kind, label, null, resize, picked);
   }
   // จุดกำหนดส่งเข้าคลัง (x ในแผนผัง · อยู่นอกช่วง = null)
   function whDueX(order, layout) {
@@ -1638,10 +1655,11 @@
   }
 
   // ---------- สถานะของหน้า (อยู่ได้ข้ามการวาดใหม่ของเส้นทางเดียวกัน) ----------
-  const memory = { key: "", at: 0, anchorMs: null, top: 0, groups: new Map() };
+  // picked = แท่งงานที่แตะเลือกไว้ { view: "มุมมอง|แผนก", id } (เปลี่ยนมุมมอง / แผนก = เลิกเลือก) · null = ไม่มี
+  const memory = { key: "", at: 0, anchorMs: null, top: 0, groups: new Map(), picked: null };
   const MEMORY_TTL = 30 * 60000;
   function recall(key, now) {
-    if (memory.key !== key || now - memory.at > MEMORY_TTL) { memory.key = key; memory.anchorMs = null; memory.top = 0; memory.groups = new Map(); }
+    if (memory.key !== key || now - memory.at > MEMORY_TTL) { memory.key = key; memory.anchorMs = null; memory.top = 0; memory.groups = new Map(); memory.picked = null; }
     memory.at = now;
     return memory;
   }
@@ -2197,9 +2215,12 @@
     const zoom = ZOOMS[filters.zoom];
     // ลองจัดแผน: ช่วงที่วาดครอบทั้งแผนเดิมและแผนที่ลอง · แท่งจาง = แผนเดิม
     const range = drawRange;
-    const layout = { range, dayPx: zoom.dayPx, zoom: filters.zoom, view: filters.view, holidays, now, ghostOf: run ? ghostLookup(run.before) : null };
     const memoryKey = `${routeKey}|${options.dept ?? ""}`;
     const remembered = recall(memoryKey, now);
+    // แท่งที่แตะเลือกไว้ (ที่จับปลายแท่งเห็นค้างบนจอสัมผัส): อยู่ข้ามการวาดใหม่ จนแตะแท่งอื่น / ที่ว่างในแผนผัง / เปลี่ยนมุมมองหรือแผนก
+    const pickKey = `${filters.view}|${filters.dept}`;
+    if (remembered.picked && remembered.picked.view !== pickKey) remembered.picked = null;
+    const layout = { range, dayPx: zoom.dayPx, zoom: filters.zoom, view: filters.view, holidays, now, ghostOf: run ? ghostLookup(run.before) : null, picked: remembered.picked?.id ?? null };
     const defaults = defaultOpen(model, options);
     const isOpen = (id) => (remembered.groups.has(`${filters.view}:${id}`) ? remembered.groups.get(`${filters.view}:${id}`) : defaults.has(id));
     const width = chartWidth(range, zoom.dayPx);
@@ -2270,8 +2291,22 @@
         }
         if (target.closest("[data-popup]")) return;
         const bar = target.closest("[data-gantt-bar]");
-        if (bar) togglePopup(bar);
+        if (bar) { barClick(bar); return; }
+        // แตะที่ว่างในแผนผัง (ไม่ใช่ที่จับ / ปุ่ม) = เลิกเลือกแท่ง
+        if (target.closest("[data-gantt-rows]") && !target.closest("[data-gantt-days], button, a, input, select")) pick(null);
       });
+      // แท่งที่แตะเลือกไว้: จำในหน้า (memory) + วาดใหม่ตาม layout.picked · แท่งงานเท่านั้น (แท่งอื่น = เลิกเลือก) · เปลี่ยนคลาสของแท่งที่อยู่ในหน้าเลย ไม่วาดใหม่
+      function pick(bar) {
+        const id = bar && bar.getAttribute("data-gantt-bar") === "stage" ? bar.getAttribute("data-id") : null;
+        remembered.picked = id === null ? null : { view: pickKey, id };
+        layout.picked = id;
+        for (const node of rowsNode.querySelectorAll("[data-gantt-bar]")) node.parentElement?.classList?.toggle("is-picked", id !== null && node.getAttribute("data-gantt-bar") === "stage" && node.getAttribute("data-id") === id);
+      }
+      // แตะแท่ง (และแตะที่จับโดยไม่ลาก): เลือกแท่งนี้ + เปิด / ปิดรายละเอียด
+      function barClick(bar) {
+        pick(bar);
+        togglePopup(bar);
+      }
       section.addEventListener("keydown", (event) => {
         if (event.key !== "Escape") return;
         if (edit && closeConfirm()) return;
@@ -2392,6 +2427,8 @@
         const error = popup.querySelector(".gantt-confirm-error");
         const buttons = [...popup.querySelectorAll("button")];
         const showError = (message) => { if (error) { error.textContent = message; error.hidden = false; } };
+        // กฎกลางของ app.js ปิดให้ = ยกเลิกเหมือนกัน (ปลายแท่งที่ลากค้างกลับที่เดิม) · หน้าต่างนี้ยังอยู่ใน host เท่านั้น: ไม่ทำซ้ำหลังปิดไปแล้ว
+        popup.addEventListener("popup-close", () => { if (popup.parentElement === host) closeConfirm(); });
         // แตะพื้นหลัง (นอกแผง) = ยกเลิก · ปุ่มของแผงจัดการเอง ไม่ปิดจาก blur
         popup.addEventListener("click", async (event) => {
           const target = event.target;
@@ -2460,14 +2497,18 @@
       });
       section.addEventListener("pointercancel", endDrag);
       // กำหนดจำนวนวันเอง: ลากที่จับปลายแท่ง (เมาส์ นิ้ว ปากกา · pointer capture) · ปัดเป็นวันทำงานเต็มนับจากวันเริ่มตามแผน · ป้ายจำนวนวันเห็นเฉพาะระหว่างลาก
-      //   ปล่อย: จำนวนวันเปลี่ยน = propose (หน้าต่างยืนยัน / ลองจัดแผน) · ไม่เปลี่ยน / ยกเลิก / Esc = วาดแถวใหม่ (แท่งกลับที่เดิม)
+      //   ขยับไม่ถึง TAP_SLOP_PX = แตะแท่ง (เลือก + เปิด / ปิดรายละเอียดด้วย barClick เดียวกับการแตะแท่ง: ที่จับคลุมปลายแท่งไว้ 4 px)
+      //   ปล่อยหลังลาก: resizeChanged = propose (หน้าต่างยืนยัน / ลองจัดแผน) · ไม่เปลี่ยน / ยกเลิก / Esc = วาดแถวใหม่ (แท่งกลับที่เดิม)
+      //   Esc ผูกกับ document ระหว่างลากเท่านั้น (pointerdown กันโฟกัส โฟกัสจึงอาจอยู่นอก section)
       let resize = null;
       let resized = false;
+      const onResizeKey = (event) => { if (event.key === "Escape" && resize) { event.preventDefault?.(); endResize(true); } };
       const endResize = (repaint) => {
         if (!resize) return null;
         const done = resize;
         resize = null;
-        done.wrap.classList.remove("is-resizing");
+        if (typeof document !== "undefined") document.removeEventListener?.("keydown", onResizeKey);
+        done.wrap.classList.toggle("is-resizing", false);
         if (repaint) repaintRows();
         return done;
       };
@@ -2479,16 +2520,24 @@
         const track = wrap?.parentElement;
         if (!stage || !wrap || !track || !daysEditable(edit, stage)) return;
         event.preventDefault();
+        const bar = wrap.querySelector("[data-gantt-bar]");
+        // แตะโดยไม่ลาก = สลับรายละเอียดเหมือนแตะแท่ง: จำไว้ว่าเปิดอยู่ก่อนปิดทุกอันตอนเริ่มลาก
+        const wasOpen = bar?.getAttribute("aria-expanded") === "true";
         scroller.querySelectorAll("[data-popup]:not([hidden])").forEach(closeOne);
         const from = currentDays(stage, holidays);
-        resize = { stage, handle, wrap, track, bar: wrap.querySelector(".gantt-bar"), from, days: from, left: Number.parseFloat(wrap.style.left) || 0 };
-        wrap.classList.add("is-resizing");
+        resize = { stage, handle, wrap, track, bar, wasOpen, from, days: null, moved: false, x0: Number(event.clientX) || 0, y0: Number(event.clientY) || 0, left: Number.parseFloat(wrap.style.left) || 0 };
         const badge = handle.querySelector(".gantt-days-badge");
         if (badge) badge.textContent = `${from} วัน`;
         handle.setPointerCapture?.(event.pointerId);
+        if (typeof document !== "undefined") document.addEventListener?.("keydown", onResizeKey);
       });
       section.addEventListener("pointermove", (event) => {
         if (!resize) return;
+        if (!resize.moved) {
+          if (Math.hypot((Number(event.clientX) || 0) - resize.x0, (Number(event.clientY) || 0) - resize.y0) < TAP_SLOP_PX) return;
+          resize.moved = true;
+          resize.wrap.classList.toggle("is-resizing", true);
+        }
         const rect = resize.track.getBoundingClientRect();
         const days = snapDays(resize.stage.plannedStart, range.start + ((event.clientX - rect.left) / zoom.dayPx) * DAY, holidays);
         if (days === resize.days) return;
@@ -2500,17 +2549,22 @@
         const badge = resize.handle.querySelector(".gantt-days-badge");
         if (badge) badge.textContent = `${days} วัน`;
       });
-      section.addEventListener("pointerup", () => {
+      section.addEventListener("pointerup", (event) => {
         if (!resize) return;
-        const { stage, days, from } = endResize(false);
-        if (days === from) { repaintRows(); return; }
+        const tap = !resize.moved && Math.hypot((Number(event?.clientX) || 0) - resize.x0, (Number(event?.clientY) || 0) - resize.y0) < TAP_SLOP_PX;
+        const { stage, days, bar, wasOpen } = endResize(false);
+        if (tap) {
+          // ยังไม่ได้ลาก (แท่งไม่เปลี่ยน ไม่ต้องวาดใหม่): ผลเดียวกับการแตะแท่ง · เปิดอยู่ก่อน = ปิดไปแล้วตอนกด (สลับ) แต่ยังเลือกแท่งนี้
+          if (bar) { if (wasOpen) pick(bar); else barClick(bar); }
+          return;
+        }
+        if (!resizeChanged(stage, days, holidays, zoom.dayPx)) { repaintRows(); return; }
         resized = true;
         propose(stage, "days", days);
         // ไม่ได้เปิดหน้าต่างยืนยัน (ไม่เปลี่ยน / ไม่มีสิทธิ์ / ลองจัดแผนวาดใหม่แล้ว) = แท่งกลับที่เดิม
         if (!host?.querySelector("[data-popup]")) { resized = false; repaintRows(); }
       });
       section.addEventListener("pointercancel", () => { endResize(true); });
-      section.addEventListener("keydown", (event) => { if (event.key === "Escape" && resize) endResize(true); });
     };
     return { html, bind };
   }
@@ -3361,7 +3415,7 @@
     ACTUAL_SOURCE_TEXT, actualSourceText, restDaysOf, restActionsHtml, settingsButtonHtml, settingsDialogHtml, settingsChangeText, readSettingsForm, bindSettings, forecastSource,
     DEFAULT_VIEW, TIMELINE_VIEWS, LABEL_PX, SIDE_MAX, LANE_GAP, textWidth, placeLabel, packLanes, overviewTexts, deptBarTexts, bandLayout, overviewLinks, bindControls, shortCustomer, legendMarks, legendHtml, LEGEND_ITEMS,
     CUSTOMER_TONES, THIN_BAR_PX, customerKey, customerTones, customerTone, customerClass,
-    MANUAL_NOTE, DAYS_MIN, DAYS_MAX, DAYS_LABEL, snapDays, daysFinish, currentDays, daysEditable, hoursWords, trackHtml, barItem,
+    MANUAL_NOTE, DAYS_MIN, DAYS_MAX, DAYS_LABEL, snapDays, daysFinish, currentDays, daysEditable, resizeChanged, TAP_SLOP_PX, hoursWords, trackHtml, barItem,
   };
   if (isNode) { module.exports = api; return; }
   root.MNP_GANTT_PAGES = Object.freeze(api);
