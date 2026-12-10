@@ -1675,7 +1675,7 @@ test("alerts panel: test mode only, escaped, labelled by kind with the plan's st
     { at: null, kind: "event", title: "อื่น", body: "" },
   ] };
   const html = G.alertsPanelHtml(data);
-  assert.match(html, /^<details class="gantt-alerts is-compact" data-gantt-alerts><summary title="[^"]+" aria-label="การแจ้งเตือนแผนผลิต \(โหมดทดสอบ\) 3 รายการ"><svg class="ui-icon"[^>]*>[\s\S]*?<\/svg>แจ้งเตือน <span class="gantt-count">3<\/span><\/summary>/, "a short chip on the plan page; the full name stays in the accessible name");
+  assert.match(html, /^<details class="gantt-alerts is-compact" data-gantt-alerts><summary title="[^"]+" aria-label="แจ้งเตือน 3 รายการ · การแจ้งเตือนแผนผลิต \(โหมดทดสอบ\)"><svg class="ui-icon"[^>]*>[\s\S]*?<\/svg><span class="gantt-alerts-word">แจ้งเตือน<\/span> <span class="gantt-count">3<\/span><\/summary>/, "a short chip on the plan page; the accessible name starts with the visible words (WCAG 2.5.3) and keeps the full name");
   assert.ok(html.includes("ใบ &lt;A&gt; ช้า") && html.includes("แผนก &lt;GR&gt;") && !html.includes("<A>"), "titles and bodies are escaped");
   assert.match(html, /class="gantt-alert-kind is-late"><span class="gantt-dot" aria-hidden="true"><\/span>เลยกำหนด/);
   assert.match(html, /class="gantt-alert-kind is-progress"><span class="gantt-dot" aria-hidden="true"><\/span>ย้ายคิว<\/span><div class="gantt-alert-text"><strong>ย้ายคิว<\/strong><\/div>/, "a body equal to the title is shown once");
@@ -2293,4 +2293,58 @@ test("plan board look: shortage '!' at the bar's start or at the start of the si
   const css = fs.readFileSync("styles.css", "utf8");
   assert.match(css, /:root\[data-theme="dark"\] \.gantt \{ --gantt-on: #08111f;/, "dark theme: dark text on the light bar colours");
   assert.match(css, /\.gantt-band-head \{ position: sticky; top: 61px;/, "the department name stays in view while a tall band scrolls");
+});
+
+test("label room matches the CSS: in-bar room = bar − 16 px, the '!' takes 18 px inside or at the start of a side label; a narrow bar's '!' after it is reserved in the lane", () => {
+  const css = fs.readFileSync("styles.css", "utf8");
+  // ป้ายในแท่ง: ขอบ 1 + 1 · max-width 100% − 8 px · padding 3 + 3 = 16 · ป้าย "!" ในแท่ง 14 + ระยะ 4 · ป้าย "!" ต้นป้ายข้างแท่ง 14 + 4
+  assert.match(css, /\.gantt-bar-text \{[^}]*max-width: calc\(100% - 8px\);[^}]*padding: 0 3px;/);
+  assert.match(css, /\.gantt-bar:has\(> \.gantt-bar-text\) > \.gantt-short \{[^}]*margin: 0 0 0 4px;/);
+  assert.match(css, /\.gantt-bar\.is-short \.gantt-bar-text \{ max-width: calc\(100% - 26px\); \}/, "8 px of the plain label + the 18 px mark");
+  assert.match(css, /\.gantt-short\.is-lead \{[^}]*margin: 0 4px 0 0;/);
+  assert.match(css, /\.gantt-short \{[^}]*width: 14px;/);
+  assert.match(css, /\.gantt-short\.is-after \{ left: calc\(100% \+ 3px\); \}/);
+  const w = G.textWidth("ab");
+  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 16 }, 500).place, "in", "exactly bar − 16 px fits inside");
+  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 15 }, 500).place, "right", "one pixel less does not");
+  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 34 }, 500, { reserve: 18 }).place, "in", "with the '!': bar − 16 − 18");
+  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 33 }, 500, { reserve: 18 }).place, "right");
+  assert.equal(G.placeLabel(["ab"], { left: 0, width: 4 }, 500, { reserve: 18 }).width, w + 18, "the side label reserves the leading '!'");
+  // แท่งแคบไม่มีป้าย (ไม่มีที่เลย) + วัตถุดิบไม่พอ: "!" ถัดจากแท่ง 17 px อยู่ในช่วงที่กัน
+  const m = overviewModel("st=late,risk,progress,todo,done");
+  const layout = OV_LAYOUT();
+  const gr = m.groups.find((group) => group.dept === "GR");
+  const tiny = { ...gr.rows[0], finish: gr.rows[0].start + 20 * 60000, short: [{ code: "X" }] };
+  const [item] = G.bandLayout({ ...gr, rows: [tiny] }, { ...m, orderById: new Map([...m.orderById].map(([id, order]) => [id, { ...order, customer: "ก".repeat(60), no: "" }])) }, layout).items;
+  assert.equal(item.label.place, "none", "no text fits anywhere");
+  assert.ok(item.geometry.width < 24);
+  assert.equal(item.to, item.geometry.left + item.geometry.width + 17, "the after-mark is inside the packed span");
+});
+
+test("alerts overlay: a pointer down or focus outside folds it, a view / filter change starts folded, a tap inside keeps it; never closed from blur", () => {
+  const source = fs.readFileSync("modules/gantt-pages.js", "utf8");
+  assert.match(source, /const go = \(href\) => \{ alertsOpen = false;/, "navigation starts with the list folded");
+  assert.match(source, /document\.addEventListener\("pointerdown", outside, true\);\s*document\.addEventListener\("focusin", outside, true\);/);
+  assert.doesNotMatch(source, /addEventListener\("(blur|focusout)"/);
+  const listeners = {};
+  const prevDocument = globalThis.document;
+  globalThis.document = { addEventListener: (type, fn) => { listeners[type] = fn; }, removeEventListener: (type) => { delete listeners[type]; } };
+  try {
+    const inside = {};
+    const alerts = { open: true, isConnected: true, classList: { contains: (name) => name === "is-compact" }, contains: (node) => node === inside, addEventListener: () => {} };
+    const section = { addEventListener: () => {}, querySelector: (selector) => (selector === "[data-gantt-alerts]" ? alerts : null) };
+    G.bindControls(section, () => "#", rawFilters(""));
+    listeners.pointerdown({ target: inside });
+    assert.equal(alerts.open, true, "a tap inside the box keeps it open");
+    listeners.pointerdown({ target: {} });
+    assert.equal(alerts.open, false, "a tap outside folds it");
+    alerts.open = true;
+    listeners.focusin({ target: {} });
+    assert.equal(alerts.open, false, "focus moving out folds it");
+    alerts.isConnected = false;
+    listeners.pointerdown({ target: {} });
+    assert.equal(listeners.pointerdown, undefined, "a box that was redrawn removes its listeners");
+  } finally {
+    globalThis.document = prevDocument;
+  }
 });

@@ -229,10 +229,11 @@
     for (const char of String(text ?? "")) width += charWidth(char);
     return Math.ceil(width * LABEL_SLACK);
   }
-  const LABEL_INSET = 14; // ที่ว่างในแท่งรอบป้าย (ระยะจากขอบแท่ง 3 px + พื้นป้าย 4 px ทั้งซ้ายและขวา · .gantt-bar-text)
+  const LABEL_INSET = 16; // ที่ในแท่งที่ป้ายใช้ไม่ได้: ขอบ 1 + 1 · ระยะ 4 + 4 (max-width: 100% − 8 px) · padding 3 + 3 (.gantt-bar-text)
   const LABEL_GAP = 4; // ระยะจากแท่งถึงป้ายที่วางข้างแท่ง
   const SIDE_MAX = Object.freeze({ day: 280, week: 150 }); // ป้ายข้างแท่งกว้างไม่เกินนี้ (ซูมสัปดาห์สั้นกว่า ไม่ให้ช่องซ้อนบานจนอ่านไม่ออก)
-  const SHORT_MARK_PX = 16; // เครื่องหมายวัตถุดิบไม่พอท้ายแท่ง
+  const SHORT_MARK_PX = 18; // ป้าย "!" วัตถุดิบไม่พอ 14 px + ระยะ 4 px (ต้นป้ายในแท่ง และ .gantt-short.is-lead ต้นป้ายข้างแท่ง)
+  const AFTER_MARK_PX = 17; // ป้าย "!" ถัดจากแท่งแคบที่ไม่มีป้าย (.gantt-short.is-after: ห่าง 3 px + 14 px)
   // วางป้ายหนึ่งแท่ง: texts = ข้อความจากยาวไปสั้น · ไม่มีที่ = ไม่มีป้าย (ข้อความเต็มอยู่ใน title / aria-label)
   //   รอบแรก ทีละข้อความ: ในแท่ง → ติดแท่งข้างขวา → ติดแท่งข้างซ้าย (ไม่ทับสิ่งที่ต้องหลบ ไม่เกินขอบแผนผัง)
   //   รอบสอง (เมื่อไม่มีข้อความไหนติดแท่งได้เลย): ข้ามสิ่งที่ต้องหลบไปวางถัดจากมัน
@@ -1390,6 +1391,7 @@
       let to = label.to;
       for (const item of [...extras, ...(ghost ? [ghost] : [])]) { from = Math.min(from, item.geometry.left); to = Math.max(to, item.geometry.left + item.geometry.width); }
       if (due !== null) { from = Math.min(from, due - WHDUE_HALF); to = Math.max(to, due + WHDUE_HALF); }
+      if (row.short?.length && label.place === "none" && geometry.width < SHORT_IN_MIN) to = Math.max(to, geometry.left + geometry.width + AFTER_MARK_PX);
       items.push({ row, order, geometry, label, due, extras, from, to });
     }
     const packed = packLanes(items);
@@ -1769,7 +1771,7 @@
       return `<li class="gantt-alert"><span class="gantt-alert-kind is-${esc(ALERT_TONE[alert.kind] ?? "todo")}"><span class="gantt-dot" aria-hidden="true"></span>${esc(ALERT_LABEL[alert.kind] ?? "แจ้งเตือน")}</span><div class="gantt-alert-text"><strong>${title}</strong>${body}</div>${when}</li>`;
     }).join("");
     const summary = compact
-      ? `<summary title="${esc(ALERTS_HELP)}" aria-label="${esc(`การแจ้งเตือนแผนผลิต (โหมดทดสอบ) ${alerts.length} รายการ`)}">${BELL}แจ้งเตือน <span class="gantt-count">${esc(alerts.length)}</span></summary>`
+      ? `<summary title="${esc(ALERTS_HELP)}" aria-label="${esc(`แจ้งเตือน ${alerts.length} รายการ · การแจ้งเตือนแผนผลิต (โหมดทดสอบ)`)}">${BELL}<span class="gantt-alerts-word">แจ้งเตือน</span> <span class="gantt-count">${esc(alerts.length)}</span></summary>`
       : `<summary title="${esc(ALERTS_HELP)}">การแจ้งเตือนแผนผลิต (โหมดทดสอบ) <span class="gantt-count">${esc(alerts.length)}</span></summary>`;
     return `<details class="gantt-alerts${compact ? " is-compact" : ""}" ${hook}${open ? " open" : ""}>${summary}<ol class="gantt-alerts-list">${items}</ol></details>`;
   }
@@ -2258,7 +2260,7 @@
   // ปุ่ม / ช่องค้นหา / ตัวเลือกแผนก: เปลี่ยน URL (ย้อนกลับได้) · ไม่ผูก blur
   function bindControls(section, urlFor, filters) {
     if (!section?.addEventListener) return;
-    const go = (href) => { if (typeof location !== "undefined") location.hash = href; };
+    const go = (href) => { alertsOpen = false; if (typeof location !== "undefined") location.hash = href; };
     section.addEventListener("click", (event) => {
       const button = event.target?.closest?.("[data-gantt-go]");
       if (button) go(button.getAttribute("data-gantt-go"));
@@ -2271,6 +2273,16 @@
     section.querySelector("[data-gantt-dept]")?.addEventListener("change", (event) => go(urlFor({ gd: deptParam(event.target.value, filters.defaultDept) })));
     const alerts = section.querySelector("[data-gantt-alerts]");
     alerts?.addEventListener("toggle", () => { alertsOpen = alerts.open === true; });
+    // แผงที่กางซ้อนบนแผนผัง (is-compact): แตะหรือย้ายโฟกัสออกนอกกล่อง = พับ (กฎเดียวกับ closePopup ของ app.js · ไม่ใช้ blur)
+    //   ผูกกับ document ครั้งเดียวต่อกล่อง · กล่องที่ถูกวาดทับแล้ว (ไม่อยู่ในหน้า) ถอดตัวฟังออกเอง
+    if (alerts?.classList?.contains("is-compact") && typeof document !== "undefined") {
+      const outside = (event) => {
+        if (!alerts.isConnected) { document.removeEventListener("pointerdown", outside, true); document.removeEventListener("focusin", outside, true); return; }
+        if (alerts.open && !alerts.contains(event.target)) { alerts.open = false; alertsOpen = false; }
+      };
+      document.addEventListener("pointerdown", outside, true);
+      document.addEventListener("focusin", outside, true);
+    }
   }
 
   // ปิด popup หนึ่งตัวด้วยกฎกลางของ app.js (ไม่มี = ซ่อนเองแล้วคืน aria-expanded ของปุ่มเจ้าของ)
@@ -3055,7 +3067,7 @@
     ALERT_WEEKS, ALERT_LABEL, ALERTS_HELP, alertSyncState, alertsPanelHtml,
     SA_ORDER_PATH, SA_ORDERS_PATH, alertOrderOf, alertsBoxHtml, orderAlertsOf, orderAlerts, alertChipHtml,
     ACTUAL_SOURCE_TEXT, actualSourceText, restDaysOf, restActionsHtml, settingsButtonHtml, settingsDialogHtml, settingsChangeText, readSettingsForm, bindSettings, forecastSource,
-    DEFAULT_VIEW, TIMELINE_VIEWS, LABEL_PX, SIDE_MAX, LANE_GAP, textWidth, placeLabel, packLanes, overviewTexts, deptBarTexts, bandLayout, overviewLinks,
+    DEFAULT_VIEW, TIMELINE_VIEWS, LABEL_PX, SIDE_MAX, LANE_GAP, textWidth, placeLabel, packLanes, overviewTexts, deptBarTexts, bandLayout, overviewLinks, bindControls,
   };
   if (isNode) { module.exports = api; return; }
   root.MNP_GANTT_PAGES = Object.freeze(api);
