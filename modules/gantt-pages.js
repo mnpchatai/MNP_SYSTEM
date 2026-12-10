@@ -2258,6 +2258,7 @@
         if (open && !open.classList.contains("is-sheet")) closeOne(open);
       };
       scroller.addEventListener("scroll", noteScroll, { passive: true });
+      bindPageScrollClose();
       scroller.addEventListener("wheel", (event) => { forwardPopupWheel(scroller, event); }, { passive: false });
       section.addEventListener("click", (event) => {
         const target = event.target;
@@ -2641,6 +2642,21 @@
     }
   }
 
+  // หน้า (หรือกล่องเลื่อนอื่นนอกแผนผัง) เลื่อน = ปิด popup ลอยของแผนผัง: popup เป็น position: fixed จะค้างลอยห่างจากแท่ง
+  // (แผนผังข้อมูลจริงมักไม่มีแถวพอให้เลื่อนในตัว ล้อเมาส์จึงเลื่อนทั้งหน้า) · ไม่นับการเลื่อนในตัว popup เอง และแผ่นล่างบนมือถือ
+  function closeFloatingOnScroll(event, doc) {
+    const target = event?.target;
+    if (target?.closest?.(".gantt-popup")) return 0;
+    const open = [...(doc?.querySelectorAll?.(".gantt-popup[data-popup]:not([hidden])") ?? [])].filter((popup) => !popup.classList.contains("is-sheet"));
+    open.forEach(closeOnePopup);
+    return open.length;
+  }
+  let pageScrollBound = false;
+  function bindPageScrollClose() {
+    if (pageScrollBound || typeof document === "undefined" || !document.addEventListener) return;
+    pageScrollBound = true;
+    document.addEventListener("scroll", (event) => { closeFloatingOnScroll(event, document); }, { capture: true, passive: true });
+  }
   // ปิด popup หนึ่งตัวด้วยกฎกลางของ app.js (ไม่มี = ซ่อนเองแล้วคืน aria-expanded ของปุ่มเจ้าของ)
   function closeOnePopup(popup) {
     if (typeof closePopup === "function") closePopup(popup);
@@ -2675,6 +2691,7 @@
       placePopup(popup, button);
     }
     scroller?.addEventListener("wheel", (event) => { forwardPopupWheel(scroller, event); }, { passive: false });
+    bindPageScrollClose();
     scroller?.addEventListener("scroll", () => {
       const open = scroller.querySelector("[data-popup]:not([hidden])");
       if (open && !open.classList.contains("is-sheet")) closeOnePopup(open);
@@ -3445,7 +3462,7 @@
     ACTUAL_SOURCE_TEXT, actualSourceText, restDaysOf, restActionsHtml, settingsButtonHtml, settingsDialogHtml, settingsChangeText, readSettingsForm, bindSettings, forecastSource,
     DEFAULT_VIEW, TIMELINE_VIEWS, LABEL_PX, SIDE_MAX, LANE_GAP, textWidth, placeLabel, packLanes, overviewTexts, deptBarTexts, bandLayout, overviewLinks, bindControls, shortCustomer, legendMarks, legendHtml, LEGEND_ITEMS,
     CUSTOMER_TONES, THIN_BAR_PX, customerKey, customerTones, customerTone, customerClass,
-    MANUAL_NOTE, DAYS_MIN, DAYS_MAX, DAYS_LABEL, snapDays, daysFinish, currentDays, daysEditable, resizeChanged, TAP_SLOP_PX, forwardPopupWheel, hoursWords, trackHtml, barItem,
+    MANUAL_NOTE, DAYS_MIN, DAYS_MAX, DAYS_LABEL, snapDays, daysFinish, currentDays, daysEditable, resizeChanged, TAP_SLOP_PX, forwardPopupWheel, closeFloatingOnScroll, hoursWords, trackHtml, barItem,
   };
   if (isNode) { module.exports = api; return; }
   root.MNP_GANTT_PAGES = Object.freeze(api);

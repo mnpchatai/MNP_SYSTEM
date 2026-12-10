@@ -2998,3 +2998,17 @@ test("popup: mouse wheel over a fixed popup scrolls the chart, not the page", ()
   scroller.scrollTop = 1500;
   assert.deepEqual(wheel(popup(false), { deltaY: 120 }), { handled: false, prevented: false }, "chart already at the bottom: nothing is swallowed");
 });
+
+test("popup: scrolling the page closes floating popups, not phone sheets or the popup's own scroll", () => {
+  const { closeFloatingOnScroll } = G;
+  const make = (sheet) => ({ hidden: false, classList: { contains: (c) => c === "is-sheet" && sheet }, parentElement: null });
+  const floating = make(false);
+  const sheet = make(true);
+  const doc = { querySelectorAll: () => [floating, sheet] };
+  assert.equal(closeFloatingOnScroll({ target: { closest: () => null } }, doc), 0 + 1, "page scroll closes the floating popup");
+  assert.equal(floating.hidden, true);
+  assert.equal(sheet.hidden, false, "phone bottom sheet stays open");
+  const again = make(false);
+  assert.equal(closeFloatingOnScroll({ target: { closest: () => again } }, { querySelectorAll: () => [again] }), 0, "scrolling inside the popup keeps it open");
+  assert.equal(again.hidden, false);
+});
