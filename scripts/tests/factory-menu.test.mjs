@@ -2452,7 +2452,7 @@ test("แผนผลิต: every production department module ends its side me
     const dept = env.modules[code].dept;
     const html = await env.open(code, "tab=gantt");
     assert.equal(h1Of(html), "แผนผลิต", `${code} page title`);
-    assert.match(html, /<section class="gantt" data-gantt-ui/, `${code} draws the chart`);
+    assert.match(html, /<section class="gantt[ "][^>]*data-gantt-ui/, `${code} draws the chart`);
     assert.match(html, /class="gantt-bar |class="gantt-empty"/, "bars, or the one plain empty line when the department has nothing open");
     const items = navOf(env, code).items;
     assert.deepEqual(plain(items.at(-1)), { label: "แผนผลิต", href: `#/${route}?tab=gantt`, active: true, current: true, count: 0 }, `${code}: last item, marked on its own page`);
@@ -2468,10 +2468,11 @@ test("แผนผลิต: every production department module ends its side me
   const gr = load({ employee: emp("GR") });
   gr.store.setUser("B05");
   const own = await gr.open("FACTORY_GR", "tab=gantt");
-  assert.match(own, /data-gantt-group="dept:GR"/);
-  assert.doesNotMatch(own, /data-gantt-group="dept:PK"/, "only GR rows while the filter is GR");
+  assert.match(own, /data-gantt-band="GR"/, "opens on the overview: one band for its own department");
+  assert.doesNotMatch(own, /data-gantt-band="PK"/, "only the GR band while the filter is GR");
+  assert.match(await gr.open("FACTORY_GR", "tab=gantt&gv=dept"), /data-gantt-group="dept:GR"/, "ตามแผนก still draws the GR queue");
   const everything = await gr.open("FACTORY_GR", "tab=gantt&gd=all");
-  assert.match(everything, /data-gantt-group="dept:PK"/);
+  assert.match(everything, /data-gantt-band="PK"/);
   assert.ok(everything.includes('data-gantt-go="#/gr?tab=gantt&amp;gv=order&amp;gd=all"'), "switching the view keeps the filter in the URL");
   // อ่านอย่างเดียว: ไม่มีปุ่มสั่งงานหรือฟอร์มของ BOM ในหน้านี้
   assert.doesNotMatch(own, /data-rf-form|data-rf-action|data-rf-open/);
@@ -2494,13 +2495,13 @@ test("แผนผลิต: the PP menu has it for every BOM role except sales 
   env.store.setUser("B03");
   const pp = await env.open("BOM", "p=gantt");
   assert.equal(h1Of(pp), "แผนผลิต");
-  assert.match(pp, /<section class="gantt" data-gantt-ui/);
+  assert.match(pp, /<section class="gantt[ "][^>]*data-gantt-ui/);
   assert.match(pp, /<option value="" selected>ทุกแผนก<\/option>/, "PP opens with all departments");
   assert.ok(pp.includes('data-gantt-go="#/pp?p=gantt&amp;gv=order"'), "links stay on the page and keep the state");
   // หน้าอื่นที่บทบาทนั้นเปิดไม่ได้ยังเปิดไม่ได้ (แผนผลิตไม่เปิดทางให้หน้าอื่น)
   env.store.setUser("B05");
   assert.match(await env.open("BOM", "p=build"), /ไม่มีสิทธิ์เข้าถึงหน้านี้/);
-  assert.match(await env.open("BOM", "p=gantt"), /<section class="gantt"/);
+  assert.match(await env.open("BOM", "p=gantt"), /<section class="gantt[ "]/);
   // RubberFlow: ทุกบทบาทที่เปิดโมดูลได้เห็นรายการ (ไม่เปิดหน้าอื่นเพิ่ม)
   const rfStore = env.context.MNP_RUBBERFLOW_STORE;
   for (const role of Object.keys(rfStore.ROLES)) assert.equal(rfStore.canSee({ role }, "gantt"), true, `RubberFlow role ${role}`);
@@ -2511,10 +2512,10 @@ test("แผนผลิต: the PP menu has it for every BOM role except sales 
   const html = await rb.open("RUBBERFLOW", "p=gantt");
   const menu = rb.modules.RUBBERFLOW.nav[0].subnav("rubberflow");
   assert.match(menu, /href="#\/rubberflow\?p=gantt"[^>]*>[\s\S]*?<span class="rf-nav-text">แผนผลิต<\/span>/);
-  assert.match(html, /<section class="gantt" data-gantt-ui/);
+  assert.match(html, /<section class="gantt[ "][^>]*data-gantt-ui/);
   assert.ok(html.includes('<option value="RB" selected>'), "RubberFlow draws the chart for RB");
-  assert.doesNotMatch(html, /data-gantt-group="dept:PK"/, "only RB rows by default");
-  assert.match(await rb.open("RUBBERFLOW", "p=gantt&gd=all"), /data-gantt-group="dept:PK"/, "…and all departments on request");
+  assert.doesNotMatch(html, /data-gantt-band="PK"/, "only the RB band by default");
+  assert.match(await rb.open("RUBBERFLOW", "p=gantt&gd=all"), /data-gantt-band="PK"/, "…and all departments on request");
 });
 
 test("แผนผลิต: outside test mode no one opens any of it, not admin, not PP; a BOM that is still loading shows the loading line in the RubberFlow page", async () => {
