@@ -199,9 +199,9 @@
   }
 
   // ---------- ป้ายบนแท่ง · การซ้อนช่องของภาพรวม (ส่วนล้าง ไม่วัด DOM) ----------
-  // ความกว้างของข้อความโดยประมาณเป็น px ที่ตัวอักษร 12 px น้ำหนัก 600 (Anuphan · .gantt-bar-text / .gantt-bar-out) · ค่าคงที่ต่อตัวอักษร เทสต์ใน Node ได้
-  //   สระบน / ล่างและวรรณยุกต์ไทยไม่กินที่ (0 px) · ค่าต่อตัวอักษรวัดจาก Chrome (2026-12-10) แล้วเผื่ออีก LABEL_SLACK ป้ายจึงไม่ล้นที่ที่จองไว้
-  const LABEL_PX = Object.freeze({ thai: 7.9, thaiWide: 7.5, thaiVowel: 6.2, thaiNarrow: 4.6, digit: 7.4, upper: 8.2, lower: 6.6, space: 3, percent: 11.6, dash: 5, narrow: 4.2, other: 8 });
+  // ความกว้างของข้อความโดยประมาณเป็น px ที่ตัวอักษร 12.5 px น้ำหนัก 600 (Anuphan · .gantt-bar-text / .gantt-bar-out) · ค่าคงที่ต่อตัวอักษร เทสต์ใน Node ได้
+  //   สระบน / ล่างและวรรณยุกต์ไทยไม่กินที่ (0 px) · ค่าต่อตัวอักษรวัดจาก Chrome (2026-12-10 · ส่วนที่ไม่หนากินที่น้อยกว่านี้) แล้วเผื่ออีก LABEL_SLACK ป้ายจึงไม่ล้นที่ที่จองไว้
+  const LABEL_PX = Object.freeze({ thai: 8, thaiWide: 7.6, thaiVowel: 6.2, thaiNarrow: 4.5, digit: 7.4, upper: 8.4, upperWide: 11.2, lower: 6.6, lowerWide: 10, space: 3, percent: 11.8, dash: 5, narrow: 4.3, other: 8.2 });
   const LABEL_SLACK = 1.03;
   const isThaiMark = (code) => code === 0x0e31 || (code >= 0x0e34 && code <= 0x0e3a) || (code >= 0x0e47 && code <= 0x0e4e);
   const THAI_NARROW = new Set([0x0e40, 0x0e42, 0x0e43, 0x0e44]); // เ โ ใ ไ
@@ -215,6 +215,8 @@
     if (code >= 0x0e00 && code <= 0x0e7f) return LABEL_PX.thaiVowel; // ะ า ำ ๆ ฯ
     if (code === 0x20 || code === 0xa0) return LABEL_PX.space;
     if (code >= 0x30 && code <= 0x39) return LABEL_PX.digit;
+    if (char === "M" || char === "W") return LABEL_PX.upperWide;
+    if (char === "m" || char === "w") return LABEL_PX.lowerWide;
     if (code >= 0x41 && code <= 0x5a) return LABEL_PX.upper;
     if (code >= 0x61 && code <= 0x7a) return LABEL_PX.lower;
     if (char === "%") return LABEL_PX.percent;
@@ -234,7 +236,7 @@
   // วางป้ายหนึ่งแท่ง: texts = ข้อความจากยาวไปสั้น · ไม่มีที่ = ไม่มีป้าย (ข้อความเต็มอยู่ใน title / aria-label)
   //   รอบแรก ทีละข้อความ: ในแท่ง → ติดแท่งข้างขวา → ติดแท่งข้างซ้าย (ไม่ทับสิ่งที่ต้องหลบ ไม่เกินขอบแผนผัง)
   //   รอบสอง (เมื่อไม่มีข้อความไหนติดแท่งได้เลย): ข้ามสิ่งที่ต้องหลบไปวางถัดจากมัน
-  //   geometry = { left, width } ของแท่ง · total = ความกว้างแผนผัง · reserve = ที่ท้ายแท่งที่ป้ายในแท่งใช้ไม่ได้
+  //   geometry = { left, width } ของแท่ง · total = ความกว้างแผนผัง · reserve = ที่ของป้าย "!" (ต้นป้ายในแท่ง หรือต้นป้ายข้างแท่ง)
   //   avoid = { from, to } ช่วงที่ป้ายข้างแท่งต้องไม่ทับ (เครื่องหมายกำหนดส่งเข้าคลัง) · null = ไม่มี
   //   คืน { text, place: "in" | "right" | "left" | "none", x (ซ้ายของป้ายข้างแท่ง), width, from, to (ช่วงที่แท่งกับป้ายใช้จริง ให้ packLanes) }
   function placeLabel(texts, geometry, total, { zoom = "day", reserve = 0, avoid = null } = {}) {
@@ -246,8 +248,9 @@
     const list = arrayOf(texts).filter(Boolean).map((text) => ({ text, width: textWidth(text) }));
     const onRight = (text, width, x) => ({ text, place: "right", x, width, from: left, to: x + width });
     const onLeft = (text, width, x) => ({ text, place: "left", x, width, from: x, to: right });
-    for (const { text, width } of list) {
-      if (width <= inner) return { text, place: "in", x: left, width, from: left, to: right };
+    for (const { text, width: own } of list) {
+      if (own <= inner) return { text, place: "in", x: left, width: own, from: left, to: right };
+      const width = own + reserve;
       if (width > cap) continue;
       const rightX = right + LABEL_GAP;
       if (rightX + width <= total && clear(rightX, width)) return onRight(text, width, rightX);
@@ -255,7 +258,8 @@
       if (leftX >= 0 && clear(leftX, width)) return onLeft(text, width, leftX);
     }
     if (avoid) {
-      for (const { text, width } of list) {
+      for (const { text, width: own } of list) {
+        const width = own + reserve;
         if (width > cap) continue;
         // ◆ ที่ยื่นเลยปลายแท่ง (รวมกรณีคร่อมปลายแท่ง) = ข้ามไปวางหลัง ◆ · ฝั่งซ้ายกลับกัน
         if (avoid.to > right && avoid.to + width <= total) return onRight(text, width, avoid.to);
@@ -1294,6 +1298,12 @@
     const more = history.more ? `<button type="button" class="btn rf-btn secondary gantt-hist-next" data-gantt-go="${esc(urlFor({ gn: String(Math.min(HISTORY_MAX, filters.shown + HISTORY_PAGE)) }))}">แสดงเพิ่ม (${history.total - history.entries.length})</button>` : "";
     return `<ol class="gantt-history" aria-label="ประวัติการแก้แผน ล่าสุดก่อน">${history.entries.map(item).join("")}</ol>${more}`;
   }
+  // ข้อความป้าย: ส่วนแรกก่อน " · " (ลูกค้า หรือ "GR 40%") หนา · ที่เหลือบางและจางกว่า
+  const labelTextHtml = (text) => {
+    const at = String(text).indexOf(" · ");
+    return at < 0 ? `<b>${esc(text)}</b>` : `<b>${esc(String(text).slice(0, at))}</b><span class="gantt-lt-rest">${esc(String(text).slice(at))}</span>`;
+  };
+  const SHORT_IN_MIN = 24; // แท่งแคบกว่านี้ไม่ใส่ป้าย "!" ในแท่ง (ไปอยู่ต้นป้ายข้างแท่ง หรือถัดจากแท่ง)
   const stateClass = (row) => `is-${row.state}${row.source === "fallback" ? " is-fallback" : ""}${row.hold ? " is-hold" : ""}${row.short?.length ? " is-short" : ""}`;
   // label = ผลของ placeLabel (ไม่มี = แท่งไม่มีป้าย) · ป้ายในแท่งอยู่ในปุ่ม · ป้ายข้างแท่งอยู่ข้างปุ่มในกรอบเดียวกัน (aria-hidden: ชื่อเต็มอยู่ใน aria-label ของปุ่มแล้ว · ไม่มี aria-expanded ตัวที่สอง)
   //   lane = ช่องในแถบของภาพรวม (null = แถวปกติ)
@@ -1304,11 +1314,14 @@
     const name = kind === "order" ? `${model.orderById.get(row.orderId)?.no ?? ""} ทั้งใบ ${fmtShort(row.start)} ถึง ${fmtShort(row.finish)}` : `${barName(row, model, labels)}${short ? ` ${short}` : ""}`;
     const title = kind === "order" ? `${rowTitle({ ...row, kind: "stage", stages: [row.stages[0]] }, model, labels)} · ${fmtDate(row.start)} – ${fmtDate(row.finish)}` : `${barTitle(row, model, labels)}${short ? ` · ${short}` : ""}`;
     const dataAttrs = kind === "order" ? `data-gantt-bar="order" data-id="${esc(row.orderId)}"` : kind === "agg" ? `data-gantt-bar="agg" data-id="${esc(row.orderId)}" data-dept="${esc(row.dept)}"` : `data-gantt-bar="stage" data-id="${esc(row.id)}"`;
-    const mark = short ? `<span class="gantt-short" aria-hidden="true">!</span>` : "";
-    const inner = label?.place === "in" ? `<span class="gantt-bar-text" aria-hidden="true">${esc(label.text)}</span>` : "";
-    const outer = label && (label.place === "right" || label.place === "left") ? `<span class="gantt-bar-out is-${label.place}" style="left:${px(label.x - geometry.left)};width:${px(label.width)}" aria-hidden="true">${esc(label.text)}</span>` : "";
+    const side = label && (label.place === "right" || label.place === "left");
+    const markSpan = (where) => `<span class="gantt-short${where}" aria-hidden="true">!</span>`;
+    const mark = short && !side && (label?.place === "in" || geometry.width >= SHORT_IN_MIN) ? markSpan("") : "";
+    const after = short && !side && !mark ? markSpan(" is-after") : "";
+    const inner = label?.place === "in" ? `<span class="gantt-bar-text" aria-hidden="true">${labelTextHtml(label.text)}</span>` : "";
+    const outer = side ? `<span class="gantt-bar-out is-${label.place}" style="left:${px(label.x - geometry.left)};width:${px(label.width)}" aria-hidden="true">${short ? markSpan(" is-lead") : ""}${labelTextHtml(label.text)}</span>` : "";
     const laneStyle = Number.isInteger(lane) ? `;--lane:${lane}` : "";
-    return `<span class="gantt-bar-wrap" style="left:${px(geometry.left)};width:${px(geometry.width)}${laneStyle}"><button type="button" class="gantt-bar ${kind === "order" ? `is-span ${stateClass({ ...row, source: "standard", hold: false, short: null })}` : stateClass(row)}" ${dataAttrs} aria-expanded="false" aria-haspopup="dialog" aria-label="${esc(name)}" title="${esc(title)}">${fill}${inner}${mark}</button>${outer}</span>`;
+    return `<span class="gantt-bar-wrap" style="left:${px(geometry.left)};width:${px(geometry.width)}${laneStyle}"><button type="button" class="gantt-bar ${kind === "order" ? `is-span ${stateClass({ ...row, source: "standard", hold: false, short: null })}` : stateClass(row)}" ${dataAttrs} aria-expanded="false" aria-haspopup="dialog" aria-label="${esc(name)}" title="${esc(title)}">${fill}${mark}${inner}</button>${outer}${after}</span>`;
   };
   // เฟส 4 M2: แท่งจางของแผนก่อนลองจัด (layout.ghostOf(row) = { start, finish } เมื่อวันต่างจากแผนที่ลอง · อื่น ๆ = null)
   // lane = ช่องในแถบของภาพรวม (null = แถวปกติ) · ตำแหน่งแนวตั้งของช่องมาจาก --lane ใน CSS
@@ -1387,7 +1400,9 @@
   function bandHtml(group, model, layout, labels) {
     const { items, count } = bandLayout(group, model, layout);
     const bars = items.map((item) => `${ghostHtml(item.row, layout, item.lane)}${extrasHtml(item.extras, item.lane)}${barItem(item.row, item.geometry, model, labels, "agg", item.label, item.lane)}${item.due !== null ? whDueHtml(item.order, item.due, item.lane) : ""}`).join("");
-    return `<div class="gantt-row is-band" data-gantt-band="${esc(group.dept)}" style="--lanes:${Math.max(1, count)}"><div class="gantt-label is-band" title="${esc(group.label)}"><span class="gantt-label-text">${esc(group.label)}</span></div><div class="gantt-track">${bars}</div></div>`;
+    const name = String(group.label).includes(" · ") ? String(group.label).split(" · ").slice(1).join(" · ") : String(group.label);
+    const head = `<div class="gantt-band-head"><span class="gantt-band-code">${esc(group.dept)}</span><span class="gantt-band-text"><span class="gantt-band-name">${esc(name)}</span><span class="gantt-band-n">${esc(group.count)} ใบ</span></span></div>`;
+    return `<div class="gantt-row is-band" data-gantt-band="${esc(group.dept)}" style="--lanes:${Math.max(1, count)}"><div class="gantt-label is-band" title="${esc(`${group.label} · ${group.count} ใบ`)}">${head}</div><div class="gantt-track">${bars}</div></div>`;
   }
   // edit (เฟส 2 · มุมมองตามแผนก): { pp, depts, plans, queue(dept) } ของผู้ที่แก้คิวได้ · null = อ่านอย่างเดียว
   function rowsHtml(model, layout, labels, isOpen, edit = null) {
@@ -1435,9 +1450,12 @@
     const dragAttrs = moves.show ? ` data-gantt-job="${esc(stage.jobId)}" data-gantt-dept="${esc(stage.dept)}"` : "";
     return `<div class="gantt-row${two ? " is-two" : ""}${moves.show ? " has-move" : ""}"${dragAttrs}><div class="gantt-label${two ? " is-two" : ""}${side ? " has-side" : ""}" title="${esc(rowTitle(row, model, labels))}">${text}</div><div class="gantt-track">${trackHtml(row, layout, model, labels)}</div></div>`;
   }
+  const MONTH_LABEL_MIN = 64; // ช่องเดือนแคบกว่านี้ (เศษเดือนต้นช่วง) ไม่ใส่ชื่อ ไม่ให้ชื่อถูกตัดครึ่ง
+  const CORNER = Object.freeze({ overview: "แผนก", order: "ใบสั่งผลิต · แผนก", dept: "ลูกค้า · สินค้า" });
   function headHtml(layout) {
     const { months, cells } = headerCells(layout.range, layout.zoom, layout.holidays);
-    return `<div class="gantt-head" aria-hidden="true"><div class="gantt-corner"></div><div class="gantt-axis"><div class="gantt-months">${months.map((cell) => `<span class="gantt-month" style="left:${px(cell.left)};width:${px(cell.width)}">${esc(cell.label)}</span>`).join("")}</div><div class="gantt-days">${cells.map((cell) => `<span class="gantt-day${cell.off ? ` is-${cell.off}` : ""}" style="left:${px(cell.left)};width:${px(cell.width)}">${esc(cell.label)}</span>`).join("")}</div></div></div>`;
+    const corner = CORNER[layout.view] ?? "";
+    return `<div class="gantt-head" aria-hidden="true"><div class="gantt-corner">${corner ? `<span class="gantt-corner-text">${esc(corner)}</span>` : ""}</div><div class="gantt-axis"><div class="gantt-months">${months.map((cell) => `<span class="gantt-month" style="left:${px(cell.left)};width:${px(cell.width)}">${cell.width >= MONTH_LABEL_MIN ? `<span class="gantt-month-text">${esc(cell.label)}</span>` : ""}</span>`).join("")}</div><div class="gantt-days">${cells.map((cell) => `<span class="gantt-day${cell.off ? ` is-${cell.off}` : ""}" style="left:${px(cell.left)};width:${px(cell.width)}">${esc(cell.label)}</span>`).join("")}</div></div></div>`;
   }
   function gridHtml(layout) {
     const runs = offRuns(layout.range, layout.holidays).map((run) => `<i class="gantt-off is-${run.kind}" style="left:${px(run.from * layout.dayPx)};width:${px(run.count * layout.dayPx)}"></i>`).join("");
@@ -1467,20 +1485,21 @@
     const capacity = filters.view === "capacity";
     // เฟส 3: มุมมองกำลังการผลิตเมื่อโหลดกำลังการผลิตได้ (options.capacity) · ปุ่มตั้งค่าเฉพาะผู้ที่ตั้งค่าได้ (options.capEdit)
     const shownViews = VIEWS.filter((view) => (view.id !== "history" || options.history || history) && (view.id !== "capacity" || options.capacity || capacity));
-    const views = group("มุมมอง", shownViews.map((view) => seg(view.label, filters.view === view.id, urlFor({ gv: view.id === DEFAULT_VIEW ? null : view.id, gn: null }))), " gantt-views");
-    const zooms = group("ซูม", Object.values(ZOOMS).map((zoom) => seg(zoom.label, filters.zoom === zoom.id, urlFor({ gz: zoom.id === "week" ? "week" : null }))));
+    const views = group("มุมมอง", shownViews.map((view) => seg(view.label, filters.view === view.id, urlFor({ gv: view.id === DEFAULT_VIEW ? null : view.id, gn: null }))), " gantt-seg gantt-views");
+    const zooms = group("ซูม", Object.values(ZOOMS).map((zoom) => seg(zoom.label, filters.zoom === zoom.id, urlFor({ gz: zoom.id === "week" ? "week" : null }))), " gantt-seg gantt-zoom");
     const depts = history || capacity ? queueDepts() : engine().STAGE_DEPTS;
     const deptSelect = `<label class="gantt-field"><span class="sr-only">แผนก</span><select class="select" data-gantt-dept aria-label="แผนก"><option value=""${filters.dept === "" ? " selected" : ""}>ทุกแผนก</option>${depts.map((dept) => `<option value="${esc(dept)}"${filters.dept === dept ? " selected" : ""}>${esc(labels.dept?.[dept] ?? dept)}</option>`).join("")}</select></label>`;
     const what = history ? "ค้นหาใบ งาน ผู้แก้ หรือเหตุผล" : "ค้นหาใบสั่งผลิต ลูกค้า หรือสินค้า";
-    const search = `<form class="gantt-search" data-gantt-search role="search" novalidate><label class="sr-only" for="gantt-q">${what}</label><input class="input" id="gantt-q" type="search" value="${esc(filters.q)}" placeholder="${history ? "ค้นหาใบ งาน ผู้แก้ เหตุผล" : "ค้นหาใบ ลูกค้า สินค้า"}" autocomplete="off" /><button class="btn rf-btn secondary" type="submit">${icon("search")}<span class="gantt-search-label">ค้นหา</span></button></form>`;
+    const search = `<form class="gantt-search" data-gantt-search role="search" novalidate><label class="sr-only" for="gantt-q">${what}</label><span class="gantt-search-field">${icon("search")}<input class="input" id="gantt-q" type="search" value="${esc(filters.q)}" placeholder="${history ? "ค้นหาใบ งาน ผู้แก้ เหตุผล" : "ลูกค้า เลขใบ สินค้า"}" autocomplete="off" /></span><button class="btn rf-btn secondary" type="submit">${icon("search")}<span class="gantt-search-label">ค้นหา</span></button></form>`;
     const rows = (nav, filter) => `<div class="gantt-toolbar"><div class="gantt-toolbar-row is-nav">${nav}</div><div class="gantt-toolbar-row is-filter">${filter}</div></div>`;
-    if (history) return rows(`${views}${search}${tools}`, deptSelect);
-    if (capacity) return rows(`${views}${tools}`, `${deptSelect}${options.capEdit ? `<button type="button" class="btn rf-btn secondary gantt-cap-open" data-gantt-cap-open aria-haspopup="dialog">${icon("settings")}ตั้งค่ากลุ่มเครื่อง</button>` : ""}`);
+    const alerts = options.alerts ?? "";
+    if (history) return rows(`${views}${search}${tools}`, `${deptSelect}${alerts}`);
+    if (capacity) return rows(`${views}${tools}`, `${deptSelect}${options.capEdit ? `<button type="button" class="btn rf-btn secondary gantt-cap-open" data-gantt-cap-open aria-haspopup="dialog">${icon("settings")}ตั้งค่ากลุ่มเครื่อง</button>` : ""}${alerts}`);
     const chips = STATES.map((id) => `<button type="button" class="filter gantt-chip is-${id}${filters.states.has(id) ? " active" : ""}" aria-pressed="${filters.states.has(id)}" data-gantt-go="${esc(urlFor({ st: toggleStateParam(filters.states, id) }))}"><i class="gantt-dot" aria-hidden="true"></i>${esc(STATE_LABEL[id])} <span class="gantt-count">${counts[id]}</span></button>`);
     // เฟส 4 M1: ชิปวัตถุดิบไม่พอ (มีงานที่ขาด หรือกรองอยู่) · กด = แสดงเฉพาะงานเหล่านั้น / กลับมาทุกงาน
     const shortCount = Number(counts.short) || 0;
     const shortChip = shortCount > 0 || filters.short ? `<button type="button" class="filter gantt-chip is-short${filters.short ? " active" : ""}" aria-pressed="${filters.short ? "true" : "false"}" data-gantt-go="${esc(urlFor({ gs: filters.short ? null : "1" }))}" title="${esc(SHORT_HELP)}"><span class="gantt-short-dot" aria-hidden="true">!</span>${esc(SHORT_LABEL)} <span class="gantt-count">${shortCount}</span></button>` : "";
-    return rows(`${views}${zooms}<button type="button" class="btn rf-btn secondary gantt-today-btn" data-gantt-today title="เลื่อนไปที่วันนี้">วันนี้</button>${search}${tools}`, `${deptSelect}${group("สถานะ", [...chips, shortChip], " gantt-chips")}`);
+    return rows(`${views}${zooms}<button type="button" class="btn rf-btn secondary gantt-today-btn" data-gantt-today title="เลื่อนไปที่วันนี้">วันนี้</button>${search}${tools}`, `${deptSelect}${group("สถานะ", [...chips, shortChip], " gantt-chips")}${alerts}`);
   }
 
   // ---------- สถานะของหน้า (อยู่ได้ข้ามการวาดใหม่ของเส้นทางเดียวกัน) ----------
@@ -1737,10 +1756,11 @@
   function alertsPanelHtml(data) {
     const alerts = arrayOf(data?.alerts).filter((alert) => alert && alert.title);
     if (data?.test !== true || !alerts.length) return "";
-    return alertsBoxHtml(alerts, { open: alertsOpen });
+    return alertsBoxHtml(alerts, { open: alertsOpen, compact: true });
   }
+  const BELL = svg('<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>');
   // กล่องพับของรายการ (ใช้ร่วมกับหน้าฝ่ายขาย) · hook = แอตทริบิวต์ที่ผู้ผูกใช้หา (ค่าคงที่ในโค้ด ไม่ใช่ข้อมูล) · hrefOf(alert) = ลิงก์ของหัวข้อ (null = ไม่มีลิงก์)
-  function alertsBoxHtml(alerts, { open = false, hook = "data-gantt-alerts", hrefOf = null } = {}) {
+  function alertsBoxHtml(alerts, { open = false, hook = "data-gantt-alerts", hrefOf = null, compact = false } = {}) {
     const items = alerts.map((alert) => {
       const when = Number.isFinite(alert.at) ? `<time class="gantt-alert-at" datetime="${esc(new Date(alert.at).toISOString())}">${esc(fmtDateTime(alert.at))}</time>` : "";
       const body = alert.body && alert.body !== alert.title ? `<span>${esc(alert.body)}</span>` : "";
@@ -1748,7 +1768,10 @@
       const title = href ? `<a href="${esc(href)}">${esc(alert.title)}</a>` : esc(alert.title);
       return `<li class="gantt-alert"><span class="gantt-alert-kind is-${esc(ALERT_TONE[alert.kind] ?? "todo")}"><span class="gantt-dot" aria-hidden="true"></span>${esc(ALERT_LABEL[alert.kind] ?? "แจ้งเตือน")}</span><div class="gantt-alert-text"><strong>${title}</strong>${body}</div>${when}</li>`;
     }).join("");
-    return `<details class="gantt-alerts" ${hook}${open ? " open" : ""}><summary title="${esc(ALERTS_HELP)}">การแจ้งเตือนแผนผลิต (โหมดทดสอบ) <span class="gantt-count">${esc(alerts.length)}</span></summary><ol class="gantt-alerts-list">${items}</ol></details>`;
+    const summary = compact
+      ? `<summary title="${esc(ALERTS_HELP)}" aria-label="${esc(`การแจ้งเตือนแผนผลิต (โหมดทดสอบ) ${alerts.length} รายการ`)}">${BELL}แจ้งเตือน <span class="gantt-count">${esc(alerts.length)}</span></summary>`
+      : `<summary title="${esc(ALERTS_HELP)}">การแจ้งเตือนแผนผลิต (โหมดทดสอบ) <span class="gantt-count">${esc(alerts.length)}</span></summary>`;
+    return `<details class="gantt-alerts${compact ? " is-compact" : ""}" ${hook}${open ? " open" : ""}>${summary}<ol class="gantt-alerts-list">${items}</ol></details>`;
   }
 
   // ---------- เฟส 4 M3.1: แจ้งเตือนของแผนผลิตบนหน้าฝ่ายขาย (modules/sa-pages.js · 20270131010000) ----------
@@ -1921,7 +1944,7 @@
       // งานค้าง: ค่าตั้งต้นของแผน (ผู้มีสิทธิ์ตามฐานข้อมูลเท่านั้น · ไม่แสดงระหว่างลองจัดแผน)
       !run && settingsData?.rights?.settings === true ? settingsButtonHtml() : "",
     ].join("");
-    const toolbar = toolbarHtml(filters, { ...model.counts, short: model.shortCount }, urlFor, labels, { history: Boolean(planInfo.data), capacity: Boolean(capData), capEdit: !run && capRights.depts.length > 0, tools, lead: run ? trialToggle : "" });
+    const toolbar = toolbarHtml(filters, { ...model.counts, short: model.shortCount }, urlFor, labels, { history: Boolean(planInfo.data), capacity: Boolean(capData), capEdit: !run && capRights.depts.length > 0, tools, lead: run ? trialToggle : "", alerts: alertsPanel });
     const trialGroups = trialCap ? queueDepts().flatMap((dept) => groupsOfDept(trialCap, dept).map((group) => ({ id: group.id, label: `${labels.dept?.[dept] ?? dept} · ${group.name}` }))) : [];
     const trialPanel = run ? trialPanelHtml({ view: trialPanelModel(run, trialMem.trials, model, labels, trialCap), items: trialOrderItems(data), groups: trialGroups, now, labels }) : "";
     const baselineHost = timeline && canBaseline ? `<div class="gantt-confirm-host" data-gantt-baseline-host></div>` : "";
@@ -1936,7 +1959,7 @@
         : `<p class="gantt-empty" role="status">${["idle", "loading"].includes(capInfo.status) ? "กำลังโหลดกำลังการผลิต…" : "กำลังการผลิตยังไม่พร้อมใช้งาน"}</p>`;
       const host = capModel && capRights.depts.length && !run ? `<div class="gantt-confirm-host" data-gantt-cap-host></div>` : "";
       return {
-        html: `<section class="gantt is-capacity${run ? " is-trial" : ""}" data-gantt-ui>${toolbar}${alertsPanel}${trialPanel}${body}${host}</section>`,
+        html: `<section class="gantt is-capacity${run ? " is-trial" : ""}" data-gantt-ui>${toolbar}${trialPanel}${body}${host}</section>`,
         bind: (node) => {
           const section = node?.querySelector?.("[data-gantt-ui]") ?? node;
           bindControls(section, urlFor, filters);
@@ -1949,24 +1972,24 @@
       const body = planInfo.data
         ? historyHtml(historyModel(planInfo.data.changes, { dept: filters.dept, q: filters.q, shown: filters.shown, jobs: data.jobs }), labels, filters, urlFor)
         : `<p class="gantt-empty" role="status">${["idle", "loading"].includes(planInfo.status) ? "กำลังโหลดประวัติการแก้แผน…" : "ประวัติการแก้แผนยังไม่พร้อมใช้งาน"}</p>`;
-      return { html: `<section class="gantt is-history" data-gantt-ui>${toolbar}${alertsPanel}${body}</section>`, bind: (node) => { const section = node?.querySelector?.("[data-gantt-ui]") ?? node; bindControls(section, urlFor, filters); bindTools(section, toolsEnv); } };
+      return { html: `<section class="gantt is-history" data-gantt-ui>${toolbar}${body}</section>`, bind: (node) => { const section = node?.querySelector?.("[data-gantt-ui]") ?? node; bindControls(section, urlFor, filters); bindTools(section, toolsEnv); } };
     }
     if (!shown.stages.length || !model.groups.length) {
       const text = shown.stages.length ? "ไม่มีงานที่ตรงกับตัวกรอง" : "ยังไม่มีใบสั่งผลิตที่ปล่อยผลิตหรือกำลังผลิต";
-      return { html: `<section class="gantt${run ? " is-trial" : ""}" data-gantt-ui>${toolbar}${alertsPanel}${trialPanel}${note}<p class="gantt-empty" role="status">${esc(text)}</p></section>`, bind: (node) => { const section = node?.querySelector?.("[data-gantt-ui]") ?? node; bindControls(section, urlFor, filters); bindTools(section, toolsEnv); } };
+      return { html: `<section class="gantt${run ? " is-trial" : ""}" data-gantt-ui>${toolbar}${trialPanel}${note}<p class="gantt-empty" role="status">${esc(text)}</p></section>`, bind: (node) => { const section = node?.querySelector?.("[data-gantt-ui]") ?? node; bindControls(section, urlFor, filters); bindTools(section, toolsEnv); } };
     }
 
     const zoom = ZOOMS[filters.zoom];
     // ลองจัดแผน: ช่วงที่วาดครอบทั้งแผนเดิมและแผนที่ลอง · แท่งจาง = แผนเดิม
     const range = rangeOf(run ? { start: Math.min(run.before.horizon.start, shown.horizon.start), end: Math.max(run.before.horizon.end, shown.horizon.end) } : shown.horizon, now);
-    const layout = { range, dayPx: zoom.dayPx, zoom: filters.zoom, holidays, now, ghostOf: run ? ghostLookup(run.before) : null };
+    const layout = { range, dayPx: zoom.dayPx, zoom: filters.zoom, view: filters.view, holidays, now, ghostOf: run ? ghostLookup(run.before) : null };
     const memoryKey = `${routeKey}|${options.dept ?? ""}`;
     const remembered = recall(memoryKey, now);
     const defaults = defaultOpen(model, options);
     const isOpen = (id) => (remembered.groups.has(`${filters.view}:${id}`) ? remembered.groups.get(`${filters.view}:${id}`) : defaults.has(id));
     const width = chartWidth(range, zoom.dayPx);
     // ผู้แก้: คอลัมน์ชื่อกว้างขึ้นบนจอแคบ (ปุ่ม 44 px) + ที่วางหน้าต่างยืนยัน (data-popup อยู่ในกรอบของ section)
-    const html = `<section class="gantt${edit ? " is-edit" : ""}${run ? " is-trial" : ""}${filters.view === "overview" ? " is-overview" : ""}" data-gantt-ui data-gantt-zoom="${esc(filters.zoom)}">${toolbar}${alertsPanel}${trialPanel}${note}<div class="gantt-scroll" data-gantt-scroll tabindex="0" role="region" aria-label="แผนผังการผลิต เลื่อนซ้ายขวาเพื่อดูวันที่" style="--gantt-day:${zoom.dayPx}px;--gantt-w:${width}px">
+    const html = `<section class="gantt${edit ? " is-edit" : ""}${run ? " is-trial" : ""}${filters.view === "overview" ? " is-overview" : ""}" data-gantt-ui data-gantt-zoom="${esc(filters.zoom)}">${toolbar}${trialPanel}${note}<div class="gantt-scroll" data-gantt-scroll tabindex="0" role="region" aria-label="แผนผังการผลิต เลื่อนซ้ายขวาเพื่อดูวันที่" style="--gantt-day:${zoom.dayPx}px;--gantt-w:${width}px">
       <div class="gantt-inner">${headHtml(layout)}<div class="gantt-body">${gridHtml(layout)}<div class="gantt-rows" data-gantt-rows>${rowsHtml(model, layout, labels, isOpen, edit)}</div></div></div></div>${edit && !run ? `<div class="gantt-confirm-host" data-gantt-confirm-host></div>` : ""}${baselineHost}</section>`;
 
     const bind = (node) => {

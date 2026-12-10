@@ -1675,7 +1675,7 @@ test("alerts panel: test mode only, escaped, labelled by kind with the plan's st
     { at: null, kind: "event", title: "อื่น", body: "" },
   ] };
   const html = G.alertsPanelHtml(data);
-  assert.match(html, /^<details class="gantt-alerts" data-gantt-alerts><summary title="[^"]+">การแจ้งเตือนแผนผลิต \(โหมดทดสอบ\) <span class="gantt-count">3<\/span><\/summary>/);
+  assert.match(html, /^<details class="gantt-alerts is-compact" data-gantt-alerts><summary title="[^"]+" aria-label="การแจ้งเตือนแผนผลิต \(โหมดทดสอบ\) 3 รายการ"><svg class="ui-icon"[^>]*>[\s\S]*?<\/svg>แจ้งเตือน <span class="gantt-count">3<\/span><\/summary>/, "a short chip on the plan page; the full name stays in the accessible name");
   assert.ok(html.includes("ใบ &lt;A&gt; ช้า") && html.includes("แผนก &lt;GR&gt;") && !html.includes("<A>"), "titles and bodies are escaped");
   assert.match(html, /class="gantt-alert-kind is-late"><span class="gantt-dot" aria-hidden="true"><\/span>เลยกำหนด/);
   assert.match(html, /class="gantt-alert-kind is-progress"><span class="gantt-dot" aria-hidden="true"><\/span>ย้ายคิว<\/span><div class="gantt-alert-text"><strong>ย้ายคิว<\/strong><\/div>/, "a body equal to the title is shown once");
@@ -1877,7 +1877,7 @@ test("SA alerts (M3.1): the shared box takes its own hook and open state and lin
   assert.ok(html.includes('<strong><a href="#/sa?tab=orders">สรุป</a></strong>'));
   assert.ok(html.includes("<strong>อื่น</strong>"), "no link = plain title");
   assert.doesNotMatch(G.alertsPanelHtml({ test: true, alerts }), /<a href=/, "the plan page box has no links");
-  assert.match(G.alertsPanelHtml({ test: true, alerts }), /^<details class="gantt-alerts" data-gantt-alerts>/);
+  assert.match(G.alertsPanelHtml({ test: true, alerts }), /^<details class="gantt-alerts is-compact" data-gantt-alerts>/);
 });
 
 // ---------- งานค้างของแผนผลิต (20270220010000): ค่าตั้งต้น · วันพักยาง · เวลาจริง · ฝ่ายขาย · ป้ายแผนก ----------
@@ -2191,12 +2191,24 @@ test("overview html: one band row per department with its name once, bars in lan
   const html = G.rowsHtml(m, layout, LABELS, () => true);
   for (const group of m.groups) {
     assert.equal(html.split(`data-gantt-band="${group.dept}"`).length - 1, 1, `${group.dept}: one band`);
-    assert.equal(html.split(`<span class="gantt-label-text">${group.label}</span>`).length - 1, 1, `${group.dept}: name once`);
+    const name = group.label.split(" · ").slice(1).join(" · ");
+    assert.equal(html.split(`<span class="gantt-band-name">${name}</span>`).length - 1, 1, `${group.dept}: name once`);
+    assert.ok(html.includes(`<span class="gantt-band-code">${group.dept}</span>`), `${group.dept}: the code tile`);
+    assert.ok(html.includes(`<span class="gantt-band-n">${group.count} ใบ</span>`), `${group.dept}: the order count`);
   }
   assert.doesNotMatch(html, /data-gantt-group|data-gantt-move|gantt-label-sub/, "no group toggles, move buttons or second label lines");
   assert.match(html, /<div class="gantt-row is-band" data-gantt-band="GR" style="--lanes:\d+">/);
   assert.match(html, /aria-label="ลูกค้า เอ PI-A [^"]*ตัด[^"]*"/, "the accessible name starts with customer and order");
-  assert.match(html, /<span class="gantt-bar-(text|out[^"]*)" [^>]*aria-hidden="true">ลูกค้า (เอ|บี)/, "the visible label is customer first (hidden from screen readers: the name already says it)");
+  assert.match(html, /<span class="gantt-bar-(text|out[^"]*)" [^>]*aria-hidden="true">(<span class="gantt-short is-lead" aria-hidden="true">!<\/span>)?<b>ลูกค้า (เอ|บี)<\/b><span class="gantt-lt-rest"> · PI-[AB] · \d+%<\/span>/, "the visible label is customer first, bold, the rest lighter (hidden from screen readers: the name already says it)");
+  // หัวแผนผัง: มุมซ้ายบอกคอลัมน์ · ชื่อเดือนติดซ้าย (ช่องเดือนแคบไม่มีชื่อ)
+  const head = G.render(rawCtx("", fixtureData(3)), { dept: null }).html;
+  assert.match(head, /<div class="gantt-corner"><span class="gantt-corner-text">แผนก<\/span><\/div>/);
+  assert.match(G.render(rawCtx("gv=order", fixtureData(3)), { dept: null }).html, /<span class="gantt-corner-text">ใบสั่งผลิต · แผนก<\/span>/);
+  assert.match(G.render(rawCtx("gv=dept", fixtureData(3)), { dept: null }).html, /<span class="gantt-corner-text">ลูกค้า · สินค้า<\/span>/);
+  assert.match(head, /<span class="gantt-month" style="[^"]+"><span class="gantt-month-text">ธ\.ค\. 2569<\/span><\/span>/);
+  const monthCells = [...head.matchAll(/<span class="gantt-month" style="left:[\d.]+px;width:([\d.]+)px">(<span|<\/span>)/g)];
+  assert.ok(monthCells.length >= 2);
+  for (const [, width, inner] of monthCells) assert.equal(inner === "<span", Number(width) >= 64, `a ${width} px month: a name only when it fits (no half-cut name)`);
   assert.equal((html.match(/class="gantt-whdue"/g) ?? []).length, 1, "the warehouse-due mark only on the WH band (one WH bar)");
   // WH: ◆ ไกลหลังแท่ง → ป้ายติดแท่ง · ช่วงที่กันในช่อง = แท่ง ∪ ป้าย ∪ ◆ ที่ใช้จริง
   const wh = m.groups.find((group) => group.dept === "WH");
@@ -2236,7 +2248,7 @@ test("order view: the group head is customer first, then order number; departmen
   assert.equal(m.groups[0].label, "ลูกค้า เอ · PI-A");
   const html = G.rowsHtml(m, OV_LAYOUT(), LABELS, () => true);
   assert.match(html, /<span class="gantt-label-text">ลูกค้า เอ · PI-A<\/span>/);
-  assert.match(html, />GR 20%<\/span>/, "GR of PI-A: 20% done");
+  assert.match(html, /><b>GR 20%<\/b><\/span>/, "GR of PI-A: 20% done");
 });
 
 test("toolbar: secondary commands sit in one เพิ่มเติม menu (data-popup, hidden, same parent as its button, no blur closing); chips in one row; trial mode keeps its toggle visible", () => {
@@ -2252,4 +2264,33 @@ test("toolbar: secondary commands sit in one เพิ่มเติม menu (d
   assert.match(css, /\.gantt-chips \{[^}]*flex-wrap: nowrap;[^}]*overflow-x: auto;/, "chips scroll in one row");
   assert.match(css, /\.gantt-toolbar \{ container: gantt-bar \/ inline-size;/, "the toolbar lays out by its own width");
   assert.doesNotMatch(css.match(/\.gantt-toolbar \{[^}]*\}/)[0], /z-index/, "the toolbar never draws over the sticky top bar (z-index 5)");
+});
+
+test("plan board look: shortage '!' at the bar's start or at the start of the side label (never filling a small bar); the reserve counts in the side width; segmented view and zoom; search icon in the field; wide letters measured", () => {
+  const layout = OV_LAYOUT();
+  const m = overviewModel("st=late,risk,progress,todo,done");
+  const row = { ...m.groups.find((group) => group.dept === "GR").rows[0], short: [{ code: "X" }] };
+  const tiny = { left: 100, width: 20 };
+  const side = G.placeLabel(["ab"], tiny, 2000, { reserve: 16 });
+  assert.equal(side.width, G.textWidth("ab") + 16, "the side label keeps room for the '!' at its start");
+  const html = G.rowsHtml({ ...m, groups: [{ ...m.groups.find((group) => group.dept === "GR"), rows: [row] }] }, layout, LABELS, () => true);
+  assert.match(html, /<span class="gantt-bar-out is-(right|left)"[^>]*aria-hidden="true"><span class="gantt-short is-lead" aria-hidden="true">!<\/span><b>/, "a narrow overview bar: the '!' leads the side label");
+  assert.doesNotMatch(html, /<span class="gantt-short" aria-hidden="true">!<\/span><\/button>/, "…and not inside the small bar");
+  // มุมมองแผนก (ไม่มีป้าย): แท่งกว้างพอ = "!" ต้นแท่ง · แท่งแคบ = ถัดจากแท่ง
+  const dept = model("st=late,risk,progress,todo,done");
+  const stageRow = { ...dept.groups.find((group) => group.id === "dept:GR").rows[0], short: [{ code: "X" }] };
+  const wide = G.rowsHtml({ ...dept, groups: [{ ...dept.groups.find((group) => group.id === "dept:GR"), rows: [stageRow] }] }, layout, LABELS, () => true);
+  assert.match(wide, /<button [^>]*class="gantt-bar [^"]*is-short"[^>]*>(<span class="gantt-fill"[^>]*><\/span>)?<span class="gantt-short" aria-hidden="true">!<\/span><\/button>/);
+  const narrowRow = { ...stageRow, finish: stageRow.start + 30 * 60000 };
+  const narrow = G.rowsHtml({ ...dept, groups: [{ ...dept.groups.find((group) => group.id === "dept:GR"), rows: [narrowRow] }] }, layout, LABELS, () => true);
+  assert.match(narrow, /<\/button><span class="gantt-short is-after" aria-hidden="true">!<\/span><\/span>/);
+  // แถบเครื่องมือ
+  const { html: page } = G.render(rawCtx("", fixtureData(3)), { dept: null });
+  assert.match(page, /<div class="gantt-group gantt-seg gantt-views" role="group" aria-label="มุมมอง">/);
+  assert.match(page, /<div class="gantt-group gantt-seg gantt-zoom" role="group" aria-label="ซูม">/);
+  assert.match(page, /<span class="gantt-search-field">(<svg class="ui-icon"[\s\S]*?<\/svg>)?<input class="input" id="gantt-q" type="search" value="" placeholder="ลูกค้า เลขใบ สินค้า"/);
+  assert.ok(G.textWidth("WH 0%") >= 44, "W and M are wide (43.2 px measured)");
+  const css = fs.readFileSync("styles.css", "utf8");
+  assert.match(css, /:root\[data-theme="dark"\] \.gantt \{ --gantt-on: #08111f;/, "dark theme: dark text on the light bar colours");
+  assert.match(css, /\.gantt-band-head \{ position: sticky; top: 61px;/, "the department name stays in view while a tall band scrolls");
 });

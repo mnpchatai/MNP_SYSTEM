@@ -5092,9 +5092,12 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 /* ===== แผนผลิต (Gantt เฟส 1 · modules/gantt-pages.js) ===== */
 /* สีทั้งหมดมาจากโทเคนของธีม (สว่าง/มืดเปลี่ยนเอง) · แท่งสีตามสถานะ: ยังไม่เริ่ม = ขอบเทา · กำลังทำ = primary · เสร็จ = success · เสี่ยง = warning · ช้า = danger */
 /* --gantt-lane = ความสูงหนึ่งช่องของแถบในภาพรวม (แท่งสูงกว่าช่อง − 8 px · จอสัมผัสสูงขึ้นให้แตะง่าย) */
-.gantt { --gantt-label: 120px; --gantt-row: 38px; --gantt-lane: 34px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
-@media (min-width: 701px) { .gantt { --gantt-label: 240px; --gantt-row: 34px; --gantt-lane: 30px; } }
+/* กระดานแผนผลิต: แท่งสีทึบตามสถานะ ส่วนที่ทำแล้วเข้มกว่า (ธีมมืด = สว่างกว่า) · ตัวอักษรบนแท่งขาว (ธีมมืด = สีพื้นเข้ม) ผ่าน 4.5:1 ทั้งสองส่วน
+   ธีมสว่าง ขาวบน --quiet 5.3 · --primary 5.1 · --success 4.9 · --warning 4.8 · --danger 5.6 (ส่วนเข้ม 7+) · ธีมมืด #08111f บนสีของธีมมืด 5.1–10.1 */
+.gantt { --gantt-on: #fff; --gantt-done-mix: #000; --gantt-done-k: 22%; --gantt-hatch: rgb(255 255 255 / .3); --gantt-label: 120px; --gantt-row: 38px; --gantt-lane: 34px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+@media (min-width: 701px) { .gantt { --gantt-label: 240px; --gantt-row: 34px; --gantt-lane: 30px; } .gantt.is-overview { --gantt-label: 168px; } }
 @media (pointer: coarse) { .gantt { --gantt-lane: 36px; } }
+:root[data-theme="dark"] .gantt { --gantt-on: #08111f; --gantt-done-mix: #fff; --gantt-done-k: 26%; --gantt-hatch: rgb(8 17 31 / .3); }
 /* หัวหน้าแบบแถบเตี้ย (แผนผังต้องขึ้นในจอแรก): สีและไอคอนของโมดูลเหมือนเดิม แค่ย่อความสูง */
 .rf-page .rf-pagehead:has(+ .gantt) { margin-top: 0; padding: 8px 14px; border-radius: 14px; }
 .rf-page .rf-pagehead:has(+ .gantt) h1 { font-size: 20px; line-height: 1.3; }
@@ -5106,18 +5109,30 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .rf-page:has(> .gantt) > .rf-head { padding-top: 4px; padding-bottom: 0; }
 /* แถบเครื่องมือสองแถว: นำทาง (มุมมอง · ซูม · วันนี้ · ค้นหา · เพิ่มเติม) + ตัวกรอง (แผนก · ชิปสถานะ) · จัดตามความกว้างของแถบเอง (container query) ไม่ใช่ของจอ
    ไม่ตั้ง z-index: แถบไม่วาดทับแถบบนที่ติดบน · เมนูที่เด้งจากแถบ (z-index 45) อยู่เหนือหัวแผนผังเอง */
-.gantt-toolbar { container: gantt-bar / inline-size; display: grid; gap: 6px; }
+.gantt-toolbar { container: gantt-bar / inline-size; position: relative; display: grid; gap: 8px; }
 .gantt-toolbar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
 .gantt-toolbar-row.is-filter { flex-wrap: nowrap; }
 .gantt-group { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .gantt .filter { min-height: 36px; padding: 0 12px; }
 @media (pointer: coarse) { .gantt .filter { min-height: 44px; } }
-.gantt-search { display: flex; flex: 1 1 180px; gap: 6px; max-width: 360px; min-width: 0; margin-left: auto; }
-.gantt-search .input { flex: 1; min-width: 0; }
+/* มุมมอง / ซูม: กรอบเดียว ช่องที่เลือกเป็นสีหลัก (ไม่ใช่เม็ดยาแยกกัน) */
+.gantt .gantt-seg { flex-wrap: nowrap; gap: 2px; padding: 3px; background: color-mix(in srgb, var(--primary) 6%, var(--paper)); border: 1px solid var(--line); border-radius: 12px; }
+.gantt .gantt-seg > .filter { flex: none; min-height: 30px; padding: 0 12px; color: var(--muted); background: transparent; border: 0; border-radius: 9px; box-shadow: none; font-weight: 600; }
+.gantt .gantt-seg > .filter:hover { color: var(--ink); background: color-mix(in srgb, var(--primary) 10%, transparent); }
+.gantt .gantt-seg > .filter.active { color: #fff; background: var(--primary); box-shadow: 0 1px 3px color-mix(in srgb, var(--primary) 45%, transparent); }
+:root[data-theme="dark"] .gantt .gantt-seg > .filter.active { color: #08111f; }
+.gantt .gantt-seg > .filter:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+@media (pointer: coarse) { .gantt .gantt-seg > .filter { min-height: 38px; } }
+.gantt-search { display: flex; flex: 1 1 250px; gap: 6px; max-width: 380px; min-width: 0; margin-left: auto; }
+.gantt-search-field { position: relative; display: flex; flex: 1; min-width: 0; }
+.gantt-search-field > .ui-icon { position: absolute; top: 50%; left: 11px; width: 16px; height: 16px; color: var(--muted); transform: translateY(-50%); pointer-events: none; }
+.gantt-search .input { flex: 1; min-width: 0; padding-left: 34px; }
 .gantt-search .btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.gantt-search .btn .ui-icon { display: none; }
 .gantt-field { flex: none; }
-.gantt-field .select { min-width: 150px; }
-/* ชิปสถานะ: แถวเดียวเสมอ แคบ = เลื่อนข้าง (padding กันกรอบ focus ถูกตัด) */
+.gantt-field .select { width: 156px; min-width: 0; }
+/* ชิปสถานะ: แถวเดียวเสมอ แคบ = เลื่อนข้าง (padding กันกรอบ focus ถูกตัด) · เป็นคำอธิบายสีของแท่งด้วย (ตัวอย่างสีรูปแท่งเล็ก)
+   เปิดอยู่ = พื้นสีสถานะจาง ขอบสีสถานะ ตัวอักษรปกติ · ปิดอยู่ = ขอบเส้น สีจาง ตัวอย่างสีกลวง (ไม่ใช่ปุ่มทึบแบบมุมมอง) */
 .gantt-chips { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; margin: -3px; padding: 3px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .gantt-chips > .filter { flex: none; }
 /* เมนูเพิ่มเติม: คำสั่งรอง (ลองจัดแผน · เก็บแผนตั้งต้น · ส่งออก · ค่าตั้งต้นของแผน) · data-popup ในกรอบเดียวกับปุ่ม · เมนูส่งออกกางอยู่ในเมนูนี้ */
@@ -5138,6 +5153,10 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
   .gantt-toolbar-row.is-nav > :not(.gantt-views, .gantt-more) { order: 2; }
   .gantt-search { flex: 1 1 110px; max-width: none; margin-left: 0; }
   .gantt-search .btn { min-width: 44px; padding: 0 10px; }
+  .gantt-search .btn .ui-icon { display: inline-block; }
+  .gantt-search-field > .ui-icon { display: none; }
+  .gantt-search .input { padding-left: 10px; }
+  .gantt-zoom { flex: none; }
   :is(.gantt-search-label, .gantt-more-label) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
   .gantt-field { flex: 0 1 118px; min-width: 0; }
   .gantt-field .select { width: 100%; min-width: 0; }
@@ -5150,7 +5169,13 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .gantt-chip.is-risk { --gb: var(--warning); }
 .gantt-chip.is-late { --gb: var(--danger); }
 .gantt-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--gb); box-shadow: 0 0 0 1px color-mix(in srgb, var(--gb) 40%, var(--paper)); }
-.gantt-chip:not(.active) { opacity: .72; }
+.gantt .gantt-chip { gap: 6px; padding: 0 10px; color: var(--muted); background: var(--paper); border: 1.5px solid var(--line); box-shadow: none; font-weight: 600; }
+.gantt .gantt-chip:hover { border-color: color-mix(in srgb, var(--gb) 55%, var(--line)); }
+.gantt .gantt-chip.active { color: var(--ink); background: color-mix(in srgb, var(--gb) 14%, var(--paper)); border-color: var(--gb); }
+.gantt .gantt-chip .gantt-dot { width: 10px; height: 8px; border-radius: 2px; background: transparent; box-shadow: inset 0 0 0 1.5px var(--gb); }
+.gantt .gantt-chip.active .gantt-dot { background: var(--gb); box-shadow: none; }
+.gantt .gantt-chip .gantt-count { color: inherit; }
+.gantt .gantt-chip:not(.active) .gantt-short-dot { color: var(--danger-ink); background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
 .gantt-count { font-variant-numeric: tabular-nums; font-weight: 700; }
 .gantt-empty { margin: 0; padding: 28px 16px; text-align: center; color: var(--muted); background: var(--paper); border: 1px dashed var(--line); border-radius: var(--radius-md); }
 
@@ -5158,22 +5183,26 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .gantt-scroll:focus-visible { outline: 3px solid var(--primary); outline-offset: -3px; }
 .gantt-inner { position: relative; width: calc(var(--gantt-label) + var(--gantt-w)); }
 .gantt-head { position: sticky; top: 0; z-index: 4; display: flex; background: var(--paper); border-bottom: 1px solid var(--line); }
-.gantt-corner { position: sticky; left: 0; z-index: 5; flex: none; width: var(--gantt-label); background: var(--paper); border-right: 1px solid var(--line); }
+.gantt-corner { position: sticky; left: 0; z-index: 5; display: flex; align-items: flex-end; flex: none; width: var(--gantt-label); padding: 0 10px 7px; background: var(--paper); border-right: 1px solid var(--line); }
+.gantt-corner-text { min-width: 0; overflow: hidden; color: var(--muted); font-size: var(--text-caption); font-weight: 700; letter-spacing: .02em; text-overflow: ellipsis; white-space: nowrap; }
 .gantt-axis { position: relative; flex: none; width: var(--gantt-w); height: 52px; }
 .gantt-months, .gantt-days { position: relative; height: 26px; }
 .gantt-month, .gantt-day { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; overflow: hidden; white-space: nowrap; font-size: var(--text-caption); }
-.gantt-month { padding: 0 6px; color: var(--ink); font-weight: 700; border-left: 1px solid var(--line); border-bottom: 1px solid var(--soft-line); }
+/* ชื่อเดือนติดขอบซ้ายของแผนผังขณะเลื่อน: เดือนของวันแรกที่เห็นมีชื่อเสมอ (overflow: clip ไม่สร้างกรอบเลื่อน sticky จึงยึดกับแผนผัง) */
+.gantt-month { overflow: clip; color: var(--ink); font-weight: 700; border-left: 1px solid var(--line); border-bottom: 1px solid var(--soft-line); }
+.gantt-month-text { position: sticky; left: var(--gantt-label); padding: 0 8px; }
 .gantt-day { justify-content: center; color: var(--muted); border-left: 1px solid var(--soft-line); font-variant-numeric: tabular-nums; }
-.gantt-day.is-sun { color: var(--danger-ink); background: color-mix(in srgb, var(--danger) 7%, transparent); }
-.gantt-day.is-hol { color: var(--warning-ink); background: color-mix(in srgb, var(--warning) 14%, transparent); }
+.gantt-day.is-sun { color: var(--danger-ink); background: color-mix(in srgb, var(--danger) 5%, transparent); font-weight: 700; }
+.gantt-day.is-hol { color: var(--warning-ink); background: color-mix(in srgb, var(--warning) 9%, transparent); font-weight: 700; }
 
 .gantt-body { position: relative; }
 .gantt-grid { position: absolute; z-index: 0; top: 0; bottom: 0; left: var(--gantt-label); width: var(--gantt-w); pointer-events: none; background-image: linear-gradient(to right, var(--soft-line) 1px, transparent 1px); background-size: var(--gantt-day) 100%; }
 .gantt[data-gantt-zoom="week"] .gantt-grid { background-image: none; }
-.gantt-grid.is-top { z-index: 2; background: none; }
+/* เส้นวันนี้: เหนือเส้นตารางและเงาวันหยุด (มาทีหลังใน DOM) แต่ใต้แถว แท่ง และป้าย (ไม่ขีดทับตัวอักษร) */
+.gantt-grid.is-top { z-index: 0; background: none; }
 .gantt-off { position: absolute; top: 0; bottom: 0; }
-.gantt-off.is-sun { background: color-mix(in srgb, var(--muted) 9%, transparent); }
-.gantt-off.is-hol { background: color-mix(in srgb, var(--warning) 16%, transparent); }
+.gantt-off.is-sun { background: color-mix(in srgb, var(--muted) 4.5%, transparent); }
+.gantt-off.is-hol { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--warning) 11%, transparent) 0 2px, transparent 2px 7px), color-mix(in srgb, var(--warning) 5%, transparent); }
 .gantt-wk { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--soft-line); }
 .gantt-today { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--primary); }
 
@@ -5197,45 +5226,64 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .gantt-bar-wrap { position: absolute; z-index: 1; top: 5px; bottom: 5px; }
 .gantt-bar-wrap:has(> [aria-expanded="true"]) { z-index: 30; }
 .gantt-row.is-group .gantt-bar-wrap { top: 11px; bottom: 11px; }
-.gantt-bar { --gb: var(--quiet); position: relative; display: block; width: 100%; height: 100%; min-height: 0; padding: 0; overflow: hidden; background: color-mix(in srgb, var(--gb) 16%, var(--paper)); border: 1.5px solid var(--gb); border-radius: 5px; cursor: pointer; }
-.gantt-bar.is-todo { background: var(--paper); }
+/* แท่ง = สีทึบของสถานะ (ยังไม่เริ่ม --quiet · กำลังทำ --primary · เสี่ยง --warning · ช้า --danger · เสร็จ --success) แสงด้านบนบาง ๆ ให้มีมิติ
+   ส่วนที่ทำแล้ว (.gantt-fill) = สีเดียวกันเข้มขึ้น · ประมาณการ = ลายเส้นทแยงทับทั้งแท่ง + ขอบประ · พักงาน = กรอบจุดสีเสี่ยง · สถานะยังอยู่ใน aria-label / title / popup */
+.gantt-bar { --gb: var(--quiet); --gb-done: color-mix(in srgb, var(--gb), var(--gantt-done-mix) var(--gantt-done-k)); position: relative; display: block; width: 100%; height: 100%; min-height: 0; padding: 0; overflow: hidden; color: var(--gantt-on); background: linear-gradient(180deg, rgb(255 255 255 / .2), rgb(255 255 255 / 0) 60%), var(--gb); border: 1px solid color-mix(in srgb, var(--gb) 72%, #000); border-radius: 6px; box-shadow: 0 1px 2px color-mix(in srgb, var(--gb) 30%, transparent); cursor: pointer; }
 .gantt-bar.is-progress { --gb: var(--primary); }
 .gantt-bar.is-done { --gb: var(--success); }
 .gantt-bar.is-risk { --gb: var(--warning); }
 .gantt-bar.is-late { --gb: var(--danger); }
-.gantt-bar.is-span { border-radius: 3px; background: color-mix(in srgb, var(--gb) 22%, var(--paper)); }
-.gantt-bar:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
-.gantt-bar:hover { box-shadow: 0 0 0 2px color-mix(in srgb, var(--gb) 30%, transparent); }
-.gantt-fill { position: absolute; top: 0; bottom: 0; left: 0; background: linear-gradient(180deg, color-mix(in srgb, var(--gb) 82%, #fff), var(--gb)); }
-.gantt-bar.is-fallback { border-style: dashed; background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--gb) 32%, transparent) 0 4px, transparent 4px 8px); }
-.gantt-bar.is-fallback .gantt-fill { background: repeating-linear-gradient(135deg, var(--gb) 0 4px, color-mix(in srgb, var(--gb) 55%, var(--paper)) 4px 8px); }
-.gantt-bar.is-hold { outline: 2px dotted var(--warning); outline-offset: 1px; }
-/* เฟส 4 M1: วัตถุดิบไม่พอ (เตือนเท่านั้น) = ป้าย "!" ท้ายแท่ง สีของแท่งยังเป็นสถานะเดิม · ชิปกรองใช้ป้ายเดียวกัน */
+/* หัวกลุ่มของมุมมองใบ (ทั้งใบ) = แถบบางสีจางพร้อมขอบสีสถานะ ไม่แย่งสายตากับแท่งของแผนก */
+.gantt-bar.is-span { color: var(--ink); background: color-mix(in srgb, var(--gb) 26%, var(--paper)); border-color: var(--gb); border-radius: 4px; box-shadow: none; }
+.gantt-bar:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; box-shadow: 0 0 0 2px var(--paper); }
+.gantt-bar:hover { box-shadow: 0 0 0 2px color-mix(in srgb, var(--gb) 35%, transparent), 0 2px 6px color-mix(in srgb, var(--gb) 35%, transparent); }
+.gantt-fill { position: absolute; top: 0; bottom: 0; left: 0; background: linear-gradient(180deg, rgb(255 255 255 / .16), rgb(255 255 255 / 0) 60%), var(--gb-done); }
+.gantt-bar.is-fallback { border-style: dashed; }
+.gantt-bar.is-fallback::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(135deg, var(--gantt-hatch) 0 3px, transparent 3px 8px); pointer-events: none; }
+.gantt-bar.is-hold { outline: 2px dotted var(--warning); outline-offset: 2px; }
+/* เฟส 4 M1: วัตถุดิบไม่พอ (เตือนเท่านั้น) = ป้าย "!" ต้นแท่ง (แท่งแคบ = ต้นป้ายข้างแท่ง หรือถัดจากแท่ง ไม่เต็มแท่งเล็ก) สีของแท่งยังเป็นสถานะเดิม · ชิปกรองใช้ป้ายเดียวกัน */
 .gantt-short, .gantt-short-dot { display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--danger-strong); color: #fff; font-weight: 800; line-height: 1; }
-.gantt-short { position: absolute; top: 50%; right: 2px; width: 14px; height: 14px; margin-top: -7px; font-size: 10px; box-shadow: 0 0 0 1.5px var(--paper); }
+.gantt-short { position: absolute; z-index: 2; top: 50%; left: 4px; width: 14px; height: 14px; margin-top: -7px; font-size: 10px; box-shadow: 0 0 0 1.5px var(--paper); }
+.gantt-bar:has(> .gantt-bar-text) > .gantt-short { position: relative; top: auto; left: auto; flex: none; margin: 0 -1px 0 4px; }
+.gantt-short.is-lead { position: static; flex: none; margin: 0 4px 0 0; }
+.gantt-short.is-after { left: calc(100% + 3px); }
 .gantt-short-dot { flex: none; width: 14px; height: 14px; font-size: 10px; }
 .gantt-chip.is-short { --gb: var(--danger-strong); }
 .gantt-rest { position: absolute; top: 10px; bottom: 10px; border: 1px dashed color-mix(in srgb, var(--primary) 45%, transparent); border-radius: 4px; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--primary) 22%, transparent) 0 3px, transparent 3px 6px); }
 .gantt-actual { position: absolute; z-index: 1; bottom: 1px; height: 3px; border-radius: 2px; background: var(--ink); opacity: .65; }
 .gantt-due { position: absolute; z-index: 1; top: 3px; bottom: 3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--warning-ink); }
 .gantt-whdue { position: absolute; z-index: 1; top: 50%; color: var(--danger-ink); font-size: 14px; line-height: 1; transform: translate(-50%, -50%); }
-/* ป้ายบนแท่ง (ภาพรวม: ลูกค้า · เลขใบ · % · มุมมองใบ: GR 40%): 12 px น้ำหนัก 600 ตรงกับค่าประมาณของ textWidth ใน gantt-pages.js
-   ในแท่ง = ป้ายพื้นสีกระดาษ (อ่านได้บนทุกสีสถานะและส่วนที่ทำแล้ว) · ติดขอบซ้ายของแผนผัง (sticky) แท่งยาวที่เริ่มก่อนช่วงที่เห็นจึงยังเห็นป้าย
-   ข้างแท่ง = สีตัวอักษรปกติ กว้างเท่าที่ประมาณไว้ (ไม่ล้นไปทับแท่งถัดไป) */
+/* ป้ายบนแท่ง (ภาพรวม: ลูกค้า · เลขใบ · % · มุมมองใบ: GR 40%): 12.5 px ลูกค้าหนา 600 ที่เหลือ 400 · ค่าประมาณของ textWidth ใน gantt-pages.js วัดจากขนาดนี้
+   ในแท่ง = ตัวอักษรสีบนแท่ง (--gantt-on) วางบนสีแท่งตรง ๆ · ติดขอบซ้ายของแผนผัง (sticky) แท่งยาวที่เริ่มก่อนช่วงที่เห็นจึงยังเห็นป้าย
+   ข้างแท่ง = ลูกค้าสีตัวอักษรปกติ ที่เหลือสีจาง กว้างเท่าที่ประมาณไว้ (ไม่ล้นไปทับแท่งถัดไป) */
 .gantt-bar:has(> .gantt-bar-text) { display: flex; align-items: center; overflow: clip; }
-.gantt-bar-text { position: sticky; z-index: 1; left: calc(var(--gantt-label) + 3px); flex: none; max-width: calc(100% - 6px); margin-left: 3px; padding: 0 4px; overflow: hidden; color: var(--ink); background: color-mix(in srgb, var(--paper) 86%, transparent); border-radius: 3px; font-size: 12px; font-weight: 600; line-height: 16px; text-align: left; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
-.gantt-bar.is-short .gantt-bar-text { max-width: calc(100% - 22px); }
-.gantt-bar-out { position: absolute; top: 50%; overflow: hidden; color: var(--ink); font-size: 12px; font-weight: 600; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; transform: translateY(-50%); pointer-events: none; }
-.gantt-bar-out.is-left { text-align: right; }
+.gantt-bar-text b, .gantt-bar-out b { font-weight: 600; }
+.gantt-lt-rest { font-weight: 400; }
+.gantt-bar-text .gantt-lt-rest { opacity: .86; }
+.gantt-bar-out .gantt-lt-rest { color: var(--muted); white-space: pre; }
+.gantt-bar-text { position: sticky; z-index: 1; left: calc(var(--gantt-label) + 4px); flex: none; max-width: calc(100% - 8px); margin-left: 4px; padding: 0 3px; overflow: hidden; color: var(--gantt-on); font-size: 12.5px; line-height: 16px; text-align: left; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.gantt-bar.is-short .gantt-bar-text { max-width: calc(100% - 24px); }
+.gantt-bar-out { position: absolute; top: 50%; display: flex; align-items: center; overflow: hidden; color: var(--ink); font-size: 12.5px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; transform: translateY(-50%); pointer-events: none; }
+.gantt-bar-out > b, .gantt-bar-out > .gantt-lt-rest { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.gantt-bar-out > b { flex: 0 1 auto; }
+.gantt-bar-out > .gantt-lt-rest { flex: 0 1000 auto; }
+.gantt-bar-out.is-left { justify-content: flex-end; }
 /* ภาพรวม: แถบละแผนก (ชื่อแผนกครั้งเดียวทางซ้าย สูงเท่าทุกช่อง) · แท่งละใบซ้อนเป็นช่อง (--lanes ของแถบ · --lane ของแท่ง) */
-.gantt-row.is-band { height: calc(var(--lanes, 1) * var(--gantt-lane) + 6px); border-bottom: 1px solid var(--line); }
-.gantt-row.is-band:nth-child(even) { background: color-mix(in srgb, var(--primary) 4%, transparent); }
-.gantt-label.is-band { align-items: flex-start; padding-top: 8px; overflow: hidden; background: linear-gradient(90deg, color-mix(in srgb, var(--primary) 13%, var(--paper)), color-mix(in srgb, var(--primary) 5%, var(--paper))); box-shadow: inset 3px 0 0 var(--primary); font-weight: 700; }
-.gantt-label.is-band .gantt-label-text { white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
-.gantt-row.is-band :is(.gantt-bar-wrap, .gantt-ghost) { top: calc(var(--lane, 0) * var(--gantt-lane) + 7px); bottom: auto; height: calc(var(--gantt-lane) - 8px); }
-.gantt-row.is-band .gantt-rest { top: calc(var(--lane, 0) * var(--gantt-lane) + 10px); bottom: auto; height: calc(var(--gantt-lane) - 14px); }
-.gantt-row.is-band .gantt-actual { top: calc((var(--lane, 0) + 1) * var(--gantt-lane)); bottom: auto; }
-.gantt-row.is-band .gantt-whdue { top: calc(var(--lane, 0) * var(--gantt-lane) + 3px + var(--gantt-lane) / 2); }
+.gantt-row.is-band { height: calc(var(--lanes, 1) * var(--gantt-lane) + 8px); border-bottom: 2px solid var(--line); }
+.gantt-row.is-band:nth-child(even) { background: color-mix(in srgb, var(--primary) 3.5%, transparent); }
+.gantt-row.is-band:nth-child(even) > .gantt-label { background: color-mix(in srgb, var(--primary) 3.5%, var(--paper)); }
+/* ชื่อแผนก: รหัสในป้ายสีหลัก · ชื่อเต็ม · จำนวนใบ · ติดใต้หัวแผนผังขณะเลื่อนแถบที่สูง (หัว 52 px + เส้น) */
+.gantt-label.is-band { align-items: flex-start; padding: 0 10px; }
+.gantt-band-head { position: sticky; top: 61px; display: flex; align-items: center; gap: 9px; min-width: 0; padding: 7px 0; }
+.gantt-band-code { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 40px; height: 30px; padding: 0 7px; color: #fff; background: linear-gradient(180deg, rgb(255 255 255 / .18), rgb(255 255 255 / 0)), var(--primary); border-radius: 8px; box-shadow: 0 2px 5px color-mix(in srgb, var(--primary) 35%, transparent); font-size: 17px; font-weight: 800; letter-spacing: .02em; line-height: 1; }
+:root[data-theme="dark"] .gantt-band-code { color: #08111f; }
+.gantt-band-text { display: grid; gap: 1px; min-width: 0; line-height: 1.25; }
+.gantt-band-name { min-width: 0; overflow: hidden; color: var(--ink); font-size: var(--text-caption); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.gantt-band-n { color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
+.gantt-row.is-band :is(.gantt-bar-wrap, .gantt-ghost) { top: calc(var(--lane, 0) * var(--gantt-lane) + 8px); bottom: auto; height: calc(var(--gantt-lane) - 8px); }
+.gantt-row.is-band .gantt-rest { top: calc(var(--lane, 0) * var(--gantt-lane) + 11px); bottom: auto; height: calc(var(--gantt-lane) - 14px); }
+.gantt-row.is-band .gantt-actual { top: calc((var(--lane, 0) + 1) * var(--gantt-lane) + 1px); bottom: auto; }
+.gantt-row.is-band .gantt-whdue { top: calc(var(--lane, 0) * var(--gantt-lane) + 4px + var(--gantt-lane) / 2); }
 
 .gantt-popup { position: fixed; z-index: 40; width: min(360px, calc(100vw - 16px)); max-height: min(70vh, 460px); overflow: auto; padding: 12px 14px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow); font-size: var(--text-meta); line-height: 1.45; text-align: left; cursor: default; }
 .gantt-popup[hidden] { display: none; }
@@ -5284,6 +5332,15 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
   .gantt-label.has-side .gantt-side { grid-column: 2; grid-row: 2; justify-self: end; }
 }
 @media (max-width: 700px) { .gantt.is-edit { --gantt-label: 184px; } }
+/* โทรศัพท์: คอลัมน์ซ้ายของภาพรวมแคบ (รหัสแผนก + จำนวนใบ) ชื่อเต็มอยู่ใน title และยังอ่านออกเสียงได้ (sr-only) · มุมซ้ายบนสั้นลง */
+@media (max-width: 700px) {
+  .gantt.is-overview { --gantt-label: 64px; }
+  .gantt.is-overview .gantt-label.is-band { padding: 0 6px; }
+  .gantt.is-overview .gantt-band-head { flex-direction: column; align-items: flex-start; gap: 3px; }
+  .gantt.is-overview .gantt-band-code { min-width: 0; height: 26px; padding: 0 6px; font-size: 15px; }
+  .gantt.is-overview .gantt-band-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+  .gantt.is-overview .gantt-corner { padding: 0 6px 7px; }
+}
 
 .gantt-edit { display: grid; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--soft-line); }
 .gantt-edit-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; }
@@ -5419,6 +5476,13 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .gantt-alert-text span { color: var(--muted); font-size: var(--text-meta); white-space: pre-line; }
 .gantt-alert-at { color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 700px) { .gantt-alert { grid-template-columns: minmax(0, 1fr); } .gantt-alert-kind { justify-self: start; } }
+.gantt-alerts.is-compact { flex: none; margin-left: auto; background: none; border: 0; }
+.gantt-alerts.is-compact > summary { gap: 6px; min-height: 36px; padding: 0 12px; background: color-mix(in srgb, var(--warning) 12%, var(--paper)); border: 1.5px solid color-mix(in srgb, var(--warning) 60%, var(--line)); border-radius: 999px; white-space: nowrap; }
+@media (pointer: coarse) { .gantt-alerts.is-compact > summary { min-height: 44px; } }
+.gantt-alerts.is-compact > summary .ui-icon { width: 16px; height: 16px; color: var(--warning-ink); }
+.gantt-alerts.is-compact > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.gantt-alerts.is-compact[open] > summary { background: color-mix(in srgb, var(--warning) 22%, var(--paper)); }
+.gantt-alerts.is-compact > .gantt-alerts-list { position: absolute; z-index: 45; top: calc(100% + 6px); right: 0; left: 0; padding: 0 14px 8px; background: color-mix(in srgb, var(--warning) 5%, var(--paper)); border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent); border-radius: var(--radius-md); box-shadow: var(--shadow); }
 .gantt-trial-forms { display: flex; flex-wrap: wrap; gap: 8px; }
 .gantt-trial-form { flex: 1 1 320px; padding: 4px 10px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-md); }
 .gantt-trial-form summary { display: flex; align-items: center; min-height: 36px; font-weight: 700; cursor: pointer; }
