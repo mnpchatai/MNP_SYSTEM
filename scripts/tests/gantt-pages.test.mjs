@@ -73,7 +73,8 @@ test("scale: 36 px per day in day zoom, 11 px in week zoom; xOf is linear in cal
   assert.equal(G.chartWidth(range, 36), 360);
   assert.deepEqual(G.barGeometry(range.start + DAY, range.start + 3 * DAY, range, 36), { left: 36, width: 72 });
   assert.equal(G.barGeometry(range.start + DAY, range.start + DAY + 60000, range, 36).width, G.MIN_BAR_PX, "a short job stays tappable");
-  assert.deepEqual(G.barGeometry(range.start + 8 * DAY, range.start + 30 * DAY, range, 36), { left: 288, width: 72 }, "clipped at the edge");
+  assert.deepEqual(G.barGeometry(range.start + 8 * DAY, range.start + 30 * DAY, range, 36), { left: 288, width: 72, cutEnd: true }, "clipped at the edge, marked as continuing");
+  assert.deepEqual(G.barGeometry(range.start - 3 * DAY, range.start + 2 * DAY, range, 36), { left: 0, width: 72, cutStart: true }, "starts before the range: square start");
   assert.equal(G.barGeometry(range.start + 20 * DAY, range.start + 30 * DAY, range, 36), null, "outside the range = no bar");
   assert.equal(G.barGeometry(NaN, range.start, range, 36), null);
 });
@@ -2167,8 +2168,28 @@ test("bar labels: width estimate (Thai marks take no space), inside → right �
   // ข้อความของแท่ง
   const row = { orderId: "PI-A", dept: "GR", progress: 0.4 };
   assert.deepEqual(G.overviewTexts(row, { no: "PI-A", customer: "ลูกค้า เอ" }), ["ลูกค้า เอ · PI-A · 40%", "ลูกค้า เอ · 40%", "ลูกค้า เอ"]);
-  assert.deepEqual(G.overviewTexts(row, { no: "PI-A", customer: "" }), ["PI-A · 40%", "PI-A · 40%", "PI-A"], "no customer: the order number takes its place, once");
-  assert.deepEqual(G.deptBarTexts(row), ["GR 40%", "GR"]);
+  assert.deepEqual(G.overviewTexts(row, { no: "PI-A", customer: "" }), ["PI-A · 40%", "PI-A"], "no customer: the order number takes its place, once");
+  assert.deepEqual(G.deptBarTexts(row), ["40%"], "order view: the row already names the department, the bar carries only the %");
+  // 0% ไม่แสดง (ยังไม่เริ่ม) · งานเสร็จ = 100% เสมอ
+  const fresh = { orderId: "PI-A", dept: "GR", progress: 0, state: "todo" };
+  assert.deepEqual(G.overviewTexts(fresh, { no: "PI-A", customer: "ลูกค้า เอ" }), ["ลูกค้า เอ · PI-A", "ลูกค้า เอ"], "no '· 0%'");
+  assert.deepEqual(G.deptBarTexts(fresh), [], "order view: nothing on a bar that has not started");
+  assert.deepEqual(G.deptBarTexts({ dept: "GR", progress: 0.999, state: "done" }), ["100%"], "done always reads 100%");
+  // ชื่อลูกค้าบนแท่ง = ชื่อสั้น (ชื่อเต็มอยู่ใน title / aria-label)
+  assert.equal(G.shortCustomer("บริษัท ไทยซัมมิท ฮาร์เนส จำกัด (มหาชน)"), "ไทยซัมมิท ฮาร์เนส");
+  assert.equal(G.shortCustomer("Megaform Co., Ltd."), "Megaform");
+  assert.equal(G.shortCustomer("ประทีป"), "ประทีป");
+  assert.equal(G.shortCustomer("บจก. สยามรับเบอร์"), "สยามรับเบอร์");
+  assert.equal(G.shortCustomer("หจก.ทวีทรัพย์"), "ทวีทรัพย์");
+  assert.equal(G.shortCustomer("ABC Public Company Limited"), "ABC");
+  assert.equal(G.shortCustomer("Thai Rubber Co.,Ltd."), "Thai Rubber");
+  assert.equal(G.shortCustomer("XYZ PCL"), "XYZ");
+  assert.equal(G.shortCustomer("บริษัท จำกัด"), "บริษัท จำกัด", "never strips to nothing");
+  assert.equal(G.overviewTexts(row, { no: "PI-9", customer: "บริษัท สาธิต จำกัด (มหาชน)" })[0], "สาธิต · PI-9 · 40%");
+  // เพดานป้ายข้างแท่ง (ซูมสัปดาห์) นับเฉพาะข้อความ: ป้าย "!" ข้างหน้าไม่ทำให้ชื่อที่พอดีเพดานหายไป
+  const nearCap = "Demo Precision Parts";
+  assert.ok(G.textWidth(nearCap) <= G.SIDE_MAX.week && G.textWidth(nearCap) + 18 > G.SIDE_MAX.week, "fixture sits between the cap and the cap plus the '!'");
+  assert.equal(G.placeLabel([nearCap], { left: 0, width: 6 }, 1000, { zoom: "week", reserve: 18 }).place, "right");
 });
 
 test("overview html: one band row per department with its name once, bars in lanes that never overlap (side labels included), accessible names with customer, order, department, dates and state; no move buttons", () => {
@@ -2248,7 +2269,8 @@ test("order view: the group head is customer first, then order number; departmen
   assert.equal(m.groups[0].label, "ลูกค้า เอ · PI-A");
   const html = G.rowsHtml(m, OV_LAYOUT(), LABELS, () => true);
   assert.match(html, /<span class="gantt-label-text">ลูกค้า เอ · PI-A<\/span>/);
-  assert.match(html, /><b>GR 20%<\/b><\/span>/, "GR of PI-A: 20% done");
+  assert.match(html, /><b>20%<\/b><\/span>/, "GR of PI-A: 20% done, the row names the department");
+  assert.doesNotMatch(html, /><b>GR 20%<\/b>/);
 });
 
 test("toolbar: secondary commands sit in one เพิ่มเติม menu (data-popup, hidden, same parent as its button, no blur closing); chips in one row; trial mode keeps its toggle visible", () => {
@@ -2266,6 +2288,34 @@ test("toolbar: secondary commands sit in one เพิ่มเติม menu (d
   assert.doesNotMatch(css.match(/\.gantt-toolbar \{[^}]*\}/)[0], /z-index/, "the toolbar never draws over the sticky top bar (z-index 5)");
 });
 
+test("legend: one สัญลักษณ์ button before the alerts chip opens a data-popup panel beside it (shared closePopup, no blur); it lists only the marks this view can show, each once, drawn with the real classes", () => {
+  const range = G.rangeOf({ start: NOW - 3 * DAY, end: NOW + 30 * DAY }, NOW);
+  const order = G.legendMarks(model("gv=order&st=late,risk,progress,todo,done"), { view: "order", range, holidays: new Set(), now: NOW });
+  assert.ok(["state", "done", "estimate", "span", "whdue", "actual", "hold", "today", "off"].every((id) => order.includes(id)), `order view: ${order}`);
+  assert.ok(!order.includes("ghost") && !order.includes("deptdue"), "no what-if ghost outside the trial, no department due line in the order view");
+  const dept = G.legendMarks(model("st=late,risk,progress,todo,done"), { view: "dept", range, holidays: new Set(), now: NOW });
+  assert.ok(dept.includes("deptdue") && !dept.includes("whdue") && !dept.includes("span"), `dept view: ${dept}`);
+  const overview = G.legendMarks(overviewModel("st=late,risk,progress,todo,done"), { view: "overview", range, holidays: new Set(), now: NOW, trial: true });
+  assert.ok(overview.includes("whdue") && overview.includes("ghost") && !overview.includes("span"), `overview: ${overview}`);
+  const clipped = G.legendMarks(overviewModel("st=late,risk,progress,todo,done"), { view: "overview", range: { ...range, start: NOW, end: NOW + 30 * DAY }, holidays: new Set(), now: NOW });
+  assert.ok(clipped.includes("cut"), "a bar that starts before the range adds the clipped-edge mark");
+  assert.ok(!overview.includes("cut"), "…and nothing clips in the full range");
+  assert.equal(new Set(overview).size, overview.length, "each mark once");
+  const html = G.legendHtml(order);
+  assert.match(html, /^<div class="gantt-legend-wrap"><button type="button" class="btn rf-btn secondary gantt-legend-btn" data-gantt-legend aria-expanded="false" aria-label="สัญลักษณ์บนแผนผัง"[^>]*>[\s\S]*?<span class="gantt-legend-label">สัญลักษณ์<\/span><\/button><div class="gantt-legend" data-popup role="group" aria-label="สัญลักษณ์บนแผนผัง" hidden>/, "the panel is the button's sibling, so the shared closePopup rule closes it");
+  assert.match(html, /<span class="gantt-bar is-progress is-fallback"><\/span>/, "estimate drawn with the real bar classes");
+  assert.match(html, /<span class="gantt-bar is-todo is-hold"><\/span>/);
+  assert.equal((html.match(/<li /g) ?? []).length, order.length);
+  const { html: page } = G.render(rawCtx("", fixtureData(3)), { dept: null });
+  assert.match(page, /<div class="gantt-legend-wrap">[\s\S]*?<\/div><\/div>(<details class="gantt-alerts|<\/div>)/, "the button ends the chip row, before the alerts chip");
+  const css = fs.readFileSync("styles.css", "utf8");
+  assert.match(css, /\.gantt-bar\.is-fallback \{ border: 1\.5px dashed color-mix\(in srgb, var\(--gb\) 24%, #000\); \}/, "estimate = darker dashed edge (dash vs bar 3:1 or more in both themes)");
+  assert.doesNotMatch(css, /\.gantt-bar\.is-fallback::after|--gantt-hatch/, "no hatch behind the text");
+  assert.match(css, /\.gantt-bar\.is-cut-start \{[^}]*border-top-left-radius: 0;/, "clipped start is square");
+  assert.match(css, /\.gantt-legend\[hidden\] \{ display: none; \}/);
+  assert.doesNotMatch(css, /\.gantt-alerts\.is-compact > summary \{ padding: 0 10px; \}/, "no dead rule");
+});
+
 test("plan board look: shortage '!' at the bar's start or at the start of the side label (never filling a small bar); the reserve counts in the side width; segmented view and zoom; search icon in the field; wide letters measured", () => {
   const layout = OV_LAYOUT();
   const m = overviewModel("st=late,risk,progress,todo,done");
@@ -2280,7 +2330,7 @@ test("plan board look: shortage '!' at the bar's start or at the start of the si
   const dept = model("st=late,risk,progress,todo,done");
   const stageRow = { ...dept.groups.find((group) => group.id === "dept:GR").rows[0], short: [{ code: "X" }] };
   const wide = G.rowsHtml({ ...dept, groups: [{ ...dept.groups.find((group) => group.id === "dept:GR"), rows: [stageRow] }] }, layout, LABELS, () => true);
-  assert.match(wide, /<button [^>]*class="gantt-bar [^"]*is-short"[^>]*>(<span class="gantt-fill"[^>]*><\/span>)?<span class="gantt-short" aria-hidden="true">!<\/span><\/button>/);
+  assert.match(wide, /<button [^>]*class="gantt-bar [^"]*is-short"[^>]*><span class="gantt-edge" aria-hidden="true"><\/span>(<span class="gantt-fill"[^>]*><\/span>)?<span class="gantt-short" aria-hidden="true">!<\/span><\/button>/);
   const narrowRow = { ...stageRow, finish: stageRow.start + 30 * 60000 };
   const narrow = G.rowsHtml({ ...dept, groups: [{ ...dept.groups.find((group) => group.id === "dept:GR"), rows: [narrowRow] }] }, layout, LABELS, () => true);
   assert.match(narrow, /<\/button><span class="gantt-short is-after" aria-hidden="true">!<\/span><\/span>/);
