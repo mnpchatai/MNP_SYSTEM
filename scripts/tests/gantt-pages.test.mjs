@@ -2972,7 +2972,29 @@ test("gantt-data manual days: manualDays per plan (whole numbers 1–120), the d
 
 test("popup: wide two-column layout never shows a closed popup", () => {
   const css = fs.readFileSync("styles.css", "utf8");
-  const rules = css.split(/\r?\n/).filter((line) => /\.gantt-popup[^{]*:has\(> \.gantt-edit\)/.test(line));
+  const rules = css.split(/\r?\n/).filter((line) => /\.gantt-popup[^{]*:has\(> \.gantt-edit-job\)/.test(line));
   assert.ok(rules.length >= 4, "two-column rules present");
-  for (const rule of rules) assert.match(rule, /\.gantt-popup:not\(\.is-sheet\):not\(\[hidden\]\):has/, "display: grid must not override [hidden] (a closed popup stayed on screen under other bars)");
+  for (const rule of rules) assert.match(rule, /\.gantt-popup:not\(\.is-sheet\):not\(\[hidden\]\):has\(> \.gantt-edit-job\)/, "display: grid must not override [hidden] (a closed popup stayed on screen under other bars)");
+});
+
+test("popup: mouse wheel over a fixed popup scrolls the chart, not the page", () => {
+  const { forwardPopupWheel } = G;
+  assert.equal(typeof forwardPopupWheel, "function");
+  const scrolled = [];
+  const scroller = { clientHeight: 500, clientWidth: 800, scrollHeight: 2000, scrollWidth: 3000, scrollTop: 100, scrollLeft: 100, contains: () => true, scrollBy: (opts) => scrolled.push(opts) };
+  const popup = (over) => ({ classList: { contains: () => false }, scrollHeight: over ? 900 : 300, clientHeight: 300, scrollTop: 0 });
+  const wheel = (p, init) => {
+    let prevented = false;
+    const event = { target: { closest: () => p }, deltaX: 0, deltaY: 0, deltaMode: 0, shiftKey: false, ...init, preventDefault: () => { prevented = true; } };
+    return { handled: forwardPopupWheel(scroller, event), prevented };
+  };
+  assert.deepEqual(wheel(popup(false), { deltaY: 120 }), { handled: true, prevented: true }, "a popup that fits sends the wheel to the chart");
+  assert.deepEqual(scrolled.at(-1), { left: 0, top: 120 });
+  wheel(popup(false), { deltaY: 3, deltaMode: 1, shiftKey: true });
+  assert.deepEqual(scrolled.at(-1), { left: 48, top: 0 }, "shift + wheel scrolls sideways, line mode in px");
+  assert.deepEqual(wheel(popup(true), { deltaY: 120 }), { handled: false, prevented: false }, "a popup with its own scroll keeps the wheel");
+  assert.deepEqual(wheel(null, { deltaY: 120 }), { handled: false, prevented: false }, "outside a popup the browser scrolls as usual");
+  assert.deepEqual(wheel(popup(false), { deltaY: 120, ctrlKey: true }), { handled: false, prevented: false }, "ctrl + wheel stays the browser zoom");
+  scroller.scrollTop = 1500;
+  assert.deepEqual(wheel(popup(false), { deltaY: 120 }), { handled: false, prevented: false }, "chart already at the bottom: nothing is swallowed");
 });
