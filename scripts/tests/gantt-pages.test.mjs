@@ -1412,8 +1412,8 @@ test("material shortage: a bought part goes to the job that starts first; the sh
   assert.deepEqual(Object.keys(marks), ["S2"], "same start: S1 (by id) takes 5 of the 6, S2 is short");
   assert.deepEqual(marks.S2, [{ kind: "part", code: "P-BOX", name: "กล่อง", uom: "pcs", need: 5, available: 1, short: 4 }]);
   const html = G.render({ ...ctxOf("gd=ST", data), user: USERS.grStaff, helpers }, { dept: null }).html;
-  assert.match(html, /class="gantt-bar is-todo is-short" data-gantt-bar="stage" data-id="S2"[^>]*aria-label="[^"]*วัตถุดิบไม่พอ"/, "the short job is marked and says so to a screen reader");
-  assert.doesNotMatch(html, /is-short" data-gantt-bar="stage" data-id="S1"/);
+  assert.match(html, /class="gantt-bar is-todo is-short is-cust-(\d|none)" data-gantt-bar="stage" data-id="S2"[^>]*aria-label="[^"]*วัตถุดิบไม่พอ"/, "the short job is marked and says so to a screen reader");
+  assert.doesNotMatch(html, /is-short is-cust-(\d|none)" data-gantt-bar="stage" data-id="S1"/);
   assert.match(html, /class="filter gantt-chip is-short" aria-pressed="false" data-gantt-go="[^"]*gs=1[^"]*"[^>]*>.*วัตถุดิบไม่พอ <span class="gantt-count">1<\/span>/);
   const only = G.render({ ...ctxOf("gd=ST&gs=1", data), user: USERS.grStaff, helpers }, { dept: null }).html;
   assert.match(only, /data-id="S2"/);
@@ -2255,9 +2255,10 @@ test("overview html: one band row per department with its name once, bars in lan
   assert.deepEqual([item.from, item.to], [item.geometry.left, item.due + 7]);
   // ลองจัดแผน: แท่งจางของแผนก่อนลองกันที่ในช่องด้วย ไม่ทับแท่งอื่น
   const gr = m.groups.find((group) => group.dept === "GR");
-  assert.equal(new Set(G.bandLayout(gr, m, layout).items.map((entry) => entry.lane)).size, 1, "without the ghost both GR bars share one lane");
+  const shortA = { ...m, orderById: new Map([...m.orderById].map(([id, order]) => [id, id === "PI-A" ? { ...order, customer: "เอ" } : order])) };
+  assert.equal(new Set(G.bandLayout(gr, shortA, layout).items.map((entry) => entry.lane)).size, 1, "without the ghost both GR bars share one lane");
   const ghostLayout = { ...layout, ghostOf: (row) => (row.orderId === "PI-B" ? { start: NOW - 2 * DAY, finish: NOW + 3 * DAY } : null) };
-  const ghosted = G.bandLayout(gr, m, ghostLayout);
+  const ghosted = G.bandLayout(gr, shortA, ghostLayout);
   const b = ghosted.items.find((entry) => entry.row.orderId === "PI-B");
   const a = ghosted.items.find((entry) => entry.row.orderId === "PI-A");
   assert.ok(b.from <= G.xOf(NOW - 2 * DAY, layout.range, 36), "the ghost is inside the packed span");
@@ -2305,25 +2306,27 @@ test("toolbar: secondary commands sit in one เพิ่มเติม menu (d
 test("legend: one สัญลักษณ์ button before the alerts chip opens a data-popup panel beside it (shared closePopup, no blur); it lists only the marks this view can show, each once, drawn with the real classes", () => {
   const range = G.rangeOf({ start: NOW - 3 * DAY, end: NOW + 30 * DAY }, NOW);
   const order = G.legendMarks(model("gv=order&st=late,risk,progress,todo,done"), { view: "order", range, holidays: new Set(), now: NOW });
-  assert.ok(["state", "done", "estimate", "span", "whdue", "actual", "hold", "today", "off"].every((id) => order.includes(id)), `order view: ${order}`);
+  assert.ok(["customer-side", "state", "done", "estimate", "span", "whdue", "actual", "hold", "today", "off"].every((id) => order.includes(id)), `order view: ${order}`);
+  assert.ok(!order.includes("customer") && !order.includes("nocust"), "the order view names the customer in the left column; every order has a customer");
   assert.ok(!order.includes("ghost") && !order.includes("deptdue"), "no what-if ghost outside the trial, no department due line in the order view");
   const dept = G.legendMarks(model("st=late,risk,progress,todo,done"), { view: "dept", range, holidays: new Set(), now: NOW });
-  assert.ok(dept.includes("deptdue") && !dept.includes("whdue") && !dept.includes("span"), `dept view: ${dept}`);
+  assert.ok(dept.includes("deptdue") && dept.includes("customer-side") && !dept.includes("whdue") && !dept.includes("span"), `dept view: ${dept}`);
   const overview = G.legendMarks(overviewModel("st=late,risk,progress,todo,done"), { view: "overview", range, holidays: new Set(), now: NOW, trial: true });
-  assert.ok(overview.includes("whdue") && overview.includes("ghost") && !overview.includes("span"), `overview: ${overview}`);
+  assert.ok(overview.includes("whdue") && overview.includes("ghost") && overview.includes("customer") && !overview.includes("customer-side") && !overview.includes("span"), `overview: ${overview}`);
+  assert.deepEqual(overview.slice(0, 2), ["customer", "state"], "fill (customer) first, then the edge (state)");
   const clipped = G.legendMarks(overviewModel("st=late,risk,progress,todo,done"), { view: "overview", range: { ...range, start: NOW, end: NOW + 30 * DAY }, holidays: new Set(), now: NOW });
   assert.ok(clipped.includes("cut"), "a bar that starts before the range adds the clipped-edge mark");
   assert.ok(!overview.includes("cut"), "…and nothing clips in the full range");
   assert.equal(new Set(overview).size, overview.length, "each mark once");
   const html = G.legendHtml(order);
   assert.match(html, /^<div class="gantt-legend-wrap"><button type="button" class="btn rf-btn secondary gantt-legend-btn" data-gantt-legend aria-expanded="false" aria-label="สัญลักษณ์บนแผนผัง"[^>]*>[\s\S]*?<span class="gantt-legend-label">สัญลักษณ์<\/span><\/button><div class="gantt-legend" data-popup role="group" aria-label="สัญลักษณ์บนแผนผัง" hidden>/, "the panel is the button's sibling, so the shared closePopup rule closes it");
-  assert.match(html, /<span class="gantt-bar is-progress is-fallback"><\/span>/, "estimate drawn with the real bar classes");
-  assert.match(html, /<span class="gantt-bar is-todo is-hold"><\/span>/);
+  assert.match(html, /<span class="gantt-bar is-progress is-fallback is-cust-6"><\/span>/, "estimate drawn with the real bar classes");
+  assert.match(html, /<span class="gantt-bar is-todo is-hold is-cust-6"><\/span>/);
   assert.equal((html.match(/<li /g) ?? []).length, order.length);
   const { html: page } = G.render(rawCtx("", fixtureData(3)), { dept: null });
   assert.match(page, /<div class="gantt-legend-wrap">[\s\S]*?<\/div><\/div>(<details class="gantt-alerts|<\/div>)/, "the button ends the chip row, before the alerts chip");
   const css = fs.readFileSync("styles.css", "utf8");
-  assert.match(css, /\.gantt-bar\.is-fallback \{ border: 1\.5px dashed color-mix\(in srgb, var\(--gb\) 24%, #000\); \}/, "estimate = darker dashed edge (dash vs bar 3:1 or more in both themes)");
+  assert.match(css, /\.gantt-bar\.is-fallback \{ border-style: dashed; \}/, "estimate = the same status edge, dashed (colour = state, style = estimate)");
   assert.doesNotMatch(css, /\.gantt-bar\.is-fallback::after|--gantt-hatch/, "no hatch behind the text");
   assert.match(css, /\.gantt-bar\.is-cut-start \{[^}]*border-top-left-radius: 0;/, "clipped start is square");
   assert.match(css, /\.gantt-legend\[hidden\] \{ display: none; \}/);
@@ -2344,7 +2347,7 @@ test("plan board look: shortage '!' at the bar's start or at the start of the si
   const dept = model("st=late,risk,progress,todo,done");
   const stageRow = { ...dept.groups.find((group) => group.id === "dept:GR").rows[0], short: [{ code: "X" }] };
   const wide = G.rowsHtml({ ...dept, groups: [{ ...dept.groups.find((group) => group.id === "dept:GR"), rows: [stageRow] }] }, layout, LABELS, () => true);
-  assert.match(wide, /<button [^>]*class="gantt-bar [^"]*is-short"[^>]*><span class="gantt-edge" aria-hidden="true"><\/span>(<span class="gantt-fill"[^>]*><\/span>)?<span class="gantt-short" aria-hidden="true">!<\/span><\/button>/);
+  assert.match(wide, /<button [^>]*class="gantt-bar [^"]*is-short is-cust-(\d|none)"[^>]*><span class="gantt-edge" aria-hidden="true"><\/span>(<span class="gantt-fill"[^>]*><\/span>)?<span class="gantt-short" aria-hidden="true">!<\/span><\/button>/);
   const narrowRow = { ...stageRow, finish: stageRow.start + 30 * 60000 };
   const narrow = G.rowsHtml({ ...dept, groups: [{ ...dept.groups.find((group) => group.id === "dept:GR"), rows: [narrowRow] }] }, layout, LABELS, () => true);
   assert.match(narrow, /<\/button><span class="gantt-short is-after" aria-hidden="true">!<\/span><\/span>/);
@@ -2355,25 +2358,27 @@ test("plan board look: shortage '!' at the bar's start or at the start of the si
   assert.match(page, /<span class="gantt-search-field">(<svg class="ui-icon"[\s\S]*?<\/svg>)?<input class="input" id="gantt-q" type="search" value="" placeholder="ลูกค้า เลขใบ สินค้า"/);
   assert.ok(G.textWidth("WH 0%") >= 44, "W and M are wide (43.2 px measured)");
   const css = fs.readFileSync("styles.css", "utf8");
-  assert.match(css, /:root\[data-theme="dark"\] \.gantt \{ --gantt-on: #08111f;/, "dark theme: dark text on the light bar colours");
+  assert.match(css, /\.gantt \{ --gantt-on: var\(--ink\);/, "text on a bar = the theme's text colour (dark on the light customer tints, light on the dark ones)");
+  assert.doesNotMatch(css, /--gantt-on: #|--gantt-done-mix|--gantt-done-k|--gb-done/, "no white-on-status text or status shade left over");
   assert.match(css, /\.gantt-band-head \{ position: sticky; top: 61px;/, "the department name stays in view while a tall band scrolls");
 });
 
-test("label room matches the CSS: in-bar room = bar − 17 px (1.5 px dashed edge of an estimate), the '!' takes 18 px inside or at the start of a side label; a narrow bar's '!' after it is reserved in the lane", () => {
+test("label room matches the CSS: in-bar room = bar − 20 px (3 px status edge, solid or dashed), the '!' takes 18 px inside or at the start of a side label; a narrow bar's '!' after it is reserved in the lane", () => {
   const css = fs.readFileSync("styles.css", "utf8");
   // ป้ายในแท่ง: ขอบ 1.5 + 1.5 (แท่งประมาณการ) · max-width 100% − 8 px · padding 3 + 3 = 17 · ป้าย "!" ในแท่ง 14 + ระยะ 4 · ป้าย "!" ต้นป้ายข้างแท่ง 14 + 4
   assert.match(css, /\.gantt-bar-text \{[^}]*max-width: calc\(100% - 8px\);[^}]*padding: 0 3px;/);
-  assert.match(css, /\.gantt-bar\.is-fallback \{ border: 1\.5px dashed /, "the widest bar edge is 1.5 px");
+  assert.match(css, /\.gantt-bar \{[^}]*border: 3px solid var\(--gs\);/, "the bar edge is 3 px");
+  assert.doesNotMatch(css.match(/\.gantt-bar\.is-fallback \{[^}]*\}/)[0], /width|px/, "an estimate keeps the same edge width (only the style changes)");
   assert.match(css, /\.gantt-bar:has\(> \.gantt-bar-text\) > \.gantt-short \{[^}]*margin: 0 0 0 4px;/);
   assert.match(css, /\.gantt-bar\.is-short \.gantt-bar-text \{ max-width: calc\(100% - 26px\); \}/, "8 px of the plain label + the 18 px mark");
   assert.match(css, /\.gantt-short\.is-lead \{[^}]*margin: 0 4px 0 0;/);
   assert.match(css, /\.gantt-short \{[^}]*width: 14px;/);
   assert.match(css, /\.gantt-short\.is-after \{ left: calc\(100% \+ 3px\); \}/);
   const w = G.textWidth("ab");
-  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 17 }, 500).place, "in", "exactly bar − 17 px fits inside");
-  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 16 }, 500).place, "right", "one pixel less does not");
-  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 35 }, 500, { reserve: 18 }).place, "in", "with the '!': bar − 17 − 18");
-  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 34 }, 500, { reserve: 18 }).place, "right");
+  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 20 }, 500).place, "in", "exactly bar − 20 px fits inside");
+  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 19 }, 500).place, "right", "one pixel less does not");
+  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 38 }, 500, { reserve: 18 }).place, "in", "with the '!': bar − 20 − 18");
+  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 37 }, 500, { reserve: 18 }).place, "right");
   assert.equal(G.placeLabel(["ab"], { left: 0, width: 4 }, 500, { reserve: 18 }).width, w + 18, "the side label reserves the leading '!'");
   // แท่งแคบไม่มีป้าย (ไม่มีที่เลย) + วัตถุดิบไม่พอ: "!" ถัดจากแท่ง 17 px อยู่ในช่วงที่กัน
   const m = overviewModel("st=late,risk,progress,todo,done");
@@ -2412,4 +2417,259 @@ test("alerts overlay: a pointer down or focus outside folds it, a view / filter 
   } finally {
     globalThis.document = prevDocument;
   }
+});
+// ---------- สีพื้น = ลูกค้า · สีขอบ = สถานะ (เจ้าของ 2026-12-10) ----------
+test("customer colour: tones go by the Thai-sorted list of customers in the whole plan, keyed by the normalised short name (orders carry no customer id, so renaming a customer changes its colour); no two customers share a colour until there are more than the palette; no customer = the neutral fill", () => {
+  assert.equal(G.CUSTOMER_TONES, 10);
+  const names = ["ลูกค้าสาธิต ญี่ปุ่น", "ลูกค้าสาธิต ออสเตรเลีย", "ลูกค้าสาธิต เกาหลี", "บริษัท สาธิตยานยนต์ไทย จำกัด (มหาชน)", "Demo Precision Parts Co., Ltd.", "ลูกค้าสาธิต อินโดนีเซีย", "ลูกค้าสาธิต เบลเยียม", "ลูกค้าสาธิต กรุงเทพ", "ลูกค้าสาธิต ระยอง", "ลูกค้า สิบ"];
+  const orders = names.flatMap((customer, index) => [{ id: `A${index}`, customer }, { id: `B${index}`, customer }]);
+  const tones = G.customerTones(orders);
+  const used = names.map((customer) => G.customerTone({ customer }, tones));
+  assert.equal(new Set(used).size, names.length, `ten customers, ten different colours: ${used}`);
+  assert.ok(used.every((tone) => Number.isInteger(tone) && tone >= 0 && tone < G.CUSTOMER_TONES));
+  // ลำดับของใบไม่มีผล (เรียงคีย์ก่อนให้สี) · เรียกซ้ำได้ค่าเดิม
+  const shuffled = G.customerTones([...orders].reverse());
+  assert.deepEqual([...shuffled], [...tones], "deterministic: the same customers give the same colours whatever the order of the list");
+  const sortedKeys = [...tones.keys()];
+  assert.deepEqual(sortedKeys, [...sortedKeys].sort((a, b) => a.localeCompare(b, "th")), "Thai localeCompare order");
+  assert.deepEqual([...tones.values()], sortedKeys.map((_, index) => index % G.CUSTOMER_TONES), "colour = rank mod palette size");
+  // ชื่อเดียวกับป้าย: คำนำหน้า / คำท้าย / ช่องว่าง / ตัวพิมพ์ ไม่ทำให้เป็นลูกค้าคนละราย
+  assert.equal(G.customerTone({ customer: "สาธิตยานยนต์ไทย" }, tones), G.customerTone({ customer: "บริษัท สาธิตยานยนต์ไทย จำกัด (มหาชน)" }, tones));
+  assert.equal(G.customerTone({ customer: "  demo  precision parts " }, tones), G.customerTone({ customer: "Demo Precision Parts Co., Ltd." }, tones));
+  // คีย์ = ชื่อสั้นตัวพิมพ์เล็กเท่านั้น (bom_orders.customer เป็นข้อความ ไม่มีรหัสลูกค้า): ช่องอื่นไม่มีผล · เปลี่ยนชื่อ = อีกคีย์
+  assert.equal(G.customerKey({ customer: "บริษัท สาธิตยานยนต์ไทย จำกัด (มหาชน)" }), `name:${G.shortCustomer("บริษัท สาธิตยานยนต์ไทย จำกัด (มหาชน)").toLowerCase()}`);
+  assert.equal(G.customerKey({ customerId: "C-7", customer: "Demo Precision" }), G.customerKey({ customer: "demo precision" }), "no id field is read");
+  assert.notEqual(G.customerKey({ customer: "ชื่อเดิม" }), G.customerKey({ customer: "ชื่อใหม่" }), "a renamed customer is a new key");
+  // ลูกค้าเกินจำนวนสี = วนกลับ (ชื่อบนแท่ง / ชื่อแถวยังแยกได้)
+  const eleven = G.customerTones(Array.from({ length: 11 }, (_, i) => ({ customer: `ลูกค้า ${String(i).padStart(2, "0")}` })));
+  assert.equal(eleven.get("name:ลูกค้า 10"), eleven.get("name:ลูกค้า 00"));
+  // ไม่มีลูกค้า / ไม่อยู่ในแผน = สีกลาง
+  for (const empty of [{}, { customer: "" }, { customer: "   " }, null, undefined]) {
+    assert.equal(G.customerTone(empty, tones), null);
+    assert.equal(G.customerClass(empty, tones), "is-cust-none");
+  }
+  assert.equal(G.customerClass({ customer: "ไม่อยู่ในแผน" }, tones), "is-cust-none");
+  assert.equal(G.customerClass({ customer: "ลูกค้าสาธิต ญี่ปุ่น" }, tones), `is-cust-${G.customerTone({ customer: "ลูกค้าสาธิต ญี่ปุ่น" }, tones)}`);
+  // ใบสมมติของการลองจัดแผน: ต่อท้ายลำดับ ลูกค้าจริงสีไม่เลื่อน
+  const withTrial = G.customerTones(orders, [...orders, { id: "T1", customer: "ใบสมมติ (ลองจัดแผน)" }]);
+  for (const key of tones.keys()) assert.equal(withTrial.get(key), tones.get(key), `${key} keeps its colour during a trial`);
+  assert.equal(withTrial.get("name:ใบสมมติ (ลองจัดแผน)"), names.length % G.CUSTOMER_TONES);
+});
+
+test("customer colour in every view: each bar of an order carries its customer's class in the overview, order and department views, after filtering too (tones come from the whole plan); status stays on the border class", () => {
+  const layout = OV_LAYOUT();
+  const classOf = (html) => {
+    const out = new Map();
+    for (const [, cls, kind, id] of html.matchAll(/<button type="button" class="gantt-bar ([^"]*)" data-gantt-bar="(order|agg|stage)" data-id="([^"]+)"/g)) {
+      const orderId = kind === "stage" ? fixture().stages.find((item) => item.id === id).orderId : id;
+      const cust = cls.split(" ").filter((name) => name.startsWith("is-cust-"));
+      assert.equal(cust.length, 1, `one customer class: ${cls}`);
+      assert.match(cls, /^(is-span )?is-(late|risk|progress|todo|done)( |$)/, `the state class stays first: ${cls}`);
+      (out.get(orderId) ?? out.set(orderId, new Set()).get(orderId)).add(cust[0]);
+    }
+    return out;
+  };
+  const tones = G.customerTones(fixture().orders);
+  const expected = { "PI-A": G.customerClass({ customer: "ลูกค้า เอ" }, tones), "PI-B": G.customerClass({ customer: "ลูกค้า บี" }, tones) };
+  assert.notEqual(expected["PI-A"], expected["PI-B"], "two customers, two colours");
+  const all = "st=late,risk,progress,todo,done";
+  const views = {
+    overview: G.rowsHtml(overviewModel(all), layout, LABELS, () => true),
+    order: G.rowsHtml(model(`gv=order&${all}`), layout, LABELS, () => true),
+    dept: G.rowsHtml(model(all), layout, LABELS, () => true),
+    filtered: G.rowsHtml(model("gv=order&st=todo&q=PI-B"), layout, LABELS, () => true),
+    gr: G.rowsHtml(model("gd=GR&st=todo"), layout, LABELS, () => true),
+  };
+  for (const [view, html] of Object.entries(views)) {
+    const seen = classOf(html);
+    assert.ok(seen.size >= 1, `${view}: bars drawn`);
+    for (const [orderId, classes] of seen) assert.deepEqual([...classes], [expected[orderId]], `${view}: every bar of ${orderId} has the same customer colour`);
+  }
+  assert.match(views.order, /class="gantt-bar is-span is-[a-z]+ is-cust-\d"/, "the whole-order bar of the order view uses the customer colour too");
+  // กรองเหลือ PI-B อย่างเดียว: สีของ PI-B ยังมาจากแผนทั้งแผน (ไม่กลายเป็นสีแรก)
+  assert.equal(model("gv=order&st=todo&q=PI-B").customerTones.get("name:ลูกค้า เอ"), tones.get("name:ลูกค้า เอ"));
+  // ใบไม่มีลูกค้า: สีกลาง + คำอธิบายในสัญลักษณ์ (เฉพาะเมื่อมี)
+  const m = overviewModel(all);
+  const blank = { ...m, orderById: new Map([...m.orderById].map(([id, order]) => [id, id === "PI-B" ? { ...order, customer: "" } : order])) };
+  assert.match(G.rowsHtml(blank, layout, LABELS, () => true), /class="gantt-bar [^"]*is-cust-none[^"]*" data-gantt-bar="agg" data-id="PI-B"/);
+  const range = G.rangeOf({ start: NOW - 3 * DAY, end: NOW + 30 * DAY }, NOW);
+  assert.ok(G.legendMarks(blank, { view: "overview", range, holidays: new Set(), now: NOW }).includes("nocust"));
+  assert.ok(!G.legendMarks(m, { view: "overview", range, holidays: new Set(), now: NOW }).includes("nocust"), "no neutral item when every order has a customer");
+  // หน้าเต็ม (render): ลูกค้า 7 รายของ fixtureData ได้ 7 สีต่างกัน
+  const { html: page } = G.render(rawCtx("st=late,risk,progress,todo,done", fixtureData(14)), { dept: null });
+  const perCustomer = new Map();
+  for (const [, cls, id] of page.matchAll(/class="gantt-bar ([^"]*)" data-gantt-bar="agg" data-id="(PI-\d+)"/g)) {
+    const customer = (Number(id.slice(3)) - 1) % 7; // fixtureData: ลูกค้า (i % 7) ของใบ PI-(i + 1)
+    const cust = cls.match(/is-cust-\w+/)[0];
+    assert.equal(perCustomer.get(customer) ?? cust, cust, `customer ${customer}: one colour`);
+    perCustomer.set(customer, cust);
+  }
+  assert.equal(perCustomer.size, 7);
+  assert.equal(new Set(perCustomer.values()).size, perCustomer.size, `different customers, different colours: ${[...perCustomer]}`);
+});
+
+test("bar state in words: the accessible name and the tooltip say the state (colour is never the only cue), the whole-order bar too", () => {
+  const layout = OV_LAYOUT();
+  const html = G.rowsHtml(model("gv=order&st=late,risk,progress,todo,done"), layout, LABELS, () => true);
+  for (const [, label, title] of html.matchAll(/data-gantt-bar="(?:order|agg)" data-id="[^"]+"[^>]*aria-label="([^"]+)" title="([^"]+)"/g)) {
+    assert.match(label, /ช้ากว่ากำหนด|เสี่ยง|กำลังทำ|ยังไม่เริ่ม|เสร็จแล้ว/, label);
+    assert.match(title, /ช้ากว่ากำหนด|เสี่ยง|กำลังทำ|ยังไม่เริ่ม|เสร็จแล้ว/, title);
+  }
+  assert.match(html, /data-gantt-bar="order" data-id="PI-A"[^>]*aria-label="PI-A ทั้งใบ [^"]+ ช้ากว่ากำหนด" title="[^"]+ · ช้ากว่ากำหนด"/);
+  const dept = G.rowsHtml(model("st=late,risk,progress,todo,done"), layout, LABELS, () => true);
+  assert.match(dept, /data-id="a-bg"[^>]*aria-label="[^"]*เสี่ยง[^"]*พักงานไว้[^"]*" title="[^"]*เสี่ยง[^"]*พักงานไว้[^"]*"/, "a held job says so in words as well as the dotted ring");
+});
+
+// สีสำหรับทดสอบจานสี: hue บนวง HSL และ CIEDE2000 (Sharma 2005) จาก hex
+const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+function hslHue(hex) {
+  const [r, g, b] = rgbOf(hex); const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  if (d === 0) return 0;
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return (h * 60 + 360) % 360;
+}
+const hueGap = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
+function labOf(hex) {
+  const [r, g, b] = rgbOf(hex).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  const f = (t) => (t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116);
+  const x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047), y = f(0.2126 * r + 0.7152 * g + 0.0722 * b), z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+function deltaE2000(hexA, hexB) {
+  const [L1, a1, b1] = labOf(hexA), [L2, a2, b2] = labOf(hexB), rad = Math.PI / 180;
+  const Cbar = (Math.hypot(a1, b1) + Math.hypot(a2, b2)) / 2, G7 = Cbar ** 7, Gf = 0.5 * (1 - Math.sqrt(G7 / (G7 + 25 ** 7)));
+  const p1 = a1 * (1 + Gf), p2 = a2 * (1 + Gf), C1 = Math.hypot(p1, b1), C2 = Math.hypot(p2, b2);
+  const h1 = (Math.atan2(b1, p1) / rad + 360) % 360, h2 = (Math.atan2(b2, p2) / rad + 360) % 360;
+  let dh = C1 * C2 === 0 ? 0 : h2 - h1; if (dh > 180) dh -= 360; else if (dh < -180) dh += 360;
+  const dH = 2 * Math.sqrt(C1 * C2) * Math.sin((dh / 2) * rad), Lb = (L1 + L2) / 2, Cb = (C1 + C2) / 2;
+  let hb = h1 + h2; if (C1 * C2 !== 0) { if (Math.abs(h1 - h2) > 180) hb += hb < 360 ? 360 : -360; hb /= 2; }
+  const T = 1 - 0.17 * Math.cos((hb - 30) * rad) + 0.24 * Math.cos(2 * hb * rad) + 0.32 * Math.cos((3 * hb + 6) * rad) - 0.2 * Math.cos((4 * hb - 63) * rad);
+  const SL = 1 + (0.015 * (Lb - 50) ** 2) / Math.sqrt(20 + (Lb - 50) ** 2), SC = 1 + 0.045 * Cb, SH = 1 + 0.015 * Cb * T;
+  const RT = -2 * Math.sqrt(Cb ** 7 / (Cb ** 7 + 25 ** 7)) * Math.sin(60 * Math.exp(-(((hb - 275) / 25) ** 2)) * rad);
+  return Math.sqrt(((L2 - L1) / SL) ** 2 + ((C2 - C1) / SC) ** 2 + (dH / SH) ** 2 + RT * ((C2 - C1) / SC) * (dH / SH));
+}
+test("colour helpers of the palette test match known values", () => {
+  assert.equal(Math.round(hslHue("#14815a")), 159);
+  assert.equal(Math.round(hslHue("#1769e0")), 216);
+  assert.equal(deltaE2000("#336699", "#336699"), 0);
+  assert.ok(Math.abs(deltaE2000("#ff0000", "#0000ff") - 52.88) < 0.01, "reference: sRGB red / blue = 52.88");
+  assert.ok(Math.abs(deltaE2000("#ffffff", "#000000") - 100) < 0.01, "white / black = 100");
+  assert.ok(Math.abs(deltaE2000("#ff0000", "#00ff00") - deltaE2000("#00ff00", "#ff0000")) < 1e-9, "symmetric");
+});
+
+test("palette (computed from styles.css): text ≥ 4.5:1 on every customer fill and its finished shade, every status edge ≥ 3:1 on the page-coloured ring it always touches, the finished share clearly darker, in both themes; fills ≥ 25° (HSL) from the late / risk / done colours; the first 8 fills ΔE00 ≥ 15 apart (and from the neutral), c8 / c9 ≥ 10 from all; at most one pink in the first 8", () => {
+  const css = fs.readFileSync("styles.css", "utf8").replace(/\r\n/g, "\n");
+  const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const lum = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => lin(parseInt(hex.slice(i, i + 2), 16) / 255)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+  const vars = (block) => Object.fromEntries([...block.matchAll(/(--[\w-]+):\s*(#[0-9a-f]{6})\b/gi)].map(([, name, value]) => [name, value.toLowerCase()]));
+  const light = vars(css.match(/^:root \{([\s\S]*?)^\}/m)[1]);
+  const dark = vars(css.match(/^:root\[data-theme="dark"\] \{([\s\S]*?)^\}/m)[1]);
+  const lightPal = vars(css.match(/^\.gantt \{ --gantt-cn:[^}]*\}/m)[0]);
+  const darkPal = vars(css.match(/^:root\[data-theme="dark"\] \.gantt \{ --gantt-cn:[^}]*\}/m)[0]);
+  assert.match(css, /\.gantt \{ --gantt-on: var\(--ink\); --gantt-ring: inset 0 0 0 1px var\(--paper\);/, "text on bars = the theme's ink; the inner ring = the page colour");
+  const tones = [...Array.from({ length: G.CUSTOMER_TONES }, (_, i) => `--gantt-c${i}`), "--gantt-cn"];
+  for (let i = 0; i < G.CUSTOMER_TONES; i += 1) assert.ok(css.includes(`.gantt-bar.is-cust-${i} { --gc: var(--gantt-c${i}); --gc-done: var(--gantt-c${i}-done); }`), `class for tone ${i}`);
+  assert.ok(!css.includes(`.gantt-bar.is-cust-${G.CUSTOMER_TONES} `), "no class beyond the palette");
+  const statusNames = ["--quiet", "--primary", "--warning", "--danger", "--success"];
+  for (const [theme, tokens, pal] of [["light", light, lightPal], ["dark", dark, darkPal]]) {
+    assert.ok(statusNames.every((name) => tokens[name]) && tokens["--ink"] && tokens["--paper"], `${theme}: tokens found`);
+    for (const tone of tones) {
+      assert.ok(pal[tone] && pal[`${tone}-done`], `${theme}: ${tone} defined`);
+      for (const shade of [tone, `${tone}-done`]) assert.ok(ratio(tokens["--ink"], pal[shade]) >= 4.5, `${theme} ${shade}: text ${ratio(tokens["--ink"], pal[shade]).toFixed(2)}`);
+      assert.ok(lum(pal[`${tone}-done`]) < lum(pal[tone]) && ratio(pal[tone], pal[`${tone}-done`]) >= 1.3, `${theme} ${tone}: the finished share is clearly deeper (${ratio(pal[tone], pal[`${tone}-done`]).toFixed(2)})`);
+    }
+    // ขอบสถานะติดสีพื้นหน้าเสมอ ไม่ติดสีลูกค้า (แท่งปกติ = วงใน 1 px · แท่งแคบ = วงนอกเว้นช่อง) จึงวัดกับสีพื้นหน้า
+    for (const name of statusNames) assert.ok(ratio(tokens[name], tokens["--paper"]) >= 3, `${theme}: ${name} on the page-coloured ring`);
+    // 10 สีต่างกันจริง (ไม่มีคู่ไหนเหมือนกัน)
+    assert.equal(new Set(tones.map((tone) => pal[tone])).size, tones.length, `${theme}: every tone differs`);
+    // ดูออกในพริบตา (CIEDE2000): 8 สีแรก (หน้าจอส่วนใหญ่มีลูกค้าไม่เกิน 8 ราย) กับสีกลาง ≥ 15 · c8 c9 กับทุกสี ≥ 10
+    const fills = tones.map((tone) => [tone, pal[tone]]);
+    const extra = (tone) => tone === "--gantt-c8" || tone === "--gantt-c9";
+    for (let i = 0; i < fills.length; i += 1) for (let j = i + 1; j < fills.length; j += 1) {
+      const d = deltaE2000(fills[i][1], fills[j][1]);
+      const need = extra(fills[i][0]) || extra(fills[j][0]) ? 10 : 15;
+      assert.ok(d >= need, `${theme}: ${fills[i][0]} / ${fills[j][0]} too alike (ΔE00 ${d.toFixed(2)} < ${need})`);
+    }
+    // แท่งที่ทำไปมากแล้วยังไม่เหมือนลูกค้ารายอื่น: ส่วนที่ทำแล้วของแต่ละสี ห่างจากสีพื้นและส่วนที่ทำแล้วของสีอื่น (รวมสีกลาง) ≥ 10
+    for (const a of tones) for (const b of tones) {
+      if (a === b) continue;
+      const toFill = deltaE2000(pal[`${a}-done`], pal[b]);
+      assert.ok(toFill >= 10, `${theme}: ${a}-done / ${b} too alike (ΔE00 ${toFill.toFixed(2)})`);
+      const toDone = deltaE2000(pal[`${a}-done`], pal[`${b}-done`]);
+      assert.ok(toDone >= 10, `${theme}: ${a}-done / ${b}-done too alike (ΔE00 ${toDone.toFixed(2)})`);
+    }
+    // แท่งแคบไม่มีขอบในแท่ง: สีพื้นต้องแยกจากสีพื้นหน้า (ธีมมืด ≥ 2:1 ไม่เป็นก้อนดำ)
+    if (theme === "dark") for (const tone of tones) assert.ok(ratio(pal[tone], tokens["--paper"]) >= 2, `dark ${tone} ${pal[tone]} on the page ${ratio(pal[tone], tokens["--paper"]).toFixed(2)}`);
+  }
+  // สีพื้นและส่วนที่ทำแล้วห่างจากสีช้า เสี่ยง เสร็จ ของทั้งสองธีม ≥ 25° บนวงสี HSL (ใบยังไม่เริ่มบนพื้นเขียวไม่ดูเหมือนเสร็จ) · ฟ้า น้ำเงิน คราม ใช้ได้
+  const statusHues = [light, dark].flatMap((tokens) => ["--warning", "--danger", "--success"].map((name) => [name, hslHue(tokens[name])]));
+  for (const pal of [lightPal, darkPal]) for (let i = 0; i < G.CUSTOMER_TONES; i += 1) for (const shade of [`--gantt-c${i}`, `--gantt-c${i}-done`]) {
+    for (const [name, hue] of statusHues) assert.ok(hueGap(hslHue(pal[shade]), hue) >= 25, `${shade} ${pal[shade]} is ${hueGap(hslHue(pal[shade]), hue).toFixed(1)}° from ${name}`);
+  }
+  // ชมพู / บานเย็น (HSL 285–345 · ม่วงต่ำกว่านั้น) ไม่เกินหนึ่งสีใน 8 สีแรก
+  const pink = (hex) => { const hue = hslHue(hex); return hue >= 285 && hue <= 345; };
+  const pinks = Array.from({ length: 8 }, (_, i) => `--gantt-c${i}`).filter((tone) => pink(lightPal[tone]) || pink(darkPal[tone]));
+  assert.ok(pinks.length <= 1, `pinks among c0–c7: ${pinks}`);
+  assert.match(css, /\.gantt-fill \{ position: absolute; top: 1px; bottom: 1px; left: 1px; max-width: calc\(100% - 2px\);/, "the finished share sits inside the ring, never against the edge");
+});
+
+test("status edge and chips: the bar edge is the state colour (solid 3 px with a light inner ring, dashed for an estimate), the chips show the same colour as a ring, the fill is the customer's; no per-state fill left", () => {
+  const css = fs.readFileSync("styles.css", "utf8");
+  assert.match(css, /:is\(\.gantt-bar, \.gantt-chip\) \{ --gs: var\(--quiet\); \}/);
+  for (const [state, token] of [["progress", "primary"], ["done", "success"], ["risk", "warning"], ["late", "danger"]]) assert.ok(css.includes(`:is(.gantt-bar, .gantt-chip).is-${state} { --gs: var(--${token}); }`), state);
+  assert.match(css, /\.gantt-bar \{ --gc: var\(--gantt-cn\); --gc-done: var\(--gantt-cn-done\);[^}]*background: var\(--gantt-sheen\), var\(--gc\); border: 3px solid var\(--gs\);[^}]*box-shadow: var\(--gantt-ring\),/);
+  for (const rule of [/\.gantt-bar:hover \{ box-shadow: var\(--gantt-ring\),/, /\.gantt-bar:focus-visible \{[^}]*box-shadow: var\(--gantt-ring\),/, /\.gantt-bar\.is-span \{[^}]*box-shadow: var\(--gantt-ring\); \}/]) assert.match(css, rule, "hover, focus and the whole-order bar keep the inner ring");
+  assert.match(css, /\.gantt-fill \{[^}]*background: var\(--gantt-sheen\), var\(--gc-done\); \}/, "finished share = deeper customer shade");
+  assert.match(css, /\.gantt-bar\.is-fallback \{ border-style: dashed; \}/);
+  assert.doesNotMatch(css, /\.gantt-bar\.is-(progress|done|risk|late) \{ --gb/, "no per-state fill rules");
+  assert.doesNotMatch(css, /\.gantt-bar[^{]*\{[^}]*--gb\b/, "bars no longer use --gb");
+  assert.match(css, /\.gantt \.gantt-chip \.gantt-dot \{ width: 12px; height: 10px; border-radius: 3px; background: var\(--paper\); box-shadow: inset 0 0 0 2\.5px var\(--gs\); \}/, "chip swatch = a small ring in the state colour (12 × 10: the six chips fit at 1280 px with three-digit counts)");
+  assert.match(css, /@container gantt-bar \(min-width: 700px\) and \(max-width: 1239px\) \{[\s\S]{0,400}?\.gantt-chips \{ gap: 3px; \}\s*\.gantt \.gantt-chip \{ gap: 3px; padding: 0 5px; \}/, "the compact toolbar tightens the chips");
+  assert.doesNotMatch(css, /\.gantt-chip\.active \.gantt-dot/, "the ring stays a ring when the chip is on (the chip itself shows on/off)");
+  // พักงาน = เส้นจุดนอกขอบ (เว้นช่อง) สีตัวอักษร ไม่ใช่สีสถานะ · กรอบแผนก่อนลองจัดเป็นเส้นทึบบาง · ปลายที่ถูกตัดจาง ไม่ใช่เส้นประ
+  assert.match(css, /\.gantt-bar\.is-hold \{ outline: 2px dotted var\(--ink\); outline-offset: 2px; \}/);
+  assert.match(css, /\.gantt-ghost \{[^}]*border: 1px solid /);
+  assert.doesNotMatch(css.match(/\.gantt-bar\.is-cut-start::before, \.gantt-bar\.is-cut-end::after \{[^}]*\}/)[0], /dashed|repeating/);
+  assert.match(css, /\.gantt-bar\.is-cut-start::before, \.gantt-bar\.is-cut-end::after \{[^}]*width: min\(12px, 50%\);/, "the cut fade never covers more than half a (6 px) bar");
+  assert.match(css, /\.gantt-edge \{[^}]*width: min\(12px, 50%\);[^}]*margin-left: max\(-12px, -50%\);/, "the sticky fade at the name column too, and it still takes no room");
+  const { html } = G.render(rawCtx("", fixtureData(3)), { dept: null });
+  for (const state of ["late", "risk", "progress", "todo", "done"]) assert.match(html, new RegExp(`class="filter gantt-chip is-${state}( active)?"[^>]*><i class="gantt-dot" aria-hidden="true"></i>`), state);
+});
+
+test("legend wording: fill = customer (where the name is depends on the view), edge = state with five rings, dashed edge = estimate, deeper start = done; each once", () => {
+  const range = G.rangeOf({ start: NOW - 3 * DAY, end: NOW + 30 * DAY }, NOW);
+  const textOf = (id) => G.LEGEND_ITEMS.find((item) => item.id === id).text;
+  assert.equal(textOf("customer"), "สีพื้น = ลูกค้า (ชื่ออยู่บนแท่งหรือข้างแท่ง)");
+  assert.equal(textOf("customer-side"), "สีพื้น = ลูกค้า (ชื่ออยู่ในคอลัมน์ซ้าย)");
+  assert.equal(textOf("state"), "สีขอบ = สถานะ (ชื่ออยู่บนชิปด้านบน)");
+  assert.equal(textOf("estimate"), "ขอบเส้นประ = ประมาณจากค่าตั้งต้น");
+  assert.equal(textOf("done"), "ต้นแท่งสีเข้ม = ทำไปแล้ว");
+  const html = G.legendHtml(G.legendMarks(overviewModel("st=late,risk,progress,todo,done"), { view: "overview", range, holidays: new Set(), now: NOW }));
+  assert.equal((html.match(/<span class="gantt-key-mini"><span class="gantt-bar is-(late|risk|progress|todo|done) is-cust-none"><\/span><\/span>/g) ?? []).length, 5, "five status rings on the neutral fill");
+  assert.match(html, /<span class="gantt-key is-customer" aria-hidden="true">(<span class="gantt-key-mini"><span class="gantt-bar is-todo is-cust-\d"><\/span><\/span>){3}<\/span>/, "three customer fills with one edge colour");
+  assert.match(html, /<span class="gantt-bar is-progress is-cust-\d"><span class="gantt-fill" style="width:45%"><\/span><\/span>/);
+  for (const text of ["สีพื้น = ลูกค้า", "สีขอบ = สถานะ", "ขอบเส้นประ", "ต้นแท่งสีเข้ม"]) assert.equal(html.split(text).length - 1, 1, `${text} once`);
+  assert.doesNotMatch(html, /ลูกค้า เอ|ลูกค้า บี/, "no list of customers");
+});
+
+test("narrow bars (< THIN_BAR_PX, from the drawn width): no edge inside, the status is an outer ring with a page-coloured gap, the whole bar shows the customer colour; never an inside label", () => {
+  const css = fs.readFileSync("styles.css", "utf8");
+  assert.equal(G.THIN_BAR_PX, 18);
+  assert.match(css, /\.gantt-bar\.is-thin \{ --gantt-ring: 0 0 0 1px var\(--paper\), 0 0 0 2\.5px var\(--gs\); border-width: 0; border-radius: 3px; \}/, "status = outer ring after a 1 px page-coloured gap (kept by hover and focus, which reuse --gantt-ring)");
+  assert.match(css, /\.gantt \.gantt-bar\.is-thin:is\(\.is-hold, :focus-visible\) \{ outline-offset: 4px; \}/, "the hold and focus outlines sit outside the status ring");
+  assert.match(css, /\.gantt \.gantt-bar\.is-thin:hover \{ --gantt-ring: 0 0 0 1px var\(--paper\), 0 0 0 4px var\(--gs\); \}/, "hover thickens the ring (the usual hover glow hides under it)");
+  assert.match(css, /\.gantt-bar\.is-thin\.is-cut-start \{ clip-path: inset\(-8px -8px -8px 0\); \}/, "no ring on the cut side");
+  assert.match(css, /\.gantt-bar\.is-thin\.is-cut-end \{ clip-path: inset\(-8px 0 -8px -8px\); \}/);
+  assert.match(css, /\.gantt-bar\.is-thin\.is-cut-start\.is-cut-end \{ clip-path: inset\(-8px 0\); \}/);
+  assert.match(css, /\.gantt-bar\.is-thin > \.gantt-fill \{ top: 0; bottom: 0; left: 0; max-width: 100%; \}/);
+  // ลำดับ: is-thin หลัง is-span (แถบทั้งใบที่แคบก็บาง) และก่อนปลายที่ถูกตัด (ด้านที่ตัดยังไม่มีขอบ)
+  assert.ok(css.indexOf(".gantt-bar.is-span {") < css.indexOf(".gantt-bar.is-thin {") && css.indexOf(".gantt-bar.is-thin {") < css.indexOf(".gantt-bar.is-cut-start {"));
+  const layout = { ...OV_LAYOUT(), zoom: "week", dayPx: 10 }; // ซูมสัปดาห์: งานหนึ่งวัน = 10 px
+  const html = G.rowsHtml(model("st=late,risk,progress,todo,done"), layout, LABELS, () => true);
+  const bars = [...html.matchAll(/<span class="gantt-bar-wrap" style="left:[\d.]+px;width:([\d.]+)px[^"]*"><button type="button" class="gantt-bar ([^"]*)"/g)];
+  assert.ok(bars.some(([, w]) => Number(w) < 18) && bars.some(([, w]) => Number(w) >= 18), "the fixture draws both kinds");
+  for (const [, w, cls] of bars) assert.equal(/\bis-thin\b/.test(cls), Number(w) < 18, `width ${w}: ${cls}`);
+  // ป้ายไม่อยู่ในแท่งแคบ: ที่ในแท่ง = กว้าง − 20 < 0
+  for (let width = G.MIN_BAR_PX; width < G.THIN_BAR_PX; width += 1) assert.notEqual(G.placeLabel(["ก"], { left: 100, width }, 600).place, "in", `${width} px`);
 });
