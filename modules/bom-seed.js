@@ -366,8 +366,8 @@
     // PT และ BG ในใบเดียว (ทำคู่ขนาน) · GR ของชิ้นแกนหางมีเป้า ส่วนชิ้นอื่นของตอปิโดยังไม่มี
     const parallel = open("DEMO-G03", "ลูกค้าสาธิต เกาหลี", "Korea", day(22), { PT: day(12), BG: day(12), PK: day(18) }, [[TP, 40], [HL, 6]], now - 2 * R.DAY);
     report(jobOf(parallel, "PT"), 0.5, 1);
-    open("DEMO-G04", "ลูกค้าสาธิต เยอรมนี", "Germany", day(24), { RB: day(5), GR: day(9), PK: day(12) }, [[HL, 8]], now - 2 * R.DAY);
-    const spare = open("DEMO-G05", "ลูกค้าสาธิต สิงคโปร์", "Singapore", day(35), {}, [[TP, 25]], now - R.DAY);
+    open("DEMO-G04", "บริษัท สาธิตยานยนต์ไทย จำกัด (มหาชน)", "Thailand", day(24), { RB: day(5), GR: day(9), PK: day(12) }, [[HL, 8]], now - 2 * R.DAY);
+    const spare = open("DEMO-G05", "Demo Precision Parts Co., Ltd.", "Singapore", day(35), {}, [[TP, 25]], now - R.DAY);
     // เฟส 2: งาน GR หนึ่งงานพักไว้ (อยู่นอกคิว ไม่ดันงานข้างหลัง) ให้เห็นในคิวของ GR
     const held = jobOf(spare, "GR", "SE-TP01-OR01-75-3-30");
     if (held) A.setJobStatus(d, { jobId: held.id, status: "hold", reason: "รอแม่พิมพ์ตัดที่ส่งซ่อม" }, at(now - R.DAY / 2));
