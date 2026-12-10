@@ -257,8 +257,9 @@
     if (avoid) {
       for (const { text, width } of list) {
         if (width > cap) continue;
-        if (avoid.from >= right && avoid.to + width <= total) return onRight(text, width, avoid.to);
-        if (avoid.to <= left && avoid.from - width >= 0) return onLeft(text, width, avoid.from - width);
+        // ◆ ที่ยื่นเลยปลายแท่ง (รวมกรณีคร่อมปลายแท่ง) = ข้ามไปวางหลัง ◆ · ฝั่งซ้ายกลับกัน
+        if (avoid.to > right && avoid.to + width <= total) return onRight(text, width, avoid.to);
+        if (avoid.from < left && avoid.from - width >= 0) return onLeft(text, width, avoid.from - width);
       }
     }
     return { text: "", place: "none", x: left, width: 0, from: left, to: right };

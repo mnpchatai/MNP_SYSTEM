@@ -2142,7 +2142,12 @@ test("bar labels: width estimate (Thai marks take no space), inside → right �
   assert.equal(G.placeLabel(texts, { left: 4, width: 20 }, 30).place, "none", "…then nothing (the name stays in the accessible name and title)");
   const week = G.placeLabel(["x".repeat(30), "ลูกค้า เอ"], { left: 100, width: 10 }, 2000, { zoom: "week" });
   assert.ok(G.textWidth("x".repeat(30)) > G.SIDE_MAX.week && week.text === "ลูกค้า เอ", "week zoom: a side label longer than the cap falls back");
-  const reserved = G.placeLabel(["ab"], { left: 0, width: G.textWidth("ab") + 14 }, 500, { reserve: 16 });
+  // ◆ คร่อมปลายแท่ง (ห่างไม่ถึง 9 px) ที่ขอบซ้ายของแผนผัง: ข้าม ◆ ไปวางทางขวา ไม่หายไป
+  const straddle = G.placeLabel(texts, { left: 44, width: 11 }, 1100, { zoom: "week", avoid: { from: 51, to: 69 } });
+  assert.deepEqual([straddle.place, straddle.x, straddle.from], ["right", 69, 44], "a ◆ straddling the bar end: the label goes right after the ◆");
+  const straddleLeft = G.placeLabel(texts, { left: 1050, width: 11 }, 1070, { zoom: "week", avoid: { from: 1041, to: 1059 } });
+  assert.deepEqual([straddleLeft.place, straddleLeft.x + straddleLeft.width, straddleLeft.to], ["left", 1041, 1061], "mirror: a ◆ straddling the bar start at the right edge → label ends before the ◆");
+  const reserved = G.placeLabel(["ab"],{ left: 0, width: G.textWidth("ab") + 14 }, 500, { reserve: 16 });
   assert.equal(reserved.place, "right", "the shortage mark keeps its room inside the bar");
   // ◆ กำหนดส่งเข้าคลัง (avoid): ป้ายติดแท่งก่อน · ข้อความสั้นลงในช่องระหว่างแท่งกับ ◆ · ข้าม ◆ เป็นทางสุดท้าย
   const ab = G.textWidth("ab");
