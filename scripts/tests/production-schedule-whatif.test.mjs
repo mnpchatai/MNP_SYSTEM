@@ -38,6 +38,25 @@ const base = (over = {}) => ({
 });
 const stage = (result, id) => result.stages.find((row) => row.id === id);
 
+test("whatIf days (20270221010000): set N working days on a waiting job, clear it again, refuse bad values and jobs outside the queue", () => {
+  const out = P.whatIf(base(), [{ kind: "days", dept: "GR", jobId: "GA", days: 3 }]);
+  assert.deepEqual(out.problems, []);
+  assert.deepEqual([stage(out.after, "GA").hours, stage(out.after, "GA").source, stage(out.after, "GA").manualDays], [24, "manual", 3]);
+  assert.ok(stage(out.after, "GB").plannedStart >= stage(out.after, "GA").plannedFinish);
+  assert.ok(stage(out.after, "GB").plannedStart > stage(out.before, "GB").plannedStart, "the next job waits for the longer one");
+  assert.ok(out.impact.length > 0);
+  // ล้าง (null) = กลับไปเวลาที่คำนวณ
+  const set = base({ plan: { plans: [{ jobId: "GA", dept: "GR", rank: null, startNotBefore: null, urgent: false, locked: false, manualDays: 3 }] } });
+  const cleared = P.whatIf(set, [{ kind: "days", dept: "GR", jobId: "GA", days: null }]);
+  assert.equal(stage(cleared.before, "GA").source, "manual");
+  assert.deepEqual([stage(cleared.after, "GA").source, stage(cleared.after, "GA").manualDays, stage(cleared.after, "GA").hours], ["standard", null, 8]);
+  // ค่าผิด / งานที่ไม่รอทำ
+  const bad = P.whatIf(base(), [{ kind: "days", dept: "GR", jobId: "GA", days: 0 }, { kind: "days", dept: "GR", jobId: "GA", days: 121 }, { kind: "days", dept: "GR", jobId: "GA", days: "3" },
+    { kind: "days", dept: "PT", jobId: "GA", days: 2 }, { kind: "days", dept: "GR", jobId: "ZZ", days: 2 }]);
+  assert.deepEqual(bad.problems, [{ index: 0, code: "invalid" }, { index: 1, code: "invalid" }, { index: 2, code: "invalid" }, { index: 3, code: "not-waiting" }, { index: 4, code: "not-waiting" }]);
+  assert.equal(stage(bad.after, "GA").source, "standard");
+});
+
 test("whatIf with no trial edits = today's plan (the queues put into the input change nothing)", () => {
   const input = base();
   const out = P.whatIf(input, []);

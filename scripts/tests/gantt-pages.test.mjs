@@ -512,7 +512,7 @@ function fakeDom() {
   const make = (tag = "div") => {
     const el = {
       tag, children: [], parentElement: null, attrs: new Map(), listeners: {}, style: {}, hidden: false, innerHTML: "", className: "",
-      classList: { set: new Set(), toggle(name, on) { if (on) this.set.add(name); else this.set.delete(name); }, contains(name) { return this.set.has(name); } },
+      classList: { set: new Set(), toggle(name, on) { if (on) this.set.add(name); else this.set.delete(name); }, contains(name) { return this.set.has(name); }, add(name) { this.set.add(name); }, remove(name) { this.set.delete(name); } },
       setAttribute(name, value) { this.attrs.set(name, String(value)); }, getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; },
       hasAttribute(name) { return this.attrs.has(name); }, removeAttribute(name) { this.attrs.delete(name); },
       appendChild(child) { child.parentElement = this; this.children.push(child); return child; },
@@ -533,6 +533,10 @@ function fakeDom() {
   const matches = (node, selector) => selector.split(",").map((part) => part.trim()).some((part) => {
     const popup = /^\[data-popup\](:not\(\[hidden\]\))?$/.exec(part);
     if (popup) return node.hasAttribute("data-popup") && (!popup[1] || !node.hidden);
+    // .คลาส (จาก classList) · ชื่อแท็ก
+    const cls = /^\.([\w-]+)$/.exec(part);
+    if (cls) return node.classList.set.has(cls[1]);
+    if (/^[a-z]+$/.test(part)) return node.tag === part;
     const attr = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(part);
     return attr ? node.hasAttribute(attr[1]) && (attr[2] === undefined || node.getAttribute(attr[1]) === attr[2]) : false;
   });
@@ -604,6 +608,8 @@ test("bind: tapping a bar creates a data-popup inside that bar's wrapper, sets a
     second.appendChild(closer);
     click(closer);
     assert.equal(second.hidden, true);
+    // แตะที่ว่างในแผนผัง = เลิกเลือกแท่ง (แท่งที่เลือกไม่ค้างในหน่วยความจำไปเทสต์อื่น)
+    click(rowsNode);
   } finally {
     delete globalThis.document;
     delete globalThis.closePopup;
@@ -913,10 +919,11 @@ test("gantt-data: missing RPC and BOM_FORBIDDEN fall back quietly, other errors 
   assert.deepEqual(data.plan().data, {
     versions: { RB: 0, GR: 6, PT: 0, BG: 0, PK: 0 },
     queues: null,
-    plans: [{ jobId: "J1", dept: "GR", rank: 2, startNotBefore: "2026-12-03", urgent: true, locked: false, machineGroupId: null }],
+    plans: [{ jobId: "J1", dept: "GR", rank: 2, startNotBefore: "2026-12-03", urgent: true, locked: false, machineGroupId: null, manualDays: null }],
     changes: [{ at: Date.parse("2026-11-30T02:00:00Z"), by: "ก", dept: "GR", jobId: "J1", orderId: "PI", field: "order", from: null, to: "2", reason: "r", subject: null }],
     rights: { pp: false, depts: ["GR"], machineDepts: [], baseline: false },
     baselines: null,
+    manualDays: false, // ฐานข้อมูลก่อน 20270221010000 ไม่ส่งธง = ไม่มีการกำหนดจำนวนวันเอง
   });
   assert.deepEqual(data.rates().data, { rates: [{ compound: "C1", minutesPerKg: 2.5 }], missing: [{ compound: "C2", reason: "no-standard" }] });
   calls.length = 0;
@@ -2672,4 +2679,293 @@ test("narrow bars (< THIN_BAR_PX, from the drawn width): no edge inside, the sta
   for (const [, w, cls] of bars) assert.equal(/\bis-thin\b/.test(cls), Number(w) < 18, `width ${w}: ${cls}`);
   // ป้ายไม่อยู่ในแท่งแคบ: ที่ในแท่ง = กว้าง − 20 < 0
   for (let width = G.MIN_BAR_PX; width < G.THIN_BAR_PX; width += 1) assert.notEqual(G.placeLabel(["ก"], { left: 100, width }, 600).place, "in", `${width} px`);
+});
+
+// ---------- กำหนดจำนวนวันเอง (20270221010000): ลากปลายแท่ง · ช่องจำนวนวัน · วงเล็บท้ายแท่ง · ประวัติ · ตัวโหลด ----------
+// J2 กำหนดเอง 3 วัน · J3 ฝ่ายวางแผนล็อก · J4 J5 ตามคำนวณ (ไม่มีเป้า = ค่าตั้งต้น 2 วัน) · J1 เริ่มแล้ว
+const daysPlans = () => [planRow("J2", { rank: 1, manualDays: 3 }), planRow("J3", { rank: 2, locked: true }), planRow("J4", { rank: 3 }), planRow("J5", { rank: 4 })];
+const withDaysFlag = (data) => ({ ...data, manualDays: true });
+const handleIds = (html) => [...html.matchAll(/data-gantt-days data-id="([^"]+)"/g)].map((match) => match[1]);
+
+test("manual days: working-day snapping, the end time of N days, the bar's current days and who may change them", () => {
+  const start = at("2026-11-30T08:00:00"); // จันทร์
+  const none = new Set();
+  assert.equal(G.snapDays(start, at("2026-11-30T17:00:00"), none), 1);
+  assert.equal(G.snapDays(start, at("2026-12-01T11:00:00"), none), 1, "11 working hours = 1.4 days → 1");
+  assert.equal(G.snapDays(start, at("2026-12-01T13:00:00"), none), 2, "12 working hours (lunch not counted) = 1.5 days → 2");
+  assert.equal(G.snapDays(start, at("2026-12-05T17:00:00"), none), 6, "Monday to Saturday = 6 working days");
+  assert.equal(G.snapDays(start, at("2026-12-06T15:00:00"), none), 6, "Sunday adds nothing");
+  assert.equal(G.snapDays(start, at("2026-12-02T17:00:00"), new Set(["2026-12-01"])), 2, "a company holiday adds nothing");
+  assert.equal(G.snapDays(start, start - DAY, none), 1, "at least one day");
+  assert.equal(G.snapDays(start, start + 400 * DAY, none), 120, "at most 120 days");
+  assert.equal(G.daysFinish(start, 2, none), at("2026-12-01T17:00:00"));
+  assert.equal(G.daysFinish(start, 7, none), at("2026-12-07T17:00:00"), "Sunday skipped");
+  assert.equal(G.daysFinish(start, 2, new Set(["2026-12-01"])), at("2026-12-02T17:00:00"), "the holiday skipped");
+  assert.equal(G.currentDays({ manualDays: 4, plannedStart: start, plannedFinish: start + 3600000 }, none), 4, "an override is the bar's days");
+  assert.equal(G.currentDays({ manualDays: null, plannedStart: start, plannedFinish: at("2026-12-02T17:00:00") }, none), 3, "otherwise the working days of the planned span");
+  const stage = { dept: "GR", movable: true, locked: false, synthetic: false };
+  const edit = { pp: false, days: true, depts: ["GR"] };
+  assert.equal(G.daysEditable(edit, stage), true);
+  assert.equal(G.daysEditable({ ...edit, days: false }, stage), false, "an old database (no flag) = no handle, no field");
+  assert.equal(G.daysEditable(edit, { ...stage, locked: true }), false, "a head never changes a PP-locked job");
+  assert.equal(G.daysEditable({ ...edit, pp: true }, { ...stage, locked: true }), true, "the planner does");
+  assert.equal(G.daysEditable(edit, { ...stage, movable: false }), false, "started / held / done");
+  assert.equal(G.daysEditable(edit, { ...stage, dept: "PT" }), false, "another department");
+  assert.equal(G.daysEditable(edit, { ...stage, synthetic: true }), false);
+  assert.equal(G.daysEditable(null, stage), false);
+});
+
+test("manual days html: the end handle shows only in the department view, for editors, on jobs not started, with the database flag; trial mode offers it on every waiting job", () => {
+  const data = queueData();
+  const plans = daysPlans();
+  const query = "st=late,risk,progress,todo,done";
+  const ctx = (user, extra = "") => ({ ...ctxOf(`${query}${extra}`, data), user, helpers });
+  const pp = withPlan(withDaysFlag(planData(plans)), () => G.render(ctx(USERS.pp), { dept: "GR" }).html);
+  assert.deepEqual(handleIds(pp), ["J2", "J3", "J4", "J5"], "the planner: every waiting job, the locked one too; never the started J1");
+  const head = withPlan(withDaysFlag(planData(plans, { pp: false, depts: ["GR"] })), () => G.render(ctx(USERS.grHead), { dept: "GR" }).html);
+  assert.deepEqual(handleIds(head), ["J2", "J4", "J5"], "the GR head: not the PP-locked job");
+  const staff = withPlan(withDaysFlag(planData(plans, { pp: false, depts: [] })), () => G.render(ctx(USERS.grStaff), { dept: "GR" }).html);
+  assert.deepEqual(handleIds(staff), [], "read-only staff");
+  const old = withPlan(planData(plans), () => G.render(ctx(USERS.pp), { dept: "GR" }).html);
+  assert.deepEqual(handleIds(old), [], "an old database without the flag: no handle");
+  assert.match(old, /data-gantt-move="up"/, "the rest of the editing is unchanged");
+  for (const view of ["&gv=order", "&gv=overview"]) {
+    const other = withPlan(withDaysFlag(planData(plans)), () => G.render({ ...rawCtx(`${query}${view}`, data), user: USERS.pp, helpers }, { dept: "GR" }).html);
+    assert.deepEqual(handleIds(other), [], `${view}: read-only`);
+  }
+  // ที่จับอยู่ในกรอบเดียวกับแท่ง หลังปุ่มของแท่ง (กฎ closePopup หาปุ่มเจ้าของได้) · ไม่มี aria-expanded ตัวที่สอง · ไม่รับโฟกัส
+  assert.match(pp, /data-gantt-bar="stage" data-id="J4"[^>]*>[\s\S]*?<\/button>(?:(?!<span class="gantt-bar-wrap")[\s\S])*?<span class="gantt-days-handle" data-gantt-days data-id="J4" title="[^"]+" aria-hidden="true"><span class="gantt-days-badge"><\/span><\/span><\/span>/);
+  for (const match of pp.matchAll(/<span class="gantt-days-handle"[^>]*>/g)) assert.doesNotMatch(match[0], /aria-expanded|tabindex/);
+  // วงเล็บท้ายแท่ง: งานที่กำหนดเองเท่านั้น · ไม่ใช่ประมาณการ (ไม่มีขอบประ) · ชื่อที่อ่านออกเสียงบอกจำนวนวัน · สัญลักษณ์มีบรรทัดของมัน
+  const barClass = (html, id) => new RegExp(`class="gantt-bar ([^"]*)" data-gantt-bar="stage" data-id="${id}"`).exec(html)?.[1] ?? "";
+  assert.equal((pp.match(/class="gantt-manual" aria-hidden="true"/g) ?? []).length, 1, "J2 only (the legend key draws its own)");
+  assert.doesNotMatch(barClass(pp, "J2"), /is-fallback/, "a manual duration is not an estimate");
+  assert.match(barClass(pp, "J4"), /is-fallback/);
+  assert.match(pp, /aria-label="[^"]*กำหนดจำนวนวันเอง 3 วันทำงาน"/);
+  assert.match(pp, /data-key="manual"/);
+  assert.match(old, /class="gantt-manual" aria-hidden="true"/, "readers on any database see the override the plan carries");
+  assert.match(staff, /class="gantt-manual" aria-hidden="true"/);
+  // ลองจัดแผน: ทุกงานที่รอทำลากได้ (ไม่มีธงก็ได้ · ไม่บันทึก) · รายการที่ลองเป็นคำ · งานที่ลองได้วงเล็บ
+  const trial = trialRender(USERS.grStaff, [{ kind: "days", dept: "GR", jobId: "J4", days: 5 }]);
+  assert.deepEqual(handleIds(trial), ["J2", "J3", "J4", "J5"]);
+  assert.match(trial, /ให้ SE-4 \(PI-Q4\) ใช้ 5 วันทำงาน/);
+  assert.match(trial, /data-gantt-bar="stage" data-id="J4"[^>]*>[\s\S]*?<\/button><span class="gantt-manual"/);
+  assert.equal(G.trialText({ kind: "days", dept: "GR", jobId: "J4", days: null }, G.buildModel({ result: scheduleFor(data, null), items: [], labels: LABELS, filters: filters() }), LABELS), "ล้างจำนวนวันที่กำหนดเองของ SE-4 (PI-Q4)");
+  // ที่จับ: touch-action: none เฉพาะที่จับ · กว้างอย่างน้อย 24 px · เห็นเมื่อชี้ / โฟกัส / แท่งที่เลือก
+  const css = fs.readFileSync("styles.css", "utf8");
+  const handleRule = /\.gantt-days-handle \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(handleRule, /touch-action: none/);
+  assert.match(handleRule, /width: (2[4-9]|[3-9]\d)px/);
+  assert.match(css, /\.gantt-bar-wrap:hover > \.gantt-days-handle, \.gantt-bar-wrap:focus-within > \.gantt-days-handle, \.gantt-bar\[aria-expanded="true"\] ~ \.gantt-days-handle, \.gantt-bar-wrap\.is-picked > \.gantt-days-handle/);
+  assert.doesNotMatch(/\.gantt-bar \{([^}]*)\}/.exec(css)?.[1] ?? "", /touch-action/, "the bar itself still scrolls the chart");
+  // ที่จับคลุมปลายแท่งไม่เกิน 4 px (แท่งสั้นยังคลิกตัวแท่งได้) · กว้าง ≥ 24 px · จอสัมผัส ≥ 32 px
+  const overlap = (rule) => {
+    const width = Number(/width: (\d+)px/.exec(rule)?.[1]);
+    const right = Number(/right: (-?\d+)px/.exec(rule)?.[1]);
+    return { width, overlap: width + right };
+  };
+  const fine = overlap(handleRule);
+  assert.ok(fine.width >= 24 && fine.overlap <= 4 && fine.overlap > 0, JSON.stringify(fine));
+  const coarse = overlap(/@media \(pointer: coarse\) \{ \.gantt-days-handle \{([^}]*)\}/.exec(css)?.[1] ?? "");
+  assert.ok(coarse.width >= 32 && coarse.overlap <= 4 && coarse.overlap > 0, JSON.stringify(coarse));
+});
+
+test("manual days release: a job without an override is proposed even at its rounded length (compared with the drawn end); an override compares the days", () => {
+  const start = at("2026-11-30T08:00:00"); // จันทร์
+  const none = new Set();
+  const partial = { manualDays: null, plannedStart: start, plannedFinish: at("2026-12-01T11:00:00") }; // 11 ชม. ทำงาน = 1.4 วัน
+  assert.equal(G.currentDays(partial, none), 1);
+  assert.equal(G.resizeChanged(partial, 1, none, 36), true, "dragged to the rounded 1 day: the bar does change (1.4 → 1 day), so it is proposed");
+  const whole = { manualDays: null, plannedStart: start, plannedFinish: at("2026-12-01T17:00:00") };
+  assert.equal(G.resizeChanged(whole, 2, none, 36), false, "the same end as drawn");
+  assert.equal(G.resizeChanged(whole, 3, none, 36), true);
+  assert.equal(G.resizeChanged({ ...whole, plannedFinish: at("2026-12-01T16:00:00") }, 2, none, 36), false, "an hour apart = 1.5 px at the day zoom: not a change");
+  assert.equal(G.resizeChanged({ ...whole, plannedFinish: at("2026-12-01T16:00:00") }, 2, none, 120), true, "the same hour is 5 px when zoomed in");
+  const manual = { ...whole, manualDays: 2 };
+  assert.equal(G.resizeChanged(manual, 2, none, 36), false, "an override: same days = no change");
+  assert.equal(G.resizeChanged(manual, 3, none, 36), true);
+  assert.equal(G.resizeChanged(whole, null, none, 36), false, "never moved far enough to snap");
+  assert.equal(G.resizeChanged(whole, 0, none, 36), false);
+  assert.equal(G.TAP_SLOP_PX, 4);
+});
+
+test("manual days bind: a handle tap opens the bar's popup like a bar tap; a tapped bar stays picked across repaints until empty space, another bar or a view change; popup-close of the confirm snaps the bar back; Esc on document ends a drag", () => {
+  const { make } = fakeDom();
+  const data = queueData();
+  const plans = daysPlans();
+  const query = "st=late,risk,progress,todo,done";
+  const ctx = (extra = "") => ({ ...ctxOf(`${query}${extra}`, data), user: USERS.pp, helpers });
+  const render = (extra = "") => withPlan(withDaysFlag(planData(plans)), () => G.render(ctx(extra), { dept: "GR" }));
+  const pickedIds = (html) => [...html.matchAll(/<span class="gantt-bar-wrap is-picked"[^>]*><button [^>]*data-gantt-bar="stage" data-id="([^"]+)"/g)].map((match) => match[1]);
+  // DOM จำลอง: section > scroller > rows > track > wrap (.gantt-bar-wrap) > ปุ่มแท่ง + ที่จับ · host ของหน้าต่างยืนยัน
+  const section = make("section");
+  section.setAttribute("data-gantt-ui", "");
+  const scroller = make();
+  scroller.setAttribute("data-gantt-scroll", "");
+  const rowsNode = make();
+  rowsNode.setAttribute("data-gantt-rows", "");
+  scroller.appendChild(rowsNode);
+  section.appendChild(scroller);
+  const host = make();
+  host.setAttribute("data-gantt-confirm-host", "");
+  section.appendChild(host);
+  const bars = Object.fromEntries(["J4", "J5"].map((id) => {
+    const track = make();
+    const wrap = make("span");
+    wrap.classList.add("gantt-bar-wrap");
+    const bar = make("button");
+    bar.classList.add("gantt-bar");
+    bar.setAttribute("data-gantt-bar", "stage");
+    bar.setAttribute("data-id", id);
+    bar.setAttribute("aria-expanded", "false");
+    const handle = make("span");
+    handle.setAttribute("data-gantt-days", "");
+    handle.setAttribute("data-id", id);
+    wrap.appendChild(bar);
+    wrap.appendChild(handle);
+    track.appendChild(wrap);
+    rowsNode.appendChild(track);
+    return [id, { track, wrap, bar, handle }];
+  }));
+  const docKeys = new Set();
+  globalThis.document = {
+    createElement: () => make("div"), querySelector: () => null,
+    addEventListener: (type, fn) => { if (type === "keydown") docKeys.add(fn); }, removeEventListener: (type, fn) => { if (type === "keydown") docKeys.delete(fn); },
+  };
+  globalThis.closePopup = (popup) => {
+    popup.hidden = true;
+    popup.parentElement.querySelector("[aria-expanded]")?.setAttribute("aria-expanded", "false");
+    for (const fn of popup.listeners["popup-close"] ?? []) fn();
+  };
+  const fire = (type, event) => (section.listeners[type] ?? []).forEach((handler) => handler(event));
+  const pointer = (target, clientX, over = {}) => ({ target, pointerType: "mouse", button: 0, pointerId: 1, clientX, clientY: 40, prevented: false, preventDefault() { this.prevented = true; }, ...over });
+  const popupOf = (wrap) => wrap.children.find((child) => child.hasAttribute("data-popup")) ?? null;
+  try {
+    withPlan(withDaysFlag(planData(plans)), () => render().bind(section));
+    // 1(b) แตะที่จับโดยไม่ลาก (ขยับ 2 px): เปิดรายละเอียดของแท่งเหมือนแตะแท่ง · เลือกแท่งนี้
+    const down = pointer(bars.J4.handle, 300);
+    fire("pointerdown", down);
+    assert.equal(down.prevented, true);
+    fire("pointermove", pointer(bars.J4.handle, 302));
+    assert.equal(bars.J4.wrap.classList.contains("is-resizing"), false, "under the tap slop: no drag yet");
+    fire("pointerup", pointer(bars.J4.handle, 302));
+    assert.equal(popupOf(bars.J4.wrap)?.hidden, false, "the bar's popup opened");
+    assert.equal(bars.J4.bar.getAttribute("aria-expanded"), "true");
+    assert.equal(bars.J4.wrap.classList.contains("is-picked"), true);
+    assert.equal(host.children.length, 0, "no confirm dialog");
+    // แตะที่จับอีกครั้ง = ปิด (สลับเหมือนแตะแท่ง) แต่ยังเลือกไว้
+    fire("pointerdown", pointer(bars.J4.handle, 300));
+    fire("pointerup", pointer(bars.J4.handle, 300));
+    assert.equal(popupOf(bars.J4.wrap).hidden, true);
+    assert.equal(bars.J4.wrap.classList.contains("is-picked"), true, "closing the popup keeps the bar picked (the handle stays visible on touch)");
+    // 2: แท่งที่เลือกอยู่ข้ามการวาดใหม่ (วาดแถวใหม่ และวาดทั้งหน้าใหม่)
+    // 5: Esc ระหว่างลากผูกกับ document (ถอดเมื่อจบ) → แท่งกลับที่เดิม (วาดแถวใหม่)
+    fire("pointerdown", pointer(bars.J4.handle, 300));
+    assert.equal(docKeys.size, 1, "Escape listens on the document while dragging");
+    fire("pointermove", pointer(bars.J4.handle, 400));
+    assert.equal(bars.J4.wrap.classList.contains("is-resizing"), true);
+    rowsNode.innerHTML = "stretched";
+    [...docKeys].forEach((fn) => fn({ key: "Escape", preventDefault() {} }));
+    assert.equal(docKeys.size, 0, "removed when the drag ends");
+    assert.notEqual(rowsNode.innerHTML, "stretched", "the rows were repainted (bar back)");
+    assert.deepEqual(pickedIds(rowsNode.innerHTML), ["J4"], "the repaint keeps the pick");
+    assert.match(rowsNode.innerHTML, /<span class="gantt-bar-wrap is-picked"[^>]*><button [^>]*data-id="J4"[\s\S]*?<span class="gantt-days-handle" data-gantt-days data-id="J4"/, "the picked bar carries its handle");
+    fire("pointerup", pointer(bars.J4.handle, 400));
+    assert.equal(host.children.length, 0, "the drag was cancelled: nothing proposed");
+    assert.deepEqual(pickedIds(render().html), ["J4"], "a full repaint of the page keeps it too");
+    // 3 + 4: ลาก J5 (ไม่มีค่าที่กำหนด) ไกล → หน้าต่างยืนยัน · กฎกลางปิดหน้าต่าง (popup-close) = ยกเลิก แท่งกลับที่เดิมครั้งเดียว
+    fire("pointerdown", pointer(bars.J5.handle, 300));
+    fire("pointermove", pointer(bars.J5.handle, 900));
+    fire("pointerup", pointer(bars.J5.handle, 900));
+    const confirm = host.children.find((child) => child.hasAttribute("data-popup"));
+    assert.ok(confirm, "the confirm dialog opened");
+    assert.equal(docKeys.size, 0);
+    rowsNode.innerHTML = "stretched";
+    globalThis.closePopup(confirm);
+    assert.notEqual(rowsNode.innerHTML, "stretched", "popup-close snaps the bar back");
+    rowsNode.innerHTML = "stretched";
+    for (const fn of confirm.listeners["popup-close"]) fn();
+    assert.equal(rowsNode.innerHTML, "stretched", "a second close does not repaint again");
+    assert.equal(bars.J4.wrap.classList.contains("is-picked"), true, "a drag does not move the pick");
+    // แตะแท่งอื่น = เลือกแท่งนั้น · แตะที่ว่างในแผนผัง = เลิกเลือก
+    fire("click", { target: bars.J5.bar });
+    assert.deepEqual([bars.J4.wrap.classList.contains("is-picked"), bars.J5.wrap.classList.contains("is-picked")], [false, true]);
+    fire("click", { target: bars.J5.handle });
+    assert.equal(bars.J5.wrap.classList.contains("is-picked"), true, "the click that follows a handle press is not empty space");
+    fire("click", { target: bars.J4.track });
+    assert.deepEqual([bars.J4.wrap.classList.contains("is-picked"), bars.J5.wrap.classList.contains("is-picked")], [false, false]);
+    assert.deepEqual(pickedIds(render().html), []);
+    // เปลี่ยนมุมมอง = เลิกเลือก
+    fire("click", { target: bars.J4.bar });
+    assert.deepEqual(pickedIds(render().html), ["J4"]);
+    assert.deepEqual(pickedIds(render("&gv=order").html), []);
+    assert.deepEqual(pickedIds(render().html), [], "back on the department view the pick is gone");
+  } finally {
+    delete globalThis.document;
+    delete globalThis.closePopup;
+  }
+});
+
+test("manual days panel and proposal: a days field with ล้าง for editors, the same rights and confirm flow as the drag; titles, history and popup words", () => {
+  const data = queueData();
+  const plans = daysPlans();
+  const result = scheduleFor(data, { plans, queues: serverQueues(plans) });
+  const input = { ...G.engineInput({ data, rules, now: NOW, holidays: new Set(), plan: { plans, queues: serverQueues(plans) } }) };
+  const stage = (id) => result.stages.find((item) => item.id === id);
+  const edit = (pp, days = true) => ({ pp, days, holidays: new Set(), depts: ["GR"], plans, queue: (dept) => G.queueOf(result, dept, plans) });
+  const j2 = G.editPanelHtml(stage("J2"), edit(false), NOW);
+  assert.match(j2, /จำนวนวันทำงาน \(1–120\)<\/span><input class="input" type="number" inputmode="numeric" min="1" max="120" step="1" value="3" placeholder="3" data-gantt-days-input \/>/);
+  assert.match(j2, /data-gantt-act="days" data-id="J2">ตั้งจำนวนวัน<\/button><button [^>]*data-gantt-act="days-clear" data-id="J2"[^>]*>ล้าง<\/button>/);
+  const j4 = G.editPanelHtml(stage("J4"), edit(false), NOW);
+  assert.match(j4, /value="" placeholder="2" data-gantt-days-input/, "no override: empty, the bar's days as the hint");
+  assert.doesNotMatch(j4, /days-clear/, "nothing to clear");
+  assert.doesNotMatch(G.editPanelHtml(stage("J4"), edit(false, false), NOW), /data-gantt-days-input/, "old database: no field");
+  const locked = G.editPanelHtml(stage("J3"), edit(false), NOW);
+  assert.match(locked, /ผู้จัดการแผนกย้าย เปลี่ยนวันเริ่ม หรือจำนวนวันไม่ได้/);
+  assert.doesNotMatch(locked, /data-gantt-days-input/);
+  assert.match(G.editPanelHtml(stage("J3"), edit(true), NOW), /data-gantt-days-input/, "the planner on a locked job");
+  assert.equal(G.editPanelHtml(stage("J1"), edit(true), NOW), "", "started");
+  assert.doesNotMatch(j2, /\sid="/);
+  // แผนที่เสนอ: patch days · ลำดับคิวไม่เปลี่ยน · แผนใหม่ใช้จำนวนวันนั้น · ผลกระทบจากแผนใหม่
+  const set = G.buildProposal({ input, result, plans, dept: "GR", jobId: "J4", kind: "days", value: 5 });
+  assert.deepEqual(set.patch, { days: 5 });
+  assert.deepEqual(set.order, G.queueOf(result, "GR", plans).order);
+  const after = set.after.stages.find((row) => row.id === "J4");
+  assert.deepEqual([after.source, after.manualDays, after.hours], ["manual", 5, 40]);
+  assert.ok(set.impact.some((row) => row.orderId === "PI-Q5"), "the job behind finishes later");
+  assert.deepEqual(G.buildProposal({ input, result, plans, dept: "GR", jobId: "J2", kind: "days", value: null }).patch, { days: null }, "clear");
+  assert.equal(G.buildProposal({ input, result, plans, dept: "GR", jobId: "J2", kind: "days", value: 3 }), null, "same value");
+  assert.equal(G.buildProposal({ input, result, plans, dept: "GR", jobId: "J4", kind: "days", value: null }), null, "nothing to clear");
+  for (const bad of [0, 121, 2.5]) assert.equal(G.buildProposal({ input, result, plans, dept: "GR", jobId: "J4", kind: "days", value: bad }), null, String(bad));
+  assert.equal(G.buildProposal({ input, result, plans, dept: "GR", jobId: "J1", kind: "days", value: 2 }), null, "a started job");
+  const model = G.buildModel({ result, items: [], labels: LABELS, filters: filters("st=late,risk,progress,todo,done") });
+  assert.equal(G.proposalText(set, model, LABELS).title, "กำหนดให้ SE-4 (PI-Q4) ใช้ 5 วันทำงาน");
+  assert.equal(G.proposalText(G.buildProposal({ input, result, plans, dept: "GR", jobId: "J2", kind: "days", value: null }), model, LABELS).title, "ล้างจำนวนวันที่กำหนดเองของ SE-2 (PI-Q2) (กลับไปตามคำนวณ)");
+  // ประวัติ: "จำนวนวันทำงาน" · N วัน / ตามคำนวณ · ตัวโหลดเก็บแถว days
+  assert.equal(G.changeText({ field: "days", from: null, to: "5" }), "จำนวนวันทำงาน ตามคำนวณ → 5 วัน");
+  assert.equal(G.changeText({ field: "days", from: "5", to: null }), "จำนวนวันทำงาน 5 วัน → ตามคำนวณ");
+  const history = D.normalizePlan({ changes: [{ at: "2026-11-30T02:00:00Z", by: "ก", dept: "GR", jobId: "J4", orderId: "PI-Q4", field: "days", from: null, to: "5", reason: "เครื่องรอซ่อม" }] }).changes;
+  assert.equal(history.length, 1);
+  assert.match(G.historyHtml(G.historyModel(history), LABELS, { dept: "", q: "", shown: 50 }, () => "#"), /จำนวนวันทำงาน ตามคำนวณ → 5 วัน/);
+  // รายละเอียด: จำนวนวันที่กำหนด + เวลาที่คำนวณ (ประมาณการ / เวลามาตรฐาน)
+  const row = model.groups.flatMap((group) => group.rows).find((item) => item.id === "J2");
+  assert.match(G.popupModel(row, model, LABELS, rules.UOMS, P.FALLBACK_DAYS).lines.find(([label]) => label === "เวลาแผน")[1], /^กำหนดจำนวนวันเอง 3 วันทำงาน · ตามคำนวณ: ยังไม่มีเวลามาตรฐาน — ใช้ 2 วันทำการตามค่าตั้งต้น/);
+  assert.equal(G.sourceText({ source: "manual", manualDays: 2, computedSource: "standard", computedHours: 4, computedReason: "", dept: "GR" }, P.FALLBACK_DAYS), "กำหนดจำนวนวันเอง 2 วันทำงาน · ตามเวลามาตรฐาน 4 ชม.");
+  assert.equal(G.sourceText({ source: "manual", manualDays: 2, computedSource: "standard", computedHours: 20, computedReason: "", dept: "GR" }, P.FALLBACK_DAYS), "กำหนดจำนวนวันเอง 2 วันทำงาน · ตามเวลามาตรฐาน 2.5 วันทำงาน");
+  // ส่งออก CSV: ที่มาของเวลา = กำหนดจำนวนวันเอง
+  const csv = G.reportCsv("plan", { result, input, model, labels: LABELS, uoms: rules.UOMS, dept: "GR", now: NOW });
+  assert.ok(csv.rows.some((line) => line[3] && line.at(-1) === "กำหนดจำนวนวันเอง"));
+});
+
+test("gantt-data manual days: manualDays per plan (whole numbers 1–120), the database flag, history rows of field days, and save sends { days: null }", async () => {
+  const plan = D.normalizePlan({ manualDays: true, plans: [{ jobId: "J1", manualDays: 3 }, { jobId: "J2", manualDays: 0 }, { jobId: "J3", manualDays: "4" }, { jobId: "J4", manualDays: 2.5 }, { jobId: "J5", manualDays: 121 }, { jobId: "J6", manualDays: 120 }] });
+  assert.equal(plan.manualDays, true);
+  assert.deepEqual(plan.plans.map((row) => row.manualDays), [3, null, null, null, null, 120]);
+  assert.equal(D.normalizePlan({ manualDays: "true" }).manualDays, false, "only a real true");
+  assert.equal(D.normalizePlan({}).manualDays, false);
+  const calls = [];
+  const data = D.createGanttData({ rpc: async (name, args) => { calls.push([name, args]); return name === "app_gantt_save" ? { data: { version: 3 }, error: null } : { data: {}, error: null }; } });
+  assert.deepEqual(await data.save({ dept: "GR", expectedVersion: 2, order: ["J2"], jobId: "J2", patch: { days: null }, reason: "กลับไปตามคำนวณ" }), { ok: true, version: 3 });
+  assert.deepEqual(calls[0][1].p_patch, { days: null }, "a clear is a real patch, not an empty one");
+  assert.match(D.errorText("GANTT_LOCKED"), /จำนวนวัน/);
 });

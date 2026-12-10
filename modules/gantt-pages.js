@@ -53,7 +53,13 @@
 //   แถบละแผนก (ตามลำดับ STAGE_DEPTS) · ในแถบ = แท่งละใบ (รวมงานของใบในแผนกนั้นด้วย aggregateStages) ซ้อนเป็นช่องให้น้อยที่สุดโดยไม่ทับกัน (packLanes)
 //   ป้ายบนแท่ง = ลูกค้า · เลขใบ · % · ไม่พอ = วางข้างแท่ง (placeLabel) แล้วสั้นลงตามลำดับ · ความกว้างประมาณจากตัวอักษร (textWidth) ไม่วัด DOM · อ่านอย่างเดียว
 //   รายละเอียดของแท่งมีลิงก์ไปใบนี้ใน "ตามใบสั่งผลิต" และคิวของแผนกใน "ตามแผนก"
-// โหลดหลัง modules/production-schedule.js (ใช้ตอนวาด)
+// กำหนดจำนวนวันเอง (กติกาเจ้าของ 2026-12-10 · 20270221010000_gantt_manual_days.sql): ลากปลายแท่งของงานที่ยังไม่เริ่ม (มุมมองตามแผนกเท่านั้น) = จำนวนวันทำงาน N ของงานนั้น
+//   แทนเวลามาตรฐาน / ประมาณการ (ไม่ใช่ประมาณการ ขอบไม่เป็นเส้นประ) จนกว่าจะล้าง · ปัดเป็นวันทำงานเต็มนับจากวันเริ่มตามแผน (working-time.js: วันอาทิตย์ / วันหยุดไม่นับ) 1–120 วัน
+//   ปล่อย = หน้าต่างยืนยันเดิม (ผลต่อใบสั่งผลิต · เหตุผล) → app_gantt_save patch { days: N | null } · ยกเลิก / Esc = แท่งกลับที่เดิม · ลองจัดแผน = เพิ่มรายการที่ลอง ไม่บันทึก
+//   สิทธิ์เดียวกับการแก้คิว (rights.depts) · ผู้จัดการแผนกแก้งานที่ฝ่ายวางแผนล็อกไม่ได้ · ฐานข้อมูลเก่า (app_gantt_plan ไม่ส่ง manualDays: true) = ไม่มีที่จับ ไม่มีช่องจำนวนวัน
+//   ที่จับ (data-gantt-days) เห็นเมื่อชี้ / โฟกัสในแท่ง / แท่งที่แตะเลือกไว้ (.is-picked อยู่ข้ามการวาดใหม่ จนแตะแท่งอื่น / ที่ว่าง / เปลี่ยนมุมมองหรือแผนก) · แตะที่จับโดยไม่ลาก = แตะแท่ง · ช่องจำนวนวัน + "ล้าง" ในรายละเอียดงานเป็นทางของแป้นพิมพ์
+//   แท่งที่กำหนดเองมีวงเล็บท้ายแท่ง (.gantt-manual) · รายละเอียดบอกทั้งจำนวนวันที่กำหนดและเวลาที่คำนวณได้
+// โหลดหลัง modules/production-schedule.js และ modules/working-time.js (ใช้ตอนวาด)
 (function (root) {
   const isNode = typeof module !== "undefined" && module.exports;
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -63,6 +69,10 @@
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const nodeData = isNode ? require("./gantt-data.js") : null;
   const messageOf = (code) => (nodeData ?? root.MNP_GANTT_DATA)?.errorText?.(code) ?? "ทำรายการนี้ไม่ได้";
+  // เวลาทำงานของบริษัท (ปัดจำนวนวันของการลากปลายแท่ง)
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const nodeWorkingTime = isNode ? require("./working-time.js") : null;
+  const workTime = () => nodeWorkingTime ?? root.MNP_WORKING_TIME;
 
   const HOUR = 3600000;
   const DAY = 24 * HOUR;
@@ -102,6 +112,12 @@
   const SHORT_HELP = "ของในมือ (ไม่นับของที่สั่งซื้อไว้) ไม่พอเมื่อจัดให้งานที่เริ่มก่อนตามแผน · เตือนเท่านั้น วันในแผนไม่เลื่อน";
   const SHORT_LINES_MAX = 8;
   const isNoAccess = (stage) => stage?.source === "fallback" && stage.reason === "no-access";
+  // กำหนดจำนวนวันเอง (20270221010000): 1–120 วันทำงาน · 8 ชม. ต่อวัน (working-time.js)
+  const MANUAL_NOTE = "กำหนดจำนวนวันเอง";
+  const DAYS_MIN = 1;
+  const DAYS_MAX = 120;
+  const HOURS_PER_DAY_DEFAULT = 8;
+  const hoursPerDay = () => workTime()?.HOURS_PER_DAY ?? HOURS_PER_DAY_DEFAULT;
   const FALLBACK_DAYS_DEFAULT = 2;
   const STEP_DEPTS_DEFAULT = Object.freeze(["GR", "PT", "BG", "PK"]);
 
@@ -419,8 +435,16 @@
     else text = "ยังไม่เริ่ม";
     return stage.hold ? `${text} · พักงานไว้` : text;
   }
-  // ที่มาของเวลา (บรรทัดเดียว)
+  // ที่มาของเวลา (บรรทัดเดียว) · กำหนดจำนวนวันเอง = จำนวนวันที่กำหนด + เวลาที่คำนวณได้ (เวลามาตรฐาน / ประมาณการ)
   function sourceText(stage, fallbackDays) {
+    if (stage.source === "manual") {
+      const computed = { ...stage, source: stage.computedSource, reason: stage.computedReason ?? "" };
+      const hours = Number(stage.computedHours);
+      let calc = "";
+      if (computed.source === "standard" && Number.isFinite(hours)) calc = `ตามเวลามาตรฐาน ${hoursWords(hours)}`;
+      else if (computed.source === "fallback" || computed.source === "fixed") calc = `ตามคำนวณ: ${sourceText(computed, fallbackDays)}`;
+      return `${MANUAL_NOTE} ${stage.manualDays} วันทำงาน${calc ? ` · ${calc}` : ""}`;
+    }
     if (stage.source === "standard") return "คำนวณจากเวลามาตรฐาน";
     if (stage.source === "fallback") {
       const days = fallbackDays?.[stage.dept] ?? FALLBACK_DAYS_DEFAULT;
@@ -428,6 +452,12 @@
       return `${FALLBACK_NOTE} — ใช้ ${days} วันทำการตามค่าตั้งต้น${REASON_TEXT[stage.reason] ? ` (${REASON_TEXT[stage.reason]})` : ""}`;
     }
     return "กำหนดเป็นจำนวนวันคงที่ของแผนก";
+  }
+
+  // ชั่วโมงงาน → คำ: ไม่ถึงวัน = ชม. · อื่น ๆ = วันทำงาน (ทศนิยม 1 ตำแหน่ง)
+  function hoursWords(hours) {
+    const per = hoursPerDay();
+    return hours < per ? `${fmtQty(Math.round(hours * 10) / 10)} ชม.` : `${fmtQty(Math.round((hours / per) * 10) / 10)} วันทำงาน`;
   }
 
   // ---------- โมเดลแถว ----------
@@ -613,6 +643,7 @@
   }
   // หมายเหตุสั้นของแท่งที่ใช้ค่าตั้งต้น: "ยังไม่มีเวลามาตรฐาน" · ถ้าทุกงานที่ใช้ค่าตั้งต้นเป็นเพราะอ่านเวลามาตรฐานไม่ได้ (no-access) = "ประมาณจากค่าตั้งต้น" · ไม่ใช้ค่าตั้งต้น = ""
   function estimateNote(row) {
+    if (row.kind === "stage" && row.source === "manual") return `${MANUAL_NOTE} ${row.stages?.[0]?.manualDays} วันทำงาน`;
     if (row.source !== "fallback") return "";
     const fallbacks = arrayOf(row.stages).filter((stage) => stage?.source === "fallback");
     return fallbacks.length && fallbacks.every(isNoAccess) ? ESTIMATE_NOTE : FALLBACK_NOTE;
@@ -677,6 +708,8 @@
       const parts = [];
       if (missing > 0) parts.push(`${missing} งานจาก ${row.count} ${FALLBACK_NOTE} — ใช้ค่าตั้งต้น`);
       if (unreadable > 0) parts.push(`${unreadable} งานจาก ${row.count} ${ESTIMATE_NOTE} — ${REASON_TEXT["no-access"]} ${NO_ACCESS_TAIL}`);
+      const manual = row.stages.filter((item) => item.source === "manual").length;
+      if (manual > 0 && row.count > 1) parts.push(`${manual} งานจาก ${row.count} ${MANUAL_NOTE}`);
       lines.push(["เวลาแผน", parts.length ? parts.join(" · ") : sourceText(stage, fallbackDays)]);
     } else {
       lines.push(["เวลาแผน", sourceText(stage, fallbackDays)]);
@@ -857,6 +890,42 @@
     return [...rows.values()];
   }
   const PATCH_KEY = Object.freeze({ date: "startNotBefore", urgent: "urgent", locked: "locked" });
+  // ---------- กำหนดจำนวนวันเอง (20270221010000): ส่วนล้าง ไม่แตะ DOM ----------
+  const validDays = (value) => Number.isInteger(value) && value >= DAYS_MIN && value <= DAYS_MAX;
+  const clampDays = (value) => Math.max(DAYS_MIN, Math.min(DAYS_MAX, value));
+  // N วัน = N × 8 ชม. ทำงาน (HOURS_PER_DAY ของ working-time.js) ทั้งที่นี่และในเครื่องคำนวณ (manualHours)
+  //   OT ของกลุ่มเครื่องเพิ่มชั่วโมงในวันนั้น แท่งที่คำนวณหลังยืนยันจึงอาจจบก่อนภาพตัวอย่างระหว่างลาก (ยังไม่ปรับ: รอเจ้าของตัดสิน)
+  // จำนวนวันทำงานจากวันเริ่มตามแผนถึงจุดที่ลาก: ปัดเป็นวันเต็มที่ใกล้สุด (วันอาทิตย์ / วันหยุดบริษัทไม่นับ) 1–120
+  function snapDays(startMs, atMs, holidays) {
+    const W = workTime();
+    if (!W || !Number.isFinite(startMs) || !Number.isFinite(atMs)) return DAYS_MIN;
+    return clampDays(Math.round(W.workingHoursBetween(startMs, atMs, holidays) / hoursPerDay()));
+  }
+  // เวลาเสร็จของงานที่ใช้ days วันทำงานนับจากวันเริ่มตามแผน (ภาพตัวอย่างระหว่างลาก · เครื่องคำนวณยังเป็นผู้ตัดสินหลังยืนยัน)
+  function daysFinish(startMs, days, holidays) {
+    const W = workTime();
+    return W && Number.isFinite(startMs) ? W.addWorkingHours(startMs, clampDays(days) * hoursPerDay(), holidays) : startMs;
+  }
+  // จำนวนวันของแท่งตอนนี้: ที่กำหนดเอง · ไม่มี = วันทำงานของช่วงแผน (ปัดเป็นวันเต็ม อย่างน้อย 1)
+  const currentDays = (stage, holidays) => (validDays(stage?.manualDays) ? stage.manualDays : snapDays(stage?.plannedStart, stage?.plannedFinish, holidays));
+  // ปล่อยที่จับหลังลาก: เสนอการแก้หรือไม่ · มีค่าที่กำหนดเอง = จำนวนวันต่างจากเดิม
+  //   ไม่มี = ปลายที่ปัดเป็นวันเต็มห่างจากปลายที่วาดอยู่ (ไม่ปัด) เกิน RESIZE_SNAP_PX: ลากไปที่จำนวนวันเท่าค่าปัดของแท่งเดิมก็กำหนดได้
+  const RESIZE_SNAP_PX = 3;
+  function resizeChanged(stage, days, holidays, dayPx) {
+    if (!validDays(days) || !stage) return false;
+    if (validDays(stage.manualDays)) return days !== stage.manualDays;
+    const end = daysFinish(stage.plannedStart, days, holidays);
+    if (!Number.isFinite(end) || !Number.isFinite(stage.plannedFinish) || !(dayPx > 0)) return true;
+    return (Math.abs(end - stage.plannedFinish) / DAY) * dayPx > RESIZE_SNAP_PX;
+  }
+  // ระยะที่ตัวชี้ขยับได้โดยยังนับเป็นการแตะ (ไม่ใช่การลาก) ของที่จับ
+  const TAP_SLOP_PX = 4;
+  const TOUCH_SLOP_PX = 10; // นิ้วขยับระหว่างแตะมากกว่าเมาส์ (เบราว์เซอร์ใช้ราว 10 px)
+  // ลาก / แก้จำนวนวันได้: ฐานข้อมูลรับแล้ว (edit.days) · แผนกที่แก้ได้ · งานที่ยังไม่เริ่มในคิว · ผู้จัดการแผนกไม่ได้งานที่ฝ่ายวางแผนล็อก (ลองจัดแผน: pp = true)
+  function daysEditable(edit, stage) {
+    if (!edit?.days || !stage || stage.synthetic || !stage.movable || !arrayOf(edit.depts).includes(stage.dept)) return false;
+    return !(stage.locked && !edit.pp);
+  }
   // การแก้หนึ่งครั้ง → { dept, jobId, kind, value, order (p_order), patch, after (ตารางใหม่), impact, from, to } · ไม่เปลี่ยนอะไร / ข้อมูลผิด = null
   //   kind: "move" (value = ดัชนีใหม่ใน order) · "date" (value = "YYYY-MM-DD" หรือ null) · "urgent" / "locked" (value = true / false)
   //   p_order = คิวที่รอทำ (ของฐานข้อมูล) ที่ย้ายเฉพาะงานนี้: ย้าย = ไปที่ดัชนีใหม่ · ตั้ง / ยกเลิกงานด่วน = แยกงานด่วนขึ้นหน้าแบบคงลำดับเดิม (งานนี้ไปท้ายกลุ่มงานด่วน / หัวกลุ่มงานปกติ) · อื่น ๆ = เท่าเดิม
@@ -878,6 +947,15 @@
       patch = { machineGroup: next };
       rowPatch = { machineGroupId: next };
       groupName = next ? String(arrayOf(input?.capacity?.groups).find((group) => group.id === next)?.name ?? "") : "";
+      order = [...queue.order];
+    } else if (kind === "days") {
+      // กำหนดจำนวนวันเอง (patch ของฐานข้อมูล = days · แถวแผน = manualDays) · null = ล้าง (ตามคำนวณ) · ลำดับคิวไม่เปลี่ยน
+      const row = arrayOf(plans).find((item) => String(item.jobId) === jobId);
+      const current = row ? (Number.isInteger(row.manualDays) ? row.manualDays : null) : (Number.isInteger(stage.manualDays) ? stage.manualDays : null);
+      if (value !== null && !validDays(value)) return null;
+      if (current === value) return null;
+      patch = { days: value };
+      rowPatch = { manualDays: value };
       order = [...queue.order];
     } else if (kind === "move") {
       const range = groupRange(queue, jobId);
@@ -911,6 +989,7 @@
     else if (proposal.kind === "date") title = proposal.value ? `ตั้งเริ่มได้ไม่ก่อน ${dateText(proposal.value)} ให้ ${job}${moved}` : `ล้างวันเริ่มได้ไม่ก่อนของ ${job}${moved}`;
     else if (proposal.kind === "urgent") title = proposal.value ? `ตั้ง ${job} เป็นงานด่วน${moved}` : `ยกเลิกงานด่วนของ ${job}${moved}`;
     else if (proposal.kind === "group") title = proposal.value ? `ให้ ${job} ใช้กลุ่มเครื่อง ${proposal.groupName || "ที่เลือก"}` : `ให้ ${job} ใช้กลุ่มเครื่อง${DEFAULT_GROUP_TEXT}`;
+    else if (proposal.kind === "days") title = proposal.value ? `กำหนดให้ ${job} ใช้ ${proposal.value} วันทำงาน` : `ล้างจำนวนวันที่กำหนดเองของ ${job} (กลับไปตามคำนวณ)`;
     else title = proposal.value ? `ล็อกตำแหน่งของ ${job} ในคิว ${dept}` : `ปลดล็อกตำแหน่งของ ${job} ในคิว ${dept}`;
     return { title, ...impactText(proposal.impact, model, max) };
   }
@@ -929,6 +1008,9 @@
 
   // ประวัติการแก้: รวมแถวของการบันทึกครั้งเดียวกัน (เวลา ผู้แก้ แผนก เหตุผลเดียวกัน) เป็นรายการเดียว · ล่าสุดก่อน · กรองแผนก + ค้นหา (ใบ งาน รหัสสินค้า ผู้แก้ เหตุผล)
   const DEFAULT_GROUP_TEXT = "ตามค่าตั้งต้นของชิ้น";
+  // กำหนดจำนวนวันเอง ในประวัติ: "3" → "3 วัน" · ไม่มี = "ตามคำนวณ"
+  const DAYS_LABEL = "จำนวนวันทำงาน";
+  const daysValueText = (value) => (value === null || value === undefined || value === "" ? "ตามคำนวณ" : `${value} วัน`);
   // แผนตั้งต้นในประวัติ (เฟส 4 M2): "YYYY-MM-DD HH:MI/YYYY-MM-DD HH:MI" (เวลากรุงเทพ) → "3 ธ.ค. 2569 08:00 – 4 ธ.ค. 2569 17:00"
   const baselineRangeText = (value) => String(value ?? "").split("/").map((part) => {
     const [date, time] = part.trim().split(" ");
@@ -942,6 +1024,7 @@
     if (change.field === "overtime") return change.to === null ? `ลบ OT ${change.from ?? "0"} ชม.` : change.from === null ? `ตั้ง OT ${change.to} ชม.` : `OT ${change.from} → ${change.to} ชม.`;
     if (change.field === "order") return `${QUEUE_LABEL} ${change.from ?? "ยังไม่จัด"} → ${change.to ?? "-"}`;
     if (change.field === "start_not_before") return `เริ่มได้ไม่ก่อน ${dateText(change.from)} → ${dateText(change.to)}`;
+    if (change.field === "days") return `${DAYS_LABEL} ${daysValueText(change.from)} → ${daysValueText(change.to)}`;
     if (change.field === "urgent") return change.to === "true" ? "ตั้งเป็นงานด่วน" : "ยกเลิกงานด่วน";
     return change.to === "true" ? "ล็อกตำแหน่ง" : "ปลดล็อกตำแหน่ง";
   }
@@ -1299,7 +1382,7 @@
       groupRow = `<div class="gantt-edit-row"><label class="gantt-edit-field"><span>กลุ่มเครื่อง</span><select class="select" data-gantt-mg>${options.join("")}</select></label><button type="button" class="btn rf-btn secondary" data-gantt-act="group" data-id="${id}">ตั้งกลุ่ม</button></div>`;
     }
     if (stage.locked && !edit.pp) {
-      const note = `<p class="gantt-edit-note">${icon("lock")} ฝ่ายวางแผนล็อกตำแหน่งงานนี้ไว้ ผู้จัดการแผนกย้ายหรือเปลี่ยนวันเริ่มไม่ได้</p>`;
+      const note = `<p class="gantt-edit-note">${icon("lock")} ฝ่ายวางแผนล็อกตำแหน่งงานนี้ไว้ ผู้จัดการแผนก${edit.days ? "ย้าย เปลี่ยนวันเริ่ม หรือจำนวนวันไม่ได้" : "ย้ายหรือเปลี่ยนวันเริ่มไม่ได้"}</p>`;
       return groupRow ? `<div class="gantt-edit" role="group" aria-label="แก้แผนของงานนี้">${note}${groupRow}</div>` : `<div class="gantt-edit">${note}</div>`;
     }
     const queue = edit.queue(stage.dept);
@@ -1314,6 +1397,12 @@
     const date = Number.isFinite(stage.startNotBefore) ? dayKey(stage.startNotBefore) : "";
     const nowMs = Number.isFinite(now) ? now : Date.now();
     rows.push(`<div class="gantt-edit-row"><label class="gantt-edit-field"><span>เริ่มได้ไม่ก่อน</span><input class="input" type="date" min="${dayKey(nowMs - 365 * DAY)}" max="${dayKey(nowMs + 730 * DAY)}" value="${esc(date)}" data-gantt-snb /></label><button type="button" class="btn rf-btn secondary" data-gantt-act="date" data-id="${id}">ตั้งวันที่</button>${date ? `<button type="button" class="btn rf-btn secondary" data-gantt-act="date-clear" data-id="${id}">ล้างวันที่</button>` : ""}</div>`);
+    // กำหนดจำนวนวันเอง (ทางของแป้นพิมพ์ของการลากปลายแท่ง): ค่าที่กำหนดอยู่ · ไม่มี = ช่องว่าง (placeholder = จำนวนวันของแท่งตอนนี้) · ล้าง = กลับไปตามคำนวณ
+    if (daysEditable(edit, stage)) {
+      const manual = validDays(stage.manualDays);
+      const shown = currentDays(stage, edit.holidays);
+      rows.push(`<div class="gantt-edit-row"><label class="gantt-edit-field"><span>${DAYS_LABEL} (${DAYS_MIN}–${DAYS_MAX})</span><input class="input" type="number" inputmode="numeric" min="${DAYS_MIN}" max="${DAYS_MAX}" step="1" value="${manual ? esc(stage.manualDays) : ""}" placeholder="${esc(shown)}" data-gantt-days-input /></label><button type="button" class="btn rf-btn secondary" data-gantt-act="days" data-id="${id}">ตั้งจำนวนวัน</button>${manual ? `<button type="button" class="btn rf-btn secondary" data-gantt-act="days-clear" data-id="${id}" title="ล้างจำนวนวันที่กำหนดเอง กลับไปตามคำนวณ">ล้าง</button>` : ""}</div>`);
+    }
     if (groupRow) rows.push(groupRow);
     if (edit.pp) {
       const toggle = (act, label, on, glyph) => `<button type="button" class="btn rf-btn secondary gantt-toggle-btn" data-gantt-act="${act}" data-id="${id}" aria-pressed="${on ? "true" : "false"}">${glyph}${esc(label)}</button>`;
@@ -1358,7 +1447,10 @@
   // สีพื้น = ลูกค้าของใบ (customerClass · ทุกมุมมอง) · สีขอบ = สถานะ (stateClass) · ประมาณการ = ขอบเดียวกันเป็นเส้นประ
   // label = ผลของ placeLabel (ไม่มี = แท่งไม่มีป้าย) · ป้ายในแท่งอยู่ในปุ่ม · ป้ายข้างแท่งอยู่ข้างปุ่มในกรอบเดียวกัน (aria-hidden: ชื่อเต็มอยู่ใน aria-label ของปุ่มแล้ว · ไม่มี aria-expanded ตัวที่สอง)
   //   lane = ช่องในแถบของภาพรวม (null = แถวปกติ)
-  const barItem = (row, geometry, model, labels, kind, label = null, lane = null) => {
+  //   resize = ลากปลายแท่งเพื่อกำหนดจำนวนวันได้ (daysEditable) · ที่จับอยู่ในกรอบเดียวกับแท่งหลังป้าย (ไม่มี aria-expanded · aria-hidden: แป้นพิมพ์ใช้ช่องในรายละเอียด)
+  //   แท่งที่กำหนดจำนวนวันเอง (แถวงาน) = วงเล็บท้ายแท่ง (.gantt-manual) นอกขอบ: ไม่แตะสีพื้น (ลูกค้า) และสีขอบ (สถานะ)
+  //   picked = แท่งที่แตะเลือกไว้ (.is-picked · ที่จับเห็นค้างหลังปิดรายละเอียด: ทางของนิ้วบนจอสัมผัส)
+  const barItem = (row, geometry, model, labels, kind, label = null, lane = null, resize = false, picked = false) => {
     const fill = row.progress > 0 && row.state !== "todo" && kind !== "order" ? `<span class="gantt-fill" style="width:${Math.round(Math.min(1, row.progress) * 100)}%"></span>` : "";
     // เฟส 4 M1: งานที่วัตถุดิบไม่พอ = เครื่องหมายบนแท่ง + คำต่อท้ายชื่อที่อ่านออกเสียง / title (สีพื้นและสีขอบของแท่งไม่เปลี่ยน)
     const short = kind !== "order" && row.short?.length ? SHORT_LABEL : "";
@@ -1375,7 +1467,9 @@
     const outer = side ? `<span class="gantt-bar-out is-${label.place}" style="left:${px(label.x - geometry.left)};width:${px(label.width)}" aria-hidden="true">${short ? markSpan(" is-lead") : ""}${labelTextHtml(label.text)}</span>` : "";
     const laneStyle = Number.isInteger(lane) ? `;--lane:${lane}` : "";
     const shape = `${geometry.width < THIN_BAR_PX ? " is-thin" : ""}${geometry.cutStart ? " is-cut-start" : ""}${geometry.cutEnd ? " is-cut-end" : ""}`;
-    return `<span class="gantt-bar-wrap" style="left:${px(geometry.left)};width:${px(geometry.width)}${laneStyle}"><button type="button" class="gantt-bar ${kind === "order" ? `is-span ${stateClass({ ...row, source: "standard", hold: false, short: null })}` : stateClass(row)} ${customerClass(order, model.customerTones)}${shape}" ${dataAttrs} aria-expanded="false" aria-haspopup="dialog" aria-label="${esc(name)}" title="${esc(title)}">${EDGE}${fill}${mark}${inner}</button>${outer}${after}</span>`;
+    const manual = kind === "stage" && row.source === "manual" && !geometry.cutEnd ? '<span class="gantt-manual" aria-hidden="true"></span>' : "";
+    const handle = resize && kind === "stage" && !geometry.cutEnd ? `<span class="gantt-days-handle" data-gantt-days data-id="${esc(row.id)}" title="ลากปลายแท่งเพื่อกำหนดจำนวนวันทำงาน" aria-hidden="true"><span class="gantt-days-badge"></span></span>` : "";
+    return `<span class="gantt-bar-wrap${picked ? " is-picked" : ""}" style="left:${px(geometry.left)};width:${px(geometry.width)}${laneStyle}"><button type="button" class="gantt-bar ${kind === "order" ? `is-span ${stateClass({ ...row, source: "standard", hold: false, short: null })}` : stateClass(row)} ${customerClass(order, model.customerTones)}${shape}" ${dataAttrs} aria-expanded="false" aria-haspopup="dialog" aria-label="${esc(name)}" title="${esc(title)}">${EDGE}${fill}${mark}${inner}</button>${outer}${manual}${after}${handle}</span>`;
   };
   // เฟส 4 M2: แท่งจางของแผนก่อนลองจัด (layout.ghostOf(row) = { start, finish } เมื่อวันต่างจากแผนที่ลอง · อื่น ๆ = null)
   // lane = ช่องในแถบของภาพรวม (null = แถวปกติ) · ตำแหน่งแนวตั้งของช่องมาจาก --lane ใน CSS
@@ -1404,7 +1498,8 @@
     return out;
   }
   const extrasHtml = (extras, lane = null) => extras.map((item) => `<span class="${item.cls}" style="left:${px(item.geometry.left)};width:${px(item.geometry.width)}${laneOf(lane)}" title="${esc(item.title)}"></span>`).join("");
-  function trackHtml(row, layout, model, labels) {
+  // edit = ผู้แก้ของมุมมองตามแผนก (ที่จับปลายแท่งของงานที่กำหนดจำนวนวันได้ · daysEditable) · ไม่ส่ง = อ่านอย่างเดียว
+  function trackHtml(row, layout, model, labels, edit = null) {
     const { range, dayPx } = layout;
     const geometry = barGeometry(row.start, row.finish, range, dayPx);
     let html = ghostHtml(row, layout);
@@ -1416,7 +1511,10 @@
     }
     // มุมมองใบ: แท่งแผนกมีป้ายสั้น "GR 40%" (ในแท่ง หรือข้างแท่งเมื่อแท่งแคบ)
     const label = row.kind === "agg" ? placeLabel(deptBarTexts(row), geometry, chartWidth(range, dayPx), { zoom: layout.zoom, reserve: row.short?.length ? SHORT_MARK_PX : 0 }) : null;
-    return html + barItem(row, geometry, model, labels, row.kind, label);
+    const resize = row.kind === "stage" && daysEditable(edit, row.stages[0]);
+    // layout.picked = id ของแท่งงานที่แตะเลือกไว้ (อยู่ข้ามการวาดใหม่ · memory.picked)
+    const picked = row.kind === "stage" && layout.picked != null && row.id === layout.picked;
+    return html + barItem(row, geometry, model, labels, row.kind, label, null, resize, picked);
   }
   // จุดกำหนดส่งเข้าคลัง (x ในแผนผัง · อยู่นอกช่วง = null)
   function whDueX(order, layout) {
@@ -1503,7 +1601,7 @@
     const side = stage ? `${marksHtml(stage, editing)}${movesHtml(stage, moves, [main, sub].filter(Boolean).join(" "))}` : "";
     if (side) text = `<span class="gantt-label-body">${text}</span><span class="gantt-side">${side}</span>`;
     const dragAttrs = moves.show ? ` data-gantt-job="${esc(stage.jobId)}" data-gantt-dept="${esc(stage.dept)}"` : "";
-    return `<div class="gantt-row${two ? " is-two" : ""}${moves.show ? " has-move" : ""}"${dragAttrs}><div class="gantt-label${two ? " is-two" : ""}${side ? " has-side" : ""}" title="${esc(rowTitle(row, model, labels))}">${text}</div><div class="gantt-track">${trackHtml(row, layout, model, labels)}</div></div>`;
+    return `<div class="gantt-row${two ? " is-two" : ""}${moves.show ? " has-move" : ""}"${dragAttrs}><div class="gantt-label${two ? " is-two" : ""}${side ? " has-side" : ""}" title="${esc(rowTitle(row, model, labels))}">${text}</div><div class="gantt-track">${trackHtml(row, layout, model, labels, edit)}</div></div>`;
   }
   const MONTH_LABEL_MIN = 64; // ช่องเดือนแคบกว่านี้ (เศษเดือนต้นช่วง) ไม่ใส่ชื่อ ไม่ให้ชื่อถูกตัดครึ่ง
   const CORNER = Object.freeze({ overview: "แผนก", order: "ใบสั่งผลิต · แผนก", dept: "ลูกค้า · สินค้า" });
@@ -1558,10 +1656,11 @@
   }
 
   // ---------- สถานะของหน้า (อยู่ได้ข้ามการวาดใหม่ของเส้นทางเดียวกัน) ----------
-  const memory = { key: "", at: 0, anchorMs: null, top: 0, groups: new Map() };
+  // picked = แท่งงานที่แตะเลือกไว้ { view: "มุมมอง|แผนก", id } (เปลี่ยนมุมมอง / แผนก = เลิกเลือก) · null = ไม่มี
+  const memory = { key: "", at: 0, anchorMs: null, top: 0, groups: new Map(), picked: null };
   const MEMORY_TTL = 30 * 60000;
   function recall(key, now) {
-    if (memory.key !== key || now - memory.at > MEMORY_TTL) { memory.key = key; memory.anchorMs = null; memory.top = 0; memory.groups = new Map(); }
+    if (memory.key !== key || now - memory.at > MEMORY_TTL) { memory.key = key; memory.anchorMs = null; memory.top = 0; memory.groups = new Map(); memory.picked = null; }
     memory.at = now;
     return memory;
   }
@@ -1835,6 +1934,7 @@
     { id: "rest", text: "พักยาง", draw: () => '<span class="gantt-rest"></span>' },
     { id: "actual", text: "เส้นใต้แท่ง = ทำจริง", draw: () => `${KEY_BAR(`is-progress ${KEY_CUST}`)}<span class="gantt-actual"></span>` },
     { id: "hold", text: "เส้นจุดนอกขอบ = พักงาน", draw: () => KEY_BAR(`is-todo is-hold ${KEY_CUST}`) },
+    { id: "manual", text: `วงเล็บท้ายแท่ง = ${MANUAL_NOTE} (แทนเวลาที่คำนวณ)`, draw: () => `${KEY_BAR(`is-todo ${KEY_CUST}`)}<span class="gantt-manual"></span>` },
     { id: "ghost", text: "กรอบจาง = แผนก่อนลองจัด", draw: () => '<span class="gantt-ghost"></span>' },
     { id: "cut", text: "ปลายแท่งจาง ไม่มีขอบ = เริ่มก่อน / ต่อหลังส่วนที่เห็น", draw: () => KEY_BAR(`is-progress is-cut-start ${KEY_CUST}`) },
     { id: "today", text: "วันนี้", draw: () => '<i class="gantt-today"></i>' },
@@ -1864,6 +1964,7 @@
     if (any((row) => Number.isFinite(row.restStart) && Number.isFinite(row.restEnd))) marks.add("rest");
     if (any((row) => Number.isFinite(row.actualStart))) marks.add("actual");
     if (any((row) => row.hold)) marks.add("hold");
+    if (any((row) => row.kind === "stage" && row.source === "manual")) marks.add("manual");
     if (trial) marks.add("ghost");
     for (const row of rows) {
       const stage = row.kind === "stage" ? row.stages?.[0] : null;
@@ -2047,14 +2148,15 @@
     const trialPlans = run ? arrayOf(run.input.plan?.plans) : [];
     const trialRows = new Map(trialPlans.map((row) => [String(row.jobId), row]));
     const trialCap = run ? shownInput.capacity : null;
+    // days = ลาก / แก้จำนวนวันได้ (ลองจัดแผน: เสมอ · แก้จริง: ฐานข้อมูลส่ง manualDays: true) · holidays = วันหยุดบริษัท (ปัดจำนวนวัน)
     const trialEdit = run && filters.view === "dept" ? {
-      pp: true, trial: true, depts: queueDepts().filter((dept) => Array.isArray(shown.queues?.[dept])), machineDepts: trialCap ? queueDepts().filter((dept) => groupsOfDept(trialCap, dept).length) : [],
+      pp: true, trial: true, days: true, holidays, depts: queueDepts().filter((dept) => Array.isArray(shown.queues?.[dept])), machineDepts: trialCap ? queueDepts().filter((dept) => groupsOfDept(trialCap, dept).length) : [],
       plans: trialPlans, queue: (dept) => { if (!queues.has(dept)) queues.set(dept, queueOf(shown, dept, trialPlans)); return queues.get(dept); },
       laned: model.laned, groupsOf: trialCap ? (dept) => groupsOfDept(trialCap, dept) : null, groupOf: (jobId) => trialRows.get(String(jobId))?.machineGroupId ?? null,
       groupName: (id) => String(arrayOf(trialCap?.groups).find((group) => group.id === id)?.name ?? ""),
     } : null;
     const edit = run ? trialEdit : filters.view === "dept" && rights.depts.length ? {
-      pp: rights.pp, depts: rights.depts, machineDepts: rights.machineDepts, plans: plans ?? [], queue: (dept) => { if (!queues.has(dept)) queues.set(dept, queueOf(result, dept, plans ?? [])); return queues.get(dept); },
+      pp: rights.pp, days: planInfo.data?.manualDays === true, holidays, depts: rights.depts, machineDepts: rights.machineDepts, plans: plans ?? [], queue: (dept) => { if (!queues.has(dept)) queues.set(dept, queueOf(result, dept, plans ?? [])); return queues.get(dept); },
       laned: model.laned, groupsOf: capData ? (dept) => groupsOfDept(capData, dept) : null, groupOf: (jobId) => planRows.get(String(jobId))?.machineGroupId ?? null,
       groupName: (id) => String(arrayOf(capData?.groups).find((group) => group.id === id)?.name ?? ""),
     } : null;
@@ -2114,9 +2216,12 @@
     const zoom = ZOOMS[filters.zoom];
     // ลองจัดแผน: ช่วงที่วาดครอบทั้งแผนเดิมและแผนที่ลอง · แท่งจาง = แผนเดิม
     const range = drawRange;
-    const layout = { range, dayPx: zoom.dayPx, zoom: filters.zoom, view: filters.view, holidays, now, ghostOf: run ? ghostLookup(run.before) : null };
     const memoryKey = `${routeKey}|${options.dept ?? ""}`;
     const remembered = recall(memoryKey, now);
+    // แท่งที่แตะเลือกไว้ (ที่จับปลายแท่งเห็นค้างบนจอสัมผัส): อยู่ข้ามการวาดใหม่ จนแตะแท่งอื่น / ที่ว่างในแผนผัง / เปลี่ยนมุมมองหรือแผนก
+    const pickKey = `${filters.view}|${filters.dept}`;
+    if (remembered.picked && remembered.picked.view !== pickKey) remembered.picked = null;
+    const layout = { range, dayPx: zoom.dayPx, zoom: filters.zoom, view: filters.view, holidays, now, ghostOf: run ? ghostLookup(run.before) : null, picked: remembered.picked?.id ?? null };
     const defaults = defaultOpen(model, options);
     const isOpen = (id) => (remembered.groups.has(`${filters.view}:${id}`) ? remembered.groups.get(`${filters.view}:${id}`) : defaults.has(id));
     const width = chartWidth(range, zoom.dayPx);
@@ -2187,8 +2292,22 @@
         }
         if (target.closest("[data-popup]")) return;
         const bar = target.closest("[data-gantt-bar]");
-        if (bar) togglePopup(bar);
+        if (bar) { barClick(bar); return; }
+        // แตะที่ว่างในแผนผัง (ไม่ใช่ที่จับ / ปุ่ม) = เลิกเลือกแท่ง
+        if (target.closest("[data-gantt-rows]") && !target.closest("[data-gantt-days], button, a, input, select")) pick(null);
       });
+      // แท่งที่แตะเลือกไว้: จำในหน้า (memory) + วาดใหม่ตาม layout.picked · แท่งงานเท่านั้น (แท่งอื่น = เลิกเลือก) · เปลี่ยนคลาสของแท่งที่อยู่ในหน้าเลย ไม่วาดใหม่
+      function pick(bar) {
+        const id = bar && bar.getAttribute("data-gantt-bar") === "stage" ? bar.getAttribute("data-id") : null;
+        remembered.picked = id === null ? null : { view: pickKey, id };
+        layout.picked = id;
+        for (const node of rowsNode.querySelectorAll("[data-gantt-bar]")) node.parentElement?.classList?.toggle("is-picked", id !== null && node.getAttribute("data-gantt-bar") === "stage" && node.getAttribute("data-id") === id);
+      }
+      // แตะแท่ง (และแตะที่จับโดยไม่ลาก): เลือกแท่งนี้ + เปิด / ปิดรายละเอียด
+      function barClick(bar) {
+        pick(bar);
+        togglePopup(bar);
+      }
       section.addEventListener("keydown", (event) => {
         if (event.key !== "Escape") return;
         if (edit && closeConfirm()) return;
@@ -2258,6 +2377,11 @@
         } else if (act === "date-clear") propose(stage, "date", null);
         else if (act === "urgent" || act === "locked") propose(stage, act, stage[act] !== true);
         else if (act === "group") propose(stage, "group", String(panel.querySelector("[data-gantt-mg]")?.value ?? "") || null);
+        else if (act === "days") {
+          const days = Number(panel.querySelector("[data-gantt-days-input]")?.value);
+          if (!validDays(days)) { toast(`กรอก${DAYS_LABEL}เป็นจำนวนเต็ม ${DAYS_MIN}–${DAYS_MAX}`, "error"); return; }
+          propose(stage, "days", days);
+        } else if (act === "days-clear") propose(stage, "days", null);
       }
       // ตรวจก่อนเปิดหน้าต่างยืนยัน (ตรงกับ app_gantt_save): ย้ายได้เฉพาะในกลุ่มของตัวเอง (GANTT_INVALID) · ผู้จัดการแผนกย้าย / แก้วันเริ่มของงานที่ล็อกไม่ได้
       //   และย้ายงานข้ามงานที่ล็อกจนมันเลื่อนไม่ได้ (GANTT_LOCKED) · กลุ่มเครื่องของงาน = ผู้แก้กลุ่มเครื่องของแผนกเท่านั้น (เปลี่ยนได้แม้งานถูกล็อก)
@@ -2265,6 +2389,7 @@
         if (!edit.depts.includes(stage.dept) || !stage.movable) return;
         if (kind === "group" && !arrayOf(edit.machineDepts).includes(stage.dept)) return;
         if (edit.trial && kind === "locked") return;
+        if (kind === "days" && !daysEditable(edit, stage)) return;
         const queue = edit.queue(stage.dept);
         if (kind !== "group" && queue.locked(stage.jobId) && !edit.pp) { toast(messageOf("GANTT_LOCKED"), "error"); return; }
         if (kind === "move") {
@@ -2276,13 +2401,15 @@
         if (!proposal) { toast(messageOf("GANTT_NO_CHANGE"), "error"); return; }
         scroller.querySelectorAll("[data-popup]:not([hidden])").forEach(closeOne);
         // ลองจัดแผน: ไม่ถามเหตุผล ไม่บันทึก · เพิ่มเป็นรายการที่ลองแล้ววาดใหม่
-        if (edit.trial) { addTrial(kind === "move" ? { kind, dept: stage.dept, jobId: stage.jobId, to: value } : { kind, dept: stage.dept, jobId: stage.jobId, value }, routeKey); return; }
+        if (edit.trial) { addTrial(kind === "move" ? { kind, dept: stage.dept, jobId: stage.jobId, to: value } : kind === "days" ? { kind, dept: stage.dept, jobId: stage.jobId, days: value } : { kind, dept: stage.dept, jobId: stage.jobId, value }, routeKey); return; }
         openConfirm(proposal);
       }
       function closeConfirm() {
         const open = host?.querySelector("[data-popup]");
         if (!open) return false;
         host.innerHTML = "";
+        // ปลายแท่งที่ลากค้างไว้ระหว่างรอยืนยัน: แท่งกลับที่เดิม (บันทึกแล้ว = หน้าวาดใหม่จากแผนใหม่ต่ออยู่แล้ว)
+        if (resized) { resized = false; repaintRows(); }
         return true;
       }
       function openConfirm(proposal) {
@@ -2301,6 +2428,8 @@
         const error = popup.querySelector(".gantt-confirm-error");
         const buttons = [...popup.querySelectorAll("button")];
         const showError = (message) => { if (error) { error.textContent = message; error.hidden = false; } };
+        // กฎกลางของ app.js ปิดให้ = ยกเลิกเหมือนกัน (ปลายแท่งที่ลากค้างกลับที่เดิม) · หน้าต่างนี้ยังอยู่ใน host เท่านั้น: ไม่ทำซ้ำหลังปิดไปแล้ว
+        popup.addEventListener("popup-close", () => { if (popup.parentElement === host) closeConfirm(); });
         // แตะพื้นหลัง (นอกแผง) = ยกเลิก · ปุ่มของแผงจัดการเอง ไม่ปิดจาก blur
         popup.addEventListener("click", async (event) => {
           const target = event.target;
@@ -2368,6 +2497,75 @@
         if (stage && to !== from) propose(stage, "move", to);
       });
       section.addEventListener("pointercancel", endDrag);
+      // กำหนดจำนวนวันเอง: ลากที่จับปลายแท่ง (เมาส์ นิ้ว ปากกา · pointer capture) · ปัดเป็นวันทำงานเต็มนับจากวันเริ่มตามแผน · ป้ายจำนวนวันเห็นเฉพาะระหว่างลาก
+      //   ขยับไม่ถึง TAP_SLOP_PX = แตะแท่ง (เลือก + เปิด / ปิดรายละเอียดด้วย barClick เดียวกับการแตะแท่ง: ที่จับคลุมปลายแท่งไว้ 4 px)
+      //   ปล่อยหลังลาก: resizeChanged = propose (หน้าต่างยืนยัน / ลองจัดแผน) · ไม่เปลี่ยน / ยกเลิก / Esc = วาดแถวใหม่ (แท่งกลับที่เดิม)
+      //   Esc ผูกกับ document ระหว่างลากเท่านั้น (pointerdown กันโฟกัส โฟกัสจึงอาจอยู่นอก section)
+      let resize = null;
+      let resized = false;
+      const onResizeKey = (event) => { if (event.key === "Escape" && resize) { event.preventDefault?.(); endResize(true); } };
+      const endResize = (repaint) => {
+        if (!resize) return null;
+        const done = resize;
+        resize = null;
+        if (typeof document !== "undefined") document.removeEventListener?.("keydown", onResizeKey);
+        done.wrap.classList.toggle("is-resizing", false);
+        if (repaint) repaintRows();
+        return done;
+      };
+      section.addEventListener("pointerdown", (event) => {
+        const handle = event.target?.closest?.("[data-gantt-days]");
+        if (!handle || (event.pointerType === "mouse" && event.button !== 0)) return;
+        const stage = model.stageById.get(handle.getAttribute("data-id"));
+        const wrap = handle.closest(".gantt-bar-wrap");
+        const track = wrap?.parentElement;
+        if (!stage || !wrap || !track || !daysEditable(edit, stage)) return;
+        event.preventDefault();
+        const bar = wrap.querySelector("[data-gantt-bar]");
+        // แตะโดยไม่ลาก = สลับรายละเอียดเหมือนแตะแท่ง: จำไว้ว่าเปิดอยู่ก่อนปิดทุกอันตอนเริ่มลาก
+        const wasOpen = bar?.getAttribute("aria-expanded") === "true";
+        scroller.querySelectorAll("[data-popup]:not([hidden])").forEach(closeOne);
+        const from = currentDays(stage, holidays);
+        resize = { stage, handle, wrap, track, bar, wasOpen, from, days: null, moved: false, slop: event.pointerType === "mouse" ? TAP_SLOP_PX : TOUCH_SLOP_PX, x0: Number(event.clientX) || 0, y0: Number(event.clientY) || 0, left: Number.parseFloat(wrap.style.left) || 0 };
+        const badge = handle.querySelector(".gantt-days-badge");
+        if (badge) badge.textContent = `${from} วัน`;
+        handle.setPointerCapture?.(event.pointerId);
+        if (typeof document !== "undefined") document.addEventListener?.("keydown", onResizeKey);
+      });
+      section.addEventListener("pointermove", (event) => {
+        if (!resize) return;
+        if (!resize.moved) {
+          if (Math.hypot((Number(event.clientX) || 0) - resize.x0, (Number(event.clientY) || 0) - resize.y0) < resize.slop) return;
+          resize.moved = true;
+          resize.wrap.classList.toggle("is-resizing", true);
+        }
+        const rect = resize.track.getBoundingClientRect();
+        const days = snapDays(resize.stage.plannedStart, range.start + ((event.clientX - rect.left) / zoom.dayPx) * DAY, holidays);
+        if (days === resize.days) return;
+        resize.days = days;
+        const right = Math.min(width, xOf(daysFinish(resize.stage.plannedStart, days, holidays), range, zoom.dayPx));
+        const size = Math.max(MIN_BAR_PX, right - resize.left);
+        resize.wrap.style.width = px(size);
+        resize.bar?.classList.toggle("is-thin", size < THIN_BAR_PX);
+        const badge = resize.handle.querySelector(".gantt-days-badge");
+        if (badge) badge.textContent = `${days} วัน`;
+      });
+      section.addEventListener("pointerup", (event) => {
+        if (!resize) return;
+        const tap = !resize.moved && Math.hypot((Number(event?.clientX) || 0) - resize.x0, (Number(event?.clientY) || 0) - resize.y0) < resize.slop;
+        const { stage, days, bar, wasOpen } = endResize(false);
+        if (tap) {
+          // ยังไม่ได้ลาก (แท่งไม่เปลี่ยน ไม่ต้องวาดใหม่): ผลเดียวกับการแตะแท่ง · เปิดอยู่ก่อน = ปิดไปแล้วตอนกด (สลับ) แต่ยังเลือกแท่งนี้
+          if (bar) { if (wasOpen) pick(bar); else barClick(bar); }
+          return;
+        }
+        if (!resizeChanged(stage, days, holidays, zoom.dayPx)) { repaintRows(); return; }
+        resized = true;
+        propose(stage, "days", days);
+        // ไม่ได้เปิดหน้าต่างยืนยัน (ไม่เปลี่ยน / ไม่มีสิทธิ์ / ลองจัดแผนวาดใหม่แล้ว) = แท่งกลับที่เดิม
+        if (!host?.querySelector("[data-popup]")) { resized = false; repaintRows(); }
+      });
+      section.addEventListener("pointercancel", () => { endResize(true); });
     };
     return { html, bind };
   }
@@ -2385,7 +2583,9 @@
     const left = Math.max(8, Math.min(rect.left, viewW - width - 8));
     const below = rect.bottom + 6;
     popup.style.left = `${Math.round(left)}px`;
-    popup.style.top = `${Math.round(below + height > viewH - 8 ? Math.max(8, rect.top - height - 6) : below)}px`;
+    // ใต้แท่ง → เหนือแท่ง → ชิดล่างของจอ (popup สูงที่มีแผงแก้ต้องเห็นครบไม่ต้องเลื่อน)
+    const above = rect.top - height - 6;
+    popup.style.top = `${Math.round(below + height <= viewH - 8 ? below : above >= 8 ? above : Math.max(8, viewH - height - 8))}px`;
   }
   // ปุ่ม / ช่องค้นหา / ตัวเลือกแผนก: เปลี่ยน URL (ย้อนกลับได้) · ไม่ผูก blur
   function bindControls(section, urlFor, filters) {
@@ -2669,6 +2869,7 @@
     if (trial?.kind === "urgent") return trial.value ? `ตั้ง ${job} เป็นงานด่วน` : `ยกเลิกงานด่วนของ ${job}`;
     if (trial?.kind === "date") return trial.value ? `ตั้งเริ่มได้ไม่ก่อน ${dateText(trial.value)} ให้ ${job}` : `ล้างวันเริ่มได้ไม่ก่อนของ ${job}`;
     if (trial?.kind === "group") return trial.value ? `ให้ ${job} ใช้กลุ่มเครื่อง ${groupName(trial.value) || "ที่เลือก"}` : `ให้ ${job} ใช้กลุ่มเครื่อง${DEFAULT_GROUP_TEXT}`;
+    if (trial?.kind === "days") return trial.days === null || trial.days === undefined ? `ล้างจำนวนวันที่กำหนดเองของ ${job}` : `ให้ ${job} ใช้ ${trial.days} วันทำงาน`;
     if (trial?.kind === "overtime") return Number(trial.hours) > 0 ? `OT ${groupName(trial.groupId)} วันที่ ${dateText(trial.date)} ${fmtQty(trial.hours)} ชม. ต่อเครื่อง` : `ไม่มี OT ของ ${groupName(trial.groupId)} วันที่ ${dateText(trial.date)}`;
     if (trial?.kind === "order") return `${trial.orderId ?? engine().TRIAL_ORDER_PREFIX ?? "ใบสมมติ"}: ${trial.itemCode ?? ""} ${fmtQty(trial.qty)} · ส่งเข้าคลัง ${dateText(trial.whDue)}`;
     return "การลองแก้";
@@ -2742,7 +2943,7 @@
   const csvDay = (ms) => (Number.isFinite(ms) ? dayKey(ms) : "");
   const csvTime = (ms) => (Number.isFinite(ms) ? `${dayKey(ms)} ${fmtTime(ms)}` : "");
   const csvNum = (value) => (value === null || value === undefined || value === "" || !Number.isFinite(Number(value)) ? "" : Math.round(Number(value) * 100) / 100);
-  const SOURCE_TEXT = Object.freeze({ standard: "เวลามาตรฐาน", fallback: "ค่าตั้งต้น", fixed: "วันคงที่ของแผนก" });
+  const SOURCE_TEXT = Object.freeze({ standard: "เวลามาตรฐาน", fallback: "ค่าตั้งต้น", fixed: "วันคงที่ของแผนก", manual: MANUAL_NOTE });
   const EXPORT_NAMES = Object.freeze({ plan: "แผนผลิต", late: "ใบช้า-เสี่ยง", load: "ภาระกลุ่มเครื่อง", actual: "ทำจริงเทียบแผน", history: "ประวัติการแก้แผน" });
   // รายการในเมนูส่งออก: load เฉพาะเมื่อมีกำลังการผลิต · history เฉพาะผู้อ่านประวัติได้ · actual บอกแผนตั้งต้นเมื่อฐานข้อมูลส่งมา
   function exportItems(env) {
@@ -3217,6 +3418,7 @@
     ACTUAL_SOURCE_TEXT, actualSourceText, restDaysOf, restActionsHtml, settingsButtonHtml, settingsDialogHtml, settingsChangeText, readSettingsForm, bindSettings, forecastSource,
     DEFAULT_VIEW, TIMELINE_VIEWS, LABEL_PX, SIDE_MAX, LANE_GAP, textWidth, placeLabel, packLanes, overviewTexts, deptBarTexts, bandLayout, overviewLinks, bindControls, shortCustomer, legendMarks, legendHtml, LEGEND_ITEMS,
     CUSTOMER_TONES, THIN_BAR_PX, customerKey, customerTones, customerTone, customerClass,
+    MANUAL_NOTE, DAYS_MIN, DAYS_MAX, DAYS_LABEL, snapDays, daysFinish, currentDays, daysEditable, resizeChanged, TAP_SLOP_PX, hoursWords, trackHtml, barItem,
   };
   if (isNode) { module.exports = api; return; }
   root.MNP_GANTT_PAGES = Object.freeze(api);

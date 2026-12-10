@@ -22,7 +22,7 @@
   const MAX_AGE_MS = 60000; // เปิดหน้าอีกครั้งหลังเกินนี้ = โหลดใหม่ (คนอื่นแก้ได้)
   const REASON_MIN = 3;
   const REASON_MAX = 500;
-  const FIELDS = Object.freeze(["order", "start_not_before", "urgent", "locked", "machine_group", "group", "item_group", "overtime", "baseline"]);
+  const FIELDS = Object.freeze(["order", "start_not_before", "urgent", "locked", "machine_group", "group", "item_group", "overtime", "baseline", "days"]);
   const CAPACITY_KINDS = Object.freeze(["group", "item_group", "overtime"]);
   const ALERT_KINDS = Object.freeze(["late", "on_time", "shortage", "overload", "queue", "urgent", "summary"]);
   const SYNC_GAP_MS = 15000;
@@ -33,7 +33,7 @@
     BOM_FORBIDDEN: "บัญชีนี้ไม่มีสิทธิ์แก้แผนของแผนกนี้",
     BOM_TEST_MODE_ONLY: "แผนผลิตยังแก้ได้เฉพาะในโหมดทดสอบ",
     GANTT_STALE: "มีคนเปลี่ยนแผนของแผนกนี้ระหว่างนี้ โหลดแผนล่าสุดแล้ว ตรวจแล้วลองอีกครั้ง",
-    GANTT_LOCKED: "ติดงานที่ฝ่ายวางแผนล็อกตำแหน่งไว้ ย้ายข้ามหรือเปลี่ยนวันเริ่มของงานนั้นไม่ได้",
+    GANTT_LOCKED: "ติดงานที่ฝ่ายวางแผนล็อกตำแหน่งไว้ ย้ายข้าม เปลี่ยนวันเริ่ม หรือจำนวนวันของงานนั้นไม่ได้",
     GANTT_STARTED: "งานนี้เริ่มแล้ว พักไว้ หรือเสร็จแล้ว จึงแก้แผนไม่ได้",
     GANTT_REASON_REQUIRED: `กรุณาระบุเหตุผล ${REASON_MIN}–${REASON_MAX} ตัวอักษร`,
     GANTT_NO_CHANGE: "ไม่มีอะไรเปลี่ยนจากแผนเดิม",
@@ -125,6 +125,8 @@
         jobId: String(row.jobId), dept: String(row.dept ?? ""), rank: row.rank !== null && Number.isInteger(rank) && rank > 0 ? rank : null,
         startNotBefore: DATE_RE.test(String(row.startNotBefore ?? "")) ? String(row.startNotBefore) : null, urgent: row.urgent === true, locked: row.locked === true,
         machineGroupId: idOr(row.machineGroupId),
+        // จำนวนวันทำงานที่กำหนดเอง (20270221010000): จำนวนเต็ม 1–120 · ไม่มี / ผิดรูป = null (ตามคำนวณ)
+        manualDays: typeof row.manualDays === "number" && Number.isInteger(row.manualDays) && row.manualDays >= 1 && row.manualDays <= 120 ? row.manualDays : null,
       };
     });
     const changes = arrayOf(data?.changes).filter((row) => row && typeof row === "object" && FIELDS.includes(row.field)).map((row) => ({
@@ -136,7 +138,8 @@
     // คิวที่รอทำของแต่ละแผนก (private.gantt_queue) ตามลำดับ · ฐานข้อมูลไม่ส่ง = null (หน้าไม่เปิดให้แก้ เพราะสร้าง p_order ที่ตรงกับฐานข้อมูลไม่ได้)
     const raw = data?.queues && typeof data.queues === "object" && !Array.isArray(data.queues) ? data.queues : null;
     const queues = raw ? Object.fromEntries(QUEUE_DEPTS.map((dept) => [dept, [...new Set(arrayOf(raw[dept]).filter((id) => id !== null && id !== undefined && id !== "").map(String))]])) : null;
-    return { versions, queues, plans, changes, rights, baselines: baselinesOf(data) };
+    // manualDays = ฐานข้อมูลรับการกำหนดจำนวนวันเองแล้ว (20270221010000 ส่ง true) · ฐานข้อมูลเดิม = false (หน้าไม่เปิดให้ลาก / ไม่มีช่องจำนวนวัน)
+    return { versions, queues, plans, changes, rights, baselines: baselinesOf(data), manualDays: data?.manualDays === true };
   }
   // กำลังการผลิต (app_gantt_capacity): กลุ่มเครื่อง (รวมที่ปิดใช้) · ค่าตั้งต้นของชิ้น · OT · เครื่องที่เลือกได้ (เฉพาะแผนกที่แก้ได้) · สิทธิ์
   //   ทุกช่องตรวจรูป: แผนกต้องเป็นแผนกที่มีคิว · จำนวนเครื่องจำนวนเต็ม 1–200 · OT ทีละ 0.5 ชม. 0.5–8 · แถวที่ผิดรูปทิ้ง

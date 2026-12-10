@@ -190,17 +190,30 @@
     }
     return out;
   }
-  // แผนที่จัดไว้ (app_gantt_plan().plans) → Map jobId → { rank, urgent, locked, startNotBefore (ms) }
+  // จำนวนวันทำงานที่กำหนดเอง (app_gantt_plan().plans[].manualDays): จำนวนเต็ม 1–120 · อื่น ๆ = ไม่กำหนด (null)
+  const MANUAL_DAYS_MAX = 120;
+  function manualDaysOf(value) {
+    return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MANUAL_DAYS_MAX ? value : null;
+  }
+  // แผนที่จัดไว้ (app_gantt_plan().plans) → Map jobId → { rank, urgent, locked, startNotBefore (ms), manualDays }
   function planIndex(plan) {
     const out = new Map();
     for (const row of planRowsOf(plan)) {
       if (!row || typeof row !== "object" || row.jobId === null || row.jobId === undefined || row.jobId === "") continue;
       const rank = Number(row.rank);
-      out.set(String(row.jobId), { rank: row.rank !== null && Number.isInteger(rank) && rank > 0 ? rank : null, urgent: row.urgent === true, locked: row.locked === true, startNotBefore: startNotBeforeMs(row.startNotBefore) });
+      out.set(String(row.jobId), { rank: row.rank !== null && Number.isInteger(rank) && rank > 0 ? rank : null, urgent: row.urgent === true, locked: row.locked === true, startNotBefore: startNotBeforeMs(row.startNotBefore), manualDays: manualDaysOf(row.manualDays) });
     }
     return out;
   }
-  const NO_PLAN = Object.freeze({ rank: null, urgent: false, locked: false, startNotBefore: null });
+  const NO_PLAN = Object.freeze({ rank: null, urgent: false, locked: false, startNotBefore: null, manualDays: null });
+  // งานที่กำหนดจำนวนวันเอง (N): N วันทำงาน (ไม่ใช่ประมาณการ) แทนเวลาที่คำนวณ · งานที่เริ่มแล้วเหลือตามสัดส่วนเหมือนเวลาสำรอง (อย่างน้อย 1 ชม.)
+  //   computed = เวลาที่คำนวณได้ (เวลามาตรฐาน / ประมาณการ) เก็บไว้ให้หน้าบอกคู่กัน
+  function manualHours(job, days, computed) {
+    const planned = Math.max(0, numOf(job?.qtyPlanned));
+    let hours = days * HOURS_PER_DAY;
+    if (planned > 0 && numOf(job?.qtyDone) > 0) hours *= Math.max(0, planned - numOf(job?.qtyDone)) / planned;
+    return { hours: Math.max(1, hours), source: "manual", reason: "", computed };
+  }
 
   // ---------- เฟส 3: กลุ่มเครื่อง (app_gantt_capacity) ----------
   const LANE_ALL_NAME = "ทั้งแผนก"; // แผนกที่ไม่มีกลุ่มเครื่อง: คิวเดียวแบบเฟส 2
@@ -353,7 +366,7 @@
     };
   }
 
-  // เวลาที่ใช้ของงานหนึ่ง { hours, source: "standard" | "fallback" | "fixed", reason } · reason ว่างยกเว้นเมื่อใช้เวลาสำรอง ("no-target" | "no-standard" | "no-recipe" | "no-weight" | "no-access")
+  // เวลาที่ใช้ของงานหนึ่ง { hours, source: "standard" | "fallback" | "fixed", reason } (กำหนดจำนวนวันเอง = source "manual" ใน buildSchedule) · reason ว่างยกเว้นเมื่อใช้เวลาสำรอง ("no-target" | "no-standard" | "no-recipe" | "no-weight" | "no-access")
   // input = { now, grConfig, grPlans, items, boms, compounds, recipes, standards, rbRates } (รูปแบบเดียวกับ buildSchedule) · มี rbRates = งาน RB ใช้นาทีต่อ kg จากฐานข้อมูลแทนสูตร + เวลามาตรฐาน
   function jobHours(job, input) {
     return hoursContext(input, msOf(input?.now) ?? Date.now())(job);
@@ -496,7 +509,10 @@
       const started = !done && !hold && !inQueue && (queue !== null || isJobStarted(job, rfOrders, false) || (job.dept === "RB" && lotStarts.has(String(job.id))));
       // คิวที่โหลดไว้ยังไม่รู้จักงานนี้ ทั้งที่ในหน้าไม่มีร่องรอยว่าเริ่ม (เช่น ใบเพิ่งปล่อยหลังโหลดแผน) = แผนที่โหลดไว้ตามไม่ทัน · งานที่ผูก WO ไม่นับ (หน้าไม่รู้สถานะ WO)
       if (started && queue !== null && job.externalRef == null && !isJobStarted(job, null, false)) planBehind = true;
-      const entry = { job, order, actual, hours: hoursOf(job), done, hold, inQueue, started, created: msOf(job.createdAt), plan: done ? NO_PLAN : plans.get(String(job.id)) ?? NO_PLAN, lane: laneOf(job) };
+      const plan = done ? NO_PLAN : plans.get(String(job.id)) ?? NO_PLAN;
+      const computed = hoursOf(job);
+      const hours = plan.manualDays !== null ? manualHours(job, plan.manualDays, computed) : computed;
+      const entry = { job, order, actual, hours, done, hold, inQueue, started, created: msOf(job.createdAt), plan, lane: laneOf(job) };
       if (!done && entry.lane && !entry.lane.assigned) openUnassigned.add(entry.lane.id); // ช่อง "ยังไม่ระบุ" แสดงเฉพาะเมื่อมีงานที่ยังไม่เสร็จ
       if (!entriesByOrder.has(order.id)) entriesByOrder.set(order.id, []);
       entriesByOrder.get(order.id).push(entry);
@@ -521,6 +537,7 @@
     // queueIndex = ลำดับแถวในคิวของแผนก (1 = หัวคิว รวมงานที่เริ่มแล้ว · ใช้เรียงแถว) · null = ไม่อยู่ในคิว (เสร็จ / พัก / แผนกที่ไม่มีคิว)
     // pendingIndex = ลำดับที่รอทำ (ตำแหน่งในบรรดางานที่ยังไม่เริ่ม 1..n · เลขเดียวกับประวัติการแก้และหน้าต่างแก้) · null = เริ่มแล้ว / ไม่อยู่ในคิว
     // rank / urgent / locked / startNotBefore = แผนที่จัดไว้ของงานที่ยังไม่เสร็จ · movable = งานที่ยังไม่เริ่มในคิว (ย้ายลำดับได้)
+    // manualDays = จำนวนวันทำงานที่กำหนดเอง (null = ตามคำนวณ) · computedHours / computedSource / computedReason = เวลาที่คำนวณได้ (เท่ากับ hours / source / reason เมื่อไม่ได้กำหนดเอง)
     // เฟส 3: laneId = ช่องทาง (result.lanes · null = แผนกที่ไม่มีคิว / ช่วงสังเคราะห์) · groupId = กลุ่มเครื่อง (null = ช่องทางเสมือน) · unit = เครื่องที่ 1..N ของกลุ่ม (null = ช่องทางเสมือน / เสร็จ / พัก)
     //   workStart = เวลาที่เริ่มลงมือตามแผน (งานที่เริ่มแล้ว = เมื่อเครื่องรับงานต่อจากตอนนี้ · อื่น ๆ = plannedStart) · readyAt = เวลาที่เริ่มได้เร็วสุดถ้ามีเครื่องว่าง (แผนกก่อนหน้า / เริ่มได้ไม่ก่อน · null = เสร็จแล้ว)
     //   workStart / readyAt ใช้แบ่งภาระงานลงสัปดาห์ใน capacityLoad
@@ -532,6 +549,7 @@
         synthetic: false, jobId: String(job.id), status: String(job.status ?? ""), hold: !entry.inQueue && job.status === "hold", done: entry.done,
         qtyPlanned: numOf(job.qtyPlanned), qtyDone: numOf(job.qtyDone), qtyReject: numOf(job.qtyReject), dueAt,
         plannedStart, plannedFinish, hours: hours.hours, source: hours.source, reason: hours.reason,
+        manualDays: plan.manualDays ?? null, computedHours: (hours.computed ?? hours).hours, computedSource: (hours.computed ?? hours).source, computedReason: (hours.computed ?? hours).reason,
         actualStart: actual.start, actualFinish: actual.finish, progress: entry.done ? 1 : actual.progress, actualSource: actual.source ?? null,
         lateDept: false, state: "todo",
         queueIndex, pendingIndex, rank: plan.rank, urgent: plan.urgent, locked: plan.locked, startNotBefore: plan.startNotBefore,
@@ -686,6 +704,7 @@
       id: `${dept}:${order.id}`, orderId: order.id, dept, itemCode: "", name: SYNTHETIC_NAME[dept], kind: "", uom: "", synthetic: true, jobId: null,
       status: done ? "done" : "todo", hold: false, done, qtyPlanned: 0, qtyDone: 0, qtyReject: 0, dueAt: null,
       plannedStart, plannedFinish, hours: HOURS_PER_DAY * settings.fixedDays[dept], source: "fixed", reason: "",
+      manualDays: null, computedHours: HOURS_PER_DAY * settings.fixedDays[dept], computedSource: "fixed", computedReason: "",
       actualStart: null, actualFinish: null, progress: done ? 1 : 0, actualSource: null, lateDept: false, state: "todo",
       queueIndex: null, pendingIndex: null, rank: null, urgent: false, locked: false, startNotBefore: null, movable: false,
       groupId: null, laneId: null, unit: null, workStart: plannedStart, readyAt: null, ...extra,
@@ -848,6 +867,7 @@
         standard: stages.filter((stage) => stage.source === "standard").length,
         fallback: stages.filter((stage) => stage.source === "fallback").length,
         fixed: stages.filter((stage) => stage.source === "fixed").length,
+        manual: stages.filter((stage) => stage.source === "manual").length, // กำหนดจำนวนวันเอง (standard + fallback + fixed + manual = stages)
         lateOrders: orderRows.filter((row) => row.late).length,
         riskStages: stages.filter((stage) => stage.state === "risk").length,
       },
@@ -1132,6 +1152,7 @@
   //            | { kind: "urgent", dept, jobId, value: boolean } (งานด่วนขึ้นหน้าคิวแบบคงลำดับเดิม)
   //            | { kind: "date", dept, jobId, value: "YYYY-MM-DD" | null } (เริ่มได้ไม่ก่อน) | { kind: "group", dept, jobId, value: groupId | null }
   //            | { kind: "overtime", groupId, date: "YYYY-MM-DD", hours (0 = ลบ) } | { kind: "order", itemCode, qty, whDue }
+  //            | { kind: "days", dept, jobId, days: 1–120 | null } (จำนวนวันทำงานที่กำหนดเอง · null = ตามคำนวณ)
   //   คิวที่รอทำ = base.queues (ของฐานข้อมูลเมื่อมี · ทางสำรองเมื่อไม่มี) ใส่เป็น plan.queues ทุกแผนก ผลจึงเท่าเดิมเมื่อไม่มีการแก้
   //   งานของใบสมมติเข้าคิวตามลำดับตั้งต้น (ก่อนงานไม่ด่วนตัวแรกที่คีย์ตั้งต้นมากกว่า = ตำแหน่งที่ private.gantt_queue จะให้งานที่ยังไม่ถูกจัด)
   // options = { base (buildSchedule ของ input · ไม่ส่ง = คำนวณใหม่), rules (bom-rules ของใบสมมติ) }
@@ -1143,7 +1164,7 @@
     const queues = Object.fromEntries(QUEUE_DEPTS.map((dept) => [dept, arrayOf(base?.queues?.[dept]).map(String)]));
     const rows = new Map();
     for (const row of planRowsOf(input.plan)) if (row && typeof row === "object" && row.jobId !== null && row.jobId !== undefined && row.jobId !== "") rows.set(String(row.jobId), { ...row });
-    const rowOf = (id, dept) => rows.get(id) ?? { jobId: id, dept, rank: null, startNotBefore: null, urgent: false, locked: false, machineGroupId: null };
+    const rowOf = (id, dept) => rows.get(id) ?? { jobId: id, dept, rank: null, startNotBefore: null, urgent: false, locked: false, machineGroupId: null, manualDays: null };
     const setRow = (id, dept, patch) => rows.set(id, { ...rowOf(id, dept), ...patch });
     const urgentOf = (id) => rows.get(id)?.urgent === true;
     const capacity = input.capacity && typeof input.capacity === "object" ? { ...input.capacity, overtime: arrayOf(input.capacity.overtime).map((row) => ({ ...row })) } : null;
@@ -1166,7 +1187,7 @@
       const dept = String(trial?.dept ?? "");
       const id = String(trial?.jobId ?? "");
       const queue = queues[dept] ?? null;
-      if (["move", "urgent", "date", "group"].includes(kind) && (!queue || !queue.includes(id))) { fail("not-waiting"); return; }
+      if (["move", "urgent", "date", "group", "days"].includes(kind) && (!queue || !queue.includes(id))) { fail("not-waiting"); return; }
       if (kind === "move") {
         const from = queue.indexOf(id);
         const urgent = urgentOf(id);
@@ -1187,6 +1208,11 @@
         setRow(id, dept, { startNotBefore: value });
       } else if (kind === "group") {
         setRow(id, dept, { machineGroupId: trial.value ? String(trial.value) : null });
+      } else if (kind === "days") {
+        const clear = trial.days === null || trial.days === undefined;
+        const days = clear ? null : manualDaysOf(trial.days);
+        if (!clear && days === null) { fail("invalid"); return; }
+        setRow(id, dept, { manualDays: days });
       } else if (kind === "overtime") {
         if (!capacity) { fail("no-capacity"); return; }
         const group = arrayOf(capacity.groups).find((row) => row && String(row.id) === String(trial.groupId ?? "") && row.active !== false);

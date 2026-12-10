@@ -5292,10 +5292,13 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   //   เวอร์ชัน / ชุดงานของ p_order = GANTT_STALE · ไม่มี p_job_id / patch ผิดรูป = GANTT_INVALID · ผู้จัดการแผนกตั้งด่วน / ล็อก = BOM_FORBIDDEN · งานที่แก้ไม่อยู่ในคิว = GANTT_STARTED / GANTT_INVALID
   //   งานอื่นถูกย้าย / ค่าใน patch ผิด / งานด่วนไม่อยู่หน้า = GANTT_INVALID · ผู้จัดการแผนก: งานที่ล็อกย้าย / แก้วันไม่ได้ และงานที่ล็อกอื่นต้องอยู่ตำแหน่งเดิม = GANTT_LOCKED
   //   ไม่มีอะไรเปลี่ยน (เลื่อนเลขอย่างเดียวไม่นับ) = GANTT_NO_CHANGE · เหตุผล 3–500 ตัวอักษร
+  //   กำหนดจำนวนวันเอง (20270221010000): patch days = จำนวนเต็ม 1–120 หรือ null (ล้าง) · อื่น ๆ = GANTT_INVALID · ผู้จัดการแผนกแก้จำนวนวันของงานที่ล็อก = GANTT_LOCKED
+  //     แถวแผนเก็บเป็น manualDays · app_gantt_plan ส่ง manualDays ต่องาน + manualDays: true (ธงว่าฐานข้อมูลรับแล้ว)
   // ?ganttdemo=1: แผนสาธิตครั้งเดียว (คิว GR จัดไว้แล้ว · งานด่วน · งานที่ฝ่ายวางแผนล็อก · เริ่มได้ไม่ก่อน · ประวัติสองสามแถว) และนาทีต่อ kg สมมติของสูตรยางที่ยังไม่มีเวลามาตรฐาน
   const GANTT_KEY = sandbox ? "mnp-harness-gantt" : "mnp-harness-gantt-real";
   const GANTT_DEPTS = ["RB", "GR", "PT", "BG", "PK"];
-  const GANTT_FIELDS = ["startNotBefore", "urgent", "locked", "machineGroup"]; // machineGroup = เฟส 3 (กลุ่มเครื่องของงาน · แถวแผนเก็บเป็น machineGroupId)
+  const GANTT_FIELDS = ["startNotBefore", "urgent", "locked", "machineGroup", "days"]; // machineGroup = เฟส 3 (กลุ่มเครื่องของงาน · แถวแผนเก็บเป็น machineGroupId) · days = จำนวนวันทำงานที่กำหนดเอง (แถวแผนเก็บเป็น manualDays)
+  const ganttDaysOk = (value) => value === null || (Number.isInteger(value) && value >= 1 && value <= 120);
   // นาทีต่อ kg สมมติของชุดสาธิต (เฉพาะสูตรที่คำนวณจากเวลามาตรฐานไม่ได้ · DM03 เว้นไว้ให้เห็นงาน RB ที่ใช้ค่าตั้งต้น)
   const GANTT_DEMO_RATES = { DM01: 2.4 };
   let ganttStore = null;
@@ -5315,7 +5318,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   const ganttMs = (value) => { const ms = typeof value === "number" ? value : Date.parse(String(value ?? "")); return Number.isFinite(ms) ? ms : null; };
   const ganttNullsLast = (a, b) => (a === b ? 0 : a === null ? 1 : b === null ? -1 : a - b);
   const ganttText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-  const ganttPlanOf = (plans, id) => plans?.[id] ?? { rank: null, startNotBefore: null, urgent: false, locked: false, machineGroupId: null };
+  const ganttPlanOf = (plans, id) => plans?.[id] ?? { rank: null, startNotBefore: null, urgent: false, locked: false, machineGroupId: null, manualDays: null };
   function ganttQueue(master, dept, plans) {
     const orderOf = new Map(master.orders.map((order) => [order.id, order]));
     const keyOf = (job) => { const order = orderOf.get(job.orderId) ?? {}; return [ganttMs(order.whDue), ganttMs(order.orderedAt), String(order.id ?? ""), ganttMs(job.createdAt), String(job.id)]; };
@@ -5371,7 +5374,23 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     if (ganttDemo && !ganttStore.seeded) ganttDemoSeed();
     if (ganttDemo && ganttStore.seeded && !ganttStore.capSeeded) ganttCapacitySeed();
     if (ganttDemo && ganttStore.seeded && !ganttStore.baseSeeded) ganttBaselineSeed();
+    if (ganttDemo && ganttStore.seeded && !ganttStore.daysSeeded) ganttDaysSeed();
     return ganttStore;
+  }
+  // ชุดสาธิตกำหนดจำนวนวันเอง (ครั้งเดียว · หนึ่งการบันทึกตามกติกาของ app_gantt_save): หัวหน้าแปรรูปกำหนดงาน GR ท้ายคิวที่ไม่ด่วน ไม่ล็อก ไม่มีวันเริ่ม ให้ใช้ 3 วันทำงาน
+  function ganttDaysSeed() {
+    const master = bomLoad();
+    const target = ganttQueue(master, "GR", ganttStore.plans).filter((job) => {
+      const plan = ganttPlanOf(ganttStore.plans, job.id);
+      return !plan.urgent && !plan.locked && !plan.startNotBefore;
+    }).at(-1);
+    ganttStore.daysSeeded = true;
+    if (!target) { ganttPersist(); return; }
+    ganttStore.plans[target.id] = { ...ganttPlanOf(ganttStore.plans, target.id), dept: "GR", manualDays: 3 };
+    ganttStore.changes = [{ at: iso(startedAt - 0.1 * DAY), by: "วิไล หัวหน้าแปรรูป", dept: "GR", jobId: target.id, orderId: target.orderId, field: "days", from: null, to: "3", reason: "เครื่องเจียร์ตัวหนึ่งรอซ่อม งานนี้ใช้เวลานานกว่าที่คำนวณ (ข้อมูลสาธิต)" }, ...ganttStore.changes]
+      .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+    ganttStore.versions.GR = Number(ganttStore.versions.GR ?? 0) + 1;
+    ganttPersist();
   }
   // แผนสาธิต (ครั้งเดียว · หลังชุดสาธิตของ BOM มีใบ DEMO-G แล้ว) = สามการบันทึกตามกติกาของ app_gantt_save:
   //   (1) ฝ่ายวางแผนล็อกงาน GR ของ DEMO-G02 (ทุกงานได้ลำดับตามคิวตั้งต้น) (2) ตั้งงาน GR ของ DEMO-G04 เป็นงานด่วน (ขึ้นหัวคิว) (3) หัวหน้าแปรรูปตั้งเริ่มได้ไม่ก่อนของงานแรกของ DEMO-G06 อีก 6 วัน
@@ -5423,14 +5442,14 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     const master = bomLoad();
     const exists = new Set(master.jobs.map((job) => job.id));
     const plans = Object.entries(store.plans).filter(([jobId]) => exists.has(jobId))
-      .map(([jobId, row]) => ({ jobId, dept: row.dept, rank: Number.isInteger(row.rank) ? row.rank : null, startNotBefore: row.startNotBefore ?? null, urgent: row.urgent === true, locked: row.locked === true, machineGroupId: row.machineGroupId ?? null }));
+      .map(([jobId, row]) => ({ jobId, dept: row.dept, rank: Number.isInteger(row.rank) ? row.rank : null, startNotBefore: row.startNotBefore ?? null, urgent: row.urgent === true, locked: row.locked === true, machineGroupId: row.machineGroupId ?? null, manualDays: Number.isInteger(row.manualDays) ? row.manualDays : null }));
     const changes = [...store.changes].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, 500).map((row) => ({ at: row.at, by: row.by, dept: row.dept, jobId: row.jobId, orderId: row.orderId, field: row.field, from: row.from, to: row.to, reason: row.reason, subject: row.subject ?? null }));
     const queues = Object.fromEntries(GANTT_DEPTS.map((dept) => [dept, ganttQueue(master, dept, store.plans).map((job) => job.id)]));
     const reader = bomCanRead(actor);
     // เฟส 4 M2: แผนตั้งต้น (เวลา ISO UTC เรียงตามรหัสงาน) · ฝ่ายขายอย่างเดียว = []
     const baselines = Object.entries(store.baselines).filter(([jobId]) => exists.has(jobId)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([jobId, row]) => ({ jobId, plannedStart: row.start, plannedFinish: row.finish, savedAt: row.savedAt }));
-    return clone({ versions: Object.fromEntries(GANTT_DEPTS.map((dept) => [dept, Number(store.versions[dept] ?? 0)])), queues, plans, changes: reader ? changes : [], baselines: reader ? baselines : [], rights: reader ? ganttRights(actor) : { pp: false, depts: [], machineDepts: [], baseline: false } });
+    return clone({ versions: Object.fromEntries(GANTT_DEPTS.map((dept) => [dept, Number(store.versions[dept] ?? 0)])), queues, plans, changes: reader ? changes : [], baselines: reader ? baselines : [], rights: reader ? ganttRights(actor) : { pp: false, depts: [], machineDepts: [], baseline: false }, manualDays: true });
   };
   // นาทีต่อ kg ต่อสูตรยางของ BOM (ไม่ส่งสูตร น้ำหนัก ราคา) · ใช้กฎต้นทุนของหน้า (MNP_COST_RULES) เลือก revision / เวลามาตรฐานแบบเดียวกับฐานข้อมูล · ไม่มีกฎ = ทุกสูตร no-recipe
   const ganttRates = () => {
@@ -5496,8 +5515,9 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       if (key === "startNotBefore" && patch[key] !== null && !ganttDayOk(patch[key])) fail("GANTT_INVALID");
       if ((key === "urgent" || key === "locked") && typeof patch[key] !== "boolean") fail("GANTT_INVALID");
       if (key === "machineGroup" && patch[key] !== null && (typeof patch[key] !== "string" || !patch[key])) fail("GANTT_INVALID");
+      if (key === "days" && !ganttDaysOk(patch[key])) fail("GANTT_INVALID");
     }
-    const oldValue = (key) => (key === "startNotBefore" ? old.startNotBefore ?? null : key === "machineGroup" ? old.machineGroupId ?? null : old[key] === true);
+    const oldValue = (key) => (key === "startNotBefore" ? old.startNotBefore ?? null : key === "machineGroup" ? old.machineGroupId ?? null : key === "days" ? (Number.isInteger(old.manualDays) ? old.manualDays : null) : old[key] === true);
     const changed = GANTT_FIELDS.filter((key) => keys.includes(key) && oldValue(key) !== patch[key]);
     // เฟส 3: กลุ่มเครื่องที่ตั้งใหม่ต้องเปิดใช้และเป็นของแผนกนี้ (ตรวจเมื่อค่าเปลี่ยน)
     if (changed.includes("machineGroup") && patch.machineGroup !== null && !store.groups.some((group) => group.id === patch.machineGroup && group.dept === p_dept && group.active)) fail("GANTT_INVALID");
@@ -5510,7 +5530,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     }
     // 9) ผู้จัดการแผนก: งานที่ล็อกย้าย / แก้วันไม่ได้ (กลุ่มเครื่องเปลี่ยนได้ · เฟส 3.1) · งานที่ล็อกอื่นต้องอยู่ตำแหน่งเดิม
     if (!pp) {
-      if (old.locked === true && (newPos !== oldPos || changed.includes("startNotBefore"))) fail("GANTT_LOCKED");
+      if (old.locked === true && (newPos !== oldPos || changed.includes("startNotBefore") || changed.includes("days"))) fail("GANTT_LOCKED");
       if (q.some((id, index) => id !== jobId && ganttPlanOf(store.plans, id).locked === true && order[index] !== id)) fail("GANTT_LOCKED");
     }
     // 10) ต้องมีการเปลี่ยนจริง (เลื่อนเลขของงานอื่นอย่างเดียวไม่นับ)
@@ -5530,6 +5550,11 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       if (key === "machineGroup") {
         note("machine_group", groupName(before), groupName(patch[key]));
         next[jobId].machineGroupId = patch[key];
+        continue;
+      }
+      if (key === "days") {
+        note("days", before === null ? null : String(before), patch.days === null ? null : String(patch.days));
+        next[jobId].manualDays = patch.days;
         continue;
       }
       note(key === "startNotBefore" ? "start_not_before" : key, before === null ? null : String(before), patch[key] === null ? null : String(patch[key]));

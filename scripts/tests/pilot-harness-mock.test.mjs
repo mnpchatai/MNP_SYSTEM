@@ -729,7 +729,7 @@ test("gantt phase 2: plan, RB rates and save follow the contract for PP, a depar
     const master = (await rpc("app_bom_master")).data;
     const head = (await rpc("app_gantt_plan")).data;
     assert.deepEqual(head.rights, { pp: false, depts: ["GR"], machineDepts: ["GR"], baseline: false }, "opened directly as the GR head");
-    assert.equal(head.versions.GR, 3);
+    assert.equal(head.versions.GR, 4, "three demo saves + the manual days demo (20270221010000)");
     assert.deepEqual(Object.keys(head.versions), ["RB", "GR", "PT", "BG", "PK"]);
     const planOf = (plan, orderId) => plan.plans.find((row) => master.jobs.find((job) => job.id === row.jobId)?.orderId === orderId && row.dept === "GR");
     assert.equal(planOf(head, "DEMO-G04").urgent, true, "an urgent job");
@@ -755,7 +755,7 @@ test("gantt phase 2: plan, RB rates and save follow the contract for PP, a depar
     const urgentRows = head.changes.filter((row) => row.jobId === urgentId);
     assert.deepEqual(urgentRows.map((row) => row.field).sort(), ["order", "urgent"], "the demo urgent save moved the job to the front: an order row and an urgent row");
     assert.equal(urgentRows.find((row) => row.field === "order").to, "1");
-    const save = (args) => rpc("app_gantt_save", { p_dept: "GR", p_expected_version: 3, p_order: order, p_job_id: null, p_patch: null, p_reason: "ทดสอบการแก้แผน", ...args });
+    const save = (args) => rpc("app_gantt_save", { p_dept: "GR", p_expected_version: 4, p_order: order, p_job_id: null, p_patch: null, p_reason: "ทดสอบการแก้แผน", ...args });
     const code = async (args) => (await save(args)).error?.message;
     const moved = (id, to) => { const next = order.filter((item) => item !== id); next.splice(to, 0, id); return next; };
     // หัวหน้า GR: ย้ายงานที่ล็อก / ข้ามงานที่ล็อก / เปลี่ยนวันของงานที่ล็อก = GANTT_LOCKED · งานด่วน / ล็อก = BOM_FORBIDDEN
@@ -766,7 +766,7 @@ test("gantt phase 2: plan, RB rates and save follow the contract for PP, a depar
     assert.equal(await code({ p_job_id: order[1], p_patch: { urgent: true } }), "BOM_FORBIDDEN");
     assert.equal(await code({ p_dept: "PT" }), "BOM_FORBIDDEN", "another department's queue");
     assert.equal(await code({ p_reason: " ab " }), "GANTT_REASON_REQUIRED");
-    assert.equal(await code({ p_expected_version: 2 }), "GANTT_STALE");
+    assert.equal(await code({ p_expected_version: 3 }), "GANTT_STALE");
     assert.equal(await code({ p_order: order.slice(1) }), "GANTT_STALE", "a job missing from the order");
     assert.equal(await code({ p_order: [...order, order[0]] }), "GANTT_STALE", "a duplicate");
     assert.equal(await code({ p_job_id: order[2] }), "GANTT_NO_CHANGE");
@@ -780,7 +780,7 @@ test("gantt phase 2: plan, RB rates and save follow the contract for PP, a depar
     // ย้ายงานท้ายคิวขึ้นหนึ่งลำดับ (ไม่ข้ามงานที่ล็อก): สำเร็จ · ประวัติแถว "order" เดียวของงานนั้น (ลำดับที่รอทำเดิม → ใหม่)
     const ok = await save({ p_order: moved(order[last], last - 1), p_job_id: order[last] });
     assert.equal(ok.error, null);
-    assert.deepEqual(ok.data, { version: 4 });
+    assert.deepEqual(ok.data, { version: 5 });
     const after = (await rpc("app_gantt_plan")).data;
     assert.deepEqual(after.queues.GR, moved(order[last], last - 1), "the queue readers get is the saved order");
     const fresh = after.changes.filter((row) => row.reason === "ทดสอบการแก้แผน");
@@ -791,7 +791,7 @@ test("gantt phase 2: plan, RB rates and save follow the contract for PP, a depar
     // พนักงาน GR: อ่านได้ ไม่มีสิทธิ์แก้
     await as("persona-gr");
     assert.deepEqual((await rpc("app_gantt_plan")).data.rights, { pp: false, depts: [], machineDepts: [], baseline: false });
-    assert.equal(await code({ p_expected_version: 4 }), "BOM_FORBIDDEN");
+    assert.equal(await code({ p_expected_version: 5 }), "BOM_FORBIDDEN");
     // ฝ่ายวางแผน: ทุกคิว · ตั้งงานด่วน / ล็อกได้ · งานที่เริ่มแล้ว = GANTT_STARTED · ช่องที่ไม่รู้จัก / วันที่ผิด = GANTT_INVALID
     await as("persona-pp");
     const pp = (await rpc("app_gantt_plan")).data;
@@ -799,7 +799,7 @@ test("gantt phase 2: plan, RB rates and save follow the contract for PP, a depar
     const ppOrder = pp.queues.GR;
     const live = (job) => ["released", "in_progress"].includes(master.orders.find((row) => row.id === job.orderId)?.status);
     const started = master.jobs.find((job) => job.dept === "GR" && job.status === "in_progress" && live(job));
-    const ppSave = (args) => rpc("app_gantt_save", { p_dept: "GR", p_expected_version: 4, p_order: ppOrder, p_job_id: null, p_patch: null, p_reason: "ฝ่ายวางแผนปรับแผน", ...args });
+    const ppSave = (args) => rpc("app_gantt_save", { p_dept: "GR", p_expected_version: 5, p_order: ppOrder, p_job_id: null, p_patch: null, p_reason: "ฝ่ายวางแผนปรับแผน", ...args });
     assert.equal((await ppSave({ p_dept: "XX" })).error?.message, "GANTT_INVALID");
     assert.equal((await ppSave({ p_job_id: started.id, p_patch: { urgent: true } })).error?.message, "GANTT_STARTED");
     assert.equal((await ppSave({ p_job_id: ppOrder[3], p_patch: { colour: "red" } })).error?.message, "GANTT_INVALID");
@@ -815,12 +815,89 @@ test("gantt phase 2: plan, RB rates and save follow the contract for PP, a depar
     assert.equal(done.plans.find((row) => row.jobId === ppOrder[3]).locked, true);
     // ตั้งงานด่วนพร้อมย้ายไปท้ายกลุ่มงานด่วน: แถว order + urgent · PP ย้ายข้ามงานที่ล็อกได้
     const urgentOrder = [ppOrder[0], tail, ...ppOrder.slice(1, -1)];
-    const raised = await rpc("app_gantt_save", { p_dept: "GR", p_expected_version: 5, p_order: urgentOrder, p_job_id: tail, p_patch: { urgent: true }, p_reason: "ลูกค้าขอด่วน" });
+    const raised = await rpc("app_gantt_save", { p_dept: "GR", p_expected_version: 6, p_order: urgentOrder, p_job_id: tail, p_patch: { urgent: true }, p_reason: "ลูกค้าขอด่วน" });
     assert.equal(raised.error, null);
     const last2 = (await rpc("app_gantt_plan")).data;
     assert.deepEqual(last2.queues.GR, urgentOrder);
     assert.deepEqual(last2.changes.filter((row) => row.reason === "ลูกค้าขอด่วน").map((row) => [row.field, row.from, row.to]),
       [["urgent", "false", "true"], ["order", String(ppOrder.length), "2"]], "newest first within a save, like seq desc in the database");
+  } finally {
+    for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
+  }
+});
+// แผนผลิต กำหนดจำนวนวันเอง (20270221010000): app_gantt_plan ส่ง manualDays + ธง · app_gantt_save รับ days ตามสัญญา (สิทธิ์ เริ่มแล้ว ล็อก ช่วงค่า ไม่เปลี่ยน ประวัติ)
+test("gantt manual days: ?ganttdemo=1 seeds one GR override with history; days follow the save contract for PP, the GR head and staff", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const keys = ["MNP_BOM_RULES", "MNP_BOM_ACTIONS", "MNP_BOM_SEED", "MNP_RUBBERFLOW_RULES", "MNP_RUBBERFLOW_ACTIONS", "MNP_RUBBERFLOW_SEED", "MNP_COST_RULES"];
+  const saved = Object.fromEntries(keys.map((key) => [key, globalThis[key]]));
+  try {
+    globalThis.MNP_BOM_RULES = require("../../modules/bom-rules.js");
+    globalThis.MNP_RUBBERFLOW_RULES = require("../../modules/rubberflow-rules.js");
+    globalThis.MNP_BOM_ACTIONS = require("../../modules/bom-actions.js");
+    globalThis.MNP_BOM_SEED = require("../../modules/bom-seed.js");
+    globalThis.MNP_RUBBERFLOW_ACTIONS = require("../../modules/rubberflow-actions.js");
+    globalThis.MNP_RUBBERFLOW_SEED = require("../../modules/rubberflow-seed.js");
+    globalThis.MNP_COST_RULES = require("../../modules/cost-rules.js");
+    const P = require("../../modules/production-schedule.js");
+    const R = globalThis.MNP_BOM_RULES;
+    const { client: sb } = createMockSupabase({ sandbox: true, ganttDemo: true, as: "persona-grh", now: () => NOW });
+    const rpc = async (name, args = {}) => sb.rpc(name, args);
+    const as = async (persona) => assert.equal((await rpc("app_sandbox_enter", { p_persona_id: persona })).error, null);
+    const master = (await rpc("app_bom_master")).data;
+    const plan = (await rpc("app_gantt_plan")).data;
+    assert.equal(plan.manualDays, true, "the feature flag of the new database");
+    assert.ok(plan.plans.every((row) => row.manualDays === null || Number.isInteger(row.manualDays)));
+    const seeded = plan.plans.filter((row) => row.manualDays !== null);
+    assert.equal(seeded.length, 1, "one demo override");
+    assert.equal(seeded[0].manualDays, 3);
+    assert.equal(seeded[0].urgent || seeded[0].locked || seeded[0].startNotBefore !== null, false, "on a plain job");
+    assert.ok(plan.queues.GR.includes(seeded[0].jobId), "a job still waiting");
+    assert.deepEqual(plan.changes.filter((row) => row.field === "days").map((row) => [row.jobId, row.from, row.to, row.by]), [[seeded[0].jobId, null, "3", "วิไล หัวหน้าแปรรูป"]]);
+    // เครื่องคำนวณ: งานที่กำหนดเอง = 3 วันทำงาน ที่มา manual
+    const stage = P.buildSchedule({ now: NOW, orders: master.orders, jobs: master.jobs, holidays: [], grConfig: ["GR", "PT", "BG", "PK"].map((dept) => R.grConfig(master, dept)), grPlans: master.grPlans, grRecords: master.grRecords, grHandovers: master.grHandovers, items: master.items, boms: master.boms, compounds: master.compounds, plan: { plans: plan.plans, queues: plan.queues } })
+      .stages.find((row) => row.id === seeded[0].jobId);
+    assert.deepEqual([stage.source, stage.manualDays, stage.hours], ["manual", 3, 24]);
+
+    const order = plan.queues.GR;
+    const lockedId = plan.plans.find((row) => row.locked)?.jobId;
+    const free = order.find((id) => { const row = plan.plans.find((item) => item.jobId === id); return !row?.locked && !row?.urgent && row?.manualDays === null; });
+    let version = plan.versions.GR;
+    const save = (args) => rpc("app_gantt_save", { p_dept: "GR", p_expected_version: version, p_order: order, p_job_id: free, p_patch: null, p_reason: "ปรับจำนวนวัน", ...args });
+    const code = async (args) => (await save(args)).error?.message;
+    // ค่าผิด = GANTT_INVALID (0 · 121 · 2.5 · "3" · true · {})
+    for (const bad of [0, 121, 2.5, "3", true, {}]) assert.equal(await code({ p_patch: { days: bad } }), "GANTT_INVALID", JSON.stringify(bad));
+    // หัวหน้า GR: งานที่ฝ่ายวางแผนล็อก = GANTT_LOCKED · ค่าเท่าเดิม = GANTT_NO_CHANGE · งานที่เริ่มแล้ว = GANTT_STARTED
+    assert.equal(await code({ p_job_id: lockedId, p_patch: { days: 2 } }), "GANTT_LOCKED");
+    assert.equal(await code({ p_job_id: lockedId, p_patch: { days: null } }), "GANTT_NO_CHANGE", "clearing nothing on a locked job is no change, not a lock error");
+    assert.equal(await code({ p_patch: { days: null } }), "GANTT_NO_CHANGE");
+    assert.equal(await code({ p_job_id: seeded[0].jobId, p_patch: { days: 3 } }), "GANTT_NO_CHANGE");
+    const live = (job) => ["released", "in_progress"].includes(master.orders.find((row) => row.id === job.orderId)?.status);
+    const started = master.jobs.find((job) => job.dept === "GR" && job.status === "in_progress" && live(job));
+    assert.equal(await code({ p_job_id: started.id, p_patch: { days: 2 } }), "GANTT_STARTED");
+    // หัวหน้า GR ตั้ง 5 วัน: ประวัติ days null → "5" · เวอร์ชัน + 1
+    const set = await save({ p_patch: { days: 5 } });
+    assert.equal(set.error, null);
+    assert.deepEqual(set.data, { version: version + 1 });
+    version += 1;
+    let after = (await rpc("app_gantt_plan")).data;
+    assert.equal(after.plans.find((row) => row.jobId === free).manualDays, 5);
+    assert.deepEqual(after.changes.filter((row) => row.reason === "ปรับจำนวนวัน").map((row) => [row.jobId, row.field, row.from, row.to]), [[free, "days", null, "5"]]);
+    // ล้าง (null): "5" → null
+    assert.equal((await save({ p_patch: { days: null }, p_reason: "กลับไปตามคำนวณ" })).error, null);
+    version += 1;
+    after = (await rpc("app_gantt_plan")).data;
+    assert.equal(after.plans.find((row) => row.jobId === free).manualDays, null);
+    assert.deepEqual(after.changes.filter((row) => row.reason === "กลับไปตามคำนวณ").map((row) => [row.field, row.from, row.to]), [["days", "5", null]]);
+    // พนักงาน GR: ไม่มีสิทธิ์ · หัวหน้าแผนกอื่นก็ไม่มี (คิว PT)
+    await as("persona-gr");
+    assert.equal(await code({ p_patch: { days: 2 } }), "BOM_FORBIDDEN");
+    // ฝ่ายวางแผน: แก้จำนวนวันของงานที่ล็อกได้
+    await as("persona-pp");
+    assert.equal((await save({ p_job_id: lockedId, p_patch: { days: 4 }, p_reason: "ฝ่ายวางแผนกำหนดวัน" })).error, null);
+    after = (await rpc("app_gantt_plan")).data;
+    assert.equal(after.plans.find((row) => row.jobId === lockedId).manualDays, 4);
+    assert.equal(after.plans.find((row) => row.jobId === lockedId).locked, true, "the lock stays");
   } finally {
     for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
   }
