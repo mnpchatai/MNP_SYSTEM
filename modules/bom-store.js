@@ -555,7 +555,7 @@
     }
     const map = new Map();
     for (const [id, rows] of Object.entries(value.boms)) map.set(id, decodeRows(value.cols, value.opt, rows));
-    return { epoch: typeof value.epoch === "string" ? value.epoch : null, map };
+    return { epoch: typeof value.epoch === "string" ? value.epoch : null, version: Number.isFinite(value.version) ? value.version : 0, map };
   }
   // บันทึกการใช้งานจาก app_bom_audit: [{at, user, action, detail}] ใหม่สุดก่อน · at เป็นเวลา ISO หรือมิลลิวินาที
   function normalizeAudit(rows) {
@@ -666,13 +666,15 @@
     }
 
     // บรรทัดสูตร BOM (20270222010000): snapshot แบบกระชับไม่มี lines · โหลดทั้งหมดครั้งเดียวด้วย ensureLines() เมื่อหน้าที่ใช้บรรทัดเปิด หรือคำสั่งต้องอ่านบรรทัด
-    // บรรทัดของ BOM เลขหนึ่งไม่เปลี่ยนตลอดรอบข้อมูล (revision แก้ไม่ได้ · bom_bom_lines ไม่มีเลขรุ่น) จึงจำไว้ตามเลข BOM ต่อรอบข้อมูล (epoch)
-    // แล้วเติมให้ snapshot ใหม่ทุกครั้ง (โหลดทั้งชุดใหม่ไม่ต้องดึงบรรทัดซ้ำ) · ส่วนต่างและคำตอบของการบันทึกส่ง BOM พร้อม lines เหมือนเดิม (จำเพิ่มด้วย)
+    // บรรทัดของ BOM เลขเดิมแก้ได้ (saveBom แก้ฉบับที่ยังไม่ปล่อย · bom_save_boms ลบแล้วใส่ใหม่ใต้เลขเดิม) จึงจำไว้ตามเลข BOM พร้อมรุ่นข้อมูลที่แคชถูกต้องถึง (version)
+    // ส่วนต่างและคำตอบของการบันทึกส่ง BOM ที่เปลี่ยนพร้อม lines: รวมเข้าแคชและเลื่อนรุ่นของแคชเมื่อแคชตามทันจุดเริ่มของส่วนต่างนั้น
+    // snapshot ที่โหลดทั้งชุดใหม่เติมจากแคชได้เฉพาะเมื่อแคชใหม่เท่าหรือกว่า snapshot (รอบข้อมูลเดียวกัน) · ไม่งั้นดึงบรรทัดใหม่
     // ระเบียน BOM ใน data ที่ยังไม่มีบรรทัดมี lines เป็นตัวอ่าน (ไม่นับเป็นช่องของระเบียน): หน้าอ่าน = ได้ [] และสั่งโหลด (วาดใหม่เมื่อเสร็จ ด้วย event lines)
     // ระหว่างรันคำสั่ง (strictLines) = โยน BOM_LINES_LOADING: run() ไม่บันทึกอะไร สั่งโหลด และคืนข้อผิดพลาดนี้ (หน้า BOM โหลดเสร็จแล้วทำคำสั่งเดิมให้อีกครั้ง)
-    let linesCache = null; // { epoch, map: Map(เลข BOM → บรรทัด) }
+    let linesCache = null; // { epoch, version, map: Map(เลข BOM → บรรทัด) } · version = รุ่นข้อมูลที่บรรทัดทุกใบในแคชถูกต้องถึง
     let linesLoading = null;
     let linesError = null;
+    let linesRetries = 0;
     let strictLines = false;
     const LINES_LOADING_TEXT = "กำลังโหลดบรรทัดสูตร BOM รอสักครู่แล้วลองอีกครั้ง";
     const linesLoadingError = () => Object.assign(new Error(LINES_LOADING_TEXT), { code: "BOM_LINES_LOADING" });
@@ -691,14 +693,16 @@
       }
     }
     const sameEpoch = (cache, base) => Boolean(cache) && Boolean(base) && (cache.epoch ?? null) === (base.epoch ?? null);
+    const cacheCovers = (base) => sameEpoch(linesCache, base) && (linesCache.version ?? -1) >= (base.version ?? 0);
     function fillLines(records, base, copy) {
-      if (!sameEpoch(linesCache, base)) return;
+      if (!cacheCovers(base)) return;
       for (const bom of records ?? []) if (bom && !hasLines(bom) && linesCache.map.has(bom.id)) setLines(bom, copy ? clone(linesCache.map.get(bom.id)) : linesCache.map.get(bom.id));
     }
-    function rememberLines(base, records) {
-      if (!base) return;
-      if (!sameEpoch(linesCache, base)) linesCache = { epoch: base.epoch ?? null, map: new Map() };
+    // ส่วนต่างจาก base.version ถึง toVersion: ถ้าแคชถูกต้องถึง base.version แล้ว เมื่อรวม BOM ที่เปลี่ยนเข้าไปแคชก็ถูกต้องถึง toVersion
+    function rememberLines(base, records, toVersion) {
+      if (!base || !sameEpoch(linesCache, base)) return;
       for (const bom of records ?? []) if (bom?.id && hasLines(bom)) linesCache.map.set(bom.id, bom.lines);
+      if ((linesCache.version ?? -1) >= (base.version ?? 0) && Number.isFinite(toVersion)) linesCache.version = Math.max(linesCache.version, toVersion);
     }
     function linesReady() {
       return status === "ready" && Boolean(snapshot) && (snapshot.boms ?? []).every(hasLines);
@@ -715,28 +719,39 @@
       }
       linesError = null;
       const forKey = personaKey();
+      let again = false;
       linesLoading = Promise.resolve().then(() => remote.lines()).then(normalizeLines).then(
         (fetched) => {
           if (!snapshot || forKey !== personaKey()) return false;
           // ล้างข้อมูลทดสอบระหว่างนั้น (รอบข้อมูลไม่ตรงชุดที่ถือ): เลข BOM เดิมอาจเป็นคนละใบแล้ว ไม่ใช้ผลนี้ ตามทันก่อน (โหลดทั้งชุดใหม่) แล้วหน้าเรียกอีกครั้ง
           if ((fetched.epoch ?? null) !== (snapshot.epoch ?? null)) { catchUp(); return false; }
-          if (!sameEpoch(linesCache, snapshot)) linesCache = { epoch: snapshot.epoch ?? null, map: new Map() };
-          for (const [id, lines] of fetched.map) if (!linesCache.map.has(id)) linesCache.map.set(id, lines);
-          fillLines(snapshot.boms, snapshot, false);
+          // ผลเก่ากว่าชุดที่ถือ (โหลดทั้งชุดใหม่ระหว่างดึง): BOM ที่เปลี่ยนหรือเพิ่มหลังผลนี้ไม่ถูกต้อง ดึงใหม่ (ไม่ตั้งเป็นไม่มีบรรทัด)
+          if (fetched.version < (snapshot.version ?? 0)) {
+            linesRetries += 1;
+            if (linesRetries > 3) throw new Error("บรรทัดสูตร BOM ไม่ทันข้อมูลล่าสุด");
+            again = true;
+            return false;
+          }
+          linesRetries = 0;
+          // ผลที่เพิ่งดึงชนะแคช (แคชอาจเก่า) · ผลใหม่กว่าชุดที่ถือได้: ระเบียนที่เปลี่ยนระหว่างนั้นมากับส่วนต่างถัดไปพร้อมบรรทัด
+          linesCache = { epoch: snapshot.epoch ?? null, version: fetched.version, map: new Map(fetched.map) };
+          for (const bom of snapshot.boms ?? []) if (bom && hasLines(bom) && !linesCache.map.has(bom.id)) linesCache.map.set(bom.id, bom.lines);
+          for (const bom of snapshot.boms ?? []) if (bom && linesCache.map.has(bom.id)) setLines(bom, linesCache.map.get(bom.id));
           // BOM ที่ไม่อยู่ในผล (ไม่ควรมี: เลข BOM ไม่ถูกลบ) = ไม่มีบรรทัด ไม่งั้นหน้าสั่งโหลดวนไม่จบ
           for (const bom of snapshot.boms ?? []) if (!hasLines(bom)) setLines(bom, []);
-          if (data) fillLines(data.boms, snapshot, true);
+          for (const bom of data?.boms ?? []) if (bom && linesCache.map.has(bom.id) && !hasLines(bom)) setLines(bom, clone(linesCache.map.get(bom.id)));
           for (const bom of data?.boms ?? []) if (!hasLines(bom)) setLines(bom, []);
           emit({ type: "lines" });
           return true;
         },
         (error) => {
+          linesRetries = 0;
           linesError = mapRemoteError(error, "โหลดบรรทัดสูตร BOM ไม่สำเร็จ");
           emit({ type: "lines-failed", error: linesError });
           return false;
         },
       ).finally(() => { linesLoading = null; });
-      return linesLoading;
+      return linesLoading.then((ready) => (again ? ensureLines() : ready));
     }
 
     function assemble() {
@@ -753,7 +768,7 @@
     }
     // รวมส่วนต่างเข้าชุดข้อมูลของฐานข้อมูล (snapshot) และเข้า data ที่หน้าใช้ถ้า intoData · คืน true ถ้าเนื้อหาใน data ต่างไปจากเดิม (ต้องวาดหน้าใหม่)
     function snapshotWith(base, delta) {
-      rememberLines(base, delta.changes.boms?.upsert);
+      rememberLines(base, delta.changes.boms?.upsert, delta.version);
       const next = { ...base, version: Math.max(base.version ?? 0, delta.version), epoch: base.epoch ?? delta.epoch ?? null };
       for (const list of REMOTE_LISTS) next[list] = applyEntry(list, base[list], delta.changes[list], false).records;
       return next;

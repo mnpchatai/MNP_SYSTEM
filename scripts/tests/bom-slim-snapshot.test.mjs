@@ -102,11 +102,56 @@ test("a command that reads BOM lines before they load saves nothing, loads them,
   const third = store.run("readLines", {});
   assert.equal(third.ok, true);
   assert.deepEqual(third.result, { count: 1 }, "computed from the real lines");
-  // โหลดทั้งชุดใหม่ (เช่น ชนแล้วตามทันไม่ได้): บรรทัดที่จำไว้ของรอบข้อมูลเดียวกันเติมให้เอง ไม่ดึงซ้ำ
+  // โหลดทั้งชุดใหม่ที่รุ่นข้อมูลไม่เปลี่ยน: บรรทัดที่จำไว้เติมให้เอง ไม่ดึงซ้ำ
   await store.reload();
   assert.equal(calls.load, 2);
   assert.equal(store.linesReady(), true, "the remembered lines fill the new snapshot");
   assert.equal(calls.lines, 1, "no second lines call");
+});
+
+// บรรทัดของ BOM เลขเดิมแก้ได้ (บันทึกฉบับเดิม): โหลดทั้งชุดใหม่ที่รุ่นใหม่กว่าแคช = ไม่เติมจากแคช ดึงบรรทัดใหม่
+test("after another session edits a BOM's lines in place, a full reload does not reuse the remembered lines", async () => {
+  const { remote, calls, save, rpc } = await setup();
+  const store = storeApi.createStore({ actions: A, now: () => NOW, remote, persona: () => planner });
+  await store.ensureLoaded();
+  await store.ensureLines();
+  const bom = (await rpc("app_bom_master")).boms.find((row) => row.id === "BOM-69-0001");
+  await save({ boms: { upsert: [{ ...bom, lines: [{ childCode: "P-1", qty: 2 }, { childCode: "P-2", qty: 5 }], changeLog: [...(bom.changeLog ?? []), { at: NOW, by: "อื่น", text: "แก้ในฉบับเดิม" }] }] } }, "saveBom");
+  await store.reload();
+  assert.equal(store.linesReady(), false, "the remembered lines are older than the new snapshot");
+  assert.equal(await store.ensureLines(), true);
+  assert.equal(calls.lines, 2, "the lines are fetched again");
+  assert.equal(store.data().boms.find((row) => row.id === "BOM-69-0001").lines.length, 2, "the client shows the database lines");
+});
+
+// ส่วนต่างที่มี BOM แก้ในฉบับเดิมพาบรรทัดใหม่มาด้วย: แคชเลื่อนรุ่นตาม โหลดทั้งชุดใหม่ที่รุ่นเดียวกันจึงไม่ต้องดึงซ้ำและได้บรรทัดใหม่
+test("a delta keeps the remembered lines current, so a later full reload at that version reuses them", async () => {
+  const { remote, calls, save, rpc } = await setup();
+  const store = storeApi.createStore({ actions: A, now: () => NOW, remote, persona: () => planner });
+  await store.ensureLoaded();
+  await store.ensureLines();
+  const bom = (await rpc("app_bom_master")).boms.find((row) => row.id === "BOM-69-0001");
+  await save({ boms: { upsert: [{ ...bom, lines: [{ childCode: "P-2", qty: 7 }], changeLog: [...(bom.changeLog ?? []), { at: NOW, by: "อื่น", text: "แก้ในฉบับเดิม" }] }] } }, "saveBom");
+  await store.catchUp();
+  await store.reload();
+  assert.equal(store.linesReady(), true);
+  assert.equal(calls.lines, 1);
+  assert.deepEqual(plain(store.data().boms.find((row) => row.id === "BOM-69-0001").lines).map((line) => [line.childCode, line.qty]), [["P-2", 7]]);
+});
+
+// ดึงบรรทัดได้ผลที่เก่ากว่าชุดที่ถือ (โหลดทั้งชุดใหม่ระหว่างดึง): ไม่ตั้ง BOM ใหม่เป็นไม่มีบรรทัด ดึงอีกครั้ง
+test("a lines reply older than the snapshot is fetched again instead of marking new BOMs empty", async () => {
+  const { remote, calls, save } = await setup();
+  const old = await remote.lines();
+  calls.lines = 0;
+  await save({ items: { upsert: [item("FG-3", "FG")] } }, "saveItem");
+  await save({ boms: { upsert: [{ id: "BOM-69-0003", itemCode: "FG-3", revision: 1, status: "approved", ownerDept: "PK", lines: [{ childCode: "P-1", qty: 4 }], note: "" }] } }, "saveBom");
+  let first = true;
+  const store = storeApi.createStore({ actions: A, now: () => NOW, remote: { ...remote, lines: async () => { if (first) { first = false; calls.lines += 1; return old; } return remote.lines(); } }, persona: () => planner });
+  await store.ensureLoaded();
+  assert.equal(await store.ensureLines(), true);
+  assert.equal(calls.lines, 2);
+  assert.equal(store.data().boms.find((row) => row.id === "BOM-69-0003").lines.length, 1);
 });
 
 test("lines of a BOM that arrives in a delta are kept, and lines from another data round are not used", async () => {

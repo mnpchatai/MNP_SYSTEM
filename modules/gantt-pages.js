@@ -2052,6 +2052,8 @@
     return inputs ?? ctx?.data ?? {}; // grConfig ของข้อมูลคาดการณ์ = แถวที่บันทึกไว้ (rules.grConfig เติมค่าตั้งต้นของแผนกที่ไม่มีแถว)
   }
   function orderForecast(ctx) {
+    // วันคาดการณ์คำนวณจากบรรทัดสูตร BOM: ยังไม่พร้อม = ไม่มีคาดการณ์ (สั่งโหลด แล้ววาดใหม่เมื่อเสร็จ)
+    if (linesWait()) return null;
     const rules = ctx?.rules ?? root.MNP_BOM_RULES ?? {};
     const now = Number.isFinite(ctx?.now) ? ctx.now : Date.now();
     const routeKey = routeKeyNow();
@@ -3425,6 +3427,21 @@
   // RubberFlow (#/rubberflow?p=gantt · แผนก RB): ข้อมูลมาจาก store ของ BOM (ยังไม่โหลด = สั่งโหลดแล้ววาดใหม่เมื่อเสร็จ)
   let bomWaking = false;
   let linesFailedAt = 0; // เวลาที่โหลดบรรทัดสูตรไม่สำเร็จล่าสุด (0 = ไม่มี)
+  // น้ำหนักยางของงาน RB ใบสมมติ และ กก. ของเคมีคำนวณจากบรรทัดสูตร BOM: ชุดแรกแบบกระชับไม่มีบรรทัด (20270222010000)
+  // ทุกทางเข้าแผนผลิต (RubberFlow · ?tab=gantt ของโมดูลแผนก) ถามที่นี่ก่อนวาด: ข้อความที่ต้องแสดงแทน หรือ null = พร้อม
+  // ห้ามวาดก่อนบรรทัดพร้อม (ตัวเลขผิดและ syncAlertState จะส่งสถานะแจ้งเตือนที่ผิดเข้าฐานข้อมูล)
+  function linesWait(store = root.MNP_BOM?.store) {
+    if (!store || typeof store.linesReady !== "function" || store.status?.() !== "ready" || store.linesReady()) return null;
+    const key = routeKeyNow();
+    // ไม่สำเร็จ = ไม่โหลดซ้ำเองทันที (วนไม่จบ) · เปิดหน้านี้ใหม่หลังผ่านไป 10 วินาที = ลองอีกครั้ง
+    if (store.linesError?.() && !store.linesLoading?.() && Date.now() - linesFailedAt < 10000) return "โหลดบรรทัดสูตร BOM ไม่สำเร็จ ลองเปิดหน้านี้ใหม่";
+    if (!bomWaking) {
+      bomWaking = true;
+      const done = (ready) => { bomWaking = false; linesFailedAt = ready === true ? 0 : Date.now(); repaintIfStill(key); };
+      Promise.resolve(store.ensureLines()).then(done, () => done(false));
+    }
+    return "กำลังโหลดบรรทัดสูตร BOM…";
+  }
   function rubberflowPage(rfCtx) {
     const ui = rfCtx.ui;
     const head = ui?.pageHead ? ui.pageHead(PAGE_TITLE) : `<header class="rf-pagehead"><div class="rf-pagehead-main"><div><h1>${PAGE_TITLE}</h1></div></div></header>`;
@@ -3441,18 +3458,8 @@
       }
       return note("กำลังโหลดข้อมูลใบสั่งผลิต…");
     }
-    // น้ำหนักยางของงาน RB และใบสมมติคำนวณจากบรรทัดสูตร BOM: ชุดแรกแบบกระชับไม่มีบรรทัด (20270222010000) โหลดก่อนแล้ววาดใหม่
-    if (typeof store.linesReady === "function" && !store.linesReady()) {
-      const key = routeKeyNow();
-      // ไม่สำเร็จ = ไม่โหลดซ้ำเองทันที (วนไม่จบ) · เปิดหน้านี้ใหม่หลังผ่านไป 10 วินาที = ลองอีกครั้ง
-      if (store.linesError?.() && !store.linesLoading?.() && Date.now() - linesFailedAt < 10000) return note("โหลดบรรทัดสูตร BOM ไม่สำเร็จ ลองเปิดหน้านี้ใหม่");
-      if (!bomWaking) {
-        bomWaking = true;
-        const done = (ready) => { bomWaking = false; linesFailedAt = ready === true ? 0 : Date.now(); repaintIfStill(key); };
-        Promise.resolve(store.ensureLines()).then(done, () => done(false));
-      }
-      return note("กำลังโหลดบรรทัดสูตร BOM…");
-    }
+    const waiting = linesWait(store);
+    if (waiting) return note(waiting);
     // ผู้ใช้ของ store ของ BOM (บัญชีทดสอบที่เลือก) ให้หน้าแสดงปุ่มแก้คิวแก่ผู้จัดการแผนก RB / ฝ่ายวางแผน
     const user = typeof store.user === "function" ? store.user() : null;
     const built = render({ data: store.data(), rules: root.MNP_BOM_RULES, now: rfCtx.now, params: rfCtx.params, pageUrl: rfCtx.pageUrl, user, helpers: root.MNP_BOM_ACTIONS?.helpers }, { dept: "RB", pageUrl: rfCtx.pageUrl });
@@ -3462,7 +3469,7 @@
   const api = {
     ZOOMS, VIEWS, STATES, STATE_LABEL, DEFAULT_STATES, REASON_TEXT, FALLBACK_NOTE, ESTIMATE_NOTE, MIN_BAR_PX, MAX_RANGE_DAYS, OPEN_ALL_LIMIT, PAGE_TITLE,
     dayStart, fmtDate, fmtDateTime, rangeOf, xOf, chartWidth, barGeometry, offRuns, headerCells, readFilters, deptParam, toggleStateParam, worstState, stateWords, sourceText,
-    aggregateStages, buildModel, defaultOpen, rowLabel, rowLabelParts, rowTitle, popupModel, popupHtml, engineInput, rowsHtml, render, ppPage, rubberflowPage,
+    aggregateStages, buildModel, defaultOpen, rowLabel, rowLabelParts, rowTitle, popupModel, popupHtml, engineInput, rowsHtml, render, ppPage, rubberflowPage, linesWait,
     HISTORY_PAGE, HISTORY_MAX, editRights, queueOf, groupRange, moveOrder, lockViolation, moveState, proposePlan, buildProposal, proposalText, changeText, historyModel,
     marksHtml, movesHtml, editPanelHtml, confirmHtml, historyHtml, toolbarHtml, catchUpStores,
     SHORT_LABEL, SHORT_HELP, shortLines, partSource, chemicalSource, shortageSources, orderForecast,
