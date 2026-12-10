@@ -720,16 +720,18 @@
       linesError = null;
       const forKey = personaKey();
       let again = false;
-      linesLoading = Promise.resolve().then(() => remote.lines()).then(normalizeLines).then(
+      const attempt = Promise.resolve().then(() => remote.lines()).then(normalizeLines).then(
         (fetched) => {
           if (!snapshot || forKey !== personaKey()) return false;
           // ล้างข้อมูลทดสอบระหว่างนั้น (รอบข้อมูลไม่ตรงชุดที่ถือ): เลข BOM เดิมอาจเป็นคนละใบแล้ว ไม่ใช้ผลนี้ ตามทันก่อน (โหลดทั้งชุดใหม่) แล้วหน้าเรียกอีกครั้ง
           if ((fetched.epoch ?? null) !== (snapshot.epoch ?? null)) { catchUp(); return false; }
           // ผลเก่ากว่าชุดที่ถือ (โหลดทั้งชุดใหม่ระหว่างดึง): BOM ที่เปลี่ยนหรือเพิ่มหลังผลนี้ไม่ถูกต้อง ดึงใหม่ (ไม่ตั้งเป็นไม่มีบรรทัด)
           if (fetched.version < (snapshot.version ?? 0)) {
-            linesRetries += 1;
-            if (linesRetries > 3) throw new Error("บรรทัดสูตร BOM ไม่ทันข้อมูลล่าสุด");
-            again = true;
+            if (linesRetries < 3) { linesRetries += 1; again = true; return false; }
+            // ดึงแล้วยังไม่ทันหลายครั้ง (ข้อมูลเปลี่ยนเร็วมาก): แจ้งไม่สำเร็จ หน้ามีปุ่มลองอีกครั้ง
+            linesRetries = 0;
+            linesError = mapRemoteError(new Error("บรรทัดสูตร BOM ไม่ทันข้อมูลล่าสุด ลองอีกครั้ง"), "โหลดบรรทัดสูตร BOM ไม่สำเร็จ");
+            emit({ type: "lines-failed", error: linesError });
             return false;
           }
           linesRetries = 0;
@@ -750,8 +752,12 @@
           emit({ type: "lines-failed", error: linesError });
           return false;
         },
-      ).finally(() => { linesLoading = null; });
-      return linesLoading.then((ready) => (again ? ensureLines() : ready));
+      );
+      // ผู้เรียกพร้อมกันได้ผลสุดท้าย (รวมการดึงอีกครั้ง) · ไม่ reject (หน้าและ getter ไม่ต้อง catch)
+      const settle = (ready) => { if (linesLoading === chain) linesLoading = null; return again ? ensureLines() : ready; };
+      const chain = attempt.then(settle, () => { if (linesLoading === chain) linesLoading = null; linesRetries = 0; return false; });
+      linesLoading = chain;
+      return chain;
     }
 
     function assemble() {

@@ -180,3 +180,38 @@ test("the old snapshot shape still loads complete (database without the slim RPC
   assert.equal(store.linesReady(), true);
   assert.deepEqual(plain(store.data().boms), full.boms);
 });
+
+// ดึงบรรทัดแล้วผลเก่ากว่าชุดที่ถือทุกครั้ง: หยุดหลังดึงซ้ำ 3 ครั้ง แจ้ง lines-failed ไม่ reject และครั้งถัดไปเริ่มนับใหม่
+test("lines that stay older than the snapshot fail cleanly after three retries, without a rejection", async () => {
+  const { remote, save } = await setup();
+  const old = await remote.lines();
+  await save({ items: { upsert: [item("FG-4", "FG")] } }, "saveItem");
+  let fetches = 0;
+  const store = storeApi.createStore({ actions: A, now: () => NOW, remote: { ...remote, lines: async () => { fetches += 1; return old; } }, persona: () => planner });
+  const events = [];
+  store.subscribe((event) => events.push(event.type));
+  await store.ensureLoaded();
+  const [a, b] = await Promise.all([store.ensureLines(), store.ensureLines()]);
+  assert.equal(a, false);
+  assert.equal(b, false, "a concurrent caller gets the final result");
+  assert.equal(fetches, 4, "one fetch and three retries");
+  assert.ok(store.linesError(), "the failure is reported");
+  assert.ok(events.includes("lines-failed"));
+  assert.equal(store.linesReady(), false);
+  assert.equal(await store.ensureLines(), false);
+  assert.equal(fetches, 8, "the next try starts counting again");
+});
+
+// ทุกทางเข้าแผนผลิตถาม linesWait() ก่อนวาด (gantt-pages.js · factory-kit ganttLanding · SA)
+test("linesWait holds the schedule until the BOM lines are ready, and loads them once", async () => {
+  const G = require("../../modules/gantt-pages.js");
+  let ready = false;
+  let loads = 0;
+  const store = { status: () => "ready", linesReady: () => ready, linesError: () => null, linesLoading: () => false, ensureLines: () => { loads += 1; return new Promise(() => {}); } };
+  assert.equal(G.linesWait(store), "กำลังโหลดบรรทัดสูตร BOM…");
+  assert.equal(G.linesWait(store), "กำลังโหลดบรรทัดสูตร BOM…");
+  assert.equal(loads, 1, "one load while waiting");
+  ready = true;
+  assert.equal(G.linesWait(store), null);
+  assert.equal(G.linesWait({ status: () => "ready" }), null, "a store without split lines never waits");
+});
