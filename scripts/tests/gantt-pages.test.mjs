@@ -183,7 +183,7 @@ test("popup text: each source and reason, the quantities with their unit, dates 
   const view = (row) => G.popupModel(row, m, LABELS, rules.UOMS, P.FALLBACK_DAYS);
   const text = (row) => JSON.stringify(view(row).lines.map(([label, value]) => `${label}: ${value}`));
   const standard = view(find("a-gr1"));
-  assert.equal(standard.title, "PI-A · ลูกค้า เอ");
+  assert.equal(standard.title, "ลูกค้า เอ · PI-A", "customer first, like every other label");
   assert.equal(standard.subtitle, "SE-1 ชิ้นยางหนึ่ง");
   assert.ok(standard.lines.some(([label, value]) => label === "เวลาแผน" && value === "คำนวณจากเวลามาตรฐาน"));
   assert.ok(standard.lines.some(([label, value]) => label === "จำนวน" && value === "แผน 100 · ทำแล้ว 0 · ของเสีย 0 ชิ้น"));
@@ -219,7 +219,7 @@ test("popup text: each source and reason, the quantities with their unit, dates 
   assert.ok(aggView.lines.some(([label, value]) => label === "งานในแผนก" && value === "2 งาน"));
   assert.ok(aggView.lines.some(([label, value]) => label === "เวลาแผน" && value.includes("1 งานจาก 2")), "how many of the department's jobs are estimates");
   const head = G.popupModel({ kind: "order", orderId: "PI-A", start: NOW, finish: NOW + 6 * DAY, state: "late", stages: [] }, order, LABELS, rules.UOMS, P.FALLBACK_DAYS);
-  assert.equal(head.title, "PI-A · ลูกค้า เอ");
+  assert.equal(head.title, "ลูกค้า เอ · PI-A");
   assert.equal(head.lines.find(([label]) => label === "สถานะ")[1], "ช้ากว่ากำหนดส่งเข้าคลัง 3 วัน");
   // HTML ของ popup: ทุกค่าผ่าน escapeHtml
   const xss = G.popupHtml({ title: "<img src=x onerror=alert(1)>", subtitle: "", lines: [["a", "<b>"]] });
@@ -2144,8 +2144,21 @@ test("bar labels: width estimate (Thai marks take no space), inside → right �
   assert.ok(G.textWidth("x".repeat(30)) > G.SIDE_MAX.week && week.text === "ลูกค้า เอ", "week zoom: a side label longer than the cap falls back");
   const reserved = G.placeLabel(["ab"], { left: 0, width: G.textWidth("ab") + 14 }, 500, { reserve: 16 });
   assert.equal(reserved.place, "right", "the shortage mark keeps its room inside the bar");
-  const after = G.placeLabel(["ab"], { left: 0, width: 4 }, 500, { after: 60 });
-  assert.equal(after.x, 60, "the label starts after the warehouse-due mark");
+  // ◆ กำหนดส่งเข้าคลัง (avoid): ป้ายติดแท่งก่อน · ข้อความสั้นลงในช่องระหว่างแท่งกับ ◆ · ข้าม ◆ เป็นทางสุดท้าย
+  const ab = G.textWidth("ab");
+  const far = G.placeLabel(["ab"], { left: 0, width: 4 }, 500, { avoid: { from: 300, to: 318 } });
+  assert.deepEqual([far.place, far.x, far.to], ["right", 8, 8 + ab], "◆ far after the bar: the label stays next to the bar, not past the ◆");
+  const near = G.placeLabel(["ab"], { left: 100, width: 4 }, 500, { avoid: { from: 106, to: 124 } });
+  assert.deepEqual([near.place, near.x, near.to], ["left", 96 - ab, 104], "◆ just after the bar: the free left side next to the bar comes first");
+  const jump = G.placeLabel(["ab"], { left: 0, width: 4 }, 500, { avoid: { from: 6, to: 24 } });
+  assert.deepEqual([jump.place, jump.x, jump.to], ["right", 24, 24 + ab], "◆ just after the bar and no room on the left: only then past the ◆");
+  const longText = "ลูกค้า เอ · PI-A · 40%";
+  const gap = G.placeLabel([longText, "ลูกค้า เอ"], { left: 0, width: 4 }, 1000, { avoid: { from: 8 + G.textWidth("ลูกค้า เอ") + 2, to: 8 + G.textWidth("ลูกค้า เอ") + 20 } });
+  assert.deepEqual([gap.place, gap.text, gap.x], ["right", "ลูกค้า เอ", 8], "the shorter text in the gap before the ◆ beats the full text past it");
+  const before = G.placeLabel(["ab"], { left: 480, width: 10 }, 494, { avoid: { from: 470, to: 478 } });
+  assert.deepEqual([before.place, before.x], ["left", 470 - ab], "mirror: ◆ just before the bar at the chart's edge, the label goes before the ◆");
+  const farBefore = G.placeLabel(["ab"], { left: 480, width: 10 }, 494, { avoid: { from: 100, to: 118 } });
+  assert.deepEqual([farBefore.place, farBefore.x, farBefore.from], ["left", 476 - ab, 476 - ab], "mirror: ◆ far before the bar, the label stays next to the bar");
   // ข้อความของแท่ง
   const row = { orderId: "PI-A", dept: "GR", progress: 0.4 };
   assert.deepEqual(G.overviewTexts(row, { no: "PI-A", customer: "ลูกค้า เอ" }), ["ลูกค้า เอ · PI-A · 40%", "ลูกค้า เอ · 40%", "ลูกค้า เอ"]);
@@ -2180,6 +2193,23 @@ test("overview html: one band row per department with its name once, bars in lan
   assert.match(html, /aria-label="ลูกค้า เอ PI-A [^"]*ตัด[^"]*"/, "the accessible name starts with customer and order");
   assert.match(html, /<span class="gantt-bar-(text|out[^"]*)" [^>]*aria-hidden="true">ลูกค้า (เอ|บี)/, "the visible label is customer first (hidden from screen readers: the name already says it)");
   assert.equal((html.match(/class="gantt-whdue"/g) ?? []).length, 1, "the warehouse-due mark only on the WH band (one WH bar)");
+  // WH: ◆ ไกลหลังแท่ง → ป้ายติดแท่ง · ช่วงที่กันในช่อง = แท่ง ∪ ป้าย ∪ ◆ ที่ใช้จริง
+  const wh = m.groups.find((group) => group.dept === "WH");
+  const farDue = { ...m, orderById: new Map([...m.orderById].map(([id, order]) => [id, { ...order, whDue: NOW + 25 * DAY }])) };
+  const [item] = G.bandLayout(wh, farDue, layout).items;
+  assert.equal(item.label.place, "right");
+  assert.equal(item.label.x, item.geometry.left + item.geometry.width + 4, "next to the bar, not past the ◆");
+  assert.ok(item.label.x + item.label.width < item.due - 7, "the label ends before the ◆");
+  assert.deepEqual([item.from, item.to], [item.geometry.left, item.due + 7]);
+  // ลองจัดแผน: แท่งจางของแผนก่อนลองกันที่ในช่องด้วย ไม่ทับแท่งอื่น
+  const gr = m.groups.find((group) => group.dept === "GR");
+  assert.equal(new Set(G.bandLayout(gr, m, layout).items.map((entry) => entry.lane)).size, 1, "without the ghost both GR bars share one lane");
+  const ghostLayout = { ...layout, ghostOf: (row) => (row.orderId === "PI-B" ? { start: NOW - 2 * DAY, finish: NOW + 3 * DAY } : null) };
+  const ghosted = G.bandLayout(gr, m, ghostLayout);
+  const b = ghosted.items.find((entry) => entry.row.orderId === "PI-B");
+  const a = ghosted.items.find((entry) => entry.row.orderId === "PI-A");
+  assert.ok(b.from <= G.xOf(NOW - 2 * DAY, layout.range, 36), "the ghost is inside the packed span");
+  assert.notEqual(a.lane, b.lane, "so the ghost of PI-B never lies under PI-A's bar");
   // ชื่อลูกค้าที่มีอักขระพิเศษผ่าน esc
   const evil = { ...m, orderById: new Map([...m.orderById].map(([id, order]) => [id, { ...order, customer: "<b>x</b>" }])) };
   assert.doesNotMatch(G.rowsHtml(evil, layout, LABELS, () => true), /<b>x<\/b>/);
@@ -2208,11 +2238,13 @@ test("toolbar: secondary commands sit in one เพิ่มเติม menu (d
   const { html } = G.render(rawCtx("", fixtureData(3)), { dept: null });
   assert.match(html, /<div class="gantt-toolbar"><div class="gantt-toolbar-row is-nav">/);
   assert.match(html, /<div class="gantt-toolbar-row is-filter">/);
-  assert.match(html, /<div class="gantt-more"><button type="button" class="btn rf-btn secondary gantt-more-btn" data-gantt-more aria-haspopup="true" aria-expanded="false"[^>]*>[\s\S]*?<\/button><div class="gantt-tools" data-popup role="group" aria-label="คำสั่งเพิ่มเติม" hidden>/, "the menu is the button's sibling, so the shared closePopup rule closes it");
+  assert.match(html, /<div class="gantt-more"><button type="button" class="btn rf-btn secondary gantt-more-btn" data-gantt-more aria-expanded="false"[^>]*>[\s\S]*?<\/button><div class="gantt-tools" data-popup role="group" aria-label="คำสั่งเพิ่มเติม" hidden>/, "the menu is the button's sibling, so the shared closePopup rule closes it");
   assert.match(html, /<div class="gantt-group gantt-chips" role="group" aria-label="สถานะ">/);
   const source = fs.readFileSync("modules/gantt-pages.js", "utf8");
   assert.doesNotMatch(source, /addEventListener\("(blur|focusout)"/, "no blur or focusout closing");
+  assert.doesNotMatch(html, /data-gantt-more aria-haspopup/, "the menu is a group of buttons, not a menu: no aria-haspopup");
   const css = fs.readFileSync("styles.css", "utf8");
   assert.match(css, /\.gantt-chips \{[^}]*flex-wrap: nowrap;[^}]*overflow-x: auto;/, "chips scroll in one row");
   assert.match(css, /\.gantt-toolbar \{ container: gantt-bar \/ inline-size;/, "the toolbar lays out by its own width");
+  assert.doesNotMatch(css.match(/\.gantt-toolbar \{[^}]*\}/)[0], /z-index/, "the toolbar never draws over the sticky top bar (z-index 5)");
 });

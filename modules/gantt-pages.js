@@ -231,24 +231,35 @@
   const LABEL_GAP = 4; // ระยะจากแท่งถึงป้ายที่วางข้างแท่ง
   const SIDE_MAX = Object.freeze({ day: 280, week: 150 }); // ป้ายข้างแท่งกว้างไม่เกินนี้ (ซูมสัปดาห์สั้นกว่า ไม่ให้ช่องซ้อนบานจนอ่านไม่ออก)
   const SHORT_MARK_PX = 16; // เครื่องหมายวัตถุดิบไม่พอท้ายแท่ง
-  // วางป้ายหนึ่งแท่ง: texts = ข้อความจากยาวไปสั้น (ลองทีละข้อความ: ในแท่ง → ข้างขวา → ข้างซ้ายเมื่อขวาเกินขอบแผนผัง) · ไม่มีที่ = ไม่มีป้าย (ข้อความเต็มอยู่ใน title / aria-label)
+  // วางป้ายหนึ่งแท่ง: texts = ข้อความจากยาวไปสั้น · ไม่มีที่ = ไม่มีป้าย (ข้อความเต็มอยู่ใน title / aria-label)
+  //   รอบแรก ทีละข้อความ: ในแท่ง → ติดแท่งข้างขวา → ติดแท่งข้างซ้าย (ไม่ทับสิ่งที่ต้องหลบ ไม่เกินขอบแผนผัง)
+  //   รอบสอง (เมื่อไม่มีข้อความไหนติดแท่งได้เลย): ข้ามสิ่งที่ต้องหลบไปวางถัดจากมัน
   //   geometry = { left, width } ของแท่ง · total = ความกว้างแผนผัง · reserve = ที่ท้ายแท่งที่ป้ายในแท่งใช้ไม่ได้
-  //   after / before = ป้ายข้างขวาเริ่มไม่ก่อน / ป้ายข้างซ้ายจบไม่หลัง (หลบเครื่องหมายกำหนดส่งเข้าคลัง)
-  //   คืน { text, place: "in" | "right" | "left" | "none", x (ซ้ายของป้ายข้างแท่ง), width, from, to (ช่วงที่แท่งกับป้ายใช้ ให้ packLanes) }
-  function placeLabel(texts, geometry, total, { zoom = "day", reserve = 0, after = -Infinity, before = Infinity } = {}) {
+  //   avoid = { from, to } ช่วงที่ป้ายข้างแท่งต้องไม่ทับ (เครื่องหมายกำหนดส่งเข้าคลัง) · null = ไม่มี
+  //   คืน { text, place: "in" | "right" | "left" | "none", x (ซ้ายของป้ายข้างแท่ง), width, from, to (ช่วงที่แท่งกับป้ายใช้จริง ให้ packLanes) }
+  function placeLabel(texts, geometry, total, { zoom = "day", reserve = 0, avoid = null } = {}) {
     const left = geometry.left;
     const right = geometry.left + geometry.width;
     const inner = geometry.width - LABEL_INSET - reserve;
     const cap = SIDE_MAX[zoom] ?? SIDE_MAX.day;
-    for (const text of arrayOf(texts)) {
-      if (!text) continue;
-      const width = textWidth(text);
+    const clear = (x, width) => !avoid || x + width <= avoid.from || x >= avoid.to;
+    const list = arrayOf(texts).filter(Boolean).map((text) => ({ text, width: textWidth(text) }));
+    const onRight = (text, width, x) => ({ text, place: "right", x, width, from: left, to: x + width });
+    const onLeft = (text, width, x) => ({ text, place: "left", x, width, from: x, to: right });
+    for (const { text, width } of list) {
       if (width <= inner) return { text, place: "in", x: left, width, from: left, to: right };
       if (width > cap) continue;
-      const rightX = Math.max(right + LABEL_GAP, after);
-      if (rightX + width <= total) return { text, place: "right", x: rightX, width, from: left, to: rightX + width };
-      const leftX = Math.min(left - LABEL_GAP, before) - width;
-      if (leftX >= 0) return { text, place: "left", x: leftX, width, from: leftX, to: right };
+      const rightX = right + LABEL_GAP;
+      if (rightX + width <= total && clear(rightX, width)) return onRight(text, width, rightX);
+      const leftX = left - LABEL_GAP - width;
+      if (leftX >= 0 && clear(leftX, width)) return onLeft(text, width, leftX);
+    }
+    if (avoid) {
+      for (const { text, width } of list) {
+        if (width > cap) continue;
+        if (avoid.from >= right && avoid.to + width <= total) return onRight(text, width, avoid.to);
+        if (avoid.to <= left && avoid.from - width >= 0) return onLeft(text, width, avoid.from - width);
+      }
     }
     return { text: "", place: "none", x: left, width: 0, from: left, to: right };
   }
@@ -562,7 +573,7 @@
   function popupModel(row, model, labels, uoms, fallbackDays, extra = {}) {
     const order = model.orderById.get(row.orderId) ?? {};
     const deptLabel = labels.dept?.[row.dept] ?? row.dept ?? "";
-    const title = [order.no, order.customer].filter(Boolean).join(" · ");
+    const title = [order.customer, order.no].filter(Boolean).join(" · "); // ลูกค้าก่อน แล้วเลขใบ (เหมือนป้ายอื่นของหน้า)
     if (row.kind === "order") {
       const lines = [
         ["แผน", `${fmtDateTime(row.start)} – ${fmtDateTime(row.finish)}`],
@@ -1301,9 +1312,13 @@
   // เฟส 4 M2: แท่งจางของแผนก่อนลองจัด (layout.ghostOf(row) = { start, finish } เมื่อวันต่างจากแผนที่ลอง · อื่น ๆ = null)
   // lane = ช่องในแถบของภาพรวม (null = แถวปกติ) · ตำแหน่งแนวตั้งของช่องมาจาก --lane ใน CSS
   const laneOf = (lane) => (Number.isInteger(lane) ? `;--lane:${lane}` : "");
-  function ghostHtml(row, layout, lane = null) {
+  function ghostOf(row, layout) {
     const ghost = typeof layout.ghostOf === "function" ? layout.ghostOf(row) : null;
     const geometry = ghost ? barGeometry(ghost.start, ghost.finish, layout.range, layout.dayPx) : null;
+    return geometry ? { ghost, geometry } : null;
+  }
+  function ghostHtml(row, layout, lane = null) {
+    const { ghost, geometry } = ghostOf(row, layout) ?? {};
     return geometry ? `<span class="gantt-ghost" style="left:${px(geometry.left)};width:${px(geometry.width)}${laneOf(lane)}" title="${esc(`ก่อนลองจัด ${fmtDate(ghost.start)} – ${fmtDate(ghost.finish)}`)}"></span>` : "";
   }
   // พักยาง / ทำจริงของแถว → [{ cls, geometry, title }] (ใช้ทั้งวาดและกันที่ในช่องของภาพรวม)
@@ -1344,7 +1359,7 @@
   const whDueHtml = (order, x, lane = null) => `<span class="gantt-whdue" style="left:${px(x)}${laneOf(lane)}" role="img" aria-label="กำหนดส่งเข้าคลัง ${esc(fmtDate(order.whDue))}" title="กำหนดส่งเข้าคลัง ${esc(fmtDate(order.whDue))}">◆</span>`;
   const WHDUE_HALF = 7; // ครึ่งความกว้างของเครื่องหมาย ◆ (กันที่ในช่อง)
   // ภาพรวม: วางแท่งของแถบหนึ่งเป็นช่อง → { items: [{ row, geometry, label, due, extras, lane }], count }
-  //   ช่วงที่กันในช่อง = แท่ง ∪ ป้ายข้างแท่ง ∪ พักยาง / ทำจริง ∪ ◆ กำหนดส่งเข้าคลัง (เฉพาะแถบ WH: วันรับเข้าคลังเทียบกำหนดส่งเข้าคลังของใบ)
+  //   ช่วงที่กันในช่อง = แท่ง ∪ ป้ายข้างแท่ง ∪ พักยาง / ทำจริง ∪ แท่งจางของการลองจัด ∪ ◆ กำหนดส่งเข้าคลัง (เฉพาะแถบ WH: วันรับเข้าคลังเทียบกำหนดส่งเข้าคลังของใบ)
   function bandLayout(group, model, layout) {
     const total = chartWidth(layout.range, layout.dayPx);
     const items = [];
@@ -1353,13 +1368,13 @@
       if (!geometry) continue;
       const order = model.orderById.get(row.orderId);
       const due = group.dept === "WH" ? whDueX(order, layout) : null;
-      const right = geometry.left + geometry.width;
-      const avoid = due === null ? {} : { after: due > right ? due + WHDUE_HALF + 2 : -Infinity, before: due < geometry.left ? due - WHDUE_HALF - 2 : Infinity };
-      const label = placeLabel(overviewTexts(row, order), geometry, total, { zoom: layout.zoom, reserve: row.short?.length ? SHORT_MARK_PX : 0, ...avoid });
+      const avoid = due === null ? null : { from: due - WHDUE_HALF - 2, to: due + WHDUE_HALF + 2 };
+      const label = placeLabel(overviewTexts(row, order), geometry, total, { zoom: layout.zoom, reserve: row.short?.length ? SHORT_MARK_PX : 0, avoid });
       const extras = extrasOf(row, layout);
+      const ghost = ghostOf(row, layout);
       let from = label.from;
       let to = label.to;
-      for (const item of extras) { from = Math.min(from, item.geometry.left); to = Math.max(to, item.geometry.left + item.geometry.width); }
+      for (const item of [...extras, ...(ghost ? [ghost] : [])]) { from = Math.min(from, item.geometry.left); to = Math.max(to, item.geometry.left + item.geometry.width); }
       if (due !== null) { from = Math.min(from, due - WHDUE_HALF); to = Math.max(to, due + WHDUE_HALF); }
       items.push({ row, order, geometry, label, due, extras, from, to });
     }
@@ -1437,11 +1452,11 @@
   // options.tools (เฟส 4 M2) = HTML ที่ผ่าน esc แล้วต่อท้ายแถบ (ลองจัดแผน · เก็บแผนตั้งต้น · ส่งออก)
   //   options.lead = ปุ่มที่ต้องเห็นตลอด (เลิกลองจัดแผน ระหว่างลอง) · ไม่ใส่ในเมนูเพิ่มเติม
   // สองแถว: แถวนำทาง (มุมมอง · ซูม · วันนี้ · ค้นหา · เพิ่มเติม) + แถวตัวกรอง (แผนก · ชิปสถานะเลื่อนข้างได้) ให้แผนผังขึ้นในจอแรก
-  //   คำสั่งรอง (options.tools) อยู่ในเมนู "เพิ่มเติม" (data-popup ในกรอบเดียวกับปุ่ม · ปิดด้วยกฎกลาง closePopup) · แถบกว้างพอ = CSS แสดงเป็นปุ่มในแถว (ไม่มีปุ่มเพิ่มเติม)
+  //   คำสั่งรอง (options.tools) อยู่ในเมนู "เพิ่มเติม" (data-popup ในกรอบเดียวกับปุ่ม · ปิดด้วยกฎกลาง closePopup) · ทุกความกว้าง (เนื้อหากว้างไม่เกิน 1420 px คำสั่งรองไม่พอในแถว)
   const MORE_GLYPH = svg('<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>');
   function moreMenuHtml(tools) {
     if (!tools) return "";
-    return `<div class="gantt-more"><button type="button" class="btn rf-btn secondary gantt-more-btn" data-gantt-more aria-haspopup="true" aria-expanded="false" title="ลองจัดแผน ส่งออก และคำสั่งอื่น">${MORE_GLYPH}<span class="gantt-more-label">เพิ่มเติม</span></button><div class="gantt-tools" data-popup role="group" aria-label="คำสั่งเพิ่มเติม" hidden>${tools}</div></div>`;
+    return `<div class="gantt-more"><button type="button" class="btn rf-btn secondary gantt-more-btn" data-gantt-more aria-expanded="false" title="ลองจัดแผน ส่งออก และคำสั่งอื่น">${MORE_GLYPH}<span class="gantt-more-label">เพิ่มเติม</span></button><div class="gantt-tools" data-popup role="group" aria-label="คำสั่งเพิ่มเติม" hidden>${tools}</div></div>`;
   }
   function toolbarHtml(filters, counts, urlFor, labels, options = {}) {
     const tools = `${options.lead ?? ""}${moreMenuHtml(options.tools)}`;
