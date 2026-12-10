@@ -2583,7 +2583,9 @@
     const left = Math.max(8, Math.min(rect.left, viewW - width - 8));
     const below = rect.bottom + 6;
     popup.style.left = `${Math.round(left)}px`;
-    popup.style.top = `${Math.round(below + height > viewH - 8 ? Math.max(8, rect.top - height - 6) : below)}px`;
+    // ใต้แท่ง → เหนือแท่ง → ชิดล่างของจอ (popup สูงที่มีแผงแก้ต้องเห็นครบไม่ต้องเลื่อน)
+    const above = rect.top - height - 6;
+    popup.style.top = `${Math.round(below + height <= viewH - 8 ? below : above >= 8 ? above : Math.max(8, viewH - height - 8))}px`;
   }
   // ปุ่ม / ช่องค้นหา / ตัวเลือกแผนก: เปลี่ยน URL (ย้อนกลับได้) · ไม่ผูก blur
   function bindControls(section, urlFor, filters) {
