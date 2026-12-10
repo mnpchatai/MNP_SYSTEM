@@ -436,7 +436,7 @@ select is(array_to_string(gc_t.queue('GR'), ','), 'CJ-1,CJ-2', 'the GR queue hol
 select is(gc_t.save('GR', 'CJ-1', jsonb_build_object('machineGroup', current_setting('test.g_auto'))), '{"version":1}'::jsonb,
   'the GR head sets the machine group of a queued job');
 select is(gc_t.plan('CJ-1'), jsonb_build_object('jobId', 'CJ-1', 'dept', 'GR', 'rank', 1, 'startNotBefore', null, 'urgent', false, 'locked', false,
-                                                'machineGroupId', current_setting('test.g_auto')),
+                                                'machineGroupId', current_setting('test.g_auto'), 'manualDays', null),
   'the plan row carries the machine group');
 select is(gc_t.hist('machine_group'), 'CJ-1:null>เจียร์ออโต้', 'the history names the job and the group names');
 select ok((select bool_and(c -> 'subject' = 'null'::jsonb and c ->> 'orderId' = 'GC-PI-1' and c ->> 'reason' = 'ตั้งกลุ่มเครื่องตามแบบงาน')

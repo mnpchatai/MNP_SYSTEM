@@ -179,7 +179,7 @@ select throws_ok($$ select gm_t.save('GR', 'MJ-2', '{"locked":false}'::jsonb) $$
 select is(gm_t.ver('GR'), 1::bigint, 'the refused saves did not move the version');
 select is(gm_t.save('GR', 'MJ-2', jsonb_build_object('machineGroup', current_setting('test.g_b')), 'เครื่อง A เสีย ย้ายไปเจียร์ B'), '{"version":2}'::jsonb,
   'the head changes the machine group of the job the planner locked, without approval');
-select is(gm_t.plan('MJ-2') - 'rank', jsonb_build_object('jobId', 'MJ-2', 'dept', 'GR', 'startNotBefore', null, 'urgent', false, 'locked', true, 'machineGroupId', current_setting('test.g_b')),
+select is(gm_t.plan('MJ-2') - 'rank', jsonb_build_object('jobId', 'MJ-2', 'dept', 'GR', 'startNotBefore', null, 'urgent', false, 'locked', true, 'machineGroupId', current_setting('test.g_b'), 'manualDays', null),
   'the job keeps its lock and gets the group');
 select is(array_to_string(gm_t.queue('GR'), ','), 'MJ-1,MJ-2,MJ-4', 'and its queue position');
 select ok((select c ->> 'reason' = 'เครื่อง A เสีย ย้ายไปเจียร์ B' and c ->> 'by' = current_setting('test.n_sbx_gr_amgr') and c ->> 'jobId' = 'MJ-2' and c ->> 'to' = 'เจียร์สิทธิ์ B'

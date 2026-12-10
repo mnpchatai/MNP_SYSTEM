@@ -238,7 +238,7 @@ select public.app_sandbox_enter(current_setting('test.p_sbx_sa_staff')::uuid);
 select is(public.app_gantt_plan(),
   '{"versions":{"RB":0,"GR":0,"PT":0,"BG":0,"PK":0},
     "queues":{"RB":["RJ-1","RJ-2"],"GR":["GJ-1","GJ-2","GJ-3"],"PT":["PJ-1"],"BG":[],"PK":["KJ-1","KJ-5","KJ-7","KJ-3","KJ-2","KJ-4","KJ-6"]},
-    "plans":[],"changes":[],"baselines":[],"rights":{"pp":false,"depts":[],"machineDepts":[],"baseline":false}}'::jsonb,
+    "plans":[],"changes":[],"baselines":[],"rights":{"pp":false,"depts":[],"machineDepts":[],"baseline":false},"manualDays":true}'::jsonb,
   'SA staff read the plan (queues for the estimated finish) with no history and no right to edit');
 select is(public.app_gantt_rb_rates(), current_setting('test.rates')::jsonb, 'and the RB minutes per kg (no recipe, weight or price)');
 select throws_ok($$ select public.app_gantt_save('GR', 0, array['GJ-1', 'GJ-2', 'GJ-3'], null, null, 'ฝ่ายขายจัดคิว') $$, 'BOM_FORBIDDEN', 'but SA staff cannot save');
@@ -248,7 +248,7 @@ select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
 select is(public.app_gantt_plan(),
   '{"versions":{"RB":0,"GR":0,"PT":0,"BG":0,"PK":0},
     "queues":{"RB":["RJ-1","RJ-2"],"GR":["GJ-1","GJ-2","GJ-3"],"PT":["PJ-1"],"BG":[],"PK":["KJ-1","KJ-5","KJ-7","KJ-3","KJ-2","KJ-4","KJ-6"]},
-    "plans":[],"changes":[],"baselines":[],"rights":{"pp":false,"depts":[],"machineDepts":[],"baseline":false}}'::jsonb,
+    "plans":[],"changes":[],"baselines":[],"rights":{"pp":false,"depts":[],"machineDepts":[],"baseline":false},"manualDays":true}'::jsonb,
   'GR staff read the empty plan with every queue at version 0, the pending queue of every department (the same one saves are checked against) and no right to edit; the real plan row is not listed');
 select is(public.app_gantt_rb_rates(), current_setting('test.rates')::jsonb,
   'GR staff read the RB minutes per kg: approved revision, latest standard in effect today, weight recipes by their line weights, and the missing reasons');
@@ -310,7 +310,7 @@ select ok((select bool_and(c ->> 'by' = current_setting('test.n_sbx_pp_staff') a
                            and (c ->> 'at') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$')
            from jsonb_array_elements(gt_t.changes()) c),
   'the row names the person, the reason, the department, the order of the job and an ISO time');
-select is(gt_t.plan('GJ-1'), '{"jobId":"GJ-1","dept":"GR","rank":2,"startNotBefore":null,"urgent":false,"locked":false,"machineGroupId":null}'::jsonb, 'a plan row has the agreed shape');
+select is(gt_t.plan('GJ-1'), '{"jobId":"GJ-1","dept":"GR","rank":2,"startNotBefore":null,"urgent":false,"locked":false,"machineGroupId":null,"manualDays":null}'::jsonb, 'a plan row has the agreed shape');
 select throws_ok($$ select gt_t.save('GR', array['GJ-3', 'GJ-1', 'GJ-2'], 'GJ-3') $$, 'GANTT_NO_CHANGE', 'saving the same order changes nothing and is refused');
 select throws_ok($$ select gt_t.save('GR', array['GJ-3', 'GJ-1', 'GJ-2'], 'GJ-1') $$, 'GANTT_NO_CHANGE', 'naming another job of the same order changes nothing either');
 -- งานอื่นนอกจากงานที่ระบุถูกย้าย = ไม่ถูกต้อง ไม่มีอะไรถูกเขียน
@@ -322,7 +322,7 @@ select is(gt_t.ver('GR'), 1::bigint, 'the refused saves did not move the version
 -- 5.3 ฝ่ายวางแผนล็อก GJ-2 (ท้ายคิว) และตั้งวันเริ่มไม่ก่อน
 select is(gt_t.save('GR', array['GJ-3', 'GJ-1', 'GJ-2'], 'GJ-2', jsonb_build_object('locked', true, 'startNotBefore', gt_t.day(3)), 'ลูกค้าเลื่อนรับของ'),
   '{"version":2}'::jsonb, 'the planner locks a job and sets its start-not-before date');
-select is(gt_t.plan('GJ-2'), jsonb_build_object('jobId', 'GJ-2', 'dept', 'GR', 'rank', 3, 'startNotBefore', gt_t.day(3), 'urgent', false, 'locked', true, 'machineGroupId', null),
+select is(gt_t.plan('GJ-2'), jsonb_build_object('jobId', 'GJ-2', 'dept', 'GR', 'rank', 3, 'startNotBefore', gt_t.day(3), 'urgent', false, 'locked', true, 'machineGroupId', null, 'manualDays', null),
   'the job is locked with its date and keeps its rank');
 select is((select string_agg((c ->> 'field') || ':' || coalesce(c ->> 'from', 'null') || '>' || coalesce(c ->> 'to', 'null'), ',' order by c ->> 'field')
            from jsonb_array_elements(gt_t.changes()) c where c ->> 'reason' = 'ลูกค้าเลื่อนรับของ'),
@@ -437,7 +437,7 @@ select throws_ok($$ select gt_t.save('GR', array['GJ-3', 'GJ-2'], 'GJ-2') $$, 'G
 select throws_ok($$ select gt_t.save('GR', array['GJ-2'], 'GJ-3', '{"urgent":false}'::jsonb) $$, 'GANTT_STARTED', 'a started job cannot be patched');
 select is(gt_t.save('GR', array['GJ-2'], 'GJ-2', jsonb_build_object('startNotBefore', gt_t.day(2)), 'GJ-3 เริ่มแล้ว'), '{"version":8}'::jsonb,
   'the remaining job gets a date; it stays first, so no order row');
-select is(gt_t.plan('GJ-3'), '{"jobId":"GJ-3","dept":"GR","rank":1,"startNotBefore":null,"urgent":true,"locked":false,"machineGroupId":null}'::jsonb,
+select is(gt_t.plan('GJ-3'), '{"jobId":"GJ-3","dept":"GR","rank":1,"startNotBefore":null,"urgent":true,"locked":false,"machineGroupId":null,"manualDays":null}'::jsonb,
   'the started job keeps its plan row as it was');
 
 -- 9. ประวัติ: ทุกคนที่อ่านแผนอ่านได้ ใหม่สุดก่อน ----------------------------------------------------------------
