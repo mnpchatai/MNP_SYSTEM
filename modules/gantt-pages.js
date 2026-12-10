@@ -1819,8 +1819,8 @@
   //   ไม่มีชื่อสถานะซ้ำ (ชิปสถานะบอกชื่อและวงสีขอบอยู่แล้ว) · ไม่มีรายชื่อลูกค้า (ชื่ออยู่บนแท่ง / ชื่อแถว)
   //   ภาพย่อของเครื่องหมายบนแท่งใช้สีพื้นลูกค้าสีเดียว (KEY_CUST) ให้เห็นว่าเครื่องหมายอยู่บนสีลูกค้าใดก็ได้
   const KEY_BAR = (cls, inner = "") => `<span class="gantt-bar ${cls}">${inner}</span>`;
-  const KEY_CUST = "is-cust-3"; // ม่วง: ไม่ใกล้สีสถานะใด (ขอบกับพื้นแยกกันชัดในภาพย่อ)
-  const KEY_CUSTOMERS = ["is-cust-2", "is-cust-5", "is-cust-6"]; // มะกอก ฟ้าสด ชมพู: สามสีที่ต่างกันมาก
+  const KEY_CUST = "is-cust-6"; // ม่วงกล้วยไม้: ไม่ใกล้สีสถานะใด (ขอบกับพื้นแยกกันชัดในภาพย่อ)
+  const KEY_CUSTOMERS = ["is-cust-1", "is-cust-2", "is-cust-0"]; // เขียวมะนาวอ่อน ฟ้า ชมพู: สามสีที่ต่างกันมาก
   const LEGEND_ITEMS = Object.freeze([
     { id: "customer", text: "สีพื้น = ลูกค้า (ชื่ออยู่บนแท่งหรือข้างแท่ง)", draw: () => KEY_CUSTOMERS.map((cls) => `<span class="gantt-key-mini">${KEY_BAR(`is-todo ${cls}`)}</span>`).join("") },
     { id: "customer-side", text: "สีพื้น = ลูกค้า (ชื่ออยู่ในคอลัมน์ซ้าย)", draw: () => KEY_CUSTOMERS.map((cls) => `<span class="gantt-key-mini">${KEY_BAR(`is-todo ${cls}`)}</span>`).join("") },

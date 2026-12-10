@@ -2320,8 +2320,8 @@ test("legend: one สัญลักษณ์ button before the alerts chip open
   assert.equal(new Set(overview).size, overview.length, "each mark once");
   const html = G.legendHtml(order);
   assert.match(html, /^<div class="gantt-legend-wrap"><button type="button" class="btn rf-btn secondary gantt-legend-btn" data-gantt-legend aria-expanded="false" aria-label="สัญลักษณ์บนแผนผัง"[^>]*>[\s\S]*?<span class="gantt-legend-label">สัญลักษณ์<\/span><\/button><div class="gantt-legend" data-popup role="group" aria-label="สัญลักษณ์บนแผนผัง" hidden>/, "the panel is the button's sibling, so the shared closePopup rule closes it");
-  assert.match(html, /<span class="gantt-bar is-progress is-fallback is-cust-3"><\/span>/, "estimate drawn with the real bar classes");
-  assert.match(html, /<span class="gantt-bar is-todo is-hold is-cust-3"><\/span>/);
+  assert.match(html, /<span class="gantt-bar is-progress is-fallback is-cust-6"><\/span>/, "estimate drawn with the real bar classes");
+  assert.match(html, /<span class="gantt-bar is-todo is-hold is-cust-6"><\/span>/);
   assert.equal((html.match(/<li /g) ?? []).length, order.length);
   const { html: page } = G.render(rawCtx("", fixtureData(3)), { dept: null });
   assert.match(page, /<div class="gantt-legend-wrap">[\s\S]*?<\/div><\/div>(<details class="gantt-alerts|<\/div>)/, "the button ends the chip row, before the alerts chip");
@@ -2552,6 +2552,7 @@ test("colour helpers of the palette test match known values", () => {
   assert.equal(Math.round(hslHue("#14815a")), 159);
   assert.equal(Math.round(hslHue("#1769e0")), 216);
   assert.equal(deltaE2000("#336699", "#336699"), 0);
+  assert.ok(Math.abs(deltaE2000("#ff0000", "#0000ff") - 52.88) < 0.01, "reference: sRGB red / blue = 52.88");
   assert.ok(Math.abs(deltaE2000("#ffffff", "#000000") - 100) < 0.01, "white / black = 100");
   assert.ok(Math.abs(deltaE2000("#ff0000", "#00ff00") - deltaE2000("#00ff00", "#ff0000")) < 1e-9, "symmetric");
 });
@@ -2590,6 +2591,16 @@ test("palette (computed from styles.css): text ≥ 4.5:1 on every customer fill 
       const need = extra(fills[i][0]) || extra(fills[j][0]) ? 10 : 15;
       assert.ok(d >= need, `${theme}: ${fills[i][0]} / ${fills[j][0]} too alike (ΔE00 ${d.toFixed(2)} < ${need})`);
     }
+    // แท่งที่ทำไปมากแล้วยังไม่เหมือนลูกค้ารายอื่น: ส่วนที่ทำแล้วของแต่ละสี ห่างจากสีพื้นและส่วนที่ทำแล้วของสีอื่น (รวมสีกลาง) ≥ 10
+    for (const a of tones) for (const b of tones) {
+      if (a === b) continue;
+      const toFill = deltaE2000(pal[`${a}-done`], pal[b]);
+      assert.ok(toFill >= 10, `${theme}: ${a}-done / ${b} too alike (ΔE00 ${toFill.toFixed(2)})`);
+      const toDone = deltaE2000(pal[`${a}-done`], pal[`${b}-done`]);
+      assert.ok(toDone >= 10, `${theme}: ${a}-done / ${b}-done too alike (ΔE00 ${toDone.toFixed(2)})`);
+    }
+    // แท่งแคบไม่มีขอบในแท่ง: สีพื้นต้องแยกจากสีพื้นหน้า (ธีมมืด ≥ 2:1 ไม่เป็นก้อนดำ)
+    if (theme === "dark") for (const tone of tones) assert.ok(ratio(pal[tone], tokens["--paper"]) >= 2, `dark ${tone} ${pal[tone]} on the page ${ratio(pal[tone], tokens["--paper"]).toFixed(2)}`);
   }
   // สีพื้นและส่วนที่ทำแล้วห่างจากสีช้า เสี่ยง เสร็จ ของทั้งสองธีม ≥ 25° บนวงสี HSL (ใบยังไม่เริ่มบนพื้นเขียวไม่ดูเหมือนเสร็จ) · ฟ้า น้ำเงิน คราม ใช้ได้
   const statusHues = [light, dark].flatMap((tokens) => ["--warning", "--danger", "--success"].map((name) => [name, hslHue(tokens[name])]));
@@ -2647,6 +2658,10 @@ test("narrow bars (< THIN_BAR_PX, from the drawn width): no edge inside, the sta
   assert.equal(G.THIN_BAR_PX, 18);
   assert.match(css, /\.gantt-bar\.is-thin \{ --gantt-ring: 0 0 0 1px var\(--paper\), 0 0 0 2\.5px var\(--gs\); border-width: 0; border-radius: 3px; \}/, "status = outer ring after a 1 px page-coloured gap (kept by hover and focus, which reuse --gantt-ring)");
   assert.match(css, /\.gantt \.gantt-bar\.is-thin:is\(\.is-hold, :focus-visible\) \{ outline-offset: 4px; \}/, "the hold and focus outlines sit outside the status ring");
+  assert.match(css, /\.gantt \.gantt-bar\.is-thin:hover \{ --gantt-ring: 0 0 0 1px var\(--paper\), 0 0 0 4px var\(--gs\); \}/, "hover thickens the ring (the usual hover glow hides under it)");
+  assert.match(css, /\.gantt-bar\.is-thin\.is-cut-start \{ clip-path: inset\(-8px -8px -8px 0\); \}/, "no ring on the cut side");
+  assert.match(css, /\.gantt-bar\.is-thin\.is-cut-end \{ clip-path: inset\(-8px 0 -8px -8px\); \}/);
+  assert.match(css, /\.gantt-bar\.is-thin\.is-cut-start\.is-cut-end \{ clip-path: inset\(-8px 0\); \}/);
   assert.match(css, /\.gantt-bar\.is-thin > \.gantt-fill \{ top: 0; bottom: 0; left: 0; max-width: 100%; \}/);
   // ลำดับ: is-thin หลัง is-span (แถบทั้งใบที่แคบก็บาง) และก่อนปลายที่ถูกตัด (ด้านที่ตัดยังไม่มีขอบ)
   assert.ok(css.indexOf(".gantt-bar.is-span {") < css.indexOf(".gantt-bar.is-thin {") && css.indexOf(".gantt-bar.is-thin {") < css.indexOf(".gantt-bar.is-cut-start {"));
