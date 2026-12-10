@@ -437,6 +437,11 @@
     const status = store.status();
     if (status === "error") return `${head}${ui.card(ui.empty("โหลดข้อมูล BOM ไม่สำเร็จ", '<div class="rf-row"><button class="btn rf-btn secondary" type="button" data-cost-retry="bom">ลองอีกครั้ง</button></div>'))}`;
     if (status !== "ready") return `${head}${ui.card(ui.empty("กำลังโหลดข้อมูล BOM…"))}`;
+    // ต้นทุนต่อชิ้นรวมจากบรรทัดสูตร BOM: ชุดแรกแบบกระชับไม่มีบรรทัด (20270222010000) โหลดก่อน (wakeBom สั่งโหลดแล้ววาดใหม่)
+    if (typeof store.linesReady === "function" && !store.linesReady()) {
+      if (store.linesError?.() && !store.linesLoading?.()) return `${head}${ui.card(ui.empty("โหลดบรรทัดสูตร BOM ไม่สำเร็จ", '<div class="rf-row"><button class="btn rf-btn secondary" type="button" data-cost-retry="lines">ลองอีกครั้ง</button></div>'))}`;
+      return `${head}${ui.card(ui.empty("กำลังโหลดบรรทัดสูตร BOM…"))}`;
+    }
     if (pay.status === "error") return `${head}${ui.card(ui.empty("โหลดข้อมูลค่าแรงไม่สำเร็จ", '<div class="rf-row"><button class="btn rf-btn secondary" type="button" data-cost-retry="labour">ลองอีกครั้ง</button></div>'))}`;
     if (pay.status === "forbidden") return `${head}${ui.card(ui.empty("บัญชีนี้ไม่มีสิทธิ์ดูค่าแรง"))}`;
     if (pay.status !== "ready") return `${head}${ui.card(ui.empty("กำลังโหลดข้อมูลค่าแรง…"))}`;
@@ -446,7 +451,15 @@
   let bomWaking = false;
   function wakeBom() {
     const store = bomStore();
-    if (!store || bomWaking || !["idle", "loading"].includes(store.status())) return;
+    if (!store || bomWaking) return;
+    // บรรทัดสูตร: โหลดเมื่อชุดแรกพร้อมแล้วแต่ยังไม่มีบรรทัด (ไม่สำเร็จแล้วไม่โหลดซ้ำเอง: ปุ่มลองอีกครั้ง)
+    if (store.status() === "ready" && typeof store.linesReady === "function" && !store.linesReady() && !store.linesError?.()) {
+      bomWaking = true;
+      const done = () => { bomWaking = false; repaint(); };
+      Promise.resolve(store.ensureLines()).then(done, done);
+      return;
+    }
+    if (!["idle", "loading"].includes(store.status())) return;
     bomWaking = true;
     const done = () => { bomWaking = false; repaint(); };
     Promise.resolve(store.ensureLoaded()).then(done, done);
@@ -464,7 +477,7 @@
       button.disabled = true;
       const D = costData();
       const which = button.getAttribute?.("data-cost-retry");
-      const job = which === "labour" ? D.loadLabour({ force: true }) : which === "bom" ? Promise.resolve(bomStore()?.reload?.()) : D.loadCost({ force: true });
+      const job = which === "labour" ? D.loadLabour({ force: true }) : which === "bom" ? Promise.resolve(bomStore()?.reload?.()) : which === "lines" ? Promise.resolve(bomStore()?.ensureLines?.()) : D.loadCost({ force: true });
       job.then(repaint, repaint);
     }));
   }

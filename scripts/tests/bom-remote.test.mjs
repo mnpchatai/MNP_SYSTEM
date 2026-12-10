@@ -1475,6 +1475,8 @@ async function pageEnv({ storage = memoryStorage(), pageStorage = memoryStorage(
   const render = async (query = "") => {
     log.hash = `#/pp${query ? `?${query}` : ""}`;
     app.innerHTML = "";
+    // หน้า BOM วาดเนื้อหาเมื่อบรรทัดสูตรโหลดแล้ว (20270222010000: ชุดแรกแบบกระชับ · event lines วาดใหม่) · เทสต์อ่านหน้าหลังโหลดครบ
+    if (context.MNP_BOM.store.status() === "ready") await context.MNP_BOM.store.ensureLines();
     if (/(^|&)p=work(&|$)/.test(query)) app.innerHTML = context.MNP_BOM_PAGES.work(context.MNP_BOM.context(new URLSearchParams(query))).html;
     else await registered.pages.pp(new URLSearchParams(query));
     return app.innerHTML;
@@ -2264,6 +2266,8 @@ async function planningScene() {
 const asPersona = async (scene, persona, options = {}) => {
   const env = await pageEnv({ pageStorage: scene.env.pageStorage, persona, ...options });
   await env.store.ensureLoaded();
+  // บัญชีที่สลับเข้ามาทำงานในหน้า BOM (บรรทัดสูตรโหลดแล้ว เหมือนหน้าที่เปิดอยู่ · 20270222010000 คำสั่งที่อ่านบรรทัดก่อนโหลดได้ BOM_LINES_LOADING ซึ่งตรวจใน bom-slim-snapshot.test.mjs)
+  await env.store.ensureLines();
   return env;
 };
 

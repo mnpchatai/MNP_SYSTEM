@@ -522,11 +522,40 @@
     return isPlanner(employee) || FLOW_DEPTS.includes(String(employee.department?.code ?? employee.department_code ?? "").toUpperCase());
   }
 
+  // รูปตารางของ app_bom_master_slim / app_bom_lines (20270222010000): { cols: [ชื่อช่อง], opt: [ช่องที่ไม่มีในระเบียนเมื่อเป็น null], rows: [[ค่าตามลำดับ cols]] }
+  // → ระเบียนรูปเดียวกับ app_bom_master (ลำดับคีย์ตาม cols ซึ่งเรียงแบบ jsonb แล้ว) · รูปอื่น = null
+  const isTable = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value) && Array.isArray(value.cols) && Array.isArray(value.rows ?? []);
+  function decodeRows(cols, opt, rows) {
+    const names = cols.map((col) => String(col));
+    const optional = new Set((Array.isArray(opt) ? opt : []).map((col) => String(col)));
+    return (Array.isArray(rows) ? rows : []).filter(Array.isArray).map((row) => {
+      const record = {};
+      names.forEach((name, index) => {
+        const value = row[index] === undefined ? null : row[index];
+        if (value === null && optional.has(name)) return;
+        record[name] = value;
+      });
+      return record;
+    });
+  }
+  // snapshot แบบกระชับ (slim = true): items / boms เป็นรูปตาราง และ BOM ไม่มี lines (โหลดทีหลังด้วย app_bom_lines) · รูปเดิม (app_bom_master) ใช้ได้เหมือนเดิม
   function normalizeSnapshot(value) {
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("ข้อมูล BOM จากฐานข้อมูลอยู่ในรูปแบบที่ไม่รู้จัก");
     const snapshot = { version: value.version ?? 0, epoch: typeof value.epoch === "string" ? value.epoch : null };
-    for (const list of REMOTE_LISTS) snapshot[list] = Array.isArray(value[list]) ? value[list] : [];
+    for (const list of REMOTE_LISTS) {
+      const entry = value[list];
+      snapshot[list] = isTable(entry) ? decodeRows(entry.cols, entry.opt, entry.rows) : Array.isArray(entry) ? entry : [];
+    }
     return snapshot;
+  }
+  // บรรทัดสูตรจาก app_bom_lines: { version, epoch, cols, opt, boms: { <เลข BOM>: rows } } → { epoch, map: Map(เลข BOM → บรรทัด) }
+  function normalizeLines(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value) || !Array.isArray(value.cols) || !value.boms || typeof value.boms !== "object" || Array.isArray(value.boms)) {
+      throw new Error("ข้อมูลบรรทัดสูตร BOM จากฐานข้อมูลอยู่ในรูปแบบที่ไม่รู้จัก");
+    }
+    const map = new Map();
+    for (const [id, rows] of Object.entries(value.boms)) map.set(id, decodeRows(value.cols, value.opt, rows));
+    return { epoch: typeof value.epoch === "string" ? value.epoch : null, version: Number.isFinite(value.version) ? value.version : 0, map };
   }
   // บันทึกการใช้งานจาก app_bom_audit: [{at, user, action, detail}] ใหม่สุดก่อน · at เป็นเวลา ISO หรือมิลลิวินาที
   function normalizeAudit(rows) {
@@ -636,9 +665,106 @@
       return true;
     }
 
+    // บรรทัดสูตร BOM (20270222010000): snapshot แบบกระชับไม่มี lines · โหลดทั้งหมดครั้งเดียวด้วย ensureLines() เมื่อหน้าที่ใช้บรรทัดเปิด หรือคำสั่งต้องอ่านบรรทัด
+    // บรรทัดของ BOM เลขเดิมแก้ได้ (saveBom แก้ฉบับที่ยังไม่ปล่อย · bom_save_boms ลบแล้วใส่ใหม่ใต้เลขเดิม) จึงจำไว้ตามเลข BOM พร้อมรุ่นข้อมูลที่แคชถูกต้องถึง (version)
+    // ส่วนต่างและคำตอบของการบันทึกส่ง BOM ที่เปลี่ยนพร้อม lines: รวมเข้าแคชและเลื่อนรุ่นของแคชเมื่อแคชตามทันจุดเริ่มของส่วนต่างนั้น
+    // snapshot ที่โหลดทั้งชุดใหม่เติมจากแคชได้เฉพาะเมื่อแคชใหม่เท่าหรือกว่า snapshot (รอบข้อมูลเดียวกัน) · ไม่งั้นดึงบรรทัดใหม่
+    // ระเบียน BOM ใน data ที่ยังไม่มีบรรทัดมี lines เป็นตัวอ่าน (ไม่นับเป็นช่องของระเบียน): หน้าอ่าน = ได้ [] และสั่งโหลด (วาดใหม่เมื่อเสร็จ ด้วย event lines)
+    // ระหว่างรันคำสั่ง (strictLines) = โยน BOM_LINES_LOADING: run() ไม่บันทึกอะไร สั่งโหลด และคืนข้อผิดพลาดนี้ (หน้า BOM โหลดเสร็จแล้วทำคำสั่งเดิมให้อีกครั้ง)
+    let linesCache = null; // { epoch, version, map: Map(เลข BOM → บรรทัด) } · version = รุ่นข้อมูลที่บรรทัดทุกใบในแคชถูกต้องถึง
+    let linesLoading = null;
+    let linesError = null;
+    let linesRetries = 0;
+    let strictLines = false;
+    const LINES_LOADING_TEXT = "กำลังโหลดบรรทัดสูตร BOM รอสักครู่แล้วลองอีกครั้ง";
+    const linesLoadingError = () => Object.assign(new Error(LINES_LOADING_TEXT), { code: "BOM_LINES_LOADING" });
+    const EMPTY_LINES = Object.freeze([]);
+    const hasLines = (bom) => Array.isArray(Object.getOwnPropertyDescriptor(bom ?? {}, "lines")?.value);
+    const setLines = (bom, lines) => Object.defineProperty(bom, "lines", { value: lines, writable: true, enumerable: true, configurable: true });
+    function linesNeeded() {
+      if (strictLines) throw linesLoadingError();
+      ensureLines();
+      return EMPTY_LINES;
+    }
+    function armLines(records) {
+      for (const bom of records ?? []) {
+        if (!bom || typeof bom !== "object" || Object.hasOwn(bom, "lines")) continue;
+        Object.defineProperty(bom, "lines", { configurable: true, enumerable: false, get: linesNeeded, set(value) { setLines(this, value); } });
+      }
+    }
+    const sameEpoch = (cache, base) => Boolean(cache) && Boolean(base) && (cache.epoch ?? null) === (base.epoch ?? null);
+    const cacheCovers = (base) => sameEpoch(linesCache, base) && (linesCache.version ?? -1) >= (base.version ?? 0);
+    function fillLines(records, base, copy) {
+      if (!cacheCovers(base)) return;
+      for (const bom of records ?? []) if (bom && !hasLines(bom) && linesCache.map.has(bom.id)) setLines(bom, copy ? clone(linesCache.map.get(bom.id)) : linesCache.map.get(bom.id));
+    }
+    // ส่วนต่างจาก base.version ถึง toVersion: ถ้าแคชถูกต้องถึง base.version แล้ว เมื่อรวม BOM ที่เปลี่ยนเข้าไปแคชก็ถูกต้องถึง toVersion
+    function rememberLines(base, records, toVersion) {
+      if (!base || !sameEpoch(linesCache, base)) return;
+      for (const bom of records ?? []) if (bom?.id && hasLines(bom)) linesCache.map.set(bom.id, bom.lines);
+      if ((linesCache.version ?? -1) >= (base.version ?? 0) && Number.isFinite(toVersion)) linesCache.version = Math.max(linesCache.version, toVersion);
+    }
+    function linesReady() {
+      return status === "ready" && Boolean(snapshot) && (snapshot.boms ?? []).every(hasLines);
+    }
+    // โหลดบรรทัดสูตรทั้งหมด (ครั้งเดียวจนกว่าจะได้) · คืน Promise<boolean> = พร้อมแล้วหรือไม่ · ไม่สำเร็จ = event lines-failed (หน้าบอกและให้ลองอีกครั้ง)
+    function ensureLines() {
+      if (status === "loading" && loading) return loading.then(() => ensureLines());
+      if (status !== "ready" || !snapshot) return Promise.resolve(false);
+      if (linesReady()) return Promise.resolve(true);
+      if (linesLoading) return linesLoading;
+      if (typeof remote.lines !== "function") {
+        linesError = mapRemoteError({ code: "PGRST202" });
+        return Promise.resolve(false);
+      }
+      linesError = null;
+      const forKey = personaKey();
+      let again = false;
+      const attempt = Promise.resolve().then(() => remote.lines()).then(normalizeLines).then(
+        (fetched) => {
+          if (!snapshot || forKey !== personaKey()) return false;
+          // ล้างข้อมูลทดสอบระหว่างนั้น (รอบข้อมูลไม่ตรงชุดที่ถือ): เลข BOM เดิมอาจเป็นคนละใบแล้ว ไม่ใช้ผลนี้ ตามทันก่อน (โหลดทั้งชุดใหม่) แล้วหน้าเรียกอีกครั้ง
+          if ((fetched.epoch ?? null) !== (snapshot.epoch ?? null)) { catchUp(); return false; }
+          // ผลเก่ากว่าชุดที่ถือ (โหลดทั้งชุดใหม่ระหว่างดึง): BOM ที่เปลี่ยนหรือเพิ่มหลังผลนี้ไม่ถูกต้อง ดึงใหม่ (ไม่ตั้งเป็นไม่มีบรรทัด)
+          if (fetched.version < (snapshot.version ?? 0)) {
+            if (linesRetries < 3) { linesRetries += 1; again = true; return false; }
+            // ดึงแล้วยังไม่ทันหลายครั้ง (ข้อมูลเปลี่ยนเร็วมาก): แจ้งไม่สำเร็จ หน้ามีปุ่มลองอีกครั้ง
+            linesRetries = 0;
+            linesError = mapRemoteError(new Error("บรรทัดสูตร BOM ไม่ทันข้อมูลล่าสุด ลองอีกครั้ง"), "โหลดบรรทัดสูตร BOM ไม่สำเร็จ");
+            emit({ type: "lines-failed", error: linesError });
+            return false;
+          }
+          linesRetries = 0;
+          // ผลที่เพิ่งดึงชนะแคช (แคชอาจเก่า) · ผลใหม่กว่าชุดที่ถือได้: ระเบียนที่เปลี่ยนระหว่างนั้นมากับส่วนต่างถัดไปพร้อมบรรทัด
+          linesCache = { epoch: snapshot.epoch ?? null, version: fetched.version, map: new Map(fetched.map) };
+          for (const bom of snapshot.boms ?? []) if (bom && hasLines(bom) && !linesCache.map.has(bom.id)) linesCache.map.set(bom.id, bom.lines);
+          for (const bom of snapshot.boms ?? []) if (bom && linesCache.map.has(bom.id)) setLines(bom, linesCache.map.get(bom.id));
+          // BOM ที่ไม่อยู่ในผล (ไม่ควรมี: เลข BOM ไม่ถูกลบ) = ไม่มีบรรทัด ไม่งั้นหน้าสั่งโหลดวนไม่จบ
+          for (const bom of snapshot.boms ?? []) if (!hasLines(bom)) setLines(bom, []);
+          for (const bom of data?.boms ?? []) if (bom && linesCache.map.has(bom.id) && !hasLines(bom)) setLines(bom, clone(linesCache.map.get(bom.id)));
+          for (const bom of data?.boms ?? []) if (!hasLines(bom)) setLines(bom, []);
+          emit({ type: "lines" });
+          return true;
+        },
+        (error) => {
+          linesRetries = 0;
+          linesError = mapRemoteError(error, "โหลดบรรทัดสูตร BOM ไม่สำเร็จ");
+          emit({ type: "lines-failed", error: linesError });
+          return false;
+        },
+      );
+      // ผู้เรียกพร้อมกันได้ผลสุดท้าย (รวมการดึงอีกครั้ง) · ไม่ reject (หน้าและ getter ไม่ต้อง catch)
+      const settle = (ready) => { if (linesLoading === chain) linesLoading = null; return again ? ensureLines() : ready; };
+      const chain = attempt.then(settle, () => { if (linesLoading === chain) linesLoading = null; linesRetries = 0; return false; });
+      linesLoading = chain;
+      return chain;
+    }
+
     function assemble() {
+      fillLines(snapshot?.boms, snapshot, false);
       const lists = Object.fromEntries(REMOTE_LISTS.map((list) => [list, clone(snapshot?.[list] ?? [])]));
       data = { version: STATE_VERSION, users: [], counters, audit: [], ...lists };
+      armLines(data.boms);
     }
     function init() {
       if (!data) assemble();
@@ -648,6 +774,7 @@
     }
     // รวมส่วนต่างเข้าชุดข้อมูลของฐานข้อมูล (snapshot) และเข้า data ที่หน้าใช้ถ้า intoData · คืน true ถ้าเนื้อหาใน data ต่างไปจากเดิม (ต้องวาดหน้าใหม่)
     function snapshotWith(base, delta) {
+      rememberLines(base, delta.changes.boms?.upsert, delta.version);
       const next = { ...base, version: Math.max(base.version ?? 0, delta.version), epoch: base.epoch ?? delta.epoch ?? null };
       for (const list of REMOTE_LISTS) next[list] = applyEntry(list, base[list], delta.changes[list], false).records;
       return next;
@@ -790,16 +917,23 @@
       const before = data;
       const user = persona();
       const draft = clone(data);
+      armLines(draft.boms); // BOM ที่ยังไม่มีบรรทัด: คำสั่งที่อ่านบรรทัด = BOM_LINES_LOADING (ไม่บันทึก สั่งโหลด) แทนการคำนวณจากบรรทัดว่าง
       draft.audit = []; // action เขียนบันทึกการใช้งานลงร่างนี้ แล้วส่งไปกับการบันทึก (ฐานข้อมูลเก็บ ไม่เก็บในเครื่อง)
       seedCounters(draft);
       let result;
+      strictLines = true;
       try {
         result = action(draft, payload ?? {}, { now: now(), user, idSuffix, remote: true, rfOrders: rfOrders() });
         materializeProcesses(draft, before);
       } catch (error) {
+        if (error?.code === "BOM_LINES_LOADING") { strictLines = false; ensureLines(); return { ok: false, error: linesLoadingError(), linesLoading: true }; }
         return { ok: false, error };
+      } finally {
+        strictLines = false;
       }
       const changes = diffMaster(before, draft, name);
+      // กันไว้อีกชั้น: ระเบียน BOM ที่จะส่งต้องมีบรรทัดครบเสมอ (ส่ง BOM ที่ไม่มี lines = ฐานข้อมูลอ่านเป็นบรรทัดว่าง)
+      if ((changes.boms?.upsert ?? []).some((bom) => !Array.isArray(bom?.lines))) { ensureLines(); return { ok: false, error: linesLoadingError(), linesLoading: true }; }
       const auditEntries = auditPayload(draft.audit);
       draft.audit = [];
       data = draft;
@@ -957,6 +1091,7 @@
       load: current, data: current, user: () => persona(), setUser: () => persona(), run, reset, isPersisted: () => true, size: () => 0, now,
       isRemote: () => true, status: () => { syncPersona(); return status; }, error: () => loadError, isSaving: () => busy, saveProgress: () => (busy && progress ? { ...progress } : null), hasNewer: () => newerPending, version: () => snapshot?.version ?? null,
       ensureLoaded, reload, catchUp, idSuffix, audit: () => auditView, loadAudit, purge, subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+      ensureLines, linesReady: () => { syncPersona(); return linesReady(); }, linesError: () => linesError, linesLoading: () => Boolean(linesLoading),
     };
   }
 
@@ -1043,7 +1178,7 @@
     // ขนาดข้อมูลที่เก็บ (ตัวอักษร JSON) ให้หน้า "นำเข้า" เตือนเมื่อใกล้เพดานของ localStorage (~5 ล้านตัวอักษร)
     const size = () => { load(); return JSON.stringify(data).length; };
     // ส่วนเดียวกับ store โหมดฐานข้อมูล เพื่อให้ module-bom ใช้โค้ดชุดเดียว: ไม่มีการโหลด/บันทึกระยะไกล
-    return { load, data: getData, user: getUser, setUser, run, reset, isPersisted: () => persisted, size, now, isRemote: () => false, status: () => "ready", error: () => null, isSaving: () => false, hasNewer: () => false, version: () => null, ensureLoaded: () => Promise.resolve(), reload: () => Promise.resolve(), catchUp: () => Promise.resolve(false), audit: () => ({ status: "ready", entries: getData().audit, error: null }), loadAudit: () => Promise.resolve(), purge: () => Promise.resolve({ ok: false, error: new Error("ล้างข้อมูล BOM ทดสอบได้เฉพาะโหมดฐานข้อมูล") }), subscribe: () => () => {} };
+    return { load, data: getData, user: getUser, setUser, run, reset, isPersisted: () => persisted, size, now, isRemote: () => false, status: () => "ready", error: () => null, isSaving: () => false, hasNewer: () => false, version: () => null, ensureLoaded: () => Promise.resolve(), reload: () => Promise.resolve(), catchUp: () => Promise.resolve(false), ensureLines: () => Promise.resolve(true), linesReady: () => true, linesError: () => null, linesLoading: () => false, audit: () => ({ status: "ready", entries: getData().audit, error: null }), loadAudit: () => Promise.resolve(), purge: () => Promise.resolve({ ok: false, error: new Error("ล้างข้อมูล BOM ทดสอบได้เฉพาะโหมดฐานข้อมูล") }), subscribe: () => () => {} };
   }
 
   const api = { STATE_KEY, USER_KEY, LOCAL_KEY, STATE_VERSION, MODULES, MODULE_IDS, GROUPS, ROLES, NAV, SETUP_PAGES, NAV_PARENT, navLabel, findModule, canSee, homeOf, DEPT_ROUTES, deptRoute, isValidState, migrate, createStore, MASTER_LISTS, WORK_LISTS, REMOTE_LISTS, diffMaster, splitForSave, combineDeltas, SAVE_BATCH_RECORDS, SAVE_BATCH_BYTES, sameMaster, customerName, customerKey, mapRemoteError, roleOfEmployee, personaUser, usesBom, isPlanner, canSell, canPlanOrders, canOrder, PRODUCTION_DEPTS, ROD_ACTIONS, GR_ACTIONS, DEPT_ACTIONS, REQUEST_ACTIONS };

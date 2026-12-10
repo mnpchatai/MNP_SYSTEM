@@ -30,8 +30,18 @@
   })();
   // โหมดฐานข้อมูล: มี Supabase (CDN โหลดก่อนไฟล์นี้) · sb สร้างใน app.js หลังไฟล์นี้โหลด จึงอ้างตอนเรียกใช้เท่านั้น (เหมือน state)
   const remote = typeof window.supabase !== "undefined" ? {
+    // ชุดแรกแบบกระชับ (20270222010000: ไม่มีบรรทัดสูตร · ชิ้นงาน/BOM รูปตาราง) · ฐานข้อมูลที่ยังไม่มีฟังก์ชันนี้ (PGRST202) = ชุดเต็มแบบเดิม
     async load() {
+      const slim = await sb.rpc("app_bom_master_slim");
+      if (!slim.error) return slim.data;
+      if (slim.error.code !== "PGRST202") throw slim.error;
       const { data, error } = await sb.rpc("app_bom_master");
+      if (error) throw error;
+      return data;
+    },
+    // บรรทัดสูตรของ BOM ทุกใบ (โหลดเมื่อหน้าหรือคำสั่งต้องใช้ · modules/bom-store.js ensureLines)
+    async lines() {
+      const { data, error } = await sb.rpc("app_bom_lines");
       if (error) throw error;
       return data;
     },
@@ -85,7 +95,7 @@
   const isEditing = () => dirty || Boolean(document.querySelectorAll("dialog[open]").length) || Boolean(document.querySelectorAll("[data-gantt-ui] [data-popup]:not([hidden])").length) || Boolean(window.MNP_RUBBERFLOW?.isEditing?.()); // หน้า RubberFlow ที่แสดงการ์ดงาน BOM: ฟอร์มที่แก้ค้างของ RubberFlow เองก็นับ (isEditing ของ RubberFlow นับเฉพาะเมื่ออยู่ที่หน้านั้น)
   const MOVE_KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
   // ช่องค้นหา/ตัวเลือกบทบาทสาธิตไม่นับเป็นการแก้ · ปุ่มที่เปิดหน้า/dialog หรือสั่ง action เองไม่ได้แก้ฟอร์ม (dialog นับจากการเปิดอยู่)
-  const NOT_EDITING = "[data-rf-search], [data-rf-user], [data-rf-open], [data-rf-go], [data-rf-action], [data-rf-close], [data-bom-retry], [data-rf-reset], [data-bom-purge], [data-bom-audit-reload], [data-bom-rf-create], [data-bom-rf-check], [data-bom-parts-buy], [data-tree-toggle], [data-tree-pick], [data-tree-all], [data-hub-qty], [data-bom-draft-buy], [data-tree-split], [data-gantt-ui]";
+  const NOT_EDITING = "[data-rf-search], [data-rf-user], [data-rf-open], [data-rf-go], [data-rf-action], [data-rf-close], [data-bom-retry], [data-bom-lines-retry], [data-rf-reset], [data-bom-purge], [data-bom-audit-reload], [data-bom-rf-create], [data-bom-rf-check], [data-bom-parts-buy], [data-tree-toggle], [data-tree-pick], [data-tree-all], [data-hub-qty], [data-bom-draft-buy], [data-tree-split], [data-gantt-ui]";
   // หน้าของโมดูลแผนก (#/gr ฯลฯ) ก็นับ: ฟอร์มในหน้า (บันทึกผลรายวัน ตั้งค่าของ GR) ไม่ถูกวาดทับเมื่อผู้อื่นบันทึก · หน้าใหม่ล้างค่าที่ renderLanding (clearEditing)
   function markDirty(event) {
     if (!event?.isTrusted || !(onBomRoute() || window.MNP_FACTORY?.onDeptRoute?.())) return;
@@ -179,7 +189,8 @@
       repaintPending = true;
     }
     // โหลดเสร็จ/โหลดไม่สำเร็จ: นอกหน้า BOM ที่เปิด dialog หรือกรอกฟอร์มค้างระหว่างรอ BOM ไม่วาดทับ (ดู deferLoadedRepaint) · หน้า BOM วาดเหมือนเดิม
-    else if (event.type === "loaded" || event.type === "load-failed") {
+    // บรรทัดสูตรโหลดเสร็จ/ไม่สำเร็จ: เหมือนโหลดชุดแรกเสร็จ (ไม่วาดทับฟอร์มที่กรอกค้างนอกหน้า BOM)
+    else if (["loaded", "load-failed", "lines", "lines-failed"].includes(event.type)) {
       if (onBomRoute() || !isEditing()) renderRoute();
       else deferLoadedRepaint();
     } else if (event.type !== "status") renderRoute();
@@ -550,6 +561,16 @@
     }
     const errorText = (error) => (failNote ? `${failNote} (${friendlyError(error)})` : friendlyError(error));
     const result = store.run(name, payload);
+    // คำสั่งต้องอ่านบรรทัดสูตรที่ยังไม่ได้โหลด: store ไม่บันทึกอะไรและสั่งโหลดแล้ว · โหลดเสร็จ = ทำคำสั่งเดิมให้อีกครั้ง (ครั้งเดียว) · ไม่สำเร็จ = แจ้ง
+    if (!result.ok && result.linesLoading && !runAction.retrying) {
+      noteToast("กำลังโหลดบรรทัดสูตร BOM แล้วจะทำรายการนี้ต่อให้");
+      store.ensureLines().then((ready) => {
+        if (!ready) { showToast(errorText(store.linesError?.() ?? result.error), "error"); return; }
+        runAction.retrying = true;
+        try { runAction(name, payload, successText, after, failNote); } finally { runAction.retrying = false; }
+      }, () => showToast(errorText(result.error), "error"));
+      return false;
+    }
     if (!result.ok) {
       showToast(errorText(result.error), "error");
       return false;
@@ -704,6 +725,10 @@
     if (store.status() === "error") return `<section class="card rf-card" role="alert"><h1>โหลดข้อมูล BOM ไม่สำเร็จ</h1><p class="muted">${escapeHtml(store.error()?.message ?? "")}</p><div class="rf-row"><button class="btn rf-btn" type="button" data-bom-retry>ลองอีกครั้ง</button></div></section>`;
     return ui.card(ui.empty("กำลังโหลดข้อมูล BOM…"));
   }
+  function linesStateHtml() {
+    if (store.linesError() && !store.linesLoading()) return `<section class="card rf-card" role="alert"><h1>โหลดบรรทัดสูตร BOM ไม่สำเร็จ</h1><p class="muted">${escapeHtml(store.linesError()?.message ?? "")}</p><div class="rf-row"><button class="btn rf-btn" type="button" data-bom-lines-retry>ลองอีกครั้ง</button></div></section>`;
+    return ui.card(ui.empty("กำลังโหลดบรรทัดสูตร BOM…"));
+  }
   // โหมดฐานข้อมูลที่ยังไม่มีชิ้นงานเลย: หน้าที่อ่านข้อมูลหลักบอกทางไปหน้านำเข้า (ผู้ที่นำเข้าได้) แทนตารางว่างหลายใบ
   const EMPTY_MASTER_PAGES = Object.freeze(["dashboard", "items", "product", "structure", "variants", "find"]);
   // หัวหน้าแบบเดียวกับหน้า BOM อื่น (ก้อนสีโมดูล + ไอคอน + ชื่อหน้า) บอกว่ายังว่างและทางไปหน้านำเข้า
@@ -751,6 +776,10 @@
     });
     root.querySelector("[data-bom-retry]")?.addEventListener("click", () => {
       store.reload();
+      renderRoute();
+    });
+    root.querySelector("[data-bom-lines-retry]")?.addEventListener("click", () => {
+      store.ensureLines();
       renderRoute();
     });
     root.querySelector("[data-bom-audit-reload]")?.addEventListener("click", () => { store.loadAudit(true); renderRoute(); });
@@ -811,6 +840,11 @@
       return undefined;
     } else if (!storeApi.canSee(user, page)) body = deniedHtml(user);
     else if (store.status() !== "ready") body = `${pageNavHtml(user, page)}${loadStateHtml()}`;
+    // ทุกหน้าของ BOM (สินค้า วางแผน ใบสั่งผลิต แผนผลิต ตรวจข้อมูล) ใช้บรรทัดสูตร: โหลดก่อนวาด (ชุดแรกแบบกระชับไม่มีบรรทัด · event lines วาดใหม่)
+    else if (!store.linesReady()) {
+      if (!store.linesError() || store.linesLoading()) store.ensureLines();
+      body = `${pageNavHtml(user, page)}${linesStateHtml()}`;
+    }
     else if (store.isRemote() && !ctx.data.items.length && EMPTY_MASTER_PAGES.includes(page)) body = `${pageNavHtml(user, page)}${emptyMasterHtml(user, page, entry?.label ?? title)}`;
     else {
       const render = pages[page];

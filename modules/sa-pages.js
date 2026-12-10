@@ -429,7 +429,11 @@
     const { ui, rules, helpers } = ctx;
     if (!order || !["released", "in_progress"].includes(order.status) || helpers.salesCancelled(order) || typeof helpers.extraJobsFor !== "function") return "";
     const plan = helpers.extraJobsFor(ctx.data, order, shared().rfOrdersOf?.(ctx) ?? null);
-    if (!plan.lines.length || !(plan.jobs.length || plan.blockers.length || plan.stock.length)) return "";
+    if (!plan.lines.length) return ""; // ใบไม่มีส่วนที่เพิ่ม (คำนวณได้โดยไม่ใช้บรรทัดสูตร)
+    // งานที่จะเปิดระเบิดจากบรรทัดสูตร BOM ที่โหลดแยก (20270222010000): ยังไม่พร้อม = แสดงสถานะ ไม่แสดงงาน/ข้อความยืนยันที่คำนวณจากบรรทัดว่าง (วาดใหม่เมื่อโหลดเสร็จ)
+    const waiting = root.MNP_GANTT_PAGES?.linesWait?.();
+    if (waiting) return ui.card(ui.empty(waiting), { title: esc("ฝ่ายขายเพิ่มสินค้า/จำนวน — เปิดงานเพิ่ม") });
+    if (!(plan.jobs.length || plan.blockers.length || plan.stock.length)) return "";
     const added = plan.lines.map((line) => `${ui.mono(line.fgCode)} ${esc(`+${rules.fmtQty(line.added)}`)}`).join(" · ");
     if (plan.blockers.length) {
       const body = `<p>${esc("สินค้าที่เพิ่ม")} ${added}</p>${extraPreview(ctx, plan)}${ui.callout("warn", `<strong>${esc("ยังเปิดงานเพิ่มไม่ได้")}</strong><ul>${plan.blockers.map((text) => `<li>${esc(text)}</li>`).join("")}</ul>`)}`;

@@ -590,6 +590,32 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   // ที่หน้าเห็น (ตรงกับ app_bom_master): ไม่มีข้อมูลภายใน (versions / tombstones / audit)
   // grWorkers (แปรรูปยาง GR · 20261216010000): พนักงาน active ของแผนก GR ในโหมดนั้น มากับ snapshot เท่านั้น ส่วนต่างเป็นชุดว่างเสมอ
   const bomView = (current) => ({ version: current.version, epoch: current.epoch, ...Object.fromEntries(BOM_LISTS.map((list) => [list, bomOrdersOut(current, list, clone(current[list]).sort(bomSorter(list)))])), grWorkers: bomGrWorkers() });
+  // snapshot แบบกระชับ (ตรงกับ app_bom_master_slim · 20270222010000): items / boms รูปตาราง { cols, opt, rows } และ BOM ไม่มี lines
+  // ช่องตามลำดับคีย์ของ jsonb เหมือน SQL · ระเบียนของ harness เก็บตามที่ส่งมา (ไม่ครบทุกช่องเหมือนฐานข้อมูลจริง): ช่องที่บางระเบียนไม่มี และช่องที่มีเพิ่ม
+  // (ต่อท้าย cols) เป็นช่องไม่บังคับ จึงแปลงกลับได้เท่ากับ app_bom_master ของ harness
+  const BOM_SLIM_COLS = Object.freeze({
+    items: { cols: ["uom", "code", "kind", "name", "group", "image", "active", "rubber", "weightG", "unitCost", "createdAt", "ownerDept", "updatedAt", "clonedFrom", "legacyCodes", "importedFrom"], opt: ["image", "unitCost", "clonedFrom", "importedFrom"] },
+    boms: { cols: ["id", "note", "status", "itemCode", "revision", "changeLog", "createdAt", "createdBy", "ownerDept", "approvedAt", "approvedBy", "supersededAt"], opt: ["supersededAt"] },
+  });
+  const BOM_LINE_COLS = Object.freeze({ cols: ["qty", "uom", "note", "step", "flags", "scrapPct", "childCode", "consumerDept", "producerDept"], opt: ["step"] });
+  function bomTable(records, { cols, opt }, skip = []) {
+    const extra = [...new Set(records.flatMap((row) => Object.keys(row)))].filter((key) => !cols.includes(key) && !skip.includes(key));
+    const all = [...cols, ...extra];
+    const missing = cols.filter((key) => !opt.includes(key) && records.some((row) => row[key] === undefined));
+    return { cols: all, opt: [...opt, ...missing, ...extra], rows: records.map((row) => all.map((key) => (row[key] === undefined ? null : row[key]))) };
+  }
+  function bomSlimView(current) {
+    const view = bomView(current);
+    return { ...view, slim: true, items: bomTable(view.items, BOM_SLIM_COLS.items), boms: bomTable(view.boms, BOM_SLIM_COLS.boms, ["lines"]) };
+  }
+  function bomLinesView(current, ids) {
+    const view = bomView(current);
+    const wanted = Array.isArray(ids) ? new Set(ids) : null;
+    const picked = view.boms.filter((bom) => !wanted || wanted.has(bom.id)).map((bom) => [bom.id, Array.isArray(bom.lines) ? bom.lines : []]);
+    const shape = bomTable(picked.flatMap(([, lines]) => lines), BOM_LINE_COLS); // ช่องชุดเดียวกันทุกใบ
+    const boms = Object.fromEntries(picked.map(([id, lines]) => [id, lines.map((row) => shape.cols.map((key) => (row[key] === undefined ? null : row[key])))]));
+    return { version: view.version, epoch: view.epoch, cols: shape.cols, opt: shape.opt, boms };
+  }
   // ส่วนต่างตั้งแต่เวอร์ชัน since (ตรงกับ private.bom_delta): ครบทุกชุด delete มีเฉพาะชุดสี/แพ็กเกจ/งาน
   function bomDelta(current, since) {
     const changes = {};
@@ -6459,6 +6485,15 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     app_bom_master() {
       requireActor("BOM_FORBIDDEN");
       return bomView(bomLoad());
+    },
+    app_bom_master_slim() {
+      requireActor("BOM_FORBIDDEN");
+      return bomSlimView(bomLoad());
+    },
+    app_bom_lines({ p_bom_ids = null } = {}) {
+      requireActor("BOM_FORBIDDEN");
+      if (Array.isArray(p_bom_ids) && p_bom_ids.length > 5000) fail("BOM_INVALID_PAYLOAD");
+      return bomLinesView(bomLoad(), p_bom_ids);
     },
     app_bom_master_since({ p_version }) {
       requireActor("BOM_FORBIDDEN");

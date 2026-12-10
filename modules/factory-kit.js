@@ -524,6 +524,9 @@
   function ganttLanding(ctx, dept) {
     const pages = root.MNP_GANTT_PAGES;
     if (!pages?.render) return { html: `${viewHead(ctx)}${ctx.ui.card(ctx.ui.empty("หน้านี้ยังไม่พร้อม"))}` };
+    // แผนผังคำนวณจากบรรทัดสูตร BOM ที่โหลดแยก (20270222010000): ยังไม่พร้อม = แสดงสถานะ แล้ววาดใหม่เมื่อโหลดเสร็จ
+    const waiting = pages.linesWait?.();
+    if (waiting) return { html: `${viewHead(ctx)}${ctx.ui.card(ctx.ui.empty(waiting))}` };
     const built = pages.render(ctx, { dept, pageUrl: ctx.pageUrl });
     return { html: `${viewHead(ctx)}${built.html}`, bind: built.bind };
   }
