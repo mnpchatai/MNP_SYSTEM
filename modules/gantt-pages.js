@@ -3424,6 +3424,7 @@
   }
   // RubberFlow (#/rubberflow?p=gantt · แผนก RB): ข้อมูลมาจาก store ของ BOM (ยังไม่โหลด = สั่งโหลดแล้ววาดใหม่เมื่อเสร็จ)
   let bomWaking = false;
+  let linesFailedAt = 0; // เวลาที่โหลดบรรทัดสูตรไม่สำเร็จล่าสุด (0 = ไม่มี)
   function rubberflowPage(rfCtx) {
     const ui = rfCtx.ui;
     const head = ui?.pageHead ? ui.pageHead(PAGE_TITLE) : `<header class="rf-pagehead"><div class="rf-pagehead-main"><div><h1>${PAGE_TITLE}</h1></div></div></header>`;
@@ -3439,6 +3440,18 @@
         Promise.resolve(store.ensureLoaded()).then(done, done);
       }
       return note("กำลังโหลดข้อมูลใบสั่งผลิต…");
+    }
+    // น้ำหนักยางของงาน RB และใบสมมติคำนวณจากบรรทัดสูตร BOM: ชุดแรกแบบกระชับไม่มีบรรทัด (20270222010000) โหลดก่อนแล้ววาดใหม่
+    if (typeof store.linesReady === "function" && !store.linesReady()) {
+      const key = routeKeyNow();
+      // ไม่สำเร็จ = ไม่โหลดซ้ำเองทันที (วนไม่จบ) · เปิดหน้านี้ใหม่หลังผ่านไป 10 วินาที = ลองอีกครั้ง
+      if (store.linesError?.() && !store.linesLoading?.() && Date.now() - linesFailedAt < 10000) return note("โหลดบรรทัดสูตร BOM ไม่สำเร็จ ลองเปิดหน้านี้ใหม่");
+      if (!bomWaking) {
+        bomWaking = true;
+        const done = (ready) => { bomWaking = false; linesFailedAt = ready === true ? 0 : Date.now(); repaintIfStill(key); };
+        Promise.resolve(store.ensureLines()).then(done, () => done(false));
+      }
+      return note("กำลังโหลดบรรทัดสูตร BOM…");
     }
     // ผู้ใช้ของ store ของ BOM (บัญชีทดสอบที่เลือก) ให้หน้าแสดงปุ่มแก้คิวแก่ผู้จัดการแผนก RB / ฝ่ายวางแผน
     const user = typeof store.user === "function" ? store.user() : null;
