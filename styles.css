@@ -5230,7 +5230,7 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .gantt-row.is-group .gantt-bar-wrap { top: 11px; bottom: 11px; }
 /* แท่ง = สีทึบของสถานะ (ยังไม่เริ่ม --quiet · กำลังทำ --primary · เสี่ยง --warning · ช้า --danger · เสร็จ --success) แสงด้านบนบาง ๆ ให้มีมิติ
    ส่วนที่ทำแล้ว (.gantt-fill) = สีเดียวกันเข้มขึ้น · ประมาณการ = ขอบประสีเข้มขึ้น (ไม่มีลายในแท่ง) · พักงาน = กรอบจุดสีเสี่ยง · สถานะยังอยู่ใน aria-label / title / popup */
-.gantt-bar { --gb: var(--quiet); --gb-done: color-mix(in srgb, var(--gb), var(--gantt-done-mix) var(--gantt-done-k)); position: relative; display: block; width: 100%; height: 100%; min-height: 0; padding: 0; overflow: clip; color: var(--gantt-on); background: var(--gantt-sheen), var(--gb); border: 1px solid color-mix(in srgb, var(--gb) 72%, #000); border-radius: 6px; box-shadow: 0 1px 2px color-mix(in srgb, var(--gb) 30%, transparent); cursor: pointer; }
+.gantt-bar { --gb: var(--quiet); --gb-done: color-mix(in srgb, var(--gb), var(--gantt-done-mix) var(--gantt-done-k)); position: relative; display: block; width: 100%; height: 100%; min-height: 0; padding: 0; overflow: hidden; overflow: clip; color: var(--gantt-on); background: var(--gantt-sheen), var(--gb); border: 1px solid color-mix(in srgb, var(--gb) 72%, #000); border-radius: 6px; box-shadow: 0 1px 2px color-mix(in srgb, var(--gb) 30%, transparent); cursor: pointer; }
 .gantt-bar.is-progress { --gb: var(--primary); }
 .gantt-bar.is-done { --gb: var(--success); }
 .gantt-bar.is-risk { --gb: var(--warning); }
@@ -5511,6 +5511,15 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .gantt-key > :is(.gantt-rest, .gantt-ghost) { top: 3px; right: 4px; bottom: 3px; left: 4px; }
 .gantt-key > .gantt-off { left: 12px; width: 28px; }
 .gantt-key > .gantt-mark { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); }
+/* แถบเครื่องมือกว้างไม่ถึง 1200 px (วัดจริง: ชิปสถานะทั้ง 6 กว้าง 722 px + ช่องเลือกแผนก ปุ่มสัญลักษณ์ ชิปแจ้งเตือนพร้อมคำ 428 px = 1150 px
+   เผื่อตัวเลขสามหลักในชิป): ปุ่มสัญลักษณ์และชิปแจ้งเตือนเหลือไอคอน (คำอยู่ใน aria-label / title) ชิปสถานะชิดขึ้น ให้ชิปทั้ง 6 เห็นครบที่จอ 1280 / 1366 */
+@container gantt-bar (min-width: 700px) and (max-width: 1199px) {
+  :is(.gantt-legend-label, .gantt-alerts-word) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+  .gantt .gantt-legend-btn { padding: 0 11px; }
+  .gantt-chips { gap: 4px; }
+  .gantt .gantt-chip { padding: 0 8px; }
+  .gantt-field .select { width: 140px; }
+}
 /* แถบเครื่องมือแคบ: แผงสัญลักษณ์กว้างเต็มแถบเครื่องมือใต้แถว (แบบเดียวกับแผงแจ้งเตือน) ไม่ล้นขอบจอซ้าย */
 @container gantt-bar (max-width: 699px) {
   .gantt-legend-wrap { position: static; }

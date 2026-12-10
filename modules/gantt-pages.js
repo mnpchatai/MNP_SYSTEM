@@ -230,7 +230,7 @@
     for (const char of String(text ?? "")) width += charWidth(char);
     return Math.ceil(width * LABEL_SLACK);
   }
-  const LABEL_INSET = 16; // ที่ในแท่งที่ป้ายใช้ไม่ได้: ขอบ 1 + 1 · ระยะ 4 + 4 (max-width: 100% − 8 px) · padding 3 + 3 (.gantt-bar-text)
+  const LABEL_INSET = 17; // ที่ในแท่งที่ป้ายใช้ไม่ได้: ขอบ 1.5 + 1.5 (แท่งประมาณการ · แท่งอื่น 1 + 1) · ระยะ 4 + 4 (max-width: 100% − 8 px) · padding 3 + 3 (.gantt-bar-text)
   const LABEL_GAP = 4; // ระยะจากแท่งถึงป้ายที่วางข้างแท่ง
   const SIDE_MAX = Object.freeze({ day: 280, week: 150 }); // ป้ายข้างแท่งกว้างไม่เกินนี้ (ซูมสัปดาห์สั้นกว่า ไม่ให้ช่องซ้อนบานจนอ่านไม่ออก)
   // เปิดครั้งแรก / ปุ่มวันนี้: เห็นงานก่อนวันนี้กี่วัน (แท่งที่กำลังทำจึงเห็นเป็นแท่ง ไม่ใช่เศษปลายแท่งที่โผล่จากใต้คอลัมน์ชื่อ)
@@ -274,19 +274,18 @@
   }
   const pctOf = (row) => `${Math.round(Math.min(1, Math.max(0, num(row?.progress))) * 100)}%`;
   // % บนป้าย: เฉพาะงานที่ทำไปแล้ว (0% = ยังไม่เริ่ม สีของแท่งบอกอยู่แล้ว) · งานเสร็จแสดง 100% เสมอ
-  const shownPct = (row) => (row?.state === "done" ? "100%" : num(row?.progress) > 0 ? pctOf(row) : "");
+  //   นับจากค่าที่ปัดแล้ว (0 < progress < 0.005 = "0%" จึงไม่แสดง)
+  const shownPct = (row) => (row?.state === "done" ? "100%" : pctOf(row) !== "0%" ? pctOf(row) : "");
   // ชื่อลูกค้าบนแท่ง (สั้น): ตัด "บริษัท / บจก. / หจก. / ห้างหุ้นส่วนจำกัด" ข้างหน้า และ "จำกัด (มหาชน) / Co., Ltd. / PCL …" ข้างท้าย
   //   ไม่เหลือข้อความ = ชื่อเต็ม · ชื่อเต็มยังอยู่ใน title / aria-label / popup / ชื่อแถว / ค้นหา / ส่งออก
-  const NAME_HEAD = /^(?:บริษัท|บจก\.?|หจก\.?|ห้างหุ้นส่วนจำกัด|ห้างหุ้นส่วนสามัญ)\s*/u;
-  const NAME_TAIL = /[\s,]*(?:จำกัด\s*\(มหาชน\)|\(มหาชน\)|จำกัด|public\s+company\s+limited|company\s+limited|co\.?\s*,?\s*ltd\.?|ltd\.?|limited|pcl\.?|plc\.?|inc\.?)\s*$/iu;
+  //   ตัดแต่ละส่วนครั้งเดียว · คำท้ายต้องเป็นคำแยก: ไทยมีช่องว่างข้างหน้า ("ไร้ขีดจำกัด" ไม่ถูกตัด) อังกฤษมีช่องว่าง / จุลภาคข้างหน้า ("Zinc" "Unlimited" ไม่ถูกตัด)
+  const NAME_HEAD = /^(?:บริษัทฯ|บริษัท|บจก\.|บจก|หจก\.|หจก|ห้างหุ้นส่วนจำกัด|ห้างหุ้นส่วนสามัญ)\s*/u;
+  const NAME_TAIL_TH = /\s+(?:จำกัด\s*\(มหาชน\)|\(มหาชน\)|จำกัด)$/u;
+  const NAME_TAIL_EN = /[\s,]+(?:public\s+company\s+limited|company\s+limited|co\.?\s*,?\s*ltd\.?|ltd\.?|limited|pcl\.?|plc\.?|inc\.?)$/iu;
   function shortCustomer(name) {
     const full = String(name ?? "").replace(/\s+/g, " ").trim();
-    let short = full;
-    for (let guard = 0; guard < 3; guard += 1) {
-      const next = short.replace(NAME_HEAD, "").replace(NAME_TAIL, "").trim();
-      if (next === short) break;
-      short = next;
-    }
+    // ท้ายก่อนหัว: "บริษัท จำกัด" ไม่เหลือแค่ "จำกัด" (ว่าง = ชื่อเต็ม)
+    const short = full.replace(NAME_TAIL_TH, "").replace(NAME_TAIL_EN, "").replace(/[\s,]+$/u, "").replace(NAME_HEAD, "").trim();
     return short || full;
   }
   // ข้อความของแท่งในภาพรวม: ลูกค้า (ชื่อสั้น) · เลขใบ · % → ลูกค้า · % → ลูกค้า (ใบไม่มีลูกค้า = เลขใบแทน · ไม่มี % เมื่อยังไม่เริ่ม)

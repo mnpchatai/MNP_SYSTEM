@@ -2185,6 +2185,20 @@ test("bar labels: width estimate (Thai marks take no space), inside → right �
   assert.equal(G.shortCustomer("Thai Rubber Co.,Ltd."), "Thai Rubber");
   assert.equal(G.shortCustomer("XYZ PCL"), "XYZ");
   assert.equal(G.shortCustomer("บริษัท จำกัด"), "บริษัท จำกัด", "never strips to nothing");
+  // คำท้ายต้องเป็นคำแยก · ตัดแต่ละส่วนครั้งเดียว (ไม่กินเข้าไปในคำ)
+  assert.equal(G.shortCustomer("Siam Zinc"), "Siam Zinc", "'inc' inside a word stays");
+  assert.equal(G.shortCustomer("Thai Zinc Co., Ltd."), "Thai Zinc");
+  assert.equal(G.shortCustomer("Unlimited Co., Ltd."), "Unlimited", "'limited' inside a word stays");
+  assert.equal(G.shortCustomer("Sinc Ltd"), "Sinc");
+  assert.equal(G.shortCustomer("บริษัท ไร้ขีดจำกัด จำกัด"), "ไร้ขีดจำกัด", "Thai 'จำกัด' inside a word stays");
+  assert.equal(G.shortCustomer("ร้านไม่จำกัด"), "ร้านไม่จำกัด", "Thai suffix needs a space before it");
+  assert.equal(G.shortCustomer("บริษัทฯ สยาม"), "สยาม");
+  assert.equal(G.shortCustomer("Foo, Inc."), "Foo");
+  assert.equal(G.shortCustomer("Limited"), "Limited", "a name that is only a suffix stays whole");
+  // % ที่ปัดแล้วเป็น 0 ไม่แสดง
+  assert.deepEqual(G.overviewTexts({ orderId: "PI-A", progress: 0.004, state: "progress" }, { no: "PI-A", customer: "ลูกค้า เอ" }), ["ลูกค้า เอ · PI-A", "ลูกค้า เอ"], "0.4% rounds to 0%: no '· 0%'");
+  assert.deepEqual(G.deptBarTexts({ dept: "GR", progress: 0.004, state: "progress" }), []);
+  assert.deepEqual(G.deptBarTexts({ dept: "GR", progress: 0.005, state: "progress" }), ["1%"]);
   assert.equal(G.overviewTexts(row, { no: "PI-9", customer: "บริษัท สาธิต จำกัด (มหาชน)" })[0], "สาธิต · PI-9 · 40%");
   // เพดานป้ายข้างแท่ง (ซูมสัปดาห์) นับเฉพาะข้อความ: ป้าย "!" ข้างหน้าไม่ทำให้ชื่อที่พอดีเพดานหายไป
   const nearCap = "Demo Precision Parts";
@@ -2345,20 +2359,21 @@ test("plan board look: shortage '!' at the bar's start or at the start of the si
   assert.match(css, /\.gantt-band-head \{ position: sticky; top: 61px;/, "the department name stays in view while a tall band scrolls");
 });
 
-test("label room matches the CSS: in-bar room = bar − 16 px, the '!' takes 18 px inside or at the start of a side label; a narrow bar's '!' after it is reserved in the lane", () => {
+test("label room matches the CSS: in-bar room = bar − 17 px (1.5 px dashed edge of an estimate), the '!' takes 18 px inside or at the start of a side label; a narrow bar's '!' after it is reserved in the lane", () => {
   const css = fs.readFileSync("styles.css", "utf8");
-  // ป้ายในแท่ง: ขอบ 1 + 1 · max-width 100% − 8 px · padding 3 + 3 = 16 · ป้าย "!" ในแท่ง 14 + ระยะ 4 · ป้าย "!" ต้นป้ายข้างแท่ง 14 + 4
+  // ป้ายในแท่ง: ขอบ 1.5 + 1.5 (แท่งประมาณการ) · max-width 100% − 8 px · padding 3 + 3 = 17 · ป้าย "!" ในแท่ง 14 + ระยะ 4 · ป้าย "!" ต้นป้ายข้างแท่ง 14 + 4
   assert.match(css, /\.gantt-bar-text \{[^}]*max-width: calc\(100% - 8px\);[^}]*padding: 0 3px;/);
+  assert.match(css, /\.gantt-bar\.is-fallback \{ border: 1\.5px dashed /, "the widest bar edge is 1.5 px");
   assert.match(css, /\.gantt-bar:has\(> \.gantt-bar-text\) > \.gantt-short \{[^}]*margin: 0 0 0 4px;/);
   assert.match(css, /\.gantt-bar\.is-short \.gantt-bar-text \{ max-width: calc\(100% - 26px\); \}/, "8 px of the plain label + the 18 px mark");
   assert.match(css, /\.gantt-short\.is-lead \{[^}]*margin: 0 4px 0 0;/);
   assert.match(css, /\.gantt-short \{[^}]*width: 14px;/);
   assert.match(css, /\.gantt-short\.is-after \{ left: calc\(100% \+ 3px\); \}/);
   const w = G.textWidth("ab");
-  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 16 }, 500).place, "in", "exactly bar − 16 px fits inside");
-  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 15 }, 500).place, "right", "one pixel less does not");
-  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 34 }, 500, { reserve: 18 }).place, "in", "with the '!': bar − 16 − 18");
-  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 33 }, 500, { reserve: 18 }).place, "right");
+  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 17 }, 500).place, "in", "exactly bar − 17 px fits inside");
+  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 16 }, 500).place, "right", "one pixel less does not");
+  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 35 }, 500, { reserve: 18 }).place, "in", "with the '!': bar − 17 − 18");
+  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 34 }, 500, { reserve: 18 }).place, "right");
   assert.equal(G.placeLabel(["ab"], { left: 0, width: 4 }, 500, { reserve: 18 }).width, w + 18, "the side label reserves the leading '!'");
   // แท่งแคบไม่มีป้าย (ไม่มีที่เลย) + วัตถุดิบไม่พอ: "!" ถัดจากแท่ง 17 px อยู่ในช่วงที่กัน
   const m = overviewModel("st=late,risk,progress,todo,done");
