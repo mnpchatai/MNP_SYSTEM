@@ -2969,3 +2969,10 @@ test("gantt-data manual days: manualDays per plan (whole numbers 1–120), the d
   assert.deepEqual(calls[0][1].p_patch, { days: null }, "a clear is a real patch, not an empty one");
   assert.match(D.errorText("GANTT_LOCKED"), /จำนวนวัน/);
 });
+
+test("popup: wide two-column layout never shows a closed popup", () => {
+  const css = fs.readFileSync("styles.css", "utf8");
+  const rules = css.split(/\r?\n/).filter((line) => /\.gantt-popup[^{]*:has\(> \.gantt-edit\)/.test(line));
+  assert.ok(rules.length >= 4, "two-column rules present");
+  for (const rule of rules) assert.match(rule, /\.gantt-popup:not\(\.is-sheet\):not\(\[hidden\]\):has/, "display: grid must not override [hidden] (a closed popup stayed on screen under other bars)");
+});
