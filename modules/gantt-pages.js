@@ -920,6 +920,7 @@
   }
   // ระยะที่ตัวชี้ขยับได้โดยยังนับเป็นการแตะ (ไม่ใช่การลาก) ของที่จับ
   const TAP_SLOP_PX = 4;
+  const TOUCH_SLOP_PX = 10; // นิ้วขยับระหว่างแตะมากกว่าเมาส์ (เบราว์เซอร์ใช้ราว 10 px)
   // ลาก / แก้จำนวนวันได้: ฐานข้อมูลรับแล้ว (edit.days) · แผนกที่แก้ได้ · งานที่ยังไม่เริ่มในคิว · ผู้จัดการแผนกไม่ได้งานที่ฝ่ายวางแผนล็อก (ลองจัดแผน: pp = true)
   function daysEditable(edit, stage) {
     if (!edit?.days || !stage || stage.synthetic || !stage.movable || !arrayOf(edit.depts).includes(stage.dept)) return false;
@@ -2525,7 +2526,7 @@
         const wasOpen = bar?.getAttribute("aria-expanded") === "true";
         scroller.querySelectorAll("[data-popup]:not([hidden])").forEach(closeOne);
         const from = currentDays(stage, holidays);
-        resize = { stage, handle, wrap, track, bar, wasOpen, from, days: null, moved: false, x0: Number(event.clientX) || 0, y0: Number(event.clientY) || 0, left: Number.parseFloat(wrap.style.left) || 0 };
+        resize = { stage, handle, wrap, track, bar, wasOpen, from, days: null, moved: false, slop: event.pointerType === "mouse" ? TAP_SLOP_PX : TOUCH_SLOP_PX, x0: Number(event.clientX) || 0, y0: Number(event.clientY) || 0, left: Number.parseFloat(wrap.style.left) || 0 };
         const badge = handle.querySelector(".gantt-days-badge");
         if (badge) badge.textContent = `${from} วัน`;
         handle.setPointerCapture?.(event.pointerId);
@@ -2534,7 +2535,7 @@
       section.addEventListener("pointermove", (event) => {
         if (!resize) return;
         if (!resize.moved) {
-          if (Math.hypot((Number(event.clientX) || 0) - resize.x0, (Number(event.clientY) || 0) - resize.y0) < TAP_SLOP_PX) return;
+          if (Math.hypot((Number(event.clientX) || 0) - resize.x0, (Number(event.clientY) || 0) - resize.y0) < resize.slop) return;
           resize.moved = true;
           resize.wrap.classList.toggle("is-resizing", true);
         }
@@ -2551,7 +2552,7 @@
       });
       section.addEventListener("pointerup", (event) => {
         if (!resize) return;
-        const tap = !resize.moved && Math.hypot((Number(event?.clientX) || 0) - resize.x0, (Number(event?.clientY) || 0) - resize.y0) < TAP_SLOP_PX;
+        const tap = !resize.moved && Math.hypot((Number(event?.clientX) || 0) - resize.x0, (Number(event?.clientY) || 0) - resize.y0) < resize.slop;
         const { stage, days, bar, wasOpen } = endResize(false);
         if (tap) {
           // ยังไม่ได้ลาก (แท่งไม่เปลี่ยน ไม่ต้องวาดใหม่): ผลเดียวกับการแตะแท่ง · เปิดอยู่ก่อน = ปิดไปแล้วตอนกด (สลับ) แต่ยังเลือกแท่งนี้
