@@ -1408,7 +1408,7 @@
       const toggle = (act, label, on, glyph) => `<button type="button" class="btn rf-btn secondary gantt-toggle-btn" data-gantt-act="${act}" data-id="${id}" aria-pressed="${on ? "true" : "false"}">${glyph}${esc(label)}</button>`;
       rows.push(`<div class="gantt-edit-row">${toggle("urgent", "งานด่วน", stage.urgent, icon("flag"))}${edit.trial ? "" : toggle("locked", "ล็อกตำแหน่ง", stage.locked, icon("lock"))}</div>`);
     }
-    return `<div class="gantt-edit${edit.trial ? " is-trial" : ""}" role="group" aria-label="${edit.trial ? "ลองแก้แผนของงานนี้ (ไม่บันทึก)" : "แก้แผนของงานนี้"}">${rows.join("")}</div>`;
+    return `<div class="gantt-edit gantt-edit-job${edit.trial ? " is-trial" : ""}" role="group" aria-label="${edit.trial ? "ลองแก้แผนของงานนี้ (ไม่บันทึก)" : "แก้แผนของงานนี้"}">${rows.join("")}</div>`;
   }
   // หน้าต่างยืนยัน (data-popup เต็มจอ · จอแคบ = แผ่นล่าง): สิ่งที่จะเปลี่ยน · ผลกระทบ · เหตุผล (จำเป็น) · ยืนยัน / ยกเลิก · ไม่มี name ในช่อง (ไม่นับเป็นฟอร์มที่ค้างของหน้า BOM)
   function confirmHtml(text) {
@@ -2258,6 +2258,7 @@
         if (open && !open.classList.contains("is-sheet")) closeOne(open);
       };
       scroller.addEventListener("scroll", noteScroll, { passive: true });
+      scroller.addEventListener("wheel", (event) => { forwardPopupWheel(scroller, event); }, { passive: false });
       section.addEventListener("click", (event) => {
         const target = event.target;
         if (!target?.closest) return;
@@ -2569,6 +2570,26 @@
     };
     return { html, bind };
   }
+  // ล้อเมาส์บน popup: popup เป็น position: fixed เบราว์เซอร์จึงส่งการเลื่อนไปที่ทั้งหน้า ไม่ใช่กล่องเลื่อนของแผนผัง
+  // (หน้าเลื่อน แต่แผนผังไม่เลื่อน และ popup ค้างลอยอยู่) · popup ที่ยังเลื่อนในตัวเองได้ในทิศนั้น = เลื่อนตัวเอง
+  // ไม่อย่างนั้นเลื่อนแผนผังแทน (การเลื่อนแผนผังปิด popup ตามกฎเดิม)
+  function forwardPopupWheel(scroller, event) {
+    const popup = event?.target?.closest?.(".gantt-popup");
+    if (!popup || popup.classList.contains("is-sheet") || !scroller?.contains?.(popup)) return false;
+    const dy = Number(event.deltaY) || 0;
+    const dx = Number(event.deltaX) || 0;
+    const canSelf = dy !== 0 && popup.scrollHeight > popup.clientHeight + 1
+      && (dy < 0 ? popup.scrollTop > 0 : popup.scrollTop + popup.clientHeight < popup.scrollHeight - 1);
+    if (canSelf) return false;
+    event.preventDefault?.();
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? (scroller.clientHeight || 400) : 1;
+    const sideways = event.shiftKey && !dx;
+    const left = (sideways ? dy : dx) * unit;
+    const top = (sideways ? 0 : dy) * unit;
+    if (typeof scroller.scrollBy === "function") scroller.scrollBy({ left, top });
+    else { scroller.scrollLeft += left; scroller.scrollTop += top; }
+    return true;
+  }
   // popup: จอแคบ = แผ่นล่างเต็มความกว้าง (position: fixed ไม่ถูกตัดด้วยกล่องเลื่อน) · จอกว้าง = ใต้แท่ง อยู่ในจอเสมอ
   function placePopup(popup, bar) {
     const sheet = Boolean(root.matchMedia?.(SHEET_QUERY)?.matches);
@@ -2648,6 +2669,7 @@
       button.setAttribute("aria-expanded", "true");
       placePopup(popup, button);
     }
+    scroller?.addEventListener("wheel", (event) => { forwardPopupWheel(scroller, event); }, { passive: false });
     scroller?.addEventListener("scroll", () => {
       const open = scroller.querySelector("[data-popup]:not([hidden])");
       if (open && !open.classList.contains("is-sheet")) closeOnePopup(open);
@@ -3418,7 +3440,7 @@
     ACTUAL_SOURCE_TEXT, actualSourceText, restDaysOf, restActionsHtml, settingsButtonHtml, settingsDialogHtml, settingsChangeText, readSettingsForm, bindSettings, forecastSource,
     DEFAULT_VIEW, TIMELINE_VIEWS, LABEL_PX, SIDE_MAX, LANE_GAP, textWidth, placeLabel, packLanes, overviewTexts, deptBarTexts, bandLayout, overviewLinks, bindControls, shortCustomer, legendMarks, legendHtml, LEGEND_ITEMS,
     CUSTOMER_TONES, THIN_BAR_PX, customerKey, customerTones, customerTone, customerClass,
-    MANUAL_NOTE, DAYS_MIN, DAYS_MAX, DAYS_LABEL, snapDays, daysFinish, currentDays, daysEditable, resizeChanged, TAP_SLOP_PX, hoursWords, trackHtml, barItem,
+    MANUAL_NOTE, DAYS_MIN, DAYS_MAX, DAYS_LABEL, snapDays, daysFinish, currentDays, daysEditable, resizeChanged, TAP_SLOP_PX, forwardPopupWheel, hoursWords, trackHtml, barItem,
   };
   if (isNode) { module.exports = api; return; }
   root.MNP_GANTT_PAGES = Object.freeze(api);
