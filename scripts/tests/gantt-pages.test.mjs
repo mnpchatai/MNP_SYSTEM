@@ -2320,8 +2320,8 @@ test("legend: one สัญลักษณ์ button before the alerts chip open
   assert.equal(new Set(overview).size, overview.length, "each mark once");
   const html = G.legendHtml(order);
   assert.match(html, /^<div class="gantt-legend-wrap"><button type="button" class="btn rf-btn secondary gantt-legend-btn" data-gantt-legend aria-expanded="false" aria-label="สัญลักษณ์บนแผนผัง"[^>]*>[\s\S]*?<span class="gantt-legend-label">สัญลักษณ์<\/span><\/button><div class="gantt-legend" data-popup role="group" aria-label="สัญลักษณ์บนแผนผัง" hidden>/, "the panel is the button's sibling, so the shared closePopup rule closes it");
-  assert.match(html, /<span class="gantt-bar is-progress is-fallback is-cust-6"><\/span>/, "estimate drawn with the real bar classes");
-  assert.match(html, /<span class="gantt-bar is-todo is-hold is-cust-6"><\/span>/);
+  assert.match(html, /<span class="gantt-bar is-progress is-fallback is-cust-3"><\/span>/, "estimate drawn with the real bar classes");
+  assert.match(html, /<span class="gantt-bar is-todo is-hold is-cust-3"><\/span>/);
   assert.equal((html.match(/<li /g) ?? []).length, order.length);
   const { html: page } = G.render(rawCtx("", fixtureData(3)), { dept: null });
   assert.match(page, /<div class="gantt-legend-wrap">[\s\S]*?<\/div><\/div>(<details class="gantt-alerts|<\/div>)/, "the button ends the chip row, before the alerts chip");
@@ -2419,7 +2419,7 @@ test("alerts overlay: a pointer down or focus outside folds it, a view / filter 
   }
 });
 // ---------- สีพื้น = ลูกค้า · สีขอบ = สถานะ (เจ้าของ 2026-12-10) ----------
-test("customer colour: tones go by the Thai-sorted list of customers in the whole plan (id first, else the short name), so no two customers share a colour until there are more than the palette; no customer = the neutral fill", () => {
+test("customer colour: tones go by the Thai-sorted list of customers in the whole plan, keyed by the normalised short name (orders carry no customer id, so renaming a customer changes its colour); no two customers share a colour until there are more than the palette; no customer = the neutral fill", () => {
   assert.equal(G.CUSTOMER_TONES, 10);
   const names = ["ลูกค้าสาธิต ญี่ปุ่น", "ลูกค้าสาธิต ออสเตรเลีย", "ลูกค้าสาธิต เกาหลี", "บริษัท สาธิตยานยนต์ไทย จำกัด (มหาชน)", "Demo Precision Parts Co., Ltd.", "ลูกค้าสาธิต อินโดนีเซีย", "ลูกค้าสาธิต เบลเยียม", "ลูกค้าสาธิต กรุงเทพ", "ลูกค้าสาธิต ระยอง", "ลูกค้า สิบ"];
   const orders = names.flatMap((customer, index) => [{ id: `A${index}`, customer }, { id: `B${index}`, customer }]);
@@ -2436,10 +2436,10 @@ test("customer colour: tones go by the Thai-sorted list of customers in the whol
   // ชื่อเดียวกับป้าย: คำนำหน้า / คำท้าย / ช่องว่าง / ตัวพิมพ์ ไม่ทำให้เป็นลูกค้าคนละราย
   assert.equal(G.customerTone({ customer: "สาธิตยานยนต์ไทย" }, tones), G.customerTone({ customer: "บริษัท สาธิตยานยนต์ไทย จำกัด (มหาชน)" }, tones));
   assert.equal(G.customerTone({ customer: "  demo  precision parts " }, tones), G.customerTone({ customer: "Demo Precision Parts Co., Ltd." }, tones));
-  // รหัสลูกค้ามาก่อนชื่อ (เปลี่ยนชื่อแล้วสีไม่เปลี่ยน)
-  assert.equal(G.customerKey({ customerId: " C-7 ", customer: "ลูกค้า เอ" }), "id:C-7");
-  const byId = G.customerTones([{ customerId: "C-7", customer: "ชื่อเดิม" }, { customer: "อื่น" }]);
-  assert.equal(G.customerTone({ customerId: "C-7", customer: "ชื่อใหม่" }, byId), G.customerTone({ customerId: "C-7", customer: "ชื่อเดิม" }, byId));
+  // คีย์ = ชื่อสั้นตัวพิมพ์เล็กเท่านั้น (bom_orders.customer เป็นข้อความ ไม่มีรหัสลูกค้า): ช่องอื่นไม่มีผล · เปลี่ยนชื่อ = อีกคีย์
+  assert.equal(G.customerKey({ customer: "บริษัท สาธิตยานยนต์ไทย จำกัด (มหาชน)" }), `name:${G.shortCustomer("บริษัท สาธิตยานยนต์ไทย จำกัด (มหาชน)").toLowerCase()}`);
+  assert.equal(G.customerKey({ customerId: "C-7", customer: "Demo Precision" }), G.customerKey({ customer: "demo precision" }), "no id field is read");
+  assert.notEqual(G.customerKey({ customer: "ชื่อเดิม" }), G.customerKey({ customer: "ชื่อใหม่" }), "a renamed customer is a new key");
   // ลูกค้าเกินจำนวนสี = วนกลับ (ชื่อบนแท่ง / ชื่อแถวยังแยกได้)
   const eleven = G.customerTones(Array.from({ length: 11 }, (_, i) => ({ customer: `ลูกค้า ${String(i).padStart(2, "0")}` })));
   assert.equal(eleven.get("name:ลูกค้า 10"), eleven.get("name:ลูกค้า 00"));
@@ -2520,7 +2520,43 @@ test("bar state in words: the accessible name and the tooltip say the state (col
   assert.match(dept, /data-id="a-bg"[^>]*aria-label="[^"]*เสี่ยง[^"]*พักงานไว้[^"]*" title="[^"]*เสี่ยง[^"]*พักงานไว้[^"]*"/, "a held job says so in words as well as the dotted ring");
 });
 
-test("palette contrast (computed from styles.css): text ≥ 4.5:1 on every customer fill and its finished shade, every status edge ≥ 3:1 on the fill and on the light inner ring, the finished share clearly darker, in both themes", () => {
+// สีสำหรับทดสอบจานสี: hue บนวง HSL และ CIEDE2000 (Sharma 2005) จาก hex
+const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+function hslHue(hex) {
+  const [r, g, b] = rgbOf(hex); const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  if (d === 0) return 0;
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return (h * 60 + 360) % 360;
+}
+const hueGap = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
+function labOf(hex) {
+  const [r, g, b] = rgbOf(hex).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  const f = (t) => (t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116);
+  const x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047), y = f(0.2126 * r + 0.7152 * g + 0.0722 * b), z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+function deltaE2000(hexA, hexB) {
+  const [L1, a1, b1] = labOf(hexA), [L2, a2, b2] = labOf(hexB), rad = Math.PI / 180;
+  const Cbar = (Math.hypot(a1, b1) + Math.hypot(a2, b2)) / 2, G7 = Cbar ** 7, Gf = 0.5 * (1 - Math.sqrt(G7 / (G7 + 25 ** 7)));
+  const p1 = a1 * (1 + Gf), p2 = a2 * (1 + Gf), C1 = Math.hypot(p1, b1), C2 = Math.hypot(p2, b2);
+  const h1 = (Math.atan2(b1, p1) / rad + 360) % 360, h2 = (Math.atan2(b2, p2) / rad + 360) % 360;
+  let dh = C1 * C2 === 0 ? 0 : h2 - h1; if (dh > 180) dh -= 360; else if (dh < -180) dh += 360;
+  const dH = 2 * Math.sqrt(C1 * C2) * Math.sin((dh / 2) * rad), Lb = (L1 + L2) / 2, Cb = (C1 + C2) / 2;
+  let hb = h1 + h2; if (C1 * C2 !== 0) { if (Math.abs(h1 - h2) > 180) hb += hb < 360 ? 360 : -360; hb /= 2; }
+  const T = 1 - 0.17 * Math.cos((hb - 30) * rad) + 0.24 * Math.cos(2 * hb * rad) + 0.32 * Math.cos((3 * hb + 6) * rad) - 0.2 * Math.cos((4 * hb - 63) * rad);
+  const SL = 1 + (0.015 * (Lb - 50) ** 2) / Math.sqrt(20 + (Lb - 50) ** 2), SC = 1 + 0.045 * Cb, SH = 1 + 0.015 * Cb * T;
+  const RT = -2 * Math.sqrt(Cb ** 7 / (Cb ** 7 + 25 ** 7)) * Math.sin(60 * Math.exp(-(((hb - 275) / 25) ** 2)) * rad);
+  return Math.sqrt(((L2 - L1) / SL) ** 2 + ((C2 - C1) / SC) ** 2 + (dH / SH) ** 2 + RT * ((C2 - C1) / SC) * (dH / SH));
+}
+test("colour helpers of the palette test match known values", () => {
+  assert.equal(Math.round(hslHue("#14815a")), 159);
+  assert.equal(Math.round(hslHue("#1769e0")), 216);
+  assert.equal(deltaE2000("#336699", "#336699"), 0);
+  assert.ok(Math.abs(deltaE2000("#ffffff", "#000000") - 100) < 0.01, "white / black = 100");
+  assert.ok(Math.abs(deltaE2000("#ff0000", "#00ff00") - deltaE2000("#00ff00", "#ff0000")) < 1e-9, "symmetric");
+});
+
+test("palette (computed from styles.css): text ≥ 4.5:1 on every customer fill and its finished shade, every status edge ≥ 3:1 on the page-coloured ring it always touches, the finished share clearly darker, in both themes; fills ≥ 25° (HSL) from the late / risk / done colours; the first 8 fills ΔE00 ≥ 15 apart (and from the neutral), c8 / c9 ≥ 10 from all; at most one pink in the first 8", () => {
   const css = fs.readFileSync("styles.css", "utf8").replace(/\r\n/g, "\n");
   const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
   const lum = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => lin(parseInt(hex.slice(i, i + 2), 16) / 255)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
@@ -2540,14 +2576,30 @@ test("palette contrast (computed from styles.css): text ≥ 4.5:1 on every custo
     for (const tone of tones) {
       assert.ok(pal[tone] && pal[`${tone}-done`], `${theme}: ${tone} defined`);
       for (const shade of [tone, `${tone}-done`]) assert.ok(ratio(tokens["--ink"], pal[shade]) >= 4.5, `${theme} ${shade}: text ${ratio(tokens["--ink"], pal[shade]).toFixed(2)}`);
-      for (const name of statusNames) assert.ok(ratio(tokens[name], pal[tone]) >= 3, `${theme} ${tone}: ${name} edge on the fill ${ratio(tokens[name], pal[tone]).toFixed(2)}`);
       assert.ok(lum(pal[`${tone}-done`]) < lum(pal[tone]) && ratio(pal[tone], pal[`${tone}-done`]) >= 1.3, `${theme} ${tone}: the finished share is clearly deeper (${ratio(pal[tone], pal[`${tone}-done`]).toFixed(2)})`);
     }
-    // ขอบสถานะติดวงในสีพื้นหน้าเสมอ (ส่วนที่ทำแล้วห่างขอบ 1 px)
-    for (const name of statusNames) assert.ok(ratio(tokens[name], tokens["--paper"]) >= 3, `${theme}: ${name} on the inner ring`);
+    // ขอบสถานะติดสีพื้นหน้าเสมอ ไม่ติดสีลูกค้า (แท่งปกติ = วงใน 1 px · แท่งแคบ = วงนอกเว้นช่อง) จึงวัดกับสีพื้นหน้า
+    for (const name of statusNames) assert.ok(ratio(tokens[name], tokens["--paper"]) >= 3, `${theme}: ${name} on the page-coloured ring`);
     // 10 สีต่างกันจริง (ไม่มีคู่ไหนเหมือนกัน)
     assert.equal(new Set(tones.map((tone) => pal[tone])).size, tones.length, `${theme}: every tone differs`);
+    // ดูออกในพริบตา (CIEDE2000): 8 สีแรก (หน้าจอส่วนใหญ่มีลูกค้าไม่เกิน 8 ราย) กับสีกลาง ≥ 15 · c8 c9 กับทุกสี ≥ 10
+    const fills = tones.map((tone) => [tone, pal[tone]]);
+    const extra = (tone) => tone === "--gantt-c8" || tone === "--gantt-c9";
+    for (let i = 0; i < fills.length; i += 1) for (let j = i + 1; j < fills.length; j += 1) {
+      const d = deltaE2000(fills[i][1], fills[j][1]);
+      const need = extra(fills[i][0]) || extra(fills[j][0]) ? 10 : 15;
+      assert.ok(d >= need, `${theme}: ${fills[i][0]} / ${fills[j][0]} too alike (ΔE00 ${d.toFixed(2)} < ${need})`);
+    }
   }
+  // สีพื้นและส่วนที่ทำแล้วห่างจากสีช้า เสี่ยง เสร็จ ของทั้งสองธีม ≥ 25° บนวงสี HSL (ใบยังไม่เริ่มบนพื้นเขียวไม่ดูเหมือนเสร็จ) · ฟ้า น้ำเงิน คราม ใช้ได้
+  const statusHues = [light, dark].flatMap((tokens) => ["--warning", "--danger", "--success"].map((name) => [name, hslHue(tokens[name])]));
+  for (const pal of [lightPal, darkPal]) for (let i = 0; i < G.CUSTOMER_TONES; i += 1) for (const shade of [`--gantt-c${i}`, `--gantt-c${i}-done`]) {
+    for (const [name, hue] of statusHues) assert.ok(hueGap(hslHue(pal[shade]), hue) >= 25, `${shade} ${pal[shade]} is ${hueGap(hslHue(pal[shade]), hue).toFixed(1)}° from ${name}`);
+  }
+  // ชมพู / บานเย็น (HSL 285–345 · ม่วงต่ำกว่านั้น) ไม่เกินหนึ่งสีใน 8 สีแรก
+  const pink = (hex) => { const hue = hslHue(hex); return hue >= 285 && hue <= 345; };
+  const pinks = Array.from({ length: 8 }, (_, i) => `--gantt-c${i}`).filter((tone) => pink(lightPal[tone]) || pink(darkPal[tone]));
+  assert.ok(pinks.length <= 1, `pinks among c0–c7: ${pinks}`);
   assert.match(css, /\.gantt-fill \{ position: absolute; top: 1px; bottom: 1px; left: 1px; max-width: calc\(100% - 2px\);/, "the finished share sits inside the ring, never against the edge");
 });
 
@@ -2561,12 +2613,15 @@ test("status edge and chips: the bar edge is the state colour (solid 3 px with a
   assert.match(css, /\.gantt-bar\.is-fallback \{ border-style: dashed; \}/);
   assert.doesNotMatch(css, /\.gantt-bar\.is-(progress|done|risk|late) \{ --gb/, "no per-state fill rules");
   assert.doesNotMatch(css, /\.gantt-bar[^{]*\{[^}]*--gb\b/, "bars no longer use --gb");
-  assert.match(css, /\.gantt \.gantt-chip \.gantt-dot \{[^}]*background: var\(--paper\); box-shadow: inset 0 0 0 3px var\(--gs\); \}/, "chip swatch = a ring in the state colour, as thick as the bar edge");
+  assert.match(css, /\.gantt \.gantt-chip \.gantt-dot \{ width: 12px; height: 10px; border-radius: 3px; background: var\(--paper\); box-shadow: inset 0 0 0 2\.5px var\(--gs\); \}/, "chip swatch = a small ring in the state colour (12 × 10: the six chips fit at 1280 px with three-digit counts)");
+  assert.match(css, /@container gantt-bar \(min-width: 700px\) and \(max-width: 1239px\) \{[\s\S]{0,400}?\.gantt-chips \{ gap: 3px; \}\s*\.gantt \.gantt-chip \{ gap: 3px; padding: 0 5px; \}/, "the compact toolbar tightens the chips");
   assert.doesNotMatch(css, /\.gantt-chip\.active \.gantt-dot/, "the ring stays a ring when the chip is on (the chip itself shows on/off)");
   // พักงาน = เส้นจุดนอกขอบ (เว้นช่อง) สีตัวอักษร ไม่ใช่สีสถานะ · กรอบแผนก่อนลองจัดเป็นเส้นทึบบาง · ปลายที่ถูกตัดจาง ไม่ใช่เส้นประ
   assert.match(css, /\.gantt-bar\.is-hold \{ outline: 2px dotted var\(--ink\); outline-offset: 2px; \}/);
   assert.match(css, /\.gantt-ghost \{[^}]*border: 1px solid /);
   assert.doesNotMatch(css.match(/\.gantt-bar\.is-cut-start::before, \.gantt-bar\.is-cut-end::after \{[^}]*\}/)[0], /dashed|repeating/);
+  assert.match(css, /\.gantt-bar\.is-cut-start::before, \.gantt-bar\.is-cut-end::after \{[^}]*width: min\(12px, 50%\);/, "the cut fade never covers more than half a (6 px) bar");
+  assert.match(css, /\.gantt-edge \{[^}]*width: min\(12px, 50%\);[^}]*margin-left: max\(-12px, -50%\);/, "the sticky fade at the name column too, and it still takes no room");
   const { html } = G.render(rawCtx("", fixtureData(3)), { dept: null });
   for (const state of ["late", "risk", "progress", "todo", "done"]) assert.match(html, new RegExp(`class="filter gantt-chip is-${state}( active)?"[^>]*><i class="gantt-dot" aria-hidden="true"></i>`), state);
 });
@@ -2585,4 +2640,21 @@ test("legend wording: fill = customer (where the name is depends on the view), e
   assert.match(html, /<span class="gantt-bar is-progress is-cust-\d"><span class="gantt-fill" style="width:45%"><\/span><\/span>/);
   for (const text of ["สีพื้น = ลูกค้า", "สีขอบ = สถานะ", "ขอบเส้นประ", "ต้นแท่งสีเข้ม"]) assert.equal(html.split(text).length - 1, 1, `${text} once`);
   assert.doesNotMatch(html, /ลูกค้า เอ|ลูกค้า บี/, "no list of customers");
+});
+
+test("narrow bars (< THIN_BAR_PX, from the drawn width): no edge inside, the status is an outer ring with a page-coloured gap, the whole bar shows the customer colour; never an inside label", () => {
+  const css = fs.readFileSync("styles.css", "utf8");
+  assert.equal(G.THIN_BAR_PX, 18);
+  assert.match(css, /\.gantt-bar\.is-thin \{ --gantt-ring: 0 0 0 1px var\(--paper\), 0 0 0 2\.5px var\(--gs\); border-width: 0; border-radius: 3px; \}/, "status = outer ring after a 1 px page-coloured gap (kept by hover and focus, which reuse --gantt-ring)");
+  assert.match(css, /\.gantt \.gantt-bar\.is-thin:is\(\.is-hold, :focus-visible\) \{ outline-offset: 4px; \}/, "the hold and focus outlines sit outside the status ring");
+  assert.match(css, /\.gantt-bar\.is-thin > \.gantt-fill \{ top: 0; bottom: 0; left: 0; max-width: 100%; \}/);
+  // ลำดับ: is-thin หลัง is-span (แถบทั้งใบที่แคบก็บาง) และก่อนปลายที่ถูกตัด (ด้านที่ตัดยังไม่มีขอบ)
+  assert.ok(css.indexOf(".gantt-bar.is-span {") < css.indexOf(".gantt-bar.is-thin {") && css.indexOf(".gantt-bar.is-thin {") < css.indexOf(".gantt-bar.is-cut-start {"));
+  const layout = { ...OV_LAYOUT(), zoom: "week", dayPx: 10 }; // ซูมสัปดาห์: งานหนึ่งวัน = 10 px
+  const html = G.rowsHtml(model("st=late,risk,progress,todo,done"), layout, LABELS, () => true);
+  const bars = [...html.matchAll(/<span class="gantt-bar-wrap" style="left:[\d.]+px;width:([\d.]+)px[^"]*"><button type="button" class="gantt-bar ([^"]*)"/g)];
+  assert.ok(bars.some(([, w]) => Number(w) < 18) && bars.some(([, w]) => Number(w) >= 18), "the fixture draws both kinds");
+  for (const [, w, cls] of bars) assert.equal(/\bis-thin\b/.test(cls), Number(w) < 18, `width ${w}: ${cls}`);
+  // ป้ายไม่อยู่ในแท่งแคบ: ที่ในแท่ง = กว้าง − 20 < 0
+  for (let width = G.MIN_BAR_PX; width < G.THIN_BAR_PX; width += 1) assert.notEqual(G.placeLabel(["ก"], { left: 100, width }, 600).place, "in", `${width} px`);
 });

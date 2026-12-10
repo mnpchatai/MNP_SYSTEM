@@ -5093,14 +5093,17 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 /* สีสถานะมาจากโทเคนของธีม (สว่าง/มืดเปลี่ยนเอง): ยังไม่เริ่ม = --quiet · กำลังทำ = --primary · เสร็จ = --success · เสี่ยง = --warning · ช้า = --danger */
 /* --gantt-lane = ความสูงหนึ่งช่องของแถบในภาพรวม (แท่งสูงกว่าช่อง − 8 px · จอสัมผัสสูงขึ้นให้แตะง่าย) */
 /* กระดานแผนผลิต (เจ้าของ 2026-12-10): สีพื้นของแท่ง = ลูกค้า (--gantt-cN · customerTones ใน gantt-pages.js ให้ตามลำดับลูกค้า) · สีขอบ = สถานะ · ส่วนที่ทำแล้ว = สีลูกค้าเดียวกันเข้มขึ้น (--gantt-cN-done)
-   10 สีต่างกันชัด ไม่ใช้สีของสถานะ (แดง อำพัน น้ำเงิน เขียว เทา) ตามลำดับ c0–c9: เขียวหัวเป็ด ชมพูบานเย็น มะกอก ม่วงคราม ส้มทราย ฟ้าน้ำทะเล ม่วง เขียวมะนาว ฟ้า ม่วงพลัมหม่น · ลำดับติดกันอยู่ห่างกันบนวงสี
-   ธีมสว่าง = สีสด ตัวอักษร --ink · ธีมมืด = สีเดียวกันแบบหม่นเข้ม ตัวอักษร --ink ของธีมมืด · --gantt-cn = ใบไม่มีลูกค้า (สีกลาง)
-   ความต่างสี (WCAG · scripts/tests/gantt-pages.test.mjs คำนวณจากค่าในบรรทัดนี้): ตัวอักษรบนสีพื้น ≥ 10 · บนส่วนที่ทำแล้ว ≥ 6.6 · ขอบสถานะบนสีพื้น ≥ 3.0 ทุกคู่ทั้งสองธีม
-   ขอบสถานะ 3 px มีวงในสีพื้นหน้า 1 px (--gantt-ring) ขอบจึงติดขอบสะอาดเสมอ (≥ 4.8 ทุกสถานะ) แม้บนส่วนที่ทำแล้วที่เข้มกว่า
+   10 สี ตามลำดับ c0–c9: ม่วงอ่อน ฟ้าน้ำทะเลอ่อน มะกอก ม่วง เขียวมะนาว ฟ้าสด ชมพู คราม (8 สีแรก) · เขียวน้ำทะเลหม่น ฟ้าน้ำเงิน (c8 c9 ใช้เมื่อมีลูกค้าเกิน 8 ราย)
+   สีพื้นและส่วนที่ทำแล้วห่างจากสีสถานะที่อ่านผิดได้ ≥ 25° บนวงสี HSL ทั้งสองธีม: ช้า (--danger) เสี่ยง (--warning) เสร็จ (--success) · ฟ้า น้ำเงิน คราม ใช้ได้
+   (ขอบ "กำลังทำ" สีน้ำเงินติดวงสีพื้นหน้าเสมอ จึงยังอ่านออกบนพื้นฟ้า) · 8 สีแรกมีสีชมพู/บานเย็นไม่เกินหนึ่งสี
+   ความต่างระหว่างสีพื้น (CIEDE2000 · scripts/tests/gantt-pages.test.mjs): 8 สีแรกกับสีกลาง ≥ 17.2 ทั้งสองธีม · c8 c9 กับทุกสี ≥ 12.2 · ลำดับติดกัน ≥ 20
+   ธีมสว่าง = สีสด ตัวอักษร --ink · ธีมมืด = สีเดียวกันแบบเข้ม ตัวอักษร --ink ของธีมมืด · --gantt-cn = ใบไม่มีลูกค้า (สีกลาง)
+   ความต่างสี (WCAG · คำนวณจากค่าในบรรทัดนี้): ตัวอักษรบนสีพื้น ≥ 4.6 · บนส่วนที่ทำแล้ว ≥ 4.6 · ส่วนที่ทำแล้วเข้มกว่าสีพื้น ≥ 1.38 เท่า
+   ขอบสถานะติดสีพื้นหน้าเสมอ ไม่ติดสีลูกค้า: แท่งปกติขอบ 3 px มีวงใน 1 px (--gantt-ring) · แท่งแคบ (.is-thin) เป็นวงนอกเว้นช่อง 1 px · ขอบกับสีพื้นหน้า ≥ 4.8 ทุกสถานะ
    แสงด้านบนเป็นเส้น 1 px ใต้ขอบบน อยู่เหนือตัวอักษรเสมอ (กรอบตัวอักษรเริ่มต่ำกว่าขอบบนอย่างน้อย 3 px) */
 .gantt { --gantt-on: var(--ink); --gantt-ring: inset 0 0 0 1px var(--paper); --gantt-sheen: linear-gradient(180deg, rgb(255 255 255 / .28) 0 1px, rgb(255 255 255 / 0) 1px); --gantt-label: 120px; --gantt-row: 38px; --gantt-lane: 34px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
-.gantt { --gantt-cn: #c6ced8; --gantt-cn-done: #9ea7b3; --gantt-c0: #5ae3c3; --gantt-c0-done: #0cbb9c; --gantt-c1: #feb9df; --gantt-c1-done: #ff74c9; --gantt-c2: #dad157; --gantt-c2-done: #b1a93b; --gantt-c3: #bdccfe; --gantt-c3-done: #8aa1fe; --gantt-c4: #fec09a; --gantt-c4-done: #df9567; --gantt-c5: #45e0f4; --gantt-c5-done: #04b7ca; --gantt-c6: #e3bfff; --gantt-c6-done: #ce88ff; --gantt-c7: #b2da7d; --gantt-c7-done: #87b344; --gantt-c8: #9ed4f8; --gantt-c8-done: #2ab0f5; --gantt-c9: #e1c5dd; --gantt-c9-done: #d191ca; }
-:root[data-theme="dark"] .gantt { --gantt-cn: #343a43; --gantt-cn-done: #1c232b; --gantt-c0: #004236; --gantt-c0-done: #00281f; --gantt-c1: #6c124f; --gantt-c1-done: #480032; --gantt-c2: #3f3b00; --gantt-c2-done: #262300; --gantt-c3: #263083; --gantt-c3-done: #14195c; --gantt-c4: #602b00; --gantt-c4-done: #3c1800; --gantt-c5: #024048; --gantt-c5-done: #00272c; --gantt-c6: #542173; --gantt-c6-done: #370a4f; --gantt-c7: #2a4000; --gantt-c7-done: #182600; --gantt-c8: #013e5c; --gantt-c8-done: #002539; --gantt-c9: #502e4d; --gantt-c9-done: #331831; }
+.gantt { --gantt-cn: #c6ced8; --gantt-cn-done: #9ea7b3; --gantt-c0: #edcefe; --gantt-c0-done: #db92ff; --gantt-c1: #a2f4fe; --gantt-c1-done: #00cee0; --gantt-c2: #a9b547; --gantt-c2-done: #869100; --gantt-c3: #d88bff; --gantt-c3-done: #c94eff; --gantt-c4: #60e70b; --gantt-c4-done: #4bba00; --gantt-c5: #00c4fe; --gantt-c5-done: #009dcc; --gantt-c6: #fc8bb9; --gantt-c6-done: #ff309c; --gantt-c7: #98a5f0; --gantt-c7-done: #717bff; --gantt-c8: #4cb9c6; --gantt-c8-done: #0098a5; --gantt-c9: #63aeff; --gantt-c9-done: #008bf5; }
+:root[data-theme="dark"] .gantt { --gantt-cn: #343a43; --gantt-cn-done: #1c232b; --gantt-c0: #aa0afe; --gantt-c0-done: #8a00d0; --gantt-c1: #0b717a; --gantt-c1-done: #005961; --gantt-c2: #2b350b; --gantt-c2-done: #111800; --gantt-c3: #4e0b70; --gantt-c3-done: #27003d; --gantt-c4: #33680f; --gantt-c4-done: #225100; --gantt-c5: #1b6dac; --gantt-c5-done: #00568f; --gantt-c6: #b82874; --gantt-c6-done: #9c005d; --gantt-c7: #0737c7; --gantt-c7-done: #0000ba; --gantt-c8: #002f35; --gantt-c8-done: #00090c; --gantt-c9: #022d72; --gantt-c9-done: #001240; }
 @media (min-width: 701px) { .gantt { --gantt-label: 240px; --gantt-row: 34px; --gantt-lane: 30px; } .gantt.is-overview { --gantt-label: 168px; } }
 @media (pointer: coarse) { .gantt { --gantt-lane: 36px; } }
 /* หัวหน้าแบบแถบเตี้ย (แผนผังต้องขึ้นในจอแรก): สีและไอคอนของโมดูลเหมือนเดิม แค่ย่อความสูง */
@@ -5178,7 +5181,7 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .gantt .gantt-chip { gap: 6px; padding: 0 10px; color: var(--muted); background: var(--paper); border: 1.5px solid var(--line); box-shadow: none; font-weight: 600; }
 .gantt .gantt-chip:hover { border-color: color-mix(in srgb, var(--gs) 55%, var(--line)); }
 .gantt .gantt-chip.active { color: var(--ink); background: color-mix(in srgb, var(--gs) 14%, var(--paper)); border-color: var(--gs); }
-.gantt .gantt-chip .gantt-dot { width: 16px; height: 12px; border-radius: 3px; background: var(--paper); box-shadow: inset 0 0 0 3px var(--gs); }
+.gantt .gantt-chip .gantt-dot { width: 12px; height: 10px; border-radius: 3px; background: var(--paper); box-shadow: inset 0 0 0 2.5px var(--gs); }
 .gantt .gantt-chip .gantt-count { color: inherit; }
 .gantt .gantt-chip:not(.active) .gantt-short-dot { color: var(--danger-ink); background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
 .gantt-count { font-variant-numeric: tabular-nums; font-weight: 700; }
@@ -5231,7 +5234,7 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .gantt-bar-wrap { position: absolute; z-index: 1; top: 5px; bottom: 5px; }
 .gantt-bar-wrap:has(> [aria-expanded="true"]) { z-index: 30; }
 .gantt-row.is-group .gantt-bar-wrap { top: 11px; bottom: 11px; }
-/* แท่ง: สีพื้น = ลูกค้า (.is-cust-N · ไม่มีลูกค้า = สีกลาง) · ขอบทึบ 3 px = สถานะ (--gs) ด้านในมีวงสีพื้นหน้า 1 px · แท่งแคบ (เช่น RB) ขอบกินทั้งแท่ง = เห็นเป็นสีสถานะ
+/* แท่ง: สีพื้น = ลูกค้า (.is-cust-N · ไม่มีลูกค้า = สีกลาง) · ขอบทึบ 3 px = สถานะ (--gs) ด้านในมีวงสีพื้นหน้า 1 px · แท่งแคบ (.is-thin) สถานะเป็นวงนอก
    ส่วนที่ทำแล้ว (.gantt-fill) = สีลูกค้าเดียวกันเข้มขึ้น · ประมาณการ = ขอบเดียวกันเป็นเส้นประ · พักงาน = เส้นจุดสีตัวอักษรนอกขอบ (เว้นช่อง ไม่ใช่สีสถานะ)
    สถานะยังเป็นคำใน aria-label / title / popup (สีไม่ใช่ที่เดียวที่บอก) */
 .gantt-bar { --gc: var(--gantt-cn); --gc-done: var(--gantt-cn-done); position: relative; display: block; width: 100%; height: 100%; min-height: 0; padding: 0; overflow: hidden; overflow: clip; color: var(--gantt-on); background: var(--gantt-sheen), var(--gc); border: 3px solid var(--gs); border-radius: 6px; box-shadow: var(--gantt-ring), 0 1px 2px color-mix(in srgb, var(--gs) 25%, transparent); cursor: pointer; }
@@ -5247,6 +5250,12 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .gantt-bar.is-cust-9 { --gc: var(--gantt-c9); --gc-done: var(--gantt-c9-done); }
 /* หัวกลุ่มของมุมมองใบ (ทั้งใบ) = แถบบางสีลูกค้าของใบ ขอบสถานะที่แย่สุดของใบ (2 px · แถบสูง 12 px) ไม่แย่งสายตากับแท่งของแผนก */
 .gantt-bar.is-span { border-width: 2px; border-radius: 4px; box-shadow: var(--gantt-ring); }
+/* แท่งแคบ (.is-thin · THIN_BAR_PX ใน gantt-pages.js คิดจากความกว้างที่วาด): ไม่มีขอบในแท่ง ทั้งแท่ง 6–17 px เป็นสีลูกค้า
+   สถานะเป็นวงนอก 1.5 px เว้นช่องสีพื้นหน้า 1 px (--gantt-ring ใช้ต่อใน hover / โฟกัส) · ขอบเส้นประของประมาณการไม่มีในแท่งแคบ (title และหน้าต่างรายละเอียดบอกอยู่)
+   พักงาน / โฟกัส (outline) ถอยออกไปนอกวงสถานะ */
+.gantt-bar.is-thin { --gantt-ring: 0 0 0 1px var(--paper), 0 0 0 2.5px var(--gs); border-width: 0; border-radius: 3px; }
+.gantt-bar.is-thin > .gantt-fill { top: 0; bottom: 0; left: 0; max-width: 100%; }
+.gantt .gantt-bar.is-thin:is(.is-hold, :focus-visible) { outline-offset: 4px; }
 .gantt-bar:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; box-shadow: var(--gantt-ring), 0 0 0 2px var(--paper); }
 .gantt-bar:hover { box-shadow: var(--gantt-ring), 0 0 0 2px color-mix(in srgb, var(--gs) 35%, transparent), 0 2px 6px color-mix(in srgb, var(--gs) 35%, transparent); }
 /* ส่วนที่ทำแล้วอยู่ในวงในสีพื้นหน้า (ห่างขอบ 1 px) ขอบสถานะจึงไม่ติดสีเข้ม */
@@ -5254,15 +5263,16 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 /* ประมาณการ (ยังไม่มีเวลามาตรฐาน · บนระบบจริงตอนนี้แทบทุกแท่ง): ขอบสถานะเดิม (3 px) เป็นเส้นประ (สี = สถานะ · ลาย = ประมาณ) ไม่มีลายในตัวแท่ง (ไม่รบกวนตัวอักษร) */
 .gantt-bar.is-fallback { border-style: dashed; }
 /* เริ่มก่อน / ต่อหลังช่วงที่วาด: ขอบนั้นเหลี่ยม ไม่มีเส้นขอบ และสีพื้นจางหายที่ปลาย (ไม่ใช่เส้นประ จึงไม่ปนกับประมาณการ) ว่าแท่งยังต่อออกไป
-   ปลายจางอยู่เหนือส่วนที่ทำแล้ว (z-index 1) ใต้ป้าย (ป้ายมาทีหลังใน DOM) · จางเป็นสีพื้นหน้า ตัวอักษรบนส่วนที่จางจึงต่างสีมากขึ้นเสมอ */
+   ปลายจางอยู่เหนือส่วนที่ทำแล้ว (z-index 1) ใต้ป้าย (ป้ายมาทีหลังใน DOM) · จางเป็นสีพื้นหน้า ตัวอักษรบนส่วนที่จางจึงต่างสีมากขึ้นเสมอ
+   ปลายจางกว้าง 12 px แต่ไม่เกินครึ่งแท่ง (แท่งที่ถูกตัดอาจกว้างแค่ 6 px: ยังเห็นสีลูกค้าอีกครึ่ง) */
 .gantt-bar.is-cut-start { border-left-width: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .gantt-bar.is-cut-end { border-right-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.gantt-bar.is-cut-start::before, .gantt-bar.is-cut-end::after { content: ""; position: absolute; z-index: 1; top: 0; bottom: 0; width: 12px; pointer-events: none; }
+.gantt-bar.is-cut-start::before, .gantt-bar.is-cut-end::after { content: ""; position: absolute; z-index: 1; top: 0; bottom: 0; width: min(12px, 50%); pointer-events: none; }
 .gantt-bar.is-cut-start::before { left: 0; background: linear-gradient(90deg, var(--paper), transparent); }
 .gantt-bar.is-cut-end::after { right: 0; background: linear-gradient(270deg, var(--paper), transparent); }
 /* ปลายจางเดียวกันที่ขอบคอลัมน์ชื่อ เมื่อต้นแท่งเลื่อนเข้าไปใต้คอลัมน์ (sticky · overflow: clip ของแท่งไม่สร้างกรอบเลื่อน)
-   ตำแหน่งปกติอยู่ก่อนต้นแท่ง 12 px = ถูกตัดหาย · ไม่กินที่ของป้าย (กว้าง 12 − ขอบ 12 = 0) */
-.gantt-edge { position: sticky; z-index: 1; left: var(--gantt-label); flex: none; display: block; width: 12px; height: 100%; margin-left: -12px; background: linear-gradient(90deg, var(--paper), transparent); pointer-events: none; }
+   ตำแหน่งปกติอยู่ก่อนต้นแท่งเท่าความกว้างของมัน = ถูกตัดหาย · ไม่กินที่ของป้าย (กว้าง − ขอบติดลบเท่ากัน = 0) · กว้าง 12 px แต่ไม่เกินครึ่งแท่งเหมือนปลายที่ถูกตัด */
+.gantt-edge { position: sticky; z-index: 1; left: var(--gantt-label); flex: none; display: block; width: min(12px, 50%); height: 100%; margin-left: max(-12px, -50%); background: linear-gradient(90deg, var(--paper), transparent); pointer-events: none; }
 /* พักงาน: เส้นจุดสีตัวอักษร เว้นจากขอบ 2 px (ขอบสถานะยังเห็นครบ ไม่ปนกับขอบประของประมาณการ) · โฟกัส = เส้นทึบหนากว่า */
 .gantt-bar.is-hold { outline: 2px dotted var(--ink); outline-offset: 2px; }
 .gantt-bar.is-hold:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
@@ -5525,13 +5535,14 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .gantt-key > :is(.gantt-rest, .gantt-ghost) { top: 3px; right: 4px; bottom: 3px; left: 4px; }
 .gantt-key > .gantt-off { left: 18px; width: 28px; }
 .gantt-key > .gantt-mark { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); }
-/* แถบเครื่องมือกว้างไม่ถึง 1200 px (วัดจริง: ชิปสถานะทั้ง 6 กว้าง 722 px + ช่องเลือกแผนก ปุ่มสัญลักษณ์ ชิปแจ้งเตือนพร้อมคำ 428 px = 1150 px
-   เผื่อตัวเลขสามหลักในชิป): ปุ่มสัญลักษณ์และชิปแจ้งเตือนเหลือไอคอน (คำอยู่ใน aria-label / title) ชิปสถานะชิดขึ้น ให้ชิปทั้ง 6 เห็นครบที่จอ 1280 / 1366 */
-@container gantt-bar (min-width: 700px) and (max-width: 1199px) {
+/* แถบเครื่องมือกว้างไม่ถึง 1240 px (วัดจริง 2026-12-10 ตัวเลขสามหลักทุกชิป: ชิปสถานะทั้ง 6 กว้าง 799 px + ช่องเลือกแผนก 156 ปุ่มสัญลักษณ์ 116 ชิปแจ้งเตือนพร้อมคำ 138
+   ระยะ 18 = 1227 px): ปุ่มสัญลักษณ์และชิปแจ้งเตือนเหลือไอคอน (คำอยู่ใน aria-label / title) ชิปสถานะชิดขึ้น ให้ชิปทั้ง 6 เห็นครบ
+   วัดที่จอ 1280 (แถบข้าง 240 px · เว็บจริง 230): ที่ของชิป 699 px · ชิปทั้ง 6 กว้าง 621 (ข้อมูลสาธิต หนึ่งถึงสองหลัก) / 688 (สามหลักทุกชิป) · จอ 1366 ที่ 785 px */
+@container gantt-bar (min-width: 700px) and (max-width: 1239px) {
   :is(.gantt-legend-label, .gantt-alerts-word) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
   .gantt .gantt-legend-btn { padding: 0 11px; }
-  .gantt-chips { gap: 4px; }
-  .gantt .gantt-chip { padding: 0 8px; }
+  .gantt-chips { gap: 3px; }
+  .gantt .gantt-chip { gap: 3px; padding: 0 5px; }
   .gantt-field .select { width: 140px; }
 }
 /* แถบเครื่องมือแคบ: แผงสัญลักษณ์กว้างเต็มแถบเครื่องมือใต้แถว (แบบเดียวกับแผงแจ้งเตือน) ไม่ล้นขอบจอซ้าย */

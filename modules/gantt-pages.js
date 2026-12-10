@@ -289,14 +289,13 @@
     return short || full;
   }
   // สีพื้นของแท่ง = ลูกค้า (สีขอบ = สถานะ): จานสี CUSTOMER_TONES สีใน styles.css (.gantt-bar.is-cust-N) ให้ตามลำดับลูกค้า (ไม่ใช่ hash: hash ชนกันแม้มีลูกค้าไม่กี่ราย)
-  //   คีย์ = รหัสลูกค้า (customerId) ก่อน · ไม่มี = ชื่อสั้นตัวพิมพ์เล็ก (ชื่อเดียวกับป้ายบนแท่ง: "บจก. ก" กับ "ก จำกัด" สีเดียวกัน · bom_customers ไม่ซ้ำกันตามชื่อตัวพิมพ์เล็กอยู่แล้ว)
+  //   คีย์ = ชื่อสั้นตัวพิมพ์เล็ก (ชื่อเดียวกับป้ายบนแท่ง: "บจก. ก" กับ "ก จำกัด" สีเดียวกัน) · ใบสั่งผลิตเก็บลูกค้าเป็นชื่อ (bom_orders.customer เป็นข้อความ ไม่มีรหัสลูกค้า)
+  //   จึงไม่มีรหัสให้ใช้: เปลี่ยนชื่อลูกค้า = เป็นอีกคีย์หนึ่ง สีอาจเปลี่ยน (ใบเก่ายังใช้ชื่อเดิมก็เป็นอีกสี) · ป้ายบนแท่งเปลี่ยนตามชื่ออยู่แล้ว
   //   customerTones(orders) = ลูกค้าทุกรายของแผนที่โหลด (ก่อนกรอง / มุมมอง / ซูม) เรียงด้วย localeCompare ภาษาไทย → สีที่ (ลำดับ mod จำนวนสี)
   //   ลูกค้าไม่เกินจำนวนสี = ไม่มีสีซ้ำ · สีเดิมทุกมุมมองและหลังกรอง · สีเลื่อนเมื่อชุดลูกค้าในแผนเปลี่ยนเท่านั้น (มีใบของลูกค้ารายใหม่ / ใบสุดท้ายของลูกค้ารายหนึ่งหมดจากแผน) ซึ่งยอมรับได้
   //   extra = ใบที่ไม่อยู่ในแผนจริง (ใบสมมติของการลองจัดแผน): ต่อท้ายลำดับ สีของลูกค้าจริงจึงไม่เลื่อนระหว่างลอง · ไม่มีลูกค้า = สีกลาง (is-cust-none)
   const CUSTOMER_TONES = 10;
   function customerKey(order) {
-    const id = String(order?.customerId ?? "").trim();
-    if (id) return `id:${id}`;
     const name = shortCustomer(order?.customer).toLowerCase();
     return name ? `name:${name}` : "";
   }
@@ -1349,6 +1348,9 @@
     const at = String(text).indexOf(" · ");
     return at < 0 ? `<b>${esc(text)}</b>` : `<b>${esc(String(text).slice(0, at))}</b><span class="gantt-lt-rest">${esc(String(text).slice(at))}</span>`;
   };
+  // แท่งแคบกว่า THIN_BAR_PX (.is-thin): ไม่มีขอบในแท่ง สถานะเป็นวงนอก สีลูกค้าเต็มแท่ง (ขอบ 3 + วง 1 ทั้งสองข้างกินแท่ง 6–10 px จนไม่เหลือสีพื้น)
+  //   คิดจากความกว้างที่วาดจริง (geometry) · ป้ายไม่อยู่ในแท่งแคบอยู่แล้ว (ที่ในแท่ง = กว้าง − LABEL_INSET 20 < 0) LABEL_INSET จึงไม่ต้องมีค่าของแท่งแคบ
+  const THIN_BAR_PX = 18;
   const SHORT_IN_MIN = 24; // แท่งแคบกว่านี้ไม่ใส่ป้าย "!" ในแท่ง (ไปอยู่ต้นป้ายข้างแท่ง หรือถัดจากแท่ง)
   // ปลายจางที่ขอบซ้ายของส่วนที่เห็น: ติดขอบคอลัมน์ชื่อ (sticky) เมื่อต้นแท่งเลื่อนเข้าไปใต้คอลัมน์ · ต้นแท่งยังเห็นอยู่ = ซ่อนนอกแท่ง (CSS)
   const EDGE = '<span class="gantt-edge" aria-hidden="true"></span>';
@@ -1372,8 +1374,8 @@
     const inner = label?.place === "in" ? `<span class="gantt-bar-text" aria-hidden="true">${labelTextHtml(label.text)}</span>` : "";
     const outer = side ? `<span class="gantt-bar-out is-${label.place}" style="left:${px(label.x - geometry.left)};width:${px(label.width)}" aria-hidden="true">${short ? markSpan(" is-lead") : ""}${labelTextHtml(label.text)}</span>` : "";
     const laneStyle = Number.isInteger(lane) ? `;--lane:${lane}` : "";
-    const cut = `${geometry.cutStart ? " is-cut-start" : ""}${geometry.cutEnd ? " is-cut-end" : ""}`;
-    return `<span class="gantt-bar-wrap" style="left:${px(geometry.left)};width:${px(geometry.width)}${laneStyle}"><button type="button" class="gantt-bar ${kind === "order" ? `is-span ${stateClass({ ...row, source: "standard", hold: false, short: null })}` : stateClass(row)} ${customerClass(order, model.customerTones)}${cut}" ${dataAttrs} aria-expanded="false" aria-haspopup="dialog" aria-label="${esc(name)}" title="${esc(title)}">${EDGE}${fill}${mark}${inner}</button>${outer}${after}</span>`;
+    const shape = `${geometry.width < THIN_BAR_PX ? " is-thin" : ""}${geometry.cutStart ? " is-cut-start" : ""}${geometry.cutEnd ? " is-cut-end" : ""}`;
+    return `<span class="gantt-bar-wrap" style="left:${px(geometry.left)};width:${px(geometry.width)}${laneStyle}"><button type="button" class="gantt-bar ${kind === "order" ? `is-span ${stateClass({ ...row, source: "standard", hold: false, short: null })}` : stateClass(row)} ${customerClass(order, model.customerTones)}${shape}" ${dataAttrs} aria-expanded="false" aria-haspopup="dialog" aria-label="${esc(name)}" title="${esc(title)}">${EDGE}${fill}${mark}${inner}</button>${outer}${after}</span>`;
   };
   // เฟส 4 M2: แท่งจางของแผนก่อนลองจัด (layout.ghostOf(row) = { start, finish } เมื่อวันต่างจากแผนที่ลอง · อื่น ๆ = null)
   // lane = ช่องในแถบของภาพรวม (null = แถวปกติ) · ตำแหน่งแนวตั้งของช่องมาจาก --lane ใน CSS
@@ -1817,10 +1819,11 @@
   //   ไม่มีชื่อสถานะซ้ำ (ชิปสถานะบอกชื่อและวงสีขอบอยู่แล้ว) · ไม่มีรายชื่อลูกค้า (ชื่ออยู่บนแท่ง / ชื่อแถว)
   //   ภาพย่อของเครื่องหมายบนแท่งใช้สีพื้นลูกค้าสีเดียว (KEY_CUST) ให้เห็นว่าเครื่องหมายอยู่บนสีลูกค้าใดก็ได้
   const KEY_BAR = (cls, inner = "") => `<span class="gantt-bar ${cls}">${inner}</span>`;
-  const KEY_CUST = "is-cust-6"; // ม่วง: ไม่ใกล้สีสถานะใด (ขอบกับพื้นแยกกันชัดในภาพย่อ)
+  const KEY_CUST = "is-cust-3"; // ม่วง: ไม่ใกล้สีสถานะใด (ขอบกับพื้นแยกกันชัดในภาพย่อ)
+  const KEY_CUSTOMERS = ["is-cust-2", "is-cust-5", "is-cust-6"]; // มะกอก ฟ้าสด ชมพู: สามสีที่ต่างกันมาก
   const LEGEND_ITEMS = Object.freeze([
-    { id: "customer", text: "สีพื้น = ลูกค้า (ชื่ออยู่บนแท่งหรือข้างแท่ง)", draw: () => ["is-cust-0", "is-cust-1", "is-cust-4"].map((cls) => `<span class="gantt-key-mini">${KEY_BAR(`is-todo ${cls}`)}</span>`).join("") },
-    { id: "customer-side", text: "สีพื้น = ลูกค้า (ชื่ออยู่ในคอลัมน์ซ้าย)", draw: () => ["is-cust-0", "is-cust-1", "is-cust-4"].map((cls) => `<span class="gantt-key-mini">${KEY_BAR(`is-todo ${cls}`)}</span>`).join("") },
+    { id: "customer", text: "สีพื้น = ลูกค้า (ชื่ออยู่บนแท่งหรือข้างแท่ง)", draw: () => KEY_CUSTOMERS.map((cls) => `<span class="gantt-key-mini">${KEY_BAR(`is-todo ${cls}`)}</span>`).join("") },
+    { id: "customer-side", text: "สีพื้น = ลูกค้า (ชื่ออยู่ในคอลัมน์ซ้าย)", draw: () => KEY_CUSTOMERS.map((cls) => `<span class="gantt-key-mini">${KEY_BAR(`is-todo ${cls}`)}</span>`).join("") },
     { id: "nocust", text: "สีเทา = ใบไม่ระบุลูกค้า", draw: () => KEY_BAR("is-todo is-cust-none") },
     { id: "state", text: "สีขอบ = สถานะ (ชื่ออยู่บนชิปด้านบน)", draw: () => ["is-todo", "is-progress", "is-risk", "is-late", "is-done"].map((cls) => `<span class="gantt-key-mini">${KEY_BAR(`${cls} is-cust-none`)}</span>`).join("") },
     { id: "estimate", text: "ขอบเส้นประ = ประมาณจากค่าตั้งต้น", draw: () => KEY_BAR(`is-progress is-fallback ${KEY_CUST}`) },
@@ -3213,7 +3216,7 @@
     SA_ORDER_PATH, SA_ORDERS_PATH, alertOrderOf, alertsBoxHtml, orderAlertsOf, orderAlerts, alertChipHtml,
     ACTUAL_SOURCE_TEXT, actualSourceText, restDaysOf, restActionsHtml, settingsButtonHtml, settingsDialogHtml, settingsChangeText, readSettingsForm, bindSettings, forecastSource,
     DEFAULT_VIEW, TIMELINE_VIEWS, LABEL_PX, SIDE_MAX, LANE_GAP, textWidth, placeLabel, packLanes, overviewTexts, deptBarTexts, bandLayout, overviewLinks, bindControls, shortCustomer, legendMarks, legendHtml, LEGEND_ITEMS,
-    CUSTOMER_TONES, customerKey, customerTones, customerTone, customerClass,
+    CUSTOMER_TONES, THIN_BAR_PX, customerKey, customerTones, customerTone, customerClass,
   };
   if (isNode) { module.exports = api; return; }
   root.MNP_GANTT_PAGES = Object.freeze(api);
