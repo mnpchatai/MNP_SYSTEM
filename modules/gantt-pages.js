@@ -2576,16 +2576,21 @@
   function forwardPopupWheel(scroller, event) {
     const popup = event?.target?.closest?.(".gantt-popup");
     if (!popup || popup.classList.contains("is-sheet") || !scroller?.contains?.(popup)) return false;
+    if (event.ctrlKey || event.metaKey) return false; // ซูมของเบราว์เซอร์ / pinch บนแทร็กแพด
     const dy = Number(event.deltaY) || 0;
     const dx = Number(event.deltaX) || 0;
     const canSelf = dy !== 0 && popup.scrollHeight > popup.clientHeight + 1
       && (dy < 0 ? popup.scrollTop > 0 : popup.scrollTop + popup.clientHeight < popup.scrollHeight - 1);
     if (canSelf) return false;
-    event.preventDefault?.();
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? (scroller.clientHeight || 400) : 1;
     const sideways = event.shiftKey && !dx;
     const left = (sideways ? dy : dx) * unit;
     const top = (sideways ? 0 : dy) * unit;
+    const room = (pos, size, view, d) => d < 0 ? (Number(pos) || 0) > 0 : d > 0 && (Number(pos) || 0) + (Number(view) || 0) < (Number(size) || 0) - 1;
+    const chartMoves = room(scroller.scrollLeft, scroller.scrollWidth, scroller.clientWidth, left)
+      || room(scroller.scrollTop, scroller.scrollHeight, scroller.clientHeight, top);
+    if (!chartMoves) return false; // แผนผังเลื่อนต่อไม่ได้ในทิศนั้น = ปล่อยให้เบราว์เซอร์จัดการตามปกติ
+    event.preventDefault?.();
     if (typeof scroller.scrollBy === "function") scroller.scrollBy({ left, top });
     else { scroller.scrollLeft += left; scroller.scrollTop += top; }
     return true;
