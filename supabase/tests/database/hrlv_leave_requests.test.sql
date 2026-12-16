@@ -225,6 +225,9 @@ create function pg_temp.doc_leaks(p_id text) returns integer language sql securi
   where r.id = p_id::uuid and (position(r.doc_no in n.title) > 0 or position(r.doc_no in coalesce(n.body, '')) > 0) $$;
 create function pg_temp.title_of(p_id text, p_like text) returns text language sql security definer as $$
   select n.title from public.notifications n where n.action_url = '/office/leave/' || p_id and n.title like p_like order by n.id limit 1 $$;
+-- ชื่อไทยของประเภทลา (security definer เพราะ role authenticated อ่านตาราง hrlv_leave_types ตรงไม่ได้)
+create function pg_temp.lt_name(p_code text) returns text language sql security definer as $$
+  select name_th from public.hrlv_leave_types where code = p_code and not is_test $$;
 -- ข้อความ "ใบ<ประเภทลา> ช่วง <วว/ดด/ปปปป>" ของใบเดิมที่ error ซ้อนทับต้องบอก (แทนเลขที่เอกสาร)
 create function pg_temp.ovl(p_id text) returns text language sql security definer as $$
   select 'ใบ' || lt.name_th || ' ช่วง ' || private.hrlv_period_text(r.unit, r.start_date, r.end_date, r.half, r.start_time, r.end_time)
@@ -304,7 +307,7 @@ select lives_ok($$ select public.app_hrlv_approve(current_setting('t.r1')::uuid)
 select is(pg_temp.st(current_setting('t.r1')), 'approved', 'the request is fully approved');
 select is(pg_temp.evs(current_setting('t.r1')), 'created,dept_approved,hr_approved,final_approved', 'the history lists every signature in order');
 select is(pg_temp.who(current_setting('t.r1'), '% อนุมัติครบแล้ว'), 'LV-STAFF', 'the requester is told it is approved');
-select is(pg_temp.title_of(current_setting('t.r1'), '% อนุมัติครบแล้ว'), 'ใบลาของ ทดสอบ LV-STAFF (' || (select name_th from public.hrlv_leave_types where code = 'personal' and not is_test) || ') อนุมัติครบแล้ว', 'the notification title names the requester and the leave type');
+select is(pg_temp.title_of(current_setting('t.r1'), '% อนุมัติครบแล้ว'), 'ใบลาของ ทดสอบ LV-STAFF (' || pg_temp.lt_name('personal') || ') อนุมัติครบแล้ว', 'the notification title names the requester and the leave type');
 select is(pg_temp.doc_leaks(current_setting('t.r1')), 0, 'no notification title or body of the request shows the document number (it is an internal code)');
 select is(public.app_hrlv_get_detail(current_setting('t.r1')::uuid)->'approvals'->'final'->>'employee_no', 'LV-GM', 'the final signature is the general manager');
 select is(public.app_hrlv_get_detail(current_setting('t.r1')::uuid)->'approvals'->'dept'->>'state', 'approved', 'the department signature is marked approved (not skipped)');
