@@ -12,7 +12,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(704);
+select plan(706);
 
 create function pg_temp.sub(n integer) returns text language sql as $$
   select format('{"sub":"5c100000-0000-0000-0000-%s","role":"authenticated"}', lpad(n::text, 12, '0')) $$;
@@ -219,6 +219,19 @@ begin execute p_sql; return 'no error';
 exception when others then return sqlstate || ' ' || sqlerrm; end $$;
 create function pg_temp.fmt(p_year integer, p_seq integer) returns text language sql security definer as $$ select private.hrlv_format_doc_no(false, p_year, p_seq) $$;
 create function pg_temp.doc(p_id text) returns text language sql security definer as $$ select doc_no from public.hrlv_requests where id = p_id::uuid $$;
+-- เลขที่เอกสารเป็นรหัสภายใน: ข้อความที่ผู้ใช้เห็น (หัวข้อ/เนื้อหาแจ้งเตือน) ต้องไม่มีเลขนี้ · นับแจ้งเตือนของใบที่หัวข้อหรือเนื้อหามีเลข (security definer เพราะ notifications มี RLS)
+create function pg_temp.doc_leaks(p_id text) returns integer language sql security definer as $$
+  select count(*)::int from public.notifications n join public.hrlv_requests r on n.action_url = '/office/leave/' || r.id::text
+  where r.id = p_id::uuid and (position(r.doc_no in n.title) > 0 or position(r.doc_no in coalesce(n.body, '')) > 0) $$;
+create function pg_temp.title_of(p_id text, p_like text) returns text language sql security definer as $$
+  select n.title from public.notifications n where n.action_url = '/office/leave/' || p_id and n.title like p_like order by n.id limit 1 $$;
+-- ชื่อไทยของประเภทลา (security definer เพราะ role authenticated อ่านตาราง hrlv_leave_types ตรงไม่ได้)
+create function pg_temp.lt_name(p_code text) returns text language sql security definer as $$
+  select name_th from public.hrlv_leave_types where code = p_code and not is_test $$;
+-- ข้อความ "ใบ<ประเภทลา> ช่วง <วว/ดด/ปปปป>" ของใบเดิมที่ error ซ้อนทับต้องบอก (แทนเลขที่เอกสาร)
+create function pg_temp.ovl(p_id text) returns text language sql security definer as $$
+  select 'ใบ' || lt.name_th || ' ช่วง ' || private.hrlv_period_text(r.unit, r.start_date, r.end_date, r.half, r.start_time, r.end_time)
+  from public.hrlv_requests r join public.hrlv_leave_types lt on lt.id = r.leave_type_id and lt.is_test = r.is_test where r.id = p_id::uuid $$;
 create function pg_temp.pv(p_type bigint, p_unit text, p_s date, p_e date, p_half text default null, p_st time default null, p_et time default null) returns jsonb language sql as $$
   select public.app_hrlv_preview_minutes(p_type, p_unit, p_s, p_e, p_half, p_st, p_et) $$;
 set local role authenticated;
@@ -294,6 +307,8 @@ select lives_ok($$ select public.app_hrlv_approve(current_setting('t.r1')::uuid)
 select is(pg_temp.st(current_setting('t.r1')), 'approved', 'the request is fully approved');
 select is(pg_temp.evs(current_setting('t.r1')), 'created,dept_approved,hr_approved,final_approved', 'the history lists every signature in order');
 select is(pg_temp.who(current_setting('t.r1'), '% อนุมัติครบแล้ว'), 'LV-STAFF', 'the requester is told it is approved');
+select is(pg_temp.title_of(current_setting('t.r1'), '% อนุมัติครบแล้ว'), 'ใบลาของ ทดสอบ LV-STAFF (' || pg_temp.lt_name('personal') || ') อนุมัติครบแล้ว', 'the notification title names the requester and the leave type');
+select is(pg_temp.doc_leaks(current_setting('t.r1')), 0, 'no notification title or body of the request shows the document number (it is an internal code)');
 select is(public.app_hrlv_get_detail(current_setting('t.r1')::uuid)->'approvals'->'final'->>'employee_no', 'LV-GM', 'the final signature is the general manager');
 select is(public.app_hrlv_get_detail(current_setting('t.r1')::uuid)->'approvals'->'dept'->>'state', 'approved', 'the department signature is marked approved (not skipped)');
 select throws_ok($$ select public.app_hrlv_approve(current_setting('t.r1')::uuid) $$, '23514', 'ใบลานี้อนุมัติครบแล้ว', 'approving a finished request is refused');
@@ -563,7 +578,7 @@ select is((select (i.item->>'limited')::boolean from jsonb_array_elements(public
 select lives_ok($$ select pg_temp.mk(pg_temp.lt('unpaid'), 'full_day', pg_temp.wk(12), pg_temp.wk(12) + 1) $$, 'unpaid leave (minus) is accepted without any quota');
 select lives_ok($$ select public.app_hrlv_cancel(current_setting('t.a1')::uuid, 'เปลี่ยนแผน') $$, 'cancelling the five-day request frees the quota');
 select set_config('t.a2', pg_temp.mk(pg_temp.lt('annual'), 'full_day', pg_temp.wk(5), pg_temp.wk(5) + 1)::text, true);
-select is(pg_temp.err($$ select pg_temp.mk(pg_temp.lt('unpaid'), 'full_day', pg_temp.wk(5), pg_temp.wk(5) + 1) $$) like '23514 ช่วงเวลานี้ซ้อนทับกับใบลาเลขที่ %', true, 'a second request over the same days is refused even for another type (unpaid vs annual)');
+select is(pg_temp.err($$ select pg_temp.mk(pg_temp.lt('unpaid'), 'full_day', pg_temp.wk(5), pg_temp.wk(5) + 1) $$) like '23514 ช่วงเวลานี้ซ้อนทับกับใบ% ช่วง % ที่ยังไม่ถูกยกเลิกหรือไม่อนุมัติ', true, 'a second request over the same days is refused even for another type (unpaid vs annual)');
 select set_config('t.a3', pg_temp.mk(pg_temp.lt('annual'), 'full_day', pg_temp.wk(6), pg_temp.wk(6) + 3)::text, true);
 select is(pg_temp.st(current_setting('t.a3')), 'pending_dept', 'a request that uses exactly the remaining quota (2 + 4 = 6 days) is accepted');
 select pg_temp.act(2);
@@ -603,13 +618,13 @@ select is((select (i.item->>'entitlement_days') || '/' || (i.item->>'source') fr
 -- 15. ซ้อนทับ ----------------------------------------------------------------------------------
 select pg_temp.act(1);
 select set_config('t.o1', pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(8), pg_temp.wk(8))::text, true);
-select is(pg_temp.err($$ select pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(8), pg_temp.wk(8)) $$), '23514 ช่วงเวลานี้ซ้อนทับกับใบลาเลขที่ ' || pg_temp.doc(current_setting('t.o1')) || ' ที่ยังไม่ถูกยกเลิกหรือไม่อนุมัติ', 'the same day twice is refused and names the existing request');
-select is(pg_temp.err($$ select pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(8), pg_temp.wk(8) + 2) $$) like '23514 ช่วงเวลานี้ซ้อนทับกับใบลาเลขที่ %', true, 'a longer range that covers it is refused');
+select is(pg_temp.err($$ select pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(8), pg_temp.wk(8)) $$), '23514 ช่วงเวลานี้ซ้อนทับกับ' || pg_temp.ovl(current_setting('t.o1')) || ' ที่ยังไม่ถูกยกเลิกหรือไม่อนุมัติ', 'the same day twice is refused and names the existing request by type and dates (no document number)');
+select is(pg_temp.err($$ select pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(8), pg_temp.wk(8) + 2) $$) like '23514 ช่วงเวลานี้ซ้อนทับกับใบ% ช่วง % ที่ยังไม่ถูกยกเลิกหรือไม่อนุมัติ', true, 'a longer range that covers it is refused');
 select set_config('t.o2', pg_temp.mk(pg_temp.lt('personal'), 'half_day', pg_temp.wk(9), pg_temp.wk(9), 'am')::text, true);
 select lives_ok($$ select pg_temp.mk(pg_temp.lt('personal'), 'half_day', pg_temp.wk(9), pg_temp.wk(9), 'pm') $$, 'a morning half day and an afternoon half day on the same date do not overlap');
-select is(pg_temp.err($$ select pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(9), pg_temp.wk(9)) $$), '23514 ช่วงเวลานี้ซ้อนทับกับใบลาเลขที่ ' || pg_temp.doc(current_setting('t.o2')) || ' ที่ยังไม่ถูกยกเลิกหรือไม่อนุมัติ', 'a full day over the two half days is refused');
-select is(pg_temp.err($$ select pg_temp.mk(pg_temp.lt('personal'), 'hours', pg_temp.wk(9), pg_temp.wk(9), null, time '09:00', time '10:00') $$) like '23514 ช่วงเวลานี้ซ้อนทับกับใบลาเลขที่ %', true, 'hours inside the morning half day are refused');
-select is(pg_temp.err($$ select pg_temp.mk(pg_temp.lt('personal'), 'hours', pg_temp.wk(9), pg_temp.wk(9), null, time '14:00', time '15:00') $$) like '23514 ช่วงเวลานี้ซ้อนทับกับใบลาเลขที่ %', true, 'and hours inside the afternoon half day');
+select is(pg_temp.err($$ select pg_temp.mk(pg_temp.lt('personal'), 'full_day', pg_temp.wk(9), pg_temp.wk(9)) $$), '23514 ช่วงเวลานี้ซ้อนทับกับ' || pg_temp.ovl(current_setting('t.o2')) || ' ที่ยังไม่ถูกยกเลิกหรือไม่อนุมัติ', 'a full day over the two half days is refused and shows the half-day period');
+select is(pg_temp.err($$ select pg_temp.mk(pg_temp.lt('personal'), 'hours', pg_temp.wk(9), pg_temp.wk(9), null, time '09:00', time '10:00') $$) like '23514 ช่วงเวลานี้ซ้อนทับกับใบ% ช่วง % ที่ยังไม่ถูกยกเลิกหรือไม่อนุมัติ', true, 'hours inside the morning half day are refused');
+select is(pg_temp.err($$ select pg_temp.mk(pg_temp.lt('personal'), 'hours', pg_temp.wk(9), pg_temp.wk(9), null, time '14:00', time '15:00') $$) like '23514 ช่วงเวลานี้ซ้อนทับกับใบ% ช่วง % ที่ยังไม่ถูกยกเลิกหรือไม่อนุมัติ', true, 'and hours inside the afternoon half day');
 select pg_temp.act(13);
 select lives_ok($$ select pg_temp.mk(pg_temp.lt('personal'), 'half_day', pg_temp.wk(9), pg_temp.wk(9), 'am') $$, 'another employee can take the same half day');
 select pg_temp.act(1);
