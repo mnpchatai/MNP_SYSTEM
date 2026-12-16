@@ -66,7 +66,8 @@ test("the pay-group badge says leave+ or leave- with the deduction, and statuses
 
 test("my leaves list links each leave, shows type group, period, duration, status and evidence, and escapes database text", () => {
   const html = pages.mineList([ROW]);
-  assert.match(html, /href="#\/office\?module=leave&amp;view=order&amp;id=00000000-0000-4000-8000-000000000001"[^>]*>LV-26\/001</);
+  assert.match(html, /href="#\/office\?module=leave&amp;view=order&amp;id=00000000-0000-4000-8000-000000000001"[^>]*>ลาป่วย &lt;b&gt;</);
+  assert.doesNotMatch(html, /LV-26|>เลขที่</, "no document number column");
   assert.match(html, /ลาป่วย &lt;b&gt;/);
   assert.doesNotMatch(html, /<b>/);
   assert.match(html, /07\/12\/2569 – 08\/12\/2569/);
@@ -85,7 +86,8 @@ test("the approvals list shows who is waiting and for which step, the HR list sh
   assert.match(filters, /<option value="approved" selected>อนุมัติครบ</);
   assert.match(filters, /<option value="2026" selected>2569</);
   assert.match(filters, /<option value="การตลาด" selected>การตลาด</);
-  assert.match(pages.hrAllList([ROW]), /LV-26\/001/);
+  assert.doesNotMatch(pages.hrAllList([ROW]), /LV-26|>เลขที่</);
+  assert.match(filters, /ค้นหา \(ชื่อ \/ รหัสพนักงาน \/ ประเภทลา\)/);
   const evidence = pages.evidenceList([ROW], { onlyOpen: true });
   assert.match(evidence, /แสดงที่ได้รับหลักฐานแล้วด้วย/);
   assert.match(evidence, /part=evidence&amp;all=1/);
@@ -168,7 +170,8 @@ const DETAIL = {
 test("the detail page shows the facts, the approval lines with the final approver by type, the evidence block, files and the timeline, and escapes text", () => {
   const html = pages.detailPage(DETAIL, { types: TYPES });
   assert.equal(count(html, /<h1>/g), 1);
-  assert.match(html, /<h1>LV-26\/001<\/h1>/);
+  assert.match(html, /<h1>ใบลา · ลาป่วย · 07\/12\/2569 – 08\/12\/2569<\/h1>/);
+  assert.doesNotMatch(html, /LV-26/, "the detail never shows the document number");
   assert.match(html, /HR-FM17/);
   assert.match(html, /ไปธุระ &lt;script&gt;/);
   assert.doesNotMatch(html, /<script>/);
@@ -288,7 +291,7 @@ test("settings: profiles flag people without data, types show the group and rule
   assert.doesNotMatch(staff, /data-staff-remove="HR2" disabled/);
 });
 
-test("settings: overrides need an employee first, then show the balance, the history and the form; the form part carries the sample document number", () => {
+test("settings: overrides need an employee first, then show the balance, the history and the form; the form part has no document number card", () => {
   const empty = pages.overridesPart({ employees: [{ value: "e1", label: "MK1 สมชาย" }], year: 2026, years: model.yearOptions("2026-12-04"), types: TYPES });
   assert.match(empty, /เลือกพนักงานเพื่อดูสิทธิ์ปัจจุบัน/);
   assert.doesNotMatch(empty, /hrlv-override-form/);
@@ -296,10 +299,9 @@ test("settings: overrides need an employee first, then show the balance, the his
   assert.match(filled, /ค่าปัจจุบัน/);
   assert.match(filled, /name="employee_id" value="e1"/);
   assert.match(filled, /เพิ่มได้อย่างเดียว/);
-  const form = pages.formPart({ settings: { form_code: "HR-FM17", form_rev: "Rev.00" }, counter: { next_doc_no: "LV-26/001", next_seq: 1, year: 2026, is_test: false } });
+  const form = pages.formPart({ settings: { form_code: "HR-FM17", form_rev: "Rev.00" } });
   assert.match(form, /value="HR-FM17"/);
-  assert.match(form, /LV-26\/001/);
-  assert.match(form, /ตั้งได้เฉพาะเดินหน้า/);
+  assert.doesNotMatch(form, /LV-26|เลขที่เอกสาร|hrlv-counter/, "no document number card on the settings tab");
   assert.match(pages.purgeRow(), /id="hrlv-purge"[^>]*>ล้างข้อมูลใบลาทดสอบ</);
 });
 
@@ -347,7 +349,8 @@ test("the pay-deducted sheet has the document number column, the daily final app
   assert.equal(count(html, /<article class="hrlv-sheet/g), 1);
   assert.match(html, /<h1>ใบบันทึกหยุดงาน \(พนักงานรายวัน\)<\/h1>/);
   assert.match(html, /<th rowspan="2" class="hrlv-docno">เอกสารเลขที่<\/th>/);
-  assert.match(html, /<td class="hrlv-docno">LV-26\/017<\/td>/);
+  assert.match(html, /<td class="hrlv-docno"><\/td>/, "the column stays (as on the paper form) but is left blank for handwriting");
+  assert.doesNotMatch(html, /LV-26/);
   assert.match(html, /ผู้จัดการโรงงาน/);
   assert.match(html, /ลาไม่ได้รับค่าจ้าง/);
   assert.doesNotMatch(html, /hrlv-watermark|is-test/);

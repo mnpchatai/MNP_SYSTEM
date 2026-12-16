@@ -15,10 +15,12 @@
   // เปลี่ยนเป็น false (PR แยก) เมื่อเจ้าของสั่งเปิดใช้จริง
   const SANDBOX_ONLY = true;
   // เลขเวอร์ชันของโมดูล (ป้าย V… มุมบนขวาของการ์ด) รูปแบบ <ใหญ่>.<ย่อย 2 หลัก> · อัปเดตย่อย = +0.01 · อัปเดตใหญ่ = ขึ้นหลักหน่วย
-  const MODULE_VERSION = "1.01";
+  const MODULE_VERSION = "1.02";
   const VERSION_DATE = "2026-12-16";
   const MODULE_CODE = "HR_LEAVE"; // รหัสโมดูลของการ์ด (ใช้ตัดสินสิทธิ์แผนก · key ของ MNP_OFFICE_CARDS / MNP_OFFICE_HOME)
   const TYPE_NAME = "ใบลาออนไลน์";
+  // หน้าแรก (office-home) แสดง docNo ในช่องเลขที่ของแถว · เจ้าของสั่งไม่แสดงเลขเอกสารใบลา จึงส่งป้ายคงที่แทน (16/12/2026)
+  const HOME_DOC_LABEL = "ใบลา";
   const PALETTE = "pk"; // จานสีชมพูของ HR (ตรงกับการ์ด HR ใน office-sections.js)
   const MAX_REASON = 500;
   const MAX_TYPE_NAME = 80;
@@ -71,7 +73,6 @@
   const statusBadgeClass = (status) => STATUS_BADGE_CLASS[status] ?? "";
   // ใบที่จบแล้ว (ไม่ใช่งานค้าง): อนุมัติครบ · ไม่อนุมัติ · ยกเลิก
   const CLOSED_STATUSES = Object.freeze(["approved", "rejected", "cancelled"]);
-  const isTestDoc = (docNo) => String(docNo ?? "").startsWith("TEST-");
 
   // ป้ายหลักฐาน (evidence_status จากฐานข้อมูล): none = ไม่เคยถูกขอ (ไม่แสดง)
   const EVIDENCE_LABELS = Object.freeze({ requested: "รอหลักฐาน", overdue: "หลักฐานเลยกำหนด", received: "ได้รับหลักฐานแล้ว" });
@@ -414,14 +415,14 @@
       const id = rowId(row);
       if (!id || taken.has(id)) return;
       taken.add(id);
-      tasks.push({ id: row.id, docNo: row.doc_no, typeCode: MODULE_CODE, typeName: TYPE_NAME, title: rowTitle(row), task, href: leaveUrl("order", { id: row.id }), urgent: false, createdAt: row.created_at, stageSince: null, meta });
+      tasks.push({ id: row.id, docNo: HOME_DOC_LABEL, typeCode: MODULE_CODE, typeName: TYPE_NAME, title: rowTitle(row), task, href: leaveUrl("order", { id: row.id }), urgent: false, createdAt: row.created_at, stageSince: null, meta });
     };
     for (const row of list(pending)) if (!CLOSED_STATUSES.includes(row.status)) addTask(row, "รออนุมัติ", rowMeta(row));
     if (role?.is_hr) for (const row of list(evidence)) if (row.evidence_status === "overdue") addTask(row, "หลักฐานเลยกำหนด", rowMeta(row));
     const mineRows = list(mine);
     for (const row of mineRows) if (row.evidence_status === "requested" || row.evidence_status === "overdue") addTask(row, row.evidence_status === "overdue" ? "หลักฐานเลยกำหนด" : "ถูกขอหลักฐาน", evidenceText(row.evidence_status, row.evidence_due_date));
     const mineOpen = mineRows.filter((row) => rowId(row) && !CLOSED_STATUSES.includes(row.status) && !taken.has(rowId(row))).map((row) => ({
-      id: row.id, at: row.created_at, docNo: row.doc_no, typeCode: MODULE_CODE, typeName: TYPE_NAME, title: rowTitle(row), href: leaveUrl("order", { id: row.id }), urgent: false,
+      id: row.id, at: row.created_at, docNo: HOME_DOC_LABEL, typeCode: MODULE_CODE, typeName: TYPE_NAME, title: rowTitle(row), href: leaveUrl("order", { id: row.id }), urgent: false,
       progressStatus: row.status, stages: stagesFor(row.employment_type),
       step: stepper?.compute?.({ stages: stagesFor(row.employment_type), status: row.status, requesterWord: "คุณ" }) ?? null,
       label: statusLabel(row.status),
@@ -478,7 +479,6 @@
     const columns = ledgerColumns(group, types, allRows);
     const employeeName = ledger?.employee?.full_name ?? "";
     const prepared = allRows.map((row) => ({
-      docNo: row.doc_no,
       writtenOn: formatDateOf(row.created_at),
       period: leavePeriodText(row),
       typeId: Number(row.leave_type_id),
@@ -522,7 +522,7 @@
   function filterRows(rows, { department = "", query = "" } = {}) {
     const needle = String(query ?? "").trim().toLowerCase();
     return (Array.isArray(rows) ? rows : []).filter((row) => (!department || row.department_name === department)
-      && (!needle || [row.doc_no, row.employee_name, row.employee_no, row.leave_type_name].some((value) => String(value ?? "").toLowerCase().includes(needle))));
+      && (!needle || [row.employee_name, row.employee_no, row.leave_type_name].some((value) => String(value ?? "").toLowerCase().includes(needle))));
   }
 
   /* ---------- สิทธิ์ → แท็บ ---------- */
@@ -542,7 +542,7 @@
     { key: "rules", label: "กฎสิทธิ์วันลา" },
     { key: "overrides", label: "ปรับสิทธิ์รายคน" },
     { key: "staff", label: "รายชื่อ HR" },
-    { key: "form", label: "รหัสฟอร์ม / เลขเอกสาร" },
+    { key: "form", label: "รหัสฟอร์ม" },
   ]);
   function readView(params) {
     const view = params?.get?.("view") ?? "";
@@ -807,12 +807,6 @@
     if (myEmployeeNo && text.toUpperCase() === String(myEmployeeNo).trim().toUpperCase()) return "แก้สิทธิ์ HR ของตัวเองไม่ได้ ให้ HR คนอื่นตั้งให้";
     return null;
   }
-  // เลขที่เอกสารตัวอย่างก่อนกดบันทึก (รูปแบบเดียวกับฐานข้อมูล LV-YY/NNN) · ฐานข้อมูลออกเลขจริงเองเสมอ
-  function formatDocNo(isTest, year, seq) {
-    const seqText = seq < 1000 ? String(seq).padStart(3, "0") : String(seq);
-    return `${isTest ? "TEST-" : ""}LV-${String(Number(year) % 100).padStart(2, "0")}/${seqText}`;
-  }
-  const validateNextSeq = (value, nextSeq) => base.validateNextSeq(value, nextSeq);
   // ตัวเลือกพนักงานสำหรับกล่องค้นหา (searchable-select ทำงานกับ <select>): "รหัส ชื่อ · แผนก" จาก app_hrlv_list_profiles
   // onlyWithProfile = เฉพาะที่มีข้อมูลพนักงานแล้ว (บันทึกใบแทน/ดูทะเบียน) · ตัดคนที่ปิดใช้งาน
   function employeeOptions(profiles, { onlyWithProfile = false } = {}) {
@@ -842,7 +836,7 @@
     SANDBOX_ONLY, MODULE_VERSION, VERSION_DATE, MODULE_CODE, TYPE_NAME, PALETTE, MAX_REASON, MINUTES_PER_DAY, ROWS_PER_SHEET, COMPANY_NAME, ATTACH_WINDOW_NOTE,
     PAY_GROUPS, UNITS, HALVES, EMPLOYMENT_TYPES, STATUS_LABELS, CLOSED_STATUSES, ACTION_BUTTONS, ACTION_ORDER, EVENT_LABELS, APPROVAL_STATE_LABELS, LEDGER_DOCS, LEDGER_NOTES,
     EMPTY_LEAVE_FORM, EMPTY_RECLASSIFY_FORM, EMPTY_OVERRIDE_FORM, HR_STATUS_FILTERS, HR_PARTS, SETTINGS_PARTS, NO_PROFILE_MESSAGE, EMPTY_ATTACH_FILES_MESSAGE, EVIDENCE_DEFAULT_DAYS, EVIDENCE_MAX_DAYS, HOME_STAGES,
-    payGroupLabel, payGroupShort, unitLabel, halfLabel, employmentLabel, finalApproverLabel, stepLabel, statusLabel, statusBadgeClass, isTestDoc, evidenceLabel, evidenceBadgeClass, evidenceText,
+    payGroupLabel, payGroupShort, unitLabel, halfLabel, employmentLabel, finalApproverLabel, stepLabel, statusLabel, statusBadgeClass, evidenceLabel, evidenceBadgeClass, evidenceText,
     splitMinutes, formatDuration, timeText, leavePeriodText, yearLabel, yearOptions, readYear,
     balanceRows, groupLeaveTypes, isQuotaRefusal, firstMinusType, backdateNote, attachHintText,
     leaveRules, validateSpan, previewReady, previewParams, createParams, createForParams, describePreview,
@@ -852,7 +846,7 @@
     openLeaveCount, cardSummary, leaveUrl, rowTitle, rowMeta, homeWork,
     ledgerColumns, entitlementText, ledgerSignatures, ledgerSheets, ledgerHead, ledgerTitle,
     departmentsOf, filterRows, visibleTabs, readView, readPart, viewAllowed, isUuid,
-    profileParams, validateProfileRow, validateProfileReason, typeRules, typeParams, quotaRuleRules, quotaRuleParams, quotaRuleWarning, quotaRuleSummary, serviceMonthsFromParts, serviceText, overrideRules, overrideParams, formSettingsRules, formSettingsParams, validateStaffNo, formatDocNo, validateNextSeq, employeeOptions,
+    profileParams, validateProfileRow, validateProfileReason, typeRules, typeParams, quotaRuleRules, quotaRuleParams, quotaRuleWarning, quotaRuleSummary, serviceMonthsFromParts, serviceText, overrideRules, overrideParams, formSettingsRules, formSettingsParams, validateStaffNo, employeeOptions,
     PROFILE_FILTERS, MAX_PASTE_ROWS, PASTE_STATUS, readProfileFilter, profileCounts, filterProfiles, isProfileDate,
     serviceMonthsBetween, splitServiceMonths, formatServiceSpan, serviceAgeText,
     parsePasteType, parsePasteDate, parseProfilePaste, runProfileBatch, batchSummary,
