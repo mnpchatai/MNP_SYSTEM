@@ -553,12 +553,15 @@ test("override, form-settings and staff forms", () => {
   assert.equal(model.validateStaffNo("HR2", "HR1"), null);
 });
 
-test("the next document number sample matches the database format (LV-YY/NNN, TEST- in test mode) and only moves forward", () => {
-  assert.equal(model.formatDocNo(false, 2026, 7), "LV-26/007");
-  assert.equal(model.formatDocNo(true, 2026, 1234), "TEST-LV-26/1234");
-  assert.match(model.validateNextSeq("5", 10), /มากกว่า/);
-  assert.equal(model.validateNextSeq("11", 10), null);
-  assert.match(model.validateNextSeq("abc", 10), /จำนวนเต็ม/);
+test("the overlap error from the database does not show the document number", () => {
+  const info = model.describeError({ code: "23514", message: "ช่วงเวลานี้ซ้อนทับกับใบลาเลขที่ LV-26/012 ที่ยังไม่ถูกยกเลิกหรือไม่อนุมัติ" }, { write: true });
+  assert.equal(info.message, "ช่วงเวลานี้ซ้อนทับกับใบลาอื่น ที่ยังไม่ถูกยกเลิกหรือไม่อนุมัติ");
+});
+
+test("document numbers are not exposed by the model any more", () => {
+  assert.equal(model.formatDocNo, undefined);
+  assert.equal(model.validateNextSeq, undefined);
+  assert.equal(model.isTestDoc, undefined);
 });
 
 test("employee choices keep only active people (and only those with leave data when asked), sorted by the label", () => {
@@ -576,6 +579,7 @@ test("HR filters keep a department and a search text on top of what the database
   assert.equal(model.filterRows(rows, { department: "ผลิต" }).length, 1);
   assert.equal(model.filterRows(rows, { query: "mk1" })[0].doc_no, "LV-26/001");
   assert.equal(model.filterRows(rows, { query: "ลาป่วย" })[0].doc_no, "LV-26/002");
+  assert.equal(model.filterRows(rows, { query: "LV-26" }).length, 0, "the document number is no longer searchable");
   assert.deepEqual(model.departmentsOf(rows).map((item) => item.name), ["การตลาด", "ผลิต"]);
 });
 

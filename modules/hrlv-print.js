@@ -24,7 +24,7 @@
       <td class="hrlv-period">${esc(row.period)}</td>
       ${columns.map((column) => unitCells(column.id === row.typeId ? row.cell : null)).join("")}
       <td class="hrlv-reason">${esc(row.reason)}</td>
-      ${withDocNo ? `<td class="hrlv-docno">${esc(row.docNo)}</td>` : ""}
+      ${withDocNo ? '<td class="hrlv-docno"></td>' : ""}
       ${signCell(row.signs.employee)}${signCell(row.signs.dept)}${signCell(row.signs.hr)}${signCell(row.signs.final)}
     </tr>`;
   }

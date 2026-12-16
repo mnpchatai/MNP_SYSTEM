@@ -271,8 +271,8 @@
       return { html: pages.staffPart({ staff, myEmployeeNo: role.employee_no, isTest: Boolean(role.is_test), candidates }), bind: () => bindStaff({ role, confirmSave, done, fail }) };
     }
     if (settingsPart === "form") {
-      const [settings, counter] = await Promise.all([rpc("app_hrlv_get_settings"), rpc("app_hrlv_get_doc_counter")]);
-      return { html: pages.formPart({ settings, counter }), bind: () => bindFormSettings({ counter, check, confirmSave, done, fail }) };
+      const settings = await rpc("app_hrlv_get_settings");
+      return { html: pages.formPart({ settings }), bind: () => bindFormSettings({ check, confirmSave, done, fail }) };
     }
     // ข้อมูลพนักงาน (ค่าเริ่มต้น)
     const filter = model.readProfileFilter(params.get("filter"));
@@ -628,7 +628,7 @@
     }));
   }
 
-  function bindFormSettings({ counter, check, confirmSave, done, fail }) {
+  function bindFormSettings({ check, confirmSave, done, fail }) {
     const settingsForm = document.querySelector("#hrlv-settings-form");
     settingsForm?.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -642,26 +642,6 @@
       } catch (error) {
         fail(error);
         setFormBusy(settingsForm, false);
-      }
-    });
-    // เลขที่เอกสารถัดไป: เดินหน้าอย่างเดียว ยืนยันพร้อมบอกเลขที่จะได้ก่อนบันทึก (ฐานข้อมูลออกเลขจริงเอง)
-    const counterForm = document.querySelector("#hrlv-counter-form");
-    counterForm?.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const input = counterForm.querySelector('[name="next_seq"]');
-      const problem = model.validateNextSeq(input.value, counter.next_seq);
-      if (problem) { window.MNP_FORM_STEPS.showFieldErrors(counterForm, [{ name: "next_seq", message: problem }]); input.focus(); return; }
-      window.MNP_FORM_STEPS.clearFieldErrors(counterForm);
-      const next = Number(input.value.trim());
-      const docNo = model.formatDocNo(Boolean(counter.is_test), counter.year, next);
-      if (!(await confirmSave(`ตั้งเลขที่เอกสารถัดไปเป็น ${docNo}?`, "ตั้งได้เฉพาะเดินหน้า ย้อนกลับไม่ได้ และมีบันทึกการตั้งเลขที่ลบไม่ได้", "ตั้งเลขถัดไป"))) return;
-      setFormBusy(counterForm, true);
-      try {
-        await rpc("app_hrlv_set_next_doc_seq", { p_next: next, p_year: counter.year });
-        await done(`ตั้งเลขถัดไปเป็น ${docNo} แล้ว`);
-      } catch (error) {
-        fail(error);
-        setFormBusy(counterForm, false);
       }
     });
   }
@@ -902,7 +882,7 @@
           ? await rpc("app_hrlv_create_for", model.createForParams(current))
           : await rpc("app_hrlv_create", model.createParams(current));
         created = Array.isArray(data) ? data[0] : data;
-        if (!created?.id) throw Object.assign(new Error("ไม่ได้รับเลขที่เอกสารจากระบบ"), { code: "" });
+        if (!created?.id) throw Object.assign(new Error("ไม่ได้รับรหัสใบลาจากระบบ"), { code: "" });
       } catch (error) {
         const info = failure(error, { write: true });
         // ผลไม่แน่ชัด: ใบอาจถูกสร้างไปแล้ว ชวนไปตรวจที่ "ใบลาของฉัน" ก่อนกดส่งซ้ำ
@@ -919,12 +899,12 @@
       // ใบถูกบันทึกแล้ว: ต่อจากนี้ห้ามเปิดฟอร์มให้ส่งซ้ำ (จะได้ใบใหม่ซ้ำ) ไฟล์ที่ล้มลองซ้ำที่แผงความคืบหน้า
       submitted = true;
       unsavedProbe = null;
-      showToast(`${behalf ? "บันทึกใบลาแล้ว" : "ยื่นใบลาแล้ว"} · เลขที่ ${created.doc_no}`);
+      showToast(behalf ? "บันทึกใบลาแล้ว" : "ยื่นใบลาแล้ว");
       const openOrder = () => navigate(model.leaveUrl("order", { id: created.id }));
       if (!files.length) { openOrder(); return; }
       await attachFiles({
         host: card, version, requestId: created.id, files, isTest: Boolean(role.is_test),
-        heading: `${behalf ? "บันทึกใบลาแล้ว" : "ยื่นใบลาแล้ว"} · เลขที่ ${created.doc_no}`,
+        heading: behalf ? "บันทึกใบลาแล้ว" : "ยื่นใบลาแล้ว",
         intro: "ใบลาถูกบันทึกแล้ว ระบบกำลังแนบไฟล์ให้ ถ้าไฟล์ไหนแนบไม่สำเร็จลองใหม่ได้ในหน้านี้ หรือแนบเพิ่มภายหลังจากหน้ารายละเอียดใบลา",
         onContinue: openOrder,
       });
@@ -964,7 +944,7 @@
     // ประเภทลาที่เปลี่ยนไปได้ (เฉพาะ HR ที่มีปุ่มเปลี่ยนประเภท) · โหลดไม่ได้ = ไม่มีฟอร์ม ไม่ทำให้ทั้งหน้าล้ม
     const types = allowed.includes("reclassify") ? list((await attempt(rpc("app_hrlv_list_leave_types", { p_include_inactive: false })))?.value) : [];
     const html = pages.detailPage(detail, { back: backTarget(), types });
-    if (!paint(html, TITLE, version, detail.doc_no)) return;
+    if (!paint(html, TITLE, version)) return;
     const isTest = Boolean(detail.is_test || role.is_test);
     hydrateFiles(detail);
 
