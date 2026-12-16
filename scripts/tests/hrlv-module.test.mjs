@@ -68,7 +68,6 @@ function world({ role = "emp", sandbox = true, handlers = {}, answers = {} } = {
     app_hrlv_list_quota_rules: () => [],
     app_hrlv_list_staff: () => [{ employee_no: "HR1", full_name: "เอช อาร์", is_active: true }],
     app_hrlv_get_settings: () => ({ form_code: "HR-FM17", form_rev: "Rev.00" }),
-    app_hrlv_get_doc_counter: () => ({ year: 2026, last_seq: 0, next_seq: 1, next_doc_no: "TEST-LV-26/001", is_test: true }),
     app_hrlv_get_detail: () => DETAIL,
     app_hrlv_preview_minutes: () => ({ ok: true, total_minutes: D, duration_text: "1 วัน", pay_group: "plus", limited: true, remaining_minutes: 3 * D, remaining_after_minutes: 2 * D, over_quota: false, leave_type: { name_th: "ลากิจ" } }),
     app_hrlv_create: () => [{ id: ID, doc_no: "TEST-LV-26/001" }],
@@ -193,7 +192,7 @@ test("outside test mode the module does nothing: it sends the user back to the H
 test("the module announces itself under the card code HR_LEAVE with its version and the in-development flag, and registers its home work", () => {
   const w = world();
   assert.equal(w.context.MNP_OFFICE_CARDS.HR_LEAVE, w.context.MNP_HRLV);
-  assert.equal(w.context.MNP_HRLV.version, "1.01");
+  assert.equal(w.context.MNP_HRLV.version, "1.02");
   assert.equal(w.context.MNP_HRLV.inDevelopment, true);
   assert.equal(w.context.MNP_OFFICE_HOME.HR_LEAVE.label, "ใบลาออนไลน์");
 });
@@ -203,7 +202,8 @@ test("my leaves: the employee gets the balance, the list and the file button, an
   const w = world({ role: "emp" });
   await w.open();
   assert.deepEqual(w.names().filter((name) => !["app_hrlv_pending_count", "app_hrlv_list_evidence"].includes(name)), ["app_hrlv_my_role", "app_hrlv_my_balance", "app_hrlv_list_mine"]);
-  assert.match(w.painted(), /TEST-LV-26\/001/);
+  assert.doesNotMatch(w.painted(), /LV-26/);
+  assert.match(w.painted(), /ลากิจ/);
   assert.match(w.painted(), /id="hrlv-new"/);
   assert.match(w.painted(), /ทะเบียนรายปีของฉัน/);
   assert.doesNotMatch(w.painted(), /view-tabs/);
@@ -227,7 +227,7 @@ test("approvers get the approvals tab with their pending leaves; HR gets the all
   const hr = world({ role: "hr" });
   await hr.open("view=hr&status=pending_hr&year=2025&department=การตลาด");
   assert.deepEqual(hr.lastCall("app_hrlv_list_hr").args, { p_status: "pending_hr", p_year: 2025 });
-  assert.match(hr.painted(), /TEST-LV-26\/001/);
+  assert.doesNotMatch(hr.painted(), /LV-26/);
   assert.match(hr.painted(), /id="hrlv-behalf"/);
   await hr.open("view=hr&part=evidence");
   assert.deepEqual(hr.lastCall("app_hrlv_list_evidence").args, { p_only_open: true });
@@ -306,8 +306,8 @@ test("each settings part reads what it shows", async () => {
   await read("rules", ["app_hrlv_list_quota_rules", "app_hrlv_list_leave_types"]);
   await read("overrides", ["app_hrlv_list_profiles", "app_hrlv_list_leave_types"]);
   await read("staff", ["app_hrlv_list_staff"]);
-  await read("form", ["app_hrlv_get_settings", "app_hrlv_get_doc_counter"]);
-  assert.match(w.painted(), /LV-26\/001/);
+  await read("form", ["app_hrlv_get_settings"]);
+  assert.doesNotMatch(w.painted(), /LV-26/);
 });
 
 /* ---------- ยื่นใบลา ---------- */
@@ -332,7 +332,8 @@ test("submitting the form asks the database for the preview, then confirms and c
   assert.equal(w.calls.confirms.length, 1);
   assert.match(w.calls.confirms[0].message, /ลากิจ · 07\/12\/2569 – 08\/12\/2569/);
   assert.deepEqual(w.lastCall("app_hrlv_create").args, { p_leave_type_id: 1, p_unit: "full_day", p_start_date: "2026-12-07", p_end_date: "2026-12-08", p_half: null, p_start_time: null, p_end_time: null, p_reason: "ไปธุระ" });
-  assert.match(w.calls.toasts.at(-1).message, /เลขที่ TEST-LV-26\/001/);
+  assert.equal(w.calls.toasts.at(-1).message, "ยื่นใบลาแล้ว");
+  assert.doesNotMatch(w.calls.toasts.at(-1).message, /LV-26/);
   assert.equal(w.location.hash, `#/office?module=leave&view=order&id=${ID}`);
   assert.equal(w.context.MNP_HRLV.unsavedCount(), 0, "nothing is left unsaved after the leave is created");
 });
@@ -545,7 +546,7 @@ test("purge clears the test data, then removes the listed files from the test bu
 /* ---------- ตั้งค่า (HR) ---------- */
 test("the HR settings forms are wired to their RPC names (contract check against the source)", () => {
   const source = read("modules/module-hrlv.js");
-  for (const name of ["app_hrlv_set_profile", "app_hrlv_save_leave_type", "app_hrlv_save_quota_rule", "app_hrlv_delete_quota_rule", "app_hrlv_set_quota_override", "app_hrlv_set_staff", "app_hrlv_save_settings", "app_hrlv_set_next_doc_seq", "app_hrlv_reclassify", "app_hrlv_request_evidence", "app_hrlv_add_attachment", "app_sandbox_purge_hrlv", "app_hrlv_ledger", "app_hrlv_list_evidence"]) {
+  for (const name of ["app_hrlv_set_profile", "app_hrlv_save_leave_type", "app_hrlv_save_quota_rule", "app_hrlv_delete_quota_rule", "app_hrlv_set_quota_override", "app_hrlv_set_staff", "app_hrlv_save_settings", "app_hrlv_reclassify", "app_hrlv_request_evidence", "app_hrlv_add_attachment", "app_sandbox_purge_hrlv", "app_hrlv_ledger", "app_hrlv_list_evidence"]) {
     assert.ok(source.includes(`"${name}"`), name);
   }
   // ทุก RPC ที่หน้าเว็บเรียกต้องมีอยู่จริงในสัญญา/migration (กันพิมพ์ชื่อผิด)

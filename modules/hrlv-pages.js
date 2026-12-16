@@ -10,7 +10,7 @@
   const shared = root.MNP_ITWO_PAGES; // ตัวช่วยหน้าตากลางของใบสั่งงาน IT · ในเทสต์ Node ตั้ง globalThis.MNP_HRLV_MODEL / MNP_ITWO_PAGES ก่อนโหลดไฟล์นี้
   if (!model || !shared) return;
 
-  const { table, emptyBlock, noLink, subText, subjectCell, fileField, REQUIRED } = shared;
+  const { table, emptyBlock, subText, subjectCell, fileField, REQUIRED } = shared;
   const esc = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
   const iconOf = (name) => root.MNP_UI_ICONS?.icon(name) ?? "";
   const PALETTE = model.PALETTE;
@@ -80,7 +80,6 @@
     return table({
       label: "ใบลาของฉัน",
       columns: [
-        { key: "no", label: "เลขที่", role: "no" },
         { key: "subject", label: "ประเภท", role: "subject" },
         { key: "period", label: "วันที่ลา" },
         { key: "created", label: "ยื่นเมื่อ", sorted: "descending" },
@@ -90,7 +89,6 @@
         className: `status-${row.status}`,
         sort: { created: row.created_at ?? "", period: row.start_date ?? "" },
         cells: {
-          no: noLink(row.doc_no, orderHref(row.id)),
           subject: subjectCell(row.leave_type_name, orderHref(row.id), row.filed_by_name ? `HR ${row.filed_by_name} บันทึกให้` : ""),
           period: periodCell(row),
           created: esc(model.formatDateTime(row.created_at)),
@@ -105,7 +103,6 @@
     return table({
       label: "ใบลาที่รอคุณอนุมัติ",
       columns: [
-        { key: "no", label: "เลขที่", role: "no" },
         { key: "subject", label: "ผู้ลา", role: "subject" },
         { key: "period", label: "วันที่ลา" },
         { key: "created", label: "ยื่นเมื่อ", sorted: "descending" },
@@ -115,7 +112,6 @@
         className: `status-${row.status}`,
         sort: { created: row.created_at ?? "", period: row.start_date ?? "" },
         cells: {
-          no: noLink(row.doc_no, orderHref(row.id)),
           subject: subjectCell(row.employee_name, orderHref(row.id), [row.leave_type_name, row.department_name].filter(Boolean).join(" · ")),
           period: periodCell(row),
           created: esc(model.formatDateTime(row.created_at)),
@@ -131,7 +127,7 @@
       <div class="field"><label for="hrlv-f-status">สถานะ</label><select class="select" id="hrlv-f-status" name="status">${model.HR_STATUS_FILTERS.map((item) => `<option value="${esc(item.value)}"${item.value === status ? " selected" : ""}>${esc(item.label)}</option>`).join("")}</select></div>
       <div class="field"><label for="hrlv-f-year">ปี (ตามวันที่ลา)</label><select class="select" id="hrlv-f-year" name="year">${years.map((item) => `<option value="${esc(item.value)}"${String(item.value) === String(year) ? " selected" : ""}>${esc(item.label)}</option>`).join("")}</select></div>
       <div class="field"><label for="hrlv-f-dept">แผนก</label><select class="select" id="hrlv-f-dept" name="department"><option value="">ทุกแผนก</option>${departments.map((item) => `<option value="${esc(item.name)}"${item.name === department ? " selected" : ""}>${esc(item.name)}</option>`).join("")}</select></div>
-      <div class="field"><label for="hrlv-f-query">ค้นหา (เลขที่ / ชื่อ / รหัส)</label><input class="input" id="hrlv-f-query" name="query" value="${esc(query)}" autocomplete="off"></div>
+      <div class="field"><label for="hrlv-f-query">ค้นหา (ชื่อ / รหัสพนักงาน / ประเภทลา)</label><input class="input" id="hrlv-f-query" name="query" value="${esc(query)}" autocomplete="off"></div>
       <div class="form-actions"><button type="submit" class="btn is-primary">กรอง</button></div>
     </form>`;
   }
@@ -140,7 +136,6 @@
     return table({
       label: "ใบลาทั้งหมด",
       columns: [
-        { key: "no", label: "เลขที่", role: "no" },
         { key: "subject", label: "ผู้ลา", role: "subject" },
         { key: "period", label: "วันที่ลา" },
         { key: "created", label: "ยื่นเมื่อ", sorted: "descending" },
@@ -150,7 +145,6 @@
         className: `status-${row.status}`,
         sort: { created: row.created_at ?? "", period: row.start_date ?? "" },
         cells: {
-          no: noLink(row.doc_no, orderHref(row.id)),
           subject: subjectCell(row.employee_name, orderHref(row.id), [row.leave_type_name, row.department_name, row.filed_by_name ? `บันทึกแทนโดย ${row.filed_by_name}` : ""].filter(Boolean).join(" · ")),
           period: periodCell(row),
           created: esc(model.formatDateTime(row.created_at)),
@@ -166,7 +160,6 @@
     return `${toggle}${table({
       label: "ใบลาที่ขอหลักฐาน",
       columns: [
-        { key: "no", label: "เลขที่", role: "no" },
         { key: "subject", label: "ผู้ลา", role: "subject" },
         { key: "period", label: "วันที่ลา" },
         { key: "evidence", label: "หลักฐาน", role: "status" },
@@ -175,7 +168,6 @@
         className: `evidence-${row.evidence_status}`,
         sort: { evidence: row.evidence_due_date ?? "" },
         cells: {
-          no: noLink(row.doc_no, orderHref(row.id)),
           subject: subjectCell(row.employee_name, orderHref(row.id), [row.leave_type_name, row.department_name].filter(Boolean).join(" · ")),
           period: periodCell(row),
           evidence: `<span class="register-badges">${statusBadge(row.status)}${evidenceBadge(row.evidence_status, row.evidence_due_date)}</span>`,
@@ -286,15 +278,17 @@
 
   /* ---------- หน้ารายละเอียด ---------- */
   const fact = (label, value, wide = false) => `<div class="definition${wide ? " wide" : ""}"><dt>${esc(label)}</dt><dd${wide ? ' class="itwo-text"' : ""}>${value}</dd></div>`;
+  // หัวใบ: ไม่ใช้เลขที่เอกสาร ใช้ "ใบลา · ประเภทลา" ตามด้วยช่วงวันที่ลา (ชื่อผู้ลา/แผนก/วันที่ยื่นอยู่บรรทัดรอง)
+  const detailTitle = (detail) => [`ใบลา · ${detail.leave_type?.name_th ?? ""}`.replace(/ · $/, ""), model.leavePeriodText(detail)].filter(Boolean).join(" · ");
   function detailHead(detail, back = { href: model.leaveUrl("mine"), label: "‹ ใบลาออนไลน์" }) {
     const meta = [detail.employee?.full_name, detail.employee?.department?.name_th, `ยื่นเมื่อ ${model.formatDateTime(detail.created_at)}`].filter(Boolean).join(" · ");
     return `<a class="request-back-link" href="${esc(back.href)}">${esc(back.label)}</a>
       <header class="request-detail-head request-module-header hrlv-detail-head" data-module="${PALETTE}">
         <div class="request-detail-kicker">
           <span class="eyebrow"><span class="nowrap">${esc(detail.form?.form_code ?? "HR-FM17")}</span></span>
-          <div class="request-detail-kicker-end">${statusBadge(detail.status)}${payTag(detail.pay_group)}${evidenceBadge(detail.evidence?.status, detail.evidence?.due_date)}${testTag(detail.is_test || model.isTestDoc(detail.doc_no))}</div>
+          <div class="request-detail-kicker-end">${statusBadge(detail.status)}${payTag(detail.pay_group)}${evidenceBadge(detail.evidence?.status, detail.evidence?.due_date)}${testTag(detail.is_test)}</div>
         </div>
-        <h1>${esc(detail.doc_no)}</h1>
+        <h1>${esc(detailTitle(detail))}</h1>
         <p class="request-detail-meta">${esc(meta)}</p>
         ${detail.filed_by ? `<p class="request-detail-meta">HR ${esc(detail.filed_by.full_name)} บันทึกให้${detail.filed_reason ? ` · เหตุผล: ${esc(detail.filed_reason)}` : ""}</p>` : ""}
       </header>`;
@@ -681,14 +675,8 @@
           <div class="form-actions"><button type="submit" class="btn is-primary"${isTest ? " disabled" : ""}>เพิ่มเป็น HR</button></div></form></section></div>`;
   }
 
-  // รหัสฟอร์ม/Rev + เลขที่เอกสารถัดไป · counter = app_hrlv_get_doc_counter · settings = app_hrlv_get_settings
-  function formPart({ settings, counter }) {
-    const counterCard = counter ? `<section class="card itwo-counter" aria-labelledby="hrlv-counter-title"><h2 id="hrlv-counter-title">เลขที่เอกสารถัดไป</h2>
-      <p class="itwo-counter-no"><span class="request-no">${esc(counter.next_doc_no)}</span></p>
-      <form id="hrlv-counter-form" novalidate>
-        <div class="field" data-field="next_seq"><label for="hrlv-next-seq">ตั้งเลขถัดไปเป็น</label><input class="input" id="hrlv-next-seq" name="next_seq" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="${esc(String(counter.next_seq + 1))}"><small>ตั้งได้เฉพาะเดินหน้า ถอยหลังหรือซ้ำเลขที่ใช้แล้วไม่ได้ และมีบันทึกการตั้งเลขที่ลบไม่ได้ · เลขที่เอกสารออกจากฐานข้อมูลเสมอ</small></div>
-        <div class="form-actions"><button type="submit" class="btn is-primary">ตั้งเลขถัดไป</button></div>
-      </form></section>` : "";
+  // รหัสฟอร์ม/Rev บนใบพิมพ์ · settings = app_hrlv_get_settings (ไม่แสดงเลขที่เอกสาร: เจ้าของสั่งเอาออก 16/12/2026)
+  function formPart({ settings }) {
     return `<div class="stack">
       <section class="card" aria-labelledby="hrlv-form-title"><h2 id="hrlv-form-title">รหัสฟอร์มบนใบพิมพ์</h2>
         <form id="hrlv-settings-form" novalidate>
@@ -697,8 +685,7 @@
             <div class="field" data-field="form_rev"><label for="hrlv-form-rev">ฉบับแก้ไข (Rev.) ${REQUIRED}</label><input class="input" id="hrlv-form-rev" name="form_rev" maxlength="30" value="${esc(settings?.form_rev ?? "")}" autocomplete="off"></div>
           </div>
           <div class="form-actions"><button type="submit" class="btn is-primary">บันทึกรหัสฟอร์ม</button></div>
-        </form></section>
-      ${counterCard}</div>`;
+        </form></section></div>`;
   }
 
   const purgeRow = () => '<div class="itwo-purge"><button type="button" class="btn danger small" id="hrlv-purge">ล้างข้อมูลใบลาทดสอบ</button></div>';
