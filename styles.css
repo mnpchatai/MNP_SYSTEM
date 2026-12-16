@@ -6058,6 +6058,36 @@ a.od-step:hover { border-color: var(--m500); }
 .hrlv-state.is-skipped, .hrlv-state.is-waiting { color: var(--muted); }
 .hrlv-state.is-rejected { color: var(--danger); }
 .hrlv-approvals .otrack { margin: 0 0 14px; }
+/* ข้อมูลพนักงาน: แก้ในแถว · ตัวนับ/ตัวกรอง · วางจาก Excel · กฎสิทธิ์กรอกเป็นปี (modules/hrlv-pages.js) */
+.hrlv-hint-list { margin: 0 0 12px; padding-left: 22px; color: var(--muted); font-size: var(--text-meta); }
+.hrlv-hint-list li + li { margin-top: 2px; }
+.hrlv-profile-count { margin: 0 0 10px; }
+.hrlv-profile-tools { margin: 0 0 14px; display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+.hrlv-profile-tools .hrlv-filter { margin: 0; flex: 1 1 320px; }
+.hrlv-profiles .register-wrap { overflow: visible; } /* ปฏิทินเลือกวันที่ผุดใต้ช่องในแถว ต้องไม่ถูกกรอบตาราง (overflow) ตัด */
+.hrlv-prow.is-missing { background: var(--warning-soft); }
+.hrlv-prow .select, .hrlv-prow .input { width: 100%; min-width: 150px; }
+.hrlv-pcell .date-pick { min-width: 190px; }
+.hrlv-missing-tag { margin-top: 4px; }
+.hrlv-prow-reason { margin-top: 8px; }
+.hrlv-prow-reason label { display: block; margin-bottom: 2px; }
+.hrlv-prow-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.hrlv-prow-error { margin: 6px 0 0; max-width: 28ch; }
+.hrlv-paste-text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; overflow-x: auto; }
+.hrlv-paste-summary { margin: 12px 0 8px; font-weight: 600; }
+.hrlv-paste-table td { padding: 8px 10px; vertical-align: top; }
+.hrlv-paste-error td { background: var(--danger-soft, transparent); }
+.hrlv-paste-same { color: var(--muted); }
+.hrlv-paste-msg { color: var(--danger); }
+.hrlv-service-label { display: block; margin-bottom: 4px; font-weight: 600; }
+.hrlv-service-inputs { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.hrlv-service-inputs > div { display: flex; align-items: center; gap: 6px; }
+.hrlv-service-inputs .input { width: 84px; }
+.hrlv-rule-preview { margin: 4px 0 12px; padding: 8px 12px; background: var(--primary-soft); border-radius: var(--radius-md); font-weight: 600; }
+@media (max-width: 719px) {
+  .hrlv-prow td.hrlv-pcell { flex: 1 1 100%; color: var(--ink); font-size: var(--text-ui); }
+  .hrlv-prow-error { max-width: none; }
+}
 .hrlv-facts .definition.wide { grid-column: 1 / -1; }
 .hrlv-reclassify-card, .hrlv-evidence-card, .hrlv-attach-card { border-color: var(--primary); }
 .hrlv-reclassify-card .form-actions, .hrlv-evidence-card .form-actions, .hrlv-attach-card .form-actions { flex-wrap: wrap; justify-content: flex-start; }

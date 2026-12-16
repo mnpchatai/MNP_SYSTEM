@@ -275,46 +275,195 @@
       return { html: pages.formPart({ settings, counter }), bind: () => bindFormSettings({ counter, check, confirmSave, done, fail }) };
     }
     // ข้อมูลพนักงาน (ค่าเริ่มต้น)
-    const onlyMissing = params.get("missing") === "1";
-    const profiles = await loadProfiles(onlyMissing);
-    return { html: pages.profilesPart({ profiles, onlyMissing, query: params.get("query") ?? "" }), bind: () => bindProfiles({ check, confirmSave, done, fail, fillSelect }) };
+    const filter = model.readProfileFilter(params.get("filter"));
+    const query = params.get("query") ?? "";
+    const profiles = await loadProfiles(false); // โหลดทั้งหมดเสมอ: ตัวนับ "ตั้งค่าแล้ว X / N คน" ต้องนับทุกคน กรองฝั่งหน้าเว็บ
+    return { html: pages.profilesPart({ profiles, filter, query }), bind: () => bindProfiles({ profiles, filter, query, confirmSave }) };
   }
 
-  function bindProfiles({ check, confirmSave, done, fail, fillSelect }) {
+  // ข้อมูลพนักงาน: แก้ในแถวได้เลย (ไม่มีฟอร์มแยก) + วางจาก Excel ครั้งละหลายคน
+  // profiles = รายชื่อทั้งหมด (สำเนาที่อัปเดตในหน้านี้หลังบันทึกแต่ละแถว ไม่ต้องโหลดทั้งหน้าใหม่) · การกรอง/ค้นหาเป็น URL (ลิงก์คัดลอกได้)
+  function bindProfiles({ profiles, filter, query, confirmSave }) {
     const search = document.querySelector("#hrlv-profile-search");
     search?.addEventListener("submit", (event) => {
       event.preventDefault();
       const data = new FormData(search);
-      navigate(model.leaveUrl("settings", { part: "profiles", query: String(data.get("query") ?? "").trim(), missing: data.get("missing") ? "1" : "" }));
+      navigate(model.leaveUrl("settings", { part: "profiles", filter: String(data.get("filter") ?? ""), query: String(data.get("query") ?? "").trim() }));
     });
-    const form = document.querySelector("#hrlv-profile-form");
-    if (!form) return;
-    window.MNP_DATE_PICKER?.enhance(form.querySelector('[name="start_date"]'));
-    let editing = false; // กำลังแก้ข้อมูลเดิม (ต้องมีเหตุผล) · ตั้งใหม่ = false
-    document.querySelectorAll("[data-profile-edit]").forEach((button) => button.addEventListener("click", () => {
-      editing = button.dataset.profileHas === "1";
-      fillSelect(form.querySelector('[name="employee_id"]'), button.dataset.profileEdit);
-      form.querySelectorAll('[name="employment_type"]').forEach((radio) => { radio.checked = radio.value === button.dataset.profileType; });
-      const start = form.querySelector('[name="start_date"]');
-      start.value = button.dataset.profileStart ?? "";
-      start.dispatchEvent(new Event("datepicker:refresh"));
-      form.querySelector('[name="reason"]').value = "";
-      document.querySelector("#hrlv-profile-card")?.scrollIntoView?.({ block: "center" });
-    }));
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const values = { employee_id: form.querySelector('[name="employee_id"]').value, employment_type: form.querySelector('[name="employment_type"]:checked')?.value ?? "", start_date: form.querySelector('[name="start_date"]').value, reason: form.querySelector('[name="reason"]').value };
-      if (!check(form, model.profileRules({ isEdit: () => editing }), values)) return;
-      if (!(await confirmSave("บันทึกข้อมูลพนักงานสำหรับใบลา?", `${model.employmentLabel(values.employment_type)} · เข้างาน ${model.formatDate(values.start_date)} · ระบบบันทึกก่อน→หลังในประวัติที่ลบไม่ได้`, "บันทึก"))) return;
-      setFormBusy(form, true);
+    const people = profiles.map((row) => ({ ...row }));
+    const byId = new Map(people.map((row) => [row.employee_id, row]));
+    const host = document.querySelector("#hrlv-profile-rows"); // ไม่มีเมื่อกรองแล้วไม่พบใคร
+    const summaryHost = document.querySelector("#hrlv-profile-summary");
+    const pasteCard = document.querySelector("#hrlv-paste-card");
+    const pasteText = document.querySelector("#hrlv-paste-text");
+    const pasteResult = document.querySelector("#hrlv-paste-result");
+    const today = model.todayBangkok();
+    let pasteBusy = false;
+
+    const rowOf = (id) => host?.querySelector(`[data-profile-row="${id}"]`) ?? null;
+    const enhanceDates = (scope) => scope?.querySelectorAll?.('[data-pf="start"]').forEach((input) => window.MNP_DATE_PICKER?.enhance(input));
+    const refreshSummary = () => { if (summaryHost) summaryHost.innerHTML = pages.profileSummary(model.profileCounts(people), { filter, query }); };
+    // วาดแถวใหม่ตามข้อมูลล่าสุด (แถวอื่นไม่ถูกแตะ ช่องที่กรอกค้างในแถวอื่นจึงไม่หาย)
+    const repaintRow = (id, options = {}) => {
+      const row = rowOf(id);
+      const data = byId.get(id);
+      if (!row || !data) return null;
+      row.outerHTML = pages.profileRow(data, { today, ...options });
+      const fresh = rowOf(id);
+      enhanceDates(fresh);
+      return fresh;
+    };
+    const showRowError = (row, message) => {
+      const slot = row?.querySelector('[data-pf="error"]');
+      if (!slot) return;
+      slot.textContent = message;
+      slot.hidden = !message;
+    };
+    const lockRow = (row, locked) => row?.querySelectorAll("input, select, button").forEach((control) => { control.disabled = locked; });
+    const readRow = (row) => ({
+      employee_id: row.dataset.profileRow,
+      employment_type: row.querySelector('[data-pf="type"]')?.value ?? "",
+      start_date: row.querySelector('[data-pf="start"]')?.value ?? "",
+      reason: row.querySelector('[data-pf="reason"]')?.value ?? "",
+    });
+    // เลื่อนไปที่ช่องประเภทของแถวถัดไปที่ยังไม่ตั้งค่า (ตั้งค่าต่อเนื่องได้โดยไม่ต้องหาแถวเอง)
+    const focusNextMissing = (row) => {
+      let next = row?.nextElementSibling ?? null;
+      while (next && !next.classList.contains("is-missing")) next = next.nextElementSibling;
+      const target = next?.querySelector('[data-pf="type"]');
+      target?.focus();
+      target?.scrollIntoView?.({ block: "center" });
+    };
+
+    async function saveRow(id, button) {
+      const row = rowOf(id);
+      const data = byId.get(id);
+      if (!row || !data || button.disabled) return;
+      const values = readRow(row);
+      const isEdit = Boolean(data.has_profile);
+      // แก้ข้อมูลเดิมแต่ค่าเท่าเดิม = ไม่มีอะไรต้องบันทึก (ฐานข้อมูลก็ไม่ทำอะไร) กลับเป็นแถวอ่านอย่างเดียว
+      if (isEdit && values.employment_type === data.employment_type && values.start_date === data.start_date) {
+        repaintRow(id);
+        showToast("ไม่มีการเปลี่ยนแปลง");
+        return;
+      }
+      const errors = model.validateProfileRow(values, { isEdit });
+      if (errors.length) {
+        showRowError(row, errors.map((item) => item.message).join(" · "));
+        const first = { employment_type: "type", start_date: "start", reason: "reason" }[errors[0].name];
+        row.querySelector(`[data-pf="${first}"]`)?.focus();
+        return;
+      }
+      showRowError(row, "");
+      setButtonBusy(button, true);
+      lockRow(row, true);
       try {
         await rpc("app_hrlv_set_profile", model.profileParams(values));
-        await done("บันทึกข้อมูลพนักงานแล้ว");
       } catch (error) {
-        fail(error);
-        setFormBusy(form, false);
+        showRowError(row, failure(error, { write: true }).message);
+        lockRow(row, false);
+        setButtonBusy(button, false);
+        return;
       }
+      data.has_profile = true;
+      data.employment_type = values.employment_type;
+      data.start_date = values.start_date;
+      const fresh = repaintRow(id);
+      refreshSummary();
+      showToast(`บันทึกแล้ว: ${data.full_name} · ${model.employmentLabel(values.employment_type)} · เริ่มงาน ${model.formatDate(values.start_date)}`);
+      if (!isEdit) focusNextMissing(fresh);
+    }
+
+    host?.addEventListener("click", (event) => {
+      const edit = event.target.closest("[data-profile-edit]");
+      if (edit) {
+        const fresh = repaintRow(edit.dataset.profileEdit, { editing: true });
+        fresh?.querySelector('[data-pf="type"]')?.focus();
+        return;
+      }
+      const cancel = event.target.closest("[data-profile-cancel]");
+      if (cancel) { repaintRow(cancel.dataset.profileCancel); return; }
+      const save = event.target.closest("[data-profile-save]");
+      if (save) saveRow(save.dataset.profileSave, save);
     });
+    host?.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || !event.target.matches?.('[data-pf="reason"]')) return;
+      event.preventDefault();
+      event.target.closest("[data-profile-row]")?.querySelector("[data-profile-save]")?.click();
+    });
+    // วันที่เริ่มงานเปลี่ยน → อายุงานในแถวเปลี่ยนตามทันที
+    host?.addEventListener("change", (event) => {
+      if (!event.target.matches?.('[data-pf="start"]')) return;
+      const age = event.target.closest("[data-profile-row]")?.querySelector('[data-pf="age"]');
+      if (age) age.textContent = model.serviceAgeText(event.target.value, today) || "—";
+    });
+    enhanceDates(host);
+
+    /* ----- วางจาก Excel ----- */
+    const setPasteOpen = (open) => {
+      if (!pasteCard) return;
+      pasteCard.hidden = !open;
+      document.querySelector("#hrlv-paste-open")?.setAttribute("aria-expanded", String(open));
+      if (open) { pasteCard.scrollIntoView?.({ block: "nearest" }); pasteText?.focus(); }
+    };
+    document.querySelector("#hrlv-paste-open")?.addEventListener("click", () => setPasteOpen(Boolean(pasteCard?.hidden)));
+    document.querySelector("#hrlv-paste-close")?.addEventListener("click", () => { if (!pasteBusy) setPasteOpen(false); });
+    let review = null;
+    document.querySelector("#hrlv-paste-check")?.addEventListener("click", () => {
+      if (pasteBusy) return;
+      const result = model.parseProfilePaste(pasteText.value, people);
+      if (result.error) { review = null; showMessage(pasteResult, escapeHtml(result.error)); return; }
+      review = result;
+      pasteResult.innerHTML = pages.pasteReview(review);
+      pasteResult.scrollIntoView?.({ block: "nearest" });
+    });
+    pasteResult?.addEventListener("click", async (event) => {
+      if (!event.target.closest("#hrlv-paste-save") || !review || pasteBusy) return;
+      const saveButton = event.target.closest("#hrlv-paste-save");
+      let reason = "";
+      if (review.needsReason) {
+        const input = pasteResult.querySelector("#hrlv-paste-reason");
+        reason = String(input?.value ?? "").trim();
+        const problem = model.validateProfileReason(reason, { required: true });
+        if (problem) { window.MNP_FORM_STEPS?.showFieldErrors(pasteResult, [{ name: "reason", message: problem }]); input?.focus(); return; }
+        window.MNP_FORM_STEPS?.clearFieldErrors(pasteResult);
+      }
+      const total = review.savable.length;
+      if (!(await confirmSave(`บันทึกข้อมูลพนักงาน ${total} คน?`, `ตั้งค่าใหม่ ${review.counts.new} คน · เปลี่ยนจากค่าเดิม ${review.counts.change} คน · ระบบบันทึกทีละคนตามลำดับ และบันทึกก่อน→หลังในประวัติที่ลบไม่ได้`, "บันทึก"))) return;
+      pasteBusy = true;
+      setButtonBusy(saveButton, true);
+      const progress = pasteResult.querySelector("#hrlv-paste-progress");
+      const results = await model.runProfileBatch(review.savable, (params) => rpc("app_hrlv_set_profile", params), {
+        reason,
+        describe: (error) => failure(error, { write: true }).message,
+        onProgress: ({ done, total: count }) => { if (progress) progress.textContent = done < count ? `กำลังบันทึก ${done + 1}/${count} …` : ""; },
+      });
+      for (const item of results.filter((entry) => entry.ok)) {
+        const data = byId.get(item.row.employeeId);
+        if (!data) continue;
+        data.has_profile = true;
+        data.employment_type = item.row.employmentType;
+        data.start_date = item.row.startDate;
+        repaintRow(data.employee_id);
+      }
+      refreshSummary();
+      const summary = model.batchSummary(results);
+      showToast(summary.message, summary.complete ? "success" : "error");
+      pasteResult.innerHTML = pages.pasteResult(results);
+      if (summary.complete && pasteText) pasteText.value = "";
+      review = null;
+      pasteBusy = false;
+    });
+
+    // ช่องที่กรอกค้างยังไม่บันทึก (app.js ถามก่อนออกจากหน้า): แถวที่ค่าไม่ตรงค่าเดิม/พิมพ์เหตุผลไว้ + ข้อความที่วางค้าง
+    const dirtyRows = () => [...(host?.querySelectorAll("[data-profile-row]") ?? [])].filter((row) => {
+      const type = row.querySelector('[data-pf="type"]');
+      if (!type) return false; // แถวอ่านอย่างเดียว
+      const start = row.querySelector('[data-pf="start"]')?.value ?? "";
+      const reason = row.querySelector('[data-pf="reason"]')?.value ?? "";
+      return type.value !== (row.dataset.origType ?? "") || start !== (row.dataset.origStart ?? "") || reason.trim() !== "";
+    }).length;
+    unsavedProbe = () => (pasteCard && !pasteCard.isConnected ? 0 : dirtyRows() + (pasteBusy || String(pasteText?.value ?? "").trim() !== "" ? 1 : 0));
   }
 
   function bindTypes({ check, confirmSave, done, fail }) {
@@ -368,16 +517,32 @@
       warning.hidden = !text;
       warning.textContent = text;
     };
+    // ประโยคสรุปตามที่กรอกอยู่ เช่น "พนักงานรายเดือน ทำงานครบ 3 ปี → พักผ่อนประจำปี 8 วัน/ปี" (แสดงเมื่อกรอกครบ)
+    const preview = document.querySelector("#hrlv-rule-preview");
+    const syncPreview = () => {
+      if (!preview) return;
+      const typeSelect = field("leave_type_id");
+      const days = String(field("days_per_year").value).trim();
+      const months = model.serviceMonthsFromParts(field("service_years").value, field("service_months").value);
+      const ready = typeSelect.value && /^\d{1,3}(\.\d{1,2})?$/.test(days) && Number.isFinite(months);
+      preview.hidden = !ready;
+      preview.textContent = ready ? model.quotaRuleSummary({ leave_type_name: typeSelect.selectedOptions?.[0]?.textContent ?? "", employment_type: field("employment_type").value, min_service_months: months, days_per_year: days }) : "";
+    };
+    form.addEventListener("input", syncPreview);
+    form.addEventListener("change", syncPreview);
     field("leave_type_id").addEventListener("change", syncWarning);
-    const reset = () => { field("id").value = ""; form.reset(); field("min_service_months").value = "0"; syncWarning(); };
+    const reset = () => { field("id").value = ""; form.reset(); syncWarning(); syncPreview(); };
     document.querySelector("#hrlv-rule-reset")?.addEventListener("click", reset);
     document.querySelectorAll("[data-rule-edit]").forEach((button) => button.addEventListener("click", () => {
       field("id").value = button.dataset.ruleEdit;
       fillSelect(field("leave_type_id"), button.dataset.ruleType);
       fillSelect(field("employment_type"), button.dataset.ruleEmp ?? "");
-      field("min_service_months").value = button.dataset.ruleMonths;
+      const span = model.splitServiceMonths(button.dataset.ruleMonths);
+      field("service_years").value = String(span.years);
+      field("service_months").value = String(span.months);
       field("days_per_year").value = button.dataset.ruleDays;
       syncWarning();
+      syncPreview();
       document.querySelector("#hrlv-rule-card")?.scrollIntoView?.({ block: "center" });
     }));
     document.querySelectorAll("[data-rule-delete]").forEach((button) => button.addEventListener("click", async () => {
@@ -393,13 +558,16 @@
     }));
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const values = { id: field("id").value, leave_type_id: field("leave_type_id").value, employment_type: field("employment_type").value, min_service_months: field("min_service_months").value, days_per_year: field("days_per_year").value };
+      const values = { id: field("id").value, leave_type_id: field("leave_type_id").value, employment_type: field("employment_type").value, service_years: field("service_years").value, service_months: field("service_months").value, days_per_year: field("days_per_year").value };
       if (!check(form, model.quotaRuleRules(), values)) return;
       const extra = model.quotaRuleWarning(rules, values.leave_type_id, values.id || null);
-      if (!(await confirmSave(values.id ? "บันทึกการแก้กฎสิทธิ์?" : "เพิ่มกฎสิทธิ์นี้?", `${model.serviceText(Number(values.min_service_months))} · ${values.days_per_year} วัน/ปี${extra ? ` · ${extra}` : ""}`, "บันทึกกฎ"))) return;
+      const params = model.quotaRuleParams(values);
+      const typeName = field("leave_type_id").selectedOptions?.[0]?.textContent ?? "";
+      const summary = model.quotaRuleSummary({ leave_type_name: typeName, employment_type: params.p_employment_type, min_service_months: params.p_min_service_months, days_per_year: params.p_days_per_year });
+      if (!(await confirmSave(values.id ? "บันทึกการแก้กฎสิทธิ์?" : "เพิ่มกฎสิทธิ์นี้?", `${summary}${extra ? ` · ${extra}` : ""}`, "บันทึกกฎ"))) return;
       setFormBusy(form, true);
       try {
-        await rpc("app_hrlv_save_quota_rule", model.quotaRuleParams(values));
+        await rpc("app_hrlv_save_quota_rule", params);
         await done("บันทึกกฎสิทธิ์แล้ว");
       } catch (error) {
         fail(error);

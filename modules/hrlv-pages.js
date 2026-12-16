@@ -68,7 +68,7 @@
         <td data-label="ใช้ไป (อนุมัติแล้ว)">${esc(row.used)}</td>
         <td data-label="รออนุมัติ">${esc(row.pending) || "—"}</td>
         <td data-label="คงเหลือ">${row.limited ? `<strong>${esc(row.remaining)}</strong>` : "—"}</td></tr>`).join("");
-    const meta = [balance.year ? `ปี ${model.yearLabel(balance.year)}` : "", model.employmentLabel(balance.employment_type), balance.service_start_date ? `เข้างาน ${model.formatDate(balance.service_start_date)}` : ""].filter(Boolean).join(" · ");
+    const meta = [balance.year ? `ปี ${model.yearLabel(balance.year)}` : "", model.employmentLabel(balance.employment_type), balance.service_start_date ? `เริ่มงาน ${model.formatDate(balance.service_start_date)}` : ""].filter(Boolean).join(" · ");
     return `<section class="card hrlv-balance" aria-labelledby="hrlv-balance-title"><h2 id="hrlv-balance-title">${esc(title)}</h2>${meta ? `<p class="muted small">${esc(meta)}</p>` : ""}
       <div class="table-wrap"><table class="hrlv-balance-table"><thead><tr><th scope="col">ประเภทลา</th><th scope="col">สิทธิ์ทั้งปี</th><th scope="col">ใช้ไป (อนุมัติแล้ว)</th><th scope="col">รออนุมัติ</th><th scope="col">คงเหลือ</th></tr></thead><tbody>${cells}</tbody></table></div></section>`;
   }
@@ -200,7 +200,7 @@
     };
     return `<section class="card" aria-labelledby="hrlv-ledger-title"><h2 id="hrlv-ledger-title">ทะเบียนรายปีต่อพนักงาน</h2>${picker}</section>
       <section class="card"><h2>${esc(head.employeeName)} · ปี ${esc(head.year)}</h2>
-        <p class="muted small">${esc([head.employeeNo, head.department, head.employmentLabel, head.startDate ? `เข้างาน ${head.startDate}` : ""].filter(Boolean).join(" · "))} · ${esc(head.formCode)}</p>
+        <p class="muted small">${esc([head.employeeNo, head.department, head.employmentLabel, head.startDate ? `เริ่มงาน ${head.startDate}` : ""].filter(Boolean).join(" · "))} · ${esc(head.formCode)}</p>
         <p class="muted small">ทะเบียนนี้นับเฉพาะใบที่อนุมัติครบแล้ว ใบที่รออนุมัติ ไม่อนุมัติ หรือยกเลิกไม่ขึ้นในใบพิมพ์</p>
         <div class="action-panel-buttons">${printLink("plus")}${printLink("minus")}</div></section>
       ${balanceCard(balance, { title: "สิทธิ์วันลาและยอดที่ใช้ไป" })}`;
@@ -233,7 +233,7 @@
 
   function leaveForm({ types, balance = null, behalf = false, employees = [], requester = null, today = model.todayBangkok() } = {}) {
     const who = requester ? `${esc(requester.name)}${requester.department ? ` · ${esc(requester.department)}` : ""}` : "";
-    const behalfFields = behalf ? `<div class="field" data-field="employee_id"><label for="hrlv-employee">พนักงานที่ลา ${REQUIRED}</label><select class="select" id="hrlv-employee" name="employee_id"><option value="">ค้นหาด้วยรหัสหรือชื่อ</option>${employees.map((item) => `<option value="${esc(item.value)}">${esc(item.label)}</option>`).join("")}</select><small>เฉพาะพนักงานที่ HR ตั้งข้อมูลรายวัน/รายเดือนและวันเข้างานแล้ว</small></div>
+    const behalfFields = behalf ? `<div class="field" data-field="employee_id"><label for="hrlv-employee">พนักงานที่ลา ${REQUIRED}</label><select class="select" id="hrlv-employee" name="employee_id"><option value="">ค้นหาด้วยรหัสหรือชื่อ</option>${employees.map((item) => `<option value="${esc(item.value)}">${esc(item.label)}</option>`).join("")}</select><small>เฉพาะพนักงานที่ HR ตั้งค่ารายเดือน/รายวันและวันที่เริ่มงานแล้ว</small></div>
         <div class="field" data-field="filed_reason"><label for="hrlv-filed-reason">เหตุผลที่บันทึกแทน ${REQUIRED}</label><textarea class="textarea" id="hrlv-filed-reason" name="filed_reason" rows="2" maxlength="${model.MAX_REASON}"></textarea><small>เช่น พนักงานไม่แจ้งล่วงหน้า หรือยังไม่มีบัญชีใช้งาน · ระบบบันทึกชื่อคุณเป็นผู้บันทึก และใบวิ่งสายอนุมัติตามปกติ</small></div>` : "";
     return `<section class="card form-card" id="hrlv-form-card"><div id="hrlv-message" role="status"></div>
       <form id="hrlv-form" novalidate>
@@ -419,50 +419,109 @@
   const selectOptions = (options, placeholder) => `<option value="">${esc(placeholder)}</option>${options.map((item) => `<option value="${esc(item.value)}">${esc(item.label)}</option>`).join("")}`;
   const payOptions = () => ["plus", "minus"].map((key) => ({ value: key, label: model.PAY_GROUPS[key].label }));
 
-  // ข้อมูลพนักงาน: ตาราง + ฟอร์มตั้ง/แก้ (กล่องค้นหาพนักงาน) · profiles = app_hrlv_list_profiles
-  function profilesPart({ profiles, onlyMissing = false, query = "" }) {
-    const filtered = model.filterRows(profiles.map((row) => ({ ...row, doc_no: "", employee_name: row.full_name, department_name: row.department_name })), { query }).filter((row) => row.is_active !== false);
-    const missing = profiles.filter((row) => row.is_active !== false && !row.has_profile).length;
-    const rows = table({
-      label: "ข้อมูลพนักงานสำหรับใบลา",
-      columns: [
-        { key: "who", label: "พนักงาน", role: "subject" },
-        { key: "type", label: "ประเภท" },
-        { key: "start", label: "วันเข้างาน" },
-        { key: "act", label: "จัดการ" },
-      ],
-      rows: filtered.map((row) => ({
-        className: row.has_profile ? "" : "is-missing",
-        cells: {
-          who: `<strong class="register-title">${esc(row.full_name)}</strong>${subText([row.employee_no, row.department_name].filter(Boolean).join(" · "))}`,
-          type: row.has_profile ? esc(model.employmentLabel(row.employment_type)) : '<span class="badge more_info">ยังไม่มีข้อมูล</span>',
-          start: row.has_profile ? esc(model.formatDate(row.start_date)) : "",
-          act: `<button type="button" class="btn secondary small" data-profile-edit="${esc(row.employee_id)}" data-profile-type="${esc(row.employment_type ?? "")}" data-profile-start="${esc(row.start_date ?? "")}" data-profile-has="${row.has_profile ? "1" : "0"}">${row.has_profile ? "แก้ไข" : "ตั้งค่า"}</button>`,
-        },
-      })),
-    });
-    const employees = profiles.filter((row) => row.is_active !== false).map((row) => ({ value: row.employee_id, label: `${row.employee_no ?? ""} ${row.full_name ?? ""}${row.department_name ? ` · ${row.department_name}` : ""}`.trim() }));
-    return `<div class="stack">
-      <section class="card" aria-labelledby="hrlv-profiles-title"><h2 id="hrlv-profiles-title">ข้อมูลพนักงาน ${missing ? `<span class="badge more_info">ยังไม่มีข้อมูล ${missing} คน</span>` : ""}</h2>
-        <p class="muted small">พนักงานที่ยังไม่มีข้อมูล (รายวัน/รายเดือน + วันเข้างาน) ยื่นใบลาไม่ได้ · ข้อมูลนี้ใช้เลือกสายอนุมัติขั้นสุดท้ายและคำนวณอายุงานตามกฎสิทธิ์</p>
-        <form class="hrlv-filter" id="hrlv-profile-search" novalidate>
-          <div class="field"><label for="hrlv-p-query">ค้นหา (รหัส / ชื่อ)</label><input class="input" id="hrlv-p-query" name="query" value="${esc(query)}" autocomplete="off"></div>
-          <div class="field"><label class="itwo-choice"><input type="checkbox" name="missing"${onlyMissing ? " checked" : ""}> <span>เฉพาะที่ยังไม่มีข้อมูล</span></label></div>
-          <div class="form-actions"><button type="submit" class="btn is-primary">ค้นหา</button></div>
-        </form>
-        ${filtered.length ? rows : emptyBlock("ไม่พบพนักงานตามเงื่อนไขนี้")}
+  /* ---------- ข้อมูลพนักงาน: ตารางที่แก้ได้ในแถว + วางจาก Excel ---------- */
+  // คำอธิบายบนส่วนข้อมูลพนักงาน (ภาษาคน ไม่ใช้ศัพท์เทคนิค)
+  const PROFILE_HINTS = Object.freeze([
+    "วันที่เริ่มงาน ใช้คำนวณอายุงาน เพื่อให้สิทธิ์ลาตามกฎสิทธิ์วันลา (เช่น พักผ่อนประจำปีตามอายุงาน)",
+    "ประเภทพนักงาน กำหนดผู้อนุมัติขั้นสุดท้าย: รายเดือน → ผู้จัดการทั่วไป · รายวัน → ผู้จัดการโรงงาน",
+    "พนักงานที่ยังไม่ได้ตั้งค่า จะยื่นใบลาไม่ได้",
+    "ช่อง \"เหตุผลที่แก้ไข\" กรอกเฉพาะตอนแก้ข้อมูลเดิม — ตั้งค่าครั้งแรกไม่ต้องกรอก",
+  ]);
+
+  // ตัวนับ "ตั้งค่าแล้ว X / N คน" + ตัวกรอง (ลิงก์ ?filter=) · วาดซ้ำได้โดยไม่แตะตาราง (module-hrlv.js อัปเดตหลังบันทึกแต่ละแถว)
+  function profileSummary(counts, { filter = "all", query = "" } = {}) {
+    const shown = { all: counts.total, missing: counts.missing, monthly: counts.monthly, daily: counts.daily };
+    const status = counts.missing ? `เหลือ ${counts.missing} คนที่ยังไม่ได้ตั้งค่า (ยื่นใบลาไม่ได้)` : "ตั้งค่าครบทุกคนแล้ว";
+    const chips = model.PROFILE_FILTERS.map((item) => `<a class="hrlv-subnav-link${item.value === filter ? " active" : ""}"${item.value === filter ? ' aria-current="page"' : ""} href="${esc(model.leaveUrl("settings", { part: "profiles", filter: item.value === "all" ? "" : item.value, query }))}">${esc(item.label)} (${shown[item.value]})</a>`).join("");
+    return `<p class="hrlv-profile-count" role="status"><strong>ตั้งค่าแล้ว ${counts.configured} / ${counts.total} คน</strong> · ${esc(status)}</p>
+      <nav class="hrlv-subnav" aria-label="กรองรายชื่อพนักงาน">${chips}</nav>`;
+  }
+
+  // แถวของตาราง 1 คน · open = แสดงช่องกรอก (ยังไม่ตั้งค่า หรือกด "แก้ไข") · ไม่ open = แสดงค่าแบบอ่าน + ปุ่มแก้ไข
+  // ค่าเดิมเก็บใน data-orig-* ไว้เทียบว่ามีช่องที่กรอกค้างหรือไม่ (module-hrlv.js)
+  function profileRow(row, { editing = false, today = model.todayBangkok(), error = "" } = {}) {
+    const has = Boolean(row.has_profile);
+    const open = !has || editing;
+    const id = esc(row.employee_id);
+    const name = esc(row.full_name ?? "");
+    const fieldId = `hrlv-pf-${id}`;
+    const typeOptions = model.EMPLOYMENT_TYPES.map((item) => `<option value="${esc(item.value)}"${item.value === row.employment_type ? " selected" : ""}>${esc(item.label)}</option>`).join("");
+    const reasonField = has ? `<div class="hrlv-prow-reason"><label class="small" for="${fieldId}-reason">เหตุผลที่แก้ไข ${REQUIRED}</label><input class="input" id="${fieldId}-reason" data-pf="reason" maxlength="${model.MAX_REASON}" autocomplete="off"></div>` : "";
+    const ageText = model.serviceAgeText(row.start_date, today);
+    const actions = open
+      ? `<button type="button" class="btn small is-primary" data-profile-save="${id}">บันทึก</button>${has ? `<button type="button" class="btn secondary small" data-profile-cancel="${id}">ยกเลิก</button>` : ""}`
+      : `<button type="button" class="btn secondary small" data-profile-edit="${id}">แก้ไข</button>`;
+    return `<tr class="hrlv-prow${has ? "" : " is-missing"}${open ? " is-open" : ""}" data-profile-row="${id}" data-orig-type="${esc(row.employment_type ?? "")}" data-orig-start="${esc(row.start_date ?? "")}">
+      <td class="register-subject" data-label="พนักงาน"><strong class="register-title">${name}</strong>${subText([row.employee_no, row.department_name].filter(Boolean).join(" · "))}${has ? "" : '<span class="badge more_info hrlv-missing-tag">ยังไม่ได้ตั้งค่า (ยื่นใบลาไม่ได้)</span>'}</td>
+      <td class="register-meta" data-label="อายุงาน"><span data-pf="age">${esc(ageText) || "—"}</span></td>
+      <td class="register-meta hrlv-pcell" data-label="ประเภท">${open ? `<select class="select" data-pf="type" aria-label="ประเภทพนักงานของ ${name}"><option value="">เลือกรายเดือน/รายวัน</option>${typeOptions}</select>` : esc(model.employmentLabel(row.employment_type))}</td>
+      <td class="register-meta hrlv-pcell" data-label="วันที่เริ่มงาน">${open ? `<label class="sr-only" for="${fieldId}-start">วันที่เริ่มงานของ ${name}</label><input class="input" id="${fieldId}-start" data-pf="start" type="date" value="${esc(row.start_date ?? "")}">${reasonField}` : esc(model.formatDate(row.start_date))}</td>
+      <td class="register-meta hrlv-pcell" data-label="จัดการ"><div class="hrlv-prow-actions">${actions}</div><p class="field-error hrlv-prow-error" data-pf="error" role="alert"${error ? "" : " hidden"}>${esc(error)}</p></td></tr>`;
+  }
+
+  // กล่องวางจาก Excel (ซ่อนไว้ก่อน ปุ่ม "วางข้อมูลจาก Excel" เปิด) · ผลตรวจอยู่ใน #hrlv-paste-result
+  function pastePanel() {
+    return `<section class="card hrlv-paste" id="hrlv-paste-card" aria-labelledby="hrlv-paste-title" hidden><h2 id="hrlv-paste-title">วางข้อมูลจาก Excel</h2>
+      <p class="muted small">คัดลอกจาก Excel 3 คอลัมน์ตามลำดับนี้ แล้ววางในช่องด้านล่าง (แถวหัวตารางข้ามให้อัตโนมัติ · วางได้ครั้งละไม่เกิน ${model.MAX_PASTE_ROWS} แถว)</p>
+      <ol class="hrlv-hint-list"><li>รหัสพนักงาน</li><li>ประเภท: รายเดือน หรือ รายวัน (ใช้ ด หรือ ว ก็ได้)</li><li>วันที่เริ่มงาน: วว/ดด/ปปปป (ปี พ.ศ. หรือ ค.ศ. ก็ได้)</li></ol>
+      <div class="field"><label for="hrlv-paste-text">ข้อมูลที่วาง</label><textarea class="textarea hrlv-paste-text" id="hrlv-paste-text" rows="7" spellcheck="false" placeholder="ตัวอย่าง&#10;MK1&#9;รายเดือน&#9;01/03/2563"></textarea></div>
+      <div class="form-actions"><button type="button" class="btn secondary" id="hrlv-paste-close">ปิด</button><button type="button" class="btn is-primary" id="hrlv-paste-check">ตรวจข้อมูล</button></div>
+      <div id="hrlv-paste-result" aria-live="polite"></div></section>`;
+  }
+  // หน้าตรวจก่อนบันทึก · review = model.parseProfilePaste
+  function pasteReview(review) {
+    const statusCell = (row) => {
+      const meta = model.PASTE_STATUS[row.status];
+      const before = row.previous ? `<span class="register-sub">เดิม: ${esc(model.employmentLabel(row.previous.employmentType))} · ${esc(model.formatDate(row.previous.startDate))}</span>` : "";
+      return `<span class="badge ${esc(meta.badge)}">${esc(meta.label)}</span>${before}${row.message ? `<span class="register-sub hrlv-paste-msg">${esc(row.message)}</span>` : ""}`;
+    };
+    const body = review.rows.map((row) => `<tr class="hrlv-paste-${esc(row.status)}">
+        <td data-label="บรรทัด">${row.line}</td>
+        <td data-label="รหัส">${esc(row.employeeNo) || "—"}</td>
+        <td data-label="ชื่อ">${esc(row.name) || "—"}${row.department ? `<span class="register-sub">${esc(row.department)}</span>` : ""}</td>
+        <td data-label="ประเภท">${esc(model.employmentLabel(row.employmentType)) || "—"}</td>
+        <td data-label="วันที่เริ่มงาน">${row.startDate ? esc(model.formatDate(row.startDate)) : "—"}</td>
+        <td data-label="สถานะ">${statusCell(row)}</td></tr>`).join("");
+    const { counts } = review;
+    const total = review.savable.length;
+    return `<p class="hrlv-paste-summary" role="status">ตรวจแล้ว ${review.rows.length} แถว${review.skippedHeader ? " (ข้ามแถวหัวตาราง)" : ""}: ตั้งค่าใหม่ ${counts.new} · เปลี่ยนจากค่าเดิม ${counts.change} · เท่าเดิม ${counts.same} · ผิดพลาด ${counts.error}</p>
+      <div class="register-wrap"><table class="register-table hrlv-paste-table" aria-label="ผลตรวจข้อมูลที่วาง"><thead><tr><th scope="col">บรรทัด</th><th scope="col">รหัส</th><th scope="col">ชื่อ</th><th scope="col">ประเภท</th><th scope="col">วันที่เริ่มงาน</th><th scope="col">สถานะ</th></tr></thead><tbody>${body}</tbody></table></div>
+      ${counts.error ? '<p class="muted small">แถวที่ผิดพลาดจะไม่ถูกบันทึก — แก้ใน Excel แล้ววางตรวจใหม่ได้ (แถวที่บันทึกไปแล้วจะกลายเป็น "เท่าเดิม" ไม่ซ้ำ)</p>' : ""}
+      ${review.needsReason ? `<div class="field" data-field="reason"><label for="hrlv-paste-reason">เหตุผลที่แก้ไข (ใช้กับทุกคนที่เปลี่ยนจากค่าเดิม) ${REQUIRED}</label><input class="input" id="hrlv-paste-reason" maxlength="${model.MAX_REASON}" autocomplete="off"></div>` : ""}
+      <div class="form-actions"><button type="button" class="btn is-primary" id="hrlv-paste-save"${total ? "" : " disabled"}>บันทึก ${total} คน</button></div>
+      <p class="muted small" id="hrlv-paste-progress" role="status" aria-live="polite"></p>`;
+  }
+  // ผลหลังบันทึกทีละคน · results = model.runProfileBatch · แสดงรายการที่ไม่สำเร็จพร้อมเหตุผล
+  function pasteResult(results) {
+    const summary = model.batchSummary(results);
+    const failed = results.filter((item) => !item.ok);
+    const list = failed.length ? `<ul class="hrlv-hint-list">${failed.map((item) => `<li>บรรทัด ${item.row.line} · ${esc(item.row.employeeNo)} ${esc(item.row.name)}: ${esc(item.message)}</li>`).join("")}</ul>` : "";
+    return `<div class="form-message ${summary.complete ? "success" : "error"}" role="${summary.complete ? "status" : "alert"}">${esc(summary.message)}</div>${list}`;
+  }
+
+  // ข้อมูลพนักงาน: ตัวนับ/ตัวกรอง + ตารางแก้ในแถว + วางจาก Excel · profiles = app_hrlv_list_profiles (ทั้งหมด กรองฝั่งหน้าเว็บ)
+  function profilesPart({ profiles, filter = "all", query = "", today = model.todayBangkok() }) {
+    const shownFilter = model.readProfileFilter(filter);
+    const list = model.filterProfiles(profiles, { filter: shownFilter, query });
+    const rows = list.length
+      ? `<div class="register-wrap"><table class="register-table hrlv-profile-table" aria-label="ข้อมูลพนักงานสำหรับใบลา"><thead><tr><th scope="col">พนักงาน</th><th scope="col">อายุงาน</th><th scope="col">ประเภท</th><th scope="col">วันที่เริ่มงาน</th><th scope="col">จัดการ</th></tr></thead><tbody id="hrlv-profile-rows">${list.map((row) => profileRow(row, { today })).join("")}</tbody></table></div>`
+      : emptyBlock("ไม่พบพนักงานตามเงื่อนไขนี้");
+    return `<div class="stack hrlv-profiles">
+      <section class="card" aria-labelledby="hrlv-profiles-title"><h2 id="hrlv-profiles-title">ข้อมูลพนักงาน</h2>
+        <ul class="hrlv-hint-list">${PROFILE_HINTS.map((hint) => `<li>${esc(hint)}</li>`).join("")}</ul>
+        <div id="hrlv-profile-summary">${profileSummary(model.profileCounts(profiles), { filter: shownFilter, query })}</div>
+        <div class="hrlv-profile-tools">
+          <form class="hrlv-filter" id="hrlv-profile-search" novalidate>
+            <input type="hidden" name="filter" value="${esc(shownFilter === "all" ? "" : shownFilter)}">
+            <div class="field"><label for="hrlv-p-query">ค้นหา (รหัส / ชื่อ / แผนก)</label><input class="input" id="hrlv-p-query" name="query" value="${esc(query)}" autocomplete="off"></div>
+            <div class="form-actions"><button type="submit" class="btn is-primary">ค้นหา</button></div>
+          </form>
+          <button type="button" class="btn secondary" id="hrlv-paste-open" aria-controls="hrlv-paste-card" aria-expanded="false">วางข้อมูลจาก Excel</button>
+        </div>
+        ${rows}
+        <p class="muted small">HR แก้ข้อมูลของตัวเองไม่ได้ถ้ามี HR คนอื่น (แยกหน้าที่) · ทุกการแก้บันทึกก่อน→หลังในประวัติที่ลบไม่ได้</p>
       </section>
-      <section class="card" id="hrlv-profile-card" aria-labelledby="hrlv-profile-form-title"><h2 id="hrlv-profile-form-title">ตั้งหรือแก้ข้อมูลพนักงาน</h2>
-        <form id="hrlv-profile-form" novalidate>
-          <div class="form-grid">
-            <div class="field" data-field="employee_id"><label for="hrlv-profile-employee">พนักงาน ${REQUIRED}</label><select class="select" id="hrlv-profile-employee" name="employee_id">${selectOptions(employees, "ค้นหาด้วยรหัสหรือชื่อ")}</select></div>
-            <fieldset class="field" data-field="employment_type"><legend>ประเภทพนักงาน ${REQUIRED}</legend><div class="itwo-choices" role="radiogroup" aria-label="ประเภทพนักงาน">${radios("employment_type", model.EMPLOYMENT_TYPES, "")}</div></fieldset>
-            <div class="field" data-field="start_date"><label for="hrlv-profile-start">วันที่เข้างาน ${REQUIRED}</label><input class="input" id="hrlv-profile-start" name="start_date" type="date"></div>
-            <div class="field" data-field="reason"><label for="hrlv-profile-reason">เหตุผลที่แก้ (บังคับเมื่อแก้ข้อมูลเดิม)</label><input class="input" id="hrlv-profile-reason" name="reason" maxlength="${model.MAX_REASON}" autocomplete="off"></div>
-          </div>
-          <p class="muted small">HR แก้ข้อมูลของตัวเองไม่ได้ถ้ามี HR คนอื่น (แยกหน้าที่) · ทุกการแก้บันทึกก่อน→หลังในประวัติที่ลบไม่ได้</p>
-          <div class="form-actions"><button type="submit" class="btn is-primary">บันทึกข้อมูลพนักงาน</button></div>
-        </form></section></div>`;
+      ${pastePanel()}</div>`;
   }
 
   // ประเภทลา: ตาราง + ฟอร์มเพิ่ม/แก้ (ลบไม่ได้ ปิดใช้งานแทน)
@@ -511,15 +570,15 @@
       label: "กฎสิทธิ์วันลา",
       columns: [
         { key: "type", label: "ประเภทลา", role: "subject" },
-        { key: "emp", label: "ประเภทพนักงาน" },
-        { key: "service", label: "เงื่อนไขอายุงาน" },
+        { key: "emp", label: "ใช้กับพนักงาน" },
+        { key: "service", label: "ต้องทำงานครบ" },
         { key: "days", label: "วัน/ปี" },
         { key: "act", label: "จัดการ" },
       ],
       rows: rules.map((rule) => ({
         cells: {
-          type: `<strong class="register-title">${esc(rule.leave_type_name)}</strong>`,
-          emp: esc(model.employmentLabel(rule.employment_type) || "ทั้งรายวันและรายเดือน"),
+          type: `<strong class="register-title">${esc(rule.leave_type_name)}</strong>${subText(model.quotaRuleSummary(rule))}`,
+          emp: esc(model.employmentLabel(rule.employment_type) || "ทุกคน (รายเดือนและรายวัน)"),
           service: esc(model.serviceText(rule.min_service_months)),
           days: esc(String(Number(rule.days_per_year))),
           act: `<span class="register-badges"><button type="button" class="btn secondary small" data-rule-edit="${esc(rule.id)}" data-rule-type="${esc(rule.leave_type_id)}" data-rule-emp="${esc(rule.employment_type ?? "")}" data-rule-months="${esc(rule.min_service_months)}" data-rule-days="${esc(Number(rule.days_per_year))}">แก้ไข</button><button type="button" class="btn danger small" data-rule-delete="${esc(rule.id)}" data-rule-label="${esc(`${rule.leave_type_name} ${model.employmentLabel(rule.employment_type) || "ทุกประเภท"} ${model.serviceText(rule.min_service_months)}`)}">ลบ</button></span>`,
@@ -528,17 +587,27 @@
     });
     return `<div class="stack">
       <section class="card" aria-labelledby="hrlv-rules-title"><h2 id="hrlv-rules-title">กฎสิทธิ์วันลาต่อปี</h2>
-        <p class="muted small">กำหนดต่อ ประเภทลา × ประเภทพนักงาน × อายุงานขั้นต่ำ (เดือน) · ใช้แถวที่อายุงานขั้นต่ำมากที่สุดที่ไม่เกินอายุงาน ณ วันแรกที่ลา · <strong>ประเภทลาที่ไม่มีกฎเลย = ไม่จำกัด · ประเภทที่มีกฎแล้ว แต่พนักงานไม่ตรงกฎ = 0 วัน</strong></p>
+        <p class="muted small">กำหนดว่าพนักงานแต่ละประเภท ทำงานครบกี่ปี ได้สิทธิ์ลาประเภทนั้นกี่วันต่อปี · ตัวอย่าง: "พนักงานรายเดือน ทำงานครบ 1 ปี → พักผ่อนประจำปี 6 วัน/ปี"</p>
+        <ul class="hrlv-hint-list">
+          <li>ประเภทลาที่ <strong>ไม่มีกฎเลย = ลาได้ไม่จำกัดวัน</strong></li>
+          <li>ประเภทลาที่ <strong>มีกฎแล้ว แต่พนักงานยังไม่ครบอายุงานตามกฎ = ได้ 0 วัน</strong> (ควรมีกฎ "ไม่จำกัดอายุงาน" ไว้ถ้าให้สิทธิ์ตั้งแต่วันแรก)</li>
+          <li>นับอายุงานถึง <strong>วันแรกที่ลา</strong> · ถ้ามีหลายกฎที่เข้าเงื่อนไข ใช้กฎที่ต้องทำงานครบนานที่สุด</li>
+        </ul>
         ${rules.length ? rows : emptyBlock("ยังไม่มีกฎสิทธิ์ ทุกประเภทลาไม่จำกัดวัน")}</section>
       <section class="card" id="hrlv-rule-card" aria-labelledby="hrlv-rule-form-title"><h2 id="hrlv-rule-form-title">เพิ่มหรือแก้กฎสิทธิ์</h2>
         <form id="hrlv-rule-form" novalidate>
           <input type="hidden" name="id" value="">
           <div class="form-grid">
             <div class="field" data-field="leave_type_id"><label for="hrlv-rule-type">ประเภทลา (ลา+) ${REQUIRED}</label><select class="select" id="hrlv-rule-type" name="leave_type_id">${selectOptions(plusTypes, "เลือกประเภทลา")}</select></div>
-            <div class="field" data-field="employment_type"><label for="hrlv-rule-emp">ประเภทพนักงาน</label><select class="select" id="hrlv-rule-emp" name="employment_type"><option value="">ทั้งรายวันและรายเดือน</option>${model.EMPLOYMENT_TYPES.map((item) => `<option value="${esc(item.value)}">${esc(item.label)}</option>`).join("")}</select></div>
-            <div class="field" data-field="min_service_months"><label for="hrlv-rule-months">อายุงานขั้นต่ำ (เดือน) ${REQUIRED}</label><input class="input" id="hrlv-rule-months" name="min_service_months" inputmode="numeric" value="0" maxlength="4"><small>0 = ตั้งแต่วันแรก · 12 = ครบ 1 ปี</small></div>
+            <div class="field" data-field="employment_type"><label for="hrlv-rule-emp">ใช้กับพนักงาน</label><select class="select" id="hrlv-rule-emp" name="employment_type"><option value="">ทุกคน (รายเดือนและรายวัน)</option>${model.EMPLOYMENT_TYPES.map((item) => `<option value="${esc(item.value)}">${esc(item.label)}</option>`).join("")}</select></div>
+            <div class="field hrlv-service-field"><span class="hrlv-service-label" id="hrlv-service-label">ต้องทำงานครบ</span>
+              <div class="hrlv-service-inputs" role="group" aria-labelledby="hrlv-service-label">
+                <div data-field="service_years"><label class="sr-only" for="hrlv-rule-years">จำนวนปี</label><input class="input" id="hrlv-rule-years" name="service_years" inputmode="numeric" value="0" maxlength="2"> <span>ปี</span></div>
+                <div data-field="service_months"><label class="sr-only" for="hrlv-rule-months">จำนวนเดือน</label><input class="input" id="hrlv-rule-months" name="service_months" inputmode="numeric" value="0" maxlength="2"> <span>เดือน</span></div>
+              </div><small>ใส่ 0 ปี 0 เดือน = ไม่จำกัดอายุงาน (ได้สิทธิ์ตั้งแต่วันแรก)</small></div>
             <div class="field" data-field="days_per_year"><label for="hrlv-rule-days">จำนวนวันต่อปี ${REQUIRED}</label><input class="input" id="hrlv-rule-days" name="days_per_year" inputmode="decimal" maxlength="6"></div>
           </div>
+          <p class="hrlv-rule-preview" id="hrlv-rule-preview" role="status" hidden></p>
           <div class="form-message warning" id="hrlv-rule-warning" role="status" hidden></div>
           <div class="form-actions"><button type="button" class="btn secondary" id="hrlv-rule-reset">ล้างฟอร์ม</button><button type="submit" class="btn is-primary">บันทึกกฎสิทธิ์</button></div>
         </form></section></div>`;
@@ -637,7 +706,7 @@
   const api = {
     head, newButton, tabs, subNav, page, errorCard, sandboxNote, payTag, statusBadge, evidenceBadge, balanceCard, ownPrintCard, mineList, approvalsList, hrFilters, hrAllList, evidenceList, behalfButton, ledgerPart,
     leaveForm, previewPanel, offerBox, confirmText, detailHead, detailPage, actionsCard, approvalsCard, evidenceCard, filesCard, historyCard, reclassifyFormCard, evidenceFormCard, attachFormCard,
-    profilesPart, typesPart, rulesPart, overridesPart, staffPart, formPart, purgeRow,
+    profilesPart, profileRow, profileSummary, pasteReview, pasteResult, typesPart, rulesPart, overridesPart, staffPart, formPart, purgeRow,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_HRLV_PAGES = Object.freeze(api);

@@ -15,8 +15,8 @@
   // เปลี่ยนเป็น false (PR แยก) เมื่อเจ้าของสั่งเปิดใช้จริง
   const SANDBOX_ONLY = true;
   // เลขเวอร์ชันของโมดูล (ป้าย V… มุมบนขวาของการ์ด) รูปแบบ <ใหญ่>.<ย่อย 2 หลัก> · อัปเดตย่อย = +0.01 · อัปเดตใหญ่ = ขึ้นหลักหน่วย
-  const MODULE_VERSION = "1.00";
-  const VERSION_DATE = "2026-12-04";
+  const MODULE_VERSION = "1.01";
+  const VERSION_DATE = "2026-12-16";
   const MODULE_CODE = "HR_LEAVE"; // รหัสโมดูลของการ์ด (ใช้ตัดสินสิทธิ์แผนก · key ของ MNP_OFFICE_CARDS / MNP_OFFICE_HOME)
   const TYPE_NAME = "ใบลาออนไลน์";
   const PALETTE = "pk"; // จานสีชมพูของ HR (ตรงกับการ์ด HR ใน office-sections.js)
@@ -139,9 +139,9 @@
     override: "HR ปรับสิทธิ์ให้เฉพาะคุณ",
     rule_not_yet: "อายุงานยังไม่ถึงเกณฑ์",
     rule_not_applicable: "ไม่มีสิทธิ์สำหรับประเภทพนักงานของคุณ",
-    no_profile: "ยังไม่มีข้อมูลพนักงาน",
+    no_profile: "ยังไม่ได้ตั้งค่าข้อมูลพนักงาน",
   });
-  const NO_PROFILE_MESSAGE = "ยังไม่มีข้อมูลพนักงาน (รายวัน/รายเดือน และวันเข้างาน) ในระบบใบลา กรุณาติดต่อฝ่ายทรัพยากรบุคคล (HR) ให้ตั้งค่าก่อนจึงจะยื่นใบลาได้";
+  const NO_PROFILE_MESSAGE = "ยังไม่ได้ตั้งค่าข้อมูลพนักงาน (รายเดือน/รายวัน และวันที่เริ่มงาน) ในระบบใบลา กรุณาติดต่อฝ่ายทรัพยากรบุคคล (HR) ให้ตั้งค่าก่อนจึงจะยื่นใบลาได้";
   // ตัวเลือกประเภทลา: เฉพาะที่เปิดใช้ จัดกลุ่ม ลา+ / ลา− เรียงตาม sort_order แล้วชื่อ
   function groupLeaveTypes(types) {
     const active = (Array.isArray(types) ? types : []).filter((type) => type?.is_active !== false);
@@ -557,20 +557,175 @@
   const viewAllowed = (view, role) => !TAB_VIEWS.includes(view) || visibleTabs(role).some((tab) => tab.key === view);
 
   /* ---------- ตั้งค่า (HR) ---------- */
-  const EMPTY_PROFILE_FORM = Object.freeze({ employee_id: "", employment_type: "", start_date: "", reason: "" });
-  function profileRules({ isEdit = () => false } = {}) {
-    return [
-      { name: "employee_id", required: true, message: "กรุณาเลือกพนักงาน" },
-      { name: "employment_type", required: true, message: "กรุณาเลือกรายวันหรือรายเดือน" },
-      { name: "start_date", required: true, message: "กรุณาเลือกวันที่เข้างาน", check: (value) => isRealDate(value), checkMessage: "วันที่เข้างานไม่ถูกต้อง" },
-      {
-        name: "reason", message: "การแก้ข้อมูลเดิมต้องระบุเหตุผล",
-        get required() { return isEdit(); },
-        check: (value) => charCount(value) <= MAX_REASON, checkMessage: `เหตุผลต้องไม่เกิน ${MAX_REASON} ตัวอักษร`,
-      },
-    ];
+  // ----- ข้อมูลพนักงาน: ประเภท (รายเดือน/รายวัน) + วันที่เริ่มงาน · ฐานข้อมูลรับวันที่ช่วง 1990-01-01 ถึง 2100-01-01 -----
+  const PROFILE_DATE_MIN = "1990-01-01";
+  const PROFILE_DATE_MAX = "2100-01-01";
+  const MAX_PASTE_ROWS = 200; // วางจาก Excel ได้ครั้งละกี่แถว
+  const isProfileDate = (value) => isRealDate(value) && value >= PROFILE_DATE_MIN && value <= PROFILE_DATE_MAX;
+
+  // อายุงานเป็นเดือนเต็มแบบ age() ของฐานข้อมูล (ฐานข้อมูลนับ ณ วันแรกที่ลา · ที่นี่นับ ณ วันที่ส่งมา ใช้แสดงผลอย่างเดียว)
+  // คืน null = ไม่มี/อ่านวันที่ไม่ได้ · -1 = ยังไม่ถึงวันเริ่มงาน · ตั้งแต่ 0 = จำนวนเดือนเต็ม
+  function serviceMonthsBetween(startDate, today = todayBangkok()) {
+    const start = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(startDate ?? ""));
+    const end = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(today ?? ""));
+    if (!start || !end) return null;
+    if (startDate > today) return -1;
+    const [startYear, startMonth, startDay] = start.slice(1).map(Number);
+    const [endYear, endMonth, endDay] = end.slice(1).map(Number);
+    return (endYear - startYear) * 12 + (endMonth - startMonth) - (endDay < startDay ? 1 : 0);
+  }
+  const splitServiceMonths = (totalMonths) => {
+    const total = Math.max(0, Math.trunc(Number(totalMonths) || 0));
+    return { years: Math.floor(total / 12), months: total % 12 };
+  };
+  // "2 ปี 3 เดือน" / "8 เดือน" / "1 ปี" (0 เดือนไม่แสดงเป็นข้อความ จัดการที่ผู้เรียก)
+  function formatServiceSpan(totalMonths) {
+    const { years, months } = splitServiceMonths(totalMonths);
+    return [years ? `${years} ปี` : "", months ? `${months} เดือน` : ""].filter(Boolean).join(" ");
+  }
+  // อายุงานสำหรับแสดงในตาราง · ไม่มีวันที่ = ""
+  function serviceAgeText(startDate, today = todayBangkok()) {
+    const months = serviceMonthsBetween(startDate, today);
+    if (months === null) return "";
+    if (months < 0) return "ยังไม่เริ่มงาน";
+    return months === 0 ? "ยังไม่ครบ 1 เดือน" : formatServiceSpan(months);
+  }
+
+  // ตัวกรองรายชื่อ: ทั้งหมด / ยังไม่ตั้งค่า / รายเดือน / รายวัน (นับเฉพาะพนักงานที่ยังใช้งาน)
+  const PROFILE_FILTERS = Object.freeze([
+    { value: "all", label: "ทั้งหมด" },
+    { value: "missing", label: "ยังไม่ตั้งค่า" },
+    { value: "monthly", label: "รายเดือน" },
+    { value: "daily", label: "รายวัน" },
+  ]);
+  const readProfileFilter = (value) => (PROFILE_FILTERS.some((item) => item.value === value) ? value : "all");
+  const activeProfiles = (profiles) => (Array.isArray(profiles) ? profiles : []).filter((row) => row?.employee_id && row.is_active !== false);
+  function profileCounts(profiles) {
+    const active = activeProfiles(profiles);
+    const configured = active.filter((row) => row.has_profile);
+    return {
+      total: active.length,
+      configured: configured.length,
+      missing: active.length - configured.length,
+      monthly: configured.filter((row) => row.employment_type === "monthly").length,
+      daily: configured.filter((row) => row.employment_type === "daily").length,
+    };
+  }
+  function filterProfiles(profiles, { filter = "all", query = "" } = {}) {
+    const needle = String(query ?? "").trim().toLowerCase();
+    return activeProfiles(profiles).filter((row) => {
+      if (filter === "missing" && row.has_profile) return false;
+      if ((filter === "monthly" || filter === "daily") && !(row.has_profile && row.employment_type === filter)) return false;
+      return !needle || [row.employee_no, row.full_name, row.department_name, row.department_code].some((value) => String(value ?? "").toLowerCase().includes(needle));
+    });
+  }
+
+  // ตรวจช่องในแถวของตารางข้อมูลพนักงาน (แทนฟอร์มเดิม) · isEdit = แก้ข้อมูลเดิม (ต้องมีเหตุผล) · คืนรายการผิด [{ name, message }]
+  function validateProfileRow(values, { isEdit = false } = {}) {
+    const errors = [];
+    if (!values?.employee_id) errors.push({ name: "employee_id", message: "กรุณาเลือกพนักงาน" });
+    if (!EMPLOYMENT_TYPES.some((item) => item.value === values?.employment_type)) errors.push({ name: "employment_type", message: "กรุณาเลือกรายเดือนหรือรายวัน" });
+    if (!String(values?.start_date ?? "").trim()) errors.push({ name: "start_date", message: "กรุณาเลือกวันที่เริ่มงาน" });
+    else if (!isProfileDate(String(values.start_date).trim())) errors.push({ name: "start_date", message: "วันที่เริ่มงานไม่ถูกต้อง (ต้องอยู่ระหว่างปี 2533–2643 พ.ศ.)" });
+    const reasonProblem = validateProfileReason(values?.reason, { required: isEdit });
+    if (reasonProblem) errors.push({ name: "reason", message: reasonProblem });
+    return errors;
+  }
+  // เหตุผลที่แก้ข้อมูลเดิม (ใช้ทั้งในแถวและตอนวางหลายคน) · คืนข้อความผิด หรือ "" ถ้าผ่าน
+  function validateProfileReason(reason, { required = false } = {}) {
+    const text = String(reason ?? "").trim();
+    if (required && !text) return "การแก้ข้อมูลเดิมต้องระบุเหตุผล";
+    return charCount(text) > MAX_REASON ? `เหตุผลต้องไม่เกิน ${MAX_REASON} ตัวอักษร` : "";
   }
   const profileParams = (values) => ({ p_employee_id: values.employee_id, p_employment_type: values.employment_type, p_start_date: String(values.start_date).trim(), p_reason: String(values.reason ?? "").trim() || null });
+
+  /* ----- วางข้อมูลจาก Excel ครั้งละหลายคน ----- */
+  // ประเภทในเซลล์: รับ รายเดือน/รายวัน/monthly/daily/ด/ว (ไม่สนตัวพิมพ์เล็ก-ใหญ่) · อ่านไม่ได้ = ""
+  const PASTE_TYPE_WORDS = Object.freeze({ "รายเดือน": "monthly", monthly: "monthly", "ด": "monthly", "รายวัน": "daily", daily: "daily", "ว": "daily" });
+  const parsePasteType = (text) => PASTE_TYPE_WORDS[String(text ?? "").trim().toLowerCase()] ?? "";
+  // วันที่ในเซลล์: วว/ดด/ปปปป (คั่นด้วย / - .) หรือ ปปปป-ดด-วว (ตามด้วยเวลาได้) · ปี > 2400 = พ.ศ. · ผิด/นอกช่วงที่ฐานข้อมูลรับ = ""
+  function parsePasteDate(text) {
+    const raw = String(text ?? "").trim();
+    let year; let month; let day;
+    let match = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T].*)?$/.exec(raw);
+    if (match) [year, month, day] = match.slice(1).map(Number);
+    else {
+      match = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(raw);
+      if (!match) return "";
+      [day, month, year] = match.slice(1).map(Number);
+    }
+    if (year > 2400) year -= 543;
+    const iso = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    return isProfileDate(iso) ? iso : "";
+  }
+  const splitPasteLine = (line) => (line.includes("\t") ? line.split("\t") : line.split(",")).map((cell) => cell.trim().replace(/^"(.*)"$/, "$1").trim());
+  const PASTE_STATUS = Object.freeze({
+    new: { label: "ตั้งค่าใหม่", badge: "approved" },
+    change: { label: "เปลี่ยนจากค่าเดิม", badge: "pending_approval" },
+    same: { label: "เท่าเดิม (ข้าม)", badge: "cancelled" },
+    error: { label: "ผิดพลาด", badge: "rejected" },
+  });
+  // ตรวจข้อความที่วาง เทียบกับรายชื่อ (ผลของ app_hrlv_list_profiles) · ยังไม่บันทึกอะไร
+  // คืน { error, rows, counts, savable, needsReason, skippedHeader } · rows[].status = new | change | same | error
+  function parseProfilePaste(text, profiles) {
+    const byNo = new Map(activeProfiles(profiles).map((row) => [String(row.employee_no ?? "").trim().toLowerCase(), row]));
+    const lines = String(text ?? "").split(/\r?\n/).map((line, index) => ({ line: index + 1, text: line })).filter((item) => item.text.trim() !== "");
+    const empty = { rows: [], counts: { new: 0, change: 0, same: 0, error: 0 }, savable: [], needsReason: false, skippedHeader: false };
+    if (!lines.length) return { ...empty, error: "ยังไม่ได้วางข้อมูล กรุณาคัดลอกจาก Excel แล้ววางในช่อง" };
+    // แถวแรกที่ไม่ใช่รหัสในระบบและไม่มีประเภท/วันที่ที่อ่านได้ = หัวตาราง ข้ามให้
+    const firstCells = splitPasteLine(lines[0].text);
+    const skippedHeader = !byNo.has(String(firstCells[0] ?? "").toLowerCase()) && !parsePasteType(firstCells[1]) && !parsePasteDate(firstCells[2]);
+    const dataLines = skippedHeader ? lines.slice(1) : lines;
+    if (!dataLines.length) return { ...empty, skippedHeader, error: "ไม่พบข้อมูลพนักงานในที่วาง (มีแต่แถวหัวตาราง)" };
+    if (dataLines.length > MAX_PASTE_ROWS) return { ...empty, skippedHeader, error: `วางได้ครั้งละไม่เกิน ${MAX_PASTE_ROWS} แถว (ที่วางมา ${dataLines.length} แถว) กรุณาแบ่งวางเป็นหลายครั้ง` };
+    const seen = new Map();
+    for (const item of dataLines) {
+      const key = String(splitPasteLine(item.text)[0] ?? "").toLowerCase();
+      if (key) seen.set(key, (seen.get(key) ?? 0) + 1);
+    }
+    const rows = dataLines.map((item) => {
+      const [employeeNo = "", typeCell = "", dateCell = ""] = splitPasteLine(item.text);
+      const person = byNo.get(employeeNo.toLowerCase());
+      const employmentType = parsePasteType(typeCell);
+      const startDate = parsePasteDate(dateCell);
+      const row = { line: item.line, employeeNo, employeeId: person?.employee_id ?? "", name: person?.full_name ?? "", department: person?.department_name ?? "", employmentType, startDate, status: "error", message: "", previous: null };
+      if (!employeeNo) row.message = "ไม่มีรหัสพนักงาน";
+      else if (!person) row.message = "ไม่พบรหัสพนักงานนี้ในระบบ";
+      else if (seen.get(employeeNo.toLowerCase()) > 1) row.message = "รหัสนี้ซ้ำกันในข้อมูลที่วาง (ไม่รู้ว่าจะใช้แถวไหน)";
+      else if (!employmentType) row.message = "ประเภทไม่ถูกต้อง (ใช้ รายเดือน หรือ รายวัน)";
+      else if (!startDate) row.message = "วันที่เริ่มงานไม่ถูกต้อง (ใช้ วว/ดด/ปปปป)";
+      else if (!person.has_profile) row.status = "new";
+      else {
+        row.previous = { employmentType: person.employment_type, startDate: person.start_date };
+        row.status = person.employment_type === employmentType && person.start_date === startDate ? "same" : "change";
+      }
+      return row;
+    });
+    const counts = { new: 0, change: 0, same: 0, error: 0 };
+    for (const row of rows) counts[row.status] += 1;
+    return { error: "", rows, counts, savable: rows.filter((row) => row.status === "new" || row.status === "change"), needsReason: counts.change > 0, skippedHeader };
+  }
+  // บันทึกทีละคนตามลำดับ (ไม่ขนาน) · คนที่ล้มไม่หยุดทั้งชุด · save(params) เรียก RPC · describe(error) แปลงเป็นข้อความไทย
+  async function runProfileBatch(rows, save, { reason = "", describe = (error) => String(error?.message ?? error ?? ""), onProgress } = {}) {
+    const todo = (Array.isArray(rows) ? rows : []).filter((row) => row.status === "new" || row.status === "change");
+    const results = [];
+    for (const [index, row] of todo.entries()) {
+      onProgress?.({ done: index, total: todo.length, row });
+      try {
+        await save(profileParams({ employee_id: row.employeeId, employment_type: row.employmentType, start_date: row.startDate, reason: row.status === "change" ? reason : "" }));
+        results.push({ row, ok: true, message: "" });
+      } catch (error) {
+        results.push({ row, ok: false, message: describe(error) });
+      }
+    }
+    onProgress?.({ done: todo.length, total: todo.length, row: null });
+    return results;
+  }
+  function batchSummary(results) {
+    const ok = results.filter((item) => item.ok).length;
+    const failed = results.length - ok;
+    return { ok, failed, complete: failed === 0, message: failed ? `บันทึกสำเร็จ ${ok} คน · ไม่สำเร็จ ${failed} คน` : `บันทึกสำเร็จครบ ${ok} คน` };
+  }
   const intOrNull = (value) => (String(value ?? "").trim() === "" ? null : Number(value));
   function typeRules() {
     return [
@@ -590,10 +745,14 @@
     p_attach_hint_days: intOrNull(values.attach_hint_days),
     p_max_backdate_days: intOrNull(values.max_backdate_days),
   });
+  // อายุงานขั้นต่ำกรอกเป็น "ครบ __ ปี __ เดือน" (เว้นว่าง = 0) แล้วแปลงเป็นเดือนส่งฐานข้อมูล (ฐานข้อมูลรับ 0–1200 เดือน)
+  const isBlank = (value) => String(value ?? "").trim() === "";
+  const serviceMonthsFromParts = (years, months) => (isBlank(years) ? 0 : Number(String(years).trim())) * 12 + (isBlank(months) ? 0 : Number(String(months).trim()));
   function quotaRuleRules() {
     return [
       { name: "leave_type_id", required: true, message: "กรุณาเลือกประเภทลา (ลา+)" },
-      { name: "min_service_months", required: true, message: "กรุณากรอกอายุงานขั้นต่ำเป็นเดือน (0 = ตั้งแต่วันแรก)", check: (value) => /^\d{1,4}$/.test(String(value).trim()), checkMessage: "อายุงานขั้นต่ำต้องเป็นจำนวนเต็มเดือนตั้งแต่ 0" },
+      { name: "service_years", message: "", check: (value) => isBlank(value) || /^\d{1,2}$/.test(String(value).trim()), checkMessage: "จำนวนปีต้องเป็นเลขจำนวนเต็ม 0–99 (เว้นว่าง = 0)" },
+      { name: "service_months", message: "", check: (value) => isBlank(value) || (/^\d{1,2}$/.test(String(value).trim()) && Number(value) <= 11), checkMessage: "จำนวนเดือนต้องเป็นเลขจำนวนเต็ม 0–11 (ถ้าถึง 12 เดือนให้ใส่เป็น 1 ปี)" },
       { name: "days_per_year", required: true, message: "กรุณากรอกจำนวนวันต่อปี", check: (value) => /^\d{1,3}(\.\d{1,2})?$/.test(String(value).trim()) && Number(value) <= 366, checkMessage: "จำนวนวันต่อปีต้องไม่เกิน 366 (ทศนิยมได้ไม่เกิน 2 ตำแหน่ง)" },
     ];
   }
@@ -601,9 +760,16 @@
     p_id: values.id ? Number(values.id) : null,
     p_leave_type_id: Number(values.leave_type_id),
     p_employment_type: values.employment_type || null,
-    p_min_service_months: Number(String(values.min_service_months).trim()),
+    p_min_service_months: serviceMonthsFromParts(values.service_years, values.service_months),
     p_days_per_year: Number(String(values.days_per_year).trim()),
   });
+  // ประโยคสรุปกฎ เช่น "พนักงานรายเดือน ทำงานครบ 3 ปี → พักผ่อนประจำปี 8 วัน/ปี" · ประเภทพนักงานว่าง = ทุกคน
+  function quotaRuleSummary({ leave_type_name: leaveTypeName, employment_type: employmentType, min_service_months: minMonths, days_per_year: days }) {
+    const who = employmentType ? `พนักงาน${employmentLabel(employmentType)}` : "ทุกคน (รายเดือนและรายวัน)";
+    const months = Number(minMonths);
+    const service = months > 0 ? `ทำงานครบ ${formatServiceSpan(months)}` : "ไม่จำกัดอายุงาน";
+    return `${who} ${service} → ${leaveTypeName ?? "ประเภทลานี้"} ${Number(days)} วัน/ปี`;
+  }
   // เตือนตอนเพิ่มกฎให้ประเภทลาที่ "ยังไม่มีกฎเลย": ตอนนี้ไม่จำกัดสิทธิ์ แต่พอมีกฎแล้ว พนักงานที่ไม่ตรงกฎ (ประเภทพนักงานอื่น / อายุงานยังไม่ถึง) จะได้ 0 วัน
   function quotaRuleWarning(rules, leaveTypeId, editingId = null) {
     if (!leaveTypeId) return "";
@@ -611,12 +777,10 @@
     if (existing.length) return "";
     return "ประเภทลานี้ยังไม่มีกฎสิทธิ์ ตอนนี้ไม่จำกัดวัน · เมื่อเพิ่มกฎแล้ว พนักงานที่ไม่ตรงกฎ (ประเภทพนักงานอื่น หรืออายุงานยังไม่ถึงเกณฑ์) จะได้สิทธิ์ 0 วัน — ควรเพิ่มกฎให้ครบทั้งรายวันและรายเดือนที่ควรได้สิทธิ์";
   }
+  // อายุงานขั้นต่ำในตาราง: "ครบ 1 ปี" / "ครบ 1 ปี 6 เดือน" / "ไม่จำกัดอายุงาน" (0 เดือน = ใช้ได้ตั้งแต่วันแรก)
   const serviceText = (months) => {
     const total = Number(months);
-    if (!Number.isFinite(total) || total <= 0) return "ตั้งแต่วันแรก";
-    const years = Math.floor(total / 12);
-    const rest = total % 12;
-    return `อายุงานตั้งแต่ ${[years ? `${years} ปี` : "", rest ? `${rest} เดือน` : ""].filter(Boolean).join(" ")}`;
+    return !Number.isFinite(total) || total <= 0 ? "ไม่จำกัดอายุงาน" : `ครบ ${formatServiceSpan(total)}`;
   };
   const EMPTY_OVERRIDE_FORM = Object.freeze({ employee_id: "", year: "", leave_type_id: "", days: "", reason: "" });
   function overrideRules() {
@@ -677,7 +841,7 @@
   const api = {
     SANDBOX_ONLY, MODULE_VERSION, VERSION_DATE, MODULE_CODE, TYPE_NAME, PALETTE, MAX_REASON, MINUTES_PER_DAY, ROWS_PER_SHEET, COMPANY_NAME, ATTACH_WINDOW_NOTE,
     PAY_GROUPS, UNITS, HALVES, EMPLOYMENT_TYPES, STATUS_LABELS, CLOSED_STATUSES, ACTION_BUTTONS, ACTION_ORDER, EVENT_LABELS, APPROVAL_STATE_LABELS, LEDGER_DOCS, LEDGER_NOTES,
-    EMPTY_LEAVE_FORM, EMPTY_RECLASSIFY_FORM, EMPTY_PROFILE_FORM, EMPTY_OVERRIDE_FORM, HR_STATUS_FILTERS, HR_PARTS, SETTINGS_PARTS, NO_PROFILE_MESSAGE, EMPTY_ATTACH_FILES_MESSAGE, EVIDENCE_DEFAULT_DAYS, EVIDENCE_MAX_DAYS, HOME_STAGES,
+    EMPTY_LEAVE_FORM, EMPTY_RECLASSIFY_FORM, EMPTY_OVERRIDE_FORM, HR_STATUS_FILTERS, HR_PARTS, SETTINGS_PARTS, NO_PROFILE_MESSAGE, EMPTY_ATTACH_FILES_MESSAGE, EVIDENCE_DEFAULT_DAYS, EVIDENCE_MAX_DAYS, HOME_STAGES,
     payGroupLabel, payGroupShort, unitLabel, halfLabel, employmentLabel, finalApproverLabel, stepLabel, statusLabel, statusBadgeClass, isTestDoc, evidenceLabel, evidenceBadgeClass, evidenceText,
     splitMinutes, formatDuration, timeText, leavePeriodText, yearLabel, yearOptions, readYear,
     balanceRows, groupLeaveTypes, isQuotaRefusal, firstMinusType, backdateNote, attachHintText,
@@ -688,7 +852,10 @@
     openLeaveCount, cardSummary, leaveUrl, rowTitle, rowMeta, homeWork,
     ledgerColumns, entitlementText, ledgerSignatures, ledgerSheets, ledgerHead, ledgerTitle,
     departmentsOf, filterRows, visibleTabs, readView, readPart, viewAllowed, isUuid,
-    profileRules, profileParams, typeRules, typeParams, quotaRuleRules, quotaRuleParams, quotaRuleWarning, serviceText, overrideRules, overrideParams, formSettingsRules, formSettingsParams, validateStaffNo, formatDocNo, validateNextSeq, employeeOptions,
+    profileParams, validateProfileRow, validateProfileReason, typeRules, typeParams, quotaRuleRules, quotaRuleParams, quotaRuleWarning, quotaRuleSummary, serviceMonthsFromParts, serviceText, overrideRules, overrideParams, formSettingsRules, formSettingsParams, validateStaffNo, formatDocNo, validateNextSeq, employeeOptions,
+    PROFILE_FILTERS, MAX_PASTE_ROWS, PASTE_STATUS, readProfileFilter, profileCounts, filterProfiles, isProfileDate,
+    serviceMonthsBetween, splitServiceMonths, formatServiceSpan, serviceAgeText,
+    parsePasteType, parsePasteDate, parseProfilePaste, runProfileBatch, batchSummary,
     describeError, describeUploadError,
     // ผ่านจาก helper กลางของใบสั่งงาน IT (ไม่คัดลอก): ใช้จากหน้าเว็บของโมดูลนี้ผ่านตัวแปรเดียวกันนี้
     formatDate, formatDateTime, formatDateOf, todayBangkok, isRealDate, charCount, clip, formatFileSize,
