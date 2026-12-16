@@ -553,6 +553,11 @@ test("override, form-settings and staff forms", () => {
   assert.equal(model.validateStaffNo("HR2", "HR1"), null);
 });
 
+test("the overlap error from the database does not show the document number", () => {
+  const info = model.describeError({ code: "23514", message: "ช่วงเวลานี้ซ้อนทับกับใบลาเลขที่ LV-26/012 ที่ยังไม่ถูกยกเลิกหรือไม่อนุมัติ" }, { write: true });
+  assert.equal(info.message, "ช่วงเวลานี้ซ้อนทับกับใบลาอื่น ที่ยังไม่ถูกยกเลิกหรือไม่อนุมัติ");
+});
+
 test("document numbers are not exposed by the model any more", () => {
   assert.equal(model.formatDocNo, undefined);
   assert.equal(model.validateNextSeq, undefined);

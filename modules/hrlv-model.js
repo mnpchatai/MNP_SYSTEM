@@ -820,7 +820,9 @@
   const MISSING_MESSAGE = "ฐานข้อมูลยังไม่ได้อัปเดตสำหรับใบลาออนไลน์ กรุณาแจ้งผู้ดูแลระบบ";
   function describeError(error, options) {
     const info = base.describeError(error, options);
-    return info.kind === "missing" ? { ...info, message: MISSING_MESSAGE } : info;
+    if (info.kind === "missing") return { ...info, message: MISSING_MESSAGE };
+    // ข้อความจากฐานข้อมูลบางข้อ (ช่วงลาซ้อนทับ) มีเลขที่เอกสาร: ไม่แสดงเลขให้ผู้ใช้ (เจ้าของสั่ง 16/12/2026)
+    return typeof info.message === "string" ? { ...info, message: info.message.replace(/ใบลาเลขที่\s+\S+/g, "ใบลาอื่น") } : info;
   }
   // การอัปโหลดไฟล์ขึ้น Storage ถูกปฏิเสธ (403): ข้อความของใบลา (ไม่ใช่ "30 นาที/มีผู้อนุมัติ" ของใบสั่งงาน IT)
   function describeUploadError(error) {
