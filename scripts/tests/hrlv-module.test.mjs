@@ -193,7 +193,7 @@ test("outside test mode the module does nothing: it sends the user back to the H
 test("the module announces itself under the card code HR_LEAVE with its version and the in-development flag, and registers its home work", () => {
   const w = world();
   assert.equal(w.context.MNP_OFFICE_CARDS.HR_LEAVE, w.context.MNP_HRLV);
-  assert.equal(w.context.MNP_HRLV.version, "1.00");
+  assert.equal(w.context.MNP_HRLV.version, "1.01");
   assert.equal(w.context.MNP_HRLV.inDevelopment, true);
   assert.equal(w.context.MNP_OFFICE_HOME.HR_LEAVE.label, "ใบลาออนไลน์");
 });
@@ -213,7 +213,7 @@ test("my leaves: the employee gets the balance, the list and the file button, an
 test("an employee without leave data is told to contact HR and cannot open the form", async () => {
   const w = world({ role: "noprofile" });
   await w.open();
-  assert.match(w.text(), /ยังไม่มีข้อมูลพนักงาน/);
+  assert.match(w.text(), /ยังไม่ได้ตั้งค่าข้อมูลพนักงาน/);
   await w.open("view=new");
   assert.match(w.text(), /ติดต่อฝ่ายทรัพยากรบุคคล/);
   assert.doesNotMatch(w.painted(), /id="hrlv-form"/);
@@ -242,6 +242,55 @@ test("a tab the user has no right to see sends them back to their own leaves bef
   assert.equal(w.location.hash, "#/office?module=leave");
   assert.ok(!w.names().includes("app_hrlv_list_staff"));
   assert.ok(!w.names().includes("app_hrlv_list_leave_types"));
+});
+
+const PEOPLE_FOR_PROFILES = [
+  { employee_id: "e1", employee_no: "MK1", full_name: "สมชาย", department_name: "การตลาด", is_active: true, has_profile: true, employment_type: "monthly", start_date: "2020-01-01" },
+  { employee_id: "e2", employee_no: "PP2", full_name: "สมหญิง", department_name: "ผลิต", is_active: true, has_profile: false },
+  { employee_id: "e3", employee_no: "PP3", full_name: "สมศรี", department_name: "ผลิต", is_active: true, has_profile: false },
+];
+
+test("employee data: always loads everyone (the counter needs the total) and filters on the page; unsaved typing blocks leaving", async () => {
+  const w = world({ role: "hr", handlers: { app_hrlv_list_profiles: () => PEOPLE_FOR_PROFILES } });
+  await w.open("view=settings&part=profiles&filter=missing");
+  assert.deepEqual(w.lastCall("app_hrlv_list_profiles").args, { p_only_missing: false });
+  const text = w.text();
+  assert.match(text, /ตั้งค่าแล้ว 1 \/ 3 คน/);
+  assert.match(text, /สมหญิง/);
+  assert.match(text, /สมศรี/);
+  assert.doesNotMatch(text, /สมชาย/, "the missing filter hides people who are already set");
+  assert.equal(w.context.MNP_HRLV.unsavedCount(), 0, "nothing typed yet");
+  w.context.document.querySelector("#hrlv-paste-text").value = "PP2\tด\t01/01/2563";
+  assert.equal(w.context.MNP_HRLV.unsavedCount(), 1, "pasted text that is not saved yet counts as unsaved work");
+});
+
+test("paste from Excel: review first, then save new people one at a time and report each result", async () => {
+  const saved = [];
+  const w = world({ role: "hr", handlers: { app_hrlv_list_profiles: () => PEOPLE_FOR_PROFILES, app_hrlv_set_profile: (args) => { saved.push(args); if (args.p_employee_id === "e3") throw new Error("ฝ่าย HR แก้ข้อมูลของตัวเองไม่ได้"); return null; } } });
+  await w.open("view=settings&part=profiles");
+  const pasteText = w.context.document.querySelector("#hrlv-paste-text");
+  pasteText.value = "รหัส\tประเภท\tวันที่เริ่มงาน\nPP2\tรายเดือน\t01/03/2563\nPP3\tรายวัน\t2021-05-17\nZZ9\tรายวัน\t01/01/2563";
+  await w.click("#hrlv-paste-check");
+  const result = w.context.document.querySelector("#hrlv-paste-result");
+  assert.match(result.innerHTML, /ตรวจแล้ว 3 แถว \(ข้ามแถวหัวตาราง\): ตั้งค่าใหม่ 2 · เปลี่ยนจากค่าเดิม 0 · เท่าเดิม 0 · ผิดพลาด 1/);
+  assert.match(result.innerHTML, /ไม่พบรหัสพนักงานนี้ในระบบ/);
+  assert.match(result.innerHTML, /บันทึก 2 คน/);
+  assert.doesNotMatch(result.innerHTML, /hrlv-paste-reason/, "first-time setup does not ask for a reason");
+  assert.deepEqual(saved, [], "nothing is saved before the confirm");
+  await w.click("#hrlv-paste-result");
+  assert.equal(w.calls.confirms.at(-1).title, "บันทึกข้อมูลพนักงาน 2 คน?");
+  assert.deepEqual(saved.map((args) => [args.p_employee_id, args.p_employment_type, args.p_start_date, args.p_reason]), [["e2", "monthly", "2020-03-01", null], ["e3", "daily", "2021-05-17", null]], "in the pasted order, Buddhist year converted");
+  assert.match(result.innerHTML, /บันทึกสำเร็จ 1 คน · ไม่สำเร็จ 1 คน/);
+  assert.match(result.innerHTML, /บรรทัด 3 · PP3 สมศรี: ฝ่าย HR แก้ข้อมูลของตัวเองไม่ได้/);
+  assert.deepEqual(w.calls.toasts.at(-1), { message: "บันทึกสำเร็จ 1 คน · ไม่สำเร็จ 1 คน", kind: "error" });
+  assert.equal(pasteText.value.length > 0, true, "the text stays when something failed so HR can fix it");
+});
+
+test("pasting nothing or only a header explains what to do instead of saving", async () => {
+  const w = world({ role: "hr", handlers: { app_hrlv_list_profiles: () => PEOPLE_FOR_PROFILES } });
+  await w.open("view=settings&part=profiles");
+  await w.click("#hrlv-paste-check");
+  assert.match(w.context.document.querySelector("#hrlv-paste-result").innerHTML, /ยังไม่ได้วางข้อมูล/);
 });
 
 test("each settings part reads what it shows", async () => {

@@ -390,15 +390,26 @@ test("leave type form: name, group and order are required, hint and back-date da
   assert.deepEqual(model.typeParams({ id: "", name_th: " ลาบวช ", pay_group: "plus", is_active: true, sort_order: "40", attach_hint_days: "", max_backdate_days: "3" }), { p_id: null, p_name_th: "ลาบวช", p_pay_group: "plus", p_is_active: true, p_sort_order: 40, p_attach_hint_days: null, p_max_backdate_days: 3 });
 });
 
-test("quota rule form: leave type, months of service and days a year; service text reads in years and months", () => {
+test("quota rule form: leave type, years + months of service and days a year; service text reads in years and months", () => {
   const rules = model.quotaRuleRules();
-  assert.deepEqual(stepsApi.validate(rules, { leave_type_id: "", min_service_months: "", days_per_year: "" }).map((error) => error.name), ["leave_type_id", "min_service_months", "days_per_year"]);
-  assert.deepEqual(stepsApi.validate(rules, { leave_type_id: "1", min_service_months: "12", days_per_year: "367" }).map((error) => error.name), ["days_per_year"]);
-  assert.deepEqual(stepsApi.validate(rules, { leave_type_id: "1", min_service_months: "0", days_per_year: "7.5" }), []);
-  assert.deepEqual(model.quotaRuleParams({ id: "", leave_type_id: "1", employment_type: "", min_service_months: "12", days_per_year: "6" }), { p_id: null, p_leave_type_id: 1, p_employment_type: null, p_min_service_months: 12, p_days_per_year: 6 });
-  assert.equal(model.serviceText(0), "ตั้งแต่วันแรก");
-  assert.equal(model.serviceText(12), "อายุงานตั้งแต่ 1 ปี");
-  assert.equal(model.serviceText(18), "อายุงานตั้งแต่ 1 ปี 6 เดือน");
+  assert.deepEqual(stepsApi.validate(rules, { leave_type_id: "", service_years: "", service_months: "", days_per_year: "" }).map((error) => error.name), ["leave_type_id", "days_per_year"], "blank years/months mean 0");
+  assert.deepEqual(stepsApi.validate(rules, { leave_type_id: "1", service_years: "1", service_months: "", days_per_year: "367" }).map((error) => error.name), ["days_per_year"]);
+  assert.deepEqual(stepsApi.validate(rules, { leave_type_id: "1", service_years: "x", service_months: "12", days_per_year: "6" }).map((error) => error.name), ["service_years", "service_months"], "months above 11 must be entered as years");
+  assert.deepEqual(stepsApi.validate(rules, { leave_type_id: "1", service_years: "0", service_months: "0", days_per_year: "7.5" }), []);
+  assert.deepEqual(model.quotaRuleParams({ id: "", leave_type_id: "1", employment_type: "", service_years: "1", service_months: "6", days_per_year: "6" }), { p_id: null, p_leave_type_id: 1, p_employment_type: null, p_min_service_months: 18, p_days_per_year: 6 });
+  assert.equal(model.quotaRuleParams({ leave_type_id: "1", service_years: "", service_months: "", days_per_year: "6" }).p_min_service_months, 0);
+  assert.equal(model.serviceMonthsFromParts("3", ""), 36);
+  assert.equal(model.serviceText(0), "ไม่จำกัดอายุงาน");
+  assert.equal(model.serviceText(12), "ครบ 1 ปี");
+  assert.equal(model.serviceText(18), "ครบ 1 ปี 6 เดือน");
+  assert.equal(model.serviceText(6), "ครบ 6 เดือน");
+  assert.deepEqual(model.splitServiceMonths(18), { years: 1, months: 6 });
+});
+
+test("a rule reads back as one plain sentence", () => {
+  assert.equal(model.quotaRuleSummary({ leave_type_name: "พักผ่อนประจำปี", employment_type: "monthly", min_service_months: 36, days_per_year: "8.00" }), "พนักงานรายเดือน ทำงานครบ 3 ปี → พักผ่อนประจำปี 8 วัน/ปี");
+  assert.equal(model.quotaRuleSummary({ leave_type_name: "ลากิจ", employment_type: null, min_service_months: 0, days_per_year: 6 }), "ทุกคน (รายเดือนและรายวัน) ไม่จำกัดอายุงาน → ลากิจ 6 วัน/ปี");
+  assert.match(model.quotaRuleSummary({ leave_type_name: "พักผ่อน", employment_type: "daily", min_service_months: 18, days_per_year: 7.5 }), /พนักงานรายวัน ทำงานครบ 1 ปี 6 เดือน → พักผ่อน 7.5 วัน\/ปี/);
 });
 
 test("adding the first quota rule to a type warns that employees who do not match it will get 0 days", () => {
@@ -409,16 +420,127 @@ test("adding the first quota rule to a type warns that employees who do not matc
   assert.equal(model.quotaRuleWarning(existing, ""), "");
 });
 
-test("profile form: employee, employment type and start date; a reason is needed only when editing an existing profile", () => {
-  let editing = false;
-  const rules = model.profileRules({ isEdit: () => editing });
+test("profile row: type and start date are required, a reason is needed only when editing an existing profile", () => {
   const base = { employee_id: "e1", employment_type: "daily", start_date: "2020-01-01", reason: "" };
-  assert.deepEqual(stepsApi.validate(rules, base), []);
-  editing = true;
-  assert.deepEqual(stepsApi.validate(rules, base).map((error) => error.name), ["reason"]);
-  assert.deepEqual(stepsApi.validate(rules, { employee_id: "", employment_type: "", start_date: "" }).map((error) => error.name), ["employee_id", "employment_type", "start_date", "reason"]);
+  assert.deepEqual(model.validateProfileRow(base), []);
+  assert.deepEqual(model.validateProfileRow(base, { isEdit: true }).map((error) => error.name), ["reason"]);
+  assert.deepEqual(model.validateProfileRow({ ...base, reason: "แก้ผิด" }, { isEdit: true }), []);
+  assert.deepEqual(model.validateProfileRow({ employee_id: "e1", employment_type: "", start_date: "" }).map((error) => error.name), ["employment_type", "start_date"]);
+  assert.match(model.validateProfileRow({ ...base, start_date: "1980-01-01" })[0].message, /วันที่เริ่มงานไม่ถูกต้อง/, "the database accepts 1990-01-01 .. 2100-01-01 only");
+  assert.deepEqual(model.validateProfileRow({ ...base, start_date: "2026-02-30" }).map((error) => error.name), ["start_date"]);
+  assert.equal(model.validateProfileReason("", { required: true }), "การแก้ข้อมูลเดิมต้องระบุเหตุผล");
+  assert.equal(model.validateProfileReason("", { required: false }), "");
+  assert.match(model.validateProfileReason("ก".repeat(501)), /ไม่เกิน 500/);
   assert.deepEqual(model.profileParams({ ...base, reason: " แก้ผิด " }), { p_employee_id: "e1", p_employment_type: "daily", p_start_date: "2020-01-01", p_reason: "แก้ผิด" });
   assert.equal(model.profileParams(base).p_reason, null);
+});
+
+test("service age counts whole months like the database age(), today is passed in", () => {
+  const age = (start, today) => model.serviceAgeText(start, today);
+  assert.equal(age("2024-09-10", "2026-12-16"), "2 ปี 3 เดือน");
+  assert.equal(age("2026-04-16", "2026-12-16"), "8 เดือน", "same day of month counts the month");
+  assert.equal(age("2026-04-17", "2026-12-16"), "7 เดือน", "a day short = one month less");
+  assert.equal(age("2024-12-16", "2026-12-16"), "2 ปี", "no zero-month suffix");
+  assert.equal(age("2026-12-01", "2026-12-16"), "ยังไม่ครบ 1 เดือน");
+  assert.equal(age("2026-12-16", "2026-12-16"), "ยังไม่ครบ 1 เดือน", "started today");
+  assert.equal(age("2027-01-01", "2026-12-16"), "ยังไม่เริ่มงาน");
+  assert.equal(age("", "2026-12-16"), "");
+  assert.equal(age(null, "2026-12-16"), "");
+  assert.equal(model.serviceMonthsBetween("2026-01-31", "2026-02-28"), 0, "end of month: not yet a full month");
+  assert.equal(model.serviceMonthsBetween("2020-02-29", "2024-02-29"), 48);
+  assert.equal(model.serviceMonthsBetween("2026-12-20", "2026-12-16"), -1);
+  assert.equal(model.serviceMonthsBetween("bad", "2026-12-16"), null);
+  assert.equal(model.formatServiceSpan(25), "2 ปี 1 เดือน");
+});
+
+const PEOPLE = [
+  { employee_id: "e1", employee_no: "MK1", full_name: "สมชาย ใจดี", department_name: "การตลาด", is_active: true, has_profile: true, employment_type: "monthly", start_date: "2020-01-01" },
+  { employee_id: "e2", employee_no: "PP2", full_name: "สมหญิง", department_name: "ผลิต", is_active: true, has_profile: false },
+  { employee_id: "e3", employee_no: "PP3", full_name: "ใหม่ ล่าสุด", department_name: "ผลิต", is_active: true, has_profile: true, employment_type: "daily", start_date: "2025-05-05" },
+  { employee_id: "e4", employee_no: "XX9", full_name: "ลาออกแล้ว", department_name: "ผลิต", is_active: false, has_profile: false },
+];
+
+test("profile list: counts and filters ignore inactive people, search covers code, name and department", () => {
+  assert.deepEqual(model.profileCounts(PEOPLE), { total: 3, configured: 2, missing: 1, monthly: 1, daily: 1 });
+  assert.deepEqual(model.filterProfiles(PEOPLE).map((row) => row.employee_id), ["e1", "e2", "e3"]);
+  assert.deepEqual(model.filterProfiles(PEOPLE, { filter: "missing" }).map((row) => row.employee_id), ["e2"]);
+  assert.deepEqual(model.filterProfiles(PEOPLE, { filter: "monthly" }).map((row) => row.employee_id), ["e1"]);
+  assert.deepEqual(model.filterProfiles(PEOPLE, { filter: "daily" }).map((row) => row.employee_id), ["e3"]);
+  assert.deepEqual(model.filterProfiles(PEOPLE, { query: "ผลิต" }).map((row) => row.employee_id), ["e2", "e3"]);
+  assert.deepEqual(model.filterProfiles(PEOPLE, { query: " mk1 " }).map((row) => row.employee_id), ["e1"]);
+  assert.equal(model.readProfileFilter("daily"), "daily");
+  assert.equal(model.readProfileFilter("nope"), "all");
+});
+
+test("paste cells: types and dates accept the forms HR will actually copy from Excel", () => {
+  for (const [text, expected] of [["รายเดือน", "monthly"], [" Monthly ", "monthly"], ["ด", "monthly"], ["รายวัน", "daily"], ["DAILY", "daily"], ["ว", "daily"], ["", ""], ["รายสัปดาห์", ""]]) assert.equal(model.parsePasteType(text), expected, text);
+  for (const [text, expected] of [
+    ["01/03/2563", "2020-03-01"], ["1/3/2563", "2020-03-01"], ["01-03-2020", "2020-03-01"], ["01.03.2020", "2020-03-01"],
+    ["2020-03-01", "2020-03-01"], ["2020-03-01 00:00:00", "2020-03-01"], ["2563-03-01", "2020-03-01"],
+    ["31/02/2563", ""], ["", ""], ["abc", ""], ["01/03/1980", ""], ["01/03/2700", ""],
+  ]) assert.equal(model.parsePasteDate(text), expected, text);
+});
+
+test("paste review: header skipped, each row classified, duplicates and unknown codes rejected, a reason is asked for only when something changes", () => {
+  const text = [
+    "รหัสพนักงาน\tประเภท\tวันที่เริ่มงาน",
+    "PP2\tรายเดือน\t05/05/2564", // ใหม่
+    "mk1\tรายวัน\t01/01/2563", // เปลี่ยนประเภท
+    "PP3\tรายวัน\t2025-05-05", // เท่าเดิม
+    "NOPE\tรายวัน\t01/01/2563", // ไม่พบรหัส
+    "",
+    "PP2\tรายวัน\t01/01/2563", // ซ้ำ (ทั้งสองแถวของ PP2 ผิด)
+  ].join("\r\n");
+  const review = model.parseProfilePaste(text, PEOPLE);
+  assert.equal(review.error, "");
+  assert.equal(review.skippedHeader, true);
+  assert.deepEqual(review.rows.map((row) => [row.line, row.employeeNo, row.status]), [[2, "PP2", "error"], [3, "mk1", "change"], [4, "PP3", "same"], [5, "NOPE", "error"], [7, "PP2", "error"]]);
+  assert.match(review.rows[0].message, /ซ้ำ/);
+  assert.match(review.rows[3].message, /ไม่พบรหัส/);
+  assert.deepEqual(review.rows[1].previous, { employmentType: "monthly", startDate: "2020-01-01" });
+  assert.equal(review.rows[1].name, "สมชาย ใจดี");
+  assert.deepEqual(review.counts, { new: 0, change: 1, same: 1, error: 3 });
+  assert.equal(review.needsReason, true);
+  assert.deepEqual(review.savable.map((row) => row.employeeId), ["e1"]);
+
+  const onlyNew = model.parseProfilePaste("PP2,ด,01/01/2563", PEOPLE);
+  assert.equal(onlyNew.skippedHeader, false);
+  assert.equal(onlyNew.needsReason, false, "first-time setup needs no reason");
+  assert.deepEqual(onlyNew.rows.map((row) => [row.status, row.employmentType, row.startDate]), [["new", "monthly", "2020-01-01"]]);
+
+  assert.match(model.parseProfilePaste("PP2\tรายเดือน\t99/99/2563", PEOPLE).rows[0].message, /วันที่/);
+  assert.match(model.parseProfilePaste("PP2\tx\t01/01/2563", PEOPLE).rows[0].message, /ประเภท/);
+  assert.match(model.parseProfilePaste("PP2\tรายเดือน", PEOPLE).rows[0].message, /วันที่/, "a missing third column is a date problem");
+  assert.match(model.parseProfilePaste("   \n ", PEOPLE).error, /ยังไม่ได้วางข้อมูล/);
+  assert.match(model.parseProfilePaste("รหัส\tประเภท\tวันที่", PEOPLE).error, /มีแต่แถวหัวตาราง/);
+  const many = Array.from({ length: model.MAX_PASTE_ROWS + 1 }, (_, index) => `A${index}\tด\t01/01/2563`).join("\n");
+  assert.match(model.parseProfilePaste(many, PEOPLE).error, /ไม่เกิน 200 แถว/);
+  const exactly = Array.from({ length: model.MAX_PASTE_ROWS }, (_, index) => `A${index}\tด\t01/01/2563`).join("\n");
+  assert.equal(model.parseProfilePaste(exactly, PEOPLE).error, "", "200 rows is the limit, not over it");
+});
+
+test("paste save runs one person at a time in order, a failure does not stop the rest, and only changed rows carry the reason", async () => {
+  const review = model.parseProfilePaste("PP2\tด\t01/01/2563\nMK1\tว\t01/01/2563\nPP3\tด\t05/05/2025", PEOPLE);
+  const order = [];
+  let running = 0;
+  let maxRunning = 0;
+  const progress = [];
+  const results = await model.runProfileBatch(review.savable, async (params) => {
+    running += 1;
+    maxRunning = Math.max(maxRunning, running);
+    order.push(params);
+    await new Promise((resolve) => setImmediate(resolve));
+    running -= 1;
+    if (params.p_employee_id === "e2") throw new Error("ฝ่าย HR แก้ข้อมูลของตัวเองไม่ได้");
+  }, { reason: "HR ตรวจทานใหม่", onProgress: (info) => progress.push([info.done, info.total]) });
+  assert.equal(maxRunning, 1, "never in parallel");
+  assert.deepEqual(order.map((params) => params.p_employee_id), ["e2", "e1", "e3"]);
+  assert.deepEqual(order.map((params) => params.p_reason), [null, "HR ตรวจทานใหม่", "HR ตรวจทานใหม่"], "new person: no reason; changed people: the shared reason");
+  assert.deepEqual(results.map((item) => item.ok), [false, true, true]);
+  assert.equal(results[0].message, "ฝ่าย HR แก้ข้อมูลของตัวเองไม่ได้");
+  assert.deepEqual(progress, [[0, 3], [1, 3], [2, 3], [3, 3]]);
+  assert.deepEqual(model.batchSummary(results), { ok: 2, failed: 1, complete: false, message: "บันทึกสำเร็จ 2 คน · ไม่สำเร็จ 1 คน" });
+  assert.equal(model.batchSummary([{ ok: true }]).message, "บันทึกสำเร็จครบ 1 คน");
 });
 
 test("override, form-settings and staff forms", () => {

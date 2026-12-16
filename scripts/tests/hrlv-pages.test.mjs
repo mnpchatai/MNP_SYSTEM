@@ -97,7 +97,7 @@ test("the balance card lists limited types with what is left, unlimited ones as 
     { leave_type_id: 1, name_th: "ลากิจ", pay_group: "plus", is_active: true, limited: true, source: "rule", entitlement_minutes: 3 * D, used_minutes: D, pending_minutes: 0, remaining_minutes: 2 * D },
     { leave_type_id: 3, name_th: "ลาไม่ได้รับค่าจ้าง", pay_group: "minus", is_active: true, limited: false, source: "none", used_minutes: 0, pending_minutes: 0 },
   ] });
-  assert.match(html, /ปี 2569 · รายเดือน · เข้างาน 01\/01\/2563/);
+  assert.match(html, /ปี 2569 · รายเดือน · เริ่มงาน 01\/01\/2563/);
   assert.match(html, /<strong>2 วัน<\/strong>/);
   assert.match(html, /ไม่จำกัด/);
   assert.match(pages.balanceCard({ has_profile: false }), /ติดต่อฝ่ายทรัพยากรบุคคล/);
@@ -232,18 +232,55 @@ test("settings: profiles flag people without data, types show the group and rule
     { employee_id: "e1", employee_no: "MK1", full_name: "สมชาย", department_name: "การตลาด", is_active: true, has_profile: true, employment_type: "daily", start_date: "2020-01-01" },
     { employee_id: "e2", employee_no: "PP2", full_name: "สมหญิง", department_name: "ผลิต", is_active: true, has_profile: false },
   ] });
-  assert.match(profiles, /ยังไม่มีข้อมูล 1 คน/);
-  assert.match(profiles, /data-profile-edit="e2"[^>]*data-profile-has="0">ตั้งค่า</);
-  assert.match(profiles, /data-profile-edit="e1"[^>]*data-profile-has="1">แก้ไข</);
+  assert.match(profiles, /ตั้งค่าแล้ว 1 \/ 2 คน/);
+  assert.match(profiles, /เหลือ 1 คนที่ยังไม่ได้ตั้งค่า \(ยื่นใบลาไม่ได้\)/);
+  assert.match(profiles, /ยังไม่ตั้งค่า \(1\)/);
+  assert.match(profiles, /ยังไม่ได้ตั้งค่า \(ยื่นใบลาไม่ได้\)<\/span>/, "the badge on the person row");
+  assert.doesNotMatch(profiles, /วันเข้างาน|ยังไม่มีข้อมูล/);
+  assert.match(profiles, /วันที่เริ่มงาน ใช้คำนวณอายุงาน/);
+  assert.match(profiles, /รายเดือน → ผู้จัดการทั่วไป · รายวัน → ผู้จัดการโรงงาน/);
+  assert.match(profiles, /กรอกเฉพาะตอนแก้ข้อมูลเดิม — ตั้งค่าครั้งแรกไม่ต้องกรอก/);
+  // คนที่ตั้งค่าแล้ว = แถวอ่านอย่างเดียว + ปุ่มแก้ไข + อายุงาน · คนที่ยังไม่ตั้งค่า = ช่องกรอกในแถวเลย + ปุ่มบันทึก
+  const set = profiles.match(/<tr class="hrlv-prow"[^>]*data-profile-row="e1"[\s\S]*?<\/tr>/)[0];
+  assert.match(set, /data-profile-edit="e1">แก้ไข</);
+  assert.match(set, /<span data-pf="age">\d+ ปี/);
+  assert.doesNotMatch(set, /data-pf="type"|data-pf="start"/);
+  const missing = profiles.match(/<tr class="hrlv-prow is-missing is-open"[^>]*data-profile-row="e2"[\s\S]*?<\/tr>/)[0];
+  assert.match(missing, /<select class="select" data-pf="type"[^>]*>[\s\S]*<option value="monthly">รายเดือน<\/option>/);
+  assert.match(missing, /<input class="input"[^>]*data-pf="start" type="date"/);
+  assert.match(missing, /data-profile-save="e2">บันทึก</);
+  assert.doesNotMatch(missing, /data-pf="reason"|data-profile-cancel/, "first-time setup: no reason field, nothing to cancel");
+  assert.match(missing, /<span data-pf="age">—<\/span>/);
+  // กดแก้ไขแล้ว: ช่องกรอก + เหตุผลที่แก้ไข + ยกเลิก
+  const editing = pages.profileRow({ employee_id: "e1", employee_no: "MK1", full_name: "สมชาย", has_profile: true, employment_type: "daily", start_date: "2020-01-01" }, { editing: true, today: "2026-12-16", error: "ฝ่าย HR แก้ข้อมูลของตัวเองไม่ได้" });
+  assert.match(editing, /<option value="daily" selected>รายวัน</);
+  assert.match(editing, /value="2020-01-01"/);
+  assert.match(editing, /data-pf="reason"/);
+  assert.match(editing, /data-profile-cancel="e1">ยกเลิก</);
+  assert.match(editing, /<span data-pf="age">6 ปี 11 เดือน<\/span>/);
+  assert.match(editing, /data-pf="error" role="alert">ฝ่าย HR แก้ข้อมูลของตัวเองไม่ได้</);
+  // ตัวกรอง "ยังไม่ตั้งค่า" = เห็นเฉพาะคนที่ยังไม่ตั้งค่า
+  const onlyMissing = pages.profilesPart({ profiles: [
+    { employee_id: "e1", employee_no: "MK1", full_name: "สมชาย", department_name: "การตลาด", is_active: true, has_profile: true, employment_type: "daily", start_date: "2020-01-01" },
+    { employee_id: "e2", employee_no: "PP2", full_name: "สมหญิง", department_name: "ผลิต", is_active: true, has_profile: false },
+  ], filter: "missing" });
+  assert.doesNotMatch(onlyMissing, /data-profile-row="e1"/);
+  assert.match(onlyMissing, /data-profile-row="e2"/);
+  assert.match(onlyMissing, /class="hrlv-subnav-link active" aria-current="page" href="[^"]*filter=missing"/);
+  assert.match(onlyMissing, /id="hrlv-paste-open"/);
+  assert.match(onlyMissing, /id="hrlv-paste-card"[^>]*hidden/);
+  assert.match(pages.profileSummary({ total: 5, configured: 5, missing: 0, monthly: 3, daily: 2 }), /ตั้งค่าครบทุกคนแล้ว/);
   const types = pages.typesPart({ types: TYPES });
   assert.match(types, /เตือนแนบเอกสารเมื่อลา ≥ 3 วัน · ยื่นย้อนหลังได้ 7 วัน/);
   assert.match(types, /data-type-edit="2"[^>]*data-type-backdate="7"/);
   assert.match(types, /ลบประเภทไม่ได้/);
   const rules = pages.rulesPart({ rules: [{ id: 5, leave_type_id: 1, leave_type_name: "ลากิจ", employment_type: null, min_service_months: 12, days_per_year: "6.00" }], types: TYPES });
-  assert.match(rules, /ประเภทลาที่ไม่มีกฎเลย = ไม่จำกัด/);
-  assert.match(rules, /แต่พนักงานไม่ตรงกฎ = 0 วัน/);
-  assert.match(rules, /ทั้งรายวันและรายเดือน/);
-  assert.match(rules, /อายุงานตั้งแต่ 1 ปี/);
+  assert.match(rules, /ยังไม่ครบอายุงานตามกฎ = ได้ 0 วัน/);
+  assert.match(rules, /ครบ 1 ปี/);
+  assert.match(rules, /ทุกคน \(รายเดือนและรายวัน\) ทำงานครบ 1 ปี → ลากิจ 6 วัน\/ปี/, "the plain-language sentence per rule");
+  assert.match(rules, /name="service_years"[^>]*>[\s\S]*name="service_months"/, "service is entered as years and months");
+  assert.doesNotMatch(rules, /min_service_months/);
+  assert.match(rules, /ไม่มีกฎเลย = ลาได้ไม่จำกัดวัน/);
   assert.match(rules, /data-rule-delete="5"/);
   assert.doesNotMatch(rules.match(/<select class="select" id="hrlv-rule-type"[\s\S]*?<\/select>/)[0], /ลาไม่ได้รับค่าจ้าง/, "only leave+ types can have entitlement rules");
   const staff = pages.staffPart({ staff: [{ employee_no: "HR1", full_name: "เอช อาร์", is_active: true }, { employee_no: "HR2", full_name: "เอช สอง", is_active: true }], myEmployeeNo: "HR1" });
