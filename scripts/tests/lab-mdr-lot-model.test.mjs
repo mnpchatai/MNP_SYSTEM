@@ -54,8 +54,8 @@ test("report sheet: header ID, Name, TestDate, Time in either variant; Excel ser
     const result = await read("T0001F1 5-11-26.xls", [header, reportRow("121", "T0001F1", "2026-11-10", "08:23"), reportRow("212", "T0001F1", "2026-11-10", "16:11")]);
     assert.equal(result.ok, true);
     assert.deepEqual(result.report.rows, [
-      { report_id: "121", name: "T0001F1", test_date: "2026-11-10", test_time: "08:23" },
-      { report_id: "212", name: "T0001F1", test_date: "2026-11-10", test_time: "16:11" },
+      { report_id: "121", name: "T0001F1", test_date: "2026-11-10", test_time: "08:23", temperature_c: 155 },
+      { report_id: "212", name: "T0001F1", test_date: "2026-11-10", test_time: "16:11", temperature_c: 155 },
     ]);
     assert.deepEqual([result.report.name, result.report.production_date, result.report.bad], ["T0001F1", "2026-11-05", 0]);
   }

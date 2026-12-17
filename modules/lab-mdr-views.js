@@ -680,8 +680,10 @@
       const note = [START_NOTE, part.curveUnitNote].filter(Boolean).join(" ");
       return `<th scope="col" class="num" title="${esc(note)}">${esc(text)}</th>`;
     };
-    const head = `<tr><th scope="col" class="sticky">ล็อต (Batch lot)</th><th scope="col">เวลา</th>${metrics.map(headCell).join("")}${showResult ? `<th scope="col">ผลของเครื่อง (Result)</th>` : ""}</tr>`;
-    const span = 2 + metrics.length + (showResult ? 1 : 0);
+    // อุณหภูมิทดสอบ (°C) ของแต่ละครั้งเป็นคอลัมน์เสมอ: สูตรเดียวทดสอบได้หลายอุณหภูมิ (เช่น SCR 150/160 °C · เจ้าของงานขอ 2026-12-17) ค่ามาจากไฟล์ของเครื่อง
+    const head = `<tr><th scope="col" class="sticky">ล็อต (Batch lot)</th><th scope="col">เวลา</th><th scope="col" class="num" title="อุณหภูมิทดสอบจากไฟล์ของเครื่อง">อุณหภูมิ (°C)</th>${metrics.map(headCell).join("")}${showResult ? `<th scope="col">ผลของเครื่อง (Result)</th>` : ""}</tr>`;
+    const span = 3 + metrics.length + (showResult ? 1 : 0);
+    const heatCell = (test) => `<td class="num">${Number.isFinite(test.temperature_c) ? esc(String(test.temperature_c)) : "–"}</td>`;
     const cell = (metric, test) => {
       const value = model.metricValue(test, metric.key);
       if ((test.no_swell || test.not_cured) && metric.key in LEFT_OUT_RAW) {
@@ -719,10 +721,10 @@
         const name = model.formatCondition(group);
         const sub = mixed ? `<tr class="lab-mdr-cond-row"><th colspan="${span}">${esc(name)}<span class="lab-mdr-day-count">${group.tests.length} ครั้ง</span></th></tr>` : "";
         const label = mixed ? `<span class="sr-only"> ${esc(name)}</span>` : "";
-        const rows = group.tests.map((test) => `<tr>${lotCell(test)}<td>${esc(test.test_time)}</td>${metrics.map((metric) => cell(metric, test)).join("")}${result(test)}</tr>`).join("");
+        const rows = group.tests.map((test) => `<tr>${lotCell(test)}<td>${esc(test.test_time)}</td>${heatCell(test)}${metrics.map((metric) => cell(metric, test)).join("")}${result(test)}</tr>`).join("");
         const tail = showResult ? "<td></td>" : "";
-        const avg = `<tr class="lab-mdr-stat"><th scope="row" class="sticky">AVG${label}</th><td></td>${metrics.map((metric) => `<td class="num">${esc(model.formatMetric(metric, group.stats[metric.key].avg, partKey))}</td>`).join("")}${tail}</tr>`;
-        const sd = `<tr class="lab-mdr-stat lab-mdr-sd"><th scope="row" class="sticky">SD${label}</th><td></td>${metrics.map((metric) => `<td class="num">${esc(model.formatSd(metric, group.stats[metric.key].sd, partKey))}</td>`).join("")}${tail}</tr>`;
+        const avg = `<tr class="lab-mdr-stat"><th scope="row" class="sticky">AVG${label}</th><td></td><td></td>${metrics.map((metric) => `<td class="num">${esc(model.formatMetric(metric, group.stats[metric.key].avg, partKey))}</td>`).join("")}${tail}</tr>`;
+        const sd = `<tr class="lab-mdr-stat lab-mdr-sd"><th scope="row" class="sticky">SD${label}</th><td></td><td></td>${metrics.map((metric) => `<td class="num">${esc(model.formatSd(metric, group.stats[metric.key].sd, partKey))}</td>`).join("")}${tail}</tr>`;
         return `${sub}${rows}${avg}${sd}`;
       }).join("");
       return `<tbody>${dayHead}${blocks}</tbody>`;
