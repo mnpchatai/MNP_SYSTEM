@@ -95,7 +95,7 @@ test("upload result: added per test set, duplicates, and every skipped file grou
   assert.match(visibleText(html), /เพิ่มผลใหม่ 3 ครั้ง \(ทดสอบการสุกของยาง 3\)/);
   assert.match(html, /มีอยู่แล้ว 2 ครั้ง/);
   assert.match(html, /<summary>ข้าม 2 ไฟล์<\/summary>/);
-  assert.match(html, /ชื่อสูตรไม่ลงท้ายด้วย F1 หรือ F2<\/strong> · 2 ไฟล์/);
+  assert.match(html, /ชื่อสูตรไม่ลงท้ายด้วย F1 หรือ F2 \(หรือ F1\/F2 ตามด้วยอุณหภูมิทดสอบที่ตรงกับในไฟล์\)<\/strong> · 2 ไฟล์/);
   assert.match(html, /B0005\$111\.ini, B0005\$112\.ini/);
   const failed = views.uploadResult({ added: { F1: 0, F2: 0 }, duplicates: 0, failed: "อัปโหลดไม่สำเร็จ 4 ครั้ง: <b>", skipped: [] });
   assert.match(failed, /&lt;b&gt;/, "error text is escaped");
@@ -301,7 +301,9 @@ test("B: the table shows the set time once, and a day with two set times gets tw
   assert.match(html, /<td class="num">6.01<\/td>/, "AVG MH−ML of the 20-minute tests");
   assert.match(html, /<span class="lab-mdr-day-cond">30 นาที · 155 °C<\/span>/, "11 Nov has one condition: said once in its day row");
   assert.equal(count(visibleText(html.replace(/<span class="sr-only">[^<]*<\/span>/g, "")), /30 นาที/g), 2, "seen once per day, not on every test row");
-  assert.doesNotMatch(html, /อุณหภูมิ \(°C\)|Result/, "no temperature column (it is part of the condition) and no Result column when every test is OK");
+  assert.doesNotMatch(html, /Result/, "no Result column when every test is OK");
+  assert.match(html, /<th scope="col" class="num" title="อุณหภูมิทดสอบจากไฟล์ของเครื่อง">อุณหภูมิ \(°C\)<\/th>/, "a temperature column: one formula can be tested at several temperatures (owner 2026-12-17)");
+  assert.match(html, /<td>10:00<\/td><td class="num">155<\/td>/, "each test row shows its own temperature from the machine file");
   const single = views.resultsTable("F1", model.groupByDate(mixed.slice(0, 3)), []);
   assert.match(single, /<p class="lab-mdr-cond-all">ทุกครั้งทดสอบ 30 นาที · 155 °C<\/p>/, "one condition in the whole table: stated once above it");
   assert.doesNotMatch(single, /lab-mdr-day-cond|lab-mdr-cond-row/);
@@ -876,11 +878,11 @@ test("start torque in the results table: a column before ML with the chart unit,
   ]);
   const html = views.resultsTable("F1", model.groupByDate(f1), []);
   const heads = [...html.matchAll(/<th scope="col"[^>]*>([^<]*)<\/th>/g)].map((match) => match[1]);
-  assert.deepEqual(heads.slice(0, 4), ["ล็อต (Batch lot)", "เวลา", "แรงบิดเริ่มต้น (dNm)", "ML (dNm)"], "before ML, unit in the header like the other columns");
+  assert.deepEqual(heads.slice(0, 5), ["ล็อต (Batch lot)", "เวลา", "อุณหภูมิ (°C)", "แรงบิดเริ่มต้น (dNm)", "ML (dNm)"], "before ML, unit in the header like the other columns");
   assert.match(html, /<th scope="col" class="num" title="แรงบิดที่วินาทีที่ 0 ของกราฟ">แรงบิดเริ่มต้น \(dNm\)<\/th>/, "F1: the explanation is in title only, the visible text stays the accessible name");
   assert.doesNotMatch(html, /aria-label=/, "no aria-label replaces the header name");
   assert.doesNotMatch(visibleText(html), /วินาทีที่ 0 ของกราฟ/, "no permanent explanation text");
-  assert.match(html, /<td>15:49<\/td><td class="num">0\.25<\/td><td class="num">2\.18<\/td>/, "F1 value with 2 decimals, in front of ML");
+  assert.match(html, /<td>15:49<\/td><td class="num">\d+<\/td><td class="num">0\.25<\/td><td class="num">2\.18<\/td>/, "F1 value with 2 decimals, in front of ML");
   assert.match(html, /<td class="num">0\.30<\/td>/, "AVG");
   assert.match(html, /<td class="num">0\.071<\/td>/, "SD with one more decimal, as ML");
 
@@ -893,8 +895,8 @@ test("start torque in the results table: a column before ML with the chart unit,
   assert.match(f2Html, /<th scope="col" class="num" title="แรงบิดที่วินาทีที่ 0 ของกราฟ กราฟแสดงแรงบิดเป็น N\.m[^"]*10 เท่าของกราฟ">แรงบิดเริ่มต้น \(N\.m\)<\/th><th scope="col" class="num">ML \(N\.m\)<\/th><th scope="col" class="num">MH \(N\.m\)<\/th><th scope="col" class="num">MH−ML \(N\.m\)<\/th>/,
     "F2: N.m in every torque header (owner confirmed 2026-12-04), the unit note reused in the title");
   assert.match(f2Html, /<td class="num">775\.5<\/td><td class="num">8,444<\/td><td class="num">34,131<\/td>/, "F2: 1 decimal; ML/MH are the result-file values, unchanged");
-  assert.match(f2Html, /<td>08:20<\/td><td class="num">1,224\.5<\/td><td class="num">6,092<\/td>/, "thousands separator");
-  assert.match(f2Html, /<td>08:30<\/td><td class="num">–<\/td><td class="num">8,444<\/td>/, "a test without a curve yet: a dash");
+  assert.match(f2Html, /<td>08:20<\/td><td class="num">155<\/td><td class="num">1,224\.5<\/td><td class="num">6,092<\/td>/, "thousands separator");
+  assert.match(f2Html, /<td>08:30<\/td><td class="num">155<\/td><td class="num">–<\/td><td class="num">8,444<\/td>/, "a test without a curve yet: a dash");
   assert.match(f2Html, /<td class="num">1,000\.0<\/td>/, "AVG of the two rows that have a value (not of three)");
   assert.match(f2Html, /<td class="num">317\.49<\/td>/, "SD of those two, one decimal more");
   assert.equal(f2[1].no_swell, true);
@@ -910,7 +912,7 @@ test("start torque: a feed without the key (migration not applied, or no curve a
   const html = views.resultsTable("F1", model.groupByDate(old), []);
   assert.doesNotMatch(html, /แรงบิดเริ่มต้น/, "no value in any shown row: no column");
   const heads = [...html.matchAll(/<th scope="col"[^>]*>([^<]*)<\/th>/g)].map((match) => match[1]);
-  assert.deepEqual(heads.slice(0, 3), ["ล็อต (Batch lot)", "เวลา", "ML (dNm)"], "ML is the first value column");
+  assert.deepEqual(heads.slice(0, 4), ["ล็อต (Batch lot)", "เวลา", "อุณหภูมิ (°C)", "ML (dNm)"], "ML is the first value column");
   const rows = html.split("<tr").filter((row) => /<th scope="row"/.test(row));
   assert.equal(rows.length, 4, "two tests + AVG + SD");
   const headCells = count(html.slice(html.indexOf("<thead>"), html.indexOf("</thead>")), /<th /g);

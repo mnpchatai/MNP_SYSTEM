@@ -76,7 +76,7 @@
   const SKIP = Object.freeze({
     notIni: "ไม่ใช่ไฟล์ .ini",
     tooBig: "ไฟล์ใหญ่เกิน 1 MB",
-    noSuffix: "ชื่อสูตรไม่ลงท้ายด้วย F1 หรือ F2",
+    noSuffix: "ชื่อสูตรไม่ลงท้ายด้วย F1 หรือ F2 (หรือ F1/F2 ตามด้วยอุณหภูมิทดสอบที่ตรงกับในไฟล์)",
     badName: "ชื่อสูตรมีอักขระที่ระบบไม่รองรับ",
     unreadable: "อ่านหัวไฟล์ไม่ได้ (ไม่มี ID, Name, Testdate หรือ Testtime)",
     badCurve: "ข้อมูลกราฟไม่ครบหรือผิดรูปแบบ",
@@ -125,6 +125,30 @@
     if (!NAME_PATTERN.test(name)) return { name, error: SKIP.badName };
     return { name, formula: name.slice(0, -2), part: `F${suffix[1]}` };
   }
+
+  // ชื่อที่ต่อท้ายด้วยอุณหภูมิทดสอบ (หน้างาน SCR 2026-12-16: SCR001F1160, SCR001F2150, SCR001F150) ชื่อมีไว้ให้คนค้นหา อุณหภูมิที่ใช้คือค่าในไฟล์เสมอ
+  // (Testtemperature ของ .ini / คอลัมน์ Temp ของรายงาน · เจ้าของงานยืนยัน 2026-12-17) จึงตัดเลขท้ายออกเฉพาะเมื่อเท่ากับอุณหภูมิในไฟล์พอดี:
+  //   <สูตร>F1<อุณหภูมิ> / <สูตร>F2<อุณหภูมิ> → <สูตร>F1 / <สูตร>F2 (ชื่อที่เก็บ ไม่มีเลขอุณหภูมิ สูตรเดียวกันจึงรวมทุกอุณหภูมิ แยกด้วย temperature_c)
+  //   <สูตร>F<อุณหภูมิ> (ไม่มี 1/2) → part = null ให้ผู้เรียกตัดสินจากเนื้อไฟล์ (parseIni: มีกราฟ = F1 ไม่มี = F2)
+  //   ชื่อลงท้าย F1/F2 อยู่แล้ว = ใช้ตามเดิม (splitName) · temperature = ตัวเลข °C จากไฟล์ ไม่มี/ไม่ใช่จำนวนเต็ม = ไม่ตัด
+  // → splitName ของชื่อที่เก็บ (มี raw = ชื่อในไฟล์) | { name: ชื่อในไฟล์, formula, part: null, raw } | { name, error }
+  function readName(rawName, temperature) {
+    const raw = String(rawName ?? "").trim();
+    const heat = Number.isInteger(temperature) && temperature > 0 ? String(temperature) : "";
+    if (!/F[12]$/.test(raw) && heat && raw.length > heat.length && raw.endsWith(heat)) {
+      const stem = raw.slice(0, -heat.length);
+      if (/F[12]$/.test(stem)) return { ...splitName(stem), raw };
+      if (/F$/.test(stem) && stem.length > 1) {
+        const formula = stem.slice(0, -1);
+        // ชื่อที่จะเก็บ (สูตร + F1/F2) ต้องผ่านรูปแบบเดียวกับฐานข้อมูลทั้งสองแบบ
+        if (!NAME_PATTERN.test(`${formula}F1`)) return { name: raw, error: SKIP.badName };
+        return { name: raw, formula, part: null, raw };
+      }
+    }
+    return { ...splitName(raw), raw };
+  }
+  // ชื่อที่เก็บของผลที่ readName ยังไม่รู้ part: part มาจากเนื้อไฟล์
+  const withPart = (named, part) => (named.part ? named : { ...named, name: `${named.formula}${part}`, part });
 
   // ผลการสุกจากกราฟ (แรงบิดทุก 1 วินาที เริ่มวินาที 0) เวลาที่ไม่ถึงเกณฑ์ภายในการทดสอบ = null
   // ML = จุดต่ำสุดครั้งแรก · MH = สูงสุดตั้งแต่จุดนั้น (เจ้าของงานยืนยัน 2026-12-08: บางกราฟเริ่มสูงที่วินาที 0 ตอนปิดแม่พิมพ์แล้วแรงบิดลดลง
@@ -183,7 +207,9 @@
       || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) {
       return { ok: false, reason: SKIP.unreadable, name: String(header.Name ?? "").trim() };
     }
-    const named = splitName(header.Name);
+    const temperature = num(header.Testtemperature);
+    const setMinutes = num(header.Settime);
+    let named = readName(header.Name, temperature);
     if (named.error) return { ok: false, reason: named.error, name: named.name };
     if (date > localDate(now + DAY_MS)) return { ok: false, reason: SKIP.futureDate, name: named.name };
 
@@ -200,6 +226,8 @@
       if (curve.length >= MAX_POINTS) return { ok: false, reason: SKIP.curveTooLong, name: named.name };
       curve.push(torque);
     }
+    // ชื่อไม่บอก F1/F2 (<สูตร>F<อุณหภูมิ>): ไฟล์ผลที่มีกราฟแรงบิด = F1 (ทดสอบการสุก) · มีแต่หัวไฟล์ = F2 (ทดสอบการพองตัว) ตามรูปแบบไฟล์ของเครื่อง
+    named = withPart(named, curve.length > 0 ? "F1" : "F2");
     const part = findPart(named.part);
     let values;
     if (curve.length > 0) {
@@ -212,8 +240,6 @@
       if (ml === null || mh === null || ml < 0 || mh < ml) return { ok: false, reason: SKIP.badValues, name: named.name };
       values = { ml, mh, ts1_s: parseClock(header.TS1), ts2_s: parseClock(header.TS2), ...headerTimes(header) };
     }
-    const temperature = num(header.Testtemperature);
-    const setMinutes = num(header.Settime);
     if (temperature === null || setMinutes === null || temperature < 0 || temperature > 300 || setMinutes < 0 || setMinutes > 600) {
       return { ok: false, reason: SKIP.unreadable, name: named.name };
     }
@@ -233,7 +259,7 @@
       curve: curve.length > 0 ? curve : null,
       header,
     };
-    return { ok: true, test, formula: named.formula, part: named.part, key: testKey(test) };
+    return { ok: true, test, formula: named.formula, part: named.part, key: testKey(test), ...(named.raw !== named.name ? { source_name: named.raw } : {}) };
   }
 
   const testKey = (test) => [test.name, test.test_date, test.test_time, test.machine_id].join("|");
@@ -269,13 +295,22 @@
     return inRange(fallback) ? fallback : null;
   }
 
+  // ไฟล์กราฟไม่มีหัวไฟล์ จึงไม่มีอุณหภูมิให้เทียบเหมือน readName: ชื่อในชื่อไฟล์ที่ต่อท้ายด้วยอุณหภูมิสามหลัก (100–299 °C) → ชื่อที่เก็บของผล F2
+  //   <สูตร>F2<อุณหภูมิ> → <สูตร>F2 · <สูตร>F<อุณหภูมิ> → <สูตร>F2 (ไฟล์กราฟแยกมีเฉพาะ F2) · <สูตร>F1<อุณหภูมิ> → <สูตร>F1 (ข้ามด้วยเหตุผล curveIsF1)
+  //   ชื่อแบบอื่นใช้ตามเดิม · ผล F2 ที่กราฟจะแนบต้องอัปโหลดจากไฟล์ผลที่ชื่อเดียวกันก่อน (ชื่อ + วันที่ + ID)
+  function curveName(fileName) {
+    const heated = /^(.+F)([12]?)([12]\d{2})$/.exec(fileName);
+    if (!heated || /F[12]$/.test(fileName)) return fileName;
+    return `${heated[1]}${heated[2] || "2"}`;
+  }
   // ไฟล์กราฟหนึ่งไฟล์ → { ok: true, item: { name, machine_id, test_date, curve } } หรือ { ok: false, reason, name }
   function parseCurveFile(path, text, modified = null, now = Date.now()) {
     const base = String(path ?? "").split(/[\\/]/).at(-1) ?? "";
     const named = /^(.*)\$([^$]*)\.ini$/i.exec(base);
-    const name = named ? named[1].trim() : "";
+    const fileName = named ? named[1].trim() : "";
     const id = named ? named[2].trim() : "";
-    if (!named || !/^[A-Za-z0-9]{1,12}$/.test(id) || !name) return { ok: false, reason: SKIP.curveNoId, name };
+    if (!named || !/^[A-Za-z0-9]{1,12}$/.test(id) || !fileName) return { ok: false, reason: SKIP.curveNoId, name: fileName };
+    const name = curveName(fileName);
     if (/F1$/.test(name)) return { ok: false, reason: SKIP.curveIsF1, name };
     if (!/F2$/.test(name) || name.length <= 2) return { ok: false, reason: SKIP.curveNotF2, name };
     if (!NAME_PATTERN.test(name)) return { ok: false, reason: SKIP.badName, name };
@@ -399,12 +434,12 @@
     return "other";
   }
 
-  // ชื่อไฟล์ "<ชื่อ> d-m-yy[ n].xls" (ตัดโฟลเดอร์และนามสกุลสุดท้าย) → ชื่อ + วันผลิต (ค.ศ. 20yy) · วันที่ต้องมีจริงและอยู่ในช่วง 2000-01-01 ถึงพรุ่งนี้
+  // ชื่อไฟล์ "<ชื่อ> d-m-yy[ n].xls" หรือ "<ชื่อ>_d-m-yy.xls" (ตัดโฟลเดอร์และนามสกุลสุดท้าย) → ชื่อ + วันผลิต (ค.ศ. 20yy) · วันที่ต้องมีจริงและอยู่ในช่วง 2000-01-01 ถึงพรุ่งนี้
   const baseName = (path) => String(path ?? "").split(/[\\/]/).at(-1) ?? "";
   function parseReportFileName(path, now = Date.now()) {
     const base = baseName(path);
     const stem = base.replace(/\.[A-Za-z0-9]{1,5}$/, "").trim();
-    const match = /^(.+?)\s+(\d{1,2})-(\d{1,2})-(\d{2})(?:\s+\d{1,3})?$/.exec(stem);
+    const match = /^(.+?)[\s_]+(\d{1,2})-(\d{1,2})-(\d{2})(?:[\s_]+\d{1,3})?$/.exec(stem);
     if (!match) return { ok: false, reason: SKIP.reportBadName };
     const date = `${2000 + Number(match[4])}-${pad2(match[3])}-${pad2(match[2])}`;
     if (!validDate(date) || date < FIRST_TEST_DATE || date > localDate(now + DAY_MS)) return { ok: false, reason: SKIP.reportBadName };
@@ -412,10 +447,11 @@
   }
 
   // แถวแรกของชีตรายงานขึ้นต้นด้วย ID, Name, TestDate, Time (ตัดช่องว่าง ไม่สนตัวพิมพ์) → ตำแหน่งคอลัมน์ทั้งสี่ตามชื่อหัว · ไม่ใช่ = null
+  // temp = คอลัมน์ Temp (อุณหภูมิทดสอบ °C) ถ้ามี (-1 = ไม่มี) ใช้ตัดเลขอุณหภูมิท้ายชื่อด้วย readName
   function reportColumns(row) {
     const cells = (Array.isArray(row) ? row : []).map((cell) => String(cell ?? "").trim().toLowerCase());
     if (["id", "name", "testdate", "time"].some((key, index) => cells[index] !== key)) return null;
-    return { id: cells.indexOf("id"), name: cells.indexOf("name"), date: cells.indexOf("testdate"), time: cells.indexOf("time") };
+    return { id: cells.indexOf("id"), name: cells.indexOf("name"), date: cells.indexOf("testdate"), time: cells.indexOf("time"), temp: cells.indexOf("temp") };
   }
   // วันที่ในเซลล์ = เลขวันของ Excel (วันนับจาก 1899-12-30 เศษส่วนวันทิ้ง) หรือข้อความ YYYY-MM-DD · ไม่อยู่ในช่วงที่ฐานข้อมูลรับ = null
   function reportDate(text, now) {
@@ -443,7 +479,7 @@
     const clock = /^(\d{1,2}):([0-5]\d)(?::[0-5]\d)?$/.exec(value);
     return clock && Number(clock[1]) <= 23 ? `${pad2(clock[1])}:${clock[2]}` : null;
   }
-  // แถวของชีตรายงาน (array ของข้อความ แถวแรกคือหัวตาราง) → { rows: [{ report_id, name, test_date, test_time }], bad } · แถวว่างทั้งสี่ช่องข้าม ·
+  // แถวของชีตรายงาน (array ของข้อความ แถวแรกคือหัวตาราง) → { rows: [{ report_id, name, test_date, test_time, temperature_c }], bad } · แถวว่างทั้งสี่ช่องข้าม ·
   // แถวที่ ID วันที่ เวลา หรือชื่ออ่านไม่ได้นับใน bad (ไม่ส่ง) · tooMany = เกิน REPORT_MAX_ROWS แถว
   function parseReportRows(sheet, now = Date.now()) {
     const columns = reportColumns(sheet?.[0]);
@@ -458,7 +494,7 @@
       const date = reportDate(cell(columns.date), now);
       const time = reportTime(cell(columns.time));
       if (!/^[A-Za-z0-9]{1,12}$/.test(id) || !name || !date || !time) { out.bad += 1; continue; }
-      out.rows.push({ report_id: id, name, test_date: date, test_time: time });
+      out.rows.push({ report_id: id, name, test_date: date, test_time: time, temperature_c: columns.temp >= 0 ? num(cell(columns.temp)) : null });
     }
     return out;
   }
@@ -503,10 +539,15 @@
   }
 
   // ชื่อในไฟล์เทียบกับชื่อในชื่อไฟล์ (ไม่สนตัวพิมพ์): same = เท่ากัน · suffix = สูตรเดียวกันแต่ F1/F2 ต่างกันหรือขาดข้างหนึ่ง · other = คนละสูตร
-  const formulaOf = (name) => (/f[12]$/i.test(name) && name.length > 2 ? name.slice(0, -2) : name).toLowerCase();
-  function compareNames(fileName, rowName) {
+  // สูตร = ชื่อที่ตัดเลขอุณหภูมิของแถว (readName) แล้วตัด F1/F2 / F ท้าย
+  const formulaOf = (name, temperature) => {
+    const named = readName(name, temperature);
+    if (named.formula !== undefined) return named.formula.toLowerCase();
+    return (/f[12]$/i.test(name) && name.length > 2 ? name.slice(0, -2) : name).toLowerCase();
+  };
+  function compareNames(fileName, rowName, temperature = null) {
     if (fileName.toLowerCase() === rowName.toLowerCase()) return "same";
-    return formulaOf(fileName) === formulaOf(rowName) ? "suffix" : "other";
+    return formulaOf(fileName, temperature) === formulaOf(rowName, temperature) ? "suffix" : "other";
   }
   const cleanSource = (path) => baseName(path).replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 200) || "report";
 
@@ -521,8 +562,12 @@
       const differs = { file: report.file, expected: report.name, names: [], count: 0, notSent: 0 };
       for (const row of report.rows) {
         plan.rows += 1;
-        const rule = compareNames(report.name, row.name);
-        const usable = NAME_PATTERN.test(row.name);
+        const rule = compareNames(report.name, row.name, row.temperature_c);
+        // ชื่อที่เก็บของแถว: ตัดเลขอุณหภูมิตามคอลัมน์ Temp (readName) · ชื่อที่ไม่บอก F1/F2 (<สูตร>F<อุณหภูมิ>) ส่งทั้ง F1 และ F2
+        //   ผลที่เก็บมีได้ชื่อเดียวในเวลานั้น (ชุดทดสอบเดียว) อีกชื่อตอบ no_result ซึ่ง lotReport ไม่นับเมื่อคู่ของมันพบผล (twin)
+        const named = readName(row.name, row.temperature_c);
+        const names = named.error ? [] : named.part ? [named.name] : [`${named.formula}F1`, `${named.formula}F2`];
+        const usable = names.length > 0 && names.every((name) => NAME_PATTERN.test(name));
         if (rule !== "same") {
           differs.count += 1;
           if (differs.names.length < 3 && !differs.names.includes(row.name.slice(0, 40))) differs.names.push(row.name.slice(0, 40));
@@ -533,13 +578,17 @@
           if (rule !== "same") differs.notSent += 1;
           continue;
         }
-        const key = [row.name, row.test_date, row.test_time, row.report_id, report.production_date].join("|");
-        if (seen.has(key)) continue;
-        seen.add(key);
-        plan.items.push({
-          file: report.file,
-          payload: { name: row.name, test_date: row.test_date, test_time: row.test_time, report_id: row.report_id, production_date: report.production_date, source_file: cleanSource(report.file) },
-        });
+        const twin = names.length > 1 ? [named.formula, row.test_date, row.test_time, row.report_id, report.production_date].join("|") : null;
+        for (const name of names) {
+          const key = [name, row.test_date, row.test_time, row.report_id, report.production_date].join("|");
+          if (seen.has(key)) continue;
+          seen.add(key);
+          plan.items.push({
+            file: report.file,
+            ...(twin ? { twin } : {}),
+            payload: { name, test_date: row.test_date, test_time: row.test_time, report_id: row.report_id, production_date: report.production_date, source_file: cleanSource(report.file) },
+          });
+        }
       }
       if (differs.count > 0) plan.names.push(differs);
     }
@@ -583,7 +632,17 @@
     const set = tally.set;
     const dated = (entry) => dayNumber(entry.item.payload.test_date) - dayNumber(entry.item.payload.production_date);
     const filesOf = (entries) => counted(entries.map((entry) => entry.item.file));
-    const noTest = [...tally.no_result.map((entry) => entry.item.file), ...plan.noTest.map((entry) => entry.file)];
+    // แถวที่ส่งทั้ง F1 และ F2 (twin): no_result ของชื่อหนึ่งไม่นับเมื่ออีกชื่อพบผล · ไม่พบทั้งคู่ = นับครั้งเดียว
+    const found = new Set(Object.entries(tally).filter(([outcome]) => outcome !== "no_result").flatMap(([, entries]) => entries.map((entry) => entry.item.twin)).filter(Boolean));
+    const twinsSeen = new Set();
+    const missing = tally.no_result.filter((entry) => {
+      const twin = entry.item.twin;
+      if (!twin) return true;
+      if (found.has(twin) || twinsSeen.has(twin)) return false;
+      twinsSeen.add(twin);
+      return true;
+    });
+    const noTest = [...missing.map((entry) => entry.item.file), ...plan.noTest.map((entry) => entry.file)];
     const known = [...set, ...tally.unchanged];
     const after = known.filter((entry) => dated(entry) < 0);
     const old = known.filter((entry) => dated(entry) > LOT_OLD_DAYS);
@@ -1224,7 +1283,7 @@
 
   const api = {
     MAX_FILE_BYTES, MAX_POINTS, UPLOAD_BATCH, CURVE_BATCH, CURVE_BATCH_POINTS, CURVE_OUTCOMES, CURVE_SLACK_S, NO_SWELL_RISE, NO_SWELL_END_S, NOT_CURED_RISE, MIN_BAND_TESTS, PARTS, METRICS, SKIP, findPart,
-    parseClock, splitName, cureFromCurve, headerTimes, headerT100IsZero, parseIni, testKey, classifyFiles, groupSkipped, chunk, chunkGroups, SHORT_FORMULA_CHARS, shortFormulaWarnings,
+    parseClock, splitName, readName, cureFromCurve, headerTimes, headerT100IsZero, parseIni, testKey, classifyFiles, groupSkipped, chunk, chunkGroups, SHORT_FORMULA_CHARS, shortFormulaWarnings,
     looksLikeCurveFile, parseCurveFile, curveDate, curvePayload, chunkCurves, newCurveTally, tallyCurveOutcomes,
     mean, sampleSd, normalBand, MIN_REF_DAYS, referenceBand, referenceKey, referenceFor, referenceOf, metricValue, machineNoT100, summarize, groupByDate, hasMetric, normalizeTests, noSwell, notCured, applyDisplayRules,
     TREND_METRICS, TREND_RULES, TREND_REF_DAYS, TREND_RUN, TREND_MIN_DAYS, TREND_QUIET_MS, TREND_METRIC_LABELS, trendValue, trendDays, trendSignals, trendEvaluate, trendApply, trendAlertText, formatDateRange,
