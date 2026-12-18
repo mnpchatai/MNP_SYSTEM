@@ -14,6 +14,7 @@ import { createRequire } from "node:module";
 import { dirname, extname, join, normalize, relative as relativePath, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mockSupabaseScript } from "./pilot-harness-mock.mjs";
+import { createStockBackend, STOCK_CLIENT_SCRIPT } from "./pilot-harness-stock.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const port = Number(process.env.PORT) || 5181;
@@ -26,6 +27,8 @@ const TYPES = {
 const STATIC_FILES = new Set(["index.html", "app.js", "styles.css", "favicon.ico", "manifest.webmanifest", "sw.js"]);
 const STATIC_DIRS = new Set(["modules", "fonts", "vendor", "icons", "sounds"]);
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+// สต็อกสินค้า (#/stock): ฐานข้อมูลจริงใน PGlite เมื่อตั้ง STOCK_PGLITE_DIR (ดู pilot-harness-stock.mjs) · ไม่ตั้ง = null
+const stockBackend = await createStockBackend({ root });
 
 // ผลตั้งต้นของรายงานทดสอบ MDR (MNP LAB): MDR_SAMPLE_DIR=<โฟลเดอร์ที่มีโฟลเดอร์ของวัน เช่น MDRbbb> → อ่านทุกไฟล์ .ini ด้วยตัวอ่านเดียวกับหน้าเว็บ
 // (modules/lab-mdr-model.js) แล้วส่งให้ Supabase จำลองเป็น globalThis.MNP_HARNESS_MDR_SEED · ไม่ตั้ง = เริ่มว่าง (ลองอัปโหลดเองได้)
@@ -122,6 +125,7 @@ async function harnessPage() {
     // sb ของ app.js: RPC ข้อมูลหลัก BOM ไปที่ Supabase จำลองตัวเดียวกับ /pilot-shell.html (สคริปต์ /harness-mock-sandbox.js) ข้อมูลเก็บใน localStorage ของพอร์ตนี้
     // from = อ่านตาราง (เช่น company_holidays ของ working-time.js · แผนผลิตส่งสถานะแจ้งเตือนหลังโหลดวันหยุดแล้วเท่านั้น)
     const sb = { rpc: (name, args) => window.supabase.createClient().rpc(name, args), from: (table) => window.supabase.createClient().from(table) };
+${stockBackend ? STOCK_CLIENT_SCRIPT : ""}
     let personas = [];
     async function loadPersonas() {
       const { data } = await sb.rpc("app_sandbox_status");
@@ -255,6 +259,7 @@ async function handle(request, response) {
       response.end(await harnessPage());
       return;
     }
+    if (stockBackend && await stockBackend.handle(request, response, url)) return;
     if (url.pathname === "/harness-mdr-seed.js") {
       response.writeHead(200, { "content-type": TYPES[".js"], "cache-control": "no-store" });
       response.end(await mdrSeedScript());
