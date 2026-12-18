@@ -107,7 +107,7 @@
       <details class="stk-more"${goods ? " open" : ""}><summary>เพิ่มเติม</summary>
         <div class="rf-grid rf-g2">${ui.field("SKU", ui.input("sku", { value: goods?.sku ?? "", id: "stk-g-sku" }), { id: "stk-g-sku" })}${ui.field("บาร์โค้ด (Barcode)", ui.input("barcode", { value: goods?.barcode ?? "", id: "stk-g-bar" }), { id: "stk-g-bar" })}</div>
         ${ui.field("รายละเอียด", ui.textarea("description", { value: goods?.description ?? "", rows: 2 }))}
-        ${ui.field("ขั้นต่ำ (ใช้เป็นค่าตั้งต้นของทุกคลัง)", ui.input("minQuantity", { type: "number", step: "any", min: 0, value: goods ? String(goods.minQuantity || "") : "", placeholder: "ไม่กำหนด", id: "stk-g-min" }), { id: "stk-g-min" })}
+        ${ui.field("ขั้นต่ำ (ใช้กับคลังที่ไม่ได้ตั้งค่าแยก)", ui.input("minQuantity", { type: "number", step: "any", min: 0, value: goods ? String(goods.minQuantity || "") : "", placeholder: "ไม่กำหนด", id: "stk-g-min" }), { id: "stk-g-min" })}
         ${tagBoxes ? `<fieldset class="stk-fieldset"><legend>แท็ก</legend><div class="stk-checks">${tagBoxes}</div></fieldset>` : ""}
         ${stores.length ? `<fieldset class="stk-fieldset"><legend>ขั้นต่ำแยกตามคลัง</legend><div class="rf-grid rf-g3">${mins}</div></fieldset>` : ""}
       </details></form>`;

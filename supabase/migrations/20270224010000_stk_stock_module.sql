@@ -742,9 +742,11 @@ begin
   else
     v_before := private.stk_document_brief(v_id);
     -- ใบนับที่แก้: ยอดก่อนนับของสินค้าเดิมคงค่าเดิม (ไม่ใช้ยอดวันนี้) ส่วนต่างจึงแก้เฉพาะที่นับผิด
-    select coalesce(jsonb_object_agg(l.goods_id, l.previous_quantity), '{}'::jsonb) into v_prev
-    from (select distinct on (x.goods_id) x.goods_id, x.previous_quantity from public.stk_document_lines x
-          where x.document_id = v_id and x.previous_quantity is not null order by x.goods_id, x.line_no, x.id) l;
+    -- ยอดก่อนนับ = จำนวนที่นับ - ส่วนต่างที่ลงบัญชีไว้ (ใบที่นำเข้าอาจไม่มี previous หรือมีส่วนต่างไม่เท่ากับ จำนวน - previous):
+    -- บรรทัดที่ไม่ได้แก้จำนวนจึงได้ส่วนต่างเท่าเดิมและยอดคงเหลือไม่ขยับ
+    select coalesce(jsonb_object_agg(l.goods_id, l.prev), '{}'::jsonb) into v_prev
+    from (select distinct on (x.goods_id) x.goods_id, coalesce(x.quantity - x.difference, x.previous_quantity) as prev from public.stk_document_lines x
+          where x.document_id = v_id and coalesce(x.quantity - x.difference, x.previous_quantity) is not null order by x.goods_id, x.line_no, x.id) l;
     delete from public.stk_document_lines l where l.document_id = v_id;
     update public.stk_documents d set doc_no = case when v_no = '' then d.doc_no else v_no end, doc_date = v_date, store_id = v_store, dest_store_id = v_dest, partner_id = v_partner,
       is_paid = v_paid, note = v_note, revision = d.revision + 1, updated_at = now(), updated_by_name = v_by
@@ -1113,6 +1115,7 @@ declare
   v_file text;
   v_docs integer;
   v_goods integer;
+  v_others integer;
   v_totals jsonb;
   v_diff jsonb;
   v_adjust jsonb;
@@ -1132,8 +1135,11 @@ begin
 
   select count(*) into v_docs from public.stk_documents d where d.source = 'app' or d.revision > 1;
   select count(*) into v_goods from public.stk_goods g where g.source_id is null or g.revision > 1;
-  if (v_docs > 0 or v_goods > 0) and not coalesce(p_replace, false) then
-    raise exception 'STK_IMPORT_HAS_LOCAL' using detail = jsonb_build_object('documents', v_docs, 'goods', v_goods)::text;
+  -- คลัง แท็ก ผู้ขาย/ลูกค้าที่เพิ่มในโมดูลนี้ (ไม่มีในไฟล์) จะถูกลบเช่นกัน จึงต้องถามก่อน
+  v_others := (select count(*) from public.stk_stores s where s.source_id is null) + (select count(*) from public.stk_tags t where t.source_id is null)
+            + (select count(*) from public.stk_partners p where p.source_id is null);
+  if (v_docs > 0 or v_goods > 0 or v_others > 0) and not coalesce(p_replace, false) then
+    raise exception 'STK_IMPORT_HAS_LOCAL' using detail = jsonb_build_object('documents', v_docs, 'goods', v_goods, 'others', v_others)::text;
   end if;
 
   delete from public.stk_moves where is_test;

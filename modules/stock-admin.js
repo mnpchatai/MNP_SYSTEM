@@ -79,7 +79,7 @@
       const { details } = R().parseError(result.error);
       const confirmed = await confirmDialog({
         title: "นำเข้าใหม่จะลบข้อมูลที่บันทึกไว้ในโมดูลนี้",
-        message: `เอกสาร ${R().fmtQty(details.documents ?? 0)} ใบ และสินค้า ${R().fmtQty(details.goods ?? 0)} รายการที่บันทึกไว้เองในโมดูลนี้จะหายไปและกู้คืนไม่ได้ (รูปของสินค้าที่ยังอยู่ในไฟล์จะคงไว้) ต้องการนำเข้าทับหรือไม่`,
+        message: `เอกสาร ${R().fmtQty(details.documents ?? 0)} ใบ สินค้า ${R().fmtQty(details.goods ?? 0)} รายการ และคลัง แท็ก หรือผู้ขาย/ลูกค้า ${R().fmtQty(details.others ?? 0)} รายการที่บันทึกไว้เองในโมดูลนี้จะหายไปและกู้คืนไม่ได้ (รูปของสินค้าที่ยังอยู่ในไฟล์จะคงไว้) ต้องการนำเข้าทับหรือไม่`,
         confirmLabel: "นำเข้าและลบข้อมูลเดิม", cancelLabel: "ไม่นำเข้า", danger: true,
       });
       if (!confirmed) { if (button) button.disabled = false; return; }

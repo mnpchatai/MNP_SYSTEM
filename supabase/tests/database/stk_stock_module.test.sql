@@ -42,7 +42,7 @@ select set_config('test.payload', $json${
   "goodsTags": [["g1", "t1"]], "stock": [["g1", "s1", 6, 8], ["g2", "s2", -1, 0]],
   "documents": [["d1", "in", "N1", "2026-01-01", "s1", null, "p1", true, false, "", 1767225600000], ["d2", "out", "N2", "2026-01-02", "s1", null, "p2", false, false, "", 1767312000000],
                 ["d3", "count", "N3", "2026-01-03", "s1", null, null, true, false, "", 1767398400000], ["d4", "out", "N2", "2026-01-04", "s1", null, "p2", false, true, "", 1767484800000]],
-  "lines": [["l1", "d1", 1, "g1", 10, null, null], ["l2", "d2", 1, "g1", 3, null, null], ["l3", "d3", 1, "g1", 5, 7, -2], ["l4", "d4", 1, "g1", 2, null, null]]
+  "lines": [["l1", "d1", 1, "g1", 10, null, null], ["l2", "d2", 1, "g1", 3, null, null], ["l3", "d3", 1, "g1", 5, null, -2], ["l4", "d4", 1, "g1", 2, null, null]]
 }$json$, true);
 select set_config('test.g1', md5('stodo:goods:g1')::uuid::text, true), set_config('test.g2', md5('stodo:goods:g2')::uuid::text, true),
        set_config('test.s1', md5('stodo:store:s1')::uuid::text, true), set_config('test.s2', md5('stodo:store:s2')::uuid::text, true);
@@ -162,6 +162,14 @@ select public.app_sandbox_enter(current_setting('test.p_sbx_wh_staff')::uuid);
 select throws_ok($$ select public.app_stk_import_stodo(current_setting('test.payload')::jsonb) $$, 'STK_IMPORT_HAS_LOCAL', 'a new import does not silently drop documents recorded here');
 select lives_ok($$ select public.app_stk_import_stodo(current_setting('test.payload')::jsonb, true) $$, 'a confirmed import replaces them');
 select is(pg_temp.bal('g1', 's1'), 6::numeric, 'the balance is the StoDo balance again');
+-- ใบนับที่นำเข้า (ไม่มียอดก่อนนับ มีแต่ส่วนต่าง): แก้แค่หมายเหตุ ยอดต้องไม่ขยับ
+select is(pg_temp.doc(0, 'count', 5, jsonb_build_object('id', md5('stodo:document:d3')::uuid, 'revision', 1, 'docDate', '2026-01-03', 'note', 'checked')) #>> '{lines,0,difference}', '-2.0000',
+  'editing an imported count without changing the quantity keeps its difference');
+select is(pg_temp.bal('g1', 's1'), 6::numeric, 'and leaves the balance alone');
+select lives_ok($$ select public.app_stk_import_stodo(current_setting('test.payload')::jsonb, true) $$, 'the import can be repeated');
+select public.app_stk_save_partner('{"id":"8f650000-0000-0000-0000-000000000001","kind":"customer","name":"Added here"}');
+select throws_ok($$ select public.app_stk_import_stodo(current_setting('test.payload')::jsonb) $$, 'STK_IMPORT_HAS_LOCAL', 'a partner, store or tag added here also asks before a new import');
+select lives_ok($$ select public.app_stk_import_stodo(current_setting('test.payload')::jsonb, true) $$, 'and is replaced once confirmed');
 select is(jsonb_array_length(public.app_stk_snapshot() -> 'photos' -> 'rows'), 1, 'photos of goods that still exist are kept');
 select is(jsonb_array_length(public.app_sandbox_purge_stk() -> 'files'), 2, 'the purge returns the files to delete');
 select is(jsonb_array_length(public.app_stk_snapshot() -> 'goods' -> 'rows'), 0, 'the purge empties the module');

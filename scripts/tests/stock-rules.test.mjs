@@ -202,7 +202,7 @@ test("รายงาน: แถวยอดคงเหลือ (ทุกค�
   const all = reports.balanceRows(snap);
   assert.deepEqual(all.head, ["ชื่อสินค้า", "SKU", "บาร์โค้ด", "หน่วย", "คลังก", "คลังข", "รวม"]);
   assert.deepEqual(all.rows, [["น็อต", "S1", "", "ตัว", 4, 12.5, 16.5], ["สาย", "", "", "ม.", -2, 0, -2]], "ยอด 0 และของเก็บถาวรไม่ออกรายงาน");
-  assert.deepEqual(reports.balanceRows(snap, B).rows, [["น็อต", "S1", "", "ตัว", 12.5, 0]]);
+  assert.deepEqual(reports.balanceRows(snap, B).rows, [["น็อต", "S1", "", "ตัว", 12.5, 10]]); // คลังที่ไม่ได้ตั้งขั้นต่ำใช้ค่าตั้งต้นของสินค้า (10)
   assert.deepEqual(reports.reorderRows(snap).rows, [["น็อต", "S1", "คลังก", "ตัว", 4, 10, 6]]);
   const docs = reports.docsRows(snap, [{ docDate: "2026-12-10", type: "in", docNo: "IN-1", storeId: A, destStoreId: null, partnerId: "p", status: "posted", isPaid: false, lineCount: 2, totalQuantity: "5.5", note: "x" }]);
   assert.deepEqual(docs.rows[0], ["2026-12-10", "รับเข้า", "IN-1", "คลังก", "", "ผู้ขาย", R.statusLabel("posted"), "ยังไม่ชำระ", 2, 5.5, "x"]);

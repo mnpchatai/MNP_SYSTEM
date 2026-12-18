@@ -51,7 +51,9 @@
   // snapshot จากฐานข้อมูล → โครงที่หน้าใช้: รายการ + ดัชนีตาม id + ยอดคงเหลือต่อ (สินค้า, คลัง) + รูปต่อสินค้า (รูปหลักก่อน)
   function decodeSnapshot(raw) {
     const goods = decodeTable(raw?.goods).map((row) => ({ ...row, minQuantity: num(row.minQuantity), tagIds: Array.isArray(row.tagIds) ? row.tagIds : [], isActive: row.isActive !== false }));
-    const balances = decodeTable(raw?.balances).map((row) => ({ ...row, quantity: num(row.quantity), minQuantity: num(row.minQuantity) }));
+    // ขั้นต่ำของคลัง: ค่าที่ตั้งไว้ของคลังนั้น ถ้าไม่ได้ตั้ง (0) ใช้ค่าตั้งต้นของสินค้า
+    const goodsMin = new Map(goods.map((row) => [row.id, row.minQuantity]));
+    const balances = decodeTable(raw?.balances).map((row) => ({ ...row, quantity: num(row.quantity), minQuantity: num(row.minQuantity) || goodsMin.get(row.goodsId) || 0 }));
     const photos = decodeTable(raw?.photos);
     const byGoods = new Map();
     for (const row of balances) {
@@ -197,9 +199,11 @@
   // ---------- ข้อความผิดพลาด ----------
   const FIELD_LABEL = Object.freeze({
     name: "ชื่อ", unit: "หน่วย", sku: "SKU", barcode: "บาร์โค้ด", quantity: "จำนวน", minQuantity: "ขั้นต่ำ", docDate: "วันที่", docNo: "เลขที่เอกสาร", storeId: "คลัง", destStoreId: "คลังปลายทาง",
-    partnerId: "ผู้ขาย / ลูกค้า", lines: "รายการสินค้า", note: "หมายเหตุ", type: "ชนิดเอกสาร", color: "สี", phone: "โทรศัพท์", kind: "ชนิด", rows: "แถวข้อมูล",
+    partnerId: "ผู้ขาย / ลูกค้า", goodsId: "สินค้า", lines: "รายการสินค้า", isPaid: "การชำระ", draft: "ร่าง", period: "ช่วงวันที่", from: "วันที่เริ่ม", to: "วันที่สิ้นสุด", photos: "รูปภาพ", path: "ไฟล์รูป", revision: "รุ่นของข้อมูล", id: "รหัส", note: "หมายเหตุ", type: "ชนิดเอกสาร", color: "สี", phone: "โทรศัพท์", kind: "ชนิด", rows: "แถวข้อมูล",
   });
-  const REASON_LABEL = Object.freeze({ required: "ต้องระบุ", too_long: "ยาวเกินไป", invalid: "ไม่ถูกต้อง", duplicate: "ซ้ำ", out_of_range: "อยู่นอกช่วงที่รับได้", too_many: "มากเกินไป", empty: "ว่าง" });
+  const REASON_LABEL = Object.freeze({ required: "ต้องระบุ", too_long: "ยาวเกินไป", invalid: "ไม่ถูกต้อง", duplicate: "ซ้ำ", out_of_range: "อยู่นอกช่วงที่รับได้", too_many: "มากเกินไป", empty: "ว่าง",
+    not_found: "ไม่พบหรือถูกปิดใช้งานแล้ว โหลดหน้าใหม่แล้วเลือกอีกครั้ง", format: "รูปแบบไม่ถูกต้อง", value: "ค่าไม่ถูกต้อง", locked: "เปลี่ยนไม่ได้หลังบันทึกแล้ว", not_allowed: "ใช้กับเอกสารชนิดนี้ไม่ได้",
+    same_store: "ต้องไม่ใช่คลังเดียวกับต้นทาง", count: "มีจำนวนมากเกินไป", duplicate_goods: "มีสินค้าซ้ำกัน", type: "ชนิดข้อมูลไม่ถูกต้อง", range: "ช่วงไม่ถูกต้อง", not_uploaded: "ยังอัปโหลดไม่สำเร็จ" });
   // รหัสและรายละเอียดอยู่ใน error.message / error.details (JSON ข้อความ หรือออบเจ็กต์) ของ Supabase
   function parseError(error) {
     const haystack = [error?.message, error?.details, error?.hint, error?.code].map((part) => String(part ?? "")).join(" ");
@@ -223,7 +227,7 @@
       case "STK_CANCELLED": return "เอกสารนี้ถูกยกเลิกแล้ว แก้ไขหรือทำรายการต่อไม่ได้";
       case "STK_NOT_DRAFT": return "เอกสารนี้ไม่ใช่ร่างแล้ว (อาจมีผู้ยืนยันไปก่อน) โหลดหน้าใหม่เพื่อดูสถานะล่าสุด";
       case "STK_GOODS_HAS_STOCK": return "เก็บสินค้านี้ถาวรไม่ได้ เพราะยังมียอดคงเหลือในบางคลัง (ต้องเป็น 0 ทุกคลังก่อน)";
-      case "STK_IMPORT_HAS_LOCAL": return `โมดูลนี้มีข้อมูลที่บันทึกไว้เอง${details.documents !== undefined ? ` (${fmtQty(details.documents)} เอกสาร ${fmtQty(details.goods)} สินค้า)` : ""} การนำเข้าใหม่จะทับข้อมูลนั้น`;
+      case "STK_IMPORT_HAS_LOCAL": return `โมดูลนี้มีข้อมูลที่บันทึกไว้เอง${details.documents !== undefined ? ` (${fmtQty(details.documents)} เอกสาร ${fmtQty(details.goods)} สินค้า${num(details.others) ? ` และคลัง แท็ก หรือผู้ขาย/ลูกค้า ${fmtQty(details.others)} รายการ` : ""})` : ""} การนำเข้าใหม่จะทับข้อมูลนั้น`;
       case "STK_IMPORT_MISMATCH": return `นำเข้าไม่สำเร็จ: ตัวเลขที่ฐานข้อมูลนับได้ไม่ตรงกับในไฟล์${details.diff ? ` (${Object.entries(details.diff).map(([key, value]) => `${key}: ${typeof value === "object" ? JSON.stringify(value) : value}`).join(", ")})` : ""} ไม่มีข้อมูลใดถูกบันทึก`;
       case "STK_INSUFFICIENT": {
         const items = Array.isArray(details.items) ? details.items : [];
@@ -233,7 +237,7 @@
       case "STK_INVALID": {
         const field = details.field ? String(details.field) : "";
         const last = field.split(".").at(-1);
-        const label = FIELD_LABEL[last] ?? field;
+        const label = FIELD_LABEL[last] ?? FIELD_LABEL[field.replace(/\[.*$/, "")] ?? "";
         const reason = REASON_LABEL[details.reason] ?? (details.reason ? String(details.reason) : "");
         return `ข้อมูลไม่ถูกต้อง${label ? `: ${label}` : ""}${reason ? ` ${reason}` : ""}`;
       }
