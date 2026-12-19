@@ -89,11 +89,12 @@ function load({ employee = emp("WH"), canWrite = true, failSnapshot = null } = {
   return { context, entry, log, open, app };
 }
 
-test("เมนู: เฉพาะ WH ทุกตำแหน่ง admin และผู้จัดการ (ดูอย่างเดียว) ในโหมดทดสอบ · แผนกอื่นและบัญชีจริงไม่เห็น", () => {
+test("เมนู: เฉพาะ WH ทุกตำแหน่ง admin และผู้จัดการทั่วไป/โรงงาน/ผู้ช่วย (บันทึกได้ทุกคน) ในโหมดทดสอบ · แผนกอื่นและบัญชีจริงไม่เห็น", () => {
   const cases = [
     [emp("WH"), true, true], [emp("WH", "department_manager"), true, true], [emp("AD", "admin"), true, true],
-    [emp("OFFICE", "general_manager"), true, false], [emp("OFFICE", "factory_manager"), true, false], [emp("OFFICE", "assistant_factory_manager"), true, false],
+    [emp("OFFICE", "general_manager"), true, true], [emp("OFFICE", "factory_manager"), true, true], [emp("OFFICE", "assistant_factory_manager"), true, true],
     [emp("RB"), false, false], [emp("ST", "department_manager"), false, false], [emp("PP"), false, false], [emp("SA"), false, false],
+    [emp("RB", "assistant_department_manager"), false, false], [emp("QA", "department_manager"), false, false],
   ];
   for (const [employee, see, write] of cases) {
     const env = load({ employee });
@@ -142,13 +143,20 @@ test("ทุกมุมมองวาดได้และข้อมูล�
   assert.ok(list.includes(XSS_ESCAPED), "ชื่อสินค้าที่มีแท็กแสดงเป็นข้อความ");
 });
 
-test("สิทธิ์ดูอย่างเดียว: ไม่มีปุ่มบันทึก/นำเข้า · หน้านำเข้าไม่เปิดให้ · ผู้มีสิทธิ์เขียนเห็นปุ่ม", async () => {
+test("ฐานข้อมูลยังไม่ให้เขียน (เช่น หน้าเว็บขึ้นก่อน migration) = ดูอย่างเดียว: ไม่มีปุ่มบันทึก/นำเข้า · หน้านำเข้าไม่เปิดให้ · ผู้มีสิทธิ์เขียนเห็นปุ่ม", async () => {
   const viewer = emp("OFFICE", "factory_manager");
   const readOnly = load({ employee: viewer, canWrite: false });
   const list = await readOnly.open("f=all");
   assert.equal(/สินค้าใหม่|เพิ่มสินค้า|\?import=1/.test(list), false, "ไม่มีทางเข้านำเข้าหรือเพิ่มสินค้า");
   assert.match(await readOnly.open("import=1"), /ไม่มีสิทธิ์นำเข้า/);
   assert.equal(/data-stk-save/.test(await readOnly.open("v=docs&new=in")) , false, "ผู้ดูอย่างเดียวไม่เห็นฟอร์มบันทึก");
+  assert.match(await readOnly.open(""), /ผู้จัดการทั่วไป ผู้จัดการโรงงาน ผู้ช่วยผู้จัดการโรงงาน/, "บอกว่าใครบันทึกได้");
+  for (const role of ["general_manager", "factory_manager", "assistant_factory_manager"]) {
+    const manager = load({ employee: emp("OFFICE", role) });
+    assert.match(await manager.open("f=all"), /เพิ่มสินค้า|สินค้าใหม่/, `${role} เห็นปุ่มเพิ่มสินค้า`);
+    assert.match(await manager.open("v=docs&new=in"), /data-stk-save/, `${role} เห็นฟอร์มบันทึกเอกสาร`);
+    assert.match(await manager.open("import=1"), /stk-backup-file/, `${role} นำเข้าไฟล์ StoDo ได้`);
+  }
   const writer = load();
   assert.match(await writer.open("f=all"), /เพิ่มสินค้า|สินค้าใหม่/);
   assert.match(await writer.open("v=docs&new=in"), /data-stk-save/);

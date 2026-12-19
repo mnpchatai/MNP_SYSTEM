@@ -1,4 +1,4 @@
--- โมดูลสต็อกสินค้า (20270224010000_stk_stock_module.sql): สิทธิ์ · เอกสาร · ยอด · ห้ามติดลบ · นำเข้าจาก StoDo · รูป
+-- โมดูลสต็อกสินค้า (20270224010000_stk_stock_module.sql + 20270225010000_stk_manager_write.sql): สิทธิ์ · เอกสาร · ยอด · ห้ามติดลบ · นำเข้าจาก StoDo · รูป
 -- ข้อมูลในไฟล์นี้แต่งขึ้นทั้งหมด
 begin;
 create extension if not exists pgtap with schema extensions;
@@ -24,12 +24,17 @@ select is((select count(*)::integer from pg_policy p where p.polrelid = 'storage
 
 -- 2. บัญชี ---------------------------------------------------------------------------------------------------------
 insert into auth.users (id, email, raw_user_meta_data) values
-  ('8f610000-0000-0000-0000-000000000001', 'stk-admin@test.local', '{}'), ('8f610000-0000-0000-0000-000000000002', 'stk-wh@test.local', '{}');
+  ('8f610000-0000-0000-0000-000000000001', 'stk-admin@test.local', '{}'), ('8f610000-0000-0000-0000-000000000002', 'stk-wh@test.local', '{}'),
+  ('8f610000-0000-0000-0000-000000000003', 'stk-gm@test.local', '{}'), ('8f610000-0000-0000-0000-000000000004', 'mnplab001-stk@test.local', '{}');
 insert into public.employees (id, employee_no, first_name, last_name, email, job_title, department_id, role_id, auth_user_id, is_active) values
   ('8f610000-0000-0000-0000-000000000101', 'STK-ADMIN', 'Stock', 'Admin', 'stk-admin@test.local', 'System Administrator',
    (select id from public.departments where code = 'MGT'), (select id from public.roles where code = 'admin'), '8f610000-0000-0000-0000-000000000001', true),
   ('8f610000-0000-0000-0000-000000000102', 'STK-WH', 'Real', 'Warehouse', 'stk-wh@test.local', 'Staff',
-   (select id from public.departments where code = 'WH'), (select id from public.roles where code = 'staff'), '8f610000-0000-0000-0000-000000000002', true);
+   (select id from public.departments where code = 'WH'), (select id from public.roles where code = 'staff'), '8f610000-0000-0000-0000-000000000002', true),
+  ('8f610000-0000-0000-0000-000000000103', 'STK-GM', 'Real', 'Manager', 'stk-gm@test.local', 'General Manager',
+   (select id from public.departments where code = 'MGT'), (select id from public.roles where code = 'general_manager'), '8f610000-0000-0000-0000-000000000003', true),
+  ('8f610000-0000-0000-0000-000000000104', 'MNPLAB001', 'Lab', 'Only', 'mnplab001-stk@test.local', 'LAB',
+   (select id from public.departments where code = 'QA'), (select id from public.roles where code = 'staff'), '8f610000-0000-0000-0000-000000000004', true);
 select count(set_config('test.p_' || lower(replace(employee_no, '-', '_')), id::text, true)) from public.employees where is_test;
 
 -- ชุดนำเข้าเล็ก: 2 คลัง 2 สินค้า (บาร์โค้ดซ้ำกัน) · รับ 10 จ่าย 3 นับเหลือ 5 ร่างจ่าย 2 · ยอด StoDo ของ g1/s1 = 6 (ต่างจากเอกสาร 1) และ g2/s2 = -1
@@ -56,6 +61,25 @@ create function pg_temp.doc(p_n integer, p_type text, p_qty numeric, p_extra jso
   select public.app_stk_save_document(jsonb_build_object('id', '8f620000-0000-0000-0000-' || lpad(p_n::text, 12, '0'), 'revision', null, 'type', p_type, 'docNo', '', 'docDate', '2026-12-17',
     'storeId', current_setting('test.s1'), 'lines', jsonb_build_array(jsonb_build_object('goodsId', current_setting('test.g1'), 'quantity', p_qty))) || p_extra)
 $$;
+-- ผู้จัดการ (20270225010000): เข้าเป็นบัญชีทดสอบนั้น แล้วบันทึก แก้ไข ยกเลิกเอกสาร เพิ่มสินค้า และเพิ่มรูป
+create function pg_temp.manager_writes(p_persona text, p_n integer, p_label text) returns setof text language plpgsql as $fn$
+declare
+  v_doc text := '8f620000-0000-0000-0000-' || lpad(p_n::text, 12, '0');
+  v_goods text := '8f630000-0000-0000-0000-' || lpad(p_n::text, 12, '0');
+  v_photo text := '8f640000-0000-0000-0000-' || lpad(p_n::text, 12, '0');
+  v_path text := v_goods || '/' || v_photo;
+begin
+  perform public.app_sandbox_enter(current_setting('test.p_' || p_persona)::uuid);
+  return next is(public.app_stk_snapshot() -> 'access', '{"canWrite": true, "canImport": true}'::jsonb, p_label || ' may record');
+  return next is(pg_temp.doc(p_n, 'in', 2) ->> 'status', 'posted', p_label || ' records a document');
+  return next is((pg_temp.doc(p_n, 'in', 3, '{"revision": 1}') ->> 'revision')::integer, 2, p_label || ' edits a document');
+  return next is(public.app_stk_cancel_document(v_doc::uuid, 2) ->> 'status', 'cancelled', p_label || ' cancels a document');
+  return next is(public.app_stk_save_goods(jsonb_build_array(jsonb_build_object('id', v_goods, 'revision', null, 'name', 'Manager goods ' || p_n))) ->> 'saved', '1', p_label || ' saves goods');
+  return next lives_ok(format($q$ insert into storage.objects (bucket_id, name, owner_id) select 'stk-test-files', %L || x, '8f610000-0000-0000-0000-000000000001' from unnest(array['.jpg', '_t.jpg']) x $q$, v_path),
+    p_label || ' uploads a photo');
+  return next is(public.app_stk_photo_add(v_photo::uuid, v_goods::uuid, v_path || '.jpg', v_path || '_t.jpg', true, repeat('b', 64)) ->> 'duplicate', 'false', p_label || ' adds a photo row');
+end
+$fn$;
 
 -- 3. ใครเข้าได้ -----------------------------------------------------------------------------------------------------
 set local role anon;
@@ -69,16 +93,25 @@ select throws_ok($$ select pg_temp.doc(1, 'in', 1) $$, 'STK_TEST_MODE_ONLY', 'a 
 select set_config('request.jwt.claims', '{"sub":"8f610000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 select throws_ok('select public.app_stk_snapshot()', 'STK_TEST_MODE_ONLY', 'the admin cannot read outside test mode');
 select throws_ok($$ select public.app_stk_import_stodo(current_setting('test.payload')::jsonb) $$, 'STK_TEST_MODE_ONLY', 'the admin cannot import outside test mode');
+select set_config('request.jwt.claims', '{"sub":"8f610000-0000-0000-0000-000000000003","role":"authenticated"}', true);
+select throws_ok('select public.app_stk_snapshot()', 'STK_TEST_MODE_ONLY', 'a real general manager cannot read outside test mode');
+select throws_ok($$ select pg_temp.doc(1, 'in', 1) $$, 'STK_TEST_MODE_ONLY', 'a real general manager cannot write outside test mode');
+select is(private.stk_storage_can(current_setting('test.g1') || '/8f640000-0000-0000-0000-000000000009.jpg', 'upload'), false, 'a real general manager cannot upload outside test mode');
+select set_config('request.jwt.claims', '{"sub":"8f610000-0000-0000-0000-000000000004","role":"authenticated"}', true);
+select throws_ok('select public.app_stk_snapshot()', 'LAB_ONLY_ACCOUNT', 'a lab-only account cannot read stock');
+select throws_ok($$ select pg_temp.doc(1, 'in', 1) $$, 'LAB_ONLY_ACCOUNT', 'a lab-only account cannot write stock');
+select set_config('request.jwt.claims', '{"sub":"8f610000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 select throws_ok('select * from public.stk_goods', '42501', null, 'tables cannot be read directly');
 
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
 select throws_ok('select public.app_stk_snapshot()', 'STK_FORBIDDEN', 'another department does not see the module');
 select throws_ok('select public.app_stk_documents()', 'STK_FORBIDDEN', 'another department does not see the documents');
-select public.app_sandbox_enter(current_setting('test.p_sbx_mgt_gm')::uuid);
-select is(public.app_stk_snapshot() -> 'access' ->> 'canWrite', 'false', 'the general manager reads only');
-select throws_ok($$ select pg_temp.doc(1, 'in', 1) $$, 'STK_FORBIDDEN', 'the general manager cannot record');
-select throws_ok($$ select public.app_stk_import_stodo(current_setting('test.payload')::jsonb) $$, 'STK_FORBIDDEN', 'the general manager cannot import');
-select throws_ok($$ select public.app_sandbox_purge_stk() $$, 'STK_FORBIDDEN', 'the general manager cannot purge');
+select throws_ok($$ select pg_temp.doc(1, 'in', 1) $$, 'STK_FORBIDDEN', 'another department cannot record');
+select throws_ok($$ select public.app_stk_import_stodo(current_setting('test.payload')::jsonb) $$, 'STK_FORBIDDEN', 'another department cannot import');
+select throws_ok($$ select public.app_sandbox_purge_stk() $$, 'STK_FORBIDDEN', 'another department cannot purge');
+select public.app_sandbox_enter(current_setting('test.p_sbx_rb_mgr')::uuid);
+select throws_ok('select public.app_stk_snapshot()', 'STK_FORBIDDEN', 'the manager of another department does not see the module');
+select throws_ok($$ select pg_temp.doc(1, 'in', 1) $$, 'STK_FORBIDDEN', 'the manager of another department cannot record');
 select public.app_sandbox_enter(current_setting('test.p_sbx_wh_staff')::uuid);
 select is(public.app_stk_snapshot() -> 'access' ->> 'canWrite', 'true', 'warehouse staff may record');
 
@@ -174,9 +207,27 @@ select is(jsonb_array_length(public.app_stk_snapshot() -> 'photos' -> 'rows'), 1
 select is(jsonb_array_length(public.app_sandbox_purge_stk() -> 'files'), 2, 'the purge returns the files to delete');
 select is(jsonb_array_length(public.app_stk_snapshot() -> 'goods' -> 'rows'), 0, 'the purge empties the module');
 
+-- 9. ผู้จัดการทั่วไป ผู้จัดการโรงงาน ผู้ช่วยผู้จัดการโรงงาน เขียนได้เหมือน WH (20270225010000) -----------------------------------------
+select public.app_sandbox_enter(current_setting('test.p_sbx_mgt_gm')::uuid);
+select lives_ok($$ select public.app_stk_import_stodo(current_setting('test.payload')::jsonb) $$, 'the general manager imports a StoDo backup');
+select pg_temp.manager_writes('sbx_mgt_gm', 101, 'the general manager');
+select pg_temp.manager_writes('sbx_ft_fm', 102, 'the factory manager');
+select pg_temp.manager_writes('sbx_ft_afm', 103, 'the assistant factory manager');
+select is(pg_temp.bal('g1', 's1'), 6::numeric, 'the cancelled manager documents returned their stock');
+select is(private.stk_storage_can('8f630000-0000-0000-0000-000000000103/8f640000-0000-0000-0000-000000000103.jpg', 'delete'), false, 'a manager cannot delete a registered file either');
+select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
+select throws_ok($$ select pg_temp.doc(104, 'in', 1) $$, 'STK_FORBIDDEN', 'another department still cannot record');
+select throws_ok($$ select public.app_stk_cancel_document('8f620000-0000-0000-0000-000000000101', 3) $$, 'STK_FORBIDDEN', 'another department still cannot cancel');
+select is(private.stk_storage_can('8f630000-0000-0000-0000-000000000101/8f640000-0000-0000-0000-000000000109.jpg', 'upload'), false, 'another department still cannot upload');
+select public.app_sandbox_enter(current_setting('test.p_sbx_ft_fm')::uuid);
+select is(jsonb_array_length(public.app_sandbox_purge_stk() -> 'files'), 8, 'the factory manager purges the test data');
+
 reset role;
-select ok((select count(*) > 10 and bool_and(a.actor_id = '8f610000-0000-0000-0000-000000000101' and a.metadata ->> 'persona_employee_no' = 'SBX-WH-STAFF') from public.audit_logs a where a.action like 'STK\_%'),
+select ok((select count(*) > 10 and bool_and(a.actor_id = '8f610000-0000-0000-0000-000000000101'
+                                             and a.metadata ->> 'persona_employee_no' in ('SBX-WH-STAFF', 'SBX-MGT-GM', 'SBX-FT-FM', 'SBX-FT-AFM')) from public.audit_logs a where a.action like 'STK\_%'),
   'the audit log names the real account and the test account');
+select is((select array_agg(distinct a.metadata ->> 'persona_employee_no' order by a.metadata ->> 'persona_employee_no') from public.audit_logs a where a.action = 'STK_DOCUMENT_CANCEL'),
+  array['SBX-FT-AFM', 'SBX-FT-FM', 'SBX-MGT-GM', 'SBX-WH-STAFF'], 'a cancel by a manager is logged under that test account');
 select is((select count(*)::integer from private.lab_only_unguarded_functions()), 0, 'every callable public function keeps the lab-only guard');
 select * from finish();
 rollback;

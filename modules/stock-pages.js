@@ -132,7 +132,7 @@
   const pageHead = (title, actions = "") => F().pageHead({ factory: { icon: ICON } }, title, actions);
   const back = (href, text) => `<a class="request-back-link" href="${attr(href)}">${esc(text)}</a>`;
   const note = (text) => `<p class="small muted">${esc(text)}</p>`;
-  const readOnlyNote = (ctx) => (ctx.canWrite ? "" : `<p class="small muted" role="note">${esc("บัญชีนี้ดูได้อย่างเดียว ผู้ที่บันทึกหรือแก้ไขได้คือแผนก WH และผู้ดูแลระบบ")}</p>`);
+  const readOnlyNote = (ctx) => (ctx.canWrite ? "" : `<p class="small muted" role="note">${esc("บัญชีนี้ดูได้อย่างเดียว ผู้ที่บันทึกหรือแก้ไขได้คือแผนก WH ผู้จัดการทั่วไป ผู้จัดการโรงงาน ผู้ช่วยผู้จัดการโรงงาน และผู้ดูแลระบบ")}</p>`);
 
   // ---------- วาดหน้า ----------
   function pageCtx(params, snap) {

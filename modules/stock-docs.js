@@ -188,7 +188,7 @@
     const type = editId ? null : params.get("new");
     const backHref = editId ? docUrl(editId) : S.stockUrl({ v: "docs" });
     const backLink = S.back(backHref, editId ? "‹ เอกสาร" : "‹ เอกสาร");
-    if (!ctx.canWrite) return { html: `${backLink}${S.pageHead("เอกสาร")}${ui.card(ui.empty("บัญชีนี้ไม่มีสิทธิ์บันทึกเอกสาร (ผู้ที่บันทึกได้คือแผนก WH และผู้ดูแลระบบ)"))}` };
+    if (!ctx.canWrite) return { html: `${backLink}${S.pageHead("เอกสาร")}${ui.card(ui.empty("บัญชีนี้ไม่มีสิทธิ์บันทึกเอกสาร (ผู้ที่บันทึกได้คือแผนก WH ผู้จัดการทั่วไป ผู้จัดการโรงงาน ผู้ช่วยผู้จัดการโรงงาน และผู้ดูแลระบบ)"))}` };
     let key;
     let original = null;
     if (editId) {

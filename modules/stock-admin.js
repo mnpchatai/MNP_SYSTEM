@@ -195,7 +195,7 @@
     if (!ctx.canWrite) return { html: `${back}${S.pageHead("นำเข้า")}${ui.card(ui.empty("บัญชีนี้ไม่มีสิทธิ์นำเข้าข้อมูล"))}` };
     const admin = ctx.canImport;
     return {
-      html: `${back}${S.pageHead("นำเข้า")}${lastImportCard(ctx)}${admin ? backupCard(ctx) : ""}${admin ? photoCard(ctx) : ""}${excelCard(ctx)}${admin ? purgeCard(ctx) : ui.card(`<p class="small muted">${esc("การนำเข้าไฟล์ StoDo รูปภาพ และการล้างข้อมูลทดสอบทำได้เฉพาะผู้ดูแลระบบ")}</p>`)}`,
+      html: `${back}${S.pageHead("นำเข้า")}${lastImportCard(ctx)}${admin ? backupCard(ctx) : ""}${admin ? photoCard(ctx) : ""}${excelCard(ctx)}${admin ? purgeCard(ctx) : ui.card(`<p class="small muted">${esc("บัญชีนี้นำเข้าไฟล์ StoDo นำเข้ารูปทั้งโฟลเดอร์ และล้างข้อมูลทดสอบไม่ได้")}</p>`)}`,
       bind(node, bound) {
         node.querySelector("#stk-backup-file")?.addEventListener("change", (event) => { const file = event.currentTarget.files?.[0]; if (file) readBackup(node, bound, file); });
         node.querySelector("#stk-excel-file")?.addEventListener("change", (event) => { const file = event.currentTarget.files?.[0]; if (file) readExcel(node, bound, file); });
