@@ -5,12 +5,14 @@
 (function (root) {
   const BUCKET = "stk-test-files";
   const MAX_AGE_MS = 120000; // เปิดหน้าอีกครั้งหลังเกินนี้ = โหลดชุดข้อมูลหลักใหม่ (คนอื่นแก้ได้)
+  const RETRY_MS = 15000;
   const URL_TTL_S = 3600;
   const URL_BATCH = 100;
   const MAIN_EDGE = 1280;
   const THUMB_EDGE = 240;
   const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
-  const STOP_CODES = Object.freeze(["STK_FORBIDDEN", "STK_STORAGE_FORBIDDEN", "STK_TEST_MODE_ONLY", "AUTH_REQUIRED", "STK_OFFLINE"]);
+  const STOP_CODES = Object.freeze(["STK_FORBIDDEN", "STK_STORAGE_FORBIDDEN", "STK_TEST_MODE_ONLY", "AUTH_REQUIRED", "LAB_ONLY_ACCOUNT"]);
+  const OFFLINE_STOP = 3; // เชื่อมต่อไม่ได้ติดกันกี่ครั้งจึงหยุดนำเข้ารูปทั้งชุด (ครั้งเดียวอาจเป็นแค่สะดุด)
   const R = () => root.MNP_STOCK_RULES;
   const I = () => root.MNP_STOCK_IMPORT;
 
@@ -63,7 +65,11 @@
     snapInflight = call("app_stk_snapshot", {}).then((raw) => {
       if (mine === epoch) applySnapshot(raw);
     }, (error) => {
-      if (mine === epoch) snap = { ...blank(), status: R().errorCode(error) === "STK_FORBIDDEN" ? "forbidden" : "error", error };
+      if (mine !== epoch) return;
+      const code = R().errorCode(error);
+      // โหลดซ้ำไม่สำเร็จเพราะเครือข่าย/เซิร์ฟเวอร์สะดุด ขณะที่มีข้อมูลอยู่แล้ว: ใช้ข้อมูลเดิมต่อ (ลองโหลดใหม่ได้อีกครั้งหลัง RETRY_MS ไม่วนโหลดซ้ำทุกครั้งที่วาดหน้า) · ถูกปฏิเสธด้วยรหัสของฐานข้อมูล = ทิ้งข้อมูล
+      if (snap.data && (code === "" || code === "STK_OFFLINE")) snap = { ...snap, status: "ready", at: Date.now() - MAX_AGE_MS + RETRY_MS };
+      else snap = { ...blank(), status: code === "STK_FORBIDDEN" ? "forbidden" : "error", error };
     }).then(() => { if (mine === epoch) snapInflight = null; return snap; });
     return snapInflight;
   }
@@ -242,6 +248,7 @@
     if (!Array.isArray(manifest)) throw new Error("manifest.json ต้องเป็นรายการ (array)");
     const byName = new Map(list.map((file) => [file.name, file]));
     const sum = { total: manifest.length, done: 0, added: 0, skipped: 0, failed: [] };
+    let offline = 0;
     for (const item of manifest) {
       if (shouldStop()) break;
       sum.done += 1;
@@ -258,7 +265,8 @@
           const result = await addPhoto(target.id, prepared, { isMain: target.main });
           // ไม่มีสิทธิ์เขียน = รูปที่เหลือจะถูกปฏิเสธเหมือนกันทุกรูป: หยุดทันทีแล้วบอกสาเหตุ (กดเริ่มใหม่ได้ รูปที่ขึ้นแล้วจะข้าม)
           // รูปที่ทำให้หยุดไม่ลงรายการไม่สำเร็จและไม่นับว่าประมวลผลแล้ว: สาเหตุแสดงครั้งเดียวที่ aborted
-          if (!result.ok && STOP_CODES.includes(result.code)) { sum.aborted = result.message; sum.done -= 1; break; }
+          offline = !result.ok && result.code === "STK_OFFLINE" ? offline + 1 : 0;
+          if (!result.ok && (STOP_CODES.includes(result.code) || offline >= OFFLINE_STOP)) { sum.aborted = result.message; sum.done -= 1; break; }
           if (!result.ok) sum.failed.push({ file: base, reason: result.message });
           else if (result.skipped) sum.skipped += 1;
           else sum.added += 1;

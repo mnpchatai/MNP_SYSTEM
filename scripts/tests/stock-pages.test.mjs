@@ -192,3 +192,50 @@ test("หน้านำเข้า: รูปที่ไม่สำเร็
   assert.ok(preview.includes("แก้: ชื่อสินค้า, ขั้นต่ำ, แท็ก, รายละเอียด, หน่วย, SKU, บาร์โค้ด"), "ไม่โชว์ชื่อช่องภายใน");
   assert.equal(/minQuantity|tagIds/.test(preview), false);
 });
+
+test("นำเข้ารูปเป็นโฟลเดอร์: ไม่มีสิทธิ์เขียน = หยุดที่รูปแรกและบอกสาเหตุครั้งเดียว · เน็ตสะดุดครั้งเดียวไปต่อ ติดกัน 3 ครั้งจึงหยุด · โหลดซ้ำล้มเหลวไม่ทิ้งข้อมูลเดิม", async () => {
+  const { context } = load();
+  const D = context.MNP_STOCK_DATA;
+  await D.loadSnapshot();
+  const blob = { size: 10, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
+  context.MNP_ATTACHMENT_IMAGE = { normalizeAttachment: async (file) => file, createThumbnail: async () => "data:", dataUrlToBlob: () => blob };
+  context.MNP_STOCK_IMPORT.goodsIdOf = () => G.bolt;
+  const uploads = [];
+  let answer = () => ({ data: null, error: { message: "new row violates row-level security policy", statusCode: "403", error: "Unauthorized" } });
+  context.sb.storage = { from: () => ({ upload: async (path) => { uploads.push(path); return answer(uploads.length); }, remove: async () => ({ data: [], error: null }) }) };
+  const names = ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"];
+  const files = [{ name: "manifest.json", text: async () => JSON.stringify(names.map((file) => ({ file, goods: [{ goods_id: 1, main: false }] }))) }, ...names.map((name) => ({ name }))];
+  const run = () => D.importPhotoFolder(files, { cloudIdOf: () => "cloud-1" });
+
+  const refused = await run();
+  assert.equal(uploads.length, 1, "หยุดที่รูปแรก ไม่ยิงรูปที่เหลือ");
+  assert.match(refused.aborted, /ไม่มีสิทธิ์เขียน/);
+  assert.deepEqual([refused.done, refused.added, refused.failed.length], [0, 0, 0], "รูปที่ทำให้หยุดไม่นับและไม่ลงรายการไม่สำเร็จ");
+
+  // เน็ตสะดุดที่รูปที่ 2 เท่านั้น: รูปนั้นไม่สำเร็จ รูปอื่นไปต่อ (ที่เก็บรูปตอบว่ามีไฟล์แล้ว แล้วฐานข้อมูลตอบ unknown rpc = ไม่สำเร็จแบบไม่หยุด)
+  uploads.length = 0;
+  let photo = 0;
+  answer = () => { photo += 1; if (photo === 3) throw new TypeError("Failed to fetch"); return { data: {}, error: null }; };
+  const hiccup = await run();
+  assert.equal(hiccup.aborted, undefined, "สะดุดครั้งเดียวไม่หยุดทั้งชุด");
+  assert.equal(hiccup.done, 5);
+  assert.equal(hiccup.failed.filter((item) => /เชื่อมต่อไม่ได้/.test(item.reason)).length, 1);
+
+  uploads.length = 0;
+  answer = () => { throw new TypeError("Failed to fetch"); };
+  const offline = await run();
+  assert.match(offline.aborted, /เชื่อมต่อไม่ได้/);
+  assert.deepEqual([offline.done, offline.failed.length, uploads.length], [2, 2, 3], "หยุดเมื่อเชื่อมต่อไม่ได้ติดกัน 3 ครั้ง");
+
+  // โหลดชุดข้อมูลหลักซ้ำล้มเหลวเพราะเครือข่าย: ข้อมูลเดิมยังใช้ได้ และไม่ขอโหลดซ้ำทันที (ไม่วนวาดหน้า)
+  const baseRpc = context.sb.rpc;
+  context.sb.rpc = async (name, args) => (name === "app_stk_snapshot" ? { data: null, error: { message: "TypeError: Failed to fetch" } } : baseRpc(name, args));
+  await D.loadSnapshot({ force: true });
+  assert.equal(D.snapshot().status, "ready");
+  assert.ok(D.snapshot().data.goodsById.has(G.bolt), "ข้อมูลเดิมยังอยู่");
+  assert.equal(D.needsSnapshot(), false, "ไม่ขอโหลดซ้ำทันที");
+  context.sb.rpc = async (name, args) => (name === "app_stk_snapshot" ? { data: null, error: { message: "STK_FORBIDDEN" } } : baseRpc(name, args));
+  await D.loadSnapshot({ force: true });
+  assert.equal(D.snapshot().status, "forbidden");
+  assert.equal(D.snapshot().data, null, "ถูกปฏิเสธสิทธิ์ = ทิ้งข้อมูล");
+});
