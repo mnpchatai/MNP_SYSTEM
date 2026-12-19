@@ -5,12 +5,14 @@
 (function (root) {
   const BUCKET = "stk-test-files";
   const MAX_AGE_MS = 120000; // เปิดหน้าอีกครั้งหลังเกินนี้ = โหลดชุดข้อมูลหลักใหม่ (คนอื่นแก้ได้)
+  const RETRY_MS = 15000;
   const URL_TTL_S = 3600;
   const URL_BATCH = 100;
   const MAIN_EDGE = 1280;
   const THUMB_EDGE = 240;
   const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
-  const STOP_CODES = Object.freeze(["STK_FORBIDDEN", "STK_STORAGE_FORBIDDEN", "STK_TEST_MODE_ONLY", "AUTH_REQUIRED", "STK_OFFLINE"]);
+  const STOP_CODES = Object.freeze(["STK_FORBIDDEN", "STK_STORAGE_FORBIDDEN", "STK_TEST_MODE_ONLY", "AUTH_REQUIRED", "LAB_ONLY_ACCOUNT"]);
+  const OFFLINE_STOP = 3; // เชื่อมต่อไม่ได้ติดกันกี่ครั้งจึงหยุดนำเข้ารูปทั้งชุด (ครั้งเดียวอาจเป็นแค่สะดุด)
   const R = () => root.MNP_STOCK_RULES;
   const I = () => root.MNP_STOCK_IMPORT;
 
@@ -54,7 +56,7 @@
   function applySnapshot(raw) {
     snap = { status: "ready", error: null, at: Date.now(), raw, data: R().decodeSnapshot(raw) };
   }
-  function loadSnapshot({ force = false } = {}) {
+  function loadSnapshot({ force = false, keepOnFail = false } = {}) {
     checkOwner();
     if (snapInflight) return snapInflight;
     if (!force && snap.status === "ready" && Date.now() - snap.at < MAX_AGE_MS) return Promise.resolve(snap);
@@ -63,7 +65,11 @@
     snapInflight = call("app_stk_snapshot", {}).then((raw) => {
       if (mine === epoch) applySnapshot(raw);
     }, (error) => {
-      if (mine === epoch) snap = { ...blank(), status: R().errorCode(error) === "STK_FORBIDDEN" ? "forbidden" : "error", error };
+      if (mine !== epoch) return;
+      const code = R().errorCode(error);
+      // keepOnFail (เฉพาะการโหลดปิดท้ายของการนำเข้ารูป ซึ่งไม่ได้ลบหรือแก้ข้อมูลที่แสดงอยู่) และเชื่อมต่อไม่ได้: ใช้ข้อมูลเดิมต่อ (ลองโหลดใหม่ได้อีกครั้งหลัง RETRY_MS ไม่วนโหลดซ้ำทุกครั้งที่วาดหน้า) · ถูกปฏิเสธด้วยรหัสของฐานข้อมูล = ทิ้งข้อมูล
+      if (keepOnFail && snap.data && code === "STK_OFFLINE") snap = { ...snap, status: "ready", at: Date.now() - MAX_AGE_MS + RETRY_MS };
+      else snap = { ...blank(), status: code === "STK_FORBIDDEN" ? "forbidden" : "error", error };
     }).then(() => { if (mine === epoch) snapInflight = null; return snap; });
     return snapInflight;
   }
@@ -242,33 +248,41 @@
     if (!Array.isArray(manifest)) throw new Error("manifest.json ต้องเป็นรายการ (array)");
     const byName = new Map(list.map((file) => [file.name, file]));
     const sum = { total: manifest.length, done: 0, added: 0, skipped: 0, failed: [] };
+    let offline = 0;
     for (const item of manifest) {
       if (shouldStop()) break;
       sum.done += 1;
       const base = String(item?.file ?? "").split(/[\\/]/).pop();
-      if (item?.error || !base) { sum.failed.push({ file: base || "(ไม่มีชื่อไฟล์)", reason: item?.error ? "ดาวน์โหลดรูปไม่สำเร็จ" : "ไม่มีชื่อไฟล์" }); onProgress({ ...sum }); continue; }
+      if (item?.error || !base) { sum.failed.push({ file: base || "(ไม่มีชื่อไฟล์)", reason: item?.error ? "ดาวน์โหลดรูปไม่สำเร็จ" : "ไม่มีชื่อไฟล์" }); offline = 0; onProgress({ ...sum }); continue; }
       const file = byName.get(base);
-      if (!file) { sum.failed.push({ file: base, reason: "ไม่พบไฟล์รูปในโฟลเดอร์" }); onProgress({ ...sum }); continue; }
+      if (!file) { sum.failed.push({ file: base, reason: "ไม่พบไฟล์รูปในโฟลเดอร์" }); offline = 0; onProgress({ ...sum }); continue; }
       const targets = (item.goods ?? []).map((link) => ({ cloudId: cloudIdOf(link.goods_id), main: Boolean(link.main) })).filter((target) => target.cloudId).map((target) => ({ id: I().goodsIdOf(target.cloudId), main: target.main }));
       const known = targets.filter((target) => snap.data?.goodsById.has(target.id));
-      if (!known.length) { sum.failed.push({ file: base, reason: "ไม่พบสินค้าของรูปนี้ในระบบ" }); onProgress({ ...sum }); continue; }
+      if (!known.length) { sum.failed.push({ file: base, reason: "ไม่พบสินค้าของรูปนี้ในระบบ" }); offline = 0; onProgress({ ...sum }); continue; }
+      // เชื่อมต่อไม่ได้นับเป็นรายรูป: รูปนั้นไม่สำเร็จแล้วไปรูปถัดไป ติดกัน OFFLINE_STOP รูปจึงหยุดทั้งชุด · ผลอื่นใด (สำเร็จ ข้าม ไฟล์เสีย) ล้างตัวนับ
+      let lost = null;
       try {
         const prepared = await prepareImage(file);
         for (const target of known) {
           const result = await addPhoto(target.id, prepared, { isMain: target.main });
           // ไม่มีสิทธิ์เขียน = รูปที่เหลือจะถูกปฏิเสธเหมือนกันทุกรูป: หยุดทันทีแล้วบอกสาเหตุ (กดเริ่มใหม่ได้ รูปที่ขึ้นแล้วจะข้าม)
-          // รูปที่ทำให้หยุดไม่ลงรายการไม่สำเร็จและไม่นับว่าประมวลผลแล้ว: สาเหตุแสดงครั้งเดียวที่ aborted
-          if (!result.ok && STOP_CODES.includes(result.code)) { sum.aborted = result.message; sum.done -= 1; break; }
+          if (!result.ok && STOP_CODES.includes(result.code)) { sum.aborted = result.message; break; }
+          if (!result.ok && result.code === "STK_OFFLINE") { lost = result.message; break; }
           if (!result.ok) sum.failed.push({ file: base, reason: result.message });
           else if (result.skipped) sum.skipped += 1;
           else sum.added += 1;
         }
       } catch (error) { sum.failed.push({ file: base, reason: String(error?.message ?? error) }); }
+      offline = lost ? offline + 1 : 0;
+      if (lost && offline >= OFFLINE_STOP) sum.aborted = lost;
+      else if (lost) sum.failed.push({ file: base, reason: lost });
+      // รูปที่ทำให้หยุดไม่ลงรายการไม่สำเร็จและไม่นับว่าประมวลผลแล้ว: สาเหตุแสดงครั้งเดียวที่ aborted
+      if (sum.aborted) sum.done -= 1;
       onProgress({ ...sum });
       if (sum.aborted) break;
     }
     invalidate();
-    await loadSnapshot({ force: true });
+    await loadSnapshot({ force: true, keepOnFail: true });
     return sum;
   }
 
