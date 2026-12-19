@@ -173,3 +173,22 @@ test("ไม่เก็บข้อมูลสต็อกลงเครื�
   await env.open("v=reports&r=balance");
   assert.ok(env.log.rpc.some(([name]) => name === "app_stk_snapshot"));
 });
+
+test("หน้านำเข้า: รูปที่ไม่สำเร็จสรุปจำนวนต่อเหตุผลและบอกสาเหตุที่หยุด · พรีวิว Excel เรียกชื่อช่องเป็นภาษาไทย", () => {
+  const { context } = load();
+  const admin = context.MNP_STOCK_ADMIN;
+  const ui = { callout: (tone, html) => `<callout tone="${tone}">${html}</callout>`, table: (heads, rows) => `<table>${rows.join("")}</table>`, stat: ({ label, value }) => `<stat>${label}:${value}</stat>` };
+  const failed = [...Array.from({ length: 250 }, (_, n) => ({ file: `a${n}.jpg`, reason: "ไม่พบไฟล์รูปในโฟลเดอร์" })), { file: XSS, reason: "ดาวน์โหลดรูปไม่สำเร็จ" }];
+  const html = admin.photoFailedHtml({ ui }, { failed, aborted: "อัปโหลดรูปไม่ได้: <b>ไม่มีสิทธิ์</b>" });
+  assert.ok(html.includes("ไม่พบไฟล์รูปในโฟลเดอร์ 250 · ดาวน์โหลดรูปไม่สำเร็จ 1"), "จำนวนต่อเหตุผล มากไปน้อย");
+  assert.ok(html.includes("แสดง 200 จาก 251 รายการ"));
+  assert.ok(html.includes('<callout tone="bad">อัปโหลดรูปไม่ได้: &lt;b&gt;ไม่มีสิทธิ์&lt;/b&gt;</callout>'), "สาเหตุที่หยุดแสดงเป็นข้อความ");
+  assert.equal(html.includes("<img src=x"), false);
+  assert.equal(admin.photoFailedHtml({ ui }, { failed: [] }), "", "ไม่มีรายการไม่สำเร็จ = ไม่แสดงอะไร");
+  const one = admin.photoFailedHtml({ ui }, { failed: [{ file: "a.jpg", reason: "อ่านรูปนี้ไม่ได้" }] });
+  assert.equal(one.includes("<p class=\"small\">"), false, "เหตุผลเดียว ไม่ซ้ำกับตาราง");
+
+  const preview = admin.excelPreviewHtml({ ui }, { rows: [{}], quantityColumns: [], counts: { new: 0, changed: 1, unchanged: 0, problem: 0 }, items: [{ line: 2, name: "น็อต", status: "changed", reason: "", warnings: [], changes: ["name", "minQuantity", "tagIds", "description", "unit", "sku", "barcode"] }] });
+  assert.ok(preview.includes("แก้: ชื่อสินค้า, ขั้นต่ำ, แท็ก, รายละเอียด, หน่วย, SKU, บาร์โค้ด"), "ไม่โชว์ชื่อช่องภายใน");
+  assert.equal(/minQuantity|tagIds/.test(preview), false);
+});

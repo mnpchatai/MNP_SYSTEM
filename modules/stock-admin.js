@@ -102,6 +102,16 @@
     const start = node.querySelector('[data-stk-act="startPhotos"]');
     if (start) start.disabled = !(loaded.backup && photoState.files?.length);
   }
+  // ผลของการนำเข้ารูป: สาเหตุที่ทำให้หยุดกลางทาง (ถ้ามี) · จำนวนต่อเหตุผล (เหตุผลเดียวกันหลายร้อยแถวไม่บังเหตุผลอื่น) · รายการไฟล์ 200 แถวแรก
+  function photoFailedHtml(ctx, sum) {
+    const aborted = sum.aborted ? ctx.ui.callout("bad", esc(sum.aborted)) : "";
+    if (!sum.failed.length) return aborted;
+    const byReason = new Map();
+    for (const item of sum.failed) byReason.set(item.reason, (byReason.get(item.reason) ?? 0) + 1);
+    const reasons = byReason.size > 1 ? `<p class="small">${esc([...byReason].sort((a, b) => b[1] - a[1]).map(([reason, count]) => `${reason} ${R().fmtQty(count)}`).join(" · "))}</p>` : "";
+    const table = ctx.ui.table(["ไฟล์", "เหตุผล"], sum.failed.slice(0, 200).map((item) => `<tr><td class="rf-mono">${esc(item.file)}</td><td class="small">${esc(item.reason)}</td></tr>`));
+    return `${aborted}${reasons}${table}${sum.failed.length > 200 ? `<p class="small muted">${esc(`แสดง 200 จาก ${R().fmtQty(sum.failed.length)} รายการ`)}</p>` : ""}`;
+  }
   async function runPhotos(node, ctx) {
     const progress = node.querySelector("[data-stk-photo-progress]");
     const failedBox = node.querySelector("[data-stk-photo-failed]");
@@ -117,8 +127,8 @@
         shouldStop: () => photoState.stop,
         onProgress: (now) => { progress.textContent = `กำลังนำเข้า ${R().fmtQty(now.done)} / ${R().fmtQty(now.total)} · เพิ่ม ${R().fmtQty(now.added)} · ข้าม ${R().fmtQty(now.skipped)} · ไม่สำเร็จ ${R().fmtQty(now.failed.length)}`; },
       });
-      progress.textContent = `${photoState.stop ? "หยุดแล้ว" : "เสร็จแล้ว"}: ประมวลผล ${R().fmtQty(sum.done)} จาก ${R().fmtQty(sum.total)} · เพิ่ม ${R().fmtQty(sum.added)} · ข้ามที่มีอยู่แล้ว ${R().fmtQty(sum.skipped)} · ไม่สำเร็จ ${R().fmtQty(sum.failed.length)}`;
-      if (sum.failed.length) failedBox.innerHTML = ctx.ui.table(["ไฟล์", "เหตุผล"], sum.failed.slice(0, 200).map((item) => `<tr><td class="rf-mono">${esc(item.file)}</td><td class="small">${esc(item.reason)}</td></tr>`)) + (sum.failed.length > 200 ? `<p class="small muted">${esc(`แสดง 200 จาก ${sum.failed.length} รายการ`)}</p>` : "");
+      progress.textContent = `${sum.aborted || photoState.stop ? "หยุดแล้ว" : "เสร็จแล้ว"}: ประมวลผล ${R().fmtQty(sum.done)} จาก ${R().fmtQty(sum.total)} · เพิ่ม ${R().fmtQty(sum.added)} · ข้ามที่มีอยู่แล้ว ${R().fmtQty(sum.skipped)} · ไม่สำเร็จ ${R().fmtQty(sum.failed.length)}`;
+      failedBox.innerHTML = photoFailedHtml(ctx, sum);
     } catch (error) {
       progress.textContent = String(error?.message ?? error);
     } finally {
@@ -132,12 +142,14 @@
     const { ui } = ctx;
     return ui.card(`<p class="small muted">${esc("คอลัมน์ที่รู้จัก: รหัสระบบ ชื่อสินค้า SKU บาร์โค้ด รายละเอียด หน่วย ขั้นต่ำ แท็ก · ยอดคงเหลือในไฟล์ไม่ถูกนำเข้า (ยอดต้องบันทึกเป็นเอกสารรับเข้าหรือนับสต็อก)")}</p><div class="rf-row">${ui.filePick("stk-excel-file", "", "เลือกไฟล์ Excel (.xlsx)", { accept: ".xlsx,.xlsm", icon: "document" })}</div><div data-stk-excel-preview role="status"></div>`, { title: esc("นำเข้าสินค้าจาก Excel") });
   }
+  // ชื่อช่องที่ Excel จะแก้ ใช้คำเดียวกับหัวคอลัมน์ที่หน้านี้บอกว่ารู้จัก
+  const CHANGE_LABEL = Object.freeze({ name: "ชื่อสินค้า", description: "รายละเอียด", tagIds: "แท็ก" });
   const STATUS_LABEL = Object.freeze({ new: ["good", "ใหม่"], changed: ["info", "เปลี่ยนแปลง"], unchanged: ["", "ไม่เปลี่ยน"], problem: ["bad", "มีปัญหา"] });
   function excelPreviewHtml(ctx, mapped) {
     const { ui } = ctx;
     if (mapped.error) return ui.callout("bad", esc(mapped.error));
     const { counts } = mapped;
-    const tableRows = mapped.items.filter((item) => item.status !== "unchanged").slice(0, 100).map((item) => `<tr><td class="rf-mono">${esc(item.line)}</td><td>${esc(item.name)}</td><td>${S.badge(...STATUS_LABEL[item.status])}</td><td class="small">${esc([item.reason, item.changes.length ? `แก้: ${item.changes.join(", ")}` : "", ...item.warnings].filter(Boolean).join(" · "))}</td></tr>`);
+    const tableRows = mapped.items.filter((item) => item.status !== "unchanged").slice(0, 100).map((item) => `<tr><td class="rf-mono">${esc(item.line)}</td><td>${esc(item.name)}</td><td>${S.badge(...STATUS_LABEL[item.status])}</td><td class="small">${esc([item.reason, item.changes.length ? `แก้: ${item.changes.map((key) => CHANGE_LABEL[key] ?? R().FIELD_LABEL[key] ?? key).join(", ")}` : "", ...item.warnings].filter(Boolean).join(" · "))}</td></tr>`);
     const quantity = mapped.quantityColumns.length ? ui.callout("info", esc(`คอลัมน์ ${mapped.quantityColumns.join(", ")} ไม่ถูกนำเข้า`)) : "";
     const tooMany = mapped.rows.length > MAX_EXCEL_ROWS ? ui.callout("bad", esc(`นำเข้าได้ครั้งละไม่เกิน ${MAX_EXCEL_ROWS} แถวที่มีการเปลี่ยนแปลง แบ่งไฟล์แล้วนำเข้าทีละส่วน`)) : "";
     return `<div class="rf-grid rf-g4">${[["ใหม่", counts.new, "good"], ["เปลี่ยนแปลง", counts.changed, "info"], ["ไม่เปลี่ยน", counts.unchanged, ""], ["มีปัญหา (ไม่นำเข้า)", counts.problem, counts.problem ? "warn" : ""]].map(([label, value, tone]) => ui.stat({ label, value: R().fmtQty(value), tone })).join("")}</div>${quantity}${tooMany}${ui.table(["แถว", "สินค้า", "สถานะ", "รายละเอียด"], tableRows, { emptyText: "ไม่มีแถวที่ต้องนำเข้า" })}${mapped.rows.length && !tooMany ? `<div class="rf-row"><button class="btn rf-btn" type="button" data-stk-act="importExcel">${esc(`นำเข้า ${R().fmtQty(mapped.rows.length)} รายการ`)}</button></div>` : ""}`;
@@ -207,5 +219,5 @@
     };
   }
 
-  root.MNP_STOCK_ADMIN = Object.freeze({ render, previewHtml, resultHtml, excelPreviewHtml });
+  root.MNP_STOCK_ADMIN = Object.freeze({ render, previewHtml, resultHtml, excelPreviewHtml, photoFailedHtml });
 })(window);

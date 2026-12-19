@@ -10,6 +10,7 @@
   const MAIN_EDGE = 1280;
   const THUMB_EDGE = 240;
   const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+  const STOP_CODES = Object.freeze(["STK_FORBIDDEN", "STK_STORAGE_FORBIDDEN", "STK_TEST_MODE_ONLY", "AUTH_REQUIRED", "STK_OFFLINE"]);
   const R = () => root.MNP_STOCK_RULES;
   const I = () => root.MNP_STOCK_IMPORT;
 
@@ -258,9 +259,12 @@
           if (!result.ok) sum.failed.push({ file: base, reason: result.message });
           else if (result.skipped) sum.skipped += 1;
           else sum.added += 1;
+          // ไม่มีสิทธิ์เขียน = รูปที่เหลือจะถูกปฏิเสธเหมือนกันทุกรูป: หยุดทันทีแล้วบอกสาเหตุ (กดเริ่มใหม่ได้ รูปที่ขึ้นแล้วจะข้าม)
+          if (!result.ok && STOP_CODES.includes(result.code)) { sum.aborted = result.message; break; }
         }
       } catch (error) { sum.failed.push({ file: base, reason: String(error?.message ?? error) }); }
       onProgress({ ...sum });
+      if (sum.aborted) break;
     }
     invalidate();
     await loadSnapshot({ force: true });

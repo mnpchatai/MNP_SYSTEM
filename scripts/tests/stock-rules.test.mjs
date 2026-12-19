@@ -104,6 +104,16 @@ test("ข้อความผิดพลาดภาษาไทยทุก�
   }
   assert.match(text("random failure at db.internal:5432"), /ติดต่อฐานข้อมูลไม่สำเร็จ/);
   assert.equal(text("random failure at db.internal:5432").includes("5432"), false);
+  // การปฏิเสธของ Storage และเครือข่ายหลุด: บอกสาเหตุ ไม่ใช่ข้อความกลาง · ข้อความดิบของ Supabase ไม่โผล่
+  const refused = R.errorText({ message: "new row violates row-level security policy", statusCode: "403", error: "Unauthorized" });
+  assert.match(refused, /ไม่มีสิทธิ์เขียน.*ผู้ใช้ทดสอบคนเดียวกัน/);
+  assert.equal(/row-level|policy/i.test(refused), false);
+  assert.equal(R.errorCode({ message: "new row violates row-level security policy" }), "STK_STORAGE_FORBIDDEN");
+  assert.match(R.errorText({ message: "The object exceeded the maximum allowed size", statusCode: "413" }), /เกิน 5 MB/);
+  assert.match(R.errorText({ message: "mime type image/png is not supported" }), /JPEG/);
+  assert.match(R.errorText(new TypeError("Failed to fetch")), /เชื่อมต่อไม่ได้/);
+  // รหัสของฐานข้อมูลมาก่อนเสมอ แม้ข้อความมีคำที่คล้ายการปฏิเสธของ Storage
+  assert.equal(R.errorCode({ message: "STK_FORBIDDEN unauthorized" }), "STK_FORBIDDEN");
   assert.match(text("STK_INSUFFICIENT", { items: [{ goodsId: "g1", storeId: A, balance: 4, change: -7, shortage: 3 }] }, { goods: () => '"น็อต"', store: () => "คลังหลัก" }), /"น็อต" \(คลังหลัก\) มี 4 ต้องการ 7 ขาด 3/);
   assert.match(text("STK_INVALID", { field: "lines.0.quantity", reason: "out_of_range" }), /จำนวน อยู่นอกช่วงที่รับได้/);
   assert.match(text("STK_IMPORT_HAS_LOCAL", { documents: 12, goods: 3 }), /12 เอกสาร 3 สินค้า/);
