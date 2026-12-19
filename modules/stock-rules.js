@@ -206,7 +206,7 @@
     same_store: "ต้องไม่ใช่คลังเดียวกับต้นทาง", count: "มีจำนวนมากเกินไป", duplicate_goods: "มีสินค้าซ้ำกัน", type: "ชนิดข้อมูลไม่ถูกต้อง", range: "ช่วงไม่ถูกต้อง", not_uploaded: "ยังอัปโหลดไม่สำเร็จ" });
   // การปฏิเสธของ Storage (อัปโหลดรูป) และเครือข่ายหลุดไม่มีรหัส STK_ ในข้อความ: จับจากข้อความของ Supabase แล้วให้รหัสภายในเพื่อบอกสาเหตุได้ตรง
   const STORAGE_CODES = Object.freeze([
-    [/row-level security|\bunauthorized\b/i, "STK_STORAGE_FORBIDDEN"],
+    [/row-level security/i, "STK_STORAGE_FORBIDDEN"],
     [/maximum allowed size|payload too large|entity too large/i, "STK_STORAGE_TOO_LARGE"],
     [/mime type/i, "STK_STORAGE_TYPE"],
     [/failed to fetch|networkerror|load failed/i, "STK_OFFLINE"],
@@ -248,7 +248,7 @@
         const reason = REASON_LABEL[details.reason] ?? (details.reason ? String(details.reason) : "");
         return `ข้อมูลไม่ถูกต้อง${label ? `: ${label}` : ""}${reason ? ` ${reason}` : ""}`;
       }
-      case "STK_STORAGE_FORBIDDEN": return "อัปโหลดรูปไม่ได้: บัญชีที่ใช้อยู่ตอนนี้ไม่มีสิทธิ์เขียน (ต้องเป็นแผนก WH หรือผู้ดูแลระบบ) ถ้าเปิดโหมดทดสอบไว้หลายหน้าต่าง ให้ทุกหน้าต่างใช้ผู้ใช้ทดสอบคนเดียวกัน แล้วลองอีกครั้ง";
+      case "STK_STORAGE_FORBIDDEN": return "ที่เก็บรูปไม่รับไฟล์นี้: บัญชีที่ใช้อยู่ตอนนี้ไม่มีสิทธิ์เขียน (ต้องเป็นแผนก WH หรือผู้ดูแลระบบ) หรือสินค้านี้ถูกลบไปแล้ว ถ้าเปิดโหมดทดสอบไว้หลายหน้าต่าง ให้ทุกหน้าต่างใช้ผู้ใช้ทดสอบคนเดียวกัน โหลดหน้าใหม่แล้วลองอีกครั้ง";
       case "STK_STORAGE_TOO_LARGE": return "อัปโหลดรูปไม่ได้: ไฟล์ใหญ่เกิน 5 MB";
       case "STK_STORAGE_TYPE": return "อัปโหลดรูปไม่ได้: ที่เก็บรูปรับเฉพาะไฟล์ JPEG";
       case "STK_OFFLINE": return "เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง";
