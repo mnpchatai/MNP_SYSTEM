@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const MIGRATION = "20270224010000_stk_stock_module.sql";
+const MIGRATIONS = ["20270224010000_stk_stock_module.sql", "20270225010000_stk_manager_write.sql"];
 const BUCKET = "stk-test-files";
 const uuidOf = (text) => createHash("md5").update(text).digest("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
 
@@ -49,7 +49,7 @@ export async function createStockBackend({ root, env = process.env, log = consol
   const { PGlite } = await import(pathToFileURL(fromDir.resolve("@electric-sql/pglite")).href);
   const db = new PGlite();
   await db.exec(PRELUDE);
-  await db.exec(await readFile(join(root, "supabase", "migrations", MIGRATION), "utf8"));
+  for (const name of MIGRATIONS) await db.exec(await readFile(join(root, "supabase", "migrations", name), "utf8"));
   const signatures = new Map((await db.query(`
     select p.proname as name, p.proargnames as names, array(select format_type(t, null) from unnest(p.proargtypes::oid[]) with ordinality x(t, o) order by o) as types
     from pg_proc p where p.pronamespace = 'public'::regnamespace and (p.proname like 'app\\_stk\\_%' or p.proname = 'app_sandbox_purge_stk')`)).rows.map((row) => [row.name, row]));

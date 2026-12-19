@@ -4,13 +4,13 @@
 (function (root) {
   const isNode = typeof module !== "undefined" && module.exports;
   const MODULE_CODE = "FACTORY_STOCK";
-  const SEE_ROLES = Object.freeze(["general_manager", "factory_manager", "assistant_factory_manager"]);
+  const WRITE_ROLES = Object.freeze(["admin", "general_manager", "factory_manager", "assistant_factory_manager"]);
   const roleOf = (employee) => String(employee?.role?.code ?? employee?.role_code ?? "");
   const deptOf = (employee) => String(employee?.department?.code ?? employee?.department_code ?? "").toUpperCase();
 
-  // ใครเห็นเมนู: แผนก WH ทุกตำแหน่ง · admin · ผู้จัดการทั่วไป/ผู้จัดการโรงงาน/ผู้ช่วยผู้จัดการโรงงาน (อ่านอย่างเดียว) · โหมดทดสอบเท่านั้น
-  const canWrite = (employee) => employee?.isSandbox === true && (roleOf(employee) === "admin" || deptOf(employee) === "WH");
-  const canSee = (employee) => canWrite(employee) || (employee?.isSandbox === true && SEE_ROLES.includes(roleOf(employee)));
+  // ใครเห็นเมนู: แผนก WH ทุกตำแหน่ง · admin · ผู้จัดการทั่วไป/ผู้จัดการโรงงาน/ผู้ช่วยผู้จัดการโรงงาน · ทุกคนที่เห็นบันทึกได้ (20270225010000) · โหมดทดสอบเท่านั้น
+  const canWrite = (employee) => employee?.isSandbox === true && (WRITE_ROLES.includes(roleOf(employee)) || deptOf(employee) === "WH");
+  const canSee = (employee) => canWrite(employee);
 
   // ---------- ป้าย ----------
   const TYPE_LABEL = Object.freeze({ in: "รับเข้า", out: "จ่ายออก", transfer: "โอนระหว่างคลัง", count: "นับสต็อก", adjust: "ปรับยอดให้ตรงกับ StoDo" });
@@ -228,7 +228,7 @@
       case "AUTH_REQUIRED": return "กรุณาเข้าสู่ระบบอีกครั้ง";
       case "LAB_ONLY_ACCOUNT": return "บัญชีนี้ใช้ได้เฉพาะ MNP LAB";
       case "STK_TEST_MODE_ONLY": return "โมดูลสต็อกสินค้าใช้ได้เฉพาะในโหมดทดสอบ";
-      case "STK_FORBIDDEN": return "บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้ (ผู้ที่แก้ได้คือแผนก WH และผู้ดูแลระบบ)";
+      case "STK_FORBIDDEN": return "บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้ (ผู้ที่แก้ได้คือแผนก WH ผู้จัดการทั่วไป ผู้จัดการโรงงาน ผู้ช่วยผู้จัดการโรงงาน และผู้ดูแลระบบ)";
       case "STK_NOT_FOUND": return "ไม่พบรายการนี้ (อาจถูกลบหรือโหลดยังไม่เสร็จ) โหลดหน้าใหม่แล้วลองอีกครั้ง";
       case "STK_STALE": return "รายการนี้ถูกแก้ไขโดยผู้อื่นไปแล้ว ระบบโหลดข้อมูลล่าสุดให้ ตรวจสอบแล้วบันทึกอีกครั้ง";
       case "STK_CANCELLED": return "เอกสารนี้ถูกยกเลิกแล้ว แก้ไขหรือทำรายการต่อไม่ได้";
@@ -248,7 +248,7 @@
         const reason = REASON_LABEL[details.reason] ?? (details.reason ? String(details.reason) : "");
         return `ข้อมูลไม่ถูกต้อง${label ? `: ${label}` : ""}${reason ? ` ${reason}` : ""}`;
       }
-      case "STK_STORAGE_FORBIDDEN": return "ที่เก็บรูปไม่รับไฟล์นี้: บัญชีที่ใช้อยู่ตอนนี้ไม่มีสิทธิ์เขียน (ต้องเป็นแผนก WH หรือผู้ดูแลระบบ) หรือสินค้านี้ถูกลบไปแล้ว ถ้าเปิดโหมดทดสอบไว้หลายหน้าต่าง ให้ทุกหน้าต่างใช้ผู้ใช้ทดสอบคนเดียวกัน โหลดหน้าใหม่แล้วลองอีกครั้ง";
+      case "STK_STORAGE_FORBIDDEN": return "ที่เก็บรูปไม่รับไฟล์นี้: บัญชีที่ใช้อยู่ตอนนี้ไม่มีสิทธิ์เขียน (ผู้ที่เขียนได้คือแผนก WH ผู้จัดการทั่วไป ผู้จัดการโรงงาน ผู้ช่วยผู้จัดการโรงงาน และผู้ดูแลระบบ) หรือสินค้านี้ถูกลบไปแล้ว ถ้าเปิดโหมดทดสอบไว้หลายหน้าต่าง ให้ทุกหน้าต่างใช้ผู้ใช้ทดสอบคนเดียวกัน โหลดหน้าใหม่แล้วลองอีกครั้ง";
       case "STK_STORAGE_TOO_LARGE": return "อัปโหลดรูปไม่ได้: ไฟล์ใหญ่เกิน 5 MB";
       case "STK_STORAGE_TYPE": return "อัปโหลดรูปไม่ได้: ที่เก็บรูปรับเฉพาะไฟล์ JPEG";
       case "STK_OFFLINE": return "เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง";
