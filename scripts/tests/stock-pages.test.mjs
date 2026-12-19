@@ -230,10 +230,25 @@ test("นำเข้ารูปเป็นโฟลเดอร์: ไม่
   // โหลดชุดข้อมูลหลักซ้ำล้มเหลวเพราะเครือข่าย: ข้อมูลเดิมยังใช้ได้ และไม่ขอโหลดซ้ำทันที (ไม่วนวาดหน้า)
   const baseRpc = context.sb.rpc;
   context.sb.rpc = async (name, args) => (name === "app_stk_snapshot" ? { data: null, error: { message: "TypeError: Failed to fetch" } } : baseRpc(name, args));
-  await D.loadSnapshot({ force: true });
+  await D.loadSnapshot({ force: true, keepOnFail: true });
   assert.equal(D.snapshot().status, "ready");
   assert.ok(D.snapshot().data.goodsById.has(G.bolt), "ข้อมูลเดิมยังอยู่");
   assert.equal(D.needsSnapshot(), false, "ไม่ขอโหลดซ้ำทันที");
+  // บัญชี LAB-only ถูกฐานข้อมูลปฏิเสธตอนบันทึกรูป: หยุดที่รูปแรก
+  uploads.length = 0;
+  answer = () => ({ data: {}, error: null });
+  context.sb.rpc = async (name, args) => (name === "app_stk_photo_add" ? { data: null, error: { message: "LAB_ONLY_ACCOUNT" } } : baseRpc(name, args));
+  const lab = await run();
+  assert.match(lab.aborted, /MNP LAB/);
+  assert.deepEqual([lab.done, lab.failed.length, uploads.length], [0, 0, 2]);
+  // โหลดซ้ำหลังการเขียน (ค่าเริ่มต้น ไม่มี keepOnFail) ล้มเหลว = ไม่แสดงข้อมูลเก่าเป็นข้อมูลล่าสุด
+  context.sb.rpc = async (name, args) => (name === "app_stk_snapshot" ? { data: null, error: { message: "TypeError: Failed to fetch" } } : baseRpc(name, args));
+  await D.loadSnapshot({ force: true });
+  assert.equal(D.snapshot().status, "error");
+  assert.equal(D.snapshot().data, null);
+  context.sb.rpc = baseRpc;
+  await D.loadSnapshot({ force: true });
+  assert.equal(D.snapshot().status, "ready");
   context.sb.rpc = async (name, args) => (name === "app_stk_snapshot" ? { data: null, error: { message: "STK_FORBIDDEN" } } : baseRpc(name, args));
   await D.loadSnapshot({ force: true });
   assert.equal(D.snapshot().status, "forbidden");
