@@ -1093,6 +1093,16 @@ a.register-title:hover { color: var(--primary); }
   .cc-department-grid { grid-template-columns: repeat(3, 1fr); }
   .cc-department-other { grid-column: span 3; }
 }
+/* กล่องแก้ไขสำเนาถึงแผนกหลังส่งใบ (modules/module-mg.js): กว้างกว่ากล่องยืนยันทั่วไปเพื่อให้กริดแผนกอ่านง่าย */
+.confirm-dialog.cc-edit-dialog { width: min(620px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; }
+.cc-edit-dialog .cc-department-field { margin-top: 0; }
+.cc-edit-dialog .cc-department-grid { grid-template-columns: repeat(4, 1fr); }
+.cc-edit-dialog .cc-department-other { grid-column: span 4; }
+.cc-edit-dialog .cc-edit-hint { max-height: none; font-size: var(--text-meta); }
+@media (max-width: 520px) {
+  .cc-edit-dialog .cc-department-grid { grid-template-columns: repeat(3, 1fr); }
+  .cc-edit-dialog .cc-department-other { grid-column: span 3; }
+}
 .empty { padding: 48px 20px; color: var(--muted); text-align: center; }
 .empty-state { display: grid; justify-items: center; gap: 10px; }
 .empty-state .ui-icon { width: 44px; height: 44px; padding: 10px; color: var(--quiet); background: var(--shell); border: 1px solid var(--line); border-radius: var(--radius-pill); stroke-width: 1.6; }
