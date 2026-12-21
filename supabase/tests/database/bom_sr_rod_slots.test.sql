@@ -157,7 +157,7 @@ create function sl_t.receive(p_no text, p_qty numeric, p_result text, p_extra js
     'qc', jsonb_build_object('values', '{}'::jsonb, 'result', p_result, 'note', case when p_result = 'fail' then 'หนาเกิน' else '' end)) || p_extra), 'receiveRods')
 $$;
 create function sl_t.relocate(p_no text, p_extra jsonb) returns jsonb language sql volatile as $$
-  select sl_t.lots(jsonb_build_array(jsonb_build_object('id', sl_t.lot_id(p_no)) || p_extra), 'setRodLocation')
+  select sl_t.lots(jsonb_build_array(jsonb_build_object('id', sl_t.lot_id(p_no), 'moveId', gen_random_uuid()::text) || p_extra), 'setRodLocation')
 $$;
 create function sl_t.issue_row(p_id text, p_lot text, p_qty numeric, p_extra jsonb) returns jsonb language sql stable as $$
   select jsonb_build_object('id', p_id, 'kind', 'issue', 'lotId', sl_t.lot_id(p_lot), 'ownerOrderId', null, 'forOrderId', '251204-26001', 'itemCode', 'RB-A', 'qty', p_qty) || p_extra
@@ -278,7 +278,7 @@ select throws_ok($$ select sl_t.relocate('OP-1', '{"to":"E-5","qty":5}'::jsonb) 
 select throws_ok($$ select sl_t.relocate('OP-1', '{"from":"A-2","to":"  "}'::jsonb) $$, 'BOM_ROD_SLOT_INVALID', 'and the slot to move to');
 select throws_ok($$ select sl_t.relocate('OP-1', jsonb_build_object('from', 'A-2', 'to', repeat('E', 41))) $$, 'BOM_ROD_SLOT_INVALID', 'a slot is at most 40 characters');
 select throws_ok($$ select sl_t.relocate('OP-1', '{"from":"A-2","to":"E-5","note":"x"}'::jsonb || jsonb_build_object('note', repeat('x', 301))) $$, 'BOM_INVALID_ROD', 'a note is at most 300 characters');
-select throws_ok($$ select sl_t.lots(jsonb_build_array(jsonb_build_object('id', '00000000-0000-4000-8000-0000000006ff', 'from', 'A-2', 'to', 'E-5')), 'setRodLocation') $$, 'BOM_INVALID_ROD', 'an unknown lot is refused');
+select throws_ok($$ select sl_t.lots(jsonb_build_array(jsonb_build_object('id', '00000000-0000-4000-8000-0000000006ff', 'moveId', gen_random_uuid()::text, 'from', 'A-2', 'to', 'E-5')), 'setRodLocation') $$, 'BOM_INVALID_ROD', 'an unknown lot is refused');
 select is(sl_t.nmoves(), 12, 'the refused calls wrote no move (3 + 1 + 2 + 2 opening rows, 2 + 1 + 1 receive rows)');
 select set_config('test.n0', sl_t.nmoves()::text, true);
 select set_config('test.bv', sl_t.ver()::text, true);
@@ -291,6 +291,13 @@ select is(sl_t.nmoves(), current_setting('test.n0')::integer + 2, 'two history r
 select is(sl_t.lot('OP-1') ->> 'location', 'A-10', 'the first slot of the lot is unchanged while it still holds rods');
 select is(sl_t.audit(), 'rodLots +1, rodMoves +2', 'the history counts the request (one lot) and the pair');
 select is(sl_t.ver(), current_setting('test.bv')::bigint + 1, 'one BOM counter step');
+-- ส่งซ้ำ (คำตอบหาย): moveId เดิม = id ของแถว -n แถวแรก → ปฏิเสธ ไม่ย้ายซ้ำ · ไม่มี moveId / ไม่ใช่ uuid = ปฏิเสธ
+select set_config('test.mv', (select (m ->> 'id') from jsonb_array_elements(current_setting('test.res')::jsonb -> 'changes' -> 'rodMoves' -> 'upsert') m where (m ->> 'qty')::numeric < 0), true);
+select throws_ok(format($f$ select sl_t.relocate('OP-1', '{"from":"A-2","to":"E-5","qty":5,"moveId":"%s"}'::jsonb) $f$, current_setting('test.mv')), 'BOM_INVALID_ROD', 'the same move sent again is refused');
+select is(sl_t.bk('OP-1', null), 'A-10:30 A-2:15 B-1:10 E-5:5', 'the replay moved nothing more');
+select is(sl_t.nmoves(), current_setting('test.n0')::integer + 2, 'and wrote no history row');
+select throws_ok($$ select sl_t.lots(jsonb_build_array(jsonb_build_object('id', sl_t.lot_id('OP-1'), 'from', 'A-2', 'to', 'E-5', 'qty', 1)), 'setRodLocation') $$, 'BOM_INVALID_ROD', 'a move needs its moveId');
+select throws_ok($$ select sl_t.relocate('OP-1', '{"from":"A-2","to":"E-5","qty":1,"moveId":"not-a-uuid"}'::jsonb) $$, 'BOM_INVALID_ROD', 'a moveId is a uuid');
 -- ทั้งช่อง (ไม่ใส่ qty): ช่องแรกของล็อตว่าง → ช่องแรกใหม่คือปลายทาง
 select lives_ok($$ select sl_t.relocate('OP-1', '{"from":"A-10","to":"A-2"}'::jsonb) $$, 'SR moves everything of A-10 to A-2');
 select is(sl_t.bk('OP-1', null), 'A-2:45 B-1:10 E-5:5', 'A-10 is empty now');

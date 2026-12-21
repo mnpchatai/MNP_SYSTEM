@@ -1370,9 +1370,13 @@
     }
     const places = rules.rodLotSlots(data, lot.id);
     if (!places.length) return null;
-    const fromOptions = places.map((place) => ({ value: place.slot, label: `${place.slot} · ${rules.fmtQty(place.qty)} ${unit}` }));
-    const body = `<form novalidate id="bom-rod-location-form" data-rf-form="setRodLocation" data-rf-args="${attr(JSON.stringify({ lotId: lot.id }))}" data-rf-success="ย้ายช่อง {result} แล้ว">
-      <div class="rf-grid rf-g2">${ui.field("จากช่อง", ui.select("from", fromOptions, { value: places[0].slot, id: "rod-loc-from", extra: "required data-loc-from" }), { id: "rod-loc-from", required: true })}
+    const fromOptions = places.map((place) => ({ value: place.slot, label: `${rules.slotLabel(place.slot)} · ${rules.fmtQty(place.qty)} ${unit}` }));
+    // ล็อตเดิมที่ไม่เคยระบุช่อง (ช่องว่าง) ย้ายได้: ตัวเลือกช่องต้นทางที่ว่างต้องไม่ติด required (ค่าว่างผ่าน)
+    const fromNamed = places.every((place) => place.slot);
+    // moveId: uuid ที่สร้างครั้งเดียวต่อการเปิดหน้าต่างนี้ = id ของแถวย้ายแถวแรก · ส่งซ้ำหลังคำตอบหาย = ฐานข้อมูลปฏิเสธ ไม่ย้ายซ้ำ
+    const moveId = ctx.helpers.newUuid?.() ?? "";
+    const body = `<form novalidate id="bom-rod-location-form" data-rf-form="setRodLocation" data-rf-args="${attr(JSON.stringify({ lotId: lot.id, moveId }))}" data-rf-success="ย้ายช่อง {result} แล้ว">
+      <div class="rf-grid rf-g2">${ui.field("จากช่อง", ui.select("from", fromOptions, { value: places[0].slot, id: "rod-loc-from", extra: `${fromNamed ? "required " : ""}data-loc-from` }), { id: "rod-loc-from", required: fromNamed })}
       ${ui.field("ไปช่อง", ui.input("to", { id: "rod-loc-to", required: true, placeholder: "เช่น A-02", list: "rod-loc-list", extra: `maxlength="${rules.ROD_LOCATION_MAX}" autocapitalize="characters" autocomplete="off" spellcheck="false"` }), { id: "rod-loc-to", required: true })}
       ${ui.field(`จำนวนที่ย้าย (${unit})`, ui.input("qty", { type: "number", step: "any", min: 0, max: places[0].qty, value: places[0].qty, required: true, id: "rod-loc-qty", extra: "data-loc-qty" }), { id: "rod-loc-qty", required: true })}
       ${ui.field("หมายเหตุ", ui.input("note", { id: "rod-loc-note", placeholder: "ไม่บังคับ", extra: 'maxlength="300"' }), { id: "rod-loc-note" })}</div>${list}

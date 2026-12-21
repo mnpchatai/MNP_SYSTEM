@@ -3,7 +3,7 @@
 // หน้ารายละเอียดการจ่าย ?issue=<ใบ>&code=<รหัสเส้นยาง> (อยู่ใต้ "จ่ายให้ GR") · การ์ดงานและแถวตารางคลิกได้ทั้งใบ/แถวไปหน้ารายละเอียดของรายการนั้น (stretched link: ลิงก์หลักเป็น <a> จริง)
 // ข้อมูลมาจาก store ของ BOM (rodLots / rodMoves · 20261202010000 และ 20261204010000): การ์ดงานและ dialog (รับเข้า จ่ายให้ GR ย้อนการจ่าย ปรับยอด ย้ายตำแหน่ง รับนอกใบสั่ง) เป็นชุดเดียวกับที่ BOM ใช้ (modules/bom-hub.js)
 // ปุ่มที่ซ่อนเป็นแค่ UX สิทธิ์จริงตัดสินที่ action และฐานข้อมูล (SR หรือฝ่ายวางแผนทำได้ · QA ตัดสินล็อตที่กัก)
-// ล็อตเดียวแยกเก็บได้หลายช่อง (20270112010000 · rodMoves.slot): หน้า "ในคลัง" แสดงเฉพาะช่องที่มียาง จัดเป็นโซนตามส่วนหน้าเลขช่อง (A-01 → โซน A) · rules.rodSlots คำนวณทีเดียวต่อครั้งวาด
+// ล็อตเดียวแยกเก็บได้หลายช่อง (20270301010000 · rodMoves.slot): หน้า "ในคลัง" แสดงเฉพาะช่องที่มียาง จัดเป็นโซนตามส่วนหน้าเลขช่อง (A-01 → โซน A) · rules.rodSlots คำนวณทีเดียวต่อครั้งวาด
 // การ์ดช่องยางเส้นยาวในคลังใช้ซ้ำในโมดูล GR แบบอ่านอย่างเดียว (window.MNP_SR.stockView) · ป้ายใช้ QR ของ vendor/qrcode-generator (MIT)
 (function registerSrModule() {
   const F = window.MNP_FACTORY;
@@ -55,21 +55,21 @@
   const sizeChip = (size) => `<span class="sr-size">${dot(size.color)}<span>${F.esc([colourText(size), size.text].filter(Boolean).join(" · "))}</span></span>`;
   // ป้ายล็อตที่กัก: ไอคอน + ข้อความ (ไม่ใช้สีอย่างเดียว)
   const heldChip = (text) => `<span class="sr-held">${icon("warning")}<span>${F.esc(text)}</span></span>`;
-  const slotLabel = (slot) => slot || "ไม่ระบุช่อง";
+  const slotLabel = (slot) => window.MNP_BOM_RULES.slotLabel(slot);
   const slotParam = (slot) => slot || NO_SLOT;
   // ลิงก์ไปหน้าช่อง (อยู่ในโมดูลที่เปิดอยู่: SR หรือ GR แบบอ่านอย่างเดียว) · ค้นหาไม่พาไปด้วย
   const slotHref = (ctx, slot) => ctx.pageUrl({ slot: slotParam(slot), q: null, n: null });
-  // หน่วยของยอดในช่อง: ทุกล็อตหน่วยเดียวกัน = หน่วยนั้น (เส้น / ม้วน) ปนกัน = เส้น
-  const slotUnit = (ctx, entry) => { const units = new Set(entry.lots.map((lot) => lot.lot.uom)); return units.size === 1 ? ctx.rules.uomLabel([...units][0]) : "เส้น"; };
+  // ยอดรวมของช่อง / โซนแยกตามหน่วย ("24 เส้น · 4 ม้วน") · ไม่บวกต่างหน่วยเป็นเส้น
+  const totalText = (ctx, entry) => ctx.rules.unitsText(entry.units);
   const qtyText = (ctx, qty, unit) => `${ctx.rules.fmtQty(qty)} ${unit}`;
 
   // การ์ดช่อง = ลิงก์ที่กดได้ทั้งใบ (≥ 44px): เลขช่องตัวใหญ่ · เส้นรวม · ล็อต · ขนาดพร้อมจุดสี · ป้ายกัก
   function slotCard(ctx, entry) {
-    const unit = slotUnit(ctx, entry);
+    const total = totalText(ctx, entry);
     const name = slotLabel(entry.slot);
-    const label = `ช่อง ${name} · ${qtyText(ctx, entry.qty, unit)} · ${entry.lots.length} ล็อต${entry.held ? " · มีล็อตที่กัก" : ""}`;
-    return `<li><a class="sr-slot-card${entry.held ? " is-held" : ""}" href="${F.attr(slotHref(ctx, entry.slot))}" aria-label="${F.attr(label)}"><span class="sr-slot-no">${F.esc(name)}</span>`
-      + `<span class="sr-slot-meta"><strong>${F.esc(qtyText(ctx, entry.qty, unit))}</strong><span class="muted">${F.esc(`${entry.lots.length} ล็อต`)}</span></span>`
+    const label = `ช่อง ${name} · ${total} · ${entry.lots.length} ล็อต${entry.held ? " · มีล็อตที่กัก" : ""}`;
+    return `<li><a class="sr-slot-card${entry.held ? " is-held" : ""}" href="${F.attr(slotHref(ctx, entry.slot))}" data-slot-card="${F.attr(entry.slot)}" aria-label="${F.attr(label)}"><span class="sr-slot-no">${F.esc(name)}</span>`
+      + `<span class="sr-slot-meta"><strong>${F.esc(total)}</strong><span class="muted">${F.esc(`${entry.lots.length} ล็อต`)}</span></span>`
       + `<span class="sr-sizes">${entry.sizes.map(sizeChip).join("")}</span>${entry.held ? heldChip("มีล็อตที่กัก") : ""}</a></li>`;
   }
   // งานที่ต้องจ่ายให้ GR และคลังมียางให้จ่าย (ป้ายที่หัวหน้า · การ์ดงานเต็มอยู่ที่ "จ่ายให้ GR")
@@ -81,11 +81,11 @@
   function cardsPage(ctx, zones, { page }) {
     const { ui, rules } = ctx;
     const result = rules.rodSlotSearch(zones, ctx.q);
-    const search = `<div class="rf-row sr-toolbar">${F.searchForm(ctx, "ค้นหาช่อง เลขล็อต สี หรือขนาด เช่น Ø34")}${result.filtered ? ui.link("ล้างการค้นหา", ctx.pageUrl({ q: null, n: null }), "btn rf-btn secondary small") : ""}</div>`;
+    const search = `<div class="rf-row sr-toolbar">${F.searchForm(ctx, "ช่อง ล็อต สี หรือ Ø34", "ค้นหาจากเลขช่อง เลขล็อต สี หรือขนาด เช่น Ø34")}${result.filtered ? ui.link("ล้างการค้นหา", ctx.pageUrl({ q: null, n: null }), "btn rf-btn secondary small") : ""}</div>`;
     const found = result.filtered ? `<p class="sr-found" role="status">${F.esc(`พบ ${result.lots} ล็อต ใน ${result.slots} ช่อง`)}</p>` : "";
     const sections = result.zones.map((zone, index) => {
-      const title = zone.zone === rules.SLOT_NONE_ZONE ? "ไม่ระบุช่อง" : `โซน ${zone.zone}`;
-      return `<section class="sr-zone" aria-labelledby="sr-zone-${index}"><header class="sr-zone-head"><h2 id="sr-zone-${index}">${F.esc(title)}</h2><span class="sr-zone-sum">${F.esc(`${zone.lots} ล็อต · ${rules.fmtQty(zone.qty)} เส้น`)}</span></header><ul class="sr-slot-grid" role="list">${zone.slots.map((entry) => slotCard(ctx, entry)).join("")}</ul></section>`;
+      const title = zone.zone === rules.SLOT_NONE_ZONE ? rules.slotLabel("") : `โซน ${zone.zone}`;
+      return `<section class="sr-zone" aria-labelledby="sr-zone-${index}"><header class="sr-zone-head"><h2 id="sr-zone-${index}">${F.esc(title)}</h2><span class="sr-zone-sum">${F.esc(`${zone.lots} ล็อต · ${totalText(ctx, zone)}`)}</span></header><ul class="sr-slot-grid" role="list">${zone.slots.map((entry) => slotCard(ctx, entry)).join("")}</ul></section>`;
     }).join("");
     const empty = result.zones.length ? "" : ui.card(ui.empty(result.filtered ? "ไม่พบช่องหรือล็อตที่ค้นหา" : "ยังไม่มียางเส้นยาวในคลัง"));
     const head = page ? `${F.pageHead(ctx, "คลังยางเส้นยาว (SR)", `${pendingIssueBadge(ctx)}${openingButton(ctx)}<span class="small muted" role="status" data-bom-sync>${F.esc(window.MNP_BOM?.syncText?.() ?? "")}</span>`)}<p class="sr-hint muted">แตะการ์ดเพื่อดูล็อตและขนาดในช่องนั้น</p>` : "";
@@ -121,9 +121,9 @@
     const name = slotLabel(slot);
     const head = page ? F.pageHead(ctx, name, steps) : `<div class="sr-slot-title"><h3>${F.esc(name)}</h3><div class="rf-row">${steps}</div></div>`;
     if (!entry) return `${back}${head}${ui.card(ui.empty("ช่องนี้ไม่มียางเส้นยาวในคลังแล้ว (อาจถูกย้ายหรือจ่ายหมด)"))}`;
-    const unit = slotUnit(ctx, entry);
+    const total = totalText(ctx, entry);
     const sizesLine = `<p class="sr-slot-sizes">ช่องนี้มี ${entry.sizes.length} ขนาด: ${entry.sizes.map(sizeChip).join("")}</p>`;
-    return `${back}${head}<p class="sr-slot-sum"><strong>${F.esc(`${entry.lots.length} ล็อต`)}</strong> รวม <strong>${F.esc(qtyText(ctx, entry.qty, unit))}</strong></p>${sizesLine}<ul class="sr-lot-grid" role="list">${entry.lots.map((lotEntry) => lotCardInSlot(ctx, lotEntry, { readOnly })).join("")}</ul>`;
+    return `${back}${head}<p class="sr-slot-sum"><strong>${F.esc(`${entry.lots.length} ล็อต`)}</strong> รวม <strong>${F.esc(total)}</strong></p>${sizesLine}<ul class="sr-lot-grid" role="list">${entry.lots.map((lotEntry) => lotCardInSlot(ctx, lotEntry, { readOnly })).join("")}</ul>`;
   }
 
   // readOnly = มุมมองเดียวกันแบบอ่านอย่างเดียว (ไม่มีลิงก์ไปหน้าล็อต ไม่มีปุ่มรับนอกใบสั่ง): โมดูล GR ใช้ · page = ใส่หัวหน้าของโมดูลเอง (หน้า "ในคลัง" ของ SR)
@@ -322,7 +322,23 @@
 
   // ---------- หน้าแรกของโมดูล ----------
   // ตัวกรอง (select) เปลี่ยนแล้วไปที่หน้าเดิมพร้อมตัวกรองใหม่ · ปุ่มพิมพ์ป้าย
+  // app.js เทียบ "หน้าเดียวกัน" โดยไม่ดู slot / lot จึงไม่เลื่อนขึ้นบนสุดเมื่อเปิดหน้าช่อง / หน้าล็อตจากรายการการ์ดที่เลื่อนลงมา · ทำที่นี่แทน (ไม่แตะ app.js)
+  // เปิดหน้าช่อง / ล็อตใหม่ = เลื่อนขึ้นบนสุด · กลับไปดูทุกช่อง = เลื่อนให้การ์ดของช่องที่เพิ่งเปิดอยู่ในมุมมอง · การวาดซ้ำในหน้าเดิมไม่ขยับ
+  let lastSlotView = null;
+  function trackSlotScroll(node, pageCtx) {
+    const slot = pageCtx.params?.get("slot") ?? null;
+    const lot = pageCtx.params?.get("lot") ?? null;
+    const view = { slot, lot };
+    const before = lastSlotView;
+    lastSlotView = view;
+    if (!before || (before.slot === slot && before.lot === lot)) return;
+    if (slot !== null || lot !== null) { window.scrollTo?.(0, 0); return; }
+    if (before.slot === null) return;
+    const card = [...node.querySelectorAll("[data-slot-card]")].find((entry) => entry.dataset.slotCard === before.slot);
+    card?.scrollIntoView?.({ block: "center", behavior: "auto" });
+  }
   function bindPage(node, pageCtx) {
+    trackSlotScroll(node, pageCtx);
     node.querySelectorAll("[data-sr-filter]").forEach((select) => select.addEventListener("change", () => { location.hash = pageCtx.pageUrl({ [select.name]: select.value || null, n: null }); }));
     node.querySelectorAll("[data-sr-print]").forEach((button) => button.addEventListener("click", () => { window.print?.(); }));
   }

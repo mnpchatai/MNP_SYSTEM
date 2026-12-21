@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
+import { randomUUID } from "node:crypto";
 import { createMockSupabase, mockSupabaseScript } from "../pilot-harness-mock.mjs";
 
 const NOW = Date.UTC(2026, 10, 3, 3, 0, 0);
@@ -1663,7 +1664,7 @@ test("SR rod slots (20270301010000): one lot in several slots follows the databa
     m = await master();
     const lotBno = m.rodLots.find((row) => row.id === lotB.id).lotNo;
     assert.deepEqual([m.rodLots.find((row) => row.id === lotB.id).status, m.rodLots.find((row) => row.id === lotB.id).location, m.rodMoves.filter((move) => move.lotId === lotB.id).length], ["held", "Q-1", 0]);
-    assert.ok((await save("persona-sr", "setRodLocation", lotsOf([{ id: lotB.id, from: "Q-1", to: "p-2" }]))).data, "a held lot only changes where it waits");
+    assert.ok((await save("persona-sr", "setRodLocation", lotsOf([{ id: lotB.id, from: "Q-1", to: "p-2", moveId: randomUUID() }]))).data, "a held lot only changes where it waits");
     m = await master();
     assert.deepEqual([m.rodLots.find((row) => row.id === lotB.id).location, m.rodMoves.filter((move) => move.lotId === lotB.id).length], ["P-2", 0]);
     assert.ok((await save("persona-qah", "decideRods", lotsOf([{ id: lotB.id, decision: "accept", decisionNote: "ใช้ตามสภาพ" }]))).data);
@@ -1671,7 +1672,7 @@ test("SR rod slots (20270301010000): one lot in several slots follows the databa
     assert.equal(bk(m, lotBno, lotB.orderId) + "/" + bk(m, lotBno), "P-2:4/-", "accepting uses the slot the lot waits in");
 
     // setRodLocation
-    const move = (lotNo, extra) => idOf(lotNo).then((id) => lotsOf([{ id, ...extra }]));
+    const move = (lotNo, extra) => idOf(lotNo).then((id) => lotsOf([{ id, ...(extra.to !== undefined ? { moveId: randomUUID() } : {}), ...extra }]));
     for (const persona of ["persona-gr", "persona-qa"]) assert.equal(await codeOf(move("OP-1", { from: "A-2", to: "E-5", qty: 5 }).then((rows) => save(persona, "setRodLocation", rows))), "BOM_FORBIDDEN", persona);
     const sr = (action, rowsPromise) => rowsPromise.then((rows) => save("persona-sr", action, rows));
     for (const [extra, code, why] of [[{ from: "A-2", to: "E-5", qty: 21 }, "BOM_ROD_SLOT_SHORT", "more than the slot holds"], [{ from: "Z-9", to: "E-5" }, "BOM_ROD_SLOT_SHORT", "empty slot"],
@@ -1685,6 +1686,13 @@ test("SR rod slots (20270301010000): one lot in several slots follows the databa
     m = await master();
     assert.deepEqual([bk(m, "OP-1"), m.rodMoves.length - before, m.rodLots.find((row) => row.lotNo === "OP-1").location], ["A-10:30 A-2:15 B-1:10 E-5:5", 2, "A-10"]);
     assert.deepEqual(out.data.changes.rodMoves.upsert.map((row) => [row.kind, row.slot, row.qty, row.note]).sort((a, b) => a[2] - b[2]), [["relocate", "A-2", -5, "จัดชั้น"], ["relocate", "E-5", 5, "จัดชั้น"]]);
+    // ส่งซ้ำหลังคำตอบหาย: moveId เดิม = id ของแถว -n แถวแรก → BOM_INVALID_ROD ไม่ย้ายซ้ำ · ไม่มี moveId / ไม่ใช่ uuid = BOM_INVALID_ROD
+    const firstId = out.data.changes.rodMoves.upsert.find((row) => row.qty < 0).id;
+    assert.equal(await codeOf(sr("setRodLocation", move("OP-1", { from: "a-2", to: "e-5", qty: 5, moveId: firstId }))), "BOM_INVALID_ROD", "the same move sent again");
+    assert.equal(await codeOf(sr("setRodLocation", idOf("OP-1").then((id) => lotsOf([{ id, from: "A-2", to: "E-5", qty: 1 }])))), "BOM_INVALID_ROD", "a move needs its moveId");
+    assert.equal(await codeOf(sr("setRodLocation", move("OP-1", { from: "A-2", to: "E-5", qty: 1, moveId: "nope" }))), "BOM_INVALID_ROD", "a moveId is a uuid");
+    m = await master();
+    assert.deepEqual([bk(m, "OP-1"), m.rodMoves.length - before], ["A-10:30 A-2:15 B-1:10 E-5:5", 2], "the replay moved nothing more");
     assert.ok((await sr("setRodLocation", move("OP-1", { from: "A-10", to: "A-2" }))).data);
     m = await master();
     assert.deepEqual([bk(m, "OP-1"), m.rodLots.find((row) => row.lotNo === "OP-1").location], ["A-2:45 B-1:10 E-5:5", "A-2"], "the first slot follows when it empties");

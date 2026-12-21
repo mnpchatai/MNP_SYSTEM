@@ -14,7 +14,7 @@
 // real = นอกโหมดทดสอบ ให้ผู้ใช้จำลองเป็นพนักงานจริงของแผนก/ตำแหน่งเดียวกับบัญชีทดสอบชื่อนั้น (?real=rb · pp rbh gr st sr wh whh qa pk pt bg) เพื่อลองเส้นทางใช้งานจริงของ BOM / RubberFlow
 import { createItwoMock } from "./pilot-harness-itwo-mock.mjs";
 
-export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, ncrLab = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, bomDemo = false, ganttDemo = false, mdrTrendDemo = false, mdrCureDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
+export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, ncrLab = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, bomDemo = false, ganttDemo = false, srScale = 0, mdrTrendDemo = false, mdrCureDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
   const YEAR = "2569";
   const DAY = 86400000;
   const startedAt = now();
@@ -567,13 +567,15 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   function bomDemoSeed() {
     if (bomDemoDone) return;
     // ?ganttdemo=1 บนเบราว์เซอร์ที่เคยเปิดชุดสาธิตอื่นไว้ (ยังไม่มีใบสาธิตแผนผลิต): เริ่มชุดสาธิตใหม่ให้ครบ (ฐานข้อมูลจำลองของ harness เท่านั้น)
-    const reseed = ganttDemo && bomMaster.items.length > 0 && !["DEMO-G01", "DEMO-SA-03"].every((id) => bomMaster.orders.some((order) => order.id === id));
+    const reseed = (ganttDemo && bomMaster.items.length > 0 && !["DEMO-G01", "DEMO-SA-03"].every((id) => bomMaster.orders.some((order) => order.id === id)))
+      // ?srscale=N (คลังยางเส้นยาว SR): ชุดสาธิตเพิ่มราว N ล็อตแยกหลายช่อง ดูหน้าการ์ดช่องเทียบปริมาณจริง · เริ่มใหม่ถ้าชุดเดิมมีล็อตน้อยกว่า
+      || (srScale > 0 && bomMaster.items.length > 0 && (bomMaster.rodLots?.length ?? 0) < srScale);
     if (bomMaster.items.length && !reseed) { bomDemoDone = true; return; }
     const seedApi = globalThis.MNP_BOM_SEED;
     if (!seedApi?.buildSeed || !globalThis.MNP_BOM_RULES || !globalThis.MNP_BOM_ACTIONS) return;
     bomDemoDone = true;
     let demo = null;
-    try { demo = seedApi.buildSeed(startedAt, { costTargets: true, ...(ganttDemo ? { gantt: true, sales: true } : {}) }); } catch { demo = null; }
+    try { demo = seedApi.buildSeed(startedAt, { costTargets: true, ...(srScale > 0 ? { srScale } : {}), ...(ganttDemo ? { gantt: true, sales: true } : {}) }); } catch { demo = null; }
     if (!demo) return;
     if (ganttDemo) for (const order of demo.orders ?? []) if (order.id === "DEMO-SA-03") order.whDue = startedAt + 3 * DAY;
     if (reseed) bomMaster = freshBom();
@@ -2003,7 +2005,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     return { moves, job: false };
   }
   // receiveRods: แถวเดียว { id, qtyReceived, location, qc: { values, result, note } } · decideRods: แถวเดียว { id, decision, decisionNote }
-  // receiveRodsOpening: แถวเดียว { id (ใหม่), lotNo, itemCode, qty, location, note } · setRodLocation: แถวเดียว { id, location } (ตรงกับ bom_rod_save_lots ของ 20261204010000)
+  // receiveRodsOpening: แถวเดียว { id (ใหม่), lotNo, itemCode, qty, location, note } · setRodLocation: แถวเดียว { id, location } หรือ { id, from, to, moveId, qty?, note? } (ตรงกับ bom_rod_save_lots ของ 20261204010000)
   function bomRodLots(next, rows, nextVersion, actor, at, action) {
     if (!Array.isArray(rows) || rows.length !== 1) fail("BOM_INVALID_ROD");
     const row = rows[0];
@@ -2045,6 +2047,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       let from = "";
       let hasFrom = false;
       let moveQty = null;
+      let moveId = null;
       let note = "";
       let location;
       if (isMove) {
@@ -2055,6 +2058,9 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         moveQty = bomSlotQty(row.qty, 0, 1e9);
         if (moveQty !== null && moveQty <= 0) fail("BOM_ROD_SLOT_INVALID");
         note = bomRodText(row.note, 0, 300);
+        // moveId = id ของแถว relocate แถวแรก (-n) · ส่งซ้ำ (id มีอยู่แล้ว) = BOM_INVALID_ROD เหมือน id ซ้ำของ issueRods
+        moveId = bomRodUuid(row.moveId);
+        if (next.rodMoves.some((move) => String(move.id).toLowerCase() === moveId)) fail("BOM_INVALID_ROD");
         location = to;
       } else location = bomRodText(row.location, 1, 40).toUpperCase();
       bomRodRights(actor, "SR");
@@ -2063,7 +2069,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       if (!["held", "stored"].includes(lot.status)) fail("BOM_INVALID_TRANSITION");
       let moves = 0;
       const pair = (owner, slotFrom, slotTo, qty) => {
-        moves += bomRodPush(next, nextVersion, at, actor, { lotId: lot.id, itemCode: lot.itemCode, kind: "relocate", qty: -qty, ownerOrderId: owner, slot: slotFrom, note });
+        moves += bomRodPush(next, nextVersion, at, actor, { id: moveId ?? undefined, lotId: lot.id, itemCode: lot.itemCode, kind: "relocate", qty: -qty, ownerOrderId: owner, slot: slotFrom, note });
+        moveId = null;
         moves += bomRodPush(next, nextVersion, at, actor, { lotId: lot.id, itemCode: lot.itemCode, kind: "relocate", qty, ownerOrderId: owner, slot: slotTo, note });
       };
       if (lot.status === "held") {
@@ -7230,6 +7237,8 @@ export function installMockSupabase(win, create, options = {}) {
     bomDemo: params.has("bomdemo"),
     // ?ganttdemo=1 = ชุดสาธิตของ ?bomdemo=1 + ใบสาธิตแผนผลิต (ช้า / เสี่ยง / PT-BG คู่ขนาน) + วันหยุดบริษัทข้างหน้า · เปิดที่ #/pp?p=gantt
     ganttDemo: params.has("ganttdemo"),
+    // ?srscale=300 = ชุดสาธิตของ BOM + ล็อตยางเส้นยาวเพิ่มราว 300 ล็อตในหลายช่อง (ดู #/sr?tab=stock ที่ปริมาณจริง) · ใช้คู่กับ ?bomdemo=1 หรือ ?ganttdemo=1
+    srScale: Math.max(0, Math.min(2000, Number(params.get("srscale")) || 0)),
     // ?mdrtrend=1 = ชุดสาธิตของสัญญาณแนวโน้มใน MNP LAB · MDR (สูตร DEMO-SHIFT / TREND / EDGE / OK / FEW และกราฟช่วงอ้างอิง DEMO-DROP / OUTLIER / 1DAY / SET ของ F1) · เปิดที่ #/lab?module=mdr&part=F1
     mdrTrendDemo: params.has("mdrtrend"),
     // ?mdrcure=1 = ชุดสาธิตของคอลัมน์ เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง · เวลาทดสอบแนะนำ ของรายการสูตร (สูตร CURE-* ของ F1 และ F2) · เปิดที่ #/lab?module=mdr&part=F1

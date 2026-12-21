@@ -1433,9 +1433,10 @@ test("SR ในคลัง: cards per slot grouped in zones; a card has the slo
   const zones = env.context.MNP_BOM_RULES.rodSlots(env.store.data());
   assert.deepEqual(plain(zones.map((zone) => zone.zone)), ["A", "B", "C"]);
   for (const zone of zones) {
-    assert.match(html, new RegExp(`<h2 id="sr-zone-\\d+">โซน ${zone.zone}</h2><span class="sr-zone-sum">${zone.lots} ล็อต · ${zone.qty} เส้น</span>`), `zone ${zone.zone} heading with its lots and rods`);
+    assert.match(html, new RegExp(`<h2 id="sr-zone-\\d+">โซน ${zone.zone}</h2><span class="sr-zone-sum">${zone.lots} ล็อต · ${env.context.MNP_BOM_RULES.unitsText(zone.units)}</span>`), `zone ${zone.zone} heading with its lots and rods`);
   }
   assert.equal(cardCount(html), 7, "A-01 A-02 A-10 B-01 B-03 C-01 C-02: only slots with rods");
+  assert.match(html, /placeholder="ช่อง ล็อต สี หรือ Ø34"[^>]*title="ค้นหาจากเลขช่อง/, "a short placeholder (it is cut off on narrow screens); the long explanation is the title");
   const a02 = slotCardOf(html, "A-02");
   assert.match(a02, /<span class="sr-slot-no">A-02<\/span>/);
   assert.match(a02, /<strong>45 เส้น<\/strong>/);

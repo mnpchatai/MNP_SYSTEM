@@ -21,7 +21,7 @@
 --                      ผ่าน: แถว receive หนึ่งแถวต่อช่อง (ส่วนที่งานของใบต้องการเข้าถังของใบ ไล่ตามลำดับช่องที่ส่ง ที่เหลือเข้าสต็อกกลาง) · lot.location = ช่องแรก
 --                      ตอน QA ยอมรับล็อตที่กัก (decideRods accept) ใช้ lot.location เป็นช่อง
 --   receiveRodsOpening {id, lotNo, itemCode, qty, location, note, slots?}  กฎ slots เหมือนกัน
---   setRodLocation     {id, location} (เดิม) หรือ {id, from, to, qty?, note?} (ใหม่)
+--   setRodLocation     {id, location} (เดิม) หรือ {id, from, to, moveId, qty?, note?} (ใหม่ · moveId = uuid ของแถว relocate แถวแรก ส่งซ้ำ = BOM_INVALID_ROD)
 --                      ล็อตกัก: แก้ lot.location (location หรือ to) · ล็อตในคลัง รูปใหม่: ย้าย qty (ไม่ใส่ = ทั้งหมด) จากช่อง from ไป to (from <> to)
 --                      หยิบจากถังของช่อง from ตามลำดับ: สต็อกกลางก่อน แล้วถังของใบตามลำดับเดิม · คู่ relocate ต่อถังที่แตะ · เกินที่ช่องมี = BOM_ROD_SLOT_SHORT
 --                      ถ้า lot.location = from และช่อง from ว่างแล้ว lot.location = to · ล็อตในคลัง รูปเก่า {id, location}: ย้ายทุกช่องมารวมที่ location
@@ -317,6 +317,8 @@ declare
   v_to text;
   v_has_from boolean := false;
   v_move_qty numeric;
+  v_move_id text;
+  v_move_uuid uuid;
   v_total numeric;
   v_left numeric;
   v_part numeric;
@@ -383,7 +385,7 @@ begin
     -- ที่มา / เหตุผล (จำเป็น) 3-300
     v_note := private.bom_text(v_row, 'note', 300, 3, 'BOM_INVALID_ROD');
   else
-    -- setRodLocation: รูปใหม่ {id, from, to, qty?, note?} (มี to) หรือรูปเก่า {id, location}
+    -- setRodLocation: รูปใหม่ {id, from, to, moveId, qty?, note?} (มี to) หรือรูปเก่า {id, location}
     if coalesce(jsonb_typeof(v_row -> 'to'), 'null') <> 'null' then
       v_to := upper(private.bom_text(v_row, 'to', 40, 1, 'BOM_ROD_SLOT_INVALID'));
       v_has_from := coalesce(jsonb_typeof(v_row -> 'from'), 'null') = 'string';
@@ -392,6 +394,11 @@ begin
       v_move_qty := private.bom_num(v_row -> 'qty', 'BOM_ROD_SLOT_INVALID', 0, 1000000000);
       if v_move_qty is not null and v_move_qty <= 0 then raise exception 'BOM_ROD_SLOT_INVALID'; end if;
       v_note := private.bom_text(v_row, 'note', 300, 0, 'BOM_INVALID_ROD');
+      -- moveId (uuid ที่ client สร้างครั้งเดียวต่อการกดยืนยัน) = id ของแถว relocate แถวแรก (-n) · ส่งซ้ำหลังคำตอบหาย = ปฏิเสธเหมือน id ซ้ำของ issueRods / adjustRods
+      v_move_id := lower(private.bom_text(v_row, 'moveId', 40, 1, 'BOM_INVALID_ROD'));
+      if v_move_id !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then raise exception 'BOM_INVALID_ROD'; end if;
+      if exists (select 1 from public.bom_rod_moves m where m.id = v_move_id::uuid) then raise exception 'BOM_INVALID_ROD'; end if;
+      v_move_uuid := v_move_id::uuid;
       v_location := v_to;
     else
       v_location := upper(private.bom_text(v_row, 'location', 40, 1, 'BOM_INVALID_ROD'));
@@ -493,9 +500,10 @@ begin
       loop
         exit when v_left <= 0;
         v_part := least(v_left, v_bucket.bal);
-        insert into public.bom_rod_moves (is_test, lot_id, item_code, kind, qty, owner_order_pk, for_order_pk, slot, note, created_by)
-        values ((select private.bom_test_mode()), v_lot.id, v_lot.item_code, 'relocate', -v_part, v_bucket.owner, null, v_from, coalesce(v_note, ''), p_actor.id),
-               ((select private.bom_test_mode()), v_lot.id, v_lot.item_code, 'relocate', v_part, v_bucket.owner, null, v_to, coalesce(v_note, ''), p_actor.id);
+        insert into public.bom_rod_moves (id, is_test, lot_id, item_code, kind, qty, owner_order_pk, for_order_pk, slot, note, created_by)
+        values (coalesce(v_move_uuid, gen_random_uuid()), (select private.bom_test_mode()), v_lot.id, v_lot.item_code, 'relocate', -v_part, v_bucket.owner, null, v_from, coalesce(v_note, ''), p_actor.id),
+               (gen_random_uuid(), (select private.bom_test_mode()), v_lot.id, v_lot.item_code, 'relocate', v_part, v_bucket.owner, null, v_to, coalesce(v_note, ''), p_actor.id);
+        v_move_uuid := null;
         v_left := v_left - v_part;
         v_moves := v_moves + 2;
       end loop;

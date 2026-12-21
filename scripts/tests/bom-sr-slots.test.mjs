@@ -32,8 +32,11 @@ test("slotNorm trims and upper-cases; slotZone takes the part before the first d
   assert.equal(rules.slotZone("RACK2-05"), "RACK2", "everything before the first dash");
   assert.equal(rules.slotZone("B12"), "B", "no dash: the leading letters");
   assert.equal(rules.slotZone("ชั้น1"), "ชั้น", "Thai letters count");
-  assert.equal(rules.slotZone("-3"), rules.SLOT_NONE_ZONE, "nothing before the dash");
-  assert.equal(rules.slotZone("12"), rules.SLOT_NONE_ZONE, "no letters");
+  assert.equal(rules.slotZone("-3"), "-3", "nothing before the dash: a zone of its own named by the slot");
+  assert.equal(rules.slotZone("12"), "12", "no letters: a zone of its own named by the slot");
+  assert.equal(rules.slotZone("  "), rules.SLOT_NONE_ZONE, "only an empty slot is in no zone");
+  assert.equal(rules.slotLabel(""), "ไม่ระบุช่อง");
+  assert.equal(rules.slotLabel(" a-1 "), "A-1");
   assert.equal(rules.slotZone(""), rules.SLOT_NONE_ZONE);
   assert.equal(rules.SLOT_NONE_ZONE, "ไม่ระบุ");
 });
@@ -234,9 +237,14 @@ test("setRodLocation moves rods between slots: from, to, quantity; the old shape
   const part = A.setRodLocation(d, { lotId: id, from: "A-10", to: "c-09", qty: 12, note: "จัดชั้นใหม่" }, ctx());
   assert.deepEqual(slotsOf(d, "OP-20261213-12"), [{ slot: "A-02", qty: 10 }, { slot: "A-10", qty: 18 }, { slot: "B-03", qty: 20 }, { slot: "C-09", qty: 12 }]);
   assert.equal(lotByNo(d, "OP-20261213-12").location, "A-02");
-  assert.deepEqual(plain(part.request[0]), { id, from: "A-10", to: "C-09", qty: 12, note: "จัดชั้นใหม่" });
   const moves = d.rodMoves.filter((move) => move.kind === "relocate" && move.lotId === id);
+  assert.match(part.request[0].moveId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a moveId is made when the dialog sends none");
+  assert.deepEqual(plain(part.request[0]), { id, from: "A-10", to: "C-09", moveId: part.request[0].moveId, qty: 12, note: "จัดชั้นใหม่" });
   assert.deepEqual(plain(moves.map((move) => [move.slot, move.qty])), [["A-10", -12], ["C-09", 12]], "a pair that nets to zero");
+  assert.equal(moves[0].id, part.request[0].moveId, "the moveId is the id of the first (-n) row");
+  // ส่งซ้ำด้วย moveId เดิม (คำตอบหายแล้วลองใหม่) = ปฏิเสธ ไม่ย้ายซ้ำ
+  rejects(() => A.setRodLocation(d, { lotId: id, from: "A-10", to: "C-09", qty: 12, moveId: part.request[0].moveId }, ctx()), /ถูกบันทึกแล้ว/);
+  assert.deepEqual(slotsOf(d, "OP-20261213-12"), [{ slot: "A-02", qty: 10 }, { slot: "A-10", qty: 18 }, { slot: "B-03", qty: 20 }, { slot: "C-09", qty: 12 }], "the replay moved nothing");
   // ไม่ส่ง qty = ย้ายทั้งช่อง · ช่องต้นทางที่เป็นที่ตั้งของล็อตและหมด = ที่ตั้งตามไปช่องปลายทาง
   A.setRodLocation(d, { lotId: id, from: "A-02", to: "B-03" }, ctx());
   assert.deepEqual(slotsOf(d, "OP-20261213-12"), [{ slot: "A-10", qty: 18 }, { slot: "B-03", qty: 30 }, { slot: "C-09", qty: 12 }]);
@@ -253,6 +261,13 @@ test("setRodLocation moves rods between slots: from, to, quantity; the old shape
   A.setRodLocation(d, { lotId: held.id, location: "h-07" }, ctx());
   assert.equal(held.location, "H-07");
   assert.equal(d.rodMoves.length, before);
+  // ล็อตเดิมที่ไม่เคยระบุช่อง (ช่องว่าง) ย้ายเข้าช่องจริงได้ · ต้นทางต้องระบุเป็นข้อความ (ว่างได้)
+  const legacy = lotByNo(d, "OP-20261213-12");
+  d.rodMoves.push({ id: "legacy-recv", lotId: legacy.id, itemCode: legacy.itemCode, kind: "receive", qty: 7, ownerOrderId: null, forOrderId: null, reversesId: null, note: "", slot: "", at: NOW, by: "" });
+  rejects(() => A.setRodLocation(structuredClone(d), { lotId: id, to: "D-01" }, ctx()), /ช่องต้นทาง/);
+  A.setRodLocation(d, { lotId: id, from: "", to: "d-01" }, ctx());
+  assert.deepEqual(slotsOf(d, "OP-20261213-12").find((entry) => entry.slot === "D-01"), { slot: "D-01", qty: 7 });
+  assert.equal(rules.rodSlotBalance(d, id, ""), 0, "the empty slot is emptied");
 });
 
 test("issueRods records the slot of every pick, in slot order; reverseRodIssue puts the rods back in the same slot", () => {
@@ -310,4 +325,46 @@ test("the store maps the slot error codes to Thai messages and treats a short sl
     assert.match(error.message, /[\u0E00-\u0E7F]/, `${code} has a Thai message`);
     assert.doesNotMatch(error.message, /BOM_ROD/, "no raw code shown to the user");
   }
+});
+
+test("rodSlots totals per unit: a slot or zone with rods and rolls prints both ('24 เส้น · 4 ม้วน'), never rolls added up as rods", () => {
+  const data = {
+    orders: [],
+    items: [],
+    rodLots: [
+      { id: "L1", lotNo: "X-1", itemCode: OP, uom: "rod", status: "stored", receivedAt: 1, location: "A-1" },
+      { id: "L2", lotNo: "X-2", itemCode: OP, uom: "roll", status: "stored", receivedAt: 2, location: "A-1" },
+      { id: "L3", lotNo: "X-3", itemCode: OP, uom: "rod", status: "stored", receivedAt: 3, location: "A-2" },
+    ],
+    rodMoves: [
+      { id: "m1", lotId: "L1", itemCode: OP, kind: "receive", qty: 24, ownerOrderId: null, at: 1, slot: "A-1" },
+      { id: "m2", lotId: "L2", itemCode: OP, kind: "receive", qty: 4, ownerOrderId: null, at: 2, slot: "A-1" },
+      { id: "m3", lotId: "L3", itemCode: OP, kind: "receive", qty: 6, ownerOrderId: null, at: 3, slot: "A-2" },
+    ],
+  };
+  const zones = rules.rodSlots(data);
+  assert.equal(zones.length, 1);
+  assert.equal(rules.unitsText(zones[0].slots[0].units), "24 เส้น · 4 ม้วน");
+  assert.equal(rules.unitsText(zones[0].slots[1].units), "6 เส้น");
+  assert.equal(rules.unitsText(zones[0].units), "30 เส้น · 4 ม้วน");
+  assert.equal(rules.unitsText(rules.rodSlotSearch(zones, "a-2").zones[0].units), "6 เส้น", "a filtered zone recounts its own units");
+});
+
+test("rodTaken follows bom_rod_return: per lot min(net transfer in, owner balance), then spread over the owner's slots in slot order", () => {
+  const mv = (id, kind, qty, owner, slot, forOrder = null) => ({ id, lotId: "L1", itemCode: OP, kind, qty, ownerOrderId: owner, forOrderId: forOrder, at: 1, slot });
+  const data = {
+    orders: [{ id: "O1", status: "released", releasedAt: 1 }],
+    rodLots: [{ id: "L1", lotNo: "X-1", itemCode: OP, uom: "rod", status: "stored", receivedAt: 1, location: "A-2" }],
+    rodMoves: [
+      mv("a", "receive", 50, null, "A-2"), mv("b", "receive", 50, null, "A-10"),
+      // ปล่อยผลิต: ใบ O1 ได้ 30 จาก A-2 และ 20 จาก A-10 (ถังของใบ)
+      mv("c", "transfer", -30, null, "A-2", "O1"), mv("d", "transfer", 30, "O1", "A-2", "O1"),
+      mv("e", "transfer", -20, null, "A-10", "O1"), mv("f", "transfer", 20, "O1", "A-10", "O1"),
+      // ใบใช้ไปแล้ว 35 (จ่ายให้ GR) เหลือในถังของใบ 15 (A-10) · ถังของใบที่ A-2 หมด
+      mv("g", "issue", -30, "O1", "A-2", "O1"), mv("h", "issue", -5, "O1", "A-10", "O1"),
+    ],
+  };
+  assert.deepEqual(plain(rules.rodTaken(data, "O1")), [{ lotId: "L1", itemCode: OP, slot: "A-10", qty: 15 }], "k = min(50, 15) = 15, only A-10 still holds the order's rods");
+  data.rodMoves.push(mv("i", "unissue", 30, "O1", "A-2", "O1"));
+  assert.deepEqual(plain(rules.rodTaken(data, "O1")).map((row) => [row.slot, row.qty]), [["A-2", 30], ["A-10", 15]], "k = min(50, 45) = 45 spread in slot order");
 });
