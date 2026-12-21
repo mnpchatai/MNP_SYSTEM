@@ -85,6 +85,9 @@
   // มุมมองแรก (ไม่มี gv) = ภาพรวม · gv ที่ไม่รู้จัก = ภาพรวม
   const VIEWS = Object.freeze([{ id: "overview", label: "ภาพรวม" }, { id: "dept", label: "ตามแผนก" }, { id: "order", label: "ตามใบสั่งผลิต" }, { id: "history", label: "ประวัติการแก้" }, { id: "capacity", label: "กำลังการผลิต" }]);
   const DEFAULT_VIEW = "overview";
+  // กระดานสถานะ (B) และผังสายการผลิต (C): มุมมองของผู้ดูภาพรวมทุกแผนก (modules/factory-board-pages.js · สิทธิ์ดู factory-status.js access) · ฝ่ายขายเปิดได้เฉพาะสองมุมมองนี้ (options.boardOnly)
+  const BOARD_VIEWS = Object.freeze([{ id: "board", label: "กระดานสถานะ" }, { id: "flow", label: "ผังสายการผลิต" }]);
+  const isBoardView = (view) => BOARD_VIEWS.some((item) => item.id === view);
   // มุมมองที่วาดเป็นแผนผังเวลา (แท่ง · วันนี้ · ซูม · ชิปสถานะ · วัตถุดิบไม่พอ · เก็บแผนตั้งต้น)
   const TIMELINE_VIEWS = Object.freeze(["overview", "dept", "order"]);
   const HISTORY_PAGE = 50; // แถวประวัติต่อครั้ง ("แสดงเพิ่ม" ทีละเท่านี้) · ฐานข้อมูลส่งล่าสุดไม่เกิน 500 แถว
@@ -388,7 +391,10 @@
   function readFilters(get, options = {}) {
     const depts = engine().STAGE_DEPTS;
     const gv = get("gv");
-    const view = VIEWS.some((item) => item.id === gv && item.id !== DEFAULT_VIEW) ? gv : DEFAULT_VIEW;
+    // options.boards = มุมมองกระดาน / ผังเปิดให้บัญชีนี้ · options.boardOnly = เปิดได้เฉพาะสองมุมมองนั้น (ฝ่ายขาย) ค่าตั้งต้น = กระดาน
+    const fallbackView = options.boardOnly ? BOARD_VIEWS[0].id : DEFAULT_VIEW;
+    const viewIds = [...(options.boardOnly ? [] : VIEWS.map((item) => item.id)), ...(options.boards || options.boardOnly ? BOARD_VIEWS.map((item) => item.id) : [])];
+    const view = viewIds.includes(gv) ? gv : fallbackView;
     const zoom = get("gz") === "week" ? "week" : "day";
     const gd = String(get("gd") ?? "");
     const defaultDept = depts.includes(options.dept) ? options.dept : "";
@@ -407,7 +413,7 @@
     const shown = Number.isInteger(gnRaw) && gnRaw > HISTORY_PAGE ? Math.min(HISTORY_MAX, gnRaw) : HISTORY_PAGE;
     // gs=1 (เฟส 4 M1) = แสดงเฉพาะงานที่วัตถุดิบไม่พอ
     const short = get("gs") === "1";
-    return { view, zoom, dept, defaultDept, states, q, shown, short, raw: { gv: view === DEFAULT_VIEW ? null : view, gz: zoom === "week" ? "week" : null, gd: gd === "all" || depts.includes(gd) ? gd : null, st: sameList(canonicalStates(states), DEFAULT_STATES) ? null : st, q: q || null, gn: shown > HISTORY_PAGE ? String(shown) : null, gs: short ? "1" : null } };
+    return { view, zoom, dept, defaultDept, states, q, shown, short, raw: { gv: view === fallbackView ? null : view, gz: zoom === "week" ? "week" : null, gd: gd === "all" || depts.includes(gd) ? gd : null, st: sameList(canonicalStates(states), DEFAULT_STATES) ? null : st, q: q || null, gn: shown > HISTORY_PAGE ? String(shown) : null, gs: short ? "1" : null } };
   }
   // ค่า gd ของแผนกที่เลือก: ตรงกับแผนกตั้งต้น = ไม่ใส่ · ทุกแผนกในโมดูลที่มีแผนกตั้งต้น = "all"
   const deptParam = (value, defaultDept) => (value === defaultDept ? null : value === "" ? "all" : value);
@@ -1637,8 +1643,9 @@
     const history = filters.view === "history";
     const capacity = filters.view === "capacity";
     // เฟส 3: มุมมองกำลังการผลิตเมื่อโหลดกำลังการผลิตได้ (options.capacity) · ปุ่มตั้งค่าเฉพาะผู้ที่ตั้งค่าได้ (options.capEdit)
-    const shownViews = VIEWS.filter((view) => (view.id !== "history" || options.history || history) && (view.id !== "capacity" || options.capacity || capacity));
-    const views = group("มุมมอง", shownViews.map((view) => seg(view.label, filters.view === view.id, urlFor({ gv: view.id === DEFAULT_VIEW ? null : view.id, gn: null }))), " gantt-seg gantt-views");
+    const shownViews = [...(options.boardOnly ? [] : VIEWS.filter((view) => (view.id !== "history" || options.history || history) && (view.id !== "capacity" || options.capacity || capacity))), ...(options.boards || options.boardOnly ? BOARD_VIEWS : [])];
+    const defaultView = options.boardOnly ? BOARD_VIEWS[0].id : DEFAULT_VIEW;
+    const views = group("มุมมอง", shownViews.map((view) => seg(view.label, filters.view === view.id, urlFor({ gv: view.id === defaultView ? null : view.id, gn: null }))), " gantt-seg gantt-views");
     const zooms = group("ซูม", Object.values(ZOOMS).map((zoom) => seg(zoom.label, filters.zoom === zoom.id, urlFor({ gz: zoom.id === "week" ? "week" : null }))), " gantt-seg gantt-zoom");
     const depts = history || capacity ? queueDepts() : engine().STAGE_DEPTS;
     const deptSelect = `<label class="gantt-field"><span class="sr-only">แผนก</span><select class="select" data-gantt-dept aria-label="แผนก"><option value=""${filters.dept === "" ? " selected" : ""}>ทุกแผนก</option>${depts.map((dept) => `<option value="${esc(dept)}"${filters.dept === dept ? " selected" : ""}>${esc(labels.dept?.[dept] ?? dept)}</option>`).join("")}</select></label>`;
@@ -1646,6 +1653,8 @@
     const search = `<form class="gantt-search" data-gantt-search role="search" novalidate><label class="sr-only" for="gantt-q">${what}</label><span class="gantt-search-field">${icon("search")}<input class="input" id="gantt-q" type="search" value="${esc(filters.q)}" placeholder="${history ? "ค้นหาใบ งาน ผู้แก้ เหตุผล" : "ลูกค้า เลขใบ สินค้า"}" autocomplete="off" /></span><button class="btn rf-btn secondary" type="submit">${icon("search")}<span class="gantt-search-label">ค้นหา</span></button></form>`;
     const rows = (nav, filter) => `<div class="gantt-toolbar"><div class="gantt-toolbar-row is-nav">${nav}</div><div class="gantt-toolbar-row is-filter">${filter}</div></div>`;
     const alerts = options.alerts ?? "";
+    // กระดานสถานะ / ผังสายการผลิต: แถวมุมมอง + ค้นหา (ตัวกรองของมุมมองอยู่ในเนื้อหา modules/factory-board-pages.js)
+    if (isBoardView(filters.view)) return rows(`${views}${search}`, "");
     if (history) return rows(`${views}${search}${tools}`, `${deptSelect}${alerts}`);
     if (capacity) return rows(`${views}${tools}`, `${deptSelect}${options.capEdit ? `<button type="button" class="btn rf-btn secondary gantt-cap-open" data-gantt-cap-open aria-haspopup="dialog">${icon("settings")}ตั้งค่ากลุ่มเครื่อง</button>` : ""}${alerts}`);
     const chips = STATES.map((id) => `<button type="button" class="filter gantt-chip is-${id}${filters.states.has(id) ? " active" : ""}" aria-pressed="${filters.states.has(id)}" data-gantt-go="${esc(urlFor({ st: toggleStateParam(filters.states, id) }))}"><i class="gantt-dot" aria-hidden="true"></i>${esc(STATE_LABEL[id])} <span class="gantt-count">${counts[id]}</span></button>`);
@@ -2082,6 +2091,24 @@
   // ---------- หน้า ----------
   // ctx = { data, rules, now, params, ui?, pageUrl, user?, helpers? } · options = { dept?, pageUrl? } · คืน { html, bind(node) }
   // user / helpers (ctx ของ BOM) ใช้ตัดสินว่าแสดงปุ่มแก้หรือไม่ · ไม่มี = อ่านอย่างเดียว
+  // กระดานสถานะ (B) / ผังสายการผลิต (C): ประกอบแถบมุมมอง + เนื้อหาของ modules/factory-board-pages.js (อ่านข้อมูล BOM ที่โหลดไว้ + RubberFlow ถ้ามี ไม่เรียกฐานข้อมูลเพิ่มนอกจากปุ่มแจ้ง)
+  function renderBoards({ ctx, data, rules, params, now, routeKey, pageUrl, filters, boardOnly, employee }) {
+    const urlFor = (over = {}) => pageUrl({ ...filters.raw, ...over });
+    const toolbar = toolbarHtml(filters, {}, urlFor, { dept: {} }, { boards: true, boardOnly });
+    const board = root.MNP_FACTORY_BOARD;
+    const shell = (inner) => `<section class="gantt fb-view is-${esc(filters.view)}" data-gantt-ui data-fb-view="${esc(filters.view)}">${toolbar}${inner}</section>`;
+    if (!board?.render) return { html: shell('<p class="gantt-empty" role="status">หน้านี้ยังไม่พร้อม</p>'), bind: (node) => bindControls(node?.querySelector?.("[data-gantt-ui]") ?? node, urlFor, filters) };
+    // ข้อมูล RubberFlow (ช่อง RB): ยังไม่โหลด / อ่านไม่ได้ = null → ช่อง RB แสดง "ไม่มีข้อมูล" · นาทีต่อ kg ของ RB ใช้ถ่วง % (ไม่มี = ประมาณ)
+    const rf = rubberflowInputs(ctx, routeKey, true)?.data ?? null;
+    const rates = planInputs(routeKey).rates;
+    const built = board.render({
+      view: filters.view, filters, urlFor, get: (name) => params.get(name), data, rules, now, rf, rfRules: root.MNP_RUBBERFLOW_RULES ?? null,
+      rbMinutes: board.rbMinutesOf?.(data, rates) ?? null, deptHref: (dept) => root.MNP_FACTORY?.deptLink?.(employee, dept) ?? null,
+    });
+    return { html: shell(built.html), bind: (node) => { const section = node?.querySelector?.("[data-gantt-ui]") ?? node; bindControls(section, urlFor, filters); built.bind(section); } };
+  }
+  const employeeNow = () => { try { return typeof state !== "undefined" ? state.employee ?? null : null; } catch { return null; } };
+
   function render(ctx, options = {}) {
     const data = ctx.data ?? {};
     const rules = ctx.rules ?? root.MNP_BOM_RULES ?? {};
@@ -2089,7 +2116,13 @@
     const now = Number.isFinite(ctx.now) ? ctx.now : Date.now();
     const routeKey = routeKeyNow();
     const pageUrl = options.pageUrl ?? ctx.pageUrl ?? ((extra) => `#/${routeKey}?${new URLSearchParams(Object.entries(extra).filter(([, value]) => value)).toString()}`);
-    const filters = readFilters((name) => params.get(name), options);
+    // สิทธิ์ดูกระดาน / ผัง (factory-status.js access · UX ล้วน): ฝ่ายขายเห็นเฉพาะสองมุมมองนั้น ไม่เห็น Gantt
+    const employee = employeeNow();
+    const seen = root.MNP_FACTORY_STATUS?.access?.(employee) ?? { board: false, boardOnly: false };
+    const boardOnly = options.boardOnly === true || seen.boardOnly === true;
+    if (boardOnly && !seen.board) return { html: `<section class="gantt" data-gantt-ui><p class="gantt-empty" role="status">บัญชีนี้ดูกระดานสถานะไม่ได้</p></section>`, bind: () => {} };
+    const filters = readFilters((name) => params.get(name), { ...options, boards: seen.board, boardOnly });
+    if (isBoardView(filters.view)) return renderBoards({ ctx, data, rules, params, now, routeKey, pageUrl, filters, boardOnly, employee });
     const holidays = holidaysNow(routeKey);
     const planInfo = planInputs(routeKey);
     const capInfo = capacityInputs(routeKey);
@@ -3432,6 +3465,8 @@
   // ห้ามวาดก่อนบรรทัดพร้อม (ตัวเลขผิดและ syncAlertState จะส่งสถานะแจ้งเตือนที่ผิดเข้าฐานข้อมูล)
   function linesWait(store = root.MNP_BOM?.store) {
     if (!store || typeof store.linesReady !== "function" || store.status?.() !== "ready" || store.linesReady()) return null;
+    // กระดานสถานะ / ผังสายการผลิตอ่านเฉพาะใบ งาน และผลรายวัน ไม่ใช้บรรทัดสูตร (เฉพาะบัญชีที่เปิดมุมมองนั้นได้ · คนอื่นตกไปที่ภาพรวมซึ่งต้องรอบรรทัด)
+    try { if (isBoardView(currentRoute().params?.get?.("gv")) && root.MNP_FACTORY_STATUS?.access?.(employeeNow())?.board) return null; } catch { /* ไม่มี route */ }
     const key = routeKeyNow();
     // ไม่สำเร็จ = ไม่โหลดซ้ำเองทันที (วนไม่จบ) · เปิดหน้านี้ใหม่หลังผ่านไป 10 วินาที = ลองอีกครั้ง
     if (store.linesError?.() && !store.linesLoading?.() && Date.now() - linesFailedAt < 10000) return "โหลดบรรทัดสูตร BOM ไม่สำเร็จ ลองเปิดหน้านี้ใหม่";
@@ -3480,7 +3515,7 @@
     ALERT_WEEKS, ALERT_LABEL, ALERTS_HELP, alertSyncState, alertsPanelHtml,
     SA_ORDER_PATH, SA_ORDERS_PATH, alertOrderOf, alertsBoxHtml, orderAlertsOf, orderAlerts, alertChipHtml,
     ACTUAL_SOURCE_TEXT, actualSourceText, restDaysOf, restActionsHtml, settingsButtonHtml, settingsDialogHtml, settingsChangeText, readSettingsForm, bindSettings, forecastSource,
-    DEFAULT_VIEW, TIMELINE_VIEWS, LABEL_PX, SIDE_MAX, LANE_GAP, textWidth, placeLabel, packLanes, overviewTexts, deptBarTexts, bandLayout, overviewLinks, bindControls, shortCustomer, legendMarks, legendHtml, LEGEND_ITEMS,
+    DEFAULT_VIEW, BOARD_VIEWS, isBoardView, TIMELINE_VIEWS, LABEL_PX, SIDE_MAX, LANE_GAP, textWidth, placeLabel, packLanes, overviewTexts, deptBarTexts, bandLayout, overviewLinks, bindControls, shortCustomer, legendMarks, legendHtml, LEGEND_ITEMS,
     CUSTOMER_TONES, THIN_BAR_PX, customerKey, customerTones, customerTone, customerClass,
     MANUAL_NOTE, DAYS_MIN, DAYS_MAX, DAYS_LABEL, snapDays, daysFinish, currentDays, daysEditable, resizeChanged, TAP_SLOP_PX, forwardPopupWheel, closeFloatingOnScroll, hoursWords, trackHtml, barItem,
   };

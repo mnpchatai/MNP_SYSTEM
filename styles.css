@@ -6526,6 +6526,171 @@ a.gra-nav-btn:hover { border-color: var(--m500, var(--primary)); }
   .gra-nav-text { min-width: 5.5em; }
 }
 
+/* กระดานสถานะ (B) และผังสายการผลิต (C) ในหน้าแผนผลิต — modules/factory-board-pages.js (สถานะคำนวณโดย modules/factory-status.js)
+   ใช้โทเคนของ styles.css: สถานะ = --danger / --warning / --primary / --success (+ -soft / -ink) · สีแผนก = [data-dept-code] (--m50…--m950) ใช้เป็นป้ายแผนกเท่านั้น ไม่ใช้เป็นสีสถานะ
+   สถานะบอกด้วยไอคอนและคำเสมอ (ไม่ใช้สีอย่างเดียว) · ปุ่มสูง 44px ขึ้นไป · ไม่มีแถบเลื่อนข้างที่ 360 / 720 / 1366 */
+
+.fb-view { --fb-ink: var(--ink); min-width: 0; }
+.fb-view > .gantt-toolbar-row.is-filter:empty { display: none; }
+.fb-view :is(.fb-board, .fb-flowview) { display: grid; gap: 14px; margin-top: 12px; min-width: 0; }
+.fb-ic { width: 16px; height: 16px; flex: none; }
+.fb-head { margin: 0; font-size: var(--text-heading); line-height: 1.25; font-weight: 700; color: var(--ink); }
+.fb-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.fb-row.sb { justify-content: space-between; }
+.fb-empty { margin: 0; padding: 28px 16px; text-align: center; color: var(--muted); background: var(--paper); border: 1px dashed var(--line); border-radius: var(--radius-md); }
+.fb-more { display: flex; justify-content: center; }
+
+/* ป้ายสถานะ: ไอคอน + คำ */
+.fb-tag { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: var(--radius-pill); font-size: var(--text-ui); font-weight: 600; line-height: 1.4; white-space: nowrap; color: var(--muted); background: var(--soft-line); }
+.fb-tag.is-mini { padding: 4px; }
+.fb-tag.is-da { color: var(--danger-ink); background: var(--danger-soft); }
+.fb-tag.is-wa { color: var(--warning-ink); background: var(--warning-soft); }
+.fb-tag.is-in { color: var(--primary-ink); background: var(--primary-soft); }
+.fb-tag.is-ok { color: var(--success-ink); background: var(--success-soft); }
+.fb-due { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: var(--radius-pill); font-size: var(--text-ui); font-weight: 600; white-space: nowrap; color: var(--muted); background: var(--soft-line); }
+.fb-due.is-da { color: var(--danger-ink); background: var(--danger-soft); }
+.fb-due.is-wa { color: var(--warning-ink); background: var(--warning-soft); }
+
+/* ป้ายแผนก: สีของแผนก (จานสี [data-dept-code]) เป็นตัวช่วยจำ ตัวย่อเป็นตัวบอก */
+.fb-dept { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: var(--radius-pill); color: #fff; background: linear-gradient(135deg, var(--m700, #334155), var(--m900, #0f172a)); font-size: var(--text-ui); font-weight: 600; line-height: 1.4; }
+.fb-dept b { font-weight: 800; letter-spacing: .02em; }
+
+/* แถบความคืบหน้า */
+.fb-bar { --bar: var(--success); height: 10px; overflow: hidden; border-radius: var(--radius-pill); background: var(--soft-line); }
+.fb-bar i { display: block; height: 100%; border-radius: inherit; background: var(--bar); }
+.fb-bar.is-da { --bar: var(--danger); }
+.fb-bar.is-wa { --bar: var(--warning); }
+.fb-bar.is-in { --bar: var(--primary); }
+.fb-bar.is-ne { --bar: var(--quiet); }
+.fb-sl { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.fb-sr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; font-size: var(--text-body); }
+.fb-sr .fb-bar { grid-column: 2 / 4; height: 8px; }
+.fb-sr b { white-space: nowrap; font-size: var(--text-ui); }
+.fb-sr-name { min-width: 0; overflow-wrap: anywhere; }
+.fb-reject { color: var(--danger-ink); font-weight: 600; }
+
+/* B: ปุ่มสถานะ */
+.fb-sts { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.fb-st { display: grid; align-content: start; gap: 2px; min-height: 44px; padding: 10px; text-align: left; line-height: 1.3; cursor: pointer; color: var(--muted); background: var(--soft-line); border: 2px solid transparent; border-radius: 12px; box-shadow: var(--elev-1); font: inherit; font-weight: 600; transition: box-shadow .15s ease, transform .1s ease; }
+.fb-st:hover { box-shadow: var(--elev-2); }
+.fb-st:active { transform: scale(.985); }
+.fb-st b { display: block; font-size: var(--text-figure); line-height: 1.15; font-weight: 700; }
+.fb-st small { color: inherit; font-size: var(--text-meta); font-weight: 500; }
+.fb-st-head { display: inline-flex; align-items: center; gap: 6px; }
+.fb-st.is-da { color: var(--danger-ink); background: var(--danger-soft); }
+.fb-st.is-wa { color: var(--warning-ink); background: var(--warning-soft); }
+.fb-st.is-in { color: var(--primary-ink); background: var(--primary-soft); }
+.fb-st.is-ok { color: var(--success-ink); background: var(--success-soft); }
+.fb-st.is-all { color: var(--ink); background: var(--paper); border-color: var(--line); }
+.fb-st[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink), var(--elev-2); }
+.fb-st:focus-visible, .fb-dc:focus-visible, .fb-urgent:focus-visible, .fb-tile:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+@media (max-width: 900px) { .fb-sts { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .fb-st small { display: none; } .fb-st b { font-size: 26px; } }
+
+/* B: ชิปแผนก + ปุ่มงานด่วน */
+.fb-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; flex: 1 1 auto; }
+.fb-dc { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 6px 12px; cursor: pointer; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-pill); font: inherit; font-size: var(--text-ui); font-weight: 600; }
+.fb-dc i { width: 12px; height: 12px; flex: none; border-radius: 50%; background: var(--m600, var(--quiet)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--m600, var(--quiet)) 25%, transparent); }
+.fb-dc span { color: var(--muted); font-weight: 600; }
+.fb-dc[aria-pressed="true"] { color: var(--paper); background: var(--ink); border-color: var(--ink); }
+.fb-dc[aria-pressed="true"] span { color: inherit; }
+.fb-urgent { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 6px 14px; cursor: pointer; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-pill); font: inherit; font-size: var(--text-ui); font-weight: 700; }
+.fb-urgent[aria-pressed="true"] { color: var(--danger-ink); background: var(--danger-soft); border-color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+
+/* B: การ์ด */
+.fb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); align-items: start; gap: 14px; }
+.fb-card { --st: var(--quiet); display: grid; gap: 8px; min-width: 0; padding: 14px; background: linear-gradient(180deg, color-mix(in srgb, var(--st) 8%, var(--paper)), var(--paper) 96px); border: 1px solid var(--card-border); border-top: 4px solid var(--st); border-radius: 14px; box-shadow: var(--elev-1); }
+.fb-card.is-da { --st: var(--danger); }
+.fb-card.is-wa { --st: var(--warning); }
+.fb-card.is-in { --st: var(--primary); }
+.fb-card.is-ok { --st: var(--success); }
+.fb-card h3 { margin: 0; font-size: var(--text-title); line-height: 1.35; overflow-wrap: anywhere; }
+.fb-card-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.fb-sub { margin: 0; color: var(--muted); font-size: var(--text-ui); overflow-wrap: anywhere; }
+.fb-prog { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: var(--text-body); }
+.fb-prog b { font-size: var(--text-title); }
+.fb-note { margin: 0; padding: 8px 12px; border-radius: var(--radius-md); font-weight: 600; font-size: var(--text-ui); color: var(--muted); background: var(--soft-line); overflow-wrap: anywhere; }
+.fb-note.is-da { color: var(--danger-ink); background: var(--danger-soft); }
+.fb-note.is-wa { color: var(--warning-ink); background: var(--warning-soft); }
+.fb-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fb-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.fb-actions > * { flex: 1 1 130px; }
+.fb-actions .btn { gap: 6px; text-decoration: none; }
+.fb-steps { padding-top: 6px; border-top: 1px solid var(--soft-line); }
+.fb-steps[hidden] { display: none; }
+
+/* C: พื้นหลังไล่สีของมุมมอง (ใช้โทเคนจานสีของระบบ จึงเปลี่ยนตามธีมสว่าง / มืดเอง) */
+.fb-view.is-flow {
+  --fb-g1: color-mix(in srgb, var(--primary) 16%, var(--bg));
+  --fb-g2: color-mix(in srgb, var(--primary) 6%, var(--bg));
+  --fb-g3: color-mix(in srgb, var(--success) 14%, var(--bg));
+  padding: 12px; border: 1px solid var(--soft-line); border-radius: 18px;
+  background: linear-gradient(160deg, var(--fb-g1), var(--fb-g2) 52%, var(--fb-g3));
+}
+.fb-flow-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.fb-legend { display: flex; flex-wrap: wrap; gap: 6px; }
+.fb-methods { align-items: center; flex-wrap: wrap; }
+.fb-methods-label { padding: 0 8px; color: var(--muted); font-size: var(--text-ui); font-weight: 700; white-space: nowrap; }
+.fb-view .fb-methods > .filter, .fb-view .fb-filters > .filter { min-height: 44px; }
+.fb-view .fb-filters > .filter { color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-pill); font-weight: 600; }
+.fb-view .fb-filters > .filter.active { color: var(--paper); background: var(--ink); border-color: var(--ink); }
+.fb-ords { display: grid; gap: 12px; }
+.fb-ord { display: grid; gap: 10px; min-width: 0; padding: 14px; background: color-mix(in srgb, var(--paper) 78%, transparent); border: 1px solid var(--card-border); border-radius: 16px; box-shadow: var(--elev-1); }
+.fb-ord-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.fb-ord-head h3 { margin: 0; min-width: 0; font-size: var(--text-title); overflow-wrap: anywhere; }
+.fb-flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 6px; }
+
+/* C: ช่องแผนก (ปุ่ม) */
+.fb-tile {
+  --c1: var(--quiet); --c2: var(--muted);
+  display: flex; flex-direction: column; justify-content: flex-start; gap: 6px; min-width: 0; min-height: 96px; padding: 8px 6px; text-align: center; line-height: 1.3; cursor: pointer;
+  color: var(--muted); background: var(--soft-line); border: 2px solid transparent; border-radius: 12px; font: inherit; font-weight: 600; box-shadow: var(--elev-1); transition: box-shadow .15s ease, transform .1s ease;
+}
+.fb-tile:hover { box-shadow: var(--elev-2); }
+.fb-tile:active { transform: scale(.985); }
+.fb-tile.is-da { --c1: #c2453b; --c2: #8c241d; color: var(--danger-ink); background: var(--danger-soft); }
+.fb-tile.is-wa { --c1: #99600a; --c2: #6b3f04; color: var(--warning-ink); background: var(--warning-soft); }
+.fb-tile.is-in { --c1: #2f6fdc; --c2: #1246a0; color: var(--primary-ink); background: var(--primary-soft); }
+.fb-tile.is-ok { --c1: #14815a; --c2: #0b5238; color: var(--success-ink); background: var(--success-soft); }
+.fb-tile.is-ne { --c1: #66738a; --c2: #475569; }
+.fb-tile[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink), var(--elev-2); }
+.fb-tile-head { display: inline-flex; align-items: center; justify-content: center; gap: 4px; font-size: var(--text-title); }
+.fb-tile-head b { font-weight: 800; letter-spacing: .02em; }
+.fb-tile-now { display: block; padding-top: 4px; border-top: 1px solid currentColor; font-size: var(--text-meta); font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.fb-tile.is-off, .fb-tile.is-nodata { cursor: default; color: var(--muted); background: color-mix(in srgb, var(--paper) 55%, transparent); border: 2px dashed var(--line); box-shadow: none; }
+.fb-tile.is-off .fb-tile-now, .fb-tile.is-nodata .fb-tile-now { border-top: 0; font-weight: 500; }
+
+/* หลอดเปอร์เซ็นต์: เติมสีไล่ระดับตามส่วนที่ทำแล้ว · ตัวเลขสองชั้น (ในและนอกส่วนที่เติม) ให้อ่านได้ทั้งสองข้าง */
+.fb-tube { position: relative; display: block; height: 26px; overflow: hidden; color: var(--ink); background: var(--paper); border: 1px solid var(--c1); border-radius: var(--radius-pill); font-size: var(--text-body); font-weight: 700; line-height: 24px; text-align: center; }
+.fb-tube > span { position: absolute; inset: 0; }
+.fb-tube > span + span { color: #fff; background: linear-gradient(90deg, var(--c1), var(--c2)); clip-path: inset(0 calc(100% - var(--p)) 0 0); }
+
+/* C: รายละเอียดของช่อง */
+.fb-panel { --c1: var(--quiet); --c2: var(--muted); display: grid; gap: 12px; min-width: 0; padding: 14px; background: color-mix(in srgb, var(--paper) 86%, transparent); border: 1px solid var(--line); border-radius: 14px; }
+.fb-panel h3 { margin: 0; min-width: 0; font-size: var(--text-title); line-height: 1.35; overflow-wrap: anywhere; }
+.fb-panel-pct { max-width: 360px; }
+.fb-alls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); align-items: start; gap: 12px; }
+.fb-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 18px; }
+.fb-group { display: grid; gap: 8px; min-width: 0; }
+.fb-group h4 { margin: 0; min-width: 0; font-size: var(--text-body); overflow-wrap: anywhere; }
+.fb-problem { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: var(--radius-md); color: var(--muted); background: var(--soft-line); }
+.fb-problem p { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.fb-problem small { display: block; margin-top: 2px; color: inherit; font-weight: 500; }
+.fb-problem.is-da { color: var(--danger-ink); background: var(--danger-soft); }
+.fb-problem.is-wa { color: var(--warning-ink); background: var(--warning-soft); }
+.fb-problem .btn { gap: 6px; }
+.fb-panel.is-da { --c1: #c2453b; --c2: #8c241d; }
+.fb-panel.is-wa { --c1: #99600a; --c2: #6b3f04; }
+.fb-panel.is-in { --c1: #2f6fdc; --c2: #1246a0; }
+.fb-panel.is-ok { --c1: #14815a; --c2: #0b5238; }
+.fb-panel.is-ne { --c1: #66738a; --c2: #475569; }
+
+@media (prefers-reduced-motion: reduce) { .fb-st, .fb-tile { transition: none; } }
+
+/* แถบมุมมองของแผนผลิตมีเจ็ดช่องเมื่อเปิดกระดานและผัง: จอแคบเลื่อนข้างในแถบเอง (ไม่ให้หน้าเลื่อนข้าง) */
+.gantt-toolbar-row.is-nav > .gantt-views { max-width: 100%; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.gantt-toolbar-row.is-nav > .gantt-views::-webkit-scrollbar { display: none; }
+
 /* ---------- ระบบสำนักงาน: ฟอนต์ Kanit + หน้าเลือกระบบ (เจ้าของสั่ง 2026-12-02) ----------
    Kanit ใช้เฉพาะภายในหน้าของระบบสำนักงาน (.office-page = หน้าเลือกระบบ/ไอทีซัพพอร์ต · .itwo-page / .itrp-page / .itar-page / .itas-page / .itua-page) และหน้าแรกด้านล่าง
    เมนูข้าง หัวหน้าเว็บ และหน้าของโมดูลอื่นยังเป็น Anuphan · ใบพิมพ์ A4 (.itwo-sheet / .itrp-sheet / .itas-sheet / .itua-sheet) คงฟอนต์เดิมทั้งบนจอและตอนพิมพ์

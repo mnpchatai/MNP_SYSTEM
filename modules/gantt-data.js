@@ -60,6 +60,15 @@
     GANTT_INVALID: "ค่าไม่ถูกต้อง (จำนวนวัน 0–30 · ค่าตั้งต้นทีละครึ่งวัน · วันพักยางเป็นจำนวนเต็ม) โหลดหน้าใหม่แล้วลองอีกครั้ง",
     GANTT_NO_CHANGE: "ไม่มีอะไรเปลี่ยนจากค่าเดิม",
   });
+  // ข้อความของปุ่ม "แจ้งผู้รับผิดชอบ" (app_factory_notify): รหัสไม่รู้จัก = ข้อความกลาง
+  const FACTORY_DEPTS = Object.freeze(["ST", "RB", "SR", "QA", "GR", "PT", "BG", "PK", "WH"]);
+  const NOTIFY_MESSAGES = Object.freeze({
+    INVALID: "ข้อมูลที่จะแจ้งไม่ถูกต้อง โหลดหน้าใหม่แล้วลองอีกครั้ง",
+    UNAVAILABLE: "ยังแจ้งผู้รับผิดชอบไม่ได้ ระบบยังไม่พร้อม",
+    BOM_FORBIDDEN: "บัญชีนี้ไม่มีสิทธิ์แจ้งผู้รับผิดชอบ",
+    BOM_TEST_MODE_ONLY: "แจ้งผู้รับผิดชอบได้เฉพาะในโหมดทดสอบ",
+    ERROR: "แจ้งไม่สำเร็จ ลองอีกครั้ง",
+  });
   const CODES = Object.keys(MESSAGES);
   const textOf = (error) => [error?.message, error?.details, error?.hint, error?.code].map((part) => String(part ?? "")).join(" ");
   // รหัสของฐานข้อมูลอยู่ใน error.message (หรือ details / hint) · ไม่รู้จัก = ""
@@ -514,6 +523,21 @@
         return { ok: false, code, message: baselineErrorText(code) };
       }
     }
+    // แจ้งผู้รับผิดชอบของจุดที่ติดปัญหา / รอจัดการในผังสายการผลิต (app_factory_notify ของฐานข้อมูล · สิทธิ์และกันแจ้งซ้ำในวันเดียวตัดสินที่ฐานข้อมูล)
+    //   คืน { ok: true, duplicate } หรือ { ok: false, code, unavailable, message } · ฐานข้อมูลยังไม่มี RPC = unavailable (ข้อความบอกว่ายังใช้ไม่ได้)
+    async function notifyFactory({ orderId, dept } = {}) {
+      checkOwner();
+      const id = idOr(orderId);
+      if (!id || !FACTORY_DEPTS.includes(dept)) return { ok: false, code: "INVALID", unavailable: false, message: NOTIFY_MESSAGES.INVALID };
+      try {
+        const data = await call("app_factory_notify", { p_order: id, p_dept: dept });
+        return { ok: true, duplicate: data?.duplicate === true };
+      } catch (error) {
+        const unavailable = isMissing(error);
+        const code = unavailable ? "UNAVAILABLE" : errorCode(error) || (/FACTORY_NOTIFY_[A-Z_]+/.exec(textOf(error))?.[0] ?? "");
+        return { ok: false, code, unavailable, message: NOTIFY_MESSAGES[code] ?? NOTIFY_MESSAGES.ERROR };
+      }
+    }
     return {
       plan: () => { checkOwner(); return planState; },
       rates: () => { checkOwner(); return rateState; },
@@ -529,13 +553,13 @@
       needsSettings: () => { checkOwner(); return !inflight.settings && stale(settingsState); },
       needsActuals: () => { checkOwner(); return !inflight.actuals && stale(actualsState); },
       needsForecastInputs: () => { checkOwner(); return !inflight.forecast && stale(forecastState); },
-      loadPlan, loadRates, loadCapacity, loadAlerts, loadSettings, loadActuals, loadForecastInputs, save, saveCapacity, saveBaseline, saveSettings, saveRestDays, syncAlerts,
+      loadPlan, loadRates, loadCapacity, loadAlerts, loadSettings, loadActuals, loadForecastInputs, notifyFactory, save, saveCapacity, saveBaseline, saveSettings, saveRestDays, syncAlerts,
       reset: () => { who = "\u0000"; checkOwner(); },
     };
   }
 
   const api = {
-    QUEUE_DEPTS, MESSAGES, CAPACITY_MESSAGES, BASELINE_MESSAGES, SETTINGS_MESSAGES, CAPACITY_KINDS, ALERT_KINDS, SYNC_GAP_MS, SYNC_REPEAT_MS, REASON_MIN, REASON_MAX, errorCode, errorText, capacityErrorText, baselineErrorText, settingsErrorText, isMissing, statusOf,
+    QUEUE_DEPTS, FACTORY_DEPTS, NOTIFY_MESSAGES, MESSAGES, CAPACITY_MESSAGES, BASELINE_MESSAGES, SETTINGS_MESSAGES, CAPACITY_KINDS, ALERT_KINDS, SYNC_GAP_MS, SYNC_REPEAT_MS, REASON_MIN, REASON_MAX, errorCode, errorText, capacityErrorText, baselineErrorText, settingsErrorText, isMissing, statusOf,
     FIXED_DEFAULT, FALLBACK_DEFAULT, DEFAULT_REST_DAYS, MAX_SETTING_DAYS, halfDay, wholeDay,
     normalizePlan, normalizeRates, normalizeCapacity, normalizeAlerts, normalizeSettings, normalizeActuals, normalizeForecastInputs, settingsPayload, alertsKey, cleanReason, createGanttData,
   };

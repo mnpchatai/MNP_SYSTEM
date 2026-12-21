@@ -13,8 +13,9 @@
 // itwo = (ร่วมกับ sandbox) เพิ่ม persona SBX-IT-STAFF / ADMIN / APPROVER และฐานข้อมูลจำลองของใบสั่งงาน IT (scripts/pilot-harness-itwo-mock.mjs) → ?sandbox=1&itwo=1
 // real = นอกโหมดทดสอบ ให้ผู้ใช้จำลองเป็นพนักงานจริงของแผนก/ตำแหน่งเดียวกับบัญชีทดสอบชื่อนั้น (?real=rb · pp rbh gr st sr wh whh qa pk pt bg) เพื่อลองเส้นทางใช้งานจริงของ BOM / RubberFlow
 import { createItwoMock } from "./pilot-harness-itwo-mock.mjs";
+import { addFlowDemo } from "./pilot-harness-flow-demo.mjs";
 
-export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, ncrLab = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, bomDemo = false, ganttDemo = false, srScale = 0, mdrTrendDemo = false, mdrCureDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
+export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, ncrLab = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, bomDemo = false, ganttDemo = false, srScale = 0, flowScale = 0, mdrTrendDemo = false, mdrCureDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
   const YEAR = "2569";
   const DAY = 86400000;
   const startedAt = now();
@@ -545,7 +546,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   // ?ganttdemo=1 (แผนผลิต · modules/gantt-pages.js) ใช้ชุดสาธิตเดียวกับ ?bomdemo=1 บวกใบสาธิตแผนผลิต (buildSeed { gantt: true }) และวันหยุดบริษัทข้างหน้า 3 วัน · ?bomdemo=1 อย่างเดียวได้ชุดเดิมทุกประการ
   //   เฟส 4 M1: บวกใบสาธิตของฝ่ายขาย (buildSeed { sales: true }) โดย DEMO-SA-03 กำหนดส่งคลังอีก 3 วัน (ใบที่เริ่มแล้ว จึงคาดว่าเสร็จหลังกำหนด = เห็นเครื่องหมายช้าที่วันเสร็จคาดการณ์ในหน้าฝ่ายขาย)
   //   และของซื้อ P-BOX-01 ในมือ 5 กล่องที่หลายใบต้องใช้ (งานของซื้อที่วัตถุดิบไม่พอบนแผนผัง) · สารเคมีที่ไม่พอ ดู rfGanttShortage
-  const bomSeeded = bomDemo || ganttDemo;
+  const bomSeeded = bomDemo || ganttDemo || flowScale > 0; // ?flowscale=N (กระดานสถานะ / ผังสายการผลิต) ใช้ชุดสาธิตเดียวกัน + ใบสมมติ N ใบ (scripts/pilot-harness-flow-demo.mjs)
   let bomDemoDone = !bomSeeded; // ?bomdemo=1 / ?ganttdemo=1 ดู bomDemoSeed
   // รหัสรอบข้อมูล (bom_master_state.epoch): เปลี่ยนเฉพาะตอนล้างข้อมูลทดสอบ · ตัวนับ version ไม่ถูกตั้งกลับ
   const newEpoch = () => globalThis.crypto?.randomUUID?.() ?? `e-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -570,7 +571,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     // ?ganttdemo=1 บนเบราว์เซอร์ที่เคยเปิดชุดสาธิตอื่นไว้ (ยังไม่มีใบสาธิตแผนผลิต): เริ่มชุดสาธิตใหม่ให้ครบ (ฐานข้อมูลจำลองของ harness เท่านั้น)
     const reseed = (ganttDemo && bomMaster.items.length > 0 && !["DEMO-G01", "DEMO-SA-03"].every((id) => bomMaster.orders.some((order) => order.id === id)))
       // ?srscale=N (คลังยางเส้นยาว SR): ชุดสาธิตเพิ่มราว N ล็อตแยกหลายช่อง ดูหน้าการ์ดช่องเทียบปริมาณจริง · เริ่มใหม่ถ้าชุดเดิมมีล็อตน้อยกว่า
-      || (srScale > 0 && bomMaster.items.length > 0 && (bomMaster.rodLots?.length ?? 0) < srScale);
+      || (srScale > 0 && bomMaster.items.length > 0 && (bomMaster.rodLots?.length ?? 0) < srScale)
+      || (flowScale > 0 && bomMaster.items.length > 0 && bomMaster.orders.filter((order) => String(order.id).startsWith("FLOW-")).length < flowScale);
     if (bomMaster.items.length && !reseed) { bomDemoDone = true; return; }
     const seedApi = globalThis.MNP_BOM_SEED;
     if (!seedApi?.buildSeed || !globalThis.MNP_BOM_RULES || !globalThis.MNP_BOM_ACTIONS) return;
@@ -578,6 +580,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     let demo = null;
     try { demo = seedApi.buildSeed(startedAt, { costTargets: true, ...(srScale > 0 ? { srScale } : {}), ...(ganttDemo ? { gantt: true, sales: true } : {}) }); } catch { demo = null; }
     if (!demo) return;
+    if (flowScale > 0) addFlowDemo(demo, startedAt, flowScale);
     if (ganttDemo) for (const order of demo.orders ?? []) if (order.id === "DEMO-SA-03") order.whDue = startedAt + 3 * DAY;
     if (reseed) bomMaster = freshBom();
     // มอบหมายงาน GR สาธิต: พนักงานสาธิตของชุดสาธิต (B05 / GR-DEMO-2) ไม่ใช่บัญชีทดสอบ จึงโยงมอบหมายและผลรายวันของสองคนนี้ไปที่ persona-gr (พนักงาน) และ persona-grh (หัวหน้า) ให้เห็นงานของฉันทั้งสองบัญชี
@@ -5695,6 +5698,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     if (!bomCanRead(actor) && !bomCanSell(actor)) fail("BOM_FORBIDDEN");
     return actor;
   };
+  // ผังสายการผลิต: แจ้งผู้รับผิดชอบ (app_factory_notify) ใบ × แผนกเดียวกันแจ้งซ้ำในวันเดียว = duplicate: true (ฐานข้อมูลจริงกันแจ้งซ้ำเอง · ที่นี่จำในหน่วยความจำ)
+  const factoryNotified = new Set();
   const ganttPlanOut = (actor) => {
     const store = ganttLoad();
     const master = bomLoad();
@@ -6696,6 +6701,16 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       return ganttRates();
     },
     app_gantt_save: (args) => ganttSave(args ?? {}),
+    app_factory_notify(args) {
+      ganttReadActor();
+      const order = String(args?.p_order ?? "");
+      const dept = String(args?.p_dept ?? "");
+      if (!["ST", "RB", "SR", "QA", "GR", "PT", "BG", "PK", "WH"].includes(dept) || !order || !bomLoad().orders.some((row) => row.id === order)) fail("FACTORY_NOTIFY_INVALID");
+      const key = `${order}|${dept}|${costBangkokDay(now())}`;
+      const duplicate = factoryNotified.has(key);
+      factoryNotified.add(key);
+      return { ok: true, duplicate };
+    },
     // แผนผลิต เฟส 4 M2 (ดู ganttBaselineSave)
     app_gantt_baseline_save: (args) => ganttBaselineSave(args ?? {}),
     // แผนผลิต เฟส 3 (ดู ganttCapacitySave)
@@ -7339,6 +7354,8 @@ export function installMockSupabase(win, create, options = {}) {
     ganttDemo: params.has("ganttdemo"),
     // ?srscale=300 = ชุดสาธิตของ BOM + ล็อตยางเส้นยาวเพิ่มราว 300 ล็อตในหลายช่อง (ดู #/sr?tab=stock ที่ปริมาณจริง) · ใช้คู่กับ ?bomdemo=1 หรือ ?ganttdemo=1
     srScale: Math.max(0, Math.min(2000, Number(params.get("srscale")) || 0)),
+    // ?flowscale=300 = ชุดสาธิตของ BOM + ใบสั่งผลิตสมมติ 300 ใบทุกแผนก (กระดานสถานะ / ผังสายการผลิต ที่ปริมาณจริง: #/pp?p=gantt&gv=board) · ใช้ได้โดยไม่ต้องมี ?bomdemo=1
+    flowScale: Math.max(0, Math.min(2000, Number(params.get("flowscale")) || 0)),
     // ?mdrtrend=1 = ชุดสาธิตของสัญญาณแนวโน้มใน MNP LAB · MDR (สูตร DEMO-SHIFT / TREND / EDGE / OK / FEW และกราฟช่วงอ้างอิง DEMO-DROP / OUTLIER / 1DAY / SET ของ F1) · เปิดที่ #/lab?module=mdr&part=F1
     mdrTrendDemo: params.has("mdrtrend"),
     // ?mdrcure=1 = ชุดสาธิตของคอลัมน์ เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง · เวลาทดสอบแนะนำ ของรายการสูตร (สูตร CURE-* ของ F1 และ F2) · เปิดที่ #/lab?module=mdr&part=F1
@@ -7355,5 +7372,5 @@ export function installMockSupabase(win, create, options = {}) {
 
 export function mockSupabaseScript({ sandbox = false, itwo = false } = {}) {
   // createItwoMock ฉีดเป็นซอร์สก่อน createMockSupabase (ในเบราว์เซอร์ไม่มี import) · Node ใช้ตัวที่ import ไว้ด้านบน
-  return `(() => {\n${createItwoMock.toString()}\n${createMockSupabase.toString()}\n(${installMockSupabase.toString()})(window, createMockSupabase, ${JSON.stringify({ sandbox, itwo })});\n})();\n`;
+  return `(() => {\n${createItwoMock.toString()}\n${addFlowDemo.toString()}\n${createMockSupabase.toString()}\n(${installMockSupabase.toString()})(window, createMockSupabase, ${JSON.stringify({ sandbox, itwo })});\n})();\n`;
 }
