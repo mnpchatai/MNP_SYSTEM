@@ -252,7 +252,8 @@
   // หัวหน้า: ก้อนสีโมดูล + ไอคอน + ชื่อหน้า + ลิงก์ไปที่ทำงานจริง (actionsHtml)
   const pageHead = (ctx, title, actionsHtml = "") => `<header class="rf-pagehead"><div class="rf-pagehead-main">${factoryOf(ctx).icon ? `<span class="rf-mod-ico" aria-hidden="true"><span class="rf-ico" aria-hidden="true">${iconHtml(factoryOf(ctx).icon)}</span></span>` : ""}<div><h1>${esc(title)}</h1></div></div>${actionsHtml ? `<div class="rf-row">${actionsHtml}</div>` : ""}</header>`;
   // ช่องค้นหา: ฟอร์ม data-rf-search ผูกโดย bindRoot ส่งไป ctx.pageUrl({ q }) ของหน้านั้น
-  const searchForm = (ctx, placeholder) => `<form novalidate class="rf-search" data-rf-search role="search"><label class="sr-only" for="factory-q">ค้นหา</label>${ctx.ui.input("q", { id: "factory-q", type: "search", value: ctx.q, placeholder })}<button class="btn rf-btn secondary" type="submit">ค้นหา</button></form>`;
+  // hint = คำอธิบายยาวของช่องค้นหา (ไว้ใน title ไม่ใช่ placeholder ที่ถูกตัดบนจอแคบ)
+  const searchForm = (ctx, placeholder, hint = "") => `<form novalidate class="rf-search" data-rf-search role="search"><label class="sr-only" for="factory-q">ค้นหา</label>${ctx.ui.input("q", { id: "factory-q", type: "search", value: ctx.q, placeholder, extra: hint ? `title="${attr(hint)}"` : "" })}<button class="btn rf-btn secondary" type="submit">ค้นหา</button></form>`;
   const includesText = (haystack, q) => !q || String(haystack).toLowerCase().includes(String(q).toLowerCase());
   // ตารางที่ยาวแสดงทีละ 100 แถว: คืน { shown, more } (more = ลิงก์แสดงเพิ่ม หรือ "")
   const PAGE_ROWS = 100;

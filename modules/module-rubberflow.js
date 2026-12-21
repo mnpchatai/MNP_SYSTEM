@@ -628,7 +628,9 @@
           if (!found) return null;
           const factory = window.MNP_FACTORY;
           const open = typeof factory?.canOpenDeptModule === "function" && factory.canOpenDeptModule(state.employee, "SR", "FACTORY_SR");
-          return { status: found.status, location: found.location ?? "", href: open ? factory.routeUrl("sr", { lot: found.id }) : null };
+          // ล็อตที่อยู่ในคลังอาจแยกเก็บหลายช่อง: ข้อความตำแหน่งแสดงทุกช่อง (A-01, A-02) · ล็อตที่ยังไม่เข้าคลัง / กักรอ QA ใช้ตำแหน่งของล็อต
+          const slots = found.status === "stored" ? (window.MNP_BOM_RULES?.rodLotSlots?.(bom.data(), found.id) ?? []).map((place) => place.slot) : [];
+          return { status: found.status, location: slots.length ? slots.join(", ") : found.location ?? "", href: open ? factory.routeUrl("sr", { lot: found.id }) : null };
         } catch { return null; }
       },
       roleLabel: (role) => storeApi.ROLES[role]?.label ?? role,

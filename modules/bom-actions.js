@@ -126,6 +126,9 @@
         else if (rubber[key] !== undefined) rubber[key] = num(rubber[key], key, { allowZero: true });
       }
       for (const key of ["compound", "type", "color", "product"]) if (rubber[key] !== undefined) rubber[key] = String(rubber[key]).trim().toUpperCase().slice(0, 20);
+      // หน่วยของความยาว (lengthMm เก็บตัวเลขตามหน่วยนี้): มม. / ซม. / ม. · ไม่ส่ง = ใช้หน่วยเดิมของชิ้น (ไม่มี = ตามชนิด RB ซม. SE มม.)
+      if (rubber.lengthUnit === "") delete rubber.lengthUnit;
+      else if (rubber.lengthUnit !== undefined && !Object.hasOwn(R.LENGTH_UNITS, String(rubber.lengthUnit))) fail("หน่วยความยาวต้องเป็น มม. ซม. หรือ ม.");
     }
     // เลิกใช้ (active:false) ทำได้แม้ข้อมูลเส้นยางยังไม่ครบ ชิ้นที่ข้อมูลผิดจึงเก็บออกจากตัวเลือกได้
     if (kind === "RB" && p.active !== false && p.active !== "false") {
@@ -699,8 +702,8 @@
     const returned = returnFgStock(d, ctx, order); // สินค้าที่ใบนี้ได้จากสต็อกคืนกลับให้ใบต้นทาง (ยอดที่ตั้งใช้จากสต็อกในใบคงไว้)
     // แท่งที่ใบนี้หยิบจากคลัง SR ตอนปล่อยผลิตกลับเข้าสต็อกกลาง (ไม่เกินที่ใบยังถืออยู่) · ยอดที่ตั้งใช้ในใบคงไว้ หักใหม่ตอนปล่อยผลิตครั้งหน้า
     for (const take of rules().rodTaken(d, order.id)) {
-      pushRodMove(d, ctx, { lotId: take.lotId, itemCode: take.itemCode, kind: "transfer", qty: -take.qty, ownerOrderId: order.id, forOrderId: order.id });
-      pushRodMove(d, ctx, { lotId: take.lotId, itemCode: take.itemCode, kind: "transfer", qty: take.qty, ownerOrderId: null, forOrderId: order.id });
+      pushRodMove(d, ctx, { lotId: take.lotId, itemCode: take.itemCode, kind: "transfer", qty: -take.qty, ownerOrderId: order.id, forOrderId: order.id, slot: take.slot });
+      pushRodMove(d, ctx, { lotId: take.lotId, itemCode: take.itemCode, kind: "transfer", qty: take.qty, ownerOrderId: null, forOrderId: order.id, slot: take.slot });
     }
     const removed = d.jobs.filter((job) => job.orderId === order.id).length;
     d.jobs = d.jobs.filter((job) => job.orderId !== order.id);
@@ -1146,8 +1149,8 @@
     }
     for (const take of rods) {
       for (const row of take.rows) {
-        pushRodMove(d, ctx, { lotId: row.lotId, itemCode: take.itemCode, kind: "transfer", qty: -row.qty, ownerOrderId: row.owner, forOrderId: order.id });
-        pushRodMove(d, ctx, { lotId: row.lotId, itemCode: take.itemCode, kind: "transfer", qty: row.qty, ownerOrderId: order.id, forOrderId: order.id });
+        pushRodMove(d, ctx, { lotId: row.lotId, itemCode: take.itemCode, kind: "transfer", qty: -row.qty, ownerOrderId: row.owner, forOrderId: order.id, slot: row.slot });
+        pushRodMove(d, ctx, { lotId: row.lotId, itemCode: take.itemCode, kind: "transfer", qty: row.qty, ownerOrderId: order.id, forOrderId: order.id, slot: row.slot });
       }
     }
     const stockText = taking.length ? ` · ใช้สต็อกสินค้าสำเร็จรูป ${taking.length} รายการ${fromStock ? " ได้ครบทุกสินค้า ไม่มีงานผลิต" : ""}` : "";
@@ -1393,8 +1396,8 @@
     if (rows.length && !ctx.remote) pushFgMoves(d, ctx, order, "transfer", rows, "");
     for (const take of rodTake) {
       for (const row of take.rows) {
-        pushRodMove(d, ctx, { lotId: row.lotId, itemCode: take.itemCode, kind: "transfer", qty: -row.qty, ownerOrderId: row.owner, forOrderId: order.id });
-        pushRodMove(d, ctx, { lotId: row.lotId, itemCode: take.itemCode, kind: "transfer", qty: row.qty, ownerOrderId: order.id, forOrderId: order.id });
+        pushRodMove(d, ctx, { lotId: row.lotId, itemCode: take.itemCode, kind: "transfer", qty: -row.qty, ownerOrderId: row.owner, forOrderId: order.id, slot: row.slot });
+        pushRodMove(d, ctx, { lotId: row.lotId, itemCode: take.itemCode, kind: "transfer", qty: row.qty, ownerOrderId: order.id, forOrderId: order.id, slot: row.slot });
       }
     }
     const stockText = fgTake.length || rodTake.length ? ` · ใช้สต็อก ${[...fgTake.map((take) => `${take.fgCode} × ${R.fmtQty(take.n)}`), ...rodTake.map((take) => `${take.itemCode} × ${R.fmtQty(take.n)}`)].join(", ")}` : "";
@@ -2037,32 +2040,65 @@
     return note;
   };
   const lotText = (lot) => `ล็อต ${lot.lotNo}`;
-  // ตำแหน่งจัดเก็บ (จำเป็น) ที่ SR พิมพ์เอง เช่น A-01: ข้อความ 1-40 ตัวอักษรหลังตัดช่องว่าง (ตรงกับ bom_text ของ 20261204010000)
+  // ตำแหน่งจัดเก็บ / ช่อง (จำเป็น) ที่ SR พิมพ์เอง เช่น A-01: ข้อความ 1-40 ตัวอักษรหลังตัดช่องว่างหัวท้ายและทำเป็นตัวพิมพ์ใหญ่ (ตรงกับ upper(btrim(x)) ของ 20270301010000)
   const rodLocation = (value) => {
-    const location = value === undefined || value === null ? "" : typeof value === "string" ? value.trim() : fail("ตำแหน่งจัดเก็บต้องเป็นข้อความ");
+    const location = value === undefined || value === null ? "" : typeof value === "string" ? rules().slotNorm(value) : fail("ตำแหน่งจัดเก็บต้องเป็นข้อความ");
     if (!location) fail("กรุณาระบุตำแหน่งจัดเก็บ (เช่น A-01)");
     if (location.length > rules().ROD_LOCATION_MAX) fail(`ตำแหน่งจัดเก็บยาวเกิน ${rules().ROD_LOCATION_MAX} ตัวอักษร`);
     return location;
   };
+  // ล็อตเดียวแยกเก็บได้หลายช่อง (ช่องละจำนวน): slots = [{ slot, qty }] 1-20 แถว ช่องไม่ซ้ำ จำนวนมากกว่า 0 และรวมกันต้องเท่ากับ total · ไม่ส่ง slots = ช่องเดียว (location) ทั้งจำนวน
+  const ROD_SLOT_ROWS_MAX = 20;
+  function rodSlotRows(raw, location, total) {
+    if (raw === undefined || raw === null) return [{ slot: rodLocation(location), qty: total }];
+    if (!Array.isArray(raw) || !raw.length) fail("กรุณาระบุช่องจัดเก็บอย่างน้อย 1 ช่อง");
+    if (raw.length > ROD_SLOT_ROWS_MAX) fail(`แบ่งเก็บได้ไม่เกิน ${ROD_SLOT_ROWS_MAX} ช่องต่อครั้ง`);
+    const seen = new Set();
+    const rows = raw.map((row) => {
+      const slot = rodLocation(row?.slot);
+      if (seen.has(slot)) fail(`ช่อง ${slot} ซ้ำกัน รวมเป็นแถวเดียว`);
+      seen.add(slot);
+      const qty = qtyRound(num(row?.qty, `จำนวนในช่อง ${slot}`));
+      if (qty <= 0) fail(`จำนวนในช่อง ${slot} ต้องมากกว่า 0`);
+      return { slot, qty };
+    });
+    const sum = qtyRound(rows.reduce((acc, row) => acc + row.qty, 0));
+    if (Math.abs(sum - total) > 1e-9) fail(`จำนวนรวมของทุกช่อง ${rules().fmtQty(sum)} ต้องเท่ากับจำนวนที่รับ ${rules().fmtQty(total)}`);
+    return rows;
+  }
+  const slotListText = (rows) => rows.map((row) => `${row.slot} × ${rules().fmtQty(row.qty)}`).join(", ");
   // โหมดในเครื่อง: เขียนแถวประวัติแท่ง (โหมดฐานข้อมูลเซิร์ฟเวอร์เขียน มากับคำตอบของการบันทึก)
   function pushRodMove(d, ctx, row) {
     d.rodMoves ??= [];
     if (ctx.remote) return;
-    d.rodMoves.push({ id: row.id ?? newUuid(), lotId: row.lotId, itemCode: row.itemCode, kind: row.kind, qty: qtyRound(row.qty), ownerOrderId: row.ownerOrderId ?? null, forOrderId: row.forOrderId ?? null, reversesId: row.reversesId ?? null, note: row.note ?? "", at: ctx.now, by: ctx.user?.name ?? "" });
+    d.rodMoves.push({ id: row.id ?? newUuid(), lotId: row.lotId, itemCode: row.itemCode, kind: row.kind, qty: qtyRound(row.qty), ownerOrderId: row.ownerOrderId ?? null, forOrderId: row.forOrderId ?? null, reversesId: row.reversesId ?? null, note: row.note ?? "", slot: rules().slotNorm(row.slot), at: ctx.now, by: ctx.user?.name ?? "" });
   }
   // รับแท่งเข้าคลังที่ผ่าน (รับผ่าน หรือ QA ให้ใช้): ถ้าใบยังผลิตอยู่และงาน RB ยังไม่เสร็จ แท่งเท่าที่งานยังขาด (แผน − ทำแล้ว) เป็นของใบ ส่วนเกินเป็นสต็อกกลาง
   // งาน RB นับยอดทั้งหมดที่รับ (รายงานยอดดีแบบเดียวกับ rf_apply_feedback) · ใบปิด / ยกเลิก / ร่าง หรืองานเสร็จแล้ว = เข้าสต็อกกลางทั้งหมด งานไม่เปลี่ยน
   // โหมดฐานข้อมูลเซิร์ฟเวอร์ทำเองในธุรกรรมเดียวกัน ฝั่งนี้ปรับงานและใบล่วงหน้าให้หน้าแสดงทันที (ประวัติแท่งมากับคำตอบ)
-  function creditRods(d, lot, qty, ctx) {
+  // slots = [{ slot, qty }] ที่แท่งที่รับวางอยู่ (หลายช่องได้): ส่วนของใบหยิบจากช่องตามลำดับที่ให้มาก่อน ส่วนเกินเป็นสต็อกกลางในช่องที่เหลือ · ไม่ส่ง = ช่องของล็อตทั้งจำนวน
+  function creditRods(d, lot, qty, ctx, slots = [{ slot: lot.location, qty }]) {
     const order = d.orders.find((entry) => entry.id === lot.orderId) ?? null;
+    const room = slots.map((row) => ({ slot: row.slot, left: qtyRound(row.qty) }));
+    const credit = (amount, ownerOrderId) => {
+      let left = qtyRound(amount);
+      for (const place of room) {
+        if (left <= 1e-9) break;
+        const part = qtyRound(Math.min(place.left, left));
+        if (part <= 1e-9) continue;
+        place.left = qtyRound(place.left - part);
+        left = qtyRound(left - part);
+        pushRodMove(d, ctx, { lotId: lot.id, itemCode: lot.itemCode, kind: "receive", qty: part, ownerOrderId, slot: place.slot });
+      }
+    };
     const job = d.jobs.find((entry) => entry.id === lot.jobNo && entry.orderId === lot.orderId) ?? null;
     const q = qtyRound(qty);
     if (order && ["released", "in_progress"].includes(order.status) && job && job.status !== "done") {
       const need = Math.max(0, qtyRound(Number(job.qtyPlanned) - Number(job.qtyDone || 0)));
       const owned = qtyRound(Math.min(q, need));
       const extra = qtyRound(q - owned);
-      if (owned > 0) pushRodMove(d, ctx, { lotId: lot.id, itemCode: lot.itemCode, kind: "receive", qty: owned, ownerOrderId: order.id });
-      if (extra > 0) pushRodMove(d, ctx, { lotId: lot.id, itemCode: lot.itemCode, kind: "receive", qty: extra, ownerOrderId: null });
+      if (owned > 0) credit(owned, order.id);
+      if (extra > 0) credit(extra, null);
       job.reports = [...(job.reports ?? []), { at: ctx.now, by: ctx.user?.name ?? "", good: q, reject: 0, note: `รับเข้าคลัง SR ผ่านตรวจ ${lotText(lot)}${extra > 0 ? ` · เกิน ${rules().fmtQty(extra)} เข้าสต็อกกลาง` : ""}` }];
       job.qtyDone = qtyRound(Number(job.qtyDone || 0) + q);
       job.status = job.qtyDone + 1e-9 >= Number(job.qtyPlanned) ? "done" : "in_progress";
@@ -2070,7 +2106,7 @@
       if (order.status === "released") order.status = "in_progress";
       return { owned, extra, job };
     }
-    pushRodMove(d, ctx, { lotId: lot.id, itemCode: lot.itemCode, kind: "receive", qty: q, ownerOrderId: null });
+    credit(q, null);
     return { owned: 0, extra: q, job: null };
   }
   // ค่าที่วัดตอนรับเข้า: ตัวเลข > 0 เฉพาะคีย์ ความหนา / ความกว้าง / น้ำหนักต่อเมตร (ช่องว่าง = ไม่ได้วัด)
@@ -2112,12 +2148,14 @@
       if (!["pass", "fail"].includes(result)) fail("เลือกผลตรวจ ผ่าน หรือ ไม่ผ่าน (ล็อตนี้ไม่มีสเปกขนาด)");
     }
     const note = rodNote(p?.note, result === "fail" ? "หมายเหตุว่าไม่ผ่านเพราะอะไร" : "หมายเหตุ", { required: result === "fail" });
-    const location = rodLocation(p?.location);
+    const slots = rodSlotRows(p?.slots, p?.location, qty);
+    if (result === "fail" && slots.length > 1) fail("ล็อตที่ไม่ผ่านตรวจเก็บได้ช่องเดียว (กักรอ QA) แบ่งเก็บหลายช่องหลัง QA ให้ใช้");
+    const location = slots[0].slot;
     const qc = { values, result, note };
     Object.assign(lot, { qtyReceived: qty, qc, receivedBy: user.name, receivedAt: ctx.now, location, status: result === "pass" ? "stored" : "held" });
-    const credit = result === "pass" ? creditRods(d, lot, qty, ctx) : null;
-    audit(d, ctx, result === "pass" ? "รับยางเส้นยาวเข้าคลัง SR" : "รับยางเส้นยาวเข้าคลัง SR (ไม่ผ่าน กักรอ QA)", `${lotText(lot)} ${lot.itemCode} × ${R.fmtQty(qty)} · ใบ ${lot.orderId}${credit?.extra > 0 && credit.job ? ` · เกิน ${R.fmtQty(credit.extra)} เข้าสต็อกกลาง` : ""}${note ? ` — ${note}` : ""}`);
-    return { status: lot.status, summary: `${lotText(lot)} × ${R.fmtQty(qty)}`, section: "rodLots", request: [{ id: lot.id, qtyReceived: qty, location, qc: { values, result, note } }] };
+    const credit = result === "pass" ? creditRods(d, lot, qty, ctx, slots) : null;
+    audit(d, ctx, result === "pass" ? "รับยางเส้นยาวเข้าคลัง SR" : "รับยางเส้นยาวเข้าคลัง SR (ไม่ผ่าน กักรอ QA)", `${lotText(lot)} ${lot.itemCode} × ${R.fmtQty(qty)}${slots.length > 1 ? ` ที่ ${slotListText(slots)}` : ""} · ใบ ${lot.orderId}${credit?.extra > 0 && credit.job ? ` · เกิน ${R.fmtQty(credit.extra)} เข้าสต็อกกลาง` : ""}${note ? ` — ${note}` : ""}`);
+    return { status: lot.status, summary: `${lotText(lot)} × ${R.fmtQty(qty)}`, section: "rodLots", request: [{ id: lot.id, qtyReceived: qty, location, qc: { values, result, note }, ...(p?.slots !== undefined ? { slots } : {}) }] };
   }
   // SR (หรือฝ่ายวางแผน) รับยางเส้นยาวที่ไม่ได้มาจากใบสั่งผลิตเข้าเป็นสต็อกกลาง: { lotNo, itemCode, qty, location, note }
   // เลขล็อต 1-40 ตัวพิมพ์ใหญ่ ไม่ซ้ำ ห้ามขึ้นต้น FN- · รหัสต้องเป็นเส้นยาง (RB) ในทะเบียน · ที่มา / เหตุผล 3-300 จำเป็น · ล็อตอยู่ในคลังทันที (ไม่มีผลตรวจขนาด) พร้อมแถวรับเข้าสต็อกกลาง
@@ -2135,29 +2173,72 @@
     const qty = qtyRound(num(p?.qty, "จำนวนที่รับ"));
     if (qty <= 0) fail("จำนวนที่รับต้องมากกว่า 0");
     if (qty > 1e9) fail("ตัวเลขใหญ่เกินไป");
-    const location = rodLocation(p?.location);
+    const slots = rodSlotRows(p?.slots, p?.location, qty);
+    const location = slots[0].slot;
     const note = rodNote(p?.note, "ที่มาหรือเหตุผลที่รับเข้า", { required: true });
     const id = newUuid();
     d.rodLots ??= [];
     const lot = { id, lotNo, itemCode: item.code, orderId: null, jobNo: null, woNo: null, recipeCode: null, uom: item.uom, qtySent: qty, spec: null, status: "stored", qtyReceived: qty, qc: null,
       receivedBy: user.name, receivedAt: ctx.now, decision: null, decisionNote: null, decidedBy: null, decidedAt: null, createdAt: ctx.now, location, source: "opening", sourceNote: note };
     d.rodLots.push(lot);
-    pushRodMove(d, ctx, { lotId: id, itemCode: item.code, kind: "receive", qty, ownerOrderId: null, note });
-    audit(d, ctx, "รับยางเส้นยาวนอกใบสั่ง", `${lotText(lot)} ${item.code} × ${R.fmtQty(qty)} ที่ ${location} — ${note}`);
-    return { id, summary: `${lotText(lot)} × ${R.fmtQty(qty)}`, section: "rodLots", request: [{ id, lotNo, itemCode: item.code, qty, location, note }] };
+    for (const row of slots) pushRodMove(d, ctx, { lotId: id, itemCode: item.code, kind: "receive", qty: row.qty, ownerOrderId: null, note, slot: row.slot });
+    audit(d, ctx, "รับยางเส้นยาวนอกใบสั่ง", `${lotText(lot)} ${item.code} × ${R.fmtQty(qty)} ที่ ${slots.length > 1 ? slotListText(slots) : location} — ${note}`);
+    return { id, summary: `${lotText(lot)} × ${R.fmtQty(qty)}`, section: "rodLots", request: [{ id, lotNo, itemCode: item.code, qty, location, note, ...(p?.slots !== undefined ? { slots } : {}) }] };
   }
-  // ย้ายตำแหน่งจัดเก็บของล็อต: { lotId, location } · ล็อตที่อยู่ในคลัง (stored) หรือกักรอ QA (held) เท่านั้น · แก้เฉพาะตำแหน่ง ไม่มีแถวประวัติสต็อก
+  // ย้ายแท่งในคลังระหว่างช่อง: ถังของช่อง from หยิบตามลำดับ สต็อกกลางก่อน แล้วใบเจ้าของตามลำดับถังเดิม · หนึ่งคู่แถว relocate (−ที่ from · +ที่ to) ต่อถังที่หยิบ · ล็อตเดียวกัน ใบเจ้าของเดิม
+  function relocateRods(d, ctx, lot, from, to, qty, note, firstId) {
+    const R = rules();
+    const buckets = R.rodBuckets(d).filter((bucket) => bucket.lotId === lot.id && bucket.slot === from).sort(R.rodBucketOrder(d.orders));
+    let left = qtyRound(qty);
+    for (const bucket of buckets) {
+      if (left <= 1e-9) break;
+      const part = qtyRound(Math.min(bucket.qty, left));
+      left = qtyRound(left - part);
+      pushRodMove(d, ctx, { id: firstId, lotId: lot.id, itemCode: lot.itemCode, kind: "relocate", qty: -part, ownerOrderId: bucket.owner, note, slot: from });
+      firstId = undefined;
+      pushRodMove(d, ctx, { lotId: lot.id, itemCode: lot.itemCode, kind: "relocate", qty: part, ownerOrderId: bucket.owner, note, slot: to });
+    }
+  }
+  // ย้ายตำแหน่ง / ย้ายช่องของล็อต · ล็อตที่อยู่ในคลัง (stored) หรือกักรอ QA (held) เท่านั้น
+  // ล็อตที่กัก = แก้เฉพาะตำแหน่งของล็อต { lotId, location } · ล็อตในคลังรูปแบบใหม่ { lotId, from, to, qty?, note? } = ย้าย qty (ไม่ส่ง = ทั้งหมดในช่อง from) จากช่อง from ไปช่อง to (from ต่างจาก to · ไม่เกินยอดของช่อง from)
+  // รูปแบบเดิม { lotId, location } ของล็อตในคลัง = ย้ายทุกช่องของล็อตไปช่องนั้นช่องเดียว
   function setRodLocation(d, p, ctx) {
     const user = requireUser(ctx);
     const R = rules();
     if (!canStoreRods(user)) fail("ย้ายตำแหน่งยางเส้นยาวได้โดยคลังยางเส้นยาว (SR) หรือฝ่ายวางแผนเท่านั้น");
     const lot = rodLotOf(d, p?.lotId);
     if (!["held", "stored"].includes(lot.status)) fail(`${lotText(lot)} ไม่ได้อยู่ในคลัง (${R.ROD_STATUS_LABEL[lot.status] ?? lot.status}) ย้ายตำแหน่งไม่ได้`);
-    const location = rodLocation(p?.location);
     const before = String(lot.location ?? "");
-    lot.location = location;
-    audit(d, ctx, "ย้ายตำแหน่งยางเส้นยาว", `${lotText(lot)} ${lot.itemCode} ${before || "-"} → ${location}`);
-    return { summary: `${lotText(lot)} → ${location}`, section: "rodLots", request: [{ id: lot.id, location }] };
+    const moving = p?.from !== undefined || p?.to !== undefined;
+    if (lot.status === "held" || !moving) {
+      const location = rodLocation(lot.status === "held" ? p?.to ?? p?.location : p?.location);
+      if (lot.status === "stored") {
+        const slots = R.rodLotSlots(d, lot.id);
+        for (const place of slots) if (place.slot !== location) relocateRods(d, ctx, lot, place.slot, location, place.qty, "");
+      }
+      lot.location = location;
+      audit(d, ctx, "ย้ายตำแหน่งยางเส้นยาว", `${lotText(lot)} ${lot.itemCode} ${before || "-"} → ${location}`);
+      return { summary: `${lotText(lot)} → ${location}`, section: "rodLots", request: [{ id: lot.id, location }] };
+    }
+    // ช่องต้นทางเป็น "" ได้ (ล็อตเดิมที่ไม่เคยระบุช่อง ย้ายเข้าช่องจริงได้) · ช่องปลายทางต้องมีข้อความ 1-40
+    const from = typeof p?.from === "string" ? R.slotNorm(p.from) : fail("กรุณาระบุช่องต้นทาง");
+    if (from.length > R.ROD_LOCATION_MAX) fail(`ตำแหน่งจัดเก็บยาวเกิน ${R.ROD_LOCATION_MAX} ตัวอักษร`);
+    const to = rodLocation(p?.to);
+    if (from === to) fail("ช่องต้นทางและปลายทางต้องต่างกัน");
+    const fromLabel = R.slotLabel ? R.slotLabel(from) : from;
+    const have = R.rodSlotBalance(d, lot.id, from);
+    if (have <= 1e-9) fail(`ช่อง ${fromLabel} ไม่มียางของ${lotText(lot)}`);
+    const qty = p?.qty === undefined || p?.qty === null || p?.qty === "" ? have : qtyRound(num(p.qty, "จำนวนที่ย้าย"));
+    if (!(qty > 0)) fail("จำนวนที่ย้ายต้องมากกว่า 0");
+    if (qty > have + 1e-9) fail(`ช่อง ${fromLabel} มี${lotText(lot)} ${R.fmtQty(have)} ย้าย ${R.fmtQty(qty)} ไม่ได้`);
+    const note = rodNote(p?.note, "หมายเหตุ");
+    // moveId = id ของแถว relocate แถวแรก (-n) ที่สร้างครั้งเดียวต่อการกดยืนยัน · ส่งซ้ำ (id นี้มีแล้ว) = ปฏิเสธเหมือนฐานข้อมูล (BOM_INVALID_ROD) ไม่ย้ายซ้ำ
+    const moveId = p?.moveId === undefined || p?.moveId === null || p?.moveId === "" ? newUuid() : String(p.moveId).trim().toLowerCase();
+    if ((d.rodMoves ?? []).some((move) => String(move.id).toLowerCase() === moveId)) fail("คำสั่งย้ายนี้ถูกบันทึกแล้ว ไม่ย้ายซ้ำ กรุณาตรวจยอดช่องก่อนย้ายอีกครั้ง");
+    relocateRods(d, ctx, lot, from, to, qty, note, moveId);
+    if (lot.location === from && R.rodSlotBalance(d, lot.id, from) <= 1e-9) lot.location = to;
+    audit(d, ctx, "ย้ายยางเส้นยาวระหว่างช่อง", `${lotText(lot)} ${lot.itemCode} ${from} → ${to} × ${R.fmtQty(qty)}${note ? ` — ${note}` : ""}`);
+    return { summary: `${lotText(lot)} ${from} → ${to} × ${R.fmtQty(qty)}`, section: "rodLots", request: [{ id: lot.id, from, to, moveId, qty, note }] };
   }
   // QA ตัดสินล็อตที่กัก: { lotId, decision: accept | return | scrap, note } เหตุผล 3-300 · ให้ใช้ = เข้าคลังและนับเข้างาน RB ด้วยยอดที่ SR รับ · คืน RB / ทิ้ง = ไม่มีแท่งเข้าคลัง
   function decideRods(d, p, ctx) {
@@ -2170,12 +2251,12 @@
     if (!Object.hasOwn(R.ROD_DECISION_LABEL, decision)) fail("เลือกผลตัดสิน: ใช้ได้ตามสภาพ คืน RB แก้ไข หรือทิ้ง");
     const note = rodNote(p?.note, "เหตุผล", { required: true });
     Object.assign(lot, { decision, decisionNote: note, decidedBy: user.name, decidedAt: ctx.now, status: decision === "accept" ? "stored" : decision === "return" ? "returned" : "scrapped" });
-    if (decision === "accept") creditRods(d, lot, lot.qtyReceived, ctx);
+    if (decision === "accept") creditRods(d, lot, lot.qtyReceived, ctx, [{ slot: lot.location, qty: lot.qtyReceived }]);
     audit(d, ctx, "ตัดสินล็อตยางเส้นยาวที่กัก", `${lotText(lot)} ${lot.itemCode} → ${R.ROD_DECISION_LABEL[decision]} — ${note}`);
     return { status: lot.status, summary: `${lotText(lot)} ${R.ROD_DECISION_LABEL[decision]}`, section: "rodLots", request: [{ id: lot.id, decision, decisionNote: note }] };
   }
   // SR จ่ายแท่งให้ GR ตามใบ: { orderId, itemCode, qty } · ระบบเลือกล็อตเก่าก่อน (FIFO) จากถังของใบนี้ก่อน แล้วสต็อกกลาง (rules.rodFifo) · ใบต้องปล่อยผลิตอยู่
-  // หนึ่งแถว issue ต่อถังที่หยิบ (qty ติดลบ) ไม่เกิน 50 แถว · ทั้งชุดผ่านหรือไม่ผ่านพร้อมกัน
+  // หนึ่งแถว issue ต่อถังที่หยิบ (ล็อต × ใบเจ้าของ × ช่อง · qty ติดลบ) ไม่เกิน 50 แถว · ทั้งชุดผ่านหรือไม่ผ่านพร้อมกัน · ในล็อตเดียวกันหยิบทีละช่องตามเลขช่อง
   function issueRods(d, p, ctx) {
     const user = requireUser(ctx);
     const R = rules();
@@ -2190,9 +2271,9 @@
     const plan = R.rodFifo(d, code, qty, { own: order.id });
     if (plan.short > 1e-9) fail(`ยางเส้นยาว ${code} ในคลังไม่พอ: ใบนี้ถือ ${R.fmtQty(R.rodOwned(d, order.id, code))} สต็อกกลาง ${R.fmtQty(R.rodFree(d, code))} จ่าย ${R.fmtQty(qty)} ไม่ได้`);
     if (plan.rows.length > ROD_MAX_ROWS) fail(`จ่ายครั้งเดียวได้ไม่เกิน ${ROD_MAX_ROWS} ล็อต แบ่งจ่ายหลายครั้ง`);
-    const rows = plan.rows.map((row) => ({ id: newUuid(), kind: "issue", lotId: row.lotId, ownerOrderId: row.owner, forOrderId: order.id, itemCode: code, qty: -row.qty }));
+    const rows = plan.rows.map((row) => ({ id: newUuid(), kind: "issue", lotId: row.lotId, ownerOrderId: row.owner, forOrderId: order.id, itemCode: code, qty: -row.qty, slot: row.slot }));
     for (const row of rows) pushRodMove(d, ctx, row);
-    audit(d, ctx, "จ่ายยางเส้นยาวให้ GR", `${order.id} ${code} × ${R.fmtQty(qty)} จาก ${plan.rows.map((row) => `ล็อต ${row.lotNo} ${R.fmtQty(row.qty)}`).join(", ")}`);
+    audit(d, ctx, "จ่ายยางเส้นยาวให้ GR", `${order.id} ${code} × ${R.fmtQty(qty)} จาก ${plan.rows.map((row) => `ล็อต ${row.lotNo}${row.slot ? ` ช่อง ${row.slot}` : ""} ${R.fmtQty(row.qty)}`).join(", ")}`);
     return { summary: `${code} × ${R.fmtQty(qty)}`, plan: plan.rows, section: "rodMoves", request: rows };
   }
   // ย้อนการจ่ายที่บันทึกผิดหนึ่งแถวทั้งแถว: { moveId, note } เหตุผล 3-300 · แถวต้องเป็นการจ่ายที่ยังไม่ถูกย้อน · แท่งกลับเข้าถังเดิม
@@ -2204,11 +2285,11 @@
     const move = (d.rodMoves ?? []).find((row) => row.id === String(p?.moveId ?? "").trim() && row.kind === "issue") ?? fail("ไม่พบรายการจ่ายที่จะย้อน");
     if (R.rodReversedIds(d.rodMoves).has(move.id)) fail("รายการนี้ถูกย้อนไปแล้ว");
     const row = { id: newUuid(), kind: "unissue", reversesId: move.id, note };
-    pushRodMove(d, ctx, { ...row, lotId: move.lotId, itemCode: move.itemCode, qty: -Number(move.qty), ownerOrderId: move.ownerOrderId, forOrderId: move.forOrderId });
+    pushRodMove(d, ctx, { ...row, lotId: move.lotId, itemCode: move.itemCode, qty: -Number(move.qty), ownerOrderId: move.ownerOrderId, forOrderId: move.forOrderId, slot: move.slot ?? (d.rodLots ?? []).find((entry) => entry.id === move.lotId)?.location });
     audit(d, ctx, "ย้อนการจ่ายยางเส้นยาว", `${move.forOrderId} ${move.itemCode} × ${R.fmtQty(-Number(move.qty))} — ${note}`);
     return { summary: `${move.itemCode} × ${R.fmtQty(-Number(move.qty))}`, section: "rodMoves", request: [row] };
   }
-  // ปรับยอดสต็อกกลางของล็อต (นับจริงไม่ตรง แท่งชำรุด): { lotId, qty (+/−, ไม่ใช่ 0), note } คลังยางเส้นยาว (SR) หรือกลุ่มวางแผน เหตุผลทุกครั้ง · ยอดสต็อกกลางของล็อตต้องไม่ติดลบ
+  // ปรับยอดสต็อกกลางของล็อตในช่องหนึ่ง (นับจริงไม่ตรง แท่งชำรุด): { lotId, slot, qty (+/−, ไม่ใช่ 0), note } คลังยางเส้นยาว (SR) หรือกลุ่มวางแผน เหตุผลทุกครั้ง · ยอดสต็อกกลางของล็อตต้องไม่ติดลบ
   function adjustRods(d, p, ctx) {
     const user = requireUser(ctx);
     const R = rules();
@@ -2219,11 +2300,14 @@
     if (!Number.isFinite(qty) || qty === 0) fail("จำนวนที่ปรับต้องเป็นตัวเลขที่ไม่ใช่ 0 (บวก = เพิ่ม ลบ = ลด)");
     if (Math.abs(qty) > 1e9) fail("ตัวเลขใหญ่เกินไป");
     const note = rodNote(p?.note, "เหตุผล", { required: true });
-    const free = R.rodBalance(d.rodMoves, lot.id, null);
-    if (free + qty < -1e-9) fail(`${lotText(lot)} มีสต็อกกลาง ${R.fmtQty(free)} ลด ${R.fmtQty(-qty)} ไม่ได้`);
-    const row = { id: newUuid(), kind: "adjust", lotId: lot.id, qty, note };
+    // ช่องที่ปรับ: ระบุช่องเสมอ · ไม่ระบุได้เมื่อสต็อกกลางของล็อตอยู่ช่องเดียว · เพิ่มยอดสร้างช่องใหม่ได้ ลดยอดต้องไม่เกินสต็อกกลางของช่องนั้น
+    const central = R.rodBuckets(d).filter((bucket) => bucket.lotId === lot.id && bucket.owner === null);
+    const slot = p?.slot !== undefined && p?.slot !== null && p?.slot !== "" ? rodLocation(p.slot) : central.length === 1 ? central[0].slot : central.length === 0 && lot.location ? rodLocation(lot.location) : fail("ล็อตนี้มีสต็อกกลางไม่ใช่ช่องเดียว กรุณาเลือกช่องที่ปรับ");
+    const free = R.rodSlotBalance(d, lot.id, slot, null);
+    if (free + qty < -1e-9) fail(`${lotText(lot)} ช่อง ${slot} มีสต็อกกลาง ${R.fmtQty(free)} ลด ${R.fmtQty(-qty)} ไม่ได้`);
+    const row = { id: newUuid(), kind: "adjust", lotId: lot.id, qty, note, slot };
     pushRodMove(d, ctx, { ...row, itemCode: lot.itemCode, ownerOrderId: null });
-    audit(d, ctx, "ปรับยอดยางเส้นยาวในคลัง", `${lotText(lot)} ${lot.itemCode} ${qty > 0 ? "+" : ""}${R.fmtQty(qty)} — ${note}`);
+    audit(d, ctx, "ปรับยอดยางเส้นยาวในคลัง", `${lotText(lot)} ${lot.itemCode} ช่อง ${slot} ${qty > 0 ? "+" : ""}${R.fmtQty(qty)} — ${note}`);
     return { summary: `${lotText(lot)} ${qty > 0 ? "+" : ""}${R.fmtQty(qty)}`, section: "rodMoves", request: [row] };
   }
   // ใช้จากคลัง SR ตอนปล่อยผลิต: ทุกรหัสเส้นยางที่ stockCounts = n > 0 หยิบ n จากสต็อกกลาง FIFO (ไม่พอ = ปล่อยไม่ได้ ตัวเลขเปลี่ยนแล้ว)

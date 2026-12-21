@@ -468,7 +468,15 @@
     return { code: item.code, kind: "RB", name: item.name, uom: item.uom, weightG: p.weightG ?? "", rubber: { compound, ...cut } };
   }
   const listOf = (p, key) => (Array.isArray(p[key]) ? p[key] : p[key] === undefined ? [] : [p[key]]);
+  // คลังยางเส้นยาว SR: แถวช่องของฟอร์มรับเข้า slot[] + slotQty[] → slots [{ slot, qty }] (แถวที่ว่างทั้งสองช่องถูกข้าม) · ไม่มีช่อง slot[] ในฟอร์ม (ฟอร์มรุ่นเดิม) ส่งต่อ location เดิม
+  const withSlotRows = (p) => {
+    if (p.slot === undefined && p.slotQty === undefined) return p;
+    const slots = listOf(p, "slot").map((slot, index) => ({ slot, qty: listOf(p, "slotQty")[index] ?? "" })).filter((row) => String(row.slot).trim() || String(row.qty).trim());
+    return { ...Object.fromEntries(Object.entries(p).filter(([key]) => key !== "slot" && key !== "slotQty")), slots };
+  };
   const TRANSFORMS = {
+    receiveRods: withSlotRows,
+    receiveRodsOpening: withSlotRows,
     // แปรรูปยาง GR (modules/gr-pages.js · 20261216010000): ขั้นตอนของงาน = ช่องติ๊ก code[] ตามลำดับขั้น + ต้องทำ qty.<รหัสขั้น>
     setGrJobSteps: (p) => ({ jobId: p.jobId, steps: listOf(p, "code").map((code) => ({ code, qtyTarget: p.qty?.[code] ?? "" })) }),
     // ตั้งค่า GR: แถวขั้นตอน step.code[] step.name[] step.kind[] step.active[] (1 / 0) ตามลำดับในฟอร์ม · เหตุผลของเสียหนึ่งบรรทัดต่อข้อ · แถวเป้า target.* (แถวว่างทั้งแถวถูกข้าม)

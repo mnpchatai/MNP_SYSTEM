@@ -1479,26 +1479,61 @@
     if (key === null) return true;
     return ROD_FREE_ORDER.includes((orders ?? []).find((order) => order.id === key)?.status);
   };
-  // ทุกถังที่มียอด > 0 ของล็อตที่อยู่ในคลัง: [{ lot, lotId, itemCode, owner, qty, free }]
+  // ช่องจัดเก็บ (20270301010000 · bom_rod_moves.slot): ข้อความที่ SR พิมพ์เอง ตัดช่องว่างหัวท้ายและเป็นตัวพิมพ์ใหญ่ (ตรงกับ upper(btrim(x)) ของฐานข้อมูล) · 1-40 ตัวอักษรเมื่อเขียนใหม่
+  // ยอดของช่อง = Σ qty ของแถวประวัติที่ถัง (ล็อต, ใบเจ้าของ) และช่องตรงกัน · แถวของฐานข้อมูลเก่าที่ยังไม่มี slot ใช้ตำแหน่งของล็อตแทน (แสดงผลเหมือนเดิมช่วงที่ยังไม่ได้ใช้ migration)
+  const SLOT_NONE_ZONE = "ไม่ระบุ";
+  const slotNorm = (value) => String(value ?? "").trim().toUpperCase();
+  // โซน = ส่วนหน้าเครื่องหมาย - ตัวแรก (A-01 → A) · ไม่มี - = ตัวอักษรนำหน้า (A12 → A) · ไม่มีทั้งสองอย่าง (เช่น "12") = โซนของตัวมันเองชื่อตามข้อความช่อง · เฉพาะช่องว่าง = ไม่ระบุ
+  function slotZone(slot) {
+    const text = slotNorm(slot);
+    if (!text) return SLOT_NONE_ZONE;
+    const dash = text.indexOf("-");
+    const head = dash > 0 ? text.slice(0, dash).trim() : text.match(/^[\p{L}\p{M}]+/u)?.[0] ?? "";
+    return head || text;
+  }
+  // ชื่อช่องที่แสดง: ช่องว่าง (ล็อตเดิมที่ไม่เคยระบุช่อง) = "ไม่ระบุช่อง"
+  const slotLabel = (slot) => slotNorm(slot) || "ไม่ระบุช่อง";
+  // เรียงเลขช่องแบบธรรมชาติ (A-2 มาก่อน A-10): ชุดตัวเลขเทียบเป็นตัวเลข (เติมศูนย์หน้าให้ครบ 10 หลัก ตรงกับ private.bom_slot_sort_key)
+  const slotSortKey = (slot) => slotNorm(slot).replace(/\d+/g, (digits) => digits.padStart(10, "0"));
+  function slotCompare(a, b) {
+    const x = slotSortKey(a);
+    const y = slotSortKey(b);
+    return x < y ? -1 : x > y ? 1 : 0;
+  }
+  const rodMoveSlot = (move, lot) => slotNorm(move.slot ?? lot?.location);
+  // ทุกถังที่มียอด > 0 ของล็อตที่อยู่ในคลัง ต่อช่อง: [{ lot, lotId, itemCode, owner, slot, qty, free }]
   function rodBuckets(data) {
     const { rodLots = [], rodMoves = [], orders = [] } = data ?? {};
     const lots = new Map(rodLots.map((lot) => [lot.id, lot]));
     const sums = new Map();
     for (const move of rodMoves) {
-      const key = `${move.lotId}\u0000${ownerKey(move.ownerOrderId) ?? ""}`;
+      const key = `${move.lotId}\u0000${ownerKey(move.ownerOrderId) ?? ""}\u0000${rodMoveSlot(move, lots.get(move.lotId))}`;
       sums.set(key, (sums.get(key) ?? 0) + (Number(move.qty) || 0));
     }
     const out = [];
     for (const [key, sum] of sums) {
       const qty = rodRound(sum);
       if (qty <= ROD_EPS) continue;
-      const [lotId, ownerText] = key.split("\u0000");
+      const [lotId, ownerText, slot] = key.split("\u0000");
       const lot = lots.get(lotId);
       if (!lot) continue;
       const owner = ownerText || null;
-      out.push({ lot, lotId, itemCode: lot.itemCode, owner, qty, free: rodOwnerFree(orders, owner) });
+      out.push({ lot, lotId, itemCode: lot.itemCode, owner, slot, qty, free: rodOwnerFree(orders, owner) });
     }
     return out;
+  }
+  // ยอดของล็อตในแต่ละช่อง (รวมทุกถัง) เรียงตามเลขช่อง: [{ slot, qty }] · ช่องที่ยอด 0 ไม่แสดง
+  function rodLotSlots(data, lotId) {
+    const slots = new Map();
+    for (const bucket of rodBuckets(data)) if (bucket.lotId === lotId) slots.set(bucket.slot, rodRound((slots.get(bucket.slot) ?? 0) + bucket.qty));
+    return [...slots].map(([slot, qty]) => ({ slot, qty })).sort((a, b) => slotCompare(a.slot, b.slot));
+  }
+  // ยอดของถัง (ล็อต, ใบเจ้าของ) ในช่องเดียว · owner undefined = ทุกถังของล็อต
+  function rodSlotBalance(data, lotId, slot, owner = undefined) {
+    const lot = (data?.rodLots ?? []).find((entry) => entry.id === lotId);
+    const want = slotNorm(slot);
+    const key = owner === undefined ? undefined : ownerKey(owner);
+    return rodRound((data?.rodMoves ?? []).reduce((sum, move) => (move.lotId === lotId && rodMoveSlot(move, lot) === want && (key === undefined || ownerKey(move.ownerOrderId) === key) ? sum + (Number(move.qty) || 0) : sum), 0));
   }
   // สต็อกกลางของรหัสเส้นยาง (ถังที่ไม่มีเจ้าของ + ถังของใบที่ปิด/ยกเลิก)
   const rodFree = (data, itemCode) => rodRound(rodBuckets(data).filter((bucket) => bucket.itemCode === itemCode && bucket.free).reduce((sum, bucket) => sum + bucket.qty, 0));
@@ -1508,10 +1543,10 @@
   function rodBucketOrder(orders) {
     const releasedAt = (owner) => Number((orders ?? []).find((order) => order.id === owner)?.releasedAt) || 0;
     return (a, b) => (Number(a.lot.receivedAt) || 0) - (Number(b.lot.receivedAt) || 0) || String(a.lot.lotNo ?? "").localeCompare(String(b.lot.lotNo ?? ""))
-      || (a.owner === null ? 0 : 1) - (b.owner === null ? 0 : 1) || releasedAt(a.owner) - releasedAt(b.owner) || String(a.owner ?? "").localeCompare(String(b.owner ?? ""));
+      || (a.owner === null ? 0 : 1) - (b.owner === null ? 0 : 1) || releasedAt(a.owner) - releasedAt(b.owner) || String(a.owner ?? "").localeCompare(String(b.owner ?? "")) || slotCompare(a.slot, b.slot);
   }
   // แผนหยิบแท่ง qty ตาม FIFO: own = ถังของใบนี้ก่อน (จ่ายให้ GR) แล้วสต็อกกลาง · own = null = สต็อกกลางอย่างเดียว (หักตอนปล่อยผลิต)
-  // คืน { rows: [{ lotId, lotNo, owner, qty }], taken, short } · short > 0 = ของไม่พอ
+  // คืน { rows: [{ lotId, lotNo, owner, slot, qty }], taken, short } · short > 0 = ของไม่พอ · ล็อตเก่าก่อนเหมือนเดิม ในล็อตเดียวกันหยิบทีละช่องตามเลขช่อง (A-2 ก่อน A-10)
   function rodFifo(data, itemCode, qty, { own = null } = {}) {
     const order = rodBucketOrder(data?.orders);
     const buckets = rodBuckets(data).filter((bucket) => bucket.itemCode === itemCode && bucket.lot.status === "stored");
@@ -1523,7 +1558,7 @@
       if (left <= ROD_EPS) break;
       const take = rodRound(Math.min(bucket.qty, left));
       if (take <= ROD_EPS) continue;
-      rows.push({ lotId: bucket.lotId, lotNo: bucket.lot.lotNo, owner: bucket.owner, qty: take });
+      rows.push({ lotId: bucket.lotId, lotNo: bucket.lot.lotNo, owner: bucket.owner, slot: bucket.slot, qty: take });
       left = rodRound(left - take);
     }
     return { rows, taken: rodRound(rows.reduce((sum, row) => sum + row.qty, 0)), short: rodRound(left) };
@@ -1559,16 +1594,38 @@
     });
   }
   // แท่งที่ใบนี้ได้จากสต็อกกลางตอนปล่อยผลิตสุทธิต่อล็อต (แถว transfer ที่เจ้าของและใบที่ใช้เป็นใบนี้ หักแถวคืนตอนเปิดใบกลับมาแก้) ไม่เกินยอดที่ใบถืออยู่
-  // ใช้ตอนเปิดใบกลับมาแก้ (คืนเข้าสต็อกกลาง) · คืน [{ lotId, itemCode, qty }]
+  // ใช้ตอนเปิดใบกลับมาแก้ (คืนเข้าสต็อกกลาง) · คืน [{ lotId, itemCode, slot, qty }] ต่อล็อตและช่อง (แท่งไม่ได้ย้ายที่ทางกายภาพ จึงคืนที่ช่องเดิม)
   function rodTaken(data, orderId) {
-    const { rodMoves = [] } = data ?? {};
+    const { rodMoves = [], rodLots = [] } = data ?? {};
+    const lots = new Map(rodLots.map((lot) => [lot.id, lot]));
     const nets = new Map();
+    const owned = new Map();
     for (const move of rodMoves) {
-      if (move.kind !== "transfer" || move.forOrderId !== orderId || ownerKey(move.ownerOrderId) !== orderId) continue;
-      nets.set(move.lotId, { itemCode: move.itemCode, qty: (nets.get(move.lotId)?.qty ?? 0) + (Number(move.qty) || 0) });
+      const qty = Number(move.qty) || 0;
+      if (ownerKey(move.ownerOrderId) === orderId) {
+        const entry = owned.get(move.lotId) ?? { total: 0, slots: new Map() };
+        entry.total += qty;
+        const slot = rodMoveSlot(move, lots.get(move.lotId));
+        entry.slots.set(slot, (entry.slots.get(slot) ?? 0) + qty);
+        owned.set(move.lotId, entry);
+      }
+      if (move.kind === "transfer" && move.forOrderId === orderId && ownerKey(move.ownerOrderId) === orderId) {
+        nets.set(move.lotId, { itemCode: move.itemCode, qty: (nets.get(move.lotId)?.qty ?? 0) + qty });
+      }
     }
-    return [...nets].map(([lotId, entry]) => ({ lotId, itemCode: entry.itemCode, qty: rodRound(Math.min(entry.qty, rodBalance(rodMoves, lotId, orderId))) })).filter((entry) => entry.qty > ROD_EPS)
-      .sort((a, b) => (a.lotId < b.lotId ? -1 : a.lotId > b.lotId ? 1 : 0));
+    // ตรงกับ private.bom_rod_return: ต่อล็อต k = min(transfer สุทธิเข้าถังของใบ, ยอดถังของใบในล็อตนั้น) แล้วกระจาย k ตามช่องที่ถังของใบมียอด ตามเลขช่อง
+    const out = [];
+    for (const [lotId, net] of [...nets].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
+      let left = rodRound(Math.min(net.qty, owned.get(lotId)?.total ?? 0));
+      const places = [...(owned.get(lotId)?.slots ?? [])].map(([slot, qty]) => ({ slot, qty: rodRound(qty) })).filter((place) => place.qty > ROD_EPS).sort((a, b) => slotCompare(a.slot, b.slot));
+      for (const place of places) {
+        if (left <= ROD_EPS) break;
+        const part = rodRound(Math.min(left, place.qty));
+        out.push({ lotId, itemCode: net.itemCode, slot: place.slot, qty: part });
+        left = rodRound(left - part);
+      }
+    }
+    return out;
   }
   // แท่งที่จ่ายให้ใบนี้แล้ว (สุทธิ: จ่าย − ย้อนการจ่าย) ของรหัสนี้
   const rodIssued = (data, orderId, itemCode) => rodRound(-(data?.rodMoves ?? []).filter((move) => (move.kind === "issue" || move.kind === "unissue") && move.forOrderId === orderId && (!itemCode || move.itemCode === itemCode)).reduce((sum, move) => sum + (Number(move.qty) || 0), 0)) || 0;
@@ -1616,8 +1673,18 @@
   const ROD_LOT_NO_MAX = 40;
   const ROD_RESERVED_LOT_PREFIX = "FN-";
   const ROD_SOURCE_LABEL = Object.freeze({ order: "จากใบสั่งผลิต", opening: "รับนอกใบสั่ง" });
+  // หน่วยความยาวของเส้นยาง/ชิ้นยางที่เก็บคู่กับตัวเลข (rubber.lengthUnit · 20270301010000): มม. ซม. ม. · ข้อมูลเดิมที่ยังไม่มีหน่วย: RB = ซม. (216 = 216CM) · SE = มม. · รู/หนา และวงนอกเป็น มม. เสมอ
+  const LENGTH_UNITS = Object.freeze({ mm: "มม.", cm: "ซม.", m: "ม." });
+  function lengthUnitOf(item) {
+    const own = String(item?.rubber?.lengthUnit ?? "");
+    if (Object.hasOwn(LENGTH_UNITS, own)) return own;
+    const kind = item?.kind ?? String(item?.code ?? "").split("-")[0];
+    return kind === "SE" ? "mm" : "cm";
+  }
+  // ความยาวพร้อมหน่วย: "204 ซม." · ไม่มีความยาว = ""
+  const lengthText = (value, unit) => (Number(value) > 0 ? `${fmtNum(Number(value))} ${LENGTH_UNITS[unit] ?? LENGTH_UNITS.cm}` : "");
   // คุณสมบัติยางของรหัสเส้นยาง (RB) ที่หน้าคลังยางเส้นยาว หน้าล็อต และป้ายใช้ร่วมกัน: ชื่อ สูตรยาง สี ขนาด จากทะเบียนชิ้น (item.rubber) ช่องที่ทะเบียนไม่มีอ่านจากรหัส (parseRbCode)
-  // คืน { code, name, compound, color, colorName, size, text } · size = "ยาว 1000 × รู 5 × วงนอก 12 มม." เฉพาะมิติที่มากกว่า 0 · text = สูตร / สี / ขนาด ที่มีคั่นด้วย " · " ('' = ไม่มีข้อมูล)
+  // คืน { code, name, compound, color, colorName, size, text, odMm, lengthText, holeText, odText } · size = "ยาว 204 ซม. × รู 19 มม. × วงนอก 34 มม." เฉพาะมิติที่มากกว่า 0 (ความยาวใช้หน่วยของชิ้น รู/วงนอกเป็น มม.) · text = สูตร / สี / ขนาด ที่มีคั่นด้วย " · " ('' = ไม่มีข้อมูล)
   function rodAttrs(items, itemCode, colors = []) {
     const code = canonicalCode(itemCode);
     const item = (items ?? []).find((entry) => entry.code === code) ?? null;
@@ -1626,11 +1693,110 @@
     const pick = (key) => (rubber[key] === undefined || rubber[key] === null || String(rubber[key]).trim() === "" ? parsed[key] : rubber[key]);
     const compound = String(pick("compound") ?? "").trim().toUpperCase();
     const color = String(pick("color") ?? "").trim().toUpperCase();
-    const dims = [["ยาว", pick("lengthMm")], ["รู", pick("holeMm")], ["วงนอก", pick("odMm")]].filter(([, value]) => Number(value) > 0);
-    const size = dims.length ? `${dims.map(([label, value]) => `${label} ${fmtNum(Number(value))}`).join(" × ")} มม.` : "";
+    const unit = lengthUnitOf(item ?? { code });
+    const length = lengthText(pick("lengthMm"), unit);
+    const hole = Number(pick("holeMm")) > 0 ? `${fmtNum(Number(pick("holeMm")))} มม.` : "";
+    const od = Number(pick("odMm")) > 0 ? `${fmtNum(Number(pick("odMm")))} มม.` : "";
+    const size = [length && `ยาว ${length}`, hole && `รู ${hole}`, od && `วงนอก ${od}`].filter(Boolean).join(" × ");
     const named = color ? colorName(color, colors) : "";
     const text = [compound ? `สูตร ${compound}` : "", named ? `สี ${named}` : "", size].filter(Boolean).join(" · ");
-    return { code, name: String(item?.name ?? ""), compound, color, colorName: named, size, text };
+    const odMm = Number(pick("odMm")) > 0 ? Number(pick("odMm")) : 0;
+    return { code, name: String(item?.name ?? ""), compound, color, colorName: named, size, text, odMm, lengthText: length, holeText: hole, odText: odMm ? `Ø ${fmtNum(odMm)}` : "" };
+  }
+  // ยอดรวมแยกตามหน่วย (ล็อตคนละหน่วย เช่น เส้น กับ ม้วน ห้ามบวกกันเป็นเส้น): [{ uom, qty }] เรียง "เส้น" ก่อน แล้วตามรหัสหน่วย
+  function unitTotals(parts) {
+    const sums = new Map();
+    for (const part of parts) sums.set(part.uom || "rod", (sums.get(part.uom || "rod") ?? 0) + (Number(part.qty) || 0));
+    return [...sums].map(([uom, qty]) => ({ uom, qty: rodRound(qty) })).sort((a, b) => (a.uom === "rod" ? 0 : 1) - (b.uom === "rod" ? 0 : 1) || (a.uom < b.uom ? -1 : a.uom > b.uom ? 1 : 0));
+  }
+  // "24 เส้น · 4 ม้วน" (หน่วยเดียว = "24 เส้น")
+  const unitsText = (units) => (units ?? []).map((entry) => `${fmtQty(entry.qty)} ${uomLabel(entry.uom)}`).join(" · ");
+  // หน้าการ์ดช่อง (โมดูล SR "ในคลัง" และมุมมองอ่านอย่างเดียวของ GR): ช่องที่มีของเท่านั้น จัดเป็นโซน · ของที่ใช้ได้มาจากประวัติ (ยอดต่อล็อตต่อช่อง) ล็อตที่กักรอ QA วางตามตำแหน่งของล็อต (ยอดที่รับ) และติดป้ายกัก
+  // คืน [{ zone, lots, qty, slots: [{ slot, qty, held, lots: [{ lot, lotId, qty, held, otherSlots: [{ slot, qty }], itemCode, color, colorName, od }], sizes: [{ color, colorName, od, text }] }] }] เรียงโซนและช่องตามเลขช่อง
+  // lots = จำนวนล็อตไม่ซ้ำของโซน · qty = จำนวนเส้นรวม · คำนวณทีเดียวต่อครั้ง (ไม่วนซ้อนกับประวัติ) หลายร้อยล็อตก็ไม่ช้า
+  function rodSlots(data, { items = data?.items, colors = data?.colors } = {}) {
+    const attrsCache = new Map();
+    const attrsOf = (code) => { if (!attrsCache.has(code)) attrsCache.set(code, rodAttrs(items, code, colors ?? [])); return attrsCache.get(code); };
+    const perLot = new Map(); // lotId → Map(slot → qty)
+    const ownedBy = new Map(); // lotId\0slot → [{ owner, qty }] เฉพาะส่วนที่ถือไว้ให้ใบสั่ง (ที่เหลือคือสต็อกกลาง)
+    for (const bucket of rodBuckets(data)) {
+      if (bucket.lot.status !== "stored") continue;
+      if (!perLot.has(bucket.lotId)) perLot.set(bucket.lotId, new Map());
+      const slots = perLot.get(bucket.lotId);
+      slots.set(bucket.slot, rodRound((slots.get(bucket.slot) ?? 0) + bucket.qty));
+      if (bucket.owner) {
+        const key = `${bucket.lotId}\u0000${bucket.slot}`;
+        if (!ownedBy.has(key)) ownedBy.set(key, []);
+        ownedBy.get(key).push({ owner: bucket.owner, qty: bucket.qty });
+      }
+    }
+    for (const lot of data?.rodLots ?? []) if (lot.status === "held" && Number(lot.qtyReceived) > 0) perLot.set(lot.id, new Map([[slotNorm(lot.location), rodRound(Number(lot.qtyReceived))]]));
+    const lotById = new Map((data?.rodLots ?? []).map((lot) => [lot.id, lot]));
+    const slotMap = new Map();
+    for (const [lotId, slots] of perLot) {
+      const lot = lotById.get(lotId);
+      if (!lot) continue;
+      const attrs = attrsOf(lot.itemCode);
+      const held = lot.status === "held";
+      for (const [slot, qty] of slots) {
+        if (!slotMap.has(slot)) slotMap.set(slot, { slot, qty: 0, held: false, lots: [], sizes: [] });
+        const entry = slotMap.get(slot);
+        const otherSlots = [...slots].filter(([other]) => other !== slot).map(([other, otherQty]) => ({ slot: other, qty: otherQty })).sort((a, b) => slotCompare(a.slot, b.slot));
+        entry.lots.push({ lot, lotId, qty, uom: lot.uom, held, otherSlots, owned: ownedBy.get(`${lotId}\u0000${slot}`) ?? [], itemCode: lot.itemCode, color: attrs.color, colorName: attrs.colorName, od: attrs.odMm });
+        entry.qty = rodRound(entry.qty + qty);
+        if (held) entry.held = true;
+      }
+    }
+    const zones = new Map();
+    for (const entry of slotMap.values()) {
+      entry.units = unitTotals(entry.lots);
+      entry.lots.sort((a, b) => (Number(a.lot.receivedAt) || 0) - (Number(b.lot.receivedAt) || 0) || String(a.lot.lotNo ?? "").localeCompare(String(b.lot.lotNo ?? "")));
+      const seen = new Set();
+      for (const lot of entry.lots) {
+        const key = `${lot.color}\u0000${lot.od}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        entry.sizes.push({ color: lot.color, colorName: lot.colorName, od: lot.od, text: lot.od ? `Ø ${fmtNum(lot.od)}` : "" });
+      }
+      entry.sizes.sort((a, b) => String(a.colorName).localeCompare(String(b.colorName), "th") || a.od - b.od);
+      const name = slotZone(entry.slot);
+      if (!zones.has(name)) zones.set(name, { zone: name, lots: 0, qty: 0, slots: [] });
+      zones.get(name).slots.push(entry);
+    }
+    const out = [...zones.values()];
+    for (const zone of out) {
+      zone.slots.sort((a, b) => slotCompare(a.slot, b.slot));
+      zone.lots = new Set(zone.slots.flatMap((slot) => slot.lots.map((lot) => lot.lotId))).size;
+      zone.qty = rodRound(zone.slots.reduce((sum, slot) => sum + slot.qty, 0));
+      zone.units = unitTotals(zone.slots.flatMap((slot) => slot.lots));
+    }
+    return out.sort((a, b) => (a.zone === SLOT_NONE_ZONE) - (b.zone === SLOT_NONE_ZONE) || slotCompare(a.zone, b.zone));
+  }
+  // ค้นหาเดียวบนหน้าการ์ดช่อง: เลขช่อง เลขล็อต สี (รหัสหรือชื่อไทย) หรือขนาด (Ø34 หรือ 34) · ผล = เฉพาะช่องที่ตรงพร้อมจำนวนล็อตที่พบ
+  // ช่องที่เลขช่องตรง = ทุกล็อตในช่องนั้นนับว่าพบ · การ์ดที่เหลือยังแสดงยอดเต็มของช่อง (ไม่ตัดล็อตที่ไม่ตรงออกจากยอด) · คืน { zones, lots, slots }
+  function rodSlotSearch(zones, query) {
+    const q = String(query ?? "").trim().toLowerCase();
+    if (!q) return { zones, lots: new Set(zones.flatMap((zone) => zone.slots.flatMap((slot) => slot.lots.map((lot) => lot.lotId)))).size, slots: zones.reduce((sum, zone) => sum + zone.slots.length, 0), filtered: false };
+    const size = q.replace(/[øØ\s]/g, "");
+    const lotMatches = (lot) => [lot.lot.lotNo, lot.itemCode, lot.color, lot.colorName].some((text) => String(text ?? "").toLowerCase().includes(q))
+      || (/^\d+(\.\d+)?$/.test(size) && lot.od > 0 && String(lot.od).startsWith(size));
+    const found = new Set();
+    let slotCount = 0;
+    const out = [];
+    for (const zone of zones) {
+      const kept = [];
+      for (const slot of zone.slots) {
+        const byName = slot.slot.toLowerCase().includes(q);
+        const matched = byName ? slot.lots : slot.lots.filter(lotMatches);
+        if (!matched.length) continue;
+        for (const lot of matched) found.add(lot.lotId);
+        kept.push(slot);
+      }
+      if (!kept.length) continue;
+      slotCount += kept.length;
+      out.push({ ...zone, slots: kept, lots: new Set(kept.flatMap((slot) => slot.lots.map((lot) => lot.lotId))).size, qty: rodRound(kept.reduce((sum, slot) => sum + slot.qty, 0)), units: unitTotals(kept.flatMap((slot) => slot.lots)) });
+    }
+    return { zones: out, lots: found.size, slots: slotCount, filtered: true };
   }
 
   // ---------- แปรรูปยาง GR (โรงงาน ขั้น 2 · 20261216010000_bom_gr_module.sql) ----------
@@ -1948,8 +2114,8 @@
     canonicalCode, isBlankCode, kindOf, ownerDeptOf, parseFgCode, buildFgCode, parseRbCode, parseSeCode, buildRbCode, buildSeCode,
     parseColorCode, colorName, colorOfCode, colorSlotKey, recolorCode, renameColor, colorSlotsOf, colorChangePlan,
     normalizeUom, uomLabel, ceilCountQty, issueDefaultQty, bangkokDay, bomRevisionLocked, rbPerSe, rbCutQty, rbCutDiffers, parseDelimited, detectHeader, readFlatRows, sheetNumber, parseBomPaste, auditMaster, buildFromFlat, subpartOptions, subpartIndex, explode, aggregateRequirements, netRequirements, groupByDept, toMake, wholeRods, partNeeds, partShortAllOrders, jobSupplyLimit, fgLabel, suggestFgName, draftBefore, draftPartDemand, draftRubberJobs, partReserved, partOnOrder, partReturned, partReturnLines, partReceivers, partReceiverGroups, fgPosition, fgReverseBlock, fgReverseReopens, fgOnHand, fgFreeList, fgStockForDraft, fgStockLock, noBomInOrder, countedCodes,
-    ROD_SPEC_KEYS, ROD_SPEC_LABEL, ROD_STATUS_LABEL, ROD_DECISION_LABEL, ROD_FREE_ORDER, rodBalance, rodOwnerFree, rodBuckets, rodFree, rodOwned, rodFifo, qcVerdict, rodCodesOf, rodStockForDraft, rodTaken, rodIssued, rodReversedIds, rodIssueNeeds, rodSummary,
-    ROD_LOCATION_MAX, ROD_LOT_NO_MAX, ROD_RESERVED_LOT_PREFIX, ROD_SOURCE_LABEL, rodAttrs,
+    ROD_SPEC_KEYS, ROD_SPEC_LABEL, ROD_STATUS_LABEL, ROD_DECISION_LABEL, ROD_FREE_ORDER, rodBalance, rodOwnerFree, rodBuckets, rodFree, rodOwned, rodBucketOrder, rodFifo, qcVerdict, rodCodesOf, rodStockForDraft, rodTaken, rodIssued, rodReversedIds, rodIssueNeeds, rodSummary,
+    ROD_LOCATION_MAX, ROD_LOT_NO_MAX, ROD_RESERVED_LOT_PREFIX, ROD_SOURCE_LABEL, rodAttrs, LENGTH_UNITS, lengthUnitOf, lengthText, SLOT_NONE_ZONE, slotNorm, slotLabel, slotZone, unitTotals, unitsText, slotSortKey, slotCompare, rodLotSlots, rodSlotBalance, rodSlots, rodSlotSearch,
     GR_DEFAULT_CONFIG, GR_LIMITS, GR_STEP_CODE, GR_STEP_KIND_LABEL, GR_TARGET_FACTOR, GR_RECORD_STATUS_LABEL, GR_HANDOVER_STATUS_LABEL, GR_REQUEST_STATUS_LABEL,
     STEP_DEPTS, DEPT_DEFAULT_CONFIG, deptStepCode, isStepDept, configDept, handoverFrom, handoverTo, recordDept, stepWorkers,
     deptHandoverSummary, pkToWhPosition, pkReadiness, deptMaterials,

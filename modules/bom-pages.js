@@ -851,7 +851,13 @@
   // เลือก FG หนึ่งตัว + จำนวน → ระเบิด BOM แล้วจัดเป็นการ์ดต่อแผนกเรียงต้นน้ำ → ปลายน้ำ (RB → GR → PT → BG → ST → PK)
   // แต่ละการ์ดบอกว่าแผนกนั้นต้องทำอะไร เท่าไร จากอะไร และส่งต่อให้ใคร แทนการอ่าน BOMSHEET แล้วกรองธง P/O ทีละสถานีในไฟล์ Excel
   const DEPT_WORK = Object.freeze({ RB: "ต้องรีด", GR: "ต้องตัด/เจาะ", PT: "ต้องฉีด", BG: "ต้องเย็บ", ST: "ต้องเบิก/สั่งซื้อ", PK: "ต้องประกอบ/บรรจุ" });
-  const rubberSize = (rubber) => (rubber && (rubber.lengthMm || rubber.odMm) ? `${rubber.type ? `แบบ ${rubber.type} · ` : ""}สี ${rubber.color || "-"} · ยาว ${rubber.lengthMm || "-"} × รู ${rubber.holeMm ?? "-"} × วงนอก ${rubber.odMm || "-"} มม.` : "");
+  // ขนาดของชิ้นยาง: ความยาวพร้อมหน่วยที่เก็บคู่กับตัวเลข (rules.lengthUnitOf: ไม่มี = RB ซม. SE มม.) · รู/หนา และวงนอกเป็น มม. เสมอ
+  const rubberSize = (rubber, item = null) => {
+    if (!(rubber && (rubber.lengthMm || rubber.odMm))) return "";
+    const rules = root.MNP_BOM_RULES;
+    const unit = rules.lengthUnitOf(item ? { ...item, rubber } : { rubber });
+    return `${rubber.type ? `แบบ ${rubber.type} · ` : ""}สี ${rubber.color || "-"} · ยาว ${rubber.lengthMm ? rules.lengthText(rubber.lengthMm, unit) : "-"} × รู ${rubber.holeMm ?? "-"} × วงนอก ${rubber.odMm || "-"} มม.`;
+  };
   const cutText = (rubber) => (rubber && (rubber.cutLengthCm || rubber.pcsPerRoll) ? `ตัด ${rubber.cutLengthCm || "-"} ซม. · ${rubber.pcsPerRoll || "-"} ชิ้น/เส้น · ${rubber.sePerGr || 1} SE ต่อ GR` : "");
   const rbKg = (item, qty) => (!item ? 0 : item.uom === "kg" ? qty : item.rubber?.kgPerRoll ? qty * Number(item.rubber.kgPerRoll) : item.weightG ? qty * Number(item.weightG) / 1000 : 0);
   pages.product = (ctx) => {
@@ -923,7 +929,7 @@
         const rb = itemOf(ctx, entry.itemCode);
         const compound = rb?.rubber?.compound ? data.compounds.find((c) => c.code === rb.rubber.compound) : null;
         const kg = rbKg(rb, entry.required);
-        return `<td>${codeCell(entry)}</td><td>${rb?.rubber?.compound ? `${ui.link(rb.rubber.compound, ctx.url("compounds", { q: rb.rubber.compound }), "rf-mono")}<div class="small">${compound?.recipeId ? ui.badge("good", "ผูก RubberFlow แล้ว") : ui.badge("warn", "ยังไม่ผูกสูตร")}</div>` : '<span class="muted">—</span>'}</td><td class="small bom-size">${esc(rubberSize(rb?.rubber)) || '<span class="muted">—</span>'}</td><td>${refList(entry.parents)}<div class="small muted">${esc(cutText(rb?.rubber))}</div></td>${qtyCells(entry)}<td class="right rf-mono">${kg ? esc(rules.fmtQty(kg, 2)) : '<span class="muted">—</span>'}</td>`;
+        return `<td>${codeCell(entry)}</td><td>${rb?.rubber?.compound ? `${ui.link(rb.rubber.compound, ctx.url("compounds", { q: rb.rubber.compound }), "rf-mono")}<div class="small">${compound?.recipeId ? ui.badge("good", "ผูก RubberFlow แล้ว") : ui.badge("warn", "ยังไม่ผูกสูตร")}</div>` : '<span class="muted">—</span>'}</td><td class="small bom-size">${esc(rubberSize(rb?.rubber, rb)) || '<span class="muted">—</span>'}</td><td>${refList(entry.parents)}<div class="small muted">${esc(cutText(rb?.rubber))}</div></td>${qtyCells(entry)}<td class="right rf-mono">${kg ? esc(rules.fmtQty(kg, 2)) : '<span class="muted">—</span>'}</td>`;
       } },
       GR: { head: ["ชิ้นยาง (SE)", "ตัดจากเส้นยาง", "การตัด", "ใช้ใน", ...QTY_HEAD(DEPT_WORK.GR)], row: (entry) => {
         const cuts = entry.children.map((ref) => cutText(itemOf(ctx, ref.code)?.rubber)).filter(Boolean);
@@ -1498,7 +1504,7 @@
           ${ui.field("รหัสสูตรยาง (RB)", ui.input("rubber.compound", { value: rubber.compound ?? "", list: "bom-compound-list-dialog", extra: item?.kind === "RB" && rubber.compound ? 'readonly title="เปลี่ยนสูตรยางที่ปุ่ม “แก้ข้อมูลเส้นยาง” ในหน้าของเส้นยาง"' : "" }))}<datalist id="bom-compound-list-dialog">${data.compounds.map((entry) => `<option value="${attr(entry.code)}"></option>`).join("")}</datalist>
           ${ui.field("ประเภท (01 ตัน / 02 มีรู / 03 แผ่น)", ui.input("rubber.type", { value: rubber.type ?? "" }))}
           ${ui.field("สี (แม่สี+เฉด)", ui.input("rubber.color", { value: rubber.color ?? "", placeholder: "OR01" }))}
-          ${ui.field("ความยาว (มม.)", ui.input("rubber.lengthMm", { type: "number", step: "any", value: rubber.lengthMm ?? "" }))}
+          ${ui.field("ความยาว", `<div class="bom-length-pair">${ui.input("rubber.lengthMm", { type: "number", step: "any", value: rubber.lengthMm ?? "", extra: 'aria-label="ความยาว (ตัวเลข)"' })}${ui.select("rubber.lengthUnit", Object.entries(rules.LENGTH_UNITS).map(([value, label]) => ({ value, label })), { value: rules.lengthUnitOf(item ? { ...item, kind: item.kind } : { kind: "RB" }), extra: 'aria-label="หน่วยความยาว" title="หน่วยของตัวเลขความยาว (ชิ้นเดิมที่ยังไม่เคยตั้ง: เส้นยาง RB เป็นซม. ชิ้นยาง SE เป็นมม.)"' })}</div>`)}
           ${ui.field("รู/ความหนา (มม.)", ui.input("rubber.holeMm", { type: "number", step: "any", value: rubber.holeMm ?? "" }))}
           ${ui.field("วงนอก (มม.)", ui.input("rubber.odMm", { type: "number", step: "any", value: rubber.odMm ?? "" }))}
           ${ui.field("กก. ต่อเส้น/ม้วน (RB)", ui.input("rubber.kgPerRoll", { type: "number", step: "any", value: rubber.kgPerRoll ?? "" }))}
@@ -1515,7 +1521,13 @@
       const kindSelect = dialog.querySelector('select[name="kind"]');
       const deptSelect = dialog.querySelector('select[name="ownerDept"]');
       if (!kindSelect || !deptSelect) return;
-      kindSelect.addEventListener("change", () => { deptSelect.value = rules.ownerDeptOf(kindSelect.value); });
+      const unitSelect = dialog.querySelector('select[name="rubber.lengthUnit"]');
+      let unitTouched = Boolean(item?.rubber?.lengthUnit);
+      unitSelect?.addEventListener("change", () => { unitTouched = true; });
+      kindSelect.addEventListener("change", () => {
+        deptSelect.value = rules.ownerDeptOf(kindSelect.value);
+        if (unitSelect && !unitTouched) unitSelect.value = rules.lengthUnitOf({ kind: kindSelect.value });
+      });
     };
     // ปุ่มเลิกใช้/เปิดใช้: ส่งเรคคอร์ดที่เก็บอยู่ตอนกด (จาก store) พลิกเฉพาะ active ไม่ส่งชื่อ/หน่วยที่ค้างมาตั้งแต่เปิด dialog จึงไม่ทับการเปลี่ยนชื่อของคนอื่น ·
     // ถ้าฟอร์มมีค่าที่แก้ไว้แต่ยังไม่บันทึก ถามก่อนว่าจะทิ้ง (ปุ่มนี้ไม่บันทึกค่าในฟอร์ม) · ถ้าสถานะเปลี่ยนไปแล้วตั้งแต่เปิด dialog ไม่ทำต่อ

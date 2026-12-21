@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
+import { randomUUID } from "node:crypto";
 import { createMockSupabase, mockSupabaseScript } from "../pilot-harness-mock.mjs";
 
 const NOW = Date.UTC(2026, 10, 3, 3, 0, 0);
@@ -1573,6 +1574,213 @@ test("gantt leftovers (20270220010000): settings / rest days / actuals / forecas
     clock = NOW;
     await as("persona-qah");
     assert.equal((await rpc("app_gantt_rest_days_save", { p_item_code: rb.itemCode, p_rest_days: 5, p_reason: "ยางแข็ง" })).data.restDays[rb.itemCode], 5);
+  } finally {
+    for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
+  }
+});
+
+test("SR rod slots (20270301010000): one lot in several slots follows the database rules and codes — receive, relocate, issue (new and old client), reverse, adjust, release / reopen, record slot, length unit", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const keys = ["MNP_BOM_RULES", "MNP_BOM_ACTIONS", "MNP_BOM_SEED", "MNP_RUBBERFLOW_RULES"];
+  const saved = Object.fromEntries(keys.map((key) => [key, globalThis[key]]));
+  try {
+    globalThis.MNP_BOM_RULES = require("../../modules/bom-rules.js");
+    globalThis.MNP_RUBBERFLOW_RULES = require("../../modules/rubberflow-rules.js");
+    globalThis.MNP_BOM_ACTIONS = require("../../modules/bom-actions.js");
+    globalThis.MNP_BOM_SEED = require("../../modules/bom-seed.js");
+    const A = globalThis.MNP_BOM_ACTIONS;
+    const RB = "RB-DM02-02-YE03-204-19-34";
+    const day = Date.parse("2026-11-18T10:00:00+07:00");
+    const data = globalThis.MNP_BOM_SEED.buildSeed(day);
+    // เริ่มจากคลังที่ไม่มีสต็อก: เหลือเฉพาะล็อตรอรับของใบ DEMO-26006 (L2, L3)
+    data.rodLots = data.rodLots.filter((row) => row.status === "pending");
+    data.rodMoves = [];
+    const lists = ["items", "compounds", "colors", "colorSets", "packages", "boms", "processes", "routings", "customers", "orders", "jobs", "stock", "stockMoves", "fgMoves", "rodLots", "rodMoves"];
+    const map = new Map([["mnp-harness-bom-master", JSON.stringify({ version: 1, epoch: "slot-e1", versions: {}, tombstones: [], audit: [], ...Object.fromEntries(lists.map((list) => [list, data[list] ?? []])) })]]);
+    const storage = { getItem: (key) => (map.has(key) ? map.get(key) : null), setItem: (key, value) => map.set(key, String(value)), removeItem: (key) => map.delete(key) };
+    const { client } = createMockSupabase({ sandbox: true, now: () => day, storage });
+    const call = async (name, args) => { const { data: out, error } = await client.rpc(name, args); if (error) throw Object.assign(new Error(error.message), { code: error.code }); return out; };
+    const master = () => call("app_bom_master");
+    const save = async (persona, action, changes) => {
+      await call("app_sandbox_enter", { p_persona_id: persona });
+      const { data: out, error } = await client.rpc("app_bom_save_master", { p_changes: changes, p_base_version: (await master()).version, p_action: action, p_audit: [] });
+      return error ? { code: error.code } : { data: out };
+    };
+    const codeOf = async (promise) => (await promise).code ?? "ok";
+    const uuid = (n) => `5c1d0000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    const lotsOf = (rows) => ({ rodLots: { upsert: rows } });
+    const movesOf = (rows) => ({ rodMoves: { upsert: rows } });
+    const opening = (n, lotNo, qty, extra) => lotsOf([{ id: uuid(n), lotNo, itemCode: RB, qty, note: "ยกยอดจากการนับ", ...extra }]);
+    // ยอดต่อช่องของถัง (ล็อต, เจ้าของ) เป็นข้อความ 'A-10:30 A-2:20' เรียงตามช่อง
+    const bk = (m, lotNo, owner = null) => {
+      const id = m.rodLots.find((row) => row.lotNo === lotNo).id;
+      const sums = new Map();
+      for (const move of m.rodMoves) if (move.lotId === id && (move.ownerOrderId ?? null) === owner) sums.set(move.slot, Math.round(((sums.get(move.slot) ?? 0) + move.qty) * 1e9) / 1e9);
+      return [...sums].filter(([, qty]) => qty !== 0).sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([slot, qty]) => `${slot}:${qty}`).join(" ") || "-";
+    };
+    const idOf = async (lotNo) => (await master()).rodLots.find((row) => row.lotNo === lotNo).id;
+    const planner = { now: day, user: { id: "p", role: "planner", dept: "PK", name: "สมศรี วางแผน" }, remote: true, idSuffix: () => "abc123" };
+
+    // รับนอกใบสั่งแบ่งหลายช่อง: ปฏิเสธ
+    const slots3 = [{ slot: " a-10 ", qty: 30 }, { slot: "a-2", qty: 20 }, { slot: "B-1", qty: 10 }];
+    assert.equal(await codeOf(save("persona-gr", "receiveRodsOpening", opening(1, "OP-1", 60, { slots: slots3 }))), "BOM_FORBIDDEN");
+    for (const [qty, extra, why] of [[59, { slots: slots3 }, "sum too small"], [61, { slots: slots3 }, "sum too large"],
+      [50, { slots: [{ slot: "a-2", qty: 20 }, { slot: " A-2 ", qty: 30 }] }, "a slot twice"], [10, { slots: [{ slot: " ", qty: 10 }] }, "blank slot"],
+      [10, { slots: [{ slot: "B".repeat(41), qty: 10 }] }, "slot too long"], [10, { slots: [{ slot: "A-1", qty: 0 }, { slot: "A-2", qty: 10 }] }, "zero qty"],
+      [10, { slots: [{ slot: "A-1", qty: "10" }] }, "text qty"], [10, { slots: [] }, "no slot"], [10, { slots: "A-1" }, "not a list"],
+      [21, { slots: Array.from({ length: 21 }, (_, index) => ({ slot: `S-${index}`, qty: 1 })) }, "21 slots"]]) {
+      assert.equal(await codeOf(save("persona-sr", "receiveRodsOpening", opening(1, "OP-1", qty, extra))), "BOM_ROD_SLOT_INVALID", why);
+    }
+    assert.equal((await master()).rodMoves.length, 0);
+    assert.ok((await save("persona-sr", "receiveRodsOpening", opening(1, "OP-1", 60, { slots: slots3 }))).data);
+    let m = await master();
+    assert.equal(bk(m, "OP-1"), "A-10:30 A-2:20 B-1:10");
+    assert.equal(m.rodLots.find((row) => row.lotNo === "OP-1").location, "A-10");
+    assert.equal((await call("app_bom_audit", {}))[0].detail, "rodLots +1, rodMoves +3");
+    assert.ok((await save("persona-sr", "receiveRodsOpening", opening(2, "OP-2", 5, { location: " c-1 " }))).data, "the old shape works");
+    assert.ok((await save("persona-sr", "receiveRodsOpening", opening(3, "OP-3", 12, { location: "X-1", slots: [{ slot: "x-1", qty: 7 }, { slot: "x-2", qty: 5 }] }))).data);
+    m = await master();
+    assert.deepEqual([bk(m, "OP-2"), m.rodLots.find((row) => row.lotNo === "OP-2").location, bk(m, "OP-3")], ["C-1:5", "C-1", "X-1:7 X-2:5"]);
+    assert.ok((await save("persona-sr", "receiveRodsOpening", opening(4, "OP-4", 20, { slots: [{ slot: "A-10", qty: 8 }, { slot: "A-2", qty: 12 }] }))).data);
+
+    // receiveRods: ล็อตของใบ DEMO-26006 แบ่งสองช่อง (ส่วนที่งานต้องการเป็นของใบ) · ล็อตที่กักช่องเดียว
+    const pending = (await master()).rodLots.filter((row) => row.status === "pending").sort((a, b) => (a.id < b.id ? -1 : 1));
+    assert.equal(pending.length, 2);
+    const PASS = { thickness: 7.5, width: 34.1, weightPerM: 1205 };
+    const qc = (result, note = "") => ({ values: result === "fail" ? { ...PASS, thickness: 7.95 } : PASS, result, note });
+    const rcv = (lot, qty, result, extra) => lotsOf([{ id: lot.id, qtyReceived: qty, qc: qc(result, result === "fail" ? "หนาเกิน" : ""), ...extra }]);
+    const [lotA, lotB] = pending.sort((a, b) => b.qtySent - a.qtySent);
+    assert.equal(await codeOf(save("persona-gr", "receiveRods", rcv(lotA, lotA.qtySent, "pass", { slots: [{ slot: "A-2", qty: lotA.qtySent }] }))), "BOM_FORBIDDEN");
+    assert.equal(await codeOf(save("persona-sr", "receiveRods", rcv(lotA, lotA.qtySent, "pass", { slots: [{ slot: "A-2", qty: 1 }, { slot: "D-1", qty: 1 }] }))), "BOM_ROD_SLOT_INVALID", "sum mismatch");
+    assert.equal(await codeOf(save("persona-sr", "receiveRods", rcv(lotA, 4, "pass", { slots: [{ slot: "A-2", qty: 2 }, { slot: "a-2", qty: 2 }] }))), "BOM_ROD_SLOT_INVALID", "duplicate slot");
+    assert.equal(await codeOf(save("persona-sr", "receiveRods", rcv(lotA, 4, "pass", {}))), "BOM_INVALID_ROD", "without slots a location is required");
+    assert.equal(await codeOf(save("persona-sr", "receiveRods", rcv(lotB, 4, "fail", { slots: [{ slot: "Q-1", qty: 3 }, { slot: "Q-2", qty: 1 }] }))), "BOM_ROD_SLOT_INVALID", "a held lot has one slot");
+    assert.ok((await save("persona-sr", "receiveRods", rcv(lotA, 12, "pass", { slots: [{ slot: "a-2", qty: 8 }, { slot: "D-1", qty: 4 }] }))).data);
+    m = await master();
+    const lotAno = m.rodLots.find((row) => row.id === lotA.id).lotNo;
+    assert.deepEqual([m.rodLots.find((row) => row.id === lotA.id).location, bk(m, lotAno, lotA.orderId), bk(m, lotAno)], ["A-2", "A-2:8 D-1:4", "-"], "the order needs all 12");
+    assert.ok((await save("persona-sr", "receiveRods", rcv(lotB, 4, "fail", { slots: [{ slot: " q-1 ", qty: 4 }] }))).data);
+    m = await master();
+    const lotBno = m.rodLots.find((row) => row.id === lotB.id).lotNo;
+    assert.deepEqual([m.rodLots.find((row) => row.id === lotB.id).status, m.rodLots.find((row) => row.id === lotB.id).location, m.rodMoves.filter((move) => move.lotId === lotB.id).length], ["held", "Q-1", 0]);
+    assert.ok((await save("persona-sr", "setRodLocation", lotsOf([{ id: lotB.id, from: "Q-1", to: "p-2", moveId: randomUUID() }]))).data, "a held lot only changes where it waits");
+    m = await master();
+    assert.deepEqual([m.rodLots.find((row) => row.id === lotB.id).location, m.rodMoves.filter((move) => move.lotId === lotB.id).length], ["P-2", 0]);
+    assert.ok((await save("persona-qah", "decideRods", lotsOf([{ id: lotB.id, decision: "accept", decisionNote: "ใช้ตามสภาพ" }]))).data);
+    m = await master();
+    assert.equal(bk(m, lotBno, lotB.orderId) + "/" + bk(m, lotBno), "P-2:4/-", "accepting uses the slot the lot waits in");
+
+    // setRodLocation
+    const move = (lotNo, extra) => idOf(lotNo).then((id) => lotsOf([{ id, ...(extra.to !== undefined ? { moveId: randomUUID() } : {}), ...extra }]));
+    for (const persona of ["persona-gr", "persona-qa"]) assert.equal(await codeOf(move("OP-1", { from: "A-2", to: "E-5", qty: 5 }).then((rows) => save(persona, "setRodLocation", rows))), "BOM_FORBIDDEN", persona);
+    const sr = (action, rowsPromise) => rowsPromise.then((rows) => save("persona-sr", action, rows));
+    for (const [extra, code, why] of [[{ from: "A-2", to: "E-5", qty: 21 }, "BOM_ROD_SLOT_SHORT", "more than the slot holds"], [{ from: "Z-9", to: "E-5" }, "BOM_ROD_SLOT_SHORT", "empty slot"],
+      [{ from: "A-2", to: "E-5", qty: 0 }, "BOM_ROD_SLOT_INVALID", "zero"], [{ from: "A-2", to: " a-2 " }, "BOM_ROD_SLOT_INVALID", "same slot"], [{ to: "E-5", qty: 5 }, "BOM_ROD_SLOT_INVALID", "no from"],
+      [{ from: "A-2", to: " " }, "BOM_ROD_SLOT_INVALID", "blank to"], [{ from: "A-2", to: "E".repeat(41) }, "BOM_ROD_SLOT_INVALID", "to too long"], [{ from: "A-2", to: "E-5", note: "x".repeat(301) }, "BOM_INVALID_ROD", "long note"]]) {
+      assert.equal(await codeOf(sr("setRodLocation", move("OP-1", extra))), code, why);
+    }
+    const before = (await master()).rodMoves.length;
+    const out = await sr("setRodLocation", move("OP-1", { from: "a-2", to: "e-5", qty: 5, note: "จัดชั้น" }));
+    assert.ok(out.data);
+    m = await master();
+    assert.deepEqual([bk(m, "OP-1"), m.rodMoves.length - before, m.rodLots.find((row) => row.lotNo === "OP-1").location], ["A-10:30 A-2:15 B-1:10 E-5:5", 2, "A-10"]);
+    assert.deepEqual(out.data.changes.rodMoves.upsert.map((row) => [row.kind, row.slot, row.qty, row.note]).sort((a, b) => a[2] - b[2]), [["relocate", "A-2", -5, "จัดชั้น"], ["relocate", "E-5", 5, "จัดชั้น"]]);
+    // ส่งซ้ำหลังคำตอบหาย: moveId เดิม = id ของแถว -n แถวแรก → BOM_INVALID_ROD ไม่ย้ายซ้ำ · ไม่มี moveId / ไม่ใช่ uuid = BOM_INVALID_ROD
+    const firstId = out.data.changes.rodMoves.upsert.find((row) => row.qty < 0).id;
+    assert.equal(await codeOf(sr("setRodLocation", move("OP-1", { from: "a-2", to: "e-5", qty: 5, moveId: firstId }))), "BOM_INVALID_ROD", "the same move sent again");
+    assert.equal(await codeOf(sr("setRodLocation", idOf("OP-1").then((id) => lotsOf([{ id, from: "A-2", to: "E-5", qty: 1 }])))), "BOM_INVALID_ROD", "a move needs its moveId");
+    assert.equal(await codeOf(sr("setRodLocation", move("OP-1", { from: "A-2", to: "E-5", qty: 1, moveId: "nope" }))), "BOM_INVALID_ROD", "a moveId is a uuid");
+    m = await master();
+    assert.deepEqual([bk(m, "OP-1"), m.rodMoves.length - before], ["A-10:30 A-2:15 B-1:10 E-5:5", 2], "the replay moved nothing more");
+    assert.ok((await sr("setRodLocation", move("OP-1", { from: "A-10", to: "A-2" }))).data);
+    m = await master();
+    assert.deepEqual([bk(m, "OP-1"), m.rodLots.find((row) => row.lotNo === "OP-1").location], ["A-2:45 B-1:10 E-5:5", "A-2"], "the first slot follows when it empties");
+    assert.ok((await sr("setRodLocation", move(lotAno, { from: "A-2", to: "F-1", qty: 4 }))).data);
+    assert.equal(bk(await master(), lotAno, lotA.orderId), "A-2:4 D-1:4 F-1:4", "a bucket of an order moves inside its own bucket");
+    assert.equal(await codeOf(sr("setRodLocation", move(lotAno, { from: "A-2", to: "F-1", qty: 5 }))), "BOM_ROD_SLOT_SHORT");
+    const n0 = (await master()).rodMoves.length;
+    assert.ok((await sr("setRodLocation", move("OP-3", { location: " x-3 " }))).data, "old shape moves everything");
+    m = await master();
+    assert.deepEqual([bk(m, "OP-3"), m.rodLots.find((row) => row.lotNo === "OP-3").location, m.rodMoves.length - n0], ["X-3:12", "X-3", 4]);
+    assert.ok((await sr("setRodLocation", move("OP-3", { location: "X-3" }))).data);
+    assert.equal((await master()).rodMoves.length - n0, 4, "nothing to move");
+
+    // issueRods (ไปให้ DEMO-26001 ที่ปล่อยผลิตแล้ว)
+    const issue = (n, lotNo, qty, extra = {}) => idOf(lotNo).then((id) => movesOf([{ id: uuid(n), kind: "issue", lotId: id, ownerOrderId: null, forOrderId: "DEMO-26001", itemCode: RB, qty, ...extra }]));
+    assert.equal(await codeOf(issue(701, "OP-1", -4, { slot: "B-1" }).then((rows) => save("persona-gr", "issueRods", rows))), "BOM_FORBIDDEN");
+    for (const [extra, qty, code, why] of [[{ slot: "E-5" }, -6, "BOM_ROD_SLOT_SHORT", "overdraw a slot"], [{ slot: "Z-9" }, -1, "BOM_ROD_SLOT_SHORT", "unknown slot"],
+      [{ slot: 7 }, -1, "BOM_ROD_SLOT_INVALID", "slot not text"], [{ slot: "B".repeat(41) }, -1, "BOM_ROD_SLOT_INVALID", "slot too long"]]) {
+      assert.equal(await codeOf(sr("issueRods", issue(701, "OP-1", qty, extra))), code, why);
+    }
+    assert.ok((await sr("issueRods", issue(701, "OP-1", -4, { slot: "b-1" }))).data);
+    assert.ok((await sr("issueRods", issue(702, "OP-1", -12, { slot: "A-2" }))).data);
+    m = await master();
+    assert.equal(bk(m, "OP-1"), "A-2:33 B-1:6 E-5:5");
+    assert.equal(m.rodMoves.find((row) => row.id === uuid(701)).slot, "B-1");
+    // client เก่า: ไม่ระบุช่อง แบ่งตามเลขช่อง (A-2 ก่อน A-10)
+    const n1 = m.rodMoves.length;
+    const old = await sr("issueRods", issue(703, "OP-4", -15));
+    assert.ok(old.data);
+    m = await master();
+    assert.deepEqual([bk(m, "OP-4"), m.rodMoves.length - n1, m.rodMoves.find((row) => row.id === uuid(703)).slot], ["A-10:5", 2, "A-2"]);
+    assert.equal(await codeOf(sr("issueRods", issue(705, "OP-4", -6))), "BOM_ROD_EXCEEDS");
+    assert.ok((await sr("issueRods", issue(704, "OP-2", -2))).data);
+    assert.equal(bk(await master(), "OP-2"), "C-1:3");
+    // reverse
+    const reverse = (n, reverses) => movesOf([{ id: uuid(n), kind: "unissue", reversesId: uuid(reverses), note: "จ่ายผิดใบ" }]);
+    assert.ok((await save("persona-sr", "reverseRodIssue", reverse(711, 701))).data);
+    m = await master();
+    assert.deepEqual([bk(m, "OP-1"), m.rodMoves.find((row) => row.id === uuid(711)).slot], ["A-2:33 B-1:10 E-5:5", "B-1"]);
+    assert.ok((await save("persona-sr", "reverseRodIssue", reverse(712, 703))).data);
+    assert.equal(bk(await master(), "OP-4"), "A-10:5 A-2:12");
+    assert.ok((await sr("issueRods", issue(706, "OP-4", -12, { slot: "A-2" }))).data);
+
+    // adjustRods
+    const adjust = (n, lotNo, qty, extra = {}) => idOf(lotNo).then((id) => movesOf([{ id: uuid(n), kind: "adjust", lotId: id, qty, note: "นับจริงไม่ตรง", ...extra }]));
+    assert.equal(await codeOf(adjust(801, "OP-1", -1, { slot: "B-1" }).then((rows) => save("persona-gr", "adjustRods", rows))), "BOM_FORBIDDEN");
+    for (const [qty, extra, code, why] of [[-1, {}, "BOM_ROD_SLOT_REQUIRED", "three slots"], [-100, {}, "BOM_ROD_EXCEEDS", "bucket first"], [-11, { slot: "b-1" }, "BOM_ROD_SLOT_SHORT", "slot short"], [-1, { slot: ["B-1"] }, "BOM_ROD_SLOT_INVALID", "slot not text"]]) {
+      assert.equal(await codeOf(sr("adjustRods", adjust(801, "OP-1", qty, extra))), code, why);
+    }
+    assert.ok((await sr("adjustRods", adjust(801, "OP-1", -3, { slot: "b-1" }))).data);
+    assert.ok((await sr("adjustRods", adjust(802, "OP-1", 2, { slot: "g-7" }))).data);
+    assert.equal(bk(await master(), "OP-1"), "A-2:33 B-1:7 E-5:5 G-7:2");
+    assert.ok((await sr("adjustRods", adjust(803, "OP-2", -1))).data);
+    assert.equal(bk(await master(), "OP-2"), "C-1:2");
+    assert.equal(await codeOf(sr("adjustRods", adjust(804, "OP-2", -9))), "BOM_ROD_EXCEEDS");
+    assert.ok((await sr("adjustRods", adjust(805, "OP-4", 1))).data);
+    assert.equal(bk(await master(), "OP-4"), "A-10:6", "free stock in one slot only (A-2 is empty)");
+    assert.ok((await sr("adjustRods", adjust(806, lotAno, 1))).data, "a lot with no free stock uses its first slot");
+    assert.equal(bk(await master(), lotAno), "A-2:1");
+
+    // ปล่อยผลิต DEMO-26002 หยิบ 40 (ล็อต FN 1 เส้นก่อน แล้ว OP-1: A-2 33 แล้ว B-1 6) · ย้ายช่องของใบหลังหยิบ แล้วเปิดกลับต้องคืนครบตามช่อง
+    await call("app_sandbox_enter", { p_persona_id: "persona-pp" });
+    {
+      const d = JSON.parse(JSON.stringify({ ...(await master()), counters: {}, audit: [], users: [] }));
+      d.orders.find((row) => row.id === "DEMO-26002").stockCounts = { [RB]: 40 };
+      A.releaseOrder(d, { orderId: "DEMO-26002" }, planner);
+      const released = await save("persona-pp", "releaseOrder", { orders: { upsert: d.orders.filter((row) => row.id === "DEMO-26002") }, jobs: { upsert: d.jobs.filter((row) => row.orderId === "DEMO-26002") } });
+      assert.ok(released.data, released.code);
+    }
+    m = await master();
+    assert.deepEqual([bk(m, "OP-1", "DEMO-26002"), bk(m, "OP-1")], ["A-2:33 B-1:6", "B-1:1 E-5:5 G-7:2"], "40 rods: the FN lot first (1 rod, same receive time), then OP-1 slots in natural order (A-2, then B-1) · the pairs keep their slot");
+    assert.ok((await sr("setRodLocation", move("OP-1", { from: "A-2", to: "H-1", qty: 10 }))).data);
+    assert.equal(bk(await master(), "OP-1", "DEMO-26002"), "A-2:23 B-1:6 H-1:10");
+    const order = (await master()).orders.find((row) => row.id === "DEMO-26002");
+    const nBefore = (await master()).rodMoves.length;
+    assert.ok((await save("persona-pp", "updateOrderItem", { orders: { upsert: [{ ...order, status: "draft", revision: Number(order.revision) + 1, explodedAt: null }] } })).data);
+    m = await master();
+    assert.deepEqual([bk(m, "OP-1", "DEMO-26002"), bk(m, "OP-1"), m.rodMoves.length - nBefore], ["-", "A-2:23 B-1:7 E-5:5 G-7:2 H-1:10", 8], "the rods return to the free bucket in the slots they sit in now");
+
+    // ชุดเรคอร์ด: ทุกแถวมี slot ตัวพิมพ์ใหญ่
+    assert.ok(m.rodMoves.length > 0 && m.rodMoves.every((row) => typeof row.slot === "string" && row.slot === row.slot.trim().toUpperCase()));
+    assert.ok(m.rodMoves.some((row) => row.kind === "relocate"));
+
+    // หน่วยความยาว
+    const item = (code, rubber) => ({ items: { upsert: [{ code, kind: "RB", name: code, ownerDept: "RB", uom: "pcs", active: true, rubber }] } });
+    for (const unit of ["inch", "CM", "", 5]) assert.equal(await codeOf(save("persona-pp", "importFlat", item("RB-U1", { lengthMm: 10, lengthUnit: unit }))), "BOM_INVALID_RUBBER", `unit ${JSON.stringify(unit)}`);
+    for (const unit of ["mm", "cm", "m", null]) assert.ok((await save("persona-pp", "importFlat", item(`RB-U-${unit}`, { lengthMm: 10, lengthUnit: unit }))).data, `unit ${unit}`);
+    assert.equal((await master()).items.find((row) => row.code === "RB-U-cm").rubber.lengthUnit, "cm");
   } finally {
     for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
   }

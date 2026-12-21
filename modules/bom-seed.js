@@ -115,7 +115,7 @@
       location: "", source: "order", sourceNote: null, ...fields,
     });
     const received = (at, qty, values) => ({ status: "stored", qtyReceived: qty, qc: { values, result: "pass", note: "" }, receivedBy: sr, receivedAt: at });
-    const move = (n, row, at) => ({ id: rodId(100 + n), reversesId: null, note: "", at, by: sr, forOrderId: null, ...row });
+    const move = (n, row, at) => ({ id: rodId(100 + n), reversesId: null, note: "", at, by: sr, forOrderId: null, slot: row.slot ?? "", ...row });
     const t0 = now - 5 * DAY;
     const l0 = lot(0, closed, `WO-${ymd(now - 10 * DAY)}-90`, { qtySent: 6, createdAt: t0 - HOUR, location: "A-01", ...received(t0, 6, { thickness: 7.45, width: 34.2, weightPerM: 1210 }) });
     const t1 = now - DAY;
@@ -131,11 +131,55 @@
       lot(3, live, live.externalRef.woId, { qtySent: 8, createdAt: now - 2 * HOUR }));
     if (l4) d.rodLots.push(l4);
     d.rodMoves.push(
-      move(0, { lotId: l0.id, itemCode: l0.itemCode, kind: "receive", qty: 6, ownerOrderId: null }, t0),
-      move(1, { lotId: l1.id, itemCode: l1.itemCode, kind: "receive", qty: 20, ownerOrderId: live.orderId }, t1));
-    if (l4) d.rodMoves.push(move(4, { lotId: l4.id, itemCode: l4.itemCode, kind: "receive", qty: 15, ownerOrderId: null, note: l4.sourceNote }, t4));
+      move(0, { lotId: l0.id, itemCode: l0.itemCode, kind: "receive", qty: 6, ownerOrderId: null, slot: l0.location }, t0),
+      move(1, { lotId: l1.id, itemCode: l1.itemCode, kind: "receive", qty: 20, ownerOrderId: live.orderId, slot: l1.location }, t1));
+    if (l4) d.rodMoves.push(move(4, { lotId: l4.id, itemCode: l4.itemCode, kind: "receive", qty: 15, ownerOrderId: null, note: l4.sourceNote, slot: l4.location }, t4));
     live.reports = [...(live.reports ?? []), { at: t1, by: sr, good: 20, reject: 0, note: `รับเข้าคลัง SR ผ่านตรวจ ล็อต ${l1.lotNo}` }];
     live.qtyDone = 20;
+  }
+
+  // คลังแท่งยาว SR แบบการ์ดช่อง (20270301010000): ล็อตสาธิตที่แยกเก็บหลายช่องหลายโซน · ล็อตเดียว 3 ช่อง (A-02 / A-10 / B-03 เรียงตามเลขช่อง ไม่ใช่ตามตัวอักษร) · ล็อตที่กักรอ QA หนึ่งล็อต
+  // รหัสเส้นยางที่ใช้ไม่ทับสต็อกของล็อต L0-L4 (ฮูล่า YE03 Ø34 และ BK01 ล็อต L4 คงตัวเลขเดิม) · srScale = จำนวนล็อตเพิ่มสำหรับดูหน้าเทียบปริมาณจริง (หลายร้อยล็อต หลายสิบช่อง) สร้างแบบกำหนดได้ ไม่สุ่ม
+  const SR_SCALE_ITEMS = Object.freeze(["RB-DM01-02-OR01-202-18-70", "RB-DM01-01-OR01-200-0-72", "RB-DM02-02-BK01-225-3-20", "RB-DM03-03-YE03-3000-3-130", "RB-DM02-02-YE03-204-19-34"]);
+  function addSrSlotDemo(d, now, { scale = 0 } = {}) {
+    const { DAY } = rules();
+    const sr = USERS.find((user) => user.role === "sr").name;
+    const live = d.jobs.find((entry) => entry.orderId === "DEMO-26006" && entry.dept === "RB");
+    if (!live) return;
+    const itemOf = (code) => d.items.find((item) => item.code === code);
+    let lotSeq = 0;
+    // ล็อตรับนอกใบสั่ง (stored) ที่แบ่งเก็บตามช่อง · held = ล็อตของใบ DEMO-26006 ที่ SR วัดแล้วไม่ผ่าน (กักรอ QA ยังไม่มีแถวประวัติ)
+    const addLot = (code, slots, { daysAgo, held = false, note = "ยกยอดจากการนับคลังครั้งแรก" } = {}) => {
+      const item = itemOf(code);
+      if (!item) return null;
+      lotSeq += 1;
+      const n = 10 + lotSeq;
+      const at = now - daysAgo * DAY;
+      const qty = Math.round(slots.reduce((sum, [, amount]) => sum + amount, 0) * 1e4) / 1e4;
+      const id = rodId(n);
+      const lot = held
+        ? { id, lotNo: `FN-${ymd(at)}-${90 + n}`, itemCode: item.code, orderId: live.orderId, jobNo: live.id, woNo: live.externalRef?.woId ?? null, recipeCode: "RC-NBR-OR02", uom: item.uom, qtySent: qty, spec: JSON.parse(JSON.stringify(ROD_SPEC)), status: "held",
+          qtyReceived: qty, qc: { values: { thickness: 7.95, width: 34.1, weightPerM: 1205 }, result: "fail", note: "ความหนาเกินสเปก" }, receivedBy: sr, receivedAt: at, decision: null, decisionNote: null, decidedBy: null, decidedAt: null, createdAt: at - 3600000, location: slots[0][0], source: "order", sourceNote: null }
+        : { id, lotNo: `OP-${ymd(at)}-${String(n).padStart(2, "0")}`, itemCode: item.code, orderId: null, jobNo: null, woNo: null, recipeCode: null, uom: item.uom, qtySent: qty, spec: null, status: "stored", qtyReceived: qty, qc: null,
+          receivedBy: sr, receivedAt: at, decision: null, decisionNote: null, decidedBy: null, decidedAt: null, createdAt: at, location: slots[0][0], source: "opening", sourceNote: note };
+      d.rodLots.push(lot);
+      if (!held) slots.forEach(([slot, amount], index) => d.rodMoves.push({ id: rodId(1000 + n * 10 + index), lotId: id, itemCode: item.code, kind: "receive", qty: amount, ownerOrderId: null, forOrderId: null, reversesId: null, note, slot, at, by: sr }));
+      return lot;
+    };
+    addLot("RB-DM01-02-OR01-202-18-70", [["A-01", 25], ["A-02", 15]], { daysAgo: 9 });
+    addLot("RB-DM01-01-OR01-200-0-72", [["A-02", 10], ["A-10", 30], ["B-03", 20]], { daysAgo: 8 });
+    addLot("RB-DM02-02-BK01-225-3-20", [["C-01", 24]], { daysAgo: 7 });
+    addLot("RB-DM03-03-YE03-3000-3-130", [["C-01", 4], ["C-02", 4]], { daysAgo: 6 });
+    addLot("RB-DM01-02-OR01-202-18-70", [["C-02", 6]], { daysAgo: 2, held: true });
+    // ปริมาณจริง: หลายร้อยล็อตในหลายสิบช่อง (A..H × 01..40) ล็อตละ 1-3 ช่อง · ทุกๆ 37 ล็อตเป็นล็อตที่กักรอ QA
+    for (let i = 0; i < scale; i += 1) {
+      const code = SR_SCALE_ITEMS[i % SR_SCALE_ITEMS.length];
+      const zone = String.fromCharCode(65 + (i * 7) % 8);
+      const pieces = 1 + (i % 3);
+      const slots = Array.from({ length: pieces }, (_, k) => [`${zone}-${String(1 + ((i * 5 + k * 11) % 40)).padStart(2, "0")}`, 4 + ((i + k * 3) % 17)]);
+      const unique = slots.filter(([slot], index) => slots.findIndex(([other]) => other === slot) === index);
+      addLot(code, unique, { daysAgo: 10 + (i % 90), held: i % 37 === 36, note: "ยกยอดจากการนับคลัง" });
+    }
   }
 
   // แปรรูปยาง GR สาธิต (20261216010000): งานปลอกห่วงฮูล่า SE-HL24-YE03-400-19-30 ของใบ DEMO-26001 (ต้องทำ 120) ตั้งขั้นตอนจาก routing (ตัดยาง → ทากาว → เจียร์ → เจาะ)
@@ -376,7 +420,7 @@
   }
 
   // parts = false: ไม่มีการเบิกจ่ายของซื้อสาธิตของ DEMO-26001 (เทสต์ขั้นตอนเบิก / คืนของซื้อเริ่มจากใบที่ยังไม่เบิกเลย)
-  function buildSeed(now = Date.now(), { rods = true, gr = true, parts = true, sales = false, costTargets = false, gantt = false } = {}) {
+  function buildSeed(now = Date.now(), { rods = true, srSlots = true, srScale = 0, gr = true, parts = true, sales = false, costTargets = false, gantt = false } = {}) {
     const { DAY } = rules();
     const A = actions();
     const d = emptyState();
@@ -491,6 +535,7 @@
     // ST จ่ายวัตถุดิบบางส่วนของใบ DEMO-26001 ให้เห็นในหน้า "วัตถุดิบจาก ST" ของ PT / BG (จำนวน วันที่ ผู้จ่าย): เม็ดพลาสติกของแกน PT 0.2 kg · ผ้าตาข่ายของกระเป๋า BG 10 หลา
     if (parts) A.issueOrderParts(d, { orderId: pi1, lines: [{ itemCode: "P-PEL-BK", qty: 0.2 }, { itemCode: "P-FAB-BL", qty: 10 }] }, at(now - 3 * DAY, "st"));
     if (rods) addRodDemo(d, now);
+    if (rods && srSlots) addSrSlotDemo(d, now, { scale: srScale });
     if (gr) addGrDemo(d, now);
     if (gr) addDeptDemo(d, now);
     // sales = ใบสาธิตของฝ่ายขาย (ส่งให้ฝ่ายวางแผน ร่างที่ยังไม่ส่ง เริ่มงานแล้วที่ฝ่ายขายแก้ตรง เริ่มงานแล้วที่ฝ่ายขายยกเลิกกลางทาง) · ปิดไว้ตามค่าตั้งต้นเพื่อไม่เพิ่มใบ/งานให้ชุดสาธิตเดิม (เทสต์นับจากชุดนั้น) · harness เปิดด้วย { sales: true }

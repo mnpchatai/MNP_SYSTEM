@@ -51,7 +51,7 @@ select ok(array['receiveFg', 'deliverFg', 'closeOrderShort', 'closeOrder', 'reve
           and array['receiveFg', 'deliverFg', 'closeOrderShort', 'closeOrder', 'reportJob', 'issueOrderParts'] <@ private.bom_staff_actions()
           and not ('reverseFg' = any (private.bom_staff_actions())),
   'the earlier actions are still on the lists');
-select is((select count(*)::integer from pg_proc p where p.pronamespace = 'private'::regnamespace and p.proname like 'bom\_rod\_%'), 10, 'the ten store helpers exist');
+select is((select count(*)::integer from pg_proc p where p.pronamespace = 'private'::regnamespace and p.proname like 'bom\_rod\_%'), 14, 'the fourteen store helpers exist (four slot helpers since 20270301010000)');
 select ok((select bool_and(p.prosecdef and p.proconfig @> array['search_path=""']) from pg_proc p
            where p.pronamespace = 'private'::regnamespace and p.proname like 'bom\_rod\_%'),
   'every store helper is security definer with an empty search_path');
@@ -691,8 +691,8 @@ select is((select array_agg(k order by k collate "C") from jsonb_object_keys(sr_
         'receivedAt', 'receivedBy', 'recipeCode', 'source', 'sourceNote', 'spec', 'status', 'uom', 'woNo'],
   'the rod lot record has its twenty-three fields (location, source, sourceNote since 20261204010000)');
 select is((select array_agg(k order by k collate "C") from jsonb_object_keys((select m from jsonb_array_elements(public.app_bom_master() -> 'rodMoves') m limit 1)) k),
-  array['at', 'by', 'forOrderId', 'id', 'itemCode', 'kind', 'lotId', 'note', 'ownerOrderId', 'qty', 'reversesId'],
-  'the rod move record has its eleven fields (by / at like fgMoves)');
+  array['at', 'by', 'forOrderId', 'id', 'itemCode', 'kind', 'lotId', 'note', 'ownerOrderId', 'qty', 'reversesId', 'slot'],
+  'the rod move record has its twelve fields (by / at like fgMoves · slot since 20270301010000)');
 select is((select count(*) from jsonb_object_keys(public.app_bom_master() - 'version' - 'epoch')), 23::bigint, 'the snapshot has twenty-three lists · six GR lists since 20261216010000 · orderRequests since 20261226010000');
 select is((select count(*) from jsonb_object_keys(public.app_bom_master_since(0) -> 'changes')), 23::bigint, 'and so has the delta · six GR lists since 20261216010000 · orderRequests since 20261226010000');
 select is(public.app_bom_master_since(0) -> 'changes' -> 'rodLots', jsonb_build_object('upsert', public.app_bom_master() -> 'rodLots', 'delete', '[]'::jsonb),

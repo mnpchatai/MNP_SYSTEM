@@ -14,7 +14,7 @@
 // real = นอกโหมดทดสอบ ให้ผู้ใช้จำลองเป็นพนักงานจริงของแผนก/ตำแหน่งเดียวกับบัญชีทดสอบชื่อนั้น (?real=rb · pp rbh gr st sr wh whh qa pk pt bg) เพื่อลองเส้นทางใช้งานจริงของ BOM / RubberFlow
 import { createItwoMock } from "./pilot-harness-itwo-mock.mjs";
 
-export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, ncrLab = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, bomDemo = false, ganttDemo = false, mdrTrendDemo = false, mdrCureDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
+export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, ncrLab = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, bomDemo = false, ganttDemo = false, srScale = 0, mdrTrendDemo = false, mdrCureDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
   const YEAR = "2569";
   const DAY = 86400000;
   const startedAt = now();
@@ -567,13 +567,15 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   function bomDemoSeed() {
     if (bomDemoDone) return;
     // ?ganttdemo=1 บนเบราว์เซอร์ที่เคยเปิดชุดสาธิตอื่นไว้ (ยังไม่มีใบสาธิตแผนผลิต): เริ่มชุดสาธิตใหม่ให้ครบ (ฐานข้อมูลจำลองของ harness เท่านั้น)
-    const reseed = ganttDemo && bomMaster.items.length > 0 && !["DEMO-G01", "DEMO-SA-03"].every((id) => bomMaster.orders.some((order) => order.id === id));
+    const reseed = (ganttDemo && bomMaster.items.length > 0 && !["DEMO-G01", "DEMO-SA-03"].every((id) => bomMaster.orders.some((order) => order.id === id)))
+      // ?srscale=N (คลังยางเส้นยาว SR): ชุดสาธิตเพิ่มราว N ล็อตแยกหลายช่อง ดูหน้าการ์ดช่องเทียบปริมาณจริง · เริ่มใหม่ถ้าชุดเดิมมีล็อตน้อยกว่า
+      || (srScale > 0 && bomMaster.items.length > 0 && (bomMaster.rodLots?.length ?? 0) < srScale);
     if (bomMaster.items.length && !reseed) { bomDemoDone = true; return; }
     const seedApi = globalThis.MNP_BOM_SEED;
     if (!seedApi?.buildSeed || !globalThis.MNP_BOM_RULES || !globalThis.MNP_BOM_ACTIONS) return;
     bomDemoDone = true;
     let demo = null;
-    try { demo = seedApi.buildSeed(startedAt, { costTargets: true, ...(ganttDemo ? { gantt: true, sales: true } : {}) }); } catch { demo = null; }
+    try { demo = seedApi.buildSeed(startedAt, { costTargets: true, ...(srScale > 0 ? { srScale } : {}), ...(ganttDemo ? { gantt: true, sales: true } : {}) }); } catch { demo = null; }
     if (!demo) return;
     if (ganttDemo) for (const order of demo.orders ?? []) if (order.id === "DEMO-SA-03") order.whDue = startedAt + 3 * DAY;
     if (reseed) bomMaster = freshBom();
@@ -1913,6 +1915,49 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   const bomRodRound = (n) => Math.round(Number(n) * 1e9) / 1e9;
   const bomRodOwner = (value) => (value === undefined || value === null || value === "" ? null : String(value));
   const bomRodBalance = (next, lotId, owner) => bomRodRound(next.rodMoves.reduce((sum, move) => (move.lotId === lotId && bomRodOwner(move.ownerOrderId) === bomRodOwner(owner) ? sum + Number(move.qty) : sum), 0));
+  // ช่องจัดเก็บ (20270301010000): ถังของสต็อก = (ล็อต, ใบเจ้าของ, ช่อง) · แถวเก่าที่ไม่มี slot = '' · เรียงช่องแบบธรรมชาติ (ช่วงตัวเลขเติม 0 ซ้ายครบ 10 หลัก: A-2 ก่อน A-10) ตรงกับ private.bom_slot_sort_key
+  const bomSlotOf = (move) => (typeof move.slot === "string" ? move.slot : "");
+  const bomSlotKey = (slot) => String(slot ?? "").replace(/[0-9]+|[^0-9]+/g, (part) => (/^[0-9]/.test(part) ? part.padStart(10, "0") : part));
+  const bomSlotCmp = (a, b) => bomCmp(bomSlotKey(a), bomSlotKey(b)) || bomCmp(a ?? "", b ?? "");
+  // ข้อความช่องของคำขอ (bom_text + upper): ไม่มี / null = '' · ไม่ใช่ข้อความ หรือยาวนอก [min, 40] = BOM_ROD_SLOT_INVALID
+  const bomSlotText = (value, min) => { const text = typeof value === "string" ? value.trim().toUpperCase() : value === undefined || value === null ? "" : fail("BOM_ROD_SLOT_INVALID"); if (text.length < min || text.length > 40) fail("BOM_ROD_SLOT_INVALID"); return text; };
+  const bomSlotQty = (value, min, max) => (value === undefined || value === null ? null : typeof value === "number" && Number.isFinite(value) && value >= min && value <= max ? value : fail("BOM_ROD_SLOT_INVALID"));
+  // slots ของคำขอรับเข้า (private.bom_rod_slots): 1-20 แถว {slot, qty} ช่องไม่ซ้ำหลังปรับ qty > 0 ผลรวม = total (คลาด <= 1e-9) · ผิด = BOM_ROD_SLOT_INVALID
+  const bomRodSlots = (value, total) => {
+    if (!Array.isArray(value) || value.length < 1 || value.length > 20) fail("BOM_ROD_SLOT_INVALID");
+    const seen = new Set();
+    let sum = 0;
+    const out = value.map((entry) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) fail("BOM_ROD_SLOT_INVALID");
+      const slot = bomSlotText(entry.slot, 1);
+      const qty = bomSlotQty(entry.qty, 0, 1e9);
+      if (qty === null || qty <= 0 || seen.has(slot)) fail("BOM_ROD_SLOT_INVALID");
+      seen.add(slot);
+      sum += qty;
+      return { slot, qty: bomRodRound(qty) };
+    });
+    if (Math.abs(sum - total) > 1e-9) fail("BOM_ROD_SLOT_INVALID");
+    return out;
+  };
+  // ยอดของถัง (ล็อต, เจ้าของ, ช่อง) · ถังของล็อต (เจ้าของ, ช่อง, ยอด) ที่ยอด > 0 ตามกรอง
+  const bomRodSlotBalance = (next, lotId, owner, slot) => bomRodRound(next.rodMoves.reduce((sum, move) => (move.lotId === lotId && bomRodOwner(move.ownerOrderId) === bomRodOwner(owner) && bomSlotOf(move) === slot ? sum + Number(move.qty) : sum), 0));
+  const bomRodSlotTotal = (next, lotId, slot) => bomRodRound(next.rodMoves.reduce((sum, move) => (move.lotId === lotId && bomSlotOf(move) === slot ? sum + Number(move.qty) : sum), 0));
+  const bomRodLotBuckets = (next, lotId, keep) => {
+    const sums = new Map();
+    for (const move of next.rodMoves) {
+      if (move.lotId !== lotId) continue;
+      const owner = bomRodOwner(move.ownerOrderId);
+      const slot = bomSlotOf(move);
+      if (!keep({ owner, slot })) continue;
+      const key = `${owner ?? ""}\u0000${slot}`;
+      const entry = sums.get(key) ?? { owner, slot, qty: 0 };
+      entry.qty = bomRodRound(entry.qty + Number(move.qty));
+      sums.set(key, entry);
+    }
+    return [...sums.values()].filter((entry) => entry.qty > 1e-9);
+  };
+  // ลำดับถังของใบ: สต็อกกลางก่อน แล้วตามเวลาปล่อยผลิตของใบเจ้าของ (เลข PI)
+  const bomRodOwnerCmp = (next, a, b) => (a === null ? 0 : 1) - (b === null ? 0 : 1) || (Number(next.orders.find((order) => order.id === a)?.releasedAt) || 0) - (Number(next.orders.find((order) => order.id === b)?.releasedAt) || 0) || bomCmp(a ?? "", b ?? "");
   const bomRodFreeOwner = (next, owner) => owner === null || BOM_ROD_FREE.includes(next.orders.find((order) => order.id === owner)?.status);
   const bomRodText = (value, min, max) => { const text = typeof value === "string" ? value.trim() : value === undefined || value === null ? "" : fail("BOM_INVALID_ROD"); if (text.length < min || text.length > max) fail("BOM_INVALID_ROD"); return text; };
   // ตัวเลขของคำขอ (private.bom_num): ไม่มี / null = null · ไม่ใช่ตัวเลข หรือนอกช่วง [min, max] = BOM_INVALID_ROD
@@ -1926,13 +1971,14 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   const bomRodRights = (actor, dept) => { if (!(bomIsPlanner(actor) || actor.dept === dept)) fail("BOM_FORBIDDEN"); };
   const bomRodPush = (next, nextVersion, at, actor, row) => {
     const id = row.id ?? newEpoch();
-    next.rodMoves.push({ id, lotId: row.lotId, itemCode: row.itemCode, kind: row.kind, qty: bomRodRound(row.qty), ownerOrderId: bomRodOwner(row.ownerOrderId), forOrderId: bomRodOwner(row.forOrderId), reversesId: row.reversesId ?? null, note: row.note ?? "", at, by: actor.name });
+    next.rodMoves.push({ id, lotId: row.lotId, itemCode: row.itemCode, kind: row.kind, qty: bomRodRound(row.qty), ownerOrderId: bomRodOwner(row.ownerOrderId), forOrderId: bomRodOwner(row.forOrderId), reversesId: row.reversesId ?? null, note: row.note ?? "", slot: row.slot ?? "", at, by: actor.name });
     next.versions.rodMoves[id] = nextVersion;
     return 1;
   };
   // รับแท่งที่ผ่านเข้าคลัง (private CREDIT): ใบ released / in_progress และงาน RB ยังไม่เสร็จ = ส่วนที่งานยังขาดเป็นของใบ ที่เกินเป็นสต็อกกลาง · งานนับยอดทั้งหมดที่รับ (เหมือน rf_apply_feedback)
   // ใบปิด / ยกเลิก / ร่าง หรืองานเสร็จแล้ว = สต็อกกลางทั้งหมด งานไม่เปลี่ยน · คืน { moves, job }
-  function bomRodCredit(next, lot, qty, nextVersion, actor, at) {
+  // slots = [{slot, qty}] ผลรวม = qty (ไม่ส่ง = ช่องเดียว = lot.location ทั้งจำนวน) · เขียนแถว receive หนึ่งแถวต่อช่อง ส่วนของใบไล่ตามลำดับช่องที่ส่ง (20270301010000)
+  function bomRodCredit(next, lot, qty, nextVersion, actor, at, slots = [{ slot: lot.location ?? "", qty }]) {
     const order = next.orders.find((row) => row.id === lot.orderId);
     const job = next.jobs.find((row) => row.id === lot.jobNo && row.orderId === lot.orderId);
     const q = bomRodRound(qty);
@@ -1941,8 +1987,12 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       const need = Math.max(bomRodRound(Number(job.qtyPlanned) - Number(job.qtyDone || 0)), 0);
       const owned = bomRodRound(Math.min(q, need));
       const extra = bomRodRound(q - owned);
-      if (owned > 0) moves += bomRodPush(next, nextVersion, at, actor, { lotId: lot.id, itemCode: lot.itemCode, kind: "receive", qty: owned, ownerOrderId: order.id });
-      if (extra > 0) moves += bomRodPush(next, nextVersion, at, actor, { lotId: lot.id, itemCode: lot.itemCode, kind: "receive", qty: extra, ownerOrderId: null });
+      let left = owned;
+      for (const entry of slots) {
+        const part = bomRodRound(Math.min(left, entry.qty));
+        if (part > 0) { moves += bomRodPush(next, nextVersion, at, actor, { lotId: lot.id, itemCode: lot.itemCode, kind: "receive", qty: part, ownerOrderId: order.id, slot: entry.slot }); left = bomRodRound(left - part); }
+        if (bomRodRound(entry.qty - part) > 0) moves += bomRodPush(next, nextVersion, at, actor, { lotId: lot.id, itemCode: lot.itemCode, kind: "receive", qty: bomRodRound(entry.qty - part), ownerOrderId: null, slot: entry.slot });
+      }
       job.reports = [...(job.reports ?? []), { at, by: actor.name, good: q, reject: 0, note: `รับเข้าคลัง SR ผ่านตรวจ ล็อต ${lot.lotNo}${extra > 0 ? ` · เกิน ${extra} เข้าสต็อกกลาง` : ""}` }];
       job.qtyDone = Math.round((Number(job.qtyDone) + q) * 1e4) / 1e4;
       job.status = job.qtyDone + 1e-9 >= Number(job.qtyPlanned) ? "done" : "in_progress";
@@ -1951,11 +2001,11 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       if (order.status === "released") { order.status = "in_progress"; next.versions.orders[order.id] = nextVersion; }
       return { moves, job: true };
     }
-    moves += bomRodPush(next, nextVersion, at, actor, { lotId: lot.id, itemCode: lot.itemCode, kind: "receive", qty: q, ownerOrderId: null });
+    for (const entry of slots) moves += bomRodPush(next, nextVersion, at, actor, { lotId: lot.id, itemCode: lot.itemCode, kind: "receive", qty: entry.qty, ownerOrderId: null, slot: entry.slot });
     return { moves, job: false };
   }
   // receiveRods: แถวเดียว { id, qtyReceived, location, qc: { values, result, note } } · decideRods: แถวเดียว { id, decision, decisionNote }
-  // receiveRodsOpening: แถวเดียว { id (ใหม่), lotNo, itemCode, qty, location, note } · setRodLocation: แถวเดียว { id, location } (ตรงกับ bom_rod_save_lots ของ 20261204010000)
+  // receiveRodsOpening: แถวเดียว { id (ใหม่), lotNo, itemCode, qty, location, note } · setRodLocation: แถวเดียว { id, location } หรือ { id, from, to, moveId, qty?, note? } (ตรงกับ bom_rod_save_lots ของ 20261204010000)
   function bomRodLots(next, rows, nextVersion, actor, at, action) {
     if (!Array.isArray(rows) || rows.length !== 1) fail("BOM_INVALID_ROD");
     const row = rows[0];
@@ -1969,7 +2019,10 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       if (!code) fail("BOM_INVALID_ROD");
       const qty = bomRodNum(row.qty, 0, 1e9);
       if (qty === null || qty <= 0) fail("BOM_INVALID_ROD");
-      const location = bomRodText(row.location, 1, 40);
+      // ช่อง: slots [{slot, qty}] (ผลรวม = qty) หรือ location 1-40 = ช่องเดียวทั้งจำนวน · ตัวพิมพ์ใหญ่ (20270301010000)
+      const hasSlots = row.slots !== undefined && row.slots !== null;
+      const slots = hasSlots ? bomRodSlots(row.slots, qty) : null;
+      const location = hasSlots ? slots[0].slot : bomRodText(row.location, 1, 40).toUpperCase();
       const note = bomRodText(row.note, 3, 300);
       bomRodRights(actor, "SR");
       // ชิ้นต้องเป็นเส้นยาง (RB) ในทะเบียน · id และเลขล็อตต้องใหม่ (ผิด = BOM_INVALID_ROD)
@@ -1983,18 +2036,70 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         location, source: "opening", sourceNote: note,
       });
       next.versions.rodLots[id] = nextVersion;
-      const moves = bomRodPush(next, nextVersion, at, actor, { lotId: id, itemCode: item.code, kind: "receive", qty: q, ownerOrderId: null, note });
+      let moves = 0;
+      for (const entry of slots ?? [{ slot: location, qty: q }]) moves += bomRodPush(next, nextVersion, at, actor, { lotId: id, itemCode: item.code, kind: "receive", qty: entry.qty, ownerOrderId: null, note, slot: entry.slot });
       return { lots: 1, moves, job: false };
     }
     if (action === "setRodLocation") {
-      const location = bomRodText(row.location, 1, 40);
+      // รูปใหม่ { id, from, to, qty?, note? } (มี to) หรือรูปเก่า { id, location } (20270301010000)
+      const isMove = row.to !== undefined && row.to !== null;
+      let to = null;
+      let from = "";
+      let hasFrom = false;
+      let moveQty = null;
+      let moveId = null;
+      let note = "";
+      let location;
+      if (isMove) {
+        to = bomSlotText(row.to, 1);
+        hasFrom = typeof row.from === "string";
+        from = hasFrom ? bomSlotText(row.from, 0) : "";
+        if (hasFrom && from === to) fail("BOM_ROD_SLOT_INVALID");
+        moveQty = bomSlotQty(row.qty, 0, 1e9);
+        if (moveQty !== null && moveQty <= 0) fail("BOM_ROD_SLOT_INVALID");
+        note = bomRodText(row.note, 0, 300);
+        // moveId = id ของแถว relocate แถวแรก (-n) · ส่งซ้ำ (id มีอยู่แล้ว) = BOM_INVALID_ROD เหมือน id ซ้ำของ issueRods
+        moveId = bomRodUuid(row.moveId);
+        if (next.rodMoves.some((move) => String(move.id).toLowerCase() === moveId)) fail("BOM_INVALID_ROD");
+        location = to;
+      } else location = bomRodText(row.location, 1, 40).toUpperCase();
       bomRodRights(actor, "SR");
       const lot = bomRodLotOf(next, id);
       // ล็อตที่อยู่ในคลัง (stored) หรือกักรอ QA (held) เท่านั้น
       if (!["held", "stored"].includes(lot.status)) fail("BOM_INVALID_TRANSITION");
-      lot.location = location;
-      next.versions.rodLots[lot.id] = nextVersion;
-      return { lots: 1, moves: 0, job: false };
+      let moves = 0;
+      const pair = (owner, slotFrom, slotTo, qty) => {
+        moves += bomRodPush(next, nextVersion, at, actor, { id: moveId ?? undefined, lotId: lot.id, itemCode: lot.itemCode, kind: "relocate", qty: -qty, ownerOrderId: owner, slot: slotFrom, note });
+        moveId = null;
+        moves += bomRodPush(next, nextVersion, at, actor, { lotId: lot.id, itemCode: lot.itemCode, kind: "relocate", qty, ownerOrderId: owner, slot: slotTo, note });
+      };
+      if (lot.status === "held") {
+        // ล็อตที่กักยังไม่มีสต็อก: แก้ที่ที่ล็อตรออยู่เท่านั้น
+        lot.location = location;
+        next.versions.rodLots[lot.id] = nextVersion;
+      } else if (isMove) {
+        // ย้าย moveQty (ไม่ใส่ = ทั้งหมด) จากช่อง from ไป to · หยิบจากถังของช่อง from: สต็อกกลางก่อน แล้วถังของใบตามลำดับเดิม
+        if (!hasFrom) fail("BOM_ROD_SLOT_INVALID");
+        const buckets = bomRodLotBuckets(next, lot.id, (bucket) => bucket.slot === from).sort((a, b) => bomRodOwnerCmp(next, a.owner, b.owner));
+        const total = bomRodRound(buckets.reduce((sum, bucket) => sum + bucket.qty, 0));
+        let left = moveQty ?? total;
+        if (left <= 0 || left > total + 1e-9) fail("BOM_ROD_SLOT_SHORT");
+        for (const bucket of buckets) {
+          if (left <= 1e-9) break;
+          const part = bomRodRound(Math.min(left, bucket.qty));
+          pair(bucket.owner, from, to, part);
+          left = bomRodRound(left - part);
+        }
+        // ช่องแรกของล็อตว่างแล้ว: ช่องแรกใหม่ = ช่องปลายทาง
+        if (lot.location === from && Math.abs(bomRodSlotTotal(next, lot.id, from)) < 1e-9) { lot.location = to; next.versions.rodLots[lot.id] = nextVersion; }
+      } else {
+        // รูปเก่า: ย้ายทุกช่องมารวมที่ location (ความหมายเดิม: ล็อตมีที่เดียว)
+        const buckets = bomRodLotBuckets(next, lot.id, (bucket) => bucket.slot !== location).sort((a, b) => bomSlotCmp(a.slot, b.slot) || bomRodOwnerCmp(next, a.owner, b.owner));
+        for (const bucket of buckets) pair(bucket.owner, bucket.slot, location, bucket.qty);
+        lot.location = location;
+        next.versions.rodLots[lot.id] = nextVersion;
+      }
+      return { lots: 1, moves, job: false };
     }
     if (action === "receiveRods") {
       // รูปคำขอทั้งหมดก่อนสิทธิ์ (ลำดับเดียวกับ bom_rod_save_lots): จำนวน 0 < q <= 1e9 · qc เป็นวัตถุ · ค่าที่วัดเฉพาะสามมิติ 0 < ค่า <= 1e6 (null = ไม่ได้วัด ข้าม)
@@ -2017,8 +2122,18 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       if (!["pass", "fail"].includes(result)) fail("BOM_INVALID_ROD");
       const note = bomRodText(qc.note, 0, 300);
       if (result === "fail" && note.length < 3) fail("BOM_INVALID_ROD");
-      // ตำแหน่งจัดเก็บ (จำเป็น 1-40 หลังตัดช่องว่าง · 20261204010000)
-      const location = bomRodText(row.location, 1, 40);
+      // ช่องจัดเก็บ: slots [{slot, qty}] (ผลรวม = qtyReceived · ล็อตที่กัก ช่องเดียว) หรือ location (จำเป็น 1-40 หลังตัดช่องว่าง · 20261204010000) = ช่องเดียวทั้งจำนวน · ตัวพิมพ์ใหญ่ (20270301010000)
+      const hasSlots = row.slots !== undefined && row.slots !== null;
+      let slots;
+      let location;
+      if (hasSlots) {
+        slots = bomRodSlots(row.slots, qty);
+        if (result === "fail" && slots.length > 1) fail("BOM_ROD_SLOT_INVALID");
+        location = slots[0].slot;
+      } else {
+        location = bomRodText(row.location, 1, 40).toUpperCase();
+        slots = [{ slot: location, qty: bomRodRound(qty) }];
+      }
       bomRodRights(actor, "SR");
       const lot = bomRodLotOf(next, id);
       if (lot.status !== "pending") fail("BOM_INVALID_TRANSITION");
@@ -2032,7 +2147,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       }
       Object.assign(lot, { qtyReceived: qty, qc: { values, result, note }, receivedBy: actor.name, receivedAt: at, location, status: result === "pass" ? "stored" : "held" });
       next.versions.rodLots[lot.id] = nextVersion;
-      const credit = result === "pass" ? bomRodCredit(next, lot, qty, nextVersion, actor, at) : { moves: 0, job: false };
+      const credit = result === "pass" ? bomRodCredit(next, lot, qty, nextVersion, actor, at, slots) : { moves: 0, job: false };
       return { lots: 1, ...credit };
     }
     const decision = bomRodText(row.decision, 1, 10);
@@ -2069,12 +2184,14 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       if (qty === null || qty === 0 || (kind === "issue" && qty > 0)) bad();
       const ownerPi = bomRodText(row.ownerOrderId, 0, 40).toUpperCase() || null;
       const code = bomCode(bomRodText(row.itemCode, 0, 60)) || null;
+      // ช่อง (ไม่บังคับ): ข้อความ 0-40 หลังตัดช่องว่าง ตัวพิมพ์ใหญ่ · ไม่ใช่ข้อความ = BOM_ROD_SLOT_INVALID · ไม่ส่ง / null = ไม่ระบุ (20270301010000)
+      const slot = row.slot === undefined || row.slot === null ? null : typeof row.slot === "string" ? bomSlotText(row.slot, 0) : fail("BOM_ROD_SLOT_INVALID");
       let forPi = null;
       if (kind === "issue") {
         forPi = bomRodText(row.forOrderId, 1, 40).toUpperCase();
         if (code === null) bad();
       } else if (ownerPi !== null || bomRodText(row.forOrderId, 0, 40)) bad();
-      return { id, lotId, qty, ownerPi, forPi, code, note };
+      return { id, lotId, qty, ownerPi, forPi, code, note, slot };
     });
     // สิทธิ์: จ่าย / ย้อนจ่าย / ปรับยอด = แผนก SR หรือกลุ่มวางแผน (ปรับยอดของ SR ตั้งแต่ 20261204010000)
     bomRodRights(actor, "SR");
@@ -2085,7 +2202,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         const original = next.rodMoves.find((move) => String(move.id).toLowerCase() === row.reversesId) ?? bad();
         if (original.kind !== "issue") bad();
         if (next.rodMoves.some((move) => move.reversesId === original.id)) fail("BOM_INVALID_TRANSITION");
-        moves += bomRodPush(next, nextVersion, at, actor, { id: row.id, lotId: original.lotId, itemCode: original.itemCode, kind, qty: -Number(original.qty), ownerOrderId: original.ownerOrderId, forOrderId: original.forOrderId, reversesId: original.id, note: row.note });
+        moves += bomRodPush(next, nextVersion, at, actor, { id: row.id, lotId: original.lotId, itemCode: original.itemCode, kind, qty: -Number(original.qty), ownerOrderId: original.ownerOrderId, forOrderId: original.forOrderId, reversesId: original.id, note: row.note, slot: bomSlotOf(original) });
         continue;
       }
       // รายแถว: ล็อต (ไม่พบ = BOM_INVALID_ROD) → สถานะ stored (BOM_INVALID_TRANSITION) → รหัสตรงกับล็อต → ใบที่จ่ายให้ released / in_progress → ถังต้นทาง → ยอดถัง (BOM_ROD_EXCEEDS)
@@ -2104,8 +2221,38 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
           owner = ownerOrder.id;
         }
       }
+      if (kind === "issue" && row.slot !== null) {
+        // ระบุช่อง: ยอดถัง (ล็อต, เจ้าของ, ช่อง) ห้ามติดลบ (20270301010000)
+        if (bomRodSlotBalance(next, lot.id, owner, row.slot) + row.qty < -1e-9) fail("BOM_ROD_SLOT_SHORT");
+        moves += bomRodPush(next, nextVersion, at, actor, { id: row.id, lotId: lot.id, itemCode: lot.itemCode, kind, qty: row.qty, ownerOrderId: owner, forOrderId: forId, note: row.note, slot: row.slot });
+        continue;
+      }
+      if (kind === "adjust" && row.slot !== null) {
+        // ระบุช่อง: ลบได้ไม่เกินยอดสต็อกกลางของช่อง · บวกเข้าช่องใหม่ได้
+        if (row.qty < 0 && bomRodSlotBalance(next, lot.id, null, row.slot) + row.qty < -1e-9) fail("BOM_ROD_SLOT_SHORT");
+        moves += bomRodPush(next, nextVersion, at, actor, { id: row.id, lotId: lot.id, itemCode: lot.itemCode, kind, qty: row.qty, ownerOrderId: owner, forOrderId: forId, note: row.note, slot: row.slot });
+        continue;
+      }
+      // ไม่ระบุช่อง: ยอดถังรวมห้ามติดลบก่อน (BOM_ROD_EXCEEDS)
       if (bomRodBalance(next, lot.id, owner) + row.qty < -1e-9) fail("BOM_ROD_EXCEEDS");
-      moves += bomRodPush(next, nextVersion, at, actor, { id: row.id, lotId: lot.id, itemCode: lot.itemCode, kind, qty: row.qty, ownerOrderId: owner, forOrderId: forId, note: row.note });
+      if (kind === "issue") {
+        // client เก่า: แบ่งแถวตามช่องของถังนั้นตามเลขช่อง · แถวแรกใช้ id ของ client แถวที่เหลือ id ใหม่
+        let left = bomRodRound(-row.qty);
+        let first = true;
+        for (const bucket of bomRodLotBuckets(next, lot.id, (candidate) => candidate.owner === owner).sort((a, b) => bomSlotCmp(a.slot, b.slot))) {
+          if (left <= 1e-9) break;
+          const part = bomRodRound(Math.min(left, bucket.qty));
+          moves += bomRodPush(next, nextVersion, at, actor, { id: first ? row.id : bomNewUuid(), lotId: lot.id, itemCode: lot.itemCode, kind, qty: -part, ownerOrderId: owner, forOrderId: forId, note: row.note, slot: bucket.slot });
+          first = false;
+          left = bomRodRound(left - part);
+        }
+        if (left > 1e-9) fail("BOM_ROD_EXCEEDS");
+        continue;
+      }
+      // ปรับยอดไม่ระบุช่อง: สต็อกกลางของล็อตอยู่ช่องเดียว = ช่องนั้น · ไม่มียอดเลย = ช่องแรกของล็อต · มากกว่าหนึ่งช่อง = BOM_ROD_SLOT_REQUIRED
+      const central = bomRodLotBuckets(next, lot.id, (candidate) => candidate.owner === null);
+      if (central.length > 1) fail("BOM_ROD_SLOT_REQUIRED");
+      moves += bomRodPush(next, nextVersion, at, actor, { id: row.id, lotId: lot.id, itemCode: lot.itemCode, kind, qty: row.qty, ownerOrderId: owner, forOrderId: forId, note: row.note, slot: central.length === 1 ? central[0].slot : lot.location ?? "" });
     }
     return { moves };
   }
@@ -2114,15 +2261,15 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     const sums = new Map();
     for (const move of next.rodMoves) {
       if (move.itemCode !== itemCode) continue;
-      const key = `${move.lotId}\u0000${bomRodOwner(move.ownerOrderId) ?? ""}`;
+      const key = `${move.lotId}\u0000${bomRodOwner(move.ownerOrderId) ?? ""}\u0000${bomSlotOf(move)}`;
       sums.set(key, bomRodRound((sums.get(key) ?? 0) + Number(move.qty)));
     }
     const releasedAt = (owner) => Number(next.orders.find((order) => order.id === owner)?.releasedAt) || 0;
-    return [...sums].map(([key, qty]) => { const [lotId, ownerText] = key.split("\u0000"); return { lot: next.rodLots.find((lot) => lot.id === lotId), owner: ownerText || null, qty }; })
+    return [...sums].map(([key, qty]) => { const [lotId, ownerText, slot] = key.split("\u0000"); return { lot: next.rodLots.find((lot) => lot.id === lotId), owner: ownerText || null, slot, qty }; })
       .filter((bucket) => bucket.lot && bucket.lot.status === "stored" && bucket.qty > 1e-9 && bomRodFreeOwner(next, bucket.owner))
-      .sort((a, b) => (Number(a.lot.receivedAt) || 0) - (Number(b.lot.receivedAt) || 0) || bomCmp(a.lot.lotNo, b.lot.lotNo) || (a.owner === null ? 0 : 1) - (b.owner === null ? 0 : 1) || releasedAt(a.owner) - releasedAt(b.owner) || bomCmp(a.owner ?? "", b.owner ?? ""));
+      .sort((a, b) => (Number(a.lot.receivedAt) || 0) - (Number(b.lot.receivedAt) || 0) || bomCmp(a.lot.lotNo, b.lot.lotNo) || (a.owner === null ? 0 : 1) - (b.owner === null ? 0 : 1) || releasedAt(a.owner) - releasedAt(b.owner) || bomCmp(a.owner ?? "", b.owner ?? "") || bomSlotCmp(a.slot, b.slot));
   }
-  // ปล่อยผลิต (draft → released): ทุกรหัสเส้นยางของผลระเบิด BOM ที่ stockCounts = n > 0 หยิบ n จากสต็อกกลาง FIFO แถว transfer คู่ (−k ถังต้นทาง +k ถังของใบ for = ใบนี้) · ไม่พอ = BOM_ROD_EXCEEDS
+  // ปล่อยผลิต (draft → released): ทุกรหัสเส้นยางของผลระเบิด BOM ที่ stockCounts = n > 0 หยิบ n จากสต็อกกลาง FIFO แถว transfer คู่ (−k ถังต้นทาง +k ถังของใบ for = ใบนี้ ช่องเดิม) · ในล็อตเดียวกันไล่ช่องตามเลขช่อง · ไม่พอ = BOM_ROD_EXCEEDS
   function bomReleaseRodStock(next, order, nextVersion, actor, at) {
     const counts = order.stockCounts && typeof order.stockCounts === "object" && !Array.isArray(order.stockCounts) ? order.stockCounts : {};
     const codes = [...new Set((Array.isArray(order.explosion) ? order.explosion : []).filter((line) => line?.kind === "RB").map((line) => line.itemCode))].sort(bomCmp);
@@ -2136,23 +2283,28 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       for (const bucket of buckets) {
         if (left <= 1e-9) break;
         const k = bomRodRound(Math.min(bucket.qty, left));
-        moves += bomRodPush(next, nextVersion, at, actor, { lotId: bucket.lot.id, itemCode: code, kind: "transfer", qty: -k, ownerOrderId: bucket.owner, forOrderId: order.id });
-        moves += bomRodPush(next, nextVersion, at, actor, { lotId: bucket.lot.id, itemCode: code, kind: "transfer", qty: k, ownerOrderId: order.id, forOrderId: order.id });
+        moves += bomRodPush(next, nextVersion, at, actor, { lotId: bucket.lot.id, itemCode: code, kind: "transfer", qty: -k, ownerOrderId: bucket.owner, forOrderId: order.id, slot: bucket.slot });
+        moves += bomRodPush(next, nextVersion, at, actor, { lotId: bucket.lot.id, itemCode: code, kind: "transfer", qty: k, ownerOrderId: order.id, forOrderId: order.id, slot: bucket.slot });
         left = bomRodRound(left - k);
       }
     }
     return moves;
   }
-  // เปิดใบกลับมาแก้ (released / in_progress → draft): คืนแท่งที่ใบนี้หยิบตอนปล่อยผลิตต่อล็อต t = min(Σ transfer ที่เจ้าของ = ใบนี้ และ for = ใบนี้, ยอดที่ใบถืออยู่) แถว transfer คู่กลับเข้าสต็อกกลาง
+  // เปิดใบกลับมาแก้ (released / in_progress → draft): คืนแท่งที่ใบนี้หยิบตอนปล่อยผลิตต่อล็อต t = min(Σ transfer ที่เจ้าของ = ใบนี้ และ for = ใบนี้, ยอดที่ใบถืออยู่) แล้วกระจาย t ตามช่องที่ถังของใบมียอด (ตามเลขช่อง) แถว transfer คู่กลับเข้าสต็อกกลางช่องเดิม
   function bomReturnRodStock(next, orderId, nextVersion, actor, at) {
     const nets = new Map();
     for (const move of next.rodMoves) if (move.kind === "transfer" && move.forOrderId === orderId && bomRodOwner(move.ownerOrderId) === orderId) nets.set(move.lotId, { itemCode: move.itemCode, qty: bomRodRound((nets.get(move.lotId)?.qty ?? 0) + Number(move.qty)) });
     let moves = 0;
     for (const [lotId, entry] of [...nets].sort((a, b) => bomCmp(a[0], b[0]))) {
-      const t = bomRodRound(Math.min(entry.qty, bomRodBalance(next, lotId, orderId)));
-      if (!(t > 1e-9)) continue;
-      moves += bomRodPush(next, nextVersion, at, actor, { lotId, itemCode: entry.itemCode, kind: "transfer", qty: -t, ownerOrderId: orderId, forOrderId: orderId });
-      moves += bomRodPush(next, nextVersion, at, actor, { lotId, itemCode: entry.itemCode, kind: "transfer", qty: t, ownerOrderId: null, forOrderId: orderId });
+      let left = bomRodRound(Math.min(entry.qty, bomRodBalance(next, lotId, orderId)));
+      if (!(left > 1e-9)) continue;
+      for (const bucket of bomRodLotBuckets(next, lotId, (candidate) => candidate.owner === orderId).sort((a, b) => bomSlotCmp(a.slot, b.slot))) {
+        if (left <= 1e-9) break;
+        const t = bomRodRound(Math.min(left, bucket.qty));
+        moves += bomRodPush(next, nextVersion, at, actor, { lotId, itemCode: entry.itemCode, kind: "transfer", qty: -t, ownerOrderId: orderId, forOrderId: orderId, slot: bucket.slot });
+        moves += bomRodPush(next, nextVersion, at, actor, { lotId, itemCode: entry.itemCode, kind: "transfer", qty: t, ownerOrderId: null, forOrderId: orderId, slot: bucket.slot });
+        left = bomRodRound(left - t);
+      }
     }
     return moves;
   }
@@ -2395,6 +2547,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         const keyField = list === "boms" || list === "routings" || list === "orders" || list === "jobs" ? "id" : list === "customers" ? "name" : "code";
         const hasKey = list === "colorSets" || list === "packages" ? record?.base && record?.code : record?.[keyField] && String(record[keyField]).trim();
         if (!record || typeof record !== "object" || !hasKey) fail("BOM_INVALID_RECORD");
+        // หน่วยความยาวของยางเส้นยาว (private.bom_save_items 20270301010000): rubber.lengthUnit = mm | cm | m · อื่น (ไม่ใช่ข้อความ ตัวใหญ่ ว่าง) = BOM_INVALID_RUBBER · null = ไม่ระบุ
+        if (list === "items" && record.rubber && typeof record.rubber === "object" && record.rubber.lengthUnit !== undefined && record.rubber.lengthUnit !== null && !["mm", "cm", "m"].includes(record.rubber.lengthUnit)) fail("BOM_INVALID_RUBBER");
         const id = idOf(record);
         const index = next[list].findIndex((row) => idOf(row) === id);
         const prev = index === -1 ? null : next[list][index];
@@ -7083,6 +7237,8 @@ export function installMockSupabase(win, create, options = {}) {
     bomDemo: params.has("bomdemo"),
     // ?ganttdemo=1 = ชุดสาธิตของ ?bomdemo=1 + ใบสาธิตแผนผลิต (ช้า / เสี่ยง / PT-BG คู่ขนาน) + วันหยุดบริษัทข้างหน้า · เปิดที่ #/pp?p=gantt
     ganttDemo: params.has("ganttdemo"),
+    // ?srscale=300 = ชุดสาธิตของ BOM + ล็อตยางเส้นยาวเพิ่มราว 300 ล็อตในหลายช่อง (ดู #/sr?tab=stock ที่ปริมาณจริง) · ใช้คู่กับ ?bomdemo=1 หรือ ?ganttdemo=1
+    srScale: Math.max(0, Math.min(2000, Number(params.get("srscale")) || 0)),
     // ?mdrtrend=1 = ชุดสาธิตของสัญญาณแนวโน้มใน MNP LAB · MDR (สูตร DEMO-SHIFT / TREND / EDGE / OK / FEW และกราฟช่วงอ้างอิง DEMO-DROP / OUTLIER / 1DAY / SET ของ F1) · เปิดที่ #/lab?module=mdr&part=F1
     mdrTrendDemo: params.has("mdrtrend"),
     // ?mdrcure=1 = ชุดสาธิตของคอลัมน์ เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง · เวลาทดสอบแนะนำ ของรายการสูตร (สูตร CURE-* ของ F1 และ F2) · เปิดที่ #/lab?module=mdr&part=F1
