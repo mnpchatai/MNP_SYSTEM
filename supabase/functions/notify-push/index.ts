@@ -8,6 +8,7 @@ import {
   PAUSED_ERROR,
   pauseDigestPayload,
   pausedEmployeeSet,
+  pushBody,
   pushTitle,
   pushUrlFor,
   settleRow,
@@ -159,6 +160,21 @@ async function loadRequestNumbers(admin: Admin, rows: ClaimedRow[]) {
   return numbers;
 }
 
+// เนื้อหาของแจ้งเตือน (body) — app_claim_push_notifications ไม่คืนคอลัมน์นี้ จึงดึงแยกที่นี่ (ไม่ต้องแก้ฟังก์ชันในฐานข้อมูล)
+// เป็นของเสริมเหมือนเลขที่เอกสาร: ดึงไม่ได้ก็ยังส่งได้ด้วยหัวข้ออย่างเดียว
+async function loadBodies(admin: Admin, rows: ClaimedRow[]) {
+  const bodies = new Map<string, string>();
+  const { data, error } = await admin.from("notifications").select("id, body").in("id", rows.map((row) => row.id));
+  if (error) {
+    console.warn("notify-push: notification bodies unavailable");
+    return bodies;
+  }
+  for (const item of (data ?? []) as { id: string; body: string | null }[]) {
+    if (item.body) bodies.set(item.id, item.body);
+  }
+  return bodies;
+}
+
 async function drainQueue(admin: Admin) {
   const { data, error } = await admin.rpc("app_claim_push_notifications", { p_limit: BATCH_LIMIT });
   if (error) throw new Error("CLAIM_FAILED");
@@ -167,8 +183,9 @@ async function drainQueue(admin: Admin) {
   if (!rows.length) return summary;
 
   const recipientIds = [...new Set(rows.map((row) => row.recipient_id))];
-  const [requestNumbers, employeesResult, subscriptionsResult, pausesResult] = await Promise.all([
+  const [requestNumbers, bodies, employeesResult, subscriptionsResult, pausesResult] = await Promise.all([
     loadRequestNumbers(admin, rows),
+    loadBodies(admin, rows),
     admin.from("employees").select("id, is_active").in("id", recipientIds),
     admin.from("push_subscriptions").select("id, employee_id, endpoint, p256dh, auth, failure_count").in("employee_id", recipientIds),
     // คิวรีเดียวต่อรอบ (ไม่ใช่ต่อแถว) · ใช้ดัชนี primary key ของ employee_id
@@ -217,8 +234,11 @@ async function drainQueue(admin: Admin) {
       // (ไม่ลองซ้ำ ไม่กลับเป็น pending — ตอนครบเวลาฐานข้อมูลนับแถว PAUSED ที่ยังไม่อ่านไปส่ง Push สรุปให้แทน)
       if (pausedEmployees.has(row.recipient_id)) return await settle(row, "skipped", PAUSED_ERROR);
 
+      const title = pushTitle(row.title, row.request_id ? requestNumbers.get(row.request_id) : null);
+      const body = pushBody(bodies.get(row.id), title);
       const payload = JSON.stringify({
-        title: pushTitle(row.title, row.request_id ? requestNumbers.get(row.request_id) : null),
+        title,
+        ...(body ? { body } : {}),
         url: pushUrlFor(row),
         // tag ผูกกับแถวแจ้งเตือน: แจ้งเตือนคนละเรื่องไม่ทับกันบนหน้าจอ แต่ส่งซ้ำแถวเดิมไม่ขึ้นสองอัน
         tag: `n-${row.id}`,

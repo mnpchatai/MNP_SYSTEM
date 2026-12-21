@@ -45,7 +45,7 @@ export function pushUrlFor(row: PushRow): string {
   return "#/notifications";
 }
 
-// ข้อความบนหน้าจอล็อก = หัวเรื่องของแจ้งเตือน + เลขที่เอกสาร (ถ้ามีคำร้อง) เท่านั้น ไม่มีรายละเอียดอื่น
+// หัวข้อบนหน้าจอ = หัวเรื่องของแจ้งเตือน + เลขที่เอกสาร (ถ้ามีคำร้อง) · รายละเอียดอยู่ใน pushBody() ด้านล่าง
 // ไม่ใส่ซ้ำถ้าหัวเรื่องมีเลขที่นั้นอยู่แล้ว และตัดความยาวไว้ไม่ให้ payload เกินขีดจำกัด ~4 KB ของ Web Push
 const MAX_TITLE_LENGTH = 180;
 
@@ -55,6 +55,22 @@ export function pushTitle(title: string | null | undefined, requestNo: string | 
   const text = number && !base.includes(number) ? `${base} · ${number}` : base;
   const fallback = text || "มีการแจ้งเตือนใหม่";
   return fallback.length > MAX_TITLE_LENGTH ? `${fallback.slice(0, MAX_TITLE_LENGTH - 1)}…` : fallback;
+}
+
+// เนื้อหาของแจ้งเตือน (notifications.body) ใต้หัวข้อ — เจ้าของระบบเลือก 2026-12-21 ให้แสดงเนื้อหาเต็มบนหน้าจอล็อกได้
+// คงการขึ้นบรรทัดใหม่ไว้ (ระบบปฏิบัติการแสดงหลายบรรทัดเมื่อขยาย) ยุบช่องว่างซ้ำ ตัดบรรทัดว่างเกิน
+// ไม่ใส่ถ้าว่างหรือซ้ำกับหัวข้อ · ตัดที่ 600 ตัวอักษร: ภาษาไทย 3 ไบต์/ตัว ≈ 1.8 KB + หัวข้อ ≤ 540 ไบต์ ยังต่ำกว่า ~4 KB ของ Web Push
+const MAX_BODY_LENGTH = 600;
+
+export function pushBody(body: string | null | undefined, title: string): string {
+  const text = String(body ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/[ \t\u00a0]+/g, " ").trim())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (!text || text === title.trim()) return "";
+  return text.length > MAX_BODY_LENGTH ? `${text.slice(0, MAX_BODY_LENGTH - 1)}…` : text;
 }
 
 // endpoint ต้องมาจาก push service ของเบราว์เซอร์จริงเท่านั้น: ผู้ใช้ที่ล็อกอินแล้วบันทึก endpoint อะไรก็ได้ผ่าน RPC

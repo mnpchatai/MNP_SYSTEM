@@ -10,7 +10,7 @@ const source = readFileSync(new URL("../../supabase/functions/notify-push/payloa
 const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const exports = {};
 vm.runInNewContext(output, { exports, URL, encodeURIComponent, Array, String });
-const { pushUrlFor, pushTitle, isAllowedPushEndpoint } = exports;
+const { pushUrlFor, pushTitle, pushBody, isAllowedPushEndpoint } = exports;
 // ผลลัพธ์ที่สร้างใน vm มี prototype ของอีก realm จึงแปลงเป็น object ธรรมดาก่อนเทียบด้วย deepEqual
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const classifySendError = (error) => plain(exports.classifySendError(error));
@@ -32,7 +32,7 @@ test("push links are relative hash routes that match the in-app bell", () => {
   for (const value of [pushUrlFor(row({ request_id: "x" })), pushUrlFor(row())]) assert.ok(value.startsWith("#/"), "never an absolute URL or path");
 });
 
-test("lock screen text is the title plus the document number and nothing else", () => {
+test("push title is the notification title plus the document number", () => {
   assert.equal(pushTitle("มีใบคำร้อง รอท่านพิจารณาอนุมัติ", "MT 012/26"), "มีใบคำร้อง รอท่านพิจารณาอนุมัติ · MT 012/26");
   assert.equal(pushTitle("แจ้งเตือน", null), "แจ้งเตือน");
   assert.equal(pushTitle("MT 012/26 อนุมัติแล้ว", "MT 012/26"), "MT 012/26 อนุมัติแล้ว");
@@ -162,4 +162,17 @@ test("notify-push wiring: PAUSED code matches the migration, checked after NO_SU
   assert.match(index, /if \(employeesResult\.error \|\| subscriptionsResult\.error\) throw new Error\("LOOKUP_FAILED"\)/);
   assert.ok(!/pausesResult\.error/.test(index), "a failed pause lookup never aborts the round");
   assert.match(migration, /body := '\{"mode":"pause-digest"\}'/);
+});
+
+test("push body carries the full notification text under the title", () => {
+  assert.equal(pushBody("ผู้ขอ: สมชาย\nรายการ: ปั๊มน้ำรั่ว", "หัวข้อ"), "ผู้ขอ: สมชาย\nรายการ: ปั๊มน้ำรั่ว");
+  assert.equal(pushBody("  ช่องว่าง   ซ้ำ \r\n\n\n\nบรรทัดถัดไป  ", "หัวข้อ"), "ช่องว่าง ซ้ำ\n\nบรรทัดถัดไป");
+  assert.equal(pushBody("", "หัวข้อ"), "");
+  assert.equal(pushBody(null, "หัวข้อ"), "");
+  assert.equal(pushBody("หัวข้อ", "หัวข้อ"), "", "no body that only repeats the title");
+  const long = pushBody("ก".repeat(2000), "หัวข้อ");
+  assert.equal(long.length, 600);
+  assert.ok(long.endsWith("…"));
+  const payload = JSON.stringify({ title: pushTitle("ห".repeat(500), "MT 012/26"), body: long, url: "#/notifications", tag: "n-00000000-0000-0000-0000-000000000000" });
+  assert.ok(new TextEncoder().encode(payload).length < 3000, "stays well under the ~4 KB Web Push limit");
 });
