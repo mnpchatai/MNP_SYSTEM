@@ -234,7 +234,7 @@ async function drainQueue(admin: Admin) {
       // (ไม่ลองซ้ำ ไม่กลับเป็น pending — ตอนครบเวลาฐานข้อมูลนับแถว PAUSED ที่ยังไม่อ่านไปส่ง Push สรุปให้แทน)
       if (pausedEmployees.has(row.recipient_id)) return await settle(row, "skipped", PAUSED_ERROR);
 
-      const title = pushTitle(row.title, row.request_id ? requestNumbers.get(row.request_id) : null);
+      const title = pushTitle(row.title, row.request_id ? requestNumbers.get(row.request_id) : null, bodies.get(row.id));
       const body = pushBody(bodies.get(row.id), title);
       const payload = JSON.stringify({
         title,

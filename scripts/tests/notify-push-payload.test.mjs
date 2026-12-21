@@ -38,6 +38,10 @@ test("push title is the notification title plus the document number", () => {
   assert.equal(pushTitle("MT 012/26 อนุมัติแล้ว", "MT 012/26"), "MT 012/26 อนุมัติแล้ว");
   assert.equal(pushTitle("  หลาย\n  บรรทัด ", ""), "หลาย บรรทัด");
   assert.equal(pushTitle("", null), "มีการแจ้งเตือนใหม่");
+  // เนื้อหามีเลขที่อยู่แล้ว (บรรทัดแรกของ body) ไม่ต่อเลขที่ท้ายหัวข้อซ้ำ · เนื้อหาไม่มีเลขที่ยังต่อตามเดิม
+  assert.equal(pushTitle("มีใบคำร้อง รอท่านพิจารณาอนุมัติ", "MT 012/26", "MT 012/26 · ปั๊มน้ำรั่ว\nผู้ยื่น: สมชาย"), "มีใบคำร้อง รอท่านพิจารณาอนุมัติ");
+  assert.equal(pushTitle("มีใบคำร้อง รอท่านพิจารณาอนุมัติ", "MT 012/26", "ปั๊มน้ำรั่ว"), "มีใบคำร้อง รอท่านพิจารณาอนุมัติ · MT 012/26");
+  assert.equal(pushTitle("มีใบคำร้อง รอท่านพิจารณาอนุมัติ", "MT 012/26", null), "มีใบคำร้อง รอท่านพิจารณาอนุมัติ · MT 012/26");
   const long = pushTitle("ก".repeat(500), "MT 1/26");
   assert.equal(long.length, 180);
   assert.ok(long.endsWith("…"));

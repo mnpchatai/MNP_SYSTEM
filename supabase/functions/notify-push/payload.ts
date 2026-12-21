@@ -45,14 +45,20 @@ export function pushUrlFor(row: PushRow): string {
   return "#/notifications";
 }
 
-// หัวข้อบนหน้าจอ = หัวเรื่องของแจ้งเตือน + เลขที่เอกสาร (ถ้ามีคำร้อง) · รายละเอียดอยู่ใน pushBody() ด้านล่าง
+// หัวข้อบนหน้าจอ = หัวเรื่องของแจ้งเตือน + เลขที่เอกสาร (ถ้ามีคำร้อง และเนื้อหายังไม่มีเลขที่นั้น) · รายละเอียดอยู่ใน pushBody() ด้านล่าง
 // ไม่ใส่ซ้ำถ้าหัวเรื่องมีเลขที่นั้นอยู่แล้ว และตัดความยาวไว้ไม่ให้ payload เกินขีดจำกัด ~4 KB ของ Web Push
 const MAX_TITLE_LENGTH = 180;
 
-export function pushTitle(title: string | null | undefined, requestNo: string | null | undefined): string {
+export function pushTitle(
+  title: string | null | undefined,
+  requestNo: string | null | undefined,
+  body?: string | null,
+): string {
   const base = String(title ?? "").replace(/\s+/g, " ").trim();
   const number = String(requestNo ?? "").trim();
-  const text = number && !base.includes(number) ? `${base} · ${number}` : base;
+  // เนื้อหาที่แสดงใต้หัวข้อมีเลขที่อยู่แล้ว (บรรทัดแรกของ body หลายบรรทัด) ไม่ต้องต่อเลขที่ท้ายหัวข้อซ้ำ
+  const bodyHasNumber = !!number && String(body ?? "").includes(number);
+  const text = number && !bodyHasNumber && !base.includes(number) ? `${base} · ${number}` : base;
   const fallback = text || "มีการแจ้งเตือนใหม่";
   return fallback.length > MAX_TITLE_LENGTH ? `${fallback.slice(0, MAX_TITLE_LENGTH - 1)}…` : fallback;
 }

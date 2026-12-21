@@ -231,6 +231,58 @@ select ok(
   'NCR cancel: status, who did it and the reason'
 );
 
+-- 3.1 ป้ายของข้อความจากประวัติขึ้นกับ action: ออกใบไม่มีบรรทัด "โดย" (ซ้ำกับ ออกโดย) · assign_responder ไม่แสดง note
+--     · answer_info = คำตอบ · dispose = ความเห็น · ขอข้อมูลเพิ่ม = เหตุผล · action อื่น = หมายเหตุ
+update public.ncr_reports set status = 'awaiting_disposition', cancelled_by = null, cancelled_at = null, cancel_reason = null
+where id = '77000000-0000-0000-0000-000000000001';
+
+select private.ncr_log('77000000-0000-0000-0000-000000000001', null, 'awaiting_disposition', 'issue', null, '50000000-0000-0000-0000-000000000003');
+-- เรียกฟังก์ชันสร้างเนื้อหาตรง ๆ (ไม่ต้องมีผู้รับในข้อมูลทดสอบ) เพื่อตรวจรูปแบบ
+select ok(
+  private.ncr_notification_body('/ncr/77000000-0000-0000-0000-000000000001', 'NBD-1/26 · NBD สินค้าทดสอบ') not like '%' || E'\n' || 'โดย:%'
+  and private.ncr_notification_body('/ncr/77000000-0000-0000-0000-000000000001', 'NBD-1/26 · NBD สินค้าทดสอบ') like '%' || E'\n' || 'ออกโดย: สายฝน พนักงาน%',
+  'NCR issue: the body has "ออกโดย" but no "โดย" line'
+);
+
+select private.ncr_log('77000000-0000-0000-0000-000000000001', 'awaiting_response', 'awaiting_response', 'assign_responder', 'PRD: สมชาย หัวหน้างาน', '50000000-0000-0000-0000-000000000002');
+select ok(
+  private.ncr_notification_body('/ncr/77000000-0000-0000-0000-000000000001', 'NBD-1/26 · NBD สินค้าทดสอบ') like '%' || E'\n' || 'โดย: สมชาย หัวหน้างาน'
+  and private.ncr_notification_body('/ncr/77000000-0000-0000-0000-000000000001', 'NBD-1/26 · NBD สินค้าทดสอบ') not like '%PRD: สมชาย%'
+  and private.ncr_notification_body('/ncr/77000000-0000-0000-0000-000000000001', 'NBD-1/26 · NBD สินค้าทดสอบ') not like '%เหตุผล:%'
+  and private.ncr_notification_body('/ncr/77000000-0000-0000-0000-000000000001', 'NBD-1/26 · NBD สินค้าทดสอบ') not like '%หมายเหตุ:%',
+  'NCR assign_responder: shows who did it but no note line'
+);
+
+select private.ncr_log('77000000-0000-0000-0000-000000000001', 'awaiting_disposition', 'awaiting_response', 'dispose', 'ให้แก้ไขภายในสัปดาห์นี้', '50000000-0000-0000-0000-000000000002');
+select ok(
+  private.ncr_notification_body('/ncr/77000000-0000-0000-0000-000000000001', 'NBD-1/26 · NBD สินค้าทดสอบ') like '%' || E'\n' || 'ความเห็น: ให้แก้ไขภายในสัปดาห์นี้',
+  'NCR dispose: the note is labelled ความเห็น'
+);
+
+select private.ncr_log('77000000-0000-0000-0000-000000000001', 'awaiting_signoff', 'awaiting_info', 'request_info', 'ขอรูปถ่ายหน้างาน', '50000000-0000-0000-0000-000000000002');
+select ok(
+  private.ncr_notification_body('/ncr/77000000-0000-0000-0000-000000000001', 'NBD-1/26 · NBD สินค้าทดสอบ') like '%' || E'\n' || 'เหตุผล: ขอรูปถ่ายหน้างาน',
+  'NCR request_info: the note is labelled เหตุผล'
+);
+
+select private.ncr_log('77000000-0000-0000-0000-000000000001', 'awaiting_info', 'awaiting_signoff', 'answer_info', 'แนบรูปแล้ว', '50000000-0000-0000-0000-000000000003');
+select ok(
+  private.ncr_notification_body('/ncr/77000000-0000-0000-0000-000000000001', 'NBD-1/26 · NBD สินค้าทดสอบ') like '%' || E'\n' || 'คำตอบ: แนบรูปแล้ว',
+  'NCR answer_info: the note is labelled คำตอบ'
+);
+
+select private.ncr_log('77000000-0000-0000-0000-000000000001', 'awaiting_signoff', 'awaiting_signoff', 'edit_section2', 'แก้ตัวเลขผิด', '50000000-0000-0000-0000-000000000003');
+select ok(
+  private.ncr_notification_body('/ncr/77000000-0000-0000-0000-000000000001', 'NBD-1/26 · NBD สินค้าทดสอบ') like '%' || E'\n' || 'เหตุผล: แก้ตัวเลขผิด',
+  'NCR edit_*: the note is labelled เหตุผล'
+);
+
+select private.ncr_log('77000000-0000-0000-0000-000000000001', 'awaiting_signoff', 'awaiting_signoff', 'something_else', 'ข้อความอื่น', '50000000-0000-0000-0000-000000000003');
+select ok(
+  private.ncr_notification_body('/ncr/77000000-0000-0000-0000-000000000001', 'NBD-1/26 · NBD สินค้าทดสอบ') like '%' || E'\n' || 'หมายเหตุ: ข้อความอื่น',
+  'NCR other actions: the note is labelled หมายเหตุ'
+);
+
 -- 4. ไม่แตะ / ไม่ล้ม ------------------------------------------------------------------
 -- 4.1 สรุปงานค้าง/ทวงงาน (kind reminder/escalation) แม้ผูก request_id
 delete from public.notifications where request_id = (select id from target);

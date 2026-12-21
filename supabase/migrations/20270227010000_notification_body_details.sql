@@ -21,11 +21,14 @@
 -- begin ... exception when others แล้วใช้ body เดิมแทน ไม่ใส่อีเมล/รหัสผ่าน/โทเคนใดๆ ข้อความที่ผู้ใช้พิมพ์ถูกตัดช่องว่างซ้ำ
 -- และจำกัดความยาวต่อช่อง ส่วน body ทั้งก้อนไม่เกิน 1500 ตัวอักษร
 --
--- ไม่ต้องรอ client: Pilot/อีเมล/Push รุ่นเดิมแสดง body หลายบรรทัดได้ (อาจต่อเป็นบรรทัดเดียว) ลำดับ deploy ไม่สำคัญ
+-- ลำดับ deploy (สำคัญ): notify-email ที่ใช้งานอยู่บน production ยังอ่านสถานะด้วย regex แบบไม่ multiline บน body ทั้งก้อน
+--   ("^\S+ เปลี่ยนเป็น (.+?)\s*$") เมื่อ body เป็นหลายบรรทัดจะอ่านสถานะไม่ได้ อีเมลเปลี่ยนสถานะจะผิดชนิด
+--   จึงต้อง deploy Edge Function notify-email และ notify-push (รุ่นใหม่ที่อ่านสถานะจากบรรทัดแรกและตัดบรรทัดที่ซ้ำกับตารางข้อมูล)
+--   ให้เสร็จก่อน → แล้วจึง apply migration นี้ (ด้วยความเห็นชอบของผู้ใช้) → แล้วจึง merge client (Pilot)
 --
 -- Rollback: drop trigger notifications_enrich_body on public.notifications; แล้ว drop function
 --   private.notifications_enrich_body(), private.request_notification_body(uuid, uuid, text, text),
---   private.ncr_notification_body(text, text), private.notification_clip(text, integer)
+--   private.ncr_notification_body(text, text), private.notification_person(uuid), private.notification_clip(text, integer)
 --   (แถวที่เขียนไปแล้วยังเป็นข้อความหลายบรรทัดตามเดิม ไม่เสียหาย)
 -- ============================================================================
 
@@ -276,6 +279,7 @@ declare
   v_issuer_dept text;
   v_actor_id uuid;
   v_note text;
+  v_hist_action text;
   v_found_history boolean := false;
   v_line text;
   v_lines text[] := '{}';
@@ -343,18 +347,30 @@ begin
   end if;
 
   -- แถวประวัติที่ private.ncr_log เขียนในธุรกรรมเดียวกันก่อนแจ้งเตือน (ส่งกลับ ขอข้อมูล ยกเลิก ฯลฯ)
-  select h.changed_by, nullif(btrim(h.note), ''), true into v_actor_id, v_note, v_found_history
+  select h.changed_by, nullif(btrim(h.note), ''), h.action, true into v_actor_id, v_note, v_hist_action, v_found_history
   from public.ncr_status_history h
   where h.ncr_id = v_ncr.id and h.changed_at = now()
   order by h.id desc
   limit 1;
   if v_found_history then
-    v_line := private.notification_person(v_actor_id);
-    if v_line is not null then
-      v_lines := v_lines || ('โดย: ' || v_line);
+    -- ออกใบ NCR: ผู้ทำรายการคือผู้ออกใบ (มีบรรทัด "ออกโดย" แล้ว) ไม่ใส่ซ้ำ
+    if v_hist_action is distinct from 'issue' then
+      v_line := private.notification_person(v_actor_id);
+      if v_line is not null then
+        v_lines := v_lines || ('โดย: ' || v_line);
+      end if;
     end if;
-    if v_note is not null then
-      v_lines := v_lines || ('เหตุผล: ' || private.notification_clip(v_note, 300));
+    -- ป้ายของข้อความที่ผู้ทำรายการพิมพ์ ขึ้นกับชนิดการกระทำ (action ของ private.ncr_log)
+    --   assign_responder: note เป็นข้อความที่ระบบสร้างเอง (ชื่อผู้ตอบ) ไม่ใช่สิ่งที่ผู้ใช้พิมพ์ ไม่แสดง
+    if v_note is not null and v_hist_action is distinct from 'assign_responder' then
+      v_lines := v_lines || (
+        case
+          when v_hist_action in ('cancel', 'request_info') or v_hist_action like 'edit\_%' then 'เหตุผล: '
+          when v_hist_action = 'answer_info' then 'คำตอบ: '
+          when v_hist_action = 'dispose' or v_hist_action like 'followup\_%' then 'ความเห็น: '
+          else 'หมายเหตุ: '
+        end || private.notification_clip(v_note, 300)
+      );
     end if;
   end if;
 
@@ -401,6 +417,7 @@ begin
     end if;
   exception when others then
     -- การเติมเนื้อหาเป็นของเสริม ห้ามทำให้การแจ้งเตือนหรือธุรกรรมของคำร้องล้ม
+    raise warning 'notifications_enrich_body: % [%]', sqlerrm, sqlstate;
     return new;
   end;
   return new;
