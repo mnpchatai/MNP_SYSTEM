@@ -90,7 +90,7 @@ where request_id = '93000000-0000-0000-0000-000000000103' and step_order = 2;
 select ok(not has_function_privilege('anon', 'public.app_edit_request_cc(uuid, uuid[], text)', 'execute'), 'anon cannot execute app_edit_request_cc');
 select ok(has_function_privilege('authenticated', 'public.app_edit_request_cc(uuid, uuid[], text)', 'execute'), 'authenticated can execute app_edit_request_cc');
 select ok((select prosecdef from pg_proc where oid = 'public.app_edit_request_cc(uuid, uuid[], text)'::regprocedure), 'app_edit_request_cc is security definer');
-select ok((select proconfig::text from pg_proc where oid = 'public.app_edit_request_cc(uuid, uuid[], text)'::regprocedure) like '%search_path=""%', 'app_edit_request_cc has an empty search_path');
+select ok('search_path=""' = any((select proconfig from pg_proc where oid = 'public.app_edit_request_cc(uuid, uuid[], text)'::regprocedure)), 'app_edit_request_cc has an empty search_path');
 
 -- 1. ไม่ได้ล็อกอิน -------------------------------------------------------------------------
 set local role authenticated;
