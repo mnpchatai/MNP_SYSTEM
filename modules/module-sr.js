@@ -328,13 +328,16 @@
   function trackSlotScroll(node, pageCtx) {
     const slot = pageCtx.params?.get("slot") ?? null;
     const lot = pageCtx.params?.get("lot") ?? null;
-    const view = { slot, lot };
-    const before = lastSlotView;
+    // page = เส้นทาง + แท็บ: ค่าที่จำไว้ใช้เฉพาะเมื่ออยู่หน้าเดียวกัน (SR ในคลัง หรือแท็บยางเส้นยาวของ GR) ไม่ข้ามโมดูล / แท็บ
+    const page = `${String(location.hash || "").split("?")[0]}|${pageCtx.params?.get("tab") ?? ""}`;
+    const view = { page, slot, lot };
+    const before = lastSlotView?.page === page ? lastSlotView : null;
     lastSlotView = view;
     if (!before || (before.slot === slot && before.lot === lot)) return;
     if (slot !== null || lot !== null) { window.scrollTo?.(0, 0); return; }
     if (before.slot === null) return;
-    const card = [...node.querySelectorAll("[data-slot-card]")].find((entry) => entry.dataset.slotCard === before.slot);
+    const want = before.slot === NO_SLOT ? "" : before.slot;
+    const card = [...node.querySelectorAll("[data-slot-card]")].find((entry) => entry.dataset.slotCard === want);
     card?.scrollIntoView?.({ block: "center", behavior: "auto" });
   }
   function bindPage(node, pageCtx) {
