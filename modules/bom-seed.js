@@ -212,9 +212,13 @@
     // หัวหน้า / ฝ่ายวางแผนบันทึกแทนพนักงานย้อนหลัง k วัน
     const record = (k, workerId, stepCode, hours, good, reject = 0, reason = "") =>
       A.addGrRecord(d, { jobId: job.id, workDate: R.grDay(now, -k), workerId, stepCode, hours, people: 1, good, reject, reason }, at(evening(k), "planner"));
-    // พนักงาน GR (B05) บันทึกผลของตัวเอง ณ เวลา t สำหรับวันนั้นหรือวันก่อน (offset 0 / −1)
-    const own = (t, offset, stepCode, hours, good, reject = 0, reason = "") =>
-      A.addGrRecord(d, { jobId: job.id, workDate: R.grDay(t, offset), stepCode, hours, people: 1, good, reject, reason }, at(t, "gr"));
+    // พนักงาน GR (B05) ลงผลของงานที่ได้รับมอบด้วย เริ่มงาน → ส่งงาน (20270303010000): เริ่มที่ start ส่งที่ t · ชั่วโมงของผล = เวลาระหว่างสองจุดนี้
+    const asgOf = (stepCode, workerId = "B05") => d.grAssignments.filter((row) => row.jobId === job.id && row.stepCode === stepCode && row.workerId === workerId).at(-1);
+    const own = (start, t, stepCode, good, reject = 0, reason = "") => {
+      const id = asgOf(stepCode).id;
+      if (!R.grWorkRunning(asgOf(stepCode))) A.startGrWork(d, { id }, at(start, "gr"));
+      A.submitGrWork(d, { id, good, reject, reason }, at(t, "gr"));
+    };
     record(4, "GR-DEMO-2", "GR-04", 8, 60, 2, "ขนาดไม่ได้");
     record(4, "GR-DEMO-3", "GR-05", 8, 50);
     record(3, "GR-DEMO-2", "GR-04", 8, 55);
@@ -227,11 +231,12 @@
     record(1, "GR-DEMO-3", "GR-06", 8, 50);
     // มอบหมายงาน (20270302010000): เจาะ (GR-09) ของ B05 มอบไว้เมื่อ 2 วันก่อน ยังไม่ครบยอด = ยกมาถึงวันนี้ · ทากาว (GR-05) วันนี้มอบสองคนทำร่วมกัน (ไม่มีเป้า หัวหน้ากรอกยอดรายคน)
     A.assignGrWork(d, { jobId: job.id, stepCode: "GR-05", workers: [{ workerId: "B05", hours: 4, qty: 30 }, { workerId: "GR-DEMO-2", hours: 4, qty: 30 }] }, at(now - 3 * HOUR, "planner"));
-    // พนักงาน GR บันทึกผลของตัวเองเมื่อวานและวันนี้
-    own(now - 2 * HOUR, -1, "GR-09", 8, 35, 1, "เจาะผิดตำแหน่ง");
+    // เมื่อวานหัวหน้าลงผลเจาะของ B05 แทน (ก่อนมีปุ่มเริ่ม / ส่งงาน) · วันนี้ B05 เริ่มทากาวแล้วส่งงาน แล้วกลับไปเริ่มเจาะต่อ (กำลังทำอยู่)
+    record(1, "B05", "GR-09", 8, 35, 1, "เจาะผิดตำแหน่ง");
     A.requestRods(d, { jobId: job.id, itemCode: "RB-DM02-02-YE03-204-19-34", qty: 10, note: "เส้นยางหมดที่โต๊ะตัด" }, at(now - 90 * 60000, "gr"));
-    own(now - HOUR, 0, "GR-05", 4, 25);
+    own(now - 2.5 * HOUR, now - HOUR, "GR-05", 25);
     A.sendGrToPk(d, { jobId: job.id, qty: 25 }, at(now - 30 * 60000, "planner"));
+    A.startGrWork(d, { id: asgOf("GR-09").id }, at(now - 20 * 60000, "gr"));
     // id ของแถวคงที่ (ชุดสาธิตเหมือนกันทุกครั้งเมื่อ now เท่ากัน): แถวเหล่านี้ไม่ถูกอ้างจากที่อื่นแล้ว
     fixGrDemoIds(d);
   }

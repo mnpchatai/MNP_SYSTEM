@@ -164,6 +164,11 @@
     const unit = (code) => rules.uomLabel?.(code) ?? String(code ?? "");
     const configs = {};
     for (const dept of STEP_DEPTS) configs[dept] = rules.grConfig(d, dept);
+    // GR: งานที่พนักงานส่งครบยอดที่มอบแล้วรอหัวหน้ายืนยันปิด (20270303010000) ต่อ งาน|ขั้น · ดัชนีมอบหมายสร้างครั้งเดียวต่อการคำนวณ
+    const closeWait = new Map();
+    if (typeof rules.grAssignmentIndex === "function" && arr(d.grAssignments).length) {
+      for (const row of rules.grAssignmentIndex(d).waitingOf()) closeWait.set(`${row.jobId}|${row.stepCode}`, (closeWait.get(`${row.jobId}|${row.stepCode}`) ?? 0) + 1);
+    }
     const rbLabel = (stage) => rfRules?.STAGE_LABEL?.[stage] ?? RB_STAGES.find(([id]) => id === stage)?.[1] ?? stage;
     let freeMap = null;
     const freeRods = (code) => {
@@ -302,7 +307,9 @@
           if (progress.planned && progress.steps.length) {
             steps = progress.steps.map((step) => {
               const perHour = rules.grTarget(config, job.itemCode, step.code);
-              return makeStep(step.name, step.good, step.qtyTarget, unit(job.uom), { reject: step.reject, status: step.done ? "ok" : undefined, weight: perHour > 0 ? (step.qtyTarget / perHour) * 60 : null });
+              const waitClose = dept === "GR" ? closeWait.get(`${job.id}|${step.code}`) ?? 0 : 0;
+              return makeStep(step.name, step.good, step.qtyTarget, unit(job.uom), { reject: step.reject, status: step.done ? "ok" : waitClose ? "wa" : undefined, weight: perHour > 0 ? (step.qtyTarget / perHour) * 60 : null,
+                ...(waitClose && !step.done ? { problem: `พนักงานส่ง${step.name}ครบยอดที่มอบแล้ว รอหัวหน้ายืนยันปิด ${waitClose} งาน`, who: "หัวหน้าแผนก GR" } : {}) });
             });
           } else {
             steps = [makeStep(WORK_NAME[dept] ?? "ทำงาน", job.status === "done" ? Math.min(num(job.qtyDone), target) : num(job.qtyDone), target, unit(job.uom), { reject: job.qtyReject, status: job.status === "done" ? "ok" : undefined, weight: null })];

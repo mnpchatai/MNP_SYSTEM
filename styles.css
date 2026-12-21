@@ -6503,11 +6503,33 @@ a.gra-nav-btn:hover { border-color: var(--m500, var(--primary)); }
 .gra-progress .rf-bar { height: 12px; }
 .gra-progress-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; font-weight: 600; }
 .gra-report { display: grid; gap: 12px; }
-.gra-ent { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: end; }
+.gra-ent { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; align-items: end; }
 .gra-ent .field { margin: 0; min-width: 0; }
 .gra-ent input { min-height: 64px; padding: 4px; font-size: 28px; font-weight: 700; text-align: center; }
 .gra-why .select { min-height: 56px; font-size: var(--text-title); }
 .gra-why[hidden] { display: none; }
+/* เริ่ม / พัก / ส่งงาน (20270303010000): แถวสถานะการทำงาน + เวลาทำงาน + ปุ่มสลับ · เหตุผลของเสียเป็นปุ่ม (radio) สองคอลัมน์ */
+.gra-work { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.gra-work[data-gra-work="run"] { border-color: var(--primary); box-shadow: inset 4px 0 0 var(--primary); }
+.gra-work[data-gra-work="wait"] { border-color: transparent; background: var(--success-soft); }
+.gra-clock { display: inline-flex; align-items: baseline; gap: 4px; font-weight: 600; }
+.gra-clock .ui-icon { width: 18px; height: 18px; align-self: center; }
+.gra-clock b { font-size: var(--text-figure); line-height: 1; }
+.gra-clock small { color: var(--muted); }
+.gra-work .gra-work-btn { margin: 0 0 0 auto; min-height: 56px; min-width: 9em; font-size: var(--text-title); }
+fieldset.gra-why { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; min-width: 0; }
+fieldset.gra-why legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
+.gra-why-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.gra-why-opt { position: relative; display: flex; align-items: center; min-height: 56px; padding: 8px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-md); font-weight: 600; cursor: pointer; overflow-wrap: anywhere; }
+.gra-why-opt input { position: absolute; opacity: 0; pointer-events: none; }
+.gra-why-opt:has(input:checked) { color: var(--danger-ink); background: var(--danger-soft); border-color: var(--danger-ink); box-shadow: inset 0 0 0 1px var(--danger-ink); }
+.gra-why-opt:has(input:focus-visible) { outline: 3px solid var(--primary); outline-offset: 2px; }
+.gra-done-note { margin: 0; padding: 12px; font-weight: 600; color: var(--success-ink); background: var(--success-soft); border-radius: var(--radius-md); }
+.gra-close { display: grid; gap: 8px; padding: 14px 16px; margin-bottom: 16px; border-top: 4px solid var(--success-ink); }
+.gra-close .bom-h3 { margin: 0; }
+.gra-close .gra-list > li > span { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.gra-close .gra-list small { color: var(--muted); font-size: var(--text-caption); }
+.gra-close .btn.small { min-height: 44px; }
 .gra-save-row { display: grid; gap: 6px; }
 .gra-save-row .gra-save { margin-top: 0; }
 .gra-list { margin: 0; padding: 0; list-style: none; display: grid; }
@@ -6521,6 +6543,7 @@ a.gra-nav-btn:hover { border-color: var(--m500, var(--primary)); }
 }
 @media (max-width: 480px) {
   .gra-ent input { font-size: 24px; }
+  .gra-work .gra-work-btn { width: 100%; margin-left: 0; }
   .gra-kpi-tile b { font-size: 26px; }
   .gra-panel { padding: 12px; }
   .gra-nav-text { min-width: 5.5em; }

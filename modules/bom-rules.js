@@ -2084,7 +2084,8 @@
     const groups = new Map();
     const byId = new Map();
     for (const assignment of data?.grAssignments ?? []) {
-      if (assignment?.status !== "open") continue;
+      // ปิดแล้ว (closed · หัวหน้ายืนยันปิดเมื่อส่งครบ 20270303010000) ยังอยู่ในลำดับแจกยอด ไม่งั้นผลที่นับให้แถวนั้นไหลไปแถวถัดไป
+      if (assignment?.status !== "open" && assignment?.status !== "closed") continue;
       const key = `${assignment.jobId}|${assignment.stepCode}|${assignment.workerId}`;
       if (!groups.has(key)) groups.set(key, { list: [], records: [] });
       groups.get(key).list.push(assignment);
@@ -2099,6 +2100,7 @@
     }
     const stepLeft = new Map();
     const workerOpen = new Map();
+    const waiting = [];
     for (const group of groups.values()) {
       group.list.sort(grAsgOrder);
       const first = group.list[0];
@@ -2122,7 +2124,8 @@
         const { assignment } = slot;
         const left = Math.max(0, grRound(slot.qty - slot.done));
         byId.set(assignment.id, { done: grRound(slot.done), good: grRound(slot.good), left });
-        if (left > 0) {
+        if (assignment.status === "open" && left <= 0) waiting.push(assignment);
+        if (assignment.status === "open" && left > 0) {
           const stepKey = `${assignment.jobId}|${assignment.stepCode}`;
           stepLeft.set(stepKey, (stepLeft.get(stepKey) ?? 0) + left);
           if (!workerOpen.has(assignment.workerId)) workerOpen.set(assignment.workerId, []);
@@ -2131,6 +2134,7 @@
       }
     }
     for (const list of workerOpen.values()) list.sort(grAsgOrder);
+    waiting.sort(grAsgOrder);
     const info = (assignment) => byId.get(assignment?.id) ?? { done: 0, good: 0, left: assignment?.status === "open" ? Math.max(0, Number(assignment?.qty) || 0) : 0 };
     return {
       doneOf: (assignment) => info(assignment).done,
@@ -2138,6 +2142,9 @@
       leftOf: (assignment) => info(assignment).left,
       isOpen: (assignment) => assignment?.status === "open" && info(assignment).left > 0,
       openOf: (workerId) => workerOpen.get(workerId) ?? [],
+      // ส่งครบยอดแล้ว รอหัวหน้ายืนยันปิด (status open · ยอดที่เหลือ 0) · ไม่ระบุผู้ทำ = ทุกคน
+      waitingOf: (workerId = null) => (workerId ? waiting.filter((assignment) => assignment.workerId === workerId) : [...waiting]),
+      isWaiting: (assignment) => assignment?.status === "open" && byId.has(assignment.id) && info(assignment).left <= 0,
       recordedOf: (jobId, stepCode) => recorded.get(`${jobId}|${stepCode}`) ?? 0,
       assignedLeftOf: (jobId, stepCode) => stepLeft.get(`${jobId}|${stepCode}`) ?? 0,
       groupOf: (jobId, stepCode, workerId) => groups.get(`${jobId}|${stepCode}|${workerId}`)?.list ?? [],
@@ -2168,6 +2175,20 @@
   // ชั่วโมงที่ผู้ทำมีเหลืออยู่ของงานที่เปิด = ชั่วโมงที่มอบ x ส่วนที่ยังไม่ทำ ÷ ยอดที่มอบ (มอบวันนี้ยังไม่ทำ = เต็มจำนวน) · ใช้เทียบกับวันละ 8 ชม.
   const grWorkerHours = (data, workerId, ix = grAssignmentIndex(data)) => grRound(ix.openOf(workerId)
     .reduce((total, assignment) => total + (Number(assignment.hours) || 0) * ix.leftOf(assignment) / Math.max(1, Number(assignment.qty) || 1), 0) * 100) / 100;
+  // ---------- เริ่มงาน / พักงาน / ส่งงาน (20270303010000_bom_gr_work_sessions.sql) ----------
+  // แถวมอบหมายเก็บเวลาทำงานเอง: runSince (ms · กำลังทำตั้งแต่ · null = พักอยู่) · billFrom (ms · ช่วงที่กำลังทำซึ่งยังไม่ได้คิดเป็นชั่วโมงของผลที่ส่ง)
+  //   workedSec (วินาทีที่ทำแล้วของช่วงที่พักไปแล้วทั้งหมด) · unbilledSec (วินาทีของช่วงที่พักแล้วซึ่งยังไม่ได้คิดเป็นชั่วโมง) · startedAt (เริ่มครั้งแรก · null = ยังไม่เคยเริ่ม)
+  // ส่งงาน = ผลรายวันหนึ่งแถว ชั่วโมง = เวลาที่ยังไม่ได้คิด (unbilledSec + ช่วงที่กำลังทำ) ปัดเป็นทศนิยม 2 ตำแหน่ง อย่างน้อย 0.01 ไม่เกิน 24 (ตรงกับ private.bom_gr_bill_hours)
+  const msOf = (value) => (value === null || value === undefined || value === "" ? null : Number(value));
+  const grWorkRunning = (assignment) => msOf(assignment?.runSince) !== null;
+  const grWorkStarted = (assignment) => msOf(assignment?.startedAt) !== null;
+  const grWorkSeconds = (assignment, now) => Math.max(0, (Number(assignment?.workedSec) || 0) + (grWorkRunning(assignment) ? Math.max(0, (Number(now) - msOf(assignment.runSince)) / 1000) : 0));
+  const grBillSeconds = (assignment, now) => Math.max(0, (Number(assignment?.unbilledSec) || 0)
+    + (grWorkRunning(assignment) ? Math.max(0, (Number(now) - (msOf(assignment.billFrom) ?? msOf(assignment.runSince))) / 1000) : 0));
+  const grBillHours = (seconds) => Math.min(GR_LIMITS.hours, Math.max(0.01, Math.round((Number(seconds) || 0) / 36) / 100));
+  // ชั่วโมง:นาที ของวินาที (แสดงเวลาทำงาน) · 3725 → "1:02"
+  const grClock = (seconds) => { const minutes = Math.floor(Math.max(0, Number(seconds) || 0) / 60); return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`; };
+
   // แบ่งยอดให้หลายคน (ต้นแบบ split()): entries = [{ hours, qty? }] · perHour = เป้า ชิ้น/ชม. ที่ 100% (null = ยังไม่ตั้งเป้า)
   //  - มีเป้า: ยอดรวม = min(Σ ชั่วโมง x เป้า ปัดเป็นจำนวนเต็ม, ยอดที่ยังไม่ได้มอบ) แล้วแบ่งตามสัดส่วนชั่วโมง (ปัดลงก่อน เศษที่เหลือให้คนที่เศษมากสุด ผลรวมเท่ายอดรวมพอดี)
   //  - ไม่มีเป้า: หัวหน้ากรอกยอดรายคนเอง (qty) ตรวจเฉพาะจำนวนเต็ม >= 1 และรวมไม่เกินยอดที่ยังไม่ได้มอบ
@@ -2250,6 +2271,7 @@
     grConfig, grPeople, grStepOf, grStepName, grTarget, grRequired, grPercent, grPlanOf, grDefaultSteps, grActiveRecords, grJobTotals, grHandoverSummary, grJobProgress,
     grIssuedSince, grRequestState, grOpenRequests, grRodCodesOf, grLotsIssued, grDay, grSummary,
     GR_DAY_HOURS, grAssignmentIndex, grAssignmentDone, grAssignmentGood, grAssignmentLeft, grAssignmentOpen, grAssignmentCarried, grAssignmentCancelable, grAssignmentsOf, grOpenAssignments, grStaffAssigned, grStepRemaining, grWorkerHours, grSplit,
+    grWorkRunning, grWorkStarted, grWorkSeconds, grBillSeconds, grBillHours, grClock,
     DEFAULT_PROCESSES, structureTree, flowOf, productionSteps,
     toCsv, fmtDate, fmtDateTime, fmtQty, fmtNum, toInputDate, fromInputDate, orderTypeOf,
   };

@@ -127,24 +127,76 @@ test("staff filter: only a worker with an open assignment dated on or before the
   assert.equal(R.grStaffAssigned(world([row({ qty: 30 })], [rec({ good: 30 })]), "W1", "J1", "GR-04", "2026-11-23"), false, "finished assignment");
 });
 
-test("actions: GR staff record only a job × step assigned to them; the head and the planner record for anyone; over-reporting is allowed", () => {
+test("actions: GR staff report only through start and submit of work assigned to them; the head and the planner record for anyone; over-reporting is allowed", () => {
   const d = fresh();
   const hl = jobOf(d);
   const base = { jobId: hl.id, hours: 2, good: 5 };
-  // ข้อมูลสาธิต: B05 ได้รับมอบ GR-09 (ยกมาจากวันก่อน) และ GR-05 · ไม่ได้รับมอบ GR-04
-  rejects(() => A.addGrRecord(d, { ...base, stepCode: "GR-04" }, ctx("gr")), /ยังไม่ได้มอบหมายให้คุณ/);
-  assert.ok(A.addGrRecord(d, { ...base, stepCode: "GR-09" }, ctx("gr")).id, "the carried assignment still allows today's record");
+  // พนักงาน GR ลงจำนวนตรง ๆ ไม่ได้ (20270303010000) · ข้อมูลสาธิต: B05 ได้รับมอบ GR-09 (ยกมาจากวันก่อน · กำลังทำตั้งแต่ 20 นาทีก่อน) และ GR-05 · ไม่ได้รับมอบ GR-04
+  rejects(() => A.addGrRecord(d, { ...base, stepCode: "GR-09" }, ctx("gr")), /กด เริ่มงาน/);
+  const drill = d.grAssignments.find((entry) => entry.workerId === "B05" && entry.stepCode === "GR-09");
+  assert.equal(R.grWorkRunning(drill), true);
+  const sent = A.submitGrWork(d, { id: drill.id, good: 5 }, ctx("gr"));
+  assert.deepEqual(sent.request, [{ id: drill.id, recordId: sent.id, good: 5, reject: 0, reason: "", note: "" }]);
+  const record = d.grRecords.find((entry) => entry.id === sent.id);
+  assert.deepEqual([record.stepCode, record.workDate, record.workerId, record.hours, record.people], ["GR-09", TODAY, "B05", 0.33, 1], "hours = the 20 minutes worked since the start");
+  assert.equal(R.grWorkRunning(drill), true, "submitting keeps the clock running");
   A.addGrRecord(d, { ...base, stepCode: "GR-04", workerId: "B05", good: 1 }, ctx("head"));
   A.addGrRecord(d, { ...base, stepCode: "GR-06", workerId: "B05", good: 1 }, ctx("planner"));
-  // มอบแล้วบันทึกได้ · เกินยอดที่มอบได้ (ทำเร็วกว่าเป้า) และงานนั้นปิด
+  // มอบแล้ว: ส่งก่อนเริ่มไม่ได้ · เริ่มงานใหม่ = งานเดิมพักให้ · ส่งเกินยอดได้ (ทำเร็วกว่าเป้า) แล้วงานหยุดนับเวลาและรอหัวหน้ายืนยันปิด
   const out = A.assignGrWork(d, { jobId: hl.id, stepCode: "GR-04", workers: [{ workerId: "B05", hours: 1, qty: undefined }] }, ctx("head"));
   const assigned = d.grAssignments.find((entry) => entry.id === out.id);
   assert.ok(assigned.qty >= 1);
-  A.addGrRecord(d, { ...base, stepCode: "GR-04", good: assigned.qty + 7 }, ctx("gr"));
-  assert.equal(R.grAssignmentOpen(d, assigned), false, "reported more than assigned closes it");
-  rejects(() => A.addGrRecord(d, { ...base, stepCode: "GR-04" }, ctx("gr")), /ยังไม่ได้มอบหมายให้คุณ \(หรือคุณรายงานครบยอด/);
+  rejects(() => A.submitGrWork(d, { id: assigned.id, good: 1 }, ctx("gr")), /กด เริ่มงาน ก่อน/);
+  rejects(() => A.startGrWork(d, { id: assigned.id }, ctx("planner")), /งานที่มอบให้คุณเอง/);
+  A.startGrWork(d, { id: assigned.id }, ctx("gr"));
+  assert.equal(R.grWorkRunning(drill), false, "one job at a time: the drill is paused");
+  rejects(() => A.startGrWork(d, { id: assigned.id }, ctx("gr")), /กำลังทำอยู่แล้ว/);
+  A.submitGrWork(d, { id: assigned.id, good: assigned.qty + 7 }, ctx("gr", { now: NOW + 30 * 60000 }));
+  assert.equal(R.grAssignmentOpen(d, assigned), false, "reported more than assigned");
+  assert.equal(R.grWorkRunning(assigned), false, "a full assignment stops the clock");
+  assert.equal(R.grAssignmentIndex(d).isWaiting(assigned), true, "waits for the head to close it");
+  assert.deepEqual(R.grAssignmentIndex(d).waitingOf("B05").map((entry) => entry.id), [assigned.id]);
+  rejects(() => A.startGrWork(d, { id: assigned.id }, ctx("gr")), /ครบยอดแล้ว/);
+  rejects(() => A.submitGrWork(d, { id: assigned.id, good: 1 }, ctx("gr")), /ครบยอดแล้ว/);
+  rejects(() => A.addGrRecord(d, { ...base, stepCode: "GR-04" }, ctx("gr")), /กด เริ่มงาน/);
+  // ยืนยันปิด: หัวหน้า GR / ฝ่ายวางแผนเท่านั้น · ปิดแล้วยอดที่นับให้แถวนี้ยังอยู่ (ไม่ไหลไปแถวถัดไป)
+  rejects(() => A.closeGrAssignment(d, { id: assigned.id }, ctx("gr")), /หัวหน้าแผนก GR หรือฝ่ายวางแผน/);
+  rejects(() => A.closeGrAssignment(d, { id: drill.id }, ctx("head")), /ยังส่งงานไม่ครบยอด/);
+  const closed = A.closeGrAssignment(d, { id: assigned.id }, ctx("head"));
+  assert.deepEqual(closed.request, [{ id: assigned.id }]);
+  assert.deepEqual([assigned.status, assigned.closedBy, R.grAssignmentDone(d, assigned), R.grAssignmentIndex(d).isWaiting(assigned)], ["closed", USERS.head.name, assigned.qty, false]);
+  rejects(() => A.closeGrAssignment(d, { id: assigned.id }, ctx("head")), /ปิดแล้ว/);
+  rejects(() => A.startGrWork(d, { id: assigned.id }, ctx("gr")), /ปิดงานนี้แล้ว/);
   // PT / BG / PK ไม่เปลี่ยน (กติกานี้ใช้เฉพาะงาน GR): ครอบคลุมใน bom-dept-steps.test.mjs
   assert.equal(A.helpers.canGrAssign(USERS.pt), false);
+});
+
+test("actions: the clock — pauses add up, each submit takes the time since the last one, at least 0.01 hours", () => {
+  const d = fresh();
+  const hl = jobOf(d);
+  const out = A.assignGrWork(d, { jobId: hl.id, stepCode: "GR-01", workers: [{ workerId: "B05", hours: 8, qty: 100 }] }, ctx("head"));
+  const row = d.grAssignments.find((entry) => entry.id === out.id);
+  const at = (minutes) => ctx("gr", { now: NOW + minutes * 60000 });
+  rejects(() => A.pauseGrWork(d, { id: row.id }, at(0)), /พักอยู่แล้ว/);
+  A.startGrWork(d, { id: row.id }, at(0));
+  assert.equal(row.startedAt, NOW);
+  A.pauseGrWork(d, { id: row.id }, at(60));
+  assert.deepEqual([row.runSince, row.workedSec, row.unbilledSec], [null, 3600, 3600]);
+  A.startGrWork(d, { id: row.id }, at(120));
+  assert.equal(R.grWorkSeconds(row, NOW + 150 * 60000), 5400, "an hour paused does not count");
+  const first = A.submitGrWork(d, { id: row.id, good: 10 }, at(150));
+  assert.equal(d.grRecords.find((entry) => entry.id === first.id).hours, 1.5);
+  const second = A.submitGrWork(d, { id: row.id, good: 4, reject: 1, reason: "ขนาดไม่ได้" }, at(180));
+  assert.equal(d.grRecords.find((entry) => entry.id === second.id).hours, 0.5, "only the time since the last submit");
+  A.pauseGrWork(d, { id: row.id }, at(180));
+  const third = A.submitGrWork(d, { id: row.id, good: 1 }, at(200));
+  assert.equal(d.grRecords.find((entry) => entry.id === third.id).hours, 0.01, "paused and already billed: the least hours");
+  assert.equal(R.grClock(R.grWorkSeconds(row, NOW + 200 * 60000)), "2:00");
+  rejects(() => A.submitGrWork(d, { id: row.id, good: 1, reject: 1 }, at(200)), /เลือกเหตุผล/);
+  rejects(() => A.submitGrWork(d, { id: row.id, good: 0 }, at(200)), /จำนวนดีหรือจำนวนเสีย/);
+  // งานถูกพัก (หัวหน้าสั่ง) หรือการมอบถูกยกเลิก = เริ่มไม่ได้
+  hl.status = "hold";
+  rejects(() => A.startGrWork(d, { id: row.id }, at(210)), /หัวหน้าสั่งพักงาน/);
 });
 
 test("actions: assign — head or planner only, GR job and step in the plan, several workers at once, cap on what is left, overtime allowed, no duplicates", () => {
@@ -261,8 +313,10 @@ test("allocation: records the head made before the assignment do not count for i
 test("actions: GR staff edit only the numbers of their record; the head may move it; PT staff are unchanged", () => {
   const d = fresh();
   const hl = jobOf(d);
-  const out = A.addGrRecord(d, { jobId: hl.id, stepCode: "GR-09", hours: 2, good: 3 }, ctx("gr"));
+  const drill = d.grAssignments.find((entry) => entry.workerId === "B05" && entry.stepCode === "GR-09");
+  const out = A.submitGrWork(d, { id: drill.id, good: 3 }, ctx("gr"));
   const recordId = out.id;
+  rejects(() => A.editGrRecord(d, { recordId, hours: 2, editReason: "ลืมนับ" }, ctx("gr")), /พนักงานแก้เองไม่ได้/);
   rejects(() => A.editGrRecord(d, { recordId, stepCode: "GR-05", editReason: "ลงผิดขั้น" }, ctx("gr")), /แก้ขั้นหรือวันที่/);
   rejects(() => A.editGrRecord(d, { recordId, workDate: R.grDay(NOW, -1), editReason: "ลงผิดวัน" }, ctx("gr")), /แก้ขั้นหรือวันที่/);
   A.editGrRecord(d, { recordId, good: 4, editReason: "นับผิด" }, ctx("gr"));

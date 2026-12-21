@@ -221,8 +221,12 @@ select lives_ok($$ select a_t.assign(array[a_t.row(22, 'JOB-1-GR', 'GR-09', 'sbx
 -- 8. กติกาบันทึกผลของพนักงาน GR ------------------------------------------------------------------------------------------------------------
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
 select throws_ok($$ select a_t.add(31, 'JOB-1-GR', 'GR-04', 'sbx_gr_amgr', '{}'::jsonb) $$, 'BOM_FORBIDDEN', 'staff still record their own work only');
-select lives_ok($$ select a_t.add(31, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', '{"good":2}'::jsonb) $$, 'GR staff record the step they are assigned');
-select lives_ok($$ select a_t.add(32, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', '{"good":7}'::jsonb) $$, 'and may report more than the assigned pieces (still open: 2 of 6 done)');
+-- เริ่ม / พัก / ส่งงาน (20270303010000): พนักงาน GR ลงจำนวนผ่าน submitGrWork เท่านั้น (ตรวจใน bom_gr_work_sessions.test.sql) · ผลด้านล่างหัวหน้า GR ลงแทน
+select throws_ok($$ select a_t.add(31, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', '{"good":2}'::jsonb) $$, 'BOM_GR_START_FIRST', 'GR staff do not type a record for the step they are assigned');
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
+select lives_ok($$ select a_t.add(31, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', '{"good":2}'::jsonb) $$, 'the head records the assigned step for the worker');
+select lives_ok($$ select a_t.add(32, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', '{"good":7}'::jsonb) $$, 'more than the assigned pieces is allowed (still open: 2 of 6 done)');
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
 select throws_ok($$ select a_t.add(33, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', '{}'::jsonb) $$, 'BOM_GR_NOT_ASSIGNED', 'once the assigned pieces are reported the assignment is finished');
 select throws_ok($$ select a_t.add(34, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', '{"stepCode":"GR-05"}'::jsonb) $$, 'BOM_INVALID_GR', 'a step outside the plan is still invalid');
 select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
@@ -236,9 +240,11 @@ select lives_ok($$ select a_t.add(38, 'JOB-1-PT', 'PT-01', 'sbx_pt_staff', '{"go
 select a_t.back_date(21, 1);
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
 select is(a_t.asg(21) ->> 'assignedDate', current_setting('test.d1'), 'the assignment is dated yesterday');
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
 select lives_ok($$ select a_t.add(41, 'JOB-1-GR', 'GR-09', 'sbx_gr_staff', jsonb_build_object('workDate', current_setting('test.d1'), 'good', 2)) $$, 'work dated yesterday fits an assignment made yesterday');
 select lives_ok($$ select a_t.add(42, 'JOB-1-GR', 'GR-09', 'sbx_gr_staff', '{"good":1}'::jsonb) $$, 'an assignment from yesterday is still open today (3 of 7 done)');
 select lives_ok($$ select a_t.add(43, 'JOB-1-GR', 'GR-09', 'sbx_gr_staff', '{"good":4}'::jsonb) $$, 'and takes the rest');
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
 select throws_ok($$ select a_t.add(44, 'JOB-1-GR', 'GR-09', 'sbx_gr_staff', '{}'::jsonb) $$, 'BOM_GR_NOT_ASSIGNED', 'then it is finished');
 
 -- 10. cancelGrAssignment -----------------------------------------------------------------------------------------------------------------

@@ -520,7 +520,9 @@ test("GR shows its open jobs on the shared job card with the same buttons as BOM
   // แผนขั้นตอนมีของ PT / BG / PK ด้วยตั้งแต่ 20261224010000: เลือกงาน GR ที่ตั้งขั้นตอนแล้ว
   const planned = data.jobs.find((job) => job.dept === "GR" && (data.grPlans ?? []).some((plan) => plan.jobId === job.id));
   const plannedCard = html.split('<article class="card rf-card bom-job').find((card) => card.includes(`job=${planned.id}"`));
-  assert.ok(plannedCard.includes(`href="#/gr?tab=log&amp;j=${planned.id}"`));
+  // พนักงาน GR ที่ได้รับมอบงานนี้: ปุ่มหลักพาไปแผงงานที่ได้รับมอบ (เริ่ม / พัก / ส่งงาน 20270303010000)
+  const mineHere = (data.grAssignments ?? []).find((row) => row.jobId === planned.id && row.workerId === "B05" && row.status === "open");
+  assert.ok(plannedCard.includes(mineHere ? `href="#/gr?a=${mineHere.id}"` : `href="#/gr?tab=log&amp;j=${planned.id}"`));
   assert.doesNotMatch(plannedCard, /jobReport/);
   // ฝ่ายวางแผนเห็นปุ่มปิดงานเพิ่ม เหมือนหน้า BOM
   const planner = load({ employee: emp("PP") });
