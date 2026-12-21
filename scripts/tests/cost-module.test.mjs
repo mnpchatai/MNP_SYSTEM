@@ -645,7 +645,7 @@ test("#/cost: เฉพาะผู้เห็นต้นทุนในโห
 test("#/cost: รายการสูตร — หนึ่งแถวต่อรหัส (revision ที่ใช้งาน) ต้นทุนต่อ batch / kg ป้ายขาดราคา · ค้นหา", async () => {
   const env = load({ employee: emp("PP") });
   const html = await settled(env.openCost);
-  assert.equal(h1Of(html), "ต้นทุนการผลิต");
+  assert.equal(h1Of(html), "ต้นทุนสูตร", "หัวหน้าตรงกับรายการที่เลือกในเมนูข้าง");
   const rows = (html.match(/<tbody>([\s\S]*?)<\/tbody>/) ?? [])[1].split("<tr").slice(1);
   assert.equal(rows.length, 2, "DEMO-W01 (สองฉบับ) รวมเป็นแถวเดียว + RC-OLD");
   assert.match(rows[0], /DEMO-W01/);
@@ -656,6 +656,9 @@ test("#/cost: รายการสูตร — หนึ่งแถวต่�
   assert.match(rows[0], /href="#\/cost\?recipe=DEMO-W01"/);
   // ราคา 10 บาททุกตัว ยกเว้นไม่มีราคา DM-FIL-C 15 kg และ DM-CH-05 0.09 kg: (75.6 − 15.09) × 10 = 605.10
   assert.match(rows[0], /605\.10/);
+  // แท่งต่อ kg: วัตถุดิบ 605.10 ÷ 75.6 = 8.00 · ค่าแรง 441 ÷ 75.6 = 5.83 · แท่งเต็ม = สูตรที่แพงที่สุดในรายการ (DEMO-W01 13.84)
+  assert.match(rows[0], /class="cost-split" role="img" aria-label="ต่อ kg: วัตถุดิบ 8\.00 บาท · ค่าแรง 5\.83 บาท"/, "the bar is the chart, the values are in its label");
+  assert.match(rows[0], /<span class="is-material" style="width:57\.8\d*%"><\/span><span class="is-labour" style="width:42\.1\d*%"><\/span>/);
   assert.match(rows[1], /RC-OLD/);
   assert.doesNotMatch(rows[1], /ขาดราคา/, "PHR: EPDM-55 และ S-80 มีราคา");
   // legacy 60 kg: ทุกตัวราคา 10 → 600.00 · 10.00 บาท/kg
@@ -671,14 +674,27 @@ test("#/cost?recipe=: ต้นทุนต่อชุดผสม/kg · แย
   const env = load({ employee: emp("OFFICE", "general_manager") });
   const html = await settled(env.openCost, "recipe=DEMO-W01");
   assert.equal(h1Of(html), "DEMO-W01 · FG-91");
-  assert.match(html, /วัตถุดิบต่อชุดผสม/);
-  assert.match(html, /≥ 605\.10 บาท/);
-  assert.match(html, /ค่าแรงต่อชุดผสม<\/span><strong class="rf-stat-value">441\.00 บาท/, "ค่าแรงครบ ไม่มีเครื่องหมาย ≥");
-  assert.match(html, /≥ 1,046\.10 บาท/, "รวม = วัตถุดิบ + ค่าแรง เป็นยอดบางส่วนเพราะราคาเคมีไม่ครบ");
-  assert.match(html, /≥ 13\.84 บาท/, "รวมต่อ kg เป็นยอดบางส่วนด้วย");
-  assert.equal((html.match(/≥/g) ?? []).length, 3, "เครื่องหมาย ≥ เฉพาะสามยอดหัวหน้า ไม่ซ้ำที่ยอดรวมแต่ละขั้น");
-  assert.doesNotMatch(html, /ยังไม่ครบ/, "ข้อเท็จจริงว่าราคาไม่ครบแสดงที่กล่องเตือนกล่องเดียว");
-  assert.match(html, /แยกตามขั้น/);
+  // แผงสรุป: รวมต่อ kg (ตัวใหญ่) · รวมต่อชุดผสม · วัตถุดิบ / ค่าแรง พร้อมสัดส่วน
+  assert.equal((html.match(/class="card cost-hero/g) ?? []).length, 1, "one summary panel");
+  assert.doesNotMatch(html, /rf-stat/, "no separate stat tiles");
+  assert.match(html, /<span>รวมต่อ kg<\/span><strong title="13\.8373 บาท"><span title="[^"]*">≥ 13\.84<\/span> <small>บาท<\/small><\/strong>/, "รวมต่อ kg เป็นยอดบางส่วน");
+  assert.match(html, /<span>รวมต่อชุดผสม 75\.6 kg<\/span><strong[^>]*><span title="[^"]*">≥ 1,046\.10<\/span>/, "รวม = วัตถุดิบ + ค่าแรง เป็นยอดบางส่วนเพราะราคาเคมีไม่ครบ");
+  assert.match(html, /<li class="is-material"><span>วัตถุดิบ<\/span><b[^>]*><span title="[^"]*">≥ 605\.10 บาท<\/span><\/b><small>57\.8%<\/small><\/li>/);
+  assert.match(html, /<li class="is-labour"><span>ค่าแรง<\/span><b[^>]*>441\.00 บาท<\/b><small>42\.2%<\/small><\/li>/, "ค่าแรงครบ ไม่มีเครื่องหมาย ≥");
+  // กราฟต้นทุนสะสม: 7 ขั้นตามลำดับงาน · ขั้นที่ราคาไม่ครบ (ขั้นเตรียม / ขั้น 1) มี ≥ · ยังไม่ครบ = ไม่บอกก้อนใหญ่สุด
+  const flow = html.match(/<ol class="cost-flow"[\s\S]*?<\/ol>/)[0];
+  assert.match(flow, /^<ol class="cost-flow" style="--steps:7" aria-label="ต้นทุนสะสมต่อชุดผสม">/);
+  assert.deepEqual([...flow.matchAll(/<span class="cost-flow-name"><span>([^<]*)<\/span>/g)].map((match) => match[1]), ["ขั้นเตรียมวัตถุดิบ", "ขั้น 1", "ขั้น 2", "ขั้น 3", "ฉีดขึ้นรูป", "อบ HCM", "ส่งมอบและบรรจุ"], "ขั้น 3 ไม่มีค่าแรง (0 นาที) แต่มีวัตถุดิบ = ยังแสดง");
+  // ขั้นเตรียม: วัตถุดิบ (71 − 15) × 10 = 560 · ค่าแรง 30 นาที × 2 คน = 60 → เริ่มที่ 0 · ขั้น 1: เริ่มต่อจาก 620 ÷ 1,046.10
+  assert.match(flow, /style="--from:0%;--mat:53\.5\d*%;--lab:5\.7\d*%;--end:59\.2\d*%"><div class="cost-flow-plot" role="img" aria-label="ขั้นเตรียมวัตถุดิบ: วัตถุดิบ 560\.00 บาท · ค่าแรง 60\.00 บาท · 59\.3% ของรวม \(ยอดบางส่วน\)"/);
+  assert.match(flow, /style="--from:59\.2\d*%;/, "each step starts where the one before it ended");
+  assert.match(flow, /--end:100%"><div class="cost-flow-plot" role="img" aria-label="ส่งมอบและบรรจุ: วัตถุดิบ 0\.00 บาท · ค่าแรง 120\.00 บาท · 11\.5% ของรวม"/, "the last step ends at the total");
+  assert.equal((flow.match(/≥/g) ?? []).length, 2, "≥ only on the steps that miss a price");
+  assert.equal((html.match(/≥/g) ?? []).length, 5, "≥ on per kg, per batch, materials and the two partial steps");
+  assert.doesNotMatch(html, /cost-insight/, "partial total: no largest-part line");
+  assert.doesNotMatch(html, /rf-callout/, "ข้อเท็จจริงว่าราคาไม่ครบแสดงที่แถบเดียว");
+  assert.equal((html.match(/<details class="cost-todo">/g) ?? []).length, 1);
+  assert.match(html, /<summary>[\s\S]*?ขาด ราคา 2 รายการ[\s\S]*?<\/summary>/);
   assert.match(html, /ยังไม่มีราคา 2 รายการ/);
   assert.match(html, /DM-FIL-C · ชื่อ DM-FIL-C/);
   assert.match(html, /DM-CH-05 · ชื่อ DM-CH-05/);
@@ -690,12 +706,14 @@ test("#/cost?recipe=: ต้นทุนต่อชุดผสม/kg · แย
   const plain = await settled(noSt.openCost, "recipe=DEMO-W01");
   assert.doesNotMatch(plain, /href="#\/st/, "ไม่มีลิงก์ตาย");
   assert.match(plain, /ราคาตั้งที่รายการ/);
-  for (const label of ["ขั้นเตรียมวัตถุดิบ", "ขั้น 1", "ขั้น 2", "ขั้น 3"]) assert.match(html, new RegExp(`<h2>${label}</h2>`), label);
+  // ตารางเดียวทุกขั้น มีแถวคั่นชื่อขั้นและน้ำหนักรวมของขั้น
+  assert.equal((html.match(/<table/g) ?? []).length, 1, "one materials table");
+  for (const label of ["ขั้นเตรียมวัตถุดิบ", "ขั้น 1", "ขั้น 2", "ขั้น 3"]) assert.match(html, new RegExp(`<tr class="cost-group"><th colspan="5" scope="colgroup">${label} <span`), label);
   assert.match(html, /350 g/, "ขั้น 1 แสดงเป็นกรัมตามที่กรอก");
   assert.match(html, /11 kg/);
   assert.match(html, /75\.6 kg/);
   assert.match(html, /71 kg/, "น้ำหนักรวมของขั้นเตรียม");
-  assert.match(html, /ยังไม่มีราคา<\/span>/, "แถวที่ไม่มีราคามีป้าย");
+  assert.match(html, /<span class="cost-flag" title="[^"]*">ยังไม่มีราคา<\/span>/, "แถวที่ไม่มีราคามีคำเตือน");
   // ฉบับของสูตร: มีสองฉบับ = ตัวเลือก
   assert.match(html, /id="cost-rev"/);
   assert.match(html, /rev 1 · ถูกแทนที่/);
@@ -708,7 +726,7 @@ test("#/cost?recipe=: ต้นทุนต่อชุดผสม/kg · แย
   // สูตรครบราคา: ไม่มีกล่องเตือน
   const legacy = await env.openCost("recipe=RC-OLD");
   assert.doesNotMatch(legacy, /ยังไม่มีราคา \d+ รายการ|ยังไม่ครบ/);
-  assert.match(legacy, /<h2>ขั้น 1<\/h2>/);
+  assert.match(legacy, /<tr class="cost-group"><th colspan="5" scope="colgroup">ขั้น 1 </);
   assert.doesNotMatch(legacy, /ขั้นเตรียมวัตถุดิบ/);
   assert.doesNotMatch(legacy, /id="cost-rev"/, "ฉบับเดียว = ไม่มีตัวเลือก");
 });
@@ -790,9 +808,17 @@ test("#/cost: รายการสูตรมีค่าแรงและย
   assert.doesNotMatch(rows[0], /ยังไม่มีค่าแรง/);
   assert.match(rows[1], /RC-OLD/);
   assert.match(rows[1], /ยังไม่มีค่าแรง/);
-  assert.match(rows[1], /title="(สูตรยังไม่มีรหัสสินค้า|สินค้านี้ยังไม่มีเวลามาตรฐาน)/, "เหตุอยู่ใน title");
+  assert.match(rows[1], /class="cost-flag" title="(สูตรยังไม่มีรหัสสินค้า|สินค้านี้ยังไม่มีเวลามาตรฐาน)/, "เหตุอยู่ใน title");
+  assert.doesNotMatch(html, /rf-badge is-warn/, "สิ่งที่ขาดเป็นข้อความสั้น ไม่ใช่ป้ายทึบ");
   assert.match(html, /data-rf-open="labourRates"/);
-  assert.equal((html.match(/<th[ >]/g) ?? []).length, 7, "สูตร น้ำหนัก วัตถุดิบ ค่าแรง รวม รวม/kg และป้าย");
+  assert.equal((html.match(/<th[ >]/g) ?? []).length, 7, "สูตร รวม/kg น้ำหนัก วัตถุดิบ ค่าแรง รวม และสิ่งที่ขาด");
+  // ตัวกรองความครบ (ตัวเลข = จำนวนที่จะเห็น) และเรียงแพงสุดก่อน
+  assert.match(html, /<a class="cost-chip is-active" href="#\/cost" aria-current="true">ทั้งหมด <b>2<\/b><\/a><a class="cost-chip" href="#\/cost\?show=ready">ข้อมูลครบ <b>0<\/b><\/a><a class="cost-chip" href="#\/cost\?show=missing">ยังขาดข้อมูล <b>2<\/b><\/a>/);
+  assert.match(await env.openCost("show=ready"), /ไม่พบสูตรที่ค้นหา/);
+  const byCost = ((await env.openCost("sort=cost")).match(/<tbody>([\s\S]*?)<\/tbody>/) ?? [])[1].split("<tr").slice(1);
+  assert.match(byCost[0], /DEMO-W01/, "13.84 บาท/kg มาก่อน 10.00");
+  assert.match(byCost[1], /RC-OLD/);
+  assert.match(await env.openCost("show=nope&sort=nope"), /cost-chip is-active" href="[^"]*" aria-current="true">ทั้งหมด [\s\S]*cost-chip is-active" href="[^"]*" aria-current="true">เรียงตามรหัส</, "ค่าที่ไม่รู้จัก = ค่าตั้งต้น");
 });
 
 test("#/cost?recipe=&tab=labour: ค่าแรงแยกตามขั้นและสถานี · อัตราที่ใช้ · ปุ่มเวลามาตรฐาน / อัตราค่าแรง · คิดไม่ได้ = บอกเหตุ", async () => {
@@ -804,7 +830,7 @@ test("#/cost?recipe=&tab=labour: ค่าแรงแยกตามขั้�
   // ตารางเดียว: แถวรวมของสถานีผสม (4 ส่วน) ต่อจากขั้น 3 · แถวรวมท้ายมีแค่นาทีและชั่วโมงคน (ค่าแรงรวมอยู่ที่ตัวเลขด้านบนที่เดียว) · ไม่มีการ์ดตามสถานีที่ซ้ำตัวเลขเดิม
   assert.match(html, /ผสม · ขั้น 3<\/td>(?:(?!<\/tr>).)*<\/tr><tr class="cost-sum"><td title="[^"]*">รวมสถานีผสมยาง<\/td><td class="right rf-mono">48<\/td><td><\/td><td class="right rf-mono">1\.60<\/td><td class="right rf-mono">96\.00<\/td><\/tr><tr><td>ฉีดขึ้นรูป/);
   assert.match(html, /<strong>รวม<\/strong><\/td><td class="right rf-mono">183<\/td><td><\/td><td class="right rf-mono">7\.35<\/td><td><\/td><\/tr>/);
-  assert.equal((html.match(/441\.00/g) ?? []).length, 1, "the labour total appears once (the summary figure)");
+  assert.equal((html.match(/>441\.00 บาท</g) ?? []).length, 1, "the labour total is shown once (in the summary panel)");
   assert.doesNotMatch(html, /ค่าแรงตามสถานี/);
   assert.equal((html.match(/<table/g) ?? []).length, 1, "one labour table");
   assert.match(html, /data-rf-open="stationStandard" data-rf-args="[^"]*FG-91/);
@@ -814,7 +840,7 @@ test("#/cost?recipe=&tab=labour: ค่าแรงแยกตามขั้�
   const early = await env.openCost("recipe=DEMO-W01&tab=labour&asof=2025-06-01");
   assert.match(early, /ยังคิดค่าแรงไม่ได้/);
   assert.match(early, /สินค้านี้ยังไม่มีเวลามาตรฐานที่มีผล/);
-  assert.match(early, /ค่าแรงต่อชุดผสม<\/span><strong class="rf-stat-value">-</);
+  assert.match(early, /<li class="is-labour"><span>ค่าแรง<\/span><b title="">-<\/b><small><\/small><\/li>/);
   // สูตรที่ไม่มีรหัสสินค้า / ไม่มีเวลามาตรฐาน
   const legacy = await env.openCost("recipe=RC-OLD&tab=labour");
   assert.match(legacy, /ยังคิดค่าแรงไม่ได้/);
@@ -833,6 +859,7 @@ test("ค่าแรง: ระหว่างโหลดไม่มีป้
   waiting.context.sb = { rpc: (name, args) => (name === "app_rf_labour" ? new Promise(() => {}) : realWaiting.rpc(name, args)) };
   const pending = await settled(waiting.openCost);
   assert.equal(waiting.context.MNP_COST_DATA.labour().status, "loading");
+  assert.doesNotMatch(pending, /ข้อมูลครบ|ยังขาดข้อมูล/, "ยังไม่รู้ค่าแรง = ยังไม่มีตัวกรองความครบ");
   assert.match(pending, /605\.10/);
   assert.doesNotMatch(pending, /ยังไม่มีค่าแรง|data-cost-retry/);
 
@@ -851,7 +878,7 @@ test("ค่าแรง: ระหว่างโหลดไม่มีป้
   // หน้าสูตร แท็บวัตถุดิบ: บรรทัดลองอีกครั้งบรรทัดเดียวเหนือตารางวัตถุดิบ (ช่อง ค่าแรงต่อชุดผสม ข้างบนเป็นขีด)
   const materials = await env.openCost("recipe=DEMO-W01");
   assert.equal((materials.match(/data-cost-retry="labour"/g) ?? []).length, 1, "one retry on the materials tab");
-  assert.match(materials, /ค่าแรงต่อชุดผสม<\/span><strong class="rf-stat-value">-<[\s\S]*โหลดข้อมูลค่าแรงไม่สำเร็จ <button[^>]*data-cost-retry="labour"[^>]*>ลองอีกครั้ง<\/button><\/p>[\s\S]*<table/, "the line sits above the materials table");
+  assert.match(materials, /<li class="is-labour"><span>ค่าแรง<\/span><b title="">-<[\s\S]*โหลดข้อมูลค่าแรงไม่สำเร็จ <button[^>]*data-cost-retry="labour"[^>]*>ลองอีกครั้ง<\/button><\/p>[\s\S]*<table/, "the line sits above the materials table");
   // ลองอีกครั้ง: โหลดค่าแรงใหม่ทันที (error ไม่โหลดซ้ำเองเมื่อวาดหน้า) แล้วตารางมีค่าแรง
   const calls = () => env.log.rpc.filter(([name]) => name === "app_rf_labour").length;
   assert.equal(env.context.MNP_COST_DATA.needsLabour(), false, "an error is not retried by a repaint");
@@ -1010,14 +1037,17 @@ test("#/cost?tab=items: ต้นทุนรวมต่อชิ้นขอ�
   assert.doesNotMatch(html, /ค่าแรงแผนก \(บาท\/ชิ้น\)|รวมที่ชิ้นนี้/, "one total column, not the phase 3 split");
   // ปลอกห่วง: GR 50 × 2 ÷ 20 + 50 × 1 ÷ 12 = 9.1667 · เส้นยางข้างใต้ยังคิดไม่ได้ (ไม่พบสูตรที่สูตรยางผูกไว้) = ยอดบางส่วน
   const se = rowOf(html, SE);
-  assert.match(se, /≥ 9\.1667/);
-  assert.match(se, /title="ไม่พบสูตร RC-NBR-OR02 ที่สูตรยาง DM02 ผูกไว้"[^>]*>[\s\S]*?ข้อมูลไม่ครบ 1/);
+  assert.match(se, /<span title="9\.1667 บาท · ยอดบางส่วน[^"]*">≥ 9\.17<\/span>/, "2 ทศนิยมในรายการ ค่าเต็มใน title");
+  assert.match(se, /class="cost-flag" title="ไม่พบสูตร RC-NBR-OR02 ที่สูตรยาง DM02 ผูกไว้">ข้อมูลไม่ครบ 1</);
+  assert.match(se, /<span class="bom-dept" data-dept="GR" title="GR · ตัด\/เจาะชิ้นยาง">GR<\/span>/, "แผนกเจ้าของชิ้นเป็นชิปสีเดียวกับ BOM");
+  assert.match(se, /class="cost-split" role="img" aria-label="วัตถุดิบ 0\.00 บาท · ค่าแรง 9\.17 บาท"[^>]*><span class="is-material" style="width:0%"><\/span><span class="is-labour" style="width:100%"><\/span>/);
   // ฮูล่า: รวมชิ้นข้างใต้ · ป้ายบอกของซื้อที่ขาดราคาทั้งโครงสร้าง และแผนก BG ที่ยังไม่มีเป้าของกระเป๋า
   const fg = rowOf(html, HL);
-  assert.match(fg, /title="P-STK-01, P-FAB-BL, P-ZIP-05, P-ROPE-01"[^>]*>[\s\S]*?ขาดราคา 4/);
-  assert.match(fg, /title="แผนก BG ยังไม่ได้ตั้งเป้าชิ้น\/ชม\. ของ BG-0092"[^>]*>[\s\S]*?ยังไม่มีเป้า/);
+  assert.match(fg, /title="P-STK-01, P-FAB-BL, P-ZIP-05, P-ROPE-01">ขาดราคา 4</);
+  assert.match(fg, /title="แผนก BG ยังไม่ได้ตั้งเป้าชิ้น\/ชม\. ของ BG-0092">ยังไม่มีเป้า</);
   // PK 3.3333 + กล่อง 0.5625 + ปลอกห่วง 3 × 9.1667 (ส่วนที่รู้) = 31.3958
-  assert.match(fg, /≥ 31\.3958/);
+  assert.match(fg, /title="31\.3958 บาท[^"]*">≥ 31\.40</);
+  assert.doesNotMatch(html, /rf-badge is-warn|≥ 0\.00/, "ไม่มีป้ายทึบ และยอดที่ยังไม่รู้อะไรเลยไม่แสดงเป็น ≥ 0.00");
   // เส้นยางอยู่ในรายการแล้ว · ไม่มีของซื้อหรือสูตรยาง
   assert.ok(rowOf(html, RBH), "RB items are listed");
   assert.equal(rowOf(html, "P-BOX-01"), "");
@@ -1025,6 +1055,21 @@ test("#/cost?tab=items: ต้นทุนรวมต่อชิ้นขอ�
   assert.doesNotMatch(html, /undefined|NaN/);
   const found = await env.openCost("tab=items&q=hl24");
   assert.ok(rowOf(found, SE) && !rowOf(found, "BG-0092"), "ค้นหาตามรหัส");
+  // ตัวกรอง: ความครบ · แผนกเจ้าของชิ้น (ตามเส้นทางผลิต) · แพงสุดก่อน
+  const codesOf = (page) => bodyRows(page).map((row) => (row.match(/row-link-main" href="[^"]*">([^<]*)</) ?? [])[1]).filter(Boolean);
+  const all = codesOf(html);
+  const partial = codesOf(await env.openCost("tab=items&show=missing"));
+  const complete = codesOf(await env.openCost("tab=items&show=ready"));
+  assert.ok(partial.includes(SE) && partial.includes(HL) && !complete.includes(SE));
+  assert.deepEqual([...partial, ...complete].sort(), [...all].sort(), "ครบ + ยังขาด = ทั้งหมด");
+  assert.match(html, new RegExp(`ทั้งหมด <b>${all.length}</b></a><a class="cost-chip" href="#/cost\\?tab=items&amp;show=ready">ข้อมูลครบ <b>${complete.length}</b></a><a class="cost-chip" href="#/cost\\?tab=items&amp;show=missing">ยังขาดข้อมูล <b>${partial.length}</b>`));
+  assert.deepEqual([...html.matchAll(/href="#\/cost\?tab=items&amp;dept=([A-Z]+)"/g)].map((match) => match[1]), ["RB", "GR", "PT", "BG", "PK"], "แผนกเรียงตามเส้นทางผลิต");
+  const gr = await env.openCost("tab=items&dept=GR");
+  assert.ok(codesOf(gr).length > 0 && bodyRows(gr).every((row) => row.includes('data-dept="GR"')), "เฉพาะชิ้นของแผนก GR");
+  assert.match(gr, /href="#\/cost\?tab=items&amp;show=missing&amp;dept=GR"/, "ตัวกรองอื่นพาแผนกที่เลือกไปด้วย");
+  const sorted = bodyRows(await env.openCost("tab=items&sort=cost")).map((row) => Number((row.match(/<span title="([\d,.]+) บาท/) ?? [])[1]?.replaceAll(",", "") ?? 0));
+  assert.deepEqual(sorted, [...sorted].sort((a, b) => b - a), "แพงสุดก่อน");
+  assert.equal(codesOf(await env.openCost("tab=items&dept=ZZ")).length, all.length, "แผนกที่ไม่รู้จัก = ทุกแผนก");
   assert.match(await env.openCost("tab=items&q=zzz"), /ไม่พบชิ้นงานที่ค้นหา/);
   assert.ok(!(env.log.stored ?? []).some((entry) => /unitPrice|ratePerHour/.test(entry)), "ไม่มีราคา/อัตราลง localStorage (เป้าเป็นข้อมูล BOM ของโหมดในเครื่อง)");
 });
@@ -1035,8 +1080,8 @@ test("#/cost?tab=items: อัตราค่าแรงที่ยังไ�
   assert.doesNotMatch(loading, /ยังไม่มีอัตราค่าแรง/, "ยังไม่รู้อัตรา = ยังไม่ตัดสิน");
   const html = await settled(env.openCost, "tab=items");
   const se = rowOf(html, SE);
-  assert.match(se, /title="ยังไม่มีอัตราค่าแรงที่มีผลของแผนก GR"[^>]*>[\s\S]*?ยังไม่มีอัตราค่าแรง/);
-  assert.match(se, /≥ 0\.00/);
+  assert.match(se, /title="ยังไม่มีอัตราค่าแรงที่มีผลของแผนก GR">ยังไม่มีอัตราค่าแรง</);
+  assert.match(se, /<td class="right rf-mono"><span class="muted">ยังคิดไม่ได้<\/span><\/td><td class="cost-bar-col"><\/td>/, "ยังไม่รู้อะไรเลย = บอกตรง ๆ ไม่มีแท่ง");
   for (const employee of [emp("ST"), emp("GR", "department_manager"), { ...emp("PP"), isSandbox: false }]) {
     const other = load({ employee });
     await other.openCost("tab=items");
@@ -1051,25 +1096,36 @@ test("#/cost?item=: ยอดรวมต่อชิ้นหนึ่งช่
   assert.match(h1Of(se), /^SE-HL24-YE03-400-19-30 · /);
   assert.match(se, /href="#\/cost\?tab=items"[^>]*>‹ ต้นทุนต่อชิ้น/);
   assert.match(se, /<input[^>]*name="asof"[^>]*type="date"|<input[^>]*type="date"[^>]*name="asof"/);
-  assert.equal((se.match(/class="card rf-stat/g) ?? []).length, 1, "one total tile");
-  assert.match(se, /รวมต่อ 1 ชิ้น<\/span><strong class="rf-stat-value">9\.9425 บาท<\/strong><span class="rf-stat-sub">วัตถุดิบ 0\.49 · ค่าแรง 9\.4525<\/span>/);
+  assert.equal((se.match(/class="card cost-hero/g) ?? []).length, 1, "one summary panel");
+  assert.doesNotMatch(se, /rf-stat/, "no separate stat tile");
+  assert.match(se, /<span>รวมต่อ 1 ชิ้น<\/span><strong title="9\.9425 บาท">9\.94 <small>บาท<\/small><\/strong>/);
+  assert.match(se, /<li class="is-material"><span>วัตถุดิบ<\/span><b title="0\.49 บาท">0\.49 บาท<\/b><small>4\.9%<\/small><\/li><li class="is-labour"><span>ค่าแรง<\/span><b title="9\.4525 บาท">9\.45 บาท<\/b><small>95\.1%<\/small><\/li>/);
+  assert.match(se, /<p class="cost-insight">ก้อนใหญ่สุดคือ <strong>ค่าแรง ตัด\/เจาะชิ้นยาง<\/strong> 92\.2%<\/p>/, "complete total: names the largest part");
   assert.doesNotMatch(se, /≥/, "complete: no partial mark");
-  assert.doesNotMatch(se, /rf-callout/, "nothing missing = no callout");
-  const rows = bodyRows(se);
-  assert.deepEqual(rows.map((row) => (row.match(/<td>([^<]*)<\/td>/) ?? [])[1]), ["RB · รีดเส้นยาง", "GR · ตัด/เจาะชิ้นยาง"], "rows in route order");
-  // RB: 0.049 kg × 10 = 0.49 วัตถุดิบ · × 5.8333 = 0.2858 ค่าแรง · GR 9.1667 ค่าแรง
-  assert.match(rows[0], /0\.49<\/td><td class="right rf-mono">0\.2858<\/td><td class="right rf-mono">0\.7758<\/td>/);
-  assert.match(rows[1], /0\.00<\/td><td class="right rf-mono">9\.1667<\/td><td class="right rf-mono">9\.1667<\/td>/);
-  assert.match(rows[1], /class="cost-split" role="img" aria-label="GR · ตัด\/เจาะชิ้นยาง: วัตถุดิบ 0\.00 บาท · ค่าแรง 9\.1667 บาท · 92\.2% ของรวม"/, "the bar is the chart, the value is in its label");
-  assert.match(rows[1], /<span class="is-labour" style="width:92\.2\d*%"><\/span>/);
-  assert.equal((se.match(/9\.9425/g) ?? []).length, 1, "the total is shown once");
+  assert.doesNotMatch(se, /rf-callout|cost-todo/, "nothing missing = no warning");
+  // กราฟต้นทุนสะสมตามเส้นทางผลิต: RB แล้ว GR · GR เริ่มที่ระดับที่ RB จบ และจบที่ยอดรวม
+  const flow = se.match(/<ol class="cost-flow"[\s\S]*?<\/ol>/)[0];
+  assert.match(flow, /^<ol class="cost-flow" style="--steps:2" aria-label="ต้นทุนสะสมตามเส้นทางผลิต">/);
+  assert.deepEqual([...flow.matchAll(/<span class="bom-dept" data-dept="([A-Z]+)"[^>]*>[^<]*<\/span><span>([^<]*)<\/span>/g)].map((match) => [match[1], match[2]]), [["RB", "รีดเส้นยาง"], ["GR", "ตัด/เจาะชิ้นยาง"]], "steps in route order, the department code is not repeated in the name");
+  // RB: 0.049 kg × 10 = 0.49 วัตถุดิบ · × 5.8333 = 0.2858 ค่าแรง = 0.7758 · GR 9.1667 ค่าแรง
+  assert.match(flow, /style="--from:0%;--mat:4\.9\d*%;--lab:2\.8\d*%;--end:7\.8\d*%"><div class="cost-flow-plot" role="img" aria-label="รีดเส้นยาง: วัตถุดิบ 0\.49 บาท · ค่าแรง 0\.2858 บาท · 7\.8% ของรวม"/);
+  assert.match(flow, /style="--from:7\.8\d*%;--mat:0%;--lab:92\.1\d*%;--end:100%"><div class="cost-flow-plot" role="img" aria-label="ตัด\/เจาะชิ้นยาง: วัตถุดิบ 0\.00 บาท · ค่าแรง 9\.17 บาท · 92\.2% ของรวม"/, "the bar is the chart, the values are in its label");
+  assert.match(flow, /<strong>0\.7758<\/strong><small>7\.8%<\/small>[\s\S]*<strong>9\.17<\/strong><small>92\.2%<\/small>/);
+  assert.equal((se.match(/>9\.94 </g) ?? []).length, 1, "the total is shown once");
+  // โครงสร้างและรายการเป็นแท็บแรก (ไม่มีตารางแยกตามแผนกที่ซ้ำกับกราฟ)
+  assert.match(se, /<a class="rf-tab is-active"[^>]*>โครงสร้างและรายการ<\/a>/);
+  assert.doesNotMatch(se, /แยกตามแผนก/);
+  assert.match(se, /class="cost-tree-cell" style="--cost-depth:0"/);
   assert.match(se, /เทียบใบสั่งผลิต \(4\)/, "orders that have a job for this part");
   // เส้นยางมีหน้าของตัวเอง: 0.245 kg × (10 + 5.8333)
   const rb = await env.openCost(`item=${RBH}`);
-  assert.match(rb, /รวมต่อ 1 เส้น<\/span><strong class="rf-stat-value">3\.8792 บาท/);
+  assert.match(rb, /<span>รวมต่อ 1 เส้น<\/span><strong title="3\.8792 บาท">3\.88 <small>บาท<\/small>/);
+  assert.match(rb, /class="card cost-hero is-solo"/, "แผนกเดียว = ไม่มีกราฟสะสม");
+  assert.doesNotMatch(rb, /cost-flow/);
   // วันที่ก่อนมีราคาและอัตรา: ทุกอย่างยังคิดไม่ได้ · กล่องเดียวบอกสิ่งที่ขาด
   const early = await env.openCost(`item=${HL}&asof=2025-06-01`);
-  assert.equal((early.match(/class="rf-callout is-/g) ?? []).length, 1, "one callout");
+  assert.equal((early.match(/<details class="cost-todo">/g) ?? []).length, 1, "one warning strip");
+  assert.match(early, /<span>รวมต่อ 1 ชุด<\/span><strong title="0\.00 บาท"><span class="muted">ยังคิดไม่ได้<\/span><\/strong>/, "nothing known yet = said plainly");
   assert.match(early, /ยังไม่มีอัตราค่าแรงของแผนก PK, GR ที่มีผล ณ วันที่เลือก/);
   assert.match(early, /สินค้า FG-91 \(สูตร DEMO-W01\) ยังไม่มีเวลามาตรฐานของ RB ที่มีผล/, "RB: no standard in force yet, named before the rate");
   assert.match(early, /ยังไม่มีราคา \d+ รายการ/);
@@ -1080,9 +1136,12 @@ test("#/cost?item=: ยอดรวมต่อชิ้นหนึ่งช่
 test("#/cost?item=: กล่องสิ่งที่ขาดแยกตามชนิดพร้อมที่แก้ (ราคา · เป้า · เวลามาตรฐาน · โครงสร้าง) แทนกล่องหลายกล่องของเฟส 3", async () => {
   const env = itemEnv();
   const fg = await settled(env.openCost, `item=${HL}`);
-  assert.equal((fg.match(/class="rf-callout is-/g) ?? []).length, 1, "one callout for everything missing");
+  assert.equal((fg.match(/<details class="cost-todo">/g) ?? []).length, 1, "one warning strip for everything missing");
+  assert.doesNotMatch(fg, /rf-callout/);
+  assert.match(fg, /<summary>[\s\S]*?ยอดยังไม่ครบ ต้นทุนจริงจะสูงกว่านี้[\s\S]*?ขาด ราคา 4 รายการ · เป้า BG · ข้อมูล BOM[\s\S]*?<\/summary>/, "the closed strip says what is missing");
+  assert.ok(fg.indexOf("cost-todo") < fg.indexOf("rf-tabs"), "the warning sits right under the total, above the tabs");
   assert.match(fg, /ยังไม่มีราคา 4 รายการ/);
-  assert.match(fg, /title="ของซื้อของ DEMO-HL-24\(B\)-A"[^>]*><span class="rf-badge is-warn">P-STK-01 · สติ๊กเกอร์ CE บาร์โค้ด/);
+  assert.match(fg, /<li title="ของซื้อของ DEMO-HL-24\(B\)-A">P-STK-01 · สติ๊กเกอร์ CE บาร์โค้ด/);
   assert.match(fg, /href="#\/st\?tab=stock&amp;price=missing"/, "ไปตั้งราคาที่ในคลังของ ST");
   assert.match(fg, /แผนก BG ยังไม่มีเป้าของชิ้นนี้/);
   assert.match(fg, /href="#\/bg\?tab=settings"/, "ไปตั้งเป้าที่หน้าตั้งค่าของแผนก");
@@ -1099,7 +1158,9 @@ test("#/cost?item=: กล่องสิ่งที่ขาดแยกตา
 test("#/cost?item=&tab=tree: โครงสร้างย่อหน้าตามชั้น ลูกลิงก์ไปหน้าของตัวเอง · ค่าแรงแยกตามขั้นและของซื้อของชิ้นนี้ (เฟส 3) · เผื่อเสียไม่คิด", async () => {
   const env = rollupEnv();
   const fg = await settled(env.openCost, `item=${HL}&tab=tree`);
-  assert.match(fg, /<a class="rf-tab is-active"[^>]*>โครงสร้าง<\/a>/);
+  assert.match(fg, /<a class="rf-tab is-active"[^>]*>โครงสร้างและรายการ<\/a>/);
+  assert.equal(fg, await env.openCost(`item=${HL}`), "โครงสร้างเป็นแท็บตั้งต้น (ลิงก์ ?tab=tree เดิมยังใช้ได้)");
+  assert.match(fg, /class="cost-split" role="img" aria-label="SE-HL24-YE03-400-19-30: [^"]* ของรวม"/, "each row has its share of the total as a bar");
   assert.match(fg, /<td class="cost-tree-cell" style="--cost-depth:0"><span class="rf-mono">DEMO-HL-24\(B\)-A<\/span>/, "the item itself is the root row");
   assert.match(fg, /style="--cost-depth:1"><a class="rf-mono" href="#\/cost\?item=SE-HL24-YE03-400-19-30">/, "made children link to their own page");
   assert.match(fg, /style="--cost-depth:2"><a class="rf-mono" href="#\/cost\?item=RB-DM02-02-YE03-204-19-34">[\s\S]*?0\.6 เส้น/, "3 sleeves × 0.2 rod per set");
@@ -1131,14 +1192,16 @@ test("#/cost?item=&tab=orders: เทียบใบสั่งผลิตใ�
   assert.doesNotMatch(html, /DEMO-26002/, "a draft order is not compared");
   // DEMO-26001: GR บันทึกขั้นทากาว / เจียร์ที่ไม่มีเป้า และช้ากว่าเป้า = แพงกว่ามาตรฐานที่ GR
   const first = rows.find((row) => row.includes("DEMO-26001"));
-  assert.match(first, /title="ต้นทุนจริงสูงกว่ามาตรฐานเกิน 10% · แผนกที่ทำให้สูงที่สุด GR · ตัด\/เจาะชิ้นยาง"[^>]*><span class="rf-badge is-warn">สูงกว่ามาตรฐานที่ GR/);
+  assert.match(first, /class="cost-flag" title="ต้นทุนจริงสูงกว่ามาตรฐานเกิน 10% · แผนกที่ทำให้สูงที่สุด GR · ตัด\/เจาะชิ้นยาง">สูงกว่ามาตรฐานที่ GR</);
   assert.match(first, /class="cost-diff is-up is-partial">\+/, "partly from the standard (≈) so the difference is shown lighter");
+  // แท่งผลต่าง: ใบที่ต่างมากที่สุดเต็มครึ่งแท่ง (50%) ไปทางขวา = แพงกว่ามาตรฐาน
+  assert.match(first, /<div class="cost-diffbar is-up" role="img" aria-label="แพงกว่ามาตรฐาน \+[\d.]+%"[^>]*><span style="width:50%"><\/span><\/div>/);
   assert.match(first, /≈ /);
   // DEMO-26008: ไม่มีผลรายวัน = ใช้มาตรฐานทุกแผนก ไม่มีตัวเลขจริง
   const closed = rows.find((row) => row.includes("DEMO-26008"));
   assert.match(closed, /title="ยังไม่มีบันทึกของใบนี้ ใช้มาตรฐานทุกแผนก">—/);
   assert.match(closed, /ปิดแล้ว|เสร็จ/);
-  assert.match(html, /<th[^>]*title="จริง − รวมต่อชิ้นด้านบน · บวก = แพงกว่ามาตรฐาน"[^>]*>ผลต่างจากมาตรฐาน \(บาท\)<\/th>/);
+  assert.match(html, /<th[^>]*title="จริง − รวมต่อชิ้นด้านบน · ไปทางขวา = แพงกว่ามาตรฐาน ทางซ้าย = ถูกกว่า"[^>]*>ผลต่างจากมาตรฐาน \(บาท\)<\/th>/);
   assert.doesNotMatch(html, /undefined|NaN/);
   // ชิ้นที่ไม่มีใบสั่งผลิต
   assert.match(await env.openCost("item=SE-BL60-RD01-60-0-60&tab=orders"), /ยังไม่มีใบสั่งผลิตของชิ้นนี้/);
@@ -1190,4 +1253,15 @@ test("#/cost?item=: ข้อความจากข้อมูลถูก es
   assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
   assert.doesNotMatch(html, /data-rf-form|data-rf-action/);
   assert.ok(!(env.log.stored ?? []).some((entry) => /unitPrice|ratePerHour/.test(entry)));
+});
+
+test("#/cost: รายการสูตร — สูตรที่ยังไม่มีราคาและค่าแรงเลย แสดง ยังคิดไม่ได้ ไม่ใช่ ≥ 0.00", async () => {
+  const env = load({ employee: emp("PP") });
+  env.log.prices = [];
+  const html = await settled(env.openCost);
+  const rows = (html.match(/<tbody>([\s\S]*?)<\/tbody>/) ?? [])[1].split("<tr").slice(1);
+  const legacy = rows.find((row) => row.includes("RC-OLD"));
+  assert.match(legacy, /<td class="cost-bar-col"><span class="muted">ยังคิดไม่ได้<\/span><\/td>/, "ไม่มีแท่ง");
+  assert.equal((legacy.match(/ยังคิดไม่ได้/g) ?? []).length, 2, "รวมต่อ kg และรวมต่อชุดผสม");
+  assert.doesNotMatch(legacy, /≥ 0\.00<\/span><\/td><td>/, "ยอดรวมไม่เป็น ≥ 0.00");
 });
