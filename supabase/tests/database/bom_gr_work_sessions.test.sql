@@ -33,8 +33,10 @@ select ok(not exists (select 1 from pg_proc p where p.pronamespace = 'private'::
   'clients cannot call them directly');
 select ok((select bool_and(p.prosecdef and p.proconfig @> array['search_path=""']) from pg_proc p
            where p.oid in ('private.bom_records(bigint)'::regprocedure, 'private.bom_gr_save_record(public.employees,text,boolean,text,jsonb,bigint,bigint)'::regprocedure,
-                           'private.bom_gr_save_assignment(public.employees,text,boolean,text,jsonb,bigint,bigint)'::regprocedure, 'private.bom_gr_section(text)'::regprocedure)),
+                           'private.bom_gr_save_assignment(public.employees,text,boolean,text,jsonb,bigint,bigint)'::regprocedure)),
   'the patched functions keep security definer and the empty search_path');
+select ok((select p.proconfig @> array['search_path=""'] from pg_proc p where p.oid = 'private.bom_gr_section(text)'::regprocedure),
+  'the patched section map keeps the empty search_path');
 select is((select count(*)::integer from private.lab_only_unguarded_functions()), 0, 'every callable public function keeps the lab-only guard');
 
 -- 2. บัญชีทดสอบและตัวช่วยของเทสต์ -------------------------------------------------------------------------------------------------

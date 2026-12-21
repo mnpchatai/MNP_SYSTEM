@@ -128,6 +128,11 @@ create function a_t.done(p_n integer) returns integer language sql stable securi
 create function a_t.rec(p_n integer) returns jsonb language sql stable as $$
   select r from jsonb_array_elements(public.app_bom_master() -> 'grRecords') r where r ->> 'id' = a_t.uid(p_n)
 $$;
+-- พนักงานกด เริ่มงาน แล้ว ส่งงาน ในงานที่ได้รับมอบ (ทางเดียวที่พนักงาน GR ลงจำนวนได้)
+create function a_t.work(p_asg integer, p_rec integer, p_good integer) returns jsonb language sql volatile as $$
+  select a_t.gr('grAssignments', jsonb_build_array(jsonb_build_object('id', a_t.uid(p_asg))), 'startGrWork');
+  select a_t.gr('grAssignments', jsonb_build_array(jsonb_build_object('id', a_t.uid(p_asg), 'recordId', a_t.uid(p_rec), 'good', p_good, 'reject', 0, 'reason', '', 'note', '')), 'submitGrWork')
+$$;
 -- แก้ผล: ค่าปัจจุบันของผล + ส่วนที่ต่าง
 create function a_t.edit(p_n integer, p_extra jsonb) returns jsonb language sql volatile as $$
   select a_t.gr('grRecords', jsonb_build_array(jsonb_build_object('id', a_t.uid(p_n), 'stepCode', r ->> 'stepCode', 'workDate', r ->> 'workDate', 'workerId', r ->> 'workerId',
@@ -312,14 +317,14 @@ select lives_ok($$ select a_t.plan('JOB-2-GR', array['GR-04', 'GR-09']) $$, 'the
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
 select lives_ok($$ select a_t.assign(array[a_t.row(61, 'JOB-2-GR', 'GR-04', 'sbx_gr_staff', 4, 4)]) $$, 'the head assigns 4 pieces to the worker');
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
-select lives_ok($$ select a_t.add(71, 'JOB-2-GR', 'GR-04', 'sbx_gr_staff', '{"good":4}'::jsonb) $$, 'the worker reports all 4');
+select lives_ok($$ select a_t.work(61, 71, 4) $$, 'the worker starts and submits all 4');
 select is(a_t.done(61), 4, 'the first assignment is finished');
 select throws_ok($$ select a_t.add(72, 'JOB-2-GR', 'GR-04', 'sbx_gr_staff', '{}'::jsonb) $$, 'BOM_GR_NOT_ASSIGNED', 'and the worker has nothing left to report on that step');
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
 select lives_ok($$ select a_t.assign(array[a_t.row(62, 'JOB-2-GR', 'GR-04', 'sbx_gr_staff', 3, 3)]) $$, 'a second assignment on the same day for the same worker and step is allowed');
 select is(a_t.done(61) || '/' || a_t.done(62), '4/0', 'the earlier reports go to the first assignment; the second starts at zero (not finished at once)');
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
-select lives_ok($$ select a_t.add(72, 'JOB-2-GR', 'GR-04', 'sbx_gr_staff', '{"good":1}'::jsonb) $$, 'the worker can report on the second assignment');
+select lives_ok($$ select a_t.work(62, 72, 1) $$, 'the worker can report on the second assignment');
 select is(a_t.done(61) || '/' || a_t.done(62), '4/1', 'one piece counts for the second');
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
 select throws_ok($$ select a_t.cancel(62, 'เปลี่ยนคน') $$, 'BOM_GR_ASSIGN_STARTED', 'a second assignment with a piece done cannot be cancelled');
@@ -333,7 +338,7 @@ select throws_ok($$ select a_t.assign(array[a_t.row(65, 'JOB-2-GR', 'GR-09', 'sb
 select lives_ok($$ select a_t.assign(array[a_t.row(65, 'JOB-2-GR', 'GR-09', 'sbx_gr_amgr', 3, 2)]) $$, 'and 2 can');
 select a_t.back_date(64, 1);
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
-select lives_ok($$ select a_t.add(74, 'JOB-2-GR', 'GR-09', 'sbx_gr_staff', '{"good":2}'::jsonb) $$, 'an assignment from yesterday takes today''s report');
+select lives_ok($$ select a_t.work(64, 74, 2) $$, 'an assignment from yesterday takes today''s report');
 select is(a_t.done(64), 2, 'and counts it');
 -- แก้ผล: พนักงาน GR เปลี่ยนขั้น / วันที่ไม่ได้ (เลี่ยงกติกางานที่ได้รับมอบ)
 select throws_ok($$ select a_t.edit(74, '{"stepCode":"GR-04"}'::jsonb) $$, 'BOM_GR_NOT_ASSIGNED', 'GR staff cannot move a record of their own to another step');

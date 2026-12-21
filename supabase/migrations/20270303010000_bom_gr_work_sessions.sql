@@ -38,7 +38,7 @@
 --
 -- Rollback (ข้อมูลทดสอบเท่านั้น): create or replace ฟังก์ชันที่แก้ในที่กลับด้วยนิยามต้นทางข้างบน (md5 ก่อนแก้ดูจาก production) แล้ว
 --   drop function private.bom_gr_save_work(public.employees, text, boolean, text, jsonb, bigint, bigint), private.bom_gr_work_accrue(uuid)
---   · update แถว closed กลับเป็น open · drop constraint ใหม่ · คืน check ของ status (open, cancelled) · drop คอลัมน์ใหม่ทั้งแปด
+--   · update แถว closed กลับเป็น open · drop constraint ใหม่ · คืน check ของ status (open, cancelled) · drop คอลัมน์ใหม่ทั้งเก้า
 -- ============================================================================
 
 -- 0. ตรวจฐานที่ migration นี้ต่อยอด -------------------------------------------------------------------------------------------------
@@ -64,6 +64,8 @@ end $$;
 
 -- ตัวช่วยของ migration นี้เท่านั้น (อยู่ใน schema ชั่วคราว หายเมื่อจบการเชื่อมต่อ): แก้นิยามฟังก์ชันที่ใช้อยู่ด้วย replace ข้อความเดียว
 -- ต้องพบข้อความเดิมพอดีหนึ่งที่ ไม่เช่นนั้นล้ม (นิยามของ production ไม่ตรงกับที่ migration นี้เขียนจาก)
+-- migration ก่อนหน้าสร้าง pg_temp.patch_def ไว้ในเซสชันเดียวกัน (CLI รันทุกไฟล์บนการเชื่อมต่อเดียว) จึงลบก่อนสร้าง
+drop function if exists pg_temp.patch_def(regprocedure, text, text);
 create function pg_temp.patch_def(p_sig regprocedure, p_old text, p_new text)
 returns void
 language plpgsql
@@ -319,3 +321,5 @@ select pg_temp.patch_def('private.bom_records(bigint)'::regprocedure,
         order by a.created_at, a.id)
       from public.bom_gr_assignments a$f$);
 revoke all on function private.bom_records(bigint) from public, anon, authenticated;
+
+drop function if exists pg_temp.patch_def(regprocedure, text, text);
