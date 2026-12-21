@@ -5231,7 +5231,7 @@ function notificationItemHtml(item) {
   // รายการที่ยังไม่อ่านมี data-notification-id ให้หน้าการแจ้งเตือนตั้ง read_at เมื่อผู้ใช้กดรายการนั้น
   // (รายการที่ไม่มีลิงก์เป็น div จึงให้โฟกัสด้วยคีย์บอร์ดและกดเป็นปุ่มได้)
   const markable = !item.read_at && item.id ? ` data-notification-id="${escapeHtml(item.id)}"${href ? "" : ` role="button" tabindex="0"`}` : "";
-  return `<${tag} class="notification-item${item.read_at ? "" : " unread"}"${markable}${href ? ` href="${href}"` : ""}><span class="queue-item-icon notification-icon"${palette} aria-hidden="true">${iconHtml}</span><span class="notification-text"><strong>${escapeHtml(item.title)}</strong><span>${escapeHtml(item.body ?? "")} · ${formatDate(item.created_at, true)}</span></span></${tag}>`;
+  return `<${tag} class="notification-item${item.read_at ? "" : " unread"}"${markable}${href ? ` href="${href}"` : ""}><span class="queue-item-icon notification-icon"${palette} aria-hidden="true">${iconHtml}</span><span class="notification-text"><strong>${escapeHtml(item.title)}</strong>${item.body ? `<span class="notification-body">${escapeHtml(item.body)}</span>` : ""}<span class="notification-time">${formatDate(item.created_at, true)}</span></span></${tag}>`;
 }
 
 // ---------- แจ้งเตือนบนเครื่อง (Web Push) ----------

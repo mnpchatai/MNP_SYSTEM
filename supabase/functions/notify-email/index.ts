@@ -282,7 +282,8 @@ const statusChangePresentations: Record<string, (ctx: DocContext) => Presentatio
  *  ไม่ใช่สถานะปัจจุบันของคำร้อง เพราะคิวอาจส่งช้ากว่า และคำร้องอาจเปลี่ยนสถานะต่อไปแล้ว
  *  แจ้งเตือนอื่นใช้ body รูป "<เลขที่> · <เรื่อง>" จึงไม่ตรงรูปนี้ */
 function statusFromBody(body: string | null | undefined) {
-  const value = /^\S+ เปลี่ยนเป็น (.+?)\s*$/.exec(body ?? "")?.[1];
+  // body อาจมีหลายบรรทัด (notification_body_details) สถานะอยู่บรรทัดแรกเสมอ
+  const value = /^\S+ เปลี่ยนเป็น (.+?)\s*$/.exec((body ?? "").split("\n", 1)[0])?.[1];
   if (!value) return null;
   if (Object.hasOwn(statusLabels, value)) return value;
   return Object.keys(statusLabels).find((code) => statusLabels[code] === value) ?? null;
@@ -669,7 +670,7 @@ function buildMessage(row: PendingNotification, detail: RequestDetail | undefine
           <tr>
             <td style="padding:26px 28px 6px">
               <p style="margin:0;font-size:15px;line-height:1.65;color:#344054">${escapeHtml(lead)}</p>
-              ${body ? `<p style="margin:14px 0 0;font-size:15px;line-height:1.65;color:#101828;font-weight:600">${escapeHtml(body)}</p>` : ""}
+              ${body ? `<p style="margin:14px 0 0;font-size:15px;line-height:1.65;color:#101828;font-weight:600">${escapeHtml(body).replace(/\r?\n/g, "<br>")}</p>` : ""}
             </td>
           </tr>
 

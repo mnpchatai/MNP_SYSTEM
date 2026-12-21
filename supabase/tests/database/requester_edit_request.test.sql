@@ -203,13 +203,13 @@ select results_eq(
   'approval steps are untouched'
 );
 select results_eq(
-  $$ select n.recipient_id, n.title, n.body, n.action_url from public.notifications n
+  $$ select n.recipient_id, n.title, split_part(n.body, E'\n', 1), n.action_url from public.notifications n
      where n.request_id = '91000000-0000-0000-0000-000000000101' $$,
   $$ values ('91000000-0000-0000-0000-000000000013'::uuid,
      'ผู้แจ้งแก้ไขรายละเอียดใบ ' || (select request_no from public.requests where id = '91000000-0000-0000-0000-000000000101'),
      (select request_no from public.requests where id = '91000000-0000-0000-0000-000000000101') || ' · หัวข้อใหม่ GEN1',
      '/requests/91000000-0000-0000-0000-000000000101') $$,
-  'only the approver of the current step is notified, with the agreed title, body and link'
+  'only the approver of the current step is notified, with the agreed title, first body line and link'
 );
 
 -- แก้ซ้ำเฉพาะบางช่อง: เก็บเฉพาะช่องที่เปลี่ยน · ลบช่อง details ด้วยค่าว่าง · ใส่ช่องที่ฟอร์มกำหนดกลับ
@@ -281,11 +281,15 @@ select results_eq(
 );
 select is((select status::text from public.requests where id = '91000000-0000-0000-0000-000000000103'), 'more_info', 'the request stays in more_info (resubmit is a separate action)');
 select results_eq(
-  $$ select recipient_id, title, body from public.notifications where request_id = '91000000-0000-0000-0000-000000000103' $$,
+  $$ select recipient_id, title, split_part(body, E'\n', 1) from public.notifications where request_id = '91000000-0000-0000-0000-000000000103' $$,
   $$ values ('91000000-0000-0000-0000-000000000013'::uuid,
      'ผู้แจ้งแก้ไขรายละเอียดใบ ' || (select request_no from public.requests where id = '91000000-0000-0000-0000-000000000103'),
-     (select request_no from public.requests where id = '91000000-0000-0000-0000-000000000103') || ' · หัวข้อเดิม GEN3 · แก้ไขหลังที่ท่านอนุมัติแล้ว') $$,
+     (select request_no from public.requests where id = '91000000-0000-0000-0000-000000000103') || ' · หัวข้อเดิม GEN3') $$,
   'the approver of the earlier step is notified (the approver who asked for information is not)'
+);
+select ok(
+  (select body from public.notifications where request_id = '91000000-0000-0000-0000-000000000103') like '%' || E'\n' || 'หมายเหตุ: แก้ไขหลังที่ท่านอนุมัติแล้ว' || E'\n' || '%',
+  'the "edited after you approved" remark is kept as its own body line'
 );
 
 -- ส่งข้อมูลกลับเป็นอีกการกระทำหนึ่ง แล้วใบกลับไปรอ ผจก.ทั่วไป ซึ่งมีขั้นแรกอนุมัติแล้ว จึงแก้ไม่ได้อีก

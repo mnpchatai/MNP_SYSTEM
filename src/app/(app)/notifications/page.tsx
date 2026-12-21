@@ -19,7 +19,8 @@ export default async function NotificationsPage() {
         {!data?.length ? <div className="empty">ยังไม่มีการแจ้งเตือน</div> : data.map((item) => (
           <Link href={item.action_url ?? "#"} key={item.id} className={`notification-item${item.read_at ? "" : " unread"}`}>
             <strong>{item.title}</strong>
-            <span className="muted small">{item.body} · {formatDate(item.created_at, true)}</span>
+            {item.body ? <span className="muted small notification-body">{item.body}</span> : null}
+            <span className="muted small">{formatDate(item.created_at, true)}</span>
           </Link>
         ))}
       </section>
