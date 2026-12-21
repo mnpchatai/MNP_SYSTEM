@@ -5712,7 +5712,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     if (!bomCanRead(actor) && !bomCanSell(actor)) fail("BOM_FORBIDDEN");
     return actor;
   };
-  // ผังสายการผลิต: แจ้งผู้รับผิดชอบ (app_factory_notify) ใบ × แผนกเดียวกันแจ้งซ้ำในวันเดียว = duplicate: true (ฐานข้อมูลจริงกันแจ้งซ้ำเอง · ที่นี่จำในหน่วยความจำ)
+  // ผังสายการผลิต: แจ้งผู้รับผิดชอบ (app_gantt_notify_dept) ใบ × แผนกเดียวกันแจ้งซ้ำในวันเดียว = duplicate: true (ฐานข้อมูลจริงกันแจ้งซ้ำเอง · ที่นี่จำในหน่วยความจำ)
   const factoryNotified = new Set();
   const ganttPlanOut = (actor) => {
     const store = ganttLoad();
@@ -6234,7 +6234,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   const ganttAlertFeed = (actor) => (sandbox ? ganttAlertStore().alerts.filter((row) => row.recipient === actor.id)
     .map((row, index) => ({ row, index })).sort((a, b) => (a.row.at < b.row.at ? 1 : a.row.at > b.row.at ? -1 : b.index - a.index)).slice(0, 30)
     .map(({ row }) => ({ at: row.at, kind: row.kind, title: row.title, body: row.body, url: row.url ?? null })) : []);
-  // public.app_factory_notify(p_order, p_dept) (20270302010000 · ผังสายการผลิตของโรงงาน): ผู้ดูผัง (admin / ผู้จัดการทั่วไป / ผู้จัดการโรงงาน / ผู้ช่วย · แผนก PP · หัวหน้าแผนกใดก็ได้ · แผนก SA / EX)
+  // public.app_gantt_notify_dept(p_order, p_dept) (20270302010000 · ผังสายการผลิตของโรงงาน): ผู้ดูผัง (admin / ผู้จัดการทั่วไป / ผู้จัดการโรงงาน / ผู้ช่วย · แผนก PP · หัวหน้าแผนกใดก็ได้ · แผนก SA / EX)
   //   แจ้งหัวหน้าแผนกที่เลือก + แผนก PP (ไม่ส่งถึงผู้กดเอง) ผ่านรายการแจ้งเตือนทดสอบเดียวกับแผนผลิต (kind factory_notify) · ใบ × แผนก × วัน (เวลาไทย) ซ้ำ = duplicate ไม่เขียนแถวใหม่
   const FACTORY_NOTIFY_DEPTS = ["ST", "RB", "SR", "QA", "GR", "PT", "BG", "PK", "WH"];
   function factoryNotify({ p_order, p_dept }) {
@@ -6715,7 +6715,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       return ganttRates();
     },
     app_gantt_save: (args) => ganttSave(args ?? {}),
-    app_factory_notify(args) {
+    app_gantt_notify_dept(args) {
       ganttReadActor();
       const order = String(args?.p_order ?? "");
       const dept = String(args?.p_dept ?? "");
@@ -6735,7 +6735,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     app_gantt_capacity_save: (args) => ganttCapacitySave(args ?? {}),
     // แผนผลิต เฟส 4 M3 (ดู ganttAlertsSync) · ผู้อ่าน: ผู้อ่าน BOM หรือฝ่ายขาย
     app_gantt_alerts_sync: (args) => ganttAlertsSync(args ?? {}),
-    app_factory_notify: (args) => factoryNotify(args ?? {}),
+    app_gantt_notify_dept: (args) => factoryNotify(args ?? {}),
     app_gantt_alerts() {
       const actor = ganttReadActor();
       ganttAlertDemoSeed(actor);

@@ -12,7 +12,7 @@
 --   4) พนักงาน GR (ไม่ใช่หัวหน้า ไม่ใช่กลุ่มวางแผน) เพิ่มผลรายวันได้เฉพาะงาน x ขั้นที่มีมอบหมายเปิดอยู่ให้ตัวเอง (assigned_date <= วันที่ทำงาน) = BOM_GR_NOT_ASSIGNED
 --      หัวหน้าและฝ่ายวางแผนบันทึกแทนทุกคนได้ตามเดิม · PT / BG / PK ไม่เปลี่ยน (กติกาใช้กับงานของ GR เท่านั้น)
 --   5) พนักงานรายงานเกินยอดที่มอบได้ (ไม่มีเพดานตามขั้นก่อนหน้า) · ไม่ส่งแจ้งเตือนเข้ากระดิ่งตอนมอบหมาย
---   6) ผังสายการผลิตของ ผู้จัดการ / ฝ่ายขาย / หัวหน้าแผนก มีปุ่มแจ้งผู้รับผิดชอบของแผนกในใบ: public.app_factory_notify(order, dept)
+--   6) ผังสายการผลิตของ ผู้จัดการ / ฝ่ายขาย / หัวหน้าแผนก มีปุ่มแจ้งผู้รับผิดชอบของแผนกในใบ: public.app_gantt_notify_dept(order, dept)
 --
 -- สิ่งที่เพิ่ม
 --   ตาราง public.bom_gr_assignments (มอบหมาย) · public.bom_factory_notifies (กันแจ้งซ้ำต่อ ใบ x แผนก x วันตามเวลาไทย)
@@ -21,7 +21,7 @@
 --     อยู่ใน private.sandbox_unguarded_tables() และ public.app_sandbox_purge_bom()
 --   action ใหม่ assignGrWork (หลายแถวต่อคำสั่ง: งาน x ขั้นเดียวกัน คนละแถว) / cancelGrAssignment (แถวเดียว + เหตุผล 3-200) ส่วน grAssignments
 --     ตัวเขียนใหม่ private.bom_gr_save_assignment · ตัวช่วย private.bom_gr_assigned_done / bom_gr_step_open_remaining
---   public.app_factory_notify(text, text) -> { ok, duplicate } security definer · execute ให้ authenticated เท่านั้น
+--   public.app_gantt_notify_dept(text, text) -> { ok, duplicate } security definer · execute ให้ authenticated เท่านั้น
 --     ผู้เรียก: admin / ผู้จัดการทั่วไป / ผู้จัดการโรงงาน / ผู้ช่วย / แผนก PP / ผู้จัดการและผู้ช่วยผู้จัดการแผนกของแผนกใดก็ได้ / พนักงานแผนก SA และ EX
 --     ผู้รับ = หัวหน้าแผนกที่เลือก + แผนก PP (ไม่ส่งถึงผู้กดเอง) · โหมดทดสอบ = รายการใน public.bom_plan_alerts (kind ใหม่ factory_notify) ที่หน้าแผนผลิตแสดง
 --     ทางจริงใช้ private.gantt_alert_send เดิม (ทำงานเมื่อ private.bom_real_open() เป็น true เท่านั้น) · ไม่มี push / อีเมลในโหมดทดสอบ
@@ -40,14 +40,14 @@
 --
 -- รหัสข้อผิดพลาดใหม่ (ฝั่ง Pilot มีข้อความไทย): BOM_GR_NOT_ASSIGNED · BOM_GR_ASSIGN_EXCEEDS (ยอดมอบเกินที่ยังไม่ได้มอบ) · BOM_GR_ASSIGN_STARTED (ยกเลิกไม่ได้เพราะผู้ทำมีผลแล้ว)
 --
--- ลำดับ deploy: Pilot Web ใน PR เดียวกับไฟล์นี้ใช้ action / ชุด grAssignments / app_factory_notify และกติกา "พนักงาน GR บันทึกได้เฉพาะงานที่ได้รับมอบ"
+-- ลำดับ deploy: Pilot Web ใน PR เดียวกับไฟล์นี้ใช้ action / ชุด grAssignments / app_gantt_notify_dept และกติกา "พนักงาน GR บันทึกได้เฉพาะงานที่ได้รับมอบ"
 --   จึงต้อง apply ไฟล์นี้ที่ production (ด้วยการอนุมัติของผู้ใช้ ครั้งนี้เท่านั้น) ก่อน merge ตาม "Deployment order" ใน AGENTS.md
 --   ก่อน apply: เทียบ md5(pg_get_functiondef(oid)) ของนิยามที่แก้ในที่ทุกตัวกับ local stack ที่ผ่าน db:test แล้ว apply "ไฟล์ที่อยู่บน branch" ตรง ๆ
 --   Pilot ใหม่ + ฐานข้อมูลเก่า: ไม่มีมอบหมายให้เห็น หัวหน้ากดมอบหมายแล้วฐานข้อมูลปฏิเสธ (BOM_INVALID_ACTION) พนักงาน GR บันทึกผลไม่ได้ จึงห้าม merge ก่อน apply
 --   Pilot เก่า + ฐานข้อมูลใหม่: พนักงาน GR บันทึกผลผ่านฟอร์มเก่าได้เฉพาะงาน x ขั้นที่ได้รับมอบ (ที่เหลือ BOM_GR_NOT_ASSIGNED)
 --
 -- Rollback (ข้อมูลทดสอบเท่านั้น): create or replace ฟังก์ชันที่แก้ในที่กลับด้วยนิยามต้นทางข้างบน (md5 ก่อนแก้ดูจาก production) แล้ว
---   drop function public.app_factory_notify(text, text), private.bom_gr_save_assignment(public.employees, text, boolean, text, jsonb, bigint, bigint),
+--   drop function public.app_gantt_notify_dept(text, text), private.bom_gr_save_assignment(public.employees, text, boolean, text, jsonb, bigint, bigint),
 --   private.bom_gr_assigned_done(uuid), private.bom_gr_step_open_remaining(uuid, text, numeric) · drop table public.bom_gr_assignments, public.bom_factory_notifies
 --   · เอาสองตารางออกจาก private.sandbox_unguarded_tables() / public.app_sandbox_purge_bom() · คืน check ของ bom_plan_alerts.kind (ลบแถว factory_notify ก่อน)
 -- ============================================================================
@@ -136,7 +136,7 @@ create table public.bom_factory_notifies (
   foreign key (order_pk, is_test) references public.bom_orders(id, is_test) on delete cascade,
   unique (is_test, order_pk, dept, notify_date)
 );
-comment on table public.bom_factory_notifies is 'การแจ้งแผนกจากผังสายการผลิต (app_factory_notify) หนึ่งแถวต่อ ใบ x แผนก x วันตามเวลาไทย ใช้กันแจ้งซ้ำ';
+comment on table public.bom_factory_notifies is 'การแจ้งแผนกจากผังสายการผลิต (app_gantt_notify_dept) หนึ่งแถวต่อ ใบ x แผนก x วันตามเวลาไทย ใช้กันแจ้งซ้ำ';
 
 do $$
 declare
@@ -405,7 +405,7 @@ revoke all on function private.bom_gr_save_record(public.employees, text, boolea
 -- ผู้เรียก (ด่านโหมดทดสอบ / ใช้งานจริงเดียวกับ app_bom_save_master ผ่าน private.bom_reader): admin / ผู้จัดการทั่วไป / ผู้จัดการโรงงาน / ผู้ช่วยผู้จัดการโรงงาน
 --   · แผนก PP · ผู้จัดการ / ผู้ช่วยผู้จัดการแผนกของแผนกใดก็ได้ · พนักงานแผนก SA และ EX
 -- ผู้รับ = หัวหน้าแผนก p_dept + แผนก PP (ไม่ส่งถึงผู้กดเอง) · ใบ x แผนก x วัน (เวลาไทย) ซ้ำ = { ok: true, duplicate: true } ไม่เขียนแถวใหม่
-create or replace function public.app_factory_notify(p_order text, p_dept text)
+create or replace function public.app_gantt_notify_dept(p_order text, p_dept text)
 returns jsonb
 language plpgsql
 security definer
@@ -448,5 +448,5 @@ begin
   return jsonb_build_object('ok', true, 'duplicate', false);
 end;
 $$;
-revoke all on function public.app_factory_notify(text, text) from public, anon;
-grant execute on function public.app_factory_notify(text, text) to authenticated;
+revoke all on function public.app_gantt_notify_dept(text, text) from public, anon;
+grant execute on function public.app_gantt_notify_dept(text, text) to authenticated;

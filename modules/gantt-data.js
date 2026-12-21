@@ -60,7 +60,7 @@
     GANTT_INVALID: "ค่าไม่ถูกต้อง (จำนวนวัน 0–30 · ค่าตั้งต้นทีละครึ่งวัน · วันพักยางเป็นจำนวนเต็ม) โหลดหน้าใหม่แล้วลองอีกครั้ง",
     GANTT_NO_CHANGE: "ไม่มีอะไรเปลี่ยนจากค่าเดิม",
   });
-  // ข้อความของปุ่ม "แจ้งผู้รับผิดชอบ" (app_factory_notify): รหัสไม่รู้จัก = ข้อความกลาง
+  // ข้อความของปุ่ม "แจ้งผู้รับผิดชอบ" (app_gantt_notify_dept): รหัสไม่รู้จัก = ข้อความกลาง
   const FACTORY_DEPTS = Object.freeze(["ST", "RB", "SR", "QA", "GR", "PT", "BG", "PK", "WH"]);
   const NOTIFY_MESSAGES = Object.freeze({
     INVALID: "ข้อมูลที่จะแจ้งไม่ถูกต้อง โหลดหน้าใหม่แล้วลองอีกครั้ง",
@@ -523,14 +523,14 @@
         return { ok: false, code, message: baselineErrorText(code) };
       }
     }
-    // แจ้งผู้รับผิดชอบของจุดที่ติดปัญหา / รอจัดการในผังสายการผลิต (app_factory_notify ของฐานข้อมูล · สิทธิ์และกันแจ้งซ้ำในวันเดียวตัดสินที่ฐานข้อมูล)
+    // แจ้งผู้รับผิดชอบของจุดที่ติดปัญหา / รอจัดการในผังสายการผลิต (app_gantt_notify_dept ของฐานข้อมูล · สิทธิ์และกันแจ้งซ้ำในวันเดียวตัดสินที่ฐานข้อมูล)
     //   คืน { ok: true, duplicate } หรือ { ok: false, code, unavailable, message } · ฐานข้อมูลยังไม่มี RPC = unavailable (ข้อความบอกว่ายังใช้ไม่ได้)
     async function notifyFactory({ orderId, dept } = {}) {
       checkOwner();
       const id = idOr(orderId);
       if (!id || !FACTORY_DEPTS.includes(dept)) return { ok: false, code: "INVALID", unavailable: false, message: NOTIFY_MESSAGES.INVALID };
       try {
-        const data = await call("app_factory_notify", { p_order: id, p_dept: dept });
+        const data = await call("app_gantt_notify_dept", { p_order: id, p_dept: dept });
         return { ok: true, duplicate: data?.duplicate === true };
       } catch (error) {
         const unavailable = isMissing(error);

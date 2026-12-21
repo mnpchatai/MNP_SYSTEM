@@ -3,7 +3,7 @@
 //   env = { view: "board" | "flow", filters (readFilters ของ gantt-pages: q · raw), urlFor(extra) → href, data (BOM) · rf (ข้อมูล RubberFlow | null) · rates (app_gantt_rb_rates | null)
 //           employee · now · rules · get(name) → ค่าพารามิเตอร์ของ URL }
 // กระดาน: ปุ่มสถานะ + ชิปแผนก + "เฉพาะงานด่วน" → การ์ดต่อใบ × แผนก (GR แยกต่องาน) · ไม่มีปุ่มสั่งงาน มีแต่ลิงก์ "ไปทำต่อ" ไปโมดูลของแผนก (เฉพาะที่ผู้ใช้เปิดได้)
-// ผัง: หนึ่งช่วงต่อใบ มีช่อง 9 แผนกเรียงตามผังงาน · แตะช่อง = รายละเอียดขั้นย่อย + ปุ่ม "แจ้งผู้รับผิดชอบ" (app_factory_notify ผ่าน modules/gantt-data.js · สิทธิ์จริงตัดสินที่ฐานข้อมูล)
+// ผัง: หนึ่งช่วงต่อใบ มีช่อง 9 แผนกเรียงตามผังงาน · แตะช่อง = รายละเอียดขั้นย่อย + ปุ่ม "แจ้งผู้รับผิดชอบ" (app_gantt_notify_dept ผ่าน modules/gantt-data.js · สิทธิ์จริงตัดสินที่ฐานข้อมูล)
 // นับ % สองแบบ (cm=eq ขั้นเท่ากัน · cm=wt ถ่วงเวลามาตรฐาน) จำไว้ใน localStorage · จำนวนการ์ด / ช่วงของใบ แสดงทีละหน้า (bn · cn) เพราะข้อมูลจริงมีหลายร้อยใบ
 (function (root) {
   const isNode = typeof module !== "undefined" && module.exports;
@@ -239,7 +239,7 @@
     });
   }
 
-  // แจ้งผู้รับผิดชอบของจุดที่ติดปัญหา / รอจัดการ (RPC app_factory_notify · ฐานข้อมูลตัดสินสิทธิ์ และกันแจ้งซ้ำภายในวัน) · สำเร็จหรือซ้ำ = ปุ่มเป็น "แจ้งแล้ว"
+  // แจ้งผู้รับผิดชอบของจุดที่ติดปัญหา / รอจัดการ (RPC app_gantt_notify_dept · ฐานข้อมูลตัดสินสิทธิ์ และกันแจ้งซ้ำภายในวัน) · สำเร็จหรือซ้ำ = ปุ่มเป็น "แจ้งแล้ว"
   async function sendNotify(button, repaint) {
     const orderId = button.getAttribute("data-order");
     const dept = button.getAttribute("data-dept");

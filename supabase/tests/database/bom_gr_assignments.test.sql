@@ -2,7 +2,7 @@
 -- โครงสร้าง / สิทธิ์ของตารางใหม่ · assignGrWork (หัวหน้า GR / ฝ่ายวางแผน ผ่าน · พนักงาน GR / หัวหน้าแผนกอื่นไม่ได้ · ยอดรวมไม่เกินที่ยังไม่ได้มอบ · ผู้ทำต้องเป็น GR)
 -- · cancelGrAssignment (ผู้ทำยังไม่มีผล = ยกเลิกได้ · มีผลแล้ว = BOM_GR_ASSIGN_STARTED)
 -- · กติกาบันทึกผล: พนักงาน GR เฉพาะงาน x ขั้นที่ได้รับมอบ (BOM_GR_NOT_ASSIGNED) · หัวหน้า / ฝ่ายวางแผนบันทึกแทนทุกคน · PT ไม่เปลี่ยน · มอบค้างข้ามวันยังบันทึกได้
--- · app_factory_notify (ผู้ดูผังผ่าน · พนักงานทั่วไปไม่ได้ · แจ้งซ้ำใบ x แผนก x วัน = duplicate)
+-- · app_gantt_notify_dept (ผู้ดูผังผ่าน · พนักงานทั่วไปไม่ได้ · แจ้งซ้ำใบ x แผนก x วัน = duplicate)
 -- ข้อควรระวัง: ถ้าอ่านตารางตรงในนาม authenticated จะเกิด 42501 และทำให้ทั้งไฟล์ล้ม ("No plan found") อ่านตารางด้วย reset role หรือฟังก์ชัน security definer ของเทสต์
 begin;
 create extension if not exists pgtap with schema extensions;
@@ -32,12 +32,12 @@ select ok(array['assignGrWork', 'cancelGrAssignment', 'addGrRecord', 'cancelGrHa
   'the new actions are on both lists and the earlier ones stay');
 select is((select count(*)::integer from pg_proc p where p.oid in ('private.bom_gr_save_assignment(public.employees,text,boolean,text,jsonb,bigint,bigint)'::regprocedure,
             'private.bom_gr_assigned_done(uuid)'::regprocedure, 'private.bom_gr_step_open_remaining(uuid,text,numeric)'::regprocedure,
-            'public.app_factory_notify(text,text)'::regprocedure) and p.prosecdef and p.proconfig @> array['search_path=""']), 4,
+            'public.app_gantt_notify_dept(text,text)'::regprocedure) and p.prosecdef and p.proconfig @> array['search_path=""']), 4,
   'the new functions are security definer with an empty search_path');
 select ok(not exists (select 1 from pg_proc p where p.pronamespace = 'private'::regnamespace and p.proname in ('bom_gr_save_assignment', 'bom_gr_assigned_done', 'bom_gr_step_open_remaining')
       and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'))),
   'clients cannot call the new private functions directly');
-select ok(not has_function_privilege('anon', 'public.app_factory_notify(text,text)', 'execute') and has_function_privilege('authenticated', 'public.app_factory_notify(text,text)', 'execute'),
+select ok(not has_function_privilege('anon', 'public.app_gantt_notify_dept(text,text)', 'execute') and has_function_privilege('authenticated', 'public.app_gantt_notify_dept(text,text)', 'execute'),
   'the notify RPC is for signed-in users only');
 select ok(not exists (select 1 from unnest(array['public.app_bom_save_master(jsonb,bigint,text,jsonb,text)', 'public.app_sandbox_purge_bom()']) f(sig)
                       where has_function_privilege('anon', f.sig, 'execute') or not has_function_privilege('authenticated', f.sig, 'execute')),
@@ -140,7 +140,7 @@ $$;
 select set_config('request.jwt.claims', '{"sub":"8ed10000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
 select throws_ok($$ select public.app_bom_save_master('{"grAssignments":{"upsert":[{}]}}'::jsonb, 0, 'assignGrWork') $$, 'BOM_TEST_MODE_ONLY', 'an admin outside test mode cannot assign GR work');
-select throws_ok($$ select public.app_factory_notify('X', 'GR') $$, 'BOM_TEST_MODE_ONLY', 'nor notify a department');
+select throws_ok($$ select public.app_gantt_notify_dept('X', 'GR') $$, 'BOM_TEST_MODE_ONLY', 'nor notify a department');
 
 -- 4. ข้อมูลตั้งต้น: ใบ 251214-26001 ปล่อยผลิตพร้อมงาน RB / GR / PT / PK · งาน GR มีขั้น GR-04 / GR-09 (แผน 10) ----------------------------
 select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
@@ -261,32 +261,32 @@ select lives_ok($$ select a_t.cancel(22, 'งานด่วนกว่า') $$
 select lives_ok($$ select a_t.assign(array[a_t.row(23, 'JOB-1-GR', 'GR-09', 'sbx_gr_amgr', 4, 1)]) $$, 'the cancelled share can be assigned again (10 - 9 recorded = 1)');
 select throws_ok($$ select a_t.assign(array[a_t.row(24, 'JOB-1-GR', 'GR-09', 'sbx_gr_staff', 4, 1)]) $$, 'BOM_GR_ASSIGN_EXCEEDS', 'and nothing more than that');
 
--- 11. แจ้งแผนกจากผังสายการผลิต (app_factory_notify) -------------------------------------------------------------------------------------
+-- 11. แจ้งแผนกจากผังสายการผลิต (app_gantt_notify_dept) -------------------------------------------------------------------------------------
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
-select throws_ok($$ select public.app_factory_notify('251214-26001', 'GR') $$, 'BOM_FORBIDDEN', 'ordinary staff cannot notify');
+select throws_ok($$ select public.app_gantt_notify_dept('251214-26001', 'GR') $$, 'BOM_FORBIDDEN', 'ordinary staff cannot notify');
 select public.app_sandbox_enter(current_setting('test.p_sbx_pt_staff')::uuid);
-select throws_ok($$ select public.app_factory_notify('251214-26001', 'GR') $$, 'BOM_FORBIDDEN', 'nor PT staff');
+select throws_ok($$ select public.app_gantt_notify_dept('251214-26001', 'GR') $$, 'BOM_FORBIDDEN', 'nor PT staff');
 select public.app_sandbox_enter(current_setting('test.p_sbx_sa_staff')::uuid);
-select throws_ok($$ select public.app_factory_notify('251214-26001', 'XX') $$, 'BOM_INVALID_PAYLOAD', 'an unknown department is refused');
-select throws_ok($$ select public.app_factory_notify('251214-26001', 'GR; drop') $$, 'BOM_INVALID_PAYLOAD', 'nor free text');
-select throws_ok($$ select public.app_factory_notify('NO-SUCH-ORDER', 'GR') $$, 'BOM_NOT_FOUND', 'the order must exist');
-select throws_ok($$ select public.app_factory_notify(null, 'GR') $$, 'BOM_INVALID_PAYLOAD', 'an order is required');
-select is(public.app_factory_notify('251214-26001', 'GR'), '{"ok": true, "duplicate": false}'::jsonb, 'a salesperson (SA) notifies the GR owners');
+select throws_ok($$ select public.app_gantt_notify_dept('251214-26001', 'XX') $$, 'BOM_INVALID_PAYLOAD', 'an unknown department is refused');
+select throws_ok($$ select public.app_gantt_notify_dept('251214-26001', 'GR; drop') $$, 'BOM_INVALID_PAYLOAD', 'nor free text');
+select throws_ok($$ select public.app_gantt_notify_dept('NO-SUCH-ORDER', 'GR') $$, 'BOM_NOT_FOUND', 'the order must exist');
+select throws_ok($$ select public.app_gantt_notify_dept(null, 'GR') $$, 'BOM_INVALID_PAYLOAD', 'an order is required');
+select is(public.app_gantt_notify_dept('251214-26001', 'GR'), '{"ok": true, "duplicate": false}'::jsonb, 'a salesperson (SA) notifies the GR owners');
 select ok(a_t.n('SBX-GR-AMGR', 'factory_notify') = 1 and a_t.n('SBX-PP-STAFF', 'factory_notify') = 1 and a_t.n('SBX-SA-STAFF', 'factory_notify') = 0
           and a_t.n('SBX-GR-STAFF', 'factory_notify') = 0 and a_t.n('SBX-PK-MGR', 'factory_notify') = 0,
   'the GR head and planning get it; the sender, staff and other heads do not');
-select is(public.app_factory_notify('251214-26001', 'GR'), '{"ok": true, "duplicate": true}'::jsonb, 'the same order and department on the same day is a duplicate');
+select is(public.app_gantt_notify_dept('251214-26001', 'GR'), '{"ok": true, "duplicate": true}'::jsonb, 'the same order and department on the same day is a duplicate');
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_mgr')::uuid);
-select is(public.app_factory_notify('251214-26001', 'GR'), '{"ok": true, "duplicate": true}'::jsonb, 'whoever presses it second');
+select is(public.app_gantt_notify_dept('251214-26001', 'GR'), '{"ok": true, "duplicate": true}'::jsonb, 'whoever presses it second');
 select ok(a_t.n('SBX-GR-AMGR', 'factory_notify') = 1 and a_t.n('SBX-PP-STAFF', 'factory_notify') = 1 and a_t.notifies() = 1, 'a duplicate adds no alert and no row');
-select is(public.app_factory_notify('251214-26001', 'PK'), '{"ok": true, "duplicate": false}'::jsonb, 'another department of the same order is a new notice (a department manager is a viewer)');
+select is(public.app_gantt_notify_dept('251214-26001', 'PK'), '{"ok": true, "duplicate": false}'::jsonb, 'another department of the same order is a new notice (a department manager is a viewer)');
 select ok(a_t.n('SBX-PK-MGR', 'factory_notify') = 1 and a_t.n('SBX-PP-STAFF', 'factory_notify') = 2 and a_t.n('SBX-RB-MGR', 'factory_notify') = 0, 'to the PK head and planning, not to the sender');
 select public.app_sandbox_enter(current_setting('test.p_sbx_mgt_gm')::uuid);
-select is(public.app_factory_notify('251214-26001', 'WH'), '{"ok": true, "duplicate": false}'::jsonb, 'the general manager notifies');
+select is(public.app_gantt_notify_dept('251214-26001', 'WH'), '{"ok": true, "duplicate": false}'::jsonb, 'the general manager notifies');
 select public.app_sandbox_enter(current_setting('test.p_sbx_ft_fm')::uuid);
-select is(public.app_factory_notify('251214-26001', 'ST'), '{"ok": true, "duplicate": false}'::jsonb, 'and the factory manager');
+select is(public.app_gantt_notify_dept('251214-26001', 'ST'), '{"ok": true, "duplicate": false}'::jsonb, 'and the factory manager');
 select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
-select is(public.app_factory_notify('251214-26001', 'QA'), '{"ok": true, "duplicate": false}'::jsonb, 'and planning');
+select is(public.app_gantt_notify_dept('251214-26001', 'QA'), '{"ok": true, "duplicate": false}'::jsonb, 'and planning');
 select is(a_t.notifies(), 5, 'one stored notice per order, department and day');
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
 select ok(exists (select 1 from jsonb_array_elements(public.app_gantt_alerts() -> 'alerts') a where a ->> 'kind' = 'factory_notify' and a ->> 'title' like '%251214-26001%'),

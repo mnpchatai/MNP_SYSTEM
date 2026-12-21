@@ -245,12 +245,12 @@ test("params: default status is trouble, the method comes from the URL then stor
   assert.equal(B.readParams(get("bn=-4")).shown, B.CARD_PAGE);
 });
 
-test("notify: a missing RPC, a duplicate and a success give distinct results (client call app_factory_notify)", async () => {
+test("notify: a missing RPC, a duplicate and a success give distinct results (client call app_gantt_notify_dept)", async () => {
   const D = require("../../modules/gantt-data.js");
   const calls = [];
   const api = D.createGanttData({ rpc: async (name, args) => { calls.push([name, args]); return { data: { ok: true, duplicate: calls.length > 1 }, error: null }; } });
   assert.deepEqual(await api.notifyFactory({ orderId: "DEMO-26001", dept: "GR" }), { ok: true, duplicate: false });
-  assert.deepEqual(calls[0], ["app_factory_notify", { p_order: "DEMO-26001", p_dept: "GR" }]);
+  assert.deepEqual(calls[0], ["app_gantt_notify_dept", { p_order: "DEMO-26001", p_dept: "GR" }]);
   assert.deepEqual(await api.notifyFactory({ orderId: "DEMO-26001", dept: "GR" }), { ok: true, duplicate: true });
   assert.equal((await api.notifyFactory({ orderId: "", dept: "GR" })).ok, false);
   assert.equal((await api.notifyFactory({ orderId: "X", dept: "ZZ" })).ok, false);
