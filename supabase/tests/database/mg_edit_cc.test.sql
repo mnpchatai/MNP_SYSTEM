@@ -225,7 +225,8 @@ select ok(
   and exists (select 1 from public.notifications where request_id = '93000000-0000-0000-0000-000000000102' and recipient_id = '93000000-0000-0000-0000-000000000018'),
   'the PP and MT test employees were notified');
 select results_eq(
-  $$ select title, body, action_url from public.notifications
+  -- เทียบบรรทัดแรกของ body: trigger notifications_enrich_body (20270228010000) เติมรายละเอียดบรรทัดถัดไป
+  $$ select title, split_part(body, E'\n', 1), action_url from public.notifications
      where request_id = '93000000-0000-0000-0000-000000000102' and recipient_id = '93000000-0000-0000-0000-000000000017' $$,
   $$ values ('ได้รับสำเนาคำร้อง',
               (select request_no from public.requests where id = '93000000-0000-0000-0000-000000000102') || ' · หัวข้อ C2',
