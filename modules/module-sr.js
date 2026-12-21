@@ -1,15 +1,16 @@
 // โมดูลแผนก SR — คลังยางเส้นยาว (ลำดับ 05 ของผังงาน) #/sr · เมนูกลุ่ม "โรงงาน" ในโหมดทดสอบ (ลงทะเบียนผ่าน MNP_FACTORY.registerDeptModule ใน modules/factory-kit.js)
-// เมนูข้าง (ค่าตั้งต้น = งานของฉัน): งานของฉัน · ในคลัง (?tab=stock) · รับเข้า (?tab=receive) · จ่ายให้ GR (?tab=issue) · ประวัติเข้าออก (?tab=history) · หน้าล็อต ?lot=<id> (อยู่ใต้ "ในคลัง") · ป้ายล็อต ?lot=<id>&print=1
+// เมนูข้าง (ค่าตั้งต้น = งานของฉัน): งานของฉัน · ในคลัง (?tab=stock การ์ดช่อง · ?tab=stock&slot=A-01 หน้าช่อง) · รับเข้า (?tab=receive) · จ่ายให้ GR (?tab=issue) · ประวัติเข้าออก (?tab=history) · หน้าล็อต ?lot=<id> (อยู่ใต้ "ในคลัง") · ป้ายล็อต ?lot=<id>&print=1
 // หน้ารายละเอียดการจ่าย ?issue=<ใบ>&code=<รหัสเส้นยาง> (อยู่ใต้ "จ่ายให้ GR") · การ์ดงานและแถวตารางคลิกได้ทั้งใบ/แถวไปหน้ารายละเอียดของรายการนั้น (stretched link: ลิงก์หลักเป็น <a> จริง)
 // ข้อมูลมาจาก store ของ BOM (rodLots / rodMoves · 20261202010000 และ 20261204010000): การ์ดงานและ dialog (รับเข้า จ่ายให้ GR ย้อนการจ่าย ปรับยอด ย้ายตำแหน่ง รับนอกใบสั่ง) เป็นชุดเดียวกับที่ BOM ใช้ (modules/bom-hub.js)
 // ปุ่มที่ซ่อนเป็นแค่ UX สิทธิ์จริงตัดสินที่ action และฐานข้อมูล (SR หรือฝ่ายวางแผนทำได้ · QA ตัดสินล็อตที่กัก)
-// ตารางยางเส้นยาวในคลังใช้ซ้ำในโมดูล GR แบบอ่านอย่างเดียว (window.MNP_SR.stockView) · ป้ายใช้ QR ของ vendor/qrcode-generator (MIT)
+// ล็อตเดียวแยกเก็บได้หลายช่อง (20270112010000 · rodMoves.slot): หน้า "ในคลัง" แสดงเฉพาะช่องที่มียาง จัดเป็นโซนตามส่วนหน้าเลขช่อง (A-01 → โซน A) · rules.rodSlots คำนวณทีเดียวต่อครั้งวาด
+// การ์ดช่องยางเส้นยาวในคลังใช้ซ้ำในโมดูล GR แบบอ่านอย่างเดียว (window.MNP_SR.stockView) · ป้ายใช้ QR ของ vendor/qrcode-generator (MIT)
 (function registerSrModule() {
   const F = window.MNP_FACTORY;
   const ROUTE = "sr";
   const RECENT_ROWS = 20;
-  const OWNER_FILTERS = Object.freeze([{ value: "free", label: "สต็อกกลาง" }, { value: "order", label: "ของใบสั่ง" }]);
-  const NO_LOCATION = "-";
+  // ล็อตที่ไม่ได้ระบุช่อง (ช่องว่าง) ส่งใน URL เป็นข้อความนี้
+  const NO_SLOT = "(ไม่ระบุ)";
 
   const rod = () => window.MNP_BOM_PAGES.hub.rod;
   const attrsOf = (ctx, code) => ctx.rules.rodAttrs(ctx.data.items, code, ctx.data.colors ?? []);
@@ -34,49 +35,103 @@
   const issueHref = (orderId, code) => F.routeUrl(ROUTE, { issue: orderId, code });
   const emptyHint = (text) => `<span class="muted">${F.esc(text)}</span>`;
   const locationText = (lot) => (lot.location ? F.esc(lot.location) : emptyHint("—"));
-  // ถังของยาง: สต็อกกลาง · ของใบ X (ลิงก์ไปใบ)
-  function ownerCell(ctx, bucket) {
-    if (!bucket.owner) return "สต็อกกลาง";
-    return bucket.free ? F.esc(`สต็อกกลาง (ใบ ${bucket.owner})`) : ctx.ui.link(`ใบ ${bucket.owner}`, ctx.url("orders", { sel: bucket.owner }), "rf-mono");
+  // ช่องของล็อตพร้อมจำนวนในแต่ละช่อง (ลิงก์ไปหน้าช่อง) · ล็อตที่กักรอ QA มีช่องเดียวคือตำแหน่งของล็อต
+  function slotsText(ctx, lot) {
+    const places = lot.status === "stored" ? ctx.rules.rodLotSlots(ctx.data, lot.id) : [];
+    if (!places.length) return locationText(lot);
+    const unit = ctx.rules.uomLabel(lot.uom);
+    return places.map((place) => `<a class="sr-slot-link" href="${F.attr(F.routeUrl(ROUTE, { tab: "stock", slot: slotParam(place.slot) }))}">${F.esc(slotLabel(place.slot))}</a> <span class="rf-mono">${F.esc(qtyText(ctx, place.qty, unit))}</span>`).join(" · ");
   }
   // เจ้าของของล็อตตามที่มา: ใบที่ยังผลิตอยู่ = ของใบนั้น · รับนอกใบสั่ง หรือใบปิดแล้ว = สต็อกกลาง (ข้อความเดียวกับถังในหน้าอื่น)
   const lotOwnerText = (ctx, lot) => rod().bucketText(ctx, lot.orderId);
 
-  // ---------- ในคลัง: ถังของล็อตที่อยู่ในคลังและยังมียอด (ไม่แสดงทั้งทะเบียน) ----------
-  function stockBuckets(ctx) {
-    const { rules, data } = ctx;
-    return rules.rodBuckets(data).filter((bucket) => bucket.lot.status === "stored")
-      .sort((a, b) => a.itemCode.localeCompare(b.itemCode) || num(a.lot.receivedAt) - num(b.lot.receivedAt) || String(a.lot.lotNo).localeCompare(String(b.lot.lotNo)) || (a.owner === null ? 0 : 1) - (b.owner === null ? 0 : 1));
-  }
   const filterSelect = (ctx, name, label, options, value, placeholder) => `<div class="field rf-field sr-filter"><label class="sr-only" for="sr-${name}">${F.esc(label)}</label>${ctx.ui.select(name, options, { value, placeholder, id: `sr-${name}`, extra: `data-sr-filter title="${F.attr(label)}"` })}</div>`;
 
-  // readOnly = ตารางเดียวกันแบบอ่านอย่างเดียว (ไม่มีลิงก์ไปหน้าล็อต ไม่มีปุ่มรับนอกใบสั่ง): โมดูล GR ใช้
-  function stockView(ctx, { readOnly = false } = {}) {
-    const { ui, rules, q } = ctx;
-    const owner = ctx.params.get("own") ?? "";
-    const loc = ctx.params.get("loc") ?? "";
-    const all = stockBuckets(ctx);
-    const locations = [...new Set(all.map((bucket) => bucket.lot.location).filter(Boolean))].sort((a, b) => a.localeCompare(b, "th", { numeric: true }));
-    const matches = (bucket) => {
-      const { lot } = bucket;
-      const attrs = attrsOf(ctx, bucket.itemCode);
-      if (owner === "free" && !bucket.free) return false;
-      if (owner === "order" && bucket.free) return false;
-      if (loc && (loc === NO_LOCATION ? Boolean(lot.location) : lot.location !== loc)) return false;
-      return F.includesText(`${bucket.itemCode} ${attrs.name} ${lot.lotNo} ${lot.location ?? ""} ${attrs.compound} ${attrs.color} ${attrs.colorName}`, q);
-    };
-    const list = all.filter(matches);
-    const { shown, more } = F.limited(ctx, list);
-    const rows = shown.map((bucket) => {
-      const { lot } = bucket;
-      const lotText = readOnly ? ui.mono(lot.lotNo) : mainLink(ctx, lot.lotNo, lotHref(lot));
-      return `<tr${readOnly ? "" : rowAttr(true)}><td>${itemCell(ctx, bucket.itemCode)}</td><td class="right rf-mono">${F.esc(`${rules.fmtQty(bucket.qty)} ${rules.uomLabel(lot.uom)}`)}</td><td>${lotText}<div class="small muted">${F.esc(when(ctx, lot.receivedAt))}</div></td><td>${locationText(lot)}</td><td>${ownerCell(ctx, bucket)}</td></tr>`;
-    });
-    const filtered = Boolean(q || owner || loc);
-    const locationOptions = [...locations.map((value) => ({ value, label: value })), ...(all.some((bucket) => !bucket.lot.location) ? [{ value: NO_LOCATION, label: "ยังไม่ระบุตำแหน่ง" }] : [])];
-    const toolbar = `<div class="rf-row sr-toolbar">${F.searchForm(ctx, "ค้นหารหัส ชื่อ ล็อต ตำแหน่ง สูตร หรือสี")}${filterSelect(ctx, "own", "ของใคร", OWNER_FILTERS, owner, "ทุกที่")}${filterSelect(ctx, "loc", "ตำแหน่งจัดเก็บ", locationOptions, loc, "ทุกตำแหน่ง")}${filtered ? ui.link("ล้างตัวกรอง", F.routeUrl(ctx.factory.route, ctx.view.params), "btn rf-btn secondary small") : ""}</div>`;
-    const table = ui.card(`${ui.table(["เส้นยาง", { label: "จำนวน", className: "right" }, "ล็อต", "ตำแหน่ง", "ของ"], rows, { emptyText: filtered ? "ไม่พบเส้นยางที่ค้นหา" : "ยังไม่มียางเส้นยาวในคลัง" })}${more}`, { flush: true });
-    return { html: `${toolbar}${table}` };
+  // ---------- ในคลัง: การ์ดช่อง (เฉพาะช่องที่มียาง) แล้วหน้าช่อง ----------
+  const icon = (name) => window.MNP_UI_ICONS?.icon?.(name) ?? "";
+  // จุดสีของยาง (สีจริงตามแม่สีของรหัสสี · ชื่อสีอยู่ในข้อความข้างจุดเสมอ จุดไม่ใช่ตัวบอกเพียงอย่างเดียว)
+  const dot = (color) => `<span class="sr-dot" data-color="${F.attr(String(color ?? "").slice(0, 2).toUpperCase())}" aria-hidden="true"></span>`;
+  const colourText = (size) => size.colorName || size.color || "ไม่ระบุสี";
+  const sizeChip = (size) => `<span class="sr-size">${dot(size.color)}<span>${F.esc([colourText(size), size.text].filter(Boolean).join(" · "))}</span></span>`;
+  // ป้ายล็อตที่กัก: ไอคอน + ข้อความ (ไม่ใช้สีอย่างเดียว)
+  const heldChip = (text) => `<span class="sr-held">${icon("warning")}<span>${F.esc(text)}</span></span>`;
+  const slotLabel = (slot) => slot || "ไม่ระบุช่อง";
+  const slotParam = (slot) => slot || NO_SLOT;
+  // ลิงก์ไปหน้าช่อง (อยู่ในโมดูลที่เปิดอยู่: SR หรือ GR แบบอ่านอย่างเดียว) · ค้นหาไม่พาไปด้วย
+  const slotHref = (ctx, slot) => ctx.pageUrl({ slot: slotParam(slot), q: null, n: null });
+  // หน่วยของยอดในช่อง: ทุกล็อตหน่วยเดียวกัน = หน่วยนั้น (เส้น / ม้วน) ปนกัน = เส้น
+  const slotUnit = (ctx, entry) => { const units = new Set(entry.lots.map((lot) => lot.lot.uom)); return units.size === 1 ? ctx.rules.uomLabel([...units][0]) : "เส้น"; };
+  const qtyText = (ctx, qty, unit) => `${ctx.rules.fmtQty(qty)} ${unit}`;
+
+  // การ์ดช่อง = ลิงก์ที่กดได้ทั้งใบ (≥ 44px): เลขช่องตัวใหญ่ · เส้นรวม · ล็อต · ขนาดพร้อมจุดสี · ป้ายกัก
+  function slotCard(ctx, entry) {
+    const unit = slotUnit(ctx, entry);
+    const name = slotLabel(entry.slot);
+    const label = `ช่อง ${name} · ${qtyText(ctx, entry.qty, unit)} · ${entry.lots.length} ล็อต${entry.held ? " · มีล็อตที่กัก" : ""}`;
+    return `<li><a class="sr-slot-card${entry.held ? " is-held" : ""}" href="${F.attr(slotHref(ctx, entry.slot))}" aria-label="${F.attr(label)}"><span class="sr-slot-no">${F.esc(name)}</span>`
+      + `<span class="sr-slot-meta"><strong>${F.esc(qtyText(ctx, entry.qty, unit))}</strong><span class="muted">${F.esc(`${entry.lots.length} ล็อต`)}</span></span>`
+      + `<span class="sr-sizes">${entry.sizes.map(sizeChip).join("")}</span>${entry.held ? heldChip("มีล็อตที่กัก") : ""}</a></li>`;
+  }
+  // งานที่ต้องจ่ายให้ GR และคลังมียางให้จ่าย (ป้ายที่หัวหน้า · การ์ดงานเต็มอยู่ที่ "จ่ายให้ GR")
+  function pendingIssueBadge(ctx) {
+    if (!canStore(ctx)) return "";
+    const count = ctx.rules.rodIssueNeeds(ctx.data).filter((need) => need.remaining > 1e-9 && need.owned + need.free > 1e-9).length;
+    return count ? `<a class="rf-badge is-warn" href="${F.attr(F.routeUrl(ROUTE, { tab: "issue" }))}" title="ไปที่จ่ายให้ GR">${F.esc(`รอจ่ายให้ GR ${count} รายการ`)}</a>` : "";
+  }
+  function cardsPage(ctx, zones, { page }) {
+    const { ui, rules } = ctx;
+    const result = rules.rodSlotSearch(zones, ctx.q);
+    const search = `<div class="rf-row sr-toolbar">${F.searchForm(ctx, "ค้นหาช่อง เลขล็อต สี หรือขนาด เช่น Ø34")}${result.filtered ? ui.link("ล้างการค้นหา", ctx.pageUrl({ q: null, n: null }), "btn rf-btn secondary small") : ""}</div>`;
+    const found = result.filtered ? `<p class="sr-found" role="status">${F.esc(`พบ ${result.lots} ล็อต ใน ${result.slots} ช่อง`)}</p>` : "";
+    const sections = result.zones.map((zone, index) => {
+      const title = zone.zone === rules.SLOT_NONE_ZONE ? "ไม่ระบุช่อง" : `โซน ${zone.zone}`;
+      return `<section class="sr-zone" aria-labelledby="sr-zone-${index}"><header class="sr-zone-head"><h2 id="sr-zone-${index}">${F.esc(title)}</h2><span class="sr-zone-sum">${F.esc(`${zone.lots} ล็อต · ${rules.fmtQty(zone.qty)} เส้น`)}</span></header><ul class="sr-slot-grid" role="list">${zone.slots.map((entry) => slotCard(ctx, entry)).join("")}</ul></section>`;
+    }).join("");
+    const empty = result.zones.length ? "" : ui.card(ui.empty(result.filtered ? "ไม่พบช่องหรือล็อตที่ค้นหา" : "ยังไม่มียางเส้นยาวในคลัง"));
+    const head = page ? `${F.pageHead(ctx, "คลังยางเส้นยาว (SR)", `${pendingIssueBadge(ctx)}${openingButton(ctx)}<span class="small muted" role="status" data-bom-sync>${F.esc(window.MNP_BOM?.syncText?.() ?? "")}</span>`)}<p class="sr-hint muted">แตะการ์ดเพื่อดูล็อตและขนาดในช่องนั้น</p>` : "";
+    return `${head}${search}${found}${sections}${empty}`;
+  }
+
+  // หน้าช่อง: ล็อตทั้งหมดในช่อง (จำนวนเส้นในช่องนี้) พร้อมลิงก์ไปช่องอื่นของล็อตเดียวกัน
+  function lotCardInSlot(ctx, lotEntry, { readOnly }) {
+    const { rules, ui } = ctx;
+    const { lot } = lotEntry;
+    const attrs = attrsOf(ctx, lot.itemCode);
+    const unit = rules.uomLabel(lot.uom);
+    const no = readOnly ? `<span class="rf-mono sr-lot-no">${F.esc(lot.lotNo)}</span>` : `<a class="rf-mono sr-lot-no" href="${F.attr(lotHref(lot))}">${F.esc(lot.lotNo)}</a>`;
+    const others = lotEntry.otherSlots.length ? `<p class="sr-lot-others small"><span>มีที่ช่อง</span>${lotEntry.otherSlots.map((other) => `<a class="sr-other" href="${F.attr(slotHref(ctx, other.slot))}">${F.esc(`${slotLabel(other.slot)} อีก ${qtyText(ctx, other.qty, unit)}`)}</a>`).join("")}</p>` : "";
+    const owned = lotEntry.owned.length ? `<p class="sr-lot-owned small">${lotEntry.owned.map((part) => `<span>ของใบ ${readOnly ? `<span class="rf-mono">${F.esc(part.owner)}</span>` : ui.link(part.owner, ctx.url("orders", { sel: part.owner }), "rf-mono")} ${F.esc(qtyText(ctx, part.qty, unit))}</span>`).join("")}</p>` : "";
+    const size = [attrs.lengthText && `ยาว ${attrs.lengthText}`, attrs.holeText && `รู ${attrs.holeText}`].filter(Boolean).join(" × ");
+    const facts = [attrs.compound && `สูตร ${attrs.compound}`, size].filter(Boolean).join(" · ");
+    return `<li class="card sr-lot-card${lotEntry.held ? " is-held" : ""}"><div class="sr-lot-top">${no}${lotEntry.held ? heldChip("กักรอ QA") : ""}</div>`
+      + `<div class="sr-lot-size">${sizeChip({ color: attrs.color, colorName: attrs.colorName, text: attrs.odText })}</div>`
+      + `<div class="small"><span class="rf-mono">${F.esc(lot.itemCode)}</span>${attrs.name ? `<div class="muted">${F.esc(attrs.name)}</div>` : ""}${facts ? `<div class="muted">${F.esc(facts)}</div>` : ""}</div>`
+      + `<div class="sr-lot-qty"><strong>${F.esc(qtyText(ctx, lotEntry.qty, unit))}</strong><span class="small muted">${F.esc(`รับ ${when(ctx, lot.receivedAt)}`)}</span></div>${owned}${others}</li>`;
+  }
+  function slotPage(ctx, zones, slot, { readOnly, page }) {
+    const { ui, rules } = ctx;
+    const all = zones.flatMap((zone) => zone.slots);
+    const index = all.findIndex((entry) => entry.slot === slot);
+    const entry = index >= 0 ? all[index] : null;
+    const before = index >= 0 ? all[index - 1] : [...all].reverse().find((other) => rules.slotCompare(other.slot, slot) < 0);
+    const after = index >= 0 ? all[index + 1] : all.find((other) => rules.slotCompare(other.slot, slot) > 0);
+    const nav = (target, glyph, word) => (target ? `<a class="btn rf-btn secondary sr-slot-step" href="${F.attr(slotHref(ctx, target.slot))}" aria-label="${F.attr(`${word} ${slotLabel(target.slot)}`)}" title="${F.attr(`${word} ${slotLabel(target.slot)}`)}">${glyph}</a>` : `<span class="btn rf-btn secondary sr-slot-step is-off" aria-hidden="true">${glyph}</span>`);
+    const back = `<a class="request-back-link" href="${F.attr(ctx.pageUrl({ slot: null, q: null, n: null }))}">‹ กลับไปดูทุกช่อง</a>`;
+    const steps = `${nav(before, "‹", "ช่องก่อนหน้า")}${nav(after, "›", "ช่องถัดไป")}`;
+    const name = slotLabel(slot);
+    const head = page ? F.pageHead(ctx, name, steps) : `<div class="sr-slot-title"><h3>${F.esc(name)}</h3><div class="rf-row">${steps}</div></div>`;
+    if (!entry) return `${back}${head}${ui.card(ui.empty("ช่องนี้ไม่มียางเส้นยาวในคลังแล้ว (อาจถูกย้ายหรือจ่ายหมด)"))}`;
+    const unit = slotUnit(ctx, entry);
+    const sizesLine = `<p class="sr-slot-sizes">ช่องนี้มี ${entry.sizes.length} ขนาด: ${entry.sizes.map(sizeChip).join("")}</p>`;
+    return `${back}${head}<p class="sr-slot-sum"><strong>${F.esc(`${entry.lots.length} ล็อต`)}</strong> รวม <strong>${F.esc(qtyText(ctx, entry.qty, unit))}</strong></p>${sizesLine}<ul class="sr-lot-grid" role="list">${entry.lots.map((lotEntry) => lotCardInSlot(ctx, lotEntry, { readOnly })).join("")}</ul>`;
+  }
+
+  // readOnly = มุมมองเดียวกันแบบอ่านอย่างเดียว (ไม่มีลิงก์ไปหน้าล็อต ไม่มีปุ่มรับนอกใบสั่ง): โมดูล GR ใช้ · page = ใส่หัวหน้าของโมดูลเอง (หน้า "ในคลัง" ของ SR)
+  function stockView(ctx, { readOnly = false, page = false } = {}) {
+    const zones = ctx.rules.rodSlots(ctx.data);
+    const wanted = ctx.params.get("slot");
+    const html = wanted === null || wanted === "" ? cardsPage(ctx, zones, { page }) : slotPage(ctx, zones, wanted === NO_SLOT ? "" : ctx.rules.slotNorm(wanted), { readOnly, page });
+    return { html };
   }
 
   // ---------- รับเข้า ----------
@@ -92,7 +147,7 @@
     const receipts = (data.rodMoves ?? []).filter((move) => move.kind === "receive").sort(byNewest);
     const receiptRows = receipts.slice(0, RECENT_ROWS).map((move) => {
       const lot = lotOf(ctx, move.lotId);
-      return `<tr${rowAttr(lot)}><td class="nowrap small">${F.esc(rules.fmtDateTime(move.at))}</td><td>${itemCell(ctx, move.itemCode)}</td><td>${lot ? mainLink(ctx, lot.lotNo, lotHref(lot)) : ""}<div class="small muted">${F.esc(lot ? `${lot.orderId ? `ใบ ${lot.orderId}` : rules.ROD_SOURCE_LABEL.opening}${lot.location ? ` · ${lot.location}` : ""}` : "")}</div></td><td class="right rf-mono">${F.esc(`+${rules.fmtQty(move.qty)}`)}</td><td class="small">${F.esc(move.by ?? "")}</td></tr>`;
+      return `<tr${rowAttr(lot)}><td class="nowrap small">${F.esc(rules.fmtDateTime(move.at))}</td><td>${itemCell(ctx, move.itemCode)}</td><td>${lot ? mainLink(ctx, lot.lotNo, lotHref(lot)) : ""}<div class="small muted">${F.esc(lot ? `${lot.orderId ? `ใบ ${lot.orderId}` : rules.ROD_SOURCE_LABEL.opening}${move.slot ? ` · ${move.slot}` : ""}` : "")}</div></td><td class="right rf-mono">${F.esc(`+${rules.fmtQty(move.qty)}`)}</td><td class="small">${F.esc(move.by ?? "")}</td></tr>`;
     });
     const more = receipts.length > RECENT_ROWS ? `<div class="rf-row">${ui.link("ดูทั้งหมดที่ประวัติเข้าออก", F.routeUrl(ROUTE, { tab: "history", kind: "receive" }), "btn rf-btn secondary small")}</div>` : "";
     return `${ui.card(ui.table(["ล็อต", "เส้นยาง", { label: "ส่งมา", className: "right" }, "ใบสั่งผลิต", ""], pendingRows, { emptyText: "ไม่มีล็อตที่รอรับเข้าคลัง" }), { title: F.esc("รอรับเข้าคลัง (ส่งมาจาก RB)"), flush: true })}`
@@ -114,7 +169,7 @@
     const lotCell = showLot ? `<td>${showItem ? itemCell(ctx, move.itemCode) : ""}${lot ? `<div>${ui.link(`ล็อต ${lot.lotNo}`, lotHref(lot), "rf-mono small")}</div>` : ""}</td>` : "";
     const kindText = kinds[move.kind] ?? move.kind;
     const rowClasses = [undone ? "muted" : "", rowHref ? "row-link" : ""].filter(Boolean).join(" ");
-    return `<tr${rowClasses ? ` class="${rowClasses}"` : ""}><td class="nowrap small">${F.esc(rules.fmtDateTime(move.at))}</td>${lotCell}<td>${rowHref ? mainLink(ctx, kindText, rowHref, "") : F.esc(kindText)}${undone ? ` ${ui.badge("", "ถูกย้อน")}` : ""}<div class="small muted">${F.esc(where)}</div>${move.note && !hideNote ? `<div class="small muted">${F.esc(move.note)}</div>` : ""}</td><td class="right rf-mono">${F.esc(`${num(move.qty) > 0 ? "+" : ""}${rules.fmtQty(move.qty)}`)}</td><td class="small">${F.esc(move.by ?? "")}</td><td class="right">${undo}</td></tr>`;
+    return `<tr${rowClasses ? ` class="${rowClasses}"` : ""}><td class="nowrap small">${F.esc(rules.fmtDateTime(move.at))}</td>${lotCell}<td>${rowHref ? mainLink(ctx, kindText, rowHref, "") : F.esc(kindText)}${undone ? ` ${ui.badge("", "ถูกย้อน")}` : ""}<div class="small muted">${F.esc(move.slot ? `${where} · ช่อง ${move.slot}` : where)}</div>${move.note && !hideNote ? `<div class="small muted">${F.esc(move.note)}</div>` : ""}</td><td class="right rf-mono">${F.esc(`${num(move.qty) > 0 ? "+" : ""}${rules.fmtQty(move.qty)}`)}</td><td class="small">${F.esc(move.by ?? "")}</td><td class="right">${undo}</td></tr>`;
   }
   const moveHead = (showLot, lotHeading = "เส้นยาง") => ["เวลา", ...(showLot ? [lotHeading] : []), "รายการ", { label: "เปลี่ยน", className: "right" }, "ผู้ทำ", ""];
 
@@ -205,7 +260,7 @@
       ...(attrs.size ? [["ขนาด", F.esc(attrs.size)]] : []),
       ["สถานะ", rod().rodStatusBadge(ctx, lot)],
       ["ที่มา", lot.orderId ? `${ui.link(`ใบ ${lot.orderId}`, ctx.url("orders", { sel: lot.orderId }), "rf-mono")} <span class="small muted">${F.esc(`ส่งมาจาก RB · งาน ${lot.jobNo} · WO ${lot.woNo}`)}</span>` : F.esc(`${rules.ROD_SOURCE_LABEL.opening}${lot.sourceNote ? ` · ${lot.sourceNote}` : ""}`)],
-      ["ตำแหน่ง", locationText(lot)],
+      ...(lot.status === "pending" ? [] : [["ช่อง", slotsText(ctx, lot)]]),
       ...(lot.orderId ? [["ส่งมา", F.esc(`${rules.fmtQty(lot.qtySent)} ${unit} · ${rules.fmtDateTime(lot.createdAt)}`)]] : []),
       ...(!received && lot.qtyReceived !== null && lot.qtyReceived !== undefined ? [["รับเข้า", F.esc(`${rules.fmtQty(lot.qtyReceived)} ${unit} · ${lot.receivedBy ?? ""} ${rules.fmtDateTime(lot.receivedAt)}`)]] : []),
       ...(lot.decision ? [["ผลตัดสิน QA", F.esc(`${rules.ROD_DECISION_LABEL[lot.decision] ?? lot.decision} · ${lot.decidedBy ?? ""} ${rules.fmtDateTime(lot.decidedAt)} · ${lot.decisionNote ?? ""}`)]] : []),
@@ -218,7 +273,7 @@
       // ล็อตที่ SR ยังไม่ได้รับ: ปุ่มรับเข้าคลัง (dialog เดียวกับการ์ดงานและตารางรับเข้า)
       lot.status === "pending" && canStore(ctx) ? ui.openButton("รับเข้าคลัง", "rodReceive", { lotId: lot.id }, { className: "", ariaLabel: `รับเข้าคลัง ล็อต ${lot.lotNo}` }) : "",
       labelPrintable(lot) ? ui.link("พิมพ์ป้าย", lotHref(lot, { print: 1 }), "btn rf-btn secondary") : "",
-      ["held", "stored"].includes(lot.status) && canStore(ctx) ? ui.openButton("ย้ายตำแหน่ง", "rodLocation", { lotId: lot.id }, { className: "secondary" }) : "",
+      ["held", "stored"].includes(lot.status) && canStore(ctx) ? ui.openButton(lot.status === "held" ? "ย้ายตำแหน่ง" : "ย้ายช่อง", "rodLocation", { lotId: lot.id }, { className: "secondary" }) : "",
       lot.status === "stored" && canAdjust(ctx) ? ui.openButton("ปรับยอดสต็อกกลาง", "rodAdjust", { lotId: lot.id }, { className: "secondary" }) : "",
     ].join("");
     // ล็อตที่ยังรอรับเข้ากลับไปที่รายการรับเข้า (ที่การ์ดงานและตารางรับเข้าเปิดมา) ล็อตอื่นกลับไปในคลัง
@@ -255,9 +310,11 @@
     const owner = buckets.length > 1 ? buckets.map((bucket) => `${rod().bucketText(ctx, bucket.owner)} ${rules.fmtQty(bucket.qty)} ${unit}`).join(" · ") : buckets.length ? rod().bucketText(ctx, buckets[0].owner) : lotOwnerText(ctx, lot);
     const qtyLine = buckets.length ? line("คงเหลือ", `${rules.fmtQty(buckets.reduce((sum, bucket) => sum + bucket.qty, 0))} ${unit}`) : line("จำนวนรับ", `${rules.fmtQty(lot.qtyReceived ?? lot.qtySent)} ${unit}`);
     const colour = [attrs.color, attrs.colorName].filter(Boolean).join(" ");
+    const places = lot.status === "stored" ? rules.rodLotSlots(ctx.data, lot.id) : [];
+    const where = places.length ? places.map((place) => `${slotLabel(place.slot)} (${rules.fmtQty(place.qty)})`).join(", ") : lot.location;
     const label = `<article class="sr-label" aria-label="${F.attr(`ป้ายล็อต ${lot.lotNo}`)}">
       <div class="sr-label-top"><strong class="sr-label-code rf-mono">${F.esc(lot.itemCode)}</strong>${attrs.name ? `<span class="sr-label-name">${F.esc(attrs.name)}</span>` : ""}</div>
-      <div class="sr-label-body"><dl class="sr-label-facts">${line("สูตรยาง", attrs.compound)}${line("สี", colour)}${line("ขนาด", attrs.size)}${line("ล็อต", lot.lotNo)}${qtyLine}${line("วันที่รับ", lot.receivedAt ? rules.fmtDate(lot.receivedAt) : "")}${line("ตำแหน่ง", lot.location)}${line("ของ", owner)}</dl>
+      <div class="sr-label-body"><dl class="sr-label-facts">${line("สูตรยาง", attrs.compound)}${line("สี", colour)}${line("ขนาด", attrs.size)}${line("ล็อต", lot.lotNo)}${qtyLine}${line("วันที่รับ", lot.receivedAt ? rules.fmtDate(lot.receivedAt) : "")}${line(places.length > 1 ? "ช่อง" : "ตำแหน่ง", where)}${line("ของ", owner)}</dl>
       <div class="sr-label-qr">${qr || `<span class="small">${F.esc(url)}</span>`}</div></div></article>`;
     const actions = `<div class="rf-row no-print"><button class="btn rf-btn" type="button" data-sr-print>พิมพ์ป้าย</button>${ui.link("ดูล็อต", lotHref(lot), "btn rf-btn secondary")}</div>`;
     return { html: `${backLink(lotHref(lot), `‹ ล็อต ${lot.lotNo}`)}${F.pageHead(ctx, `ป้ายล็อต ${lot.lotNo}`)}<div class="sr-label-wrap">${actions}${label}</div>` };
@@ -283,7 +340,7 @@
     if (issueOrder) return { ...issueDetail(ctx, issueOrder, ctx.params.get("code") ?? ""), bind: bindPage, actions: true };
     const id = ctx.view?.id;
     const head = (extra = "") => F.viewHead(ctx, extra);
-    if (id === "stock") { const stock = stockView(ctx); return { html: `${head(openingButton(ctx))}${stock.html}`, bind: bindPage, actions: true }; }
+    if (id === "stock") return { html: stockView(ctx, { page: true }).html, bind: bindPage, actions: true };
     if (id === "receive") return { html: `${head(openingButton(ctx))}${receiveView(ctx)}`, bind: bindPage, actions: true };
     if (id === "issue") return { html: `${head()}${issueView(ctx)}`, bind: bindPage, actions: true };
     if (id === "history") return { html: `${head()}${historyView(ctx)}`, bind: bindPage, actions: true };
@@ -294,12 +351,12 @@
 
   const MENU = Object.freeze([
     F.workItem(F.deptWorkCount),
-    { id: "stock", label: "ในคลัง", icon: "warehouse", params: { tab: "stock" }, owns: ["lot"] },
+    { id: "stock", label: "ในคลัง", icon: "warehouse", params: { tab: "stock" }, owns: ["lot", "slot"] },
     { id: "receive", label: "รับเข้า", icon: "download", params: { tab: "receive" } },
     { id: "issue", label: "จ่ายให้ GR", icon: "box", params: { tab: "issue" }, owns: ["issue"] },
     { id: "history", label: "ประวัติเข้าออก", icon: "history", params: { tab: "history" } },
   ]);
 
   window.MNP_SR = Object.freeze({ stockView, bindPage });
-  F.registerDeptModule({ code: "FACTORY_SR", dept: "SR", route: ROUTE, label: "คลังยางเส้นยาว (SR)", icon: "ruler", palette: "sr", menu: MENU, keep: ["own", "loc", "kind"], landing });
+  F.registerDeptModule({ code: "FACTORY_SR", dept: "SR", route: ROUTE, label: "คลังยางเส้นยาว (SR)", icon: "ruler", palette: "sr", menu: MENU, keep: ["kind"], landing });
 })();

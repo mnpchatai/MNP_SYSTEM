@@ -28,7 +28,8 @@ const ctx = (role, extra = {}) => ({ now: NOW, user: user(role), ...extra });
 const qaHead = { id: "u-qah", role: "manager", dept: "QA", roleCode: "department_manager", name: "หัวหน้า QA" };
 const head = (extra = {}) => ({ now: NOW, user: qaHead, ...extra });
 const rejects = (fn, pattern) => assert.throws(fn, (error) => { assert.match(error.message, pattern); return true; });
-const fresh = () => seed.buildSeed(NOW);
+// ชุดสาธิตเดิม (L0-L4 ช่องละล็อต) · ล็อตสาธิตแบบแยกช่อง (srSlots) ทดสอบแยกที่ท้ายไฟล์
+const fresh = () => seed.buildSeed(NOW, { srSlots: false });
 const job06 = (d) => d.jobs.find((job) => job.orderId === "DEMO-26006" && job.dept === "RB");
 const lot = (d, n) => d.rodLots.find((row) => row.id === lotId(n));
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -533,7 +534,13 @@ async function page() {
     MNP_REQUEST_MODULES: {}, TextDecoder, Uint8Array, DataView,
   });
   context.window.MNP_REQUEST_MODULES = context.MNP_REQUEST_MODULES;
-  for (const file of FILES) vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
+  for (const file of FILES) {
+    vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
+    if (file === "modules/bom-seed.js") {
+      const build = context.MNP_BOM_SEED.buildSeed;
+      context.MNP_BOM_SEED.buildSeed = (now, options) => build(now, { srSlots: false, ...options });
+    }
+  }
   // ตารางงานเดิม (#/pp?p=work) ถูกถอดออกจาก BOM แล้ว (งานอยู่ที่โมดูลของแต่ละแผนก และ #/pp?p=work เปลี่ยนที่อยู่ไปที่นั่น) แต่ตัววาดยังอยู่ให้เทสต์ใช้เป็นตัวอย่างของ workBoard / boardCards จึงวาดตรงๆ ที่นี่
   const render = async (query) => { log.hash = `#/pp?${query}`; app.innerHTML = ""; if (/(^|&)p=work(&|$)/.test(query)) app.innerHTML = context.MNP_BOM_PAGES.work(context.MNP_BOM.context(new URLSearchParams(query))).html; else await context.MNP_REQUEST_MODULES.BOM.pages.pp(new URLSearchParams(query)); return app.innerHTML; };
   return { context, log, render, store: context.MNP_BOM.store, ctx: (query = "") => context.MNP_BOM.context(new URLSearchParams(query)), dialogs: context.MNP_BOM_DIALOGS };
@@ -617,7 +624,7 @@ test("pages: the receive dialog shows the spec targets, computes the verdict liv
   const qty = { value: "22", handlers: {}, addEventListener(type, handler) { this.handlers[type] = handler; } };
   const plan = { innerHTML: "" };
   issue.bind({ querySelector: (selector) => ({ "[data-rod-issue]": qty, "[data-rod-plan]": plan })[selector] ?? null });
-  assert.match(plan.innerHTML, /sr-pick-loc" title="ตำแหน่งจัดเก็บ">A-02<\/span>[\s\S]*FN-\d{8}-91<\/strong> <span class="small muted">ของใบ DEMO-26006<\/span><\/span><strong class="sr-pick-qty nowrap">20 เส้น[\s\S]*sr-pick-loc" title="ตำแหน่งจัดเก็บ">A-01<\/span>[\s\S]*FN-\d{8}-90<\/strong> <span class="small muted">สต็อกกลาง<\/span><\/span><strong class="sr-pick-qty nowrap">2 เส้น/, "the dialog lists each lot to pick with its shelf, oldest first");
+  assert.match(plan.innerHTML, /sr-pick-loc" title="ช่องจัดเก็บ">A-02<\/span>[\s\S]*FN-\d{8}-91<\/strong> <span class="small muted">ของใบ DEMO-26006<\/span><\/span><strong class="sr-pick-qty nowrap">20 เส้น[\s\S]*sr-pick-loc" title="ช่องจัดเก็บ">A-01<\/span>[\s\S]*FN-\d{8}-90<\/strong> <span class="small muted">สต็อกกลาง<\/span><\/span><strong class="sr-pick-qty nowrap">2 เส้น/, "the dialog lists each lot to pick with its shelf, oldest first");
   assert.match(plan.innerHTML, /<ul class="sr-pick" data-module="sr" role="list">/, "the list carries the SR palette even though the dialog sits outside the module page");
   assert.equal([...plan.innerHTML.matchAll(/class="sr-pick-mark">หยิบ</g)].length, 2, "each lot to pick has the หยิบ marker");
   // live: a smaller quantity shows only the lots still needed (lots not needed are not listed), a larger one adds a lot, too much says what is short, none clears it
@@ -827,13 +834,14 @@ test("rules: the rubber attributes of an RB code come from the item register (mi
     { code: "RB-XX9-01-RD02-100-0-8", name: "ยางแดง", rubber: { compound: "", lengthMm: 120 } },
   ];
   assert.deepEqual(rules.rodAttrs(items, ` ${BK.toLowerCase()} `, [{ code: "BK01", name: "ดำสนิท" }]),
-    { code: BK, name: "ยางดำ", compound: "DM02", color: "BK01", colorName: "ดำสนิท", size: "ยาว 225 × รู 3 × วงนอก 20 มม.", text: "สูตร DM02 · สี ดำสนิท · ยาว 225 × รู 3 × วงนอก 20 มม." });
+    { code: BK, name: "ยางดำ", compound: "DM02", color: "BK01", colorName: "ดำสนิท", size: "ยาว 225 ซม. × รู 3 มม. × วงนอก 20 มม.", text: "สูตร DM02 · สี ดำสนิท · ยาว 225 ซม. × รู 3 มม. × วงนอก 20 มม.", odMm: 20, lengthText: "225 ซม.", holeText: "3 มม.", odText: "Ø 20" },
+    "the length carries its unit (an RB item without a stored unit reads as centimetres); hole and outside diameter are millimetres");
   const fallback = rules.rodAttrs(items, "RB-XX9-01-RD02-100-0-8");
-  assert.deepEqual([fallback.compound, fallback.color, fallback.colorName, fallback.size], ["XX9", "RD02", "แดง 02", "ยาว 120 × วงนอก 8 มม."],
+  assert.deepEqual([fallback.compound, fallback.color, fallback.colorName, fallback.size], ["XX9", "RD02", "แดง 02", "ยาว 120 ซม. × วงนอก 8 มม."],
     "an empty register key falls back to the code, a register value wins, a zero hole is left out");
-  assert.deepEqual(rules.rodAttrs([], "SE-X-1"), { code: "SE-X-1", name: "", compound: "", color: "", colorName: "", size: "", text: "" }, "nothing known = empty texts");
+  assert.deepEqual(rules.rodAttrs([], "SE-X-1"), { code: "SE-X-1", name: "", compound: "", color: "", colorName: "", size: "", text: "", odMm: 0, lengthText: "", holeText: "", odText: "" }, "nothing known = empty texts");
   const demo = fresh();
-  assert.equal(rules.rodAttrs(demo.items, BK, demo.colors).text, "สูตร DM02 · สี ดำ · ยาว 225 × รู 3 × วงนอก 20 มม.", "the demo register with its colour names");
+  assert.equal(rules.rodAttrs(demo.items, BK, demo.colors).text, "สูตร DM02 · สี ดำ · ยาว 225 ซม. × รู 3 มม. × วงนอก 20 มม.", "the demo register with its colour names");
   assert.deepEqual([rules.ROD_LOCATION_MAX, rules.ROD_LOT_NO_MAX, rules.ROD_RESERVED_LOT_PREFIX], [40, 40, "FN-"]);
   assert.deepEqual(rules.ROD_SOURCE_LABEL, { order: "จากใบสั่งผลิต", opening: "รับนอกใบสั่ง" });
 });
@@ -895,8 +903,11 @@ test("setRodLocation moves a stored or held lot (SR or a planner) and touches no
   rejects(() => A.setRodLocation(structuredClone(d), { lotId: "nope", location: "D-09" }, ctx("sr")), /ไม่พบล็อตยางเส้นยาวนี้/);
   const moves = d.rodMoves.length;
   const out = A.setRodLocation(d, { lotId: lotId(0), location: " D-09 " }, ctx("sr"));
-  assert.deepEqual([out.section, out.request], ["rodLots", [{ id: lotId(0), location: "D-09" }]]);
-  assert.deepEqual([lot(d, 0).location, lot(d, 0).status, lot(d, 0).qtyReceived, d.rodMoves.length], ["D-09", "stored", 6, moves], "only the place changes, no stock move");
+  assert.deepEqual([out.section, out.request], ["rodLots", [{ id: lotId(0), location: "D-09" }]], "the old shape still goes to the server as the old shape");
+  // รูปแบบเดิมของล็อตในคลัง = ย้ายทุกยางของล็อตไปช่องนั้น (คู่แถว relocate ต่อถัง) · ไม่ใช่แค่เปลี่ยนข้อความตำแหน่ง
+  assert.deepEqual([lot(d, 0).location, lot(d, 0).status, lot(d, 0).qtyReceived, d.rodMoves.length], ["D-09", "stored", 6, moves + 2], "one relocate pair");
+  assert.deepEqual(rules.rodLotSlots(d, lotId(0)), [{ slot: "D-09", qty: 6 }], "all six rods are in the new slot now");
+  assert.deepEqual(plain(d.rodMoves.slice(-2)).map((move) => [move.kind, move.qty, move.slot, move.ownerOrderId]), [["relocate", -6, "A-01", null], ["relocate", 6, "D-09", null]]);
   assert.deepEqual([d.audit[0].action, d.audit[0].detail], ["ย้ายตำแหน่งยางเส้นยาว", `ล็อต ${lot(d, 0).lotNo} ${RB} A-01 → D-09`]);
   A.receiveRods(d, { lotId: lotId(3), qtyReceived: 8, values: FAIL, note: "ความหนาเกิน", location: "Q-01" }, ctx("sr"));
   A.setRodLocation(d, { lotId: lotId(3), location: "Q-02" }, ctx("planner"));
@@ -949,8 +960,8 @@ test("mock: receiveRods needs a location; receiveRodsOpening and setRodLocation 
   const moves = (await scene.master()).rodMoves.length;
   assert.ok((await scene.save("persona-sr", "setRodLocation", move(lotId(0), "D-09"))).data);
   const after = await scene.master();
-  assert.deepEqual([after.rodLots.find((row) => row.id === lotId(0)).location, after.rodMoves.length], ["D-09", moves], "only the place changes");
-  assert.equal((await scene.call("app_bom_audit", {}))[0].detail, "rodLots +1");
+  assert.deepEqual([after.rodLots.find((row) => row.id === lotId(0)).location, after.rodMoves.length], ["D-09", moves + 2], "the old shape moves every slot of the lot to the place (a relocate pair)");
+  assert.equal((await scene.call("app_bom_audit", {}))[0].detail, "rodLots +1, rodMoves +2");
   await scene.save("persona-sr", "receiveRods", receiveRow(3, { qc: { values: FAIL, result: "fail", note: "ความหนาเกิน" } }));
   assert.ok((await scene.save("persona-pp", "setRodLocation", move(lotId(3), "Q-02"))).data, "a held lot can be moved");
   await scene.save("persona-qah", "decideRods", lots([{ id: lotId(3), decision: "scrap", decisionNote: "เสียทั้งล็อต" }]));
@@ -993,15 +1004,17 @@ test("pages: the opening receipt dialog offers RB codes only and the location di
   assert.match(opening.html, /data-rf-form="receiveRodsOpening"/);
   assert.match(opening.html, new RegExp(`<option value="${BK}">${BK} · `));
   assert.doesNotMatch(opening.html, /<option value="(SE|PT|CP|BG)-/, "RB items only");
-  assert.equal((opening.html.match(/<span class="field-required">\(จำเป็น\)<\/span>/g) ?? []).length, 5, "code, lot, quantity, location and reason are all required");
+  assert.equal((opening.html.match(/<span class="field-required">\(จำเป็น\)<\/span>/g) ?? []).length, 6, "code, lot, quantity, slot, slot quantity and reason are all required");
+  assert.match(opening.html, /name="slot\[\]"[\s\S]*name="slotQty\[\]"/, "the slot rows replace the single location field");
+  assert.match(opening.html, /data-slot-add/);
   assert.match(opening.html, /maxlength="40"/);
   assert.match(opening.html, /minlength="3" maxlength="300"/);
   assert.doesNotMatch(opening.html, /แท่ง/);
   const place = env.dialogs.rodLocation(env.ctx(), { lotId: lotId(1) });
   clean(place.html);
   assert.match(place.html, /data-rf-form="setRodLocation"/);
-  assert.match(place.html, /value="A-02"/, "the current place");
-  assert.match(place.html, /ตอนนี้ A-02/);
+  assert.match(place.html, /<option value="A-02" selected>A-02 · 20 เส้น<\/option>/, "a stored lot moves from one of its slots");
+  assert.match(place.html, /name="to"[\s\S]*name="qty"[^>]*value="20"/, "to slot and quantity (the whole slot by default)");
   assert.equal(env.dialogs.rodLocation(env.ctx(), { lotId: lotId(2) }), null, "a lot waiting to be received has no place to move");
   assert.equal(env.dialogs.rodLocation(env.ctx(), { lotId: "nope" }), null);
   env.store.setUser("B03");

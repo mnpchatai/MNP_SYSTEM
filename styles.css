@@ -4026,6 +4026,68 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .sr-pick-qty { grid-area: qty; color: var(--m900); font-size: 1.35rem; text-align: right; }
 :root[data-theme="dark"] .sr-pick-row { background: color-mix(in srgb, var(--m500) 22%, var(--paper)); border-color: color-mix(in srgb, var(--m400) 45%, var(--paper)); }
 :root[data-theme="dark"] .sr-pick-loc, :root[data-theme="dark"] .sr-pick-qty { color: var(--ink); }
+/* ---------- คลังยางเส้นยาว (SR) แบบการ์ดช่อง: โซน → การ์ดช่อง → หน้าช่อง (ล็อตในช่อง) · สีโมดูลจาก --m* · จุดสี = สีจริงของยาง (ชื่อสีอยู่ในข้อความข้างจุดเสมอ) ---------- */
+.sr-hint { margin: -6px 0 12px; font-size: var(--text-meta); }
+.sr-found { margin: 0 0 12px; color: var(--ink); font-weight: 700; }
+.sr-zone { margin: 0 0 22px; }
+.sr-zone-head { margin: 0 0 10px; padding: 8px 14px; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 14px; background: linear-gradient(90deg, var(--m100), var(--m50)); border-left: 6px solid var(--m600); border-radius: var(--radius-md); }
+.sr-zone-head h2 { margin: 0; color: var(--m900); font-size: var(--text-title); line-height: 1.35; }
+.sr-zone-sum { color: var(--m800); font-size: var(--text-meta); font-weight: 700; }
+:root[data-theme="dark"] .sr-zone-head { background: color-mix(in srgb, var(--m500) 20%, var(--paper)); }
+:root[data-theme="dark"] .sr-zone-head h2, :root[data-theme="dark"] .sr-zone-sum { color: var(--ink); }
+.sr-slot-grid, .sr-lot-grid { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; align-items: start; }
+.sr-slot-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); }
+.sr-lot-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+.sr-slot-card { min-height: 44px; padding: 14px; display: grid; gap: 8px; align-content: start; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-top: 5px solid var(--m600); border-radius: var(--radius-md); box-shadow: var(--elev-1); text-decoration: none; transition: box-shadow .15s ease, transform .15s ease; }
+.sr-slot-card:hover { color: var(--ink); box-shadow: var(--elev-2); transform: translateY(-2px); }
+.sr-slot-card:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+.sr-slot-card.is-held { border-top-color: var(--danger-strong); }
+.sr-slot-no { color: var(--m800); font-size: 1.75rem; font-weight: 800; line-height: 1.1; overflow-wrap: anywhere; }
+:root[data-theme="dark"] .sr-slot-no { color: var(--ink); }
+.sr-slot-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.sr-slot-meta strong { font-size: 1.05rem; }
+.sr-sizes { display: grid; gap: 4px; }
+.sr-size { min-width: 0; display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-meta); line-height: 1.35; overflow-wrap: anywhere; }
+.sr-dot { width: 14px; height: 14px; flex: none; background: #9ca3af; border: 2px solid color-mix(in srgb, var(--ink) 65%, transparent); border-radius: 50%; }
+.sr-dot[data-color="RD"] { background: #dc2626; } .sr-dot[data-color="OR"] { background: #f97316; } .sr-dot[data-color="YE"] { background: #facc15; } .sr-dot[data-color="GN"] { background: #16a34a; }
+.sr-dot[data-color="BL"] { background: #38bdf8; } .sr-dot[data-color="NB"] { background: #1d4ed8; } .sr-dot[data-color="PU"] { background: #9333ea; } .sr-dot[data-color="PK"] { background: #ec4899; }
+.sr-dot[data-color="BK"] { background: #111827; } .sr-dot[data-color="WH"] { background: #ffffff; } .sr-dot[data-color="GY"] { background: #9ca3af; } .sr-dot[data-color="BR"] { background: #92400e; }
+.sr-held { padding: 4px 10px; justify-self: start; display: inline-flex; align-items: center; gap: 6px; color: #fff; background: var(--danger-strong); border-radius: var(--radius-pill); font-size: var(--text-caption); font-weight: 700; line-height: 1.4; }
+.sr-held .ui-icon { width: 14px; height: 14px; }
+.sr-slot-step { min-width: 44px; min-height: 44px; padding: 0 14px; font-size: 1.4rem; line-height: 1; text-decoration: none; }
+.sr-slot-step.is-off { opacity: .4; pointer-events: none; }
+.sr-slot-title { margin: 0 0 10px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.sr-slot-title h3 { margin: 0; font-size: 1.75rem; line-height: 1.1; }
+.sr-slot-sum { margin: 0 0 6px; font-size: var(--text-title); }
+.sr-slot-sizes { margin: 0 0 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.sr-lot-card { padding: 14px; display: grid; gap: 8px; align-content: start; border-left: 6px solid var(--m600); }
+.sr-lot-card.is-held { border-left-color: var(--danger-strong); }
+.sr-lot-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.sr-lot-no { min-height: 44px; display: inline-flex; align-items: center; font-size: var(--text-title); font-weight: 700; overflow-wrap: anywhere; }
+.sr-lot-size .sr-size { font-size: var(--text-ui); font-weight: 700; }
+.sr-lot-qty { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; }
+.sr-lot-qty strong { font-size: 1.4rem; }
+.sr-lot-owned { margin: 0; display: flex; flex-wrap: wrap; gap: 0 10px; }
+.sr-lot-others { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
+.sr-other, .sr-slot-link { min-height: 44px; padding: 0 4px; display: inline-flex; align-items: center; font-weight: 700; }
+.sr-slot-set { margin: 0 0 14px; }
+.sr-slot-rows { display: grid; gap: 10px; }
+.sr-slot-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+.sr-slot-row .field { margin: 0; }
+.sr-slot-remove[hidden] { display: none; }
+.sr-slot-tools { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.sr-slot-tools [data-slot-hint] { min-width: 0; font-size: var(--text-meta); }
+.sr-slot-tools [data-slot-hint].is-bad { color: var(--danger-ink); font-weight: 700; }
+.bom-length-pair { display: grid; grid-template-columns: minmax(0, 1fr) 6.5rem; gap: 8px; }
+@media (max-width: 560px) {
+  .sr-slot-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .sr-slot-remove { grid-column: 1 / -1; justify-self: start; }
+  .sr-slot-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sr-slot-card { transition: none; }
+  .sr-slot-card:hover { transform: none; }
+}
 @media (max-width: 420px) {
   .sr-pick-row { grid-template-areas: "mark qty" "loc loc" "lot lot"; grid-template-columns: auto minmax(0, 1fr); }
 }

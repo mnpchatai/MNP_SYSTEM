@@ -268,8 +268,9 @@ select lives_ok($$ select sm_t.lots(jsonb_build_array(jsonb_build_object('id', s
 select is(sm_t.lot('OP-1') ->> 'location', 'C-03', 'the lot has its new location');
 select is(sm_t.lot('OP-1') ->> 'status' || '/' || (sm_t.lot('OP-1') ->> 'qtyReceived') || '/' || (sm_t.lot('OP-1') ->> 'sourceNote'), 'stored/30/ยกยอดจากการนับคลัง',
   'and nothing else of the lot changes');
-select is(jsonb_array_length(public.app_bom_master() -> 'rodMoves'), current_setting('test.moves0')::integer, 'a move of place writes no stock move');
-select is(sm_t.audit(), 'rodLots +1', 'the history counts the lot');
+select is(jsonb_array_length(public.app_bom_master() -> 'rodMoves'), current_setting('test.moves0')::integer + 2,
+  'an old-shape move of place of a stored lot relocates its stock: one pair of relocate rows since 20270301010000');
+select is(sm_t.audit(), 'rodLots +1, rodMoves +2', 'the history counts the lot and the pair');
 select is(sm_t.ver(), current_setting('test.bv')::bigint + 1, 'one BOM counter step');
 select lives_ok($$ select sm_t.lots(jsonb_build_array(jsonb_build_object('id', sm_t.lot_id('FN-HELD-1'), 'location', 'Q-01')), 'setRodLocation') $$, 'SR moves a held lot too');
 select is(sm_t.lot('FN-HELD-1') ->> 'status' || '/' || (sm_t.lot('FN-HELD-1') ->> 'location'), 'held/Q-01', 'the held lot keeps waiting for QA at its new place');

@@ -23,7 +23,8 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
 // พนักงาน/บัญชีทดสอบ: แผนก + ตำแหน่ง (employee = พนักงานทั่วไป)
 const emp = (dept, role = "employee", extra = {}) => ({ department: { code: dept }, role: { code: role }, isSandbox: true, ...extra });
 
-function load({ employee = emp("PP"), route = "", capture = null } = {}) {
+// slots = true: ชุดสาธิตมีล็อตแยกหลายช่อง (buildSeed srSlots) · ค่าตั้งต้นปิด ตัวเลขของการทดสอบเดิมอิงล็อต L0-L4
+function load({ employee = emp("PP"), route = "", capture = null, slots = false, scale = 0 } = {}) {
   const context = vm.createContext({});
   const app = { innerHTML: "" };
   const log = { renders: 0, notFound: 0, hash: `#/${route}`, toasts: [], listeners: {}, docListeners: {} };
@@ -46,11 +47,15 @@ function load({ employee = emp("PP"), route = "", capture = null } = {}) {
     currentRoute: () => { const raw = log.hash.replace(/^#\/?/, ""); const [path, query = ""] = raw.split("?"); return { path, params: new URLSearchParams(query) }; },
     document: { querySelector: () => root, querySelectorAll: () => [], body: root, activeElement: null, createElement: () => generic(), addEventListener: (type, handler) => { (log.docListeners[type] ??= []).push(handler); } },
     localStorage: { getItem: (key) => (storage.has(key) ? storage.get(key) : null), setItem: (key, value) => storage.set(key, String(value)), removeItem: (key) => storage.delete(key) },
-    FormData: class { constructor(form) { this.values = form?.__values ?? {}; } entries() { return Object.entries(this.values); } get(key) { return this.values[key] ?? null; } },
+    FormData: class { constructor(form) { this.values = form?.__values ?? {}; } entries() { return Object.entries(this.values).flatMap(([key, value]) => (Array.isArray(value) ? value.map((item) => [key, item]) : [[key, value]])); } get(key) { return this.values[key] ?? null; } },
     MNP_REQUEST_MODULES: {}, TextDecoder, Uint8Array, DataView,
   });
   for (const file of FILES) {
     vm.runInContext(read(file), context, { filename: file });
+    if (file === "modules/bom-seed.js") {
+      const build = context.MNP_BOM_SEED.buildSeed;
+      context.MNP_BOM_SEED.buildSeed = (now, options) => build(now, { srSlots: slots, srScale: scale, ...options });
+    }
     // เก็บตัวฟัง event ของ store BOM ที่ module-bom.js ลงทะเบียน (store ในเครื่องไม่ส่ง event เอง)
     if (capture && file === "modules/bom-store.js") {
       const api = context.MNP_BOM_STORE;
@@ -413,20 +418,25 @@ test("SR: no tabs on the page; it opens on งานของฉัน with the 
   assert.match(html, /รอรับเข้าคลัง/, "the task cards are the page");
   for (const lot of stored) assert.ok(!html.includes(`>${escapeHtml(lot.lotNo)}</span><div`), "the store table is not on the work view");
   assert.doesNotMatch(html, /#\/pp\?p=work/, "no link back to BOM: งานของฉัน lives in the module");
-  // มุมมองในคลัง: ล็อตที่รับเข้าแล้วเท่านั้น
+  // มุมมองในคลัง = การ์ดช่อง (เฉพาะช่องที่มีของ) · เลขล็อตอยู่ในหน้าช่อง · ล็อตที่ยังรอรับไม่ใช่สต็อก
   const store = await env.open("FACTORY_SR", "tab=stock");
-  assert.equal(h1Of(store), "ในคลัง");
-  for (const lot of stored) assert.ok(store.includes(escapeHtml(lot.lotNo)), `stored lot ${lot.lotNo} is listed`);
-  for (const lot of pending) assert.ok(!store.includes(escapeHtml(lot.lotNo)), "a pending lot is not stock yet");
-  assert.match(store, /สต็อกกลาง/);
-  assert.match(store, /href="#\/pp\?p=orders&amp;sel=DEMO-26006"/, "rods held for an order link to that order");
+  assert.equal(h1Of(store), "คลังยางเส้นยาว (SR)");
+  assert.match(store, /แตะการ์ดเพื่อดูล็อตและขนาดในช่องนั้น/);
+  const places = [...new Set(stored.map((lot) => lot.location))];
+  for (const place of places) assert.match(store, new RegExp(`class="sr-slot-card" href="#/sr\\?tab=stock&amp;slot=${place}"`), `slot ${place} has a card`);
+  assert.equal((store.match(/class="sr-slot-card"/g) ?? []).length, places.length, "only slots that hold rods get a card");
   assert.doesNotMatch(store, /รอรับเข้าคลัง/, "no task cards on the store view");
   assert.match(store, /<form[^>]*class="rf-search" data-rf-search/);
-  const one = await env.open("FACTORY_SR", `tab=stock&q=${encodeURIComponent(stored[0].lotNo)}`);
-  assert.equal(h1Of(one), "ในคลัง");
-  assert.ok(one.includes(escapeHtml(stored[0].lotNo)));
-  assert.ok(!one.includes(escapeHtml(stored[1].lotNo)), "the search narrows the list");
-  assert.match(await env.open("FACTORY_SR", "tab=stock&q=ZZZ-NONE"), /ไม่พบเส้นยางที่ค้นหา/);
+  const shelf = await env.open("FACTORY_SR", `tab=stock&slot=${stored[0].location}`);
+  assert.ok(shelf.includes(escapeHtml(stored[0].lotNo)), "the slot page lists its lots");
+  assert.match(shelf, /‹ กลับไปดูทุกช่อง/);
+  for (const lot of pending) assert.ok(!store.includes(escapeHtml(lot.lotNo)) && !shelf.includes(escapeHtml(lot.lotNo)), "a pending lot is not stock yet");
+  const hits = await env.open("FACTORY_SR", `tab=stock&q=${encodeURIComponent(stored[0].lotNo)}`);
+  assert.equal(h1Of(hits), "คลังยางเส้นยาว (SR)");
+  assert.match(hits, /พบ 1 ล็อต ใน 1 ช่อง/);
+  assert.equal((hits.match(/class="sr-slot-card"/g) ?? []).length, 1, "the search narrows the cards");
+  assert.match(hits, /ล้างการค้นหา/);
+  assert.match(await env.open("FACTORY_SR", "tab=stock&q=ZZZ-NONE"), /ไม่พบช่องหรือล็อตที่ค้นหา/);
   // ค้นหาในมุมมองในคลัง = ยังอยู่ในคลัง (พา tab ไปด้วย)
   const form = { handlers: {}, dataset: {}, __values: { q: "  FN-26  " }, addEventListener(type, handler) { this.handlers[type] = handler; } };
   env.fakes["form[data-rf-search]"] = [form];
@@ -776,7 +786,7 @@ async function landingWith(env, code, query = "") {
   env.context.MNP_RUBBERFLOW_UI.validateForm = () => true; // ตรวจช่องใต้ฟอร์มเป็นของ UI กลาง (ไม่ใช่เรื่องของการทดสอบนี้)
   const html = await env.open(code, query);
   return {
-    html, buttons, shown,
+    env, html, buttons, shown,
     click: async (name) => { shown.html = ""; await buttons.find((button) => button.name === name).handlers.click(); return shown.html; },
     submit: async (values) => { const [form] = shown.forms; form.__values = values; await form.handlers.submit({ preventDefault() {}, submitter: null }); },
   };
@@ -1384,7 +1394,7 @@ test("side menu: viewOf and the menu definitions; nothing outside test mode", ()
 
 // ---- โมดูล SR (ขั้น 1 ของโรงงาน): เมนูข้าง 5 รายการ · ในคลัง · รับเข้า · จ่ายให้ GR · ประวัติเข้าออก · หน้าล็อต · ป้ายพร้อม QR ----
 // ล็อตสาธิต (modules/bom-seed.js addRodDemo): L0 สต็อกกลาง 6 เส้นที่ A-01 · L1 ของใบ DEMO-26006 20 เส้นที่ A-02 · L4 รับนอกใบสั่ง 15 เส้นที่ B-01 · L2 L3 รอรับ
-const srEnv = (employee = emp("SR"), userId = "B11") => { const env = load({ employee }); env.store.setUser(userId); return env; };
+const srEnv = (employee = emp("SR"), userId = "B11", slots = false, scale = 0) => { const env = load({ employee, slots, scale }); env.store.setUser(userId); return env; };
 const rodLotOf = (env, no) => env.store.data().rodLots.find((lot) => lot.id === `5e1d0000-0000-4000-8000-${String(no).padStart(12, "0")}`);
 const lotLinks = (html) => [...html.matchAll(/href="#\/sr\?lot=([^"&]+)"/g)].map((match) => match[1]);
 const storedBuckets = (env) => env.context.MNP_BOM_RULES.rodBuckets(env.store.data()).filter((bucket) => bucket.lot.status === "stored");
@@ -1401,7 +1411,7 @@ test("SR: the side menu has six items in order (แผนผลิต last), ง
   assert.ok(items[0].count >= 4, "the count stays on งานของฉัน only");
   assert.deepEqual(plain(items.slice(1).map((item) => item.count)), [0, 0, 0, 0, 0]);
   for (const [tab, label] of SR_TABS) {
-    assert.equal(h1Of(await env.open("FACTORY_SR", `tab=${tab}`)), label, `${tab} is titled ${label}`);
+    assert.equal(h1Of(await env.open("FACTORY_SR", `tab=${tab}`)), tab === "stock" ? "คลังยางเส้นยาว (SR)" : label, `${tab} is titled ${tab === "stock" ? "the module name (the slot cards page)" : label}`);
     assert.deepEqual(plain(navOf(env, "FACTORY_SR").items.filter((item) => item.active).map((item) => item.label)), [label]);
   }
   const lot = rodLotOf(env, 1);
@@ -1414,94 +1424,109 @@ test("SR: the side menu has six items in order (แผนผลิต last), ง
   assert.doesNotMatch(html, /data-rf-open="rodOpening"/);
 });
 
-test("SR ในคลัง: only lots in the store with stock left, with code, name, compound, colour, size, quantity, lot, received date, location and owner", async () => {
-  const env = srEnv();
-  const rules = env.context.MNP_BOM_RULES;
-  const stock = await env.open("FACTORY_SR", "tab=stock");
-  for (const heading of ["เส้นยาง", "จำนวน", "ล็อต", "ตำแหน่ง", "ของ"]) assert.match(stock, new RegExp(`>${heading}</th>`), `column ${heading}`);
-  const data = env.store.data();
-  const buckets = storedBuckets(env);
-  assert.equal(new Set(buckets.map((bucket) => bucket.lot.lotNo)).size, 3, "L0, L1 and the opening lot are in the store");
-  for (const bucket of buckets) {
-    const { lot } = bucket;
-    const attrs = rules.rodAttrs(data.items, bucket.itemCode, data.colors);
-    assert.ok(attrs.text, "the demo codes carry compound, colour and size");
-    for (const text of [lot.lotNo, lot.location, bucket.itemCode, attrs.name, attrs.text, rules.fmtDate(lot.receivedAt)]) assert.ok(stock.includes(escapeHtml(text)), `${lot.lotNo} shows ${text}`);
-    assert.ok(stock.includes(`href="#/sr?lot=${lot.id}"`), `${lot.lotNo} opens its lot page`);
+const cardCount = (html) => (html.match(/class="sr-slot-card/g) ?? []).length;
+const slotCardOf = (html, slot) => (html.match(new RegExp(`<a class="sr-slot-card[^"]*" href="#/sr\\?tab=stock&amp;slot=${slot}"[\\s\\S]*?</a>`)) ?? [""])[0];
+
+test("SR ในคลัง: cards per slot grouped in zones; a card has the slot, rods, lots, colour dot with colour name and Ø, and a held badge", async () => {
+  const env = srEnv(emp("SR"), "B11", true);
+  const html = await env.open("FACTORY_SR", "tab=stock");
+  const zones = env.context.MNP_BOM_RULES.rodSlots(env.store.data());
+  assert.deepEqual(plain(zones.map((zone) => zone.zone)), ["A", "B", "C"]);
+  for (const zone of zones) {
+    assert.match(html, new RegExp(`<h2 id="sr-zone-\\d+">โซน ${zone.zone}</h2><span class="sr-zone-sum">${zone.lots} ล็อต · ${zone.qty} เส้น</span>`), `zone ${zone.zone} heading with its lots and rods`);
   }
-  assert.match(stock, /สต็อกกลาง/);
-  assert.match(stock, /href="#\/pp\?p=orders&amp;sel=DEMO-26006"/, "an order's rods link to the order");
-  // ล็อตที่รอรับ และล็อตที่กัก ไม่ใช่ของในคลัง
-  for (const no of [2, 3]) assert.ok(!stock.includes(escapeHtml(rodLotOf(env, no).lotNo)), "a pending lot is not stock");
-  // ล็อตที่ยอดเหลือ 0 ไม่แสดง (ไม่แสดงทั้งทะเบียน): ปรับยอดสต็อกกลางของ L0 ลงเป็นศูนย์
-  assert.equal(env.store.run("adjustRods", { lotId: rodLotOf(env, 0).id, qty: -6, note: "นับจริงไม่พบ" }).ok, true, "SR adjusts");
-  const after = await env.open("FACTORY_SR", "tab=stock");
-  assert.ok(!after.includes(escapeHtml(rodLotOf(env, 0).lotNo)), "a lot with no stock left drops off the list");
-  assert.ok(after.includes(escapeHtml(rodLotOf(env, 1).lotNo)));
-  // ล็อตที่กักรอ QA ก็ไม่ใช่ของในคลัง
-  const l2 = rodLotOf(env, 2);
-  assert.equal(env.store.run("receiveRods", { lotId: l2.id, qtyReceived: l2.qtySent, values: { thickness: 99, width: 99, weightPerM: 9999 }, note: "ขนาดเกินสเปก", location: "H-01" }).ok, true);
-  assert.equal(rodLotOf(env, 2).status, "held");
-  assert.ok(!(await env.open("FACTORY_SR", "tab=stock")).includes(escapeHtml(l2.lotNo)), "a held lot is not stock");
+  assert.equal(cardCount(html), 7, "A-01 A-02 A-10 B-01 B-03 C-01 C-02: only slots with rods");
+  const a02 = slotCardOf(html, "A-02");
+  assert.match(a02, /<span class="sr-slot-no">A-02<\/span>/);
+  assert.match(a02, /<strong>45 เส้น<\/strong>/);
+  assert.match(a02, /3 ล็อต/);
+  assert.match(a02, /data-color="OR"[\s\S]*ส้ม · Ø 70/);
+  assert.match(a02, /ส้ม · Ø 72/);
+  assert.match(a02, /เหลืองสด · Ø 34/);
+  assert.doesNotMatch(a02, /มีล็อตที่กัก/);
+  const c02 = slotCardOf(html, "C-02");
+  assert.match(c02, /class="sr-slot-card is-held"/);
+  assert.match(c02, /มีล็อตที่กัก/);
+  assert.match(c02, /<svg/, "the held badge carries an icon, not colour alone");
+  assert.equal((html.match(/class="sr-held"/g) ?? []).length, 1, "only the slot with a held lot");
+  assert.doesNotMatch(html, /FN-20261220-91|OP-20261212-11/, "lot numbers are on the slot page, not on the cards");
+  assert.match(html, /รอจ่ายให้ GR \d+ รายการ/, "the pending issue badge sits in the header");
+  assert.match(html, /data-rf-open="rodOpening"/);
+  // การ์ดเป็นเป้ากดที่เปิดหน้าช่อง และลิงก์ไม่มี q/n ค้าง
+  assert.match(html, /href="#\/sr\?tab=stock&amp;slot=A-10"/);
 });
 
-test("SR ในคลัง: search covers code, name, lot, location, compound and colour; the owner and location filters narrow it; filters stay on search and paging", async () => {
-  const env = srEnv();
-  const data = env.store.data();
+test("SR ในคลัง: the slot page lists each lot with its rods in this slot and links to the lot's other slots; prev and next walk the slots in natural order", async () => {
+  const env = srEnv(emp("SR"), "B11", true);
+  const html = await env.open("FACTORY_SR", "tab=stock&slot=A-02");
+  assert.equal(h1Of(html), "A-02");
+  assert.match(html, /‹ กลับไปดูทุกช่อง/);
+  assert.match(html, /<strong>3 ล็อต<\/strong> รวม <strong>45 เส้น<\/strong>/);
+  assert.match(html, /ช่องนี้มี 3 ขนาด:/);
+  assert.match(html, /aria-label="ช่องก่อนหน้า A-01"/);
+  assert.match(html, /aria-label="ช่องถัดไป A-10"/, "A-10 follows A-02 (natural order, not text order)");
   const rules = env.context.MNP_BOM_RULES;
-  const [l0, l1, l4] = [0, 1, 4].map((no) => rodLotOf(env, no));
-  const shows = async (query) => lotLinks(await env.open("FACTORY_SR", `tab=stock&${query}`)).sort();
-  const only = (...lots) => lots.map((lot) => lot.id).sort();
-  const attrs1 = rules.rodAttrs(data.items, l1.itemCode, data.colors);
-  assert.deepEqual(await shows(`q=${encodeURIComponent(l1.lotNo)}`), only(l1), "lot number");
-  assert.deepEqual(await shows("q=B-01"), only(l4), "location");
-  assert.deepEqual(await shows("q=a-02"), only(l1), "location, any case");
-  assert.deepEqual(await shows(`q=${encodeURIComponent(l4.itemCode)}`).then((ids) => ids.includes(l4.id)), true, "code");
-  assert.ok((await shows(`q=${encodeURIComponent(attrs1.name)}`)).includes(l1.id), "name");
-  assert.ok((await shows(`q=${encodeURIComponent(attrs1.compound)}`)).includes(l1.id), "compound");
-  assert.ok((await shows(`q=${encodeURIComponent(attrs1.colorName)}`)).includes(l1.id), "colour name");
-  assert.ok((await shows(`q=${encodeURIComponent(attrs1.color)}`)).includes(l1.id), "colour code");
-  assert.match(await env.open("FACTORY_SR", "tab=stock&q=ZZZ-NONE"), /ไม่พบเส้นยางที่ค้นหา/);
-  // ตัวกรองเจ้าของ: สต็อกกลาง / ของใบสั่ง
-  assert.deepEqual(await shows("own=free"), only(l0, l4), "free stock");
-  assert.deepEqual(await shows("own=order"), only(l1), "rods held for an order");
-  // ตัวกรองตำแหน่ง
-  assert.deepEqual(await shows("loc=A-01"), only(l0));
-  assert.deepEqual(await shows("own=free&loc=B-01"), only(l4), "filters combine");
-  assert.deepEqual(await shows("own=order&loc=B-01"), [], "and can leave nothing");
-  assert.deepEqual(await shows("loc=-"), [], "no stored lot lacks a location in the demo");
-  const page = await env.open("FACTORY_SR", "tab=stock");
-  for (const place of ["A-01", "A-02", "B-01"]) assert.match(page, new RegExp(`<option value="${place}"`), `the location list offers ${place}`);
-  assert.match(page, /<option value="free">สต็อกกลาง<\/option>/);
-  assert.match(page, /<option value="order">ของใบสั่ง<\/option>/);
-  assert.match(await env.open("FACTORY_SR", "tab=stock&loc=A-02"), /<option value="A-02" selected>/, "the chosen location stays selected");
-  assert.match(await env.open("FACTORY_SR", "tab=stock&own=free"), /ล้างตัวกรอง/);
-  assert.doesNotMatch(page, /ล้างตัวกรอง/, "nothing to clear with no filter");
-  // ตัวกรองไปกับการค้นหา และการเปลี่ยนตัวกรองพา tab / ค้นหาที่ตั้งไว้ไปด้วย
+  const data = env.store.data();
+  const lot = data.rodLots.find((row) => row.lotNo === "OP-20261213-12");
+  const attrs = rules.rodAttrs(data.items, lot.itemCode, data.colors);
+  for (const text of [lot.lotNo, lot.itemCode, attrs.name, rules.fmtDate(lot.receivedAt)]) assert.ok(html.includes(escapeHtml(text)), `the card shows ${text}`);
+  assert.match(html, /<strong>10 เส้น<\/strong>/, "its rods in THIS slot, not the lot total");
+  assert.match(html, new RegExp(`href="#/sr\\?lot=${lot.id}"`), "the lot number opens the lot page");
+  assert.match(html, /<a class="sr-other" href="#\/sr\?tab=stock&amp;slot=A-10">A-10 อีก 30 เส้น<\/a><a class="sr-other" href="#\/sr\?tab=stock&amp;slot=B-03">B-03 อีก 20 เส้น<\/a>/, "a lot in 3 slots links to the other two");
+  assert.match(html, /ของใบ <a [^>]*href="#\/pp\?p=orders&amp;sel=DEMO-26006"[^>]*>DEMO-26006<\/a> 20 เส้น/, "rods held for an order name the order");
+  // ช่องแรกไม่มีปุ่มก่อนหน้า (ปุ่มคงที่ แต่ปิด) · ช่องที่ไม่มีของแล้วบอกตรง ๆ
+  const first = await env.open("FACTORY_SR", "tab=stock&slot=A-01");
+  assert.match(first, /<span class="btn rf-btn secondary sr-slot-step is-off" aria-hidden="true">‹<\/span>/);
+  assert.match(await env.open("FACTORY_SR", "tab=stock&slot=Z-99"), /ช่องนี้ไม่มียางเส้นยาวในคลังแล้ว/);
+  // ช่องที่มีล็อตกัก: ล็อตนั้นบอกว่ากักรอ QA
+  assert.match(await env.open("FACTORY_SR", "tab=stock&slot=C-02"), /กักรอ QA/);
+  // ยอดล็อตเป็นศูนย์แล้วช่องหายจากหน้า (ไม่แสดงทะเบียนช่อง)
+  const l = data.rodLots.find((row) => row.lotNo === "OP-20261218-01");
+  assert.equal(env.store.run("adjustRods", { lotId: l.id, qty: -15, slot: "B-01", note: "นับจริงไม่พบ" }).ok, true);
+  assert.equal(cardCount(await env.open("FACTORY_SR", "tab=stock")), 6, "an emptied slot drops off");
+});
+
+test("SR ในคลัง: one search box finds a slot, lot, colour or size and filters the cards to the slots that match", async () => {
+  const env = srEnv(emp("SR"), "B11", true);
+  const found = async (query) => { const html = await env.open("FACTORY_SR", `tab=stock&q=${encodeURIComponent(query)}`); return { html, count: cardCount(html), line: (html.match(/<p class="sr-found" role="status">([^<]*)<\/p>/) ?? [])[1] }; };
+  let result = await found("a-02");
+  assert.equal(result.count, 1, "a slot, any case");
+  assert.equal(result.line, "พบ 3 ล็อต ใน 1 ช่อง");
+  result = await found("OP-20261213-12");
+  assert.equal(result.count, 3, "a lot in 3 slots shows all three cards");
+  assert.equal(result.line, "พบ 1 ล็อต ใน 3 ช่อง");
+  assert.equal((await found("เหลืองสด")).line, "พบ 3 ล็อต ใน 4 ช่อง", "colour by Thai name");
+  assert.equal((await found("YE")).line, (await found("เหลืองสด")).line, "colour by code");
+  result = await found("Ø34");
+  assert.equal(result.line, "พบ 2 ล็อต ใน 2 ช่อง", "size with the Ø sign");
+  assert.equal((await found("34")).line, result.line, "size as a bare number");
+  assert.equal(result.count, 2);
+  assert.match(result.html, /ล้างการค้นหา/);
+  assert.match(result.html, /value="Ø34"/, "the box keeps the text");
+  const none = await found("ZZZ-NONE");
+  assert.equal(none.count, 0);
+  assert.match(none.html, /ไม่พบช่องหรือล็อตที่ค้นหา/);
+  assert.doesNotMatch(await env.open("FACTORY_SR", "tab=stock"), /ล้างการค้นหา|sr-found/, "no clear button or result line without a search");
+  // ค้นหาแล้วอยู่ในมุมมองในคลัง (พา tab ไปด้วย)
   const form = { handlers: {}, dataset: {}, __values: { q: " A-0 " }, addEventListener(type, handler) { this.handlers[type] = handler; } };
-  const select = { handlers: {}, dataset: {}, name: "loc", value: "A-02", addEventListener(type, handler) { this.handlers[type] = handler; } };
   env.fakes["form[data-rf-search]"] = [form];
-  env.fakes["[data-sr-filter]"] = [select];
-  await env.open("FACTORY_SR", "tab=stock&own=free");
+  await env.open("FACTORY_SR", "tab=stock");
   form.handlers.submit({ preventDefault() {} });
-  assert.equal(env.log.hash, "#/sr?tab=stock&q=A-0&own=free", "search keeps the owner filter");
-  select.handlers.change();
-  assert.equal(env.log.hash, "#/sr?tab=stock&own=free&loc=A-02", "a changed filter keeps the others");
-  select.value = "";
-  select.handlers.change();
-  assert.equal(env.log.hash, "#/sr?tab=stock&own=free", "clearing a filter drops it");
-  // ทะเบียนใหญ่: แสดงทีละ 100 แถวพร้อมแสดงเพิ่มที่ยังอยู่ในตัวกรองเดิม
-  const rows = env.store.data();
-  for (let n = 0; n < 130; n += 1) {
-    const id = `7a000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-    rows.rodLots.push({ ...l4, id, lotNo: `BULK-${String(n).padStart(3, "0")}` });
-    rows.rodMoves.push({ id: `7b000000-0000-4000-8000-${String(n).padStart(12, "0")}`, lotId: id, itemCode: l4.itemCode, kind: "receive", qty: 1, ownerOrderId: null, at: 1, by: "x", note: "", reversesId: null, forOrderId: null });
-  }
-  const big = await env.open("FACTORY_SR", "tab=stock&own=free");
-  assert.equal(lotLinks(big).length, 100, "100 rows at a time");
-  assert.match(big, /แสดงเพิ่ม \(อีก 32\)/);
-  assert.match(big, /href="#\/sr\?tab=stock&amp;own=free&amp;n=200"/, "more keeps the filter");
-  assert.equal(lotLinks(await env.open("FACTORY_SR", "tab=stock&own=free&n=200")).length, 132);
+  assert.equal(env.log.hash, "#/sr?tab=stock&q=A-0");
+});
+
+test("SR ในคลัง: with several hundred lots in tens of slots the page lists every slot, grouped by zone, and stays quick", async () => {
+  const env = srEnv(emp("SR"), "B11", true, 300);
+  const data = env.store.data();
+  assert.ok(data.rodLots.filter((lot) => lot.status === "stored").length >= 290, "the scale seed makes about 300 stored lots");
+  const started = Date.now();
+  const html = await env.open("FACTORY_SR", "tab=stock");
+  assert.ok(Date.now() - started < 2000, "a render of 300+ lots takes well under two seconds");
+  const zones = env.context.MNP_BOM_RULES.rodSlots(data);
+  assert.ok(zones.length >= 6, "several zones");
+  assert.ok(zones.reduce((sum, zone) => sum + zone.slots.length, 0) >= 20, "tens of slots");
+  assert.equal(cardCount(html), zones.reduce((sum, zone) => sum + zone.slots.length, 0), "every slot with rods has a card");
+  assert.equal((html.match(/<h2 id="sr-zone-/g) ?? []).length, zones.length);
 });
 
 test("SR: the opening receipt button is on ในคลัง and รับเข้า for SR and a planner, never for others; its dialog takes the rods in as free stock", async () => {
@@ -1515,18 +1540,19 @@ test("SR: the opening receipt button is on ในคลัง and รับเ�
   const dialog = await page.click("rodOpening");
   assert.match(dialog, /data-rf-form="receiveRodsOpening"/);
   assert.match(dialog, /รับยางเส้นยาวนอกใบสั่ง/);
-  for (const field of ["itemCode", "lotNo", "qty", "location", "note"]) assert.match(dialog, new RegExp(`name="${field}"`), field);
+  for (const field of ["itemCode", "lotNo", "qty", "note", "slot\\[\\]", "slotQty\\[\\]"]) assert.match(dialog, new RegExp(`name="${field}"`), field);
+  assert.match(dialog, /data-slot-add/, "a lot can be split over several slots");
   assert.match(dialog, /RB-DM02-02-BK01-225-3-20 · /, "the code list is the RB items");
   assert.doesNotMatch(dialog, /value="(SE|PT|CP)-/, "only rods (RB) are offered");
   assert.equal((dialog.match(/field-required/g) ?? []).length >= 5, true, "every field is marked required");
   const before = env.store.data().rodLots.length;
-  await page.submit({ itemCode: "RB-DM02-02-BK01-225-3-20", lotNo: "op-ui-1", qty: "4", location: "C-03", note: "ซื้อเข้ามาเพิ่ม" });
+  await page.submit({ itemCode: "RB-DM02-02-BK01-225-3-20", lotNo: "op-ui-1", qty: "4", "slot[]": ["c-03"], "slotQty[]": ["4"], note: "ซื้อเข้ามาเพิ่ม" });
   const lots = env.store.data().rodLots;
-  assert.equal(lots.length, before + 1);
+  assert.equal(lots.length, before + 1, JSON.stringify(env.log.toasts));
   const made = lots.find((lot) => lot.lotNo === "OP-UI-1");
   assert.deepEqual(plain([made.source, made.status, made.location, made.sourceNote, made.orderId]), ["opening", "stored", "C-03", "ซื้อเข้ามาเพิ่ม", null]);
-  const stock = await env.open("FACTORY_SR", "tab=stock");
-  assert.ok(stock.includes("OP-UI-1") && stock.includes("C-03"), "the new lot is on the stock list at once");
+  assert.match(await env.open("FACTORY_SR", "tab=stock"), /slot=C-03"/, "the new slot has a card at once");
+  assert.ok((await env.open("FACTORY_SR", "tab=stock&slot=C-03")).includes("OP-UI-1"), "and its lot is on the slot page");
   // ข้อมูลไม่ถูกต้อง = ปฏิเสธ (ไม่มีตำแหน่ง · เลขล็อตซ้ำ · ไม่ใช่เส้นยาง)
   for (const bad of [{ location: "" }, { lotNo: "OP-UI-1" }, { itemCode: "PT-00320" }]) {
     const result = env.store.run("receiveRodsOpening", { itemCode: "RB-DM02-02-BK01-225-3-20", lotNo: "OP-UI-2", qty: 1, location: "C-04", note: "ทดสอบ", ...bad });
@@ -1558,7 +1584,14 @@ test("SR รับเข้า: lots waiting from RB with the receive dialog, lo
   const page = await landingWith(srEnv(), "FACTORY_SR", "tab=receive");
   const dialog = await page.click("rodReceive");
   assert.match(dialog, /data-rf-form="receiveRods"/);
-  assert.match(dialog, /name="location"/);
+  assert.match(dialog, /name="slot\[\]"/);
+  assert.match(dialog, /name="slotQty\[\]"/);
+  assert.match(dialog, /data-slot-add/, "the lot can be split over several slots");
+  // ส่งแบบแบ่งสองช่อง: ล็อตเข้าคลังทั้งสองช่อง ผลรวมเท่าจำนวนที่รับ
+  await page.submit({ qtyReceived: "12", "values.thickness": "7.5", "values.width": "34", "values.weightPerM": "1200", "slot[]": ["d-01", "D-02"], "slotQty[]": ["7", "5"], note: "" });
+  const stored = rodLotOf(page.env, 2);
+  assert.equal(stored.status, "stored");
+  assert.deepEqual(plain(page.env.context.MNP_BOM_RULES.rodLotSlots(page.env.store.data(), stored.id)), [{ slot: "D-01", qty: 7 }, { slot: "D-02", qty: 5 }]);
 });
 
 test("SR จ่ายให้ GR: orders waiting for rods with the issue dialog, recent issues with reverse; a reversed issue shows no second reverse", async () => {
@@ -1691,8 +1724,8 @@ test("SR issue detail page: order link, customer, due, rubber, need / issued / s
   // ที่ต้องหยิบ: ของใบนี้ก่อน (ล็อต A-02 20 เส้น) แล้วสต็อกกลาง (A-01 6 เส้น) ขาด 10 · ตำแหน่งทุกแถว
   const picks = html.match(/<li class="sr-pick-row">[\s\S]*?<\/li>/g) ?? [];
   assert.equal(picks.length, 2, "only the lots that are needed");
-  assert.match(picks[0], /sr-pick-mark">หยิบ<[\s\S]*sr-pick-loc" title="ตำแหน่งจัดเก็บ">A-02<[\s\S]*ของใบ DEMO-26006[\s\S]*sr-pick-qty nowrap">20 เส้น/);
-  assert.match(picks[1], /sr-pick-loc" title="ตำแหน่งจัดเก็บ">A-01<[\s\S]*สต็อกกลาง[\s\S]*sr-pick-qty nowrap">6 เส้น/);
+  assert.match(picks[0], /sr-pick-mark">หยิบ<[\s\S]*sr-pick-loc" title="ช่องจัดเก็บ">A-02<[\s\S]*ของใบ DEMO-26006[\s\S]*sr-pick-qty nowrap">20 เส้น/);
+  assert.match(picks[1], /sr-pick-loc" title="ช่องจัดเก็บ">A-01<[\s\S]*สต็อกกลาง[\s\S]*sr-pick-qty nowrap">6 เส้น/);
   assert.match(html, /ในคลังมีไม่พอ ขาด 10 เส้น/);
   assert.ok(!html.includes(escapeHtml(rodLotOf(env, 4).lotNo)), "a lot of another rod is not listed");
   assert.match(html, /ยังไม่เคยจ่ายให้ใบนี้/);
@@ -1708,7 +1741,7 @@ test("SR issue detail page: order link, customer, due, rubber, need / issued / s
   const reverse = [...html.matchAll(/data-rf-open="rodReverse" data-rf-args="([^"]*)"/g)];
   assert.equal(reverse.length, 1);
   assert.match(html, /จ่ายให้ GR/);
-  assert.doesNotMatch(html.slice(html.indexOf("จ่ายไปแล้ว")), /ใบ DEMO-26006 ·/, "the order is not repeated on each row of its own page");
+  assert.doesNotMatch(html.slice(html.indexOf("จ่ายไปแล้ว")), /ใบ DEMO-26006 · (?!ช่อง)/, "the order is not repeated on each row of its own page");
   assert.equal(env.store.run("reverseRodIssue", { moveId: decodeArgs(reverse[0][1]).moveId, note: "จ่ายผิดใบ" }).ok, true);
   html = await env.open("FACTORY_SR", query);
   assert.doesNotMatch(html, /data-rf-open="rodReverse"/);
@@ -1726,17 +1759,14 @@ test("SR issue detail page: order link, customer, due, rubber, need / issued / s
 test("SR tables: a row is one stretched link to its detail page, other links and buttons in the row stay; GR's read view has no row links", async () => {
   const env = srEnv();
   const rowsOf = (html) => html.match(/<tr class="row-link[^"]*">[\s\S]*?<\/tr>/g) ?? [];
-  // ในคลัง: แถวละล็อตเปิดหน้าล็อต · ลิงก์ใบสั่งผลิตในแถวยังเป็นลิงก์ของมันเอง
+  // ในคลัง: การ์ดช่องเป็นลิงก์ทั้งใบไปหน้าช่อง (ไม่มีตารางแถว) · การ์ดล็อตในหน้าช่องเปิดหน้าล็อต · ลิงก์ใบสั่งผลิตในการ์ดเป็นลิงก์ของมันเอง
   const stock = await env.open("FACTORY_SR", "tab=stock");
-  const rows = rowsOf(stock);
-  assert.equal(rows.length, storedBuckets(env).length);
-  for (const row of rows) {
-    assert.equal([...row.matchAll(/row-link-main/g)].length, 1, "one main link per row");
-    assert.match(row, /<a class="rf-mono row-link-main" href="#\/sr\?lot=[^"]+">/);
-  }
-  const owned = rows.find((row) => row.includes("sel=DEMO-26006"));
-  assert.match(owned, /<a class="rf-mono" href="#\/pp\?p=orders&amp;sel=DEMO-26006">/, "the order link is not the row link");
-  assert.equal(lotLinks(stock).length, rows.length, "no lot link outside a row");
+  assert.equal(rowsOf(stock).length, 0, "the stock view is cards, not table rows");
+  const cards = stock.match(/<a class="sr-slot-card[^"]*" href="#\/sr\?tab=stock&amp;slot=[^"]+"/g) ?? [];
+  assert.equal(cards.length, new Set(storedBuckets(env).map((bucket) => bucket.slot)).size, "one card link per slot");
+  const shelf = await env.open("FACTORY_SR", "tab=stock&slot=A-02");
+  assert.equal(lotLinks(shelf).length, 1, "the lot card opens the lot page");
+  assert.match(shelf, /<a [^>]*href="#\/pp\?p=orders&amp;sel=DEMO-26006"[^>]*>DEMO-26006<\/a>/, "the order link is its own link");
   // รับเข้า: ล็อตที่รอรับ ล็อตที่กัก รับเข้าล่าสุด · ปุ่มรับเข้าในแถวยังกดได้
   const l3 = rodLotOf(env, 3);
   assert.equal(env.store.run("receiveRods", { lotId: l3.id, qtyReceived: l3.qtySent, values: { thickness: 99, width: 99, weightPerM: 9999 }, note: "ผิวเป็นคลื่น", location: "H-02" }).ok, true);
@@ -1758,11 +1788,11 @@ test("SR tables: a row is one stretched link to its detail page, other links and
   // ประวัติเข้าออกและหน้ารายละเอียดเองไม่เป็นแถวลิงก์
   assert.equal(rowsOf(await env.open("FACTORY_SR", "tab=history")).length, 0);
   assert.equal(rowsOf(await env.open("FACTORY_SR", `issue=DEMO-26006&code=${RB_DEMO}`)).length, 0);
-  // GR อ่านอย่างเดียว: ตารางคลัง SR ในหน้า ยางเส้นยาว ของ GR ไม่มีลิงก์ (GR เปิด #/sr ไม่ได้) และไม่มีแถวคลิกได้ (แถวของตารางงานข้างบนเปิดหน้างานของ GR เอง)
+  // GR อ่านอย่างเดียว: การ์ดช่องคลัง SR ในหน้า ยางเส้นยาว ของ GR ไม่มีลิงก์ (GR เปิด #/sr ไม่ได้) และไม่มีแถวคลิกได้ (แถวของตารางงานข้างบนเปิดหน้างานของ GR เอง)
   const gr = load({ employee: emp("GR") });
   gr.store.setUser("B05");
   const readOnly = (await gr.open("FACTORY_GR", "tab=rods")).split("ยางเส้นยาวในคลัง SR</h2>")[1];
-  assert.ok(readOnly.includes("rf-table"));
+  assert.ok(readOnly.includes("sr-slot-card"));
   assert.doesNotMatch(readOnly, /row-link|#\/sr\?/);
 });
 
@@ -1955,32 +1985,34 @@ test("SR: who can open the module, its lots and labels: SR staff and planners in
   assert.equal(gr.store.run("setRodLocation", { lotId: rodLotOf(gr, 4).id, location: "X-2" }).ok, false);
 });
 
-test("GR ยางเส้นยาว: the SR stock table read-only inside #/gr, with the filters; no lot links, no actions, no way into the SR module", async () => {
+test("GR ยางเส้นยาว: the SR slot cards read-only inside #/gr, with the search; no lot links, no actions, no way into the SR module", async () => {
   const env = srEnv(emp("GR"), "B05");
   const page = await env.open("FACTORY_GR", "tab=rods");
   assert.equal(h1Of(page), "ยางเส้นยาว");
   assert.deepEqual(plain(navOf(env, "FACTORY_GR").items.filter((item) => item.active).map((item) => [item.label, item.href])), [["ยางเส้นยาว", "#/gr?tab=rods"]]);
-  // ตารางคลัง SR อยู่ใต้หัวข้อของตัวเอง (ตารางงาน คำขอเบิก และประวัติคำขออยู่ข้างบน · ดู gr-module.test.mjs)
+  // การ์ดช่องของคลัง SR อยู่ใต้หัวข้อของตัวเอง (ตารางงาน คำขอเบิก และประวัติคำขออยู่ข้างบน · ดู gr-module.test.mjs)
   const html = page.split("ยางเส้นยาวในคลัง SR</h2>")[1];
-  for (const bucket of storedBuckets(env)) for (const text of [bucket.lot.lotNo, bucket.lot.location, bucket.itemCode]) assert.ok(html.includes(escapeHtml(text)), `shows ${text}`);
-  for (const heading of ["เส้นยาง", "จำนวน", "ล็อต", "ตำแหน่ง", "ของ"]) assert.match(html, new RegExp(`>${heading}</th>`));
+  for (const slot of new Set(storedBuckets(env).map((bucket) => bucket.slot))) assert.match(html, new RegExp(`class="sr-slot-card" href="#/gr\\?tab=rods&amp;slot=${slot}"`), `a card for ${slot}, inside GR`);
   assert.doesNotMatch(html, /data-rf-open|data-rf-action|<form[^>]*data-rf-form|href="#\/sr|รับยางนอกใบสั่ง|rodLocation/, "read-only");
   assert.doesNotMatch(html, /แท่ง/);
   assert.equal(lotLinks(html).length, 0, "no lot page for GR");
-  // ตัวกรองและค้นหาทำงานภายใน GR
-  const owned = (await env.open("FACTORY_GR", "tab=rods&own=order")).split("ยางเส้นยาวในคลัง SR</h2>")[1];
-  const lotNo = (no) => escapeHtml(rodLotOf(env, no).lotNo);
-  assert.ok(owned.includes(lotNo(1)) && !owned.includes(lotNo(0)) && !owned.includes(lotNo(4)), "the owner filter works inside GR");
-  assert.match(await env.open("FACTORY_GR", "tab=rods&q=ZZZ-NONE"), /ไม่พบเส้นยางที่ค้นหา/);
+  // หน้าช่องอยู่ใน GR: เลขล็อตเป็นข้อความ ไม่มีลิงก์ไปหน้าล็อตของ SR
+  const shelf = (await env.open("FACTORY_GR", "tab=rods&slot=A-02")).split("ยางเส้นยาวในคลัง SR</h2>")[1];
+  assert.match(shelf, /href="#\/gr\?tab=rods">‹ กลับไปดูทุกช่อง/);
+  assert.ok(shelf.includes(escapeHtml(rodLotOf(env, 1).lotNo)));
+  assert.doesNotMatch(shelf, /href="#\/sr|href="#\/pp|data-rf-open/, "no way into SR, planning or any action");
+  assert.equal(lotLinks(shelf).length, 0);
+  // ค้นหาทำงานภายใน GR (การ์ดกรองเหลือช่องที่ตรง)
+  const found = (await env.open("FACTORY_GR", `tab=rods&q=${encodeURIComponent(rodLotOf(env, 4).lotNo)}`)).split("ยางเส้นยาวในคลัง SR</h2>")[1];
+  assert.match(found, /พบ 1 ล็อต ใน 1 ช่อง/);
+  assert.equal(cardCount(found), 1);
+  assert.match(found, /href="#\/gr\?tab=rods"[^>]*>ล้างการค้นหา/, "clearing stays in GR");
+  assert.match(await env.open("FACTORY_GR", "tab=rods&q=ZZZ-NONE"), /ไม่พบช่องหรือล็อตที่ค้นหา/);
   const form = { handlers: {}, dataset: {}, __values: { q: "A-0" }, addEventListener(type, handler) { this.handlers[type] = handler; } };
-  const select = { handlers: {}, dataset: {}, name: "own", value: "free", addEventListener(type, handler) { this.handlers[type] = handler; } };
   env.fakes["form[data-rf-search]"] = [form];
-  env.fakes["[data-sr-filter]"] = [select];
-  await env.open("FACTORY_GR", "tab=rods&loc=A-01");
+  await env.open("FACTORY_GR", "tab=rods");
   form.handlers.submit({ preventDefault() {} });
-  assert.equal(env.log.hash, "#/gr?tab=rods&q=A-0&loc=A-01", "search stays in GR");
-  select.handlers.change();
-  assert.equal(env.log.hash, "#/gr?tab=rods&own=free&loc=A-01", "a filter stays in GR");
+  assert.equal(env.log.hash, "#/gr?tab=rods&q=A-0", "search stays in GR");
   // งานของฉัน ของ GR ไม่เปลี่ยน
   assert.equal(h1Of(await env.open("FACTORY_GR")), "งานของฉัน");
   // QA ไม่มีลิงก์ไปหน้าคลังแล้ว

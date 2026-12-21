@@ -1180,15 +1180,15 @@
     const status = ctx.data.orders.find((order) => order.id === owner)?.status;
     return ctx.rules.ROD_FREE_ORDER.includes(status) ? `สต็อกกลาง (ใบ ${owner} ${status === "cancelled" ? "ยกเลิกแล้ว" : "ปิดแล้ว"})` : `ของใบ ${owner}`;
   };
-  // รายการที่ SR ต้องหยิบตามแผน FIFO (ล็อตเก่าก่อน · rules.rodFifo): แถวละล็อตเด่นด้วยสีโมดูล SR มีป้าย "หยิบ" ตำแหน่งจัดเก็บตัวใหญ่ (เดินไปที่ชั้น) เลขล็อต และจำนวนที่ต้องหยิบ
+  // รายการที่ SR ต้องหยิบตามแผน FIFO (ล็อตเก่าก่อน ในล็อตเดียวกันเรียงตามเลขช่อง · rules.rodFifo): แถวละล็อตต่อช่องเด่นด้วยสีโมดูล SR มีป้าย "หยิบ" ช่องจัดเก็บตัวใหญ่ (เดินไปที่ชั้น) เลขล็อต และจำนวนที่ต้องหยิบ
   // ล็อตที่ไม่ต้องหยิบไม่แสดง · ของไม่พอ = แถวของที่มีอยู่ แล้วบรรทัดเตือนว่าขาดเท่าไร · ไม่มีอะไรต้องหยิบ = "" · dialog จ่ายให้ GR (แสดงสดตามจำนวนที่กรอก) และหน้ารายละเอียดการจ่ายของโมดูล SR ใช้ร่วมกัน
   // data-module="sr" ให้สีโมดูลใช้ได้แม้ dialog อยู่นอกหน้าของโมดูล
   function pickPlanHtml(ctx, plan, uom) {
     const { ui, rules, data } = ctx;
     const lots = new Map((data.rodLots ?? []).map((lot) => [lot.id, lot]));
     const rows = plan.rows.map((row) => {
-      const where = lots.get(row.lotId)?.location;
-      return `<li class="sr-pick-row"><span class="sr-pick-mark">หยิบ</span><span class="sr-pick-loc" title="ตำแหน่งจัดเก็บ">${where ? esc(where) : '<span class="muted">ไม่ระบุตำแหน่ง</span>'}</span><span class="sr-pick-lot"><strong class="rf-mono">${esc(`ล็อต ${row.lotNo}`)}</strong> <span class="small muted">${esc(bucketText(ctx, row.owner))}</span></span><strong class="sr-pick-qty nowrap">${esc(rodQty(ctx, row.qty, uom))}</strong></li>`;
+      const where = row.slot ?? lots.get(row.lotId)?.location;
+      return `<li class="sr-pick-row"><span class="sr-pick-mark">หยิบ</span><span class="sr-pick-loc" title="ช่องจัดเก็บ">${where ? esc(where) : '<span class="muted">ไม่ระบุช่อง</span>'}</span><span class="sr-pick-lot"><strong class="rf-mono">${esc(`ล็อต ${row.lotNo}`)}</strong> <span class="small muted">${esc(bucketText(ctx, row.owner))}</span></span><strong class="sr-pick-qty nowrap">${esc(rodQty(ctx, row.qty, uom))}</strong></li>`;
     }).join("");
     const list = rows ? `<p class="small"><strong>หยิบจากล็อตเก่าก่อน</strong></p><ul class="sr-pick" data-module="sr" role="list">${rows}</ul>` : "";
     const short = plan.short > 1e-9 ? ui.callout("bad", esc(`ในคลังมีไม่พอ ขาด ${rules.fmtQty(plan.short)} ${uomText(ctx, uom)}`)) : "";
@@ -1213,6 +1213,68 @@
       : ["ที่มา", esc(`${ctx.rules.ROD_SOURCE_LABEL.opening}${lot.sourceNote ? ` · ${lot.sourceNote}` : ""}`)],
     ...extra,
   ]);
+
+  // แถวช่องจัดเก็บของฟอร์มรับเข้า (ล็อตเดียวแยกเก็บหลายช่องได้): ช่อง + จำนวนในช่อง ต่อแถว · name="slot[]" / "slotQty[]" (TRANSFORMS ใน module-bom.js รวมเป็น slots) · เพิ่ม/เอาออกแถวด้วยปุ่ม (ไม่มี inline script)
+  // แถวแรกมีหัวช่องให้เห็น แถวต่อไปซ่อนหัวไว้ให้โปรแกรมอ่านหน้าจอ (หนึ่งข้อมูลต่อหน้าจอหนึ่งครั้ง) · ข้อความใต้แถวบอกผลรวมเทียบจำนวนที่รับสด
+  const SLOT_ROWS_MAX = 20;
+  function slotRowHtml(ctx, n, { qty = "", first = false, unit = "เส้น" } = {}) {
+    const { ui, rules } = ctx;
+    const labelClass = first ? "" : " sr-only";
+    return `<div class="sr-slot-row" data-slot-row><div class="field rf-field"><label class="${labelClass.trim()}" for="rod-slot-${n}">ช่องจัดเก็บ <span class="field-required">(จำเป็น)</span></label>${ui.input("slot[]", { id: `rod-slot-${n}`, placeholder: "เช่น A-01", required: true, list: "rod-slot-list", extra: `maxlength="${rules.ROD_LOCATION_MAX}" autocapitalize="characters" autocomplete="off" spellcheck="false" data-slot-name` })}</div>`
+      + `<div class="field rf-field"><label class="${labelClass.trim()}" for="rod-slot-qty-${n}">จำนวนในช่อง (${esc(unit)}) <span class="field-required">(จำเป็น)</span></label>${ui.input("slotQty[]", { id: `rod-slot-qty-${n}`, type: "number", step: "any", min: 0, value: qty, required: true, extra: "data-slot-qty" })}</div>`
+      + `<button class="btn rf-btn secondary small sr-slot-remove" type="button" data-slot-remove aria-label="เอาช่องนี้ออก"${first ? " hidden" : ""}>เอาออก</button></div>`;
+  }
+  function slotRowsHtml(ctx, { qty = "", unit = "เส้น" } = {}) {
+    const known = [...new Set(ctx.rules.rodBuckets(ctx.data).map((bucket) => bucket.slot).filter(Boolean))].sort(ctx.rules.slotCompare);
+    return `<div class="sr-slot-rows" data-slot-rows>${slotRowHtml(ctx, 1, { qty, first: true, unit })}</div>
+      <datalist id="rod-slot-list">${known.map((slot) => `<option value="${attr(slot)}"></option>`).join("")}</datalist>
+      <div class="sr-slot-tools"><button class="btn rf-btn secondary small" type="button" data-slot-add>+ เพิ่มช่อง</button><span class="small" data-slot-hint role="status" aria-live="polite"></span></div>`;
+  }
+  // ผูกแถวช่อง: total() = จำนวนที่รับตอนนี้ (null = ยังไม่รู้) · onChange(rowCount) ให้ผู้เรียกวางข้อความเตือนเพิ่ม
+  // แถวเดียว = ตามจำนวนที่รับเสมอ (แก้จำนวนรับแล้วจำนวนในช่องตาม) · หลายแถว = ผู้ใช้แบ่งเอง ข้อความบอกว่าเกินหรือขาด
+  function bindSlotRows(ctx, dialog, { total, unit = "เส้น", extraWarn = () => "" }) {
+    const { rules } = ctx;
+    const box = dialog.querySelector("[data-slot-rows]");
+    const hint = dialog.querySelector("[data-slot-hint]");
+    const add = dialog.querySelector("[data-slot-add]");
+    if (!box) return () => {};
+    let seq = 1;
+    const rows = () => [...box.querySelectorAll("[data-slot-row]")];
+    const paint = () => {
+      const list = rows();
+      list.forEach((row) => { const remove = row.querySelector("[data-slot-remove]"); if (remove) remove.hidden = list.length < 2; });
+      if (add) add.disabled = list.length >= SLOT_ROWS_MAX;
+      const want = Number(total());
+      if (list.length === 1) {
+        const only = list[0].querySelector("[data-slot-qty]");
+        if (only && Number.isFinite(want) && want > 0) only.value = String(want);
+      }
+      const sum = Math.round(list.reduce((acc, row) => acc + (Number(row.querySelector("[data-slot-qty]")?.value) || 0), 0) * 1e4) / 1e4;
+      const names = list.map((row) => rules.slotNorm(row.querySelector("[data-slot-name]")?.value)).filter(Boolean);
+      const dup = names.find((name, index) => names.indexOf(name) !== index);
+      let text = "";
+      if (list.length > 1 && Number.isFinite(want) && want > 0) text = Math.abs(sum - want) <= 1e-9 ? `รวม ${rules.fmtQty(sum)} ${unit} ครบตามที่รับ` : sum < want ? `รวม ${rules.fmtQty(sum)} จาก ${rules.fmtQty(want)} ${unit} · ยังขาด ${rules.fmtQty(Math.round((want - sum) * 1e4) / 1e4)}` : `รวม ${rules.fmtQty(sum)} จาก ${rules.fmtQty(want)} ${unit} · เกิน ${rules.fmtQty(Math.round((sum - want) * 1e4) / 1e4)}`;
+      if (dup) text = `ช่อง ${dup} ซ้ำกัน รวมเป็นแถวเดียว`;
+      const warn = extraWarn(list.length);
+      if (hint) { hint.textContent = warn || text; hint.classList.toggle("is-bad", Boolean(warn || dup || (text && Math.abs(sum - want) > 1e-9))); }
+    };
+    box.addEventListener("input", paint);
+    box.addEventListener("click", (event) => {
+      const remove = event.target.closest?.("[data-slot-remove]");
+      if (!remove) return;
+      remove.closest("[data-slot-row]")?.remove();
+      paint();
+    });
+    add?.addEventListener("click", () => {
+      if (rows().length >= SLOT_ROWS_MAX) return;
+      seq += 1;
+      box.insertAdjacentHTML("beforeend", slotRowHtml(ctx, seq, { unit }));
+      paint();
+      box.querySelector("[data-slot-row]:last-child [data-slot-name]")?.focus?.();
+    });
+    paint();
+    return paint;
+  }
 
   // SR รับแท่งเข้าคลัง: จำนวนที่รับ (ไม่เกินที่ส่งมา) + ตำแหน่งจัดเก็บ (จำเป็น 1-40 ตัวอักษร · 20261204010000) + ค่าที่วัด · มีสเปก = ผลคำนวณสด (ผ่าน = เข้าคลังและนับเข้างาน RB · ไม่ผ่าน = กักรอ QA) · ไม่มีสเปก = SR เลือกผ่าน / ไม่ผ่านเอง
   // หมายเหตุจำเป็นเมื่อไม่ผ่าน (3-300) · ส่งทันทีเมื่อกดบันทึก
@@ -1242,7 +1304,8 @@
     };
     const body = `<form novalidate id="bom-rod-receive-form" data-rf-form="receiveRods" data-rf-args="${attr(JSON.stringify({ lotId: lot.id }))}" data-rf-success="บันทึกรับ {result} แล้ว">
       ${lotFacts(ctx, lot, [["ส่งมา", esc(`${rules.fmtQty(lot.qtySent)} ${unit}`)]])}
-      <div class="rf-grid rf-g2">${ui.field(`จำนวนที่รับ (${unit})`, ui.input("qtyReceived", { type: "number", step: "any", min: 0, max: lot.qtySent, value: lot.qtySent, required: true, id: "rod-qty", extra: "data-rod-qty" }), { id: "rod-qty", required: true })}${ui.field("ตำแหน่งจัดเก็บ", ui.input("location", { id: "rod-location", placeholder: "เช่น A-01", required: true, extra: `maxlength="${rules.ROD_LOCATION_MAX}" title="ชั้นหรือโซนที่วางล็อตนี้ ค้นหาและย้ายภายหลังได้"` }), { id: "rod-location", required: true })}${values}${pick}</div>
+      <div class="rf-grid rf-g2">${ui.field(`จำนวนที่รับ (${unit})`, ui.input("qtyReceived", { type: "number", step: "any", min: 0, max: lot.qtySent, value: lot.qtySent, required: true, id: "rod-qty", extra: "data-rod-qty" }), { id: "rod-qty", required: true })}${values}${pick}</div>
+      <fieldset class="bom-fieldset sr-slot-set"><legend>เก็บไว้ที่ช่อง</legend>${slotRowsHtml(ctx, { qty: lot.qtySent, unit })}</fieldset>
       <div data-rod-verdict role="status" aria-live="polite"></div>
       <div class="field rf-field"><label for="rod-note">หมายเหตุ <span class="field-required" data-rod-note-req hidden>(จำเป็น)</span></label>${ui.input("note", { id: "rod-note", placeholder: "เช่น ผิวเป็นคลื่น ความหนาเกิน", extra: 'maxlength="300" data-rod-note' })}</div>
     </form>`;
@@ -1253,6 +1316,8 @@
       const note = dialog.querySelector("[data-rod-note]");
       const mark = dialog.querySelector("[data-rod-note-req]");
       const qtyInput = dialog.querySelector("[data-rod-qty]");
+      let outcomeNow = null;
+      const paintSlots = bindSlotRows(ctx, dialog, { total: () => (Number(qtyInput?.value) > 0 ? Number(qtyInput.value) : Number(lot.qtySent)), unit, extraWarn: (count) => (outcomeNow === "fail" && count > 1 ? "ล็อตที่ไม่ผ่านตรวจเก็บได้ช่องเดียว (กักรอ QA) เอาช่องที่เกินออก" : "") });
       const paint = () => {
         const verdict = rules.qcVerdict(lot.spec, Object.fromEntries(inputs.map((input) => [input.dataset.rodValue, input.value])));
         const outcome = specRows.length ? verdict.result : result?.value || null;
@@ -1263,6 +1328,8 @@
           : outcome === "fail" ? ui.callout("warn", esc(`${out.length ? `ไม่ผ่าน: ${out.join(", ")} · ` : "ไม่ผ่าน · "}ล็อตจะถูกกักรอตรวจคุณภาพ (QA) ตัดสิน ไม่นับเข้างาน RB`)) : "";
         if (note) note.required = outcome === "fail";
         if (mark) mark.hidden = outcome !== "fail";
+        outcomeNow = outcome;
+        paintSlots();
       };
       inputs.forEach((input) => input.addEventListener("input", paint));
       qtyInput?.addEventListener("input", paint);
@@ -1281,20 +1348,46 @@
       ${options.length ? "" : ui.callout("warn", esc("ยังไม่มีรหัสเส้นยาง (RB) ในทะเบียนชิ้นงาน"))}
       ${ui.field("รหัสเส้นยาง", ui.select("itemCode", options, { placeholder: "เลือกรหัสเส้นยาง…", id: "rod-open-code", extra: "required" }), { id: "rod-open-code", required: true })}
       <div class="rf-grid rf-g2">${ui.field("เลขล็อต", ui.input("lotNo", { id: "rod-open-lot", required: true, placeholder: "เช่น OP-2611-01", extra: `maxlength="${rules.ROD_LOT_NO_MAX}" autocapitalize="characters" spellcheck="false" title="ไม่ซ้ำกับล็อตอื่น และห้ามขึ้นต้นด้วย ${rules.ROD_RESERVED_LOT_PREFIX}"` }), { id: "rod-open-lot", required: true })}${ui.field("จำนวน (เส้น)", ui.input("qty", { type: "number", step: "any", min: 0, required: true, id: "rod-open-qty" }), { id: "rod-open-qty", required: true })}</div>
-      ${ui.field("ตำแหน่งจัดเก็บ", ui.input("location", { id: "rod-open-location", required: true, placeholder: "เช่น A-01", extra: `maxlength="${rules.ROD_LOCATION_MAX}"` }), { id: "rod-open-location", required: true })}
+      <fieldset class="bom-fieldset sr-slot-set"><legend>เก็บไว้ที่ช่อง</legend>${slotRowsHtml(ctx, { qty: "" })}</fieldset>
       ${ui.field("ที่มา หรือเหตุผลที่รับเข้า", ui.input("note", { id: "rod-open-note", required: true, placeholder: "เช่น ยกยอดมาจากการนับสต็อก รับคืนจากไลน์", extra: 'minlength="3" maxlength="300"' }), { id: "rod-open-note", required: true })}
     </form>`;
-    return { html: ui.dialog("rodOpening", "รับยางเส้นยาวนอกใบสั่ง", body, { footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="bom-rod-opening-form">บันทึกรับเข้า</button>` }) };
+    const bind = (dialog) => { const qtyInput = dialog.querySelector("#rod-open-qty"); bindSlotRows(ctx, dialog, { total: () => (qtyInput?.value === "" ? NaN : Number(qtyInput?.value)) }); };
+    return { html: ui.dialog("rodOpening", "รับยางเส้นยาวนอกใบสั่ง", body, { wide: true, footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="bom-rod-opening-form">บันทึกรับเข้า</button>` }), bind };
   };
-  // ย้ายตำแหน่งจัดเก็บของล็อตที่อยู่ในคลัง (หรือกักรอ QA): แก้เฉพาะตำแหน่ง ไม่มีแถวประวัติสต็อก
+  // ย้ายช่องของล็อตที่อยู่ในคลัง: จากช่อง (ที่ล็อตมียาง) → ไปช่อง (พิมพ์ช่องใหม่หรือเลือกช่องที่มี) + จำนวน (ค่าเริ่ม = ทั้งหมดในช่องนั้น) · ล็อตที่กักรอ QA ยังมีช่องเดียว (ตำแหน่งของล็อต) พิมพ์ช่องใหม่ได้
   dialogs.rodLocation = (ctx, { lotId }) => {
     const { ui, rules, data } = ctx;
     const lot = (data.rodLots ?? []).find((entry) => entry.id === lotId);
     if (!lot || !["held", "stored"].includes(lot.status) || !ctx.helpers.canStoreRods?.(ctx.user)) return null;
-    const body = `<form novalidate id="bom-rod-location-form" data-rf-form="setRodLocation" data-rf-args="${attr(JSON.stringify({ lotId: lot.id }))}" data-rf-success="ย้ายตำแหน่ง {result} แล้ว">
-      ${ui.field("ตำแหน่งจัดเก็บใหม่", ui.input("location", { id: "rod-loc-new", value: lot.location ?? "", required: true, placeholder: "เช่น A-01", extra: `maxlength="${rules.ROD_LOCATION_MAX}"` }), { id: "rod-loc-new", required: true, hint: esc(lot.location ? `ตอนนี้ ${lot.location}` : "ล็อตนี้ยังไม่มีตำแหน่งที่บันทึกไว้") })}
+    const unit = uomText(ctx, lot.uom);
+    const known = [...new Set(rules.rodBuckets(data).map((bucket) => bucket.slot).filter(Boolean))].sort(rules.slotCompare);
+    const list = `<datalist id="rod-loc-list">${known.map((slot) => `<option value="${attr(slot)}"></option>`).join("")}</datalist>`;
+    if (lot.status === "held") {
+      const body = `<form novalidate id="bom-rod-location-form" data-rf-form="setRodLocation" data-rf-args="${attr(JSON.stringify({ lotId: lot.id }))}" data-rf-success="ย้ายตำแหน่ง {result} แล้ว">
+      ${ui.field("ตำแหน่งจัดเก็บใหม่", ui.input("location", { id: "rod-loc-new", value: lot.location ?? "", required: true, placeholder: "เช่น A-01", list: "rod-loc-list", extra: `maxlength="${rules.ROD_LOCATION_MAX}" autocapitalize="characters" autocomplete="off"` }), { id: "rod-loc-new", required: true, hint: esc(lot.location ? `ตอนนี้ ${lot.location}` : "ล็อตนี้ยังไม่มีตำแหน่งที่บันทึกไว้") })}${list}
     </form>`;
-    return { html: ui.dialog("rodLocation", `ย้ายตำแหน่ง · ล็อต ${lot.lotNo}`, body, { footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="bom-rod-location-form">บันทึกตำแหน่ง</button>` }) };
+      return { html: ui.dialog("rodLocation", `ย้ายตำแหน่ง · ล็อต ${lot.lotNo}`, body, { footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="bom-rod-location-form">บันทึกตำแหน่ง</button>` }) };
+    }
+    const places = rules.rodLotSlots(data, lot.id);
+    if (!places.length) return null;
+    const fromOptions = places.map((place) => ({ value: place.slot, label: `${place.slot} · ${rules.fmtQty(place.qty)} ${unit}` }));
+    const body = `<form novalidate id="bom-rod-location-form" data-rf-form="setRodLocation" data-rf-args="${attr(JSON.stringify({ lotId: lot.id }))}" data-rf-success="ย้ายช่อง {result} แล้ว">
+      <div class="rf-grid rf-g2">${ui.field("จากช่อง", ui.select("from", fromOptions, { value: places[0].slot, id: "rod-loc-from", extra: "required data-loc-from" }), { id: "rod-loc-from", required: true })}
+      ${ui.field("ไปช่อง", ui.input("to", { id: "rod-loc-to", required: true, placeholder: "เช่น A-02", list: "rod-loc-list", extra: `maxlength="${rules.ROD_LOCATION_MAX}" autocapitalize="characters" autocomplete="off" spellcheck="false"` }), { id: "rod-loc-to", required: true })}
+      ${ui.field(`จำนวนที่ย้าย (${unit})`, ui.input("qty", { type: "number", step: "any", min: 0, max: places[0].qty, value: places[0].qty, required: true, id: "rod-loc-qty", extra: "data-loc-qty" }), { id: "rod-loc-qty", required: true })}
+      ${ui.field("หมายเหตุ", ui.input("note", { id: "rod-loc-note", placeholder: "ไม่บังคับ", extra: 'maxlength="300"' }), { id: "rod-loc-note" })}</div>${list}
+    </form>`;
+    const bind = (dialog) => {
+      const from = dialog.querySelector("[data-loc-from]");
+      const qty = dialog.querySelector("[data-loc-qty]");
+      from?.addEventListener("change", () => {
+        const place = places.find((entry) => entry.slot === from.value);
+        if (!place || !qty) return;
+        qty.max = String(place.qty);
+        qty.value = String(place.qty);
+      });
+    };
+    return { html: ui.dialog("rodLocation", `ย้ายช่อง · ล็อต ${lot.lotNo}`, body, { footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="bom-rod-location-form">ย้ายช่อง</button>` }), bind };
   };
   // QA ตัดสินล็อตที่กัก: ใช้ได้ตามสภาพ (เข้าคลังและนับเข้างาน RB ด้วยยอดที่ SR รับ) · คืน RB แก้ไข · ทิ้ง · เหตุผลจำเป็น 3-300
   dialogs.rodDecide = (ctx, { lotId }) => {
@@ -1355,7 +1448,7 @@
     return { html: ui.dialog("rodIssue", `จ่ายยางเส้นยาวให้ GR · ${order.id}`, body, { wide: true, footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="bom-rod-issue-form">จ่ายให้ GR</button>` }), bind };
   };
   // ป้ายชนิดแถวประวัติของยางเส้นยาว (หน้าล็อตและหน้าประวัติเข้าออกของโมดูล SR ใช้)
-  const ROD_KIND_LABEL = Object.freeze({ receive: "รับเข้าคลัง", transfer: "ย้ายถัง (ปล่อยผลิต / เปิดใบกลับ)", issue: "จ่ายให้ GR", unissue: "ย้อนการจ่าย", adjust: "ปรับยอด" });
+  const ROD_KIND_LABEL = Object.freeze({ receive: "รับเข้าคลัง", transfer: "ย้ายถัง (ปล่อยผลิต / เปิดใบกลับ)", issue: "จ่ายให้ GR", unissue: "ย้อนการจ่าย", adjust: "ปรับยอด", relocate: "ย้ายช่อง" });
   dialogs.rodReverse = (ctx, { moveId }) => {
     const { ui, rules, data } = ctx;
     const move = (data.rodMoves ?? []).find((entry) => entry.id === moveId && entry.kind === "issue");
@@ -1367,17 +1460,31 @@
     </form>`;
     return { html: ui.dialog("rodReverse", `ย้อนการจ่ายยางเส้นยาว · ${move.forOrderId}`, body, { footer: `${ui.closeButton("ไม่ย้อน")}<button class="btn rf-btn" type="submit" form="bom-rod-reverse-form">ย้อนการจ่าย</button>` }) };
   };
+  // ปรับยอดสต็อกกลางของล็อตในช่องหนึ่ง: ช่อง (เลือกช่องที่มีสต็อกกลาง หรือพิมพ์ช่องใหม่เมื่อเพิ่มยอด) + จำนวน (+/−) + เหตุผล · ลดได้ไม่เกินสต็อกกลางของช่องนั้น
   dialogs.rodAdjust = (ctx, { lotId }) => {
     const { ui, rules, data } = ctx;
     const lot = (data.rodLots ?? []).find((entry) => entry.id === lotId);
     if (!lot || lot.status !== "stored" || !ctx.helpers.canAdjustRods?.(ctx.user)) return null;
-    const free = rules.rodBalance(data.rodMoves, lot.id, null);
     const unit = uomText(ctx, lot.uom);
+    const central = new Map(rules.rodBuckets(data).filter((bucket) => bucket.lotId === lot.id && bucket.owner === null).map((bucket) => [bucket.slot, bucket.qty]));
+    const places = [...central].map(([slot, qty]) => ({ slot, qty })).sort((a, b) => rules.slotCompare(a.slot, b.slot));
+    const known = [...new Set([...places.map((place) => place.slot), ...rules.rodLotSlots(data, lot.id).map((place) => place.slot)])].sort(rules.slotCompare);
+    const first = places[0]?.slot ?? lot.location ?? "";
+    const hint = places.length ? `สต็อกกลางของล็อตนี้: ${places.map((place) => `${place.slot} ${rules.fmtQty(place.qty)}`).join(" · ")} ${unit}` : "ล็อตนี้ไม่มีสต็อกกลาง (ลดยอดไม่ได้ เพิ่มยอดได้)";
     const body = `<form novalidate id="bom-rod-adjust-form" data-rf-form="adjustRods" data-rf-args="${attr(JSON.stringify({ lotId: lot.id }))}" data-rf-success="ปรับยอด {result} แล้ว">
-      <div class="rf-grid rf-g2">${ui.field(`จำนวนที่ปรับ (${unit})`, ui.input("qty", { type: "number", step: "any", min: -free, required: true, id: "rod-adjust-qty", placeholder: "+2 หรือ -1", extra: `title="${attr(`บวก = เพิ่ม ลบ = ลด สต็อกกลางของล็อตนี้มี ${rules.fmtQty(free)} ${unit}`)}"` }), { id: "rod-adjust-qty", required: true })}
+      <div class="rf-grid rf-g2">${ui.field("ช่อง", ui.input("slot", { id: "rod-adjust-slot", value: places.length > 1 ? "" : first, required: true, placeholder: "เช่น A-01", list: "rod-adjust-list", extra: `maxlength="${rules.ROD_LOCATION_MAX}" autocapitalize="characters" autocomplete="off" spellcheck="false" data-adjust-slot` }), { id: "rod-adjust-slot", required: true, hint: esc(hint) })}
+      <datalist id="rod-adjust-list">${known.map((slot) => `<option value="${attr(slot)}"></option>`).join("")}</datalist>
+      ${ui.field(`จำนวนที่ปรับ (${unit})`, ui.input("qty", { type: "number", step: "any", required: true, id: "rod-adjust-qty", placeholder: "+2 หรือ -1", extra: `data-adjust-qty title="บวก = เพิ่ม ลบ = ลด ลดได้ไม่เกินสต็อกกลางของช่องที่เลือก"` }), { id: "rod-adjust-qty", required: true })}
       ${ui.field("เหตุผล", ui.input("note", { id: "rod-adjust-note", required: true, placeholder: "เช่น นับจริงได้น้อยกว่า ยางเส้นยาวชำรุด", extra: 'minlength="3" maxlength="300"' }), { id: "rod-adjust-note", required: true })}</div>
     </form>`;
-    return { html: ui.dialog("rodAdjust", `ปรับยอดสต็อกกลาง · ล็อต ${lot.lotNo}`, body, { footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="bom-rod-adjust-form">บันทึก</button>` }) };
+    const bind = (dialog) => {
+      const slot = dialog.querySelector("[data-adjust-slot]");
+      const qty = dialog.querySelector("[data-adjust-qty]");
+      const paint = () => { if (qty) qty.min = String(-(central.get(rules.slotNorm(slot?.value)) ?? 0)); };
+      slot?.addEventListener("input", paint);
+      paint();
+    };
+    return { html: ui.dialog("rodAdjust", `ปรับยอดสต็อกกลาง · ล็อต ${lot.lotNo}`, body, { wide: true, footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="bom-rod-adjust-form">บันทึก</button>` }), bind };
   };
   // ใช้จากคลังแท่งยาว (ขั้น 2 ของใบร่าง): เส้นยางของใบที่สต็อกกลางมีให้ใช้ · ช่อง "ใช้จากคลัง SR (เส้น)" ไม่เกินที่ใช้ได้ (บอกใน title ของช่อง) · ฝ่ายวางแผนตั้ง บันทึกเมื่อกดบันทึก
   // ยอดนี้ลดงาน RB (rules.netRequirements) และหักจริงตอนปล่อยผลิต ล็อตเก่าก่อน ใบที่ปล่อยก่อนได้ก่อน (rules.rodStockForDraft: available = สต็อกกลาง − ที่ใบร่างที่คำนวณก่อนตั้งใช้ไว้)
