@@ -129,7 +129,7 @@
       ${ccDepartmentGridHtml(ccDepartments, escapeHtml, { checkedIds: new Set(currentIds), note: currentNote })}
       <p class="cc-edit-hint">${escapeHtml(edit.ccHint(request))}</p>
       <p class="field-error" role="alert" hidden></p>
-      <div class="confirm-dialog-actions"><button class="btn secondary" value="cancel">ยกเลิก</button><button class="btn" value="confirm">บันทึก</button></div>
+      <div class="confirm-dialog-actions"><button class="btn secondary" type="button" data-cc-cancel>ยกเลิก</button><button class="btn" type="submit" value="confirm">บันทึก</button></div>
     </form>`;
     if (typeof dialog.showModal !== "function") return helpers.showToast("เบราว์เซอร์นี้ไม่รองรับหน้าต่างแก้ไข กรุณาอัปเดตเบราว์เซอร์", "error");
     document.body.append(dialog);
@@ -145,10 +145,11 @@
     };
     window.addEventListener("hashchange", close);
     dialog.addEventListener("cancel", (event) => { event.preventDefault(); close(); });
+    // ปุ่มยกเลิกเป็น type="button" เพื่อไม่ให้ Enter ในช่องข้อความไปกดยกเลิกแทนบันทึก
+    dialog.querySelector("[data-cc-cancel]").addEventListener("click", close);
 
     form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      if (event.submitter?.value !== "confirm") return close();
+      event.preventDefault(); // submit ทุกทางรวม Enter = บันทึก
       // อ่านค่าก่อน setFormBusy เสมอ — ช่องที่ถูก disable จะไม่ถูกอ่านเป็นค่าที่ผู้ใช้เห็น
       const checkedIds = [...form.querySelectorAll(".cc-department-checkbox:checked")].map((input) => input.value);
       const nextNote = form.elements.cc_other_note?.value ?? "";
