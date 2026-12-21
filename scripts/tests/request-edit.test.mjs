@@ -167,3 +167,99 @@ test("the page loads the module before app.js and wires the database error codes
     assert.ok(app.includes(`${code}:`), `friendlyError maps ${code}`);
   }
 });
+
+// ---- สำเนาถึงแผนก (ตรงกับ public.app_edit_request_cc) ----
+const mgType = { code: "MANAGEMENT" };
+const ccRequest = (status, extra = {}) => ({ requester_id: "e-me", status, cc_department_ids: ["d-qa"], details: { cc_other_note: "บัญชี" }, ...extra });
+const canCc = (overrides = {}) => rules.canEditCc({ request: ccRequest("pending_approval"), type: mgType, employee: me, ...overrides });
+
+test("cc: only the requester of a MANAGEMENT request can edit the copy list", () => {
+  assert.equal(canCc(), true);
+  assert.equal(canCc({ employee: { id: "e-other" } }), false);
+  assert.equal(canCc({ employee: null }), false);
+  assert.equal(canCc({ request: null }), false);
+  assert.equal(canCc({ type: { code: "MT_REPAIR" } }), false);
+  assert.equal(canCc({ type: undefined }), false);
+});
+
+test("cc: editable until the request is closed, including after approval", () => {
+  for (const status of ["pending_approval", "more_info", "approved", "in_progress"]) {
+    assert.equal(canCc({ request: ccRequest(status) }), true, status);
+  }
+  for (const status of ["rejected", "cancelled", "completed", "acknowledged", "draft"]) {
+    assert.equal(canCc({ request: ccRequest(status) }), false, status);
+  }
+  // ต่างจากการแก้รายละเอียด: ขั้นที่อนุมัติแล้วไม่ทำให้แก้สำเนาไม่ได้
+  assert.equal(rules.ccIsFinal(ccRequest("approved")), true);
+  assert.equal(rules.ccIsFinal(ccRequest("more_info")), false);
+});
+
+test("cc: departments missing from the grid are kept when saving", () => {
+  assert.deepEqual(rules.ccSelection({ currentIds: ["d-qa", "d-old"], shownIds: ["d-qa", "d-pp"], checkedIds: ["d-pp"] }), ["d-old", "d-pp"]);
+  assert.deepEqual(rules.ccSelection({ currentIds: ["d-qa"], shownIds: ["d-qa"], checkedIds: [] }), []);
+  assert.deepEqual(rules.ccSelection({ currentIds: [], shownIds: ["d-qa"], checkedIds: ["d-qa", "d-qa"] }), ["d-qa"]);
+});
+
+test("cc: the diff lists added and removed departments and detects no change", () => {
+  assert.deepEqual(rules.ccDiff({ before: ["a", "b"], after: ["b", "c"] }), { added: ["c"], removed: ["a"] });
+  assert.equal(rules.ccUnchanged({ currentIds: ["a", "b"], nextIds: ["b", "a"], currentNote: " x ", nextNote: "x" }), true);
+  assert.equal(rules.ccUnchanged({ currentIds: ["a"], nextIds: ["a", "b"], currentNote: "", nextNote: "" }), false);
+  assert.equal(rules.ccUnchanged({ currentIds: ["a"], nextIds: ["a"], currentNote: "x", nextNote: "" }), false);
+});
+
+test("cc: the other-note is limited to 200 characters", () => {
+  assert.equal(rules.ccNoteError("ก".repeat(200)), "");
+  assert.notEqual(rules.ccNoteError("ก".repeat(201)), "");
+});
+
+test("cc: removing a department after approval asks for confirmation, adding does not", () => {
+  const approved = ccRequest("approved");
+  const confirmation = rules.ccConfirm({ request: approved, removedCodes: ["QA", "PP"] });
+  assert.match(confirmation.title, /QA, PP/);
+  assert.match(confirmation.message, /เปิดอ่านใบนี้ไม่ได้อีก/);
+  assert.equal(rules.ccConfirm({ request: approved, removedCodes: [] }), null);
+  assert.equal(rules.ccConfirm({ request: ccRequest("pending_approval"), removedCodes: ["QA"] }), null);
+});
+
+test("cc: the saved message mentions notifications only for an approved request with new departments", () => {
+  assert.equal(rules.ccSavedMessage({ request: ccRequest("approved"), addedCodes: ["PP"] }), "บันทึกสำเนาถึงแผนกแล้ว · แจ้งเตือนแผนก PP แล้ว");
+  assert.equal(rules.ccSavedMessage({ request: ccRequest("approved"), addedCodes: [] }), "บันทึกสำเนาถึงแผนกแล้ว");
+  assert.equal(rules.ccSavedMessage({ request: ccRequest("pending_approval"), addedCodes: ["PP"] }), "บันทึกสำเนาถึงแผนกแล้ว");
+  assert.match(rules.ccHint(ccRequest("approved")), /แจ้งเตือน/);
+  assert.match(rules.ccHint(ccRequest("pending_approval")), /อนุมัติครบ/);
+});
+
+test("cc: a missing database function is reported politely and other errors fall back", () => {
+  const missing = { code: "PGRST202", message: "Could not find the function public.app_edit_request_cc(...) in the schema cache" };
+  assert.equal(rules.isMissingFunctionError(missing), true);
+  assert.equal(rules.ccErrorMessage(missing, () => "x"), rules.MISSING_FUNCTION_TEXT);
+  assert.equal(rules.ccErrorMessage({ message: "REQUEST_NOT_EDITABLE" }, () => "x").includes("ปิดแล้ว"), true);
+  assert.equal(rules.ccErrorMessage({ message: "INVALID_CC_OTHER_NOTE" }, () => "x").includes("200"), true);
+  assert.equal(rules.ccErrorMessage({ message: "INVALID_CC_DEPARTMENTS" }, (error) => `fallback:${error.message}`), "fallback:INVALID_CC_DEPARTMENTS");
+  assert.equal(rules.isMissingFunctionError({ message: "NOT_AUTHORIZED" }), false);
+});
+
+test("cc: the timeline shows department codes, added and removed, under its own title", () => {
+  const edit = {
+    id: "c1", created_at: "2026-12-21T03:00:00Z", edited_by: "e-me", after_step_name: "ผู้จัดการทั่วไป",
+    old_values: { cc_departments: ["QA"], cc_other_note: "บัญชี" },
+    new_values: { cc_departments: ["PP", "QA"], cc_other_note: null },
+  };
+  const item = rules.timelineItem({ edit, actorName: "สายฝน" });
+  assert.equal(item.title, "แก้ไขสำเนาถึงแผนก · แก้ไขหลังผู้จัดการทั่วไปอนุมัติ");
+  assert.equal(item.detail, "สายฝน");
+  assert.equal(item.message, "สำเนาถึงแผนก: เพิ่ม PP\nสำเนาถึงแผนก (อื่นๆ): บัญชี → (ว่าง)");
+  const onlyRemoved = rules.entriesOf({ old_values: { cc_departments: ["PP", "QA"] }, new_values: { cc_departments: [] } });
+  assert.equal(rules.formatEntry(onlyRemoved[0]), "สำเนาถึงแผนก: เอาออก PP, QA");
+  assert.equal(onlyRemoved[0].newText, "(ไม่มี)");
+  // แถวที่แก้รายละเอียดทั่วไปยังใช้หัวเดิม
+  assert.equal(rules.timelineItem({ edit: { id: "g1", created_at: "2026-12-21T03:00:00Z", old_values: { title: "ก" }, new_values: { title: "ข" } } }).title, "แก้ไขรายละเอียด");
+});
+
+test("cc: the page wires module-mg to the new function and passes the employee and type to loadDetail", () => {
+  const mg = readFileSync(new URL("../../modules/module-mg.js", import.meta.url), "utf8");
+  assert.ok(mg.includes('sb.rpc("app_edit_request_cc"'), "calls the RPC");
+  assert.ok(mg.includes('action: "edit-cc"'), "the copy card is a button for the requester");
+  const app = readFileSync(new URL("../../app.js", import.meta.url), "utf8");
+  assert.ok(app.includes("separateModule.loadDetail({ sb, request, steps, directory, employee, type,"), "app.js passes employee and type");
+});

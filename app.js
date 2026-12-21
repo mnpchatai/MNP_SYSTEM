@@ -4421,7 +4421,7 @@ async function renderRequestDetail(params) {
     ? separateModule.detailView({ request, type, steps, verifications, history, directory, progressSteps, assignedTechIds, employee })
     : null;
   const moduleDetail = separateModule?.loadDetail
-    ? await separateModule.loadDetail({ sb, request, steps, directory, helpers: { relation, personName, appsScriptApprovalStage } })
+    ? await separateModule.loadDetail({ sb, request, steps, directory, employee, type, helpers: { relation, personName, appsScriptApprovalStage } })
     : null;
   const currentStep = steps.find((step) => step.status === "pending" && step.step_order === request.current_step);
   const isAdmin = employee.role?.code === "admin" || VIEW_ALL_ROLE_CODES.includes(employee.role?.code);

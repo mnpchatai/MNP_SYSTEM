@@ -3,11 +3,14 @@
 //   - แก้ได้เฉพาะผู้แจ้ง ตอน pending_approval ที่ยังไม่มีขั้นไหนมีมติ หรือตอน more_info · ใบแจ้งซ่อมแก้ไม่ได้อีกเมื่อมีช่างแล้ว · IT_REPAIR ไม่รองรับ
 //   - ใบทั่วไปแก้ได้ หัวข้อ รายละเอียด และช่อง details ของฟอร์ม · ใบแจ้งซ่อม MT แก้ได้ อาการ/รายละเอียด วันที่ต้องการใช้งาน แจ้งด่วน (หัวข้อฐานข้อมูลคำนวณใหม่เอง)
 //   - ส่งไปเป็นแพตช์ มีเฉพาะช่องที่เปลี่ยน: { title, description, details: { <key>: text }, needed_date: "YYYY-MM-DD" | null, is_urgent }
+// "สำเนาถึงแผนก" ของใบคำร้องถึงฝ่ายบริหาร (MANAGEMENT) แก้ผ่าน public.app_edit_request_cc (supabase/migrations/20270227010000_mg_edit_cc.sql)
+//   - ผู้ยื่นเท่านั้น แก้ได้ทุกสถานะที่ยังไม่ปิด (รออนุมัติ ขอข้อมูลเพิ่ม อนุมัติแล้ว) เพิ่ม/เอาแผนกออกและแก้ช่อง "อื่นๆ" ได้
+//   - ส่วนที่เกี่ยวกับสำเนา (canEditCc, ccSelection, ccDiff, ccConfirm, ccSavedMessage) แยกจากการแก้รายละเอียดข้างบน และประวัติใช้ตาราง request_edits เดียวกัน
 (function (root) {
   "use strict";
 
   const EXCLUDED_TYPE_CODES = Object.freeze(["IT_REPAIR"]);
-  // ส่วนของ "สำเนาถึงแผนก" แก้ไม่ได้ (ฐานข้อมูลกันซ้ำ)
+  // ส่วนของ "สำเนาถึงแผนก" ไม่แก้ผ่าน app_edit_request (ฐานข้อมูลกันซ้ำ) ใช้ app_edit_request_cc แทน
   const RESERVED_DETAIL_KEYS = Object.freeze(["cc_other_note"]);
   const TITLE_RANGE = Object.freeze({ min: 3, max: 200 });
   const DESCRIPTION_RANGE = Object.freeze({ min: 3, max: 5000 });
@@ -22,8 +25,11 @@
     repairDescription: "อาการ / รายละเอียด",
     needed_date: "วันที่ต้องการใช้งาน",
     is_urgent: "แจ้งด่วน",
+    cc_departments: "สำเนาถึงแผนก",
+    cc_other_note: "สำเนาถึงแผนก (อื่นๆ)",
   });
   const EMPTY_TEXT = "(ว่าง)";
+  const CC_EMPTY_TEXT = "(ไม่มี)";
 
   const text = (value) => String(value ?? "").trim();
   const isRepair = (type) => Boolean(type?.uses_repair_workflow);
@@ -120,6 +126,97 @@
     return changes;
   }
 
+  // ---- สำเนาถึงแผนก (ใบคำร้องถึงฝ่ายบริหาร) ----
+  const CC_TYPE_CODES = Object.freeze(["MANAGEMENT"]);
+  // สถานะที่ยังแก้สำเนาได้ ตรงกับ app_edit_request_cc (in_progress คือใบเก่าที่เคยถูกกดรับงาน)
+  const CC_EDITABLE_STATUSES = Object.freeze(["pending_approval", "more_info", "approved", "in_progress"]);
+  // อนุมัติครบแล้ว: แผนกที่ถูกสำเนาอ่านใบได้ และแผนกที่เพิ่มใหม่จะได้รับแจ้งเตือน
+  const CC_FINAL_STATUSES = Object.freeze(["approved", "in_progress"]);
+  const CC_NOTE_MAX = 200;
+  const CC_ERROR_MESSAGES = Object.freeze({
+    REQUEST_NOT_EDITABLE: "ใบนี้ปิดแล้ว (ไม่อนุมัติ ยกเลิก รับทราบข้อมูล หรือเสร็จสิ้น) แก้ไขสำเนาถึงแผนกไม่ได้",
+    REQUEST_TYPE_NOT_EDITABLE: "ใบประเภทนี้แก้ไขสำเนาถึงแผนกไม่ได้",
+    INVALID_CC_OTHER_NOTE: `ช่อง "อื่นๆ" ต้องไม่เกิน ${CC_NOTE_MAX} ตัวอักษร`,
+    NO_CHANGES: "ยังไม่ได้แก้ไขข้อมูล",
+  });
+  const MISSING_FUNCTION_TEXT = "ฟีเจอร์แก้ไขสำเนาถึงแผนกยังไม่พร้อมใช้งาน กรุณาลองใหม่ภายหลัง";
+
+  // ผู้ยื่นเท่านั้น · เฉพาะใบ MANAGEMENT · สถานะที่ยังไม่ปิด (ฐานข้อมูลตรวจซ้ำทุกข้อ)
+  function canEditCc({ request, type, employee } = {}) {
+    if (!request || !employee?.id || request.requester_id !== employee.id) return false;
+    if (!CC_TYPE_CODES.includes(type?.code)) return false;
+    return CC_EDITABLE_STATUSES.includes(request.status);
+  }
+
+  const ccIsFinal = (request) => CC_FINAL_STATUSES.includes(request?.status);
+
+  // แผนกที่ส่งไปบันทึก = แผนกที่ติ๊กในกริด + แผนกเดิมที่ไม่มีในกริดเลย (เช่น แผนกที่ถูกปิดภายหลัง) เพื่อไม่ให้หลุดไปโดยผู้ใช้ไม่ได้ตั้งใจ
+  function ccSelection({ currentIds = [], shownIds = [], checkedIds = [] } = {}) {
+    const shown = new Set(shownIds);
+    const kept = (currentIds ?? []).filter((id) => !shown.has(id));
+    return [...new Set([...kept, ...checkedIds])];
+  }
+
+  // เทียบรายการแผนก (id) ก่อน/หลัง
+  function ccDiff({ before = [], after = [] } = {}) {
+    const beforeSet = new Set(before);
+    const afterSet = new Set(after);
+    return {
+      added: [...afterSet].filter((id) => !beforeSet.has(id)),
+      removed: [...beforeSet].filter((id) => !afterSet.has(id)),
+    };
+  }
+
+  const cleanNote = (value) => text(value);
+
+  // ไม่มีอะไรเปลี่ยน (ไม่ต้องเรียก RPC)
+  function ccUnchanged({ currentIds, nextIds, currentNote, nextNote }) {
+    const { added, removed } = ccDiff({ before: currentIds, after: nextIds });
+    return added.length === 0 && removed.length === 0 && cleanNote(currentNote) === cleanNote(nextNote);
+  }
+
+  function ccNoteError(value) {
+    return Array.from(cleanNote(value)).length > CC_NOTE_MAX ? CC_ERROR_MESSAGES.INVALID_CC_OTHER_NOTE : "";
+  }
+
+  // ต้องถามยืนยันก่อนบันทึกเมื่อ "เอาแผนกออกหลังอนุมัติ" เพราะแผนกนั้นจะเปิดอ่านใบไม่ได้อีก (คืน null = ไม่ต้องถาม)
+  function ccConfirm({ request, removedCodes = [] } = {}) {
+    if (!ccIsFinal(request) || removedCodes.length === 0) return null;
+    return {
+      title: `เอาแผนก ${removedCodes.join(", ")} ออกจากสำเนา?`,
+      message: "ใบนี้อนุมัติแล้ว แผนกที่เอาออกจะเปิดอ่านใบนี้ไม่ได้อีก",
+    };
+  }
+
+  // ข้อความแจ้งตอนบันทึกสำเร็จ
+  function ccSavedMessage({ request, addedCodes = [] } = {}) {
+    return ccIsFinal(request) && addedCodes.length
+      ? `บันทึกสำเนาถึงแผนกแล้ว · แจ้งเตือนแผนก ${addedCodes.join(", ")} แล้ว`
+      : "บันทึกสำเนาถึงแผนกแล้ว";
+  }
+
+  // คำอธิบายใต้กริดในกล่องแก้ไข
+  function ccHint(request) {
+    return ccIsFinal(request)
+      ? "ใบนี้อนุมัติแล้ว แผนกที่เพิ่มใหม่จะได้รับแจ้งเตือนและเปิดอ่านใบได้ · แผนกที่เอาออกจะเปิดอ่านใบนี้ไม่ได้อีก"
+      : "ระบบจะส่งสำเนาให้แผนกที่เลือกเมื่อใบอนุมัติครบทุกขั้น";
+  }
+
+  function isMissingFunctionError(error) {
+    const code = String(error?.code ?? "");
+    const message = String(error?.message ?? error ?? "");
+    return code === "PGRST202" || /could not find the function|schema cache/i.test(message);
+  }
+
+  // ข้อความผิดพลาดเป็นไทย: รหัสของฟังก์ชันนี้ก่อน ฟังก์ชันยังไม่มีบนฐานข้อมูล = แจ้งว่ายังไม่พร้อม ที่เหลือส่งให้ fallback (friendlyError ของ app.js)
+  function ccErrorMessage(error, fallback) {
+    if (isMissingFunctionError(error)) return MISSING_FUNCTION_TEXT;
+    const raw = String(error?.message ?? error ?? "");
+    const known = Object.keys(CC_ERROR_MESSAGES).find((code) => raw.includes(code));
+    if (known) return CC_ERROR_MESSAGES[known];
+    return typeof fallback === "function" ? fallback(error) : raw;
+  }
+
   // ---- ประวัติการแก้ไข (แถว request_edits) ----
   function clip(value) {
     const flat = String(value).replace(/\s+/g, " ").trim();
@@ -149,11 +246,25 @@
       const oldDetails = isPlainObject(before.details) ? before.details : {};
       for (const key of Object.keys(after.details)) push("detail", labels[key] ?? key, oldDetails[key], after.details[key]);
     }
+    // สำเนาถึงแผนก: ฐานข้อมูลเก็บเป็นรหัสแผนก (เช่น ["PP","QA"]) แสดงเป็น "เพิ่ม … · เอาออก …"
+    if (Array.isArray(after.cc_departments)) {
+      const oldCodes = Array.isArray(before.cc_departments) ? before.cc_departments : [];
+      const added = after.cc_departments.filter((code) => !oldCodes.includes(code));
+      const removed = oldCodes.filter((code) => !after.cc_departments.includes(code));
+      const parts = [added.length ? `เพิ่ม ${added.join(", ")}` : "", removed.length ? `เอาออก ${removed.join(", ")}` : ""].filter(Boolean);
+      entries.push({
+        kind: "cc_departments", label: LABELS.cc_departments,
+        oldText: oldCodes.length ? oldCodes.join(", ") : CC_EMPTY_TEXT, newText: after.cc_departments.length ? after.cc_departments.join(", ") : CC_EMPTY_TEXT,
+        text: `${LABELS.cc_departments}: ${parts.join(" · ")}`,
+      });
+    }
+    if ("cc_other_note" in after) push("cc_other_note", LABELS.cc_other_note, before.cc_other_note, after.cc_other_note);
     return entries;
   }
 
   // "หัวข้อ: เก่า → ใหม่"
   function formatEntry(entry) {
+    if (entry.text) return entry.text;
     return `${entry.label}: ${entry.oldText} → ${entry.newText}`;
   }
 
@@ -165,10 +276,13 @@
   // รายการในประวัติเอกสาร (รูปเดียวกับ buildRequestTimeline ใน app.js)
   function timelineItem({ edit, actorName = "", isRepair: repair = false, labels = {}, formatDate } = {}) {
     const note = afterStepNote(edit);
+    // แถวที่แก้เฉพาะสำเนาถึงแผนก (คีย์ขึ้นต้น cc_) ใช้หัว "แก้ไขสำเนาถึงแผนก"
+    const keys = isPlainObject(edit?.new_values) ? Object.keys(edit.new_values) : [];
+    const ccOnly = keys.length > 0 && keys.every((key) => key.startsWith("cc_"));
     return {
       id: `edit-${edit.id}`,
       at: edit.created_at,
-      title: `แก้ไขรายละเอียด${note ? ` · ${note}` : ""}`,
+      title: `${ccOnly ? "แก้ไขสำเนาถึงแผนก" : "แก้ไขรายละเอียด"}${note ? ` · ${note}` : ""}`,
       detail: actorName && actorName !== "—" ? actorName : "ผู้แจ้ง",
       message: entriesOf(edit, { isRepair: repair, labels, formatDate }).map(formatEntry).join("\n"),
     };
@@ -182,5 +296,7 @@
   root.MNP_REQUEST_EDIT = Object.freeze({
     EXCLUDED_TYPE_CODES, RESERVED_DETAIL_KEYS, TITLE_RANGE, DESCRIPTION_RANGE, DETAIL_MAX, DETAIL_INPUT_MAX, LABELS,
     canEdit, fieldsFor, validate, buildChanges, entriesOf, formatEntry, afterStepNote, timelineItem, lastEditAt,
+    CC_TYPE_CODES, CC_EDITABLE_STATUSES, CC_FINAL_STATUSES, CC_NOTE_MAX, MISSING_FUNCTION_TEXT,
+    canEditCc, ccIsFinal, ccSelection, ccDiff, ccUnchanged, ccNoteError, ccConfirm, ccSavedMessage, ccHint, isMissingFunctionError, ccErrorMessage,
   });
 })(typeof window !== "undefined" ? window : globalThis);
