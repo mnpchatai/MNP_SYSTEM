@@ -143,6 +143,13 @@ $$;
 create function gr_t.steps_inactive(p_codes text[]) returns jsonb language sql stable as $$
   select jsonb_agg(case when s ->> 'code' = any (p_codes) then s || '{"active":false}'::jsonb else s end) from jsonb_array_elements(current_setting('test.cfg')::jsonb -> 'steps') s
 $$;
+-- ให้พนักงาน GR มีงาน x ขั้นที่ได้รับมอบเปิดอยู่ (กติกา 20270302010000: พนักงานเพิ่มผลได้เฉพาะงานที่ได้รับมอบ) · เขียนตรงในนามเจ้าของเทสต์ ลงวันที่ d2 เพื่อให้ผลของเมื่อวานเข้าเงื่อนไขด้วย
+-- ไฟล์ bom_gr_assignments.test.sql ตรวจการมอบหมายจริงผ่าน assignGrWork
+create function gr_t.allow(p_step text) returns void language sql volatile security definer set search_path = '' as $$
+  insert into public.bom_gr_assignments (id, is_test, job_id, step_code, worker_id, assigned_date, hours, qty)
+  select gen_random_uuid(), true, j.id, p_step, current_setting('test.p_sbx_gr_staff')::uuid, current_setting('test.d2')::date, 8, 100
+  from public.bom_jobs j where j.job_no = 'JOB-1-GR' and j.is_test
+$$;
 create function gr_t.audit() returns text language sql stable as $$ select public.app_bom_audit(1) -> 0 ->> 'detail' $$;
 
 -- 3. นอกโหมดทดสอบ: ทุก action ของ GR = BOM_TEST_MODE_ONLY (private.bom_real_open() ยังเป็น false) ------------------------------------------
@@ -219,6 +226,8 @@ select lives_ok($$ select gr_t.plan(array['GR-04', 'GR-09']) $$, 'the GR head se
 select is((select jsonb_agg(s ->> 'code') from jsonb_array_elements((select p -> 'steps' from jsonb_array_elements(public.app_bom_master() -> 'grPlans') p where p ->> 'jobId' = 'JOB-1-GR')) s),
   '["GR-04", "GR-09"]'::jsonb, 'the plan keeps the order of the steps');
 select is(gr_t.totals(), '0/0/queued', 'a plan alone does not start the job');
+select gr_t.allow('GR-04');
+select gr_t.allow('GR-09');
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
 select lives_ok($$ select gr_t.save(jsonb_build_object('jobs', jsonb_build_object('upsert', jsonb_build_array(gr_t.job('JOB-1-GR') || '{"status":"in_progress"}'::jsonb))), 'setJobStatus') $$,
   'GR staff start a job that has no record yet');

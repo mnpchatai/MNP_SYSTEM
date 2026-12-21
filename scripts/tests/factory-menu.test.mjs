@@ -12,7 +12,7 @@ const FILES = [
   "modules/rubberflow-ui.js", "modules/factory-kit.js", "modules/rubberflow-pages-plan.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js",
   "modules/bom-rules.js", "modules/bom-xlsx.js", "modules/bom-actions.js", "modules/bom-seed.js", "modules/bom-store.js", "modules/bom-pages.js", "modules/bom-hub.js", "modules/module-bom.js",
   "modules/st-pages.js", "modules/module-st.js", "modules/module-sr.js", "modules/qa-pages.js", "modules/module-qa.js", "modules/gr-pages.js", "modules/dept-pages.js", "modules/module-gr.js", "modules/module-pt.js", "modules/module-bg.js", "modules/module-pk.js", "modules/wh-pages.js", "modules/module-wh.js", "modules/sa-pages.js", "modules/module-sa.js",
-  "modules/working-time.js", "modules/cost-rules.js", "modules/production-schedule.js", "modules/gantt-pages.js",
+  "modules/working-time.js", "modules/cost-rules.js", "modules/production-schedule.js", "modules/factory-status.js", "modules/factory-board-pages.js", "modules/gantt-pages.js",
 ];
 const DEPT_FILES = ["st", "sr", "qa", "gr", "pt", "bg", "pk", "wh"].map((dept) => `modules/module-${dept}.js`);
 const ALL_DEPTS = ["FACTORY_ST", "FACTORY_SR", "FACTORY_QA", "FACTORY_GR", "FACTORY_PT", "FACTORY_BG", "FACTORY_PK", "FACTORY_WH"];
@@ -2189,7 +2189,7 @@ test("SA pages: work (unsent drafts with the send button, notices and planning's
   assert.match(customers, /ลูกค้าสาธิต ระยอง/);
   // เมนูข้าง: ตัวเลขตามใบร่างที่ยังไม่ส่ง
   const item = env.modules.FACTORY_SA.nav[0];
-  assert.deepEqual(plain(navOf(env, "FACTORY_SA").items.map((entry) => entry.label)), ["งานของฉัน", "ออกใบสั่งผลิต", "ใบของฝ่ายขาย", "ทะเบียนลูกค้า"], "no แผนผลิต for sales (phase 4 M1)");
+  assert.deepEqual(plain(navOf(env, "FACTORY_SA").items.map((entry) => entry.label)), ["งานของฉัน", "ออกใบสั่งผลิต", "ใบของฝ่ายขาย", "ทะเบียนลูกค้า", "แผนผลิต"], "แผนผลิต is last (board and flow only for sales: factory-status.test.mjs)");
   assert.equal(item.path, "sa");
   // GR head / other departments cannot open it
   env.setEmployee(emp("GR", "department_manager"));
@@ -2493,10 +2493,17 @@ test("แผนผลิต: every production department module ends its side me
     // หน้าอื่นของโมดูลไม่เปลี่ยน: หน้าแรกยังเป็น "งานของฉัน"
     assert.equal(h1Of(await env.open(code)), "งานของฉัน");
   }
-  // ฝ่ายขาย (เฟส 4 M1): ไม่มีรายการในเมนู และ ?tab=gantt เปิดหน้าแรกของโมดูลแทนแผนผัง
-  assert.ok(!navOf(env, "FACTORY_SA").items.some((entry) => entry.label === "แผนผลิต"), "sales has no แผนผลิต menu item");
-  const sales = await env.open("FACTORY_SA", "tab=gantt");
-  assert.doesNotMatch(sales, /data-gantt-ui/, "sales never gets the chart, even by URL");
+  // ฝ่ายขาย (กติกาเจ้าของ 2026-12-21): มีเมนูแผนผลิต แต่เห็นเฉพาะกระดานสถานะและผังสายการผลิต · ไม่เห็นแผนผัง Gantt แม้ใส่ URL เอง
+  const saEnv = load({ employee: emp("SA") });
+  saEnv.store.setUser("B13");
+  assert.ok(navOf(saEnv, "FACTORY_SA").items.some((entry) => entry.label === "แผนผลิต"), "sales has the แผนผลิต menu item");
+  for (const query of ["tab=gantt", "tab=gantt&gv=overview", "tab=gantt&gv=capacity", "tab=gantt&gv=history", "tab=gantt&gv=flow"]) {
+    const sales = await saEnv.open("FACTORY_SA", query);
+    assert.match(sales, /data-fb-view="(board|flow)"/, `${query}: sales gets a board view`);
+    assert.doesNotMatch(sales, /data-gantt-scroll|class="gantt-bar |data-gantt-band|data-gantt-zoom/, `${query}: sales never gets the Gantt chart`);
+  }
+  assert.match(await saEnv.open("FACTORY_SA", "tab=gantt"), /data-fb-view="board"/, "opens on the status board");
+  assert.match(await saEnv.open("FACTORY_SA", "tab=gantt&gv=flow"), /data-fb-view="flow"/, "the production flow opens too");
   // เปิดจากแผนกเอง: GR เห็นแผนผังที่ตัวกรองเป็น GR · "ทุกแผนก" ใช้ gd=all และแสดงได้ทุกแผนก
   const gr = load({ employee: emp("GR") });
   gr.store.setUser("B05");

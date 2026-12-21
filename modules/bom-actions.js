@@ -2339,6 +2339,8 @@
   const canEditMachines = (user, dept) => Boolean(user) && Boolean(dept) && (isDeptHead(user, dept) || (user.roleCode ? MACHINE_ROLES.includes(user.roleCode) : ["admin", "manager"].includes(user.role)));
   // ตั้งค่า / ตั้งขั้นตอนของงาน / ส่งให้ PK / บันทึกและแก้ผลของทุกคนทุกวัน = หัวหน้า GR หรือฝ่ายวางแผน
   const canGrLead = (user) => canPlan(user) || isDeptHead(user, "GR");
+  // มอบหมายงานให้พนักงาน GR / ยกเลิกการมอบ (20270302010000) = หัวหน้า GR หรือฝ่ายวางแผนของใบสั่งผลิต (private.bom_gr_is_head / bom_can_plan_orders) · ผู้จัดการแผนกอื่นไม่ได้
+  const canGrAssign = (user) => canPlanOrders(user) || isDeptHead(user, "GR");
   // บันทึกผลของตัวเอง / ขอเบิกยางเส้นยาว = พนักงานแผนก GR ทุกบทบาท หรือฝ่ายวางแผน
   const canGrRecord = (user) => canPlan(user) || user?.dept === "GR";
   // รับงานจาก GR = แผนก PK หรือฝ่ายวางแผน · ย้อนการรับ = หัวหน้า PK หรือฝ่ายวางแผน
@@ -2584,6 +2586,14 @@
       if (workerId !== user.id) fail("พนักงานบันทึกได้เฉพาะผลของตัวเอง");
       if (![today, R.grDay(ctx.now, -1)].includes(workDate)) fail(`พนักงานบันทึกผลได้เฉพาะวันนี้หรือเมื่อวาน ให้หัวหน้าแผนก ${dept} บันทึกแทน`);
     }
+    // งานมอบหมาย (20270302010000): พนักงาน GR (ไม่ใช่หัวหน้า / ฝ่ายวางแผน) เพิ่มผลได้เฉพาะงานและขั้นที่ได้รับมอบ (ยังรายงานไม่ถึงยอดที่มอบ) · PT / BG / PK ไม่เปลี่ยน
+    if (!lead && !base && dept === "GR" && !R.grStaffAssigned(d, user.id, job.id, stepCode, workDate)) {
+      fail(`งาน ${job.id} ขั้น ${R.grStepName(config, stepCode)} ยังไม่ได้มอบหมายให้คุณ (หรือคุณรายงานครบยอดที่ได้รับมอบแล้ว) ให้หัวหน้าแผนก GR มอบหมายก่อน`);
+    }
+    // พนักงาน GR แก้ผลเดิมได้เฉพาะตัวเลข: เปลี่ยนขั้นหรือวันที่ไม่ได้ (กันเลี่ยงกติกางานที่ได้รับมอบ) · ถ้าลงผิดขั้นให้ลบแล้วบันทึกใหม่ในงานที่ได้รับมอบ หรือให้หัวหน้าแก้
+    if (!lead && base && dept === "GR" && (stepCode !== base.stepCode || workDate !== base.workDate)) {
+      fail("พนักงานแก้ขั้นหรือวันที่ของผลที่บันทึกแล้วไม่ได้ ลบผลนี้แล้วบันทึกใหม่ในงานที่ได้รับมอบ หรือให้หัวหน้าแผนก GR แก้ให้");
+    }
     // ผู้ทำใหม่ (เพิ่มผล หรือเปลี่ยนผู้ทำของผลที่แก้) ต้องอยู่ในรายชื่อพนักงานของแผนกงาน (grWorkers ของแผนกนั้น) ทุกผู้เรียก รวมผู้บันทึกเอง · ตรงกับ private.bom_gr_save_record
     const workers = R.stepWorkers(d, dept);
     const worker = workers.find((entry) => entry.id === workerId) ?? null;
@@ -2658,6 +2668,72 @@
     recomputeGrJob(d, job, ctx, `${job.dept} ยกเลิกผล ${before.stepCode} ${before.workDate}`);
     audit(d, ctx, `ยกเลิกผลรายวัน (${job.dept})`, `${job.id} ${before.workDate} ${record.workerName}: ดี ${before.good} เสีย ${before.reject} — ${why}`);
     return { id: record.id, summary: `ยกเลิกผล ${before.workDate}`, section: "grRecords", request: [{ id: record.id, reason: why }] };
+  }
+
+  // ---------- มอบหมายงาน GR (20270302010000_bom_gr_assignments.sql) ----------
+  // ชุด grAssignments แถวละคน × งาน × ขั้น { id, jobId, orderId, itemCode, stepCode, workerId, workerName, assignedDate, hours, qty, status: open | cancelled, cancelReason, createdBy, createdById, createdAt, updatedBy, updatedAt }
+  // หัวหน้า GR / ฝ่ายวางแผนมอบ: งาน → ขั้น → พนักงาน GR หนึ่งคนขึ้นไปพร้อมชั่วโมง · ยอดรายคน = ชั่วโมง × เป้าที่ 100% แบ่งตามสัดส่วนไม่เกินที่ยังไม่ได้มอบ (rules.grSplit) · ไม่มีเป้า = หัวหน้ากรอกยอดรายคน
+  // ชั่วโมงรวมต่อวันเกิน 8 ได้ (OT) ไม่ห้าม · วันที่มอบเซิร์ฟเวอร์กำหนด (วันนี้ตามเวลาไทย) · ยอดที่ยังไม่ทำยกไปวันถัดไปกับผู้ทำคนเดิมจนครบยอดหรือยกเลิก
+  // assignGrWork: { jobId, stepCode, workers: [{ workerId, hours, qty? }] } · ทุกแถวส่งในคำสั่งเดียว (request = หลายแถว)
+  function assignGrWork(d, p, ctx) {
+    const user = requireUser(ctx);
+    const R = rules();
+    if (!canGrAssign(user)) fail("มอบหมายงานได้โดยหัวหน้าแผนก GR หรือฝ่ายวางแผนเท่านั้น");
+    const job = grJobOf(d, p?.jobId);
+    const order = orderById(d, job.orderId);
+    if (!GR_ACTIVE_ORDER.includes(order.status)) fail("ใบสั่งผลิตไม่อยู่ในสถานะผลิต");
+    requireTakingWork(order);
+    if (job.status === "done" || job.status === "hold") fail(job.status === "hold" ? "งานนี้พักอยู่ กด ทำต่อ ก่อนมอบหมาย" : "งานนี้เสร็จแล้ว");
+    const stepCode = String(p?.stepCode ?? "").trim().toUpperCase();
+    const config = R.grConfig(d, "GR");
+    if (!(R.grPlanOf(d, job.id)?.steps ?? []).some((step) => step.code === stepCode)) fail(`ขั้น ${R.grStepName(config, stepCode)} ไม่อยู่ในขั้นตอนของงานนี้`);
+    const list = Array.isArray(p?.workers) ? p.workers : fail("กรุณาเลือกพนักงานที่จะมอบหมาย");
+    if (!list.length) fail("เลือกพนักงานอย่างน้อย 1 คน");
+    if (list.length > R.GR_LIMITS.people) fail(`มอบหมายได้ไม่เกิน ${R.GR_LIMITS.people} คนต่อครั้ง`);
+    const roster = R.stepWorkers(d, "GR");
+    const ix = R.grAssignmentIndex(d);
+    const seen = new Set();
+    const workers = list.map((entry) => {
+      const workerId = String(entry?.workerId ?? "").trim();
+      const worker = roster.find((row) => row.id === workerId) ?? fail("ผู้ทำต้องเป็นพนักงานของแผนก GR");
+      if (seen.has(workerId)) fail(`${worker.name} ซ้ำในรายการ`);
+      seen.add(workerId);
+      const hours = Number(entry?.hours);
+      if (!Number.isFinite(hours) || hours <= 0) fail(`ชั่วโมงของ ${worker.name} ต้องมากกว่า 0`);
+      if (hours > R.GR_LIMITS.hours) fail(`ชั่วโมงของ ${worker.name} ต้องไม่เกิน ${R.GR_LIMITS.hours}`);
+      if (Math.round(hours * 100) / 100 !== hours) fail(`ชั่วโมงของ ${worker.name} มีทศนิยมได้ไม่เกิน 2 ตำแหน่ง`);
+      const open = R.grAssignmentsOf(d, { workerId, jobId: job.id, stepCode }).find((row) => R.grAssignmentOpen(d, row, ix));
+      if (open) fail(`${worker.name} มีงานขั้นนี้ที่ยังไม่ครบยอดอยู่แล้ว ยกเลิกหรือรอให้ครบก่อน`);
+      return { worker, hours, qty: entry?.qty };
+    });
+    const split = R.grSplit(workers, R.grTarget(config, job.itemCode, stepCode), R.grStepRemaining(d, job.id, stepCode, ix));
+    if (split.error === "none_left") fail("ขั้นนี้ไม่เหลือยอดที่ยังไม่ได้มอบ");
+    if (split.error === "too_small") fail("ยอดที่เหลือน้อยกว่าจำนวนคน ลดจำนวนคนที่มอบ");
+    if (split.error === "bad_qty") fail("กรุณาระบุจำนวนชิ้นของแต่ละคน (จำนวนเต็ม อย่างน้อย 1)");
+    if (split.error === "exceeds") fail(`ยอดที่มอบรวม ${R_fmt(split.total)} เกินที่ยังไม่ได้มอบ ${R_fmt(split.remaining)} ชิ้น`);
+    if (split.error) fail("ชั่วโมงของแต่ละคนต้องมากกว่า 0");
+    const day = R.grDay(ctx.now);
+    d.grAssignments ??= [];
+    const rows = workers.map((entry, index) => ({
+      id: newUuid(), jobId: job.id, orderId: job.orderId, itemCode: job.itemCode, stepCode, workerId: entry.worker.id, workerName: entry.worker.name, assignedDate: day,
+      hours: entry.hours, qty: split.qtys[index], status: "open", cancelReason: null, createdBy: user.name, createdById: user.id, createdAt: ctx.now, updatedBy: null, updatedAt: null }));
+    d.grAssignments.push(...rows);
+    audit(d, ctx, "มอบหมายงาน GR", `${job.id} ${R.grStepName(config, stepCode)}: ${rows.map((row) => `${row.workerName} ${R_fmt(row.qty)} ชิ้น ${R_fmt(row.hours)} ชม.`).join(", ")}`);
+    return { id: rows[0].id, summary: `${R.grStepName(config, stepCode)} ${rows.length} คน ${R_fmt(split.total)} ชิ้น`, section: "grAssignments",
+      request: rows.map((row) => ({ id: row.id, jobId: row.jobId, stepCode: row.stepCode, workerId: row.workerId, hours: row.hours, qty: row.qty })) };
+  }
+  // cancelGrAssignment: { assignmentId, reason } เหตุผล 3-200 · ยกเลิกได้เฉพาะที่ผู้ทำยังไม่มีผลของงาน × ขั้นนี้ตั้งแต่วันที่มอบ (rules.grAssignmentCancelable)
+  function cancelGrAssignment(d, p, ctx) {
+    const user = requireUser(ctx);
+    const R = rules();
+    if (!canGrAssign(user)) fail("ยกเลิกการมอบหมายได้โดยหัวหน้าแผนก GR หรือฝ่ายวางแผนเท่านั้น");
+    const row = (d.grAssignments ?? []).find((entry) => entry.id === String(p?.assignmentId ?? p?.id ?? "").trim()) ?? fail("ไม่พบการมอบหมายนี้ (อาจมีผู้อื่นทำรายการไปก่อน)");
+    if (row.status !== "open") fail("การมอบหมายนี้ถูกยกเลิกแล้ว");
+    if (!R.grAssignmentCancelable(d, row)) fail(`${row.workerName} เริ่มบันทึกผลของงานนี้แล้ว ยกเลิกไม่ได้`);
+    const why = grReason(p?.reason, "เหตุผลที่ยกเลิก");
+    Object.assign(row, { status: "cancelled", cancelReason: why, updatedBy: user.name, updatedAt: ctx.now });
+    audit(d, ctx, "ยกเลิกการมอบหมายงาน GR", `${row.jobId} ${R.grStepName(R.grConfig(d, "GR"), row.stepCode)} ${row.workerName} ${R_fmt(row.qty)} ชิ้น — ${why}`);
+    return { id: row.id, summary: `${row.workerName} ${R_fmt(row.qty)} ชิ้น`, section: "grAssignments", request: [{ id: row.id, reason: why }] };
   }
 
   // GR ขอเบิกยางเส้นยาวจาก SR: { jobId, itemCode, qty, note } · รหัสต้องเป็นเส้นยางที่งานนี้ตัด (rules.grRodCodesOf) · SR จ่ายด้วย issueRods ตามเดิม
@@ -2864,11 +2940,11 @@
     saveColor, saveColorSet, removeColorSet, learnColorSet, savePackage, removePackage, createVariant,
     saveCustomer, createOrder, addOrderItem, removeOrderItem, updateOrderItem, explodeOrder, releaseOrder, addJobsForChanges, setStockCount, setStockCounts, cancelOrder,
     updateOrderHeader, sendOrderToPlanning, decideOrderRequest, receiveFg, deliverFg, closeOrderShort, closeOrder, reverseFg, receiveRods, decideRods, issueRods, reverseRodIssue, adjustRods, receiveRodsOpening, setRodLocation,
-    saveGrConfig, setGrJobSteps, addGrRecord, editGrRecord, voidGrRecord, requestRods, cancelRodRequest, sendGrToPk, receiveGrAtPk, cancelGrHandover,
+    saveGrConfig, setGrJobSteps, addGrRecord, editGrRecord, voidGrRecord, assignGrWork, cancelGrAssignment, requestRods, cancelRodRequest, sendGrToPk, receiveGrAtPk, cancelGrHandover,
     sendToPk, receiveAtPk, cancelHandover, sendPkToWh, cancelPkToWh,
     reportJob, setJobStatus, linkJobToRubberFlow, saveRouting, saveProcess, setItemImage, countPartStock, issueOrderParts, undoOrderParts, returnOrderParts,
     helpers: { customerName, customerKey, startedJobs, isPartJob, isOpenJob, isLinkedJob, jobCloseNote, jobHoldNote, deptText, canIssueParts, canHandleFg, canReverseFg, partIssuePlan, stockRowOf, itemOf, approvedBomOf, routingOf, processOf, processesOf, bomById, canPlan, canSeeCost, canCount, canSetSafety, canWorkJob, canLinkRubberflow, isBoss, rbJobKg, rubberflowNotice, siblingsOf, pickSibling, colorSetOf, packageOf, NO_BOM_KINDS, canStoreRods, canDecideRods, canSeeRodHolds, canAdjustRods, newUuid,
-      isDeptHead, canEditMachines, canGrLead, canGrRecord, canReceiveGr, canReverseGrReceipt, isGrPlanned, isGrClosedShort, hasGrRecords, grJobBlock, grRecordBlock,
+      isDeptHead, canEditMachines, canGrLead, canGrAssign, canGrRecord, canReceiveGr, canReverseGrReceipt, isGrPlanned, isGrClosedShort, hasGrRecords, grJobBlock, grRecordBlock,
       STEP_DEPTS, canDeptLead, canDeptRecord, canReceiveAtPk, canReversePkReceipt, canSendPkToWh, handoverTarget,
       canSell, canPlanOrders, canOrder, salesOnly, orderSource, isSentOrder, orderRequestsOf, openOrderRequests, staleChangeNotice, noticeMode, orderLocked, salesCancelled, salesCancelPending, SALES_PENDING_SHORT,
       salesChangeSummary, SALES_PENDING_TEXT, DECISION_LABEL, extraJobsFor },

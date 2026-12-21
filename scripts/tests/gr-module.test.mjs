@@ -95,7 +95,8 @@ test("GR menu per user: staff see five pages, a GR head and the planner also see
     await gr(env);
     assert.deepEqual(navOf(env, "FACTORY_GR").map((item) => item.label).at(-2), "ตั้งค่าขั้นตอนและเป้า", who);
     assert.deepEqual(navOf(env, "FACTORY_GR").map((item) => item.label).at(-1), "แผนผลิต", who);
-    assert.equal(navOf(env, "FACTORY_GR").length, 7, who);
+    assert.equal(navOf(env, "FACTORY_GR").length, 8, who);
+    assert.equal(navOf(env, "FACTORY_GR")[1].label, "มอบหมายงาน", `${who} assigns work (20270302010000)`);
   }
   const { modules } = staff;
   assert.equal(modules.FACTORY_GR.navAllowed(emp("GR")), true);
@@ -174,7 +175,9 @@ test("GR บันทึกผลรายวัน: the form defaults to today,
   assert.doesNotMatch(form, /name="workerId"/, "staff record for themselves");
   assert.match(form, /name="people"[^>]*value="1"/);
   assert.match(form, new RegExp(`<option value="${job.id}" selected>`), "the job from the card is chosen");
-  for (const code of ["GR-04", "GR-05", "GR-06", "GR-09"]) assert.match(form, new RegExp(`<option value="${code}"`));
+  // พนักงาน GR เลือกได้เฉพาะขั้นที่ได้รับมอบ (ข้อมูลสาธิต: เจาะ GR-09 และ GR-05 ของ B05) · ขั้นอื่นของงานเดียวกันไม่อยู่ในรายการ (20270302010000)
+  for (const code of ["GR-05", "GR-09"]) assert.match(form, new RegExp(`<option value="${code}"`));
+  for (const code of ["GR-04", "GR-06"]) assert.doesNotMatch(form, new RegExp(`<option value="${code}"`), `${code} is not assigned to the staff`);
   assert.match(form, /data-gr-reason hidden/, "the reject reason shows only with rejects");
   assert.match(form, /\(จำเป็น\)/);
   assert.match(form, /data-gr-targets="[^"]*GR-04[^"]*"/, "the step targets drive the live ต้องทำ line");
@@ -207,6 +210,9 @@ test("GR บันทึกผลรายวัน: the form defaults to today,
   const edit = dialog(staff, "grRecordEdit", { recordId: added.id });
   assert.match(edit.html, /data-rf-form="editGrRecord"/);
   assert.match(edit.html, /name="editReason"[^>]*required/);
+  // พนักงาน GR แก้ได้เฉพาะตัวเลข: ขั้นเสนอแค่ขั้นของผลนั้น และวันที่ล็อก (หัวหน้าแก้ได้ทุกขั้น)
+  assert.equal((edit.html.match(/<option value="GR-/g) ?? []).length, 1, "staff see only the step of the record");
+  assert.match(edit.html, /name="workDate"[^>]*readonly/, "and the date is locked");
   assert.match(dialog(staff, "grRecordVoid", { recordId: added.id }).html, /name="reason"[^>]*required[^>]*minlength="3"/);
   if (old) assert.equal(dialog(staff, "grRecordEdit", { recordId: old.id }), null);
 });
@@ -248,7 +254,7 @@ test("GR settings: hidden from staff (the page refuses too); a head edits steps,
   assert.equal(head.R.grConfig(dataOf(head)).targets[0].people, 3);
   assert.match(await gr(head, "tab=settings"), /name="target\.people\[\]"[^>]*value="3"/);
   for (const bad of ["0", "51", "1.5", "x"]) assert.match(head.store.run("saveGrConfig", { ...withPeople, targets: [{ ...withPeople.targets[0], people: bad }] }).error?.message ?? "", /จำนวนคน/, `people ${bad} is refused`);
-  assert.equal(head.R.grRequired(8, head.R.grTarget(head.R.grConfig(dataOf(head)), HL, "GR-04")), 190, "ต้องทำ ignores the people (8 h × 25 × 0.95)");
+  assert.equal(head.R.grRequired(8, head.R.grTarget(head.R.grConfig(dataOf(head)), HL, "GR-04")), 200, "ต้องทำ ignores the people (8 h × 25 at 100%)");
   assert.equal(head.R.grConfig(dataOf(head)).steps.at(-1).code, "GR-13", "a new step gets the next code");
   assert.equal(staff.store.run("saveGrConfig", payload).ok, false, "staff cannot save settings");
 });
@@ -426,4 +432,91 @@ test("GR: an order sales cancelled mid-way and awaiting planning's choice offers
   assert.equal(dialog(staff, "grRodRequest", { jobId: fresh.id }), null, "no dialog for a held order");
   order.salesCancelChoice = "continue"; // ตัดสินแล้ว (ผลิตต่อ): ขอเบิกได้อีก
   assert.match(cardsOf(await gr(staff)).find((entry) => entry.includes(`job=${fresh.id}"`)), /data-rf-open="grRodRequest"/);
+});
+
+// ---------- มอบหมายงาน (20270302010000_bom_gr_assignments.sql) ----------
+test("GR งานของฉัน: the staff see the assigned task on top — one at a time, carried-over first, KPI tiles, the report form with big fields, co-workers and my reports; no assignment = a hint", async () => {
+  const staff = as("staff");
+  const html = await gr(staff);
+  const panel = html.match(/<article class="card rf-card gra-panel"[\s\S]*?<\/article>/)?.[0] ?? "";
+  assert.ok(panel, "the assignment panel is on the page");
+  assert.ok(html.indexOf("gra-panel") < html.indexOf("bom-job-grid"), "above the job cards");
+  assert.match(panel, /งาน 1 จาก 2/, "the carried GR-09 and the shared GR-05");
+  assert.match(panel, /ยกมาจาก/, "carried over from an earlier day");
+  assert.match(panel, /<h2>เจาะ<\/h2>|<h2>[^<]*<\/h2>/);
+  for (const label of ["เป้าหมาย/ชม. (100%)", "ต้องทำได้/วัน", "ทำแล้ววันนี้"]) assert.ok(panel.includes(label), label);
+  assert.match(panel, /data-rf-form="addGrRecord"/);
+  for (const label of ["ดี (ชิ้น)", "เสีย (ชิ้น)", "ใช้เวลา (ชม.)"]) assert.ok(panel.includes(label), label);
+  assert.match(panel, /data-gr-reason hidden/, "the reject reason shows only with rejects");
+  assert.match(panel, /name="workerId" value="B05"/, "the report is for myself");
+  assert.doesNotMatch(panel, /เหลืออีก/, "the remaining quantity is the KPI tile only (shown once)");
+  assert.match(panel, /ทำแล้วรวม \d+ ชิ้น ตั้งแต่วันที่มอบ/, "the line under the bar adds what the tile does not: the total since the carried assignment");
+  assert.match(panel, /<small class="muted" title="[^"]*ขั้นก่อนหน้า[^"]*">มีของให้ทำตอนนี้ \d+ ชิ้น<\/small>/, "what the ready number means is in its tooltip");
+  // งานถัดไป (GR-05) ทำร่วมกัน 2 คน · ยังไม่ตั้งเป้า
+  const next = await gr(staff, `a=${dataOf(staff).grAssignments.find((row) => row.stepCode === "GR-05" && row.workerId === "B05").id}`);
+  const second = next.match(/<article class="card rf-card gra-panel"[\s\S]*?<\/article>/)?.[0] ?? "";
+  assert.match(second, /งาน 2 จาก 2/);
+  assert.match(second, /ทำร่วมกัน 2 คน/);
+  assert.match(second, /กมล ทดลองดี/, "each co-worker is listed");
+  assert.match(second, /ยังไม่ตั้งเป้า/, "no target for this step");
+  assert.doesNotMatch(second, /ยกมาจาก/);
+  // หัวหน้าไม่มีงานที่ได้รับมอบ = ไม่มีแผงนี้ แต่มีทางลัดไปหน้ามอบหมาย
+  const head = as("head");
+  const headHtml = await gr(head);
+  assert.doesNotMatch(headHtml, /gra-panel/);
+  assert.match(headHtml, /href="#\/gr\?tab=assign"/);
+  assert.doesNotMatch(html, /href="#\/gr\?tab=assign"/, "staff have no link to assign");
+  // พนักงานที่ไม่มีงานมอบ: ข้อความรอหัวหน้า
+  dataOf(staff).grAssignments.forEach((row) => { row.status = "cancelled"; });
+  const empty = await gr(staff);
+  assert.match(empty, /วันนี้ยังไม่มีงานที่มอบหมายให้คุณ/);
+});
+
+test("GR มอบหมายงาน: the head picks item → part → step → workers; blocked parts say why; staff are refused; the team cards show carried work and who may be cancelled", async () => {
+  const head = as("head");
+  const job = jobOf(head, HL);
+  const base = await gr(head, "tab=assign");
+  assert.equal(h1Of(base), "มอบหมายงาน");
+  assert.match(base, /1\. สินค้า \(Item\)/);
+  assert.match(base, /role="search"/, "the item list is searchable");
+  assert.doesNotMatch(base, /data-rf-form="assignGrWork"/, "the form appears after the steps are chosen");
+  const item = job.fgCodes?.[0] ?? job.itemCode;
+  const parts = await gr(head, `tab=assign&it=${encodeURIComponent(item)}`);
+  assert.match(parts, /2\. ชิ้นงาน \(Part\)/);
+  assert.ok(parts.includes(`href="#/gr?${new URLSearchParams({ tab: "assign", it: item, j: job.id }).toString().replaceAll("&", "&amp;")}"`), "the part card links to the next step");
+  const full = await gr(head, `tab=assign&it=${encodeURIComponent(item)}&j=${job.id}&s=GR-04`);
+  assert.match(full, /3\. ขั้นตอน/);
+  assert.match(full, /4\. คนทำ เลือกได้มากกว่า 1 คน/);
+  const form = full.match(/<form[^>]*data-rf-form="assignGrWork"[\s\S]*?<\/form>/)?.[0] ?? "";
+  assert.ok(form);
+  assert.match(form, /data-gra-per="20"/, "the 100% target of the step drives the live quantity");
+  assert.match(form, /name="hours\[\]"/);
+  assert.match(form, /name="workerId\[\]"/);
+  assert.doesNotMatch(form, /name="qty\[\]"/, "a step with a target takes no typed quantity");
+  assert.match(form, /role="alert"/, "the error line");
+  assert.match(form, />มอบหมายงาน<\/button>/);
+  // ขั้นที่ไม่มีเป้า: กรอกจำนวนชิ้นรายคน
+  const manual = await gr(head, `tab=assign&it=${encodeURIComponent(item)}&j=${job.id}&s=GR-06`);
+  assert.match(manual, /name="qty\[\]"/);
+  assert.match(manual, /ขั้นนี้ยังไม่ตั้งเป้า/);
+  // งานที่พัก: การ์ดกดไม่ได้ พร้อมเหตุผล
+  job.status = "hold";
+  const held = await gr(head, `tab=assign&it=${encodeURIComponent(item)}`);
+  assert.match(held, /<span class="gra-part is-off" aria-disabled="true">[\s\S]*?พักงาน/);
+  job.status = "in_progress";
+  // งานของทีมวันนี้
+  assert.match(full, /งานของทีมวันนี้/);
+  assert.match(full, /ยกมาจาก/, "the carried GR-09 of B05");
+  assert.match(full, /data-rf-open="grAssignCancel"/, "an assignment nobody started can be cancelled");
+  // หัวหน้าไม่มีสิทธิ์ที่ PT: ไม่มีทางเข้า · พนักงานเปิดตามที่อยู่ก็ไม่เห็นฟอร์ม
+  const staff = as("staff");
+  const denied = await gr(staff, "tab=assign");
+  assert.match(denied, /หน้านี้สำหรับหัวหน้าแผนก GR และฝ่ายวางแผน/);
+  assert.doesNotMatch(denied, /data-rf-form="assignGrWork"/);
+  // dialog ยกเลิก: เฉพาะหัวหน้า · เฉพาะที่ผู้ทำยังไม่เริ่ม
+  const open = dataOf(head).grAssignments.find((row) => row.stepCode === "GR-05" && row.workerId === "GR-DEMO-2");
+  assert.ok(dialog(head, "grAssignCancel", { assignmentId: open.id }), "the head may cancel");
+  assert.equal(dialog(staff, "grAssignCancel", { assignmentId: open.id }), null, "staff may not");
+  const started = dataOf(head).grAssignments.find((row) => row.stepCode === "GR-09");
+  assert.equal(dialog(head, "grAssignCancel", { assignmentId: started.id }), null, "work in progress cannot be cancelled");
 });

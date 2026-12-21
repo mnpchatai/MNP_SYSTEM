@@ -13,8 +13,9 @@
 // itwo = (ร่วมกับ sandbox) เพิ่ม persona SBX-IT-STAFF / ADMIN / APPROVER และฐานข้อมูลจำลองของใบสั่งงาน IT (scripts/pilot-harness-itwo-mock.mjs) → ?sandbox=1&itwo=1
 // real = นอกโหมดทดสอบ ให้ผู้ใช้จำลองเป็นพนักงานจริงของแผนก/ตำแหน่งเดียวกับบัญชีทดสอบชื่อนั้น (?real=rb · pp rbh gr st sr wh whh qa pk pt bg) เพื่อลองเส้นทางใช้งานจริงของ BOM / RubberFlow
 import { createItwoMock } from "./pilot-harness-itwo-mock.mjs";
+import { addFlowDemo } from "./pilot-harness-flow-demo.mjs";
 
-export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, ncrLab = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, bomDemo = false, ganttDemo = false, srScale = 0, mdrTrendDemo = false, mdrCureDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
+export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, ncrLab = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, bomDemo = false, ganttDemo = false, srScale = 0, flowScale = 0, mdrTrendDemo = false, mdrCureDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
   const YEAR = "2569";
   const DAY = 86400000;
   const startedAt = now();
@@ -505,7 +506,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   const BOM_KEY = sandbox ? "mnp-harness-bom-master" : "mnp-harness-bom-master-real";
   const PERSONA_KEY = "mnp-harness-persona";
   const BOM_LISTS = ["items", "compounds", "colors", "colorSets", "packages", "boms", "processes", "routings", "customers", "orders", "jobs", "stock", "stockMoves", "fgMoves", "rodLots", "rodMoves",
-    "grConfig", "grPlans", "grRecords", "rodRequests", "grHandovers", "orderRequests"];
+    "grConfig", "grPlans", "grRecords", "grAssignments", "rodRequests", "grHandovers", "orderRequests"];
   const BOM_ID = {
     items: (record) => record.code, compounds: (record) => record.code, colors: (record) => record.code, processes: (record) => record.code,
     boms: (record) => record.id, routings: (record) => record.id,
@@ -513,7 +514,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     customers: (record) => String(record.name ?? "").trim().toLowerCase(), orders: (record) => record.id, jobs: (record) => record.id,
     stock: (record) => record.itemCode, stockMoves: (record) => record.id, fgMoves: (record) => record.id, rodLots: (record) => record.id, rodMoves: (record) => record.id,
     grConfig: (record) => record.key ?? "gr", grPlans: (record) => record.jobId, grRecords: (record) => record.id, rodRequests: (record) => record.id, grHandovers: (record) => record.id,
-    orderRequests: (record) => record.id,
+    orderRequests: (record) => record.id, grAssignments: (record) => record.id,
   };
   // ลำดับของชุดที่หน้าเห็น (ตรงกับ app_bom_master): ใบสั่งผลิตใหม่สุดก่อน · งานเรียงตามใบ แผนก ชิ้นงาน เลขงาน · ชุดอื่นตามกุญแจ
   const bomCmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -528,6 +529,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     rodRequests: (a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0) || bomCmp(a.id, b.id),
     grHandovers: (a, b) => (Number(a.sentAt) || 0) - (Number(b.sentAt) || 0) || bomCmp(a.id, b.id),
     orderRequests: (a, b) => (Number(a.requestedAt) || 0) - (Number(b.requestedAt) || 0) || bomCmp(a.id, b.id),
+    grAssignments: (a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0) || bomCmp(a.id, b.id),
   };
   const bomSorter = (list) => BOM_ORDER[list] ?? ((a, b) => bomCmp(BOM_ID[list](a), BOM_ID[list](b)));
   const BOM_DELETABLE = ["colorSets", "packages", "jobs"];
@@ -544,7 +546,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   // ?ganttdemo=1 (แผนผลิต · modules/gantt-pages.js) ใช้ชุดสาธิตเดียวกับ ?bomdemo=1 บวกใบสาธิตแผนผลิต (buildSeed { gantt: true }) และวันหยุดบริษัทข้างหน้า 3 วัน · ?bomdemo=1 อย่างเดียวได้ชุดเดิมทุกประการ
   //   เฟส 4 M1: บวกใบสาธิตของฝ่ายขาย (buildSeed { sales: true }) โดย DEMO-SA-03 กำหนดส่งคลังอีก 3 วัน (ใบที่เริ่มแล้ว จึงคาดว่าเสร็จหลังกำหนด = เห็นเครื่องหมายช้าที่วันเสร็จคาดการณ์ในหน้าฝ่ายขาย)
   //   และของซื้อ P-BOX-01 ในมือ 5 กล่องที่หลายใบต้องใช้ (งานของซื้อที่วัตถุดิบไม่พอบนแผนผัง) · สารเคมีที่ไม่พอ ดู rfGanttShortage
-  const bomSeeded = bomDemo || ganttDemo;
+  const bomSeeded = bomDemo || ganttDemo || flowScale > 0; // ?flowscale=N (กระดานสถานะ / ผังสายการผลิต) ใช้ชุดสาธิตเดียวกัน + ใบสมมติ N ใบ (scripts/pilot-harness-flow-demo.mjs)
   let bomDemoDone = !bomSeeded; // ?bomdemo=1 / ?ganttdemo=1 ดู bomDemoSeed
   // รหัสรอบข้อมูล (bom_master_state.epoch): เปลี่ยนเฉพาะตอนล้างข้อมูลทดสอบ · ตัวนับ version ไม่ถูกตั้งกลับ
   const newEpoch = () => globalThis.crypto?.randomUUID?.() ?? `e-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -569,7 +571,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     // ?ganttdemo=1 บนเบราว์เซอร์ที่เคยเปิดชุดสาธิตอื่นไว้ (ยังไม่มีใบสาธิตแผนผลิต): เริ่มชุดสาธิตใหม่ให้ครบ (ฐานข้อมูลจำลองของ harness เท่านั้น)
     const reseed = (ganttDemo && bomMaster.items.length > 0 && !["DEMO-G01", "DEMO-SA-03"].every((id) => bomMaster.orders.some((order) => order.id === id)))
       // ?srscale=N (คลังยางเส้นยาว SR): ชุดสาธิตเพิ่มราว N ล็อตแยกหลายช่อง ดูหน้าการ์ดช่องเทียบปริมาณจริง · เริ่มใหม่ถ้าชุดเดิมมีล็อตน้อยกว่า
-      || (srScale > 0 && bomMaster.items.length > 0 && (bomMaster.rodLots?.length ?? 0) < srScale);
+      || (srScale > 0 && bomMaster.items.length > 0 && (bomMaster.rodLots?.length ?? 0) < srScale)
+      || (flowScale > 0 && bomMaster.items.length > 0 && bomMaster.orders.filter((order) => String(order.id).startsWith("FLOW-")).length < flowScale);
     if (bomMaster.items.length && !reseed) { bomDemoDone = true; return; }
     const seedApi = globalThis.MNP_BOM_SEED;
     if (!seedApi?.buildSeed || !globalThis.MNP_BOM_RULES || !globalThis.MNP_BOM_ACTIONS) return;
@@ -577,8 +580,15 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     let demo = null;
     try { demo = seedApi.buildSeed(startedAt, { costTargets: true, ...(srScale > 0 ? { srScale } : {}), ...(ganttDemo ? { gantt: true, sales: true } : {}) }); } catch { demo = null; }
     if (!demo) return;
+    if (flowScale > 0) addFlowDemo(demo, startedAt, flowScale);
     if (ganttDemo) for (const order of demo.orders ?? []) if (order.id === "DEMO-SA-03") order.whDue = startedAt + 3 * DAY;
     if (reseed) bomMaster = freshBom();
+    // มอบหมายงาน GR สาธิต: พนักงานสาธิตของชุดสาธิต (B05 / GR-DEMO-2) ไม่ใช่บัญชีทดสอบ จึงโยงมอบหมายและผลรายวันของสองคนนี้ไปที่ persona-gr (พนักงาน) และ persona-grh (หัวหน้า) ให้เห็นงานของฉันทั้งสองบัญชี
+    if (sandbox) {
+      const personas = { B05: "persona-gr", "GR-DEMO-2": "persona-grh" };
+      const nameOf = (id) => { const row = personaRows().find((entry) => entry.id === id); return row ? `${row.first_name ?? ""} ${row.last_name ?? ""}`.trim() : ""; };
+      for (const row of [...(demo.grAssignments ?? []), ...(demo.grRecords ?? [])]) if (personas[row.workerId]) { row.workerName = nameOf(personas[row.workerId]) || row.workerName; row.workerId = personas[row.workerId]; }
+    }
     bomMaster.version += 1;
     for (const list of BOM_LISTS) {
       bomMaster[list] = clone(Array.isArray(demo[list]) ? demo[list] : []).sort(bomSorter(list));
@@ -1570,8 +1580,10 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   const BOM_GR_SECTIONS = { saveGrConfig: "grConfig", setGrJobSteps: "grPlans", addGrRecord: "grRecords", editGrRecord: "grRecords", voidGrRecord: "grRecords",
     requestRods: "rodRequests", cancelRodRequest: "rodRequests", sendGrToPk: "grHandovers", receiveGrAtPk: "grHandovers", cancelGrHandover: "grHandovers",
     // ขั้นตอนรายแผนก (20261224010000): ส่งงาน GR / PT / BG → PK · PK รับ · ยกเลิก / ย้อนรับ · PK → WH · ยกเลิกการส่งให้ WH
-    sendToPk: "grHandovers", receiveAtPk: "grHandovers", cancelHandover: "grHandovers", sendPkToWh: "grHandovers", cancelPkToWh: "grHandovers" };
-  const BOM_GR_LISTS = ["grConfig", "grPlans", "grRecords", "rodRequests", "grHandovers"];
+    sendToPk: "grHandovers", receiveAtPk: "grHandovers", cancelHandover: "grHandovers", sendPkToWh: "grHandovers", cancelPkToWh: "grHandovers",
+    // มอบหมายงาน GR (20270302010000): หัวหน้า GR / ฝ่ายวางแผนมอบ · ยกเลิกได้เมื่อผู้ทำยังไม่มีผล
+    assignGrWork: "grAssignments", cancelGrAssignment: "grAssignments" };
+  const BOM_GR_LISTS = ["grConfig", "grPlans", "grRecords", "rodRequests", "grHandovers", "grAssignments"];
   const BOM_GR_DEFAULT = {
     steps: [["GR-01", "รีด", "main"], ["GR-02", "ปั๊ม", "main"], ["GR-03", "เปเปอร์", "main"], ["GR-04", "ตัดยาง", "main"], ["GR-05", "ทากาว", "main"], ["GR-06", "เจียร์", "main"],
       ["GR-07", "เจียร์(หยาบ)", "main"], ["GR-08", "เจียร์(ละเอียด)", "main"], ["GR-09", "เจาะ", "main"], ["GR-11", "ใส่ท่อ", "side"], ["GR-10", "คัดแยก", "side"], ["GR-12", "ตัดยาง(เข้ามุม)", "side"]]
@@ -1650,6 +1662,83 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     }
     return { jobs: 1, orders: 0 };
   }
+  // ---- มอบหมายงาน GR (ตรงกับ private.bom_gr_save_assignment / bom_gr_assigned_done / bom_gr_step_open_remaining ของ 20270302010000) ----
+  // ดี + เสียที่ผู้ทำรายงานของงาน × ขั้นแจกให้แถวมอบที่เปิดอยู่เรียง (วันที่มอบ, เวลามอบ, id) · นับเฉพาะผลที่วันที่ทำงาน >= วันที่มอบและบันทึกหลังมอบของแถวแรก (ผลที่หัวหน้าลงไว้ก่อนมอบไม่นับ)
+  // มอบหมายที่เปิดอยู่ = open และยังไม่ถึงยอด · ยอดที่ยังไม่ได้มอบ = ต้องทำของขั้น - ผลที่บันทึกแล้ว - ส่วนที่มอบไว้ยังไม่ทำ
+  const bomGrAssignDone = (next, a) => {
+    if (a.status !== "open") return 0;
+    const same = (next.grAssignments ?? []).filter((x) => x.status === "open" && x.jobId === a.jobId && x.stepCode === a.stepCode && x.workerId === a.workerId)
+      .sort((x, y) => String(x.assignedDate).localeCompare(String(y.assignedDate)) || (Number(x.createdAt) || 0) - (Number(y.createdAt) || 0) || String(x.id).localeCompare(String(y.id)));
+    const first = same[0];
+    const total = (next.grRecords ?? []).filter((record) => record.status === "active" && record.jobId === a.jobId && record.stepCode === a.stepCode && record.workerId === a.workerId
+      && String(record.workDate) >= String(first.assignedDate) && (Number(record.createdAt) || 0) >= (Number(first.createdAt) || 0)).reduce((sum, record) => sum + record.good + record.reject, 0);
+    let before = 0;
+    for (const x of same) { if (x.id === a.id) break; before += x.qty; }
+    return Math.min(a.qty, Math.max(0, total - before));
+  };
+  const bomGrAssignOpen = (next, a) => a.status === "open" && bomGrAssignDone(next, a) < a.qty;
+  const bomGrStepRemaining = (next, jobId, stepCode, target) => Math.max(0, target
+    - (next.grRecords ?? []).filter((record) => record.status === "active" && record.jobId === jobId && record.stepCode === stepCode).reduce((sum, record) => sum + record.good + record.reject, 0)
+    - (next.grAssignments ?? []).filter((a) => a.jobId === jobId && a.stepCode === stepCode && a.status === "open").reduce((sum, a) => sum + Math.max(0, a.qty - bomGrAssignDone(next, a)), 0));
+  // ตัวเขียนของส่วน grAssignments (assignGrWork 1-50 แถว · cancelGrAssignment แถวเดียว) · คืน { jobs: 0, orders: 0 }
+  function bomGrAssignSave(next, rows, base, cur, nextVersion, actor, at, action) {
+    const none = { jobs: 0, orders: 0 };
+    next.grAssignments ??= [];
+    next.versions.grAssignments ??= {};
+    if (!Array.isArray(rows) || rows.length < 1 || rows.length > 50 || (action === "cancelGrAssignment" && rows.length !== 1)) bomGrBad();
+    for (const row of rows) if (!row || typeof row !== "object" || Array.isArray(row)) bomGrBad();
+    if (!(bomGrHead(actor, "GR") || bomCanPlanOrders(actor))) fail("BOM_FORBIDDEN");
+    if (action === "cancelGrAssignment") {
+      const id = bomGrUuid(rows[0].id);
+      const why = bomGrReason(rows[0].reason);
+      const a = next.grAssignments.find((entry) => String(entry.id).toLowerCase() === id) ?? bomGrBad();
+      bomGrStale(next, "grAssignments", a.id, base, cur);
+      if (a.status !== "open") fail("BOM_INVALID_TRANSITION");
+      if (bomGrAssignDone(next, a) > 0) fail("BOM_GR_ASSIGN_STARTED");
+      Object.assign(a, { status: "cancelled", cancelReason: why, updatedBy: actor.name, updatedAt: at });
+      next.versions.grAssignments[a.id] = nextVersion;
+      return none;
+    }
+    const ids = [];
+    const workers = [];
+    let no = null;
+    let step = null;
+    let total = 0;
+    const parsed = rows.map((row) => {
+      const id = bomGrUuid(row.id);
+      if (ids.includes(id)) bomGrBad();
+      ids.push(id);
+      const jobNo = bomGrJobNo(row.jobId);
+      const stepCode = bomGrText(row.stepCode, 1, 20).toUpperCase();
+      if (no === null) { no = jobNo; step = stepCode; } else if (jobNo !== no || stepCode !== step) bomGrBad();
+      const workerId = bomGrText(row.workerId, 1, 40);
+      if (workers.includes(workerId)) bomGrBad();
+      workers.push(workerId);
+      const hours = bomGrNum(row.hours, 0, 24);
+      if (hours === null || hours <= 0 || Math.round(hours * 100) / 100 !== hours) bomGrBad();
+      const qty = bomGrInt(row.qty, 1, 10000000);
+      total += qty;
+      return { id, workerId, hours, qty };
+    });
+    const job = next.jobs.find((entry) => entry.id === no);
+    if (!job || job.dept !== "GR") bomGrBad();
+    if (!bomGrOrderOpen(next, job.orderId) || job.status === "done" || job.status === "hold") fail("BOM_INVALID_TRANSITION");
+    const orderRow = next.orders.find((order) => order.id === job.orderId);
+    if (orderRow?.salesCancelAt && !orderRow.salesCancelChoice) fail("BOM_INVALID_TRANSITION");
+    const target = next.grPlans.find((plan) => plan.jobId === job.id)?.steps.find((entry) => entry.code === step)?.qtyTarget;
+    if (target === undefined) bomGrBad();
+    const roster = bomGrWorkers("GR");
+    if (parsed.some((row) => !roster.some((worker) => worker.id === row.workerId))) bomGrBad();
+    if (parsed.some((row) => next.grAssignments.some((a) => String(a.id).toLowerCase() === row.id))) bomGrBad();
+    if (parsed.some((row) => next.grAssignments.some((a) => a.jobId === job.id && a.stepCode === step && a.workerId === row.workerId && bomGrAssignOpen(next, a)))) fail("BOM_INVALID_TRANSITION");
+    if (total > bomGrStepRemaining(next, job.id, step, target)) fail("BOM_GR_ASSIGN_EXCEEDS");
+    for (const row of parsed) {
+      next.grAssignments.push({ id: row.id, jobId: job.id, orderId: job.orderId, itemCode: job.itemCode, stepCode: step, workerId: row.workerId, workerName: roster.find((worker) => worker.id === row.workerId)?.name ?? "",
+        assignedDate: bomGrDay(at), hours: row.hours, qty: row.qty, status: "open", cancelReason: null, createdBy: actor.name, createdById: actor.id, createdAt: at, updatedBy: null, updatedAt: null });
+      next.versions.grAssignments[row.id] = nextVersion;
+    }
+    return none;
+  }
   // ตัวเขียนเดียวของห้าส่วน (private.bom_gr_save) · คืน { jobs, orders }
   function bomGrSave(next, rows, base, cur, nextVersion, actor, at, action) {
     const none = { jobs: 0, orders: 0 };
@@ -1657,6 +1746,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     const lead = planner || bomGrHead(actor, "GR");
     // ด่านหยาบของแผนกที่มีขั้นตอน (ก่อนอ่านงาน): หัวหน้าของ GR / PT / BG / PK
     const anyHead = planner || (BOM_STEP_DEPTS.includes(actor.dept) && bomGrHead(actor, actor.dept));
+    if (bomGrSection(action) === "grAssignments") return bomGrAssignSave(next, rows, base, cur, nextVersion, actor, at, action);
     if (!Array.isArray(rows) || rows.length !== 1) bomGrBad();
     const row = rows[0];
     if (!row || typeof row !== "object" || Array.isArray(row)) bomGrBad();
@@ -1803,6 +1893,11 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         if (fields.workDate > today || fields.workDate < "2000-01-01") bomGrBad();
         if (fields.reason !== null && !bomGrConfigNow(next, job.dept).reasons.includes(fields.reason)) bomGrBad();
       }
+      // งานมอบหมาย (20270302010000): พนักงาน GR เพิ่มผลได้เฉพาะงาน × ขั้นที่ได้รับมอบ (เปิดอยู่ · วันที่มอบ <= วันที่ทำงาน) · หลังตรวจรูปแถวทั้งหมด
+      if (action === "addGrRecord" && !recordLead && job.dept === "GR"
+        && !(next.grAssignments ?? []).some((a) => a.jobId === job.id && a.stepCode === fields.stepCode && a.workerId === actor.id && a.assignedDate <= fields.workDate && bomGrAssignOpen(next, a))) fail("BOM_GR_NOT_ASSIGNED");
+      // พนักงาน GR แก้ผลเดิมได้เฉพาะตัวเลข: เปลี่ยนขั้นหรือวันที่ไม่ได้
+      if (action === "editGrRecord" && !recordLead && job.dept === "GR" && (fields.stepCode !== record.stepCode || fields.workDate !== record.workDate)) fail("BOM_GR_NOT_ASSIGNED");
       if (record && (record.edits ?? []).length >= 100) bomGrBad();
       const workerName = (workerId) => bomGrWorkers().find((worker) => worker.id === workerId)?.name ?? (workerId === actor.id ? actor.name : record?.workerName ?? "");
       let label;
@@ -5617,6 +5712,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     if (!bomCanRead(actor) && !bomCanSell(actor)) fail("BOM_FORBIDDEN");
     return actor;
   };
+  // ผังสายการผลิต: แจ้งผู้รับผิดชอบ (app_gantt_notify_dept) ใบ × แผนกเดียวกันแจ้งซ้ำในวันเดียว = duplicate: true (ฐานข้อมูลจริงกันแจ้งซ้ำเอง · ที่นี่จำในหน่วยความจำ)
+  const factoryNotified = new Set();
   const ganttPlanOut = (actor) => {
     const store = ganttLoad();
     const master = bomLoad();
@@ -6137,6 +6234,27 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   const ganttAlertFeed = (actor) => (sandbox ? ganttAlertStore().alerts.filter((row) => row.recipient === actor.id)
     .map((row, index) => ({ row, index })).sort((a, b) => (a.row.at < b.row.at ? 1 : a.row.at > b.row.at ? -1 : b.index - a.index)).slice(0, 30)
     .map(({ row }) => ({ at: row.at, kind: row.kind, title: row.title, body: row.body, url: row.url ?? null })) : []);
+  // public.app_gantt_notify_dept(p_order, p_dept) (20270302010000 · ผังสายการผลิตของโรงงาน): ผู้ดูผัง (admin / ผู้จัดการทั่วไป / ผู้จัดการโรงงาน / ผู้ช่วย · แผนก PP · หัวหน้าแผนกใดก็ได้ · แผนก SA / EX)
+  //   แจ้งหัวหน้าแผนกที่เลือก + แผนก PP (ไม่ส่งถึงผู้กดเอง) ผ่านรายการแจ้งเตือนทดสอบเดียวกับแผนผลิต (kind factory_notify) · ใบ × แผนก × วัน (เวลาไทย) ซ้ำ = duplicate ไม่เขียนแถวใหม่
+  const FACTORY_NOTIFY_DEPTS = ["ST", "RB", "SR", "QA", "GR", "PT", "BG", "PK", "WH"];
+  function factoryNotify({ p_order, p_dept }) {
+    const actor = requireActor("BOM_FORBIDDEN");
+    if (!bomCanRead(actor) && !bomCanSell(actor)) fail("BOM_FORBIDDEN");
+    const viewer = ["admin", "general_manager", "factory_manager", "assistant_factory_manager", "department_manager", "assistant_department_manager"].includes(actor.role) || ["PP", "SA", "EX"].includes(actor.dept);
+    if (!viewer) fail("BOM_FORBIDDEN");
+    const pi = String(p_order ?? "").trim().toUpperCase();
+    if (typeof p_dept !== "string" || !FACTORY_NOTIFY_DEPTS.includes(p_dept) || !pi || pi.length > 40) fail("BOM_INVALID_PAYLOAD");
+    const order = bomLoad().orders.find((row) => String(row.id).toUpperCase() === pi) ?? fail("BOM_NOT_FOUND");
+    const store = ganttAlertStore();
+    store.factoryNotifies ??= [];
+    const day = bomGrDay(now());
+    if (store.factoryNotifies.some((row) => row.order === order.id && row.dept === p_dept && row.day === day)) return { ok: true, duplicate: true };
+    store.factoryNotifies.push({ order: order.id, dept: p_dept, day, by: actor.id });
+    ganttAlertSend([...ganttAlertPeople("head", p_dept), ...ganttAlertPeople("pp")], "factory_notify", `ขอให้ติดตามงานแผนก ${p_dept} ของใบสั่งผลิต ${order.id}`,
+      `${actor.name || "ผู้ใช้"} ขอให้ผู้รับผิดชอบแผนก ${p_dept} ตรวจงานของใบสั่งผลิต ${order.id}`, actor.id, null, order.id);
+    ganttPersist();
+    return { ok: true, duplicate: false };
+  }
   // ?ganttdemo=1 (M3.1): ฝ่ายขายเปิดหน้าของตัวเองก่อนที่ใครเปิดแผนผลิต (ยังไม่มีสถานะแจ้งเตือนเลย) = ตัวอย่างครั้งเดียวต่อชุดข้อมูล
   //   ใบ DEMO-SA-03 (กำหนดส่งคลังอีก 3 วัน คาดว่าเสร็จหลังกำหนด) เลยกำหนด แจ้งเมื่อ 26 ชม.ก่อน (ฝ่ายวางแผน + ฝ่ายขาย ตามกติกา) + สรุป 08:30 ล่าสุดของฝ่ายขาย
   //   ข้อความจากตัวช่วยเดียวกับการแจ้งจริง · จำนวนวันเป็นตัวเลขสาธิต (หน้าแผนผลิตปรับสถานะเป็นค่าที่คำนวณได้เงียบ ๆ เมื่อเปิด) · มีสถานะแล้ว = ไม่ใส่
@@ -6597,6 +6715,16 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       return ganttRates();
     },
     app_gantt_save: (args) => ganttSave(args ?? {}),
+    app_gantt_notify_dept(args) {
+      ganttReadActor();
+      const order = String(args?.p_order ?? "");
+      const dept = String(args?.p_dept ?? "");
+      if (!["ST", "RB", "SR", "QA", "GR", "PT", "BG", "PK", "WH"].includes(dept) || !order || !bomLoad().orders.some((row) => row.id === order)) fail("FACTORY_NOTIFY_INVALID");
+      const key = `${order}|${dept}|${costBangkokDay(now())}`;
+      const duplicate = factoryNotified.has(key);
+      factoryNotified.add(key);
+      return { ok: true, duplicate };
+    },
     // แผนผลิต เฟส 4 M2 (ดู ganttBaselineSave)
     app_gantt_baseline_save: (args) => ganttBaselineSave(args ?? {}),
     // แผนผลิต เฟส 3 (ดู ganttCapacitySave)
@@ -6607,6 +6735,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     app_gantt_capacity_save: (args) => ganttCapacitySave(args ?? {}),
     // แผนผลิต เฟส 4 M3 (ดู ganttAlertsSync) · ผู้อ่าน: ผู้อ่าน BOM หรือฝ่ายขาย
     app_gantt_alerts_sync: (args) => ganttAlertsSync(args ?? {}),
+    app_gantt_notify_dept: (args) => factoryNotify(args ?? {}),
     app_gantt_alerts() {
       const actor = ganttReadActor();
       ganttAlertDemoSeed(actor);
@@ -7239,6 +7368,8 @@ export function installMockSupabase(win, create, options = {}) {
     ganttDemo: params.has("ganttdemo"),
     // ?srscale=300 = ชุดสาธิตของ BOM + ล็อตยางเส้นยาวเพิ่มราว 300 ล็อตในหลายช่อง (ดู #/sr?tab=stock ที่ปริมาณจริง) · ใช้คู่กับ ?bomdemo=1 หรือ ?ganttdemo=1
     srScale: Math.max(0, Math.min(2000, Number(params.get("srscale")) || 0)),
+    // ?flowscale=300 = ชุดสาธิตของ BOM + ใบสั่งผลิตสมมติ 300 ใบทุกแผนก (กระดานสถานะ / ผังสายการผลิต ที่ปริมาณจริง: #/pp?p=gantt&gv=board) · ใช้ได้โดยไม่ต้องมี ?bomdemo=1
+    flowScale: Math.max(0, Math.min(2000, Number(params.get("flowscale")) || 0)),
     // ?mdrtrend=1 = ชุดสาธิตของสัญญาณแนวโน้มใน MNP LAB · MDR (สูตร DEMO-SHIFT / TREND / EDGE / OK / FEW และกราฟช่วงอ้างอิง DEMO-DROP / OUTLIER / 1DAY / SET ของ F1) · เปิดที่ #/lab?module=mdr&part=F1
     mdrTrendDemo: params.has("mdrtrend"),
     // ?mdrcure=1 = ชุดสาธิตของคอลัมน์ เงื่อนไขทดสอบ · t90 · นาทีที่กราฟนิ่ง · เวลาทดสอบแนะนำ ของรายการสูตร (สูตร CURE-* ของ F1 และ F2) · เปิดที่ #/lab?module=mdr&part=F1
@@ -7255,5 +7386,5 @@ export function installMockSupabase(win, create, options = {}) {
 
 export function mockSupabaseScript({ sandbox = false, itwo = false } = {}) {
   // createItwoMock ฉีดเป็นซอร์สก่อน createMockSupabase (ในเบราว์เซอร์ไม่มี import) · Node ใช้ตัวที่ import ไว้ด้านบน
-  return `(() => {\n${createItwoMock.toString()}\n${createMockSupabase.toString()}\n(${installMockSupabase.toString()})(window, createMockSupabase, ${JSON.stringify({ sandbox, itwo })});\n})();\n`;
+  return `(() => {\n${createItwoMock.toString()}\n${addFlowDemo.toString()}\n${createMockSupabase.toString()}\n(${installMockSupabase.toString()})(window, createMockSupabase, ${JSON.stringify({ sandbox, itwo })});\n})();\n`;
 }

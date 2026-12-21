@@ -20,7 +20,20 @@ const NOW = Date.parse("2026-11-23T10:00:00+07:00");
 const TODAY = "2026-11-23";
 const HL = "SE-HL24-YE03-400-19-30";
 const TP = "SE-TP01-OR01-100-18-65";
-const fresh = () => seed.buildSeed(NOW);
+// พนักงาน GR บันทึกผลได้เฉพาะงาน × ขั้นที่ได้รับมอบ (20270302010000): ชุดทดสอบเดิมนี้ให้ผู้ทำที่ระบุได้รับมอบทุกขั้นของทุกงาน GR ล่วงหน้า (ยอดมอบมาก ไม่ครบ) · กติกามอบหมายจริงทดสอบใน gr-assign.test.mjs
+function withGrants(d, workerId) {
+  d.grAssignments ??= [];
+  let n = 0;
+  for (const job of d.jobs.filter((entry) => entry.dept === "GR")) {
+    for (const step of R.grConfig(d).steps) {
+      n += 1;
+      d.grAssignments.push({ id: `7b000000-0000-4000-8000-${String(n).padStart(12, "0")}`, jobId: job.id, orderId: job.orderId, itemCode: job.itemCode, stepCode: step.code, workerId, workerName: "ผู้ทำทดสอบ", assignedDate: "2026-11-01",
+        hours: 8, qty: 1000000, status: "open", cancelReason: null, createdBy: "ทดสอบ", createdById: "t", createdAt: 1, updatedBy: null, updatedAt: null });
+    }
+  }
+  return d;
+}
+const fresh = () => withGrants(seed.buildSeed(NOW), "B05");
 const jobOf = (d, itemCode, orderId = "DEMO-26001") => d.jobs.find((job) => job.orderId === orderId && job.itemCode === itemCode);
 const rejects = (fn, pattern) => assert.throws(fn, (error) => { assert.match(error.message, pattern); return true; });
 const USERS = {
@@ -44,9 +57,9 @@ test("rules: the default config, the job steps (all 9 main steps for every job),
   assert.equal(R.grConfig(d).stored, true, "the demo saved its config");
   assert.equal(R.grTarget(R.grConfig(d), HL, "GR-09"), 12);
   assert.equal(R.grTarget(R.grConfig(d), HL, "GR-05"), null, "no target for that step");
-  assert.equal(R.grRequired(8, 12), 91.2, "hours × target × 0.95");
+  assert.equal(R.grRequired(8, 12), 96, "hours × target at 100%");
   assert.equal(R.grRequired(8, null), null);
-  assert.equal(R.grPercent(91.2, 91.2), 100);
+  assert.equal(R.grPercent(96, 96), 100);
   assert.equal(R.grPercent(10, null), null);
   // เจ้าของสั่ง "เริ่มครบ 9 ขั้นทุกงาน": ทุกขั้นสายหลักตามลำดับในตั้งค่า ไม่ขึ้นกับ routing · ต้องทำ = จำนวนแผนของงาน
   const tp = jobOf(d, TP);
@@ -93,8 +106,8 @@ test("rules: the summary groups records by day, step, worker and reject reason w
   assert.equal(all.records.length, grOnly.length);
   const step = (code) => all.byStep.find((row) => row.key === code);
   assert.equal(step("GR-04").good, 115);
-  assert.equal(step("GR-04").required, 304, "two days of 8 h × 20 × 0.95");
-  assert.equal(step("GR-04").percent, 37.8);
+  assert.equal(step("GR-04").required, 320, "two days of 8 h × 20 at 100%");
+  assert.equal(step("GR-04").percent, 35.9);
   assert.equal(step("GR-05").required, null, "no target, no required figure");
   assert.deepEqual(all.byReason.map((row) => [row.key, row.reject]), [["เจียร์เกิน", 3], ["ขนาดไม่ได้", 2], ["เจาะผิดตำแหน่ง", 1]]);
   assert.deepEqual(all.byWorker.map((row) => row.label).sort(), ["กมล ทดลองดี", "รัตนา สมมุติ", "สุนทร ใจงาม"].sort());
@@ -309,20 +322,22 @@ test("actions: database mode returns the request rows, the store sends only the 
   const hl = jobOf(d, HL);
   const out = A.addGrRecord(d, { jobId: hl.id, stepCode: "GR-09", hours: 2, good: 3 }, ctx("gr", { remote: true }));
   assert.equal(out.request.length, 1);
-  assert.deepEqual(storeApi.GR_ACTIONS, { saveGrConfig: "grConfig", setGrJobSteps: "grPlans", addGrRecord: "grRecords", editGrRecord: "grRecords", voidGrRecord: "grRecords",
+  assert.deepEqual(storeApi.GR_ACTIONS, { saveGrConfig: "grConfig", setGrJobSteps: "grPlans", addGrRecord: "grRecords", editGrRecord: "grRecords", voidGrRecord: "grRecords", assignGrWork: "grAssignments", cancelGrAssignment: "grAssignments",
     requestRods: "rodRequests", cancelRodRequest: "rodRequests", sendGrToPk: "grHandovers", receiveGrAtPk: "grHandovers", cancelGrHandover: "grHandovers" });
-  for (const list of ["grConfig", "grPlans", "grRecords", "rodRequests", "grHandovers", "grWorkers"]) assert.ok(storeApi.REMOTE_LISTS.includes(list), list);
+  for (const list of ["grConfig", "grPlans", "grRecords", "grAssignments", "rodRequests", "grHandovers", "grWorkers"]) assert.ok(storeApi.REMOTE_LISTS.includes(list), list);
   assert.equal(storeApi.diffMaster(fresh(), d, "addGrRecord").grRecords, undefined, "GR lists are never diffed as records");
-  for (const code of ["BOM_INVALID_GR", "BOM_GR_EXCEEDS"]) assert.doesNotMatch(storeApi.mapRemoteError({ code }).message, /BOM_/, `${code} has a Thai message`);
+  for (const code of ["BOM_INVALID_GR", "BOM_GR_EXCEEDS", "BOM_GR_NOT_ASSIGNED", "BOM_GR_ASSIGN_EXCEEDS", "BOM_GR_ASSIGN_STARTED"]) assert.doesNotMatch(storeApi.mapRemoteError({ code }).message, /BOM_/, `${code} has a Thai message`);
   assert.equal(seed.emptyState().grRecords.length, 0);
 });
 
 // ---------- Supabase จำลองของ harness ----------
 const BOM_KEY = "mnp-harness-bom-master";
 const memoryStorage = (map = new Map()) => ({ getItem: (key) => (map.has(key) ? map.get(key) : null), setItem: (key, value) => map.set(key, String(value)), removeItem: (key) => map.delete(key), map });
-const LISTS = ["items", "compounds", "colors", "colorSets", "packages", "boms", "processes", "routings", "customers", "orders", "jobs", "stock", "stockMoves", "fgMoves", "rodLots", "rodMoves", "grConfig", "grPlans", "grRecords", "rodRequests", "grHandovers"];
+const LISTS = ["items", "compounds", "colors", "colorSets", "packages", "boms", "processes", "routings", "customers", "orders", "jobs", "stock", "stockMoves", "fgMoves", "rodLots", "rodMoves", "grConfig", "grPlans", "grRecords", "grAssignments", "rodRequests", "grHandovers"];
 function mockScene() {
-  const data = fresh();
+  const data = seed.buildSeed(NOW);
+  data.grAssignments = [];
+  withGrants(data, "persona-gr");
   const master = { version: 1, epoch: "gr-e1", versions: {}, tombstones: [], audit: [], ...Object.fromEntries(LISTS.map((list) => [list, data[list] ?? []])) };
   const storage = memoryStorage();
   storage.setItem(BOM_KEY, JSON.stringify(master));
