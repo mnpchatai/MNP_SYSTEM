@@ -91,7 +91,7 @@
 
   function emptyState() {
     return { version: 6, counters: {}, users: USERS.map((user) => ({ ...user })), compounds: [], items: [], boms: [], orders: [], jobs: [], audit: [], colors: [], colorSets: [], packages: [], processes: rules().DEFAULT_PROCESSES.map((entry) => ({ ...entry })), routings: [], stock: [], stockMoves: [], rodLots: [], rodMoves: [],
-      grConfig: [], grPlans: [], grRecords: [], rodRequests: [], grHandovers: [], grWorkers: [], orderRequests: [] };
+      grConfig: [], grPlans: [], grRecords: [], rodRequests: [], grHandovers: [], grWorkers: [], orderRequests: [], grAssignments: [] };
   }
 
   // คลังแท่งยาว (SR) สาธิต: แท่งของงาน RB ที่ผูก WO ของใบ DEMO-26006 (ฮูล่า 60 ชุด ต้องใช้ 36 เส้น) และสต็อกกลางจากใบ DEMO-26008 ที่ปิดแล้ว
@@ -223,6 +223,9 @@
     A.sendGrToPk(d, { jobId: job.id, qty: 30, note: "ปลอกห่วงชุดแรก" }, at(evening(2) + HOUR, "planner"));
     A.receiveGrAtPk(d, { handoverId: d.grHandovers.at(-1).id }, at(evening(2) + 2 * HOUR, "planner"));
     record(1, "GR-DEMO-3", "GR-06", 8, 50);
+    // มอบหมายงาน (20270302010000): เจาะ (GR-09) ของ B05 มอบไว้เมื่อ 2 วันก่อน ยังไม่ครบยอด = ยกมาถึงวันนี้ · ทากาว (GR-05) วันนี้มอบสองคนทำร่วมกัน (ไม่มีเป้า หัวหน้ากรอกยอดรายคน)
+    A.assignGrWork(d, { jobId: job.id, stepCode: "GR-09", workers: [{ workerId: "B05", hours: 8 }] }, at(evening(2) + 30 * 60000, "planner"));
+    A.assignGrWork(d, { jobId: job.id, stepCode: "GR-05", workers: [{ workerId: "B05", hours: 4, qty: 30 }, { workerId: "GR-DEMO-2", hours: 4, qty: 30 }] }, at(now - 3 * HOUR, "planner"));
     // พนักงาน GR บันทึกผลของตัวเองเมื่อวานและวันนี้
     own(now - 2 * HOUR, -1, "GR-09", 8, 35, 1, "เจาะผิดตำแหน่ง");
     A.requestRods(d, { jobId: job.id, itemCode: "RB-DM02-02-YE03-204-19-34", qty: 10, note: "เส้นยางหมดที่โต๊ะตัด" }, at(now - 90 * 60000, "gr"));
@@ -235,6 +238,7 @@
     d.grRecords.forEach((row, index) => { row.id = grDemoId(1, index); });
     d.rodRequests.forEach((row, index) => { row.id = grDemoId(2, index); });
     d.grHandovers.forEach((row, index) => { row.id = grDemoId(3, index); });
+    (d.grAssignments ?? []).forEach((row, index) => { row.id = grDemoId(4, index); });
   };
 
   // ขั้นตอนรายแผนก PT / BG / PK สาธิต (20261224010000_bom_dept_steps.sql) · พนักงานสมมติของแต่ละแผนก (ชื่อสาธิต) ในชุด grWorkers (dept)

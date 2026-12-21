@@ -491,8 +491,8 @@ select throws_ok($$ select so_t.edit('251225-28107', '{"note":"แก้หล�
   'a cancelled order is not edited');
 
 -- 9. ชุดเรคอร์ด ----------------------------------------------------------------------------------------------------------------------
-select is((select count(*) from jsonb_object_keys(public.app_bom_master() - 'version' - 'epoch')), 23::bigint, 'the snapshot has twenty-three lists (orderRequests since 20261226010000)');
-select is((select count(*) from jsonb_object_keys(public.app_bom_master_since(0) -> 'changes')), 23::bigint, 'and so has the delta');
+select is((select count(*) from jsonb_object_keys(public.app_bom_master() - 'version' - 'epoch')), 24::bigint, 'the snapshot has twenty-four lists (grAssignments since 20270302010000) (orderRequests since 20261226010000)');
+select is((select count(*) from jsonb_object_keys(public.app_bom_master_since(0) -> 'changes')), 24::bigint, 'and so has the delta');
 -- แจ้ง: 28101 ยกเลิก · 28105 ยกเลิก · 28103 แก้ 2 + ยกเลิก · 28106 ยกเลิก · 28107 แก้ + ยกเลิก (คำสั่งที่ถูกปฏิเสธไม่เขียนอะไร)
 select is((select count(*)::integer from jsonb_array_elements(public.app_bom_master() -> 'orderRequests')), 8, 'the eight notices written above are listed');
 select is((select count(*)::integer from jsonb_array_elements(public.app_bom_master() -> 'orderRequests') r where r ->> 'status' = 'open'), 2,

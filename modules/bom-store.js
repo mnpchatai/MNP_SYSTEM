@@ -212,7 +212,7 @@
   //   requestedBy, requestedById, requestedAt, decidedBy, decidedAt }]
   //   ใบสั่งผลิตมี source ('PP' | 'SA' · ไม่มี = 'PP' ของฐานข้อมูลรุ่นก่อน) และ sentAt / sentBy เมื่อฝ่ายขายส่งให้ฝ่ายวางแผนแล้ว · salesCancelAt / By / Reason / Choice
   //   เมื่อฝ่ายขายยกเลิกใบที่เริ่มงานแล้ว (ขอยกเลิกกลางทาง = แถวใบที่สถานะเท่าเดิมพร้อม salesCancelReason · เวลา ผู้ ทางเลือกเซิร์ฟเวอร์ตั้งเอง)
-  const WORK_LISTS = Object.freeze(["customers", "orders", "jobs", "stock", "stockMoves", "fgMoves", "rodLots", "rodMoves", "grConfig", "grPlans", "grRecords", "rodRequests", "grHandovers", "orderRequests", "grWorkers"]);
+  const WORK_LISTS = Object.freeze(["customers", "orders", "jobs", "stock", "stockMoves", "fgMoves", "rodLots", "rodMoves", "grConfig", "grPlans", "grRecords", "grAssignments", "rodRequests", "grHandovers", "orderRequests", "grWorkers"]);
   const REMOTE_LISTS = Object.freeze([...MASTER_LISTS, ...WORK_LISTS]);
   const LOCAL_KEY = "mnp-bom-local-v1"; // รุ่นก่อนหน้าเก็บใบสั่งผลิต/งาน/บันทึกการใช้งานไว้ที่นี่ · ตอนนี้ไม่อ่านไม่เขียน (ข้อมูลทดสอบเก่าไม่ย้ายเข้าฐานข้อมูล)
   const compareKey = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -227,7 +227,7 @@
     customers: (record) => customerKey(record.name), orders: (record) => record.id, jobs: (record) => record.id,
     stock: (record) => record.itemCode, stockMoves: (record) => record.id, fgMoves: (record) => record.id, rodLots: (record) => record.id, rodMoves: (record) => record.id,
     grConfig: (record) => record.key ?? "gr", grPlans: (record) => record.jobId, grRecords: (record) => record.id, rodRequests: (record) => record.id, grHandovers: (record) => record.id, grWorkers: (record) => record.id,
-    orderRequests: (record) => record.id,
+    orderRequests: (record) => record.id, grAssignments: (record) => record.id,
   });
   const MASTER_DELETABLE = Object.freeze(["colorSets", "packages", "jobs"]);
   // ลำดับของชุดตามฐานข้อมูล: ใบสั่งผลิตใหม่สุดก่อน (วันที่สั่งผลิต แล้วเลขที่) · งานเรียงตามใบ แผนก ชิ้นงาน เลขงาน · ชุดอื่นเรียงตามกุญแจ
@@ -242,6 +242,7 @@
     rodRequests: (a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0) || compareKey(a.id, b.id),
     grHandovers: (a, b) => (Number(a.sentAt) || 0) - (Number(b.sentAt) || 0) || compareKey(a.id, b.id),
     orderRequests: (a, b) => (Number(a.requestedAt) || 0) - (Number(b.requestedAt) || 0) || compareKey(a.id, b.id),
+    grAssignments: (a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0) || compareKey(a.id, b.id),
     grWorkers: (a, b) => String(a.name ?? "").localeCompare(String(b.name ?? ""), "th") || compareKey(a.id, b.id),
   });
   // เป้าหมายการลบ: ชุดสี/แพ็กเกจ = {base, code} · งาน = {id}
@@ -271,7 +272,7 @@
   }
   // ส่วนต่างของข้อมูลก่อน/หลังรัน action → p_changes ของ app_bom_save_master (ระเบียนที่เพิ่ม/เปลี่ยน ส่งทั้งระเบียน · ชุดสี/แพ็กเกจ/งานลบได้)
   // stockMoves เซิร์ฟเวอร์เขียนเองเสมอ · stock ส่งเฉพาะ action countPartStock (การเบิกจ่ายหักสต็อกที่เซิร์ฟเวอร์ ค่าที่คำนวณในเครื่องใช้แสดงจนกว่าคำตอบมาถึง)
-  const SERVER_WRITTEN = Object.freeze(["stockMoves", "fgMoves", "rodLots", "rodMoves", "grConfig", "grPlans", "grRecords", "rodRequests", "grHandovers", "orderRequests", "grWorkers"]);
+  const SERVER_WRITTEN = Object.freeze(["stockMoves", "fgMoves", "rodLots", "rodMoves", "grConfig", "grPlans", "grRecords", "grAssignments", "rodRequests", "grHandovers", "orderRequests", "grWorkers"]);
   // คืนของซื้อ (undoOrderParts / returnOrderParts): ผลทั้งหมด (งานกลับไปรอเบิกจ่าย สต็อก ประวัติ) เซิร์ฟเวอร์คำนวณเอง จึงส่งเฉพาะแถวคำขอ { orderId, mode, reason, lines? } ในส่วน partReturns (action คืนแถวนี้ใน result.request)
   // สำเนาที่ action คำนวณในเครื่อง (งาน สต็อก) ใช้แสดงจนกว่าคำตอบมาถึง และยังใช้เทียบว่าระเบียนไหนเป็นของเรา
   const RETURN_ACTIONS = Object.freeze(["undoOrderParts", "returnOrderParts"]);
@@ -282,7 +283,8 @@
   const ROD_ACTIONS = Object.freeze({ receiveRods: "rodLots", decideRods: "rodLots", receiveRodsOpening: "rodLots", setRodLocation: "rodLots", issueRods: "rodMoves", reverseRodIssue: "rodMoves", adjustRods: "rodMoves" });
   // แปรรูปยาง GR (20261216010000_bom_gr_module.sql): action → ส่วนที่ส่งแถวคำขอเดียว (action คืน result.request เป็นอาร์เรย์หนึ่งแถว) · ยอดของงาน GR เซิร์ฟเวอร์คำนวณเองในธุรกรรมเดียวกัน
   const GR_ACTIONS = Object.freeze({ saveGrConfig: "grConfig", setGrJobSteps: "grPlans", addGrRecord: "grRecords", editGrRecord: "grRecords", voidGrRecord: "grRecords",
-    requestRods: "rodRequests", cancelRodRequest: "rodRequests", sendGrToPk: "grHandovers", receiveGrAtPk: "grHandovers", cancelGrHandover: "grHandovers" });
+    requestRods: "rodRequests", cancelRodRequest: "rodRequests", sendGrToPk: "grHandovers", receiveGrAtPk: "grHandovers", cancelGrHandover: "grHandovers",
+    assignGrWork: "grAssignments", cancelGrAssignment: "grAssignments" });
   // ขั้นตอนรายแผนก PT / BG / PK (20261224010000_bom_dept_steps.sql): ส่งงาน GR / PT / BG → PK · PK รับ · ยกเลิก / ย้อนรับ · PK → WH · ยกเลิกการส่งให้ WH = ส่วน grHandovers (แถวคำขอเดียว)
   // ตั้งค่า ขั้นตอนของงาน และผลรายวันของ PT / BG / PK ใช้ action เดิมของ GR (แผนกมาจากงาน หรือ dept ของแถวตั้งค่า)
   const DEPT_ACTIONS = Object.freeze({ sendToPk: "grHandovers", receiveAtPk: "grHandovers", cancelHandover: "grHandovers", sendPkToWh: "grHandovers", cancelPkToWh: "grHandovers" });
@@ -443,6 +445,9 @@
       BOM_FG_EXCEEDS: "ตัวเลขเปลี่ยนไปแล้ว: จำนวนที่รับเข้าคลังเกินที่ PK ส่งให้ WH จำนวนที่ส่งมอบเกินที่มีในใบ สต็อกสินค้าสำเร็จรูปที่ใบนี้ตั้งใช้ไม่พอ หรือยกเลิกการส่งให้ WH ในส่วนที่ WH รับเข้าคลังแล้ว (ให้ผู้จัดการ WH ย้อนรับเข้าก่อน) หรือฝ่ายขายลดจำนวนสั่งต่ำกว่าที่ส่งมอบลูกค้าแล้ว ระบบโหลดข้อมูลล่าสุดให้แล้ว กรุณาตรวจตัวเลขแล้วทำรายการอีกครั้ง",
       BOM_INVALID_ROD: "ทำรายการคลังยางเส้นยาวไม่ได้: ข้อมูลไม่ถูกต้อง (จำนวนรับต้องมากกว่า 0 และไม่เกินที่ส่งมา ค่าที่วัดครบตามสเปกและผลตรงกับค่าที่วัด ตำแหน่งจัดเก็บ 1-40 ตัวอักษร เหตุผลอย่างน้อย 3 ตัวอักษร เลขล็อตซ้ำ รหัสที่ไม่ใช่เส้นยาง (RB) หรือหยิบยางเส้นยาวจากถังของใบอื่น)",
       BOM_INVALID_GR: "ทำรายการขั้นตอนหรือการส่งงานของแผนกไม่ได้: ข้อมูลไม่ถูกต้อง (ขั้นต้องอยู่ในขั้นตอนของงาน ดี + เสียมากกว่า 0 ของเสียต้องมีเหตุผลจากรายการของแผนก ผู้ทำต้องเป็นพนักงานของแผนกงาน วันที่ไม่เกินวันนี้ ขั้นที่มีผลแล้วลบไม่ได้ งานหรือการส่งไม่ตรงกับแผนก หรือรายการนี้ถูกบันทึกไปแล้ว)",
+      BOM_GR_NOT_ASSIGNED: "บันทึกผลไม่ได้: งานและขั้นนี้ยังไม่ได้มอบหมายให้คุณ (หรือคุณรายงานครบยอดที่ได้รับมอบแล้ว) ให้หัวหน้าแผนกมอบหมายก่อน",
+      BOM_GR_ASSIGN_EXCEEDS: "ยอดที่มอบเกินยอดของขั้นนี้ที่ยังไม่ได้มอบ (อาจมีผู้อื่นมอบหรือบันทึกผลไปก่อน) ระบบโหลดข้อมูลล่าสุดให้แล้ว ลดยอดแล้วลองอีกครั้ง",
+      BOM_GR_ASSIGN_STARTED: "ยกเลิกการมอบหมายไม่ได้: ผู้ทำเริ่มบันทึกผลของงานและขั้นนี้แล้ว ระบบโหลดข้อมูลล่าสุดให้แล้ว",
       BOM_GR_EXCEEDS: "ตัวเลขเปลี่ยนไปแล้ว: ของดีของงานต้องไม่น้อยกว่าที่ส่งต่อไปแล้ว (ส่งให้ PK หรือ WH เกินของดีที่ยังไม่ได้ส่ง หรือแก้ / ยกเลิกผล / เปลี่ยนขั้นตอนจนของดีต่ำกว่าที่ส่งแล้ว ให้ยกเลิกการส่งหรือให้หัวหน้าแผนก PK ย้อนการรับก่อน) ระบบโหลดข้อมูลล่าสุดให้แล้ว กรุณาตรวจตัวเลขแล้วทำรายการอีกครั้ง",
       BOM_ROD_EXCEEDS: "ตัวเลขเปลี่ยนไปแล้ว: ยางเส้นยาวในคลังยางเส้นยาว (SR) ไม่พอที่จะจ่าย ปรับ หรือใช้ตอนปล่อยผลิต (อาจมีผู้อื่นจ่ายหรือปล่อยผลิตใบอื่นไปก่อน) ระบบโหลดข้อมูลล่าสุดให้แล้ว กรุณาตรวจตัวเลขแล้วทำรายการอีกครั้ง",
       BOM_ROD_SLOT_SHORT: "ตัวเลขเปลี่ยนไปแล้ว: ยางเส้นยาวในช่องนี้ไม่พอ (อาจมีผู้อื่นจ่ายหรือย้ายช่องไปก่อน) ระบบโหลดข้อมูลล่าสุดให้แล้ว กรุณาตรวจยอดของช่องแล้วลองอีกครั้ง",
@@ -470,7 +475,7 @@
     return Object.assign(new Error(message), { code });
   }
   // การชน: ระเบียนที่แตะถูกผู้อื่นแก้ไปก่อน · เวอร์ชันฐานไม่ตรงฐานข้อมูล · เลขซ้ำ · สถานะใบเปลี่ยนไปแล้ว → ตามทันฐานข้อมูลก่อนให้ผู้ใช้ทำรายการใหม่
-  const CONFLICT_CODES = Object.freeze(["BOM_STALE", "BOM_INVALID_PAYLOAD", "BOM_CONFLICT", "BOM_INVALID_TRANSITION", "BOM_RESET", "BOM_INSUFFICIENT_STOCK", "BOM_INVALID_RETURN", "BOM_FG_EXCEEDS", "BOM_ROD_EXCEEDS", "BOM_ROD_SLOT_SHORT", "BOM_GR_EXCEEDS", "BOM_REVISION_IMMUTABLE"]);
+  const CONFLICT_CODES = Object.freeze(["BOM_STALE", "BOM_INVALID_PAYLOAD", "BOM_CONFLICT", "BOM_INVALID_TRANSITION", "BOM_RESET", "BOM_INSUFFICIENT_STOCK", "BOM_INVALID_RETURN", "BOM_FG_EXCEEDS", "BOM_ROD_EXCEEDS", "BOM_ROD_SLOT_SHORT", "BOM_GR_EXCEEDS", "BOM_GR_ASSIGN_EXCEEDS", "BOM_GR_ASSIGN_STARTED", "BOM_GR_NOT_ASSIGNED", "BOM_REVISION_IMMUTABLE"]);
 
   // พนักงานที่ล็อกอิน (state.employee ของ app.js: บัญชีทดสอบในโหมดทดสอบ หรือพนักงานจริง) → ผู้ใช้ของ BOM
   // admin → admin · ผู้ช่วยผู้จัดการโรงงานขึ้นไป และผู้จัดการแผนกในสายผลิต → manager · แผนกวางแผน PP → planner · RB/GR/PT/BG/ST/WH → บทบาทของแผนกนั้น · อื่นๆ → ดูอย่างเดียว

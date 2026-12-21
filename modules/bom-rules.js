@@ -1815,8 +1815,9 @@
   const GR_LIMITS = Object.freeze({ steps: 40, reasons: 30, targets: 2000, name: 60, perHour: 100000, hours: 24, people: 50, qty: 10000000, note: 200, reasonMin: 3, reasonMax: 200, edits: 100, requestQty: 100000 });
   const GR_STEP_CODE = /^GR-[A-Z0-9]{1,10}$/;
   const GR_STEP_KIND_LABEL = Object.freeze({ main: "สายหลัก", side: "ขั้นเสริม" });
-  // ต้องทำ = ชั่วโมง × เป้า (ชิ้น/ชม. ที่ 100%) × 0.95 · % สำเร็จ = ดี ÷ ต้องทำ · ถึง 100% = ผ่านเป้า (สีเขียว)
-  const GR_TARGET_FACTOR = 0.95;
+  // ต้องทำ = ชั่วโมง × เป้า (ชิ้น/ชม. ที่ 100%) · % สำเร็จ = ดี ÷ ต้องทำ · ถึง 100% = ผ่านเป้า (สีเขียว)
+  // เจ้าของสั่ง 2026-12-21: เป้า 100% ทั้งระบบ (เดิม × 0.95) จึงไม่มีตัวคูณลดอีก
+  const GR_TARGET_FACTOR = 1;
   const GR_RECORD_STATUS_LABEL = Object.freeze({ active: "ใช้อยู่", void: "ยกเลิกแล้ว" });
   const GR_HANDOVER_STATUS_LABEL = Object.freeze({ sent: "รอ PK รับ", received: "PK รับแล้ว", cancelled: "ยกเลิกแล้ว" });
   const GR_REQUEST_STATUS_LABEL = Object.freeze({ open: "รอ SR จ่าย", covered: "SR จ่ายครบแล้ว", cancelled: "ยกเลิกแล้ว" });
@@ -2070,6 +2071,80 @@
     return { records, byDay, byStep, byWorker, byReason };
   }
 
+  // ---------- มอบหมายงาน GR (20270302010000_bom_gr_assignments.sql) ----------
+  // ชุด grAssignments: { id, jobId, orderId, itemCode, stepCode, workerId, workerName, assignedDate (YYYY-MM-DD ตามเวลาไทย · เซิร์ฟเวอร์กำหนด), hours, qty, status (open | cancelled), cancelReason, createdBy, createdAt, ... }
+  // "เสร็จ" ไม่เก็บ คิดจากผลรายวัน: ดี + เสียที่ผู้ทำคนเดียวกันรายงานของงาน x ขั้นเดียวกันตั้งแต่วันที่มอบ (ตรงกับ private.bom_gr_assigned_done)
+  // มอบหมายที่เปิดอยู่ = status open และผู้ทำยังรายงานไม่ถึงยอดที่มอบ · ยอดที่ยังไม่ถึงของวันนี้ยกไปวันถัดไปกับผู้ทำคนเดิม (ไม่มีวันหมดอายุ จนครบยอดหรือหัวหน้ายกเลิก)
+  const GR_DAY_HOURS = 8;
+  const grAssignmentDone = (data, assignment) => {
+    let done = 0;
+    for (const record of data?.grRecords ?? []) {
+      if (record.status !== "active" || record.jobId !== assignment?.jobId || record.stepCode !== assignment?.stepCode || record.workerId !== assignment?.workerId) continue;
+      if (String(record.workDate) >= String(assignment?.assignedDate)) done += (Number(record.good) || 0) + (Number(record.reject) || 0);
+    }
+    return grRound(done);
+  };
+  // ของดีที่ผู้ทำรายงานแล้วตั้งแต่วันที่มอบ (ไว้แสดงแถบ ดี/ยอดที่มอบ · การนับว่าครบยอดใช้ ดี + เสีย ตามด้านบน)
+  const grAssignmentGood = (data, assignment) => grRound((data?.grRecords ?? []).filter((record) => record.status === "active" && record.jobId === assignment?.jobId
+    && record.stepCode === assignment?.stepCode && record.workerId === assignment?.workerId && String(record.workDate) >= String(assignment?.assignedDate))
+    .reduce((total, record) => total + (Number(record.good) || 0), 0));
+  const grAssignmentLeft = (data, assignment) => Math.max(0, grRound((Number(assignment?.qty) || 0) - grAssignmentDone(data, assignment)));
+  const grAssignmentOpen = (data, assignment) => assignment?.status === "open" && grAssignmentLeft(data, assignment) > 0;
+  // ยกมาจากวันก่อน: เปิดอยู่และวันที่มอบก่อนวันนี้
+  const grAssignmentCarried = (data, assignment, today) => grAssignmentOpen(data, assignment) && String(assignment.assignedDate) < String(today);
+  // ยังยกเลิกได้ = ผู้ทำยังไม่มีผล (active) ของงาน x ขั้นนี้ตั้งแต่วันที่มอบ (ตรงกับฐานข้อมูล)
+  const grAssignmentCancelable = (data, assignment) => assignment?.status === "open"
+    && !(data?.grRecords ?? []).some((record) => record.status === "active" && record.jobId === assignment.jobId && record.stepCode === assignment.stepCode
+      && record.workerId === assignment.workerId && String(record.workDate) >= String(assignment.assignedDate));
+  const grAssignmentsOf = (data, filter = {}) => (data?.grAssignments ?? []).filter((assignment) => (!filter.workerId || assignment.workerId === filter.workerId)
+    && (!filter.jobId || assignment.jobId === filter.jobId) && (!filter.stepCode || assignment.stepCode === filter.stepCode));
+  // งานที่ผู้ทำมีเปิดอยู่ เรียงเก่าก่อน (งานที่ยกมาขึ้นก่อน) แล้วตามเวลาที่มอบ
+  const grOpenAssignments = (data, workerId) => (!workerId ? [] : grAssignmentsOf(data, { workerId })).filter((assignment) => grAssignmentOpen(data, assignment))
+    .sort((a, b) => String(a.assignedDate).localeCompare(String(b.assignedDate)) || (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0) || String(a.id).localeCompare(String(b.id)));
+  // พนักงานบันทึกผลของงาน x ขั้นนี้ได้ไหม (กติกาเดียวกับ bom_gr_save_record ของ GR): มีมอบหมายเปิดอยู่และวันที่มอบ <= วันที่ทำงาน
+  const grStaffAssigned = (data, workerId, jobId, stepCode, workDate) => Boolean(workerId) && grAssignmentsOf(data, { workerId, jobId, stepCode })
+    .some((assignment) => grAssignmentOpen(data, assignment) && String(assignment.assignedDate) <= String(workDate));
+  // ยอดของขั้นที่ยังไม่ได้มอบ = ต้องทำของขั้น (qtyTarget ในแผนของงาน) - (ดี + เสีย) ที่บันทึกแล้วของทุกคน - ส่วนที่มอบไว้ยังไม่ทำ · null = งานนี้ไม่มีขั้นนี้
+  function grStepRemaining(data, jobId, stepCode) {
+    const step = (grPlanOf(data, jobId)?.steps ?? []).find((entry) => entry.code === stepCode);
+    if (!step) return null;
+    const recorded = grActiveRecords(data, jobId).filter((record) => record.stepCode === stepCode).reduce((total, record) => total + (Number(record.good) || 0) + (Number(record.reject) || 0), 0);
+    const assignedLeft = grAssignmentsOf(data, { jobId, stepCode }).filter((assignment) => assignment.status === "open").reduce((total, assignment) => total + grAssignmentLeft(data, assignment), 0);
+    return Math.max(0, grRound((Number(step.qtyTarget) || 0) - recorded - assignedLeft));
+  }
+  // ชั่วโมงที่ผู้ทำมีเหลืออยู่ของงานที่เปิด = ชั่วโมงที่มอบ x ส่วนที่ยังไม่ทำ ÷ ยอดที่มอบ (มอบวันนี้ยังไม่ทำ = เต็มจำนวน) · ใช้เทียบกับวันละ 8 ชม.
+  const grWorkerHours = (data, workerId) => grRound(grOpenAssignments(data, workerId)
+    .reduce((total, assignment) => total + (Number(assignment.hours) || 0) * grAssignmentLeft(data, assignment) / Math.max(1, Number(assignment.qty) || 1), 0) * 100) / 100;
+  // แบ่งยอดให้หลายคน (ต้นแบบ split()): entries = [{ hours, qty? }] · perHour = เป้า ชิ้น/ชม. ที่ 100% (null = ยังไม่ตั้งเป้า)
+  //  - มีเป้า: ยอดรวม = min(Σ ชั่วโมง x เป้า ปัดเป็นจำนวนเต็ม, ยอดที่ยังไม่ได้มอบ) แล้วแบ่งตามสัดส่วนชั่วโมง (ปัดลงก่อน เศษที่เหลือให้คนที่เศษมากสุด ผลรวมเท่ายอดรวมพอดี)
+  //  - ไม่มีเป้า: หัวหน้ากรอกยอดรายคนเอง (qty) ตรวจเฉพาะจำนวนเต็ม >= 1 และรวมไม่เกินยอดที่ยังไม่ได้มอบ
+  // คืน { mode: "target" | "manual", qtys, total, remaining, capped (ถูกลดเพราะเกินยอดที่ยังไม่ได้มอบ), error ("" | "no_hours" | "none_left" | "too_small" | "bad_qty" | "exceeds") }
+  function grSplit(entries, perHour, remaining) {
+    const left = Math.max(0, Math.floor(Number(remaining) || 0));
+    const rows = (entries ?? []).map((entry) => ({ hours: Number(entry?.hours) || 0, qty: entry?.qty }));
+    if (!rows.length || rows.some((row) => !(row.hours > 0))) return { mode: Number(perHour) > 0 ? "target" : "manual", qtys: rows.map(() => 0), total: 0, remaining: left, capped: false, error: "no_hours" };
+    if (!(Number(perHour) > 0)) {
+      const qtys = rows.map((row) => Number(row.qty));
+      const total = qtys.reduce((sum, qty) => sum + (Number.isFinite(qty) ? qty : 0), 0);
+      const bad = qtys.some((qty) => !Number.isInteger(qty) || qty < 1);
+      return { mode: "manual", qtys: qtys.map((qty) => (Number.isFinite(qty) ? qty : 0)), total, remaining: left, capped: false, error: bad ? "bad_qty" : total > left ? "exceeds" : "" };
+    }
+    if (left < 1) return { mode: "target", qtys: rows.map(() => 0), total: 0, remaining: left, capped: false, error: "none_left" };
+    const raw = rows.map((row) => row.hours * Number(perHour) * GR_TARGET_FACTOR);
+    const rawTotal = raw.reduce((sum, value) => sum + value, 0);
+    const wanted = Math.max(1, Math.round(rawTotal));
+    const total = Math.min(wanted, left);
+    const exact = raw.map((value) => value / rawTotal * total);
+    const qtys = exact.map(Math.floor);
+    let rest = total - qtys.reduce((sum, qty) => sum + qty, 0);
+    for (const index of exact.map((value, i) => i).sort((a, b) => (exact[b] - qtys[b]) - (exact[a] - qtys[a]) || a - b)) {
+      if (rest <= 0) break;
+      qtys[index] += 1;
+      rest -= 1;
+    }
+    return { mode: "target", qtys, total, remaining: left, capped: wanted > left, error: qtys.some((qty) => qty < 1) ? "too_small" : "" };
+  }
+
   // ---------- จัดรูปแบบ ----------
   // วันที่แบบเดียวกับ formatDate ของระบบหลัก: วัน เดือนย่อ ปี พ.ศ. 4 หลัก (เช่น 6 พ.ย. 2569)
   const TH_MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
@@ -2121,6 +2196,7 @@
     deptHandoverSummary, pkToWhPosition, pkReadiness, deptMaterials,
     grConfig, grPeople, grStepOf, grStepName, grTarget, grRequired, grPercent, grPlanOf, grDefaultSteps, grActiveRecords, grJobTotals, grHandoverSummary, grJobProgress,
     grIssuedSince, grRequestState, grOpenRequests, grRodCodesOf, grLotsIssued, grDay, grSummary,
+    GR_DAY_HOURS, grAssignmentDone, grAssignmentGood, grAssignmentLeft, grAssignmentOpen, grAssignmentCarried, grAssignmentCancelable, grAssignmentsOf, grOpenAssignments, grStaffAssigned, grStepRemaining, grWorkerHours, grSplit,
     DEFAULT_PROCESSES, structureTree, flowOf, productionSteps,
     toCsv, fmtDate, fmtDateTime, fmtQty, fmtNum, toInputDate, fromInputDate, orderTypeOf,
   };
