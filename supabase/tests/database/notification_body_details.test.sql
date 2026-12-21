@@ -277,6 +277,13 @@ select ok(
   'NCR edit_*: the note is labelled เหตุผล'
 );
 
+-- ncr_edit_after บันทึก signoff_reset (note ว่าง) ตามหลัง edit_section<N> ก่อนแจ้งเตือน: เหตุผลการแก้ไขต้องยังอยู่
+select private.ncr_log('77000000-0000-0000-0000-000000000001', 'awaiting_signoff', 'awaiting_signoff', 'signoff_reset', null, '50000000-0000-0000-0000-000000000003');
+select ok(
+  private.ncr_notification_body('/ncr/77000000-0000-0000-0000-000000000001', 'NBD-1/26 · NBD สินค้าทดสอบ') like '%' || E'\n' || 'เหตุผล: แก้ตัวเลขผิด',
+  'NCR edit then signoff_reset: the edit reason still shows'
+);
+
 select private.ncr_log('77000000-0000-0000-0000-000000000001', 'awaiting_signoff', 'awaiting_signoff', 'something_else', 'ข้อความอื่น', '50000000-0000-0000-0000-000000000003');
 select ok(
   private.ncr_notification_body('/ncr/77000000-0000-0000-0000-000000000001', 'NBD-1/26 · NBD สินค้าทดสอบ') like '%' || E'\n' || 'หมายเหตุ: ข้อความอื่น',

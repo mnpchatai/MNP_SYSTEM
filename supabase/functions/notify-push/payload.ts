@@ -57,7 +57,7 @@ export function pushTitle(
   const base = String(title ?? "").replace(/\s+/g, " ").trim();
   const number = String(requestNo ?? "").trim();
   // เนื้อหาที่แสดงใต้หัวข้อมีเลขที่อยู่แล้ว (บรรทัดแรกของ body หลายบรรทัด) ไม่ต้องต่อเลขที่ท้ายหัวข้อซ้ำ
-  const bodyHasNumber = !!number && String(body ?? "").includes(number);
+  const bodyHasNumber = !!number && String(body ?? "").split(/\r?\n/, 1)[0].includes(number);
   const text = number && !bodyHasNumber && !base.includes(number) ? `${base} · ${number}` : base;
   const fallback = text || "มีการแจ้งเตือนใหม่";
   return fallback.length > MAX_TITLE_LENGTH ? `${fallback.slice(0, MAX_TITLE_LENGTH - 1)}…` : fallback;

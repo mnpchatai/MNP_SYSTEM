@@ -349,7 +349,8 @@ begin
   -- แถวประวัติที่ private.ncr_log เขียนในธุรกรรมเดียวกันก่อนแจ้งเตือน (ส่งกลับ ขอข้อมูล ยกเลิก ฯลฯ)
   select h.changed_by, nullif(btrim(h.note), ''), h.action, true into v_actor_id, v_note, v_hist_action, v_found_history
   from public.ncr_status_history h
-  where h.ncr_id = v_ncr.id and h.changed_at = now()
+  -- ncr_edit_after บันทึก edit_section<N> (มีเหตุผล) แล้วตามด้วย signoff_reset (note ว่าง) ก่อนแจ้งเตือน: ข้าม signoff_reset
+  where h.ncr_id = v_ncr.id and h.changed_at = now() and h.action <> 'signoff_reset'
   order by h.id desc
   limit 1;
   if v_found_history then
