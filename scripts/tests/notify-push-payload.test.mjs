@@ -180,3 +180,8 @@ test("push body carries the full notification text under the title", () => {
   const payload = JSON.stringify({ title: pushTitle("ห".repeat(500), "MT 012/26"), body: long, url: "#/notifications", tag: "n-00000000-0000-0000-0000-000000000000" });
   assert.ok(new TextEncoder().encode(payload).length < 3000, "stays well under the ~4 KB Web Push limit");
 });
+
+test("push title keeps the number when it only appears below the body's first line", () => {
+  assert.equal(pushTitle("มีคำร้องรออนุมัติ", "MT 012/26", "ปั๊มน้ำรั่ว\nอ้างอิง MT 012/26"), "มีคำร้องรออนุมัติ · MT 012/26");
+  assert.equal(pushTitle("มีคำร้องรออนุมัติ", "MT 012/26", "MT 012/26 · ปั๊มน้ำรั่ว"), "มีคำร้องรออนุมัติ");
+});
