@@ -33,9 +33,9 @@ select is(
   'more_info title names the document and the result'
 );
 select is(
-  (select body from public.notifications where request_id = (select id from target)),
+  (select split_part(body, E'\n', 1) from public.notifications where request_id = (select id from target)),
   (select request_no || ' เปลี่ยนเป็น ขอข้อมูลเพิ่ม' from target),
-  'body uses the Thai status label, not the enum code'
+  'the first body line uses the Thai status label, not the enum code (more lines follow: notification_body_details)'
 );
 select is(
   (select recipient_id from public.notifications where request_id = (select id from target)),

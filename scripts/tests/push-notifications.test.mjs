@@ -145,6 +145,22 @@ test("only unread notifications carry the id that the click handler uses", () =>
   assert.doesNotMatch(html({ id: "n3", read_at: "2026-11-21T00:00:00Z" }), /data-notification-id/);
 });
 
+test("a multi-line body is escaped, keeps its own element for line breaks, and the date has its own element", () => {
+  const context = vm.createContext({
+    notificationHref: () => null, uiIcon: () => "", requestTypeIcon: () => "", requestPalette: () => "", formatDate: () => "วันที่",
+    escapeHtml: (value) => String(value).replace(/</g, "&lt;"), NOTIFICATION_TYPE_BY_PREFIX: {},
+  });
+  vm.runInContext(extractFunction("function notificationItemHtml("), context);
+  const html = (item) => vm.runInContext("notificationItemHtml", context)({ title: "t", created_at: "x", ...item });
+  const multi = html({ body: "A-1 · <b>เรื่อง</b>\nผู้ยื่น: สายฝน\nสิ่งที่ต้องทำ: พิจารณาอนุมัติ" });
+  assert.match(multi, /<span class="notification-body">A-1 · &lt;b>เรื่อง&lt;\/b>\nผู้ยื่น: สายฝน\nสิ่งที่ต้องทำ: พิจารณาอนุมัติ<\/span><span class="notification-time">วันที่<\/span>/);
+  // ไม่มีเนื้อหา = ไม่มีบล็อกเนื้อหาว่าง เหลือเฉพาะวันที่
+  const empty = html({ body: "" });
+  assert.doesNotMatch(empty, /notification-body/);
+  assert.match(empty, /<span class="notification-time">วันที่<\/span>/);
+  assert.match(readFileSync(new URL("../../styles.css", import.meta.url), "utf8"), /\.notification-body \{ white-space: pre-line;/);
+});
+
 // แถบในหน้าจริง: ใช้ MNP_PUSH ตัวจริง ส่วน app.js ตัดฟังก์ชันมารันแยก
 function buildPrompt({ sandbox = false, labOnly = false, path = "dashboard", environment = {}, cache = { owner: null, value: null }, storage = null, now = Date.parse("2026-11-21T08:00:00Z"), paused = false } = {}) {
   const checks = [];

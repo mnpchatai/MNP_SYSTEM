@@ -1,6 +1,14 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.116.0";
 import nodemailer from "npm:nodemailer@6.9.16";
+import {
+  bodyToHtml,
+  dedupeBodyForEmail,
+  escapeHtml,
+  localizeStatuses,
+  statusFromBody,
+  statusLabels,
+} from "./body.ts";
 
 // ตัวส่งอีเมลแจ้งเตือนของ pilot web — ทำงานเป็น "คิว" ไม่ใช่ "ส่งตามคำสั่งของหน้าจอ"
 //
@@ -278,16 +286,6 @@ const statusChangePresentations: Record<string, (ctx: DocContext) => Presentatio
   }),
 };
 
-/** สถานะใหม่จาก body ของ trigger ("<เลขที่> เปลี่ยนเป็น <รหัสหรือคำไทย>") — ใช้ค่าตอนเกิดเหตุการณ์
- *  ไม่ใช่สถานะปัจจุบันของคำร้อง เพราะคิวอาจส่งช้ากว่า และคำร้องอาจเปลี่ยนสถานะต่อไปแล้ว
- *  แจ้งเตือนอื่นใช้ body รูป "<เลขที่> · <เรื่อง>" จึงไม่ตรงรูปนี้ */
-function statusFromBody(body: string | null | undefined) {
-  const value = /^\S+ เปลี่ยนเป็น (.+?)\s*$/.exec(body ?? "")?.[1];
-  if (!value) return null;
-  if (Object.hasOwn(statusLabels, value)) return value;
-  return Object.keys(statusLabels).find((code) => statusLabels[code] === value) ?? null;
-}
-
 // แจ้งเตือนชนิดอื่นที่ RPC ส่ง (ดูชื่อใน supabase/migrations) จับจากคำในชื่อเรื่องตามลำดับ
 // ลำดับมีผล: กฎที่เฉพาะเจาะจงกว่าต้องมาก่อน เช่น "ตรวจรับไม่ผ่าน" ก่อน "ตรวจรับผ่าน" ก่อน "รอตรวจรับ"
 // และ "มอบหมายช่างให้...ของคุณ" (ถึงผู้แจ้ง) ก่อน "ได้รับมอบหมายงาน" (ถึงช่าง)
@@ -441,40 +439,10 @@ function presentationFor(
   return urgent ? { ...presentation, heading: URGENT_PREFIX + presentation.heading } : presentation;
 }
 
-// enum ในฐานข้อมูลเป็นภาษาอังกฤษ ผู้รับอีเมลอ่านไม่รู้เรื่อง แปลที่นี่แทนการไปแก้ RPC ทุกตัว
-// (ชุดคำแปลตรงกับ statusLabels/priorityLabels ใน app.js เพื่อให้เว็บกับอีเมลพูดตรงกัน)
-const statusLabels: Record<string, string> = {
-  draft: "ฉบับร่าง",
-  pending_approval: "รออนุมัติ",
-  approved: "อนุมัติแล้ว",
-  in_progress: "กำลังดำเนินการ",
-  more_info: "ขอข้อมูลเพิ่ม",
-  completed: "เสร็จแล้ว",
-  rejected: "ไม่อนุมัติ",
-  cancelled: "ยกเลิก",
-  pending_assign: "รอมอบหมายช่าง",
-  assigned: "รอดำเนินการ",
-  pending_verify: "รอผู้แจ้งตรวจสอบ",
-  acknowledged: "รับทราบข้อมูล",
-};
+// (statusLabels / localizeStatuses อยู่ใน body.ts เพื่อให้ทดสอบได้)
 const priorityLabels: Record<string, string> = {
   low: "ต่ำ", normal: "ปกติ", high: "สูง", urgent: "เร่งด่วน",
 };
-
-/** แทนรหัสสถานะอังกฤษที่ RPC ใส่ไว้ใน body ด้วยคำไทย เช่น "เปลี่ยนเป็น approved" */
-function localizeStatuses(text: string) {
-  return text.replace(
-    /\b(draft|pending_approval|approved|in_progress|more_info|completed|rejected|cancelled|pending_assign|assigned|pending_verify|acknowledged)\b/g,
-    (code) => statusLabels[code] ?? code,
-  );
-}
-
-// ชื่อเรื่อง/คำอธิบายคำร้องเป็นข้อความที่ผู้ใช้พิมพ์เอง ต้อง escape ก่อนวางลง HTML เสมอ
-function escapeHtml(value: unknown) {
-  return String(value ?? "")
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-}
 
 function formatDate(value: string | null | undefined, withTime = false) {
   if (!value) return null;
@@ -602,7 +570,6 @@ async function issueSetupLink(admin: Admin, employeeId: string, employeeNo: stri
 
 function buildMessage(row: PendingNotification, detail: RequestDetail | undefined, setup?: SetupInfo): Message {
   const accent = presentationFor(row, detail);
-  const body = localizeStatuses(row.body ?? "");
   const link = setup ? setup.link : linkFor(row);
   const fields = setup ? [{ label: "ID เข้าใช้งาน", value: setup.employeeNo }] : fieldsFor(detail);
   const ref = detail?.request_no ? ` · ${detail.request_no}` : "";
@@ -610,6 +577,11 @@ function buildMessage(row: PendingNotification, detail: RequestDetail | undefine
   const lead = setup ? "ผู้ดูแลระบบอนุมัติสิทธิ์เข้าใช้งานระบบของคุณเรียบร้อยแล้ว" : accent.lead;
   const next = setup ? null : accent.next;
   const heading = accent.heading;
+  // body หลายบรรทัดของใบคำร้อง: ตัดบรรทัดที่ซ้ำกับตารางข้อมูลและกล่อง "สิ่งที่ต้องทำต่อ" ของอีเมล (แปลสถานะก่อน ตัดซ้ำทีหลัง)
+  const localized = localizeStatuses(row.body ?? "");
+  const body = row.request_id && !setup
+    ? dedupeBodyForEmail(localized, { requestNo: detail?.request_no, hasFields: !!detail && fields.length > 0, hasNext: !!next })
+    : localized;
 
   const subject = `${accent.emoji} ${heading}${ref}`;
   const loginLink = appBaseUrl();
@@ -669,7 +641,7 @@ function buildMessage(row: PendingNotification, detail: RequestDetail | undefine
           <tr>
             <td style="padding:26px 28px 6px">
               <p style="margin:0;font-size:15px;line-height:1.65;color:#344054">${escapeHtml(lead)}</p>
-              ${body ? `<p style="margin:14px 0 0;font-size:15px;line-height:1.65;color:#101828;font-weight:600">${escapeHtml(body)}</p>` : ""}
+              ${body ? `<p style="margin:14px 0 0;font-size:15px;line-height:1.65;color:#101828;font-weight:600">${bodyToHtml(body)}</p>` : ""}
             </td>
           </tr>
 

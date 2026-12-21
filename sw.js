@@ -29,8 +29,8 @@ self.addEventListener("fetch", (event) => {
 });
 
 // ---------- Web Push ----------
-// payload จาก Edge Function notify-push: { title, url, tag } — title คือหัวเรื่องแจ้งเตือน + เลขที่เอกสาร ไม่มีรายละเอียดอื่น
-// Push สรุปหลังครบเวลาพักมี body เพิ่ม ({ title, body, url, tag }) — แสดง body เมื่อมีเท่านั้น แจ้งเตือนปกติจึงไม่เปลี่ยน
+// payload จาก Edge Function notify-push: { title, body?, url, tag } — title คือหัวเรื่องแจ้งเตือน + เลขที่เอกสาร
+// body คือเนื้อหาของแจ้งเตือน (และข้อความของ Push สรุปหลังครบเวลาพัก) — แสดง body เมื่อมีเท่านั้น
 // url เป็น hash route สัมพัทธ์ (เช่น "#/request?id=...") แปลงเป็น URL เต็มด้วย scope ของ service worker เสมอ
 // เพราะ Pilot เปิดได้ทั้งจาก /MNP_SYSTEM/ (GitHub Pages) และ / (Cloudflare Workers)
 // ทุก push ต้องจบด้วย showNotification (iOS ยกเลิกการสมัครของเว็บที่รับ push แล้วไม่แสดงอะไร)
