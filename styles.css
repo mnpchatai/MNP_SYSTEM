@@ -3833,6 +3833,8 @@ table.bom-tree td.right { white-space: nowrap; }
 :root[data-theme="dark"] [data-module="cost"] { --cost-mat: var(--m500); }
 .cost-note { margin: 0; padding: 8px 16px 12px; }
 .cost-sum td { border-top: 2px solid var(--border, #d9d4cc); }
+/* รายการสิ่งที่ขาดในกล่องเตือนของหน้าสต็อกสินค้า (modules/stock-admin.js, modules/stock-docs.js) */
+.cost-missing { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
 .cost-diff { font-variant-numeric: tabular-nums; font-weight: 600; }
 .cost-diff.is-up { color: var(--danger); }
 .cost-diff.is-down { color: var(--success); }
@@ -3951,7 +3953,7 @@ table.bom-tree td.right { white-space: nowrap; }
   .cost-bar-col, .cost-diff-col { width: auto; min-width: 0; }
   .cost-chip { min-height: 44px; }
   .cost-chips { border-radius: 26px; }
-  .cost-todo-more { display: none; }
+  .cost-todo summary { align-items: flex-start; }
   .rf-page .rf-table:not(.bom-tree-table) tbody tr.cost-group { margin: 14px 0 6px; padding: 0; background: none; border: 0; box-shadow: none; }
   .rf-page .rf-table tr.cost-group th { display: block; padding: 0 14px; background: none; border: 0; font-size: var(--text-ui); }
   .rf-page td.cost-tree-cell { padding-left: 0; }

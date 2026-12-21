@@ -1254,3 +1254,14 @@ test("#/cost?item=: ข้อความจากข้อมูลถูก es
   assert.doesNotMatch(html, /data-rf-form|data-rf-action/);
   assert.ok(!(env.log.stored ?? []).some((entry) => /unitPrice|ratePerHour/.test(entry)));
 });
+
+test("#/cost: รายการสูตร — สูตรที่ยังไม่มีราคาและค่าแรงเลย แสดง ยังคิดไม่ได้ ไม่ใช่ ≥ 0.00", async () => {
+  const env = load({ employee: emp("PP") });
+  env.log.prices = [];
+  const html = await settled(env.openCost);
+  const rows = (html.match(/<tbody>([\s\S]*?)<\/tbody>/) ?? [])[1].split("<tr").slice(1);
+  const legacy = rows.find((row) => row.includes("RC-OLD"));
+  assert.match(legacy, /<td class="cost-bar-col"><span class="muted">ยังคิดไม่ได้<\/span><\/td>/, "ไม่มีแท่ง");
+  assert.equal((legacy.match(/ยังคิดไม่ได้/g) ?? []).length, 2, "รวมต่อ kg และรวมต่อชุดผสม");
+  assert.doesNotMatch(legacy, /≥ 0\.00<\/span><\/td><td>/, "ยอดรวมไม่เป็น ≥ 0.00");
+});
