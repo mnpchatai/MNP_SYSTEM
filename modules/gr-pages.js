@@ -97,7 +97,10 @@
     return `<ul class="bom-job-parts gr-steps">${progress.steps.map((step, index) => `<li class="${step.done ? "is-done" : ""}" title="${attr(`${step.name}: เสีย ${rules.fmtQty(step.reject)} · ${rules.fmtQty(step.hours)} ชม.${index === last ? " · ขั้นสุดท้าย ยอดดีของขั้นนี้เป็นยอดของงาน" : ""}`)}"><span>${esc(step.name)}</span><span class="nowrap rf-mono">${esc(`${rules.fmtQty(step.good)}/${rules.fmtQty(step.qtyTarget)}`)}</span></li>`).join("")}</ul>`;
   }
   // พนักงาน GR เห็นปุ่ม "บันทึกผล" เฉพาะงานที่ได้รับมอบ (ฐานข้อมูลตรวจซ้ำ) · หัวหน้า / ฝ่ายวางแผน / แผนกอื่น เห็นทุกงาน
-  const mayLog = (ctx, job) => !staffOnly(ctx, job.dept) || ctx.rules.grOpenAssignments(ctx.data, ctx.user?.id).some((row) => row.jobId === job.id);
+  // ดัชนีมอบหมายสร้างครั้งเดียวต่อการวาดหน้า (ctx ใหม่ทุกครั้งที่วาด) · ผลรายวันหลักหมื่นแถวไม่ถูกสแกนซ้ำต่อการ์ด / ต่อคน
+  const ixCache = new WeakMap();
+  const ixOf = (ctx) => { let ix = ixCache.get(ctx); if (!ix) { ix = ctx.rules.grAssignmentIndex(ctx.data); ixCache.set(ctx, ix); } return ix; };
+  const mayLog = (ctx, job) => !staffOnly(ctx, job.dept) || ixOf(ctx).openOf(ctx.user?.id).some((row) => row.jobId === job.id);
   function grCard(ctx, job, show) {
     const { data, rules, ui } = ctx;
     const progress = rules.grJobProgress(data, job);
@@ -187,7 +190,7 @@
   }
   // assignedOnly = พนักงาน GR เพิ่มผลใหม่: เฉพาะขั้นที่มีมอบหมายเปิดอยู่ให้ตัวเอง (ตรงกับ bom_gr_save_record)
   const planSteps = (ctx, job, assignedOnly = false) => (ctx.rules.grPlanOf(ctx.data, job.id)?.steps ?? [])
-    .filter((step) => !assignedOnly || ctx.rules.grStaffAssigned(ctx.data, ctx.user?.id, job.id, step.code, todayOf(ctx)))
+    .filter((step) => !assignedOnly || ctx.rules.grStaffAssigned(ctx.data, ctx.user?.id, job.id, step.code, todayOf(ctx), ixOf(ctx)))
     .map((step) => [step.code, ctx.rules.grStepName(ctx.rules.grConfig(ctx.data, job.dept), step.code)]);
   const targetMap = (ctx, jobs) => {
     const map = {};
@@ -204,13 +207,15 @@
     const config = rules.grConfig(ctx.data, dept);
     const lead = leadFor(ctx, dept);
     const today = rules.grDay(ctx.now);
-    const steps = job ? planSteps(ctx, job, !record && staffOnly(ctx, dept)) : [];
+    // พนักงาน GR แก้ผลเดิมได้เฉพาะตัวเลข (ขั้นและวันที่ล็อก · ตรงกับ bom_gr_save_record) จึงเสนอเฉพาะขั้นของผลนั้น
+    const fixedKeys = Boolean(record) && staffOnly(ctx, dept);
+    const steps = job ? planSteps(ctx, job, !record && staffOnly(ctx, dept)).filter(([code]) => !fixedKeys || code === record.stepCode) : [];
     const stepValue = record?.stepCode ?? (steps.length === 1 ? steps[0][0] : "");
     const reject = num(record?.reject);
     const prefix = record ? "gr-edit" : "gr-rec";
     const jobField = record ? "" : ui.field("งาน", ui.select("jobId", jobs.map((row) => ({ value: row.id, label: jobLabel(row) })), { value: job?.id ?? "", placeholder: jobs.length === 1 ? null : "เลือกงาน", id: `${prefix}-job`, extra: "required data-gr-job" }), { id: `${prefix}-job`, required: true });
     const stepField = ui.field("ขั้นตอน", ui.select("stepCode", steps.map(([value, label]) => ({ value, label })), { value: stepValue, placeholder: "เลือกขั้นตอน", id: `${prefix}-step`, extra: "required data-gr-step" }), { id: `${prefix}-step`, required: true });
-    const dateField = ui.field("วันที่ทำงาน", ui.input("workDate", { type: "date", value: record?.workDate ?? today, max: today, min: lead ? "" : rules.grDay(ctx.now, -1), id: `${prefix}-date`, required: true, extra: `title="${attr(lead ? "ไม่เกินวันนี้" : "วันนี้หรือเมื่อวาน")}"` }), { id: `${prefix}-date`, required: true });
+    const dateField = ui.field("วันที่ทำงาน", ui.input("workDate", { type: "date", value: record?.workDate ?? today, max: fixedKeys ? record.workDate : today, min: fixedKeys ? record.workDate : lead ? "" : rules.grDay(ctx.now, -1), id: `${prefix}-date`, required: true, extra: fixedKeys ? 'readonly title="พนักงานแก้วันที่ของผลที่บันทึกแล้วไม่ได้"' : `title="${attr(lead ? "ไม่เกินวันนี้" : "วันนี้หรือเมื่อวาน")}"` }), { id: `${prefix}-date`, required: true });
     const workerValue = record?.workerId ?? (isGrWorker(ctx, ctx.user?.id, dept) ? ctx.user.id : "");
     const workerField = lead ? ui.field("ผู้ทำ", ui.select("workerId", workerOptions(ctx, record ? { id: record.workerId, name: record.workerName } : null, dept), { value: workerValue, placeholder: workerValue ? null : "เลือกผู้ทำ", id: `${prefix}-worker`, extra: "required" }), { id: `${prefix}-worker`, required: true }) : "";
     const number = (name, label, value, opts) => ui.field(label, ui.input(name, { type: "number", value, id: `${prefix}-${name}`, ...opts }), { id: `${prefix}-${name}`, required: Boolean(opts.required) });
@@ -509,7 +514,8 @@
   function myPanel(ctx) {
     const { ui, rules, data, user } = ctx;
     if (!user?.id) return "";
-    const mine = rules.grOpenAssignments(data, user?.id).filter((row) => { const job = data.jobs.find((entry) => entry.id === row.jobId); return job && isActive(ctx, job); });
+    const ix = ixOf(ctx);
+    const mine = rules.grOpenAssignments(data, user?.id, ix).filter((row) => { const job = data.jobs.find((entry) => entry.id === row.jobId); return job && isActive(ctx, job); });
     if (!mine.length) return staffOnly(ctx) && canRecord(ctx) ? ui.card(ui.empty("วันนี้ยังไม่มีงานที่มอบหมายให้คุณ รอหัวหน้าแผนก GR มอบหมาย")) : "";
     const index = Math.max(0, mine.findIndex((row) => row.id === ctx.params.get("a")));
     const a = mine[index];
@@ -518,8 +524,8 @@
     const today = todayOf(ctx);
     const per = rules.grTarget(config, job.itemCode, a.stepCode);
     const stepName = rules.grStepName(config, a.stepCode);
-    const left = rules.grAssignmentLeft(data, a);
-    const good = rules.grAssignmentGood(data, a);
+    const left = rules.grAssignmentLeft(data, a, ix);
+    const good = rules.grAssignmentGood(data, a, ix);
     const mineToday = rules.grActiveRecords(data, job.id).filter((record) => record.stepCode === a.stepCode && record.workerId === user.id && record.workDate === today).sort((x, y) => num(y.createdAt) - num(x.createdAt));
     const goodToday = mineToday.reduce((sum, record) => sum + num(record.good), 0);
     const hoursToday = mineToday.reduce((sum, record) => sum + num(record.hours), 0);
@@ -529,10 +535,12 @@
     const progress = rules.grJobProgress(data, job);
     const at = progress.steps.findIndex((step) => step.code === a.stepCode);
     const ready = at > 0 ? Math.max(0, progress.steps[at - 1].good - progress.steps[at].good - progress.steps[at].reject) : null;
+    // ยอดที่เหลือมีที่แท็บ "ต้องทำได้/วัน" แล้ว บรรทัดใต้แถบบอกเฉพาะสิ่งที่ยังไม่เห็นที่อื่น: ยอดที่ทำแล้วรวมของงานที่ยกมา (ต่างจาก "ทำแล้ววันนี้") และจังหวะเทียบเป้า
+    const sofar = good > goodToday ? `ทำแล้วรวม ${rules.fmtQty(good)} ชิ้น ตั้งแต่วันที่มอบ` : "";
     const nav = (to, label, arrow) => (to ? `<a class="gra-nav-btn" href="${attr(grUrl(ctx, { a: to.id }))}" aria-label="${attr(label)}">${arrow}</a>` : `<span class="gra-nav-btn is-off" aria-hidden="true">${arrow}</span>`);
-    const together = rules.grAssignmentsOf(data, { jobId: job.id, stepCode: a.stepCode }).filter((row) => row.status === "open" && (rules.grAssignmentOpen(data, row) || row.assignedDate === today));
+    const together = rules.grAssignmentsOf(data, { jobId: job.id, stepCode: a.stepCode }).filter((row) => row.status === "open" && (rules.grAssignmentOpen(data, row, ix) || row.assignedDate === today));
     const crew = together.length > 1
-      ? `<section class="gra-sec"><h3>${esc(`ทำร่วมกัน ${together.length} คน`)}</h3><ul class="gra-list">${together.map((row) => `<li><span>${esc(row.workerName || row.workerId)}${row.workerId === user.id ? ` <small>(ฉัน)</small>` : ""}</span><b class="rf-mono">${esc(`${rules.fmtQty(rules.grAssignmentGood(data, row))}/${rules.fmtQty(row.qty)}`)}</b></li>`).join("")}</ul></section>` : "";
+      ? `<section class="gra-sec"><h3>${esc(`ทำร่วมกัน ${together.length} คน`)}</h3><ul class="gra-list">${together.map((row) => `<li><span>${esc(row.workerName || row.workerId)}${row.workerId === user.id ? ` <small>(ฉัน)</small>` : ""}</span><b class="rf-mono">${esc(`${rules.fmtQty(rules.grAssignmentGood(data, row, ix))}/${rules.fmtQty(row.qty)}`)}</b></li>`).join("")}</ul></section>` : "";
     const logs = mineToday.length
       ? `<section class="gra-sec"><h3>ที่ฉันรายงานวันนี้</h3><ul class="gra-list">${mineToday.map((record) => {
         const who = `${hhmm(record.createdAt)} ${stepName}`;
@@ -541,19 +549,19 @@
       }).join("")}</ul></section>` : "";
     const kpi = (label, value, note = "") => `<div class="gra-kpi-tile"><small>${esc(label)}</small><b>${value}</b>${note ? `<small>${esc(note)}</small>` : ""}</div>`;
     const reasons = ui.select("reason", config.reasons, { placeholder: "เลือกเหตุผล", id: "gra-reason", extra: "required" });
-    const carried = rules.grAssignmentCarried(data, a, today);
+    const carried = rules.grAssignmentCarried(data, a, today, ix);
     return `<article class="card rf-card gra-panel" aria-label="${attr(`งานที่ได้รับมอบ ${stepName} ${job.name}`)}">
       <div class="gra-panel-top"><span class="gra-panel-due">${F.dueText(ctx, job.dueAt, false)}${carried ? tag("warn", "history", `ยกมาจาก ${dayText(ctx, a.assignedDate)}`, "ยังทำไม่ครบยอดที่มอบ ยกมาให้ทำต่อ") : ""}</span>
         <nav class="gra-nav" aria-label="สลับงานที่ได้รับมอบ">${nav(mine[index - 1], "งานก่อนหน้า", "‹")}<span class="gra-nav-text">${esc(`งาน ${index + 1} จาก ${mine.length}`)}</span>${nav(mine[index + 1], "งานถัดไป", "›")}</nav></div>
       <div class="gra-panel-title"><h2>${esc(stepName)}</h2><p>${esc(job.name)}</p><small>${esc(`${job.itemCode} · ใบ ${job.orderId}`)}</small></div>
       <div class="gra-kpi">${kpi("เป้าหมาย/ชม. (100%)", per ? esc(rules.fmtQty(per)) : '<span class="gra-na">ยังไม่ตั้งเป้า</span>')}${kpi("ต้องทำได้/วัน", esc(rules.fmtQty(left)), `จากที่มอบ ${rules.fmtQty(a.qty)}`)}${kpi("ทำแล้ววันนี้", esc(rules.fmtQty(goodToday)))}</div>
-      <div class="gra-progress">${ui.progress(good, a.qty, good >= a.qty ? "good" : "")}<div class="gra-progress-line"><span>${esc(left > 0 ? `เหลืออีก ${rules.fmtQty(left)} ชิ้น` : "ครบยอดที่มอบแล้ว")}</span>${paceTag}</div></div>
+      <div class="gra-progress">${ui.progress(good, a.qty, good >= a.qty ? "good" : "")}${sofar || paceTag ? `<div class="gra-progress-line"><span>${esc(sofar)}</span>${paceTag}</div>` : ""}</div>
       <form novalidate class="gra-report" data-rf-form="addGrRecord" data-rf-success="บันทึกผล {result} แล้ว"><input type="hidden" name="jobId" value="${attr(job.id)}"><input type="hidden" name="stepCode" value="${attr(a.stepCode)}"><input type="hidden" name="workerId" value="${attr(user.id)}"><input type="hidden" name="people" value="1">
         <div class="gra-ent">${ui.field("ดี (ชิ้น)", ui.input("good", { type: "number", step: 1, min: 0, max: rules.GR_LIMITS.qty, placeholder: "0", id: "gra-good", extra: 'inputmode="numeric" autocomplete="off" data-gr-good' }), { id: "gra-good" })}
           ${ui.field("เสีย (ชิ้น)", ui.input("reject", { type: "number", step: 1, min: 0, max: rules.GR_LIMITS.qty, value: 0, id: "gra-reject", extra: 'inputmode="numeric" autocomplete="off" data-gr-reject' }), { id: "gra-reject" })}
           ${ui.field("ใช้เวลา (ชม.)", ui.input("hours", { type: "number", step: "any", min: 0.01, max: rules.GR_LIMITS.hours, required: true, placeholder: "เช่น 4", id: "gra-hours", extra: 'inputmode="decimal" autocomplete="off" data-gr-hours' }), { id: "gra-hours", required: true })}</div>
         <div class="field rf-field gra-why" data-gr-reason hidden><label for="gra-reason">เสียเพราะอะไร <span class="field-required">(จำเป็น)</span></label>${reasons}</div>
-        <div class="gra-save-row"><button class="btn rf-btn gra-save" type="submit">บันทึกผล</button>${ready === null ? "" : `<small class="muted">${esc(`มีของให้ทำตอนนี้ ${rules.fmtQty(ready)} ชิ้น`)}</small>`}</div></form>
+        <div class="gra-save-row"><button class="btn rf-btn gra-save" type="submit">บันทึกผล</button>${ready === null ? "" : `<small class="muted" title="${attr("ชิ้นที่ขั้นก่อนหน้าทำเสร็จแล้วแต่ขั้นนี้ยังไม่ได้บันทึก (ดีของขั้นก่อน − ดีและเสียของขั้นนี้) บอกให้ทราบ ไม่ได้จำกัดยอดที่รายงานได้")}">${esc(`มีของให้ทำตอนนี้ ${rules.fmtQty(ready)} ชิ้น`)}</small>`}</div></form>
       ${crew}${logs}</article>`;
   }
 
@@ -568,7 +576,7 @@
     if (rodsOnHold(ctx, job.orderId)) return ctx.helpers.SALES_PENDING_SHORT;
     if (job.status === "hold") return "พักงาน";
     if (job.status === "done") return "เสร็จแล้ว";
-    return planSteps(ctx, job).some(([code]) => (rules.grStepRemaining(data, job.id, code) ?? 0) >= 1) ? "" : "มอบครบทุกขั้นแล้ว";
+    return planSteps(ctx, job).some(([code]) => (rules.grStepRemaining(data, job.id, code, ixOf(ctx)) ?? 0) >= 1) ? "" : "มอบครบทุกขั้นแล้ว";
   }
   function assignView(ctx) {
     const { ui, rules, data, q } = ctx;
@@ -618,7 +626,7 @@
     let stepsSec = "";
     let step = null;
     if (job) {
-      const options = planSteps(ctx, job).map(([code, name]) => ({ code, name, left: rules.grStepRemaining(data, job.id, code) ?? 0, per: rules.grTarget(config, job.itemCode, code) }));
+      const options = planSteps(ctx, job).map(([code, name]) => ({ code, name, left: rules.grStepRemaining(data, job.id, code, ixOf(ctx)) ?? 0, per: rules.grTarget(config, job.itemCode, code) }));
       step = options.find((row) => row.code === ctx.params.get("s") && row.left >= 1) ?? options.find((row) => row.left >= 1) ?? null;
       stepsSec = `<section class="gra-sec"><h3>3. ขั้นตอน</h3><div class="gra-chips">${options.map((row) => {
         const on = row.code === step?.code;
@@ -632,10 +640,10 @@
     let peopleSec = "";
     if (job && step) {
       const roster = rules.stepWorkers(data, "GR");
-      const load = Object.fromEntries(roster.map((worker) => [worker.id, rules.grWorkerHours(data, worker.id)]));
+      const load = Object.fromEntries(roster.map((worker) => [worker.id, rules.grWorkerHours(data, worker.id, ixOf(ctx))]));
       const day = rules.GR_DAY_HOURS;
       const people = roster.map((worker, index) => {
-        const busy = rules.grAssignmentsOf(data, { workerId: worker.id, jobId: job.id, stepCode: step.code }).some((row) => rules.grAssignmentOpen(data, row));
+        const busy = rules.grAssignmentsOf(data, { workerId: worker.id, jobId: job.id, stepCode: step.code }).some((row) => rules.grAssignmentOpen(data, row, ixOf(ctx)));
         const id = `gra-w${index}`;
         const qtyField = step.per ? `<div class="gra-out"><small>ยอดที่ได้</small><output data-gra-q aria-live="polite">—</output></div>`
           : ui.field("จำนวน (ชิ้น)", ui.input("qty[]", { type: "number", step: 1, min: 1, max: rules.GR_LIMITS.qty, required: true, id: `${id}-q`, extra: 'disabled data-gra-qty-in inputmode="numeric" autocomplete="off"' }), { id: `${id}-q`, required: true });
@@ -662,19 +670,20 @@
     const today = todayOf(ctx);
     const day = rules.GR_DAY_HOURS;
     const people = new Map(rules.stepWorkers(data, "GR").map((worker) => [worker.id, worker.name || worker.id]));
-    const opens = (data.grAssignments ?? []).filter((row) => rules.grAssignmentOpen(data, row) && data.jobs.some((entry) => entry.id === row.jobId));
+    const ix = ixOf(ctx);
+    const opens = (data.grAssignments ?? []).filter((row) => rules.grAssignmentOpen(data, row, ix) && data.jobs.some((entry) => entry.id === row.jobId));
     for (const row of opens) if (!people.has(row.workerId)) people.set(row.workerId, row.workerName || row.workerId);
-    const cards = [...people].map(([id, name]) => ({ id, name, hours: rules.grWorkerHours(data, id), list: rules.grOpenAssignments(data, id).filter((row) => data.jobs.some((entry) => entry.id === row.jobId)) }))
+    const cards = [...people].map(([id, name]) => ({ id, name, hours: rules.grWorkerHours(data, id, ix), list: rules.grOpenAssignments(data, id, ix).filter((row) => data.jobs.some((entry) => entry.id === row.jobId)) }))
       .sort((a, b) => b.hours - a.hours || a.name.localeCompare(b.name, "th"))
       .map((person) => {
         const state = person.hours > day ? tag("warn", "warning", `${rules.fmtQty(person.hours)} ชม. เกิน ${day} (OT)`, "เกิน 8 ชม. ต่อวันทำได้ (OT) ระบบแค่เตือน")
           : person.hours > 0 ? tag("info", "clock", `${rules.fmtQty(person.hours)}/${day} ชม.`) : tag("", "info", "ยังไม่มีงาน");
         const rows = person.list.map((row) => {
           const job = data.jobs.find((entry) => entry.id === row.jobId);
-          const good = rules.grAssignmentGood(data, row);
+          const good = rules.grAssignmentGood(data, row, ix);
           const stepName = rules.grStepName(config, row.stepCode);
-          const carried = rules.grAssignmentCarried(data, row, today);
-          const action = rules.grAssignmentCancelable(data, row)
+          const carried = rules.grAssignmentCarried(data, row, today, ix);
+          const action = rules.grAssignmentCancelable(data, row, ix)
             ? ui.openButton("ยกเลิกงานนี้", "grAssignCancel", { assignmentId: row.id }, { className: "secondary small", ariaLabel: `ยกเลิกงาน ${person.name} ${stepName} ${job.name}` })
             : tag("info", "clock", "กำลังทำ", "ผู้ทำเริ่มบันทึกผลแล้ว ยกเลิกไม่ได้");
           return `<div class="gra-asg"><div class="gra-asg-top"><span>${esc(`${stepName} · ${job.name}`)}<small>${esc(`ใบ ${job.orderId}`)}</small></span><b class="rf-mono">${esc(`${rules.fmtQty(good)}/${rules.fmtQty(row.qty)}`)}</b></div>${ui.progress(good, row.qty, "")}<div class="gra-asg-meta">${carried ? tag("warn", "history", `ยกมาจาก ${dayText(ctx, row.assignedDate)}`) : ""}${action}</div></div>`;

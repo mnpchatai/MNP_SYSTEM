@@ -210,6 +210,9 @@ test("GR บันทึกผลรายวัน: the form defaults to today,
   const edit = dialog(staff, "grRecordEdit", { recordId: added.id });
   assert.match(edit.html, /data-rf-form="editGrRecord"/);
   assert.match(edit.html, /name="editReason"[^>]*required/);
+  // พนักงาน GR แก้ได้เฉพาะตัวเลข: ขั้นเสนอแค่ขั้นของผลนั้น และวันที่ล็อก (หัวหน้าแก้ได้ทุกขั้น)
+  assert.equal((edit.html.match(/<option value="GR-/g) ?? []).length, 1, "staff see only the step of the record");
+  assert.match(edit.html, /name="workDate"[^>]*readonly/, "and the date is locked");
   assert.match(dialog(staff, "grRecordVoid", { recordId: added.id }).html, /name="reason"[^>]*required[^>]*minlength="3"/);
   if (old) assert.equal(dialog(staff, "grRecordEdit", { recordId: old.id }), null);
 });
@@ -446,6 +449,9 @@ test("GR งานของฉัน: the staff see the assigned task on top —
   for (const label of ["ดี (ชิ้น)", "เสีย (ชิ้น)", "ใช้เวลา (ชม.)"]) assert.ok(panel.includes(label), label);
   assert.match(panel, /data-gr-reason hidden/, "the reject reason shows only with rejects");
   assert.match(panel, /name="workerId" value="B05"/, "the report is for myself");
+  assert.doesNotMatch(panel, /เหลืออีก/, "the remaining quantity is the KPI tile only (shown once)");
+  assert.match(panel, /ทำแล้วรวม \d+ ชิ้น ตั้งแต่วันที่มอบ/, "the line under the bar adds what the tile does not: the total since the carried assignment");
+  assert.match(panel, /<small class="muted" title="[^"]*ขั้นก่อนหน้า[^"]*">มีของให้ทำตอนนี้ \d+ ชิ้น<\/small>/, "what the ready number means is in its tooltip");
   // งานถัดไป (GR-05) ทำร่วมกัน 2 คน · ยังไม่ตั้งเป้า
   const next = await gr(staff, `a=${dataOf(staff).grAssignments.find((row) => row.stepCode === "GR-05" && row.workerId === "B05").id}`);
   const second = next.match(/<article class="card rf-card gra-panel"[\s\S]*?<\/article>/)?.[0] ?? "";

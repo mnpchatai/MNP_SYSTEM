@@ -1663,9 +1663,19 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     return { jobs: 1, orders: 0 };
   }
   // ---- มอบหมายงาน GR (ตรงกับ private.bom_gr_save_assignment / bom_gr_assigned_done / bom_gr_step_open_remaining ของ 20270302010000) ----
-  // ดี + เสียที่ผู้ทำรายงานของงาน × ขั้นตั้งแต่วันที่มอบ · มอบหมายที่เปิดอยู่ = open และยังไม่ถึงยอด · ยอดที่ยังไม่ได้มอบ = ต้องทำของขั้น - ที่บันทึกแล้ว - ส่วนที่มอบไว้ยังไม่ทำ
-  const bomGrAssignDone = (next, a) => (next.grRecords ?? []).filter((record) => record.status === "active" && record.jobId === a.jobId && record.stepCode === a.stepCode
-    && record.workerId === a.workerId && String(record.workDate) >= String(a.assignedDate)).reduce((sum, record) => sum + record.good + record.reject, 0);
+  // ดี + เสียที่ผู้ทำรายงานของงาน × ขั้นแจกให้แถวมอบที่เปิดอยู่เรียง (วันที่มอบ, เวลามอบ, id) · นับเฉพาะผลที่วันที่ทำงาน >= วันที่มอบและบันทึกหลังมอบของแถวแรก (ผลที่หัวหน้าลงไว้ก่อนมอบไม่นับ)
+  // มอบหมายที่เปิดอยู่ = open และยังไม่ถึงยอด · ยอดที่ยังไม่ได้มอบ = ต้องทำของขั้น - ผลที่บันทึกแล้ว - ส่วนที่มอบไว้ยังไม่ทำ
+  const bomGrAssignDone = (next, a) => {
+    if (a.status !== "open") return 0;
+    const same = (next.grAssignments ?? []).filter((x) => x.status === "open" && x.jobId === a.jobId && x.stepCode === a.stepCode && x.workerId === a.workerId)
+      .sort((x, y) => String(x.assignedDate).localeCompare(String(y.assignedDate)) || (Number(x.createdAt) || 0) - (Number(y.createdAt) || 0) || String(x.id).localeCompare(String(y.id)));
+    const first = same[0];
+    const total = (next.grRecords ?? []).filter((record) => record.status === "active" && record.jobId === a.jobId && record.stepCode === a.stepCode && record.workerId === a.workerId
+      && String(record.workDate) >= String(first.assignedDate) && (Number(record.createdAt) || 0) >= (Number(first.createdAt) || 0)).reduce((sum, record) => sum + record.good + record.reject, 0);
+    let before = 0;
+    for (const x of same) { if (x.id === a.id) break; before += x.qty; }
+    return Math.min(a.qty, Math.max(0, total - before));
+  };
   const bomGrAssignOpen = (next, a) => a.status === "open" && bomGrAssignDone(next, a) < a.qty;
   const bomGrStepRemaining = (next, jobId, stepCode, target) => Math.max(0, target
     - (next.grRecords ?? []).filter((record) => record.status === "active" && record.jobId === jobId && record.stepCode === stepCode).reduce((sum, record) => sum + record.good + record.reject, 0)
@@ -1684,7 +1694,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       const a = next.grAssignments.find((entry) => String(entry.id).toLowerCase() === id) ?? bomGrBad();
       bomGrStale(next, "grAssignments", a.id, base, cur);
       if (a.status !== "open") fail("BOM_INVALID_TRANSITION");
-      if ((next.grRecords ?? []).some((record) => record.status === "active" && record.jobId === a.jobId && record.stepCode === a.stepCode && record.workerId === a.workerId && String(record.workDate) >= String(a.assignedDate))) fail("BOM_GR_ASSIGN_STARTED");
+      if (bomGrAssignDone(next, a) > 0) fail("BOM_GR_ASSIGN_STARTED");
       Object.assign(a, { status: "cancelled", cancelReason: why, updatedBy: actor.name, updatedAt: at });
       next.versions.grAssignments[a.id] = nextVersion;
       return none;
@@ -1713,6 +1723,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     const job = next.jobs.find((entry) => entry.id === no);
     if (!job || job.dept !== "GR") bomGrBad();
     if (!bomGrOrderOpen(next, job.orderId) || job.status === "done" || job.status === "hold") fail("BOM_INVALID_TRANSITION");
+    const orderRow = next.orders.find((order) => order.id === job.orderId);
+    if (orderRow?.salesCancelAt && !orderRow.salesCancelChoice) fail("BOM_INVALID_TRANSITION");
     const target = next.grPlans.find((plan) => plan.jobId === job.id)?.steps.find((entry) => entry.code === step)?.qtyTarget;
     if (target === undefined) bomGrBad();
     const roster = bomGrWorkers("GR");
@@ -1884,6 +1896,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       // งานมอบหมาย (20270302010000): พนักงาน GR เพิ่มผลได้เฉพาะงาน × ขั้นที่ได้รับมอบ (เปิดอยู่ · วันที่มอบ <= วันที่ทำงาน) · หลังตรวจรูปแถวทั้งหมด
       if (action === "addGrRecord" && !recordLead && job.dept === "GR"
         && !(next.grAssignments ?? []).some((a) => a.jobId === job.id && a.stepCode === fields.stepCode && a.workerId === actor.id && a.assignedDate <= fields.workDate && bomGrAssignOpen(next, a))) fail("BOM_GR_NOT_ASSIGNED");
+      // พนักงาน GR แก้ผลเดิมได้เฉพาะตัวเลข: เปลี่ยนขั้นหรือวันที่ไม่ได้
+      if (action === "editGrRecord" && !recordLead && job.dept === "GR" && (fields.stepCode !== record.stepCode || fields.workDate !== record.workDate)) fail("BOM_GR_NOT_ASSIGNED");
       if (record && (record.edits ?? []).length >= 100) bomGrBad();
       const workerName = (workerId) => bomGrWorkers().find((worker) => worker.id === workerId)?.name ?? (workerId === actor.id ? actor.name : record?.workerName ?? "");
       let label;

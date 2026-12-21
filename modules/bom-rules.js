@@ -2073,48 +2073,101 @@
 
   // ---------- มอบหมายงาน GR (20270302010000_bom_gr_assignments.sql) ----------
   // ชุด grAssignments: { id, jobId, orderId, itemCode, stepCode, workerId, workerName, assignedDate (YYYY-MM-DD ตามเวลาไทย · เซิร์ฟเวอร์กำหนด), hours, qty, status (open | cancelled), cancelReason, createdBy, createdAt, ... }
-  // "เสร็จ" ไม่เก็บ คิดจากผลรายวัน: ดี + เสียที่ผู้ทำคนเดียวกันรายงานของงาน x ขั้นเดียวกันตั้งแต่วันที่มอบ (ตรงกับ private.bom_gr_assigned_done)
+  // "เสร็จ" ไม่เก็บ คิดจากผลรายวัน ตรงกับ private.bom_gr_assigned_done: ผู้ทำคนเดียวกัน x งาน x ขั้นเดียวกัน
+  //  - นับ ดี + เสีย ของผลที่ยังใช้อยู่ ซึ่งวันที่ทำงาน >= วันที่มอบ และบันทึกหลังมอบ (เวลาบันทึก >= เวลามอบ) ของแถวมอบที่เก่าที่สุด (ผลที่หัวหน้าลงไว้ก่อนมอบไม่นับ)
+  //  - แจกให้แถวมอบที่เปิดอยู่เรียง (วันที่มอบ, เวลามอบ, id): แถวแรกได้ก่อนจนเต็มยอด ส่วนที่เหลือไปแถวถัดไป ยอดที่เกินแถวสุดท้ายไม่นับ · แถวที่ยกเลิกไม่เข้าลำดับ
   // มอบหมายที่เปิดอยู่ = status open และผู้ทำยังรายงานไม่ถึงยอดที่มอบ · ยอดที่ยังไม่ถึงของวันนี้ยกไปวันถัดไปกับผู้ทำคนเดิม (ไม่มีวันหมดอายุ จนครบยอดหรือหัวหน้ายกเลิก)
   const GR_DAY_HOURS = 8;
-  const grAssignmentDone = (data, assignment) => {
-    let done = 0;
-    for (const record of data?.grRecords ?? []) {
-      if (record.status !== "active" || record.jobId !== assignment?.jobId || record.stepCode !== assignment?.stepCode || record.workerId !== assignment?.workerId) continue;
-      if (String(record.workDate) >= String(assignment?.assignedDate)) done += (Number(record.good) || 0) + (Number(record.reject) || 0);
+  const grAsgOrder = (a, b) => String(a.assignedDate).localeCompare(String(b.assignedDate)) || (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0) || String(a.id).localeCompare(String(b.id));
+  // ดัชนีครั้งเดียวต่อข้อมูลหนึ่งชุด (สร้างหนึ่งครั้งต่อการวาดหน้า แล้วส่งให้ทุกฟังก์ชันด้านล่าง): อ่านผลรายวันรอบเดียว ไม่สแกนซ้ำต่อแถวมอบ
+  function grAssignmentIndex(data) {
+    const groups = new Map();
+    const byId = new Map();
+    for (const assignment of data?.grAssignments ?? []) {
+      if (assignment?.status !== "open") continue;
+      const key = `${assignment.jobId}|${assignment.stepCode}|${assignment.workerId}`;
+      if (!groups.has(key)) groups.set(key, { list: [], records: [] });
+      groups.get(key).list.push(assignment);
     }
-    return grRound(done);
-  };
-  // ของดีที่ผู้ทำรายงานแล้วตั้งแต่วันที่มอบ (ไว้แสดงแถบ ดี/ยอดที่มอบ · การนับว่าครบยอดใช้ ดี + เสีย ตามด้านบน)
-  const grAssignmentGood = (data, assignment) => grRound((data?.grRecords ?? []).filter((record) => record.status === "active" && record.jobId === assignment?.jobId
-    && record.stepCode === assignment?.stepCode && record.workerId === assignment?.workerId && String(record.workDate) >= String(assignment?.assignedDate))
-    .reduce((total, record) => total + (Number(record.good) || 0), 0));
-  const grAssignmentLeft = (data, assignment) => Math.max(0, grRound((Number(assignment?.qty) || 0) - grAssignmentDone(data, assignment)));
-  const grAssignmentOpen = (data, assignment) => assignment?.status === "open" && grAssignmentLeft(data, assignment) > 0;
+    const recorded = new Map();
+    for (const record of data?.grRecords ?? []) {
+      if (record.status !== "active") continue;
+      const units = (Number(record.good) || 0) + (Number(record.reject) || 0);
+      const stepKey = `${record.jobId}|${record.stepCode}`;
+      recorded.set(stepKey, (recorded.get(stepKey) ?? 0) + units);
+      groups.get(`${stepKey}|${record.workerId}`)?.records.push(record);
+    }
+    const stepLeft = new Map();
+    const workerOpen = new Map();
+    for (const group of groups.values()) {
+      group.list.sort(grAsgOrder);
+      const first = group.list[0];
+      const counted = group.records.filter((record) => String(record.workDate) >= String(first.assignedDate) && (Number(record.createdAt) || 0) >= (Number(first.createdAt) || 0))
+        .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0) || String(a.id).localeCompare(String(b.id)));
+      // เติมทีละชิ้น: ของดีก่อนของเสียในผลเดียวกัน แถวมอบถัดไปรับต่อเมื่อแถวก่อนเต็ม
+      let at = 0;
+      const fill = group.list.map((assignment) => ({ assignment, qty: Math.max(0, Number(assignment.qty) || 0), good: 0, done: 0 }));
+      for (const record of counted) {
+        for (const [kind, count] of [["good", Number(record.good) || 0], ["reject", Number(record.reject) || 0]]) {
+          let rest = count;
+          while (rest > 0 && at < fill.length) {
+            const slot = fill[at];
+            const take = Math.min(rest, slot.qty - slot.done);
+            if (take > 0) { slot.done += take; if (kind === "good") slot.good += take; rest -= take; }
+            if (slot.done >= slot.qty) at += 1;
+          }
+        }
+      }
+      for (const slot of fill) {
+        const { assignment } = slot;
+        const left = Math.max(0, grRound(slot.qty - slot.done));
+        byId.set(assignment.id, { done: grRound(slot.done), good: grRound(slot.good), left });
+        if (left > 0) {
+          const stepKey = `${assignment.jobId}|${assignment.stepCode}`;
+          stepLeft.set(stepKey, (stepLeft.get(stepKey) ?? 0) + left);
+          if (!workerOpen.has(assignment.workerId)) workerOpen.set(assignment.workerId, []);
+          workerOpen.get(assignment.workerId).push(assignment);
+        }
+      }
+    }
+    for (const list of workerOpen.values()) list.sort(grAsgOrder);
+    const info = (assignment) => byId.get(assignment?.id) ?? { done: 0, good: 0, left: assignment?.status === "open" ? Math.max(0, Number(assignment?.qty) || 0) : 0 };
+    return {
+      doneOf: (assignment) => info(assignment).done,
+      goodOf: (assignment) => info(assignment).good,
+      leftOf: (assignment) => info(assignment).left,
+      isOpen: (assignment) => assignment?.status === "open" && info(assignment).left > 0,
+      openOf: (workerId) => workerOpen.get(workerId) ?? [],
+      recordedOf: (jobId, stepCode) => recorded.get(`${jobId}|${stepCode}`) ?? 0,
+      assignedLeftOf: (jobId, stepCode) => stepLeft.get(`${jobId}|${stepCode}`) ?? 0,
+      groupOf: (jobId, stepCode, workerId) => groups.get(`${jobId}|${stepCode}|${workerId}`)?.list ?? [],
+    };
+  }
+  const grAssignmentDone = (data, assignment, ix = grAssignmentIndex(data)) => ix.doneOf(assignment);
+  // ของดีที่ผู้ทำรายงานให้แถวมอบนี้ (ไว้แสดงแถบ ดี/ยอดที่มอบ · การนับว่าครบยอดใช้ ดี + เสีย ตามด้านบน)
+  const grAssignmentGood = (data, assignment, ix = grAssignmentIndex(data)) => ix.goodOf(assignment);
+  const grAssignmentLeft = (data, assignment, ix = grAssignmentIndex(data)) => ix.leftOf(assignment);
+  const grAssignmentOpen = (data, assignment, ix = grAssignmentIndex(data)) => ix.isOpen(assignment);
   // ยกมาจากวันก่อน: เปิดอยู่และวันที่มอบก่อนวันนี้
-  const grAssignmentCarried = (data, assignment, today) => grAssignmentOpen(data, assignment) && String(assignment.assignedDate) < String(today);
-  // ยังยกเลิกได้ = ผู้ทำยังไม่มีผล (active) ของงาน x ขั้นนี้ตั้งแต่วันที่มอบ (ตรงกับฐานข้อมูล)
-  const grAssignmentCancelable = (data, assignment) => assignment?.status === "open"
-    && !(data?.grRecords ?? []).some((record) => record.status === "active" && record.jobId === assignment.jobId && record.stepCode === assignment.stepCode
-      && record.workerId === assignment.workerId && String(record.workDate) >= String(assignment.assignedDate));
+  const grAssignmentCarried = (data, assignment, today, ix = grAssignmentIndex(data)) => ix.isOpen(assignment) && String(assignment.assignedDate) < String(today);
+  // ยังยกเลิกได้ = เปิดอยู่และยังไม่มีผลถูกนับให้แถวนี้ (ตรงกับฐานข้อมูล)
+  const grAssignmentCancelable = (data, assignment, ix = grAssignmentIndex(data)) => assignment?.status === "open" && ix.doneOf(assignment) === 0;
   const grAssignmentsOf = (data, filter = {}) => (data?.grAssignments ?? []).filter((assignment) => (!filter.workerId || assignment.workerId === filter.workerId)
     && (!filter.jobId || assignment.jobId === filter.jobId) && (!filter.stepCode || assignment.stepCode === filter.stepCode));
   // งานที่ผู้ทำมีเปิดอยู่ เรียงเก่าก่อน (งานที่ยกมาขึ้นก่อน) แล้วตามเวลาที่มอบ
-  const grOpenAssignments = (data, workerId) => (!workerId ? [] : grAssignmentsOf(data, { workerId })).filter((assignment) => grAssignmentOpen(data, assignment))
-    .sort((a, b) => String(a.assignedDate).localeCompare(String(b.assignedDate)) || (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0) || String(a.id).localeCompare(String(b.id)));
+  const grOpenAssignments = (data, workerId, ix = grAssignmentIndex(data)) => (workerId ? [...ix.openOf(workerId)] : []);
   // พนักงานบันทึกผลของงาน x ขั้นนี้ได้ไหม (กติกาเดียวกับ bom_gr_save_record ของ GR): มีมอบหมายเปิดอยู่และวันที่มอบ <= วันที่ทำงาน
-  const grStaffAssigned = (data, workerId, jobId, stepCode, workDate) => Boolean(workerId) && grAssignmentsOf(data, { workerId, jobId, stepCode })
-    .some((assignment) => grAssignmentOpen(data, assignment) && String(assignment.assignedDate) <= String(workDate));
+  const grStaffAssigned = (data, workerId, jobId, stepCode, workDate, ix = grAssignmentIndex(data)) => Boolean(workerId)
+    && ix.groupOf(jobId, stepCode, workerId).some((assignment) => ix.isOpen(assignment) && String(assignment.assignedDate) <= String(workDate));
   // ยอดของขั้นที่ยังไม่ได้มอบ = ต้องทำของขั้น (qtyTarget ในแผนของงาน) - (ดี + เสีย) ที่บันทึกแล้วของทุกคน - ส่วนที่มอบไว้ยังไม่ทำ · null = งานนี้ไม่มีขั้นนี้
-  function grStepRemaining(data, jobId, stepCode) {
+  function grStepRemaining(data, jobId, stepCode, ix = grAssignmentIndex(data)) {
     const step = (grPlanOf(data, jobId)?.steps ?? []).find((entry) => entry.code === stepCode);
     if (!step) return null;
-    const recorded = grActiveRecords(data, jobId).filter((record) => record.stepCode === stepCode).reduce((total, record) => total + (Number(record.good) || 0) + (Number(record.reject) || 0), 0);
-    const assignedLeft = grAssignmentsOf(data, { jobId, stepCode }).filter((assignment) => assignment.status === "open").reduce((total, assignment) => total + grAssignmentLeft(data, assignment), 0);
-    return Math.max(0, grRound((Number(step.qtyTarget) || 0) - recorded - assignedLeft));
+    return Math.max(0, grRound((Number(step.qtyTarget) || 0) - ix.recordedOf(jobId, stepCode) - ix.assignedLeftOf(jobId, stepCode)));
   }
   // ชั่วโมงที่ผู้ทำมีเหลืออยู่ของงานที่เปิด = ชั่วโมงที่มอบ x ส่วนที่ยังไม่ทำ ÷ ยอดที่มอบ (มอบวันนี้ยังไม่ทำ = เต็มจำนวน) · ใช้เทียบกับวันละ 8 ชม.
-  const grWorkerHours = (data, workerId) => grRound(grOpenAssignments(data, workerId)
-    .reduce((total, assignment) => total + (Number(assignment.hours) || 0) * grAssignmentLeft(data, assignment) / Math.max(1, Number(assignment.qty) || 1), 0) * 100) / 100;
+  const grWorkerHours = (data, workerId, ix = grAssignmentIndex(data)) => grRound(ix.openOf(workerId)
+    .reduce((total, assignment) => total + (Number(assignment.hours) || 0) * ix.leftOf(assignment) / Math.max(1, Number(assignment.qty) || 1), 0) * 100) / 100;
   // แบ่งยอดให้หลายคน (ต้นแบบ split()): entries = [{ hours, qty? }] · perHour = เป้า ชิ้น/ชม. ที่ 100% (null = ยังไม่ตั้งเป้า)
   //  - มีเป้า: ยอดรวม = min(Σ ชั่วโมง x เป้า ปัดเป็นจำนวนเต็ม, ยอดที่ยังไม่ได้มอบ) แล้วแบ่งตามสัดส่วนชั่วโมง (ปัดลงก่อน เศษที่เหลือให้คนที่เศษมากสุด ผลรวมเท่ายอดรวมพอดี)
   //  - ไม่มีเป้า: หัวหน้ากรอกยอดรายคนเอง (qty) ตรวจเฉพาะจำนวนเต็ม >= 1 และรวมไม่เกินยอดที่ยังไม่ได้มอบ
@@ -2196,7 +2249,7 @@
     deptHandoverSummary, pkToWhPosition, pkReadiness, deptMaterials,
     grConfig, grPeople, grStepOf, grStepName, grTarget, grRequired, grPercent, grPlanOf, grDefaultSteps, grActiveRecords, grJobTotals, grHandoverSummary, grJobProgress,
     grIssuedSince, grRequestState, grOpenRequests, grRodCodesOf, grLotsIssued, grDay, grSummary,
-    GR_DAY_HOURS, grAssignmentDone, grAssignmentGood, grAssignmentLeft, grAssignmentOpen, grAssignmentCarried, grAssignmentCancelable, grAssignmentsOf, grOpenAssignments, grStaffAssigned, grStepRemaining, grWorkerHours, grSplit,
+    GR_DAY_HOURS, grAssignmentIndex, grAssignmentDone, grAssignmentGood, grAssignmentLeft, grAssignmentOpen, grAssignmentCarried, grAssignmentCancelable, grAssignmentsOf, grOpenAssignments, grStaffAssigned, grStepRemaining, grWorkerHours, grSplit,
     DEFAULT_PROCESSES, structureTree, flowOf, productionSteps,
     toCsv, fmtDate, fmtDateTime, fmtQty, fmtNum, toInputDate, fromInputDate, orderTypeOf,
   };

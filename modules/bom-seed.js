@@ -219,12 +219,13 @@
     record(4, "GR-DEMO-3", "GR-05", 8, 50);
     record(3, "GR-DEMO-2", "GR-04", 8, 55);
     record(3, "GR-DEMO-3", "GR-06", 7.5, 45, 3, "เจียร์เกิน");
+    // มอบ GR-09 ให้ B05 ตอนเช้าก่อนผลของวันนั้น (ผลที่ลงก่อนมอบไม่นับเข้าแถวมอบ)
+    A.assignGrWork(d, { jobId: job.id, stepCode: "GR-09", workers: [{ workerId: "B05", hours: 8 }] }, at(evening(2) - 9 * HOUR, "planner"));
     record(2, "B05", "GR-09", 8, 30);
     A.sendGrToPk(d, { jobId: job.id, qty: 30, note: "ปลอกห่วงชุดแรก" }, at(evening(2) + HOUR, "planner"));
     A.receiveGrAtPk(d, { handoverId: d.grHandovers.at(-1).id }, at(evening(2) + 2 * HOUR, "planner"));
     record(1, "GR-DEMO-3", "GR-06", 8, 50);
     // มอบหมายงาน (20270302010000): เจาะ (GR-09) ของ B05 มอบไว้เมื่อ 2 วันก่อน ยังไม่ครบยอด = ยกมาถึงวันนี้ · ทากาว (GR-05) วันนี้มอบสองคนทำร่วมกัน (ไม่มีเป้า หัวหน้ากรอกยอดรายคน)
-    A.assignGrWork(d, { jobId: job.id, stepCode: "GR-09", workers: [{ workerId: "B05", hours: 8 }] }, at(evening(2) + 30 * 60000, "planner"));
     A.assignGrWork(d, { jobId: job.id, stepCode: "GR-05", workers: [{ workerId: "B05", hours: 4, qty: 30 }, { workerId: "GR-DEMO-2", hours: 4, qty: 30 }] }, at(now - 3 * HOUR, "planner"));
     // พนักงาน GR บันทึกผลของตัวเองเมื่อวานและวันนี้
     own(now - 2 * HOUR, -1, "GR-09", 8, 35, 1, "เจาะผิดตำแหน่ง");

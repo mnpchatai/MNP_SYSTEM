@@ -76,8 +76,8 @@ test("split: a step without a target takes each person's own quantity, whole pie
 });
 
 // ---------- ยอดค้างและยกไปวันถัดไป ----------
-const row = (extra = {}) => ({ id: "a1", jobId: "J1", stepCode: "GR-04", workerId: "W1", assignedDate: "2026-11-22", hours: 8, qty: 100, status: "open", ...extra });
-const rec = (extra = {}) => ({ id: "r", jobId: "J1", stepCode: "GR-04", workerId: "W1", workDate: "2026-11-22", good: 30, reject: 0, status: "active", ...extra });
+const row = (extra = {}) => ({ id: "a1", jobId: "J1", stepCode: "GR-04", workerId: "W1", assignedDate: "2026-11-22", hours: 8, qty: 100, status: "open", createdAt: 10, ...extra });
+const rec = (extra = {}) => ({ id: "r", jobId: "J1", stepCode: "GR-04", workerId: "W1", workDate: "2026-11-22", good: 30, reject: 0, status: "active", createdAt: 100, ...extra });
 const world = (assignments, records) => ({ grAssignments: assignments, grRecords: records, grPlans: [{ jobId: "J1", steps: [{ code: "GR-04", qtyTarget: 500 }] }] });
 
 test("carry-over: done = good + reject of the same worker on the job × step since the assignment day; open until the quantity is reached or it is cancelled", () => {
@@ -217,4 +217,102 @@ test("actions: cancel — head or planner, only while the worker has no record s
   assert.equal(d.grAssignments.find((entry) => entry.id === fresh2.id).status, "cancelled");
   rejects(() => A.cancelGrAssignment(d, { assignmentId: fresh2.id, reason: "ซ้ำ" }, ctx("head")), /ยกเลิกแล้ว/);
   assert.equal(R.grStaffAssigned(d, "GR-DEMO-2", hl.id, "GR-06", TODAY), false, "a cancelled assignment no longer allows records");
+});
+
+// ---------- นับผลเข้ากับแถวมอบ (เก่าก่อน · ตรงกับ private.bom_gr_assigned_done) ----------
+test("allocation: a second assignment of the same day starts at zero; the first one is filled first", () => {
+  const a1 = row({ id: "a1", assignedDate: TODAY, createdAt: 10, qty: 4 });
+  const a2 = row({ id: "a2", assignedDate: TODAY, createdAt: 20, qty: 3 });
+  const d = world([a2, a1], [rec({ id: "r1", workDate: TODAY, createdAt: 15, good: 4 })]);
+  assert.deepEqual([R.grAssignmentDone(d, a1), R.grAssignmentDone(d, a2)], [4, 0], "four pieces fill the first only");
+  assert.equal(R.grAssignmentOpen(d, a1), false);
+  assert.equal(R.grAssignmentOpen(d, a2), true, "the second is not finished at once");
+  assert.equal(R.grAssignmentCancelable(d, a2), true, "nothing counts for it, so the head may cancel it");
+  assert.equal(R.grStaffAssigned(d, "W1", "J1", "GR-04", TODAY), true);
+  d.grRecords.push(rec({ id: "r2", workDate: TODAY, createdAt: 30, good: 1, reject: 1 }));
+  assert.deepEqual([R.grAssignmentDone(d, a2), R.grAssignmentGood(d, a2), R.grAssignmentLeft(d, a2)], [2, 1, 1], "good and reject both count; one piece left");
+  assert.equal(R.grAssignmentCancelable(d, a2), false);
+  // ที่ยังไม่ได้มอบ = 500 - 6 บันทึก - 1 ค้างของ a2 = 493
+  assert.equal(R.grStepRemaining(d, "J1", "GR-04"), 493);
+  d.grRecords.push(rec({ id: "r3", workDate: TODAY, createdAt: 40, good: 9 }));
+  assert.deepEqual([R.grAssignmentDone(d, a2), R.grAssignmentOpen(d, a2)], [3, false], "more than assigned is allowed and the surplus counts for nobody");
+});
+
+test("allocation: the carried-over one is filled before today's; a cancelled one is not in the order", () => {
+  const old = row({ id: "old", assignedDate: "2026-11-22", createdAt: 10, qty: 50 });
+  const fresh2 = row({ id: "new", assignedDate: TODAY, createdAt: 20, qty: 30 });
+  const gone = row({ id: "gone", assignedDate: "2026-11-22", createdAt: 11, qty: 40, status: "cancelled" });
+  const d = world([fresh2, gone, old], [rec({ id: "r1", workDate: "2026-11-22", createdAt: 100, good: 20 }), rec({ id: "r2", workDate: TODAY, createdAt: 200, good: 40 })]);
+  assert.deepEqual([R.grAssignmentDone(d, old), R.grAssignmentDone(d, fresh2), R.grAssignmentDone(d, gone)], [50, 10, 0], "60 pieces: 50 to yesterday's, 10 to today's, none to the cancelled");
+  assert.deepEqual(R.grOpenAssignments(d, "W1").map((entry) => entry.id), ["new"]);
+  assert.equal(R.grAssignmentCarried(d, fresh2, TODAY), false);
+});
+
+test("allocation: records the head made before the assignment do not count for it", () => {
+  const a = row({ assignedDate: TODAY, createdAt: 50, qty: 5 });
+  const d = world([a], [rec({ id: "before", workDate: TODAY, createdAt: 40, good: 3 }), rec({ id: "yesterday", workDate: "2026-11-22", createdAt: 100, good: 3 })]);
+  assert.equal(R.grAssignmentDone(d, a), 0, "one was recorded before, one is dated before the assignment day");
+  d.grRecords.push(rec({ id: "after", workDate: TODAY, createdAt: 60, good: 2 }));
+  assert.equal(R.grAssignmentDone(d, a), 2);
+  // ยอดที่ยังไม่ได้มอบ: 500 - (3 + 3 + 2 บันทึก) - 3 ค้าง = 489
+  assert.equal(R.grStepRemaining(d, "J1", "GR-04"), 489);
+});
+
+test("actions: GR staff edit only the numbers of their record; the head may move it; PT staff are unchanged", () => {
+  const d = fresh();
+  const hl = jobOf(d);
+  const out = A.addGrRecord(d, { jobId: hl.id, stepCode: "GR-09", hours: 2, good: 3 }, ctx("gr"));
+  const recordId = out.id;
+  rejects(() => A.editGrRecord(d, { recordId, stepCode: "GR-05", editReason: "ลงผิดขั้น" }, ctx("gr")), /แก้ขั้นหรือวันที่/);
+  rejects(() => A.editGrRecord(d, { recordId, workDate: R.grDay(NOW, -1), editReason: "ลงผิดวัน" }, ctx("gr")), /แก้ขั้นหรือวันที่/);
+  A.editGrRecord(d, { recordId, good: 4, editReason: "นับผิด" }, ctx("gr"));
+  assert.equal(d.grRecords.find((entry) => entry.id === recordId).good, 4, "the same step and date, other numbers");
+  A.editGrRecord(d, { recordId, stepCode: "GR-05", editReason: "ลงผิดขั้น" }, ctx("head"));
+  assert.equal(d.grRecords.find((entry) => entry.id === recordId).stepCode, "GR-05", "the head may");
+});
+
+test("actions: assign is refused for a job on hold and for an order waiting on the planning choice after a sales cancel", () => {
+  const d = fresh();
+  const hl = jobOf(d);
+  const body = { jobId: hl.id, stepCode: "GR-06", workers: [{ workerId: "GR-DEMO-3", hours: 1, qty: 1 }] };
+  const target = R.grConfig(d);
+  A.saveGrConfig(d, { steps: target.steps, reasons: target.reasons, targets: [...target.targets, { itemCode: HL, stepCode: "GR-06", perHour: 10 }] }, ctx("head"));
+  const status = hl.status;
+  hl.status = "hold";
+  rejects(() => A.assignGrWork(d, body, ctx("head")), /พักอยู่/);
+  hl.status = status;
+  const order = d.orders.find((entry) => entry.id === hl.orderId);
+  Object.assign(order, { salesCancelAt: NOW - 1000, salesCancelBy: "ฝ่ายขาย", salesCancelReason: "ลูกค้ายกเลิก", salesCancelChoice: null });
+  rejects(() => A.assignGrWork(d, body, ctx("head")), new RegExp(order.id));
+  order.salesCancelChoice = "continue";
+  assert.ok(A.assignGrWork(d, body, ctx("head")).id, "after the planning choice the order takes work again");
+});
+
+// ---------- ปริมาณมาก: ดัชนีครั้งเดียวต่อการวาด ----------
+test("performance: one index serves hundreds of assignments over fifteen thousand records without rescanning", () => {
+  const workers = 60;
+  const assignments = [];
+  const records = [];
+  for (let n = 0; n < 300; n += 1) assignments.push(row({ id: `a${n}`, jobId: `J${n % 100}`, workerId: `W${n % workers}`, stepCode: `GR-0${(n % 3) + 4}`, assignedDate: "2026-11-20", createdAt: 10 + n, qty: 500 }));
+  for (let n = 0; n < 15000; n += 1) records.push(rec({ id: `r${n}`, jobId: `J${n % 100}`, workerId: `W${n % workers}`, stepCode: `GR-0${(n % 3) + 4}`, workDate: "2026-11-21", createdAt: 1000 + n, good: 1 + (n % 3), reject: n % 7 === 0 ? 1 : 0 }));
+  const d = { grAssignments: assignments, grRecords: records, grPlans: Array.from({ length: 100 }, (_, n) => ({ jobId: `J${n}`, steps: [4, 5, 6].map((k) => ({ code: `GR-0${k}`, qtyTarget: 5000 })) })) };
+  const started = performance.now();
+  const ix = R.grAssignmentIndex(d);
+  let open = 0;
+  let hours = 0;
+  for (const a of d.grAssignments) {
+    if (R.grAssignmentOpen(d, a, ix)) open += 1;
+    R.grAssignmentGood(d, a, ix);
+    R.grAssignmentCancelable(d, a, ix);
+    R.grStaffAssigned(d, a.workerId, a.jobId, a.stepCode, TODAY, ix);
+  }
+  for (let w = 0; w < workers; w += 1) hours += R.grWorkerHours(d, `W${w}`, ix) + R.grOpenAssignments(d, `W${w}`, ix).length;
+  for (let n = 0; n < 100; n += 1) for (const code of ["GR-04", "GR-05", "GR-06"]) R.grStepRemaining(d, `J${n}`, code, ix);
+  const took = performance.now() - started;
+  assert.ok(open >= 0 && hours > 0);
+  assert.ok(took < 1500, `index and queries took ${Math.round(took)} ms`);
+  // ผลลัพธ์ตรงกับการนับทีละแถว (ดัชนีเริ่มใหม่ต่อแถว) บนตัวอย่างย่อย
+  const small = { ...d, grAssignments: assignments.slice(0, 5), grRecords: records.filter((entry) => ["J0", "J1", "J2", "J3", "J4"].includes(entry.jobId)) };
+  const sixx = R.grAssignmentIndex(small);
+  for (const a of small.grAssignments) assert.equal(R.grAssignmentDone(small, a), sixx.doneOf(a));
 });

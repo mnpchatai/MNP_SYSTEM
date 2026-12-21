@@ -5,8 +5,10 @@
 --   1) หัวหน้า GR (private.bom_gr_is_head) หรือฝ่ายวางแผน (private.bom_can_plan_orders) มอบหมาย: ชิ้นงาน -> ขั้น -> พนักงาน GR หนึ่งคนขึ้นไป (คนละกี่ชั่วโมง กี่ชิ้น)
 --      ผู้จัดการแผนกอื่น (กลุ่ม private.bom_can_edit ที่ไม่ใช่ฝ่ายวางแผน) มอบหมายงาน GR ไม่ได้
 --   2) ยอดที่มอบรวมทุกคนต้องไม่เกินที่ยังไม่ได้มอบของขั้นนั้น = ต้องทำของขั้นในแผนของงาน - (ดี + เสีย) ที่บันทึกแล้ว - ส่วนที่มอบไว้ยังไม่ทำ
---   3) มอบหมายค้างข้ามวัน: เปิดอยู่จนกว่าผู้ทำรายงานดี + เสียของงาน x ขั้นนั้นตั้งแต่วันที่มอบถึงยอดที่มอบ หรือหัวหน้ายกเลิก
---      ยกเลิกได้เฉพาะตอนที่ผู้ทำยังไม่มีผล (active) ของงาน x ขั้นนั้นตั้งแต่วันที่มอบ
+--   3) มอบหมายค้างข้ามวัน: เปิดอยู่จนกว่าผู้ทำรายงานถึงยอดที่มอบ หรือหัวหน้ายกเลิก · ยอดที่ทำแล้ว (done) แบ่งให้มอบหมายของผู้ทำคนเดียวกันงาน x ขั้นเดียวกัน
+--      ตามลำดับเก่าก่อน (assigned_date, created_at, id): done ของแถว = clamp(ดี + เสียรวม - qty ของแถวก่อนหน้า, 0, qty) · ไม่นับแถวที่ยกเลิก
+--      ผลที่นับ = ผลที่ใช้อยู่ที่วันที่ทำงาน >= วันที่มอบของแถวแรก และบันทึกหลังแถวแรกถูกสร้าง (ผลที่หัวหน้าบันทึกไว้ก่อนมอบไม่ถูกนับ)
+--      ยกเลิกได้เฉพาะแถวที่ done = 0
 --   4) พนักงาน GR (ไม่ใช่หัวหน้า ไม่ใช่กลุ่มวางแผน) เพิ่มผลรายวันได้เฉพาะงาน x ขั้นที่มีมอบหมายเปิดอยู่ให้ตัวเอง (assigned_date <= วันที่ทำงาน) = BOM_GR_NOT_ASSIGNED
 --      หัวหน้าและฝ่ายวางแผนบันทึกแทนทุกคนได้ตามเดิม · PT / BG / PK ไม่เปลี่ยน (กติกาใช้กับงานของ GR เท่านั้น)
 --   5) พนักงานรายงานเกินยอดที่มอบได้ (ไม่มีเพดานตามขั้นก่อนหน้า) · ไม่ส่งแจ้งเตือนเข้ากระดิ่งตอนมอบหมาย
@@ -46,7 +48,7 @@
 --
 -- Rollback (ข้อมูลทดสอบเท่านั้น): create or replace ฟังก์ชันที่แก้ในที่กลับด้วยนิยามต้นทางข้างบน (md5 ก่อนแก้ดูจาก production) แล้ว
 --   drop function public.app_factory_notify(text, text), private.bom_gr_save_assignment(public.employees, text, boolean, text, jsonb, bigint, bigint),
---   private.bom_gr_assigned_done(uuid, text, uuid, date), private.bom_gr_step_open_remaining(uuid, text, numeric) · drop table public.bom_gr_assignments, public.bom_factory_notifies
+--   private.bom_gr_assigned_done(uuid), private.bom_gr_step_open_remaining(uuid, text, numeric) · drop table public.bom_gr_assignments, public.bom_factory_notifies
 --   · เอาสองตารางออกจาก private.sandbox_unguarded_tables() / public.app_sandbox_purge_bom() · คืน check ของ bom_plan_alerts.kind (ลบแถว factory_notify ก่อน)
 -- ============================================================================
 
@@ -96,7 +98,7 @@ $$;
 
 -- 1. ตาราง ------------------------------------------------------------------------------------------------------------------------
 -- มอบหมายงาน GR: หนึ่งแถว = หนึ่งคน x งาน x ขั้น x วันที่มอบ · id มาจาก client (ส่งซ้ำไม่นับซ้ำ) · ไม่ลบ ยกเลิกเป็น cancelled พร้อมเหตุผล
--- "เสร็จ" ไม่เก็บ: คิดจากผลรายวัน (public.bom_gr_records) ของผู้ทำคนเดียวกัน งาน x ขั้นเดียวกัน ตั้งแต่ assigned_date (private.bom_gr_assigned_done)
+-- "เสร็จ" ไม่เก็บ: คิดจากผลรายวัน (public.bom_gr_records) ของผู้ทำคนเดียวกัน งาน x ขั้นเดียวกัน แบ่งให้มอบหมายตามลำดับเก่าก่อน (private.bom_gr_assigned_done) · สถานะ open ค้างได้แม้ครบยอดแล้ว
 create table public.bom_gr_assignments (
   id uuid primary key,
   is_test boolean not null default false,
@@ -218,18 +220,31 @@ revoke all on function private.bom_delta(bigint) from public, anon, authenticate
 
 -- 3. ตัวช่วย ------------------------------------------------------------------------------------------------------------------------
 -- ดี + เสียที่ผู้ทำรายงานแล้ว (ผลที่ใช้อยู่) ของงาน x ขั้น ตั้งแต่วันที่ p_since (วันที่ทำงาน >= วันที่มอบ)
-create or replace function private.bom_gr_assigned_done(p_job uuid, p_step text, p_worker uuid, p_since date)
+create or replace function private.bom_gr_assigned_done(p_asg uuid)
 returns integer
 language sql
 stable
 security definer
 set search_path = ''
 as $$
-  select coalesce(sum(r.good + r.reject), 0)::integer
-  from public.bom_gr_records r
-  where r.job_id = p_job and r.step_code = p_step and r.worker_id = p_worker and r.status = 'active' and r.work_date >= p_since
+  with me as (
+    select a.job_id, a.step_code, a.worker_id from public.bom_gr_assignments a where a.id = p_asg and a.status = 'open'
+  ), ord as (
+    -- มอบหมายที่ไม่ยกเลิกของผู้ทำคนเดียวกัน x งาน x ขั้น เรียงเก่าก่อน · before = ผลรวม qty ของแถวก่อนหน้า
+    select a.id, a.qty, a.assigned_date, a.created_at,
+           sum(a.qty) over (order by a.assigned_date, a.created_at, a.id) - a.qty as before,
+           row_number() over (order by a.assigned_date, a.created_at, a.id) as rn
+    from public.bom_gr_assignments a, me
+    where a.job_id = me.job_id and a.step_code = me.step_code and a.worker_id = me.worker_id and a.status = 'open'
+  ), total as (
+    select coalesce(sum(r.good + r.reject), 0) as t
+    from public.bom_gr_records r, me, ord
+    where ord.rn = 1 and r.job_id = me.job_id and r.step_code = me.step_code and r.worker_id = me.worker_id and r.status = 'active'
+      and r.work_date >= ord.assigned_date and r.created_at >= ord.created_at
+  )
+  select coalesce((select least(o.qty, greatest(0, t.t - o.before)) from ord o, total t where o.id = p_asg), 0)::integer
 $$;
-revoke all on function private.bom_gr_assigned_done(uuid, text, uuid, date) from public, anon, authenticated;
+revoke all on function private.bom_gr_assigned_done(uuid) from public, anon, authenticated;
 
 -- ยอดของขั้นที่ยังไม่ได้มอบ = ต้องทำของขั้น (p_target) - (ดี + เสีย) ที่บันทึกแล้วของทุกคน - ส่วนที่มอบไว้ยังไม่ทำของมอบหมายที่เปิดอยู่ (ไม่ติดลบ)
 -- มอบหมายที่เปิดอยู่ = status open ที่ผู้ทำยังรายงานไม่ถึงยอด (ทำเกินยอด = ส่วนที่ยังไม่ทำเป็น 0)
@@ -242,7 +257,7 @@ set search_path = ''
 as $$
   select greatest(0, p_target
     - coalesce((select sum(r.good + r.reject) from public.bom_gr_records r where r.job_id = p_job and r.step_code = p_step and r.status = 'active'), 0)
-    - coalesce((select sum(greatest(0, a.qty - private.bom_gr_assigned_done(a.job_id, a.step_code, a.worker_id, a.assigned_date)))
+    - coalesce((select sum(greatest(0, a.qty - private.bom_gr_assigned_done(a.id)))
                 from public.bom_gr_assignments a where a.job_id = p_job and a.step_code = p_step and a.status = 'open'), 0))
 $$;
 revoke all on function private.bom_gr_step_open_remaining(uuid, text, numeric) from public, anon, authenticated;
@@ -297,9 +312,8 @@ begin
     if v_asg.changed_version > p_base and v_asg.changed_version <= p_cur then raise exception 'BOM_STALE'; end if;
     select * into v_job from public.bom_jobs j where j.id = v_asg.job_id for update;
     if v_asg.status <> 'open' then raise exception 'BOM_INVALID_TRANSITION'; end if;
-    -- ผู้ทำมีผล (ใช้อยู่) ของงาน x ขั้นนี้ตั้งแต่วันที่มอบแล้ว = กำลังทำอยู่ ยกเลิกไม่ได้
-    if exists (select 1 from public.bom_gr_records r where r.job_id = v_asg.job_id and r.step_code = v_asg.step_code and r.worker_id = v_asg.worker_id
-                 and r.status = 'active' and r.work_date >= v_asg.assigned_date) then
+    -- แถวนี้มียอดทำแล้ว (done > 0 ตามการแบ่งยอดเก่าก่อน) = กำลังทำอยู่ ยกเลิกไม่ได้
+    if private.bom_gr_assigned_done(v_asg.id) > 0 then
       raise exception 'BOM_GR_ASSIGN_STARTED';
     end if;
     update public.bom_gr_assignments set status = 'cancelled', cancel_reason = v_why, updated_by = p_actor.id, updated_at = clock_timestamp() where id = v_asg.id;
@@ -335,6 +349,8 @@ begin
   if not found or v_job.dept <> 'GR' then raise exception 'BOM_INVALID_GR'; end if;
   select * into v_ord from public.bom_orders o where o.id = v_job.order_pk;
   if v_ord.status not in ('released', 'in_progress') or v_job.status in ('done', 'hold') then raise exception 'BOM_INVALID_TRANSITION'; end if;
+  -- ฝ่ายขายยกเลิกใบกลางทางและฝ่ายวางแผนยังไม่ตัดสิน = ใบไม่รับงานใหม่ (เหมือน requireTakingWork ฝั่ง Pilot)
+  if v_ord.sales_cancel_at is not null and v_ord.sales_cancel_choice is null then raise exception 'BOM_INVALID_TRANSITION'; end if;
   -- ขั้นต้องอยู่ในขั้นตอนของงาน (ต้องทำของขั้น = qtyTarget ในแผน)
   select (s.value ->> 'qtyTarget')::numeric into v_target
   from public.bom_gr_job_plans p cross join lateral jsonb_array_elements(p.steps) as s(value)
@@ -351,7 +367,7 @@ begin
   -- คนเดียวกันมีมอบหมายเปิดอยู่ของงาน x ขั้นนี้แล้ว (ยังทำไม่ถึงยอด) = มอบซ้ำไม่ได้
   if exists (select 1 from public.bom_gr_assignments a
              where a.job_id = v_job.id and a.step_code = v_step and a.status = 'open' and a.worker_id = any (v_workers::uuid[])
-               and private.bom_gr_assigned_done(a.job_id, a.step_code, a.worker_id, a.assigned_date) < a.qty) then
+               and private.bom_gr_assigned_done(a.id) < a.qty) then
     raise exception 'BOM_INVALID_TRANSITION';
   end if;
   -- ยอดที่มอบรวมไม่เกินที่ยังไม่ได้มอบ
@@ -375,7 +391,11 @@ select pg_temp.patch_def('private.bom_gr_save_record(public.employees,text,boole
        select 1 from public.bom_gr_assignments a
        where a.is_test = (select private.bom_test_mode()) and a.job_id = v_job.id and a.step_code = v_step and a.worker_id = p_actor.id
          and a.status = 'open' and a.assigned_date <= v_date
-         and private.bom_gr_assigned_done(a.job_id, a.step_code, a.worker_id, a.assigned_date) < a.qty) then
+         and private.bom_gr_assigned_done(a.id) < a.qty) then
+    raise exception 'BOM_GR_NOT_ASSIGNED';
+  end if;
+  -- พนักงาน GR แก้ผลของตัวเองได้ แต่เปลี่ยนขั้นหรือวันที่ทำงานไม่ได้ (ไม่งั้นย้ายผลไปขั้นที่ไม่ได้รับมอบ) · ให้หัวหน้า / ฝ่ายวางแผนแก้แทน
+  if p_action = 'editGrRecord' and not v_lead and v_job.dept = 'GR' and (v_step is distinct from v_rec.step_code or v_date is distinct from v_rec.work_date) then
     raise exception 'BOM_GR_NOT_ASSIGNED';
   end if;
   if p_action <> 'addGrRecord' and jsonb_array_length(v_rec.edits) >= 100 then raise exception 'BOM_INVALID_GR'; end if;$f$);

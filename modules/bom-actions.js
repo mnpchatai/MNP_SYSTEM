@@ -2590,6 +2590,10 @@
     if (!lead && !base && dept === "GR" && !R.grStaffAssigned(d, user.id, job.id, stepCode, workDate)) {
       fail(`งาน ${job.id} ขั้น ${R.grStepName(config, stepCode)} ยังไม่ได้มอบหมายให้คุณ (หรือคุณรายงานครบยอดที่ได้รับมอบแล้ว) ให้หัวหน้าแผนก GR มอบหมายก่อน`);
     }
+    // พนักงาน GR แก้ผลเดิมได้เฉพาะตัวเลข: เปลี่ยนขั้นหรือวันที่ไม่ได้ (กันเลี่ยงกติกางานที่ได้รับมอบ) · ถ้าลงผิดขั้นให้ลบแล้วบันทึกใหม่ในงานที่ได้รับมอบ หรือให้หัวหน้าแก้
+    if (!lead && base && dept === "GR" && (stepCode !== base.stepCode || workDate !== base.workDate)) {
+      fail("พนักงานแก้ขั้นหรือวันที่ของผลที่บันทึกแล้วไม่ได้ ลบผลนี้แล้วบันทึกใหม่ในงานที่ได้รับมอบ หรือให้หัวหน้าแผนก GR แก้ให้");
+    }
     // ผู้ทำใหม่ (เพิ่มผล หรือเปลี่ยนผู้ทำของผลที่แก้) ต้องอยู่ในรายชื่อพนักงานของแผนกงาน (grWorkers ของแผนกนั้น) ทุกผู้เรียก รวมผู้บันทึกเอง · ตรงกับ private.bom_gr_save_record
     const workers = R.stepWorkers(d, dept);
     const worker = workers.find((entry) => entry.id === workerId) ?? null;
@@ -2687,6 +2691,7 @@
     if (!list.length) fail("เลือกพนักงานอย่างน้อย 1 คน");
     if (list.length > R.GR_LIMITS.people) fail(`มอบหมายได้ไม่เกิน ${R.GR_LIMITS.people} คนต่อครั้ง`);
     const roster = R.stepWorkers(d, "GR");
+    const ix = R.grAssignmentIndex(d);
     const seen = new Set();
     const workers = list.map((entry) => {
       const workerId = String(entry?.workerId ?? "").trim();
@@ -2697,11 +2702,11 @@
       if (!Number.isFinite(hours) || hours <= 0) fail(`ชั่วโมงของ ${worker.name} ต้องมากกว่า 0`);
       if (hours > R.GR_LIMITS.hours) fail(`ชั่วโมงของ ${worker.name} ต้องไม่เกิน ${R.GR_LIMITS.hours}`);
       if (Math.round(hours * 100) / 100 !== hours) fail(`ชั่วโมงของ ${worker.name} มีทศนิยมได้ไม่เกิน 2 ตำแหน่ง`);
-      const open = R.grAssignmentsOf(d, { workerId, jobId: job.id, stepCode }).find((row) => R.grAssignmentOpen(d, row));
+      const open = R.grAssignmentsOf(d, { workerId, jobId: job.id, stepCode }).find((row) => R.grAssignmentOpen(d, row, ix));
       if (open) fail(`${worker.name} มีงานขั้นนี้ที่ยังไม่ครบยอดอยู่แล้ว ยกเลิกหรือรอให้ครบก่อน`);
       return { worker, hours, qty: entry?.qty };
     });
-    const split = R.grSplit(workers, R.grTarget(config, job.itemCode, stepCode), R.grStepRemaining(d, job.id, stepCode));
+    const split = R.grSplit(workers, R.grTarget(config, job.itemCode, stepCode), R.grStepRemaining(d, job.id, stepCode, ix));
     if (split.error === "none_left") fail("ขั้นนี้ไม่เหลือยอดที่ยังไม่ได้มอบ");
     if (split.error === "too_small") fail("ยอดที่เหลือน้อยกว่าจำนวนคน ลดจำนวนคนที่มอบ");
     if (split.error === "bad_qty") fail("กรุณาระบุจำนวนชิ้นของแต่ละคน (จำนวนเต็ม อย่างน้อย 1)");
