@@ -575,7 +575,10 @@ test("production departments GR, PT, BG and PK use the same landing: their own j
     assert.equal([...html.matchAll(/class="card rf-card bom-job/g)].length, open.length, `${dept}: one card per open job`);
     assert.match(html, /<span class="small muted" role="status" data-bom-sync>/);
     // งานที่ตั้งขั้นตอนแล้ว (PT BG PK GR) บันทึกผลที่หน้าบันทึกผลรายวัน · งานเดิมที่รายงานยอดไปแล้วยังรายงานผลที่การ์ด
-    if (open.length) assert.match(html, /data-rf-open="jobReport"|tab=log|\?a=|gra-panel|รอหัวหน้าแผนก (?:PT|BG|PK|GR) มอบหมาย/);
+    // พนักงาน: มีงานที่ได้รับมอบ = แผงงานพร้อมปุ่มเริ่ม ไม่มี = บอกว่ารอหัวหน้าแผนกของตัวเอง (หรือรายงานผลที่การ์ด)
+    const given = env.context.MNP_BOM_RULES.grAssignmentIndex(data).openOf(userId).some((row) => open.some((job) => job.id === row.jobId));
+    if (given) assert.match(html, /gra-panel[\s\S]*data-rf-action="(?:start|pause)GrWork"/, `${dept}: the assigned work can be started`);
+    else if (open.length) assert.match(html, new RegExp(`data-rf-open="jobReport"|รอหัวหน้าแผนก ${dept} มอบหมาย`), `${dept}: nothing assigned yet`);
   }
   // PK: ผู้วางแผนเห็นงาน PK ของใบที่ปล่อยผลิต พร้อมปุ่มรายงานผล
   const pk = load({ employee: emp("PP") });

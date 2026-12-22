@@ -101,6 +101,11 @@
   const ixCache = new WeakMap();
   const ixOf = (ctx) => { let ix = ixCache.get(ctx); if (!ix) { ix = ctx.rules.grAssignmentIndex(ctx.data); ixCache.set(ctx, ix); } return ix; };
   const mayLog = (ctx, job) => !staffOnly(ctx, job.dept) || ixOf(ctx).openOf(ctx.user?.id).some((row) => row.jobId === job.id);
+  // ปุ่มทำงานของงานหนึ่ง (การ์ด · หน้างาน): พนักงาน = แผงงานที่ได้รับมอบ (เริ่ม / พัก / ส่งงาน 20270303010000) · หัวหน้า / ฝ่ายวางแผน = ฟอร์มบันทึกผล
+  const doLink = (ctx, job, className) => {
+    const mine = staffOnly(ctx, job.dept) ? ixOf(ctx).openOf(ctx.user?.id).find((row) => row.jobId === job.id) : null;
+    return mine ? ctx.ui.link("ทำงานนี้", grUrl(ctx, { a: mine.id }), className) : ctx.ui.link("บันทึกผล", logHref(ctx, job.id), className);
+  };
   function grCard(ctx, job, show) {
     const { data, rules, ui } = ctx;
     const progress = rules.grJobProgress(data, job);
@@ -119,10 +124,7 @@
     if (progress.planned) {
       const block = ctx.helpers.grJobBlock?.(data, job, ctx.user);
       opts.body = stepList(ctx, progress);
-      // พนักงาน: ปุ่มหลักพาไปแผงงานที่ได้รับมอบ (เริ่ม / พัก / ส่งงาน 20270303010000) แทนฟอร์มบันทึกผล
-      const mineHere = staffOnly(ctx, job.dept) ? ixOf(ctx).openOf(ctx.user?.id).find((row) => row.jobId === job.id) : null;
-      opts.main = !canRecord(ctx) || block || !mayLog(ctx, job) ? ""
-        : mineHere ? ui.link("ทำงานนี้", grUrl(ctx, { a: mineHere.id }), "btn rf-btn bom-job-main") : ui.link("บันทึกผล", logHref(ctx, job.id), "btn rf-btn bom-job-main");
+      opts.main = !canRecord(ctx) || block || !mayLog(ctx, job) ? "" : doLink(ctx, job, "btn rf-btn bom-job-main");
     }
     return F.jobCard(ctx, job, opts);
   }
@@ -214,6 +216,8 @@
     const stepValue = record?.stepCode ?? (steps.length === 1 ? steps[0][0] : "");
     const reject = num(record?.reject);
     const prefix = record ? "gr-edit" : "gr-rec";
+    // หน่วยตามงานที่เลือก (PK = ชุด) · ยังไม่เลือกงาน = ไม่บอกหน่วย · เปลี่ยนงานแล้ว bindRecordForm แก้ป้ายตาม
+    const unit = job ? ` (${uomText(ctx, job.uom)})` : "";
     const jobField = record ? "" : ui.field("งาน", ui.select("jobId", jobs.map((row) => ({ value: row.id, label: jobLabel(row) })), { value: job?.id ?? "", placeholder: jobs.length === 1 ? null : "เลือกงาน", id: `${prefix}-job`, extra: "required data-gr-job" }), { id: `${prefix}-job`, required: true });
     const stepField = ui.field("ขั้นตอน", ui.select("stepCode", steps.map(([value, label]) => ({ value, label })), { value: stepValue, placeholder: "เลือกขั้นตอน", id: `${prefix}-step`, extra: "required data-gr-step" }), { id: `${prefix}-step`, required: true });
     const dateField = ui.field("วันที่ทำงาน", ui.input("workDate", { type: "date", value: record?.workDate ?? today, max: fixedKeys ? record.workDate : today, min: fixedKeys ? record.workDate : lead ? "" : rules.grDay(ctx.now, -1), id: `${prefix}-date`, required: true, extra: fixedKeys ? 'readonly title="พนักงานแก้วันที่ของผลที่บันทึกแล้วไม่ได้"' : `title="${attr(lead ? "ไม่เกินวันนี้" : "วันนี้หรือเมื่อวาน")}"` }), { id: `${prefix}-date`, required: true });
@@ -222,10 +226,10 @@
     const number = (name, label, value, opts) => ui.field(label, ui.input(name, { type: "number", value, id: `${prefix}-${name}`, ...opts }), { id: `${prefix}-${name}`, required: Boolean(opts.required) });
     const reasonField = `<div class="field rf-field" data-gr-reason${reject > 0 ? "" : " hidden"}><label for="${prefix}-reason">เหตุผลของเสีย <span class="field-required">(จำเป็น)</span></label>${ui.select("reason", config.reasons, { value: record?.reason ?? "", placeholder: "เลือกเหตุผล", id: `${prefix}-reason`, extra: "required" })}</div>`;
     return `<div class="rf-grid rf-g2 gr-record-grid">${jobField}${stepField}${dateField}${workerField}
-      ${number("hours", "ชั่วโมงทำงาน", record?.hours ?? "", { step: "any", min: 0.01, max: rules.GR_LIMITS.hours, required: true, placeholder: "เช่น 8", extra: "data-gr-hours" })}
+      ${number("hours", "ชั่วโมงทำงาน", record?.hours ?? "", { step: "any", min: 0.01, max: rules.GR_LIMITS.hours, required: true, placeholder: "เช่น 8", extra: `data-gr-hours${fixedKeys ? ' readonly title="ชั่วโมงระบบนับจากเวลาเริ่มถึงพัก หัวหน้าแก้ได้"' : ""}` })}
       ${number("people", "จำนวนคน", record?.people ?? 1, { step: 1, min: 1, max: rules.GR_LIMITS.people, required: true })}
-      ${number("good", "จำนวนดี (ชิ้น)", record?.good ?? "", { step: 1, min: 0, max: rules.GR_LIMITS.qty, placeholder: "0", extra: "data-gr-good" })}
-      ${number("reject", "จำนวนเสีย (ชิ้น)", record ? reject : 0, { step: 1, min: 0, max: rules.GR_LIMITS.qty, extra: "data-gr-reject" })}
+      ${number("good", `จำนวนดี${unit}`, record?.good ?? "", { step: 1, min: 0, max: rules.GR_LIMITS.qty, placeholder: "0", extra: "data-gr-good" })}
+      ${number("reject", `จำนวนเสีย${unit}`, record ? reject : 0, { step: 1, min: 0, max: rules.GR_LIMITS.qty, extra: "data-gr-reject" })}
       ${reasonField}
       ${ui.field("หมายเหตุ", ui.input("note", { value: record?.note ?? "", id: `${prefix}-note`, placeholder: "ถ้ามี", extra: `maxlength="${rules.GR_LIMITS.note}"` }), { id: `${prefix}-note` })}</div>
       <p class="small muted gr-target-line" data-gr-target role="status" aria-live="polite"></p>`;
@@ -237,7 +241,7 @@
     if (!jobs.length) return ui.card(ui.empty("ยังไม่มีงานที่บันทึกผลได้ (งานต้องตั้งขั้นตอนก่อน และใบสั่งผลิตต้องอยู่ในสถานะผลิต)"));
     const job = jobs.find((row) => row.id === ctx.params.get("j")) ?? (jobs.length === 1 ? jobs[0] : null);
     const plans = Object.fromEntries(jobs.map((row) => [row.id, planSteps(ctx, row)]));
-    return `<form novalidate class="card rf-card gr-record-form" data-rf-form="addGrRecord" data-rf-success="บันทึกผล {result} แล้ว" data-gr-plans="${attr(JSON.stringify(plans))}" data-gr-targets="${attr(JSON.stringify(targetMap(ctx, jobs)))}">
+    return `<form novalidate class="card rf-card gr-record-form" data-rf-form="addGrRecord" data-rf-success="บันทึกผล {result} แล้ว" data-gr-plans="${attr(JSON.stringify(plans))}" data-gr-units="${attr(JSON.stringify(Object.fromEntries(jobs.map((row) => [row.id, uomText(ctx, row.uom)]))))}" data-gr-targets="${attr(JSON.stringify(targetMap(ctx, jobs)))}">
       <div class="rf-card-body">${recordFields(ctx, { jobs, job })}<div class="rf-row bom-step-next"><button class="btn rf-btn" type="submit">บันทึกผล</button></div></div></form>`;
   }
   function logView(ctx) {
@@ -474,7 +478,7 @@
     const block = ctx.helpers.grJobBlock?.(data, job, ctx.user);
     const rods = rodsOfJob(ctx, job);
     const buttons = [
-      progress.planned && canRecord(ctx) && !block && mayLog(ctx, job) ? ui.link("บันทึกผล", logHref(ctx, job.id), "btn rf-btn") : "",
+      progress.planned && canRecord(ctx) && !block && mayLog(ctx, job) ? doLink(ctx, job, "btn rf-btn") : "",
       canSetSteps(ctx, job) ? ui.openButton(progress.planned ? "แก้ขั้นตอน" : "ตั้งขั้นตอน", "grSteps", { jobId: job.id }, { className: progress.planned ? "secondary" : "" }) : "",
       canRequestRods(ctx, job) && rods.length ? (rodsOnHold(ctx, job.orderId) ? holdNote(ctx, true) : ui.openButton("ขอเบิกยางเส้นยาว", "grRodRequest", { jobId: job.id }, { className: "secondary" })) : "",
       canLead(ctx) && canSendOrder(ctx, job) && waiting > 0 ? ui.openButton(`ส่งให้ ${to}`, to === "WH" ? "pkSendWh" : "grSendPk", { jobId: job.id }, { className: "secondary" }) : "",
@@ -796,7 +800,7 @@
     if (!record || ctx.helpers.grRecordBlock?.(data, ctx.user, record, ctx.now)) return null;
     const job = jobOf(ctx, record.jobId);
     if (!job) return null;
-    const body = `<form novalidate id="gr-edit-form" data-rf-form="editGrRecord" data-rf-args="${attr(JSON.stringify({ recordId }))}" data-rf-success="แก้ไขผลแล้ว {result}" data-gr-targets="${attr(JSON.stringify(targetMap(ctx, [job])))}" data-gr-job-id="${attr(job.id)}">
+    const body = `<form novalidate id="gr-edit-form" data-rf-form="editGrRecord" data-rf-args="${attr(JSON.stringify({ recordId }))}" data-rf-success="แก้ไขผลแล้ว {result}" data-gr-targets="${attr(JSON.stringify(targetMap(ctx, [job])))}" data-gr-job-id="${attr(job.id)}" data-gr-units="${attr(JSON.stringify({ [job.id]: uomText(ctx, job.uom) }))}">
       <p class="small muted">${esc(jobLabel(job))}</p>
       ${recordFields(ctx, { jobs: [job], job, record })}
       ${ui.field("เหตุผลที่แก้", ui.input("editReason", { required: true, id: "gr-edit-why", placeholder: "เช่น พิมพ์จำนวนผิด", extra: `minlength="${rules.GR_LIMITS.reasonMin}" maxlength="${rules.GR_LIMITS.reasonMax}"` }), { id: "gr-edit-why", required: true })}</form>`;
@@ -923,16 +927,18 @@
     const line = form.querySelector("[data-gr-target]");
     let plans = {};
     let targets = {};
-    try { plans = JSON.parse(form.dataset.grPlans || "{}"); targets = JSON.parse(form.dataset.grTargets || "{}"); } catch { /* ข้อมูลเสีย: ไม่มีตัวช่วย action ยังตรวจ */ }
+    let units = {};
+    try { plans = JSON.parse(form.dataset.grPlans || "{}"); targets = JSON.parse(form.dataset.grTargets || "{}"); units = JSON.parse(form.dataset.grUnits || "{}"); } catch { /* ข้อมูลเสีย: ไม่มีตัวช่วย action ยังตรวจ */ }
     const jobId = () => job?.value || form.dataset.grJobId || "";
     const paint = () => {
       if (reason) reason.hidden = !(Number(reject?.value) > 0);
       if (!line) return;
       const per = targets[`${jobId()}|${step?.value ?? ""}`];
       if (!per) { line.textContent = ""; return; }
+      const unit = units[jobId()] ?? "ชิ้น";
       const need = rules.grRequired(hours?.value, per);
       const percent = need ? rules.grPercent(good?.value, need) : null;
-      line.textContent = [`เป้า ${rules.fmtQty(per)} ชิ้น/ชม.`, need ? `ต้องทำ ${rules.fmtQty(need)} ชิ้น` : "", percent !== null && Number(good?.value) > 0 ? `สำเร็จ ${rules.fmtQty(percent)}%` : ""].filter(Boolean).join(" · ");
+      line.textContent = [`เป้า ${rules.fmtQty(per)} ${unit}/ชม.`, need ? `ต้องทำ ${rules.fmtQty(need)} ${unit}` : "", percent !== null && Number(good?.value) > 0 ? `สำเร็จ ${rules.fmtQty(percent)}%` : ""].filter(Boolean).join(" · ");
     };
     job?.addEventListener("change", () => {
       const list = plans[job.value] ?? [];
@@ -940,6 +946,8 @@
         step.innerHTML = `<option value="">เลือกขั้นตอน</option>${list.map(([code, name]) => `<option value="${attr(code)}">${esc(name)}</option>`).join("")}`;
         if (list.length === 1) step.value = list[0][0];
       }
+      const unit = units[job.value] ? ` (${units[job.value]})` : "";
+      for (const [node, name] of [[good, "จำนวนดี"], [reject, "จำนวนเสีย"]]) { const label = node?.labels?.[0]; if (label) label.textContent = `${name}${unit}`; }
       paint();
     });
     for (const node of [step, hours, good, reject]) node?.addEventListener(node === step ? "change" : "input", paint);

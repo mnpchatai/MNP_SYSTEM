@@ -189,6 +189,13 @@ test("PT / BG / PK มอบหมายงาน: the head assigns the departme
     assert.ok(panel.includes(`ดี (${unit})`), `${DEPT}: the assigned work is on top`);
     assert.match(panel, /data-rf-form="submitGrWork"/);
     assert.doesNotMatch(mine, /closeGrAssignment|tab=assign/, "staff neither close nor assign");
+    // หน้างาน: ปุ่มพาไปแผงงานที่ได้รับมอบ ไม่ใช่หน้าบันทึกผลที่ไม่มีฟอร์มให้พนักงาน
+    const given = dataOf(staff).grAssignments.find((row) => row.status === "open" && row.workerId === staffId);
+    const detail = await staff.open(CODE[dept], `job=${given.jobId}`);
+    assert.match(detail, /href="#\/[a-z]+\?a=[^"]+"[^>]*>ทำงานนี้/, `${DEPT}: the job page opens the assigned work`);
+    assert.doesNotMatch(detail, />บันทึกผล</);
+    // หัวหน้าบันทึกแทน: หน่วยของงาน
+    assert.ok((await head.open(CODE[dept], `tab=log&j=${job.id}`)).includes(`จำนวนดี (${unit})`), `${DEPT}: the record form uses the job's unit`);
     assert.match(await staff.open(CODE[dept], "tab=assign"), new RegExp(`หน้านี้สำหรับหัวหน้าแผนก ${DEPT} และฝ่ายวางแผน`));
   }
 });

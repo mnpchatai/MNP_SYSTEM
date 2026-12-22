@@ -43,6 +43,11 @@ create function d_t.assign(p_n integer, p_job text, p_step text, p_who text, p_p
   select d_t.gr('grAssignments', jsonb_build_array(jsonb_build_object('id', d_t.uid(p_n), 'jobId', p_job, 'stepCode', p_step,
                                                    'workerId', current_setting('test.p_sbx_' || p_who), 'perHour', p_per, 'qty', p_qty)), 'assignGrWork')
 $$;
+-- มอบจากข้อมูลรุ่น p_base (จอที่เปิดค้างไว้)
+create function d_t.assign_at(p_base bigint, p_n integer, p_job text, p_step text, p_who text, p_per numeric, p_qty integer) returns jsonb language sql volatile as $$
+  select public.app_bom_save_master(jsonb_build_object('grAssignments', jsonb_build_object('upsert', jsonb_build_array(jsonb_build_object(
+    'id', d_t.uid(p_n), 'jobId', p_job, 'stepCode', p_step, 'workerId', current_setting('test.p_sbx_' || p_who), 'perHour', p_per, 'qty', p_qty)))), p_base, 'assignGrWork')
+$$;
 create function d_t.act(p_action text, p_n integer, p_extra jsonb default '{}'::jsonb) returns jsonb language sql volatile as $$
   select d_t.gr('grAssignments', jsonb_build_array(jsonb_build_object('id', d_t.uid(p_n)) || p_extra), p_action)
 $$;
@@ -143,6 +148,20 @@ begin
   return next throws_ok(format('select d_t.act(%L, %s, %L)', 'cancelGrAssignment', p_b + 2, '{"reason":"เปลี่ยนคน"}'), 'BOM_FORBIDDEN', p_dept || ': nor the head of ' || p_other);
   perform d_t.enter(head);
   return next lives_ok(format('select d_t.act(%L, %s, %L)', 'cancelGrAssignment', p_b + 2, '{"reason":"เปลี่ยนคน"}'), p_dept || ': its head cancels it');
+  -- เป้าจากจอที่เปิดค้างไว้ ทับเป้าใหม่กว่าของแผนกไม่ได้
+  perform set_config('test.base', d_t.ver()::text, true);
+  return next lives_ok(format('select d_t.assign(%s, %L, %L, %L, 8, 1)', p_b + 4, j, p_step, me), p_dept || ': the target becomes 8');
+  return next throws_ok(format('select d_t.assign_at(current_setting(%L)::bigint, %s, %L, %L, %L, 7, 1)', 'test.base', p_b + 5, j, p_step, head), 'BOM_STALE', p_dept || ': an old screen cannot replace the newer target');
+  return next is(d_t.target(p_item, p_step), p_dept || ':8', p_dept || ': the newer target stays');
+  return next lives_ok(format('select d_t.act(%L, %s, %L)', 'cancelGrAssignment', p_b + 4, '{"reason":"เปลี่ยนคน"}'), p_dept || ': cleared again');
+  -- งานของ GR: หัวหน้าแผนกอื่นยกเลิกหรือปิดไม่ได้
+  perform d_t.enter('gr_amgr');
+  return next lives_ok(format('select d_t.assign(%s, %L, %L, %L, 5, 1)', p_b + 6, 'JOB-D-GR', 'GR-04', 'gr_staff'), p_dept || ': GR has its own assignment');
+  perform d_t.enter(head);
+  return next throws_ok(format('select d_t.act(%L, %s, %L)', 'cancelGrAssignment', p_b + 6, '{"reason":"เปลี่ยนคน"}'), 'BOM_FORBIDDEN', p_dept || ': its head cannot cancel GR work');
+  return next throws_ok(format('select d_t.act(%L, %s)', 'closeGrAssignment', p_b + 6), 'BOM_FORBIDDEN', p_dept || ': nor close it');
+  perform d_t.enter('gr_amgr');
+  return next lives_ok(format('select d_t.act(%L, %s, %L)', 'cancelGrAssignment', p_b + 6, '{"reason":"เปลี่ยนคน"}'), p_dept || ': the GR head can');
   -- ฝ่ายวางแผนมอบ / ยกเลิกได้ทุกแผนก
   perform d_t.enter('pp_staff');
   return next lives_ok(format('select d_t.assign(%s, %L, %L, %L, 6, 2)', p_b + 3, j, p_step, me), p_dept || ': planning assigns too');
