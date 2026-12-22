@@ -430,6 +430,8 @@ test("finish assigning: steps never assigned leave the job, a step assigned in p
   assert.equal(plan.completes, false);
   const drop = dropOf(d, job);
   rejects(() => A.setGrJobSteps(d, { jobId: job.id, drop }, ctx("gr")), /หัวหน้าแผนก GR/);
+  for (const dept of ["PT", "PK"]) rejects(() => A.setGrJobSteps(d, { jobId: job.id, drop }, { ...ctx("head"), user: { ...ctx("head").user, id: `${dept}-HEAD`, dept } }), /ไม่ใช่งานของแผนก/);
+  assert.equal(R.grPlanOf(d, job.id).steps.length, 9);
   const out = A.setGrJobSteps(d, { jobId: job.id, drop }, ctx("head"));
   assert.equal(out.section, "grPlans");
   assert.deepEqual(out.request, [{ jobId: job.id, steps: [{ code: "GR-04", qtyTarget: qty }, { code: "GR-06", qtyTarget: qty }] }], "the server gets a plain step plan");
@@ -463,4 +465,27 @@ test("finish assigning: a list that changed since the dialog opened, a cancelled
   assert.deepEqual(dropOf(d, job), old, "a cancelled assignment does not count as assigned");
   job.status = "hold";
   rejects(() => A.setGrJobSteps(d, { jobId: job.id, drop: old }, ctx("head")), /พักอยู่/);
+});
+
+test("step plan: a step that is assigned cannot be taken out until the assignment is cancelled", () => {
+  const { d, job, qty } = untouched();
+  assign(d, job, "GR-04", qty);
+  assign(d, job, "GR-06", qty);
+  const only = { jobId: job.id, steps: [{ code: "GR-04", qtyTarget: qty }] };
+  rejects(() => A.setGrJobSteps(d, only, ctx("head")), /มอบหมายไปแล้ว เอาออกจากงานไม่ได้/);
+  A.cancelGrAssignment(d, { assignmentId: d.grAssignments.find((entry) => entry.jobId === job.id && entry.stepCode === "GR-06").id, reason: "มอบผิดขั้น" }, ctx("head"));
+  A.setGrJobSteps(d, only, ctx("head"));
+  assert.deepEqual(R.grPlanOf(d, job.id).steps.map((step) => step.code), ["GR-04"]);
+});
+
+test("finish assigning: planning may confirm too, and an early step still short is named before the job closes", () => {
+  const { d, job, qty } = untouched();
+  assign(d, job, "GR-04", qty - 10);
+  assign(d, job, "GR-06", qty);
+  A.addGrRecord(d, { jobId: job.id, stepCode: "GR-06", workerId: "B05", hours: 2, good: qty }, ctx("head"));
+  const plan = R.grFinishPlan(d, job);
+  assert.equal(plan.completes, true);
+  assert.deepEqual(plan.short, [{ code: "GR-04", left: 10 }]);
+  A.setGrJobSteps(d, { jobId: job.id, drop: dropOf(d, job) }, ctx("planner"));
+  assert.equal(job.status, "done");
 });

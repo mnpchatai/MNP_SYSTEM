@@ -1928,6 +1928,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         if (!found.active && !oldCodes.includes(code)) bomGrBad();
       }
       if (next.grRecords.some((record) => record.jobId === job.id && record.status === "active" && !codes.includes(record.stepCode))) bomGrBad();
+      // ขั้นของแผนเดิมที่มอบหมายไปแล้วเอาออกไม่ได้ (20270304010000)
+      if ((next.grAssignments ?? []).some((entry) => entry.jobId === job.id && entry.status !== "cancelled" && oldCodes.includes(entry.stepCode) && !codes.includes(entry.stepCode))) fail("BOM_STALE");
       const plan = { jobId: job.id, orderId: job.orderId, steps, createdBy: old?.createdBy ?? actor.name, createdAt: old?.createdAt ?? at, updatedBy: actor.name, updatedAt: at };
       next.grPlans = [...next.grPlans.filter((entry) => entry.jobId !== job.id), plan];
       stamp("grPlans", job.id);

@@ -384,12 +384,20 @@ select throws_ok($$ select public.app_bom_save_master(jsonb_build_object('grAssi
 select is(a_t.target('SE-A', 'GR-04') || '/' || coalesce(a_t.asg(81) ->> 'id', 'none'), '5/1/none', 'the newer target stays and nothing is assigned');
 select lives_ok($$ select a_t.assign(array[a_t.row(81, 'JOB-3-GR', 'GR-04', 'sbx_gr_staff', 4, 4)]) $$, 'after a reload the same assignment goes through');
 select is(a_t.target('SE-A', 'GR-04'), '4/1', 'and its target is the new standard');
+-- ตั้งขั้นตอน: ขั้นที่มอบแล้วเอาออกไม่ได้ (20270304010000) · ขั้นที่ไม่เคยมอบหรือยกเลิกการมอบแล้วเอาออกได้
+select lives_ok($$ select a_t.plan('JOB-3-GR', array['GR-04', 'GR-06', 'GR-09']) $$, 'two more steps are added to the job');
+select throws_ok($$ select a_t.plan('JOB-3-GR', array['GR-06', 'GR-09']) $$, 'BOM_STALE', 'a step with an open assignment cannot be taken out of the job');
+select lives_ok($$ select a_t.plan('JOB-3-GR', array['GR-04', 'GR-09']) $$, 'a step never assigned can');
+select lives_ok($$ select a_t.assign(array[a_t.row(83, 'JOB-3-GR', 'GR-09', 'sbx_gr_amgr', 2, 2)]) $$, 'the other step is assigned');
+select throws_ok($$ select a_t.plan('JOB-3-GR', array['GR-04']) $$, 'BOM_STALE', 'and now has to stay');
+select lives_ok($$ select a_t.cancel(83, 'มอบผิดขั้น') $$, 'the assignment is cancelled');
+select lives_ok($$ select a_t.plan('JOB-3-GR', array['GR-04']) $$, 'and the step can be taken out again');
 select a_t.mark_sales_cancel('251214-26002');
 select throws_ok($$ select a_t.assign(array[a_t.row(82, 'JOB-3-GR', 'GR-04', 'sbx_gr_amgr', 2, 2)]) $$, 'BOM_INVALID_TRANSITION', 'an order whose cancel waits for the planning choice takes no assignment');
 
 reset role;
 select set_config('request.jwt.claims', '', true);
-select is((select count(*)::integer from public.bom_gr_assignments where is_test), 11, 'eleven assignments are stored');
+select is((select count(*)::integer from public.bom_gr_assignments where is_test), 12, 'twelve assignments are stored');
 select is((select count(*)::integer from public.bom_gr_assignments where not is_test), 0, 'none of them is real data');
 select * from finish();
 rollback;

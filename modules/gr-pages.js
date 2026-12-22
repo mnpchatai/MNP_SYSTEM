@@ -773,13 +773,14 @@
     const config = rules.grConfig(data, job.dept);
     const { plan, chosen, steps } = stepOrder(ctx, job, config);
     const busy = new Set(rules.grActiveRecords(data, job.id).map((record) => record.stepCode));
+    const ix = rules.grAssignmentIndex(data);
     const base = Math.max(1, Math.ceil(num(job.qtyPlanned)));
     const rows = steps.map((step) => {
       const on = chosen.has(step.code);
-      const locked = busy.has(step.code);
+      const locked = busy.has(step.code) || (on && ix.isAssigned(job.id, step.code));
       const id = `gr-step-${step.code}`;
       const box = locked
-        ? `<input type="hidden" name="code[]" value="${attr(step.code)}"><input type="checkbox" id="${attr(id)}" checked disabled title="มีผลบันทึกแล้ว เอาออกไม่ได้">`
+        ? `<input type="hidden" name="code[]" value="${attr(step.code)}"><input type="checkbox" id="${attr(id)}" checked disabled title="${busy.has(step.code) ? "มีผลบันทึกแล้ว เอาออกไม่ได้" : "มอบหมายไปแล้ว เอาออกไม่ได้ (ยกเลิกการมอบหมายก่อน)"}">`
         : `<input type="checkbox" id="${attr(id)}" name="code[]" value="${attr(step.code)}"${on ? " checked" : ""}>`;
       const move = (dir, arrow, word) => `<button class="btn rf-btn secondary small" type="button" data-gr-move="${dir}" aria-label="${attr(`เลื่อน ${step.name} ${word}`)}">${arrow}</button>`;
       return `<tr data-gr-row="plan"><td><label class="gr-check" for="${attr(id)}">${box}<span>${esc(step.name)}</span></label></td><td class="small muted">${esc(rules.GR_STEP_KIND_LABEL[step.kind] ?? step.kind)}</td><td>${ui.input(`qty.${step.code}`, { type: "number", value: chosen.get(step.code) ?? base, step: 1, min: 1, max: rules.GR_LIMITS.qty, extra: `aria-label="${attr(`ต้องทำของขั้น ${step.name}`)}"` })}</td><td class="right nowrap">${move("up", "↑", "ขึ้น")}${move("down", "↓", "ลง")}</td></tr>`;
@@ -888,7 +889,7 @@
       ${ui.kv([["งาน", esc(`${job.name} · ใบ ${job.orderId}`)], ["ขั้นที่ทำ", names(plan.keep, " → ")], ["เอาออกจากงานนี้", names(plan.drop, ", ")],
         ...(plan.short.length ? [["ยังมอบไม่ครบ", esc(plan.short.map((row) => `${rules.grStepName(config, row.code)} ขาด ${rules.fmtQty(row.left)} ชิ้น`).join(", "))]] : [])])}
       ${plan.completes ? ui.callout("warn", esc("ขั้นสุดท้ายที่เหลือทำครบยอดแล้ว ยืนยันแล้วงานนี้เสร็จทันที มอบเพิ่มหรือเพิ่มขั้นกลับไม่ได้"))
-        : `<p class="small muted">${esc(`${plan.short.length ? "ส่วนที่ขาดมอบเพิ่มทีหลังได้ · " : ""}ถ้าต้องใช้ขั้นที่เอาออก เพิ่มกลับได้ที่ แก้ขั้นตอน ในหน้างาน`)}</p>`}</form>`;
+        : `<p class="small muted">${esc(`${plan.short.length ? "ส่วนที่ขาดมอบเพิ่มทีหลังได้ · " : ""}ยอดดีของงานจะนับจากขั้น ${rules.grStepName(config, plan.keep.at(-1).code)} · ถ้าต้องใช้ขั้นที่เอาออก เพิ่มกลับที่ แก้ขั้นตอน ในหน้างาน (เลื่อนให้ตรงลำดับ) ก่อนขั้นนี้ครบยอด`)}</p>`}</form>`;
     return { html: ui.dialog("grAssignFinish", "ยืนยันมอบหมายเสร็จสิ้น", body, { footer: `${ui.closeButton("ยกเลิก")}<button class="btn rf-btn" type="submit" form="gr-assign-finish-form">ยืนยัน</button>` }) };
   };
   dialogs.grAssignCancel = (ctx, { assignmentId }) => {

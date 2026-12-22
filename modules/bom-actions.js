@@ -2573,6 +2573,10 @@
     });
     const busy = [...new Set(R.grActiveRecords(d, job.id).map((record) => record.stepCode))].filter((code) => !seen.has(code));
     if (busy.length) fail(`ขั้น ${busy.map((code) => R.grStepName(config, code)).join(", ")} มีผลบันทึกแล้ว เอาออกจากงานไม่ได้ (ยกเลิกผลก่อน)`);
+    // ขั้นที่มอบหมายไปแล้ว (ไม่ถูกยกเลิก) เอาออกไม่ได้ ไม่งั้นผู้ทำส่งงานไม่ได้ (ตรงกับฐานข้อมูล 20270304010000)
+    const ix = R.grAssignmentIndex(d);
+    const given = [...oldCodes].filter((code) => !seen.has(code) && ix.isAssigned(job.id, code));
+    if (given.length) fail(`ขั้น ${given.map((code) => R.grStepName(config, code)).join(", ")} มอบหมายไปแล้ว เอาออกจากงานไม่ได้ (ยกเลิกการมอบหมายก่อน)`);
     grKeepSent(d, job, d.grRecords ?? [], steps, "เปลี่ยนขั้นตอน");
     d.grPlans ??= [];
     const plan = { jobId: job.id, orderId: job.orderId, steps, createdBy: old?.createdBy ?? user.name, createdAt: old?.createdAt ?? ctx.now, updatedBy: user.name, updatedAt: ctx.now };

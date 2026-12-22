@@ -172,6 +172,7 @@ test("actions: daily records — staff record their own work of today or yesterd
   const hl = jobOf(d, HL);
   const base = { jobId: hl.id, stepCode: "GR-09", hours: 8, good: 10 };
   // the plan starts with all 9 steps; drop one without records so a step outside the plan can be refused
+  d.grAssignments = d.grAssignments.filter((row) => row.jobId !== hl.id || row.stepCode !== "GR-01"); // the grant of withGrants: an assigned step stays in the plan
   A.setGrJobSteps(d, { jobId: hl.id, steps: R.grPlanOf(d, hl.id).steps.filter((step) => step.code !== "GR-01") }, ctx("head"));
   rejects(() => A.addGrRecord(d, base, ctx("rb")), /แผนก GR หรือฝ่ายวางแผน/);
   // พนักงาน GR ลงจำนวนผ่านปุ่ม ส่งงาน เท่านั้น (20270303010000) · กติกาของช่องข้อมูลทดสอบผ่านหัวหน้าที่บันทึกแทน (workerId B05)
