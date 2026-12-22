@@ -392,12 +392,22 @@ select lives_ok($$ select a_t.assign(array[a_t.row(83, 'JOB-3-GR', 'GR-09', 'sbx
 select throws_ok($$ select a_t.plan('JOB-3-GR', array['GR-04']) $$, 'BOM_STALE', 'and now has to stay');
 select lives_ok($$ select a_t.cancel(83, 'มอบผิดขั้น') $$, 'the assignment is cancelled');
 select lives_ok($$ select a_t.plan('JOB-3-GR', array['GR-04']) $$, 'and the step can be taken out again');
+-- การมอบที่ปิดแล้วไม่กัน: มีผล active = ด่านเดิม · ยกเลิกผลแล้วเอาออกได้
+select lives_ok($$ select a_t.plan('JOB-3-GR', array['GR-04', 'GR-09']) $$, 'the step is added back');
+select lives_ok($$ select a_t.assign(array[a_t.row(84, 'JOB-3-GR', 'GR-09', 'sbx_gr_staff', 2, 2)]) $$, 'and assigned');
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
+select lives_ok($$ select a_t.work(84, 85, 2) $$, 'the worker hands in all of it');
+select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
+select lives_ok($$ select a_t.gr('grAssignments', jsonb_build_array(jsonb_build_object('id', a_t.uid(84))), 'closeGrAssignment') $$, 'planning closes the assignment');
+select throws_ok($$ select a_t.plan('JOB-3-GR', array['GR-04']) $$, 'BOM_INVALID_GR', 'a step with a result stays');
+select lives_ok($$ select a_t.gr('grRecords', jsonb_build_array(jsonb_build_object('id', a_t.uid(85), 'reason', 'มอบผิดขั้น')), 'voidGrRecord') $$, 'the result is cancelled');
+select lives_ok($$ select a_t.plan('JOB-3-GR', array['GR-04']) $$, 'then the step can be taken out although its assignment is closed');
 select a_t.mark_sales_cancel('251214-26002');
 select throws_ok($$ select a_t.assign(array[a_t.row(82, 'JOB-3-GR', 'GR-04', 'sbx_gr_amgr', 2, 2)]) $$, 'BOM_INVALID_TRANSITION', 'an order whose cancel waits for the planning choice takes no assignment');
 
 reset role;
 select set_config('request.jwt.claims', '', true);
-select is((select count(*)::integer from public.bom_gr_assignments where is_test), 12, 'twelve assignments are stored');
+select is((select count(*)::integer from public.bom_gr_assignments where is_test), 13, 'thirteen assignments are stored');
 select is((select count(*)::integer from public.bom_gr_assignments where not is_test), 0, 'none of them is real data');
 select * from finish();
 rollback;

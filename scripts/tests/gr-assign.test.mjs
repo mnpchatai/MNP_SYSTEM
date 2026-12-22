@@ -489,3 +489,18 @@ test("finish assigning: planning may confirm too, and an early step still short 
   A.setGrJobSteps(d, { jobId: job.id, drop: dropOf(d, job) }, ctx("planner"));
   assert.equal(job.status, "done");
 });
+
+test("step plan: a closed assignment does not lock the step once its result is cancelled", () => {
+  const { d, job, qty } = untouched();
+  assign(d, job, "GR-04", qty);
+  assign(d, job, "GR-06", 5);
+  const row = d.grAssignments.find((entry) => entry.jobId === job.id && entry.stepCode === "GR-06");
+  const only = { jobId: job.id, steps: [{ code: "GR-04", qtyTarget: qty }] };
+  const record = A.addGrRecord(d, { jobId: job.id, stepCode: "GR-06", workerId: "B05", hours: 1, good: 5 }, ctx("head"));
+  A.closeGrAssignment(d, { id: row.id }, ctx("head"));
+  assert.equal(row.status, "closed");
+  rejects(() => A.setGrJobSteps(d, only, ctx("head")), /มีผลบันทึกแล้ว/);
+  A.voidGrRecord(d, { recordId: record.id, reason: "มอบผิดขั้น" }, ctx("head"));
+  A.setGrJobSteps(d, only, ctx("head"));
+  assert.deepEqual(R.grPlanOf(d, job.id).steps.map((step) => step.code), ["GR-04"]);
+});

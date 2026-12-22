@@ -2573,9 +2573,9 @@
     });
     const busy = [...new Set(R.grActiveRecords(d, job.id).map((record) => record.stepCode))].filter((code) => !seen.has(code));
     if (busy.length) fail(`ขั้น ${busy.map((code) => R.grStepName(config, code)).join(", ")} มีผลบันทึกแล้ว เอาออกจากงานไม่ได้ (ยกเลิกผลก่อน)`);
-    // ขั้นที่มอบหมายไปแล้ว (ไม่ถูกยกเลิก) เอาออกไม่ได้ ไม่งั้นผู้ทำส่งงานไม่ได้ (ตรงกับฐานข้อมูล 20270304010000)
+    // ขั้นที่มีการมอบเปิดอยู่เอาออกไม่ได้ ไม่งั้นผู้ทำส่งงานไม่ได้ (ตรงกับฐานข้อมูล 20270304010000) · ปิดแล้วไม่กัน (ยกเลิกไม่ได้แล้ว ด่านผลที่บันทึกกันอยู่)
     const ix = R.grAssignmentIndex(d);
-    const given = [...oldCodes].filter((code) => !seen.has(code) && ix.isAssigned(job.id, code));
+    const given = [...oldCodes].filter((code) => !seen.has(code) && ix.isHeld(job.id, code));
     if (given.length) fail(`ขั้น ${given.map((code) => R.grStepName(config, code)).join(", ")} มอบหมายไปแล้ว เอาออกจากงานไม่ได้ (ยกเลิกการมอบหมายก่อน)`);
     grKeepSent(d, job, d.grRecords ?? [], steps, "เปลี่ยนขั้นตอน");
     d.grPlans ??= [];

@@ -281,6 +281,12 @@ test("GR dialogs: set steps (head, default = all 9 main steps), request rods (st
   assert.equal((again.html.match(/data-gr-move="down"/g) ?? []).length, order.length, "and down");
   assert.match(again.html, /aria-label="เลื่อน เจาะ ขึ้น"/);
   assert.equal(typeof again.bind, "function", "the dialog binds the move buttons");
+  // ขั้นที่มีการมอบเปิดอยู่: ช่องติ๊กล็อกไว้และยังส่งไปกับฟอร์ม · ขั้นอื่นยังเอาออกได้
+  dataOf(head).grAssignments.push({ id: "lock-1", jobId: fresh.id, orderId: fresh.orderId, itemCode: fresh.itemCode, stepCode: "GR-04", workerId: "B05", workerName: "มานี", assignedDate: "2026-11-23", hours: 1, qty: 5, status: "open", createdAt: 1 });
+  const lockedHtml = dialog(head, "grSteps", { jobId: fresh.id }).html;
+  assert.match(lockedHtml, /<input type="hidden" name="code\[\]" value="GR-04"><input type="checkbox"[^>]*checked disabled title="มอบหมายไปแล้ว/);
+  assert.match(lockedHtml, /name="code\[\]" value="GR-09" checked>/);
+  dataOf(head).grAssignments.pop();
   // routing ไม่มีผลต่อค่าเริ่ม: เริ่มครบ 9 ขั้นสายหลักตามลำดับในตั้งค่าเสมอ
   const other = jobOf(head, "SE-TP01-OR01-75-3-30");
   const routing = dataOf(head).routings.find((entry) => entry.itemCode === other.itemCode && entry.status === "approved");

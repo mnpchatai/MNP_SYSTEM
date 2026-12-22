@@ -777,7 +777,7 @@
     const base = Math.max(1, Math.ceil(num(job.qtyPlanned)));
     const rows = steps.map((step) => {
       const on = chosen.has(step.code);
-      const locked = busy.has(step.code) || (on && ix.isAssigned(job.id, step.code));
+      const locked = busy.has(step.code) || (on && ix.isHeld(job.id, step.code));
       const id = `gr-step-${step.code}`;
       const box = locked
         ? `<input type="hidden" name="code[]" value="${attr(step.code)}"><input type="checkbox" id="${attr(id)}" checked disabled title="${busy.has(step.code) ? "มีผลบันทึกแล้ว เอาออกไม่ได้" : "มอบหมายไปแล้ว เอาออกไม่ได้ (ยกเลิกการมอบหมายก่อน)"}">`

@@ -2084,6 +2084,7 @@
     const groups = new Map();
     const byId = new Map();
     const assigned = new Set();
+    const held = new Set();
     for (const assignment of data?.grAssignments ?? []) {
       // ปิดแล้ว (closed · หัวหน้ายืนยันปิดเมื่อส่งครบ 20270303010000) ยังอยู่ในลำดับแจกยอด ไม่งั้นผลที่นับให้แถวนั้นไหลไปแถวถัดไป
       if (assignment?.status !== "open" && assignment?.status !== "closed") continue;
@@ -2091,6 +2092,7 @@
       if (!groups.has(key)) groups.set(key, { list: [], records: [] });
       groups.get(key).list.push(assignment);
       assigned.add(`${assignment.jobId}|${assignment.stepCode}`);
+      if (assignment.status === "open") held.add(`${assignment.jobId}|${assignment.stepCode}`);
     }
     const recorded = new Map();
     for (const record of data?.grRecords ?? []) {
@@ -2151,6 +2153,8 @@
       assignedLeftOf: (jobId, stepCode) => stepLeft.get(`${jobId}|${stepCode}`) ?? 0,
       // ขั้นนี้เคยมอบแล้ว (เปิดอยู่หรือปิดแล้ว ไม่นับที่ยกเลิก)
       isAssigned: (jobId, stepCode) => assigned.has(`${jobId}|${stepCode}`),
+      // มีการมอบที่ยังไม่ปิดและไม่ถูกยกเลิก = เอาขั้นนี้ออกจากงานไม่ได้ (ตรงกับฐานข้อมูล 20270304010000)
+      isHeld: (jobId, stepCode) => held.has(`${jobId}|${stepCode}`),
       groupOf: (jobId, stepCode, workerId) => groups.get(`${jobId}|${stepCode}|${workerId}`)?.list ?? [],
     };
   }
