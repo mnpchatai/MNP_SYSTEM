@@ -1042,7 +1042,7 @@ test("#/cost?tab=items: ต้นทุนรวมต่อชิ้นขอ�
   const se = rowOf(html, SE);
   assert.match(se, /<span title="9\.1667 บาท · ยอดบางส่วน[^"]*">≥ 9\.17<\/span>/, "2 ทศนิยมในรายการ ค่าเต็มใน title");
   assert.match(se, /class="cost-flag" title="ไม่พบสูตร RC-NBR-OR02 ที่สูตรยาง DM02 ผูกไว้">ข้อมูลไม่ครบ 1</);
-  assert.match(se, /<span class="bom-dept" data-dept="GR" title="GR · ตัด\/เจาะชิ้นยาง">GR<\/span>/, "แผนกเจ้าของชิ้นเป็นชิปสีเดียวกับ BOM");
+  assert.match(se, /<span class="bom-dept" data-dept="GR" title="GR · เจียร์แปรรูปยาง">GR<\/span>/, "แผนกเจ้าของชิ้นเป็นชิปสีเดียวกับ BOM");
   assert.match(se, /class="cost-split" role="img" aria-label="วัตถุดิบ 0\.00 บาท · ค่าแรง 9\.17 บาท"[^>]*><span class="is-material" style="width:0%"><\/span><span class="is-labour" style="width:100%"><\/span>/);
   // ฮูล่า: รวมชิ้นข้างใต้ · ป้ายบอกของซื้อที่ขาดราคาทั้งโครงสร้าง และแผนก BG ที่ยังไม่มีเป้าของกระเป๋า
   const fg = rowOf(html, HL);
@@ -1103,16 +1103,16 @@ test("#/cost?item=: ยอดรวมต่อชิ้นหนึ่งช่
   assert.doesNotMatch(se, /rf-stat/, "no separate stat tile");
   assert.match(se, /<span>รวมต่อ 1 ชิ้น<\/span><strong title="9\.9425 บาท">9\.94 <small>บาท<\/small><\/strong>/);
   assert.match(se, /<li class="is-material"><span>วัตถุดิบ<\/span><b title="0\.49 บาท">0\.49 บาท<\/b><small>4\.9%<\/small><\/li><li class="is-labour"><span>ค่าแรง<\/span><b title="9\.4525 บาท">9\.45 บาท<\/b><small>95\.1%<\/small><\/li>/);
-  assert.match(se, /<p class="cost-insight">ก้อนใหญ่สุดคือ <strong>ค่าแรง ตัด\/เจาะชิ้นยาง<\/strong> 92\.2%<\/p>/, "complete total: names the largest part");
+  assert.match(se, /<p class="cost-insight">ก้อนใหญ่สุดคือ <strong>ค่าแรง เจียร์แปรรูปยาง<\/strong> 92\.2%<\/p>/, "complete total: names the largest part");
   assert.doesNotMatch(se, /≥/, "complete: no partial mark");
   assert.doesNotMatch(se, /rf-callout|cost-todo/, "nothing missing = no warning");
   // กราฟต้นทุนสะสมตามเส้นทางผลิต: RB แล้ว GR · GR เริ่มที่ระดับที่ RB จบ และจบที่ยอดรวม
   const flow = se.match(/<ol class="cost-flow"[\s\S]*?<\/ol>/)[0];
   assert.match(flow, /^<ol class="cost-flow" style="--steps:2" aria-label="ต้นทุนสะสมตามเส้นทางผลิต">/);
-  assert.deepEqual([...flow.matchAll(/<span class="bom-dept" data-dept="([A-Z]+)"[^>]*>[^<]*<\/span><span>([^<]*)<\/span>/g)].map((match) => [match[1], match[2]]), [["RB", "รีดเส้นยาง"], ["GR", "ตัด/เจาะชิ้นยาง"]], "steps in route order, the department code is not repeated in the name");
+  assert.deepEqual([...flow.matchAll(/<span class="bom-dept" data-dept="([A-Z]+)"[^>]*>[^<]*<\/span><span>([^<]*)<\/span>/g)].map((match) => [match[1], match[2]]), [["RB", "รีดเส้นยาง"], ["GR", "เจียร์แปรรูปยาง"]], "steps in route order, the department code is not repeated in the name");
   // RB: 0.049 kg × 10 = 0.49 วัตถุดิบ · × 5.8333 = 0.2858 ค่าแรง = 0.7758 · GR 9.1667 ค่าแรง
   assert.match(flow, /style="--from:0%;--mat:4\.9\d*%;--lab:2\.8\d*%;--end:7\.8\d*%"><div class="cost-flow-plot" role="img" aria-label="รีดเส้นยาง: วัตถุดิบ 0\.49 บาท · ค่าแรง 0\.2858 บาท · 7\.8% ของรวม"/);
-  assert.match(flow, /style="--from:7\.8\d*%;--mat:0%;--lab:92\.1\d*%;--end:100%"><div class="cost-flow-plot" role="img" aria-label="ตัด\/เจาะชิ้นยาง: วัตถุดิบ 0\.00 บาท · ค่าแรง 9\.17 บาท · 92\.2% ของรวม"/, "the bar is the chart, the values are in its label");
+  assert.match(flow, /style="--from:7\.8\d*%;--mat:0%;--lab:92\.1\d*%;--end:100%"><div class="cost-flow-plot" role="img" aria-label="เจียร์แปรรูปยาง: วัตถุดิบ 0\.00 บาท · ค่าแรง 9\.17 บาท · 92\.2% ของรวม"/, "the bar is the chart, the values are in its label");
   assert.match(flow, /<strong>0\.7758<\/strong><small>7\.8%<\/small>[\s\S]*<strong>9\.17<\/strong><small>92\.2%<\/small>/);
   assert.equal((se.match(/>9\.94 </g) ?? []).length, 1, "the total is shown once");
   // โครงสร้างและรายการเป็นแท็บแรก (ไม่มีตารางแยกตามแผนกที่ซ้ำกับกราฟ)
@@ -1195,7 +1195,7 @@ test("#/cost?item=&tab=orders: เทียบใบสั่งผลิตใ�
   assert.doesNotMatch(html, /DEMO-26002/, "a draft order is not compared");
   // DEMO-26001: GR บันทึกขั้นทากาว / เจียร์ที่ไม่มีเป้า และช้ากว่าเป้า = แพงกว่ามาตรฐานที่ GR
   const first = rows.find((row) => row.includes("DEMO-26001"));
-  assert.match(first, /class="cost-flag" title="ต้นทุนจริงสูงกว่ามาตรฐานเกิน 10% · แผนกที่ทำให้สูงที่สุด GR · ตัด\/เจาะชิ้นยาง">สูงกว่ามาตรฐานที่ GR</);
+  assert.match(first, /class="cost-flag" title="ต้นทุนจริงสูงกว่ามาตรฐานเกิน 10% · แผนกที่ทำให้สูงที่สุด GR · เจียร์แปรรูปยาง">สูงกว่ามาตรฐานที่ GR</);
   assert.match(first, /class="cost-diff is-up is-partial">\+/, "partly from the standard (≈) so the difference is shown lighter");
   // แท่งผลต่าง: ใบที่ต่างมากที่สุดเต็มครึ่งแท่ง (50%) ไปทางขวา = แพงกว่ามาตรฐาน
   assert.match(first, /<div class="cost-diffbar is-up" role="img" aria-label="แพงกว่ามาตรฐาน \+[\d.]+%"[^>]*><span style="width:50%"><\/span><\/div>/);

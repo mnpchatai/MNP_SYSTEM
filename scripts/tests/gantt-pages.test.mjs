@@ -2240,7 +2240,7 @@ test("overview html: one band row per department with its name once, bars in lan
   }
   assert.doesNotMatch(html, /data-gantt-group|data-gantt-move|gantt-label-sub/, "no group toggles, move buttons or second label lines");
   assert.match(html, /<div class="gantt-row is-band" data-gantt-band="GR" style="--lanes:\d+">/);
-  assert.match(html, /aria-label="ลูกค้า เอ PI-A [^"]*ตัด[^"]*"/, "the accessible name starts with customer and order");
+  assert.match(html, /aria-label="ลูกค้า เอ PI-A [^"]*เจียร์แปรรูปยาง[^"]*"/, "the accessible name starts with customer and order");
   assert.match(html, /<span class="gantt-bar-(text|out[^"]*)" [^>]*aria-hidden="true">(<span class="gantt-short is-lead" aria-hidden="true">!<\/span>)?<b>ลูกค้า (เอ|บี)<\/b><span class="gantt-lt-rest"> · PI-[AB] · \d+%<\/span>/, "the visible label is customer first, bold, the rest lighter (hidden from screen readers: the name already says it)");
   // หัวแผนผัง: มุมซ้ายบอกคอลัมน์ · ชื่อเดือนติดซ้าย (ช่องเดือนแคบไม่มีชื่อ)
   const head = G.render(rawCtx("", fixtureData(3)), { dept: null }).html;

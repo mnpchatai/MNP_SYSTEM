@@ -1595,7 +1595,7 @@
   const FG_REASON_MIN = 3;
   // ข้อความของแถว close เมื่อปิดใบที่รับครบ (เซิร์ฟเวอร์เขียนข้อความเดียวกันใน private.bom_fg_move ของ 20261125010000)
   const FULL_CLOSE_NOTE = "รับครบ ปิดใบโดยคลังสินค้า";
-  // แผนกที่ยังมีงานผลิตเปิด: ชื่อไทยก่อน ตัวย่อในวงเล็บ เช่น "รีดเส้นยาง (RB), ตัด/เจาะชิ้นยาง (GR)"
+  // แผนกที่ยังมีงานผลิตเปิด: ชื่อไทยก่อน ตัวย่อในวงเล็บ เช่น "รีดเส้นยาง (RB), เจียร์แปรรูปยาง (GR)"
   const deptText = (dept) => `${String(rules().DEPT_LABEL?.[dept] ?? dept).replace(/^\w+ · /, "")} (${dept})`;
   const openDeptsText = (position) => position.openDepts.map(deptText).join(", ");
   const fgRead = (d, ctx, p, kind, full = false) => {

@@ -55,7 +55,7 @@
     manager: { label: "ผู้จัดการโรงงาน", modules: MODULE_IDS },
     planner: { label: "ฝ่ายวางแผน (PP)", modules: Object.freeze(["dashboard", "build", "items", "product", "structure", "variants", "compounds", "import", "orders", "customers", "count", "jobs", "check"]) },
     rb: { label: "แผนก RB (รีดเส้นยาง)", modules: Object.freeze(["dashboard", "items", "product", "structure", "variants", "compounds", "jobs", "orders", "check"]) },
-    gr: { label: "แผนก GR (ตัด/เจาะ)", modules: Object.freeze(["dashboard", "items", "product", "structure", "variants", "jobs", "orders", "check"]) },
+    gr: { label: "แผนก GR (เจียร์แปรรูปยาง)", modules: Object.freeze(["dashboard", "items", "product", "structure", "variants", "jobs", "orders", "check"]) },
     // คลังแท่งยาว (SR) และตรวจคุณภาพ (QA) ขั้น 05–06 ของผังงาน: ไม่มีงานรายแผนกของตัวเอง งานอยู่ที่การ์ดของงานของฉัน (รับเข้า/จ่ายให้ GR · ตัดสินล็อตที่กัก) และหน้าคลังแท่งยาว
     sr: { label: "คลังยางเส้นยาว (SR)", modules: Object.freeze(["dashboard", "items", "product", "structure", "variants", "orders", "check"]) },
     qa: { label: "ตรวจคุณภาพ (QA)", modules: Object.freeze(["dashboard", "items", "product", "structure", "variants", "orders", "check"]) },

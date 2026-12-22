@@ -943,10 +943,10 @@ test("the structure page rolls up minutes per department without money, edits st
   assert.match(html, /SE-TP01-OR01-100-18-65<\/span> <span class="muted nowrap">× 3 ชิ้น<\/span> <span class="muted">\(จากสายด้านบน\)/, "a fed part points to its lane");
   assert.match(html, /data-rf-open="routingEdit" data-rf-args="\{&quot;code&quot;:&quot;SE-TP01-OR01-100-18-65&quot;\}"/);
   assert.match(html, /data-rf-open="itemImage" data-rf-args="\{&quot;code&quot;:&quot;DEMO-TP-01\(P\)-Y&quot;\}"/);
-  assert.match(html, /GR · ตัด\/เจาะชิ้นยาง<\/td><td class="num">6<\/td><td class="num">8<\/td>/, "6 min per set × 80 sets = 8 hours");
+  assert.match(html, /GR · เจียร์แปรรูปยาง<\/td><td class="num">6<\/td><td class="num">8<\/td>/, "6 min per set × 80 sets = 8 hours");
   // ตามผังงานบริษัท: ฝ่ายขาย (1) → วางแผน (2) → ST (3) อยู่หัวสุด · เส้นยาง (4) → SR รับยางเส้นยาว (5) → QA ตรวจขนาด (6) → GR (7) · สินค้า (10) → WH (11) ปิดท้าย
   assert.match(html, /<div class="bom-flow"><div class="bom-flow-node"><div class="bom-flow-step is-flow"[^>]*><span class="bom-flow-order"[^>]*>ลำดับ 1<\/span><span class="bom-flow-dept">ฝ่ายขาย<\/span><span class="bom-flow-step-name">ออกใบสั่งผลิตให้แผนกวางแผน<\/span><\/div>[\s\S]*?ลำดับ 2<\/span><span class="bom-flow-dept">ฝ่ายวางแผน<\/span>[\s\S]*?ลำดับ 3<\/span><span class="bom-flow-dept">ST · คลังวัตถุดิบ<\/span>/, "the flow opens with sales, planning and ST");
-  assert.match(html, /aria-label="ลำดับ 4 · RB · รีดเส้นยาง · RB-DM01-02-OR01-202-18-70[\s\S]*?<div class="bom-flow-step is-flow"[^>]*><span class="bom-flow-order"[^>]*>ลำดับ 5<\/span><span class="bom-flow-dept">SR · รับและวัดยางเส้นยาว<\/span>[\s\S]*?ลำดับ 6<\/span><span class="bom-flow-dept">QA · ปล่อยยาง<\/span>[\s\S]*?aria-label="ลำดับ 7 · GR · ตัด\/เจาะชิ้นยาง · SE-TP01-OR01-100-18-65/, "rod (4) → receive (5) → check (6) → rubber part (7)");
+  assert.match(html, /aria-label="ลำดับ 4 · RB · รีดเส้นยาง · RB-DM01-02-OR01-202-18-70[\s\S]*?<div class="bom-flow-step is-flow"[^>]*><span class="bom-flow-order"[^>]*>ลำดับ 5<\/span><span class="bom-flow-dept">SR · รับและวัดยางเส้นยาว<\/span>[\s\S]*?ลำดับ 6<\/span><span class="bom-flow-dept">QA · ปล่อยยาง<\/span>[\s\S]*?aria-label="ลำดับ 7 · GR · เจียร์แปรรูปยาง · SE-TP01-OR01-100-18-65/, "rod (4) → receive (5) → check (6) → rubber part (7)");
   assert.match(html, /aria-label="ลำดับ 10 · PK · บรรจุ\/ประกอบ · DEMO-TP-01\(P\)-Y[\s\S]*?ลำดับ 11<\/span><span class="bom-flow-dept">WH · คลังสินค้าสำเร็จรูป<\/span><span class="bom-flow-step-name">รับสินค้าจาก PK เข้าคลังสินค้าสำเร็จรูป<\/span><\/div><\/div><\/div>/, "the product card is followed by the warehouse step");
   const laneOrder = [...html.matchAll(/<details class="bom-flow-lane" open><summary><span class="rf-mono">([A-Z]{2})-/g)].map((match) => match[1]).filter((prefix) => prefix !== "RB"); // สาย RB ซ้อนอยู่ในสาย SE
   assert.deepEqual(laneOrder, ["SE", "SE", "SE", "PT", "XP"], "rubber lanes (GR, 7) come before the plastic lane (PT, 8) and the PK sub-part (10)");
@@ -3302,7 +3302,7 @@ test("close rules: everything received while RB and GR are open: step 5 names th
   assert.equal(orderOf().status, "in_progress", "received in full but RB and GR are open");
   let html = await env.whRender(`order=${FG_PI}`);
   clean(html);
-  assert.match(html, /ยังปิดใบไม่ได้: งานของแผนก รีดเส้นยาง \(RB\), ตัด\/เจาะชิ้นยาง \(GR\) ยังไม่เสร็จ · แผนกนั้นรายงานผลให้เสร็จ หรือฝ่ายวางแผนปิดงานที่จะไม่ทำต่อ แล้ว WH ปิดใบ/);
+  assert.match(html, /ยังปิดใบไม่ได้: งานของแผนก รีดเส้นยาง \(RB\), เจียร์แปรรูปยาง \(GR\) ยังไม่เสร็จ · แผนกนั้นรายงานผลให้เสร็จ หรือฝ่ายวางแผนปิดงานที่จะไม่ทำต่อ แล้ว WH ปิดใบ/);
   assert.doesNotMatch(html, /data-rf-action="closeOrder"|data-rf-open="closeShort"/, "nothing to close yet");
   assert.doesNotMatch(html, /ยังไม่มีสินค้าที่รอรับ|ดูงานที่ยังเปิด/, "no hint about PK, and WH gets no link to the planner's work");
   html = await env.render(`p=orders&sel=${FG_PI}`);
@@ -3354,7 +3354,7 @@ test("close rules: everything received while RB and GR are open: step 5 names th
   assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/, "the typed reason is escaped");
   assert.match(html, /ปิดงานโดย ณัฐพล บุญมา: &lt;script&gt;alert\(1\)&lt;\/script&gt;/, "the closed job says who closed it and why");
   html = await env.whRender(`order=${FG_PI}`);
-  assert.match(html, /ยังปิดใบไม่ได้: งานของแผนก ตัด\/เจาะชิ้นยาง \(GR\) ยังไม่เสร็จ/, "only GR is left");
+  assert.match(html, /ยังปิดใบไม่ได้: งานของแผนก เจียร์แปรรูปยาง \(GR\) ยังไม่เสร็จ/, "only GR is left");
   await env.submit("p=jobs&dept=GR", "setJobStatus", { reason: "ใช้ชิ้นยางค้างไลน์แทน" }, { jobId: grId, status: "done" });
   // ทุกงานผลิตเสร็จ (เหลือแค่เบิกของซื้อ): ผู้อื่นเห็นว่ารอ WH · WH ได้การ์ดและปุ่มปิดใบ
   html = await env.whRender(`order=${FG_PI}`);
