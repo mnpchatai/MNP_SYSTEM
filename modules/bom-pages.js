@@ -34,7 +34,7 @@
     return position.fullyDelivered ? ctx.ui.badge("good", "ส่งมอบแล้ว") : position.waitingDelivery ? ctx.ui.badge("info", "รอส่งมอบ") : status(ctx, order.status);
   };
   const deptBadge = (ctx, dept) => ctx.ui.badge("", dept);
-  // ชนิดพร้อมหมวด เช่น "WIP · ชิ้นยาง (ตัด/เจาะ)" · "สินค้า · สินค้าสำเร็จรูป"
+  // ชนิดพร้อมหมวด เช่น "WIP · ชิ้นยาง (เจียร์แปรรูป)" · "สินค้า · สินค้าสำเร็จรูป"
   const kindLabel = (ctx, kind) => [ctx.rules.categoryOf(kind)?.label, ctx.rules.KINDS[kind]?.label ?? kind].filter(Boolean).join(" · ");
   const uomText = (ctx, code) => ctx.rules.uomLabel(code);
   const searchForm = (ctx, placeholder) => `<form novalidate class="rf-search" data-rf-search role="search"><label class="sr-only" for="bom-q">ค้นหา</label>${ctx.ui.input("q", { id: "bom-q", type: "search", value: ctx.q, placeholder })}<button class="btn rf-btn secondary" type="submit">ค้นหา</button></form>`;
@@ -850,7 +850,7 @@
   // ---------- สินค้า 1 ตัว → งานทุกแผนก (ดูอย่างเดียว) ----------
   // เลือก FG หนึ่งตัว + จำนวน → ระเบิด BOM แล้วจัดเป็นการ์ดต่อแผนกเรียงต้นน้ำ → ปลายน้ำ (RB → GR → PT → BG → ST → PK)
   // แต่ละการ์ดบอกว่าแผนกนั้นต้องทำอะไร เท่าไร จากอะไร และส่งต่อให้ใคร แทนการอ่าน BOMSHEET แล้วกรองธง P/O ทีละสถานีในไฟล์ Excel
-  const DEPT_WORK = Object.freeze({ RB: "ต้องรีด", GR: "ต้องตัด/เจาะ", PT: "ต้องฉีด", BG: "ต้องเย็บ", ST: "ต้องเบิก/สั่งซื้อ", PK: "ต้องประกอบ/บรรจุ" });
+  const DEPT_WORK = Object.freeze({ RB: "ต้องรีด", GR: "ต้องเจียร์แปรรูป", PT: "ต้องฉีด", BG: "ต้องเย็บ", ST: "ต้องเบิก/สั่งซื้อ", PK: "ต้องประกอบ/บรรจุ" });
   // ขนาดของชิ้นยาง: ความยาวพร้อมหน่วยที่เก็บคู่กับตัวเลข (rules.lengthUnitOf: ไม่มี = RB ซม. SE มม.) · รู/หนา และวงนอกเป็น มม. เสมอ
   const rubberSize = (rubber, item = null) => {
     if (!(rubber && (rubber.lengthMm || rubber.odMm))) return "";
