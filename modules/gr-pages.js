@@ -671,14 +671,18 @@
     let stepsSec = "";
     let step = null;
     if (job) {
-      const options = planSteps(ctx, job).map(([code, name]) => ({ code, name, left: rules.grStepRemaining(data, job.id, code, ixOf(ctx)) ?? 0, per: rules.grTarget(config, job.itemCode, code) }));
+      const options = planSteps(ctx, job).map(([code, name]) => ({ code, name, left: rules.grStepRemaining(data, job.id, code, ixOf(ctx)) ?? 0, need: num(rules.grPlanOf(data, job.id)?.steps?.find((entry) => entry.code === code)?.qtyTarget), per: rules.grTarget(config, job.itemCode, code) }));
       step = options.find((row) => row.code === ctx.params.get("s") && row.left >= 1) ?? options.find((row) => row.left >= 1) ?? null;
+      // มอบหมายเสร็จสิ้น: มีขั้นที่มอบแล้วและขั้นที่ไม่เคยมอบ · ขั้นที่มอบบางส่วน (short) คงอยู่ บอกยอดที่ขาด มอบเพิ่มทีหลังได้
+      const finish = assignBlock(ctx, job) ? null : rules.grFinishPlan(data, job, ixOf(ctx));
+      const started = new Set((finish?.keep ?? []).map((entry) => entry.code));
+      const finishButton = finish?.keep.length && finish.drop.length ? ui.openButton("มอบหมายเสร็จสิ้น", "grAssignFinish", { jobId: job.id }, { className: "secondary gra-finish" }) : "";
       stepsSec = `<section class="gra-sec"><h3>3. ขั้นตอน</h3><div class="gra-chips">${options.map((row) => {
         const on = row.code === step?.code;
         const off = row.left < 1;
-        const body = `${on ? ic("check") : ""}<span class="gra-chip-main">${esc(row.name)}</span><small>${esc(off ? "มอบครบแล้ว" : `ยังไม่มอบ ${rules.fmtQty(row.left)} ชิ้น · ${row.per ? `เป้า ${rules.fmtQty(row.per)}/ชม.` : "ยังไม่ตั้งเป้า"}`)}</small>`;
+        const body = `${on ? ic("check") : ""}<span class="gra-chip-main">${esc(row.name)}</span><small>${esc(off ? "มอบครบแล้ว" : `${started.has(row.code) ? `ยังขาด ${rules.fmtQty(row.left)} จาก ${rules.fmtQty(row.need)} ชิ้น` : `ยังไม่มอบ ${rules.fmtQty(row.left)} ชิ้น`} · ${row.per ? `เป้า ${rules.fmtQty(row.per)}/ชม.` : "ยังไม่ตั้งเป้า"}`)}</small>`;
         return off ? `<span class="gra-chip is-off" aria-disabled="true">${body}</span>` : `<a class="gra-chip${on ? " is-on" : ""}" href="${attr(assignUrl(ctx, { it: itemCode, j: job.id, s: row.code }))}"${on ? ' aria-current="true"' : ""}>${body}</a>`;
-      }).join("")}</div></section>`;
+      }).join("")}${finishButton}</div></section>`;
     }
 
     // 4. คนทำ
@@ -871,6 +875,22 @@
   };
 
   // ยกเลิกการมอบหมาย (ผู้ทำยังไม่เริ่มบันทึกผลของงาน × ขั้นนี้): ยอดที่มอบกลับเป็นยอดที่ยังไม่ได้มอบ · เหตุผลจำเป็น 3-200
+  // ยืนยันมอบหมายเสร็จสิ้น: บอกขั้นที่จะเอาออก ขั้นที่ทำ (ขั้นสุดท้าย = ยอดดีของงาน) และขั้นที่ยังมอบไม่ครบ · ยืนยัน = setGrJobSteps ที่เหลือแค่ขั้นที่มอบแล้ว
+  dialogs.grAssignFinish = (ctx, { jobId }) => {
+    const { ui, rules, data } = ctx;
+    const job = rodJobOf(ctx, jobId);
+    if (!job || !canAssign(ctx) || !canSetSteps(ctx, job) || assignBlock(ctx, job)) return null;
+    const plan = rules.grFinishPlan(data, job);
+    if (!plan?.keep.length || !plan.drop.length) return null;
+    const config = rules.grConfig(data, "GR");
+    const names = (steps, join) => esc(steps.map((step) => rules.grStepName(config, step.code)).join(join));
+    const body = `<form novalidate id="gr-assign-finish-form" data-rf-form="setGrJobSteps" data-rf-args="${attr(JSON.stringify({ jobId: job.id, drop: plan.drop.map((step) => step.code) }))}" data-rf-success="มอบหมายเสร็จสิ้น {result}">
+      ${ui.kv([["งาน", esc(`${job.name} · ใบ ${job.orderId}`)], ["ขั้นที่ทำ", names(plan.keep, " → ")], ["เอาออกจากงานนี้", names(plan.drop, ", ")],
+        ...(plan.short.length ? [["ยังมอบไม่ครบ", esc(plan.short.map((row) => `${rules.grStepName(config, row.code)} ขาด ${rules.fmtQty(row.left)} ชิ้น`).join(", "))]] : [])])}
+      ${plan.completes ? ui.callout("warn", esc("ขั้นสุดท้ายที่เหลือทำครบยอดแล้ว ยืนยันแล้วงานนี้เสร็จทันที มอบเพิ่มหรือเพิ่มขั้นกลับไม่ได้"))
+        : `<p class="small muted">${esc(`${plan.short.length ? "ส่วนที่ขาดมอบเพิ่มทีหลังได้ · " : ""}ถ้าต้องใช้ขั้นที่เอาออก เพิ่มกลับได้ที่ แก้ขั้นตอน ในหน้างาน`)}</p>`}</form>`;
+    return { html: ui.dialog("grAssignFinish", "ยืนยันมอบหมายเสร็จสิ้น", body, { footer: `${ui.closeButton("ยกเลิก")}<button class="btn rf-btn" type="submit" form="gr-assign-finish-form">ยืนยัน</button>` }) };
+  };
   dialogs.grAssignCancel = (ctx, { assignmentId }) => {
     const { ui, rules, data } = ctx;
     const row = (data.grAssignments ?? []).find((entry) => entry.id === assignmentId);

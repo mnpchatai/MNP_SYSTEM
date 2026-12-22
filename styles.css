@@ -6443,6 +6443,7 @@ a.gra-chip:hover, a.gra-part:hover { border-color: var(--m500, var(--primary)); 
 .gra-chip.is-on { padding-right: 28px; }
 .gra-part-name { display: flex; align-items: flex-start; gap: 6px; font-weight: 700; }
 .gra-part-name > .ui-icon { flex: 0 0 auto; width: 16px; height: 16px; margin-top: 3px; color: var(--m700, var(--primary-ink)); }
+.gra-assign .gra-chips > .btn.rf-btn.gra-finish { min-height: 48px; align-self: center; color: var(--m700, var(--primary-ink)); border: 2px solid var(--m600, var(--primary)); font-weight: 700; }
 .gra-chip.is-off, .gra-part.is-off { color: var(--muted); background: var(--shell); border-style: dashed; cursor: not-allowed; }
 .gra-parts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 8px; }
 .gra-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 8px; align-items: start; }

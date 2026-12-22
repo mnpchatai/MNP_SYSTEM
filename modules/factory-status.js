@@ -166,8 +166,12 @@
     for (const dept of STEP_DEPTS) configs[dept] = rules.grConfig(d, dept);
     // GR: งานที่พนักงานส่งครบยอดที่มอบแล้วรอหัวหน้ายืนยันปิด (20270303010000) ต่อ งาน|ขั้น · ดัชนีมอบหมายสร้างครั้งเดียวต่อการคำนวณ
     const closeWait = new Map();
-    if (typeof rules.grAssignmentIndex === "function" && arr(d.grAssignments).length) {
-      for (const row of rules.grAssignmentIndex(d).waitingOf()) closeWait.set(`${row.jobId}|${row.stepCode}`, (closeWait.get(`${row.jobId}|${row.stepCode}`) ?? 0) + 1);
+    // มอบไว้บางส่วนและส่วนนั้นทำครบแล้ว = ขั้นยังขาดยอดและไม่มีใครถืองานอยู่ รอหัวหน้ามอบเพิ่ม (เจ้าของสั่ง 2026-12-22)
+    const grIx = typeof rules.grAssignmentIndex === "function" && arr(d.grAssignments).length ? rules.grAssignmentIndex(d) : null;
+    const shortOf = (job, step) => (!grIx || job.dept !== "GR" || job.status === "done" || step.done || !grIx.isAssigned(job.id, step.code) || grIx.assignedLeftOf(job.id, step.code) > 0 ? 0
+      : Math.max(0, round2(num(step.qtyTarget) - grIx.recordedOf(job.id, step.code))));
+    if (grIx) {
+      for (const row of grIx.waitingOf()) closeWait.set(`${row.jobId}|${row.stepCode}`, (closeWait.get(`${row.jobId}|${row.stepCode}`) ?? 0) + 1);
     }
     const rbLabel = (stage) => rfRules?.STAGE_LABEL?.[stage] ?? RB_STAGES.find(([id]) => id === stage)?.[1] ?? stage;
     let freeMap = null;
@@ -308,8 +312,10 @@
             steps = progress.steps.map((step) => {
               const perHour = rules.grTarget(config, job.itemCode, step.code);
               const waitClose = dept === "GR" ? closeWait.get(`${job.id}|${step.code}`) ?? 0 : 0;
-              return makeStep(step.name, step.good, step.qtyTarget, unit(job.uom), { reject: step.reject, status: step.done ? "ok" : waitClose ? "wa" : undefined, weight: perHour > 0 ? (step.qtyTarget / perHour) * 60 : null,
-                ...(waitClose && !step.done ? { problem: `พนักงานส่ง${step.name}ครบยอดที่มอบแล้ว รอหัวหน้ายืนยันปิด ${waitClose} งาน`, who: "หัวหน้าแผนก GR" } : {}) });
+              const short = waitClose ? 0 : shortOf(job, step);
+              return makeStep(step.name, step.good, step.qtyTarget, unit(job.uom), { reject: step.reject, status: step.done ? "ok" : waitClose || short >= 1 ? "wa" : undefined, weight: perHour > 0 ? (step.qtyTarget / perHour) * 60 : null,
+                ...(waitClose && !step.done ? { problem: `พนักงานส่ง${step.name}ครบยอดที่มอบแล้ว รอหัวหน้ายืนยันปิด ${waitClose} งาน`, who: "หัวหน้าแผนก GR" }
+                  : short >= 1 ? { problem: `${step.name}ยังขาด ${short} ${unit(job.uom)} รอหัวหน้ามอบหมายเพิ่ม`, who: "หัวหน้าแผนก GR" } : {}) });
             });
           } else {
             steps = [makeStep(WORK_NAME[dept] ?? "ทำงาน", job.status === "done" ? Math.min(num(job.qtyDone), target) : num(job.qtyDone), target, unit(job.uom), { reject: job.qtyReject, status: job.status === "done" ? "ok" : undefined, weight: null })];
