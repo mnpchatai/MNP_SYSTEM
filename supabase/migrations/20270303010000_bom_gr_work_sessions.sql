@@ -181,7 +181,7 @@ revoke all on function private.bom_gr_work_accrue(uuid) from public, anon, authe
 
 -- 4. ตัวเขียน: startGrWork / pauseGrWork / submitGrWork / closeGrAssignment (แถวเดียว) -------------------------------------------------------
 -- ลำดับตรวจ: รูปคำขอ -> แถวมอบ (โหมดเดียวกัน · ล็อก) -> ผู้เรียก (ปิด = หัวหน้า GR / ฝ่ายวางแผน · ที่เหลือ = ผู้ทำของแถวนั้นเท่านั้น) -> สถานะ
--- เริ่ม / ส่ง: ใบกำลังผลิต งานไม่พัก ไม่เสร็จ ไม่รอฝ่ายวางแผนตัดสินการยกเลิกของฝ่ายขาย และยังไม่ครบยอดที่มอบ
+-- เริ่ม / ส่ง: ใบกำลังผลิต งานไม่พัก ฝ่ายวางแผนไม่ได้ปิดก่อนครบแผน ไม่รอฝ่ายวางแผนตัดสินการยกเลิกของฝ่ายขาย และยังไม่ครบยอดที่มอบ
 -- คืน { jobs, orders } (ส่งงาน = ผลของตัวเขียนผลรายวันเดิม · อื่น ๆ = 0)
 create or replace function private.bom_gr_save_work(p_actor public.employees, p_actor_name text, p_planner boolean, p_action text, p_rows jsonb, p_base bigint, p_cur bigint)
 returns jsonb
