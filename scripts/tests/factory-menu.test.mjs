@@ -575,7 +575,7 @@ test("production departments GR, PT, BG and PK use the same landing: their own j
     assert.equal([...html.matchAll(/class="card rf-card bom-job/g)].length, open.length, `${dept}: one card per open job`);
     assert.match(html, /<span class="small muted" role="status" data-bom-sync>/);
     // งานที่ตั้งขั้นตอนแล้ว (PT BG PK GR) บันทึกผลที่หน้าบันทึกผลรายวัน · งานเดิมที่รายงานยอดไปแล้วยังรายงานผลที่การ์ด
-    if (open.length) assert.match(html, /data-rf-open="jobReport"|tab=log/);
+    if (open.length) assert.match(html, /data-rf-open="jobReport"|tab=log|\?a=|gra-panel|รอหัวหน้าแผนก (?:PT|BG|PK|GR) มอบหมาย/);
   }
   // PK: ผู้วางแผนเห็นงาน PK ของใบที่ปล่อยผลิต พร้อมปุ่มรายงานผล
   const pk = load({ employee: emp("PP") });
@@ -1340,7 +1340,8 @@ test("side menu: GR (production) has งานของฉัน with the open-j
     other.store.setUser(userId);
     await other.open(code);
     const second = route === "pk" ? [["รอรับของ", "#/pk?tab=incoming"], ["ส่งให้ WH", "#/pk?tab=wh"]] : [["วัตถุดิบจาก ST", `#/${route}?tab=materials`], ["ส่งให้ PK", `#/${route}?tab=pk`]];
-    const head = [["งานของฉัน", `#/${route}`], ["บันทึกผลรายวัน", `#/${route}?tab=log`]];
+    // มอบหมายงาน (20270304010000): ผู้วางแผนเห็น พนักงานไม่เห็น
+    const head = [["งานของฉัน", `#/${route}`], ...(route === "pk" ? [["มอบหมายงาน", "#/pk?tab=assign"]] : []), ["บันทึกผลรายวัน", `#/${route}?tab=log`]];
     const tail = [["สรุปผล", `#/${route}?tab=summary`]];
     const gantt = [["แผนผลิต", `#/${route}?tab=gantt`]];
     // PK: ผู้วางแผน (B03) เห็นตั้งค่า · PT / BG: พนักงานไม่เห็น (เสร็จแล้วเป็นลิงก์ที่หัวหน้า "งานของฉัน" ไม่ใช่รายการเมนู)

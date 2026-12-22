@@ -233,14 +233,19 @@ select throws_ok($$ select ds_t.add(1, 'JOB-7-PT', 'PT-01', 'sbx_bg_staff', '{}'
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
 select throws_ok($$ select ds_t.add(1, 'JOB-7-PT', 'PT-01', 'sbx_gr_staff', '{}'::jsonb) $$, 'BOM_FORBIDDEN', 'nor can GR staff');
 select public.app_sandbox_enter(current_setting('test.p_sbx_pt_staff')::uuid);
-select lives_ok($$ select ds_t.add(1, 'JOB-7-PT', 'PT-01', 'sbx_pt_staff', '{"good":6}'::jsonb) $$, 'PT staff record their own work of today');
+-- 20270304010000: พนักงาน PT / BG / PK ลงจำนวนผ่านงานที่ได้รับมอบ (bom_dept_assignments.test.sql) · ผลในไฟล์นี้หัวหน้าลงแทน
+select throws_ok($$ select ds_t.add(1, 'JOB-7-PT', 'PT-01', 'sbx_pt_staff', '{"good":6}'::jsonb) $$, 'BOM_GR_NOT_ASSIGNED', 'PT staff cannot type a record nobody assigned');
+select public.app_sandbox_enter(current_setting('test.p_sbx_pt_amgr_t')::uuid);
+select lives_ok($$ select ds_t.add(1, 'JOB-7-PT', 'PT-01', 'sbx_pt_staff', '{"good":6}'::jsonb) $$, 'the PT head records the work of today for the worker');
 select is(ds_t.totals('JOB-7-PT'), '6/0/in_progress', 'the PT job totals come from the last step');
 select is(ds_t.rec(ds_t.uid(1)) ->> 'workerName', current_setting('test.n_sbx_pt_staff'), 'the record keeps the PT worker');
 select throws_ok($$ select ds_t.add(2, 'JOB-7-PT', 'PT-01', 'sbx_pt_staff', '{"reject":1,"reason":"กาวไม่ติด"}'::jsonb) $$, 'BOM_INVALID_GR',
   'a reject reason comes from the PT list, not the GR list');
-select lives_ok($$ select ds_t.add(2, 'JOB-7-PT', 'PT-01', 'sbx_pt_staff', '{"good":1,"reject":1,"reason":"ขึ้นรูปไม่เต็ม"}'::jsonb) $$, 'PT staff record a reject with a PT reason');
+select lives_ok($$ select ds_t.add(2, 'JOB-7-PT', 'PT-01', 'sbx_pt_staff', '{"good":1,"reject":1,"reason":"ขึ้นรูปไม่เต็ม"}'::jsonb) $$, 'a reject with a PT reason');
 select is(ds_t.totals('JOB-7-PT'), '7/1/in_progress', 'good and rejects add up');
-select lives_ok($$ select ds_t.edit(1, '{"good":5}'::jsonb) $$, 'PT staff edit their own record on the day they recorded it');
+select public.app_sandbox_enter(current_setting('test.p_sbx_pt_staff')::uuid);
+select throws_ok($$ select ds_t.edit(1, '{"hours":7}'::jsonb) $$, 'BOM_GR_HOURS_LOCKED', 'PT staff cannot change the hours of their record');
+select lives_ok($$ select ds_t.edit(1, '{"good":5}'::jsonb) $$, 'PT staff correct the count of their own record on the day it was recorded');
 select is(ds_t.totals('JOB-7-PT'), '6/1/in_progress', 'the totals follow the edit');
 select throws_ok($$ select ds_t.save(jsonb_build_object('jobs', jsonb_build_object('upsert', jsonb_build_array(ds_t.job('JOB-7-PT')
   || jsonb_build_object('qtyDone', 9, 'reports', (ds_t.job('JOB-7-PT') -> 'reports') || '[{"good":3,"reject":0,"note":"รายงานแบบเดิม"}]'::jsonb)))), 'reportJob') $$,
@@ -297,7 +302,10 @@ select throws_ok($$ select ds_t.act('receiveAtPk', 302) $$, 'BOM_INVALID_TRANSIT
 select lives_ok($$ select ds_t.act('receiveGrAtPk', 301) $$, 'the GR receive action takes any send to PK');
 -- BG → PK
 select public.app_sandbox_enter(current_setting('test.p_sbx_bg_staff')::uuid);
-select lives_ok($$ select ds_t.add(10, 'JOB-7-BG', 'BG-02', 'sbx_bg_staff', '{"good":8}'::jsonb) $$, 'BG staff record their own sewing');
+select throws_ok($$ select ds_t.add(10, 'JOB-7-BG', 'BG-02', 'sbx_bg_staff', '{"good":8}'::jsonb) $$, 'BOM_GR_NOT_ASSIGNED', 'BG staff cannot type a record nobody assigned');
+select public.app_sandbox_enter(current_setting('test.p_sbx_bg_amgr_t')::uuid);
+select lives_ok($$ select ds_t.add(10, 'JOB-7-BG', 'BG-02', 'sbx_bg_staff', '{"good":8}'::jsonb) $$, 'the BG head records the sewing for the worker');
+select public.app_sandbox_enter(current_setting('test.p_sbx_bg_staff')::uuid);
 select is(ds_t.totals('JOB-7-BG'), '8/0/in_progress', 'the BG job totals follow');
 select throws_ok($$ select ds_t.send('sendToPk', 310, 'JOB-7-BG', 2) $$, 'BOM_FORBIDDEN', 'BG staff cannot send to PK');
 select public.app_sandbox_enter(current_setting('test.p_sbx_bg_amgr_t')::uuid);
@@ -311,9 +319,12 @@ select throws_ok($$ select ds_t.send('sendToPk', 311, 'JOB-7-GR', 1) $$, 'BOM_GR
 
 -- 9. PK สามขั้น และส่งให้ WH ----------------------------------------------------------------------------------------------------------
 select public.app_sandbox_enter(current_setting('test.p_sbx_pk_staff')::uuid);
-select lives_ok($$ select ds_t.add(20, 'JOB-7-PK', 'PK-01', 'sbx_pk_staff', '{"good":5}'::jsonb) $$, 'PK staff record the assembly');
+select throws_ok($$ select ds_t.add(20, 'JOB-7-PK', 'PK-01', 'sbx_pk_staff', '{"good":5}'::jsonb) $$, 'BOM_GR_NOT_ASSIGNED', 'PK staff cannot type a record nobody assigned');
+select public.app_sandbox_enter(current_setting('test.p_sbx_pk_amgr_t')::uuid);
+select lives_ok($$ select ds_t.add(20, 'JOB-7-PK', 'PK-01', 'sbx_pk_staff', '{"good":5}'::jsonb) $$, 'the PK head records the assembly for the worker');
 select lives_ok($$ select ds_t.add(21, 'JOB-7-PK', 'PK-02', 'sbx_pk_staff', '{"good":5}'::jsonb) $$, 'the bagging');
 select lives_ok($$ select ds_t.add(22, 'JOB-7-PK', 'PK-03', 'sbx_pk_staff', '{"good":4}'::jsonb) $$, 'and the boxing');
+select public.app_sandbox_enter(current_setting('test.p_sbx_pk_staff')::uuid);
 select is(ds_t.totals('JOB-7-PK'), '4/0/in_progress', 'the PK job good is the last step (boxing)');
 select throws_ok($$ select ds_t.send('sendPkToWh', 320, 'JOB-7-PK', 2) $$, 'BOM_FORBIDDEN', 'PK staff cannot send to WH');
 select public.app_sandbox_enter(current_setting('test.p_sbx_pt_amgr_t')::uuid);

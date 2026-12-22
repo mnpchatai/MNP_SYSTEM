@@ -26,6 +26,7 @@
       : { id: "pk", label: "ส่งให้ PK", icon: "box", params: { tab: "pk" } };
     return Object.freeze([
       Object.freeze({ ...F.workItem(G.workCount), owns: ["job"] }),
+      Object.freeze({ id: "assign", label: "มอบหมายงาน", icon: "approve", params: { tab: "assign" }, when: (user) => Boolean(root.MNP_BOM_ACTIONS?.helpers?.canDeptAssign?.(user, dept)) }),
       Object.freeze({ id: "log", label: "บันทึกผลรายวัน", icon: "clipboard", params: { tab: "log" } }),
       Object.freeze({ ...STEP_MENU[dept] }),
       Object.freeze(send),
