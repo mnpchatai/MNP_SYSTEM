@@ -311,3 +311,14 @@ test("GR: after finishing the assignment only the assigned steps are in the flow
   assert.deepEqual([cut.status, cut.who], ["wa", "หัวหน้าแผนก GR"]);
   assert.match(cut.problem, /^ตัดยางยังขาด 5 .*รอหัวหน้ามอบหมายเพิ่ม$/);
 });
+
+test("PT / BG / PK: a step a worker submitted in full waits for that department's head", () => {
+  const d = seed.buildSeed(NOW, { assign: true });
+  const ix = globalThis.MNP_BOM_RULES.grAssignmentIndex(d);
+  for (const [dept, name] of [["PT", "ขึ้นรูป"], ["BG", "เย็บ"], ["PK", "ประกอบ"]]) {
+    const waiting = ix.waitingOf().find((row) => row.orderId === "DEMO-26009" && row.stepCode.startsWith(dept));
+    const step = nodeOf(S.build(d, { now: NOW }), "DEMO-26009", dept).groups.find((group) => group.jobId === waiting.jobId).steps.find((row) => row.name === name);
+    assert.deepEqual([step.status, step.who], ["wa", `หัวหน้าแผนก ${dept}`]);
+    assert.match(step.problem, /รอหัวหน้ายืนยันปิด 1 งาน/);
+  }
+});

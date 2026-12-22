@@ -163,7 +163,7 @@ test("actions: GR staff report only through start and submit of work assigned to
   assert.deepEqual([assigned.status, assigned.closedBy, R.grAssignmentDone(d, assigned), R.grAssignmentIndex(d).isWaiting(assigned)], ["closed", USERS.head.name, assigned.qty, false]);
   rejects(() => A.closeGrAssignment(d, { id: assigned.id }, ctx("head")), /ปิดแล้ว/);
   rejects(() => A.startGrWork(d, { id: assigned.id }, ctx("gr")), /ปิดงานนี้แล้ว/);
-  // PT / BG / PK ไม่เปลี่ยน (กติกานี้ใช้เฉพาะงาน GR): ครอบคลุมใน bom-dept-steps.test.mjs
+  // PT / BG / PK ใช้กติกาเดียวกัน (20270304010000): ครอบคลุมใน bom-dept-steps.test.mjs
   assert.equal(A.helpers.canGrAssign(USERS.pt), false);
 });
 
@@ -203,7 +203,8 @@ test("actions: assign — head or planner only, GR job and step in the plan, a t
   assert.ok(left >= 2, "the demo leaves some of GR-06 to assign");
   const body = { jobId: hl.id, stepCode: "GR-06", perHour: 10, workers: [{ workerId: "B05", qty: left }, { workerId: "GR-DEMO-2", qty: 25 }] };
   // ปฏิเสธ: พนักงาน GR / แผนกอื่น / หัวหน้าแผนกอื่น มอบงานและตั้งเป้าไม่ได้
-  for (const who of ["gr", "pt", "ptHead"]) rejects(() => A.assignGrWork(d, body, ctx(who)), /หัวหน้าแผนก GR หรือฝ่ายวางแผน/);
+  rejects(() => A.assignGrWork(d, body, ctx("gr")), /หัวหน้าแผนก GR หรือฝ่ายวางแผน/);
+  for (const who of ["pt", "ptHead"]) rejects(() => A.assignGrWork(d, body, ctx(who)), /ไม่ใช่งานของแผนก PT/);
   assert.equal(R.grTarget(R.grConfig(d), HL, "GR-06"), null, "a refused call sets no target");
   rejects(() => A.assignGrWork(d, { ...body, stepCode: "GR-99" }, ctx("head")), /ไม่อยู่ในขั้นตอนของงานนี้/);
   rejects(() => A.assignGrWork(d, { ...body, workers: [] }, ctx("head")), /อย่างน้อย 1 คน/);
@@ -347,7 +348,7 @@ test("allocation: records the head made before the assignment do not count for i
   assert.equal(R.grStepRemaining(d, "J1", "GR-04"), 489);
 });
 
-test("actions: GR staff edit only the numbers of their record; the head may move it; PT staff are unchanged", () => {
+test("actions: GR staff edit only the numbers of their record; the head may move it", () => {
   const d = fresh();
   const hl = jobOf(d);
   const drill = d.grAssignments.find((entry) => entry.workerId === "B05" && entry.stepCode === "GR-09");

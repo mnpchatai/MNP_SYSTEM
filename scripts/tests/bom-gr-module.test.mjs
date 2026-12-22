@@ -533,7 +533,7 @@ test("mock: assign — an out-of-date target never replaces a newer one, the his
   const other = (await s.view()).grPlans.find((plan) => plan.jobId === hl.id).steps[0].code;
   assert.ok((await s.gr("persona-grh", "assignGrWork", "grAssignments", { ...row(502, 1, 77), stepCode: other })).data);
   const held = (await s.view()).grPlans.find((plan) => plan.jobId === hl.id);
-  assert.equal(await codeOf(s.gr("persona-grh", "setGrJobSteps", "grPlans", { jobId: hl.id, steps: held.steps.filter((step) => step.code !== other) })), "BOM_STALE", "a step with an open assignment stays in the job (20270304010000)");
+  assert.equal(await codeOf(s.gr("persona-grh", "setGrJobSteps", "grPlans", { jobId: hl.id, steps: held.steps.filter((step) => step.code !== other) })), "BOM_STALE", "a step with an open assignment stays in the job (20270305010000)");
   assert.match(await detail(), /grConfig \+1/);
   // ทำเกินยอดของใบ: งานเสร็จแล้วยังส่งต่อจนครบยอดที่มอบแล้วปิดได้
   assert.ok((await act("persona-gr", "startGrWork")).data);

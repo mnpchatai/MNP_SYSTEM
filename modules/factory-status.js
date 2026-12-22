@@ -164,7 +164,7 @@
     const unit = (code) => rules.uomLabel?.(code) ?? String(code ?? "");
     const configs = {};
     for (const dept of STEP_DEPTS) configs[dept] = rules.grConfig(d, dept);
-    // GR: งานที่พนักงานส่งครบยอดที่มอบแล้วรอหัวหน้ายืนยันปิด (20270303010000) ต่อ งาน|ขั้น · ดัชนีมอบหมายสร้างครั้งเดียวต่อการคำนวณ
+    // GR / PT / BG / PK: งานที่พนักงานส่งครบยอดที่มอบแล้วรอหัวหน้ายืนยันปิด (20270303010000) ต่อ งาน|ขั้น · ดัชนีมอบหมายสร้างครั้งเดียวต่อการคำนวณ
     const closeWait = new Map();
     // มอบไว้บางส่วนและส่วนนั้นทำครบแล้ว = ขั้นยังขาดยอดและไม่มีใครถืองานอยู่ รอหัวหน้ามอบเพิ่ม (เจ้าของสั่ง 2026-12-22)
     const grIx = typeof rules.grAssignmentIndex === "function" && arr(d.grAssignments).length ? rules.grAssignmentIndex(d) : null;
@@ -311,11 +311,11 @@
           if (progress.planned && progress.steps.length) {
             steps = progress.steps.map((step) => {
               const perHour = rules.grTarget(config, job.itemCode, step.code);
-              const waitClose = dept === "GR" ? closeWait.get(`${job.id}|${step.code}`) ?? 0 : 0;
+              const waitClose = closeWait.get(`${job.id}|${step.code}`) ?? 0;
               const short = waitClose ? 0 : shortOf(job, step);
               return makeStep(step.name, step.good, step.qtyTarget, unit(job.uom), { reject: step.reject, status: step.done ? "ok" : waitClose || short >= 1 ? "wa" : undefined, weight: perHour > 0 ? (step.qtyTarget / perHour) * 60 : null,
-                ...(waitClose && !step.done ? { problem: `พนักงานส่ง${step.name}ครบยอดที่มอบแล้ว รอหัวหน้ายืนยันปิด ${waitClose} งาน`, who: "หัวหน้าแผนก GR" }
-                  : short >= 1 ? { problem: `${step.name}ยังขาด ${short} ${unit(job.uom)} รอหัวหน้ามอบหมายเพิ่ม`, who: "หัวหน้าแผนก GR" } : {}) });
+                ...(waitClose && !step.done ? { problem: `พนักงานส่ง${step.name}ครบยอดที่มอบแล้ว รอหัวหน้ายืนยันปิด ${waitClose} งาน`, who: `หัวหน้าแผนก ${dept}` }
+                  : short >= 1 ? { problem: `${step.name}ยังขาด ${short} ${unit(job.uom)} รอหัวหน้ามอบหมายเพิ่ม`, who: `หัวหน้าแผนก ${dept}` } : {}) });
             });
           } else {
             steps = [makeStep(WORK_NAME[dept] ?? "ทำงาน", job.status === "done" ? Math.min(num(job.qtyDone), target) : num(job.qtyDone), target, unit(job.uom), { reject: job.qtyReject, status: job.status === "done" ? "ok" : undefined, weight: null })];

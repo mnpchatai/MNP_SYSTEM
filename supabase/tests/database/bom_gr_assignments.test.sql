@@ -202,8 +202,8 @@ select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx
 select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 6, 0)]) $$, 'BOM_INVALID_GR', 'at least one piece');
 select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 6, 1.5)]) $$, 'BOM_INVALID_GR', 'whole pieces only');
 select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-05', 'sbx_gr_staff', 6, 6)]) $$, 'BOM_INVALID_GR', 'the step must be in the plan of the job');
-select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-RB', 'GR-04', 'sbx_gr_staff', 6, 6)]) $$, 'BOM_INVALID_GR', 'only a GR job takes an assignment');
-select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-PT', 'PT-01', 'sbx_gr_staff', 6, 6)]) $$, 'BOM_INVALID_GR', 'nor a PT job');
+select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-RB', 'GR-04', 'sbx_gr_staff', 6, 6)]) $$, 'BOM_INVALID_GR', 'only a job of a department with steps takes an assignment');
+select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-PT', 'PT-01', 'sbx_gr_staff', 6, 6)]) $$, 'BOM_FORBIDDEN', 'the GR head cannot assign a PT job (the PT head can: bom_dept_assignments.test.sql)');
 select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-NONE', 'GR-04', 'sbx_gr_staff', 6, 6)]) $$, 'BOM_INVALID_GR', 'the job must exist');
 select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_rb_staff', 6, 6)]) $$, 'BOM_INVALID_GR', 'the worker must be in GR');
 select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 6, 6), a_t.row(2, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 6, 2)]) $$, 'BOM_INVALID_GR', 'the same worker twice in one request is refused');
@@ -259,7 +259,7 @@ select lives_ok($$ select a_t.add(36, 'JOB-1-GR', 'GR-09', 'sbx_gr_staff', '{"go
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
 select lives_ok($$ select a_t.add(37, 'JOB-1-GR', 'GR-09', 'sbx_gr_staff', '{"good":1}'::jsonb) $$, 'the GR head records for any worker too');
 select public.app_sandbox_enter(current_setting('test.p_sbx_pt_staff')::uuid);
-select lives_ok($$ select a_t.add(38, 'JOB-1-PT', 'PT-01', 'sbx_pt_staff', '{"good":2}'::jsonb) $$, 'PT staff record without any assignment (the rule is for GR only)');
+select throws_ok($$ select a_t.add(38, 'JOB-1-PT', 'PT-01', 'sbx_pt_staff', '{"good":2}'::jsonb) $$, 'BOM_GR_NOT_ASSIGNED', 'PT staff follow the same rule since 20270304010000 (bom_dept_assignments.test.sql)');
 
 -- 9. มอบค้างข้ามวัน: มอบไว้เมื่อวานแล้วยังบันทึกได้วันนี้ (และบันทึกของเมื่อวานเข้าเงื่อนไขด้วย) -------------------------------------------------------
 select a_t.back_date(21, 1);
@@ -384,7 +384,7 @@ select throws_ok($$ select public.app_bom_save_master(jsonb_build_object('grAssi
 select is(a_t.target('SE-A', 'GR-04') || '/' || coalesce(a_t.asg(81) ->> 'id', 'none'), '5/1/none', 'the newer target stays and nothing is assigned');
 select lives_ok($$ select a_t.assign(array[a_t.row(81, 'JOB-3-GR', 'GR-04', 'sbx_gr_staff', 4, 4)]) $$, 'after a reload the same assignment goes through');
 select is(a_t.target('SE-A', 'GR-04'), '4/1', 'and its target is the new standard');
--- ตั้งขั้นตอน: ขั้นที่มอบแล้วเอาออกไม่ได้ (20270304010000) · ขั้นที่ไม่เคยมอบหรือยกเลิกการมอบแล้วเอาออกได้
+-- ตั้งขั้นตอน: ขั้นที่มอบแล้วเอาออกไม่ได้ (20270305010000) · ขั้นที่ไม่เคยมอบหรือยกเลิกการมอบแล้วเอาออกได้
 select lives_ok($$ select a_t.plan('JOB-3-GR', array['GR-04', 'GR-06', 'GR-09']) $$, 'two more steps are added to the job');
 select throws_ok($$ select a_t.plan('JOB-3-GR', array['GR-06', 'GR-09']) $$, 'BOM_STALE', 'a step with an open assignment cannot be taken out of the job');
 select lives_ok($$ select a_t.plan('JOB-3-GR', array['GR-04', 'GR-09']) $$, 'a step never assigned can');

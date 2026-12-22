@@ -570,6 +570,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     if (bomDemoDone) return;
     // ?ganttdemo=1 บนเบราว์เซอร์ที่เคยเปิดชุดสาธิตอื่นไว้ (ยังไม่มีใบสาธิตแผนผลิต): เริ่มชุดสาธิตใหม่ให้ครบ (ฐานข้อมูลจำลองของ harness เท่านั้น)
     const reseed = (ganttDemo && bomMaster.items.length > 0 && !["DEMO-G01", "DEMO-SA-03"].every((id) => bomMaster.orders.some((order) => order.id === id)))
+      // ชุดสาธิตที่ค้างจากก่อนมีใบสาธิตมอบหมายงานของ PT / BG / PK (DEMO-26009): เริ่มชุดสาธิตใหม่ (เฉพาะฐานข้อมูลที่เป็นชุดสาธิต)
+      || (bomMaster.orders.some((order) => order.id === "DEMO-26008") && !bomMaster.orders.some((order) => order.id === "DEMO-26009"))
       // ?srscale=N (คลังยางเส้นยาว SR): ชุดสาธิตเพิ่มราว N ล็อตแยกหลายช่อง ดูหน้าการ์ดช่องเทียบปริมาณจริง · เริ่มใหม่ถ้าชุดเดิมมีล็อตน้อยกว่า
       || (srScale > 0 && bomMaster.items.length > 0 && (bomMaster.rodLots?.length ?? 0) < srScale)
       || (flowScale > 0 && bomMaster.items.length > 0 && bomMaster.orders.filter((order) => String(order.id).startsWith("FLOW-")).length < flowScale);
@@ -578,14 +580,15 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     if (!seedApi?.buildSeed || !globalThis.MNP_BOM_RULES || !globalThis.MNP_BOM_ACTIONS) return;
     bomDemoDone = true;
     let demo = null;
-    try { demo = seedApi.buildSeed(startedAt, { costTargets: true, ...(srScale > 0 ? { srScale } : {}), ...(ganttDemo ? { gantt: true, sales: true } : {}) }); } catch { demo = null; }
+    try { demo = seedApi.buildSeed(startedAt, { costTargets: true, assign: true, ...(srScale > 0 ? { srScale } : {}), ...(ganttDemo ? { gantt: true, sales: true } : {}) }); } catch { demo = null; }
     if (!demo) return;
     if (flowScale > 0) addFlowDemo(demo, startedAt, flowScale);
     if (ganttDemo) for (const order of demo.orders ?? []) if (order.id === "DEMO-SA-03") order.whDue = startedAt + 3 * DAY;
     if (reseed) bomMaster = freshBom();
-    // มอบหมายงาน GR สาธิต: พนักงานสาธิตของชุดสาธิต (B05 / GR-DEMO-2) ไม่ใช่บัญชีทดสอบ จึงโยงมอบหมายและผลรายวันของสองคนนี้ไปที่ persona-gr (พนักงาน) และ persona-grh (หัวหน้า) ให้เห็นงานของฉันทั้งสองบัญชี
+    // มอบหมายงานสาธิต: พนักงานสาธิตของชุดสาธิต (B05 / GR-DEMO-2) ไม่ใช่บัญชีทดสอบ จึงโยงมอบหมายและผลรายวันของสองคนนี้ไปที่ persona-gr (พนักงาน) และ persona-grh (หัวหน้า) ให้เห็นงานของฉันทั้งสองบัญชี
+    // PT / BG / PK โยงเฉพาะพนักงาน (persona-pt / bg / pk) · อีกคนคงชื่อสาธิตไว้เป็นงานที่รอหัวหน้ายืนยันปิด
     if (sandbox) {
-      const personas = { B05: "persona-gr", "GR-DEMO-2": "persona-grh" };
+      const personas = { B05: "persona-gr", "GR-DEMO-2": "persona-grh", B06: "persona-pt", B07: "persona-bg", "PK-DEMO-1": "persona-pk" };
       const nameOf = (id) => { const row = personaRows().find((entry) => entry.id === id); return row ? `${row.first_name ?? ""} ${row.last_name ?? ""}`.trim() : ""; };
       for (const row of [...(demo.grAssignments ?? []), ...(demo.grRecords ?? [])]) if (personas[row.workerId]) { row.workerName = nameOf(personas[row.workerId]) || row.workerName; row.workerId = personas[row.workerId]; }
     }
@@ -1700,6 +1703,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   };
   // งานที่ฝ่ายวางแผนปิดก่อนครบแผน (เสร็จเพราะยอดถึงแผน = ยังเริ่ม / ส่งงานที่มอบเกินยอดของใบต่อได้)
   const bomGrClosedShort = (job) => job.status === "done" && (Number(job.qtyDone) || 0) + 1e-9 < (Number(job.qtyPlanned) || 0);
+  // มอบ / ยกเลิก / ยืนยันปิด: หัวหน้าของแผนกของงาน หรือฝ่ายวางแผนของใบสั่งผลิต (20270304010000)
+  const bomDeptAssigner = (actor, dept) => bomGrHead(actor, dept) || bomCanPlanOrders(actor);
   function bomGrWorkSave(next, rows, base, cur, nextVersion, actor, at, action) {
     if (rows.length !== 1) bomGrBad();
     const row = rows[0];
@@ -1708,7 +1713,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     bomGrStale(next, "grAssignments", a.id, base, cur);
     const stamp = () => { a.updatedBy = actor.name; a.updatedAt = at; next.versions.grAssignments[a.id] = nextVersion; };
     if (action === "closeGrAssignment") {
-      if (!(bomGrHead(actor, "GR") || bomCanPlanOrders(actor))) fail("BOM_FORBIDDEN");
+      if (!bomDeptAssigner(actor, bomJobDept(next, a.jobId))) fail("BOM_FORBIDDEN");
       if (a.status !== "open" || bomGrAssignDone(next, a) < a.qty) fail("BOM_INVALID_TRANSITION");
       bomGrAccrue(a, at);
       Object.assign(a, { status: "closed", closedBy: actor.name, closedAt: at });
@@ -1762,12 +1767,14 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     if (!Array.isArray(rows) || rows.length < 1 || rows.length > 50 || (action === "cancelGrAssignment" && rows.length !== 1)) bomGrBad();
     for (const row of rows) if (!row || typeof row !== "object" || Array.isArray(row)) bomGrBad();
     if (["startGrWork", "pauseGrWork", "submitGrWork", "closeGrAssignment"].includes(action)) return bomGrWorkSave(next, rows, base, cur, nextVersion, actor, at, action);
-    if (!(bomGrHead(actor, "GR") || bomCanPlanOrders(actor))) fail("BOM_FORBIDDEN");
+    // ด่านหยาบก่อนอ่านงาน: หัวหน้าของแผนกที่มีขั้นตอน หรือฝ่ายวางแผน · ด่านจริง = แผนกของงาน
+    if (!BOM_STEP_DEPTS.some((dept) => bomDeptAssigner(actor, dept))) fail("BOM_FORBIDDEN");
     if (action === "cancelGrAssignment") {
       const id = bomGrUuid(rows[0].id);
       const why = bomGrReason(rows[0].reason);
       const a = next.grAssignments.find((entry) => String(entry.id).toLowerCase() === id) ?? bomGrBad();
       bomGrStale(next, "grAssignments", a.id, base, cur);
+      if (!bomDeptAssigner(actor, bomJobDept(next, a.jobId))) fail("BOM_FORBIDDEN");
       if (a.status !== "open") fail("BOM_INVALID_TRANSITION");
       if (bomGrAssignDone(next, a) > 0) fail("BOM_GR_ASSIGN_STARTED");
       bomGrAccrue(a, at);
@@ -1802,31 +1809,33 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     });
     if (total > 10000000) bomGrBad();
     const job = next.jobs.find((entry) => entry.id === no);
-    if (!job || job.dept !== "GR") bomGrBad();
+    if (!job || !BOM_STEP_DEPTS.includes(job.dept)) bomGrBad();
+    if (!bomDeptAssigner(actor, job.dept)) fail("BOM_FORBIDDEN");
     if (!bomGrOrderOpen(next, job.orderId) || job.status === "done" || job.status === "hold") fail("BOM_INVALID_TRANSITION");
     const orderRow = next.orders.find((order) => order.id === job.orderId);
     if (orderRow?.salesCancelAt && !orderRow.salesCancelChoice) fail("BOM_INVALID_TRANSITION");
     const target = next.grPlans.find((plan) => plan.jobId === job.id)?.steps.find((entry) => entry.code === step)?.qtyTarget;
     if (target === undefined) bomGrBad();
-    const roster = bomGrWorkers("GR");
+    const roster = bomGrWorkers(job.dept);
     if (parsed.some((row) => !roster.some((worker) => worker.id === row.workerId))) bomGrBad();
     if (parsed.some((row) => next.grAssignments.some((a) => String(a.id).toLowerCase() === row.id))) bomGrBad();
     if (parsed.some((row) => next.grAssignments.some((a) => a.jobId === job.id && a.stepCode === step && a.workerId === row.workerId && bomGrAssignOpen(next, a)))) fail("BOM_INVALID_TRANSITION");
     if (bomGrStepRemaining(next, job.id, step, target) < 1) fail("BOM_GR_ASSIGN_EXCEEDS");
     if (!next.items.some((item) => item.code === job.itemCode)) bomGrBad();
-    // เป้ามาตรฐาน: แก้ = แทนค่าเดิม (คงจำนวนคน) · ใหม่ = 1 คน · ไม่มีแถวตั้งค่า = สร้างจากค่าเริ่มต้นของ GR · เท่าเดิม = ไม่แตะ (เวอร์ชันไม่ขยับ)
+    // เป้ามาตรฐาน: แก้ = แทนค่าเดิม (คงจำนวนคน) · ใหม่ = 1 คน · ไม่มีแถวตั้งค่า = สร้างจากค่าเริ่มต้นของแผนก · เท่าเดิม = ไม่แตะ (เวอร์ชันไม่ขยับ)
     // ตั้งค่าถูกแก้หลังหน้าจอโหลด และเป้าที่ส่งมาต่างจากค่าล่าสุด = BOM_STALE (เป้าที่ระบบใส่ให้ในฟอร์มเก่าไม่ทับเป้าที่คนอื่นเพิ่งตั้ง)
-    const cfg = bomGrConfigNow(next, "GR");
+    const cfg = bomGrConfigNow(next, job.dept);
+    const cfgKey = job.dept.toLowerCase();
     const hit = (cfg.targets ?? []).find((entry) => entry.itemCode === job.itemCode && entry.stepCode === step);
     const retarget = !hit || Number(hit.perHour) !== per;
     if (retarget) {
       next.versions.grConfig ??= {};
-      bomGrStale(next, "grConfig", "gr", base, cur);
+      bomGrStale(next, "grConfig", cfgKey, base, cur);
       if (!hit && (cfg.targets ?? []).length >= 2000) bomGrBad();
       const targets = hit ? cfg.targets.map((entry) => (entry === hit ? { ...entry, perHour: per } : entry)) : [...(cfg.targets ?? []), { itemCode: job.itemCode, stepCode: step, perHour: per, people: 1 }];
-      next.grConfig = [{ key: "gr", dept: "GR", steps: cfg.steps, reasons: cfg.reasons, targets, updatedBy: actor.name, updatedAt: at },
-        ...next.grConfig.filter((entry) => bomConfigDept(entry) !== "GR")];
-      next.versions.grConfig.gr = nextVersion;
+      next.grConfig = [{ key: cfgKey, dept: job.dept, steps: cfg.steps, reasons: cfg.reasons, targets, updatedBy: actor.name, updatedAt: at },
+        ...next.grConfig.filter((entry) => bomConfigDept(entry) !== job.dept)].sort(bomSorter("grConfig"));
+      next.versions.grConfig[cfgKey] = nextVersion;
     }
     for (const row of parsed) {
       next.grAssignments.push({ id: row.id, jobId: job.id, orderId: job.orderId, itemCode: job.itemCode, stepCode: step, workerId: row.workerId, workerName: roster.find((worker) => worker.id === row.workerId)?.name ?? "",
@@ -1928,7 +1937,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         if (!found.active && !oldCodes.includes(code)) bomGrBad();
       }
       if (next.grRecords.some((record) => record.jobId === job.id && record.status === "active" && !codes.includes(record.stepCode))) bomGrBad();
-      // ขั้นของแผนเดิมที่มีการมอบเปิดอยู่เอาออกไม่ได้ (20270304010000)
+      // ขั้นของแผนเดิมที่มีการมอบเปิดอยู่เอาออกไม่ได้ (20270305010000)
       if ((next.grAssignments ?? []).some((entry) => entry.jobId === job.id && entry.status === "open" && oldCodes.includes(entry.stepCode) && !codes.includes(entry.stepCode))) fail("BOM_STALE");
       const plan = { jobId: job.id, orderId: job.orderId, steps, createdBy: old?.createdBy ?? actor.name, createdAt: old?.createdAt ?? at, updatedBy: actor.name, updatedAt: at };
       next.grPlans = [...next.grPlans.filter((entry) => entry.jobId !== job.id), plan];
@@ -1991,14 +2000,14 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         if (fields.workDate > today || fields.workDate < "2000-01-01") bomGrBad();
         if (fields.reason !== null && !bomGrConfigNow(next, job.dept).reasons.includes(fields.reason)) bomGrBad();
       }
-      // งานมอบหมาย (20270302010000): พนักงาน GR เพิ่มผลได้เฉพาะงาน × ขั้นที่ได้รับมอบ (เปิดอยู่ · วันที่มอบ <= วันที่ทำงาน) · หลังตรวจรูปแถวทั้งหมด
-      if (action === "addGrRecord" && !recordLead && job.dept === "GR"
+      // งานมอบหมาย (20270302010000 · PT / BG / PK 20270304010000): พนักงานเพิ่มผลได้เฉพาะงาน × ขั้นที่ได้รับมอบ (เปิดอยู่ · วันที่มอบ <= วันที่ทำงาน) · หลังตรวจรูปแถวทั้งหมด
+      if (action === "addGrRecord" && !recordLead
         && !(next.grAssignments ?? []).some((a) => a.jobId === job.id && a.stepCode === fields.stepCode && a.workerId === actor.id && a.assignedDate <= fields.workDate && bomGrAssignOpen(next, a))) fail("BOM_GR_NOT_ASSIGNED");
-      // พนักงาน GR แก้ผลเดิมได้เฉพาะตัวเลข: เปลี่ยนขั้นหรือวันที่ไม่ได้
-      if (action === "editGrRecord" && !recordLead && job.dept === "GR" && (fields.stepCode !== record.stepCode || fields.workDate !== record.workDate)) fail("BOM_GR_NOT_ASSIGNED");
-      // เริ่ม / พัก / ส่งงาน (20270303010000): พนักงาน GR ลงจำนวนผ่าน submitGrWork เท่านั้น · ชั่วโมงของผลแก้เองไม่ได้
-      if (action === "addGrRecord" && !recordLead && job.dept === "GR" && !next.__grSubmit) fail("BOM_GR_START_FIRST");
-      if (action === "editGrRecord" && !recordLead && job.dept === "GR" && fields.hours !== Number(record.hours)) fail("BOM_GR_HOURS_LOCKED");
+      // พนักงานแก้ผลเดิมได้เฉพาะตัวเลข: เปลี่ยนขั้นหรือวันที่ไม่ได้
+      if (action === "editGrRecord" && !recordLead && (fields.stepCode !== record.stepCode || fields.workDate !== record.workDate)) fail("BOM_GR_NOT_ASSIGNED");
+      // เริ่ม / พัก / ส่งงาน (20270303010000): พนักงานลงจำนวนผ่าน submitGrWork เท่านั้น · ชั่วโมงของผลแก้เองไม่ได้
+      if (action === "addGrRecord" && !recordLead && !next.__grSubmit) fail("BOM_GR_START_FIRST");
+      if (action === "editGrRecord" && !recordLead && fields.hours !== Number(record.hours)) fail("BOM_GR_HOURS_LOCKED");
       if (record && (record.edits ?? []).length >= 100) bomGrBad();
       const workerName = (workerId) => bomGrWorkers().find((worker) => worker.id === workerId)?.name ?? (workerId === actor.id ? actor.name : record?.workerName ?? "");
       let label;

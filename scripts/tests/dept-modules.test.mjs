@@ -93,7 +93,7 @@ const ctxOf = (env, query = "") => env.context.MNP_BOM.context(new URLSearchPara
 const dialog = (env, name, args) => env.context.MNP_BOM_DIALOGS[name](ctxOf(env), args);
 const cardOf = (html, job) => cardsOf(html).find((entry) => entry.includes(`job=${job.id}"`));
 
-test("menus: PT and BG show five pages, PK five too; a department head and the planner also get settings; other departments and the office get not found", async () => {
+test("menus: PT and BG show five pages, PK five too; a department head and the planner also get มอบหมายงาน and settings; other departments and the office get not found", async () => {
   const expected = {
     pt: [["งานของฉัน", "#/pt"], ["บันทึกผลรายวัน", "#/pt?tab=log"], ["วัตถุดิบจาก ST", "#/pt?tab=materials"], ["ส่งให้ PK", "#/pt?tab=pk"], ["สรุปผล", "#/pt?tab=summary"], ["แผนผลิต", "#/pt?tab=gantt"]],
     bg: [["งานของฉัน", "#/bg"], ["บันทึกผลรายวัน", "#/bg?tab=log"], ["วัตถุดิบจาก ST", "#/bg?tab=materials"], ["ส่งให้ PK", "#/bg?tab=pk"], ["สรุปผล", "#/bg?tab=summary"], ["แผนผลิต", "#/bg?tab=gantt"]],
@@ -106,7 +106,7 @@ test("menus: PT and BG show five pages, PK five too; a department head and the p
     for (const who of [`${dept}Head`, "planner", "admin"]) {
       const env = as(who);
       await env.open(CODE[dept]);
-      assert.deepEqual(plain(navOf(env, CODE[dept]).map((item) => [item.label, item.href])), [...expected[dept].slice(0, -1), ["ตั้งค่าขั้นตอนและเป้า", `#/${dept}?tab=settings`], expected[dept].at(-1)], `${dept}: ${who} sees settings before the last entry (แผนผลิต)`);
+      assert.deepEqual(plain(navOf(env, CODE[dept]).map((item) => [item.label, item.href])), [expected[dept][0], ["มอบหมายงาน", `#/${dept}?tab=assign`], ...expected[dept].slice(1, -1), ["ตั้งค่าขั้นตอนและเป้า", `#/${dept}?tab=settings`], expected[dept].at(-1)], `${dept}: ${who} sees มอบหมายงาน and settings before the last entry (แผนผลิต)`);
     }
     // ปฏิเสธ: แผนกอื่น / ออฟฟิศ / นอกโหมดทดสอบ เปิดไม่ได้แม้พิมพ์ที่อยู่เอง
     for (const who of ["gr", "wh", "st", "office", ...["pt", "bg", "pk"].filter((other) => other !== dept)]) {
@@ -125,7 +125,7 @@ test("menus: PT and BG show five pages, PK five too; a department head and the p
   assert.ok(h1Of(await admin.open("FACTORY_PK")));
 });
 
-test("PT งานของฉัน: the card shows the step with done / target, staff open the daily log, a PT head or the planner can send to PK, other roles cannot", async () => {
+test("PT งานของฉัน: the card shows the step with done / target, only the head opens the daily log, a PT head or the planner can send to PK, other roles cannot", async () => {
   const staff = as("pt");
   const job = ptJob(staff);
   const html = await staff.open("FACTORY_PT");
@@ -137,7 +137,10 @@ test("PT งานของฉัน: the card shows the step with done / target
   assert.match(card, /ขึ้นรูป/);
   assert.match(card, /14\/14/);
   assert.match(card, /ยังไม่ได้ส่ง PK 4/);
-  assert.ok(card.includes(`href="#/pt?tab=log&amp;j=${job.id}"`), "บันทึกผล opens the log with this job");
+  assert.doesNotMatch(card, /tab=log/, "staff report from their assigned work only (20270304010000)");
+  assert.match(html, /รอหัวหน้าแผนก PT มอบหมาย/, "nothing assigned yet: who to wait for");
+  const lead = as("ptHead");
+  assert.ok(cardOf(await lead.open("FACTORY_PT"), job).includes(`href="#/pt?tab=log&amp;j=${job.id}"`), "the head's บันทึกผล opens the log with this job");
   assert.doesNotMatch(card, /data-rf-open="jobReport"|grSendPk/, "no old report button; staff do not send to PK");
   for (const who of ["ptHead", "planner"]) {
     const env = as(who);
@@ -154,6 +157,56 @@ test("PT งานของฉัน: the card shows the step with done / target
   // ไม่มีงาน
   dataOf(staff).jobs = [];
   assert.match(await staff.open("FACTORY_PT"), /ไม่มีงานของ PT ค้างอยู่/);
+});
+
+// มอบหมายงาน / งานของฉัน / ยืนยันปิด (20270304010000): หน้าเดียวกับ GR ของแผนกที่เปิด · ข้อมูลและคนของแผนกอื่นไม่ปน
+test("PT / BG / PK มอบหมายงาน: the head assigns the department's jobs to its own people in the job's unit; staff see their work on top; the head closes what is full; nothing of another department shows", async () => {
+  const swap = (env) => { const d = dataOf(env); const users = d.users; Object.assign(d, env.context.MNP_BOM_SEED.buildSeed(Date.now(), { assign: true }), { users }); };
+  for (const [dept, staffId, unit, step, foreign] of [["pt", "B06", "ชิ้น", "ขึ้นรูป", /ทดลองเย็บ|ทดลองบรรจุ|ทดลองประกอบ|สุนทร/], ["bg", "B07", "ชิ้น", "เย็บ", /ทดลองฉีด|ทดลองบรรจุ|ทดลองประกอบ|สุนทร/], ["pk", "PK-DEMO-1", "ชุด", "ประกอบ", /ทดลองฉีด|ทดลองเย็บ|สุนทร/]]) {
+    const DEPT = dept.toUpperCase();
+    const head = as(`${dept}Head`);
+    swap(head);
+    const job = jobBy(head, DEPT, (row) => row.orderId === "DEMO-26009" && head.R.grPlanOf(dataOf(head), row.id));
+    const work = await head.open(CODE[dept]);
+    assert.match(work, /รอยืนยันปิด 1 งาน/, DEPT);
+    assert.match(work, /data-rf-action="closeGrAssignment"/);
+    assert.ok(work.includes(`href="#/${dept}?tab=assign"`));
+    const item = job.fgCodes?.[0] ?? job.itemCode;
+    const page = await head.open(CODE[dept], new URLSearchParams({ tab: "assign", it: item, j: job.id }).toString());
+    assert.equal(h1Of(page), "มอบหมายงาน");
+    const form = page.match(/<form[^>]*data-rf-form="assignGrWork"[\s\S]*?<\/form>/)?.[0] ?? "";
+    assert.ok(form.includes(`จำนวน (${unit})`) && form.includes(`data-gra-unit="${unit}"`), `${DEPT}: the job's unit`);
+    assert.ok(page.includes(step));
+    assert.doesNotMatch(page, foreign, `${DEPT}: only its own people`);
+    assert.doesNotMatch(page, /แผนก GR/);
+    // มอบหมายเสร็จสิ้น มีเฉพาะ GR (การเลือกขั้นของสามแผนกนี้รอเจ้าของกำหนด) แม้งานมีขั้นที่มอบแล้วและขั้นที่ไม่เคยมอบ
+    const steps = head.R.grPlanOf(dataOf(head), job.id).steps;
+    const free = steps.length > 1 ? steps.at(-1).code : `${DEPT}-X1`;
+    if (steps.length < 2) steps.push({ code: free, qtyTarget: steps[0].qtyTarget });
+    dataOf(head).grAssignments = dataOf(head).grAssignments.filter((row) => row.jobId !== job.id || row.stepCode !== free);
+    dataOf(head).grRecords = dataOf(head).grRecords.filter((row) => row.jobId !== job.id || row.stepCode !== free);
+    const finish = head.R.grFinishPlan(dataOf(head), job);
+    assert.ok(finish.keep.length && finish.drop.length, `${DEPT}: assigned and never assigned steps`);
+    assert.doesNotMatch(await head.open(CODE[dept], new URLSearchParams({ tab: "assign", it: item, j: job.id }).toString()), /มอบหมายเสร็จสิ้น/);
+    // พนักงานของแผนก
+    const staff = as(dept);
+    swap(staff);
+    dataOf(staff).users.push({ id: "PK-DEMO-1", role: "pk", dept: "PK", name: "ปรีชา ทดลองบรรจุ" });
+    staff.store.setUser(staffId);
+    const mine = await staff.open(CODE[dept]);
+    const panel = mine.match(/<article class="card rf-card gra-panel"[\s\S]*?<\/article>/)?.[0] ?? "";
+    assert.ok(panel.includes(`ดี (${unit})`), `${DEPT}: the assigned work is on top`);
+    assert.match(panel, /data-rf-form="submitGrWork"/);
+    assert.doesNotMatch(mine, /closeGrAssignment|tab=assign/, "staff neither close nor assign");
+    // หน้างาน: ปุ่มพาไปแผงงานที่ได้รับมอบ ไม่ใช่หน้าบันทึกผลที่ไม่มีฟอร์มให้พนักงาน
+    const given = dataOf(staff).grAssignments.find((row) => row.status === "open" && row.workerId === staffId);
+    const detail = await staff.open(CODE[dept], `job=${given.jobId}`);
+    assert.match(detail, /href="#\/[a-z]+\?a=[^"]+"[^>]*>ทำงานนี้/, `${DEPT}: the job page opens the assigned work`);
+    assert.doesNotMatch(detail, />บันทึกผล</);
+    // หัวหน้าบันทึกแทน: หน่วยของงาน
+    assert.ok((await head.open(CODE[dept], `tab=log&j=${job.id}`)).includes(`จำนวนดี (${unit})`), `${DEPT}: the record form uses the job's unit`);
+    assert.match(await staff.open(CODE[dept], "tab=assign"), new RegExp(`หน้านี้สำหรับหัวหน้าแผนก ${DEPT} และฝ่ายวางแผน`));
+  }
 });
 
 test("PT / BG job page: the step table, the materials ST issued for the order, the sends to PK with cancel only for the sending head, and the daily records", async () => {
@@ -264,14 +317,17 @@ test("PT / BG ส่งให้ PK: per job good, sent and waiting; the send bu
   assert.doesNotMatch(bgHtml, /รอที่ PT/);
 });
 
-test("PT / BG บันทึกผลรายวัน: only the department's jobs, steps and workers; the reject reasons are the department's own; staff record for themselves, a head picks the worker", async () => {
+test("PT / BG บันทึกผลรายวัน: only the department's jobs, steps and workers; the reject reasons are the department's own; staff are sent to their assigned work, a head picks the worker", async () => {
   const staff = as("pt");
   const job = ptJob(staff);
-  const html = await staff.open("FACTORY_PT", `tab=log&j=${job.id}`);
+  const own = await staff.open("FACTORY_PT", "tab=log");
+  assert.doesNotMatch(own, /data-rf-form="addGrRecord"/, "staff have no direct form");
+  assert.match(own, /กด เริ่มงาน ในงานที่ได้รับมอบ[\s\S]*?href="#\/pt"/);
+  assert.match(own, /ผลของฉัน วันนี้และเมื่อวาน/);
+  const html = await as("ptHead").open("FACTORY_PT", `tab=log&j=${job.id}`);
   assert.equal(h1Of(html), "บันทึกผลรายวัน");
   const form = html.match(/<form[^>]*data-rf-form="addGrRecord"[\s\S]*?<\/form>/)?.[0] ?? "";
   assert.ok(form, "the record form is on the page");
-  assert.doesNotMatch(form, /name="workerId"/, "staff record for themselves");
   assert.match(form, new RegExp(`<option value="${job.id}" selected>`));
   assert.match(form, /<option value="PT-01"/);
   assert.match(form, /ขึ้นรูปไม่เต็ม/, "PT reject reasons");
@@ -289,12 +345,10 @@ test("PT / BG บันทึกผลรายวัน: only the department's 
   // บันทึกจริง: พนักงาน PT บันทึกขั้น PT-01 ของตัวเอง · ของเสียต้องมีเหตุผลของ PT · พนักงาน BG บันทึกงาน PT ไม่ได้
   const R = staff.R;
   const today = R.grDay(Date.now());
-  const open = jobBy(staff, "PT", (row) => row.status !== "done" && staff.R.grPlanOf(dataOf(staff), row.id));
-  const target = open ?? job;
-  if (open) {
-    assert.equal(staff.store.run("addGrRecord", { jobId: target.id, stepCode: "PT-01", workDate: today, hours: "2", good: "3", reject: "1", reason: "ฝีเข็มไม่สวย/หลุด" }).ok, false, "a BG reason is not PT's");
-    assert.equal(staff.store.run("addGrRecord", { jobId: target.id, stepCode: "PT-01", workDate: today, hours: "2", good: "3", reject: "1", reason: "สีไม่ตรง" }).ok, true);
-  }
+  const row = { jobId: job.id, stepCode: "PT-01", workDate: today, workerId: "B06", hours: "2", good: "3", reject: "1" };
+  assert.equal(staff.store.run("addGrRecord", { ...row, reason: "สีไม่ตรง" }).ok, false, "PT staff no longer record directly");
+  assert.equal(head.store.run("addGrRecord", { ...row, reason: "ฝีเข็มไม่สวย/หลุด" }).ok, false, "a BG reason is not PT's");
+  assert.equal(head.store.run("addGrRecord", { ...row, reason: "สีไม่ตรง" }).ok, true);
   const bgStaff = as("bg");
   assert.equal(bgStaff.store.run("addGrRecord", { jobId: job.id, stepCode: "PT-01", workDate: today, hours: "1", good: "1" }).ok, false, "BG staff cannot record PT's job");
   assert.equal(as("gr").store.run("addGrRecord", { jobId: job.id, stepCode: "PT-01", workDate: today, hours: "1", good: "1" }).ok, false, "GR staff cannot either");
@@ -412,7 +466,7 @@ test("PK badge พร้อมประกอบ: appears only when every source
   const worker = lead.R.stepWorkers(dataOf(lead), "PK")[0];
   assert.ok(worker, "the seed has PK workers");
   assert.equal(lead.store.run("addGrRecord", { jobId: live.id, stepCode: lead.R.grPlanOf(dataOf(lead), live.id).steps[0].code, workDate: lead.R.grDay(Date.now()), workerId: worker.id, hours: "1", good: "1" }).ok, true, "recording is never blocked by readiness");
-  const html = await env.open("FACTORY_PK");
+  const html = await lead.open("FACTORY_PK");
   assert.match(cardOf(html, job), /tab=log/, "บันทึกผล stays available while sources are missing");
 });
 

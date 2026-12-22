@@ -17,7 +17,7 @@ declare
   v_def text := pg_get_functiondef(v_sig);
   v_old constant text := $f$  if v_found then
     update public.bom_gr_job_plans set steps = v_steps$f$;
-  v_new constant text := $f$  -- ขั้นของแผนเดิมที่มีการมอบหมายเปิดอยู่เอาออกไม่ได้: หน้าจอที่ส่งมายังไม่เห็นการมอบนั้น (20270304010000)
+  v_new constant text := $f$  -- ขั้นของแผนเดิมที่มีการมอบหมายเปิดอยู่เอาออกไม่ได้: หน้าจอที่ส่งมายังไม่เห็นการมอบนั้น (20270305010000)
   if exists (select 1 from public.bom_gr_assignments a where a.job_id = v_job.id and a.status = 'open'
                and a.step_code = any (v_old_codes) and not (a.step_code = any (v_codes))) then
     raise exception 'BOM_STALE';
