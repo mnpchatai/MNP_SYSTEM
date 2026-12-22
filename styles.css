@@ -6463,7 +6463,14 @@ a.gra-chip:hover, a.gra-part:hover { border-color: var(--m500, var(--primary)); 
 :root[data-theme="dark"] .gra-out output { color: var(--m200, var(--ink)); }
 .gra-ot { grid-column: 1 / -1; display: flex; gap: 6px; align-items: flex-start; margin: 0; padding: 6px 8px; color: var(--warning-ink); background: var(--warning-soft); border-radius: var(--radius-sm); font-size: var(--text-caption); font-weight: 600; }
 .gra-ot[hidden] { display: none; }
-.gra-ot .ui-icon, .gra-tag .ui-icon { flex: 0 0 auto; width: 16px; height: 16px; }
+/* เป้า/ชม. ของขั้น (หนึ่งค่า เหนือรายชื่อคนทำ) · แก้แล้วบอกว่าจะเป็นเป้ามาตรฐานใหม่ */
+.gra-target { display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: 8px 12px; align-items: end; margin: 0 0 10px; }
+.gra-target .field { margin: 0; }
+.gra-target input[type="number"] { min-height: 48px; font-size: 20px; font-weight: 700; text-align: center; }
+.gra-target-note { display: flex; gap: 6px; align-items: flex-start; margin: 0; padding: 6px 8px; color: var(--primary-ink); background: var(--primary-soft); border-radius: var(--radius-sm); font-size: var(--text-caption); font-weight: 600; }
+.gra-target-note[hidden] { display: none; }
+@media (max-width: 560px) { .gra-target { grid-template-columns: 1fr; } }
+.gra-ot .ui-icon, .gra-tag .ui-icon, .gra-target-note .ui-icon { flex: 0 0 auto; width: 16px; height: 16px; }
 .gra-total { margin: 12px 0 0; padding: 10px 12px; font-weight: 600; background: color-mix(in srgb, var(--m500, var(--primary)) 8%, var(--paper)); border-left: 4px solid var(--m500, var(--primary)); border-radius: var(--radius-sm); }
 .gra-error { margin: 8px 0 0; padding: 8px 12px; color: var(--danger-ink); background: var(--danger-soft); border-radius: var(--radius-sm); font-weight: 600; }
 .gra-error[hidden] { display: none; }

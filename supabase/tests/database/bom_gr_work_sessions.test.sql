@@ -63,7 +63,7 @@ create function w_t.order_row(p_no text) returns jsonb language sql stable as $$
 $$;
 create function w_t.assign(p_n integer, p_step text, p_worker text, p_qty integer) returns jsonb language sql volatile as $$
   select w_t.gr('grAssignments', jsonb_build_array(jsonb_build_object('id', w_t.uid(p_n), 'jobId', 'JOB-W-GR', 'stepCode', p_step,
-                                                   'workerId', current_setting('test.p_' || p_worker), 'hours', 4, 'qty', p_qty)), 'assignGrWork')
+                                                   'workerId', current_setting('test.p_' || p_worker), 'perHour', 10, 'qty', p_qty)), 'assignGrWork')
 $$;
 -- แถวคำสั่งของเวลาทำงาน: { id } (+ ส่วนที่ต่าง)
 create function w_t.act(p_action text, p_n integer, p_extra jsonb default '{}'::jsonb) returns jsonb language sql volatile as $$

@@ -1751,6 +1751,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     return out;
   }
   // ตัวเขียนของส่วน grAssignments (assignGrWork 1-50 แถว · cancelGrAssignment แถวเดียว) · คืน { jobs: 0, orders: 0 }
+  // assignGrWork (20270303010000 · เจ้าของสั่ง 2026-12-22): แถว { id, jobId, stepCode, workerId, qty, perHour } perHour เดียวกันทุกแถว · ชั่วโมง = qty ÷ perHour (ปัด 2 อย่างน้อย 0.01 ไม่เกิน 1000)
+  //   รวมเกินยอดของใบได้ (ทำเผื่อสต็อก) ไม่เกิน 10,000,000 · ขั้นที่ไม่เหลือยอดให้มอบ = BOM_GR_ASSIGN_EXCEEDS · เป้า = เป้ามาตรฐานของรหัสชิ้น × ขั้นในตั้งค่า GR (เขียนเมื่อเปลี่ยน)
   function bomGrAssignSave(next, rows, base, cur, nextVersion, actor, at, action) {
     const none = { jobs: 0, orders: 0 };
     next.grAssignments ??= [];
@@ -1776,6 +1778,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     let no = null;
     let step = null;
     let total = 0;
+    let per = null;
     const parsed = rows.map((row) => {
       const id = bomGrUuid(row.id);
       if (ids.includes(id)) bomGrBad();
@@ -1786,12 +1789,16 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       const workerId = bomGrText(row.workerId, 1, 40);
       if (workers.includes(workerId)) bomGrBad();
       workers.push(workerId);
-      const hours = bomGrNum(row.hours, 0, 24);
-      if (hours === null || hours <= 0 || Math.round(hours * 100) / 100 !== hours) bomGrBad();
+      const perHour = bomGrNum(row.perHour, 0, 100000);
+      if (perHour === null || perHour <= 0 || (per !== null && perHour !== per)) bomGrBad();
+      per = perHour;
       const qty = bomGrInt(row.qty, 1, 10000000);
       total += qty;
+      const hours = Math.max(0.01, Math.round(qty / perHour * 100) / 100);
+      if (hours > 1000) bomGrBad();
       return { id, workerId, hours, qty };
     });
+    if (total > 10000000) bomGrBad();
     const job = next.jobs.find((entry) => entry.id === no);
     if (!job || job.dept !== "GR") bomGrBad();
     if (!bomGrOrderOpen(next, job.orderId) || job.status === "done" || job.status === "hold") fail("BOM_INVALID_TRANSITION");
@@ -1803,7 +1810,19 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     if (parsed.some((row) => !roster.some((worker) => worker.id === row.workerId))) bomGrBad();
     if (parsed.some((row) => next.grAssignments.some((a) => String(a.id).toLowerCase() === row.id))) bomGrBad();
     if (parsed.some((row) => next.grAssignments.some((a) => a.jobId === job.id && a.stepCode === step && a.workerId === row.workerId && bomGrAssignOpen(next, a)))) fail("BOM_INVALID_TRANSITION");
-    if (total > bomGrStepRemaining(next, job.id, step, target)) fail("BOM_GR_ASSIGN_EXCEEDS");
+    if (bomGrStepRemaining(next, job.id, step, target) < 1) fail("BOM_GR_ASSIGN_EXCEEDS");
+    if (!next.items.some((item) => item.code === job.itemCode)) bomGrBad();
+    // เป้ามาตรฐาน: แก้ = แทนค่าเดิม (คงจำนวนคน) · ใหม่ = 1 คน · ไม่มีแถวตั้งค่า = สร้างจากค่าเริ่มต้นของ GR · เท่าเดิม = ไม่แตะ (เวอร์ชันไม่ขยับ)
+    const cfg = bomGrConfigNow(next, "GR");
+    const hit = (cfg.targets ?? []).find((entry) => entry.itemCode === job.itemCode && entry.stepCode === step);
+    if (!hit || Number(hit.perHour) !== per) {
+      if (!hit && (cfg.targets ?? []).length >= 2000) bomGrBad();
+      const targets = hit ? cfg.targets.map((entry) => (entry === hit ? { ...entry, perHour: per } : entry)) : [...(cfg.targets ?? []), { itemCode: job.itemCode, stepCode: step, perHour: per, people: 1 }];
+      next.grConfig = [{ key: "gr", dept: "GR", steps: cfg.steps, reasons: cfg.reasons, targets, updatedBy: actor.name, updatedAt: at },
+        ...next.grConfig.filter((entry) => bomConfigDept(entry) !== "GR")];
+      next.versions.grConfig ??= {};
+      next.versions.grConfig.gr = nextVersion;
+    }
     for (const row of parsed) {
       next.grAssignments.push({ id: row.id, jobId: job.id, orderId: job.orderId, itemCode: job.itemCode, stepCode: step, workerId: row.workerId, workerName: roster.find((worker) => worker.id === row.workerId)?.name ?? "",
         assignedDate: bomGrDay(at), hours: row.hours, qty: row.qty, status: "open", cancelReason: null, createdBy: actor.name, createdById: actor.id, createdAt: at, updatedBy: null, updatedAt: null });

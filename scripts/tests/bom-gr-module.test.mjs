@@ -56,7 +56,8 @@ test("rules: the default config, the job steps (all 9 main steps for every job),
   assert.equal(empty.stored, false, "no stored row = defaults");
   assert.equal(R.grConfig(d).stored, true, "the demo saved its config");
   assert.equal(R.grTarget(R.grConfig(d), HL, "GR-09"), 12);
-  assert.equal(R.grTarget(R.grConfig(d), HL, "GR-05"), null, "no target for that step");
+  assert.equal(R.grTarget(R.grConfig(d), HL, "GR-05"), 7.5, "set when the head assigned the glue step (standard target)");
+  assert.equal(R.grTarget(R.grConfig(d), HL, "GR-06"), null, "no target for that step");
   assert.equal(R.grRequired(8, 12), 96, "hours × target at 100%");
   assert.equal(R.grRequired(8, null), null);
   assert.equal(R.grPercent(96, 96), 100);
@@ -108,7 +109,7 @@ test("rules: the summary groups records by day, step, worker and reject reason w
   assert.equal(step("GR-04").good, 115);
   assert.equal(step("GR-04").required, 320, "two days of 8 h × 20 at 100%");
   assert.equal(step("GR-04").percent, 35.9);
-  assert.equal(step("GR-05").required, null, "no target, no required figure");
+  assert.equal(step("GR-06").required, null, "no target, no required figure");
   assert.deepEqual(all.byReason.map((row) => [row.key, row.reject]), [["เจียร์เกิน", 3], ["ขนาดไม่ได้", 2], ["เจาะผิดตำแหน่ง", 1]]);
   assert.deepEqual(all.byWorker.map((row) => row.label).sort(), ["กมล ทดลองดี", "รัตนา สมมุติ", "สุนทร ใจงาม"].sort());
   assert.equal(R.grSummary(d, { workerId: "B05" }).records.every((record) => record.workerId === "B05"), true);

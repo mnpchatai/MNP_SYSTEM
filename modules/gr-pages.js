@@ -609,9 +609,11 @@
   }
 
   // ---------- มอบหมายงาน (?tab=assign · หัวหน้าแผนก GR / ฝ่ายวางแผน) ----------
-  // 1 สินค้า (Item = สินค้าสำเร็จรูปของใบ ค้นหาได้ ทีละ 100) → 2 ชิ้นงาน (Part = งาน GR ของสินค้านั้น) → 3 ขั้นตอน (ของงานนั้น) → 4 คนทำ (หนึ่งคนขึ้นไป + ชั่วโมงรายคน)
-  // ยอดรายคน = ชั่วโมง × เป้าที่ 100% แบ่งตามสัดส่วนชั่วโมง ไม่เกินยอดที่ยังไม่ได้มอบ (rules.grSplit ชุดเดียวกับ action) · ไม่ตั้งเป้า = หัวหน้ากรอกยอดรายคนเอง · เกิน 8 ชม./วันได้ (OT) แค่เตือน
-  // ลิงก์เลือกขั้น 1-3 พา it / j / s ไปใน URL · ขั้น 4 เป็นฟอร์ม (ช่องติ๊ก + ชั่วโมง) คำนวณยอดสดด้วย bindAssign
+  // 1 สินค้า (Item = สินค้าสำเร็จรูปของใบ ค้นหาได้ ทีละ 100) → 2 ชิ้นงาน (Part = งาน GR ของสินค้านั้น) → 3 ขั้นตอน (ของงานนั้น) → 4 คนทำ (เป้า/ชม. ของขั้น + หนึ่งคนขึ้นไปพร้อมจำนวนชิ้นรายคน)
+  // เจ้าของสั่ง 2026-12-22: จำนวนรายคนหัวหน้ากรอก (เลือกคนเดียว = ระบบใส่ยอดที่ยังไม่ได้มอบให้ · หลายคน = ไม่ใส่ให้) เกินยอดของใบได้ (ทำเผื่อสต็อก)
+  //   เป้า/ชม. หนึ่งค่าของขั้น ตั้งต้นจากเป้าในตั้งค่า หรือเป้าของการมอบครั้งก่อน (rules.grAssignTarget) แก้ได้ ไม่มี = ต้องกรอก · มอบแล้วเป็นเป้ามาตรฐานใหม่ของรหัสชิ้น × ขั้น
+  //   ชั่วโมงตามแผนรายคน = จำนวน ÷ เป้า (ระบบคิด แสดงอย่างเดียว · rules.grAssignCheck ชุดเดียวกับ action) · เกิน 8 ชม./วันได้ (OT) แค่เตือน
+  // ลิงก์เลือกขั้น 1-3 พา it / j / s ไปใน URL · ขั้น 4 เป็นฟอร์ม คำนวณสดด้วย bindAssign
   const fgCodesOf = (job) => (job.fgCodes?.length ? job.fgCodes : [job.itemCode]);
   const assignUrl = (ctx, query = {}) => grUrl(ctx, { tab: "assign", q: ctx.q || null, ...query });
   function assignBlock(ctx, job) {
@@ -685,18 +687,20 @@
       const roster = rules.stepWorkers(data, "GR");
       const load = Object.fromEntries(roster.map((worker) => [worker.id, rules.grWorkerHours(data, worker.id, ixOf(ctx))]));
       const day = rules.GR_DAY_HOURS;
+      const start = rules.grAssignTarget(data, config, job.itemCode, step.code);
       const people = roster.map((worker, index) => {
         const busy = rules.grAssignmentsOf(data, { workerId: worker.id, jobId: job.id, stepCode: step.code }).some((row) => rules.grAssignmentOpen(data, row, ixOf(ctx)));
         const id = `gra-w${index}`;
-        const qtyField = step.per ? `<div class="gra-out"><small>ยอดที่ได้</small><output data-gra-q aria-live="polite">—</output></div>`
-          : ui.field("จำนวน (ชิ้น)", ui.input("qty[]", { type: "number", step: 1, min: 1, max: rules.GR_LIMITS.qty, required: true, id: `${id}-q`, extra: 'disabled data-gra-qty-in inputmode="numeric" autocomplete="off"' }), { id: `${id}-q`, required: true });
         return `<div class="gra-person" data-gra-person><label class="gra-pick${busy ? " is-off" : ""}" for="${id}"><input type="checkbox" id="${id}" data-gra-on${busy ? " disabled" : ""}><span class="gra-pick-name">${esc(worker.name || worker.id)}</span><small>${esc(busy ? "ทำขั้นนี้อยู่แล้ว" : `มีงาน ${rules.fmtQty(load[worker.id])}/${day} ชม.`)}</small></label>
           <div class="gra-fields" data-gra-fields hidden><input type="hidden" name="workerId[]" value="${attr(worker.id)}" disabled>
-            ${ui.field("ชั่วโมง", ui.input("hours[]", { type: "number", step: "any", min: 0.01, max: rules.GR_LIMITS.hours, required: true, id: `${id}-h`, extra: 'disabled data-gra-hours inputmode="decimal" autocomplete="off"' }), { id: `${id}-h`, required: true })}
-            ${qtyField}<p class="gra-ot" data-gra-ot hidden>${ic("warning")}<span></span></p></div></div>`;
+            ${ui.field("จำนวน (ชิ้น)", ui.input("qty[]", { type: "number", step: 1, min: 1, max: rules.GR_LIMITS.qty, required: true, id: `${id}-q`, extra: 'disabled data-gra-qty inputmode="numeric" autocomplete="off"' }), { id: `${id}-q`, required: true })}
+            <div class="gra-out"><small>ชั่วโมงตามแผน</small><output data-gra-h aria-live="polite" title="จำนวน ÷ เป้า/ชม. (ระบบคิด) · ชั่วโมงที่ทำจริงมาจากปุ่มเริ่ม / พักงาน">—</output></div><p class="gra-ot" data-gra-ot hidden>${ic("warning")}<span></span></p></div></div>`;
       });
-      peopleSec = `<section class="gra-sec"><h3>4. คนทำ เลือกได้มากกว่า 1 คน</h3>${step.per ? "" : ui.callout("info", esc("ขั้นนี้ยังไม่ตั้งเป้า กรอกจำนวนชิ้นของแต่ละคนเอง (พนักงานจะเห็นว่ายังไม่ตั้งเป้า)"))}
-        <form novalidate class="gra-form" data-rf-form="assignGrWork" data-rf-args="${attr(JSON.stringify({ jobId: job.id, stepCode: step.code }))}" data-rf-success="มอบหมายงาน {result} แล้ว" data-gra-per="${attr(step.per || "")}" data-gra-left="${attr(step.left)}" data-gra-load="${attr(JSON.stringify(load))}">
+      const perField = ui.field("เป้า/ชม. (ชิ้น ที่ 100%)", ui.input("perHour", { type: "number", step: "any", min: 0.01, max: rules.GR_LIMITS.perHour, required: true, value: start ?? "", id: "gra-per", placeholder: "เช่น 20",
+        extra: `inputmode="decimal" autocomplete="off" data-gra-per title="${attr(`แก้แล้วมอบ = เป้ามาตรฐานใหม่ของ ${job.itemCode} ขั้น ${step.name} (ใช้คิดต้องทำ/วันและต้นทุนต่อชิ้น)`)}"` }), { id: "gra-per", required: true });
+      peopleSec = `<section class="gra-sec"><h3>4. คนทำ เลือกได้มากกว่า 1 คน</h3>${start ? "" : ui.callout("info", esc("ขั้นนี้ยังไม่มีเป้า กรอกเป้า/ชม. ก่อนมอบ เป้านี้จะเป็นเป้ามาตรฐานของชิ้นงานขั้นนี้"))}
+        <form novalidate class="gra-form" data-rf-form="assignGrWork" data-rf-args="${attr(JSON.stringify({ jobId: job.id, stepCode: step.code }))}" data-rf-success="มอบหมายงาน {result} แล้ว" data-gra-left="${attr(step.left)}" data-gra-load="${attr(JSON.stringify(load))}" data-gra-start="${attr(start ?? "")}">
+          <div class="gra-target">${perField}<p class="gra-target-note" data-gra-per-note hidden>${ic("info")}<span>มอบแล้วเป้านี้เป็นเป้ามาตรฐานใหม่ของขั้นนี้</span></p></div>
           <div class="gra-people">${people.join("")}</div>
           <p class="gra-total" data-gra-total aria-live="polite">เลือกคนทำอย่างน้อย 1 คน</p>
           <p class="gra-error" data-gra-error role="alert" hidden></p>
@@ -937,29 +941,37 @@
     for (const node of [step, hours, good, reject]) node?.addEventListener(node === step ? "change" : "input", paint);
     paint();
   }
-  // ฟอร์มมอบหมาย: ติ๊กคนทำแล้วช่องชั่วโมง (และจำนวนชิ้น เมื่อขั้นนี้ไม่มีเป้า) เปิดใต้ชื่อ · คำนวณยอดรายคนสดด้วย rules.grSplit (ชุดเดียวกับ action) · เกิน 8 ชม./วัน (รวมงานเดิมที่ยังเหลือ) แค่เตือน (OT)
-  // ข้อผิดพลาดของยอด (เกินที่เหลือ ยอดน้อยไป ไม่มีคนเลือก) แสดงที่บรรทัด role=alert และกันการส่ง · ช่องว่าง/ผิดรูปแบบให้ ui.validateForm บอกใต้ช่อง
+  // ฟอร์มมอบหมาย: ติ๊กคนทำแล้วช่องจำนวนชิ้นเปิดใต้ชื่อ · เลือกคนเดียว = ใส่ยอดที่ยังไม่ได้มอบให้ (ถ้าหัวหน้ายังไม่ได้พิมพ์เอง) · เลือกหลายคน = เอาค่าที่ใส่ให้ออก หัวหน้ากรอกเอง
+  // ชั่วโมงตามแผนรายคน = จำนวน ÷ เป้า (rules.grAssignCheck ชุดเดียวกับ action) · เกิน 8 ชม./วัน (รวมงานเดิมที่ยังเหลือ) แค่เตือน (OT) · เกินยอดของใบได้ (บอกว่าเผื่อสต็อก)
+  // ข้อผิดพลาด (ไม่มีเป้า จำนวนผิด ไม่มีคนเลือก) แสดงที่บรรทัด role=alert และกันการส่ง · ช่องว่าง/ผิดรูปแบบให้ ui.validateForm บอกใต้ช่อง
   function bindAssign(ctx, form) {
     if (!form?.querySelector) return;
     const { rules } = ctx;
-    const per = Number(form.dataset.graPer) || 0;
     const left = Number(form.dataset.graLeft) || 0;
+    const start = form.dataset.graStart ?? "";
     let load = {};
     try { load = JSON.parse(form.dataset.graLoad || "{}"); } catch { /* ไม่มีข้อมูลภาระเดิม: ไม่เตือน OT เพิ่ม */ }
     const people = [...form.querySelectorAll("[data-gra-person]")];
+    const perInput = form.querySelector("[data-gra-per]");
+    const perNote = form.querySelector("[data-gra-per-note]");
     const total = form.querySelector("[data-gra-total]");
     const errorLine = form.querySelector("[data-gra-error]");
     const save = form.querySelector("[data-gra-save]");
     const day = rules.GR_DAY_HOURS;
     const MESSAGES = {
-      none_left: "ขั้นนี้ไม่เหลือยอดที่ยังไม่ได้มอบ",
-      too_small: "ยอดที่เหลือน้อยกว่าจำนวนคน ลดจำนวนคนที่มอบ",
+      none_left: "ขั้นนี้มอบครบแล้ว",
+      no_target: "กรุณาระบุเป้า/ชม. ของขั้นนี้",
+      bad_target: `เป้า/ชม. ต้องมากกว่า 0 และไม่เกิน ${rules.fmtQty(rules.GR_LIMITS.perHour)}`,
       bad_qty: "กรุณาระบุจำนวนชิ้นของแต่ละคน (จำนวนเต็ม อย่างน้อย 1)",
-      exceeds: `ยอดรวมเกินที่ยังไม่ได้มอบ ${rules.fmtQty(left)} ชิ้น`,
+      too_many: `ยอดรวมต้องไม่เกิน ${rules.fmtQty(rules.GR_LIMITS.qty)} ชิ้น`,
+      too_long: `ชั่วโมงตามแผนของคนใดคนหนึ่งเกิน ${rules.fmtQty(rules.GR_LIMITS.planHours)} ชม. ลดจำนวนหรือแบ่งให้หลายคน`,
     };
     let touched = false;
     let error = "";
-    const valueOf = (person, selector) => person.querySelector(selector)?.value ?? "";
+    let check = null;
+    const qtyOf = (person) => person.querySelector("[data-gra-qty]");
+    // ค่าที่ระบบใส่ให้ (ไม่ใช่ที่หัวหน้าพิมพ์) ทำเครื่องหมาย data-gra-auto · หัวหน้าพิมพ์เอง = เอาเครื่องหมายออก
+    form.addEventListener("input", (event) => { if (event.target?.matches?.("[data-gra-qty]")) delete event.target.dataset.graAuto; }, true);
     const paint = () => {
       const picked = [];
       for (const person of people) {
@@ -968,27 +980,36 @@
         const fields = person.querySelector("[data-gra-fields]");
         if (fields) fields.hidden = !on;
         fields?.querySelectorAll("input").forEach((input) => { input.disabled = !on; });
+        const qty = qtyOf(person);
+        if (!on && qty?.dataset.graAuto) { qty.value = ""; delete qty.dataset.graAuto; }
         if (on) picked.push(person);
       }
-      const entries = picked.map((person) => ({ hours: Number(valueOf(person, "[data-gra-hours]")) || 0, qty: person.querySelector("[data-gra-qty-in]") ? valueOf(person, "[data-gra-qty-in]") : undefined }));
-      const split = picked.length ? rules.grSplit(entries, per || null, left) : null;
-      error = !picked.length ? "เลือกคนทำอย่างน้อย 1 คน" : MESSAGES[split.error] ?? "";
+      for (const person of picked) {
+        const qty = qtyOf(person);
+        if (!qty) continue;
+        if (picked.length === 1 && qty.value === "" && left >= 1) { qty.value = String(left); qty.dataset.graAuto = "1"; }
+        else if (picked.length > 1 && qty.dataset.graAuto) { qty.value = ""; delete qty.dataset.graAuto; }
+      }
+      const per = perInput?.value ?? "";
+      if (perNote) perNote.hidden = !(String(per).trim() !== "" && Number(per) > 0 && Number(per) !== Number(start || 0));
+      check = rules.grAssignCheck(picked.map((person) => ({ qty: qtyOf(person)?.value ?? "" })), per, left);
+      error = !picked.length ? "เลือกคนทำอย่างน้อย 1 คน" : MESSAGES[check.error] ?? "";
       picked.forEach((person, index) => {
-        const hours = entries[index].hours;
-        const sum = Math.round(((load[person.querySelector('input[name="workerId[]"]')?.value] || 0) + hours) * 100) / 100;
+        const hours = check.hours[index];
+        const sum = Math.round(((load[person.querySelector('input[name="workerId[]"]')?.value] || 0) + (hours || 0)) * 100) / 100;
         const ot = person.querySelector("[data-gra-ot]");
         if (ot) { ot.hidden = !(hours > 0 && sum > day); ot.querySelector("span").textContent = `รวม ${rules.fmtQty(sum)} ชม. · เกิน ${day} (OT)`; }
-        const out = person.querySelector("[data-gra-q]");
-        if (out) out.textContent = hours > 0 && split.qtys[index] > 0 ? `${rules.fmtQty(split.qtys[index])} ชิ้น` : "—";
+        const out = person.querySelector("[data-gra-h]");
+        if (out) out.textContent = hours > 0 ? `${rules.fmtQty(hours)} ชม.` : "—";
       });
       for (const person of people) if (!picked.includes(person)) { const ot = person.querySelector("[data-gra-ot]"); if (ot) ot.hidden = true; }
       if (total) {
         if (!picked.length) total.textContent = "เลือกคนทำอย่างน้อย 1 คน";
-        else if (!split.total) total.textContent = `เลือก ${picked.length} คน · ใส่ชั่วโมงของแต่ละคน`;
-        else total.textContent = `รวม ${picked.length} คน ${per ? "ทำได้" : "มอบ"} ${rules.fmtQty(split.total)} ชิ้น · ${split.capped ? `งานเหลือ ${rules.fmtQty(left)} ชิ้น จึงแบ่งตามชั่วโมงของแต่ละคน` : `ยังเหลือไม่ได้มอบอีก ${rules.fmtQty(Math.max(0, left - split.total))} ชิ้น`}`;
+        else if (!check.total) total.textContent = `เลือก ${picked.length} คน · ยังไม่ได้มอบ ${rules.fmtQty(left)} ชิ้น ใส่จำนวนของแต่ละคน`;
+        else total.textContent = `รวม ${picked.length} คน ${rules.fmtQty(check.total)} ชิ้น · ${check.over > 0 ? `เกินยอดของใบ ${rules.fmtQty(check.over)} ชิ้น (ทำเผื่อสต็อก)` : `ยังเหลือไม่ได้มอบอีก ${rules.fmtQty(Math.max(0, left - check.total))} ชิ้น`}`;
       }
       if (save) save.textContent = picked.length ? `มอบหมายงาน ${picked.length} คน` : "มอบหมายงาน";
-      if (errorLine) { const show = touched && error && split?.error !== "no_hours"; errorLine.hidden = !show; errorLine.textContent = show ? error : ""; }
+      if (errorLine) { const show = touched && error && check?.error !== "none"; errorLine.hidden = !show; errorLine.textContent = show ? error : ""; }
     };
     form.addEventListener("input", () => { touched = true; paint(); });
     form.addEventListener("change", () => { touched = true; paint(); });

@@ -2676,9 +2676,11 @@
 
   // ---------- มอบหมายงาน GR (20270302010000_bom_gr_assignments.sql) ----------
   // ชุด grAssignments แถวละคน × งาน × ขั้น { id, jobId, orderId, itemCode, stepCode, workerId, workerName, assignedDate, hours, qty, status: open | cancelled, cancelReason, createdBy, createdById, createdAt, updatedBy, updatedAt }
-  // หัวหน้า GR / ฝ่ายวางแผนมอบ: งาน → ขั้น → พนักงาน GR หนึ่งคนขึ้นไปพร้อมชั่วโมง · ยอดรายคน = ชั่วโมง × เป้าที่ 100% แบ่งตามสัดส่วนไม่เกินที่ยังไม่ได้มอบ (rules.grSplit) · ไม่มีเป้า = หัวหน้ากรอกยอดรายคน
+  // หัวหน้า GR / ฝ่ายวางแผนมอบ: งาน → ขั้น → พนักงาน GR หนึ่งคนขึ้นไป (เจ้าของสั่ง 2026-12-22)
+  //   จำนวนชิ้นรายคน = ที่หัวหน้ากรอก (ระบบใส่ยอดที่ยังไม่ได้มอบให้เมื่อเลือกคนเดียว) · เกินยอดของใบได้ (ทำเผื่อสต็อก) รวมไม่เกิน GR_LIMITS.qty · ขั้นที่มอบครบแล้วมอบไม่ได้
+  //   เป้า/ชม. หนึ่งค่าของขั้น (ต้องมี) = เป้ามาตรฐานใหม่ของรหัสชิ้น × ขั้นในตั้งค่า GR (ต้องทำ/วัน และค่าแรงต่อชิ้นของโมดูลต้นทุนใช้ค่านี้) · ชั่วโมงตามแผนรายคน = จำนวน ÷ เป้า (rules.grAssignCheck)
   // ชั่วโมงรวมต่อวันเกิน 8 ได้ (OT) ไม่ห้าม · วันที่มอบเซิร์ฟเวอร์กำหนด (วันนี้ตามเวลาไทย) · ยอดที่ยังไม่ทำยกไปวันถัดไปกับผู้ทำคนเดิมจนครบยอดหรือยกเลิก
-  // assignGrWork: { jobId, stepCode, workers: [{ workerId, hours, qty? }] } · ทุกแถวส่งในคำสั่งเดียว (request = หลายแถว)
+  // assignGrWork: { jobId, stepCode, perHour, workers: [{ workerId, qty }] } · ทุกแถวส่งในคำสั่งเดียว (request = หลายแถว แต่ละแถวมี perHour เดียวกัน · เซิร์ฟเวอร์เขียนเป้าลงตั้งค่าเอง)
   function assignGrWork(d, p, ctx) {
     const user = requireUser(ctx);
     const R = rules();
@@ -2691,6 +2693,7 @@
     const stepCode = String(p?.stepCode ?? "").trim().toUpperCase();
     const config = R.grConfig(d, "GR");
     if (!(R.grPlanOf(d, job.id)?.steps ?? []).some((step) => step.code === stepCode)) fail(`ขั้น ${R.grStepName(config, stepCode)} ไม่อยู่ในขั้นตอนของงานนี้`);
+    if (!itemOf(d, job.itemCode)) fail(`ไม่พบชิ้นงาน${ref(job.itemCode)} ในทะเบียน จึงตั้งเป้าไม่ได้`);
     const list = Array.isArray(p?.workers) ? p.workers : fail("กรุณาเลือกพนักงานที่จะมอบหมาย");
     if (!list.length) fail("เลือกพนักงานอย่างน้อย 1 คน");
     if (list.length > R.GR_LIMITS.people) fail(`มอบหมายได้ไม่เกิน ${R.GR_LIMITS.people} คนต่อครั้ง`);
@@ -2702,29 +2705,39 @@
       const worker = roster.find((row) => row.id === workerId) ?? fail("ผู้ทำต้องเป็นพนักงานของแผนก GR");
       if (seen.has(workerId)) fail(`${worker.name} ซ้ำในรายการ`);
       seen.add(workerId);
-      const hours = Number(entry?.hours);
-      if (!Number.isFinite(hours) || hours <= 0) fail(`ชั่วโมงของ ${worker.name} ต้องมากกว่า 0`);
-      if (hours > R.GR_LIMITS.hours) fail(`ชั่วโมงของ ${worker.name} ต้องไม่เกิน ${R.GR_LIMITS.hours}`);
-      if (Math.round(hours * 100) / 100 !== hours) fail(`ชั่วโมงของ ${worker.name} มีทศนิยมได้ไม่เกิน 2 ตำแหน่ง`);
       const open = R.grAssignmentsOf(d, { workerId, jobId: job.id, stepCode }).find((row) => R.grAssignmentOpen(d, row, ix));
       if (open) fail(`${worker.name} มีงานขั้นนี้ที่ยังไม่ครบยอดอยู่แล้ว ยกเลิกหรือรอให้ครบก่อน`);
-      return { worker, hours, qty: entry?.qty };
+      return { worker, qty: entry?.qty };
     });
-    const split = R.grSplit(workers, R.grTarget(config, job.itemCode, stepCode), R.grStepRemaining(d, job.id, stepCode, ix));
-    if (split.error === "none_left") fail("ขั้นนี้ไม่เหลือยอดที่ยังไม่ได้มอบ");
-    if (split.error === "too_small") fail("ยอดที่เหลือน้อยกว่าจำนวนคน ลดจำนวนคนที่มอบ");
-    if (split.error === "bad_qty") fail("กรุณาระบุจำนวนชิ้นของแต่ละคน (จำนวนเต็ม อย่างน้อย 1)");
-    if (split.error === "exceeds") fail(`ยอดที่มอบรวม ${R_fmt(split.total)} เกินที่ยังไม่ได้มอบ ${R_fmt(split.remaining)} ชิ้น`);
-    if (split.error) fail("ชั่วโมงของแต่ละคนต้องมากกว่า 0");
+    const check = R.grAssignCheck(workers, p?.perHour, R.grStepRemaining(d, job.id, stepCode, ix));
+    if (check.error === "none_left") fail("ขั้นนี้มอบครบแล้ว ไม่เหลือยอดที่ยังไม่ได้มอบ");
+    if (check.error === "no_target") fail("กรุณาระบุเป้า/ชม. (ชิ้นต่อชั่วโมงที่ 100%) ของขั้นนี้");
+    if (check.error === "bad_target") fail(`เป้า/ชม. ต้องมากกว่า 0 และไม่เกิน ${R_fmt(R.GR_LIMITS.perHour)} ชิ้นต่อชั่วโมง`);
+    if (check.error === "bad_qty") fail(`กรุณาระบุจำนวนชิ้นของแต่ละคน (จำนวนเต็ม 1 ถึง ${R_fmt(R.GR_LIMITS.qty)})`);
+    if (check.error === "too_many") fail(`ยอดที่มอบรวมต้องไม่เกิน ${R_fmt(R.GR_LIMITS.qty)} ชิ้น`);
+    if (check.error === "too_long") fail(`ชั่วโมงตามแผนของแต่ละคน (จำนวน ÷ เป้า) ต้องไม่เกิน ${R_fmt(R.GR_LIMITS.planHours)} ชม. ลดจำนวนหรือแบ่งให้หลายคน`);
+    if (check.error) fail("เลือกพนักงานอย่างน้อย 1 คน");
+    const perHour = Number(p.perHour);
     const day = R.grDay(ctx.now);
     d.grAssignments ??= [];
     const rows = workers.map((entry, index) => ({
       id: newUuid(), jobId: job.id, orderId: job.orderId, itemCode: job.itemCode, stepCode, workerId: entry.worker.id, workerName: entry.worker.name, assignedDate: day,
-      hours: entry.hours, qty: split.qtys[index], status: "open", cancelReason: null, createdBy: user.name, createdById: user.id, createdAt: ctx.now, updatedBy: null, updatedAt: null }));
+      hours: check.hours[index], qty: check.qtys[index], status: "open", cancelReason: null, createdBy: user.name, createdById: user.id, createdAt: ctx.now, updatedBy: null, updatedAt: null }));
     d.grAssignments.push(...rows);
-    audit(d, ctx, "มอบหมายงาน GR", `${job.id} ${R.grStepName(config, stepCode)}: ${rows.map((row) => `${row.workerName} ${R_fmt(row.qty)} ชิ้น ${R_fmt(row.hours)} ชม.`).join(", ")}`);
-    return { id: rows[0].id, summary: `${R.grStepName(config, stepCode)} ${rows.length} คน ${R_fmt(split.total)} ชิ้น`, section: "grAssignments",
-      request: rows.map((row) => ({ id: row.id, jobId: row.jobId, stepCode: row.stepCode, workerId: row.workerId, hours: row.hours, qty: row.qty })) };
+    // เป้าที่ใช้มอบ = เป้ามาตรฐานของรหัสชิ้น × ขั้น (แก้ = แทนค่าเดิม คงจำนวนคนของเป้า · ใหม่ = 1 คน) · เซิร์ฟเวอร์เขียนตั้งค่าเองในคำสั่งเดียวกัน (ชุด grConfig ในเครื่องใช้แสดงจนกว่าคำตอบมาถึง)
+    const before = R.grTarget(config, job.itemCode, stepCode);
+    if (before !== perHour) {
+      const itemCode = R.canonicalCode(job.itemCode);
+      const kept = config.targets.find((target) => target.itemCode === itemCode && target.stepCode === stepCode);
+      if (!kept && config.targets.length >= R.GR_LIMITS.targets) fail(`เป้าของ GR ครบ ${R.GR_LIMITS.targets} รายการแล้ว ลบเป้าที่ไม่ใช้ในตั้งค่าก่อน`);
+      const targets = kept ? config.targets.map((target) => (target === kept ? { ...target, perHour } : target)) : [...config.targets, { itemCode, stepCode, perHour, people: 1 }];
+      const row = { ...((d.grConfig ?? []).find((entry) => R.configDept(entry) === "GR") ?? { key: "gr", dept: "GR", steps: config.steps, reasons: config.reasons }), targets, updatedBy: user.name, updatedAt: ctx.now };
+      d.grConfig = [row, ...(d.grConfig ?? []).filter((entry) => R.configDept(entry) !== "GR")];
+      audit(d, ctx, "ตั้งเป้ามาตรฐาน (GR)", `${itemCode} ${R.grStepName(config, stepCode)}: ${before === null ? "ใหม่" : `${R_fmt(before)} →`} ${R_fmt(perHour)} ชิ้น/ชม. (จากการมอบหมายงาน)`);
+    }
+    audit(d, ctx, "มอบหมายงาน GR", `${job.id} ${R.grStepName(config, stepCode)} เป้า ${R_fmt(perHour)}/ชม.: ${rows.map((row) => `${row.workerName} ${R_fmt(row.qty)} ชิ้น ${R_fmt(row.hours)} ชม.`).join(", ")}`);
+    return { id: rows[0].id, summary: `${R.grStepName(config, stepCode)} ${rows.length} คน ${R_fmt(check.total)} ชิ้น`, section: "grAssignments",
+      request: rows.map((row) => ({ id: row.id, jobId: row.jobId, stepCode: row.stepCode, workerId: row.workerId, qty: row.qty, perHour })) };
   }
   // cancelGrAssignment: { assignmentId, reason } เหตุผล 3-200 · ยกเลิกได้เฉพาะที่ผู้ทำยังไม่มีผลของงาน × ขั้นนี้ตั้งแต่วันที่มอบ (rules.grAssignmentCancelable)
   function cancelGrAssignment(d, p, ctx) {

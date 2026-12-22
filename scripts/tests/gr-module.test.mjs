@@ -461,13 +461,13 @@ test("GR งานของฉัน: the staff see the assigned task on top —
   assert.doesNotMatch(panel, /เหลืออีก/, "the remaining quantity is the KPI tile only (shown once)");
   assert.match(panel, /ทำแล้วรวม \d+ ชิ้น ตั้งแต่วันที่มอบ/, "the line under the bar adds what the tile does not: the total since the carried assignment");
   assert.match(panel, /<small class="muted" title="[^"]*ขั้นก่อนหน้า[^"]*">มีของให้ทำตอนนี้ \d+ ชิ้น<\/small>/, "what the ready number means is in its tooltip");
-  // งานถัดไป (GR-05) ทำร่วมกัน 2 คน · ยังไม่ตั้งเป้า
+  // งานถัดไป (GR-05) ทำร่วมกัน 2 คน · เป้า 7.5 ที่หัวหน้าตั้งตอนมอบ (เป้ามาตรฐานของขั้นนี้)
   const next = await gr(staff, `a=${dataOf(staff).grAssignments.find((row) => row.stepCode === "GR-05" && row.workerId === "B05").id}`);
   const second = next.match(/<article class="card rf-card gra-panel"[\s\S]*?<\/article>/)?.[0] ?? "";
   assert.match(second, /งาน 2 จาก 2/);
   assert.match(second, /ทำร่วมกัน 2 คน/);
   assert.match(second, /กมล ทดลองดี/, "each co-worker is listed");
-  assert.match(second, /ยังไม่ตั้งเป้า/, "no target for this step");
+  assert.match(second, /เป้าหมาย\/ชม\. \(100%\)[\s\S]*?7\.5/, "the target the head set when assigning");
   assert.doesNotMatch(second, /ยกมาจาก/);
   assert.match(second, /พักงานอยู่/, "the glue job was paused when the drill started");
   assert.match(second, /data-rf-action="startGrWork"/);
@@ -507,16 +507,23 @@ test("GR มอบหมายงาน: the head picks item → part → step �
   assert.match(full, /4\. คนทำ เลือกได้มากกว่า 1 คน/);
   const form = full.match(/<form[^>]*data-rf-form="assignGrWork"[\s\S]*?<\/form>/)?.[0] ?? "";
   assert.ok(form);
-  assert.match(form, /data-gra-per="20"/, "the 100% target of the step drives the live quantity");
-  assert.match(form, /name="hours\[\]"/);
+  // เจ้าของสั่ง 2026-12-22: เป้า/ชม. หนึ่งช่องของขั้น ตั้งต้นจากเป้าในตั้งค่า (GR-04 = 20) · จำนวนรายคนหัวหน้ากรอก · ไม่มีช่องชั่วโมง (ชั่วโมงตามแผน = จำนวน ÷ เป้า แสดงอย่างเดียว)
+  assert.match(form, /<input[^>]*name="perHour"[^>]*value="20"[^>]*required|<input[^>]*name="perHour"[^>]*required[^>]*value="20"|<input[^>]*value="20"[^>]*name="perHour"/, "the target field starts from the standard target");
+  assert.equal((form.match(/name="perHour"/g) ?? []).length, 1, "one target for the step");
+  assert.match(form, /name="qty\[\]"/, "each person's quantity");
   assert.match(form, /name="workerId\[\]"/);
-  assert.doesNotMatch(form, /name="qty\[\]"/, "a step with a target takes no typed quantity");
+  assert.doesNotMatch(form, /name="hours\[\]"/, "no hours field any more");
+  assert.match(form, /ชั่วโมงตามแผน/, "planned hours are shown, not typed");
+  assert.match(form, /data-gra-left="3"/, "what is left of the step drives the pre-fill");
   assert.match(form, /role="alert"/, "the error line");
   assert.match(form, />มอบหมายงาน<\/button>/);
-  // ขั้นที่ไม่มีเป้า: กรอกจำนวนชิ้นรายคน
+  // ขั้นที่ยังไม่มีเป้า: ช่องเป้าว่าง หัวหน้าต้องกรอก
   const manual = await gr(head, `tab=assign&it=${encodeURIComponent(item)}&j=${job.id}&s=GR-06`);
-  assert.match(manual, /name="qty\[\]"/);
-  assert.match(manual, /ขั้นนี้ยังไม่ตั้งเป้า/);
+  assert.match(manual, /<input[^>]*name="perHour"[^>]*value=""|<input[^>]*value=""[^>]*name="perHour"/);
+  assert.match(manual, /ขั้นนี้ยังไม่มีเป้า กรอกเป้า\/ชม\. ก่อนมอบ/);
+  // payload ของฟอร์ม: เป้าหนึ่งค่า + จำนวนรายคน (ช่องของคนที่ไม่ได้ติ๊กไม่ถูกส่ง)
+  const shaped = head.context.MNP_BOM.transforms().assignGrWork({ jobId: job.id, stepCode: "GR-06", perHour: "9", workerId: ["B05", "GR-DEMO-3"], qty: ["4", "6"] });
+  assert.deepEqual(JSON.parse(JSON.stringify(shaped)), { jobId: job.id, stepCode: "GR-06", perHour: "9", workers: [{ workerId: "B05", qty: "4" }, { workerId: "GR-DEMO-3", qty: "6" }] });
   // งานที่พัก: การ์ดกดไม่ได้ พร้อมเหตุผล
   job.status = "hold";
   const held = await gr(head, `tab=assign&it=${encodeURIComponent(item)}`);

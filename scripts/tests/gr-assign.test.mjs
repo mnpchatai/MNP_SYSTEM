@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createRequire } from "node:module";
 
-// มอบหมายงาน GR (20270302010000_bom_gr_assignments.sql): กฎกลางใน modules/bom-rules.js (grSplit, gr*Assignment*, grStaffAssigned, grStepRemaining)
+// มอบหมายงาน GR (20270302010000_bom_gr_assignments.sql): กฎกลางใน modules/bom-rules.js (grAssignCheck, grAssignTarget, grPlanHours, gr*Assignment*, grStaffAssigned, grStepRemaining)
 // และคำสั่งใน modules/bom-actions.js (assignGrWork, cancelGrAssignment, กติกาบันทึกผลของพนักงาน GR) · pgTAP คู่กัน: supabase/tests/database/bom_gr_assignments.test.sql
 // หน้าจอ (gr-pages.js) ทดสอบใน gr-module.test.mjs · เป้า 100% (GR_TARGET_FACTOR = 1 ตามเจ้าของสั่ง 2026-12-21)
 const require = createRequire(import.meta.url);
@@ -37,42 +37,38 @@ test("the target factor is 100%: needed = hours × target, no 0.95", () => {
   assert.equal(R.grRequired(8, null), null);
 });
 
-// ---------- แบ่งยอด ----------
-test("split: hours × target at 100%, shared by hours, never over what is left, rounding sums exactly", () => {
-  // มีเป้า: ยอดรวม = Σ ชั่วโมง × เป้า · แบ่งตามสัดส่วนชั่วโมง
-  const even = R.grSplit([{ hours: 4 }, { hours: 4 }], 12, 1000);
-  assert.deepEqual([even.mode, even.qtys, even.total, even.capped, even.error], ["target", [48, 48], 96, false, ""]);
-  const uneven = R.grSplit([{ hours: 3 }, { hours: 5 }], 10, 1000);
-  assert.deepEqual([uneven.qtys, uneven.total], [[30, 50], 80]);
-  // เพดาน = ยอดที่ยังไม่ได้มอบ: แบ่งตามชั่วโมง ผลรวมเท่ายอดที่เหลือพอดี
-  const capped = R.grSplit([{ hours: 3 }, { hours: 5 }], 10, 40);
-  assert.deepEqual([capped.qtys, capped.total, capped.capped, capped.remaining], [[15, 25], 40, true, 40]);
-  // ปัดเศษ: ปัดลงก่อน เศษที่เหลือให้คนที่เศษมากสุด (เท่ากัน = คนแรก) ผลรวมเท่ายอดรวมเสมอ
-  const thirds = R.grSplit([{ hours: 1 }, { hours: 1 }, { hours: 1 }], 10, 10);
-  assert.deepEqual([thirds.qtys, thirds.total], [[4, 3, 3], 10]);
-  for (const remaining of [7, 11, 29, 31, 97]) {
-    for (const hours of [[1, 2, 4], [0.5, 0.75, 8], [8, 8, 8, 8, 1]]) {
-      const out = R.grSplit(hours.map((value) => ({ hours: value })), 7.3, remaining);
-      assert.equal(out.qtys.reduce((sum, qty) => sum + qty, 0), out.total, `sum ${hours} / ${remaining}`);
-      assert.ok(out.total <= remaining, `cap ${hours} / ${remaining}`);
-      assert.ok(out.qtys.every((qty) => Number.isInteger(qty)), "whole pieces");
-    }
-  }
-  // ผิดปกติ
-  assert.equal(R.grSplit([{ hours: 1 }, { hours: 1 }, { hours: 1 }], 10, 2).error, "too_small", "fewer pieces than people");
-  assert.equal(R.grSplit([{ hours: 1 }], 10, 0).error, "none_left");
-  assert.equal(R.grSplit([{ hours: 0 }], 10, 5).error, "no_hours");
-  assert.equal(R.grSplit([], 10, 5).error, "no_hours");
+// ---------- ฟอร์มมอบหมาย (เจ้าของสั่ง 2026-12-22) ----------
+test("assign check: each person's typed quantity, one target per hour, planned hours = quantity ÷ target, above the order is allowed", () => {
+  const ok = R.grAssignCheck([{ qty: "30" }, { qty: 20 }], 12, 100);
+  assert.deepEqual([ok.qtys, ok.hours, ok.total, ok.over, ok.error], [[30, 20], [2.5, 1.67], 50, 0, ""]);
+  // เกินยอดของใบได้ (ทำเผื่อสต็อก): บอกส่วนที่เกิน ไม่ใช่ข้อผิดพลาด
+  const extra = R.grAssignCheck([{ qty: 150 }], "20", 100);
+  assert.deepEqual([extra.total, extra.over, extra.hours, extra.error], [150, 50, [7.5], ""]);
+  assert.equal(R.grPlanHours(1, 1000), 0.01, "at least 0.01 hours");
+  assert.equal(R.grPlanHours(10, null), null);
+  // ข้อผิดพลาด
+  assert.equal(R.grAssignCheck([], 10, 50).error, "none");
+  assert.equal(R.grAssignCheck([{ qty: 5 }], 10, 0).error, "none_left", "a step with nothing left to assign");
+  for (const per of ["", null, undefined, 0, "abc"]) assert.equal(R.grAssignCheck([{ qty: 5 }], per, 50).error, "no_target", `target ${per}`);
+  assert.equal(R.grAssignCheck([{ qty: 5 }], -2, 50).error, "no_target");
+  assert.equal(R.grAssignCheck([{ qty: 5 }], R.GR_LIMITS.perHour + 1, 50).error, "bad_target");
+  for (const qty of ["", 2.5, 0, -1, R.GR_LIMITS.qty + 1, "x"]) assert.equal(R.grAssignCheck([{ qty }], 10, 50).error, "bad_qty", `qty ${qty}`);
+  assert.equal(R.grAssignCheck([{ qty: 6000000 }, { qty: 6000000 }], 100000, 50).error, "too_many");
+  assert.equal(R.grAssignCheck([{ qty: R.GR_LIMITS.planHours + 1 }], 1, 50).error, "too_long", "planned hours over the limit");
+  assert.equal(R.grAssignCheck([{ qty: R.GR_LIMITS.planHours }], 1, 50).error, "", "exactly the limit");
 });
 
-test("split: a step without a target takes each person's own quantity, whole pieces, within what is left", () => {
-  const ok = R.grSplit([{ hours: 4, qty: "30" }, { hours: 4, qty: 20 }], null, 60);
-  assert.deepEqual([ok.mode, ok.qtys, ok.total, ok.error], ["manual", [30, 20], 50, ""]);
-  assert.equal(R.grSplit([{ hours: 4, qty: "" }], null, 60).error, "bad_qty");
-  assert.equal(R.grSplit([{ hours: 4, qty: 2.5 }], null, 60).error, "bad_qty");
-  assert.equal(R.grSplit([{ hours: 4, qty: 0 }], null, 60).error, "bad_qty");
-  assert.equal(R.grSplit([{ hours: 4, qty: 40 }, { hours: 4, qty: 30 }], null, 60).error, "exceeds");
-  assert.equal(R.grSplit([{ hours: 4, qty: 5 }], 0, 60).mode, "manual", "a zero target counts as none");
+test("assign target: the item × step target first, else the last assignment of that item × step, else none", () => {
+  const config = { targets: [{ itemCode: "SE-A", stepCode: "GR-04", perHour: 20 }] };
+  const data = { grAssignments: [
+    { itemCode: "SE-A", stepCode: "GR-05", hours: 4, qty: 30, status: "open", createdAt: 10 },
+    { itemCode: "SE-A", stepCode: "GR-05", hours: 2, qty: 30, status: "closed", createdAt: 20 },
+    { itemCode: "SE-A", stepCode: "GR-05", hours: 1, qty: 99, status: "cancelled", createdAt: 30 },
+    { itemCode: "SE-B", stepCode: "GR-05", hours: 1, qty: 50, status: "open", createdAt: 40 },
+  ] };
+  assert.equal(R.grAssignTarget(data, config, "se-a", "GR-04"), 20, "the standard target");
+  assert.equal(R.grAssignTarget(data, config, "SE-A", "GR-05"), 15, "the latest one not cancelled: 30 ÷ 2");
+  assert.equal(R.grAssignTarget(data, config, "SE-A", "GR-06"), null, "never set: the head enters it");
 });
 
 // ---------- ยอดค้างและยกไปวันถัดไป ----------
@@ -143,9 +139,9 @@ test("actions: GR staff report only through start and submit of work assigned to
   A.addGrRecord(d, { ...base, stepCode: "GR-04", workerId: "B05", good: 1 }, ctx("head"));
   A.addGrRecord(d, { ...base, stepCode: "GR-06", workerId: "B05", good: 1 }, ctx("planner"));
   // มอบแล้ว: ส่งก่อนเริ่มไม่ได้ · เริ่มงานใหม่ = งานเดิมพักให้ · ส่งเกินยอดได้ (ทำเร็วกว่าเป้า) แล้วงานหยุดนับเวลาและรอหัวหน้ายืนยันปิด
-  const out = A.assignGrWork(d, { jobId: hl.id, stepCode: "GR-04", workers: [{ workerId: "B05", hours: 1, qty: undefined }] }, ctx("head"));
+  const out = A.assignGrWork(d, { jobId: hl.id, stepCode: "GR-04", perHour: 20, workers: [{ workerId: "B05", qty: 20 }] }, ctx("head"));
   const assigned = d.grAssignments.find((entry) => entry.id === out.id);
-  assert.ok(assigned.qty >= 1);
+  assert.deepEqual([assigned.qty, assigned.hours], [20, 1]);
   rejects(() => A.submitGrWork(d, { id: assigned.id, good: 1 }, ctx("gr")), /กด เริ่มงาน ก่อน/);
   rejects(() => A.startGrWork(d, { id: assigned.id }, ctx("planner")), /งานที่มอบให้คุณเอง/);
   A.startGrWork(d, { id: assigned.id }, ctx("gr"));
@@ -174,7 +170,7 @@ test("actions: GR staff report only through start and submit of work assigned to
 test("actions: the clock — pauses add up, each submit takes the time since the last one, at least 0.01 hours", () => {
   const d = fresh();
   const hl = jobOf(d);
-  const out = A.assignGrWork(d, { jobId: hl.id, stepCode: "GR-01", workers: [{ workerId: "B05", hours: 8, qty: 100 }] }, ctx("head"));
+  const out = A.assignGrWork(d, { jobId: hl.id, stepCode: "GR-01", perHour: 12.5, workers: [{ workerId: "B05", qty: 100 }] }, ctx("head"));
   const row = d.grAssignments.find((entry) => entry.id === out.id);
   const at = (minutes) => ctx("gr", { now: NOW + minutes * 60000 });
   rejects(() => A.pauseGrWork(d, { id: row.id }, at(0)), /พักอยู่แล้ว/);
@@ -199,61 +195,70 @@ test("actions: the clock — pauses add up, each submit takes the time since the
   rejects(() => A.startGrWork(d, { id: row.id }, at(210)), /หัวหน้าสั่งพักงาน/);
 });
 
-test("actions: assign — head or planner only, GR job and step in the plan, several workers at once, cap on what is left, overtime allowed, no duplicates", () => {
+test("actions: assign — head or planner only, GR job and step in the plan, a target is required, typed quantities, above the order allowed, overtime allowed, no duplicates", () => {
   const d = fresh();
   const hl = jobOf(d);
-  // ตั้งเป้า GR-06 = 10 ชิ้น/ชม. (ข้อมูลสาธิตไม่มีเป้าขั้นนี้)
-  const config = R.grConfig(d);
-  A.saveGrConfig(d, { steps: config.steps, reasons: config.reasons, targets: [...config.targets, { itemCode: HL, stepCode: "GR-06", perHour: 10 }] }, ctx("head"));
+  assert.equal(R.grTarget(R.grConfig(d), HL, "GR-06"), null, "the demo has no target for GR-06");
   const left = R.grStepRemaining(d, hl.id, "GR-06");
-  assert.ok(left > 4 && left < 40, "the demo leaves some of GR-06 to assign, less than the two workers could do");
-  const body = { jobId: hl.id, stepCode: "GR-06", workers: [{ workerId: "B05", hours: 2 }, { workerId: "GR-DEMO-2", hours: 2 }] };
-  rejects(() => A.assignGrWork(d, body, ctx("gr")), /หัวหน้าแผนก GR หรือฝ่ายวางแผน/);
-  rejects(() => A.assignGrWork(d, body, ctx("pt")), /หัวหน้าแผนก GR หรือฝ่ายวางแผน/);
-  rejects(() => A.assignGrWork(d, body, ctx("ptHead")), /หัวหน้าแผนก GR หรือฝ่ายวางแผน/);
+  assert.ok(left >= 2, "the demo leaves some of GR-06 to assign");
+  const body = { jobId: hl.id, stepCode: "GR-06", perHour: 10, workers: [{ workerId: "B05", qty: left }, { workerId: "GR-DEMO-2", qty: 25 }] };
+  // ปฏิเสธ: พนักงาน GR / แผนกอื่น / หัวหน้าแผนกอื่น มอบงานและตั้งเป้าไม่ได้
+  for (const who of ["gr", "pt", "ptHead"]) rejects(() => A.assignGrWork(d, body, ctx(who)), /หัวหน้าแผนก GR หรือฝ่ายวางแผน/);
+  assert.equal(R.grTarget(R.grConfig(d), HL, "GR-06"), null, "a refused call sets no target");
   rejects(() => A.assignGrWork(d, { ...body, stepCode: "GR-99" }, ctx("head")), /ไม่อยู่ในขั้นตอนของงานนี้/);
   rejects(() => A.assignGrWork(d, { ...body, workers: [] }, ctx("head")), /อย่างน้อย 1 คน/);
-  rejects(() => A.assignGrWork(d, { ...body, workers: [{ workerId: "NOPE", hours: 1 }] }, ctx("head")), /พนักงานของแผนก GR/);
-  rejects(() => A.assignGrWork(d, { ...body, workers: [{ workerId: "B05", hours: 1 }, { workerId: "B05", hours: 1 }] }, ctx("head")), /ซ้ำ/);
-  rejects(() => A.assignGrWork(d, { ...body, workers: [{ workerId: "B05", hours: 0 }] }, ctx("head")), /มากกว่า 0/);
-  rejects(() => A.assignGrWork(d, { ...body, workers: [{ workerId: "B05", hours: 25 }] }, ctx("head")), /ไม่เกิน 24/);
+  rejects(() => A.assignGrWork(d, { ...body, workers: [{ workerId: "NOPE", qty: 1 }] }, ctx("head")), /พนักงานของแผนก GR/);
+  rejects(() => A.assignGrWork(d, { ...body, workers: [{ workerId: "B05", qty: 1 }, { workerId: "B05", qty: 1 }] }, ctx("head")), /ซ้ำ/);
+  rejects(() => A.assignGrWork(d, { ...body, perHour: "" }, ctx("head")), /กรุณาระบุเป้า\/ชม\./, "no target: the head must enter one");
+  rejects(() => A.assignGrWork(d, { ...body, perHour: 0 }, ctx("head")), /กรุณาระบุเป้า\/ชม\./);
+  rejects(() => A.assignGrWork(d, { ...body, perHour: 100001 }, ctx("head")), /ไม่เกิน/);
+  rejects(() => A.assignGrWork(d, { ...body, workers: [{ workerId: "B05", qty: "" }] }, ctx("head")), /จำนวนชิ้นของแต่ละคน/);
+  rejects(() => A.assignGrWork(d, { ...body, workers: [{ workerId: "B05", qty: 2.5 }] }, ctx("head")), /จำนวนชิ้นของแต่ละคน/);
+  rejects(() => A.assignGrWork(d, { ...body, perHour: 0.01, workers: [{ workerId: "B05", qty: 11 }] }, ctx("head")), /ไม่เกิน 1,000 ชม\./, "planned hours over the limit");
   rejects(() => A.assignGrWork(d, { ...body, jobId: jobOf(d, "PT-00320")?.id ?? "NOPE" }, ctx("head")), /./);
+  // ผ่าน: รวมเกินยอดของใบได้ (ทำเผื่อสต็อก) · แถวคำขอมี perHour เดียวกันทุกแถว ไม่มีชั่วโมง · ชั่วโมงตามแผน = จำนวน ÷ เป้า
   const out = A.assignGrWork(d, body, ctx("head"));
   assert.equal(out.section, "grAssignments");
-  assert.equal(out.request.length, 2, "one call, one row per worker");
+  assert.deepEqual(out.request.map((entry) => [entry.workerId, entry.qty, entry.perHour, "hours" in entry]), [["B05", left, 10, false], ["GR-DEMO-2", 25, 10, false]]);
   const rows = out.request.map((entry) => d.grAssignments.find((stored) => stored.id === entry.id));
   assert.ok(rows.every((entry) => entry.assignedDate === TODAY && entry.status === "open"), "dated today by the system");
-  assert.equal(R.grTarget(R.grConfig(d), HL, "GR-06"), 10);
-  assert.equal(rows[0].qty + rows[1].qty, left, "4 h × 10 = 40 is more than is left, so it is capped at what is left");
-  assert.ok(Math.abs(rows[0].qty - rows[1].qty) <= 1, "equal hours share equally");
+  assert.deepEqual(rows.map((entry) => entry.hours), [R.grPlanHours(left, 10), 2.5]);
   assert.equal(R.grStepRemaining(d, hl.id, "GR-06"), 0, "nothing is left to assign");
-  // เกิน 8 ชม. ได้ (OT) · คนที่มีงานขั้นนี้ค้างอยู่ มอบซ้ำไม่ได้
-  rejects(() => A.assignGrWork(d, { ...body, workers: [{ workerId: "B05", hours: 1 }] }, ctx("planner")), /ยังไม่ครบยอดอยู่แล้ว/);
-  const ot = A.assignGrWork(d, { jobId: hl.id, stepCode: "GR-04", workers: [{ workerId: "B05", hours: 12 }] }, ctx("planner"));
-  assert.equal(ot.request[0].hours, 12);
+  // เป้าที่ใช้มอบ = เป้ามาตรฐานใหม่ของรหัสชิ้น × ขั้น (ใหม่ = 1 คน)
+  const added = R.grConfig(d).targets.find((target) => target.itemCode === HL && target.stepCode === "GR-06");
+  assert.deepEqual([added.perHour, added.people], [10, 1]);
+  assert.match(d.audit[1].action, /ตั้งเป้ามาตรฐาน/);
+  // ขั้นที่มอบครบแล้ว: มอบเพิ่มไม่ได้ · คนที่มีงานขั้นนี้ค้างอยู่ มอบซ้ำไม่ได้
+  rejects(() => A.assignGrWork(d, { ...body, workers: [{ workerId: "GR-DEMO-3", qty: 1 }] }, ctx("planner")), /มอบครบแล้ว/);
+  rejects(() => A.assignGrWork(d, { ...body, workers: [{ workerId: "B05", qty: 1 }] }, ctx("planner")), /ยังไม่ครบยอดอยู่แล้ว/);
+  // เกิน 8 ชม. ได้ (OT): 240 ชิ้น ÷ 20 = 12 ชม.
+  const ot = A.assignGrWork(d, { jobId: hl.id, stepCode: "GR-04", perHour: 20, workers: [{ workerId: "B05", qty: 240 }] }, ctx("planner"));
+  assert.equal(d.grAssignments.find((entry) => entry.id === ot.id).hours, 12);
   assert.ok(R.grWorkerHours(d, "B05") > R.GR_DAY_HOURS, "over 8 h a day is allowed (overtime)");
 });
 
-test("actions: assign without a target needs each person's quantity; the total never passes what is left", () => {
+test("actions: assign with an edited target replaces the standard target and keeps its people; the same target leaves the settings untouched", () => {
   const d = fresh();
   const hl = jobOf(d);
-  const noTarget = "GR-05";
-  assert.equal(R.grTarget(R.grConfig(d), HL, noTarget), null, "the demo has no target for GR-05");
-  const left = R.grStepRemaining(d, hl.id, noTarget);
-  const cancelAll = () => d.grAssignments.filter((entry) => entry.stepCode === noTarget).forEach((entry) => { entry.status = "cancelled"; entry.cancelReason = "ทดสอบ"; });
-  cancelAll();
-  const free = R.grStepRemaining(d, hl.id, noTarget);
-  assert.ok(free >= left);
-  rejects(() => A.assignGrWork(d, { jobId: hl.id, stepCode: noTarget, workers: [{ workerId: "B05", hours: 2 }] }, ctx("head")), /จำนวนชิ้นของแต่ละคน/);
-  rejects(() => A.assignGrWork(d, { jobId: hl.id, stepCode: noTarget, workers: [{ workerId: "B05", hours: 2, qty: free + 1 }] }, ctx("head")), /เกินที่ยังไม่ได้มอบ/);
-  const out = A.assignGrWork(d, { jobId: hl.id, stepCode: noTarget, workers: [{ workerId: "B05", hours: 2, qty: "3" }, { workerId: "GR-DEMO-2", hours: 2, qty: 2 }] }, ctx("head"));
-  assert.deepEqual(out.request.map((entry) => entry.qty), [3, 2]);
+  const before = R.grConfig(d).targets.find((target) => target.itemCode === HL && target.stepCode === "GR-04");
+  assert.deepEqual([before.perHour, before.people], [20, 2], "the demo target of GR-04: 20 an hour, 2 people");
+  const stamp = d.grConfig.find((row) => R.configDept(row) === "GR").updatedAt;
+  A.assignGrWork(d, { jobId: hl.id, stepCode: "GR-09", perHour: 12, workers: [{ workerId: "GR-DEMO-3", qty: 5 }] }, ctx("head"));
+  assert.equal(d.grConfig.find((row) => R.configDept(row) === "GR").updatedAt, stamp, "same target: settings not rewritten");
+  const out = A.assignGrWork(d, { jobId: hl.id, stepCode: "GR-04", perHour: 25, workers: [{ workerId: "B05", qty: 50 }] }, ctx("planner", { now: NOW + 60000 }));
+  const after = R.grConfig(d).targets.find((target) => target.itemCode === HL && target.stepCode === "GR-04");
+  assert.deepEqual([after.perHour, after.people], [25, 2], "the new standard target, people kept");
+  assert.equal(R.grConfig(d).targets.length, R.grConfig(fresh()).targets.length, "replaced, not added");
+  assert.equal(d.grAssignments.find((entry) => entry.id === out.id).hours, 2, "50 ÷ 25");
+  // ต้องทำ (ต้องทำได้/วัน) ใช้เป้าใหม่ทันที
+  assert.equal(R.grRequired(8, R.grTarget(R.grConfig(d), HL, "GR-04")), 200);
+  assert.equal(R.grAssignTarget(d, R.grConfig(d), HL, "GR-04"), 25, "the form starts from the new target next time");
 });
 
 test("actions: cancel — head or planner, only while the worker has no record since the day, a reason every time", () => {
   const d = fresh();
   const hl = jobOf(d);
-  const out = A.assignGrWork(d, { jobId: hl.id, stepCode: "GR-04", workers: [{ workerId: "GR-DEMO-2", hours: 1 }] }, ctx("head"));
+  const out = A.assignGrWork(d, { jobId: hl.id, stepCode: "GR-04", perHour: 20, workers: [{ workerId: "GR-DEMO-2", qty: 20 }] }, ctx("head"));
   const id = out.id;
   rejects(() => A.cancelGrAssignment(d, { assignmentId: id, reason: "มอบผิดคน" }, ctx("gr")), /หัวหน้าแผนก GR หรือฝ่ายวางแผน/);
   rejects(() => A.cancelGrAssignment(d, { assignmentId: id }, ctx("head")), /เหตุผล/);
@@ -263,7 +268,7 @@ test("actions: cancel — head or planner, only while the worker has no record s
   rejects(() => A.cancelGrAssignment(d, { assignmentId: id, reason: "มอบผิดคน" }, ctx("head")), /เริ่มบันทึกผลของงานนี้แล้ว/);
   const carried = d.grAssignments.find((entry) => entry.stepCode === "GR-09" && entry.workerId === "B05");
   rejects(() => A.cancelGrAssignment(d, { assignmentId: carried.id, reason: "ไม่ทำแล้ว" }, ctx("planner")), /เริ่มบันทึกผลของงานนี้แล้ว/);
-  const fresh2 = A.assignGrWork(d, { jobId: hl.id, stepCode: "GR-06", workers: [{ workerId: "GR-DEMO-2", hours: 1, qty: 2 }] }, ctx("planner"));
+  const fresh2 = A.assignGrWork(d, { jobId: hl.id, stepCode: "GR-06", perHour: 10, workers: [{ workerId: "GR-DEMO-2", qty: 2 }] }, ctx("planner"));
   const done = A.cancelGrAssignment(d, { assignmentId: fresh2.id, reason: "มอบผิดคน" }, ctx("head"));
   assert.equal(done.section, "grAssignments");
   assert.equal(d.grAssignments.find((entry) => entry.id === fresh2.id).status, "cancelled");
@@ -328,9 +333,7 @@ test("actions: GR staff edit only the numbers of their record; the head may move
 test("actions: assign is refused for a job on hold and for an order waiting on the planning choice after a sales cancel", () => {
   const d = fresh();
   const hl = jobOf(d);
-  const body = { jobId: hl.id, stepCode: "GR-06", workers: [{ workerId: "GR-DEMO-3", hours: 1, qty: 1 }] };
-  const target = R.grConfig(d);
-  A.saveGrConfig(d, { steps: target.steps, reasons: target.reasons, targets: [...target.targets, { itemCode: HL, stepCode: "GR-06", perHour: 10 }] }, ctx("head"));
+  const body = { jobId: hl.id, stepCode: "GR-06", perHour: 10, workers: [{ workerId: "GR-DEMO-3", qty: 1 }] };
   const status = hl.status;
   hl.status = "hold";
   rejects(() => A.assignGrWork(d, body, ctx("head")), /พักอยู่/);

@@ -224,13 +224,13 @@
     record(3, "GR-DEMO-2", "GR-04", 8, 55);
     record(3, "GR-DEMO-3", "GR-06", 7.5, 45, 3, "เจียร์เกิน");
     // มอบ GR-09 ให้ B05 ตอนเช้าก่อนผลของวันนั้น (ผลที่ลงก่อนมอบไม่นับเข้าแถวมอบ)
-    A.assignGrWork(d, { jobId: job.id, stepCode: "GR-09", workers: [{ workerId: "B05", hours: 8 }] }, at(evening(2) - 9 * HOUR, "planner"));
+    A.assignGrWork(d, { jobId: job.id, stepCode: "GR-09", perHour: 12, workers: [{ workerId: "B05", qty: 96 }] }, at(evening(2) - 9 * HOUR, "planner"));
     record(2, "B05", "GR-09", 8, 30);
     A.sendGrToPk(d, { jobId: job.id, qty: 30, note: "ปลอกห่วงชุดแรก" }, at(evening(2) + HOUR, "planner"));
     A.receiveGrAtPk(d, { handoverId: d.grHandovers.at(-1).id }, at(evening(2) + 2 * HOUR, "planner"));
     record(1, "GR-DEMO-3", "GR-06", 8, 50);
-    // มอบหมายงาน (20270302010000): เจาะ (GR-09) ของ B05 มอบไว้เมื่อ 2 วันก่อน ยังไม่ครบยอด = ยกมาถึงวันนี้ · ทากาว (GR-05) วันนี้มอบสองคนทำร่วมกัน (ไม่มีเป้า หัวหน้ากรอกยอดรายคน)
-    A.assignGrWork(d, { jobId: job.id, stepCode: "GR-05", workers: [{ workerId: "B05", hours: 4, qty: 30 }, { workerId: "GR-DEMO-2", hours: 4, qty: 30 }] }, at(now - 3 * HOUR, "planner"));
+    // มอบหมายงาน (20270302010000): เจาะ (GR-09) ของ B05 มอบไว้เมื่อ 2 วันก่อน ยังไม่ครบยอด = ยกมาถึงวันนี้ · ทากาว (GR-05) วันนี้มอบสองคนทำร่วมกัน (หัวหน้ากรอกยอดรายคน · ตั้งเป้า 7.5 ชิ้น/ชม. ตอนมอบ = เป้ามาตรฐานใหม่ของขั้นนี้)
+    A.assignGrWork(d, { jobId: job.id, stepCode: "GR-05", perHour: 7.5, workers: [{ workerId: "B05", qty: 30 }, { workerId: "GR-DEMO-2", qty: 30 }] }, at(now - 3 * HOUR, "planner"));
     // เมื่อวานหัวหน้าลงผลเจาะของ B05 แทน (ก่อนมีปุ่มเริ่ม / ส่งงาน) · วันนี้ B05 เริ่มทากาวแล้วส่งงาน แล้วกลับไปเริ่มเจาะต่อ (กำลังทำอยู่)
     record(1, "B05", "GR-09", 8, 35, 1, "เจาะผิดตำแหน่ง");
     A.requestRods(d, { jobId: job.id, itemCode: "RB-DM02-02-YE03-204-19-34", qty: 10, note: "เส้นยางหมดที่โต๊ะตัด" }, at(now - 90 * 60000, "gr"));
@@ -324,7 +324,9 @@
     const targets = (dept, rows, keep = false) => {
       const config = R.grConfig(d, dept);
       const added = rows.map(([itemCode, stepCode, perHour, people]) => ({ itemCode, stepCode, perHour, people }));
-      A.saveGrConfig(d, { dept, steps: config.steps, reasons: config.reasons, targets: keep ? [...config.targets, ...added] : added }, at(now - 5 * R.DAY));
+      // keep = เป้าเดิมอยู่ต่อ เว้นคู่รหัสชิ้น × ขั้นที่ตั้งใหม่ที่นี่ (การมอบหมายงานใน addGrDemo ตั้งเป้าของขั้นที่มอบไว้แล้ว)
+      const fresh = new Set(added.map((target) => `${target.itemCode}|${target.stepCode}`));
+      A.saveGrConfig(d, { dept, steps: config.steps, reasons: config.reasons, targets: keep ? [...config.targets.filter((target) => !fresh.has(`${target.itemCode}|${target.stepCode}`)), ...added] : added }, at(now - 5 * R.DAY));
     };
     const has = (code) => d.items.some((item) => item.code === code);
     if (has("PT-00320")) targets("PT", [["PT-00320", "PT-01", 25, 2]]);

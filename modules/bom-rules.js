@@ -1812,7 +1812,7 @@
     targets: Object.freeze([]),
   });
   // ขีดจำกัดเดียวกับฐานข้อมูล
-  const GR_LIMITS = Object.freeze({ steps: 40, reasons: 30, targets: 2000, name: 60, perHour: 100000, hours: 24, people: 50, qty: 10000000, note: 200, reasonMin: 3, reasonMax: 200, edits: 100, requestQty: 100000 });
+  const GR_LIMITS = Object.freeze({ steps: 40, reasons: 30, targets: 2000, name: 60, perHour: 100000, hours: 24, planHours: 1000, people: 50, qty: 10000000, note: 200, reasonMin: 3, reasonMax: 200, edits: 100, requestQty: 100000 });
   const GR_STEP_CODE = /^GR-[A-Z0-9]{1,10}$/;
   const GR_STEP_KIND_LABEL = Object.freeze({ main: "สายหลัก", side: "ขั้นเสริม" });
   // ต้องทำ = ชั่วโมง × เป้า (ชิ้น/ชม. ที่ 100%) · % สำเร็จ = ดี ÷ ต้องทำ · ถึง 100% = ผ่านเป้า (สีเขียว)
@@ -2189,34 +2189,43 @@
   // ชั่วโมง:นาที ของวินาที (แสดงเวลาทำงาน) · 3725 → "1:02"
   const grClock = (seconds) => { const minutes = Math.floor(Math.max(0, Number(seconds) || 0) / 60); return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`; };
 
-  // แบ่งยอดให้หลายคน (ต้นแบบ split()): entries = [{ hours, qty? }] · perHour = เป้า ชิ้น/ชม. ที่ 100% (null = ยังไม่ตั้งเป้า)
-  //  - มีเป้า: ยอดรวม = min(Σ ชั่วโมง x เป้า ปัดเป็นจำนวนเต็ม, ยอดที่ยังไม่ได้มอบ) แล้วแบ่งตามสัดส่วนชั่วโมง (ปัดลงก่อน เศษที่เหลือให้คนที่เศษมากสุด ผลรวมเท่ายอดรวมพอดี)
-  //  - ไม่มีเป้า: หัวหน้ากรอกยอดรายคนเอง (qty) ตรวจเฉพาะจำนวนเต็ม >= 1 และรวมไม่เกินยอดที่ยังไม่ได้มอบ
-  // คืน { mode: "target" | "manual", qtys, total, remaining, capped (ถูกลดเพราะเกินยอดที่ยังไม่ได้มอบ), error ("" | "no_hours" | "none_left" | "too_small" | "bad_qty" | "exceeds") }
-  function grSplit(entries, perHour, remaining) {
+  // ---------- ฟอร์มมอบหมายงาน (เจ้าของสั่ง 2026-12-22) ----------
+  // หัวหน้ากรอก เป้า/ชม. หนึ่งค่าของขั้น (ชิ้นต่อชั่วโมงที่ 100% · เป้าที่ใช้ = เป้ามาตรฐานใหม่ของรหัสชิ้น × ขั้น) และจำนวนชิ้นของแต่ละคน
+  // จำนวนเกินยอดของใบได้ (ทำเผื่อสต็อก) ไม่เกิน GR_LIMITS.qty รวมทั้งครั้ง · ชั่วโมงตามแผนรายคน = จำนวน ÷ เป้า (ระบบคิด ปัด 2 ตำแหน่ง อย่างน้อย 0.01 ไม่เกิน GR_LIMITS.planHours)
+  // ชั่วโมงที่ทำจริงมาจากนาฬิกาเริ่ม / พัก / ส่งงาน · ตรงกับ private.bom_gr_save_assignment (20270303010000)
+  const grPlanHours = (qty, perHour) => (Number(perHour) > 0 && Number(qty) > 0 ? Math.max(0.01, Math.round(Number(qty) / Number(perHour) * 100) / 100) : null);
+  // เป้าตั้งต้นของฟอร์ม: เป้าในตั้งค่า GR ของรหัสชิ้น × ขั้น · ไม่มี = เป้าของการมอบครั้งล่าสุดของรหัสชิ้น × ขั้นนี้ (จำนวน ÷ ชั่วโมงตามแผน) · ไม่เคยมี = null (หัวหน้าต้องตั้ง)
+  function grAssignTarget(data, config, itemCode, stepCode) {
+    const set = grTarget(config, itemCode, stepCode);
+    if (set) return set;
+    const code = canonicalCode(itemCode);
+    let last = null;
+    for (const row of data?.grAssignments ?? []) {
+      if (row.status === "cancelled" || canonicalCode(row.itemCode) !== code || row.stepCode !== stepCode || !(Number(row.hours) > 0) || !(Number(row.qty) > 0)) continue;
+      if (!last || (Number(row.createdAt) || 0) >= (Number(last.createdAt) || 0)) last = row;
+    }
+    return last ? Math.round(Number(last.qty) / Number(last.hours) * 100) / 100 : null;
+  }
+  // ตรวจฟอร์มมอบหมาย: entries = [{ qty }] (ค่าที่หัวหน้ากรอก) · perHour = เป้า/ชม. · remaining = ยอดของขั้นที่ยังไม่ได้มอบ
+  // คืน { qtys, hours (รายคน), total, remaining, over (ส่วนที่เกินยอดของใบ = ทำเผื่อสต็อก), error }
+  // error: "" | "none" (ไม่มีคน) | "none_left" (ขั้นนี้มอบครบแล้ว) | "no_target" | "bad_target" | "bad_qty" | "too_many" (รวมเกิน GR_LIMITS.qty) | "too_long" (ชั่วโมงของคนใดเกิน GR_LIMITS.planHours)
+  function grAssignCheck(entries, perHour, remaining) {
     const left = Math.max(0, Math.floor(Number(remaining) || 0));
-    const rows = (entries ?? []).map((entry) => ({ hours: Number(entry?.hours) || 0, qty: entry?.qty }));
-    if (!rows.length || rows.some((row) => !(row.hours > 0))) return { mode: Number(perHour) > 0 ? "target" : "manual", qtys: rows.map(() => 0), total: 0, remaining: left, capped: false, error: "no_hours" };
-    if (!(Number(perHour) > 0)) {
-      const qtys = rows.map((row) => Number(row.qty));
-      const total = qtys.reduce((sum, qty) => sum + (Number.isFinite(qty) ? qty : 0), 0);
-      const bad = qtys.some((qty) => !Number.isInteger(qty) || qty < 1);
-      return { mode: "manual", qtys: qtys.map((qty) => (Number.isFinite(qty) ? qty : 0)), total, remaining: left, capped: false, error: bad ? "bad_qty" : total > left ? "exceeds" : "" };
-    }
-    if (left < 1) return { mode: "target", qtys: rows.map(() => 0), total: 0, remaining: left, capped: false, error: "none_left" };
-    const raw = rows.map((row) => row.hours * Number(perHour) * GR_TARGET_FACTOR);
-    const rawTotal = raw.reduce((sum, value) => sum + value, 0);
-    const wanted = Math.max(1, Math.round(rawTotal));
-    const total = Math.min(wanted, left);
-    const exact = raw.map((value) => value / rawTotal * total);
-    const qtys = exact.map(Math.floor);
-    let rest = total - qtys.reduce((sum, qty) => sum + qty, 0);
-    for (const index of exact.map((value, i) => i).sort((a, b) => (exact[b] - qtys[b]) - (exact[a] - qtys[a]) || a - b)) {
-      if (rest <= 0) break;
-      qtys[index] += 1;
-      rest -= 1;
-    }
-    return { mode: "target", qtys, total, remaining: left, capped: wanted > left, error: qtys.some((qty) => qty < 1) ? "too_small" : "" };
+    const raw = (entries ?? []).map((entry) => (entry?.qty === undefined || entry?.qty === null || String(entry.qty).trim() === "" ? NaN : Number(entry.qty)));
+    const qtys = raw.map((qty) => (Number.isFinite(qty) ? qty : 0));
+    const total = qtys.reduce((sum, qty) => sum + qty, 0);
+    const per = perHour === undefined || perHour === null || String(perHour).trim() === "" ? NaN : Number(perHour);
+    const perOk = Number.isFinite(per) && per > 0 && per <= GR_LIMITS.perHour;
+    const hours = qtys.map((qty) => (perOk && Number.isInteger(qty) && qty >= 1 ? grPlanHours(qty, per) : null));
+    const out = { qtys, hours, total, remaining: left, over: Math.max(0, total - left), error: "" };
+    if (!raw.length) return { ...out, error: "none" };
+    if (left < 1) return { ...out, error: "none_left" };
+    if (!Number.isFinite(per) || per <= 0) return { ...out, error: "no_target" };
+    if (!perOk) return { ...out, error: "bad_target" };
+    if (raw.some((qty) => !Number.isInteger(qty) || qty < 1 || qty > GR_LIMITS.qty)) return { ...out, error: "bad_qty" };
+    if (total > GR_LIMITS.qty) return { ...out, error: "too_many" };
+    if (hours.some((value) => value > GR_LIMITS.planHours)) return { ...out, error: "too_long" };
+    return out;
   }
 
   // ---------- จัดรูปแบบ ----------
@@ -2270,7 +2279,7 @@
     deptHandoverSummary, pkToWhPosition, pkReadiness, deptMaterials,
     grConfig, grPeople, grStepOf, grStepName, grTarget, grRequired, grPercent, grPlanOf, grDefaultSteps, grActiveRecords, grJobTotals, grHandoverSummary, grJobProgress,
     grIssuedSince, grRequestState, grOpenRequests, grRodCodesOf, grLotsIssued, grDay, grSummary,
-    GR_DAY_HOURS, grAssignmentIndex, grAssignmentDone, grAssignmentGood, grAssignmentLeft, grAssignmentOpen, grAssignmentCarried, grAssignmentCancelable, grAssignmentsOf, grOpenAssignments, grStaffAssigned, grStepRemaining, grWorkerHours, grSplit,
+    GR_DAY_HOURS, grAssignmentIndex, grAssignmentDone, grAssignmentGood, grAssignmentLeft, grAssignmentOpen, grAssignmentCarried, grAssignmentCancelable, grAssignmentsOf, grOpenAssignments, grStaffAssigned, grStepRemaining, grWorkerHours, grPlanHours, grAssignTarget, grAssignCheck,
     grWorkRunning, grWorkStarted, grWorkSeconds, grBillSeconds, grBillHours, grClock,
     DEFAULT_PROCESSES, structureTree, flowOf, productionSteps,
     toCsv, fmtDate, fmtDateTime, fmtQty, fmtNum, toInputDate, fromInputDate, orderTypeOf,
