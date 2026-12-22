@@ -2521,6 +2521,23 @@ test("แผนผลิต: every production department module ends its side me
   assert.doesNotMatch(own, /data-rf-form|data-rf-action|data-rf-open/);
 });
 
+// กระดานสถานะ / ผังสายการผลิตต้องกดเข้าได้จากแถบมุมมองของแผนผัง (ผู้ดูที่มีสิทธิ์) ไม่ใช่เฉพาะจากลิงก์ตรง · พนักงานแผนกทั่วไปไม่เห็นปุ่ม
+test("แผนผลิต: planners, heads and managers get the status board and production flow tabs on every Gantt view; ordinary staff do not", async () => {
+  const tabs = (html) => [...html.matchAll(/data-gantt-go="[^"]*gv=(board|flow)(?:&[^"]*)?"[^>]*>([^<]+)</g)].map((match) => match[2]);
+  const both = ["กระดานสถานะ", "ผังสายการผลิต"];
+  const viewers = [["PP", "staff", "BOM"], ["MT", "factory_manager", "BOM"], ["GR", "department_manager", "FACTORY_GR"], ["PK", "assistant_department_manager", "FACTORY_PK"]];
+  for (const [dept, role, code] of viewers) {
+    const env = load({ employee: emp(dept, role) });
+    env.store.setUser(code === "BOM" ? "B03" : "B05");
+    const base = code === "BOM" ? "p=gantt" : "tab=gantt";
+    for (const view of ["", "&gv=dept", "&gv=order"]) assert.deepEqual(tabs(await env.open(code, `${base}${view}`)), both, `${dept} ${role} ${view || "overview"}`);
+    assert.match(await env.open(code, `${base}&gv=flow`), /data-fb-view="flow"/, `${dept} ${role} opens the flow`);
+  }
+  const staff = load({ employee: emp("GR", "staff") });
+  staff.store.setUser("B05");
+  assert.deepEqual(tabs(await staff.open("FACTORY_GR", "tab=gantt")), [], "ordinary staff get no board tabs");
+});
+
 test("แผนผลิต: the PP menu has it for every BOM role except sales (no other page opens up) and #/pp?p=gantt draws it; RubberFlow has it for every role that opens the module and draws it for RB", async () => {
   const env = load({ employee: emp("PP", "admin") });
   const bomStore = env.context.MNP_BOM_STORE;
