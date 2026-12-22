@@ -234,6 +234,45 @@ select lives_ok($$ select w_t.save(jsonb_build_object('jobs', jsonb_build_object
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
 select throws_ok($$ select w_t.act('startGrWork', 4) $$, 'BOM_INVALID_TRANSITION', 'a job on hold takes no start');
 
+-- 11b. มอบเกินยอดของใบ (ทำเผื่อสต็อก): งานเสร็จเพราะยอดถึงแผนแล้วยังเริ่ม / ส่งต่อได้จนครบยอดที่มอบ แล้วปิดได้ (แผน 10 · ขั้นสุดท้าย GR-06)
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
+select lives_ok($$ select w_t.save(jsonb_build_object('jobs', jsonb_build_object('upsert', jsonb_build_array(w_t.job() || '{"status":"in_progress"}'::jsonb))), 'setJobStatus') $$, 'the head lifts the hold');
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
+select lives_ok($$ select w_t.act('startGrWork', 4) $$, 'the worker starts the grinding');
+select lives_ok($$ select w_t.submit(4, 141, '{"good":2}'::jsonb) $$, 'and submits its 2 pieces');
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
+select lives_ok($$ select w_t.assign(5, 'GR-06', 'sbx_gr_staff', 12) $$, 'the head assigns 12 when 8 are left (4 for stock)');
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
+select lives_ok($$ select w_t.act('startGrWork', 5) $$, 'the worker starts');
+select lives_ok($$ select w_t.submit(5, 151, '{"good":8}'::jsonb) $$, 'and submits what the order needs');
+select is((w_t.job() ->> 'status') || '/' || (w_t.job() ->> 'qtyDone') || '/' || w_t.done(5), 'done/10/8', 'the job is done by quantity while 4 assigned pieces are still open');
+select lives_ok($$ select w_t.act('pauseGrWork', 5) $$, 'the worker pauses');
+select lives_ok($$ select w_t.act('startGrWork', 5) $$, 'and may start again on the job done by quantity');
+select lives_ok($$ select w_t.submit(5, 152, '{"good":4}'::jsonb) $$, 'and submits the pieces for stock');
+select is((w_t.job() ->> 'status') || '/' || (w_t.job() ->> 'qtyDone') || '/' || w_t.done(5), 'done/14/12', 'they count for the job (2 + 8 + 4) and fill the assignment');
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
+select lives_ok($$ select w_t.act('closeGrAssignment', 5) $$, 'the head confirms the close');
+
+-- 11c. ฝ่ายวางแผนปิดงานก่อนครบแผน: งานที่มอบไว้เริ่ม / ส่งไม่ได้
+select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
+select w_t.save(jsonb_build_object('orders', jsonb_build_object('upsert', jsonb_build_array(current_setting('test.ord')::jsonb || '{"id":"251215-26102"}'::jsonb))), 'createOrder');
+select w_t.save(jsonb_build_object(
+  'orders', jsonb_build_object('upsert', jsonb_build_array(w_t.order_row('251215-26102') || '{"status":"released"}'::jsonb)),
+  'jobs', jsonb_build_object('upsert', jsonb_build_array(current_setting('test.job')::jsonb || '{"id":"JOB-W-GR2","orderId":"251215-26102"}'::jsonb))), 'releaseOrder');
+select lives_ok($$ select w_t.gr('grPlans', jsonb_build_array(jsonb_build_object('jobId', 'JOB-W-GR2', 'steps', '[{"code":"GR-06","qtyTarget":10}]'::jsonb)), 'setGrJobSteps') $$, 'a second job has the grinding step');
+select lives_ok($$ select w_t.gr('grAssignments', jsonb_build_array(jsonb_build_object('id', w_t.uid(6), 'jobId', 'JOB-W-GR2', 'stepCode', 'GR-06',
+  'workerId', current_setting('test.p_sbx_gr_staff'), 'perHour', 10, 'qty', 5)), 'assignGrWork') $$, 'the planner assigns 5 of it');
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
+select lives_ok($$ select w_t.act('startGrWork', 6) $$, 'the worker starts it');
+select lives_ok($$ select w_t.act('pauseGrWork', 6) $$, 'and pauses');
+select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
+select lives_ok($$ select w_t.save(jsonb_build_object('jobs', jsonb_build_object('upsert', (
+  select jsonb_agg(j || jsonb_build_object('status', 'done', 'reports', (j -> 'reports') || '[{"good":0,"reject":0,"note":"ลูกค้าลดจำนวน"}]'::jsonb))
+  from jsonb_array_elements(public.app_bom_master() -> 'jobs') j where j ->> 'id' = 'JOB-W-GR2'))), 'setJobStatus') $$, 'the planner closes the job below the plan with a reason');
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
+select throws_ok($$ select w_t.act('startGrWork', 6) $$, 'BOM_INVALID_TRANSITION', 'a job the planners closed below the plan takes no start');
+select throws_ok($$ select w_t.submit(6, 161, '{"good":1}'::jsonb) $$, 'BOM_INVALID_TRANSITION', 'nor a submit');
+
 -- 12. ข้อมูลจริงไม่ถูกแตะ ------------------------------------------------------------------------------------------------------------
 reset role;
 select set_config('request.jwt.claims', '', true);

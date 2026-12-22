@@ -490,6 +490,52 @@ test("GR งานของฉัน: the staff see the assigned task on top —
   assert.match(empty, /วันนี้ยังไม่มีงานที่มอบหมายให้คุณ/);
 });
 
+// DOM จำลองของฟอร์มมอบหมาย: คนละแถวมี checkbox + ช่องจำนวน · fire = ยิง event ตามลำดับ capture ก่อน bubble
+function assignForm({ left, stored, per, people }) {
+  const node = (extra = {}) => ({ value: "", dataset: {}, hidden: false, disabled: false, textContent: "", checked: false, matches: () => false, ...extra });
+  const rows = people.map((id) => {
+    const on = node({ matches: (query) => query === "[data-gra-on]" });
+    const qty = node({ matches: (query) => query === "[data-gra-qty]" });
+    const worker = node({ value: id });
+    const label = node();
+    const map = { "[data-gra-on]": on, "[data-gra-qty]": qty, 'input[name="workerId[]"]': worker, "[data-gra-fields]": { hidden: true, querySelectorAll: () => [qty, worker] }, "[data-gra-ot]": node({ querySelector: () => label }), "[data-gra-h]": node() };
+    return { on, qty, person: { classList: { toggle() {} }, querySelector: (query) => map[query] ?? null } };
+  });
+  const parts = { "[data-gra-per]": node({ value: String(per) }), "[data-gra-per-note]": node(), "[data-gra-total]": node(), "[data-gra-error]": node(), "[data-gra-save]": node() };
+  const listeners = [];
+  const form = { dataset: { graLeft: String(left), graStart: String(stored), graLoad: "{}" }, querySelector: (query) => parts[query] ?? null, querySelectorAll: (query) => (query === "[data-gra-person]" ? rows.map((row) => row.person) : []),
+    addEventListener: (type, fn, capture) => listeners.push({ type, fn, capture: Boolean(capture) }) };
+  const fire = (type, target) => { for (const capture of [true, false]) for (const entry of listeners) if (entry.type === type && entry.capture === capture) entry.fn({ target, preventDefault() {}, stopImmediatePropagation() {} }); };
+  return { form, rows, parts, tick: (index, checked) => { rows[index].on.checked = checked; fire("input", rows[index].on); fire("change", rows[index].on); },
+    type: (index, value) => { rows[index].qty.value = value; fire("input", rows[index].qty); }, setPer: (value) => { parts["[data-gra-per]"].value = value; fire("input", parts["[data-gra-per]"]); } };
+}
+
+test("GR มอบหมายงาน form: one person gets what is left, several get nothing, and the typed quantity is never refilled; the new-target note shows only against a stored target", () => {
+  const env = as("head");
+  const bind = env.context.MNP_GR_PAGES.kit.bindAssign;
+  const page = { rules: env.R };
+  const f = assignForm({ left: 96, stored: 20, per: 20, people: ["B05", "GR-DEMO-2"] });
+  bind(page, f.form);
+  f.tick(0, true);
+  assert.equal(f.rows[0].qty.value, "96", "one person: what is left");
+  // ลบเพื่อพิมพ์ใหม่: ช่องต้องว่างได้
+  for (const value of ["9", "", "5", "50"]) { f.type(0, value); assert.equal(f.rows[0].qty.value, value, `typed "${value}" stays`); }
+  f.tick(1, true);
+  assert.deepEqual(f.rows.map((row) => row.qty.value), ["50", ""], "the typed number stays, the second person starts empty");
+  f.tick(0, false);
+  assert.equal(f.rows[1].qty.value, "96", "back to one person: what is left");
+  f.tick(0, true);
+  assert.equal(f.rows[1].qty.value, "", "a filled-in number goes when a second person is picked");
+  const note = f.parts["[data-gra-per-note]"];
+  assert.equal(note.hidden, true);
+  f.setPer("25");
+  assert.equal(note.hidden, false, "an edited target says it becomes the standard");
+  const none = assignForm({ left: 5, stored: "", per: "", people: ["B05"] });
+  bind(page, none.form);
+  none.setPer("9");
+  assert.equal(none.parts["[data-gra-per-note]"].hidden, true, "no stored target: the callout already says it");
+});
+
 test("GR มอบหมายงาน: the head picks item → part → step → workers; blocked parts say why; staff are refused; the team cards show carried work and who may be cancelled", async () => {
   const head = as("head");
   const job = jobOf(head, HL);
@@ -521,6 +567,14 @@ test("GR มอบหมายงาน: the head picks item → part → step �
   const manual = await gr(head, `tab=assign&it=${encodeURIComponent(item)}&j=${job.id}&s=GR-06`);
   assert.match(manual, /<input[^>]*name="perHour"[^>]*value=""|<input[^>]*value=""[^>]*name="perHour"/);
   assert.match(manual, /ขั้นนี้ยังไม่มีเป้า กรอกเป้า\/ชม\. ก่อนมอบ/);
+  // ไม่มีเป้ามาตรฐาน แต่เคยมอบขั้นนี้: ใส่เป้าของครั้งก่อนให้ และบอกว่าจะเป็นเป้ามาตรฐาน
+  const past = { ...dataOf(head).grAssignments[0], id: "past", jobId: "OLD", itemCode: job.itemCode, stepCode: "GR-06", hours: 2, qty: 18, status: "closed" };
+  dataOf(head).grAssignments.push(past);
+  const again = await gr(head, `tab=assign&it=${encodeURIComponent(item)}&j=${job.id}&s=GR-06`);
+  assert.match(again, /<input[^>]*name="perHour"[^>]*value="9"|<input[^>]*value="9"[^>]*name="perHour"/);
+  assert.match(again, /ระบบใส่เป้าของการมอบครั้งก่อนให้/);
+  assert.match(again, /data-gra-start=""/);
+  dataOf(head).grAssignments.splice(dataOf(head).grAssignments.indexOf(past), 1);
   // payload ของฟอร์ม: เป้าหนึ่งค่า + จำนวนรายคน (ช่องของคนที่ไม่ได้ติ๊กไม่ถูกส่ง)
   const shaped = head.context.MNP_BOM.transforms().assignGrWork({ jobId: job.id, stepCode: "GR-06", perHour: "9", workerId: ["B05", "GR-DEMO-3"], qty: ["4", "6"] });
   assert.deepEqual(JSON.parse(JSON.stringify(shaped)), { jobId: job.id, stepCode: "GR-06", perHour: "9", workers: [{ workerId: "B05", qty: "4" }, { workerId: "GR-DEMO-3", qty: "6" }] });

@@ -338,10 +338,10 @@ test("actions: database mode returns the request rows, the store sends only the 
 const BOM_KEY = "mnp-harness-bom-master";
 const memoryStorage = (map = new Map()) => ({ getItem: (key) => (map.has(key) ? map.get(key) : null), setItem: (key, value) => map.set(key, String(value)), removeItem: (key) => map.delete(key), map });
 const LISTS = ["items", "compounds", "colors", "colorSets", "packages", "boms", "processes", "routings", "customers", "orders", "jobs", "stock", "stockMoves", "fgMoves", "rodLots", "rodMoves", "grConfig", "grPlans", "grRecords", "grAssignments", "rodRequests", "grHandovers"];
-function mockScene() {
+function mockScene({ grants = true } = {}) {
   const data = seed.buildSeed(NOW);
   data.grAssignments = [];
-  withGrants(data, "persona-gr");
+  if (grants) withGrants(data, "persona-gr");
   const master = { version: 1, epoch: "gr-e1", versions: {}, tombstones: [], audit: [], ...Object.fromEntries(LISTS.map((list) => [list, data[list] ?? []])) };
   const storage = memoryStorage();
   storage.setItem(BOM_KEY, JSON.stringify(master));
@@ -506,6 +506,40 @@ test("mock: no return to the queue once a job has records; the good never drops 
   assert.equal(await codeOf(s.gr("persona-gr", "voidGrRecord", "grRecords", { id: uid(304), reason: "บันทึกผิด" })), "BOM_INVALID_TRANSITION", "nor cancel a record of it");
   assert.ok((await s.gr("persona-pp", "addGrRecord", "grRecords", row(5))).data, "a planner still records");
   assert.equal((await jobNow()).status, "done", "the closed job stays closed");
+});
+
+test("mock: assign — an out-of-date target never replaces a newer one, the history counts a changed target, and work above the order can be finished and closed", async () => {
+  const s = mockScene({ grants: false });
+  const hl = jobOf(s.data, HL);
+  const last = R.grPlanOf(s.data, hl.id).steps.at(-1).code;
+  const targetOf = async () => R.grTarget(R.grConfig(await s.view()), HL, last);
+  const row = (n, qty, perHour) => ({ id: uid(n), jobId: hl.id, stepCode: last, workerId: "persona-gr", qty, perHour });
+  const act = (persona, action, extra) => s.gr(persona, action, "grAssignments", { id: uid(501), ...extra });
+  const detail = async () => (await s.call("app_bom_audit", { p_limit: 1 }))[0].detail;
+  // เป้าเก่าในฟอร์ม: คนอื่นตั้งเป้าใหม่ไปแล้ว = BOM_STALE ไม่ทับ
+  const base = (await s.view()).version;
+  const config = R.grConfig(s.data);
+  const others = config.targets.filter((target) => !(target.itemCode === HL && target.stepCode === last));
+  assert.ok((await s.gr("persona-pp", "saveGrConfig", "grConfig", { steps: config.steps, reasons: config.reasons, targets: [...others, { itemCode: HL, stepCode: last, perHour: 30, people: 2 }] })).data);
+  assert.equal(await codeOf(s.gr("persona-grh", "assignGrWork", "grAssignments", row(501, 1, 20), base)), "BOM_STALE");
+  assert.equal(await targetOf(), 30, "the newer target stays");
+  // เป้าเดียวกับค่าล่าสุดจากหน้าจอเก่า = ผ่าน ไม่นับ grConfig · เปลี่ยนเป้า = นับ
+  const now = (await s.view()).jobs.find((job) => job.id === hl.id);
+  const need = now.qtyPlanned - now.qtyDone;
+  assert.ok((await s.gr("persona-grh", "assignGrWork", "grAssignments", row(501, need + 4, 30), base)).data, "the same target as the stored one is no conflict");
+  assert.doesNotMatch(await detail(), /grConfig/);
+  // เปลี่ยนเป้า = ประวัตินับ grConfig +1
+  const other = (await s.view()).grPlans.find((plan) => plan.jobId === hl.id).steps[0].code;
+  assert.ok((await s.gr("persona-grh", "assignGrWork", "grAssignments", { ...row(502, 1, 77), stepCode: other })).data);
+  assert.match(await detail(), /grConfig \+1/);
+  // ทำเกินยอดของใบ: งานเสร็จแล้วยังส่งต่อจนครบยอดที่มอบแล้วปิดได้
+  assert.ok((await act("persona-gr", "startGrWork")).data);
+  assert.ok((await act("persona-gr", "submitGrWork", { recordId: uid(511), good: need, reject: 0, reason: "", note: "" })).data);
+  assert.equal((await s.view()).jobs.find((job) => job.id === hl.id).status, "done");
+  assert.equal(await codeOf(act("persona-grh", "closeGrAssignment")), "BOM_INVALID_TRANSITION", "four pieces are still open");
+  assert.ok((await act("persona-gr", "submitGrWork", { recordId: uid(512), good: 4, reject: 0, reason: "", note: "" })).data);
+  assert.ok((await act("persona-grh", "closeGrAssignment")).data);
+  assert.equal(await codeOf(s.gr("persona-grh", "assignGrWork", "grAssignments", { ...row(503, 1, 77), stepCode: other })), "BOM_INVALID_TRANSITION", "a done job takes no new assignment");
 });
 
 test("mock: the store round trip — GR staff record through the page store, only the GR section is sent and the reply brings the job totals", async () => {

@@ -28,13 +28,14 @@
 --   private.bom_gr_save_record(...) (20270302010000): BOM_GR_START_FIRST / BOM_GR_HOURS_LOCKED ของพนักงาน GR
 --   private.bom_records(bigint) (20270302010000): ช่องเวลาทำงานของชุด grAssignments
 --   นิยามใหม่ทั้งตัว (create or replace จากนิยามล่าสุดของ 20270302010000): private.bom_gr_assigned_done(uuid) นับแถว closed ในลำดับแจกยอดด้วย
---   ไม่แตะ: private.bom_real_open() · app_bom_save_master (ส่วน grAssignments และด่านโหมดทดสอบ / ใช้งานจริงเดิมครอบคลุมสี่ action) · REAL_STAFF_OPEN
+--   public.app_bom_save_master(...) (20270302010000): บันทึกตรวจสอบนับ grConfig +1 เมื่อการมอบเปลี่ยนเป้ามาตรฐาน
+--   ไม่แตะ: private.bom_real_open() · ส่วน grAssignments และด่านโหมดทดสอบ / ใช้งานจริงเดิมของ app_bom_save_master (ครอบคลุมสี่ action) · REAL_STAFF_OPEN
 --
 -- รหัสข้อผิดพลาดใหม่ (ฝั่ง Pilot มีข้อความไทย): BOM_GR_START_FIRST · BOM_GR_HOURS_LOCKED
 --
 -- ลำดับ deploy: Pilot Web ใน PR เดียวกับไฟล์นี้ใช้สี่ action ใหม่ และพนักงาน GR ไม่มีฟอร์มบันทึกผลแล้ว
 --   จึงต้อง apply ไฟล์นี้ที่ production (ด้วยการอนุมัติของผู้ใช้ ครั้งนี้เท่านั้น) ก่อน merge ตาม "Deployment order" ใน AGENTS.md
---   ก่อน apply: เทียบ md5(pg_get_functiondef(oid)) ของนิยามที่แก้ในที่ทุกตัวกับ local stack ที่ผ่าน db:test แล้ว apply "ไฟล์ที่อยู่บน branch" ตรง ๆ
+--   ก่อน apply: เทียบ md5(pg_get_functiondef(oid)) ของนิยามที่แก้ในที่ทุกตัว และของ private.bom_gr_save_assignment กับ private.bom_gr_assigned_done ที่แทนทั้งตัว (ก่อนแก้) กับ local stack ที่ผ่าน db:test แล้ว apply "ไฟล์ที่อยู่บน branch" ตรง ๆ
 --   Pilot ใหม่ + ฐานข้อมูลเก่า: กดเริ่ม / ส่งงานแล้วฐานข้อมูลปฏิเสธ (BOM_INVALID_ACTION) พนักงาน GR ลงจำนวนไม่ได้ จึงห้าม merge ก่อน apply
 --   Pilot เก่า + ฐานข้อมูลใหม่ (ช่วงระหว่าง apply กับ merge): พนักงาน GR บันทึกผลผ่านฟอร์มเก่าไม่ได้ (BOM_GR_START_FIRST) หัวหน้าบันทึกแทนได้ตามเดิม
 --     และหัวหน้ามอบหมายงานด้วยฟอร์มเก่า (ส่ง hours ไม่ส่ง perHour) ไม่ได้ (BOM_INVALID_GR) จนกว่าจะ merge · โหมดทดสอบเท่านั้น
@@ -53,6 +54,7 @@ begin
   end if;
   if to_regprocedure('private.bom_gr_save_assignment(public.employees,text,boolean,text,jsonb,bigint,bigint)') is null
      or to_regprocedure('private.bom_gr_save_record(public.employees,text,boolean,text,jsonb,bigint,bigint)') is null
+     or to_regprocedure('public.app_bom_save_master(jsonb,bigint,text,jsonb,text)') is null
      or to_regprocedure('private.bom_gr_assigned_done(uuid)') is null or to_regprocedure('private.bom_gr_section(text)') is null
      or to_regprocedure('private.bom_client_actions()') is null or to_regprocedure('private.bom_staff_actions()') is null
      or to_regprocedure('private.bom_records(bigint)') is null or to_regprocedure('private.bom_gr_is_head(public.employees,text)') is null
@@ -235,7 +237,9 @@ begin
   end if;
 
   select * into v_ord from public.bom_orders o where o.id = v_job.order_pk;
-  if v_ord.status not in ('released', 'in_progress') or v_job.status in ('done', 'hold') then raise exception 'BOM_INVALID_TRANSITION'; end if;
+  -- งานที่เสร็จเพราะยอดถึงแผนยังเริ่ม / ส่งต่อได้ (มอบเกินยอดของใบ = ทำเผื่อสต็อก ต้องทำจนครบยอดที่มอบแล้วปิดได้) · ฝ่ายวางแผนปิดก่อนครบแผน = ไม่ได้ (เงื่อนไขเดียวกับ private.bom_gr_save_record)
+  if v_ord.status not in ('released', 'in_progress') or v_job.status = 'hold'
+     or (v_job.status = 'done' and v_job.qty_done + 0.000000001 < v_job.qty_planned) then raise exception 'BOM_INVALID_TRANSITION'; end if;
   if v_ord.sales_cancel_at is not null and v_ord.sales_cancel_choice is null then raise exception 'BOM_INVALID_TRANSITION'; end if;
   if private.bom_gr_assigned_done(v_asg.id) >= v_asg.qty then raise exception 'BOM_INVALID_TRANSITION'; end if;
 
@@ -302,7 +306,7 @@ revoke all on function private.bom_gr_section(text) from public, anon, authentic
 --       perHour = เป้า/ชม. ที่ 100% ของขั้น (ทุกแถวเท่ากัน 0 < perHour <= 100000) · ชั่วโมงตามแผนรายคน = round(qty / perHour, 2) อย่างน้อย 0.01 ไม่เกิน 1000
 --       ยอดรวมเกินยอดของขั้นที่ยังไม่ได้มอบได้ (ทำเผื่อสต็อก) ไม่เกิน 10,000,000 · ขั้นที่ไม่เหลือยอดให้มอบแล้ว = BOM_GR_ASSIGN_EXCEEDS
 --       เป้าที่ใช้มอบ = เป้ามาตรฐานของรหัสชิ้น × ขั้นในตั้งค่า GR (public.bom_gr_config แผนก GR · ต้องทำ/วันและค่าแรงต่อชิ้นของโมดูลต้นทุนอ่านค่านี้)
---       เปลี่ยน = แทนค่าเดิม คงจำนวนคน · ใหม่ = จำนวนคน 1 · ไม่มีแถวตั้งค่า = สร้างจากค่าเริ่มต้นของ GR · เท่าเดิม = ไม่แตะ · การเขียนนับเป็นการบันทึกเดียวกับการมอบ (บันทึกตรวจสอบของ app_bom_save_master)
+--       เปลี่ยน = แทนค่าเดิม คงจำนวนคน · ใหม่ = จำนวนคน 1 · ไม่มีแถวตั้งค่า = สร้างจากค่าเริ่มต้นของ GR · เท่าเดิม = ไม่แตะ · บันทึกตรวจสอบของ app_bom_save_master นับ grConfig +1 · มีคนแก้ตั้งค่าหลังหน้าจอโหลดและเป้าที่ส่งมาต่างจากค่าล่าสุด = BOM_STALE
 create or replace function private.bom_gr_save_assignment(p_actor public.employees, p_actor_name text, p_planner boolean, p_action text, p_rows jsonb, p_base bigint, p_cur bigint)
 returns jsonb
 language plpgsql
@@ -336,6 +340,7 @@ declare
   v_hit jsonb;
   v_target numeric;
   v_why text;
+  v_config integer := 0;
 begin
   if p_action in ('startGrWork', 'pauseGrWork', 'submitGrWork', 'closeGrAssignment') then
     return private.bom_gr_save_work(p_actor, p_actor_name, p_planner, p_action, p_rows, p_base, p_cur);
@@ -443,6 +448,8 @@ begin
   select t.value into v_hit from jsonb_array_elements(v_targets) t
   where t.value ->> 'itemCode' = v_job.item_code and t.value ->> 'stepCode' = v_step limit 1;
   if v_hit is null or (v_hit ->> 'perHour')::numeric is distinct from v_per_all then
+    -- ตั้งค่าถูกแก้หลังหน้าจอโหลด และเป้าที่ส่งมาต่างจากค่าล่าสุด: เป้าที่ระบบใส่ให้ในฟอร์มเก่าต้องไม่ทับเป้าที่คนอื่นเพิ่งตั้ง (ด่านเดียวกับ private.bom_gr_save_config)
+    if v_cfg.id is not null and v_cfg.changed_version > p_base and v_cfg.changed_version <= p_cur then raise exception 'BOM_STALE'; end if;
     if v_hit is null then
       if jsonb_array_length(v_targets) >= 2000 then raise exception 'BOM_INVALID_GR'; end if;
       v_targets := v_targets || jsonb_build_array(jsonb_build_object('itemCode', v_job.item_code, 'stepCode', v_step, 'perHour', trim_scale(v_per_all), 'people', 1));
@@ -458,11 +465,22 @@ begin
       insert into public.bom_gr_config (is_test, dept, steps, reasons, targets, updated_by)
       values (v_test, 'GR', v_default -> 'steps', v_default -> 'reasons', v_targets, p_actor.id);
     end if;
+    v_config := 1;
   end if;
-  return jsonb_build_object('jobs', 0, 'orders', 0);
+  return jsonb_build_object('jobs', 0, 'orders', 0, 'config', v_config);
 end;
 $$;
 revoke all on function private.bom_gr_save_assignment(public.employees, text, boolean, text, jsonb, bigint, bigint) from public, anon, authenticated;
+
+-- บันทึกตรวจสอบ: การมอบที่เปลี่ยนเป้ามาตรฐานนับ grConfig +1 เหมือน saveGrConfig
+select pg_temp.patch_def('public.app_bom_save_master(jsonb,bigint,text,jsonb,text)'::regprocedure,
+  $f$      if (v_gr ->> 'jobs')::integer > 0 then$f$,
+  $f$      if coalesce((v_gr ->> 'config')::integer, 0) > 0 then
+        v_counts := v_counts || jsonb_build_object('grConfig', jsonb_build_object('upsert', (v_gr ->> 'config')::integer));
+      end if;
+      if (v_gr ->> 'jobs')::integer > 0 then$f$);
+revoke all on function public.app_bom_save_master(jsonb, bigint, text, jsonb, text) from public, anon;
+grant execute on function public.app_bom_save_master(jsonb, bigint, text, jsonb, text) to authenticated;
 
 -- 6. พนักงาน GR: เพิ่มผลได้เฉพาะผ่านการส่งงาน · แก้ชั่วโมงเองไม่ได้ (วางหลังด่านเดิมทั้งหมด: ผิดแบบเดิม = รหัสเดิมก่อน) ------------------------------
 select pg_temp.patch_def('private.bom_gr_save_record(public.employees,text,boolean,text,jsonb,bigint,bigint)'::regprocedure,

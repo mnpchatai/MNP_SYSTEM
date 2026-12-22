@@ -255,6 +255,38 @@ test("actions: assign with an edited target replaces the standard target and kee
   assert.equal(R.grAssignTarget(d, R.grConfig(d), HL, "GR-04"), 25, "the form starts from the new target next time");
 });
 
+test("actions: work above the order — once the job is done by quantity the open assignment still starts, submits and closes; a job the planners closed short does not", () => {
+  const d = fresh();
+  d.grAssignments = [];
+  const hl = jobOf(d);
+  const last = R.grPlanOf(d, hl.id).steps.at(-1).code;
+  const left = R.grStepRemaining(d, hl.id, last);
+  assert.ok(left >= 1, "the demo leaves some of the last step to assign");
+  const need = hl.qtyPlanned - hl.qtyDone;
+  const out = A.assignGrWork(d, { jobId: hl.id, stepCode: last, perHour: 20, workers: [{ workerId: "B05", qty: need + 4 }] }, ctx("head"));
+  const row = d.grAssignments.find((entry) => entry.id === out.id);
+  A.startGrWork(d, { id: row.id }, ctx("gr"));
+  A.submitGrWork(d, { id: row.id, good: need }, ctx("gr", { now: NOW + 60000 }));
+  assert.equal(hl.status, "done", "the order's quantity is reached");
+  assert.equal(R.grAssignmentOpen(d, row), true, "four pieces for stock are still open");
+  rejects(() => A.closeGrAssignment(d, { id: row.id }, ctx("head")), /ยังส่งงานไม่ครบยอด/);
+  A.pauseGrWork(d, { id: row.id }, ctx("gr", { now: NOW + 120000 }));
+  A.startGrWork(d, { id: row.id }, ctx("gr", { now: NOW + 180000 }));
+  A.submitGrWork(d, { id: row.id, good: 4 }, ctx("gr", { now: NOW + 240000 }));
+  assert.deepEqual([hl.status, hl.qtyDone, R.grAssignmentOpen(d, row)], ["done", hl.qtyPlanned + 4, false]);
+  A.closeGrAssignment(d, { id: row.id }, ctx("head"));
+  assert.equal(row.status, "closed");
+  // ฝ่ายวางแผนปิดก่อนครบแผน: เริ่ม / ส่งต่อไม่ได้
+  const e = fresh();
+  const job = jobOf(e);
+  const drill = e.grAssignments.find((entry) => entry.workerId === "B05" && entry.stepCode === "GR-09" && entry.jobId === job.id);
+  job.status = "done";
+  assert.ok(job.qtyDone < job.qtyPlanned);
+  rejects(() => A.submitGrWork(e, { id: drill.id, good: 1 }, ctx("gr")), /ฝ่ายวางแผนปิดงานนี้แล้ว/);
+  A.pauseGrWork(e, { id: drill.id }, ctx("gr"));
+  rejects(() => A.startGrWork(e, { id: drill.id }, ctx("gr")), /ฝ่ายวางแผนปิดงานนี้แล้ว/);
+});
+
 test("actions: cancel — head or planner, only while the worker has no record since the day, a reason every time", () => {
   const d = fresh();
   const hl = jobOf(d);

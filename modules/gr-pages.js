@@ -687,6 +687,7 @@
       const roster = rules.stepWorkers(data, "GR");
       const load = Object.fromEntries(roster.map((worker) => [worker.id, rules.grWorkerHours(data, worker.id, ixOf(ctx))]));
       const day = rules.GR_DAY_HOURS;
+      const stored = rules.grTarget(config, job.itemCode, step.code);
       const start = rules.grAssignTarget(data, config, job.itemCode, step.code);
       const people = roster.map((worker, index) => {
         const busy = rules.grAssignmentsOf(data, { workerId: worker.id, jobId: job.id, stepCode: step.code }).some((row) => rules.grAssignmentOpen(data, row, ixOf(ctx)));
@@ -698,8 +699,8 @@
       });
       const perField = ui.field("เป้า/ชม. (ชิ้น ที่ 100%)", ui.input("perHour", { type: "number", step: "any", min: 0.01, max: rules.GR_LIMITS.perHour, required: true, value: start ?? "", id: "gra-per", placeholder: "เช่น 20",
         extra: `inputmode="decimal" autocomplete="off" data-gra-per title="${attr(`แก้แล้วมอบ = เป้ามาตรฐานใหม่ของ ${job.itemCode} ขั้น ${step.name} (ใช้คิดต้องทำ/วันและต้นทุนต่อชิ้น)`)}"` }), { id: "gra-per", required: true });
-      peopleSec = `<section class="gra-sec"><h3>4. คนทำ เลือกได้มากกว่า 1 คน</h3>${start ? "" : ui.callout("info", esc("ขั้นนี้ยังไม่มีเป้า กรอกเป้า/ชม. ก่อนมอบ เป้านี้จะเป็นเป้ามาตรฐานของชิ้นงานขั้นนี้"))}
-        <form novalidate class="gra-form" data-rf-form="assignGrWork" data-rf-args="${attr(JSON.stringify({ jobId: job.id, stepCode: step.code }))}" data-rf-success="มอบหมายงาน {result} แล้ว" data-gra-left="${attr(step.left)}" data-gra-load="${attr(JSON.stringify(load))}" data-gra-start="${attr(start ?? "")}">
+      peopleSec = `<section class="gra-sec"><h3>4. คนทำ เลือกได้มากกว่า 1 คน</h3>${stored ? "" : ui.callout("info", esc(start ? "ขั้นนี้ยังไม่มีเป้ามาตรฐาน ระบบใส่เป้าของการมอบครั้งก่อนให้ มอบแล้วเป้านี้จะเป็นเป้ามาตรฐานของชิ้นงานขั้นนี้" : "ขั้นนี้ยังไม่มีเป้า กรอกเป้า/ชม. ก่อนมอบ เป้านี้จะเป็นเป้ามาตรฐานของชิ้นงานขั้นนี้"))}
+        <form novalidate class="gra-form" data-rf-form="assignGrWork" data-rf-args="${attr(JSON.stringify({ jobId: job.id, stepCode: step.code }))}" data-rf-success="มอบหมายงาน {result} แล้ว" data-gra-left="${attr(step.left)}" data-gra-load="${attr(JSON.stringify(load))}" data-gra-start="${attr(stored ?? "")}">
           <div class="gra-target">${perField}<p class="gra-target-note" data-gra-per-note hidden>${ic("info")}<span>มอบแล้วเป้านี้เป็นเป้ามาตรฐานใหม่ของขั้นนี้</span></p></div>
           <div class="gra-people">${people.join("")}</div>
           <p class="gra-total" data-gra-total aria-live="polite">เลือกคนทำอย่างน้อย 1 คน</p>
@@ -948,7 +949,8 @@
     if (!form?.querySelector) return;
     const { rules } = ctx;
     const left = Number(form.dataset.graLeft) || 0;
-    const start = form.dataset.graStart ?? "";
+    // เป้ามาตรฐานที่เก็บอยู่ (ว่าง = ยังไม่มี · callout ของฟอร์มบอกแล้วว่าจะเป็นเป้ามาตรฐาน จึงไม่บอกซ้ำใต้ช่อง)
+    const stored = Number(form.dataset.graStart) || 0;
     let load = {};
     try { load = JSON.parse(form.dataset.graLoad || "{}"); } catch { /* ไม่มีข้อมูลภาระเดิม: ไม่เตือน OT เพิ่ม */ }
     const people = [...form.querySelectorAll("[data-gra-person]")];
@@ -972,6 +974,16 @@
     const qtyOf = (person) => person.querySelector("[data-gra-qty]");
     // ค่าที่ระบบใส่ให้ (ไม่ใช่ที่หัวหน้าพิมพ์) ทำเครื่องหมาย data-gra-auto · หัวหน้าพิมพ์เอง = เอาเครื่องหมายออก
     form.addEventListener("input", (event) => { if (event.target?.matches?.("[data-gra-qty]")) delete event.target.dataset.graAuto; }, true);
+    // ใส่ยอดที่เหลือให้เมื่อเลือกคนเดียว / เอาออกเมื่อเลือกหลายคน: ทำเฉพาะตอนเลือกคนเปลี่ยน ไม่ทำตอนพิมพ์จำนวน (ลบช่องเพื่อพิมพ์ใหม่ต้องว่างได้)
+    const autofill = () => {
+      const picked = people.filter((person) => person.querySelector("[data-gra-on]")?.checked);
+      for (const person of people) {
+        const qty = qtyOf(person);
+        if (qty?.dataset.graAuto && !(picked.length === 1 && picked[0] === person)) { qty.value = ""; delete qty.dataset.graAuto; }
+      }
+      const only = picked.length === 1 ? qtyOf(picked[0]) : null;
+      if (only && only.value === "" && left >= 1) { only.value = String(left); only.dataset.graAuto = "1"; }
+    };
     const paint = () => {
       const picked = [];
       for (const person of people) {
@@ -980,18 +992,10 @@
         const fields = person.querySelector("[data-gra-fields]");
         if (fields) fields.hidden = !on;
         fields?.querySelectorAll("input").forEach((input) => { input.disabled = !on; });
-        const qty = qtyOf(person);
-        if (!on && qty?.dataset.graAuto) { qty.value = ""; delete qty.dataset.graAuto; }
         if (on) picked.push(person);
       }
-      for (const person of picked) {
-        const qty = qtyOf(person);
-        if (!qty) continue;
-        if (picked.length === 1 && qty.value === "" && left >= 1) { qty.value = String(left); qty.dataset.graAuto = "1"; }
-        else if (picked.length > 1 && qty.dataset.graAuto) { qty.value = ""; delete qty.dataset.graAuto; }
-      }
       const per = perInput?.value ?? "";
-      if (perNote) perNote.hidden = !(String(per).trim() !== "" && Number(per) > 0 && Number(per) !== Number(start || 0));
+      if (perNote) perNote.hidden = !(String(per).trim() !== "" && stored > 0 && Number(per) > 0 && Number(per) !== stored);
       check = rules.grAssignCheck(picked.map((person) => ({ qty: qtyOf(person)?.value ?? "" })), per, left);
       error = !picked.length ? "เลือกคนทำอย่างน้อย 1 คน" : MESSAGES[check.error] ?? "";
       picked.forEach((person, index) => {
@@ -1012,7 +1016,7 @@
       if (errorLine) { const show = touched && error && check?.error !== "none"; errorLine.hidden = !show; errorLine.textContent = show ? error : ""; }
     };
     form.addEventListener("input", () => { touched = true; paint(); });
-    form.addEventListener("change", () => { touched = true; paint(); });
+    form.addEventListener("change", (event) => { touched = true; if (event.target?.matches?.("[data-gra-on]")) autofill(); paint(); });
     // ส่งไม่ได้เมื่อยอดผิด (ก่อน ui.validateForm ของ bindRoot) · ช่องชั่วโมงว่างปล่อยให้ validateForm บอกใต้ช่อง
     form.addEventListener("submit", (event) => {
       touched = true;
@@ -1108,6 +1112,6 @@
   const KEEP = Object.freeze(["own", "loc", "day", "w", "s", "m", "item", "cust", "ord", "a", "it", "j"]);
 
   // ชิ้นส่วนที่ modules/dept-pages.js (หน้าเฉพาะ PT / BG / PK) ใช้ร่วม
-  const kit = Object.freeze({ ROUTES, deptOf, grUrl, jobHref, logHref, leadFor, recordFor, targetOf, grJobs, canSendOrder, waitingOf, handoverRows, handoverHead, sendRowsOf, whCancelable, backLink, rowAttr, mainLink, orderOf, uomText, isActive, dash, num, ACTIVE, LIVE, READ_ONLY, dayText });
+  const kit = Object.freeze({ ROUTES, deptOf, grUrl, jobHref, logHref, leadFor, recordFor, targetOf, grJobs, canSendOrder, waitingOf, handoverRows, handoverHead, sendRowsOf, whCancelable, backLink, rowAttr, mainLink, orderOf, uomText, isActive, dash, num, ACTIVE, LIVE, READ_ONLY, dayText, bindAssign });
   root.MNP_GR_PAGES = Object.freeze({ landing, MENU, KEEP, grJobs, workCount, pkCards, recordRows, kit });
 })(window);
