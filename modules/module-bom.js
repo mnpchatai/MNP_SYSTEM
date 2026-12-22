@@ -479,8 +479,8 @@
     receiveRodsOpening: withSlotRows,
     // แปรรูปยาง GR (modules/gr-pages.js · 20261216010000): ขั้นตอนของงาน = ช่องติ๊ก code[] ตามลำดับขั้น + ต้องทำ qty.<รหัสขั้น>
     setGrJobSteps: (p) => ({ jobId: p.jobId, steps: listOf(p, "code").map((code) => ({ code, qtyTarget: p.qty?.[code] ?? "" })) }),
-    // มอบหมายงาน GR (20270302010000): ผู้ทำหนึ่งแถวต่อคน workerId[] + hours[] + qty[] (qty ว่าง = คิดจากชั่วโมง × เป้า) · ที่เลือก "ไม่มอบ" (ชั่วโมงว่าง) ถูกข้าม
-    assignGrWork: (p) => ({ jobId: p.jobId, stepCode: p.stepCode, workers: listOf(p, "workerId").map((workerId, index) => ({ workerId, hours: listOf(p, "hours")[index] ?? "", qty: listOf(p, "qty")[index] ?? "" })).filter((row) => String(row.hours).trim() !== "") }),
+    // มอบหมายงาน GR (เจ้าของสั่ง 2026-12-22): เป้า/ชม. หนึ่งค่าของขั้น + จำนวนชิ้นรายคน (ช่องของคนที่ไม่ได้ติ๊กถูก disabled จึงไม่ถูกส่ง workerId[] กับ qty[] จับคู่ตามลำดับ)
+    assignGrWork: (p) => ({ jobId: p.jobId, stepCode: p.stepCode, perHour: p.perHour ?? "", workers: listOf(p, "workerId").map((workerId, index) => ({ workerId, qty: listOf(p, "qty")[index] ?? "" })) }),
     // ตั้งค่า GR: แถวขั้นตอน step.code[] step.name[] step.kind[] step.active[] (1 / 0) ตามลำดับในฟอร์ม · เหตุผลของเสียหนึ่งบรรทัดต่อข้อ · แถวเป้า target.* (แถวว่างทั้งแถวถูกข้าม)
     // ฟอร์มรุ่นก่อนที่ไม่มีช่องจำนวนคน = people "" (action ถือเป็น 1)
     saveGrConfig: (p) => {

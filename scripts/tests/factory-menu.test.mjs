@@ -520,7 +520,9 @@ test("GR shows its open jobs on the shared job card with the same buttons as BOM
   // แผนขั้นตอนมีของ PT / BG / PK ด้วยตั้งแต่ 20261224010000: เลือกงาน GR ที่ตั้งขั้นตอนแล้ว
   const planned = data.jobs.find((job) => job.dept === "GR" && (data.grPlans ?? []).some((plan) => plan.jobId === job.id));
   const plannedCard = html.split('<article class="card rf-card bom-job').find((card) => card.includes(`job=${planned.id}"`));
-  assert.ok(plannedCard.includes(`href="#/gr?tab=log&amp;j=${planned.id}"`));
+  // พนักงาน GR ที่ได้รับมอบงานนี้: ปุ่มหลักพาไปแผงงานที่ได้รับมอบ (เริ่ม / พัก / ส่งงาน 20270303010000)
+  const mineHere = (data.grAssignments ?? []).find((row) => row.jobId === planned.id && row.workerId === "B05" && row.status === "open");
+  assert.ok(plannedCard.includes(mineHere ? `href="#/gr?a=${mineHere.id}"` : `href="#/gr?tab=log&amp;j=${planned.id}"`));
   assert.doesNotMatch(plannedCard, /jobReport/);
   // ฝ่ายวางแผนเห็นปุ่มปิดงานเพิ่ม เหมือนหน้า BOM
   const planner = load({ employee: emp("PP") });
@@ -1395,6 +1397,7 @@ test("side menu: viewOf and the menu definitions; nothing outside test mode", ()
 // ---- โมดูล SR (ขั้น 1 ของโรงงาน): เมนูข้าง 5 รายการ · ในคลัง · รับเข้า · จ่ายให้ GR · ประวัติเข้าออก · หน้าล็อต · ป้ายพร้อม QR ----
 // ล็อตสาธิต (modules/bom-seed.js addRodDemo): L0 สต็อกกลาง 6 เส้นที่ A-01 · L1 ของใบ DEMO-26006 20 เส้นที่ A-02 · L4 รับนอกใบสั่ง 15 เส้นที่ B-01 · L2 L3 รอรับ
 const srEnv = (employee = emp("SR"), userId = "B11", slots = false, scale = 0) => { const env = load({ employee, slots, scale }); env.store.setUser(userId); return env; };
+// เลขล็อตของชุดสาธิตมีวันที่ของวันที่รัน (OP-<วันที่>-12) จึงหาจาก id ที่คงที่ ห้ามเขียนเลขล็อตตายตัวในไฟล์นี้
 const rodLotOf = (env, no) => env.store.data().rodLots.find((lot) => lot.id === `5e1d0000-0000-4000-8000-${String(no).padStart(12, "0")}`);
 const lotLinks = (html) => [...html.matchAll(/href="#\/sr\?lot=([^"&]+)"/g)].map((match) => match[1]);
 const storedBuckets = (env) => env.context.MNP_BOM_RULES.rodBuckets(env.store.data()).filter((bucket) => bucket.lot.status === "stored");
@@ -1450,7 +1453,7 @@ test("SR ในคลัง: cards per slot grouped in zones; a card has the slo
   assert.match(c02, /มีล็อตที่กัก/);
   assert.match(c02, /<svg/, "the held badge carries an icon, not colour alone");
   assert.equal((html.match(/class="sr-held"/g) ?? []).length, 1, "only the slot with a held lot");
-  assert.doesNotMatch(html, /FN-20261220-91|OP-20261212-11/, "lot numbers are on the slot page, not on the cards");
+  for (const no of [1, 11]) assert.ok(!html.includes(rodLotOf(env, no).lotNo), "lot numbers are on the slot page, not on the cards");
   assert.match(html, /รอจ่ายให้ GR \d+ รายการ/, "the pending issue badge sits in the header");
   assert.match(html, /data-rf-open="rodOpening"/);
   // การ์ดเป็นเป้ากดที่เปิดหน้าช่อง และลิงก์ไม่มี q/n ค้าง
@@ -1468,7 +1471,7 @@ test("SR ในคลัง: the slot page lists each lot with its rods in this 
   assert.match(html, /aria-label="ช่องถัดไป A-10"/, "A-10 follows A-02 (natural order, not text order)");
   const rules = env.context.MNP_BOM_RULES;
   const data = env.store.data();
-  const lot = data.rodLots.find((row) => row.lotNo === "OP-20261213-12");
+  const lot = rodLotOf(env, 12);
   const attrs = rules.rodAttrs(data.items, lot.itemCode, data.colors);
   for (const text of [lot.lotNo, lot.itemCode, attrs.name, rules.fmtDate(lot.receivedAt)]) assert.ok(html.includes(escapeHtml(text)), `the card shows ${text}`);
   assert.match(html, /<strong>10 เส้น<\/strong>/, "its rods in THIS slot, not the lot total");
@@ -1482,7 +1485,7 @@ test("SR ในคลัง: the slot page lists each lot with its rods in this 
   // ช่องที่มีล็อตกัก: ล็อตนั้นบอกว่ากักรอ QA
   assert.match(await env.open("FACTORY_SR", "tab=stock&slot=C-02"), /กักรอ QA/);
   // ยอดล็อตเป็นศูนย์แล้วช่องหายจากหน้า (ไม่แสดงทะเบียนช่อง)
-  const l = data.rodLots.find((row) => row.lotNo === "OP-20261218-01");
+  const l = rodLotOf(env, 4);
   assert.equal(env.store.run("adjustRods", { lotId: l.id, qty: -15, slot: "B-01", note: "นับจริงไม่พบ" }).ok, true);
   assert.equal(cardCount(await env.open("FACTORY_SR", "tab=stock")), 6, "an emptied slot drops off");
 });
@@ -1493,7 +1496,7 @@ test("SR ในคลัง: one search box finds a slot, lot, colour or size an
   let result = await found("a-02");
   assert.equal(result.count, 1, "a slot, any case");
   assert.equal(result.line, "พบ 3 ล็อต ใน 1 ช่อง");
-  result = await found("OP-20261213-12");
+  result = await found(rodLotOf(env, 12).lotNo);
   assert.equal(result.count, 3, "a lot in 3 slots shows all three cards");
   assert.equal(result.line, "พบ 1 ล็อต ใน 3 ช่อง");
   assert.equal((await found("เหลืองสด")).line, "พบ 3 ล็อต ใน 4 ช่อง", "colour by Thai name");

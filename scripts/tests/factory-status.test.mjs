@@ -262,3 +262,23 @@ test("notify: a missing RPC, a duplicate and a success give distinct results (cl
   const denied = D.createGanttData({ rpc: async () => ({ data: null, error: { message: "BOM_FORBIDDEN" } }) });
   assert.match((await denied.notifyFactory({ orderId: "X", dept: "SR" })).message, /ไม่มีสิทธิ์/);
 });
+
+// เริ่ม / พัก / ส่งงาน (20270303010000): พนักงานส่งครบยอดที่มอบ = ขั้นนั้นของ GR "ต้องจัดการ" รอหัวหน้ายืนยันปิด · ยืนยันแล้วหายไป
+test("GR: a step a worker submitted in full waits for the head to close it, and clears once closed", () => {
+  const d = fresh();
+  const A = globalThis.MNP_BOM_ACTIONS;
+  const R = globalThis.MNP_BOM_RULES;
+  const gr = seed.USERS.find((row) => row.role === "gr");
+  const planner = seed.USERS.find((row) => row.role === "planner");
+  const glue = d.grAssignments.find((row) => row.stepCode === "GR-05" && row.workerId === gr.id);
+  const job = d.jobs.find((row) => row.id === glue.jobId);
+  A.startGrWork(d, { id: glue.id }, { now: NOW, user: gr });
+  A.submitGrWork(d, { id: glue.id, good: R.grAssignmentLeft(d, glue) }, { now: NOW + 600000, user: gr });
+  const step = (model) => nodeOf(model, job.orderId, "GR").groups.find((group) => group.jobId === job.id).steps.find((row) => row.name === "ทากาว");
+  const waiting = step(S.build(d, { now: NOW }));
+  assert.equal(waiting.status, "wa");
+  assert.match(waiting.problem, /ส่งทากาวครบยอดที่มอบแล้ว รอหัวหน้ายืนยันปิด 1 งาน/);
+  assert.equal(waiting.who, "หัวหน้าแผนก GR");
+  A.closeGrAssignment(d, { id: glue.id }, { now: NOW + 700000, user: planner });
+  assert.notEqual(step(S.build(d, { now: NOW })).status, "wa");
+});

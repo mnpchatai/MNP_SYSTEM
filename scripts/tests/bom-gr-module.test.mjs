@@ -56,7 +56,8 @@ test("rules: the default config, the job steps (all 9 main steps for every job),
   assert.equal(empty.stored, false, "no stored row = defaults");
   assert.equal(R.grConfig(d).stored, true, "the demo saved its config");
   assert.equal(R.grTarget(R.grConfig(d), HL, "GR-09"), 12);
-  assert.equal(R.grTarget(R.grConfig(d), HL, "GR-05"), null, "no target for that step");
+  assert.equal(R.grTarget(R.grConfig(d), HL, "GR-05"), 7.5, "set when the head assigned the glue step (standard target)");
+  assert.equal(R.grTarget(R.grConfig(d), HL, "GR-06"), null, "no target for that step");
   assert.equal(R.grRequired(8, 12), 96, "hours × target at 100%");
   assert.equal(R.grRequired(8, null), null);
   assert.equal(R.grPercent(96, 96), 100);
@@ -108,7 +109,7 @@ test("rules: the summary groups records by day, step, worker and reject reason w
   assert.equal(step("GR-04").good, 115);
   assert.equal(step("GR-04").required, 320, "two days of 8 h × 20 at 100%");
   assert.equal(step("GR-04").percent, 35.9);
-  assert.equal(step("GR-05").required, null, "no target, no required figure");
+  assert.equal(step("GR-06").required, null, "no target, no required figure");
   assert.deepEqual(all.byReason.map((row) => [row.key, row.reject]), [["เจียร์เกิน", 3], ["ขนาดไม่ได้", 2], ["เจาะผิดตำแหน่ง", 1]]);
   assert.deepEqual(all.byWorker.map((row) => row.label).sort(), ["กมล ทดลองดี", "รัตนา สมมุติ", "สุนทร ใจงาม"].sort());
   assert.equal(R.grSummary(d, { workerId: "B05" }).records.every((record) => record.workerId === "B05"), true);
@@ -173,24 +174,24 @@ test("actions: daily records — staff record their own work of today or yesterd
   // the plan starts with all 9 steps; drop one without records so a step outside the plan can be refused
   A.setGrJobSteps(d, { jobId: hl.id, steps: R.grPlanOf(d, hl.id).steps.filter((step) => step.code !== "GR-01") }, ctx("head"));
   rejects(() => A.addGrRecord(d, base, ctx("rb")), /แผนก GR หรือฝ่ายวางแผน/);
-  rejects(() => A.addGrRecord(d, { ...base, workerId: "GR-DEMO-2" }, ctx("gr")), /ผลของตัวเอง/);
-  rejects(() => A.addGrRecord(d, { ...base, workDate: "2026-11-20" }, ctx("gr")), /วันนี้หรือเมื่อวาน/);
-  rejects(() => A.addGrRecord(d, { ...base, workDate: "2026-11-24" }, ctx("gr")), /ไม่เกินวันนี้/);
-  rejects(() => A.addGrRecord(d, { ...base, stepCode: "GR-01" }, ctx("gr")), /ไม่อยู่ในขั้นตอนของงานนี้/);
-  rejects(() => A.addGrRecord(d, { ...base, reject: 2 }, ctx("gr")), /เลือกเหตุผล/);
-  rejects(() => A.addGrRecord(d, { ...base, reject: 2, reason: "อย่างอื่น" }, ctx("gr")), /ไม่อยู่ในรายการ/);
-  rejects(() => A.addGrRecord(d, { ...base, good: 0 }, ctx("gr")), /จำนวนดีหรือจำนวนเสีย/);
-  rejects(() => A.addGrRecord(d, { ...base, hours: 25 }, ctx("gr")), /ไม่เกิน 24/);
-  rejects(() => A.addGrRecord(d, { ...base, hours: 1.234 }, ctx("gr")), /ทศนิยม/);
-  rejects(() => A.addGrRecord(d, { ...base, good: 1.5 }, ctx("gr")), /จำนวนเต็ม/);
-  rejects(() => A.addGrRecord(d, { ...base, jobId: jobOf(d, TP).id }, ctx("gr")), /ยังไม่ได้ตั้งขั้นตอน/);
-  const out = A.addGrRecord(d, { ...base, reject: 1, reason: "ขนาดไม่ได้", note: "รอบบ่าย" }, ctx("gr"));
+  // พนักงาน GR ลงจำนวนผ่านปุ่ม ส่งงาน เท่านั้น (20270303010000) · กติกาของช่องข้อมูลทดสอบผ่านหัวหน้าที่บันทึกแทน (workerId B05)
+  rejects(() => A.addGrRecord(d, base, ctx("gr")), /กด เริ่มงาน/);
+  rejects(() => A.addGrRecord(d, { ...base, workerId: "B05", workDate: "2026-11-24" }, ctx("head")), /ไม่เกินวันนี้/);
+  rejects(() => A.addGrRecord(d, { ...base, workerId: "B05", stepCode: "GR-01" }, ctx("head")), /ไม่อยู่ในขั้นตอนของงานนี้/);
+  rejects(() => A.addGrRecord(d, { ...base, workerId: "B05", reject: 2 }, ctx("head")), /เลือกเหตุผล/);
+  rejects(() => A.addGrRecord(d, { ...base, workerId: "B05", reject: 2, reason: "อย่างอื่น" }, ctx("head")), /ไม่อยู่ในรายการ/);
+  rejects(() => A.addGrRecord(d, { ...base, workerId: "B05", good: 0 }, ctx("head")), /จำนวนดีหรือจำนวนเสีย/);
+  rejects(() => A.addGrRecord(d, { ...base, workerId: "B05", hours: 25 }, ctx("head")), /ไม่เกิน 24/);
+  rejects(() => A.addGrRecord(d, { ...base, workerId: "B05", hours: 1.234 }, ctx("head")), /ทศนิยม/);
+  rejects(() => A.addGrRecord(d, { ...base, workerId: "B05", good: 1.5 }, ctx("head")), /จำนวนเต็ม/);
+  rejects(() => A.addGrRecord(d, { ...base, workerId: "B05", jobId: jobOf(d, TP).id }, ctx("head")), /ยังไม่ได้ตั้งขั้นตอน/);
+  const out = A.addGrRecord(d, { ...base, workerId: "B05", reject: 1, reason: "ขนาดไม่ได้", note: "รอบบ่าย" }, ctx("head"));
   assert.equal(out.section, "grRecords");
   assert.deepEqual(out.request, [{ id: out.id, jobId: hl.id, stepCode: "GR-09", workDate: TODAY, workerId: "B05", hours: 8, people: 1, good: 10, reject: 1, reason: "ขนาดไม่ได้", note: "รอบบ่าย" }]);
   assert.deepEqual([hl.qtyDone, hl.qtyReject], [75, 7]);
   const record = d.grRecords.find((row) => row.id === out.id);
   assert.equal(record.workerName, "สุนทร ใจงาม");
-  A.addGrRecord(d, { ...base, workDate: "2026-11-22" }, ctx("gr"));
+  A.addGrRecord(d, { ...base, workerId: "B05", workDate: "2026-11-22" }, ctx("head"));
   const forOther = A.addGrRecord(d, { ...base, workerId: "GR-DEMO-2", workDate: "2026-11-01", good: 5 }, ctx("head"));
   assert.equal(d.grRecords.find((row) => row.id === forOther.id).workerName, "กมล ทดลองดี");
   rejects(() => A.addGrRecord(d, { ...base, workerId: "SOMEONE" }, ctx("head")), /พนักงานแผนก GR/);
@@ -205,7 +206,7 @@ test("actions: daily records — staff record their own work of today or yesterd
   A.addGrRecord(d, { ...base, workerId: "B05", good: 30 }, ctx("head"));
   assert.deepEqual([hl.qtyDone, hl.status, hl.doneAt], [120, "done", NOW]);
   assert.equal(A.helpers.grJobBlock(d, hl, USERS.gr), null, "a job done by quantity still takes records");
-  A.addGrRecord(d, { ...base, stepCode: "GR-04", good: 5 }, ctx("gr"));
+  A.addGrRecord(d, { ...base, workerId: "B05", stepCode: "GR-04", good: 5 }, ctx("head"));
   assert.deepEqual([hl.qtyDone, hl.status], [120, "done"], "an earlier step after the last step reached the plan keeps the job done");
   A.voidGrRecord(d, { recordId: out.id, reason: "บันทึกซ้ำ" }, ctx("gr"));
   assert.deepEqual([hl.qtyDone, hl.qtyReject, hl.status, hl.doneAt], [110, 6, "in_progress", undefined], "staff cancel their own record of today; below the plan the job is back in progress");
@@ -213,7 +214,7 @@ test("actions: daily records — staff record their own work of today or yesterd
   // ฝ่ายวางแผนปิดงานพร้อมเหตุผล (done ยอดต่ำกว่าแผน): เพิ่ม / แก้ / ยกเลิกผลได้เฉพาะฝ่ายวางแผน งานคงปิด
   A.setJobStatus(d, { jobId: hl.id, status: "done", reason: "ลูกค้าลดจำนวน" }, ctx("planner"));
   assert.equal(A.helpers.isGrClosedShort(hl), true);
-  rejects(() => A.addGrRecord(d, { ...base, stepCode: "GR-04" }, ctx("gr")), /ฝ่ายวางแผนปิดงานนี้แล้ว/);
+  rejects(() => A.addGrRecord(d, { ...base, stepCode: "GR-04" }, ctx("gr")), /กด เริ่มงาน/);
   rejects(() => A.addGrRecord(d, { ...base, workerId: "B05", stepCode: "GR-04" }, ctx("head")), /ฝ่ายวางแผนปิดงานนี้แล้ว/);
   const late = d.grRecords.find((row) => row.jobId === hl.id && row.status === "active" && row.workerId === "B05" && R.grDay(row.createdAt) === TODAY);
   rejects(() => A.voidGrRecord(d, { recordId: late.id, reason: "บันทึกซ้ำ" }, ctx("gr")), /ฝ่ายวางแผนปิดงานนี้แล้ว/);
@@ -246,7 +247,7 @@ test("actions: a GR job with daily records (even all cancelled) never goes back 
   A.setJobStatus(d, { jobId: hl.id, status: "in_progress" }, ctx("gr"));
   const tp = jobOf(d, TP);
   A.setGrJobSteps(d, { jobId: tp.id, steps: R.grDefaultSteps(d, tp) }, ctx("head"));
-  const first = A.addGrRecord(d, { jobId: tp.id, stepCode: "GR-04", hours: 1, good: 3 }, ctx("gr"));
+  const first = A.addGrRecord(d, { jobId: tp.id, stepCode: "GR-04", workerId: "B05", hours: 1, good: 3 }, ctx("head"));
   A.voidGrRecord(d, { recordId: first.id, reason: "บันทึกผิดงาน" }, ctx("gr"));
   assert.deepEqual([tp.qtyDone, tp.qtyReject, tp.status, A.helpers.hasGrRecords(d, tp)], [0, 0, "in_progress", true], "a cancelled record still marks the job as started");
   rejects(() => A.setJobStatus(d, { jobId: tp.id, status: "queued" }, ctx("gr")), /คืนคิวไม่ได้/);
@@ -263,13 +264,15 @@ test("actions: a GR job with daily records (even all cancelled) never goes back 
 test("actions: edit and cancel — staff own records on the day they recorded them, the head any record any day, a reason every time and the history kept", () => {
   const d = fresh();
   const hl = jobOf(d, HL);
-  const mine = A.addGrRecord(d, { jobId: hl.id, stepCode: "GR-04", hours: 4, good: 20 }, ctx("gr"));
+  // ผลของ B05 ที่หัวหน้าลงแทนวันนี้: พนักงานแก้ / ยกเลิกผลของตัวเองได้ในวันที่บันทึก (ชั่วโมงแก้เองไม่ได้ 20270303010000)
+  const mine = A.addGrRecord(d, { jobId: hl.id, stepCode: "GR-04", workerId: "B05", hours: 4, good: 20 }, ctx("head"));
   rejects(() => A.editGrRecord(d, { recordId: mine.id, good: 18 }, ctx("gr")), /เหตุผลที่แก้/);
   const edited = A.editGrRecord(d, { recordId: mine.id, good: 18, editReason: "นับผิด" }, ctx("gr"));
   assert.deepEqual(edited.request, [{ id: mine.id, stepCode: "GR-04", workDate: TODAY, workerId: "B05", hours: 4, people: 1, good: 18, reject: 0, reason: "", note: "", editReason: "นับผิด" }]);
   const record = d.grRecords.find((row) => row.id === mine.id);
   assert.deepEqual([record.good, record.edits.length, record.edits[0].kind, record.edits[0].before.good, record.edits[0].reason], [18, 1, "edit", 20, "นับผิด"]);
   rejects(() => A.editGrRecord(d, { recordId: mine.id, workerId: "GR-DEMO-2", editReason: "ผิดคน" }, ctx("gr")), /ผลของตัวเอง/);
+  rejects(() => A.editGrRecord(d, { recordId: mine.id, hours: 5, editReason: "ลืมนับ" }, ctx("gr")), /พนักงานแก้เองไม่ได้/);
   // ผลของพนักงานคนอื่น / ผลที่บันทึกวันก่อน
   const other = d.grRecords.find((row) => row.workerId === "GR-DEMO-2");
   rejects(() => A.voidGrRecord(d, { recordId: other.id, reason: "ไม่ใช่ของฉัน" }, ctx("gr")), /เฉพาะผลของตัวเอง/);
@@ -320,13 +323,14 @@ test("actions: rod requests and the hand-over to PK follow the database rules", 
 test("actions: database mode returns the request rows, the store sends only the GR section, and every new error code has a Thai message", () => {
   const d = fresh();
   const hl = jobOf(d, HL);
-  const out = A.addGrRecord(d, { jobId: hl.id, stepCode: "GR-09", hours: 2, good: 3 }, ctx("gr", { remote: true }));
+  const out = A.addGrRecord(d, { jobId: hl.id, stepCode: "GR-09", workerId: "B05", hours: 2, good: 3 }, ctx("head", { remote: true }));
   assert.equal(out.request.length, 1);
   assert.deepEqual(storeApi.GR_ACTIONS, { saveGrConfig: "grConfig", setGrJobSteps: "grPlans", addGrRecord: "grRecords", editGrRecord: "grRecords", voidGrRecord: "grRecords", assignGrWork: "grAssignments", cancelGrAssignment: "grAssignments",
+    startGrWork: "grAssignments", pauseGrWork: "grAssignments", submitGrWork: "grAssignments", closeGrAssignment: "grAssignments",
     requestRods: "rodRequests", cancelRodRequest: "rodRequests", sendGrToPk: "grHandovers", receiveGrAtPk: "grHandovers", cancelGrHandover: "grHandovers" });
   for (const list of ["grConfig", "grPlans", "grRecords", "grAssignments", "rodRequests", "grHandovers", "grWorkers"]) assert.ok(storeApi.REMOTE_LISTS.includes(list), list);
   assert.equal(storeApi.diffMaster(fresh(), d, "addGrRecord").grRecords, undefined, "GR lists are never diffed as records");
-  for (const code of ["BOM_INVALID_GR", "BOM_GR_EXCEEDS", "BOM_GR_NOT_ASSIGNED", "BOM_GR_ASSIGN_EXCEEDS", "BOM_GR_ASSIGN_STARTED"]) assert.doesNotMatch(storeApi.mapRemoteError({ code }).message, /BOM_/, `${code} has a Thai message`);
+  for (const code of ["BOM_INVALID_GR", "BOM_GR_EXCEEDS", "BOM_GR_NOT_ASSIGNED", "BOM_GR_ASSIGN_EXCEEDS", "BOM_GR_ASSIGN_STARTED", "BOM_GR_START_FIRST", "BOM_GR_HOURS_LOCKED"]) assert.doesNotMatch(storeApi.mapRemoteError({ code }).message, /BOM_/, `${code} has a Thai message`);
   assert.equal(seed.emptyState().grRecords.length, 0);
 });
 
@@ -334,10 +338,10 @@ test("actions: database mode returns the request rows, the store sends only the 
 const BOM_KEY = "mnp-harness-bom-master";
 const memoryStorage = (map = new Map()) => ({ getItem: (key) => (map.has(key) ? map.get(key) : null), setItem: (key, value) => map.set(key, String(value)), removeItem: (key) => map.delete(key), map });
 const LISTS = ["items", "compounds", "colors", "colorSets", "packages", "boms", "processes", "routings", "customers", "orders", "jobs", "stock", "stockMoves", "fgMoves", "rodLots", "rodMoves", "grConfig", "grPlans", "grRecords", "grAssignments", "rodRequests", "grHandovers"];
-function mockScene() {
+function mockScene({ grants = true } = {}) {
   const data = seed.buildSeed(NOW);
   data.grAssignments = [];
-  withGrants(data, "persona-gr");
+  if (grants) withGrants(data, "persona-gr");
   const master = { version: 1, epoch: "gr-e1", versions: {}, tombstones: [], audit: [], ...Object.fromEntries(LISTS.map((list) => [list, data[list] ?? []])) };
   const storage = memoryStorage();
   storage.setItem(BOM_KEY, JSON.stringify(master));
@@ -405,7 +409,9 @@ test("mock: records follow the staff and head rules, the totals follow, and the 
   assert.equal(await codeOf(s.gr("persona-gr", "addGrRecord", "grRecords", row(1, { stepCode: "GR-05" }))), "BOM_INVALID_GR", "a step of the plan");
   assert.equal(await codeOf(s.gr("persona-gr", "addGrRecord", "grRecords", row(1, { reject: 1 }))), "BOM_INVALID_GR", "a reject needs a reason");
   assert.equal(await codeOf(s.gr("persona-gr", "addGrRecord", "grRecords", row(1, { hours: 1.234 }))), "BOM_INVALID_GR");
-  assert.ok((await s.gr("persona-gr", "addGrRecord", "grRecords", row(1, { reject: 1, reason: "ขนาดไม่ได้" }))).data);
+  // พนักงาน GR ลงจำนวนตรง ๆ ไม่ได้ ต้องผ่าน submitGrWork (20270303010000) · หัวหน้าลงแทนได้
+  assert.equal(await codeOf(s.gr("persona-gr", "addGrRecord", "grRecords", row(1, { reject: 1, reason: "ขนาดไม่ได้" }))), "BOM_GR_START_FIRST");
+  assert.ok((await s.gr("persona-grh", "addGrRecord", "grRecords", row(1, { reject: 1, reason: "ขนาดไม่ได้" }))).data);
   assert.equal(await codeOf(s.gr("persona-gr", "addGrRecord", "grRecords", row(1))), "BOM_INVALID_GR", "a second press counts nothing");
   assert.equal(await codeOf(s.gr("persona-grh", "addGrRecord", "grRecords", row(2, { workerId: "persona-rb" }))), "BOM_INVALID_GR", "the worker is in GR");
   assert.ok((await s.gr("persona-grh", "addGrRecord", "grRecords", row(2, { workDate: "2026-11-01", good: 5 }))).data, "the head records any GR worker any day");
@@ -469,7 +475,7 @@ test("mock: no return to the queue once a job has records; the good never drops 
   const steps = (codes) => ({ jobId: tp.id, steps: codes.map((code) => ({ code, qtyTarget: planned })) });
   const row = (n, extra = {}) => ({ id: uid(300 + n), jobId: tp.id, stepCode: "GR-04", workDate: TODAY, workerId: "persona-gr", hours: 8, people: 1, good: 10, reject: 0, reason: "", note: "", ...extra });
   assert.ok((await s.gr("persona-grh", "setGrJobSteps", "grPlans", steps(["GR-04", "GR-09"]))).data);
-  assert.ok((await s.gr("persona-gr", "addGrRecord", "grRecords", row(1))).data);
+  assert.ok((await s.gr("persona-grh", "addGrRecord", "grRecords", row(1))).data);
   // มีผลแล้ว (ยังไม่มียอดดีของขั้นสุดท้าย) คืนคิวไม่ได้ ทั้งจากกำลังทำและจากพัก
   let job = await jobNow();
   assert.deepEqual([job.qtyDone, job.status], [0, "in_progress"]);
@@ -479,7 +485,7 @@ test("mock: no return to the queue once a job has records; the good never drops 
   assert.equal(await codeOf(s.save("persona-pp", "setJobStatus", { jobs: { upsert: [status(job, "queued")] } })), "BOM_INVALID_TRANSITION", "not back to the queue from hold either, not even by a planner");
   assert.ok((await s.save("persona-gr", "setJobStatus", { jobs: { upsert: [status(job, "in_progress")] } })).data, "it resumes");
   // ยอดดีต้องไม่ต่ำกว่าที่ส่งให้ PK
-  assert.ok((await s.gr("persona-gr", "addGrRecord", "grRecords", row(2, { stepCode: "GR-09", good: 20 }))).data);
+  assert.ok((await s.gr("persona-grh", "addGrRecord", "grRecords", row(2, { stepCode: "GR-09", good: 20 }))).data);
   assert.ok((await s.gr("persona-grh", "sendGrToPk", "grHandovers", { id: uid(310), jobId: tp.id, qty: 20, note: "" })).data);
   assert.equal(await codeOf(s.gr("persona-gr", "voidGrRecord", "grRecords", { id: uid(302), reason: "บันทึกผิด" })), "BOM_GR_EXCEEDS", "no cancel below what was sent");
   assert.equal(await codeOf(s.gr("persona-gr", "editGrRecord", "grRecords", { ...row(2, { stepCode: "GR-09", good: 19 }), editReason: "นับผิด" })), "BOM_GR_EXCEEDS", "no edit below it");
@@ -487,19 +493,53 @@ test("mock: no return to the queue once a job has records; the good never drops 
   assert.ok((await s.gr("persona-grh", "cancelGrHandover", "grHandovers", { id: uid(310), reason: "ส่งก่อนเวลา" })).data);
   assert.ok((await s.gr("persona-gr", "voidGrRecord", "grRecords", { id: uid(302), reason: "บันทึกผิด" })).data, "after the send is cancelled the record can go");
   // เสร็จเพราะยอดถึงแผน: กติกาปกติ (พนักงานเพิ่มขั้นก่อนหน้า ยกเลิกผลของตัวเองวันนี้) · ต่ำกว่าแผน = กลับเป็นกำลังทำ
-  assert.ok((await s.gr("persona-gr", "addGrRecord", "grRecords", row(3, { stepCode: "GR-09", good: planned }))).data);
+  assert.ok((await s.gr("persona-grh", "addGrRecord", "grRecords", row(3, { stepCode: "GR-09", good: planned }))).data);
   assert.equal((await jobNow()).status, "done");
-  assert.ok((await s.gr("persona-gr", "addGrRecord", "grRecords", row(4))).data, "staff record an earlier step of a job done by quantity");
+  assert.ok((await s.gr("persona-grh", "addGrRecord", "grRecords", row(4))).data, "staff record an earlier step of a job done by quantity");
   assert.ok((await s.gr("persona-gr", "voidGrRecord", "grRecords", { id: uid(303), reason: "บันทึกผิด" })).data, "and cancel their own record of today");
   job = await jobNow();
   assert.deepEqual([job.qtyDone, job.status], [0, "in_progress"]);
   // ฝ่ายวางแผนปิดงานพร้อมเหตุผล (ยอดต่ำกว่าแผน): ฝ่ายวางแผนเท่านั้น
   assert.ok((await s.save("persona-pp", "setJobStatus", { jobs: { upsert: [status(job, "done", "ลูกค้าลดจำนวน")] } })).data);
-  assert.equal(await codeOf(s.gr("persona-gr", "addGrRecord", "grRecords", row(5))), "BOM_INVALID_TRANSITION", "staff cannot record on a closed job");
+  assert.equal(await codeOf(s.gr("persona-grh", "addGrRecord", "grRecords", row(5))), "BOM_INVALID_TRANSITION", "staff cannot record on a closed job");
   assert.equal(await codeOf(s.gr("persona-grh", "addGrRecord", "grRecords", row(5))), "BOM_INVALID_TRANSITION", "nor the GR head");
   assert.equal(await codeOf(s.gr("persona-gr", "voidGrRecord", "grRecords", { id: uid(304), reason: "บันทึกผิด" })), "BOM_INVALID_TRANSITION", "nor cancel a record of it");
   assert.ok((await s.gr("persona-pp", "addGrRecord", "grRecords", row(5))).data, "a planner still records");
   assert.equal((await jobNow()).status, "done", "the closed job stays closed");
+});
+
+test("mock: assign — an out-of-date target never replaces a newer one, the history counts a changed target, and work above the order can be finished and closed", async () => {
+  const s = mockScene({ grants: false });
+  const hl = jobOf(s.data, HL);
+  const last = R.grPlanOf(s.data, hl.id).steps.at(-1).code;
+  const targetOf = async () => R.grTarget(R.grConfig(await s.view()), HL, last);
+  const row = (n, qty, perHour) => ({ id: uid(n), jobId: hl.id, stepCode: last, workerId: "persona-gr", qty, perHour });
+  const act = (persona, action, extra) => s.gr(persona, action, "grAssignments", { id: uid(501), ...extra });
+  const detail = async () => (await s.call("app_bom_audit", { p_limit: 1 }))[0].detail;
+  // เป้าเก่าในฟอร์ม: คนอื่นตั้งเป้าใหม่ไปแล้ว = BOM_STALE ไม่ทับ
+  const base = (await s.view()).version;
+  const config = R.grConfig(s.data);
+  const others = config.targets.filter((target) => !(target.itemCode === HL && target.stepCode === last));
+  assert.ok((await s.gr("persona-pp", "saveGrConfig", "grConfig", { steps: config.steps, reasons: config.reasons, targets: [...others, { itemCode: HL, stepCode: last, perHour: 30, people: 2 }] })).data);
+  assert.equal(await codeOf(s.gr("persona-grh", "assignGrWork", "grAssignments", row(501, 1, 20), base)), "BOM_STALE");
+  assert.equal(await targetOf(), 30, "the newer target stays");
+  // เป้าเดียวกับค่าล่าสุดจากหน้าจอเก่า = ผ่าน ไม่นับ grConfig · เปลี่ยนเป้า = นับ
+  const now = (await s.view()).jobs.find((job) => job.id === hl.id);
+  const need = now.qtyPlanned - now.qtyDone;
+  assert.ok((await s.gr("persona-grh", "assignGrWork", "grAssignments", row(501, need + 4, 30), base)).data, "the same target as the stored one is no conflict");
+  assert.doesNotMatch(await detail(), /grConfig/);
+  // เปลี่ยนเป้า = ประวัตินับ grConfig +1
+  const other = (await s.view()).grPlans.find((plan) => plan.jobId === hl.id).steps[0].code;
+  assert.ok((await s.gr("persona-grh", "assignGrWork", "grAssignments", { ...row(502, 1, 77), stepCode: other })).data);
+  assert.match(await detail(), /grConfig \+1/);
+  // ทำเกินยอดของใบ: งานเสร็จแล้วยังส่งต่อจนครบยอดที่มอบแล้วปิดได้
+  assert.ok((await act("persona-gr", "startGrWork")).data);
+  assert.ok((await act("persona-gr", "submitGrWork", { recordId: uid(511), good: need, reject: 0, reason: "", note: "" })).data);
+  assert.equal((await s.view()).jobs.find((job) => job.id === hl.id).status, "done");
+  assert.equal(await codeOf(act("persona-grh", "closeGrAssignment")), "BOM_INVALID_TRANSITION", "four pieces are still open");
+  assert.ok((await act("persona-gr", "submitGrWork", { recordId: uid(512), good: 4, reject: 0, reason: "", note: "" })).data);
+  assert.ok((await act("persona-grh", "closeGrAssignment")).data);
+  assert.equal(await codeOf(s.gr("persona-grh", "assignGrWork", "grAssignments", { ...row(503, 1, 77), stepCode: other })), "BOM_INVALID_TRANSITION", "a done job takes no new assignment");
 });
 
 test("mock: the store round trip — GR staff record through the page store, only the GR section is sent and the reply brings the job totals", async () => {
@@ -516,19 +556,31 @@ test("mock: the store round trip — GR staff record through the page store, onl
   const store = storeApi.createStore({ actions: A, now: () => NOW, remote, persona: () => storeApi.personaUser({ ...persona, isSandbox: true }) });
   await store.ensureLoaded();
   const hl = jobOf(store.data(), HL);
-  const run = store.run("addGrRecord", { jobId: hl.id, stepCode: "GR-09", hours: 8, good: 4, reject: 1, reason: "ขนาดไม่ได้" });
+  // พนักงาน GR ลงจำนวนตรง ๆ ไม่ได้ (20270303010000): ต้องเริ่มงานที่ได้รับมอบ แล้วส่งงาน
+  assert.equal(store.run("addGrRecord", { jobId: hl.id, stepCode: "GR-09", hours: 8, good: 4 }).ok, false, "a direct record is refused before anything is sent");
+  const drill = store.data().grAssignments.find((row) => row.jobId === hl.id && row.stepCode === "GR-09" && row.workerId === "persona-gr" && row.status === "open");
+  assert.ok(drill, "the demo assigns the drill step to the GR persona");
+  if (!R.grWorkRunning(store.data().grAssignments.find((row) => row.id === drill.id))) {
+    const started = store.run("startGrWork", { id: drill.id });
+    assert.equal(started.ok, true, started.error?.message);
+    assert.equal((await started.saving).ok, true);
+  }
+  const run = store.run("submitGrWork", { id: drill.id, good: 4, reject: 1, reason: "ขนาดไม่ได้" });
   assert.equal(run.ok, true, run.error?.message);
-  assert.equal((await run.saving).ok, true);
-  assert.deepEqual(Object.keys(sent[0].changes), ["grRecords"], "only the request section is sent");
+  const saved = await run.saving;
+  assert.equal(saved.ok, true, saved.error?.message ?? JSON.stringify(saved));
+  assert.deepEqual(Object.keys(sent.at(-1).changes), ["grAssignments"], "only the request section is sent");
   const data = store.data();
   const job = data.jobs.find((entry) => entry.id === hl.id);
   assert.deepEqual([job.qtyDone, job.qtyReject], [69, 7], "the reply carries the recomputed job");
   assert.equal(data.grRecords.filter((row) => row.id === run.result.id).length, 1, "the record arrives once with the id the page gave it");
+  assert.equal(data.grRecords.find((row) => row.id === run.result.id).workerId, "persona-gr");
+  const before = sent.length;
   const asked = store.run("requestRods", { jobId: hl.id, itemCode: "RB-DM02-02-YE03-204-19-34", qty: 3 });
   assert.equal(asked.ok, true, asked.error?.message);
   assert.equal((await asked.saving).ok, true);
-  assert.deepEqual(Object.keys(sent[1].changes), ["rodRequests"]);
+  assert.deepEqual(Object.keys(sent[before].changes), ["rodRequests"]);
   const refused = store.run("reportJob", { jobId: hl.id, qtyDone: 1 });
   assert.equal(refused.ok, false, "the old report is refused before anything is sent");
-  assert.equal(sent.length, 2);
+  assert.equal(sent.length, before + 1);
 });

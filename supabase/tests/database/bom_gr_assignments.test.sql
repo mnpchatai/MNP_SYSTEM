@@ -83,9 +83,23 @@ create function a_t.uid(p_n integer) returns text language sql immutable as $$ s
 create function a_t.order_row(p_no text) returns jsonb language sql stable as $$
   select o from jsonb_array_elements(public.app_bom_master() -> 'orders') o where o ->> 'id' = p_no
 $$;
--- แถวมอบหมายหนึ่งคน (persona = ชื่อที่ลงท้ายของ test.p_*)
-create function a_t.row(p_n integer, p_job text, p_step text, p_worker text, p_hours numeric, p_qty numeric) returns jsonb language sql stable as $$
-  select jsonb_build_object('id', a_t.uid(p_n), 'jobId', p_job, 'stepCode', p_step, 'workerId', current_setting('test.p_' || p_worker), 'hours', p_hours, 'qty', p_qty)
+-- แถวมอบหมายหนึ่งคน (persona = ชื่อที่ลงท้ายของ test.p_*) · 20270303010000 (เจ้าของสั่ง 2026-12-22): ส่ง perHour (เป้า/ชม. ของขั้น) แทน hours · ชั่วโมงตามแผน = qty ÷ perHour
+create function a_t.row(p_n integer, p_job text, p_step text, p_worker text, p_per numeric, p_qty numeric) returns jsonb language sql stable as $$
+  select jsonb_build_object('id', a_t.uid(p_n), 'jobId', p_job, 'stepCode', p_step, 'workerId', current_setting('test.p_' || p_worker), 'perHour', p_per, 'qty', p_qty)
+$$;
+-- เป้ามาตรฐานของรหัสชิ้น × ขั้นในตั้งค่า GR ของโหมดทดสอบ ('perHour/people' · ไม่มี = null)
+create function a_t.target(p_item text, p_step text) returns text language sql stable security definer as $$
+  select (t.value ->> 'perHour') || '/' || coalesce(t.value ->> 'people', '1')
+  from public.bom_gr_config c cross join lateral jsonb_array_elements(c.targets) t
+  where c.is_test and c.dept = 'GR' and t.value ->> 'itemCode' = p_item and t.value ->> 'stepCode' = p_step
+$$;
+-- จำลองคนอื่นแก้เป้ามาตรฐานหลังหน้าจอโหลด (trigger ประทับ changed_version = เวอร์ชันถัดไป) · เจ้าของเทสต์เขียนตรง
+create function a_t.retarget(p_item text, p_step text, p_per numeric) returns void language sql volatile security definer as $$
+  update public.bom_gr_config c set targets = (select jsonb_agg(case when t.value ->> 'itemCode' = p_item and t.value ->> 'stepCode' = p_step
+                                                                     then t.value || jsonb_build_object('perHour', p_per) else t.value end order by t.ord)
+                                               from jsonb_array_elements(c.targets) with ordinality as t(value, ord))
+   where c.is_test and c.dept = 'GR';
+  update public.bom_master_state set version = version + 1 where is_test;
 $$;
 create function a_t.assign(p_rows jsonb[]) returns jsonb language sql volatile as $$
   select a_t.gr('grAssignments', to_jsonb(p_rows), 'assignGrWork')
@@ -127,6 +141,11 @@ create function a_t.audit() returns text language sql stable as $$ select public
 create function a_t.done(p_n integer) returns integer language sql stable security definer as $$ select private.bom_gr_assigned_done(a_t.uid(p_n)::uuid) $$;
 create function a_t.rec(p_n integer) returns jsonb language sql stable as $$
   select r from jsonb_array_elements(public.app_bom_master() -> 'grRecords') r where r ->> 'id' = a_t.uid(p_n)
+$$;
+-- พนักงานกด เริ่มงาน แล้ว ส่งงาน ในงานที่ได้รับมอบ (ทางเดียวที่พนักงาน GR ลงจำนวนได้)
+create function a_t.work(p_asg integer, p_rec integer, p_good integer) returns jsonb language sql volatile as $$
+  select a_t.gr('grAssignments', jsonb_build_array(jsonb_build_object('id', a_t.uid(p_asg))), 'startGrWork');
+  select a_t.gr('grAssignments', jsonb_build_array(jsonb_build_object('id', a_t.uid(p_asg), 'recordId', a_t.uid(p_rec), 'good', p_good, 'reject', 0, 'reason', '', 'note', '')), 'submitGrWork')
 $$;
 -- แก้ผล: ค่าปัจจุบันของผล + ส่วนที่ต่าง
 create function a_t.edit(p_n integer, p_extra jsonb) returns jsonb language sql volatile as $$
@@ -175,9 +194,11 @@ select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx
 -- 6. assignGrWork: ตรวจรูปคำขอและกติกา ---------------------------------------------------------------------------------------------------
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
 select throws_ok($$ select a_t.gr('grAssignments', '[]'::jsonb, 'assignGrWork') $$, 'BOM_INVALID_GR', 'an empty request is refused');
-select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 0, 6)]) $$, 'BOM_INVALID_GR', 'hours are above zero');
-select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 25, 6)]) $$, 'BOM_INVALID_GR', 'at most 24 hours');
-select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 1.234, 6)]) $$, 'BOM_INVALID_GR', 'hours have two decimals at most');
+select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 0, 6)]) $$, 'BOM_INVALID_GR', 'the target per hour is above zero');
+select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 100001, 6)]) $$, 'BOM_INVALID_GR', 'at most 100,000 pieces an hour');
+select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', null, 6)]) $$, 'BOM_INVALID_GR', 'a target is required');
+select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 6, 6) - 'perHour' || '{"hours":1}'::jsonb]) $$, 'BOM_INVALID_GR', 'the old form (hours, no target) is refused');
+select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 0.005, 6)]) $$, 'BOM_INVALID_GR', 'planned hours (pieces ÷ target) at most 1000');
 select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 6, 0)]) $$, 'BOM_INVALID_GR', 'at least one piece');
 select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 6, 1.5)]) $$, 'BOM_INVALID_GR', 'whole pieces only');
 select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-05', 'sbx_gr_staff', 6, 6)]) $$, 'BOM_INVALID_GR', 'the step must be in the plan of the job');
@@ -185,11 +206,12 @@ select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-RB', 'GR-04', 'sbx
 select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-PT', 'PT-01', 'sbx_gr_staff', 6, 6)]) $$, 'BOM_INVALID_GR', 'nor a PT job');
 select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-NONE', 'GR-04', 'sbx_gr_staff', 6, 6)]) $$, 'BOM_INVALID_GR', 'the job must exist');
 select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_rb_staff', 6, 6)]) $$, 'BOM_INVALID_GR', 'the worker must be in GR');
-select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 6, 6), a_t.row(2, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 2, 2)]) $$, 'BOM_INVALID_GR', 'the same worker twice in one request is refused');
-select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 6, 6), a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_amgr', 2, 2)]) $$, 'BOM_INVALID_GR', 'the same id twice in one request is refused');
-select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 6, 6), a_t.row(2, 'JOB-1-GR', 'GR-09', 'sbx_gr_amgr', 2, 2)]) $$, 'BOM_INVALID_GR', 'one request is one job and one step');
-select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-09', 'sbx_gr_staff', 8, 11)]) $$, 'BOM_GR_ASSIGN_EXCEEDS', 'more than the step target is refused');
-select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-09', 'sbx_gr_staff', 8, 6), a_t.row(2, 'JOB-1-GR', 'GR-09', 'sbx_gr_amgr', 8, 5)]) $$, 'BOM_GR_ASSIGN_EXCEEDS', 'the total of several workers counts');
+select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 6, 6), a_t.row(2, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 6, 2)]) $$, 'BOM_INVALID_GR', 'the same worker twice in one request is refused');
+select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 6, 6), a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_amgr', 6, 2)]) $$, 'BOM_INVALID_GR', 'the same id twice in one request is refused');
+select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 6, 6), a_t.row(2, 'JOB-1-GR', 'GR-09', 'sbx_gr_amgr', 6, 2)]) $$, 'BOM_INVALID_GR', 'one request is one job and one step');
+select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-09', 'sbx_gr_staff', 8, 6), a_t.row(2, 'JOB-1-GR', 'GR-09', 'sbx_gr_amgr', 4, 5)]) $$, 'BOM_INVALID_GR', 'one target per step: every row carries the same target');
+select throws_ok($$ select a_t.assign(array[a_t.row(1, 'JOB-1-GR', 'GR-09', 'sbx_gr_staff', 100000, 6000000), a_t.row(2, 'JOB-1-GR', 'GR-09', 'sbx_gr_amgr', 100000, 6000000)]) $$, 'BOM_INVALID_GR', 'the total is at most 10,000,000 pieces');
+select is(a_t.target('SE-A', 'GR-09'), null, 'refused requests set no target');
 select is(public.app_bom_master() -> 'grAssignments', '[]'::jsonb, 'nothing was stored by the refused requests');
 
 -- 7. assignGrWork: ผ่าน (หัวหน้า GR · หลายคนในคำสั่งเดียว · ฝ่ายวางแผน) -----------------------------------------------------------------------
@@ -199,30 +221,37 @@ select throws_ok($$ select a_t.add(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', '{"go
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
 select lives_ok($$ select a_t.add(1, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', '{"good":1}'::jsonb) $$, 'the GR head records for a worker with no assignment');
 select set_config('test.bv', a_t.ver()::text, true);
-select throws_ok($$ select a_t.assign(array[a_t.row(11, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 6, 7), a_t.row(12, 'JOB-1-GR', 'GR-04', 'sbx_gr_amgr', 3, 3)]) $$, 'BOM_GR_ASSIGN_EXCEEDS',
-  'the recorded piece is taken off what can still be assigned (10 - 1 = 9)');
-select lives_ok($$ select a_t.assign(array[a_t.row(11, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 6, 6), a_t.row(12, 'JOB-1-GR', 'GR-04', 'sbx_gr_amgr', 3, 3)]) $$,
-  'the GR head assigns two workers on one step in one request (the whole remainder)');
+select is(a_t.target('SE-A', 'GR-04'), null, 'no target for the step yet (no GR settings row)');
+select lives_ok($$ select a_t.assign(array[a_t.row(11, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 3, 6), a_t.row(12, 'JOB-1-GR', 'GR-04', 'sbx_gr_amgr', 3, 3)]) $$,
+  'the GR head assigns two workers on one step in one request (the whole remainder: 10 - 1 recorded = 9)');
+select is(a_t.target('SE-A', 'GR-04'), '3/1', 'the target used becomes the standard target of the item × step (one person when new)');
 select is(a_t.ver(), current_setting('test.bv')::bigint + 1, 'one BOM counter step for the request');
 select is((a_t.asg(11) ->> 'workerId') || '/' || (a_t.asg(11) ->> 'jobId') || '/' || (a_t.asg(11) ->> 'orderId') || '/' || (a_t.asg(11) ->> 'itemCode') || '/' || (a_t.asg(11) ->> 'stepCode')
           || '/' || (a_t.asg(11) ->> 'qty') || '/' || (a_t.asg(11) ->> 'hours') || '/' || (a_t.asg(11) ->> 'status') || '/' || (a_t.asg(11) ->> 'assignedDate'),
-  current_setting('test.p_sbx_gr_staff') || '/JOB-1-GR/251214-26001/SE-A/GR-04/6/6/open/' || current_setting('test.today'), 'the row carries worker, job, order, item, step, qty, hours, status and the server date');
+  current_setting('test.p_sbx_gr_staff') || '/JOB-1-GR/251214-26001/SE-A/GR-04/6/2/open/' || current_setting('test.today'), 'the row carries worker, job, order, item, step, qty, planned hours (6 ÷ 3), status and the server date');
 select is(a_t.asg(12) ->> 'createdById', current_setting('test.p_sbx_gr_amgr'), 'the row keeps who assigned');
 select ok(a_t.audit() like '%grAssignments +2%', 'the history counts two assignments');
+select ok(a_t.audit() like '%grConfig +1%', 'and the change of the standard target');
 select is((public.app_bom_master_since(current_setting('test.bv')::bigint) -> 'changes' -> 'grAssignments' -> 'upsert') -> 0 ->> 'stepCode', 'GR-04', 'the delta carries the new assignments');
 select throws_ok($$ select a_t.assign(array[a_t.row(11, 'JOB-1-GR', 'GR-04', 'sbx_gr_amgr', 1, 1)]) $$, 'BOM_INVALID_GR', 'an assignment id is used once (a second press counts nothing)');
 select throws_ok($$ select a_t.assign(array[a_t.row(13, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', 1, 1)]) $$, 'BOM_INVALID_TRANSITION', 'a worker with an open assignment on the step gets no second one');
 select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
 select lives_ok($$ select a_t.assign(array[a_t.row(21, 'JOB-1-GR', 'GR-09', 'sbx_gr_staff', 8, 7)]) $$, 'the planner assigns too');
+select is(a_t.target('SE-A', 'GR-09'), '8/1', 'and sets the standard target of that step');
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
-select throws_ok($$ select a_t.assign(array[a_t.row(22, 'JOB-1-GR', 'GR-09', 'sbx_gr_amgr', 4, 4)]) $$, 'BOM_GR_ASSIGN_EXCEEDS', 'what is assigned and not yet done is taken off what can still be assigned (10 - 7 = 3)');
-select lives_ok($$ select a_t.assign(array[a_t.row(22, 'JOB-1-GR', 'GR-09', 'sbx_gr_amgr', 12, 3)]) $$, 'overtime is allowed (12 hours for one worker in a day)');
+select lives_ok($$ select a_t.assign(array[a_t.row(22, 'JOB-1-GR', 'GR-09', 'sbx_gr_amgr', 0.4, 4)]) $$, '4 pieces when 10 - 7 = 3 are left: more than the order is allowed (extra for stock)');
+select is((a_t.asg(22) ->> 'qty') || '/' || (a_t.asg(22) ->> 'hours'), '4/10', 'planned hours 4 ÷ 0.4 = 10: overtime is allowed');
+select is(a_t.target('SE-A', 'GR-09'), '0.4/1', 'an edited target replaces the standard target');
 
 -- 8. กติกาบันทึกผลของพนักงาน GR ------------------------------------------------------------------------------------------------------------
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
 select throws_ok($$ select a_t.add(31, 'JOB-1-GR', 'GR-04', 'sbx_gr_amgr', '{}'::jsonb) $$, 'BOM_FORBIDDEN', 'staff still record their own work only');
-select lives_ok($$ select a_t.add(31, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', '{"good":2}'::jsonb) $$, 'GR staff record the step they are assigned');
-select lives_ok($$ select a_t.add(32, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', '{"good":7}'::jsonb) $$, 'and may report more than the assigned pieces (still open: 2 of 6 done)');
+-- เริ่ม / พัก / ส่งงาน (20270303010000): พนักงาน GR ลงจำนวนผ่าน submitGrWork เท่านั้น (ตรวจใน bom_gr_work_sessions.test.sql) · ผลด้านล่างหัวหน้า GR ลงแทน
+select throws_ok($$ select a_t.add(31, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', '{"good":2}'::jsonb) $$, 'BOM_GR_START_FIRST', 'GR staff do not type a record for the step they are assigned');
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
+select lives_ok($$ select a_t.add(31, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', '{"good":2}'::jsonb) $$, 'the head records the assigned step for the worker');
+select lives_ok($$ select a_t.add(32, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', '{"good":7}'::jsonb) $$, 'more than the assigned pieces is allowed (still open: 2 of 6 done)');
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
 select throws_ok($$ select a_t.add(33, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', '{}'::jsonb) $$, 'BOM_GR_NOT_ASSIGNED', 'once the assigned pieces are reported the assignment is finished');
 select throws_ok($$ select a_t.add(34, 'JOB-1-GR', 'GR-04', 'sbx_gr_staff', '{"stepCode":"GR-05"}'::jsonb) $$, 'BOM_INVALID_GR', 'a step outside the plan is still invalid');
 select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
@@ -236,9 +265,11 @@ select lives_ok($$ select a_t.add(38, 'JOB-1-PT', 'PT-01', 'sbx_pt_staff', '{"go
 select a_t.back_date(21, 1);
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
 select is(a_t.asg(21) ->> 'assignedDate', current_setting('test.d1'), 'the assignment is dated yesterday');
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
 select lives_ok($$ select a_t.add(41, 'JOB-1-GR', 'GR-09', 'sbx_gr_staff', jsonb_build_object('workDate', current_setting('test.d1'), 'good', 2)) $$, 'work dated yesterday fits an assignment made yesterday');
 select lives_ok($$ select a_t.add(42, 'JOB-1-GR', 'GR-09', 'sbx_gr_staff', '{"good":1}'::jsonb) $$, 'an assignment from yesterday is still open today (3 of 7 done)');
 select lives_ok($$ select a_t.add(43, 'JOB-1-GR', 'GR-09', 'sbx_gr_staff', '{"good":4}'::jsonb) $$, 'and takes the rest');
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
 select throws_ok($$ select a_t.add(44, 'JOB-1-GR', 'GR-09', 'sbx_gr_staff', '{}'::jsonb) $$, 'BOM_GR_NOT_ASSIGNED', 'then it is finished');
 
 -- 10. cancelGrAssignment -----------------------------------------------------------------------------------------------------------------
@@ -306,28 +337,29 @@ select lives_ok($$ select a_t.plan('JOB-2-GR', array['GR-04', 'GR-09']) $$, 'the
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
 select lives_ok($$ select a_t.assign(array[a_t.row(61, 'JOB-2-GR', 'GR-04', 'sbx_gr_staff', 4, 4)]) $$, 'the head assigns 4 pieces to the worker');
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
-select lives_ok($$ select a_t.add(71, 'JOB-2-GR', 'GR-04', 'sbx_gr_staff', '{"good":4}'::jsonb) $$, 'the worker reports all 4');
+select lives_ok($$ select a_t.work(61, 71, 4) $$, 'the worker starts and submits all 4');
 select is(a_t.done(61), 4, 'the first assignment is finished');
 select throws_ok($$ select a_t.add(72, 'JOB-2-GR', 'GR-04', 'sbx_gr_staff', '{}'::jsonb) $$, 'BOM_GR_NOT_ASSIGNED', 'and the worker has nothing left to report on that step');
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
 select lives_ok($$ select a_t.assign(array[a_t.row(62, 'JOB-2-GR', 'GR-04', 'sbx_gr_staff', 3, 3)]) $$, 'a second assignment on the same day for the same worker and step is allowed');
 select is(a_t.done(61) || '/' || a_t.done(62), '4/0', 'the earlier reports go to the first assignment; the second starts at zero (not finished at once)');
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
-select lives_ok($$ select a_t.add(72, 'JOB-2-GR', 'GR-04', 'sbx_gr_staff', '{"good":1}'::jsonb) $$, 'the worker can report on the second assignment');
+select lives_ok($$ select a_t.work(62, 72, 1) $$, 'the worker can report on the second assignment');
 select is(a_t.done(61) || '/' || a_t.done(62), '4/1', 'one piece counts for the second');
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
 select throws_ok($$ select a_t.cancel(62, 'เปลี่ยนคน') $$, 'BOM_GR_ASSIGN_STARTED', 'a second assignment with a piece done cannot be cancelled');
 select lives_ok($$ select a_t.assign(array[a_t.row(63, 'JOB-2-GR', 'GR-04', 'sbx_gr_amgr', 3, 3)]) $$, 'what is left (10 - 5 reported - 2 still open = 3) can be assigned to someone else');
+select ok(a_t.audit() like '%grAssignments +1%' and a_t.audit() not like '%grConfig%', 'the same target again: the settings are not rewritten and not counted');
 select lives_ok($$ select a_t.cancel(63, 'เปลี่ยนคน') $$, 'an assignment with nothing done is cancelled even though another one of the step has records');
 -- ข้ามวัน: มอบเมื่อวานยังนับต่อ · ผลที่หัวหน้าลงก่อนมอบไม่นับเข้าแถวมอบ
 select lives_ok($$ select a_t.add(73, 'JOB-2-GR', 'GR-09', 'sbx_gr_staff', '{"good":3}'::jsonb) $$, 'the head records 3 pieces for the worker before any assignment on GR-09');
 select lives_ok($$ select a_t.assign(array[a_t.row(64, 'JOB-2-GR', 'GR-09', 'sbx_gr_staff', 5, 5)]) $$, 'then assigns 5 pieces of that step');
 select is(a_t.done(64), 0, 'the record made before the assignment does not count for it');
-select throws_ok($$ select a_t.assign(array[a_t.row(65, 'JOB-2-GR', 'GR-09', 'sbx_gr_amgr', 3, 3)]) $$, 'BOM_GR_ASSIGN_EXCEEDS', 'so what can still be assigned is 10 - 3 recorded - 5 open = 2');
-select lives_ok($$ select a_t.assign(array[a_t.row(65, 'JOB-2-GR', 'GR-09', 'sbx_gr_amgr', 3, 2)]) $$, 'and 2 can');
+select lives_ok($$ select a_t.assign(array[a_t.row(65, 'JOB-2-GR', 'GR-09', 'sbx_gr_amgr', 3, 3)]) $$, 'so 10 - 3 recorded - 5 open = 2 are left, and 3 can be assigned (one above the order, for stock)');
+select is(a_t.asg(65) ->> 'qty', '3', 'with the typed quantity kept');
 select a_t.back_date(64, 1);
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
-select lives_ok($$ select a_t.add(74, 'JOB-2-GR', 'GR-09', 'sbx_gr_staff', '{"good":2}'::jsonb) $$, 'an assignment from yesterday takes today''s report');
+select lives_ok($$ select a_t.work(64, 74, 2) $$, 'an assignment from yesterday takes today''s report');
 select is(a_t.done(64), 2, 'and counts it');
 -- แก้ผล: พนักงาน GR เปลี่ยนขั้น / วันที่ไม่ได้ (เลี่ยงกติกางานที่ได้รับมอบ)
 select throws_ok($$ select a_t.edit(74, '{"stepCode":"GR-04"}'::jsonb) $$, 'BOM_GR_NOT_ASSIGNED', 'GR staff cannot move a record of their own to another step');
@@ -344,7 +376,14 @@ select lives_ok($$ select a_t.save(jsonb_build_object('jobs', jsonb_build_object
     || jsonb_build_object('status', 'hold', 'reports', (a_t.job('JOB-3-GR') -> 'reports') || '[{"good":0,"reject":0,"note":"รอเครื่องเจียร์"}]'::jsonb)))), 'setJobStatus') $$, 'it is put on hold');
 select throws_ok($$ select a_t.assign(array[a_t.row(81, 'JOB-3-GR', 'GR-04', 'sbx_gr_staff', 4, 4)]) $$, 'BOM_INVALID_TRANSITION', 'a job on hold takes no assignment');
 select lives_ok($$ select a_t.save(jsonb_build_object('jobs', jsonb_build_object('upsert', jsonb_build_array(a_t.job('JOB-3-GR') || '{"status":"in_progress"}'::jsonb))), 'setJobStatus') $$, 'the hold is lifted');
-select lives_ok($$ select a_t.assign(array[a_t.row(81, 'JOB-3-GR', 'GR-04', 'sbx_gr_staff', 4, 4)]) $$, 'and the same assignment goes through');
+-- เป้าในฟอร์มเก่าไม่ทับเป้าที่คนอื่นเพิ่งตั้ง
+select set_config('test.bv', a_t.ver()::text, true);
+select a_t.retarget('SE-A', 'GR-04', 5);
+select throws_ok($$ select public.app_bom_save_master(jsonb_build_object('grAssignments', jsonb_build_object('upsert', jsonb_build_array(a_t.row(81, 'JOB-3-GR', 'GR-04', 'sbx_gr_staff', 3, 4)))),
+  current_setting('test.bv')::bigint, 'assignGrWork') $$, 'BOM_STALE', 'a target from before someone else changed the settings does not replace the newer one');
+select is(a_t.target('SE-A', 'GR-04') || '/' || coalesce(a_t.asg(81) ->> 'id', 'none'), '5/1/none', 'the newer target stays and nothing is assigned');
+select lives_ok($$ select a_t.assign(array[a_t.row(81, 'JOB-3-GR', 'GR-04', 'sbx_gr_staff', 4, 4)]) $$, 'after a reload the same assignment goes through');
+select is(a_t.target('SE-A', 'GR-04'), '4/1', 'and its target is the new standard');
 select a_t.mark_sales_cancel('251214-26002');
 select throws_ok($$ select a_t.assign(array[a_t.row(82, 'JOB-3-GR', 'GR-04', 'sbx_gr_amgr', 2, 2)]) $$, 'BOM_INVALID_TRANSITION', 'an order whose cancel waits for the planning choice takes no assignment');
 

@@ -1007,6 +1007,9 @@ function itemEnv({ employee = emp("PP"), rates = [RATE("GR", 50), RATE("PK", 40)
   const env = load({ employee });
   env.log.labour = { ...LABOUR, rates: [...LABOUR.rates, ...rates] };
   const store = env.context.MNP_BOM.store;
+  // เป้าทากาว (GR-05) ที่ข้อมูลสาธิตตั้งตอนมอบหมายงาน ไม่ใช่ส่วนของต้นทุนที่คิดด้วยมือในชุดนี้
+  const grRow = store.data().grConfig.find((row) => row.dept === "GR");
+  grRow.targets = grRow.targets.filter((row) => row.stepCode !== "GR-05");
   store.setUser("B03");
   const R = env.context.MNP_BOM_RULES;
   const pk = R.grConfig(store.data(), "PK");

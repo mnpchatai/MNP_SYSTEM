@@ -256,10 +256,13 @@ select throws_ok($$ select gr_t.gr('grRecords', jsonb_build_object('id', 'not-a-
 select throws_ok($$ select gr_t.save('{"grRecords":{"upsert":[]}}'::jsonb, 'addGrRecord') $$, 'BOM_INVALID_GR', 'an empty request is refused');
 select throws_ok($$ select gr_t.save(jsonb_build_object('grRecords', jsonb_build_object('upsert', jsonb_build_array(jsonb_build_object('id', gr_t.uid(1)), jsonb_build_object('id', gr_t.uid(2))))), 'addGrRecord') $$,
   'BOM_INVALID_GR', 'one record per call');
+-- เริ่ม / พัก / ส่งงาน (20270303010000): พนักงาน GR ลงจำนวนตรง ๆ ไม่ได้ (ทุกการตรวจข้างบนยังมาก่อน) · ผลของพนักงานด้านล่างหัวหน้า GR ลงแทน · ส่งงานจริงตรวจใน bom_gr_work_sessions.test.sql
+select throws_ok($$ select gr_t.add(1, '{"stepCode":"GR-04","good":6}'::jsonb) $$, 'BOM_GR_START_FIRST', 'GR staff do not type a record: they start and submit their assigned work');
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
 select set_config('test.bv', gr_t.ver()::text, true);
-select lives_ok($$ select gr_t.add(1, '{"stepCode":"GR-04","good":6}'::jsonb) $$, 'GR staff record their own work of today on the first step');
+select lives_ok($$ select gr_t.add(1, '{"stepCode":"GR-04","good":6}'::jsonb) $$, 'the GR head records the staff work of today on the first step');
 select is(gr_t.rec(gr_t.uid(1)) ->> 'workerName' || '/' || (gr_t.rec(gr_t.uid(1)) ->> 'createdBy') || '/' || (gr_t.rec(gr_t.uid(1)) ->> 'status'),
-  current_setting('test.n_sbx_gr_staff') || '/' || current_setting('test.n_sbx_gr_staff') || '/active', 'the record keeps the worker and who recorded it');
+  current_setting('test.n_sbx_gr_staff') || '/' || current_setting('test.n_sbx_gr_amgr') || '/active', 'the record keeps the worker and who recorded it');
 select is(gr_t.totals(), '0/0/in_progress', 'good of a step before the last does not count yet, but the job has started');
 select throws_ok($$ select gr_t.save(jsonb_build_object('jobs', jsonb_build_object('upsert', jsonb_build_array(gr_t.job('JOB-1-GR') || '{"status":"queued"}'::jsonb))), 'setJobStatus') $$,
   'BOM_INVALID_TRANSITION', 'a job with a GR record (no good on the last step yet) cannot go back to the queue');
@@ -267,8 +270,8 @@ select is(gr_t.order_row('251214-26001') ->> 'status', 'in_progress', 'the order
 select is(gr_t.ver(), current_setting('test.bv')::bigint + 1, 'one BOM counter step');
 select ok(gr_t.audit() like '%grRecords +1%' and gr_t.audit() like '%jobs +1%', 'the history counts the record and the job');
 select throws_ok($$ select gr_t.add(1, '{"stepCode":"GR-04","good":6}'::jsonb) $$, 'BOM_INVALID_GR', 'a record id is used once (a second press counts nothing)');
-select lives_ok($$ select gr_t.add(2, jsonb_build_object('stepCode', 'GR-04', 'workDate', current_setting('test.d1'))) $$, 'GR staff record yesterday''s work');
-select lives_ok($$ select gr_t.add(3, '{"good":4,"reject":1,"reason":"ขนาดไม่ได้"}'::jsonb) $$, 'GR staff record the last step with a reject and its reason');
+select lives_ok($$ select gr_t.add(2, jsonb_build_object('stepCode', 'GR-04', 'workDate', current_setting('test.d1'))) $$, 'and the work of yesterday');
+select lives_ok($$ select gr_t.add(3, '{"good":4,"reject":1,"reason":"ขนาดไม่ได้"}'::jsonb) $$, 'and the last step with a reject and its reason');
 select is(gr_t.totals(), '4/1/in_progress', 'good of the last step and rejects of every step make the job totals');
 select is((select r ->> 'kind' || '/' || (r ->> 'good') || '/' || (r ->> 'reject') from (select gr_t.job('JOB-1-GR') -> 'reports' -> -1 as r) x),
   'gr/4/1', 'the job history gets one GR item with what was added');
@@ -343,7 +346,9 @@ select is(gr_t.totals(), '10/0/done', 'reaching the plan finishes the job');
 select ok(gr_t.job('JOB-1-GR') ->> 'doneAt' is not null, 'with a done time');
 select lives_ok($$ select gr_t.add(7, '{"stepCode":"GR-04"}'::jsonb) $$, 'the GR head still records an earlier step of a job done by quantity');
 select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
-select lives_ok($$ select gr_t.add(8, '{"stepCode":"GR-04"}'::jsonb) $$, 'and so do GR staff, for their own work of today');
+select throws_ok($$ select gr_t.add(8, '{"stepCode":"GR-04"}'::jsonb) $$, 'BOM_GR_START_FIRST', 'GR staff still go through start and submit (no typed record)');
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
+select lives_ok($$ select gr_t.add(8, '{"stepCode":"GR-04"}'::jsonb) $$, 'the GR head records their work of today on an earlier step of a job done by quantity');
 select is(gr_t.totals(), '10/0/done', 'an earlier step keeps the job done');
 select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
 select lives_ok($$ select gr_t.gr('grRecords', jsonb_build_object('id', gr_t.uid(6), 'reason', 'นับผิดทั้งรายการ'), 'voidGrRecord') $$, 'a planner cancels a record of a done job');
