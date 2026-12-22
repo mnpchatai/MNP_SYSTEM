@@ -2213,7 +2213,7 @@
     ].join("");
     const drawRange = timeline ? rangeOf(run ? { start: Math.min(run.before.horizon.start, shown.horizon.start), end: Math.max(run.before.horizon.end, shown.horizon.end) } : shown.horizon, now) : null;
     const legend = timeline && model.groups.length ? legendHtml(legendMarks(model, { view: filters.view, range: drawRange, holidays, trial: Boolean(run), now, edit, visibleFrom: now - (LEAD_DAYS[filters.zoom] ?? LEAD_DAYS.day) * DAY })) : "";
-    const toolbar = toolbarHtml(filters, { ...model.counts, short: model.shortCount }, urlFor, labels, { legend, history: Boolean(planInfo.data), capacity: Boolean(capData), capEdit: !run && capRights.depts.length > 0, tools, lead: run ? trialToggle : "", alerts: alertsPanel });
+    const toolbar = toolbarHtml(filters, { ...model.counts, short: model.shortCount }, urlFor, labels, { legend, boards: seen.board, history: Boolean(planInfo.data), capacity: Boolean(capData), capEdit: !run && capRights.depts.length > 0, tools, lead: run ? trialToggle : "", alerts: alertsPanel });
     const trialGroups = trialCap ? queueDepts().flatMap((dept) => groupsOfDept(trialCap, dept).map((group) => ({ id: group.id, label: `${labels.dept?.[dept] ?? dept} · ${group.name}` }))) : [];
     const trialPanel = run ? trialPanelHtml({ view: trialPanelModel(run, trialMem.trials, model, labels, trialCap), items: trialOrderItems(data), groups: trialGroups, now, labels }) : "";
     const baselineHost = timeline && canBaseline ? `<div class="gantt-confirm-host" data-gantt-baseline-host></div>` : "";
