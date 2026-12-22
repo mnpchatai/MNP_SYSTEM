@@ -282,3 +282,13 @@ test("GR: a step a worker submitted in full waits for the head to close it, and 
   A.closeGrAssignment(d, { id: glue.id }, { now: NOW + 700000, user: planner });
   assert.notEqual(step(S.build(d, { now: NOW })).status, "wa");
 });
+test("PT / BG / PK: a step a worker submitted in full waits for that department's head", () => {
+  const d = seed.buildSeed(NOW, { assign: true });
+  const ix = globalThis.MNP_BOM_RULES.grAssignmentIndex(d);
+  for (const [dept, name] of [["PT", "ขึ้นรูป"], ["BG", "เย็บ"], ["PK", "ประกอบ"]]) {
+    const waiting = ix.waitingOf().find((row) => row.orderId === "DEMO-26009" && row.stepCode.startsWith(dept));
+    const step = nodeOf(S.build(d, { now: NOW }), "DEMO-26009", dept).groups.find((group) => group.jobId === waiting.jobId).steps.find((row) => row.name === name);
+    assert.deepEqual([step.status, step.who], ["wa", `หัวหน้าแผนก ${dept}`]);
+    assert.match(step.problem, /รอหัวหน้ายืนยันปิด 1 งาน/);
+  }
+});

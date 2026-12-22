@@ -377,6 +377,60 @@
     fixGrDemoIds(d);
   }
 
+  // มอบหมายงานของ PT / BG / PK (20270304010000 · buildSeed { assign: true } ที่ harness ?bomdemo=1 ใช้ · ปิดไว้ตามค่าตั้งต้นเพื่อไม่เปลี่ยนชุดสาธิตที่เทสต์นับ)
+  // ใบ DEMO-26009 (ตอปิโด 120 + ฮูล่า 60) ตั้งขั้นตอน PT / BG / PK แล้ว · แต่ละแผนก: คนหนึ่งกำลังทำหรือพักอยู่ อีกคนส่งครบรอหัวหน้ายืนยันปิด และยังเหลือยอดให้หัวหน้ามอบ
+  // PT: B06 กำลังทำ · BG: B07 พักอยู่ ยกมาจากเมื่อวาน + งานของใบ DEMO-26007 ที่ยังไม่เริ่ม · PK: PK-DEMO-1 กำลังใส่กระเป๋า + บรรจุกล่องที่ยังไม่เริ่ม
+  function addAssignDemo(d, now) {
+    const R = rules();
+    const A = actions();
+    const HOUR = 3600000;
+    const planner = USERS.find((row) => row.role === "planner");
+    const plan = (t) => ({ now: Math.round(t), user: planner });
+    const staff = (id, t) => { const row = DEPT_WORKERS.find((worker) => worker.id === id); return { now: Math.round(t), user: { id, name: row.name, dept: row.dept, role: row.dept.toLowerCase() } }; };
+    const day = (n) => new Date(now + n * R.DAY).setHours(0, 0, 0, 0);
+    const HL = "DEMO-HL-24(B)-A";
+    const TP = "DEMO-TP-01(P)-Y";
+    if (![HL, TP].every((code) => d.items.some((item) => item.code === code))) return;
+    const order = A.createOrder(d, { pi: "DEMO-26009", customer: "ลูกค้าสาธิต ชลบุรี", country: "Thailand", orderedAt: day(-4), whDue: day(18),
+      due: { RB: day(4), GR: day(9), PT: day(9), BG: day(9), ST: day(9), PK: day(14) }, note: "ใบสาธิต: มอบหมายงาน PT / BG / PK" }, plan(now - 4 * R.DAY));
+    A.addOrderItem(d, { orderId: order, fgCode: TP, qty: 120 }, plan(now - 4 * R.DAY + 600000));
+    A.addOrderItem(d, { orderId: order, fgCode: HL, qty: 60 }, plan(now - 4 * R.DAY + 900000));
+    A.explodeOrder(d, { orderId: order }, plan(now - 3 * R.DAY));
+    A.releaseOrder(d, { orderId: order }, plan(now - 3 * R.DAY + HOUR));
+    const jobOf = (orderId, dept, itemCode) => d.jobs.find((job) => job.orderId === orderId && job.dept === dept && job.itemCode === itemCode);
+    const jobs = { pt: jobOf(order, "PT", "PT-00320"), bg: jobOf(order, "BG", "BG-0092"), pk: jobOf(order, "PK", HL), bg7: jobOf("DEMO-26007", "BG", "BG-0092") };
+    for (const job of Object.values(jobs)) if (job && !R.grPlanOf(d, job.id)) A.setGrJobSteps(d, { jobId: job.id, steps: R.grDefaultSteps(d, job) }, plan(now - 2 * R.DAY));
+    const assign = (job, stepCode, perHour, workers, t) => { if (job) A.assignGrWork(d, { jobId: job.id, stepCode, perHour, workers: workers.map(([workerId, qty]) => ({ workerId, qty })) }, plan(t)); };
+    const rowOf = (job, stepCode, workerId) => d.grAssignments.filter((row) => row.jobId === job?.id && row.stepCode === stepCode && row.workerId === workerId).at(-1);
+    const start = (job, stepCode, workerId, t) => { const row = rowOf(job, stepCode, workerId); if (row) A.startGrWork(d, { id: row.id }, staff(workerId, t)); };
+    const submit = (job, stepCode, workerId, t, good, reject = 0, reason = "") => { const row = rowOf(job, stepCode, workerId); if (row) A.submitGrWork(d, { id: row.id, good, reject, reason }, staff(workerId, t)); };
+    const pause = (job, stepCode, workerId, t) => { const row = rowOf(job, stepCode, workerId); if (row) A.pauseGrWork(d, { id: row.id }, staff(workerId, t)); };
+    // PT: ขึ้นรูปแกน เป้า 25 ชิ้น/ชม.
+    assign(jobs.pt, "PT-01", 25, [["B06", 14], ["PT-DEMO-2", 10]], now - 3 * HOUR);
+    start(jobs.pt, "PT-01", "PT-DEMO-2", now - 2 * HOUR);
+    submit(jobs.pt, "PT-01", "PT-DEMO-2", now - 1.6 * HOUR, 10);
+    start(jobs.pt, "PT-01", "B06", now - 0.5 * HOUR);
+    submit(jobs.pt, "PT-01", "B06", now - 0.1 * HOUR, 8, 1, "ขึ้นรูปไม่เต็ม");
+    // BG: เย็บกระเป๋า เป้า 3 ใบ/ชม.
+    const before = Date.parse(`${R.grDay(now, -1)}T08:30:00+07:00`);
+    assign(jobs.bg, "BG-02", 3, [["B07", 20], ["BG-DEMO-2", 12]], before);
+    start(jobs.bg, "BG-02", "B07", before + 0.5 * HOUR);
+    submit(jobs.bg, "BG-02", "B07", before + 4 * HOUR, 11, 1, "ฝีเข็มไม่สวย/หลุด");
+    pause(jobs.bg, "BG-02", "B07", before + 4 * HOUR);
+    start(jobs.bg, "BG-02", "BG-DEMO-2", before + 0.5 * HOUR);
+    submit(jobs.bg, "BG-02", "BG-DEMO-2", before + 4.5 * HOUR, 12);
+    assign(jobs.bg7, "BG-02", 3, [["B07", 4]], now - 2 * HOUR);
+    // PK: ประกอบ 2 · ใส่กระเป๋า 3 · บรรจุกล่อง 3 ชุด/ชม.
+    assign(jobs.pk, "PK-01", 2, [["PK-DEMO-2", 10]], before);
+    start(jobs.pk, "PK-01", "PK-DEMO-2", before + 0.5 * HOUR);
+    submit(jobs.pk, "PK-01", "PK-DEMO-2", before + 5.5 * HOUR, 10);
+    assign(jobs.pk, "PK-02", 3, [["PK-DEMO-1", 8]], now - 3 * HOUR);
+    assign(jobs.pk, "PK-03", 3, [["PK-DEMO-1", 8]], now - 3 * HOUR + 60000);
+    start(jobs.pk, "PK-02", "PK-DEMO-1", now - 1.5 * HOUR);
+    submit(jobs.pk, "PK-02", "PK-DEMO-1", now - 0.2 * HOUR, 4);
+    fixGrDemoIds(d);
+  }
+
   // แผนผลิต (Gantt เฟส 1 · buildSeed { gantt: true } ที่ harness ?ganttdemo=1 ใช้ · ปิดไว้ตามค่าตั้งต้นเพื่อไม่เพิ่มใบ/งานให้ชุดสาธิตเดิม) ชื่อลูกค้าและตัวเลขเป็นข้อมูลสมมติทั้งหมด
   // เพิ่มใบที่ปล่อยผลิตแล้ว 6 ใบ (รวมใบสาธิตเดิม = 9 ใบ) กำหนดส่งเข้าคลังตั้งแต่ไม่กี่วันถึงราว 5 สัปดาห์ · เป้า GR ของชิ้นแกนหาง (ให้มีงาน GR ที่คำนวณจากเป้าและที่ยังไม่มีเป้าปนกัน)
   // DEMO-G01 ช้าชัด (กำหนดส่งเข้าคลัง 3 วัน แต่สายเหลือยาวกว่านั้น) · DEMO-G02 เสี่ยง (ใบยังทันแต่แผนกเลยกำหนดของแผนก) · DEMO-G03 มีงาน PT และ BG ทำคู่ขนานในใบเดียว
@@ -432,7 +486,7 @@
   }
 
   // parts = false: ไม่มีการเบิกจ่ายของซื้อสาธิตของ DEMO-26001 (เทสต์ขั้นตอนเบิก / คืนของซื้อเริ่มจากใบที่ยังไม่เบิกเลย)
-  function buildSeed(now = Date.now(), { rods = true, srSlots = true, srScale = 0, gr = true, parts = true, sales = false, costTargets = false, gantt = false } = {}) {
+  function buildSeed(now = Date.now(), { rods = true, srSlots = true, srScale = 0, gr = true, parts = true, sales = false, costTargets = false, gantt = false, assign = false } = {}) {
     const { DAY } = rules();
     const A = actions();
     const d = emptyState();
@@ -554,6 +608,7 @@
     if (sales) addSalesDemo(d, now);
     if (costTargets) addCostTargets(d, now);
     if (costTargets && gr) addCostRecords(d, now);
+    if (assign && gr) addAssignDemo(d, now);
     if (gantt) addGanttDemo(d, now);
     return d;
   }
