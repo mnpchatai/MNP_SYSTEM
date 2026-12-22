@@ -49,7 +49,7 @@
     { code: "RB-DM02-02-BK01-225-3-20", kind: "RB", name: "ยางกลมมีรู 3 ร่อง แกนหางตอปิโด ดำ BK01 Ø20", uom: "rod", weightG: 170, rubber: { compound: "DM02", type: "02", color: "BK01", lengthMm: 225, holeMm: 3, odMm: 20, kgPerRoll: 0.17, cutLengthCm: 14, pcsPerRoll: 14, sePerGr: 1 } },
     { code: "RB-DM03-03-YE03-3000-3-130", kind: "RB", name: "ยางแผ่นปีกตอปิโด เหลือง YE03 หนา 3 กว้าง 130 (ม้วน 30 ม.)", uom: "roll", weightG: 1120, rubber: { compound: "DM03", type: "03", color: "YE03", lengthMm: 3000, holeMm: 3, odMm: 130, kgPerRoll: 1.12, cutLengthCm: 17, pcsPerRoll: 176, sePerGr: 10 } },
     { code: "RB-DM02-02-YE03-204-19-34", kind: "RB", name: "ยางกลมมีรู ปลอกห่วงฮูล่า เหลือง YE03 Ø34 รู 19", uom: "rod", weightG: 245, rubber: { compound: "DM02", type: "02", color: "YE03", lengthMm: 204, holeMm: 19, odMm: 34, kgPerRoll: 0.245, cutLengthCm: 40.5, pcsPerRoll: 5, sePerGr: 1 } },
-    // ชิ้นยาง (SE = GR ตัด/เจาะ)
+    // ชิ้นยาง (SE = GR เจียร์แปรรูป)
     { code: "SE-TP01-OR01-100-18-65", kind: "SE", name: "ลูกตอปิโด TP-01 ส้ม OR01 ยาว 100", uom: "pcs", weightG: 49, rubber: { product: "TP01", color: "OR01", lengthMm: 100, holeMm: 18, odMm: 65 } },
     { code: "SE-TP01-BK01-140-3-20", kind: "SE", name: "แกนหาง 3 ร่อง ตอปิโด TP-01 ดำ BK01 ยาว 140", uom: "pcs", weightG: 12, rubber: { product: "TP01", color: "BK01", lengthMm: 140, holeMm: 3, odMm: 20 } },
     { code: "SE-TP01-OR01-75-3-30", kind: "SE", name: "ปีกหางตอปิโด TP-01 ส้ม OR01 ยาว 75", uom: "pcs", weightG: 6, rubber: { product: "TP01", color: "OR01", lengthMm: 75, holeMm: 3, odMm: 30 } },
