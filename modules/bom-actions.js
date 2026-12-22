@@ -2529,6 +2529,22 @@
     return { summary: `${steps.length} ขั้นตอน`, section: "grConfig", request: [{ ...(dept === "GR" ? {} : { dept }), steps, reasons, targets }] };
   }
 
+  // มอบหมายเสร็จสิ้น (เจ้าของสั่ง 2026-12-22): { jobId, drop: [code] } = ขั้นที่หน้ายืนยันบอกว่าจะเอาออก · คืนขั้นที่เหลือของงาน (ต้องทำเดิม)
+  // ขั้นที่เอาออกคิดใหม่จากข้อมูลล่าสุด ไม่ตรงกับที่ยืนยัน (มีคนมอบหรือบันทึกผลระหว่างนั้น) = ไม่ทำ ให้ตรวจแล้วกดใหม่
+  function grFinishSteps(d, job, drop, user) {
+    const R = rules();
+    if (job.dept !== "GR") fail("มอบหมายเสร็จสิ้นใช้กับงานแผนก GR เท่านั้น");
+    if (!canGrAssign(user)) fail("กดมอบหมายเสร็จสิ้นได้โดยหัวหน้าแผนก GR หรือฝ่ายวางแผนเท่านั้น");
+    requireTakingWork(orderById(d, job.orderId));
+    if (job.status === "hold") fail("งานนี้พักอยู่ กด ทำต่อ ก่อน");
+    const plan = R.grFinishPlan(d, job) ?? fail("งานนี้ยังไม่ตั้งขั้นตอน");
+    if (!plan.keep.length) fail("ยังไม่ได้มอบหมายขั้นใดเลย มอบอย่างน้อย 1 ขั้นก่อน");
+    if (!plan.drop.length) fail("ทุกขั้นของงานนี้มอบแล้ว ไม่มีขั้นที่ต้องเอาออก");
+    const asked = new Set(drop.map((code) => String(code)));
+    if (asked.size !== plan.drop.length || plan.drop.some((step) => !asked.has(step.code))) fail("มีการมอบหมายหรือบันทึกผลเพิ่มระหว่างนี้ ตรวจขั้นที่จะเอาออกแล้วกดใหม่");
+    return plan.keep;
+  }
+
   // ตั้งขั้นตอนของงาน GR: { jobId, steps: [{ code, qtyTarget }] } ตามลำดับ (ขั้นสุดท้าย = ขั้นที่นับเป็นยอดดีของงาน) · ค่าเริ่มต้นของหน้า = rules.grDefaultSteps
   function setGrJobSteps(d, p, ctx) {
     const user = requireUser(ctx);
@@ -2540,7 +2556,9 @@
     if (job.status === "done") fail("งานนี้เสร็จแล้ว ตั้งขั้นตอนไม่ได้");
     const old = R.grPlanOf(d, job.id);
     if (!old && (Number(job.qtyDone) > 0 || Number(job.qtyReject) > 0)) fail("งานนี้รายงานผลแบบเดิมไปแล้ว ตั้งขั้นตอนไม่ได้ (ยอดเดิมจะถูกคำนวณทับ)");
-    const raw = Array.isArray(p?.steps) ? p.steps : fail("กรุณาเลือกขั้นตอน");
+    // drop = มอบหมายเสร็จสิ้น: เอาขั้นที่ไม่เคยมอบออก (คำขอถึงเซิร์ฟเวอร์เป็นแผนขั้นตอนเหมือนเดิม)
+    const finish = Array.isArray(p?.drop);
+    const raw = finish ? grFinishSteps(d, job, p.drop, user) : Array.isArray(p?.steps) ? p.steps : fail("กรุณาเลือกขั้นตอน");
     if (!raw.length) fail("เลือกอย่างน้อย 1 ขั้นตอน");
     if (raw.length > R.GR_LIMITS.steps) fail(`ขั้นตอนได้ไม่เกิน ${R.GR_LIMITS.steps} ขั้น`);
     const config = R.grConfig(d, job.dept);
@@ -2556,12 +2574,16 @@
     });
     const busy = [...new Set(R.grActiveRecords(d, job.id).map((record) => record.stepCode))].filter((code) => !seen.has(code));
     if (busy.length) fail(`ขั้น ${busy.map((code) => R.grStepName(config, code)).join(", ")} มีผลบันทึกแล้ว เอาออกจากงานไม่ได้ (ยกเลิกผลก่อน)`);
+    // ขั้นที่มีการมอบเปิดอยู่เอาออกไม่ได้ ไม่งั้นผู้ทำส่งงานไม่ได้ (ตรงกับฐานข้อมูล 20270305010000) · ปิดแล้วไม่กัน (ยกเลิกไม่ได้แล้ว ด่านผลที่บันทึกกันอยู่)
+    const ix = R.grAssignmentIndex(d);
+    const given = [...oldCodes].filter((code) => !seen.has(code) && ix.isHeld(job.id, code));
+    if (given.length) fail(`ขั้น ${given.map((code) => R.grStepName(config, code)).join(", ")} มอบหมายไปแล้ว เอาออกจากงานไม่ได้ (ยกเลิกการมอบหมายก่อน)`);
     grKeepSent(d, job, d.grRecords ?? [], steps, "เปลี่ยนขั้นตอน");
     d.grPlans ??= [];
     const plan = { jobId: job.id, orderId: job.orderId, steps, createdBy: old?.createdBy ?? user.name, createdAt: old?.createdAt ?? ctx.now, updatedBy: user.name, updatedAt: ctx.now };
     d.grPlans = [...d.grPlans.filter((entry) => entry.jobId !== job.id), plan];
     recomputeGrJob(d, job, ctx, `${job.dept} ตั้งขั้นตอนของงาน`);
-    audit(d, ctx, `ตั้งขั้นตอนของงาน (${job.dept})`, `${job.id} ${job.itemCode}: ${steps.map((step) => R.grStepName(config, step.code)).join(" → ")}`);
+    audit(d, ctx, finish ? "มอบหมายเสร็จสิ้น (GR)" : `ตั้งขั้นตอนของงาน (${job.dept})`, `${job.id} ${job.itemCode}: ${steps.map((step) => R.grStepName(config, step.code)).join(" → ")}`);
     return { summary: `${job.id} ${steps.length} ขั้น`, section: "grPlans", request: [{ jobId: job.id, steps }] };
   }
 

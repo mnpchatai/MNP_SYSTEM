@@ -172,6 +172,7 @@ test("actions: daily records — staff record their own work of today or yesterd
   const hl = jobOf(d, HL);
   const base = { jobId: hl.id, stepCode: "GR-09", hours: 8, good: 10 };
   // the plan starts with all 9 steps; drop one without records so a step outside the plan can be refused
+  d.grAssignments = d.grAssignments.filter((row) => row.jobId !== hl.id || row.stepCode !== "GR-01"); // the grant of withGrants: an assigned step stays in the plan
   A.setGrJobSteps(d, { jobId: hl.id, steps: R.grPlanOf(d, hl.id).steps.filter((step) => step.code !== "GR-01") }, ctx("head"));
   rejects(() => A.addGrRecord(d, base, ctx("rb")), /แผนก GR หรือฝ่ายวางแผน/);
   // พนักงาน GR ลงจำนวนผ่านปุ่ม ส่งงาน เท่านั้น (20270303010000) · กติกาของช่องข้อมูลทดสอบผ่านหัวหน้าที่บันทึกแทน (workerId B05)
@@ -531,6 +532,8 @@ test("mock: assign — an out-of-date target never replaces a newer one, the his
   // เปลี่ยนเป้า = ประวัตินับ grConfig +1
   const other = (await s.view()).grPlans.find((plan) => plan.jobId === hl.id).steps[0].code;
   assert.ok((await s.gr("persona-grh", "assignGrWork", "grAssignments", { ...row(502, 1, 77), stepCode: other })).data);
+  const held = (await s.view()).grPlans.find((plan) => plan.jobId === hl.id);
+  assert.equal(await codeOf(s.gr("persona-grh", "setGrJobSteps", "grPlans", { jobId: hl.id, steps: held.steps.filter((step) => step.code !== other) })), "BOM_STALE", "a step with an open assignment stays in the job (20270305010000)");
   assert.match(await detail(), /grConfig \+1/);
   // ทำเกินยอดของใบ: งานเสร็จแล้วยังส่งต่อจนครบยอดที่มอบแล้วปิดได้
   assert.ok((await act("persona-gr", "startGrWork")).data);

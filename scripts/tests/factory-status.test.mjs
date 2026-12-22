@@ -282,6 +282,36 @@ test("GR: a step a worker submitted in full waits for the head to close it, and 
   A.closeGrAssignment(d, { id: glue.id }, { now: NOW + 700000, user: planner });
   assert.notEqual(step(S.build(d, { now: NOW })).status, "wa");
 });
+
+// มอบหมายเสร็จสิ้น (เจ้าของสั่ง 2026-12-22): ผังเหลือเฉพาะขั้นที่มอบ · มอบบางส่วนและส่วนนั้นทำครบแล้ว = บอกยอดที่ขาด รอหัวหน้ามอบเพิ่ม
+test("GR: after finishing the assignment only the assigned steps are in the flow; a part-assigned step says how many are missing once that part is done", () => {
+  const d = fresh();
+  const A = globalThis.MNP_BOM_ACTIONS;
+  const R = globalThis.MNP_BOM_RULES;
+  const gr = seed.USERS.find((row) => row.role === "gr");
+  const planner = seed.USERS.find((row) => row.role === "planner");
+  const at = (ms) => ({ now: NOW + ms, user: planner });
+  const live = (entry) => ["released", "in_progress"].includes(d.orders.find((order) => order.id === entry.orderId)?.status);
+  const job = d.jobs.find((entry) => entry.dept === "GR" && live(entry) && entry.status !== "done" && entry.status !== "hold" && !R.grActiveRecords(d, entry.id).length && !d.grAssignments.some((row) => row.jobId === entry.id) && !(entry.qtyDone > 0));
+  A.setGrJobSteps(d, { jobId: job.id, steps: R.grDefaultSteps(d, job) }, at(0));
+  const qty = R.grPlanOf(d, job.id).steps[0].qtyTarget;
+  A.assignGrWork(d, { jobId: job.id, stepCode: "GR-04", perHour: 50, workers: [{ workerId: gr.id, qty: qty - 5 }] }, at(1000));
+  const steps = () => nodeOf(S.build(d, { now: NOW }), job.orderId, "GR").groups.find((group) => group.jobId === job.id).steps;
+  assert.equal(steps().filter((step) => step.kind !== "handover").length, 9);
+  A.setGrJobSteps(d, { jobId: job.id, drop: R.grFinishPlan(d, job).drop.map((step) => step.code) }, at(2000));
+  assert.deepEqual(steps().filter((step) => step.kind !== "handover").map((step) => step.name), ["ตัดยาง"]);
+  assert.doesNotMatch(steps()[0].problem, /ยังขาด/, "someone is still working on the assigned part");
+  const row = d.grAssignments.find((entry) => entry.jobId === job.id);
+  A.startGrWork(d, { id: row.id }, { now: NOW + 3000, user: gr });
+  A.submitGrWork(d, { id: row.id, good: qty - 5 }, { now: NOW + 600000, user: gr });
+  A.closeGrAssignment(d, { id: row.id }, at(700000));
+  const cut = steps()[0];
+  assert.equal(cut.done, qty - 5);
+  assert.equal(cut.status === "ok", false);
+  assert.deepEqual([cut.status, cut.who], ["wa", "หัวหน้าแผนก GR"]);
+  assert.match(cut.problem, /^ตัดยางยังขาด 5 .*รอหัวหน้ามอบหมายเพิ่ม$/);
+});
+
 test("PT / BG / PK: a step a worker submitted in full waits for that department's head", () => {
   const d = seed.buildSeed(NOW, { assign: true });
   const ix = globalThis.MNP_BOM_RULES.grAssignmentIndex(d);

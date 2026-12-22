@@ -2084,12 +2084,16 @@
   function grAssignmentIndex(data) {
     const groups = new Map();
     const byId = new Map();
+    const assigned = new Set();
+    const held = new Set();
     for (const assignment of data?.grAssignments ?? []) {
       // ปิดแล้ว (closed · หัวหน้ายืนยันปิดเมื่อส่งครบ 20270303010000) ยังอยู่ในลำดับแจกยอด ไม่งั้นผลที่นับให้แถวนั้นไหลไปแถวถัดไป
       if (assignment?.status !== "open" && assignment?.status !== "closed") continue;
       const key = `${assignment.jobId}|${assignment.stepCode}|${assignment.workerId}`;
       if (!groups.has(key)) groups.set(key, { list: [], records: [] });
       groups.get(key).list.push(assignment);
+      assigned.add(`${assignment.jobId}|${assignment.stepCode}`);
+      if (assignment.status === "open") held.add(`${assignment.jobId}|${assignment.stepCode}`);
     }
     const recorded = new Map();
     for (const record of data?.grRecords ?? []) {
@@ -2148,6 +2152,10 @@
       isWaiting: (assignment) => assignment?.status === "open" && byId.has(assignment.id) && info(assignment).left <= 0,
       recordedOf: (jobId, stepCode) => recorded.get(`${jobId}|${stepCode}`) ?? 0,
       assignedLeftOf: (jobId, stepCode) => stepLeft.get(`${jobId}|${stepCode}`) ?? 0,
+      // ขั้นนี้เคยมอบแล้ว (เปิดอยู่หรือปิดแล้ว ไม่นับที่ยกเลิก)
+      isAssigned: (jobId, stepCode) => assigned.has(`${jobId}|${stepCode}`),
+      // มีการมอบที่ยังไม่ปิดและไม่ถูกยกเลิก = เอาขั้นนี้ออกจากงานไม่ได้ (ตรงกับฐานข้อมูล 20270305010000)
+      isHeld: (jobId, stepCode) => held.has(`${jobId}|${stepCode}`),
       groupOf: (jobId, stepCode, workerId) => groups.get(`${jobId}|${stepCode}|${workerId}`)?.list ?? [],
     };
   }
@@ -2174,6 +2182,18 @@
     const step = (grPlanOf(data, jobId)?.steps ?? []).find((entry) => entry.code === stepCode);
     if (!step) return null;
     return Math.max(0, grRound((Number(step.qtyTarget) || 0) - ix.recordedOf(jobId, stepCode) - ix.assignedLeftOf(jobId, stepCode)));
+  }
+  // มอบหมายเสร็จสิ้น (เจ้าของสั่ง 2026-12-22): แบ่งขั้นของงานเป็น keep = เคยมอบหรือมีผลแล้ว (คงลำดับและต้องทำเดิม) · drop = ไม่เคยมอบและไม่มีผล (เอาออกจากงาน)
+  // short = ขั้นใน keep ที่มอบยังไม่ครบ [{ code, left }] (หัวหน้ามอบส่วนที่ขาดเพิ่มทีหลังได้) · completes = เหลือแค่ keep แล้วยอดดีของงานถึงแผน (งานเสร็จทันที) · null = งานยังไม่ตั้งขั้นตอน
+  function grFinishPlan(data, job, ix = grAssignmentIndex(data)) {
+    const steps = grPlanOf(data, job?.id)?.steps;
+    if (!steps?.length) return null;
+    const recorded = new Set(grActiveRecords(data, job.id).map((record) => record.stepCode));
+    const used = (step) => recorded.has(step.code) || ix.isAssigned(job.id, step.code);
+    const keep = steps.filter(used);
+    const short = keep.map((step) => ({ code: step.code, left: grStepRemaining(data, job.id, step.code, ix) })).filter((row) => row.left >= 1);
+    const good = grJobTotals(data, job.id, keep)?.good ?? 0;
+    return { keep, drop: steps.filter((step) => !used(step)), short, completes: recorded.size > 0 && good + 1e-9 >= (Number(job.qtyPlanned) || 0) };
   }
   // ชั่วโมงที่ผู้ทำมีเหลืออยู่ของงานที่เปิด = ชั่วโมงที่มอบ x ส่วนที่ยังไม่ทำ ÷ ยอดที่มอบ (มอบวันนี้ยังไม่ทำ = เต็มจำนวน) · ใช้เทียบกับวันละ 8 ชม.
   const grWorkerHours = (data, workerId, ix = grAssignmentIndex(data)) => grRound(ix.openOf(workerId)
@@ -2282,7 +2302,7 @@
     deptHandoverSummary, pkToWhPosition, pkReadiness, deptMaterials,
     grConfig, grPeople, grStepOf, grStepName, grTarget, grRequired, grPercent, grPlanOf, grDefaultSteps, grActiveRecords, grJobTotals, grHandoverSummary, grJobProgress,
     grIssuedSince, grRequestState, grOpenRequests, grRodCodesOf, grLotsIssued, grDay, grSummary,
-    GR_DAY_HOURS, grAssignmentIndex, grAssignmentDone, grAssignmentGood, grAssignmentLeft, grAssignmentOpen, grAssignmentCarried, grAssignmentCancelable, grAssignmentDept, grAssignmentsOf, grOpenAssignments, grStaffAssigned, grStepRemaining, grWorkerHours, grPlanHours, grAssignTarget, grAssignCheck,
+    GR_DAY_HOURS, grFinishPlan, grAssignmentIndex, grAssignmentDone, grAssignmentGood, grAssignmentLeft, grAssignmentOpen, grAssignmentCarried, grAssignmentCancelable, grAssignmentDept, grAssignmentsOf, grOpenAssignments, grStaffAssigned, grStepRemaining, grWorkerHours, grPlanHours, grAssignTarget, grAssignCheck,
     grWorkRunning, grWorkStarted, grWorkSeconds, grBillSeconds, grBillHours, grClock,
     DEFAULT_PROCESSES, structureTree, flowOf, productionSteps,
     toCsv, fmtDate, fmtDateTime, fmtQty, fmtNum, toInputDate, fromInputDate, orderTypeOf,

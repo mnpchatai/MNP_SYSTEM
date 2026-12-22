@@ -281,6 +281,12 @@ test("GR dialogs: set steps (head, default = all 9 main steps), request rods (st
   assert.equal((again.html.match(/data-gr-move="down"/g) ?? []).length, order.length, "and down");
   assert.match(again.html, /aria-label="เลื่อน เจาะ ขึ้น"/);
   assert.equal(typeof again.bind, "function", "the dialog binds the move buttons");
+  // ขั้นที่มีการมอบเปิดอยู่: ช่องติ๊กล็อกไว้และยังส่งไปกับฟอร์ม · ขั้นอื่นยังเอาออกได้
+  dataOf(head).grAssignments.push({ id: "lock-1", jobId: fresh.id, orderId: fresh.orderId, itemCode: fresh.itemCode, stepCode: "GR-04", workerId: "B05", workerName: "มานี", assignedDate: "2026-11-23", hours: 1, qty: 5, status: "open", createdAt: 1 });
+  const lockedHtml = dialog(head, "grSteps", { jobId: fresh.id }).html;
+  assert.match(lockedHtml, /<input type="hidden" name="code\[\]" value="GR-04"><input type="checkbox"[^>]*checked disabled title="มอบหมายไปแล้ว/);
+  assert.match(lockedHtml, /name="code\[\]" value="GR-09" checked>/);
+  dataOf(head).grAssignments.pop();
   // routing ไม่มีผลต่อค่าเริ่ม: เริ่มครบ 9 ขั้นสายหลักตามลำดับในตั้งค่าเสมอ
   const other = jobOf(head, "SE-TP01-OR01-75-3-30");
   const routing = dataOf(head).routings.find((entry) => entry.itemCode === other.itemCode && entry.status === "approved");
@@ -598,4 +604,30 @@ test("GR มอบหมายงาน: the head picks item → part → step �
   assert.equal(dialog(staff, "grAssignCancel", { assignmentId: open.id }), null, "staff may not");
   const started = dataOf(head).grAssignments.find((row) => row.stepCode === "GR-09");
   assert.equal(dialog(head, "grAssignCancel", { assignmentId: started.id }), null, "work in progress cannot be cancelled");
+});
+
+// ---------- มอบหมายเสร็จสิ้น (เจ้าของสั่ง 2026-12-22) ----------
+test("GR มอบหมายงาน: มอบหมายเสร็จสิ้น asks to confirm or cancel, lists the steps that leave, and the steps left show what is missing", async () => {
+  const head = as("head");
+  const job = jobOf(head, HL);
+  const item = job.fgCodes?.[0] ?? job.itemCode;
+  const query = `tab=assign&it=${encodeURIComponent(item)}&j=${job.id}`;
+  const R = head.context.MNP_BOM_RULES;
+  const plan = R.grFinishPlan(dataOf(head), job);
+  assert.ok(plan.keep.length && plan.drop.length, "the demo job has assigned and untouched steps");
+  const page = await gr(head, query);
+  assert.match(page, /data-rf-open="grAssignFinish"[^>]*>[\s\S]*?มอบหมายเสร็จสิ้น/);
+  assert.match(page, /ยังขาด \d+ จาก \d+ ชิ้น/, "a step assigned in part says what is missing");
+  const box = dialog(head, "grAssignFinish", { jobId: job.id }).html;
+  assert.match(box, />ยกเลิก<\/button>/);
+  assert.match(box, />ยืนยัน<\/button>/);
+  assert.match(box, /เอาออกจากงานนี้/);
+  assert.match(box, /ยังมอบไม่ครบ/);
+  assert.equal(dialog(as("staff"), "grAssignFinish", { jobId: job.id }), null, "staff may not");
+  const payload = head.context.MNP_BOM.transforms().setGrJobSteps({ jobId: job.id, drop: plan.drop.map((step) => step.code) });
+  const result = head.store.run("setGrJobSteps", payload);
+  assert.equal(result.ok, true, result.message);
+  assert.equal(R.grPlanOf(dataOf(head), job.id).steps.map((step) => step.code).join(), plan.keep.map((step) => step.code).join());
+  assert.doesNotMatch(await gr(head, query), /grAssignFinish/, "nothing left to take out");
+  assert.equal(dialog(head, "grAssignFinish", { jobId: job.id }), null);
 });

@@ -179,6 +179,15 @@ test("PT / BG / PK มอบหมายงาน: the head assigns the departme
     assert.ok(page.includes(step));
     assert.doesNotMatch(page, foreign, `${DEPT}: only its own people`);
     assert.doesNotMatch(page, /แผนก GR/);
+    // มอบหมายเสร็จสิ้น มีเฉพาะ GR (การเลือกขั้นของสามแผนกนี้รอเจ้าของกำหนด) แม้งานมีขั้นที่มอบแล้วและขั้นที่ไม่เคยมอบ
+    const steps = head.R.grPlanOf(dataOf(head), job.id).steps;
+    const free = steps.length > 1 ? steps.at(-1).code : `${DEPT}-X1`;
+    if (steps.length < 2) steps.push({ code: free, qtyTarget: steps[0].qtyTarget });
+    dataOf(head).grAssignments = dataOf(head).grAssignments.filter((row) => row.jobId !== job.id || row.stepCode !== free);
+    dataOf(head).grRecords = dataOf(head).grRecords.filter((row) => row.jobId !== job.id || row.stepCode !== free);
+    const finish = head.R.grFinishPlan(dataOf(head), job);
+    assert.ok(finish.keep.length && finish.drop.length, `${DEPT}: assigned and never assigned steps`);
+    assert.doesNotMatch(await head.open(CODE[dept], new URLSearchParams({ tab: "assign", it: item, j: job.id }).toString()), /มอบหมายเสร็จสิ้น/);
     // พนักงานของแผนก
     const staff = as(dept);
     swap(staff);
