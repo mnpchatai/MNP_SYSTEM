@@ -453,10 +453,10 @@ test("GR งานของฉัน: the staff see the assigned task on top —
   for (const label of ["เป้าหมาย/ชม. (100%)", "ต้องทำได้/วัน", "ทำแล้ววันนี้"]) assert.ok(panel.includes(label), label);
   // เริ่ม / พัก / ส่งงาน (20270303010000): ข้อมูลสาธิต B05 กำลังทำเจาะ = ปุ่มพักงาน + เวลา · ส่งงานไม่มีช่องชั่วโมง เหตุผลของเสียเป็นปุ่ม
   assert.match(panel, /data-gra-work="run"/);
-  assert.match(panel, /กำลังทำ ตั้งแต่ \d\d:\d\d/);
+  assert.match(panel, /กำลังทำ(?: OT)? ตั้งแต่ \d\d:\d\d/);
   assert.match(panel, /data-rf-action="pauseGrWork"/);
   assert.doesNotMatch(panel, /data-rf-action="startGrWork"/);
-  assert.match(panel, /class="gra-clock"[^>]*>[\s\S]*?\d+:\d\d/, "the time worked");
+  assert.match(panel, /class="gra-clock"[^>]*>[\s\S]*?วัน[\s\S]*?ชม\.[\s\S]*?นาที[\s\S]*?วินาที/, "the time worked");
   assert.match(panel, /data-rf-form="submitGrWork"/);
   assert.doesNotMatch(panel, /data-rf-form="addGrRecord"/);
   for (const label of ["ดี (ชิ้น)", "เสีย (ชิ้น)"]) assert.ok(panel.includes(label), label);
@@ -630,4 +630,25 @@ test("GR มอบหมายงาน: มอบหมายเสร็จส
   assert.equal(R.grPlanOf(dataOf(head), job.id).steps.map((step) => step.code).join(), plan.keep.map((step) => step.code).join());
   assert.doesNotMatch(await gr(head, query), /grAssignFinish/, "nothing left to take out");
   assert.equal(dialog(head, "grAssignFinish", { jobId: job.id }), null);
+});
+
+// ---------- OT ของงานที่ได้รับมอบ (20270306010000_bom_work_overtime.sql) ----------
+test("GR OT: a head sees unconfirmed OT with a confirm button for that day, the worker sees only its state; confirming removes it from the list", async () => {
+  const DAY = "2026-01-05";
+  const withOt = (env, day = {}) => { dataOf(env).grAssignments.find((row) => row.workerId === "B05" && row.stepCode === "GR-09").otDays = [{ date: DAY, sec: 5400, confirmedBy: null, confirmedAt: null, ...day }]; };
+  const listOf = (html) => html.match(/<section class="card rf-card gra-close" aria-label="OT ที่รอยืนยัน">[\s\S]*?<\/section>/)?.[0] ?? "";
+  const head = as("head");
+  withOt(head);
+  const list = listOf(await gr(head));
+  assert.match(list, /0 วัน 1 ชม\. 30 นาที 0 วินาที/);
+  assert.match(list, /data-rf-action="confirmGrOt"/);
+  assert.ok(list.includes(DAY), "the button confirms that day");
+  const staff = as("staff");
+  withOt(staff);
+  const mine = await gr(staff);
+  assert.doesNotMatch(mine, /confirmGrOt/);
+  assert.match(mine, /<div class="gra-ot"><span>OT [\s\S]*?0 วัน 1 ชม\. 30 นาที 0 วินาที/);
+  const done = as("head");
+  withOt(done, { confirmedBy: "หัวหน้า", confirmedAt: Date.parse(`${DAY}T20:00:00+07:00`) });
+  assert.ok(!listOf(await gr(done)).includes(DAY));
 });

@@ -2804,31 +2804,81 @@
     if (isGrClosedShort(job)) fail("ฝ่ายวางแผนปิดงานนี้แล้ว");
     return job;
   }
-  // ปิดช่วงที่กำลังทำ: บวกเวลาเข้า workedSec / unbilledSec (วินาทีเต็ม)
+  // ปิดช่วงที่กำลังทำ: บวกเวลาเข้า workedSec / unbilledSec / otDays (วินาทีเต็ม · กติกาเวลาใน rules.grWorkSpan)
   function grAccrue(row, now) {
     if (!rules().grWorkRunning(row)) return;
-    const since = Number(row.runSince);
-    const from = Number(row.billFrom ?? row.runSince);
-    row.workedSec = (Number(row.workedSec) || 0) + Math.max(0, Math.round((now - since) / 1000));
-    row.unbilledSec = (Number(row.unbilledSec) || 0) + Math.max(0, Math.round((now - from) / 1000));
+    const R = rules();
+    const span = R.grWorkSpan(row, now);
+    const bill = R.grWorkSpan(row, now, row.billFrom);
+    row.workedSec = (Number(row.workedSec) || 0) + Math.round(span.normal) + Math.round(span.ot);
+    row.unbilledSec = (Number(row.unbilledSec) || 0) + Math.round(bill.normal) + Math.round(bill.ot);
+    if (Math.round(span.ot) > 0) row.otDays = R.grOtDays(row, now).map((day) => ({ ...day, sec: Math.round(day.sec) }));
     row.runSince = null;
     row.billFrom = null;
+    row.runOt = false;
   }
   const grStepLabel = (d, row) => `${row.jobId} ${rules().grStepName(rules().grConfig(d, deptOfJobId(d, row.jobId)), row.stepCode)}`;
   const grUnitOf = (d, row) => rules().uomLabel((d.jobs ?? []).find((job) => job.id === row.jobId)?.uom ?? "pcs");
+  // กด ทำ OT ไว้แล้ววันนี้ (งานใดก็ได้ของคนนี้): ช่วงใหม่ไม่หยุดที่ 17:00
+  const grOtOn = (d, workerId, now) => (d.grAssignments ?? []).some((entry) => entry.workerId === workerId && (entry.otDays ?? []).some((day) => day.on && day.date === rules().grDay(now)));
+  // OT ของวันหนึ่งในแถวมอบ: แก้เฉพาะช่องที่ส่งมา
+  const grPutOtDay = (row, date, patch) => {
+    const old = (row.otDays ?? []).find((day) => day.date === date) ?? { date, sec: 0, on: false, confirmedBy: null, confirmedAt: null };
+    row.otDays = [...(row.otDays ?? []).filter((day) => day.date !== date), { ...old, ...patch }].sort((a, b) => a.date.localeCompare(b.date));
+  };
+  // OT ของหัวหน้าแผนก = ผู้จัดการโรงงานยืนยันเท่านั้น (เจ้าของสั่ง 2026-12-23) · คนอื่น = หัวหน้าของแผนกหรือฝ่ายวางแผน
+  const isGrHeadWorker = (d, row) => row.workerHead ?? isDeptHead((d.users ?? []).find((user) => user.id === row.workerId), deptOfJobId(d, row.jobId));
+  const isFactoryManager = (user) => Boolean(user) && (user.roleCode ? user.roleCode === "factory_manager" : user.role === "manager" && !STEP_DEPTS.includes(user.dept));
+  const canConfirmGrOt = (d, user, row) => (isGrHeadWorker(d, row) ? isFactoryManager(user) : canDeptAssign(user, deptOfJobId(d, row.jobId)));
   function startGrWork(d, p, ctx) {
     const user = requireUser(ctx);
     const R = rules();
     const row = grMyAssignment(d, p, user);
     grWorkJob(d, row);
     if (!R.grAssignmentOpen(d, row)) fail("ส่งงานนี้ครบยอดแล้ว รอหัวหน้าแผนกยืนยันปิด");
-    if (R.grWorkRunning(row)) fail("งานนี้กำลังทำอยู่แล้ว");
+    if (R.grWorkLive(row, ctx.now)) fail("งานนี้กำลังทำอยู่แล้ว");
+    grAccrue(row, ctx.now); // นาฬิกาหยุดเองไปแล้ว (17:00 / เที่ยงคืน): ปิดช่วงเดิมก่อนเริ่มช่วงใหม่
     // งานอื่นของคนเดียวกันที่กำลังทำอยู่ = พักให้อัตโนมัติ (ทำได้ทีละงาน)
     const paused = (d.grAssignments ?? []).filter((entry) => entry !== row && entry.workerId === user.id && R.grWorkRunning(entry));
     for (const entry of paused) { grAccrue(entry, ctx.now); Object.assign(entry, { updatedBy: user.name, updatedAt: ctx.now }); }
-    Object.assign(row, { runSince: ctx.now, billFrom: ctx.now, startedAt: row.startedAt ?? ctx.now, updatedBy: user.name, updatedAt: ctx.now });
+    Object.assign(row, { runSince: ctx.now, billFrom: ctx.now, runOt: ctx.now >= R.grWorkEnd(ctx.now) || grOtOn(d, user.id, ctx.now), startedAt: row.startedAt ?? ctx.now, updatedBy: user.name, updatedAt: ctx.now });
     audit(d, ctx, `เริ่มงาน ${deptOfJobId(d, row.jobId)}`, `${grStepLabel(d, row)} ${row.workerName}${paused.length ? ` (พักงานเดิมให้ ${paused.length} งาน)` : ""}`);
     return { id: row.id, summary: "เริ่มงาน", section: "grAssignments", request: [{ id: row.id }] };
+  }
+  // ทำ OT ต่อ (20270306010000): กดก่อน 17:00 ขณะกำลังทำ = นาฬิกาไม่หยุดเองที่ 17:00 · หลัง 17:00 ใช้ startGrWork (เป็น OT เอง)
+  function startGrOt(d, p, ctx) {
+    const user = requireUser(ctx);
+    const R = rules();
+    const row = grMyAssignment(d, p, user);
+    if (!R.grWorkLive(row, ctx.now)) fail("งานนี้ไม่ได้กำลังนับเวลาอยู่ กด เริ่มงาน แทน (หลัง 17:00 นับเป็น OT)");
+    if (row.runOt) fail("เปิด OT ของงานนี้แล้ว");
+    grPutOtDay(row, R.grDay(ctx.now), { on: true });
+    Object.assign(row, { runOt: true, updatedBy: user.name, updatedAt: ctx.now });
+    audit(d, ctx, `ทำ OT ${deptOfJobId(d, row.jobId)}`, `${grStepLabel(d, row)} ${row.workerName}`);
+    return { id: row.id, summary: "ทำ OT", section: "grAssignments", request: [{ id: row.id }] };
+  }
+  // หัวหน้ายืนยัน OT: { rows: [{ id, workDate }] } · ก่อนทำ = วันนี้ของงานที่เปิดอยู่ · หลังทำ = วันที่มีเวลา OT · ยืนยันครอบคลุม OT ของงานนั้นทั้งวัน
+  function confirmGrOt(d, p, ctx) {
+    const user = requireUser(ctx);
+    const R = rules();
+    const list = Array.isArray(p?.rows) ? p.rows : [];
+    if (!list.length || list.length > 50) fail("ไม่พบ OT ที่จะยืนยัน");
+    const request = list.map((entry) => {
+      const row = grAsgOf(d, entry);
+      const dept = deptOfJobId(d, row.jobId);
+      if (!canConfirmGrOt(d, user, row)) fail(isGrHeadWorker(d, row) ? "OT ของหัวหน้าแผนกยืนยันได้โดยผู้จัดการโรงงานเท่านั้น" : `ยืนยัน OT ได้โดยหัวหน้าแผนก ${dept} หรือฝ่ายวางแผนเท่านั้น`);
+      const date = String(entry?.workDate ?? "");
+      if (R.grWorkRunning(row) && !R.grWorkLive(row, ctx.now)) grAccrue(row, ctx.now);
+      const day = R.grOtDays(row, ctx.now).find((item) => item.date === date);
+      if (!day?.sec && !(date === R.grDay(ctx.now) && row.status === "open")) fail("งานนี้ไม่มี OT ในวันที่เลือก");
+      if (!day?.confirmedAt) {
+        grPutOtDay(row, date, { confirmedBy: user.name, confirmedAt: ctx.now });
+        Object.assign(row, { updatedBy: user.name, updatedAt: ctx.now });
+        audit(d, ctx, `ยืนยัน OT ${dept}`, `${grStepLabel(d, row)} ${row.workerName} ${date}`);
+      }
+      return { id: row.id, workDate: date };
+    });
+    return { id: request[0].id, summary: grAsgOf(d, request[0]).workerName, section: "grAssignments", request };
   }
   function pauseGrWork(d, p, ctx) {
     const user = requireUser(ctx);
@@ -3082,12 +3132,12 @@
     saveColor, saveColorSet, removeColorSet, learnColorSet, savePackage, removePackage, createVariant,
     saveCustomer, createOrder, addOrderItem, removeOrderItem, updateOrderItem, explodeOrder, releaseOrder, addJobsForChanges, setStockCount, setStockCounts, cancelOrder,
     updateOrderHeader, sendOrderToPlanning, decideOrderRequest, receiveFg, deliverFg, closeOrderShort, closeOrder, reverseFg, receiveRods, decideRods, issueRods, reverseRodIssue, adjustRods, receiveRodsOpening, setRodLocation,
-    saveGrConfig, setGrJobSteps, addGrRecord, editGrRecord, voidGrRecord, assignGrWork, cancelGrAssignment, startGrWork, pauseGrWork, submitGrWork, closeGrAssignment, requestRods, cancelRodRequest, sendGrToPk, receiveGrAtPk, cancelGrHandover,
+    saveGrConfig, setGrJobSteps, addGrRecord, editGrRecord, voidGrRecord, assignGrWork, cancelGrAssignment, startGrWork, pauseGrWork, submitGrWork, closeGrAssignment, startGrOt, confirmGrOt, requestRods, cancelRodRequest, sendGrToPk, receiveGrAtPk, cancelGrHandover,
     sendToPk, receiveAtPk, cancelHandover, sendPkToWh, cancelPkToWh,
     reportJob, setJobStatus, linkJobToRubberFlow, saveRouting, saveProcess, setItemImage, countPartStock, issueOrderParts, undoOrderParts, returnOrderParts,
     helpers: { customerName, customerKey, startedJobs, isPartJob, isOpenJob, isLinkedJob, jobCloseNote, jobHoldNote, deptText, canIssueParts, canHandleFg, canReverseFg, partIssuePlan, stockRowOf, itemOf, approvedBomOf, routingOf, processOf, processesOf, bomById, canPlan, canSeeCost, canCount, canSetSafety, canWorkJob, canLinkRubberflow, isBoss, rbJobKg, rubberflowNotice, siblingsOf, pickSibling, colorSetOf, packageOf, NO_BOM_KINDS, canStoreRods, canDecideRods, canSeeRodHolds, canAdjustRods, newUuid,
       isDeptHead, canEditMachines, canGrLead, canGrAssign, canGrRecord, canReceiveGr, canReverseGrReceipt, isGrPlanned, isGrClosedShort, hasGrRecords, grJobBlock, grRecordBlock,
-      STEP_DEPTS, canDeptLead, canDeptAssign, canDeptRecord, canReceiveAtPk, canReversePkReceipt, canSendPkToWh, handoverTarget,
+      STEP_DEPTS, canDeptLead, canDeptAssign, canConfirmGrOt, isGrHeadWorker, canDeptRecord, canReceiveAtPk, canReversePkReceipt, canSendPkToWh, handoverTarget,
       canSell, canPlanOrders, canOrder, salesOnly, orderSource, isSentOrder, orderRequestsOf, openOrderRequests, staleChangeNotice, noticeMode, orderLocked, salesCancelled, salesCancelPending, SALES_PENDING_SHORT,
       salesChangeSummary, SALES_PENDING_TEXT, DECISION_LABEL, extraJobsFor },
   };

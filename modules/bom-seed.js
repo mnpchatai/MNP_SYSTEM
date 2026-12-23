@@ -237,6 +237,7 @@
     own(now - 2.5 * HOUR, now - HOUR, "GR-05", 25);
     A.sendGrToPk(d, { jobId: job.id, qty: 25 }, at(now - 30 * 60000, "planner"));
     A.startGrWork(d, { id: asgOf("GR-09").id }, at(now - 20 * 60000, "gr"));
+    if (!R.grWorkLive(asgOf("GR-09"), now) && !asgOf("GR-09").runOt) A.startGrOt(d, { id: asgOf("GR-09").id }, at(now - 20 * 60000, "gr")); // คร่อม 17:00: ทำ OT ต่อ
     // id ของแถวคงที่ (ชุดสาธิตเหมือนกันทุกครั้งเมื่อ now เท่ากัน): แถวเหล่านี้ไม่ถูกอ้างจากที่อื่นแล้ว
     fixGrDemoIds(d);
   }

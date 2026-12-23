@@ -144,7 +144,7 @@
       ? F.pageHead(ctx, "เสร็จแล้ว", `${ui.link("งานที่ยังไม่เสร็จ", grUrl(ctx), "btn rf-btn secondary small")}${syncLine()}`)
       : F.viewHead(ctx, `${canAssign(ctx) ? ui.link("มอบหมายงาน", grUrl(ctx, { tab: "assign" }), "btn rf-btn") : ""}${ui.link("เสร็จแล้ว", grUrl(ctx, { st: "done" }), "btn rf-btn secondary small")}`);
     // งานที่ได้รับมอบอยู่บนสุด (เฉพาะหน้า "งานของฉัน" ที่ยังไม่เสร็จ) · หัวหน้า / ฝ่ายวางแผนมีทางลัดไปหน้ามอบหมายงาน
-    const mine = show === "open" ? `${closePanel(ctx)}${myPanel(ctx)}` : "";
+    const mine = show === "open" ? `${closePanel(ctx)}${otPanel(ctx)}${myPanel(ctx)}` : "";
     const board = mine && cards.length ? `<h2 class="bom-h3">${esc("งานทั้งหมดของแผนก")}</h2>` : "";
     return `${head}${mine}${board}${body}`;
   }
@@ -521,10 +521,62 @@
   const workState = (ctx, a, ix) => {
     const { rules } = ctx;
     if (ix.isWaiting(a)) return { key: "wait", tag: tag("good", "check", "ส่งครบแล้ว รอหัวหน้ายืนยันปิด") };
-    if (rules.grWorkRunning(a)) return { key: "run", tag: tag("info", "clock", `กำลังทำ ตั้งแต่ ${hhmm(a.runSince)}`) };
+    if (rules.grWorkRunning(a)) {
+      const five = rules.grWorkEnd(a.runSince);
+      // ไม่ได้กดพัก: นาฬิกาหยุดเองที่ 17:00 (OT = เที่ยงคืน) · แถวยังไม่ปิดช่วงจนกว่าจะกดเริ่ม / ส่งงาน
+      if (!rules.grWorkLive(a, ctx.now)) return { key: "pause", tag: tag("warn", "history", `หยุดเวลาอัตโนมัติ ${a.runOt ? "24:00" : "17:00"}`, "ไม่ได้กดพักงาน ระบบจึงหยุดนับเวลาให้") };
+      if (ctx.now >= five) return { key: "run", tag: tag("info", "clock", `กำลังทำ OT ตั้งแต่ ${hhmm(Math.max(a.runSince, five))}`) };
+      return { key: "run", tag: tag("info", "clock", `กำลังทำ ตั้งแต่ ${hhmm(a.runSince)}`) };
+    }
     if (rules.grWorkStarted(a)) return { key: "pause", tag: tag("warn", "history", "พักงานอยู่") };
     return { key: "new", tag: tag("", "info", "ยังไม่เริ่มงาน") };
   };
+  // เวลาทำงาน "0 วัน 1 ชม. 38 นาที 25 วินาที" (เจ้าของสั่ง 2026-12-23) · live = แถวมอบที่กำลังนับ: bindClocks เดินวินาทีให้
+  const clockParts = (rules, seconds) => rules.grClockParts(seconds).map(([value, unit]) => `<span class="gra-clock-part"><b class="rf-mono">${esc(value)}</b> <small>${esc(unit)}</small></span>`).join(" ");
+  const recordTime = (rules, record) => rules.grClock(Math.round(num(record.hours) * 3600));
+  // OT ของพนักงานรายวัน (แถวมอบทุกสถานะของแผนกนี้): [{ date, sec, open: แถวที่มี OT และยังไม่ยืนยัน, confirmedBy }] เก่าก่อน
+  function otOf(ctx, workerId, dept) {
+    const { rules, data } = ctx;
+    const days = new Map();
+    for (const row of data.grAssignments ?? []) {
+      if (row.workerId !== workerId || rules.grAssignmentDept(data, row) !== dept) continue;
+      for (const day of rules.grOtDays(row, ctx.now)) {
+        if (!(day.sec > 0) && !day.confirmedAt) continue; // กด ทำ OT ไว้ ยังไม่มีเวลา OT
+        const entry = days.get(day.date) ?? { date: day.date, sec: 0, open: [], confirmedBy: "" };
+        entry.sec += day.sec;
+        if (day.confirmedAt) entry.confirmedBy = day.confirmedBy || entry.confirmedBy || "หัวหน้า";
+        else if (day.sec > 0) entry.open.push(row);
+        days.set(day.date, entry);
+      }
+    }
+    return [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
+  }
+  // ปุ่มยืนยัน OT หนึ่งคนหนึ่งวัน · วันนี้ = รวมงานที่เปิดอยู่ทุกงานของคนนั้น (ครอบคลุม OT ที่ยังไม่ได้ทำ)
+  function otButton(ctx, person, date, openRows, dept) {
+    const { ui, rules, data } = ctx;
+    const today = todayOf(ctx);
+    const rest = date === today ? (data.grAssignments ?? []).filter((row) => row.workerId === person.id && row.status === "open" && rules.grAssignmentDept(data, row) === dept
+      && !openRows.includes(row) && !(row.otDays ?? []).some((day) => day.date === date && day.confirmedAt)) : [];
+    const rows = [...openRows, ...rest].slice(0, 50).map((row) => ({ id: row.id, workDate: date }));
+    if (!rows.length) return "";
+    // OT ของหัวหน้าแผนกเอง: ผู้จัดการโรงงานยืนยัน (ctx.helpers.canConfirmGrOt)
+    if (![...openRows, ...rest].every((row) => ctx.helpers.canConfirmGrOt(data, ctx.user, row))) return openRows.length ? tag("warn", "history", "รอผู้จัดการโรงงานยืนยัน") : "";
+    const early = !openRows.length;
+    return ui.button(early ? "ยืนยัน OT วันนี้ล่วงหน้า" : "ยืนยัน OT", { action: "confirmGrOt", args: { rows }, className: early ? "secondary small" : "small", success: "ยืนยัน OT ของ {result} แล้ว",
+      confirmText: `ยืนยัน OT ของ ${person.name} ${early ? "วันนี้ล่วงหน้า" : `วันที่ ${dayText(ctx, date)}`}? ${date === today ? "ครอบคลุม OT ของงานที่เปิดอยู่ทั้งวันนี้" : "ยืนยันแล้วย้อนไม่ได้"}`, ariaLabel: `ยืนยัน OT ${person.name}` });
+  }
+  // หัวหน้า / ฝ่ายวางแผน: OT ที่ทำแล้วและยังไม่ยืนยัน ทุกคนทุกวันของแผนก
+  function otPanel(ctx) {
+    const { rules, data } = ctx;
+    if (!canAssign(ctx)) return "";
+    const dept = deptOf(ctx);
+    const people = new Map((data.grAssignments ?? []).map((row) => [row.workerId, row.workerName || row.workerId]));
+    const rows = [...people].flatMap(([id, name]) => otOf(ctx, id, dept).filter((day) => day.open.length).map((day) => ({ id, name, day })))
+      .sort((a, b) => a.day.date.localeCompare(b.day.date) || a.name.localeCompare(b.name, "th"));
+    if (!rows.length) return "";
+    return `<section class="card rf-card gra-close" aria-label="OT ที่รอยืนยัน"><h2 class="bom-h3">${esc(`รอยืนยัน OT ${rows.length} รายการ`)}</h2><ul class="gra-list">${rows.map(({ id, name, day }) =>
+      `<li><span><b>${esc(name)}</b><small>${esc(`${dayText(ctx, day.date)} · ${rules.grClock(day.sec)}`)}</small></span>${otButton(ctx, { id, name }, day.date, day.open, dept)}</li>`).join("")}</ul></section>`;
+  }
   function myPanel(ctx) {
     const { ui, rules, data, user } = ctx;
     if (!user?.id) return "";
@@ -563,17 +615,25 @@
       ? `<section class="gra-sec"><h3>ที่ฉันส่งวันนี้</h3><ul class="gra-list">${mineToday.map((record) => {
         const who = `${hhmm(record.createdAt)} ${stepName}`;
         const buttons = ctx.helpers.grRecordBlock?.(data, user, record, ctx.now) ? "" : `${ui.openButton("แก้ไข", "grRecordEdit", { recordId: record.id }, { className: "secondary small", ariaLabel: `แก้ไขผล ${who}` })}${ui.openButton("ยกเลิก", "grRecordVoid", { recordId: record.id }, { className: "secondary small", ariaLabel: `ยกเลิกผล ${who}` })}`;
-        return `<li><span class="rf-mono">${esc(hhmm(record.createdAt))}</span><span>${esc(`ดี ${rules.fmtQty(record.good)}`)}${num(record.reject) ? esc(` · เสีย ${rules.fmtQty(record.reject)}${record.reason ? ` (${record.reason})` : ""}`) : ""}</span><span class="rf-mono">${esc(`${rules.fmtNum(record.hours)} ชม.`)}</span><span class="gra-row-actions">${buttons}</span></li>`;
+        return `<li><span class="rf-mono">${esc(hhmm(record.createdAt))}</span><span>${esc(`ดี ${rules.fmtQty(record.good)}`)}${num(record.reject) ? esc(` · เสีย ${rules.fmtQty(record.reject)}${record.reason ? ` (${record.reason})` : ""}`) : ""}</span><span class="rf-mono">${esc(recordTime(rules, record))}</span><span class="gra-row-actions">${buttons}</span></li>`;
       }).join("")}</ul></section>` : "";
     const kpi = (label, value, note = "") => `<div class="gra-kpi-tile"><small>${esc(label)}</small><b>${value}</b>${note ? `<small>${esc(note)}</small>` : ""}</div>`;
     const carried = rules.grAssignmentCarried(data, a, today, ix);
     // เริ่ม / พักงาน: ปุ่มเดียวสลับตามสถานะ · เวลาทำงานรวมของงานนี้ (ทุกวัน) อยู่ข้างปุ่ม
     const worked = rules.grWorkSeconds(a, ctx.now);
-    const clock = rules.grWorkStarted(a) ? `<span class="gra-clock" title="${attr("เวลาทำงานรวมของงานนี้ ไม่นับช่วงที่พัก")}">${ic("clock")}<b class="rf-mono">${esc(rules.grClock(worked))}</b><small>ชม.</small></span>` : "";
+    const ticking = state.key === "run" ? ` data-gra-clock="${attr(JSON.stringify({ runSince: a.runSince, runOt: Boolean(a.runOt), workedSec: num(a.workedSec) }))}"` : "";
+    const clock = rules.grWorkStarted(a) ? `<span class="gra-clock" role="timer" title="${attr("เวลาทำงานรวมของงานนี้ ไม่นับช่วงที่พักและพักเที่ยง 12:00–13:00 · 1 วัน = 8 ชม.ทำงาน")}">${ic("clock")}<span class="gra-clock-parts"${ticking}>${clockParts(rules, worked)}</span></span>` : "";
+    // OT: ปุ่มเปิด OT ล่วงหน้าตั้งแต่ 16:00 (ไม่กด = นาฬิกาหยุดเองที่ 17:00) · เริ่มงานหลัง 17:00 = OT เอง
+    const five = rules.grWorkEnd(ctx.now);
+    const otToggle = state.key !== "run" || ctx.now >= five ? "" : a.runOt ? tag("info", "clock", "ทำ OT ต่อหลัง 17:00")
+      : ctx.now >= five - 3600000 ? ui.button("ทำ OT ต่อหลัง 17:00", { action: "startGrOt", args: { id: a.id }, className: "secondary", success: "เปิด OT แล้ว นาฬิกาจะไม่หยุดที่ 17:00", ariaLabel: `ทำ OT ${stepName} ${job.name}` }) : "";
+    const boss = ctx.helpers.isGrHeadWorker(data, a) ? "ผู้จัดการโรงงาน" : "หัวหน้า";
+    const otLines = rules.grOtDays(a, ctx.now).filter((day) => (day.date === today && (day.sec > 0 || day.confirmedAt)) || (day.sec > 0 && !day.confirmedAt))
+      .map((day) => `<div class="gra-ot"><span>${esc(`OT ${day.date === today ? "วันนี้" : dayText(ctx, day.date)}`)}</span>${day.sec > 0 ? `<span class="rf-mono"${ticking && day.date === today ? ` data-gra-ot="${attr(num((a.otDays ?? []).find((entry) => entry.date === today)?.sec))}"` : ""}>${esc(rules.grClock(day.sec))}</span>` : ""}${day.confirmedAt ? tag("good", "check", `${boss}ยืนยันแล้ว`) : tag("warn", "history", `รอ${boss}ยืนยัน`)}</div>`).join("");
     const toggle = state.key === "run"
       ? ui.button("พักงาน", { action: "pauseGrWork", args: { id: a.id }, className: "secondary gra-work-btn", success: "พักงานแล้ว", ariaLabel: `พักงาน ${stepName} ${job.name}` })
-      : state.key === "wait" ? "" : ui.button("เริ่มงาน", { action: "startGrWork", args: { id: a.id }, className: "gra-work-btn", success: "เริ่มงานแล้ว", ariaLabel: `เริ่มงาน ${stepName} ${job.name}` });
-    const workRow = `<div class="gra-work" data-gra-work="${attr(state.key)}">${state.tag}${clock}${toggle}</div>`;
+      : state.key === "wait" ? "" : ui.button(ctx.now >= five ? "เริ่มทำ OT" : "เริ่มงาน", { action: "startGrWork", args: { id: a.id }, className: "gra-work-btn", success: "เริ่มงานแล้ว", ariaLabel: `เริ่มงาน ${stepName} ${job.name}` });
+    const workRow = `<div class="gra-work" data-gra-work="${attr(state.key)}">${state.tag}${clock}${otToggle}${toggle}${otLines}</div>`;
     // ส่งงาน: ดี / เสีย + เหตุผลแบบปุ่ม (เลือกได้หนึ่งข้อ เปิดเมื่อมีของเสีย) · ปิดไว้จนกว่าจะกดเริ่มงานครั้งแรก
     const started = rules.grWorkStarted(a);
     const reasonButtons = `<fieldset class="gra-why" data-gr-reason hidden><legend>เสียเพราะอะไร <span class="field-required">(จำเป็น)</span></legend><div class="gra-why-grid">${config.reasons.map((text, i) => `<label class="gra-why-opt"><input type="radio" name="reason" value="${attr(text)}" id="gra-why-${i}"><span>${esc(text)}</span></label>`).join("")}</div></fieldset>`;
@@ -750,7 +810,11 @@
               ? ui.openButton("ยกเลิกงานนี้", "grAssignCancel", { assignmentId: row.id }, { className: "secondary small", ariaLabel: `ยกเลิกงาน ${person.name} ${stepName} ${job.name}` }) : "";
           return `<div class="gra-asg"><div class="gra-asg-top"><span>${esc(`${stepName} · ${job.name}`)}<small>${esc(`ใบ ${job.orderId}`)}</small></span><b class="rf-mono">${esc(`${rules.fmtQty(good)}/${rules.fmtQty(row.qty)}`)}</b></div>${ui.progress(good, row.qty, "")}<div class="gra-asg-meta">${state.tag}${carried ? tag("warn", "history", `ยกมาจาก ${dayText(ctx, row.assignedDate)}`) : ""}${action}</div></div>`;
         }).join("");
-        return `<article class="card rf-card gra-team-card"><div class="gra-team-top"><h3>${esc(person.name)}</h3>${state}</div>${rows}</article>`;
+        // OT ของคนนี้: ที่รอยืนยันทุกวัน + ของวันนี้ · ยังไม่มี OT วันนี้ = ยืนยันล่วงหน้าได้
+        const ot = otOf(ctx, person.id, dept);
+        const early = ot.some((entry) => entry.date === today && entry.open.length) ? "" : otButton(ctx, person, today, [], dept);
+        const otRows = ot.filter((entry) => entry.open.length || entry.date === today).map((entry) => `<div class="gra-ot"><span>${esc(`OT ${entry.date === today ? "วันนี้" : dayText(ctx, entry.date)}`)}</span>${entry.sec > 0 ? `<span class="rf-mono">${esc(rules.grClock(entry.sec))}</span>` : ""}${entry.open.length ? otButton(ctx, person, entry.date, entry.open, dept) : tag("good", "check", `ยืนยันแล้ว โดย ${entry.confirmedBy}`)}</div>`).join("");
+        return `<article class="card rf-card gra-team-card"><div class="gra-team-top"><h3>${esc(person.name)}</h3>${state}</div>${rows}${otRows}${early ? `<div class="gra-ot">${early}</div>` : ""}</article>`;
       });
     const { shown, more } = F.limited(ctx, cards);
     return `<aside class="gra-team" aria-label="งานของทีมวันนี้"><h2>งานของทีมวันนี้</h2>${shown.length ? shown.join("") : ui.card(ui.empty(`ยังไม่มีพนักงานแผนก ${dept}`))}${more}</aside>`;
@@ -1105,7 +1169,26 @@
       button.focus?.();
     });
   }
+  // เดินวินาทีของนาฬิกาที่กำลังนับ (ทุก 1 วินาที จนกว่าหน้านี้ถูกวาดใหม่) · ถึง 16:00 / 17:00 / เที่ยงคืน = วาดหน้าใหม่ให้ปุ่มและป้ายตรงสถานะ (รอถ้ากำลังกรอกฟอร์ม)
+  function bindClocks(node, rules) {
+    const clocks = [...node.querySelectorAll("[data-gra-clock]")].map((el) => { try { return { el, row: JSON.parse(el.dataset.graClock) }; } catch { return null; } }).filter(Boolean);
+    if (!clocks.length || typeof root.setInterval !== "function") return;
+    const phase = (row, now) => { const five = rules.grWorkEnd(row.runSince); return `${rules.grWorkLive(row, now)}|${now >= five}|${now >= five - 3600000}`; };
+    const first = clocks.map(({ row }) => phase(row, Date.now()));
+    const busy = () => Boolean(document.querySelector("dialog[open]")) || [...node.querySelectorAll('form[data-rf-form="submitGrWork"] input')].some((input) => input === document.activeElement || (input.type === "radio" ? input.checked !== input.defaultChecked : input.value !== input.defaultValue));
+    const timer = root.setInterval(() => {
+      if (!node.isConnected || !clocks[0].el.isConnected) { root.clearInterval(timer); return; }
+      const now = Date.now();
+      for (const { el, row } of clocks) {
+        el.innerHTML = clockParts(rules, rules.grWorkSeconds(row, now));
+        const ot = el.closest(".gra-work")?.querySelector("[data-gra-ot]");
+        if (ot) ot.textContent = rules.grClock(num(ot.dataset.graOt) + rules.grWorkSpan(row, now).ot);
+      }
+      if (clocks.some(({ row }, index) => phase(row, now) !== first[index]) && !busy()) { root.clearInterval(timer); root.renderRoute?.(); }
+    }, 1000);
+  }
   function bindPage(node, pageCtx) {
+    bindClocks(node, pageCtx.rules);
     node.querySelectorAll("[data-gr-filter]").forEach((select) => select.addEventListener("change", () => { location.hash = pageCtx.pageUrl({ [select.name]: select.value || null, n: null }); }));
     node.querySelectorAll('form[data-rf-form="addGrRecord"], form[data-rf-form="submitGrWork"]').forEach((form) => bindRecordForm(pageCtx, form));
     node.querySelectorAll('form[data-rf-form="saveGrConfig"]').forEach((form) => bindSettings(form));
