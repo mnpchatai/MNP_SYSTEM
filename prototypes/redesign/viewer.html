@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>เลือกหน้าตาใหม่ · MNP Workspace</title>
+  <link rel="icon" href="./favicon.ico" />
+  <link rel="stylesheet" href="./viewer.css" />
+  <script defer src="./viewer.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <fieldset class="looks">
+      <legend class="sr">เลือกแบบ</legend>
+      <label><input type="radio" name="look" value="0" /><span>ปัจจุบัน</span></label>
+      <label><input type="radio" name="look" value="1" /><span>1 โซนสี</span></label>
+      <label><input type="radio" name="look" value="2" /><span>2 ใบสำเนาสี</span></label>
+      <label><input type="radio" name="look" value="3" /><span>3 กระดานงาน</span></label>
+    </fieldset>
+    <label class="screen"><span class="sr">หน้าจอ</span><select id="screen"></select></label>
+    <div class="views">
+      <button type="button" id="phone" aria-pressed="false">จอมือถือ</button>
+      <button type="button" id="compare" aria-pressed="false">เทียบกับปัจจุบัน</button>
+    </div>
+    <p id="about" aria-live="polite"></p>
+  </header>
+  <main id="stage">
+    <figure id="old" hidden><figcaption>ปัจจุบัน</figcaption><div class="box"><iframe title="หน้าตาปัจจุบัน"></iframe></div></figure>
+    <figure id="new"><figcaption id="new-name" hidden></figcaption><div class="box"><iframe title="แบบที่เลือก"></iframe></div></figure>
+  </main>
+</body>
+</html>

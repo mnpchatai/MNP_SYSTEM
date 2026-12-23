@@ -1,0 +1,31 @@
+/* แถบเลือกแบบ: สีกลาง ไม่แย่งสายตาจากแบบที่กำลังดู */
+@font-face { font-family: "Anuphan"; font-weight: 100 700; src: url("./fonts/anuphan-thai.woff2") format("woff2"); unicode-range: U+0E01-0E5B, U+200C-200D, U+25CC; }
+@font-face { font-family: "Anuphan"; font-weight: 100 700; src: url("./fonts/anuphan-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+2000-206F; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); color: #1d2733; background: #aeb9c6; font: 500 14px/1.5 "Anuphan", "Leelawadee UI", Tahoma, sans-serif; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.bar { padding: 8px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; background: #fff; border-bottom: 1px solid #8c9aab; }
+.looks { margin: 0; padding: 0; border: 0; display: flex; gap: 4px; }
+.looks input { position: absolute; opacity: 0; }
+.looks span, .views button, select { min-height: 44px; padding: 0 14px; display: inline-flex; align-items: center; color: inherit; background: #eef1f5; border: 1px solid #b3bfcc; border-radius: 8px; font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.looks input:checked + span, .views button[aria-pressed="true"] { color: #fff; background: #1d2733; border-color: #1d2733; }
+.looks input:focus-visible + span, .views button:focus-visible, select:focus-visible { outline: 3px solid #1769e0; outline-offset: 2px; }
+.views { display: flex; gap: 4px; }
+#about { flex: 1 1 320px; margin: 0; max-width: 90ch; }
+#stage { min-width: 0; display: flex; justify-content: center; gap: 12px; }
+figure { min-width: 0; margin: 0; flex: 1 1 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+figcaption { padding: 6px 12px; font-weight: 700; }
+.box { position: relative; min-height: 0; overflow: hidden; grid-row: 2; }
+iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; background: #fff; transform-origin: 0 0; }
+.is-phone figure { flex: 0 0 390px; padding: 10px 0; }
+.is-phone .box { border-radius: 22px; box-shadow: 0 0 0 8px #1d2733; margin: 8px; }
+.is-phone #stage { gap: 40px; }
+@media (max-width: 760px) {
+  .bar { padding: 6px 8px; gap: 6px; }
+  .looks { width: 100%; }
+  .looks label { flex: 1 1 auto; }
+  .looks span { width: 100%; padding: 0 6px; justify-content: center; font-size: 13px; }
+  .screen { flex: 1; } select { width: 100%; }
+  .views, #about { display: none; }
+}

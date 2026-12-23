@@ -11,3 +11,4 @@
 | ต้นแบบ | คืออะไร | วิธีรัน |
 |---|---|---|
 | [`rubber-mes/`](rubber-mes/) | RubberFlow MES: ควบคุมการผลิตยาง 4 ขั้น (ผสม → รีด → อบ → ตกแต่ง) FEFO, ชั่ง Poka-Yoke, QC Hold อัตโนมัติ, Gatekeeper ส่งมอบ WIP, NCR/CoA, SPC/Cpk, สืบย้อนกลับ, แม่พิมพ์ — React + Vite เก็บข้อมูลใน localStorage | `cd prototypes/rubber-mes && npm install && npm run dev` (http://localhost:5180) |
+| [`redesign/`](redesign/) | แบบจำลองหน้าตาใหม่ของ Pilot Web 3 แบบ (โซนสี / ใบสำเนาสี / กระดานงาน) เทียบกับหน้าปัจจุบัน — `app.js` ตัวจริงกับข้อมูลจำลอง ครอบด้วย CSS/JS ในโฟลเดอร์นี้เท่านั้น ใช้เลือกแบบ ยังไม่ใช่งานที่จะเผยแพร่ | `node prototypes/redesign/serve.mjs` (http://localhost:5190) |
