@@ -328,6 +328,7 @@ test("actions: database mode returns the request rows, the store sends only the 
   assert.equal(out.request.length, 1);
   assert.deepEqual(storeApi.GR_ACTIONS, { saveGrConfig: "grConfig", setGrJobSteps: "grPlans", addGrRecord: "grRecords", editGrRecord: "grRecords", voidGrRecord: "grRecords", assignGrWork: "grAssignments", cancelGrAssignment: "grAssignments",
     startGrWork: "grAssignments", pauseGrWork: "grAssignments", submitGrWork: "grAssignments", closeGrAssignment: "grAssignments",
+    startGrOt: "grAssignments", confirmGrOt: "grAssignments",
     requestRods: "rodRequests", cancelRodRequest: "rodRequests", sendGrToPk: "grHandovers", receiveGrAtPk: "grHandovers", cancelGrHandover: "grHandovers" });
   for (const list of ["grConfig", "grPlans", "grRecords", "grAssignments", "rodRequests", "grHandovers", "grWorkers"]) assert.ok(storeApi.REMOTE_LISTS.includes(list), list);
   assert.equal(storeApi.diffMaster(fresh(), d, "addGrRecord").grRecords, undefined, "GR lists are never diffed as records");

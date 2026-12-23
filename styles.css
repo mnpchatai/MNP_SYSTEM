@@ -6520,7 +6520,11 @@ a.gra-nav-btn:hover { border-color: var(--m500, var(--primary)); }
 .gra-work { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-md); }
 .gra-work[data-gra-work="run"] { border-color: var(--primary); box-shadow: inset 4px 0 0 var(--primary); }
 .gra-work[data-gra-work="wait"] { border-color: transparent; background: var(--success-soft); }
-.gra-clock { display: inline-flex; align-items: baseline; gap: 4px; font-weight: 600; }
+.gra-clock { display: inline-flex; align-items: baseline; gap: 6px; font-weight: 600; min-width: 0; }
+.gra-clock-parts { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.gra-clock-part { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gra-ot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; flex: 1 1 100%; }
+.gra-ot .btn.small { min-height: 44px; }
 .gra-clock .ui-icon { width: 18px; height: 18px; align-self: center; }
 .gra-clock b { font-size: var(--text-figure); line-height: 1; }
 .gra-clock small { color: var(--muted); }

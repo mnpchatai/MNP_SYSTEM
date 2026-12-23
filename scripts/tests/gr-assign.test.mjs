@@ -172,14 +172,15 @@ test("actions: the clock — pauses add up, each submit takes the time since the
   const hl = jobOf(d);
   const out = A.assignGrWork(d, { jobId: hl.id, stepCode: "GR-01", perHour: 12.5, workers: [{ workerId: "B05", qty: 100 }] }, ctx("head"));
   const row = d.grAssignments.find((entry) => entry.id === out.id);
-  const at = (minutes) => ctx("gr", { now: NOW + minutes * 60000 });
+  const base = NOW + 3 * 3600000; // 13:00 เพื่อไม่คร่อมพักเที่ยง
+  const at = (minutes) => ctx("gr", { now: base + minutes * 60000 });
   rejects(() => A.pauseGrWork(d, { id: row.id }, at(0)), /พักอยู่แล้ว/);
   A.startGrWork(d, { id: row.id }, at(0));
-  assert.equal(row.startedAt, NOW);
+  assert.equal(row.startedAt, base);
   A.pauseGrWork(d, { id: row.id }, at(60));
   assert.deepEqual([row.runSince, row.workedSec, row.unbilledSec], [null, 3600, 3600]);
   A.startGrWork(d, { id: row.id }, at(120));
-  assert.equal(R.grWorkSeconds(row, NOW + 150 * 60000), 5400, "an hour paused does not count");
+  assert.equal(R.grWorkSeconds(row, base + 150 * 60000), 5400, "an hour paused does not count");
   const first = A.submitGrWork(d, { id: row.id, good: 10 }, at(150));
   assert.equal(d.grRecords.find((entry) => entry.id === first.id).hours, 1.5);
   const second = A.submitGrWork(d, { id: row.id, good: 4, reject: 1, reason: "ขนาดไม่ได้" }, at(180));
@@ -187,7 +188,7 @@ test("actions: the clock — pauses add up, each submit takes the time since the
   A.pauseGrWork(d, { id: row.id }, at(180));
   const third = A.submitGrWork(d, { id: row.id, good: 1 }, at(200));
   assert.equal(d.grRecords.find((entry) => entry.id === third.id).hours, 0.01, "paused and already billed: the least hours");
-  assert.equal(R.grClock(R.grWorkSeconds(row, NOW + 200 * 60000)), "2:00");
+  assert.equal(R.grClock(R.grWorkSeconds(row, base + 200 * 60000)), "0 วัน 2 ชม. 0 นาที 0 วินาที");
   rejects(() => A.submitGrWork(d, { id: row.id, good: 1, reject: 1 }, at(200)), /เลือกเหตุผล/);
   rejects(() => A.submitGrWork(d, { id: row.id, good: 0 }, at(200)), /จำนวนดีหรือจำนวนเสีย/);
   // งานถูกพัก (หัวหน้าสั่ง) หรือการมอบถูกยกเลิก = เริ่มไม่ได้
@@ -504,4 +505,53 @@ test("step plan: a closed assignment does not lock the step once its result is c
   A.voidGrRecord(d, { recordId: record.id, reason: "มอบผิดขั้น" }, ctx("head"));
   A.setGrJobSteps(d, only, ctx("head"));
   assert.deepEqual(R.grPlanOf(d, job.id).steps.map((step) => step.code), ["GR-04"]);
+});
+
+// ---------- รูปแบบเวลาและ OT (เจ้าของสั่ง 2026-12-23 · 20270306010000_bom_work_overtime.sql · pgTAP คู่กัน: bom_work_overtime.test.sql) ----------
+const T = (text) => Date.parse(`${text}+07:00`);
+test("clock text: days, hours, minutes and seconds are always shown, one day = 8 working hours", () => {
+  assert.equal(R.grClock(5905), "0 วัน 1 ชม. 38 นาที 25 วินาที");
+  assert.equal(R.grClock(0), "0 วัน 0 ชม. 0 นาที 0 วินาที");
+  assert.equal(R.grClock(9 * 3600 + 38 * 60), "1 วัน 1 ชม. 38 นาที 0 วินาที");
+});
+
+test("clock rules: lunch out, stop at 17:00, OT after 17:00 to midnight, Sunday daytime is ordinary", () => {
+  const span = (since, to, runOt = false, from) => { const out = R.grWorkSpan({ runSince: T(since), runOt }, T(to), from && T(from)); return [out.normal, out.ot]; };
+  assert.deepEqual(span("2026-12-23T09:26:00", "2026-12-23T11:04:25"), [5905, 0]);
+  assert.deepEqual(span("2026-12-23T11:00:00", "2026-12-23T14:00:00"), [7200, 0]);
+  assert.deepEqual(span("2026-12-23T12:10:00", "2026-12-23T12:50:00"), [0, 0]);
+  assert.deepEqual(span("2026-12-23T16:00:00", "2026-12-24T08:00:00"), [3600, 0]);
+  assert.deepEqual(span("2026-12-23T16:00:00", "2026-12-23T18:30:00", true), [3600, 5400]);
+  assert.deepEqual(span("2026-12-23T17:05:00", "2026-12-24T08:00:00", true), [0, 24900]);
+  assert.deepEqual(span("2026-12-27T08:00:00", "2026-12-27T17:00:00"), [28800, 0]);
+  assert.deepEqual(span("2026-12-23T16:00:00", "2026-12-23T18:30:00", true, "2026-12-23T17:30:00"), [0, 3600]);
+  assert.deepEqual(span("2026-12-23T08:00:00", "2026-12-24T08:00:00", false, "2026-12-23T19:00:00"), [0, 0]);
+});
+
+test("actions: OT — switched on before 17:00 or by starting after it; the head confirms before or after; the worker cannot", () => {
+  const d = fresh();
+  const hl = jobOf(d);
+  const out = A.assignGrWork(d, { jobId: hl.id, stepCode: "GR-01", perHour: 12.5, workers: [{ workerId: "B05", qty: 100 }] }, ctx("head"));
+  const row = d.grAssignments.find((entry) => entry.id === out.id);
+  const at = (who, time) => ctx(who, { now: T(`${TODAY}T${time}:00`) });
+  A.startGrWork(d, { id: row.id }, at("gr", "16:00"));
+  rejects(() => A.startGrOt(d, { id: row.id }, at("gr", "17:20")), /หลัง 17:00 นับเป็น OT/);
+  A.startGrWork(d, { id: row.id }, at("gr", "18:00"));
+  assert.deepEqual([row.workedSec, row.runOt], [3600, true], "stopped at 17:00, then a new OT period");
+  assert.equal(R.grOtDays(row, at("gr", "18:30").now)[0].sec, 1800, "the running OT is visible at once");
+  A.pauseGrWork(d, { id: row.id }, at("gr", "19:00"));
+  assert.deepEqual([row.workedSec, row.otDays.map((day) => [day.date, day.sec, day.confirmedAt])], [7200, [[TODAY, 3600, null]]]);
+  const body = { rows: [{ id: row.id, workDate: TODAY }] };
+  rejects(() => A.confirmGrOt(d, body, at("gr", "19:00")), /หัวหน้าแผนก GR หรือฝ่ายวางแผน/);
+  rejects(() => A.confirmGrOt(d, { rows: [{ id: row.id, workDate: "2020-01-01" }] }, at("head", "19:00")), /ไม่มี OT/);
+  assert.deepEqual(A.confirmGrOt(d, body, at("head", "19:00")).request, body.rows);
+  assert.deepEqual([row.otDays[0].sec, row.otDays[0].confirmedBy], [3600, USERS.head.name]);
+  // ก่อนทำ: ยืนยันไว้แล้วคงอยู่เมื่อ OT เกิดขึ้นจริง
+  const next = A.assignGrWork(d, { jobId: hl.id, stepCode: "GR-02", perHour: 10, workers: [{ workerId: "B05", qty: 50 }] }, ctx("head"));
+  const early = d.grAssignments.find((entry) => entry.id === next.id);
+  A.confirmGrOt(d, { rows: [{ id: early.id, workDate: TODAY }] }, at("planner", "15:00"));
+  A.startGrWork(d, { id: early.id }, at("gr", "16:30"));
+  A.startGrOt(d, { id: early.id }, at("gr", "16:40"));
+  A.pauseGrWork(d, { id: early.id }, at("gr", "17:45"));
+  assert.deepEqual([early.workedSec, early.otDays[0].sec, early.otDays[0].confirmedBy], [4500, 2700, USERS.planner.name]);
 });

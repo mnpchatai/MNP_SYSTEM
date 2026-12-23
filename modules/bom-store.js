@@ -286,7 +286,8 @@
     requestRods: "rodRequests", cancelRodRequest: "rodRequests", sendGrToPk: "grHandovers", receiveGrAtPk: "grHandovers", cancelGrHandover: "grHandovers",
     assignGrWork: "grAssignments", cancelGrAssignment: "grAssignments",
     // เริ่ม / พัก / ส่งงาน / ยืนยันปิด (20270303010000): ส่งงานเขียนผลรายวันด้วย (เซิร์ฟเวอร์เขียนทั้งสองชุดในธุรกรรมเดียว)
-    startGrWork: "grAssignments", pauseGrWork: "grAssignments", submitGrWork: "grAssignments", closeGrAssignment: "grAssignments" });
+    startGrWork: "grAssignments", pauseGrWork: "grAssignments", submitGrWork: "grAssignments", closeGrAssignment: "grAssignments",
+    startGrOt: "grAssignments", confirmGrOt: "grAssignments" });
   // ขั้นตอนรายแผนก PT / BG / PK (20261224010000_bom_dept_steps.sql): ส่งงาน GR / PT / BG → PK · PK รับ · ยกเลิก / ย้อนรับ · PK → WH · ยกเลิกการส่งให้ WH = ส่วน grHandovers (แถวคำขอเดียว)
   // ตั้งค่า ขั้นตอนของงาน และผลรายวันของ PT / BG / PK ใช้ action เดิมของ GR (แผนกมาจากงาน หรือ dept ของแถวตั้งค่า)
   const DEPT_ACTIONS = Object.freeze({ sendToPk: "grHandovers", receiveAtPk: "grHandovers", cancelHandover: "grHandovers", sendPkToWh: "grHandovers", cancelPkToWh: "grHandovers" });

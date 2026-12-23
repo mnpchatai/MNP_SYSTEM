@@ -5,6 +5,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 select no_plan();
+-- นาฬิกางานตายตัว 11:30 ของวันนี้ (20270306010000): ผลไม่ขึ้นกับเวลาที่รันเทสต์ (พักเที่ยง / 17:00 / เที่ยงคืน)
+create or replace function private.bom_work_now() returns timestamptz language sql stable set search_path = '' as $$
+  select ((now() at time zone 'Asia/Bangkok')::date + time '11:30') at time zone 'Asia/Bangkok'
+$$;
 
 -- 1. ฟังก์ชันที่แก้ในที่คงคุณสมบัติความปลอดภัยเดิม --------------------------------------------------------------------------------------
 select is((select count(*)::integer from pg_proc p where p.oid in ('private.bom_gr_save_work(public.employees,text,boolean,text,jsonb,bigint,bigint)'::regprocedure,

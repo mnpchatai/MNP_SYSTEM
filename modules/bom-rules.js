@@ -2205,12 +2205,44 @@
   const msOf = (value) => (value === null || value === undefined || value === "" ? null : Number(value));
   const grWorkRunning = (assignment) => msOf(assignment?.runSince) !== null;
   const grWorkStarted = (assignment) => msOf(assignment?.startedAt) !== null;
-  const grWorkSeconds = (assignment, now) => Math.max(0, (Number(assignment?.workedSec) || 0) + (grWorkRunning(assignment) ? Math.max(0, (Number(now) - msOf(assignment.runSince)) / 1000) : 0));
-  const grBillSeconds = (assignment, now) => Math.max(0, (Number(assignment?.unbilledSec) || 0)
-    + (grWorkRunning(assignment) ? Math.max(0, (Number(now) - (msOf(assignment.billFrom) ?? msOf(assignment.runSince))) / 1000) : 0));
+  // กติกาเวลา (เจ้าของสั่ง 2026-12-23 · ตรงกับ private.bom_work_split ของ 20270306010000 · เวลาไทย):
+  //   หักพักเที่ยง 12:00–13:00 · หลัง 17:00 = OT ทั้งหมด · ไม่ได้กด ทำ OT (runOt) = หยุดเองที่ 17:00 · OT หยุดเองตอนเที่ยงคืน
+  //   otDays = [{ date, sec, confirmedBy, confirmedAt }] OT ที่ปิดช่วงแล้วและการยืนยันของหัวหน้ารายวัน (sec 0 = ยืนยันไว้ก่อนทำ)
+  const WORK_HOUR = 3600000;
+  const dayStart = (ms) => bangkokDay(ms) * 86400000 - 7 * WORK_HOUR;
+  const grWorkEnd = (since, ot = false) => dayStart(since) + (ot ? 24 : 17) * WORK_HOUR;
+  // วินาทีของช่วงที่กำลังทำ นับตั้งแต่ from: { normal, ot } · พักอยู่ = 0
+  function grWorkSpan(assignment, now, from = assignment?.runSince) {
+    if (!grWorkRunning(assignment)) return { normal: 0, ot: 0 };
+    const since = msOf(assignment.runSince);
+    const five = grWorkEnd(since);
+    const start = Math.max(since, msOf(from) ?? since);
+    const end = Math.min(Number(now), grWorkEnd(since, assignment.runOt));
+    const overlap = (a, b) => Math.max(0, Math.min(end, b) - Math.max(start, a));
+    return { normal: (overlap(-Infinity, five) - overlap(five - 5 * WORK_HOUR, five - 4 * WORK_HOUR)) / 1000, ot: assignment.runOt ? overlap(five, Infinity) / 1000 : 0 };
+  }
+  // กำลังนับอยู่จริง (ช่วงที่เริ่มไว้ยังไม่หยุดเอง)
+  const grWorkLive = (assignment, now) => grWorkRunning(assignment) && Number(now) < grWorkEnd(msOf(assignment.runSince), assignment.runOt);
+  const grWorkSeconds = (assignment, now) => { const span = grWorkSpan(assignment, now); return Math.max(0, Number(assignment?.workedSec) || 0) + span.normal + span.ot; };
+  const grBillSeconds = (assignment, now) => { const span = grWorkSpan(assignment, now, assignment?.billFrom); return Math.max(0, Number(assignment?.unbilledSec) || 0) + span.normal + span.ot; };
+  // OT รายวันของแถวมอบ รวมช่วงที่กำลังทำ · เรียงวันเก่าก่อน
+  function grOtDays(assignment, now) {
+    const days = (assignment?.otDays ?? []).map((day) => ({ ...day, sec: Number(day.sec) || 0 }));
+    const { ot } = grWorkSpan(assignment, now);
+    if (ot > 0) {
+      const date = grDay(msOf(assignment.runSince));
+      const found = days.find((day) => day.date === date);
+      if (found) found.sec += ot; else days.push({ date, sec: ot, confirmedBy: null, confirmedAt: null });
+    }
+    return days.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  }
   const grBillHours = (seconds) => Math.min(GR_LIMITS.hours, Math.max(0.01, Math.round((Number(seconds) || 0) / 36) / 100));
-  // ชั่วโมง:นาที ของวินาที (แสดงเวลาทำงาน) · 3725 → "1:02"
-  const grClock = (seconds) => { const minutes = Math.floor(Math.max(0, Number(seconds) || 0) / 60); return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`; };
+  // เวลาทำงานที่แสดง: 5905 → "0 วัน 1 ชม. 38 นาที 25 วินาที" · 1 วัน = 8 ชม.ทำงาน (กติกาบริษัท)
+  const grClockParts = (seconds) => {
+    const total = Math.floor(Math.max(0, Number(seconds) || 0));
+    return [[Math.floor(total / (GR_DAY_HOURS * 3600)), "วัน"], [Math.floor(total / 3600) % GR_DAY_HOURS, "ชม."], [Math.floor(total / 60) % 60, "นาที"], [total % 60, "วินาที"]];
+  };
+  const grClock = (seconds) => grClockParts(seconds).map(([value, unit]) => `${value} ${unit}`).join(" ");
 
   // ---------- ฟอร์มมอบหมายงาน (เจ้าของสั่ง 2026-12-22) ----------
   // หัวหน้ากรอก เป้า/ชม. หนึ่งค่าของขั้น (ชิ้นต่อชั่วโมงที่ 100% · เป้าที่ใช้ = เป้ามาตรฐานใหม่ของรหัสชิ้น × ขั้น) และจำนวนชิ้นของแต่ละคน
@@ -2303,7 +2335,7 @@
     grConfig, grPeople, grStepOf, grStepName, grTarget, grRequired, grPercent, grPlanOf, grDefaultSteps, grActiveRecords, grJobTotals, grHandoverSummary, grJobProgress,
     grIssuedSince, grRequestState, grOpenRequests, grRodCodesOf, grLotsIssued, grDay, grSummary,
     GR_DAY_HOURS, grFinishPlan, grAssignmentIndex, grAssignmentDone, grAssignmentGood, grAssignmentLeft, grAssignmentOpen, grAssignmentCarried, grAssignmentCancelable, grAssignmentDept, grAssignmentsOf, grOpenAssignments, grStaffAssigned, grStepRemaining, grWorkerHours, grPlanHours, grAssignTarget, grAssignCheck,
-    grWorkRunning, grWorkStarted, grWorkSeconds, grBillSeconds, grBillHours, grClock,
+    grWorkRunning, grWorkStarted, grWorkLive, grWorkEnd, grWorkSpan, grWorkSeconds, grBillSeconds, grBillHours, grOtDays, grClock, grClockParts,
     DEFAULT_PROCESSES, structureTree, flowOf, productionSteps,
     toCsv, fmtDate, fmtDateTime, fmtQty, fmtNum, toInputDate, fromInputDate, orderTypeOf,
   };
