@@ -541,6 +541,7 @@
     for (const row of data.grAssignments ?? []) {
       if (row.workerId !== workerId || rules.grAssignmentDept(data, row) !== dept) continue;
       for (const day of rules.grOtDays(row, ctx.now)) {
+        if (!(day.sec > 0) && !day.confirmedAt) continue; // กด ทำ OT ไว้ ยังไม่มีเวลา OT
         const entry = days.get(day.date) ?? { date: day.date, sec: 0, open: [], confirmedBy: "" };
         entry.sec += day.sec;
         if (day.confirmedAt) entry.confirmedBy = day.confirmedBy || entry.confirmedBy || "หัวหน้า";
@@ -558,6 +559,8 @@
       && !openRows.includes(row) && !(row.otDays ?? []).some((day) => day.date === date && day.confirmedAt)) : [];
     const rows = [...openRows, ...rest].slice(0, 50).map((row) => ({ id: row.id, workDate: date }));
     if (!rows.length) return "";
+    // OT ของหัวหน้าแผนกเอง: ผู้จัดการโรงงานยืนยัน (ctx.helpers.canConfirmGrOt)
+    if (![...openRows, ...rest].every((row) => ctx.helpers.canConfirmGrOt(data, ctx.user, row))) return openRows.length ? tag("warn", "history", "รอผู้จัดการโรงงานยืนยัน") : "";
     const early = !openRows.length;
     return ui.button(early ? "ยืนยัน OT วันนี้ล่วงหน้า" : "ยืนยัน OT", { action: "confirmGrOt", args: { rows }, className: early ? "secondary small" : "small", success: "ยืนยัน OT ของ {result} แล้ว",
       confirmText: `ยืนยัน OT ของ ${person.name} ${early ? "วันนี้ล่วงหน้า" : `วันที่ ${dayText(ctx, date)}`}? ${date === today ? "ครอบคลุม OT ของงานที่เปิดอยู่ทั้งวันนี้" : "ยืนยันแล้วย้อนไม่ได้"}`, ariaLabel: `ยืนยัน OT ${person.name}` });
@@ -624,8 +627,9 @@
     const five = rules.grWorkEnd(ctx.now);
     const otToggle = state.key !== "run" || ctx.now >= five ? "" : a.runOt ? tag("info", "clock", "ทำ OT ต่อหลัง 17:00")
       : ctx.now >= five - 3600000 ? ui.button("ทำ OT ต่อหลัง 17:00", { action: "startGrOt", args: { id: a.id }, className: "secondary", success: "เปิด OT แล้ว นาฬิกาจะไม่หยุดที่ 17:00", ariaLabel: `ทำ OT ${stepName} ${job.name}` }) : "";
+    const boss = ctx.helpers.isGrHeadWorker(data, a) ? "ผู้จัดการโรงงาน" : "หัวหน้า";
     const otLines = rules.grOtDays(a, ctx.now).filter((day) => (day.date === today && (day.sec > 0 || day.confirmedAt)) || (day.sec > 0 && !day.confirmedAt))
-      .map((day) => `<div class="gra-ot"><span>${esc(`OT ${day.date === today ? "วันนี้" : dayText(ctx, day.date)}`)}</span>${day.sec > 0 ? `<span class="rf-mono"${ticking && day.date === today ? ` data-gra-ot="${attr(num((a.otDays ?? []).find((entry) => entry.date === today)?.sec))}"` : ""}>${esc(rules.grClock(day.sec))}</span>` : ""}${day.confirmedAt ? tag("good", "check", "หัวหน้ายืนยันแล้ว") : tag("warn", "history", "รอหัวหน้ายืนยัน")}</div>`).join("");
+      .map((day) => `<div class="gra-ot"><span>${esc(`OT ${day.date === today ? "วันนี้" : dayText(ctx, day.date)}`)}</span>${day.sec > 0 ? `<span class="rf-mono"${ticking && day.date === today ? ` data-gra-ot="${attr(num((a.otDays ?? []).find((entry) => entry.date === today)?.sec))}"` : ""}>${esc(rules.grClock(day.sec))}</span>` : ""}${day.confirmedAt ? tag("good", "check", `${boss}ยืนยันแล้ว`) : tag("warn", "history", `รอ${boss}ยืนยัน`)}</div>`).join("");
     const toggle = state.key === "run"
       ? ui.button("พักงาน", { action: "pauseGrWork", args: { id: a.id }, className: "secondary gra-work-btn", success: "พักงานแล้ว", ariaLabel: `พักงาน ${stepName} ${job.name}` })
       : state.key === "wait" ? "" : ui.button(ctx.now >= five ? "เริ่มทำ OT" : "เริ่มงาน", { action: "startGrWork", args: { id: a.id }, className: "gra-work-btn", success: "เริ่มงานแล้ว", ariaLabel: `เริ่มงาน ${stepName} ${job.name}` });
@@ -808,7 +812,7 @@
         }).join("");
         // OT ของคนนี้: ที่รอยืนยันทุกวัน + ของวันนี้ · ยังไม่มี OT วันนี้ = ยืนยันล่วงหน้าได้
         const ot = otOf(ctx, person.id, dept);
-        const early = ot.some((entry) => entry.date === today) ? "" : otButton(ctx, person, today, [], dept);
+        const early = ot.some((entry) => entry.date === today && entry.open.length) ? "" : otButton(ctx, person, today, [], dept);
         const otRows = ot.filter((entry) => entry.open.length || entry.date === today).map((entry) => `<div class="gra-ot"><span>${esc(`OT ${entry.date === today ? "วันนี้" : dayText(ctx, entry.date)}`)}</span>${entry.sec > 0 ? `<span class="rf-mono">${esc(rules.grClock(entry.sec))}</span>` : ""}${entry.open.length ? otButton(ctx, person, entry.date, entry.open, dept) : tag("good", "check", `ยืนยันแล้ว โดย ${entry.confirmedBy}`)}</div>`).join("");
         return `<article class="card rf-card gra-team-card"><div class="gra-team-top"><h3>${esc(person.name)}</h3>${state}</div>${rows}${otRows}${early ? `<div class="gra-ot">${early}</div>` : ""}</article>`;
       });

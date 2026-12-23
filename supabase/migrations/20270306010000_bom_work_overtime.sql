@@ -4,18 +4,20 @@
 -- เจ้าของสั่ง 2026-12-23
 --   1) เวลาที่ทำหลัง 17:00 (เวลาไทย) ทุกวันเป็น OT ทั้งหมด (พัก 17:00 แล้วเริ่มใหม่ 17:05 / 18:00 ก็เป็น OT) · วันอาทิตย์ 08:00-17:00 ไม่เป็น OT
 --   2) ไม่กดพักตอน 17:00 = นาฬิกาหยุดเองที่ 17:00 เว้นแต่กด "ทำ OT" (startGrOt) ไว้ก่อน · เริ่มงานหลัง 17:00 = OT เอง
+--      กด ทำ OT แล้วมีผลทั้งวันกับทุกงานของคนนั้น (พัก / สลับงานก่อน 17:00 ไม่ต้องกดใหม่) · เริ่มหลังเที่ยงคืนถึง 08:00 = เวลาปกติ
 --      OT ที่ไม่กดพักหยุดเองตอนเที่ยงคืนของวันนั้น
 --   3) พักเที่ยง 12:00-13:00 หักออกอัตโนมัติ
 --   4) หัวหน้าของแผนกของงานหรือฝ่ายวางแผนต้องยืนยัน OT ได้ทั้งก่อนทำและหลังทำ (confirmGrOt)
 --      ก่อนทำ = วันนี้ของงานที่เปิดอยู่ · หลังทำ = วันใดก็ได้ที่มีเวลา OT · ยืนยันแล้วครอบคลุม OT ของงานนั้นทั้งวัน
+--      OT ของหัวหน้าแผนกเอง: ผู้จัดการโรงงาน (factory_manager) ยืนยันเท่านั้น
 --      OT ที่ยังไม่ยืนยันยังนับเป็นชั่วโมงของผลที่ส่งตามเวลาทำจริง (สถานะยืนยันไม่เปลี่ยนชั่วโมง)
 --
 -- สิ่งที่เพิ่ม
---   public.bom_gr_assignments: run_ot (ช่วงที่กำลังทำนับเลย 17:00 ได้) · ot_days ({ "YYYY-MM-DD": { s: วินาที OT, c: ผู้ยืนยัน, t: เวลายืนยัน ms } })
+--   public.bom_gr_assignments: run_ot (ช่วงที่กำลังทำนับเลย 17:00 ได้) · ot_days ({ "YYYY-MM-DD": { s: วินาที OT, c: ผู้ยืนยัน, t: เวลายืนยัน ms, o: true = กด ทำ OT ของวันนั้น } })
 --   private.bom_work_now() = now() (จุดเดียวที่นาฬิกางานอ่านเวลา · pgTAP แทนค่าในธุรกรรมของเทสต์ให้ผลไม่ขึ้นกับเวลาที่รัน)
 --   private.bom_work_end(timestamptz, boolean) · private.bom_work_split(...) · private.bom_gr_confirm_ot(...)
 --   action (ส่วน grAssignments): startGrOt { id } ผู้ทำ · confirmGrOt [{ id, workDate }] 1-50 แถว หัวหน้า / ฝ่ายวางแผน
---   ชุด grAssignments ของ snapshot / ส่วนต่าง: + runOt otDays [{ date, sec, confirmedBy, confirmedAt }]
+--   ชุด grAssignments ของ snapshot / ส่วนต่าง: + runOt otDays [{ date, sec, on, confirmedBy, confirmedAt }] workerHead (ผู้ทำเป็นหัวหน้าของแผนกงาน)
 -- นิยามใหม่ทั้งตัว: private.bom_gr_work_accrue(uuid) (20270303010000) · private.bom_gr_save_work(...) (20270303010000 + 20270304010000)
 -- แก้ในที่ด้วย replace: private.bom_client_actions() · private.bom_staff_actions() · private.bom_gr_section(text) · private.bom_gr_save_assignment(...) · private.bom_records(bigint)
 -- ลายเซ็น / security definer / search_path / สิทธิ์ เหมือนเดิม · ไม่แตะด่านโหมดทดสอบ
@@ -23,7 +25,8 @@
 -- ลำดับ deploy: ต้อง apply ไฟล์นี้ที่ production (ด้วยการอนุมัติของผู้ใช้ ครั้งนี้เท่านั้น) ก่อน merge ตาม "Deployment order" ใน AGENTS.md
 --   ก่อน apply: เทียบ md5(pg_get_functiondef(oid)) ของเจ็ดฟังก์ชันข้างบนกับ stack ที่ผ่าน db:test แล้ว apply "ไฟล์ที่อยู่บน branch" ตรง ๆ
 --   Pilot ใหม่ + ฐานข้อมูลเก่า: ปุ่ม OT ถูกปฏิเสธ และหน้าจอแสดงเวลาหยุดที่ 17:00 ทั้งที่ฐานข้อมูลยังนับ = ห้าม merge ก่อน apply
---   Pilot เก่า + ฐานข้อมูลใหม่: ใช้งานได้ แต่ตัวเลขเวลาบนจอยังไม่หักพักเที่ยงจนกว่าจะพัก / ส่งงาน
+--   Pilot เก่า + ฐานข้อมูลใหม่: ไม่มีปุ่ม ทำ OT และหน้าจอยังเดินเลย 17:00 / ไม่หักพักเที่ยง ทั้งที่ฐานข้อมูลหยุดแล้ว = apply แล้ว merge ติดกัน ก่อน 16:00 หรือนอกเวลางาน
+--   แถวที่กำลังทำตอน apply: เริ่มตั้งแต่ 17:00 = เป็น OT · เริ่มก่อน 17:00 = นับถึง 17:00 ของวันที่เริ่ม (นับแถว run_since is not null ก่อน apply)
 --
 -- Rollback (ข้อมูลทดสอบเท่านั้น): create or replace เจ็ดฟังก์ชันกลับด้วยนิยามเดิม แล้ว drop สี่ฟังก์ชันใหม่ และคอลัมน์ run_ot, ot_days
 -- ============================================================================
@@ -59,7 +62,7 @@ alter table public.bom_gr_assignments
   add column run_ot boolean not null default false,
   add column ot_days jsonb not null default '{}'::jsonb check (jsonb_typeof(ot_days) = 'object');
 comment on column public.bom_gr_assignments.run_ot is 'ช่วงที่กำลังทำนับเลย 17:00 ได้ (กด ทำ OT หรือเริ่มหลัง 17:00) · ไม่ใช่ = หยุดเองที่ 17:00';
-comment on column public.bom_gr_assignments.ot_days is 'OT รายวัน { "YYYY-MM-DD": { s: วินาที, c: employees.id ผู้ยืนยัน, t: เวลายืนยัน (ms) } } · s = 0 = ยืนยันไว้ก่อนทำ';
+comment on column public.bom_gr_assignments.ot_days is 'OT รายวัน { "YYYY-MM-DD": { s: วินาที, c: employees.id ผู้ยืนยัน, t: เวลายืนยัน (ms), o: true = กด ทำ OT ของวันนั้น } } · s = 0 = ยังไม่มีเวลา OT';
 
 -- 2. กติกาเวลา (ตรงกับ grWorkSpan ใน modules/bom-rules.js) -----------------------------------------------------------------------------
 create function private.bom_work_now()
@@ -148,6 +151,7 @@ declare
   v_hours numeric;
   v_out jsonb;
   v_now timestamptz := private.bom_work_now();
+  v_today text := to_char(private.bom_work_now() at time zone 'Asia/Bangkok', 'YYYY-MM-DD');
 begin
   if p_action not in ('startGrWork', 'startGrOt', 'pauseGrWork', 'submitGrWork', 'closeGrAssignment') then raise exception 'BOM_INVALID_GR'; end if;
   if p_rows is null or jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) <> 1 then raise exception 'BOM_INVALID_GR'; end if;
@@ -184,7 +188,10 @@ begin
   -- ทำ OT ต่อ: กดก่อน 17:00 ขณะกำลังทำ = นาฬิกาไม่หยุดเองที่ 17:00 (หลัง 17:00 นาฬิกาหยุดไปแล้ว ใช้ startGrWork เริ่มใหม่ นับเป็น OT เอง)
   if p_action = 'startGrOt' then
     if v_asg.run_since is null or v_asg.run_ot or v_now >= private.bom_work_end(v_asg.run_since, false) then raise exception 'BOM_INVALID_TRANSITION'; end if;
-    update public.bom_gr_assignments set run_ot = true, updated_by = p_actor.id, updated_at = clock_timestamp() where id = v_asg.id;
+    -- o = เปิด OT ของวันนี้ไว้: ช่วงใหม่ของคนนี้วันนี้ (ทุกงาน) เป็น OT ต่อ
+    update public.bom_gr_assignments a set run_ot = true,
+      ot_days = a.ot_days || jsonb_build_object(v_today, jsonb_build_object('s', 0) || coalesce(a.ot_days -> v_today, '{}'::jsonb) || '{"o": true}'::jsonb),
+      updated_by = p_actor.id, updated_at = clock_timestamp() where a.id = v_asg.id;
     return v_none;
   end if;
 
@@ -213,7 +220,8 @@ begin
     end loop;
     update public.bom_gr_assignments a set
       run_since = v_now, bill_from = v_now, started_at = coalesce(a.started_at, v_now),
-      run_ot = v_now >= private.bom_work_end(v_now, false),
+      run_ot = v_now >= private.bom_work_end(v_now, false)
+        or exists (select 1 from public.bom_gr_assignments o where o.is_test = v_test and o.worker_id = p_actor.id and (o.ot_days -> v_today) ? 'o'),
       work_log = case when jsonb_array_length(a.work_log) < 1000 then a.work_log || jsonb_build_array(jsonb_build_object('s', private.bom_ms(v_now))) else a.work_log end,
       updated_by = p_actor.id, updated_at = clock_timestamp()
     where a.id = v_asg.id;
@@ -243,7 +251,7 @@ end;
 $$;
 revoke all on function private.bom_gr_save_work(public.employees, text, boolean, text, jsonb, bigint, bigint) from public, anon, authenticated;
 
--- 5. ยืนยัน OT: แถว { id, workDate } 1-50 แถว · หัวหน้าของแผนกของงานหรือฝ่ายวางแผน · ยืนยันแล้ว = ข้าม (คงผู้ยืนยันคนแรก) ---------------------
+-- 5. ยืนยัน OT: แถว { id, workDate } 1-50 แถว · หัวหน้าของแผนกของงานหรือฝ่ายวางแผน (OT ของหัวหน้าแผนก = ผู้จัดการโรงงาน) · ยืนยันแล้ว = ข้าม (คงผู้ยืนยันคนแรก) ---------------------
 create function private.bom_gr_confirm_ot(p_actor public.employees, p_rows jsonb, p_base bigint, p_cur bigint)
 returns jsonb
 language plpgsql
@@ -273,7 +281,9 @@ begin
     select * into v_asg from public.bom_gr_assignments a where a.is_test = v_test and a.id = v_id::uuid for update;
     if not found then raise exception 'BOM_INVALID_GR'; end if;
     select j.dept into v_dept from public.bom_jobs j where j.id = v_asg.job_id;
-    if not (private.bom_gr_is_head(p_actor, v_dept) or private.bom_can_plan_orders(p_actor)) then raise exception 'BOM_FORBIDDEN'; end if;
+    if (select private.bom_gr_is_head(e, v_dept) from public.employees e where e.id = v_asg.worker_id) then
+      if private.employee_role_code(p_actor.id) is distinct from 'factory_manager' then raise exception 'BOM_FORBIDDEN'; end if;
+    elsif not (private.bom_gr_is_head(p_actor, v_dept) or private.bom_can_plan_orders(p_actor)) then raise exception 'BOM_FORBIDDEN'; end if;
     if v_asg.changed_version > p_base and v_asg.changed_version <= p_cur then raise exception 'BOM_STALE'; end if;
     -- ช่วงที่หยุดเองแล้วแต่ยังไม่ปิด: ปิดก่อน เพื่อให้ OT ของวันนั้นอยู่ใน ot_days
     if v_asg.run_since is not null and v_now >= private.bom_work_end(v_asg.run_since, v_asg.run_ot) then
@@ -311,7 +321,8 @@ revoke all on function private.bom_gr_save_assignment(public.employees, text, bo
 -- 7. snapshot / ส่วนต่าง --------------------------------------------------------------------------------------------------------------
 select pg_temp.patch_def('private.bom_records(bigint)'::regprocedure, $f$'workedSec', a.worked_sec,$f$,
   $f$'workedSec', a.worked_sec, 'runOt', a.run_ot,
-          'otDays', coalesce((select jsonb_agg(jsonb_build_object('date', o.key, 'sec', o.value -> 's',
+          'workerHead', coalesce((select private.bom_gr_is_head(e, wj.dept) from public.employees e, public.bom_jobs wj where e.id = a.worker_id and wj.id = a.job_id), false),
+          'otDays', coalesce((select jsonb_agg(jsonb_build_object('date', o.key, 'sec', o.value -> 's', 'on', o.value ? 'o',
               'confirmedBy', case when o.value ? 'c' then coalesce(private.bom_person((o.value ->> 'c')::uuid), '') end, 'confirmedAt', o.value -> 't') order by o.key)
             from jsonb_each(a.ot_days) o), '[]'::jsonb),$f$);
 revoke all on function private.bom_records(bigint) from public, anon, authenticated;

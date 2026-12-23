@@ -555,3 +555,30 @@ test("actions: OT — switched on before 17:00 or by starting after it; the head
   A.pauseGrWork(d, { id: early.id }, at("gr", "17:45"));
   assert.deepEqual([early.workedSec, early.otDays[0].sec, early.otDays[0].confirmedBy], [4500, 2700, USERS.planner.name]);
 });
+
+test("actions: OT once switched on holds for the whole day across a pause or another job; a head's own OT takes the factory manager", () => {
+  const d = fresh();
+  const hl = jobOf(d);
+  const make = (stepCode) => { const out = A.assignGrWork(d, { jobId: hl.id, stepCode, perHour: 10, workers: [{ workerId: "B05", qty: 50 }] }, ctx("head")); return d.grAssignments.find((entry) => entry.id === out.id); };
+  const [one, two] = [make("GR-01"), make("GR-02")];
+  const at = (who, time, day = TODAY) => ctx(who, { now: T(`${day}T${time}:00`) });
+  A.startGrWork(d, { id: one.id }, at("gr", "16:00"));
+  A.startGrOt(d, { id: one.id }, at("gr", "16:10"));
+  A.startGrWork(d, { id: two.id }, at("gr", "16:30"));
+  assert.deepEqual([one.runOt, two.runOt], [false, true]);
+  A.pauseGrWork(d, { id: two.id }, at("gr", "16:40"));
+  A.startGrWork(d, { id: two.id }, at("gr", "16:50"));
+  A.pauseGrWork(d, { id: two.id }, at("gr", "19:00"));
+  assert.deepEqual([two.workedSec, two.otDays[0].sec], [8400, 7200]);
+  const next = R.grDay(T(`${TODAY}T12:00:00`), 1);
+  A.startGrWork(d, { id: two.id }, at("gr", "00:10", next));
+  assert.equal(two.runOt, false, "only that day; after midnight is ordinary time");
+  A.pauseGrWork(d, { id: two.id }, at("gr", "00:20", next));
+  // OT ของหัวหน้าแผนก
+  two.workerHead = true;
+  const fm = { id: "FM-1", role: "manager", dept: "FM", roleCode: "factory_manager", name: "ผู้จัดการโรงงานทดสอบ" };
+  const body = { rows: [{ id: two.id, workDate: TODAY }] };
+  for (const who of ["head", "planner"]) rejects(() => A.confirmGrOt(d, body, at(who, "20:00")), /ผู้จัดการโรงงานเท่านั้น/);
+  A.confirmGrOt(d, body, { ...at("head", "20:00"), user: fm });
+  assert.equal(two.otDays[0].confirmedBy, fm.name);
+});

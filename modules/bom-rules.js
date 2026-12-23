@@ -2207,7 +2207,7 @@
   const grWorkStarted = (assignment) => msOf(assignment?.startedAt) !== null;
   // กติกาเวลา (เจ้าของสั่ง 2026-12-23 · ตรงกับ private.bom_work_split ของ 20270306010000 · เวลาไทย):
   //   หักพักเที่ยง 12:00–13:00 · หลัง 17:00 = OT ทั้งหมด · ไม่ได้กด ทำ OT (runOt) = หยุดเองที่ 17:00 · OT หยุดเองตอนเที่ยงคืน
-  //   otDays = [{ date, sec, confirmedBy, confirmedAt }] OT ที่ปิดช่วงแล้วและการยืนยันของหัวหน้ารายวัน (sec 0 = ยืนยันไว้ก่อนทำ)
+  //   otDays = [{ date, sec, on (กด ทำ OT ของวันนั้น = มีผลทุกงานของคนนั้นทั้งวัน), confirmedBy, confirmedAt }] OT ที่ปิดช่วงแล้วและการยืนยันของหัวหน้ารายวัน (sec 0 = ยืนยันไว้ก่อนทำ)
   const WORK_HOUR = 3600000;
   const dayStart = (ms) => bangkokDay(ms) * 86400000 - 7 * WORK_HOUR;
   const grWorkEnd = (since, ot = false) => dayStart(since) + (ot ? 24 : 17) * WORK_HOUR;
@@ -2232,7 +2232,7 @@
     if (ot > 0) {
       const date = grDay(msOf(assignment.runSince));
       const found = days.find((day) => day.date === date);
-      if (found) found.sec += ot; else days.push({ date, sec: ot, confirmedBy: null, confirmedAt: null });
+      if (found) found.sec += ot; else days.push({ date, sec: ot, on: false, confirmedBy: null, confirmedAt: null });
     }
     return days.sort((a, b) => String(a.date).localeCompare(String(b.date)));
   }

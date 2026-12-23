@@ -2819,6 +2819,17 @@
   }
   const grStepLabel = (d, row) => `${row.jobId} ${rules().grStepName(rules().grConfig(d, deptOfJobId(d, row.jobId)), row.stepCode)}`;
   const grUnitOf = (d, row) => rules().uomLabel((d.jobs ?? []).find((job) => job.id === row.jobId)?.uom ?? "pcs");
+  // กด ทำ OT ไว้แล้ววันนี้ (งานใดก็ได้ของคนนี้): ช่วงใหม่ไม่หยุดที่ 17:00
+  const grOtOn = (d, workerId, now) => (d.grAssignments ?? []).some((entry) => entry.workerId === workerId && (entry.otDays ?? []).some((day) => day.on && day.date === rules().grDay(now)));
+  // OT ของวันหนึ่งในแถวมอบ: แก้เฉพาะช่องที่ส่งมา
+  const grPutOtDay = (row, date, patch) => {
+    const old = (row.otDays ?? []).find((day) => day.date === date) ?? { date, sec: 0, on: false, confirmedBy: null, confirmedAt: null };
+    row.otDays = [...(row.otDays ?? []).filter((day) => day.date !== date), { ...old, ...patch }].sort((a, b) => a.date.localeCompare(b.date));
+  };
+  // OT ของหัวหน้าแผนก = ผู้จัดการโรงงานยืนยันเท่านั้น (เจ้าของสั่ง 2026-12-23) · คนอื่น = หัวหน้าของแผนกหรือฝ่ายวางแผน
+  const isGrHeadWorker = (d, row) => row.workerHead ?? isDeptHead((d.users ?? []).find((user) => user.id === row.workerId), deptOfJobId(d, row.jobId));
+  const isFactoryManager = (user) => Boolean(user) && (user.roleCode ? user.roleCode === "factory_manager" : user.role === "manager" && !STEP_DEPTS.includes(user.dept));
+  const canConfirmGrOt = (d, user, row) => (isGrHeadWorker(d, row) ? isFactoryManager(user) : canDeptAssign(user, deptOfJobId(d, row.jobId)));
   function startGrWork(d, p, ctx) {
     const user = requireUser(ctx);
     const R = rules();
@@ -2830,7 +2841,7 @@
     // งานอื่นของคนเดียวกันที่กำลังทำอยู่ = พักให้อัตโนมัติ (ทำได้ทีละงาน)
     const paused = (d.grAssignments ?? []).filter((entry) => entry !== row && entry.workerId === user.id && R.grWorkRunning(entry));
     for (const entry of paused) { grAccrue(entry, ctx.now); Object.assign(entry, { updatedBy: user.name, updatedAt: ctx.now }); }
-    Object.assign(row, { runSince: ctx.now, billFrom: ctx.now, runOt: ctx.now >= R.grWorkEnd(ctx.now), startedAt: row.startedAt ?? ctx.now, updatedBy: user.name, updatedAt: ctx.now });
+    Object.assign(row, { runSince: ctx.now, billFrom: ctx.now, runOt: ctx.now >= R.grWorkEnd(ctx.now) || grOtOn(d, user.id, ctx.now), startedAt: row.startedAt ?? ctx.now, updatedBy: user.name, updatedAt: ctx.now });
     audit(d, ctx, `เริ่มงาน ${deptOfJobId(d, row.jobId)}`, `${grStepLabel(d, row)} ${row.workerName}${paused.length ? ` (พักงานเดิมให้ ${paused.length} งาน)` : ""}`);
     return { id: row.id, summary: "เริ่มงาน", section: "grAssignments", request: [{ id: row.id }] };
   }
@@ -2841,6 +2852,7 @@
     const row = grMyAssignment(d, p, user);
     if (!R.grWorkLive(row, ctx.now)) fail("งานนี้ไม่ได้กำลังนับเวลาอยู่ กด เริ่มงาน แทน (หลัง 17:00 นับเป็น OT)");
     if (row.runOt) fail("เปิด OT ของงานนี้แล้ว");
+    grPutOtDay(row, R.grDay(ctx.now), { on: true });
     Object.assign(row, { runOt: true, updatedBy: user.name, updatedAt: ctx.now });
     audit(d, ctx, `ทำ OT ${deptOfJobId(d, row.jobId)}`, `${grStepLabel(d, row)} ${row.workerName}`);
     return { id: row.id, summary: "ทำ OT", section: "grAssignments", request: [{ id: row.id }] };
@@ -2854,14 +2866,13 @@
     const request = list.map((entry) => {
       const row = grAsgOf(d, entry);
       const dept = deptOfJobId(d, row.jobId);
-      if (!canDeptAssign(user, dept)) fail(`ยืนยัน OT ได้โดยหัวหน้าแผนก ${dept} หรือฝ่ายวางแผนเท่านั้น`);
+      if (!canConfirmGrOt(d, user, row)) fail(isGrHeadWorker(d, row) ? "OT ของหัวหน้าแผนกยืนยันได้โดยผู้จัดการโรงงานเท่านั้น" : `ยืนยัน OT ได้โดยหัวหน้าแผนก ${dept} หรือฝ่ายวางแผนเท่านั้น`);
       const date = String(entry?.workDate ?? "");
       if (R.grWorkRunning(row) && !R.grWorkLive(row, ctx.now)) grAccrue(row, ctx.now);
       const day = R.grOtDays(row, ctx.now).find((item) => item.date === date);
       if (!day?.sec && !(date === R.grDay(ctx.now) && row.status === "open")) fail("งานนี้ไม่มี OT ในวันที่เลือก");
       if (!day?.confirmedAt) {
-        const stored = (row.otDays ?? []).find((item) => item.date === date);
-        row.otDays = [...(row.otDays ?? []).filter((item) => item !== stored), { date, sec: stored?.sec ?? 0, confirmedBy: user.name, confirmedAt: ctx.now }].sort((a, b) => a.date.localeCompare(b.date));
+        grPutOtDay(row, date, { confirmedBy: user.name, confirmedAt: ctx.now });
         Object.assign(row, { updatedBy: user.name, updatedAt: ctx.now });
         audit(d, ctx, `ยืนยัน OT ${dept}`, `${grStepLabel(d, row)} ${row.workerName} ${date}`);
       }
@@ -3126,7 +3137,7 @@
     reportJob, setJobStatus, linkJobToRubberFlow, saveRouting, saveProcess, setItemImage, countPartStock, issueOrderParts, undoOrderParts, returnOrderParts,
     helpers: { customerName, customerKey, startedJobs, isPartJob, isOpenJob, isLinkedJob, jobCloseNote, jobHoldNote, deptText, canIssueParts, canHandleFg, canReverseFg, partIssuePlan, stockRowOf, itemOf, approvedBomOf, routingOf, processOf, processesOf, bomById, canPlan, canSeeCost, canCount, canSetSafety, canWorkJob, canLinkRubberflow, isBoss, rbJobKg, rubberflowNotice, siblingsOf, pickSibling, colorSetOf, packageOf, NO_BOM_KINDS, canStoreRods, canDecideRods, canSeeRodHolds, canAdjustRods, newUuid,
       isDeptHead, canEditMachines, canGrLead, canGrAssign, canGrRecord, canReceiveGr, canReverseGrReceipt, isGrPlanned, isGrClosedShort, hasGrRecords, grJobBlock, grRecordBlock,
-      STEP_DEPTS, canDeptLead, canDeptAssign, canDeptRecord, canReceiveAtPk, canReversePkReceipt, canSendPkToWh, handoverTarget,
+      STEP_DEPTS, canDeptLead, canDeptAssign, canConfirmGrOt, isGrHeadWorker, canDeptRecord, canReceiveAtPk, canReversePkReceipt, canSendPkToWh, handoverTarget,
       canSell, canPlanOrders, canOrder, salesOnly, orderSource, isSentOrder, orderRequestsOf, openOrderRequests, staleChangeNotice, noticeMode, orderLocked, salesCancelled, salesCancelPending, SALES_PENDING_SHORT,
       salesChangeSummary, SALES_PENDING_TEXT, DECISION_LABEL, extraJobsFor },
   };

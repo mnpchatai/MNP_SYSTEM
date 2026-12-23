@@ -1077,6 +1077,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   const bomOrdersOut = (master, list, rows) => {
     if (list === "orders") return rows.map((row) => ({ ...row, ...bomOrderFlags(master, row) }));
     if (list === "items" && !costSeeCost(bomActor())) return rows.map((row) => { const { unitCost, ...rest } = row; void unitCost; return rest; });
+    if (list === "grAssignments") return rows.map((row) => ({ ...row, workerHead: bomGrWorkerHead(master, row) }));
     return rows;
   };
   // บันทึกชิ้นงานโดยผู้ที่ไม่เห็นต้นทุน: ต้นทุนที่เก็บไว้คงเดิม (ชิ้นใหม่ไม่มีต้นทุน) ไม่ว่าจะส่งค่าอะไรมา (ตรงกับ private.bom_save_items)
@@ -1709,11 +1710,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     a.unbilledSec = (Number(a.unbilledSec) || 0) + u.normal + u.ot;
     if (w.ot > 0) {
       const date = bomGrDay(Number(a.runSince));
-      a.otDays = [...(a.otDays ?? [])];
-      const old = a.otDays.findIndex((day) => day.date === date);
-      const day = old < 0 ? { date, sec: 0, confirmedBy: null, confirmedAt: null } : a.otDays.splice(old, 1)[0];
-      a.otDays.push({ ...day, sec: day.sec + w.ot });
-      a.otDays.sort((x, y) => x.date.localeCompare(y.date));
+      bomPutOtDay(a, date, { sec: ((a.otDays ?? []).find((day) => day.date === date)?.sec ?? 0) + w.ot });
     }
     a.runSince = null;
     a.billFrom = null;
@@ -1722,6 +1719,15 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   const bomGrBillHours = (a, at) => {
     const u = a.runSince === null || a.runSince === undefined ? { normal: 0, ot: 0 } : bomWorkSplit(a, a.billFrom ?? a.runSince, at);
     return Math.min(24, Math.max(0.01, Math.round(((Number(a.unbilledSec) || 0) + u.normal + u.ot) / 36) / 100));
+  };
+  // ผู้ทำเป็นหัวหน้าของแผนกงาน (workerHead ของ snapshot): OT ยืนยันได้โดยผู้จัดการโรงงานเท่านั้น
+  const bomGrWorkerHead = (master, a) => {
+    const row = (sandbox ? personaRows() : [expand("employees", ME)]).find((entry) => entry.id === a.workerId);
+    return Boolean(row) && bomGrHead({ dept: String(row.department?.code ?? "").toUpperCase(), role: row.role?.code }, bomJobDept(master, a.jobId));
+  };
+  const bomPutOtDay = (a, date, patch) => {
+    const old = (a.otDays ?? []).find((entry) => entry.date === date) ?? { date, sec: 0, on: false, confirmedBy: null, confirmedAt: null };
+    a.otDays = [...(a.otDays ?? []).filter((entry) => entry.date !== date), { ...old, ...patch }].sort((x, y) => x.date.localeCompare(y.date));
   };
   // ยืนยัน OT (private.bom_gr_confirm_ot): แถว { id, workDate } 1-50 แถว
   function bomGrConfirmOt(next, rows, base, cur, nextVersion, actor, at) {
@@ -1732,13 +1738,13 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || seen.has(id + date)) bomGrBad();
       seen.add(id + date);
       const a = next.grAssignments.find((entry) => String(entry.id).toLowerCase() === id) ?? bomGrBad();
-      if (!bomDeptAssigner(actor, bomJobDept(next, a.jobId))) fail("BOM_FORBIDDEN");
+      if (bomGrWorkerHead(next, a) ? actor.role !== "factory_manager" : !bomDeptAssigner(actor, bomJobDept(next, a.jobId))) fail("BOM_FORBIDDEN");
       bomGrStale(next, "grAssignments", a.id, base, cur);
       if (a.runSince !== null && a.runSince !== undefined && at >= bomWorkEnd(a.runSince, a.runOt)) bomGrAccrue(a, at);
       const day = (a.otDays ?? []).find((entry) => entry.date === date);
       if (day?.confirmedAt) continue;
       if (!day?.sec && !(date === bomGrDay(at) && a.status === "open")) fail("BOM_INVALID_TRANSITION");
-      a.otDays = [...(a.otDays ?? []).filter((entry) => entry !== day), { date, sec: day?.sec ?? 0, confirmedBy: actor.name, confirmedAt: at }].sort((x, y) => x.date.localeCompare(y.date));
+      bomPutOtDay(a, date, { confirmedBy: actor.name, confirmedAt: at });
       a.updatedBy = actor.name; a.updatedAt = at; next.versions.grAssignments[a.id] = nextVersion;
     }
     return { jobs: 0, orders: 0 };
@@ -1773,6 +1779,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     if (action === "startGrOt") {
       if (a.runSince === null || a.runSince === undefined || a.runOt || at >= bomWorkEnd(a.runSince, false)) fail("BOM_INVALID_TRANSITION");
       a.runOt = true;
+      bomPutOtDay(a, bomGrDay(at), { on: true });
       stamp();
       return { jobs: 0, orders: 0 };
     }
@@ -1791,7 +1798,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
           other.updatedBy = actor.name; other.updatedAt = at; next.versions.grAssignments[other.id] = nextVersion;
         }
       }
-      Object.assign(a, { runSince: at, billFrom: at, runOt: at >= bomWorkEnd(at, false), startedAt: a.startedAt ?? at });
+      Object.assign(a, { runSince: at, billFrom: at, runOt: at >= bomWorkEnd(at, false) || next.grAssignments.some((entry) => entry.workerId === actor.id && (entry.otDays ?? []).some((day) => day.on && day.date === bomGrDay(at))), startedAt: a.startedAt ?? at });
       stamp();
       return { jobs: 0, orders: 0 };
     }

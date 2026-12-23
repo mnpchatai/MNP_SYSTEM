@@ -179,6 +179,53 @@ select pg_temp.at('32:00');
 select lives_ok($$ select o_t.confirm(3) $$, 'the next morning the head confirms the OT of a clock nobody paused');
 select is((o_t.asg(3) ->> 'workedSec') || '/' || (o_t.day(3) ->> 'sec') || '/' || coalesce(o_t.asg(3) ->> 'runSince', 'null'), '22500/22500/null', 'counted to midnight and closed');
 
+-- 9. กด ทำ OT แล้วมีผลทั้งวันกับทุกงานของคนนั้น · เริ่มหลังเที่ยงคืน = เวลาปกติ ---------------------------------------------------------------------
+reset role;
+create or replace function private.bom_work_now() returns timestamptz language sql stable set search_path = '' as $$
+  select ((now() at time zone 'Asia/Bangkok')::date + 7 + current_setting('test.clock')::interval) at time zone 'Asia/Bangkok'
+$$;
+select set_config('test.today', to_char((now() at time zone 'Asia/Bangkok')::date + 7, 'YYYY-MM-DD'), true);
+set local role authenticated;
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_staff')::uuid);
+select pg_temp.at('00:10');
+select lives_ok($$ select o_t.act('startGrWork', 2) $$, 'the worker starts after midnight');
+select set_config('test.before', o_t.asg(2) ->> 'workedSec', true);
+select pg_temp.at('02:10');
+select lives_ok($$ select o_t.act('pauseGrWork', 2) $$, 'and pauses two hours later');
+select is(((o_t.asg(2) ->> 'workedSec')::integer - current_setting('test.before')::integer) || '/' || coalesce(o_t.day(2)::text, 'none'), '7200/none', 'midnight to 08:00 is ordinary time');
+select pg_temp.at('16:00');
+select lives_ok($$ select o_t.act('startGrWork', 2) $$, 'they start again at 16:00');
+select lives_ok($$ select o_t.act('startGrOt', 2) $$, 'switch OT on');
+select is((o_t.day(2) ->> 'sec') || '/' || (o_t.day(2) ->> 'on') || '/' || coalesce(o_t.day(2) ->> 'confirmedAt', 'null'), '0/true/null', 'the choice is kept for the day');
+select pg_temp.at('16:30');
+select lives_ok($$ select o_t.act('startGrWork', 3) $$, 'and move to another job before 17:00');
+select is(o_t.asg(3) ->> 'runOt', 'true', 'which keeps running after 17:00 without pressing again');
+select pg_temp.at('16:40');
+select lives_ok($$ select o_t.act('pauseGrWork', 3) $$, 'a pause');
+select pg_temp.at('16:50');
+select lives_ok($$ select o_t.act('startGrWork', 3) $$, 'and a restart before 17:00');
+select set_config('test.before', o_t.asg(3) ->> 'workedSec', true);
+select pg_temp.at('19:00');
+select lives_ok($$ select o_t.act('pauseGrWork', 3) $$, 'they stop at 19:00');
+select is(((o_t.asg(3) ->> 'workedSec')::integer - current_setting('test.before')::integer) || '/' || (o_t.day(3) ->> 'sec'), '7800/7200', 'both hours after 17:00 are OT');
+
+-- 10. OT ของหัวหน้าแผนก: ผู้จัดการโรงงานเท่านั้นยืนยันได้ ------------------------------------------------------------------------------------
+select public.app_sandbox_enter(current_setting('test.p_sbx_gr_amgr')::uuid);
+select lives_ok($$ select o_t.assign(4, 'GR-04', 'sbx_gr_amgr', 2) $$, 'the GR head takes a task');
+select is((o_t.asg(4) ->> 'workerHead') || '/' || (o_t.asg(3) ->> 'workerHead'), 'true/false', 'the snapshot says whose OT needs the factory manager');
+select lives_ok($$ select o_t.act('startGrWork', 4) $$, 'and works after 17:00');
+select pg_temp.at('20:00');
+select lives_ok($$ select o_t.act('pauseGrWork', 4) $$, 'for an hour');
+select throws_ok($$ select o_t.confirm(4) $$, 'BOM_FORBIDDEN', 'the head cannot confirm their own OT');
+select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
+select throws_ok($$ select o_t.confirm(4) $$, 'BOM_FORBIDDEN', 'nor can a planner');
+select public.app_sandbox_enter(current_setting('test.p_sbx_ft_afm')::uuid);
+select throws_ok($$ select o_t.confirm(4) $$, 'BOM_FORBIDDEN', 'nor the assistant factory manager');
+select public.app_sandbox_enter(current_setting('test.p_sbx_ft_fm')::uuid);
+select lives_ok($$ select o_t.confirm(4) $$, 'the factory manager confirms it');
+select is((o_t.day(4) ->> 'sec') || '/' || (o_t.day(4) ->> 'confirmedBy'), '3600/' || current_setting('test.n_sbx_ft_fm'), 'with who did it');
+select lives_ok($$ select o_t.confirm(3) $$, 'and may confirm a worker too');
+
 reset role;
 select set_config('request.jwt.claims', '', true);
 select is((select count(*)::integer from public.bom_gr_assignments where not is_test), 0, 'no real data was written');
