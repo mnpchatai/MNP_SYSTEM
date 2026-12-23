@@ -26,6 +26,9 @@ const TYPES = {
 // allowlist เดียวกับ scripts/build-pilot.mjs: ไฟล์ที่ราก + โฟลเดอร์ที่หน้าเว็บโหลดจริง
 const STATIC_FILES = new Set(["index.html", "app.js", "styles.css", "favicon.ico", "manifest.webmanifest", "sw.js"]);
 const STATIC_DIRS = new Set(["modules", "fonts", "vendor", "icons", "sounds"]);
+// ต้นแบบหน้าตาใหม่ 3 แบบ (prototypes/redesign) เปิดได้เฉพาะ localhost ไม่ถูกเผยแพร่ (scripts/build-pilot.mjs ไม่มีโฟลเดอร์นี้)
+const PROTOTYPE_PATH = "/prototypes/redesign/";
+const PROTOTYPE_FILES = new Set(["index.html", "data.js", "proto.js"]);
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 // สต็อกสินค้า (#/stock): ฐานข้อมูลจริงใน PGlite เมื่อตั้ง STOCK_PGLITE_DIR (ดู pilot-harness-stock.mjs) · ไม่ตั้ง = null
 const stockBackend = await createStockBackend({ root });
@@ -279,6 +282,14 @@ async function handle(request, response) {
     if (url.pathname === "/pilot-shell.html") {
       response.writeHead(200, { "content-type": TYPES[".html"], "cache-control": "no-store" });
       response.end(await shellPage());
+      return;
+    }
+    if (url.pathname.startsWith(PROTOTYPE_PATH)) {
+      const file = url.pathname.slice(PROTOTYPE_PATH.length) || "index.html";
+      if (!PROTOTYPE_FILES.has(file)) { response.writeHead(404); response.end("not found"); return; }
+      const page = await readFile(join(root, "prototypes", "redesign", file));
+      response.writeHead(200, { "content-type": TYPES[extname(file)], "cache-control": "no-store" });
+      response.end(page);
       return;
     }
     const relative = normalize(decodeURIComponent(url.pathname)).replace(/^[\\/]+/, "");
