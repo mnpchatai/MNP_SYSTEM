@@ -487,20 +487,23 @@
   // ใบมีการรับหรือปิดยอดแล้วอย่างน้อยหนึ่งบรรทัด (ยกเลิกใบไม่ได้แล้ว)
   const poTouched = (po) => (po?.lines ?? []).some((line) => poLineReceived(line) > 0 || Boolean(line?.closedRemainder));
 
-  // ใบเบิกที่หักสต็อกแล้ว (issued · weighing ที่จ่ายไปบางบรรทัด) ของ WO ที่ถูกยกเลิก = งานรับเคมีคืนของแผนก ST (ตรงกับ private.rf_return_requisitions ของ 20261128010000)
-  // "pending" = รอ ST รับคืน · "returned" = รับคืนแล้ว (ครั้งเดียวต่อใบ: ทุกบรรทัดมี returnedAt) · null = ไม่เกี่ยว (WO ยังเปิด ผสมแล้ว หรือยังไม่ได้จ่ายบรรทัดไหน)
+  // ใบเบิกที่หักสต็อกแล้ว (issued · weighing ที่จ่ายไปบางบรรทัด) และ WO ผสมต่อไม่ได้แล้ว = รอรับเคมีคืน (ตรงกับ private.rf_return_requisitions)
+  // WO ยกเลิก = ทุกใบ · WO ปิดแล้ว (completed) = เฉพาะใบของคลัง RB (20270307010000)
+  // "pending" = รอรับคืน · "returned" = รับคืนแล้ว (ครั้งเดียวต่อใบ: ทุกบรรทัดมี returnedAt) · null = ไม่เกี่ยว (WO ยังเปิด ผสมครบแล้ว หรือยังไม่ได้จ่ายบรรทัดไหน)
   const issuedKgOf = (requisition) => (requisition?.lines ?? []).reduce((sum, line) => sum + (typeof line?.actualKg === "number" ? line.actualKg : 0), 0);
   function requisitionReturnState(data, requisition) {
     const wo = (data?.orders ?? []).find((order) => order.id === requisition?.orderId);
-    if (wo?.status !== "cancelled" || !["issued", "weighing"].includes(requisition?.status) || !(issuedKgOf(requisition) > 0)) return null;
+    const closed = wo?.status === "cancelled" || (wo?.status === "completed" && requisitionStore(requisition) === "RB");
+    if (!closed || !["issued", "weighing"].includes(requisition?.status) || !(issuedKgOf(requisition) > 0)) return null;
     return (requisition.lines ?? []).some((line) => line && Object.hasOwn(line, "returnedAt")) ? "returned" : "pending";
   }
   // คลังของใบเบิก (20261220010000): "RB" = ใบเบิกผสมที่ตัดคลัง RB (รับคืนเข้าคลัง RB โดยกลุ่มวางแผน / RB) · อื่น = ใบเดิมของคลัง ST (รับคืนโดย ST)
   const requisitionStore = (requisition) => (requisition?.store === "RB" ? "RB" : "ST");
   // store (ไม่บังคับ) = เฉพาะใบของคลังนั้น · ไม่ส่ง = ทุกใบ (เหมือนเดิม)
   const returnableRequisitions = (data, store) => (data?.requisitions ?? []).filter((requisition) => requisitionReturnState(data, requisition) === "pending" && (!store || requisitionStore(requisition) === store));
-  // ใบเบิกที่หน้าผสมยางเลือกได้: จ่ายครบแล้ว (issued) และ WO ยังไม่ถูกยกเลิก
-  const mixableRequisitions = (data) => (data?.requisitions ?? []).filter((requisition) => requisition.status === "issued" && (data?.orders ?? []).find((order) => order.id === requisition.orderId)?.status !== "cancelled");
+  // ใบเบิกที่หน้าผสมยางเลือกได้: จ่ายครบแล้ว (issued) และ WO อยู่ในสถานะที่ฐานข้อมูลรับล็อตผสม (private.rf_save_lots: released / in_progress / on_hold)
+  const LOT_ORDER = Object.freeze(["released", "in_progress", "on_hold"]);
+  const mixableRequisitions = (data) => (data?.requisitions ?? []).filter((requisition) => requisition.status === "issued" && LOT_ORDER.includes((data?.orders ?? []).find((order) => order.id === requisition.orderId)?.status));
 
   // ---------- หนึ่งล็อตผสมต่อหนึ่งชุดผสม (20270307010000) ----------
   // ล็อตผสมใหม่มี params.batchNo (ชุดที่ 1..batches ของใบเบิก) · ล็อตเดิม (ไม่มี batchNo) คือทั้งใบ จึงถือครองทุกชุด · ล็อตที่ยกเลิกไม่นับ
@@ -524,13 +527,19 @@
   // ข้อความ "ผสมแล้ว 1/3 ชุด" ของใบที่มีหลายชุด · ใบชุดเดียว = "" (สถานะบอกอยู่แล้ว)
   const mixedText = (requisition, lots) => (Number(requisition?.batches) > 1 ? `ผสมแล้ว ${mixedBatchCount(requisition, lots)}/${requisition.batches} ชุด` : "");
   const issuedPerBatchKg = (requisition) => issuedKgOf(requisition) / (Number(requisition?.batches) || 1);
-  // เคมีของบรรทัดที่ยังคืนได้ = ส่วนของชุดที่ยังไม่ผสม (ตรงกับ private.rf_return_requisitions: นับล็อตผสมที่ใช้งาน ปัด 4 ตำแหน่ง) · ยังไม่ผสมเลย = ยอดที่จ่ายเป๊ะ ไม่ปัด
-  // คิดเป็นจำนวนเต็มหน่วยหนึ่งในหมื่นกิโลกรัม ให้ครึ่งพอดีปัดตรงกับ round() ของฐานข้อมูล
+  // kg × parts ÷ batches ปัด 4 ตำแหน่งครั้งเดียว ครึ่งปัดขึ้น = round(numeric, 4) ของฐานข้อมูล แม้ยอดมีทศนิยมเกิน 4 ตำแหน่ง (ใบเก่าที่ชั่งมือ)
+  // คิดด้วยจำนวนเต็ม (BigInt ของยอดในหน่วยหนึ่งในพันล้านกิโลกรัม) ไม่ให้เลขทศนิยมฐานสองทำครึ่งพอดีเพี้ยน
+  function shareKg(kg, parts, batches) {
+    const top = BigInt(Math.round(kg * 1e9)) * BigInt(parts);
+    const unit = BigInt(batches) * BigInt(100000);
+    return Number((top * BigInt(2) + unit) / (unit * BigInt(2))) / 1e4;
+  }
+  // เคมีของบรรทัดที่ยังคืนได้ = ส่วนของชุดที่ยังไม่ผสม (ตรงกับ private.rf_return_requisitions: นับล็อตผสมที่ใช้งาน) · ยังไม่ผสมเลย = ยอดที่จ่ายเป๊ะ ไม่ปัด
   function returnableKgOf(requisition, line, lots) {
     const actual = typeof line?.actualKg === "number" ? line.actualKg : 0;
     const batches = Number(requisition?.batches) || 0;
     const mixed = mixingLotsOf(requisition, lots).length;
-    return mixed && batches ? Math.round((Math.round(actual * 1e4) * Math.max(0, batches - mixed)) / batches) / 1e4 : actual;
+    return mixed && batches ? shareKg(actual, Math.max(0, batches - mixed), batches) : actual;
   }
 
   // ---------- เอกสารคลังเคมี ST / RB (chemDocs · ตรงกับ private.rf_save_chem_docs ของ 20261220010000 และ mock ของ harness) ----------
@@ -671,6 +680,7 @@
     lot: (doc) => `ทำรายการไม่ได้ เพราะล็อต ${doc} ใช้รายการนี้อยู่ ให้ยกเลิกล็อต ${doc} ก่อน`,
     sr: (doc) => `ทำรายการไม่ได้ เพราะคลังยางเส้นยาว (SR) รับล็อต ${doc} เข้าคลังแล้ว ให้คลังยางเส้นยาว (SR) ย้อนการรับเข้าก่อน`,
     wh: (doc) => `ทำรายการไม่ได้ เพราะคลังสินค้าสำเร็จรูป (WH) รับหรือส่งมอบกล่องของล็อต ${doc} แล้ว ให้คลังสินค้าสำเร็จรูป (WH) ย้อนการรับเข้าก่อน`,
+    returned: (doc) => `ใบเบิก ${doc} คืนเคมีเข้าคลังแล้ว ยกเลิกล็อตผสมไม่ได้`,
   });
   const downstreamText = (kind, doc) => (DOWNSTREAM_TEXT[kind] ? DOWNSTREAM_TEXT[kind](doc) : FIX_INVALID_TEXT);
   // ค่าที่หัวหน้า RB แก้ได้ต่อสถานี (นอกจากงานดี ของเสีย สาเหตุของเสีย และปริมาณที่ใช้จากต้นทาง) · ผสม = ทุกส่วนที่บันทึก (stage<N>.<ค่า>)
@@ -688,6 +698,12 @@
     if (forCancel) {
       const transfer = (data?.transfers ?? []).find((row) => row.lotId === lot.id && !isCancelled(row));
       if (transfer) return { kind: "transfer", doc: transfer.id };
+      // ใบเบิกคืนเคมีไปแล้ว (คืนได้ครั้งเดียว): เคมีของชุดที่ยกเลิกจะไม่มีทางกลับเข้าคลัง · ห้ามเฉพาะยกเลิก แก้ไขล็อตยังได้
+      if (lot.stage === "mixing") {
+        const reqId = lot.sources?.find((source) => source?.type === "requisition")?.id;
+        const requisition = (data?.requisitions ?? []).find((row) => row.id === reqId);
+        if ((requisition?.lines ?? []).some((line) => line && Object.hasOwn(line, "returnedAt"))) return { kind: "returned", doc: requisition.id };
+      }
     }
     if (lot.stage !== "finishing") return null;
     if (!forCancel && !lot.countedToOrder) return null;
@@ -743,7 +759,7 @@
     isCancelled, activeRows, activeData, FIX_REASON_MIN, FIX_REASON_MAX, FIX_FORBIDDEN_TEXT, FIX_INVALID_TEXT, FIX_BELOW_USED_TEXT, downstreamText, FIX_PARAMS, boxTouched, lotBlocker, transferUser, transferBlocker, requisitionBlocker, fixFieldLabel, dailyOutputByUnit,
     QA_RELEASE_TEXT, canQaRelease, MATERIAL_RELEASE_TEXT, canReleaseMaterial,
     DAY, HOUR, STAGES, STAGE_LABEL, NEXT_STAGE, PREV_STAGE, SHIFTS, MACHINES, SPECS, WEIGH_TOL_PCT, WEIGH_TOL_MIN_KG,
-    MIX_STAGES, MIX_PARTS, mixKeys, mixPartRequired, BATCH_TAKEN_TEXT, partIncompleteText, isBatchLot, mixingLotsOf, requisitionBatches, waitingBatches, mixedBatchCount, mixedText, issuedPerBatchKg, returnableKgOf, PARTS, partLabel, isWeightRecipe, weightBatchKg, phrAsWeight, amountToKg, plainNum, lineWeightText, partTotals, partTotalText, itemStage, recipeStage, RECIPE_DEFAULTS, recipeStandards, recipeLabel, orderLabel, unitText, inSpec, specText, specLimits, EXTRUSION_KEYS, extrusionSpecOf, orderExtrusionSpec, extrusionHoldReasons, weighTolerance, recipeLines, totalPhr, revisionsOf, currentRecipe, recipeOf, currentRecipes, approvedRecipes, lotState, allocateFefo, OPEN_ORDER, orderRemainingKg, MAX_REQ_BATCHES, remainingBatches, nextRequisitionBatches, suggestOrderKg, chemicalNeeds, stats, cpkVerdict,
+    MIX_STAGES, MIX_PARTS, mixKeys, mixPartRequired, BATCH_TAKEN_TEXT, partIncompleteText, isBatchLot, mixingLotsOf, requisitionBatches, waitingBatches, mixedBatchCount, mixedText, issuedPerBatchKg, shareKg, returnableKgOf, PARTS, partLabel, isWeightRecipe, weightBatchKg, phrAsWeight, amountToKg, plainNum, lineWeightText, partTotals, partTotalText, itemStage, recipeStage, RECIPE_DEFAULTS, recipeStandards, recipeLabel, orderLabel, unitText, inSpec, specText, specLimits, EXTRUSION_KEYS, extrusionSpecOf, orderExtrusionSpec, extrusionHoldReasons, weighTolerance, recipeLines, totalPhr, revisionsOf, currentRecipe, recipeOf, currentRecipes, approvedRecipes, lotState, allocateFefo, OPEN_ORDER, orderRemainingKg, MAX_REQ_BATCHES, remainingBatches, nextRequisitionBatches, suggestOrderKg, chemicalNeeds, stats, cpkVerdict,
     fmtDate, fmtDateTime, fmtNum, fmtDuration, ymd, toInputDate, fromInputDate, niceScale,
     issuedKgOf, requisitionReturnState, returnableRequisitions, mixableRequisitions, requisitionStore,
     poLineReceived, poLineReceipts, poLineClosed, poLineOpen, poLineDone, poTouched,

@@ -1,7 +1,7 @@
 -- RubberFlow ผสมยางตามจริง: หนึ่งบันทึกการผสมต่อหนึ่งชุดผสม (20270307010000_rf_batch_mixing.sql)
 -- ตรวจทั้งอนุญาตและปฏิเสธ: โครงสร้างและสิทธิ์ · ค่ามาตรฐานของสูตร 2-4 แถว · batchNo (ไม่ส่ง / เศษ / นอกช่วง / ถูกถือแล้ว / ชนในคำสั่งเดียว / RF_STALE)
 -- · ส่วนบังคับและไม่บังคับ · กัก Dump temp · ยอดต่อชุด · ใบเบิก issued จนครบชุด · แก้ / ยกเลิกล็อตรายชุดและล็อตเดิม · ยกเลิกใบเบิก
--- · เพดานรับเคมีคืนของ WO ที่ยกเลิก · ข้อมูลต้นทุนต่อชุด
+-- · เพดานรับเคมีคืนของ WO ที่ยกเลิก · รับคืนของ WO ที่ปิดแล้ว (เฉพาะใบของคลัง RB) · ยกเลิกล็อตผสมหลังคืนเคมี · ข้อมูลต้นทุนต่อชุด
 -- (authenticated อ่านตาราง rf_* ตรงไม่ได้ จึงอ่านตารางและแก้ข้อมูลตั้งต้นด้วย reset role เสมอ)
 begin;
 create extension if not exists pgtap with schema extensions;
@@ -183,7 +183,7 @@ select set_config('test.wo', '{"customer":"ACME","customerPo":"PI-M","recipeId":
 select ok(bm_t.rf(jsonb_build_object('orders', jsonb_build_object('upsert', (
   select jsonb_agg(current_setting('test.wo')::jsonb || jsonb_build_object('id', w.id, 'recipeId', w.recipe, 'targetKg', w.kg))
   from (values ('WO-A', 'RM-4', 150), ('WO-B', 'RM-2', 100), ('WO-C', 'RM-4', 150), ('WO-C2', 'RM-4', 150), ('WO-D', 'RM-4', 150),
-               ('WO-O', 'RM-2', 100), ('WO-R', 'RM-4', 50)) as w(id, recipe, kg)))), 'createOrder') is not null,
+               ('WO-O', 'RM-2', 100), ('WO-R', 'RM-4', 50), ('WO-E', 'RM-4', 150), ('WO-E2', 'RM-4', 150), ('WO-F', 'RM-4', 150)) as w(id, recipe, kg)))), 'createOrder') is not null,
   'the planner opens the work orders');
 select ok(bm_t.rf(jsonb_build_object('orders', jsonb_build_object('upsert',
   (select jsonb_agg(w || '{"status":"released"}'::jsonb) from jsonb_array_elements(public.app_rf_master() -> 'orders') w where w ->> 'id' like 'WO-%'))), 'setOrderStatus') is not null,
@@ -191,7 +191,7 @@ select ok(bm_t.rf(jsonb_build_object('orders', jsonb_build_object('upsert',
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
 select lives_ok($$ select bm_t.rf(jsonb_build_object('requisitions', jsonb_build_object('upsert', jsonb_build_array(
     jsonb_build_object('id', 'REQ-' || x.s, 'orderId', 'WO-' || x.s, 'batches', x.b, 'note', '')))), 'createRequisition')
-  from (values ('A', 3), ('B', 2), ('C', 3), ('C2', 3), ('D', 3), ('O', 2), ('R', 1)) as x(s, b) $$,
+  from (values ('A', 3), ('B', 2), ('C', 3), ('C2', 3), ('D', 3), ('O', 2), ('R', 1), ('E', 3), ('E2', 3), ('F', 3)) as x(s, b) $$,
   'RB draws every requisition');
 select is((select string_agg((l ->> 'materialCode') || ':' || (l ->> 'actualKg'), ',') from jsonb_array_elements(bm_t.req('REQ-A') -> 'lines') l),
   'MAT-A:100,MAT-B:50', 'REQ-A holds 100 kg of MAT-A and 50 kg of MAT-B for three batches');
@@ -391,6 +391,49 @@ select is(bm_t.req('REQ-C2') -> 'lines' -> 0 ->> 'returnedKg', '30', 'the return
 select throws_ok($$ select bm_t.ret('REQ-D', 100.0001, 50, 'เกิน') $$, 'RF_INVALID_REQUISITION', 'with nothing mixed the ceiling is the issue');
 select throws_ok($$ select bm_t.ret('REQ-D', 99.9999, 50) $$, 'RF_INVALID_REQUISITION', 'short of it needs a note');
 select lives_ok($$ select bm_t.ret('REQ-D', 100, 50) $$, 'the whole issue returns without a note');
+
+-- 10.1 ยกเลิกล็อตผสมของใบเบิกที่คืนเคมีไปแล้วไม่ได้ (คืนได้ครั้งเดียวต่อใบ เคมีของชุดนั้นจะหายจากยอดคลัง) · แก้ไขล็อตยังทำได้
+select public.app_sandbox_enter(current_setting('test.p_sbx_rb_mgr')::uuid);
+select throws_ok($$ select bm_t.fix('lots', 'MX-C2', '{}'::jsonb, 'cancelLot') $$, 'RF_INVALID_TRANSITION', 'a batch cannot be cancelled once the requisition was returned');
+select ok(bm_t.lot('MX-C2') ->> 'cancelledAt' is null, 'it stays recorded');
+select lives_ok($$ select bm_t.fix('lots', 'MX-C2', '{"goodQty":47}'::jsonb, 'correctLot') $$, 'but it can still be corrected');
+
+-- 10.2 WO ที่ปิดแล้ว (completed) ทั้งที่ยังมีชุดไม่ได้ผสม: ใบของคลัง RB คืนเข้าคลัง RB ได้ ใบเดิมของคลัง ST ไม่ได้ ---------------------------------
+select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
+select lives_ok($$ select bm_t.mix('MX-E1', 'REQ-E', 1, bm_t.all4()) $$, 'one batch of REQ-E is mixed');
+select throws_ok($$ select bm_t.ret('REQ-E', 66.6667, 33.3333) $$, 'RF_INVALID_TRANSITION', 'nothing is returned while the order is open');
+reset role;
+-- ใบเบิกของระบบจริงที่บังเอิญใช้เลขเดียวกันไม่เห็นล็อตของโหมดทดสอบ
+select is((select array[(select count(*) from private.rf_mixing_lots(q)),
+                        (select count(*) from private.rf_mixing_lots(jsonb_populate_record(q, '{"is_test":false}')))]
+           from public.rf_requisitions q where q.is_test and q.req_no = 'REQ-E'), array[1, 0]::bigint[],
+  'mixed batches are counted within the same side (test or real) only');
+update public.rf_orders set status = 'on_hold' where is_test and wo_no = 'WO-E';
+update public.rf_master_state set version = version + 1 where is_test;
+set local role authenticated;
+select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
+select throws_ok($$ select bm_t.ret('REQ-E', 66.6667, 33.3333) $$, 'RF_INVALID_TRANSITION', 'nor while it is on hold');
+reset role;
+update public.rf_orders set status = 'completed', completed_at = now() where is_test and wo_no in ('WO-E', 'WO-E2', 'WO-F');
+update public.rf_requisitions set source_store = 'ST' where is_test and req_no = 'REQ-F';
+update public.rf_master_state set version = version + 1 where is_test;
+set local role authenticated;
+select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
+select throws_ok($$ select bm_t.mix('MX-E2', 'REQ-E', 2, bm_t.all4()) $$, 'RF_INVALID_TRANSITION', 'a closed order takes no more batches');
+select public.app_sandbox_enter(current_setting('test.p_sbx_st_staff')::uuid);
+select throws_ok($$ select bm_t.ret('REQ-E', 66.6667, 33.3333) $$, 'RF_FORBIDDEN', 'ST staff cannot return an RB store requisition');
+select throws_ok($$ select bm_t.ret('REQ-F', 100, 50) $$, 'RF_INVALID_TRANSITION', 'an old ST store requisition is returned for cancelled orders only');
+select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
+select set_config('test.a0', bm_t.mlot('RML-A') ->> 'rbKg', true);
+select set_config('test.b0', bm_t.mlot('RML-B') ->> 'rbKg', true);
+select throws_ok($$ select bm_t.ret('REQ-E', 100, 50, 'คืนทั้งหมด') $$, 'RF_INVALID_REQUISITION', 'the mixed batch is not returned');
+select lives_ok($$ select bm_t.ret('REQ-E', 66.6667, 33.3333) $$, 'the two unmixed batches of a closed order return to the RB store');
+select is((bm_t.mlot('RML-A') ->> 'rbKg')::numeric - current_setting('test.a0')::numeric, 66.6667::numeric, 'MAT-A is back in the RB store');
+select is((bm_t.mlot('RML-B') ->> 'rbKg')::numeric - current_setting('test.b0')::numeric, 33.3333::numeric, 'and MAT-B');
+select throws_ok($$ select bm_t.ret('REQ-E', 60, 30, 'คืนซ้ำ') $$, 'RF_INVALID_TRANSITION', 'only once');
+select lives_ok($$ select bm_t.ret('REQ-E2', 100, 50) $$, 'a closed order with nothing mixed returns the whole issue');
+select public.app_sandbox_enter(current_setting('test.p_sbx_rb_mgr')::uuid);
+select throws_ok($$ select bm_t.fix('lots', 'MX-E1', '{}'::jsonb, 'cancelLot') $$, 'RF_INVALID_TRANSITION', 'its mixed batch cannot be cancelled afterwards');
 
 -- 11. ล็อตผสมเดิมทั้งใบเบิก (ไม่มี batchNo) ---------------------------------------------------------------------------------------
 reset role;

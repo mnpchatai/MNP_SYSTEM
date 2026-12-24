@@ -3818,6 +3818,16 @@ test("cancel after production started (20261128010000): the dialog lists what ha
   assert.match(dialog, /เหตุผลที่ยกเลิก <span class="field-required">\(จำเป็น\)<\/span>/);
   assert.match(dialog, /data-rf-form="cancelOrder"/);
   assert.match(dialog, /minlength="3" maxlength="200"/);
+  // ใบเบิกที่ผสมไปบางชุด: ยังต้องรับคืนส่วนที่เหลือ และยางที่ผสมแล้วยังอยู่
+  assert.doesNotMatch(dialog, /ยางที่ผสมแล้ว/);
+  const rfData = env.rf.store.data();
+  rfData.requisitions.find((req) => req.id === reqId).batches = 2;
+  rfData.lots.push({ id: "MX-TEST-1", stage: "mixing", sources: [{ type: "requisition", id: reqId }], params: { batchNo: 1 } });
+  const partlyMixed = dialogs.orderCancel(env.ctx("p=orders&sel=DEMO-26007"), { orderId: "DEMO-26007" }).html;
+  assert.ok(partlyMixed.includes(`เคมีที่เบิกไปแล้ว (${reqId})`), "the rest still comes back");
+  assert.match(partlyMixed, /ยางที่ผสมแล้ว/, "and the mixed rubber is named as kept");
+  rfData.lots.pop();
+  rfData.requisitions.find((req) => req.id === reqId).batches = 1;
   env.store.setUser("B04");
   assert.equal(dialogs.orderCancel(env.ctx("p=orders&sel=DEMO-26007"), { orderId: "DEMO-26007" }), null, "only the planning group gets the dialog");
   env.store.setUser("B03");

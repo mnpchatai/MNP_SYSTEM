@@ -1787,7 +1787,7 @@ test("SR rod slots (20270301010000): one lot in several slots follows the databa
 });
 
 // ผสมยางทีละชุด: ?rfmix=1 (คู่กับ ?sandbox=1 และ &as=persona-rbh / persona-rb) ใส่ใบเบิกตัวอย่างครบทุกกรณีครั้งเดียว
-test("?rfmix=1 seeds a part-mixed requisition, a two-part recipe one, a cancelled WO with an unmixed share and an old whole lot", async () => {
+test("?rfmix=1 seeds a part-mixed requisition, a two-part recipe one, a cancelled WO and a completed one with unmixed shares, and an old whole lot", async () => {
   const { createRequire } = await import("node:module");
   const require = createRequire(import.meta.url);
   const keys = ["MNP_RUBBERFLOW_RULES", "MNP_RUBBERFLOW_ACTIONS", "MNP_RUBBERFLOW_SEED"];
@@ -1818,6 +1818,8 @@ test("?rfmix=1 seeds a part-mixed requisition, a two-part recipe one, a cancelle
     assert.ok(R.returnableKgOf(stopped.requisition, line, master.lots) < line.actualKg);
     const old = of("DEMO-MIX-OLD");
     assert.deepEqual([old.requisition.status, old.lots.length, R.isBatchLot(old.lots[0]), old.lots[0].params.batches], ["consumed", 1, false, 2]);
+    const closed = of("DEMO-MIX-CLOSED");
+    assert.deepEqual([closed.order.status, closed.requisition.store, closed.requisition.status, closed.requisition.batches, closed.lots.map((lot) => lot.params.batchNo), R.requisitionReturnState(master, closed.requisition)], ["completed", "RB", "issued", 3, [1], "pending"]);
     assert.equal((await sb.rpc("app_rf_master", {})).data.version, master.version, "seeded once");
   } finally {
     for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }

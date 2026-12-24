@@ -855,4 +855,46 @@ test("mixing batches: an old whole lot holds every batch, a cancelled lot holds 
   assert.equal(rules.returnableKgOf(two, { actualKg: 1.0005 }, one), 0.5003, "an exact half rounds up, as round(numeric, 4) does");
   assert.equal(rules.returnableKgOf(requisition, { actualKg: 10 }, one), 6.6667);
   assert.equal(rules.returnableKgOf(two, { actualKg: null }, one), 0);
+  // ยอดเกิน 4 ตำแหน่ง (ใบเก่าที่ชั่งมือ): ปัดครั้งเดียวตอนท้าย ไม่ปัดยอดที่จ่ายก่อนคูณ
+  assert.equal(rules.returnableKgOf({ id: "REQ-1", batches: 7 }, { actualKg: 20.681672 }, one), 17.7271);
+  assert.equal(rules.returnableKgOf(two, { actualKg: 0.0003 }, one), 0.0002);
+});
+
+test("a completed work order's RB requisition takes back the unmixed batches once; after that its mixing lot can be corrected but not cancelled", () => {
+  const d = fresh();
+  const req = d.requisitions.find((row) => row.status === "issued" && row.lines.some((line) => line.actualKg > 0));
+  const order = d.orders.find((row) => row.id === req.orderId);
+  order.status = "in_progress";
+  req.batches = 3;
+  req.store = "RB";
+  for (const line of req.lines) d.materialLots.find((lot) => lot.lotNo === line.lotNo).initialKg += 10000;
+  const recipe = rules.recipeOf(d.recipes, req.recipeId, req.recipeRevision);
+  const perBatch = req.lines.reduce((sum, line) => sum + line.actualKg, 0) / 3;
+  const lotId = A.recordMixing(d, { reqId: req.id, batchNo: 1, machine: "BM-02 Banbury 110L", shift: "D", stages: recipe.stages, outputKg: +(perBatch - 1).toFixed(2), scrapKg: 0 }, ctx());
+  order.status = "completed";
+  const full = req.lines.map((line) => line.actualKg);
+  const share = req.lines.map((line) => rules.returnableKgOf(req, line, d.lots));
+  assert.ok(share.every((kg, index) => kg < full[index]));
+  req.store = "ST";
+  rejects(() => A.returnRequisition(d, { id: req.id, kgs: share }, ctx()), /ของใบสั่งผลิตที่ถูกยกเลิก$/);
+  req.store = "RB";
+  rejects(() => A.returnRequisition(d, { id: req.id, kgs: full, note: "คืนเต็ม" }, ctx()), /ส่วนที่ยังไม่ผสม/);
+  rejects(() => A.returnRequisition(d, { id: req.id, kgs: share.map(() => 0) }, ctx()), /กรุณาระบุเหตุผล/);
+  A.returnRequisition(d, { id: req.id, kgs: share }, ctx());
+  assert.deepEqual(req.lines.map((line) => line.returnedKg), share);
+  rejects(() => A.returnRequisition(d, { id: req.id, kgs: share }, ctx()), /รับคืนแล้ว/);
+  rejects(() => A.cancelLot(d, { lotId, reason: "บันทึกซ้ำ" }, ctx()), new RegExp(`ใบเบิก ${req.id} คืนเคมีเข้าคลังแล้ว ยกเลิกล็อตผสมไม่ได้`));
+  const lot = d.lots.find((row) => row.id === lotId);
+  assert.equal(lot.cancelled, undefined);
+  A.correctLot(d, { lotId, reason: "ชั่งใหม่", goodQty: +(lot.goodQty - 0.5).toFixed(2) }, ctx());
+  assert.equal(lot.corrections.length, 1);
+});
+
+test("mixing is offered only for work orders the database takes a mixing lot for: released, in progress or on hold", () => {
+  const statuses = ["planned", "released", "in_progress", "on_hold", "completed", "cancelled"];
+  const data = {
+    orders: statuses.map((status) => ({ id: status, status })),
+    requisitions: statuses.map((status) => ({ id: `R-${status}`, orderId: status, status: "issued", lines: [] })),
+  };
+  assert.deepEqual(rules.mixableRequisitions(data).map((row) => row.orderId), ["released", "in_progress", "on_hold"]);
 });

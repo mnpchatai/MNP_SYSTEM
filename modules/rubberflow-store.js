@@ -116,7 +116,7 @@
     cancelPurchase: (user) => Boolean(user.st || user.role === "admin"), // ยกเลิกใบสั่งซื้อ
     viewPurchase: (user) => Boolean(user.planner || user.rb || user.st), // เปิดหน้าต่างดูว่าขาดอะไร (กลุ่มวางแผนและ RB ดูได้ สั่งไม่ได้)
     // คลังเคมี ST / RB (20261220010000 · ตรงกับ private.rf_save_chem_docs): โหมดสาธิตไม่จำกัดสิทธิ์ของปุ่มเหล่านี้
-    requestChem: (user) => Boolean(isChemPlanner(user) || user.rb), // ขอเบิกเคมีจาก ST · ยกเลิกใบที่ยังไม่จ่าย · คืนเคมีให้ ST · คืนใบเบิกคลัง RB ของ WO ที่ยกเลิก: แผนก RB หรือฝ่ายวางแผนคลังเคมี
+    requestChem: (user) => Boolean(isChemPlanner(user) || user.rb), // ขอเบิกเคมีจาก ST · ยกเลิกใบที่ยังไม่จ่าย · คืนเคมีให้ ST · คืนใบเบิกคลัง RB ของ WO ที่ยกเลิกหรือปิดแล้ว: แผนก RB หรือฝ่ายวางแผนคลังเคมี
     issueChem: (user) => Boolean(user.st || user.role === "admin"), // จ่ายเคมีตามใบขอเบิก · ปิดยอดที่เหลือ · รับคืนทั้งใบ · ปฏิเสธใบคืน
     countRb: (user) => Boolean(isChemPlanner(user) || isRbCountHead(user)), // นับ / ปรับยอดคลัง RB: ผู้จัดการแผนก RB หรือฝ่ายวางแผนคลังเคมี (พนักงาน RB และผู้จัดการแผนกอื่นนับไม่ได้)
     // แก้ไข / ยกเลิกรายการที่บันทึกแล้ว (batch 1): หัวหน้า RB เท่านั้น (rbHead = private.rf_is_rb_head ตัวเดียวกับอนุมัติสูตรและข้ามเวลาบ่ม) · ไม่ใช่ "ของตัวเองวันเดียวกัน"
@@ -147,7 +147,7 @@
     lotFix: "correctLot", lotCancel: "cancelLot", transferFix: "correctTransfer", transferCancel: "cancelTransfer", requisitionCancel: "cancelRequisition",
   });
   const rightForAction = (name) => ACTION_RIGHT[name] ?? null;
-  // คืนใบเบิกของ WO ที่ยกเลิก: สิทธิ์ขึ้นกับคลังของใบ (20261220010000) · ใบคลัง RB = ฝ่ายวางแผนคลังเคมี / RB (requestChem) · ใบเดิมคลัง ST = ST / admin (returnRequisition)
+  // คืนใบเบิกของ WO ที่ยกเลิก (ใบคลัง RB: หรือปิดแล้ว): สิทธิ์ขึ้นกับคลังของใบ (20261220010000) · ใบคลัง RB = ฝ่ายวางแผนคลังเคมี / RB (requestChem) · ใบเดิมคลัง ST = ST / admin (returnRequisition)
   const rightForRequisitionReturn = (requisition) => (requisition?.store === "RB" ? "requestChem" : "returnRequisition");
   const rightForDialog = (name) => (DIALOG_ACTION[name] ? ACTION_RIGHT[DIALOG_ACTION[name]] ?? null : null);
 

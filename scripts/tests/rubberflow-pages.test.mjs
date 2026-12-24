@@ -2051,6 +2051,47 @@ test("pressing เปิดกล้อง twice while the permission prompt is 
 });
 
 // ---------- หนึ่งล็อตผสมต่อหนึ่งชุดผสม ----------
+test("a completed work order's RB requisition waits to come back as closed, and once returned the mixing lot's cancel button says why it is off", async () => {
+  const env = load();
+  env.store.setUser("U01");
+  const data = () => env.store.data();
+  const req = data().requisitions.find((row) => row.status === "issued" && row.lines.some((line) => line.actualKg > 0));
+  const dialogs = env.context.MNP_RUBBERFLOW_DIALOGS;
+  data().orders.find((row) => row.id === req.orderId).status = "completed";
+  req.store = "RB";
+  for (const line of req.lines) data().materialLots.find((lot) => lot.lotNo === line.lotNo).initialKg += 10000;
+  const page = () => env.render(`p=requisition&sel=${req.id}`);
+  const button = /<button [^>]*class="([^"]*)"[^>]*data-rf-open="returnRequisition"/;
+
+  // ยังไม่ผสมเลย: คืนได้ (ปุ่มหลัก) และยกเลิกใบได้ตามเดิม (ปุ่มรอง)
+  let html = await page();
+  assert.equal(button.exec(html)?.[1], "btn rf-btn small");
+  assert.match(html, /<button class="btn rf-btn secondary small"[^>]*data-rf-open="requisitionCancel"/);
+
+  req.batches = 3;
+  data().lots.push({ id: "MX-TEST-1", stage: "mixing", orderId: req.orderId, recipeId: req.recipeId, uom: "kg", sources: [{ type: "requisition", id: req.id }], params: { batchNo: 1, batches: 1, stages: [] }, goodQty: 10, scrapQty: 0, qc: "pass", holdReasons: [], transferredQty: 0, createdAt: 1, readyAt: 1 });
+  html = await page();
+  assert.match(html, /WO ปิดแล้ว · รอคืนเข้าคลัง RB/);
+  assert.match(text(html), new RegExp(`WO ${req.orderId} ปิดแล้ว ผสมแล้ว 1/3 ชุด เคมีของชุดที่ยังไม่ผสม คืนเข้าคลังเคมี RB ล็อตเดิม`));
+  assert.doesNotMatch(html, new RegExp(`WO ${req.orderId} ถูกยกเลิก`));
+  assert.match(dialogs.returnRequisition(env.ctx(), { id: req.id }).html, /data-rf-form="returnRequisition"/);
+  // ใบคลัง ST ของ WO ที่ปิดแล้วไม่มีงานรับคืน
+  req.store = "ST";
+  assert.doesNotMatch(await page(), /data-rf-open="returnRequisition"|รอ ST รับคืน|รอคืนเข้าคลัง RB/);
+  assert.equal(dialogs.returnRequisition(env.ctx(), { id: req.id }), null);
+  req.store = "RB";
+
+  const share = req.lines.map((line) => env.context.MNP_RUBBERFLOW_RULES.returnableKgOf(req, line, data().lots));
+  const sent = env.store.run("returnRequisition", { id: req.id, kgs: share });
+  assert.equal(sent.ok, true, sent.error?.message);
+  const why = `ใบเบิก ${req.id} คืนเคมีเข้าคลังแล้ว ยกเลิกล็อตผสมไม่ได้`;
+  const dialog = dialogs.lotCancel(env.ctx(), { lotId: "MX-TEST-1" }).html;
+  assert.ok(dialog.includes(why));
+  assert.match(dialog, /type="submit" form="rf-lot-cancel" disabled/);
+  assert.match(await env.render("p=mixing"), new RegExp(`disabled title="${why}" aria-label="ยกเลิก MX-TEST-1`));
+  assert.ok(dialogs.lotFix(env.ctx(), { lotId: "MX-TEST-1" }), "the lot can still be corrected");
+});
+
 test("one mixing record per batch: the form offers only waiting batches, keeps the chosen requisition, and every screen says which batches are mixed", async () => {
   const env = load();
   env.store.setUser("U01");
@@ -2067,11 +2108,19 @@ test("one mixing record per batch: the form offers only waiting batches, keeps t
   } };
   mixForm.addEventListener = (type, handler) => { mixForm.handlers[type] = handler; };
   const select = (value) => ({ value, addEventListener() {} });
-  const reqSelect = select(req.id);
+  const reqSelect = { value: req.id, addEventListener(type, handler) { this[type] = handler; } };
+  const batchSelect = { ...select(""), innerHTML: "" };
   const blank = () => ({ textContent: "", title: "", hidden: false, innerHTML: "" });
   env.fakes["form[data-rf-form]"] = [mixForm];
-  env.fakes["[data-rf-mixing]"] = [{ querySelector: (selector) => (selector === "[data-rf-req]" ? reqSelect : selector === "[data-rf-batch]" ? select("") : blank()), querySelectorAll: () => [] }];
+  env.fakes["[data-rf-mixing]"] = [{ querySelector: (selector) => (selector === "[data-rf-req]" ? reqSelect : selector === "[data-rf-batch]" ? batchSelect : blank()), querySelectorAll: () => [] }];
   let html = await env.render("p=mixing");
+  // เปลี่ยนใบเบิกในฟอร์ม: ตัวเลือกชุดเป็นของใบที่เพิ่งเลือก
+  reqSelect.value = first.id;
+  reqSelect.change();
+  assert.equal(batchSelect.innerHTML, '<option value="1">1</option>');
+  reqSelect.value = req.id;
+  reqSelect.change();
+  assert.equal(batchSelect.innerHTML, '<option value="1">1</option><option value="2">2</option><option value="3">3</option>');
   const optionsOf = (page, name) => new RegExp(`<select[^>]*name="${name}"[^>]*>([\\s\\S]*?)</select>`).exec(page)[1];
   assert.match(optionsOf(html, "reqId"), new RegExp(`>${req.id} · ${req.orderId} · ผสมแล้ว 0/3 ชุด<`));
   assert.match(optionsOf(html, "reqId"), new RegExp(`>${first.id} · ${first.orderId}<`), "one batch = no count part");
@@ -2115,4 +2164,17 @@ test("one mixing record per batch: the form offers only waiting batches, keeps t
   const most = Math.round((Math.round(line.actualKg * 1e4) * 2) / 3) / 1e4;
   assert.ok(back.includes(`name="issuedKg[]" value="${most}"`));
   assert.ok(back.includes(`value="${+most.toFixed(3)}"`));
+
+  // WO ที่ยกเลิกหรือปิดแล้วผสมใหม่ไม่ได้: หน้าต่างยกเลิกล็อตบอกแค่ว่ากลับเป็นยังไม่ผสม (ทั้งล็อตต่อชุดและล็อตเดิมทั้งใบ)
+  const liveLot = live.lots.find((row) => row.id === lot.id);
+  const cancelText = () => text(dialogs.lotCancel(env.ctx(), { lotId: lot.id }).html);
+  for (const status of ["cancelled", "completed"]) {
+    live.orders.find((row) => row.id === req.orderId).status = status;
+    liveLot.params.batchNo = 2;
+    assert.match(cancelText(), new RegExp(`ชุดที่ 2 ของใบเบิก ${req.id} กลับเป็นยังไม่ผสม`), status);
+    assert.doesNotMatch(cancelText(), /ผสมใหม่ได้|รอผสม/, status);
+    delete liveLot.params.batchNo;
+    assert.match(cancelText(), new RegExp(`ใบเบิก ${req.id} กลับเป็นยังไม่ผสม`), status);
+    assert.doesNotMatch(cancelText(), /ผสมใหม่ได้|รอผสม|ชุดที่ 2 ของใบเบิก/, status);
+  }
 });

@@ -72,7 +72,7 @@
       const requisition = d.requisitions.find((item) => item.id === reqId);
       if (requisition) {
         // ล็อตต่อชุดผสม: กิโลของแต่ละล็อตวัตถุดิบ = ของทั้งใบ ÷ จำนวนชุด · ล็อตเดิมทั้งใบตามเดิม
-        const share = (kg) => (rules().isBatchLot(lot) && typeof kg === "number" ? Math.round(Math.round(kg * 1e4) / (Number(requisition.batches) || 1)) / 1e4 : kg);
+        const share = (kg) => (rules().isBatchLot(lot) && typeof kg === "number" ? rules().shareKg(kg, 1, Number(requisition.batches) || 1) : kg);
         children.push({
           kind: "requisition", id: requisition.id, item: requisition,
           children: requisition.lines.map((line) => ({ kind: "material", id: line.lotNo, item: d.materialLots.find((item) => item.lotNo === line.lotNo), kg: share(line.actualKg), children: [] })),

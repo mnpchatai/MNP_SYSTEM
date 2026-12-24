@@ -6,6 +6,7 @@
 --   2) ส่วนของการผสม: 0 = เตรียมวัตถุดิบ (เวลา) · 1-3 = ผสมขั้น 1-3 · สูตรกำหนดค่ามาตรฐาน 2-4 แถว (1, 2 บังคับ · 0, 3 ไม่บังคับ)
 --      ส่วนที่สูตรมีค่ามาตรฐานต้องบันทึก ที่ไม่มีบันทึกหรือไม่ก็ได้ · กักอัตโนมัติเมื่อ Dump temp ของขั้นที่มีค่ามาตรฐานหลุดค่าเผื่อ
 --   3) เคมีของ WO ที่ยกเลิก: ใบที่ผสมไปแล้วบางชุดรับคืนได้เฉพาะส่วนของชุดที่ยังไม่ผสม
+--   4) เคมีของ WO ที่ปิดแล้ว (completed) ทั้งที่ยังมีชุดไม่ได้ผสม: ใบของคลัง RB คืนเข้าคลัง RB ได้แบบเดียวกัน (เจ้าของโรงงาน 2026-12-24 "ให้คืนเข้าคลัง RB ได้")
 --   ล็อตผสมเดิม (ไม่มี batchNo · สองขั้น · ทั้งใบเบิก) อ่านและแก้ไขได้เหมือนเดิม ไม่ถูกเขียนใหม่ · สูตรสองแถวเดิมใช้ต่อได้ ไม่ถูกเขียนใหม่
 --   ยังเป็นโหมดทดสอบเท่านั้น: ไม่แตะ private.bom_real_open() REAL_STAFF_OPEN rf_actor() rf_reader() · ไม่มีตาราง คอลัมน์ RPC หรือคำสั่งใหม่
 --
@@ -15,9 +16,10 @@
 --     เวลาบ่ม (ready_at) นับแยกรายล็อต · ใบเบิกถูกประทับเวอร์ชันทุกครั้งที่บันทึก
 --   correctLot: ล็อตรายชุดใช้กติกาตอนสร้าง (batchNo จากที่เก็บ) ส่วนไม่บังคับเพิ่ม / แก้ / ตัดออกได้ · changes stage<N>.<ช่อง> (null = เพิ่ม / ตัดออก)
 --     ล็อตเดิม: สองขั้นและยอดทั้งใบเบิกเหมือนเดิม batchNo ที่ส่งมาถูกเมิน
---   cancelLot ของล็อตผสม: ใบเบิกกลับเป็น issued ไม่ว่ายกเลิกชุดไหน ว่างเฉพาะชุดนั้น
+--   cancelLot ของล็อตผสม: ใบเบิกกลับเป็น issued ไม่ว่ายกเลิกชุดไหน ว่างเฉพาะชุดนั้น · ใบเบิกที่คืนเคมีไปแล้ว = RF_INVALID_TRANSITION
+--     (คืนได้ครั้งเดียวต่อใบ ถ้ายอมให้ยกเลิก เคมีของชุดนั้นจะหายจากยอดคลัง)
 --   cancelRequisition: มีล็อตผสมที่ยังใช้งานของใบ = RF_USED_DOWNSTREAM lot:<ล็อตแรกตามเลข>
---   returnRequisition: เพดานต่อบรรทัด = round(actualKg * (batches - ชุดที่ผสมแล้ว) / batches, 4) แทน actualKg (ยังไม่ผสมเลย = actualKg พอดี)
+--   returnRequisition: WO ที่ cancelled (ทุกใบ) หรือ completed (เฉพาะใบของคลัง RB) · เพดานต่อบรรทัด = round(actualKg * (batches - ชุดที่ผสมแล้ว) / batches, 4) แทน actualKg (ยังไม่ผสมเลย = actualKg พอดี)
 --   app_rf_cost_data: ล็อตรายชุด batches = 1 และ targetKg / actualKg ของบรรทัด = ยอดของใบ / จำนวนชุด (4 ตำแหน่ง)
 --
 -- ตาราง: rf_recipes_stages_check จาก stages ยาว 2 พอดี เป็น 2-4 (แถวเดิมไม่ถูกแตะ)
@@ -689,7 +691,8 @@ revoke all on function private.rf_save_lots(public.employees, text, boolean, boo
 
 -- 5. แก้ไข / ยกเลิกล็อต ------------------------------------------------------------------------------------------------------------
 -- private.rf_correct_lot(public.employees, text, text, jsonb, bigint, bigint) จาก 20270113010000_rf_corrections.sql
---   (+ batchNo จากที่เก็บ · changes ของการผสมครอบส่วน 0-3 · ยกเลิกล็อตผสมชุดไหนใบเบิกก็กลับเป็น issued · นอกนั้นคงเดิม)
+--   (+ batchNo จากที่เก็บ · changes ของการผสมครอบส่วน 0-3 · ยกเลิกล็อตผสมชุดไหนใบเบิกก็กลับเป็น issued
+--    · ใบเบิกคืนเคมีไปแล้วยกเลิกล็อตผสมไม่ได้ · นอกนั้นคงเดิม)
 create or replace function private.rf_correct_lot(
   p_actor public.employees, p_actor_name text, p_action text, p_row jsonb, p_base bigint, p_cur bigint)
 returns jsonb
@@ -778,6 +781,8 @@ begin
       perform private.rf_finishing_used(v_old, v_ord);
     end if;
     if v_old.stage = 'mixing' then
+      -- ใบเบิกคืนเคมีไปแล้ว (คืนได้ครั้งเดียว เฉพาะส่วนของชุดที่ยังไม่ผสม ณ ตอนนั้น): เคมีของชุดนี้จะไม่มีทางกลับเข้าคลังอีก จึงยกเลิกไม่ได้
+      if exists (select 1 from jsonb_array_elements(v_req.lines) e where e ? 'returnedAt') then raise exception 'RF_INVALID_TRANSITION'; end if;
       -- ใบเบิกกลับเป็น issued ไม่ว่าจะยกเลิกล็อตของชุดไหน (ว่างเฉพาะชุดนั้น ผสมใหม่ / คืนเคมีของ WO ที่ยกเลิกได้อีก) · ประทับเวอร์ชันใบทุกกรณี (20270307010000)
       update public.rf_requisitions set
         status = case when status = 'consumed' then 'issued' else status end,
@@ -1023,7 +1028,7 @@ revoke all on function private.rf_cancel_requisition(public.employees, text, jso
 
 -- 7. รับเคมีคืนของใบเบิกของ WO ที่ยกเลิก ---------------------------------------------------------------------------------------------
 -- private.rf_return_requisitions(public.employees, text, jsonb, bigint, bigint) จาก 20270113010000_rf_corrections.sql
---   (+ เพดานรับคืนเฉพาะส่วนของชุดที่ยังไม่ผสม · นอกนั้นคงเดิม)
+--   (+ เพดานรับคืนเฉพาะส่วนของชุดที่ยังไม่ผสม · ใบของคลัง RB คืนได้เมื่อ WO ปิดแล้วด้วย · นอกนั้นคงเดิม)
 create or replace function private.rf_return_requisitions(
   p_actor public.employees, p_actor_name text, p_rows jsonb, p_base bigint, p_cur bigint)
 returns integer
@@ -1084,9 +1089,11 @@ begin
       raise exception 'RF_FORBIDDEN';
     end if;
 
-    -- ใบที่หักสต็อกแล้ว (issued · weighing ที่จ่ายไปบางบรรทัด) ของ WO ที่ยกเลิกแล้ว และยังไม่เคยรับคืน · consumed (ผสมแล้ว) คืนไม่ได้
+    -- ใบที่หักสต็อกแล้ว (issued · weighing ที่จ่ายไปบางบรรทัด) และยังไม่เคยรับคืน ของ WO ที่ยกเลิกแล้ว
+    -- หรือ WO ที่ปิดแล้ว (completed: ผสมต่อไม่ได้อีก) เฉพาะใบของคลัง RB (20270307010000) · consumed (ผสมครบแล้ว) คืนไม่ได้
     select o.status into v_wo_status from public.rf_orders o where o.is_test = (select private.bom_test_mode()) and o.wo_no = v_old.order_no;
-    if v_old.status not in ('issued', 'weighing') or v_wo_status is distinct from 'cancelled'
+    if v_old.status not in ('issued', 'weighing')
+       or not (coalesce(v_wo_status = 'cancelled', false) or coalesce(v_wo_status = 'completed' and v_old.source_store = 'RB', false))
        or exists (select 1 from jsonb_array_elements(v_old.lines) e where e ? 'returnedAt') then
       raise exception 'RF_INVALID_TRANSITION';
     end if;

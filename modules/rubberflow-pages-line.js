@@ -59,6 +59,7 @@
       : ctx.ui.openButton("ยกเลิก", cancelDialog, args, { className: "secondary small", ariaLabel: `ยกเลิก ${label}` });
     return `${edit}${cancel}`;
   }
+  const woClosedText = (data, requisition) => (data.orders.find((row) => row.id === requisition.orderId)?.status === "completed" ? "ปิดแล้ว" : "ถูกยกเลิก");
   const reasonField = (ctx, placeholder) => ctx.ui.field("เหตุผล", ctx.ui.input("reason", { required: true, placeholder, extra: 'minlength="3" maxlength="300"' }), { required: true });
 
   // ด่านรับมอบของสถานี: ใบที่รอรับแสดงเป็นแถวพร้อมปุ่มรับมอบ (หน้าต่างเดียวกับหน้าส่งมอบ WIP) ไม่ต้องสลับหน้า · บัญชีที่เปิดหน้า WIP ไม่ได้เห็นแต่จำนวน
@@ -209,8 +210,10 @@
     const out = [];
     const source = lot.sources?.[0];
     const mixedFrom = lot.stage === "mixing" ? data.requisitions.find((row) => row.id === source?.id) : null;
-    if (lot.stage === "mixing" && rules.isBatchLot(lot) && Number(mixedFrom?.batches) > 1) out.push(`ชุดที่ ${lot.params.batchNo} ของใบเบิก ${source.id} กลับไปรอผสม (ผสมใหม่ได้)`);
-    else if (lot.stage === "mixing") out.push(`ใบเบิก ${source?.id ?? "-"} กลับเป็น "จ่ายครบ รอผสม" (ผสมใหม่ได้)`);
+    // WO ที่ยกเลิก / ปิดแล้วผสมใหม่ไม่ได้: บอกแค่ว่ากลับเป็นยังไม่ผสม
+    const closed = ["cancelled", "completed"].includes(data.orders.find((row) => row.id === lot.orderId)?.status);
+    if (lot.stage === "mixing" && rules.isBatchLot(lot) && Number(mixedFrom?.batches) > 1) out.push(`ชุดที่ ${lot.params.batchNo} ของใบเบิก ${source.id} ${closed ? "กลับเป็นยังไม่ผสม" : "กลับไปรอผสม (ผสมใหม่ได้)"}`);
+    else if (lot.stage === "mixing") out.push(`ใบเบิก ${source?.id ?? "-"} ${closed ? "กลับเป็นยังไม่ผสม" : 'กลับเป็น "จ่ายครบ รอผสม" (ผสมใหม่ได้)'}`);
     else out.push(`คืน ${rules.fmtNum(source?.qty ?? 0, 3)} ${unitText(lot.uom)} ให้ใบส่งมอบ ${source?.id ?? "-"} (ใช้บันทึกใหม่ได้)`);
     if (lot.stage === "extrusion" && lot.dieId) out.push(`ตัวนับหัวดาย ${lot.dieId} ลด ${rules.fmtNum(lot.goodQty, 2)}`);
     if (lot.stage === "curing" && lot.moldId) out.push(`ตัวนับแม่พิมพ์ / สายอบ ${lot.moldId} ลดตามรอบที่ล็อตนี้ใช้`);
@@ -292,7 +295,8 @@
       const returnState = rules.requisitionReturnState?.(data, requisition);
       // ผสมไปบางชุด = สถานะ "ผสมแล้ว m/n ชุด" แทน "จ่ายครบ รอผสม"
       const partly = requisition.status === "issued" && rules.mixedBatchCount(requisition, data.lots) > 0;
-      const stateBadge = returnState === "pending" ? ui.badge("warn", rules.requisitionStore(requisition) === "RB" ? "WO ถูกยกเลิก · รอคืนเข้าคลัง RB" : "WO ถูกยกเลิก · รอ ST รับคืน") : returnState === "returned" ? ui.badge("good", "รับคืนแล้ว") : partly ? ui.badge("info", rules.mixedText(requisition, data.lots)) : ui.status(requisition.status);
+      // WO ที่ปิดแล้ว (เฉพาะใบคลัง RB) บอก "ปิดแล้ว" แทน "ถูกยกเลิก"
+      const stateBadge = returnState === "pending" ? ui.badge("warn", rules.requisitionStore(requisition) === "RB" ? `WO ${woClosedText(data, requisition)} · รอคืนเข้าคลัง RB` : "WO ถูกยกเลิก · รอ ST รับคืน") : returnState === "returned" ? ui.badge("good", "รับคืนแล้ว") : partly ? ui.badge("info", rules.mixedText(requisition, data.lots)) : ui.status(requisition.status);
       return `<a class="rf-list-item${requisition.id === selected?.id ? " is-selected" : ""}" href="${esc(ctx.pageUrl({ sel: requisition.id }))}"${requisition.id === selected?.id ? ' aria-current="true"' : ""}${isCancelledRow(requisition) ? ` title="${esc(cancelledTitle(requisition))}"` : ""}><div class="rf-row rf-between">${strike(`<strong class="rf-mono">${esc(requisition.id)}</strong>`, requisition)}${stateBadge}</div><div class="small muted">${esc(`${requisition.orderId} · ${requisition.batches} ชุดผสม · ${fmtNum(requisition.totalKg, 1)} kg${left ? ` · ค้างจ่าย ${left}/${requisition.lines.length}` : ""}`)}</div></a>`;
     }).join("");
 
@@ -308,7 +312,7 @@
         const right = root.MNP_RUBBERFLOW_STORE?.rightForRequisitionReturn?.(selected) ?? "returnRequisition";
         const button = ctx.can(right) ? ui.openButton(rbStore ? "คืนเข้าคลัง RB" : "รับคืนเคมี", "returnRequisition", { id: selected.id }, { className: "small" }).replace("<button ", `<button data-rf-right="${esc(right)}" `) : "";
         const unmixed = rules.mixedBatchCount(selected, data.lots) > 0 ? `${rules.mixedText(selected, data.lots)} เคมีของชุดที่ยังไม่ผสม` : "เคมีที่จ่ายไปแล้วยังไม่ได้ผสม";
-        parts.push(ui.callout("warn", `<div class="rf-row rf-between"><span>${esc(rbStore ? `WO ${selected.orderId} ถูกยกเลิก ${unmixed} คืนเข้าคลังเคมี RB ล็อตเดิม` : `WO ${selected.orderId} ถูกยกเลิก ${unmixed} รอคลังวัตถุดิบ (ST) รับคืนเข้าล็อตเดิม`)}</span>${button}</div>`));
+        parts.push(ui.callout("warn", `<div class="rf-row rf-between"><span>${esc(rbStore ? `WO ${selected.orderId} ${woClosedText(data, selected)} ${unmixed} คืนเข้าคลังเคมี RB ล็อตเดิม` : `WO ${selected.orderId} ถูกยกเลิก ${unmixed} รอคลังวัตถุดิบ (ST) รับคืนเข้าล็อตเดิม`)}</span>${button}</div>`));
       }
       const returnedNote = returnState === "returned" ? selected.lines.find((line) => line.returnedAt) : null;
       // ใบเก่าของ WO ที่ยกเลิก (รอรับคืนหรือรับคืนแล้ว) ไม่มีปุ่มเบิกทั้งใบ: เบิกต่อหลังรับคืนจะหักสต็อกที่คืนอีกไม่ได้ (ฝั่งเซิร์ฟเวอร์ยังไม่ปฏิเสธ = งานต่อ)
@@ -491,7 +495,7 @@
         .map((row) => `<tr><td>${esc(materialName(data, row.materialCode))}<div class="small muted rf-mono">${esc(row.materialCode)}</div></td>${num(row.receivedKg)}${num(row.recipeKg)}${num(row.returnedKg)}${num(row.expectedKg)}${num(row.countAdjustKg)}${num(row.onHandKg)}</tr>`);
       const total = usage.rows.length && !ctx.q ? [`<tr><td><strong>รวม</strong></td>${num(usage.totals.receivedKg)}${num(usage.totals.recipeKg)}${num(usage.totals.returnedKg)}${num(usage.totals.expectedKg)}${num(usage.totals.countAdjustKg)}${num(usage.totals.onHandKg)}</tr>`] : [];
       const range = ui.tabs([...USAGE_DAYS.map((value) => ({ id: String(value), label: `${value} วัน` })), { id: "all", label: "ทั้งหมด" }], days === null ? "all" : String(days), (id) => ctx.pageUrl({ tab: null, view: "usage", days: id === "30" ? null : id }));
-      body = `${range}${ui.table(["วัตถุดิบ", { label: "รับจาก ST (kg)", className: "right" }, { label: "ใช้ตามสูตร (kg)", className: "right", title: "กิโลตามสูตรของใบเบิกผสมที่ตัดคลัง RB หักที่คืนเข้าคลัง RB เมื่อ WO ถูกยกเลิก" }, { label: "คืนให้ ST (kg)", className: "right" },
+      body = `${range}${ui.table(["วัตถุดิบ", { label: "รับจาก ST (kg)", className: "right" }, { label: "ใช้ตามสูตร (kg)", className: "right", title: "กิโลตามสูตรของใบเบิกผสมที่ตัดคลัง RB หักที่คืนเข้าคลัง RB เมื่อ WO ถูกยกเลิกหรือปิดแล้ว" }, { label: "คืนให้ ST (kg)", className: "right" },
         { label: "ควรเพิ่มตามสูตร (kg)", className: "right", title: "รับจาก ST − ใช้ตามสูตร − คืนให้ ST" }, { label: "ปรับจากการนับ (kg)", className: "right", title: "ยอดนับได้ − ยอดในระบบก่อนนับ · ติดลบ = ใช้จริงมากกว่าสูตรหรือสูญหาย" }, { label: "คงเหลือตอนนี้ (kg)", className: "right", title: "ยอดคลัง RB ตอนนี้ (ไม่ตามช่วงเวลา)" }], [...rows, ...total], { emptyText: "ยังไม่มีการรับ ใช้ หรือคืนเคมีในช่วงนี้" })}`;
     }
     const tabs = ui.tabs(RB_TABS, tab, (id) => ctx.pageUrl({ tab: null, view: id === "stock" ? null : id, q: null, days: null }));
@@ -565,7 +569,7 @@
     const { data, now, ui, rules } = ctx;
     const { MACHINES, fmtDuration, fmtNum } = rules;
     const lots = data.lots.filter((lot) => lot.stage === "mixing");
-    // ใบเบิกของ WO ที่ถูกยกเลิกผสมต่อไม่ได้ (เคมีรอ ST รับคืน) จึงไม่อยู่ในตัวเลือก
+    // ใบเบิกของ WO ที่ยกเลิกหรือปิดแล้วผสมต่อไม่ได้ (เคมีรอรับคืน) จึงไม่อยู่ในตัวเลือก
     const issued = rules.mixableRequisitions(data).filter((requisition) => rules.waitingBatches(requisition, data.lots).length);
     const chosen = issued.find((requisition) => requisition.id === mixingReq) ?? issued[0];
     const chosenRecipe = chosen && rules.recipeOf(data.recipes, chosen.recipeId, chosen.recipeRevision);

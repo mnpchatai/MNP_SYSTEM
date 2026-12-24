@@ -2264,6 +2264,51 @@ test("a cancelled work order with a partly mixed requisition takes back only the
   await inSync(s, rig, "unmixed share returned");
 });
 
+test("a completed work order: the RB-store requisition takes the unmixed share back once, an ST-store one does not, and the mixing lot then cannot be cancelled", async () => {
+  const s = await session();
+  const rig = await s.make();
+  const { order } = await prepare(s, rig, { target: 400 });
+  const requisition = (await go(s, rig, "persona-rb", "createRequisition", { orderId: order })).result;
+  const mx = (await go(s, rig, "persona-rb", "recordMixing", mixInput(requisition, 1))).result;
+  const edit = async (store) => {
+    s.mock.rf.edit((m) => {
+      m.version += 1;
+      m.orders.find((row) => row.id === order).status = "completed";
+      m.versions.orders[order] = m.version;
+      m.requisitions.find((row) => row.id === requisition).store = store;
+      m.versions.requisitions[requisition] = m.version;
+      for (const lot of m.materialLots) { lot.qtyKg = 0; m.versions.materialLots[lot.lotNo] = m.version; }
+    });
+    await rig.store.catchUp();
+  };
+  const direct = async (persona, list, id, patch, action) => {
+    await s.as(persona);
+    const snapshot = await s.call("app_rf_master");
+    const row = snapshot[list].find((item) => item.id === id);
+    return (await s.mock.client.rpc("app_rf_save", { p_changes: { [list]: { upsert: [patch(row)] } }, p_base_version: snapshot.version, p_action: action })).error?.code;
+  };
+  const back = (kgs) => (row) => ({ ...row, lines: row.lines.map((line, i) => ({ ...line, returnedKg: kgs[i] })), returnNote: "คืนหลังปิดงาน" });
+
+  await edit("ST");
+  const req = await reqOf(s, requisition);
+  const share = req.lines.map((line) => rules.returnableKgOf(req, line, rig.store.data().lots));
+  assert.equal(await direct("persona-st", "requisitions", requisition, back(share), "returnRequisition"), "RF_INVALID_TRANSITION", "an ST-store requisition of a completed order");
+
+  await edit("RB");
+  assert.equal(await direct("persona-rb", "requisitions", requisition, back(req.lines.map((line) => line.actualKg)), "returnRequisition"), "RF_INVALID_REQUISITION", "over the unmixed share");
+  await s.as("persona-rb");
+  await go(s, rig, "persona-rb", "returnRequisition", { id: requisition, kgs: share });
+  assert.deepEqual((await reqOf(s, requisition)).lines.map((line) => line.returnedKg), share);
+  assert.equal(await direct("persona-rb", "requisitions", requisition, back(share.map(() => 0)), "returnRequisition"), "RF_INVALID_TRANSITION", "only once");
+
+  await s.as("persona-rbh");
+  assert.match(rig.store.run("cancelLot", { lotId: mx, reason: "บันทึกซ้ำ" }).error.message, /คืนเคมีเข้าคลังแล้ว ยกเลิกล็อตผสมไม่ได้/);
+  assert.equal(await direct("persona-rbh", "lots", mx, (row) => ({ ...row, cancel: { reason: "บันทึกซ้ำ" } }), "cancelLot"), "RF_INVALID_TRANSITION");
+  await go(s, rig, "persona-rbh", "correctLot", { lotId: mx, reason: "ชั่งใหม่", goodQty: 47 });
+  assert.equal((await s.call("app_rf_master")).lots.find((row) => row.id === mx).goodQty, 47);
+  await inSync(s, rig, "returned and corrected");
+});
+
 test("the recipe's standards decide which parts a batch must record; optional parts may be added and removed by a correction", async () => {
   const s = await session();
   const rig = await s.make();
