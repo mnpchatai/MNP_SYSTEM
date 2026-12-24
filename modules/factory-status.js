@@ -160,7 +160,7 @@
     const rfRules = opts.rfRules ?? (isNode ? null : root.MNP_RUBBERFLOW_RULES) ?? null;
     const rf = opts.rf ?? null;
     const rfIdx = rf ? { orders: new Map(arr(rf.orders).map((wo) => [wo.id, wo])), lots: new Map() } : null;
-    if (rfIdx) for (const lot of arr(rf.lots)) { const rows = rfIdx.lots.get(lot.orderId); if (rows) rows.push(lot); else rfIdx.lots.set(lot.orderId, [lot]); }
+    if (rfIdx) for (const lot of arr(rf.lots).filter((row) => row.inProgress !== true)) { const rows = rfIdx.lots.get(lot.orderId); if (rows) rows.push(lot); else rfIdx.lots.set(lot.orderId, [lot]); }
     const unit = (code) => rules.uomLabel?.(code) ?? String(code ?? "");
     const configs = {};
     for (const dept of STEP_DEPTS) configs[dept] = rules.grConfig(d, dept);

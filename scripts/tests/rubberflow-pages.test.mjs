@@ -17,6 +17,8 @@ const FILES = [
   "modules/rubberflow-ui.js",
   "modules/rubberflow-scanner.js",
   "modules/rubberflow-pages-plan.js",
+  "modules/rubberflow-floor.js",
+  "modules/rubberflow-pages-floor.js",
   "modules/rubberflow-pages-line.js",
   "modules/rubberflow-pages-quality.js",
   "modules/rubberflow-documents.js",
@@ -25,7 +27,7 @@ const FILES = [
 const escapeHtml = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
 const XSS = "<script>alert(1)</script>";
 // quality / spc / trace moved to the QA module (#/qa · modules/qa-pages.js): the old links redirect (tested below) · "ncr" = the page where RB answers the open NCRs
-const PAGES = ["dashboard", "orders", "recipes", "requisition", "mixing", "extrusion", "curing", "finishing", "wip", "ncr", "warehouse", "molds", "audit"];
+const PAGES = ["dashboard", "work", "orders", "recipes", "requisition", "mixing", "extrusion", "curing", "finishing", "wip", "ncr", "warehouse", "molds", "audit"];
 
 function load({ sandbox = true, route = "", storage = new Map() } = {}) {
   const context = vm.createContext({});
@@ -177,40 +179,26 @@ test("the dashboard, stations and quality pages show the prototype's facts from 
   assert.match(await env.render(), /rf-chart-area[\s\S]*rf-chart-bar/, "both SVG charts are drawn");
   const mixing = await env.render("p=mixing");
   assert.match(mixing, /สถานีที่ 1 · ผสมยาง/);
-  assert.match(mixing, /บ่มอีก/, "the batch mixed 1.5 hours ago shows its rest timer");
+  assert.match(mixing, /ตากอีก/, "the batch mixed 1.5 hours ago shows its rest timer");
   assert.match(mixing, /data-rf-open="skipRest"/, "admin may skip the rest in demo mode (through the reason dialog)");
   const gated = await env.render("p=extrusion");
   assert.match(gated, /กักรอตัดสิน/);
-  assert.match(gated, /ด่านรับมอบ/, "nothing received at extrusion yet");
-  assert.doesNotMatch(gated, /data-rf-form="recordExtrusion"/);
-  // ข้ามเวลาบ่ม ส่งต่อ และรับมอบ → ฟอร์มบันทึกการฉีดโผล่พร้อมช่องสเปก
+  assert.match(gated, /ไม่มีงานพร้อมทำที่สถานีนี้/, "the only mixing lot is still resting");
+  assert.match(gated, /ยังทำไม่ได้[\s\S]*ตากอีก/);
+  // ข้ามเวลาตาก → ล็อตขึ้นโต๊ะงานของสถานีฉีดทันที ไม่ต้องส่งมอบและรับมอบ
   const resting = env.store.data().lots.find((lot) => lot.stage === "mixing" && lot.readyAt > Date.now());
   env.store.run("endRest", { lotId: resting.id, reason: "ทดสอบเร่งด่วน" });
-  const transferId = env.store.run("createTransfer", { lotId: resting.id, qty: 10 }).result;
-  env.store.run("receiveTransfer", { id: transferId, qtyReceived: 10 });
   const extrusion = await env.render("p=extrusion");
-  assert.match(extrusion, /data-rf-form="recordExtrusion"/);
-  assert.match(extrusion, new RegExp(`<option value="${transferId}">`), "the received transfer is offered as the source");
-  // ช่องที่ action บังคับกรอก (ความหนา ความกว้าง น้ำหนักต่อเมตร) มี (จำเป็น) · มาตรฐานมาจากสูตรของ WO ของใบส่งมอบที่เลือก (20261129010000) จึงไม่มีค่าตายตัวในหน้า
-  // batch 1: มิติบังคับเฉพาะค่าที่สูตรของ WO กำหนดสเปก · เครื่องหมาย (จำเป็น) ซ่อนอยู่จนตัวผูกรู้สเปกของใบส่งมอบที่เลือก และช่องไม่ required ตอนวาด
-  for (const [label, key] of [["ความหนา (mm)", "thickness"], ["ความกว้าง (mm)", "width"], ["น้ำหนักต่อเมตร (g/m)", "weightPerM"]]) assert.ok(extrusion.includes(`${label} <span class="field-required" data-rf-dim-req="${key}" hidden>(จำเป็น)</span>`), `${label} is required only when the recipe defines it`);
-  assert.doesNotMatch(extrusion, /name="(thickness|width|weightPerM)"[^>]*required/, "dimensions are not required before the recipe spec is known");
-  // เครื่อง / กะ เริ่มว่างและต้องเลือก · งานดี / ของเสียมีที่ใส่หน่วยของ WO ไม่ใช่ "(m/pcs)"
-  assert.match(extrusion, /<select class="select rf-select" name="shift" required><option value="">เลือกกะ…<\/option>/);
-  assert.match(extrusion, /<select class="select rf-select" name="machine" required><option value="">เลือกเครื่องฉีด…<\/option>/);
+  assert.match(extrusion, new RegExp(`data-row="lot:${resting.id}"`), "the lot itself is the source");
+  assert.doesNotMatch(extrusion, /data-rf-form="recordExtrusion"|ด่านรับมอบ/);
+  // ช่วงของขนาดมาจากสูตรของ WO อยู่ที่หัวตาราง · ช่องขนาดว่างให้วัดจริง
+  assert.match(extrusion, /ความหนา <small>mm<\/small><small class="rff-range">2\.5 ± 0\.12<\/small>/);
+  for (const key of ["thickness", "width", "weightPerM", "goodQty"]) assert.match(extrusion, new RegExp(`data-k="${key}"[^>]*value=""`), `${key} starts empty`);
   assert.doesNotMatch(extrusion, /\(m\/pcs\)/);
-  assert.match(extrusion, />งานดี<span data-rf-unit-label><\/span>/);
-  for (const key of ["thickness", "width", "weightPerM"]) {
-    assert.match(extrusion, new RegExp(`name="${key}"[^>]*data-rf-dim="${key}"`), `${key} is painted from the recipe spec`);
-    assert.match(extrusion, new RegExp(`<span data-rf-dim-hint="${key}"></span>`), `${key} has an empty hint until a transfer is chosen`);
-  }
-  assert.doesNotMatch(extrusion, /data-spec-gate|data-spec data-lsl="2.38"|มาตรฐาน 2.5 ± 0.12/, "no fixed Door Seal standard and no die gate");
-  assert.match(extrusion, /<div data-rf-dim-warn><\/div>/, "a place for the out-of-spec warning");
   // .rf-hint ตั้ง display:block จึงต้องมีกฎ [hidden] ของตัวเอง ไม่งั้น attribute hidden ไม่ซ่อนข้อความจริง
   assert.match(fs.readFileSync("styles.css", "utf8"), /\.rf-hint\[hidden\]\s*\{\s*display:\s*none;?\s*\}/, "a hidden spec hint is really hidden");
   const finishing = await env.render("p=finishing");
-  assert.match(finishing, /ด่านรับมอบ/, "nothing received at finishing yet");
-  assert.doesNotMatch(finishing, /data-rf-form="recordFinishing"/);
+  assert.doesNotMatch(finishing, /ด่านรับมอบ|data-rf-form="recordFinishing"/);
   // the quality bodies are shared views (one implementation): the QA module (#/qa) draws them, RubberFlow keeps only the NCR answer page (p=ncr)
   const quality = env.context.MNP_RUBBERFLOW_VIEWS.quality;
   const qctx = env.ctx();
@@ -230,7 +218,6 @@ test("the dashboard, stations and quality pages show the prototype's facts from 
   assert.match(trace, /rf-node is-hit/);
   const wip = text(await env.render("p=wip"));
   assert.match(wip, /รอรับมอบ/);
-  assert.match(wip, /1\. ผสมยาง[\s\S]*4\. ส่งมอบและบรรจุ/, "the same station line as the overview");
   assert.doesNotMatch(wip, /เป้า \d+%/, "only the handover facts, no yield");
   // the finished-goods tab is gone (step 6): the old link tab=fg gets one line when the account cannot open the WH module (the redirect for those who can is tested in factory-menu.test.mjs)
   const warehouse = await env.render("p=warehouse&tab=fg");
@@ -369,12 +356,11 @@ test("every dialog of the prototype builds from the seed, with print documents c
   const ctx = env.ctx();
   const dialogs = env.context.MNP_RUBBERFLOW_DIALOGS;
   const data = env.store.data();
-  const sendable = data.lots.find((lot) => env.context.MNP_RUBBERFLOW_ACTIONS.transferableQty(lot, Date.now()) > 0);
   const inTransit = data.transfers.find((transfer) => transfer.status === "in_transit");
   const finishing = data.lots.find((lot) => lot.stage === "finishing");
   const cases = [
     ["createOrder", {}, /data-rf-form="createOrder"/], ["createRecipe", {}, /data-rf-form="createRecipe"/], ["receiveMaterial", {}, /data-rf-form="receiveMaterial"/],
-    ["createRequisition", {}, /data-rf-form="createRequisition"[^>]*data-rf-success="เบิก \{result\} แล้ว"[\s\S]*data-rf-submit[^>]*>เบิก<\/button>/], ["transfer", { lotId: sendable.id }, /data-rf-form="createTransfer"/], ["receive", { id: inTransit.id }, /data-rf-form="receiveTransfer"/],
+    ["createRequisition", {}, /data-rf-form="createRequisition"[^>]*data-rf-success="เบิก \{result\} แล้ว"[\s\S]*data-rf-submit[^>]*>เบิก<\/button>/], ["receive", { id: inTransit.id }, /data-rf-form="receiveTransfer"/],
     ["qcRecord", { lotId: data.lots[0].id }, /data-rf-form="addQcRecord"[\s\S]*name="values\.hardness"/], ["ncr", {}, /data-rf-form="createNcr"[\s\S]*name="whys\[\]"/],
     ["scan", { code: data.fgBoxes[0].id }, /กล่องสินค้าสำเร็จรูป/], ["alerts", {}, /การแจ้งเตือน/],
     ["tag", { kind: "lot", id: data.lots[0].id }, /rf-barcode/], ["tag", { kind: "box", id: data.fgBoxes[0].id }, /ป้ายติดตามงาน/], ["tag", { kind: "material", id: data.materialLots[0].lotNo }, /ล็อตวัตถุดิบ/],
@@ -389,7 +375,6 @@ test("every dialog of the prototype builds from the seed, with print documents c
     assert.doesNotMatch(built.html, /undefined|NaN/, name);
   }
   assert.equal(dialogs.tag(ctx, { kind: "lot", id: "nope" }), null);
-  assert.equal(dialogs.transfer(ctx, { lotId: "nope" }), null);
   assert.equal(dialogs.coa(ctx, { lotId: "nope" }), null);
   const barcode = env.context.MNP_RUBBERFLOW_UI.barcode("MX-1");
   assert.match(barcode, /aria-label="บาร์โค้ด MX-1"/);
@@ -494,8 +479,7 @@ test("pages carry their module hue, and the side menu, page head and callouts us
   assert.doesNotMatch(html, /data-rf-design/, "no design switcher any more");
   const sub = env.module.nav[0].subnav("rubberflow");
   assert.match(sub, new RegExp(`class="rf-nav-item" data-rf-mod="orders" [^>]*><span class="rf-nav-ico" aria-hidden="true"><span class="rf-ico" aria-hidden="true">${svg("clipboard")}</span></span><span class="rf-nav-text">ใบสั่งผลิต</span>`));
-  const gated = await env.render("p=extrusion");
-  assert.match(gated, /<section class="card rf-gate"><div><strong>ด่านรับมอบ:/, "nothing to receive is a quiet next step, not a warning");
+  assert.doesNotMatch(await env.render("p=extrusion"), /rf-gate|rf-callout is-warn/, "nothing to do is a quiet empty state, not a warning");
   assert.match(env.context.MNP_RUBBERFLOW_UI.callout("warn", "x"), new RegExp(`<div class="rf-callout is-warn" role="note"><span class="rf-callout-ico" aria-hidden="true"><span class="rf-ico" aria-hidden="true">${svg("warning")}</span></span><div class="rf-callout-body">x`));
   assert.match(await env.render(), /<div class="rf-page" data-module="rf" data-rf-mod="dashboard">/);
   env.store.setUser(null);
@@ -573,7 +557,8 @@ test("two-stage recipe: the recipe form and the mixing station have six stage in
       assert.ok(groups[stage].startsWith(`<legend>ผสมขั้น ${stage}${stage === 3 ? "<span> (ไม่บังคับ)</span>" : ""}</legend>`), `legend ${stage}`);
       for (const key of ["mixerTemp", "dumpTemp", "mixMin"]) assert.match(groups[stage], new RegExp(`name="${key}${stage}"`), `${key}${stage}`);
       for (const label of ["อุณหภูมิเครื่องผสม (°C)", "อุณหภูมิปล่อยยาง (°C)", "เวลาผสม (นาที)"]) assert.ok(groups[stage].includes(label), label);
-      assert.equal((groups[stage].match(/ required/g) ?? []).length, stage === 3 ? 0 : 3, `required fields of part ${stage}`);
+      assert.match(groups[stage], new RegExp(`ตากหลังขั้นนี้[\\s\\S]*name="restHours${stage}"`), "the rest of each step sits with the step");
+      assert.equal((groups[stage].match(/ required/g) ?? []).length, stage === 3 ? 0 : 4, `required fields of part ${stage}`);
     }
     assert.doesNotMatch(html, /name="mixSec"|name="name"|name="productName"|เวลาผสม \(s\)/);
   };
@@ -583,20 +568,10 @@ test("two-stage recipe: the recipe form and the mixing station have six stage in
   stageInputs(built.html);
   assert.match(built.html, /name="stage\[\]"/, "each material line has a stage select");
   assert.match(built.html, /name="productCode"/);
-  // สถานีผสม: กลุ่มละส่วน (เตรียมวัตถุดิบ, ผสมขั้น 1–3) ชื่อส่วนอยู่ที่หัวกลุ่มที่เดียว + ตารางล็อตแสดงสองขั้น (ข้อมูลสาธิตมีใบเบิกที่จ่ายแล้วรอผสม)
+  // สถานีผสม: กรอกทีละขั้น ช่องของขั้นที่ถึงคิวเท่านั้น
   const mixing = await env.render("p=mixing");
-  const groups = [...mixing.matchAll(/<fieldset class="rf-mix-part" data-rf-part="(\d)">([\s\S]*?)<\/fieldset>/g)];
-  assert.deepEqual(groups.map((group) => group[1]), ["0", "1", "2", "3"], "parts in order");
-  assert.match(groups[0][2], /^<legend>เตรียมวัตถุดิบ<span data-rf-part-optional="0"> \(ไม่บังคับ\)<\/span><\/legend>/);
-  assert.match(groups[0][2], /name="mixMin0"/);
-  assert.doesNotMatch(groups[0][2], /mixerTemp|dumpTemp| required/);
-  for (const stage of [1, 2, 3]) {
-    const html = groups[stage][2];
-    assert.ok(html.startsWith(`<legend>ผสมขั้น ${stage}<span data-rf-part-optional="${stage}"${stage === 3 ? "" : " hidden"}>`), `legend ${stage}`);
-    for (const key of ["mixerTemp", "dumpTemp", "mixMin"]) assert.match(html, new RegExp(`name="${key}${stage}"[^>]*inputmode="decimal"`), `${key}${stage}`);
-    for (const label of ["อุณหภูมิเครื่องผสม (°C)", "อุณหภูมิปล่อยยาง (°C)", "เวลาผสม (นาที)"]) assert.ok(html.includes(label), label);
-    assert.equal((html.match(/ required/g) ?? []).length, stage === 3 ? 0 : 3, `required fields of part ${stage}`);
-  }
+  assert.deepEqual([...new Set([...mixing.matchAll(/data-k="([^"]+)"/g)].map((match) => match[1]))].filter((key) => key !== "machine"), ["mixerTemp", "dumpTemp", "mixMin"], "step 1 asks for its three values, no weight yet");
+  for (const label of ["อุณหภูมิเครื่องผสม", "อุณหภูมิปล่อยยาง", "เวลาผสม"]) assert.ok(mixing.includes(`<th scope="col">${label} `), label);
   assert.doesNotMatch(mixing, /name="mixSec"|name="name"|name="productName"|เวลาผสม \(s\)/);
   assert.match(mixing, /ขั้น 1: [\d.]+°C · [\d.]+ นาที/);
   assert.doesNotMatch(mixing, /undefined|NaN/);
@@ -1029,7 +1004,7 @@ const withSteps = () => {
 };
 
 test("every form of RubberFlow and BOM is novalidate, so the browser never shows its English bubble", () => {
-  const files = ["modules/rubberflow-pages-plan.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js", "modules/factory-kit.js", "modules/bom-pages.js", "modules/bom-hub.js", "modules/module-bom.js"];
+  const files = ["modules/rubberflow-pages-plan.js", "modules/rubberflow-floor.js", "modules/rubberflow-pages-floor.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js", "modules/factory-kit.js", "modules/bom-pages.js", "modules/bom-hub.js", "modules/module-bom.js"];
   let count = 0;
   for (const file of files) {
     for (const line of fs.readFileSync(file, "utf8").split("\n")) {
@@ -1139,22 +1114,11 @@ test("an empty overview points at the first step; the station gates and the mixi
   assert.match(html(empty({ recipes: [] })), /href="[^"]*recipes[^"]*"[^>]*>สร้างสูตรยาง</, "no approved recipe: go and make one first");
   assert.doesNotMatch(html(empty({ recipes: [] })), /data-rf-open="createOrder"/);
 
-  // ด่านรับมอบที่ไม่มีใบรอรับ: ไปสถานีก่อนหน้า · ห้องผสมที่ไม่มีใบเบิกจ่าย: ไปหน้าเบิกเคมี
-  const gate = pages.extrusion({ ...base, data: { ...base.data, transfers: [] } }).html;
-  assert.match(gate, /ด่านรับมอบ[\s\S]*href="[^"]*mixing[^"]*"[^>]*>ไปสถานีผสมยาง</);
-  const waiting = pages.extrusion({ ...base, data: { ...base.data, transfers: [{ id: "T-1", to: "extrusion", status: "in_transit", remaining: 5, lotId: "L", uom: "m", orderId: "O" }] } }).html;
-  assert.match(waiting, /รอรับมอบเข้าสถานี 1 ใบ[\s\S]*data-rf-open="receive" data-rf-args="[^"]*T-1[^"]*"/, "the waiting transfer is received right here");
-  assert.doesNotMatch(waiting, /ไปสถานีผสมยาง/, "a waiting transfer keeps its own button");
-  const noWip = pages.extrusion({ ...base, canSee: (page) => page !== "wip", data: { ...base.data, transfers: [{ id: "T-1", to: "extrusion", status: "in_transit", remaining: 5, lotId: "L", uom: "m", orderId: "O" }] } }).html;
-  assert.match(noWip, /มี 1 ใบส่งมอบรอรับ/);
-  assert.doesNotMatch(noWip, /data-rf-open="receive"/, "an account without the WIP page gets no receive button");
+  // สถานีที่ไม่มีงาน: บอกว่าไม่มีงาน · ห้องผสมที่ไม่มีใบเบิกจ่าย: ไปหน้าเบิกเคมี
+  const idle = pages.extrusion({ ...base, data: { ...base.data, lots: [], transfers: [] } }).html;
+  assert.match(idle, /ไม่มีงานพร้อมทำที่สถานีนี้/);
   const mixing = pages.mixing({ ...base, data: { ...base.data, requisitions: [] } }).html;
-  assert.match(mixing, /ต้องเบิกเคมีก่อน[\s\S]*href="[^"]*requisition[^"]*"[^>]*>ไปหน้าเบิกเคมี</);
-  // บัญชีที่เปิดหน้านั้นไม่ได้ไม่เห็นลิงก์ (ไม่พาไปหน้าที่ถูกปฏิเสธ)
-  env.store.setUser("U06");
-  const own = env.ctx("p=extrusion");
-  assert.equal(own.canSee("mixing"), false, "the extruder has no mixing page");
-  assert.doesNotMatch(pages.extrusion({ ...own, data: { ...own.data, transfers: [] } }).html, /ไปสถานีผสมยาง/);
+  assert.match(mixing, /ไม่มีงานพร้อมทำที่สถานีนี้[\s\S]*href="[^"]*requisition[^"]*"[^>]*>ไปหน้าเบิกเคมี</);
 });
 
 test("the order form: no approved recipe = an explanation, a link to the recipes and a disabled save; otherwise the recipe select is required", () => {
@@ -1252,10 +1216,10 @@ test("skipping the rest opens a reason dialog for the manager and QC only (the r
   assert.equal(env.store.run("endRest", { lotId: resting.id, reason: "ab" }).ok, false, "at least three characters");
   assert.equal(env.store.run("endRest", { lotId: resting.id, reason: "เร่งส่ง <ลูกค้า>" }).ok, true);
   const lot = env.store.data().lots.find((row) => row.id === resting.id);
-  assert.equal(lot.params.skipRest.reason, "เร่งส่ง <ลูกค้า>");
+  assert.equal((lot.params.stages.at(-1).skipRest ?? lot.params.skipRest).reason, "เร่งส่ง <ลูกค้า>");
   env.store.setUser("U02");
   const html = await env.render("p=mixing");
-  assert.match(html, /ข้ามเวลาบ่มโดย [^:<]+: เร่งส่ง &lt;ลูกค้า&gt;/, "who and why, escaped");
+  assert.match(html, /ข้ามเวลาตากโดย [^:<]+: เร่งส่ง &lt;ลูกค้า&gt;/, "who and why, escaped");
 });
 
 test("a requisition of a cancelled WO waits for the store to take the chemicals back once, is not offered for mixing, and shows what came back (20261128010000)", async () => {
@@ -1635,7 +1599,7 @@ test("the weight recipe form asks only for the recipe code and the materials: ne
   const REMOVED = ["productCode", "uom", "batchKg", "yieldPerKg", "restHours", "dumpTol", "mixerTemp1", "dumpTemp1", "mixMin1", "mixerTemp2", "dumpTemp2", "mixMin2", "extrusionSpec", "phr[]"];
   const onlyCodeAndMaterials = (html) => {
     for (const name of REMOVED) assert.equal(html.includes(`name="${name}`), false, `no ${name} field`);
-    assert.doesNotMatch(html, /รหัสสินค้า|หน่วยสินค้า|ผลผลิตต่อ|เวลาบ่ม|อุณหภูมิ|เวลาผสม|สเปกมิติ|ค่าเผื่อ/, "none of the removed labels");
+    assert.doesNotMatch(html, /รหัสสินค้า|หน่วยสินค้า|ผลผลิตต่อ|เวลาตาก|อุณหภูมิ|เวลาผสม|สเปกมิติ|ค่าเผื่อ/, "none of the removed labels");
     assert.match(html, /name="id"/);
     for (const name of ["materialCode[]", "stage[]", "amount[]", "unit[]"]) assert.ok(html.includes(`name="${name}"`), name);
     assert.match(html, /<strong[^>]*data-rf-batch-out><\/strong>/, "the batch weight is a read-out, not an input");
@@ -1660,7 +1624,7 @@ test("the weight recipe form asks only for the recipe code and the materials: ne
   assert.equal(made.batchKg, 5.3, "the batch weight is computed from the materials");
   assert.deepEqual(plain(made.items), [{ materialCode: "ZNO", stage: 0, kg: 5, unit: "kg", phr: 5 }, { materialCode: "S-80", stage: 2, kg: 0.3, unit: "g", phr: 0.3 }]);
   assert.deepEqual([made.productCode, made.uom, made.yieldPerKg, made.restHours, made.dumpTol], ["", "m", 6, 4, 5]);
-  assert.deepEqual(plain(made.stages), [{ stage: 1, mixerTemp: 80, dumpTemp: 110, mixMin: 3 }, { stage: 2, mixerTemp: 90, dumpTemp: 130, mixMin: 2 }]);
+  assert.deepEqual(plain(made.stages), [{ stage: 1, mixerTemp: 80, dumpTemp: 110, mixMin: 3, restHours: 0 }, { stage: 2, mixerTemp: 90, dumpTemp: 130, mixMin: 2, restHours: 4 }]);
   assert.equal("extrusionSpec" in made, false);
   assert.equal(made.status, "draft");
 
@@ -1674,7 +1638,7 @@ test("the weight recipe form asks only for the recipe code and the materials: ne
   assert.ok(next, env.log.toasts.at(-1)?.[0]);
   assert.equal(next.status, "draft");
   assert.equal(next.batchKg, 12.4);
-  assert.deepEqual(plain(next.stages), plain(approved.stages), "stage standards carried over");
+  assert.deepEqual(plain(next.stages), plain(approved.stages).map((row, index, all) => ({ ...row, restHours: index === all.length - 1 ? approved.restHours : 0 })), "stage standards carried over");
   assert.deepEqual([next.productCode, next.uom, next.yieldPerKg, next.restHours, next.dumpTol], [approved.productCode, approved.uom, approved.yieldPerKg, approved.restHours, approved.dumpTol]);
   assert.equal(next.dumpTol, 6, "not the default");
   assert.equal(recipe("DEMO-W01", approved.revision).status, "approved", "the approved revision is untouched");
@@ -1682,7 +1646,7 @@ test("the weight recipe form asks only for the recipe code and the materials: ne
   // แก้ร่างต่อ: ค่ามาตรฐานของร่างเองคงเดิม (ไม่กลับเป็นค่าเริ่มต้น)
   await submit({ rfForm: "saveRecipe", id: "DEMO-W01", "materialCode[]": ["DM-RUB-A"], "stage[]": ["0"], "amount[]": ["20"], "unit[]": ["kg"] });
   assert.equal(recipe("DEMO-W01", approved.revision + 1).batchKg, 20);
-  assert.deepEqual(plain(recipe("DEMO-W01", approved.revision + 1).stages), plain(approved.stages));
+  assert.deepEqual(plain(recipe("DEMO-W01", approved.revision + 1).stages), plain(next.stages));
 
   // ปุ่ม "ค่ามาตรฐานการผสม": เฉพาะร่างสูตรแบบน้ำหนักของผู้แก้สูตรได้
   assert.doesNotMatch(await env.render("p=recipes&sel=DEMO-W01"), /data-rf-open="recipeStandards"/, "the approved revision has no standards button");
@@ -1691,7 +1655,7 @@ test("the weight recipe form asks only for the recipe code and the materials: ne
   assert.doesNotMatch(await env.render("p=recipes&sel=RC-EPDM-DS01"), /data-rf-open="recipeStandards"/, "no button on an approved or PHR recipe");
   assert.equal(dialogs.recipeStandards(env.ctx(), { id: "RC-EPDM-DS01" }), null);
   const standards = dialogs.recipeStandards(env.ctx(), { id: "DEMO-W01" }).html;
-  for (const name of ["productCode", "uom", "yieldPerKg", "restHours", "dumpTol", "mixerTemp1", "dumpTemp1", "mixMin1", "mixerTemp2", "dumpTemp2", "mixMin2", "extrusionSpec.thickness.target", "extrusionSpec.weightPerM.tol"]) assert.ok(standards.includes(`name="${name}"`), name);
+  for (const name of ["productCode", "uom", "yieldPerKg", "dumpTol", "mixerTemp1", "dumpTemp1", "mixMin1", "restHours1", "mixerTemp2", "dumpTemp2", "mixMin2", "restHours2", "extrusionSpec.thickness.target", "extrusionSpec.weightPerM.tol"]) assert.ok(standards.includes(`name="${name}"`), name);
   for (const name of ["materialCode[]", "amount[]", "batchKg", "id"]) assert.equal(standards.includes(`name="${name}"`), false, `${name} is not in the standards dialog`);
   assert.match(standards, /name="dumpTemp1"[^>]*value="115"/);
   assert.match(standards, /\(จำเป็น\)/, "required marks stay");
@@ -1771,7 +1735,7 @@ test("a new revision of a PHR recipe can switch to the weight form: one choice o
   assert.equal(next.status, "draft");
   assert.equal(next.batchKg, 41.0343);
   assert.deepEqual([next.productCode, next.uom, next.yieldPerKg, next.restHours, next.dumpTol], [approved.productCode, approved.uom, approved.yieldPerKg, approved.restHours, approved.dumpTol]);
-  assert.deepEqual(plain(next.stages), approved.stages);
+  assert.deepEqual(plain(next.stages), approved.stages.map((row, index) => ({ ...row, restHours: index === approved.stages.length - 1 ? approved.restHours : 0 })), "the single rest of the old recipe is the rest after its last step");
   assert.deepEqual(plain(next.extrusionSpec), approved.extrusionSpec);
   assert.equal(env.context.MNP_RUBBERFLOW_RULES.isWeightRecipe(recipe("RC-EPDM-DS01", approved.revision)), false, "the approved PHR revision is untouched");
   // ร่างแบบน้ำหนักแก้ต่อเป็นน้ำหนัก ไม่มีตัวเลือกรูปแบบ (ไม่มีทางกลับเป็น PHR) · ฉบับแก้ไขใหม่ของสูตรแบบน้ำหนักก็ไม่มี
@@ -1839,10 +1803,10 @@ test("batch 1: the RB head sees แก้ไข / ยกเลิก in the exis
 test("batch 1: prototype leftovers are gone (silent machine / shift defaults, fake company lines, the fixed SPC recipe, metres-only output) and the finishing form asks for the scrap reason", async () => {
   const env = load();
   env.store.setUser("U01");
+  // เครื่องและกะเริ่มว่าง (เครื่องนี้ยังไม่เคยเลือก) และบันทึกไม่ได้จนกว่าจะเลือก
   const mixing = await env.render("p=mixing");
-  assert.match(mixing, /<select class="select rf-select" name="machine" required><option value="">เลือกเครื่องผสม…<\/option>/);
-  assert.match(mixing, /<select class="select rf-select" name="shift" required><option value="">เลือกกะ…<\/option>/);
-  assert.match(mixing, /เครื่องผสม <span class="field-required">\(จำเป็น\)<\/span>/);
+  assert.match(mixing, /<select[^>]*data-k="machine"[^>]*><option value="">[^<]*<\/option>/);
+  assert.doesNotMatch(mixing, /<select[^>]*data-k="machine"[^>]*>(?:(?!<\/select>)[\s\S])*? selected/);
   // ป้ายและ CoA ไม่พิมพ์ชื่อบริษัทสมมติ
   const tag = env.context.MNP_RUBBERFLOW_DIALOGS.tag(env.ctx(), { kind: "lot", id: env.store.data().lots[0].id });
   assert.doesNotMatch(tag?.html ?? "", /รับเบอร์โฟลว์|นิคมอุตสาหกรรมตัวอย่าง/);
@@ -1873,14 +1837,6 @@ test("batch 1: prototype leftovers are gone (silent machine / shift defaults, fa
   const dashboard = await env.render("");
   assert.match(dashboard, /ผลผลิตสำเร็จรูปและอัตราได้ของดีรายวัน/);
   assert.doesNotMatch(dashboard, /ผลผลิตสำเร็จรูป \(เมตร\)/);
-  // ตกแต่ง: มีช่องสาเหตุของเสีย (action อ่านค่านี้อยู่แล้ว)
-  const A = env.context.MNP_RUBBERFLOW_ACTIONS;
-  const curing = env.store.data().lots.find((lot) => lot.stage === "curing" && A.transferableQty(lot, Date.now()) > 0);
-  if (curing) {
-    const id = env.store.run("createTransfer", { lotId: curing.id, qty: 1 }).result;
-    env.store.run("receiveTransfer", { id, qtyReceived: 1 });
-    assert.match(await env.render("p=finishing"), /name="scrapReason"/);
-  }
 });
 
 // ---------- QR บนป้าย: ลิงก์ …#/rubberflow?scan=<รหัส> (ดูอย่างเดียว) ----------
@@ -2168,37 +2124,18 @@ test("one mixing record per batch: the form offers only waiting batches, keeps t
   data.requisitions.push(req);
   const recipe = env.context.MNP_RUBBERFLOW_RULES.recipeOf(data.recipes, req.recipeId, req.recipeRevision);
   const perBatch = req.lines.reduce((sum, line) => sum + line.actualKg, 0) / 3;
-  const mixForm = { ...env.root, dataset: { rfForm: "recordMixing", rfSuccess: "บันทึก {result} แล้ว" }, handlers: {}, __values: {
-    reqId: req.id, batchNo: "2", machine: "BM-02 Banbury 110L", shift: "D", outputKg: String(+(perBatch - 1).toFixed(2)), scrapKg: "", scrapReason: "",
-    mixMin0: "", mixerTemp1: "80", dumpTemp1: String(recipe.stages[0].dumpTemp), mixMin1: "3", mixerTemp2: "90", dumpTemp2: String(recipe.stages[1].dumpTemp), mixMin2: "2", mixerTemp3: "", dumpTemp3: "", mixMin3: "",
-  } };
-  mixForm.addEventListener = (type, handler) => { mixForm.handlers[type] = handler; };
-  const select = (value) => ({ value, addEventListener() {} });
-  const reqSelect = { value: req.id, addEventListener(type, handler) { this[type] = handler; } };
-  const batchSelect = { ...select(""), innerHTML: "" };
-  const blank = () => ({ textContent: "", title: "", hidden: false, innerHTML: "" });
-  env.fakes["form[data-rf-form]"] = [mixForm];
-  env.fakes["[data-rf-mixing]"] = [{ querySelector: (selector) => (selector === "[data-rf-req]" ? reqSelect : selector === "[data-rf-batch]" ? batchSelect : blank()), querySelectorAll: () => [] }];
+  const rows = (page) => [...page.matchAll(/data-row="(mx:[^"]+)"/g)].map((match) => match[1]);
   let html = await env.render("p=mixing");
-  // เปลี่ยนใบเบิกในฟอร์ม: ตัวเลือกชุดเป็นของใบที่เพิ่งเลือก
-  reqSelect.value = first.id;
-  reqSelect.change();
-  assert.equal(batchSelect.innerHTML, '<option value="1">1</option>');
-  reqSelect.value = req.id;
-  reqSelect.change();
-  assert.equal(batchSelect.innerHTML, '<option value="1">1</option><option value="2">2</option><option value="3">3</option>');
-  const optionsOf = (page, name) => new RegExp(`<select[^>]*name="${name}"[^>]*>([\\s\\S]*?)</select>`).exec(page)[1];
-  assert.match(optionsOf(html, "reqId"), new RegExp(`>${req.id} · ${req.orderId} · ผสมแล้ว 0/3 ชุด<`));
-  assert.match(optionsOf(html, "reqId"), new RegExp(`>${first.id} · ${first.orderId}<`), "one batch = no count part");
-  await mixForm.handlers.submit({ preventDefault() {} });
+  assert.deepEqual(rows(html).sort(), [`mx:${first.id}:1`, ...[1, 2, 3].map((n) => `mx:${req.id}:${n}`)].sort(), "every batch waits as its own row");
+  assert.match(html, new RegExp(`<small>ชุดที่ 2/3 · ${req.id}</small>`));
+  const saved = env.store.run("recordMixing", { reqId: req.id, batchNo: "2", machine: "BM-02 Banbury 110L", shift: "D", outputKg: String(+(perBatch - 1).toFixed(2)), stages: recipe.stages });
+  assert.equal(saved.ok, true, saved.error?.message);
   const lot = env.store.data().lots.find((row) => row.stage === "mixing" && row.sources[0].id === req.id);
   assert.deepEqual([lot.params.batchNo, lot.params.batches, lot.params.stages.length], [2, 1, 2]);
 
-  // วาดใหม่: ใบเดิมยังถูกเลือกแม้ไม่ใช่ใบแรก และชุดที่เหลือคือ 1 กับ 3
-  env.fakes["form[data-rf-form]"] = [];
+  // วาดใหม่: ชุดที่เหลือคือ 1 กับ 3
   html = await env.render("p=mixing");
-  assert.match(optionsOf(html, "reqId"), new RegExp(`<option value="${req.id}" selected>[^<]*ผสมแล้ว 1/3 ชุด<`));
-  assert.equal(optionsOf(html, "batchNo"), '<option value="1">1</option><option value="3">3</option>');
+  assert.deepEqual(rows(html).filter((key) => key.includes(req.id)).sort(), [`mx:${req.id}:1`, `mx:${req.id}:3`]);
   assert.match(html, /<strong>ชุดที่ 2<\/strong>/, "the lot list names the batch");
 
   const requisitions = await env.render(`p=requisition&sel=${req.id}`);
@@ -2254,7 +2191,8 @@ test("cure specs on screen: the recipes tab and the dialog (set only with the ri
   const plain = await env.render("p=recipes");
   assert.match(plain, /href="#\/rubberflow\?p=recipes&amp;view=cure">สเปกการอบ<\/a>/);
   const list = await env.render("p=recipes&view=cure");
-  assert.match(list, /<td class="rf-mono">DS-1825<\/td><td class="small">160 ± 5 °C · 240 ± 10 นาที<\/td><td class="small"><span class="muted">ยังไม่กำหนด<\/span><\/td>/);
+  assert.match(list, /<th>เส้นทางอบ<\/th>/);
+  assert.match(list, /<td class="rf-mono">DS-1825<\/td><td class="small"><span class="muted">เลือกตอนบันทึก<\/span><\/td><td class="small">160 ± 5 °C · 240 ± 10 นาที<\/td><td class="small"><span class="muted">ยังไม่กำหนด<\/span><\/td>/);
   assert.match(list, /data-rf-open="cureSpec" data-rf-args="\{&quot;itemCode&quot;:&quot;DS-1825&quot;\}" aria-label="แก้ไข DS-1825"/);
   assert.match(list, /aria-label="กำหนดสเปก /, "an item without any spec");
   assert.ok(list.indexOf("กำหนดสเปก ") < list.indexOf("แก้ไข DS-1825"), "items without a spec come first");
@@ -2306,72 +2244,32 @@ test("an extra requisition on screen: the button is the head's, the dialog asks 
   assert.match(tag, /<td>เหตุผลที่เบิกเกิน<\/td><td><strong>&lt;script&gt;/);
 });
 
-test("the curing form: the item's spec picks the only method, pressure shows for HCM only, no spec gives the notice with the set button, and typed values come back after setting one", async () => {
+test("curing on the floor: without a route the method is asked first, values without a spec say so and never hold, the pressure is for HCM only", async () => {
   const env = load();
   env.store.setUser("U02");
+  const floor = env.context.MNP_RUBBERFLOW_FLOOR;
   const data = env.store.data();
-  const transfer = data.transfers.find((row) => row.to === "curing" && row.status === "received" && row.remaining > 0)
-    ?? (() => { const sent = data.transfers.find((row) => row.to === "curing"); Object.assign(sent, { status: "received", remaining: sent.qtySent }); return sent; })();
-  const order = data.orders.find((row) => row.id === transfer.orderId);
+  const lot = data.lots.find((row) => row.stage === "extrusion" && row.qc === "hold");
+  Object.assign(lot, { qc: "pass", holdReasons: [] });
+  const order = data.orders.find((row) => row.id === lot.orderId);
   const itemCode = env.context.MNP_RUBBERFLOW_RULES.orderItemCode(order);
-  env.context.Event = class { constructor(type) { this.type = type; } };
-  const draw = () => {
-    const make = () => ({ value: "", textContent: "", innerHTML: "", hidden: false, handlers: {}, classes: new Set(),
-      addEventListener(type, handler) { (this.handlers[type] ??= []).push(handler); },
-      dispatchEvent(event) { for (const handler of this.handlers[event.type] ?? []) handler(event); },
-      classList: null });
-    const nodes = new Map();
-    const node = (selector) => {
-      if (!nodes.has(selector)) { const item = make(); item.classList = { toggle: (name, on) => (on ? item.classes.add(name) : item.classes.delete(name)) }; nodes.set(selector, item); }
-      return nodes.get(selector);
-    };
-    const form = node("form");
-    Object.assign(form, { querySelector: (selector) => (selector === "[data-rf-inbound]" ? node('[name="transferId"]') : node(selector)), querySelectorAll: () => [] });
-    Object.defineProperty(form, "__values", { get: () => Object.fromEntries([...nodes].filter(([selector]) => selector.startsWith('[name="')).map(([selector, item]) => [selector.slice(7, -2), item.value])) });
-    const opened = [];
-    env.context.MNP_RUBBERFLOW_PAGES.curing(env.ctx()).bind({ querySelector: (selector) => (selector === "[data-rf-curing]" ? form : null) }, { openDialog: (name, args) => opened.push([name, args]) });
-    const field = (name) => node(`[name="${name}"]`);
-    const choose = (name, value) => { field(name).value = value; field(name).dispatchEvent({ type: "change" }); };
-    return { node, field, choose, opened };
-  };
-
   data.cureSpecs = [{ id: itemCode, cure: { oven: { temp: { target: 160, tol: 5 } } } }];
-  let page = draw();
-  page.choose("transferId", transfer.id);
-  assert.equal(page.field("method").value, "oven", "one specified method is chosen for the user");
-  assert.equal(page.node("[data-rf-cure-pressure]").hidden, true, "Oven has no pressure");
-  assert.equal(page.node("[data-rf-time-unit]").textContent, " (นาที)");
-  assert.equal(page.node('[data-rf-cure-hint="temp"]').textContent, "สเปก 160 ± 5 °C");
-  assert.equal(page.node("[data-rf-cure-note]").innerHTML, "");
-  page.field("temp").value = "190";
-  page.field("temp").dispatchEvent({ type: "input" });
-  assert.match(page.node("[data-rf-spec-warn]").innerHTML, /อุณหภูมิอบ อยู่นอกสเปก/);
-  assert.ok(page.field("temp").classes.has("rf-out"));
-
-  page.choose("method", "hcm");
-  assert.equal(page.node("[data-rf-cure-pressure]").hidden, false);
-  assert.equal(page.node("[data-rf-time-unit]").textContent, " (วินาที)");
-  assert.equal(page.field("temp").value, "190", "typed values stay");
-  assert.equal(page.node("[data-rf-spec-warn]").innerHTML, "");
-  const note = page.node("[data-rf-cure-note]");
-  assert.match(note.innerHTML, /ยังไม่กำหนดสเปกอบ HCM ระบบจะไม่กักอัตโนมัติ[\s\S]*data-rf-cure-set>กำหนดสเปก</);
-  note.dispatchEvent({ type: "click", target: { closest: () => ({}) } });
-  assert.deepEqual(JSON.parse(JSON.stringify(page.opened)), [["cureSpec", { itemCode }]]);
-
-  for (const round of [1, 2]) {
-    const again = draw();
-    assert.deepEqual([again.field("transferId").value, again.field("method").value, again.field("temp").value], [transfer.id, "hcm", "190"], `redraw ${round}`);
-  }
-
-  // กรอกต่อแล้ว = วาดใหม่เป็นฟอร์มเปล่า · ผู้ที่กำหนดสเปกไม่ได้ (curer) เห็นแต่ข้อความ
-  draw().node("form").dispatchEvent({ type: "input" });
-  data.cureSpecs = [];
-  env.store.setUser("U07");
-  const curer = draw();
-  assert.equal(curer.field("transferId").value, "");
-  curer.choose("transferId", transfer.id);
-  assert.equal(curer.field("method").value, "", "no spec: nothing is chosen");
-  curer.choose("method", "oven");
-  assert.match(curer.node("[data-rf-cure-note]").innerHTML, /ยังไม่กำหนดสเปกอบ Oven/);
-  assert.doesNotMatch(curer.node("[data-rf-cure-note]").innerHTML, /data-rf-cure-set/);
+  const job = () => floor.jobsOf(env.ctx().data, Date.now()).find((row) => row.sourceLot === lot.id);
+  const draft = floor.emptyDraft();
+  const fields = () => JSON.parse(JSON.stringify(floor.fieldsOf(job(), draft, env.ctx().data, { shift: "D", machine: () => "" })));
+  const keys = () => fields().map((field) => field.k).filter((key) => ["method", "temp", "time", "pressure"].includes(key));
+  assert.deepEqual(keys(), ["method"], "the method comes first: its fields wait for it");
+  assert.equal(floor.check(job(), draft, env.ctx().data, { shift: "D", machine: () => "" }).k, "method");
+  floor.setValue(draft, "method", "oven");
+  assert.deepEqual(keys(), ["method", "temp", "time"], "Oven has no pressure");
+  const field = (key) => fields().find((row) => row.k === key);
+  assert.deepEqual([floor.valueOf(draft, field("temp")), floor.rangeOf(field("temp")), field("temp").unit], ["160", "160 ± 5", "°C"]);
+  assert.deepEqual([floor.valueOf(draft, field("time")), floor.rangeOf(field("time")), field("time").unit], ["", "ยังไม่มีสเปก", "นาที"]);
+  floor.setValue(draft, "time", "999");
+  assert.equal(floor.outFields(job(), draft, env.ctx().data, { shift: "D", machine: () => "" }).length, 0);
+  floor.setValue(draft, "method", "hcm");
+  assert.deepEqual([keys(), field("time").unit], [["method", "temp", "time", "pressure"], "วินาที"]);
+  // เส้นทางอบของรหัสยางตั้งแล้ว: ไม่ถามวิธีอบ
+  data.cureSpecs[0].cure.route = "oven";
+  assert.deepEqual([job().label, keys()], ["อบ Oven", ["temp", "time"]]);
 });

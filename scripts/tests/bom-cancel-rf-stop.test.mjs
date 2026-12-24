@@ -5,7 +5,7 @@ import { createMockSupabase } from "../pilot-harness-mock.mjs";
 
 // ชุดแก้ 1 (20261128010000_bom_cancel_rf_stop.sql) ฝั่ง Supabase จำลองของ harness และกฎฝั่งหน้า:
 // ยกเลิกใบหลัง WO เริ่มผลิต (หยุด WO · เหตุผล · งานคงอยู่ · สต็อกสินค้าสำเร็จรูป · คืนของซื้อ) · ST รับเคมีคืนเข้าล็อตเดิม ·
-// งานที่ผูก WO รับยอดจาก RubberFlow เท่านั้น · พักงานพร้อมเหตุผล · ข้ามเวลาบ่มเฉพาะหัวหน้า RB / QA พร้อมเหตุผล
+// งานที่ผูก WO รับยอดจาก RubberFlow เท่านั้น · พักงานพร้อมเหตุผล · ข้ามเวลาตากเฉพาะหัวหน้า RB / QA พร้อมเหตุผล
 // mock ต้องตอบรหัสเดียวกับฐานข้อมูลทุกข้อ (pgTAP คู่กันอยู่ใน supabase/tests/database/bom_cancel_rf_stop.test.sql)
 const require = createRequire(import.meta.url);
 globalThis.MNP_BOM_RULES = require("../../modules/bom-rules.js");
@@ -27,7 +27,7 @@ const wo = (id, sourceJobId, status, extra = {}) => ({ id, customer: "ลูก�
 // ข้อมูลตั้งต้น (ใส่ลง storage ของ mock ตรง ๆ เหมือนชุดสาธิตของ harness):
 //   PI-1 กำลังผลิต: งาน RB ผูก WO-1 (กำลังผลิต) · งาน RB ผูก WO-2 (ปิดแล้ว) · งาน PK รายงานแล้ว 2 · ของซื้อ P-1 เบิกแล้ว 3 · WH รับเข้า FG-1 2
 //   PI-2 ร่าง (ใช้สต็อก FG-1 2) · PI-3 กำลังผลิต: งาน RB ผูก WO-3 (ปล่อยผลิต) และงาน GR
-//   RubberFlow: ล็อตวัตถุดิบ L-A (60 / 100) L-B (180 / 200) · REQ-1 ของ WO-1 จ่ายแล้ว 40 + 20 · ล็อตผสม MX-1 / MX-2 บ่มอยู่ MX-3 บ่มครบแล้ว
+//   RubberFlow: ล็อตวัตถุดิบ L-A (60 / 100) L-B (180 / 200) · REQ-1 ของ WO-1 จ่ายแล้ว 40 + 20 · ล็อตผสม MX-1 / MX-2 ตากอยู่ MX-3 ตากครบแล้ว
 function seeded({ lotA = 60 } = {}) {
   const map = new Map();
   const bom = { version: 5, epoch: "e-bom", versions: Object.fromEntries(BOM_LISTS.map((list) => [list, {}])), tombstones: [], audit: [], ...Object.fromEntries(BOM_LISTS.map((list) => [list, []])) };
@@ -212,7 +212,7 @@ test("mock: only the RB head or QA skips the rest time, with a reason kept on th
   await s.as("persona-qa");
   assert.equal((await skip(s, "MX-2", "QA ตรวจแล้วผ่าน")).error, null, "QA skips with a reason");
   const version = (await s.rfView()).version;
-  assert.equal((await skip(s, "MX-3", "บ่มครบแล้ว")).error, null);
+  assert.equal((await skip(s, "MX-3", "ตากครบแล้ว")).error, null);
   assert.equal((await s.rfView()).version, version, "a lot that is already ready is not written");
   assert.equal((await s.rfRow("lots", "MX-3")).params.skipRest, undefined);
 });
@@ -266,10 +266,10 @@ test("RubberFlow actions: ST takes chemicals back once with a reason for a short
   const open = state();
   open.orders[0].status = "in_progress";
   assert.throws(() => RFA.returnRequisition(open, { id: "R-1", kgs: [40, 20] }, remote({ st: true })), /ใบสั่งผลิตที่ถูกยกเลิก/);
-  // ข้ามเวลาบ่ม
+  // ข้ามเวลาตาก
   const r = state();
   assert.throws(() => RFA.endRest(r, { lotId: "MX-1", reason: "เร่งงาน" }, remote({ rb: true })), /ผู้จัดการแผนก RB[\s\S]*QA/);
-  assert.throws(() => RFA.endRest(r, { lotId: "MX-1" }, remote({ rbHead: true })), /เหตุผลที่ข้ามเวลาบ่ม/);
+  assert.throws(() => RFA.endRest(r, { lotId: "MX-1" }, remote({ rbHead: true })), /เหตุผลที่ข้ามเวลาตาก/);
   assert.throws(() => RFA.endRest(r, { lotId: "MX-1", reason: "ก".repeat(301) }, remote({ qa: true })), /ยาวเกิน 300/);
   RFA.endRest(r, { lotId: "MX-1", reason: " ตรวจความหนืดแล้ว " }, remote({ qa: true }));
   assert.deepEqual([r.lots[0].readyAt, r.lots[0].params], [NOW, { batches: 1, skipRest: { by: "ผู้ทดสอบ", reason: "ตรวจความหนืดแล้ว", at: NOW } }]);

@@ -511,7 +511,7 @@ test("mock: the store round trip — SR receives through the page store and the 
 const FILES = [
   "modules/ui-icons.js", "modules/department-access.js",
   "modules/rubberflow-rules.js", "modules/rubberflow-derive.js", "modules/rubberflow-actions.js", "modules/rubberflow-seed.js", "modules/rubberflow-store.js",
-  "modules/rubberflow-ui.js", "modules/rubberflow-pages-plan.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js",
+  "modules/rubberflow-ui.js", "modules/rubberflow-pages-plan.js", "modules/rubberflow-floor.js", "modules/rubberflow-pages-floor.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js",
   "modules/bom-rules.js", "modules/bom-xlsx.js", "modules/bom-actions.js", "modules/bom-seed.js", "modules/bom-store.js", "modules/factory-kit.js", "modules/bom-pages.js", "modules/bom-hub.js", "modules/module-bom.js",
 ];
 const escapeHtml = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
@@ -713,49 +713,25 @@ test("pages: the RubberFlow finishing result is a required choice with no defaul
     transfers: ["WO-L", "WO-G", "WO-U"].map((orderId, n) => ({ id: `TR-${n}`, lotId: `CU-${n}`, orderId, to: "finishing", status: "received", remaining: 10, qtySent: 10, uom: "pcs" })),
   };
   // งานของ WO-G ไม่มีใน BOM แล้ว (กฎเดียวกับฐานข้อมูล: ไม่ผูก = มีกล่อง)
-  const ctx = { ...base, data, bomLinked: (order) => order.sourceJobId === "JOB-X" };
-  const built = env.context.MNP_RUBBERFLOW_PAGES.finishing(ctx);
-  // before a transfer is picked: the two ways of an unlinked order, a placeholder first, nothing selected, required
-  const select = built.html.match(/<select[^>]*name="qcResult"[^>]*>[\s\S]*?<\/select>/)[0];
-  assert.match(select, /required data-rf-result/);
-  assert.deepEqual([...select.matchAll(/<option value="([^"]*)"( selected)?>([^<]*)<\/option>/g)].map((match) => [match[1], Boolean(match[2]), match[3]]),
-    [["", false, "เลือกผลตัดสิน…"], ["pass:customer", false, "ผ่าน — ส่งมอบให้ลูกค้า ผ่านคลังสินค้าสำเร็จรูป (WH)"], ["hold", false, "กักรอ QC"]]);
-  assert.match(built.html, /ผลตัดสินของล็อต <span class="field-required">\(จำเป็น\)<\/span>/);
-  assert.doesNotMatch(built.html, /ผ่าน — รับเข้าคลัง|>รับเข้าคลัง</, "no bare 'รับเข้าคลัง'");
-  const options = env.context.MNP_RUBBERFLOW_LINE.finishResultOptions;
-  assert.deepEqual(plain(options(true)), [{ value: "pass:sr", label: "ผ่าน — ส่งเข้าคลังยางเส้นยาว (SR)" }, { value: "pass:customer", label: "ผ่าน — ส่งมอบให้ลูกค้า ผ่านคลังสินค้าสำเร็จรูป (WH)" }, { value: "hold", label: "กักรอ QC" }]);
-  assert.deepEqual(plain(options(false)).map((option) => option.value), ["pass:customer", "hold"]);
-  const el = (extra = {}) => ({ value: "", hidden: false, required: false, textContent: "", innerHTML: "", dataset: {}, handlers: {}, addEventListener(type, handler) { this.handlers[type] = handler; }, ...extra });
-  const nodes = {
-    "[data-rf-inbound]": el(), '[name="useQty"]': el(), "[data-rf-remaining]": el(), "[data-rf-passed]": el(), "[data-rf-perbox]": el({ required: true }),
-    ".rf-perbox-field": el(), "[data-rf-linked-note]": el({ hidden: true }), "[data-rf-result]": el(),
-    'button[type="submit"]': el({ textContent: "บันทึกและพิมพ์ป้ายกล่อง" }), "[data-rf-boxes]": el(),
+  data.orders.forEach((order) => { order.status = "released"; });
+  const floor = env.context.MNP_RUBBERFLOW_FLOOR;
+  const jobs = floor.jobsOf(data, NOW, { linked: (order) => order.sourceJobId === "JOB-X" });
+  const fieldsOf = (transferId, result = "") => {
+    const draft = floor.emptyDraft();
+    if (result) floor.setValue(draft, "result", result);
+    return plain(floor.fieldsOf(jobs.find((job) => job.transferId === transferId), draft, data, { shift: "D", machine: () => "" }));
   };
-  const form = { dataset: { rfSuccess: "บันทึก {result} และสร้างป้ายกล่องแล้ว" }, querySelector: (selector) => nodes[selector] ?? null };
-  built.bind({ querySelector: (selector) => (selector === "[data-rf-finishing]" ? form : null) });
-  const pickTransfer = (id) => { nodes["[data-rf-inbound]"].value = id; nodes["[data-rf-inbound]"].handlers.change(); };
-  const choose = (value) => { nodes["[data-rf-result]"].value = value; nodes["[data-rf-result]"].handlers.change(); };
-  const state = () => [nodes[".rf-perbox-field"].hidden, nodes["[data-rf-perbox]"].required, nodes["[data-rf-perbox]"].value, nodes["[data-rf-linked-note]"].hidden, form.dataset.rfSuccess, nodes['button[type="submit"]'].textContent];
-  const offered = () => [...nodes["[data-rf-result]"].innerHTML.matchAll(/<option value="([^"]*)"/g)].map((match) => match[1]);
-  // linked: three ways; nothing chosen yet = perBox still asked? no: boxes only when the customer way is chosen
-  pickTransfer("TR-0");
-  assert.deepEqual(offered(), ["", "pass:sr", "pass:customer", "hold"], "linked: SR, customer through WH, hold");
-  assert.deepEqual(state().slice(0, 4), [true, false, "", false], "linked and undecided: no boxes, perBox hidden and not required");
-  choose("pass:sr");
-  assert.deepEqual(state(), [true, false, "", false, "บันทึก {result} แล้ว ยางเส้นยาวส่งเข้าคลังยางเส้นยาว (SR)", "บันทึกการตกแต่ง"], "SR: no boxes");
-  choose("pass:customer");
-  assert.deepEqual(state(), [false, true, "2000", false, "บันทึก {result} และสร้างป้ายกล่องแล้ว กล่องรอคลังสินค้าสำเร็จรูป (WH) รับเข้า", "บันทึกและพิมพ์ป้ายกล่อง"], "customer through WH: boxes, perBox asked with a default");
-  choose("hold");
-  assert.deepEqual(state().slice(0, 3), [true, false, ""], "linked and held: no boxes");
-  assert.equal(state()[4], "บันทึก {result} แล้ว กักรอ QC");
-  // unlinked: two ways, always boxes
-  pickTransfer("TR-2");
-  assert.deepEqual(offered(), ["", "pass:customer", "hold"], "unlinked: customer through WH, hold");
-  assert.deepEqual(state().slice(0, 4), [false, true, "2000", true], "an order for sale asks for perBox with a default");
-  // a job that BOM no longer has counts as not linked (boxes)
-  pickTransfer("TR-1");
-  assert.deepEqual(offered(), ["", "pass:customer", "hold"]);
-  assert.deepEqual(state().slice(0, 2), [false, true]);
+  const resultOf = (transferId) => fieldsOf(transferId).find((field) => field.k === "result");
+  const perBox = (transferId, result) => fieldsOf(transferId, result).find((field) => field.k === "perBox")?.fill ?? null;
+  assert.deepEqual(resultOf("TR-0").options.map((option) => [option.value, option.label]), [["pass:sr", "ผ่าน ส่งเข้าคลังยางเส้นยาว (SR)"], ["pass:customer", "ผ่าน ส่งลูกค้าผ่านคลังสินค้าสำเร็จรูป (WH)"], ["hold", "กักรอ QC"]], "linked: SR, customer through WH, hold");
+  for (const id of ["TR-1", "TR-2"]) assert.deepEqual(resultOf(id).options.map((option) => option.value), ["pass:customer", "hold"], `${id}: unlinked, or a job BOM no longer has`);
+  for (const id of ["TR-0", "TR-1", "TR-2"]) assert.equal(resultOf(id).fill ?? "", "", "nothing is chosen in advance");
+  const job = jobs.find((row) => row.transferId === "TR-2");
+  const draft = floor.emptyDraft();
+  floor.setValue(draft, "goodQty", "10");
+  assert.equal(floor.check(job, draft, data, { shift: "D", machine: () => "" }).k, "result", "the result is required");
+  assert.deepEqual(["", "pass:sr", "hold", "pass:customer"].map((result) => perBox("TR-0", result)), [null, null, null, "2000"], "linked: boxes only when the customer way is chosen");
+  assert.deepEqual([perBox("TR-1", ""), perBox("TR-2", "hold")], ["2000", "2000"], "unlinked: always boxes, with a default");
   // the form values become qcResult + destination before the action runs
   const transform = env.context.MNP_RUBBERFLOW.transforms.recordFinishing;
   {
@@ -795,32 +771,17 @@ test("pages: a cancelled work order never offers the customer way at finishing; 
   };
   assert.doesNotMatch(finishOn(() => null), /ถูกยกเลิกแล้ว/, "unknown: the page leaves it to the server");
   assert.match(finishOn(() => false), /ถูกยกเลิกแล้ว บันทึกการผลิตไม่ได้/, "known not stopped: refused");
-  const built = env.context.MNP_RUBBERFLOW_PAGES.finishing({ ...base, data });
-  assert.match(built.html, /data-rf-stopped-note hidden/);
-  const el = (extra = {}) => ({ value: "", hidden: false, required: false, textContent: "", innerHTML: "", dataset: {}, handlers: {}, addEventListener(type, handler) { this.handlers[type] = handler; }, ...extra });
-  const nodes = {
-    "[data-rf-inbound]": el(), '[name="useQty"]': el(), "[data-rf-remaining]": el(), "[data-rf-passed]": el(), "[data-rf-perbox]": el({ required: true }),
-    ".rf-perbox-field": el(), "[data-rf-linked-note]": el({ hidden: true }), "[data-rf-stopped-note]": el({ hidden: true }), "[data-rf-result]": el(),
-    'button[type="submit"]': el({ textContent: "บันทึกและพิมพ์ป้ายกล่อง" }), "[data-rf-boxes]": el(),
-  };
-  const form = { dataset: { rfSuccess: "บันทึก {result} และสร้างป้ายกล่องแล้ว" }, querySelector: (selector) => nodes[selector] ?? null };
-  built.bind({ querySelector: (selector) => (selector === "[data-rf-finishing]" ? form : null) });
-  const pickTransfer = (id) => { nodes["[data-rf-inbound]"].value = id; nodes["[data-rf-inbound]"].handlers.change(); };
-  const offered = () => [...nodes["[data-rf-result]"].innerHTML.matchAll(/<option value="([^"]*)"/g)].map((match) => match[1]);
-  pickTransfer("TR-0");
-  assert.deepEqual(offered(), ["", "pass:sr", "hold"], "cancelled, BOM unknown: SR or hold, no customer way");
-  assert.equal(nodes["[data-rf-stopped-note]"].hidden, true, "no 'stopped' note while unknown");
+  // คิวงาน: ยังไม่รู้ = ยังไม่มีงานให้ทำ · BOM พร้อมแล้วเหลือเฉพาะ WO ที่เลือกหยุด ส่งได้แค่คลังยางเส้นยาว (SR) หรือกักรอ QC
+  const floor = env.context.MNP_RUBBERFLOW_FLOOR;
+  const jobs = () => floor.jobsOf(data, NOW, { salesStopped: (order) => base.bomSalesStopped(order), linked: (order) => base.bomLinked(order) });
+  assert.equal(jobs().length, 0, "unknown: not offered yet");
   status = "ready";
   finishLoad();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(base.bomSalesStopped(data.orders[0]), true);
-  assert.deepEqual(offered(), ["", "pass:sr", "hold"]);
-  assert.equal(nodes["[data-rf-stopped-note]"].hidden, false, "BOM ready: the form shows the note by itself");
-  // WO ที่ยกเลิกทางอื่น: ไม่มีทางส่งมอบให้ลูกค้าเช่นกัน ไม่มีข้อความ
-  pickTransfer("TR-1");
-  assert.equal(base.bomSalesStopped(data.orders[1]), false);
-  assert.deepEqual(offered(), ["", "pass:sr", "hold"]);
-  assert.equal(nodes["[data-rf-stopped-note]"].hidden, true);
+  assert.deepEqual([base.bomSalesStopped(data.orders[0]), base.bomSalesStopped(data.orders[1])], [true, false]);
+  assert.deepEqual(plain(jobs().map((job) => [job.order.id, job.stopped])), [["WO-S", true]], "an order cancelled any other way has no work left");
+  const result = floor.fieldsOf(jobs()[0], null, data, { shift: "D", machine: () => "" }).find((field) => field.k === "result");
+  assert.deepEqual(plain(result.options.map((option) => [option.value, option.label])), [["pass:sr", "ผ่าน ส่งเข้าคลังยางเส้นยาว (SR) เป็นสต็อกกลาง"], ["hold", "กักรอ QC"]]);
 });
 
 // ---------- โมดูลคลังยางเส้นยาว SR (โรงงาน ขั้น 1 · 20261204010000_bom_sr_store_module.sql · pgTAP คู่กัน: bom_sr_store_module.test.sql) ----------

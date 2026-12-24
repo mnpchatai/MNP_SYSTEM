@@ -189,8 +189,8 @@
   function curingChars(rules, data) {
     const lots = data.lots.filter((row) => row.stage === "curing");
     const groups = new Map();
-    for (const lot of lots) {
-      const method = rules.cureMethodOf(lot.params?.method);
+    const valuesOf = (lot, methodId) => rules.cureStepsOf(lot).find((step) => step.method === methodId) ?? lot.params;
+    for (const { lot, method } of lots.flatMap((lot) => (rules.cureStepsOf(lot).length ? rules.cureStepsOf(lot) : [lot.params]).map((row) => ({ lot, method: rules.cureMethodOf(row?.method) })))) {
       if (!method) continue;
       const order = data.orders.find((row) => row.id === lot.orderId);
       const itemCode = rules.orderItemCode(order);
@@ -205,10 +205,10 @@
     const keys = Object.keys(rules.OLD_CURE_SPEC);
     const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
     const rows = [...groups.values()].sort((a, b) => keys.indexOf(a.key) - keys.indexOf(b.key) || compare(a.itemCode, b.itemCode) || compare(a.method.id, b.method.id));
-    const points = (list, key) => list.map((lot) => ({ id: lot.id, at: lot.createdAt, v: lot.params?.[key] }));
-    const old = lots.filter((lot) => !rules.cureMethodOf(lot.params?.method));
+    const points = (list, key, methodId) => list.map((lot) => ({ id: lot.id, at: lot.createdAt, v: valuesOf(lot, methodId)?.[key] }));
+    const old = lots.filter((lot) => !rules.cureMethodOf(lot.params?.method) && !rules.cureStepsOf(lot).length);
     return [
-      ...rows.map((row) => ({ id: row.id, label: `อบ · ${row.spec.label} · ${row.itemCode} · ${row.method.label}`, spec: row.spec, source: () => points(row.lots, row.key) })),
+      ...rows.map((row) => ({ id: row.id, label: `อบ · ${row.spec.label} · ${row.itemCode} · ${row.method.label}`, spec: row.spec, source: () => points(row.lots, row.key, row.method.id) })),
       ...(old.length ? keys.map((key) => ({ id: `cu.${key}`, label: `อบ · ${rules.OLD_CURE_SPEC[key].label}`, spec: rules.OLD_CURE_SPEC[key], source: () => points(old, key) })) : []),
     ];
   }
@@ -281,12 +281,13 @@
         return `<td class="small">${text ? esc(text) : '<span class="muted">ยังไม่กำหนด</span>'}</td>`;
       }).join("");
       const label = item.empty ? "กำหนดสเปก" : "แก้ไข";
-      return `<tr><td class="rf-mono">${esc(item.itemCode)}</td>${cells}${may ? `<td class="right">${ui.openButton(label, "cureSpec", { itemCode: item.itemCode }, { className: "secondary small", ariaLabel: `${label} ${item.itemCode}` })}</td>` : ""}</tr>`;
+      const route = rules.cureRouteOf(item.spec?.cure?.route);
+      return `<tr><td class="rf-mono">${esc(item.itemCode)}</td><td class="small">${route ? esc(route.label) : '<span class="muted">เลือกตอนบันทึก</span>'}</td>${cells}${may ? `<td class="right">${ui.openButton(label, "cureSpec", { itemCode: item.itemCode }, { className: "secondary small", ariaLabel: `${label} ${item.itemCode}` })}</td>` : ""}</tr>`;
     });
     const search = `<form novalidate class="rf-search" data-rf-search role="search"><label class="sr-only" for="rf-cure-q">ค้นหา</label>${ui.input("q", { id: "rf-cure-q", type: "search", value: q, placeholder: "ค้นหารหัสยาง…" })}<button class="btn rf-btn secondary" type="submit">ค้นหา</button></form>`;
     const clear = q ? ui.link("ล้างตัวกรอง", ctx.pageUrl({ q: null, n: null }), "btn rf-btn secondary small") : "";
     const more = list.length > shown.length ? `<div class="rf-card-pad rf-row">${ui.link(`แสดงเพิ่ม (อีก ${list.length - shown.length})`, ctx.pageUrl({ n: limit + CURE_ROWS }), "btn rf-btn secondary small")}</div>` : "";
-    const head = ["รหัสยาง", ...rules.CURE_METHODS.map((method) => method.label), ...(may ? [{ label: "จัดการ", className: "right" }] : [])];
+    const head = ["รหัสยาง", "เส้นทางอบ", ...rules.CURE_METHODS.map((method) => method.label), ...(may ? [{ label: "จัดการ", className: "right" }] : [])];
     return ui.card(`<div class="rf-listbar">${search}${clear}</div>${ui.table(head, rows, { emptyText: q ? "ไม่พบรหัสยาง" : "ยังไม่มีรหัสยาง" })}${more}`, { flush: true });
   };
 
@@ -304,8 +305,9 @@
       }).join("");
       return `<fieldset class="rf-mix-part"><legend>${esc(method.label)}</legend><div class="rf-grid rf-g2">${inputs}</div></fieldset>`;
     }).join("");
+    const route = ui.field("เส้นทางอบ", ui.select("cure.route", [{ value: "", label: "ไม่กำหนด (เลือก Oven หรือ HCM ตอนบันทึก)" }, ...rules.CURE_ROUTES.map((item) => ({ value: item.id, label: item.label }))], { value: row?.cure?.route ?? "" }));
     const edited = row?.updatedBy ? `<p class="small muted">${esc(`แก้ไขล่าสุด ${row.updatedBy} · ${rules.fmtDateTime(row.updatedAt)}`)}</p>` : "";
-    const html = ui.dialog("cureSpec", `สเปกการอบ · ${itemCode}`, `<form novalidate data-rf-form="saveCureSpec" data-rf-args='${esc(JSON.stringify({ itemCode }))}' data-rf-success="บันทึกสเปกการอบ {result} แล้ว" id="rf-cure-spec"><div class="rf-mix rf-mix-parts" data-rf-mod="curing">${parts}</div>${edited}</form>`, { wide: true, footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="rf-cure-spec">บันทึกสเปก</button>` });
+    const html = ui.dialog("cureSpec", `สเปกการอบ · ${itemCode}`, `<form novalidate data-rf-form="saveCureSpec" data-rf-args='${esc(JSON.stringify({ itemCode }))}' data-rf-success="บันทึกสเปกการอบ {result} แล้ว" id="rf-cure-spec"><div class="rf-grid rf-g2">${route}</div><div class="rf-mix rf-mix-parts" data-rf-mod="curing">${parts}</div>${edited}</form>`, { wide: true, footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="rf-cure-spec">บันทึกสเปก</button>` });
     return { html };
   };
 

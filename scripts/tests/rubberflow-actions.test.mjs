@@ -241,29 +241,28 @@ test("mixing consumes an issued requisition, auto-holds on dump temperature and 
   const recipe = d.recipes.find((row) => row.id === req.recipeId);
   const onSpec = recipe.stages.map((row) => ({ stage: row.stage, mixerTemp: row.mixerTemp, dumpTemp: row.dumpTemp, mixMin: row.mixMin }));
   rejects(() => A.recordMixing(d, { reqId: req.id, batchNo: 1, stages: onSpec, outputKg: issued + 1 }, ctx("mixer")), /เกินวัตถุดิบที่จ่าย/);
-  rejects(() => A.recordMixing(d, { reqId: req.id, batchNo: 1, stages: [onSpec[0]], outputKg: 1 }, ctx("mixer")), /ต้องกรอกค่าของ ขั้น 2 ให้ครบ/);
   rejects(() => A.recordMixing(d, { reqId: req.id, batchNo: 1, stages: [onSpec[0], { ...onSpec[1], mixMin: "" }], outputKg: 1 }, ctx("mixer")), /ต้องกรอกค่าของ ขั้น 2 ให้ครบ/);
   const bothOut = onSpec.map((row) => ({ ...row, dumpTemp: row.dumpTemp + recipe.dumpTol + 1 }));
   const lotId = A.recordMixing(d, { reqId: req.id, batchNo: 1, machine: "BM-02 Banbury 110L", shift: "N", stages: bothOut, outputKg: issued - 1, scrapKg: "0.5" }, ctx("mixer"));
   const lot = d.lots.find((row) => row.id === lotId);
   assert.equal(lot.qc, "hold", "dump temp outside the recipe window holds the lot");
-  assert.deepEqual(lot.params.stages, bothOut, "the lot records mixer temp, dump temp and minutes of both stages");
+  assert.deepEqual(lot.params.stages.map(({ stage, mixerTemp, dumpTemp, mixMin }) => ({ stage, mixerTemp, dumpTemp, mixMin })), bothOut, "the lot records mixer temp, dump temp and minutes of both stages");
   assert.equal(lot.holdReasons.length, 2, "each stage out of tolerance adds a reason");
   assert.match(lot.holdReasons[0], /Dump temp ขั้น 1/);
   assert.match(lot.holdReasons[1], /Dump temp ขั้น 2/);
   assert.equal(lot.readyAt, NOW + recipe.restHours * HOUR);
   assert.equal(req.status, "consumed");
   assert.equal(req.consumedBy, lotId);
-  rejects(() => A.recordMixing(d, { reqId: req.id, batchNo: 1, stages: onSpec, outputKg: 1 }, ctx("mixer")), /ถูกใช้ไปแล้ว/);
+  rejects(() => A.recordMixing(d, { reqId: req.id, batchNo: 1, stages: onSpec, outputKg: 1 }, ctx("mixer")), /ชุดผสมนี้บันทึกแล้ว/);
   assert.equal(A.transferableQty(lot, NOW), 0, "held lots cannot move");
   rejects(() => A.createTransfer(d, { lotId, qty: 1 }, ctx("mixer")), /ยังไม่ผ่าน QC/);
   A.addQcRecord(d, { lotId, values: { t90: 3.2 }, result: "pass" }, ctx("qc"));
   assert.equal(lot.qc, "pass");
-  rejects(() => A.createTransfer(d, { lotId, qty: 1 }, ctx("mixer")), /ยังบ่มไม่ครบเวลา/);
+  rejects(() => A.createTransfer(d, { lotId, qty: 1 }, ctx("mixer")), /ยังตากไม่ครบเวลา/);
   assert.equal(A.transferableQty(lot, NOW + recipe.restHours * HOUR), +lot.goodQty.toFixed(3));
-  rejects(() => A.endRest(d, { lotId }, ctx("mixer")), /เหตุผลที่ข้ามเวลาบ่ม/);
+  rejects(() => A.endRest(d, { lotId }, ctx("mixer")), /เหตุผลที่ข้ามเวลาตาก/);
   A.endRest(d, { lotId, reason: "  ตรวจความหนืดแล้ว  " }, ctx("mixer"));
-  assert.deepEqual(lot.params.skipRest, { by: ctx("mixer").user.name, reason: "ตรวจความหนืดแล้ว", at: NOW }, "the lot keeps who skipped, why and when");
+  assert.deepEqual(lot.params.stages.at(-1).skipRest, { by: ctx("mixer").user.name, reason: "ตรวจความหนืดแล้ว", at: NOW }, "the lot keeps who skipped, why and when");
   assert.equal(A.transferableQty(lot, NOW), +lot.goodQty.toFixed(3));
   const transferId = A.createTransfer(d, { lotId, qty: +lot.goodQty.toFixed(3) }, ctx("mixer"));
   assert.equal(d.transfers[0].id, transferId);
@@ -312,7 +311,7 @@ test("the gatekeeper: a station can only consume a transfer it received, within 
 
 test("extrusion caps rework at 10%, auto-holds out-of-spec dimensions and counts die usage", () => {
   const d = fresh();
-  // ยางที่ยังบ่มอยู่ → ข้ามเวลาบ่ม ส่งต่อ 10 kg และรับมอบที่สถานีฉีด
+  // ยางที่ยังตากอยู่ → ข้ามเวลาตาก ส่งต่อ 10 kg และรับมอบที่สถานีฉีด
   const mixing = d.lots.find((lot) => lot.stage === "mixing" && lot.qc === "pass" && lot.transferredQty < lot.goodQty);
   A.endRest(d, { lotId: mixing.id, reason: "ทดสอบเร่งด่วน" }, ctx("mixer"));
   const transferId = A.createTransfer(d, { lotId: mixing.id, qty: 10 }, ctx("mixer"));
@@ -327,7 +326,7 @@ test("extrusion caps rework at 10%, auto-holds out-of-spec dimensions and counts
   const lotId = A.recordExtrusion(d, { ...base, thickness: 2.7 }, ctx("extruder"));
   const lot = d.lots.find((row) => row.id === lotId);
   assert.equal(lot.qc, "hold");
-  assert.deepEqual(lot.holdReasons, ["ความหนา 2.7 mm นอกสเปก"]);
+  assert.deepEqual(lot.holdReasons, ["ความหนา 2.7 mm นอกสเปก 2.5±0.12"]);
   assert.equal(die.usageSinceClean, usage + 30);
   assert.equal(transfer.remaining, +(transfer.qtyReceived - 5).toFixed(3));
   assert.equal(lot.sources[0].lotId, transfer.lotId, "genealogy points at the mixing lot");
@@ -350,7 +349,7 @@ test("curing checks good + scrap against the input, auto-holds on temperature an
   const lotId = A.recordCuring(d, { ...base, temp: 210 }, ctx("curer"));
   const lot = d.lots.find((row) => row.id === lotId);
   assert.equal(lot.qc, "hold");
-  assert.deepEqual(lot.holdReasons, ["อุณหภูมิอบ 210 °C นอกสเปก"]);
+  assert.deepEqual(lot.holdReasons, ["อุณหภูมิอบ 210 °C นอกสเปก 200±6"]);
   assert.equal(mold.usageSinceClean, shots + Math.ceil(100 / 24));
   assert.equal(lot.machine, mold.name);
 });
@@ -798,7 +797,7 @@ test("weight recipes: a requisition of DEMO-W01 issues the lines of all four par
   rejects(() => A.createRequisition(d, { orderId: order }, ctx("store")), /เบิกเคมีครบตามที่ใบสั่งผลิตต้องใช้แล้ว/);
 });
 
-test("สูตร: ค่าเผื่ออุณหภูมิปล่อยยางและเวลาบ่มตั้งเป็น 0 ได้ · ว่าง = ค่าเริ่มต้น · นอกช่วงถูกปฏิเสธ", () => {
+test("สูตร: ค่าเผื่ออุณหภูมิปล่อยยางและเวลาตากตั้งเป็น 0 ได้ · ว่าง = ค่าเริ่มต้น · นอกช่วงถูกปฏิเสธ", () => {
   const d = fresh();
   A.createRecipe(d, recipeForm({ id: "RC-ZERO", dumpTol: "0", restHours: 0 }), ctx("qc"));
   const zero = d.recipes.find((row) => row.id === "RC-ZERO");
@@ -812,7 +811,7 @@ test("สูตร: ค่าเผื่ออุณหภูมิปล่อ
   assert.deepEqual([set.dumpTol, set.restHours], [7.5, 12]);
   rejects(() => A.createRecipe(d, recipeForm({ id: "RC-BAD", dumpTol: "-1" }), ctx("qc")), /ค่าเผื่ออุณหภูมิปล่อยยาง/);
   rejects(() => A.createRecipe(d, recipeForm({ id: "RC-BAD", dumpTol: "101" }), ctx("qc")), /0 ถึง 100/);
-  rejects(() => A.createRecipe(d, recipeForm({ id: "RC-BAD", restHours: "abc" }), ctx("qc")), /เวลาบ่มขั้นต่ำ/);
+  rejects(() => A.createRecipe(d, recipeForm({ id: "RC-BAD", restHours: "abc" }), ctx("qc")), /เวลาตากขั้นต่ำ/);
   rejects(() => A.createRecipe(d, recipeForm({ id: "RC-BAD", restHours: "1001" }), ctx("qc")), /0 ถึง 1000/);
 });
 

@@ -87,9 +87,9 @@ test("the extrusion spec belongs to the recipe of the work order: only the dimen
   assert.equal(rules.orderExtrusionSpec(recipes, { recipeId: "RC-DS", recipeRevision: 2 }).thickness.target, 2.7);
   assert.deepEqual(rules.orderExtrusionSpec(recipes, null), {});
   const spec = rules.extrusionSpecOf(doorSeal);
-  assert.deepEqual(rules.extrusionHoldReasons({ thickness: 2.68, width: 18, weightPerM: 999 }, spec), ["ความหนา 2.68 mm นอกสเปก"],
+  assert.deepEqual(rules.extrusionHoldReasons({ thickness: 2.68, width: 18, weightPerM: 999 }, spec), ["ความหนา 2.68 mm นอกสเปก 2.5±0.12"],
     "the weight per metre has no spec, so 999 g/m holds nothing");
-  assert.deepEqual(rules.extrusionHoldReasons({ thickness: 2.5, width: 18.3, weightPerM: 160 }, spec), ["ความกว้าง 18.3 mm นอกสเปก"]);
+  assert.deepEqual(rules.extrusionHoldReasons({ thickness: 2.5, width: 18.3, weightPerM: 160 }, spec), ["ความกว้าง 18.3 mm นอกสเปก 18±0.25"]);
   assert.deepEqual(rules.extrusionHoldReasons({ thickness: 3.2, width: 3.2, weightPerM: 9 }, {}), [], "a round rod recipe without a spec is never held for its dimensions");
 });
 
@@ -200,7 +200,7 @@ test("alerts rank bad before warn before info and cover expiry, molds, holds, re
   assert.deepEqual(tones, [...tones].sort((a, b) => rank[a] - rank[b]));
   assert.ok(alerts.some((alert) => alert.title.startsWith("ล็อตหมดอายุ")), "the seed has one expired lot");
   assert.ok(alerts.some((alert) => alert.title.startsWith("กักรอตัดสิน")), "the seed has one held extrusion lot");
-  assert.ok(alerts.some((alert) => alert.title.startsWith("กำลังบ่มยาง")), "a batch mixed 1.5 hours ago is still resting");
+  assert.ok(alerts.some((alert) => alert.title.startsWith("กำลังตากยาง")), "a batch mixed 1.5 hours ago is still resting");
   assert.ok(alerts.some((alert) => alert.title.startsWith("รอรับมอบ")), "a transfer to finishing is in transit");
   assert.ok(alerts.some((alert) => alert.title.startsWith("ใกล้กำหนดส่ง")), "the urgent order is due in two days");
   assert.ok(alerts.some((alert) => alert.title.startsWith("NCR เปิดอยู่")));
@@ -215,7 +215,7 @@ test("alerts rank bad before warn before info and cover expiry, molds, holds, re
     assert.equal(alert.module, "warehouse");
   }
   for (const alert of alerts.filter((row) => row.title.startsWith("กักรอตัดสิน"))) assert.equal(alert.target.dept, "QA", alert.title);
-  for (const alert of alerts.filter((row) => /^(กำลังบ่มยาง|รอรับมอบ|ใกล้กำหนดส่ง|NCR เปิดอยู่|ถึงรอบล้าง) /.test(row.title))) assert.equal(alert.target, undefined, `${alert.title} stays in RubberFlow`);
+  for (const alert of alerts.filter((row) => /^(กำลังตากยาง|รอรับมอบ|ใกล้กำหนดส่ง|NCR เปิดอยู่|ถึงรอบล้าง) /.test(row.title))) assert.equal(alert.target, undefined, `${alert.title} stays in RubberFlow`);
 });
 
 test("lookupCode finds every document kind by code (case-insensitive) and traceability trees link boxes to raw-material lots", () => {
@@ -476,11 +476,11 @@ test("weight recipes: a PHR recipe keeps its lines, its split and its totals unc
 
 test("recipeStandards: a new recipe gets the defaults, a revision carries every standard of the recipe it starts from", () => {
   const plain = (value) => JSON.parse(JSON.stringify(value));
-  assert.deepEqual(plain(rules.recipeStandards(null)), { productCode: "", uom: "m", yieldPerKg: 6, restHours: 4, dumpTol: 5, stages: [{ stage: 1, mixerTemp: 80, dumpTemp: 110, mixMin: 3 }, { stage: 2, mixerTemp: 90, dumpTemp: 130, mixMin: 2 }] });
+  assert.deepEqual(plain(rules.recipeStandards(null)), { productCode: "", uom: "m", yieldPerKg: 6, restHours: 4, dumpTol: 5, stages: [{ stage: 1, mixerTemp: 80, dumpTemp: 110, mixMin: 3, restHours: 0 }, { stage: 2, mixerTemp: 90, dumpTemp: 130, mixMin: 2, restHours: 4 }] });
   const from = { productCode: "FG-9", uom: "pcs", yieldPerKg: 7.5, restHours: 6, dumpTol: 3, stages: [{ stage: 2, mixerTemp: 95, dumpTemp: 141, mixMin: 4 }, { stage: 1, mixerTemp: 82, dumpTemp: 118, mixMin: 5 }], extrusionSpec: { thickness: { target: 2.5, tol: 0.1 } }, items: [] };
-  assert.deepEqual(plain(rules.recipeStandards(from)), { productCode: "FG-9", uom: "pcs", yieldPerKg: 7.5, restHours: 6, dumpTol: 3, stages: [{ stage: 1, mixerTemp: 82, dumpTemp: 118, mixMin: 5 }, { stage: 2, mixerTemp: 95, dumpTemp: 141, mixMin: 4 }], extrusionSpec: { thickness: { target: 2.5, tol: 0.1 } } }, "stages in order, items left out");
+  assert.deepEqual(plain(rules.recipeStandards(from)), { productCode: "FG-9", uom: "pcs", yieldPerKg: 7.5, restHours: 6, dumpTol: 3, stages: [{ stage: 1, mixerTemp: 82, dumpTemp: 118, mixMin: 5, restHours: 0 }, { stage: 2, mixerTemp: 95, dumpTemp: 141, mixMin: 4, restHours: 6 }], extrusionSpec: { thickness: { target: 2.5, tol: 0.1 } } }, "stages in order, items left out");
   assert.equal("extrusionSpec" in rules.recipeStandards({ ...from, extrusionSpec: undefined }), false);
-  assert.deepEqual(plain(rules.recipeStandards({ uom: "m", stages: [{ stage: 1, mixerTemp: 1, dumpTemp: 2, mixMin: 3 }] }).stages[1]), { stage: 2, mixerTemp: 90, dumpTemp: 130, mixMin: 2 }, "a missing stage falls back to its default");
+  assert.deepEqual(plain(rules.recipeStandards({ uom: "m", stages: [{ stage: 1, mixerTemp: 1, dumpTemp: 2, mixMin: 3 }] }).stages[1]), { stage: 2, mixerTemp: 90, dumpTemp: 130, mixMin: 2, restHours: 0 }, "a missing stage falls back to its default");
 });
 
 test("cure spec: it follows the item of the work order (not the recipe); an item, method or value without a spec never holds; lots without a method keep the old constants", () => {
@@ -492,9 +492,9 @@ test("cure spec: it follows the item of the work order (not the recipe); an item
   const b = { recipeId: "R1", productCode: "P", itemCode: "RB-B" };
   assert.deepEqual([rules.orderItemCode(a), rules.orderItemCode({ productCode: "P" }), rules.orderItemCode(undefined)], ["RB-A", "P", ""]);
   const reasons = (order, params) => rules.cureHoldReasons(params, rules.cureSpecOf(data, order, params.method));
-  assert.deepEqual(reasons(a, { method: "oven", temp: 180, time: 300 }), ["อุณหภูมิอบ 180 °C นอกสเปก", "เวลาอบ 300 นาที นอกสเปก"]);
+  assert.deepEqual(reasons(a, { method: "oven", temp: 180, time: 300 }), ["อุณหภูมิอบ 180 °C นอกสเปก 160±5", "เวลาอบ 300 นาที นอกสเปก 240±10"]);
   assert.deepEqual(reasons(b, { method: "oven", temp: 180, time: 300 }), [], "the other item of the same recipe: 180 is its target, it has no time spec");
-  assert.deepEqual(reasons(a, { method: "hcm", temp: 1, time: 300, pressure: 1 }), ["เวลาอบ 300 s นอกสเปก"]);
+  assert.deepEqual(reasons(a, { method: "hcm", temp: 1, time: 300, pressure: 1 }), ["เวลาอบ 300 s นอกสเปก 150±10"]);
   assert.deepEqual(reasons(b, { method: "hcm", temp: 1, time: 1, pressure: 1 }), [], "no spec for the method");
   assert.deepEqual(reasons({ itemCode: "RB-C" }, { method: "oven", temp: 1, time: 1 }), [], "no spec at all");
   assert.deepEqual(reasons(a, { method: "oven", temp: 165, time: 230 }), [], "the edges are inside");

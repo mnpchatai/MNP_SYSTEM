@@ -194,7 +194,7 @@ test("mock N2: the extrusion spec is part of the recipe — validated, editable 
   assert.equal((await ex("EX-S1", "WO-S", "TR-S", { thickness: 2.55, width: 18.1, weightPerM: 999 })).error, null);
   assert.equal((await lot("EX-S1")).qc, "pass", "the recipe has no weight-per-metre spec, so 999 g/m holds nothing");
   assert.equal((await ex("EX-S2", "WO-S", "TR-S", { thickness: 2.7, width: 18, weightPerM: 160 })).error, null);
-  assert.deepEqual([(await lot("EX-S2")).qc, (await lot("EX-S2")).holdReasons], ["hold", ["ความหนา 2.7 mm นอกสเปก"]], "a thickness out of the recipe spec holds the lot");
+  assert.deepEqual([(await lot("EX-S2")).qc, (await lot("EX-S2")).holdReasons], ["hold", ["ความหนา 2.7 mm นอกสเปก 2.5±0.12"]], "a thickness out of the recipe spec holds the lot");
   assert.equal((await ex("EX-N1", "WO-N", "TR-N", { thickness: 3.2, width: 3.2, weightPerM: 9 })).error, null);
   assert.deepEqual([(await lot("EX-N1")).qc, (await lot("EX-N1")).params.thickness], ["pass", 3.2], "a recipe without a spec never holds a lot for its dimensions; the values are kept");
 });

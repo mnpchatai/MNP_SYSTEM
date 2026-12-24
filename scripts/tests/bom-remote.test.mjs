@@ -1441,7 +1441,7 @@ test("the full-load fallback of a catch-up is dropped when a form opens while it
 const FILES = [
   "modules/ui-icons.js",
   "modules/rubberflow-rules.js", "modules/rubberflow-derive.js", "modules/rubberflow-actions.js", "modules/rubberflow-seed.js", "modules/rubberflow-store.js",
-  "modules/rubberflow-ui.js", "modules/rubberflow-pages-plan.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js",
+  "modules/rubberflow-ui.js", "modules/rubberflow-pages-plan.js", "modules/rubberflow-floor.js", "modules/rubberflow-pages-floor.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js",
   "modules/bom-rules.js", "modules/bom-xlsx.js", "modules/bom-actions.js", "modules/bom-seed.js", "modules/bom-store.js", "modules/factory-kit.js", "modules/bom-pages.js", "modules/bom-hub.js", "modules/module-bom.js",
   "modules/wh-pages.js", "modules/module-wh.js",
 ];
@@ -2967,33 +2967,28 @@ test("a transfer receipt does not touch the BOM job; when pieces pass finishing 
   await rf(st).ensureLoaded();
   for (const code of ["EPDM-55", "CB-N550"]) await saved(rf(st).run("receiveMaterial", { materialCode: code, qtyKg: 40, expiry: Date.now() + 30 * 86400000 })); // วันหมดอายุเทียบกับเวลาจริง ไม่ใช่ NOW ของเทสต์
   await saved(rf(st).run("issueChemicals", { id: requested.result, kgs: [40, 40] }));
-  // สถานีผลิตและ SR ใช้เวลาจริงของเครื่อง (เวลาบ่มของยางเทียบกับเวลาของหน้าและของฐานข้อมูลจำลองต้องเป็นนาฬิกาเดียวกัน)
+  // สถานีผลิตและ SR ใช้เวลาจริงของเครื่อง (เวลาตากของยางเทียบกับเวลาของหน้าและของฐานข้อมูลจำลองต้องเป็นนาฬิกาเดียวกัน)
   const realClock = { mockOptions: { now: () => Date.now() } };
   const rb = await asPersona(scene, "persona-rb", realClock);
   await rf(rb).ensureLoaded();
   const req = await saved(rf(rb).run("createRequisition", { orderId: wo.id, batches: 1 }));
   const lot = await saved(rf(rb).run("recordMixing", { reqId: req.result, batchNo: 1, machine: "KN-01 Kneader 75L", shift: "D", stages: [{ stage: 1, mixerTemp: 80, dumpTemp: 110, mixMin: 3 }, { stage: 2, mixerTemp: 90, dumpTemp: 130, mixMin: 2 }], outputKg: 10.5 }));
-  // ข้ามเวลาบ่ม: หัวหน้า RB พร้อมเหตุผล (20261128010000) · พนักงาน RB ทั่วไปไม่มีสิทธิ์
+  // ข้ามเวลาตาก: หัวหน้า RB พร้อมเหตุผล (20261128010000) · พนักงาน RB ทั่วไปไม่มีสิทธิ์
   assert.equal(rf(rb).run("endRest", { lotId: lot.result, reason: "ทดสอบเร่งด่วน" }).ok, false, "RB staff cannot skip the rest time");
   const rbHead = await asPersona(scene, "persona-rbh", realClock);
   await rf(rbHead).ensureLoaded();
   await saved(rf(rbHead).run("endRest", { lotId: lot.result, reason: "ทดสอบเร่งด่วน" }));
-  const transfer = await saved(rf(rbHead).run("createTransfer", { lotId: lot.result, qty: 10.5 }));
 
-  // RB รับมอบ (20261204010000 · เดิม SR): ไม่เขียน BOM จึงไม่มีอะไรให้ตามทัน
+  // ไม่มีใบส่งมอบระหว่างสถานีแล้ว (20270309010000): สถานีถัดไปหยิบล็อตเอง ยังไม่มียอดเข้างานของ BOM
+  assert.match(rf(rbHead).run("createTransfer", { lotId: lot.result, qty: 10.5 }).error.message, /ไม่ต้องสร้างใบส่งมอบ/);
   const sr = await asPersona(scene, "persona-rb", realClock);
   await rf(sr).ensureLoaded();
   await sr.store.ensureLoaded();
-  const view = sr.context.MNP_RUBBERFLOW;
-  assert.equal(view.bomJobOfAction("receiveTransfer", { id: transfer.result }), null, "receiving a transfer is not a moment the BOM job follows");
-  const received = rf(sr).run("receiveTransfer", { id: transfer.result, qtyReceived: 10.5 });
-  assert.equal(received.ok, true, received.error?.message);
-  assert.equal((await received.saving).ok, true);
   await sr.store.catchUp();
   const jobOf = (env) => env.store.data().jobs.find((row) => row.id === "JOB-RB1");
-  assert.deepEqual([jobOf(sr).qtyDone, jobOf(sr).reports.length], [0, 0], "10.5 kg of compound received: the job got nothing (it was counted as 20 pieces before)");
+  assert.deepEqual([jobOf(sr).qtyDone, jobOf(sr).reports.length], [0, 0], "10.5 kg of compound mixed: the job got nothing (it was counted as 20 pieces before)");
 
-  // ฉีด → อบ → ส่งมอบ → รับมอบ: ยังไม่มียอดเข้างาน (แต่ละขั้นเปิดหน้าใหม่ของฐานข้อมูลเดียวกัน เพราะ mock เก็บข้อมูลต่อหน้า)
+  // ฉีด → อบ: ยังไม่มียอดเข้างาน (แต่ละขั้นเปิดหน้าใหม่ของฐานข้อมูลเดียวกัน เพราะ mock เก็บข้อมูลต่อหน้า)
   const fresh = async (persona) => {
     const page = await asPersona(scene, persona, realClock);
     await rf(page).ensureLoaded();
@@ -3003,22 +2998,17 @@ test("a transfer receipt does not touch the BOM job; when pieces pass finishing 
   const rb2 = await fresh("persona-rb");
   await saved(rf(rb2).run("saveMold", { id: "DIE-1", name: "หัวดายทดสอบ", kind: "die", unit: "m", perCycle: 1, cleanEvery: 5000, pmLimit: 100000 }));
   await saved(rf(rb2).run("saveMold", { id: "MD-1", name: "แม่พิมพ์ 2 cavity", kind: "mold", unit: "shot", perCycle: 2, cleanEvery: 1000, pmLimit: 50000 }));
-  const ex = await saved(rf(rb2).run("recordExtrusion", { transferId: transfer.result, useKg: 10.5, thickness: 2.5, width: 18, weightPerM: 160, goodQty: 10, dieId: "DIE-1" }));
-  const tr2 = await saved(rf(rb2).run("createTransfer", { lotId: ex.result, qty: 10 }));
-  const sr2 = await fresh("persona-rb");
-  await saved(rf(sr2).run("receiveTransfer", { id: tr2.result, qtyReceived: 10 }));
+  const ex = await saved(rf(rb2).run("recordExtrusion", { sourceLot: lot.result, useKg: 10.5, thickness: 2.5, width: 18, weightPerM: 160, goodQty: 10, dieId: "DIE-1" }));
   const rb3 = await fresh("persona-rb");
-  const cu = await saved(rf(rb3).run("recordCuring", { transferId: tr2.result, useQty: 10, moldId: "MD-1", method: "hcm", temp: 200, time: 150, pressure: 150, goodQty: 10 }));
-  const tr3 = await saved(rf(rb3).run("createTransfer", { lotId: cu.result, qty: 10 }));
+  const cu = await saved(rf(rb3).run("recordCuring", { sourceLot: ex.result, useQty: 10, moldId: "MD-1", method: "hcm", temp: 200, time: 150, pressure: 150, goodQty: 10 }));
   const sr3 = await fresh("persona-rb");
-  await saved(rf(sr3).run("receiveTransfer", { id: tr3.result, qtyReceived: 10 }));
   await sr3.store.catchUp();
-  assert.deepEqual([jobOf(sr3).qtyDone, jobOf(sr3).reports.length], [0, 0], "no receipt of any station moved the job");
+  assert.deepEqual([jobOf(sr3).qtyDone, jobOf(sr3).reports.length], [0, 0], "no station before finishing moved the job");
 
   // ตกแต่ง (20261202010000): ล็อตที่ผ่านตอนบันทึก (6 ชิ้น) เป็นล็อตแท่งรอคลังแท่งยาว (SR) รับ · งาน RB ยังไม่นับ · โมดูลของหน้าตามทัน BOM แล้วบอกว่าแท่งไปไหน
   const rb4 = await fresh("persona-rb");
   const rbView = rb4.context.MNP_RUBBERFLOW;
-  const finishing = (passedQty, qcResult) => ({ transferId: tr3.result, useQty: passedQty, passedQty, scrapQty: 0, perBox: 10, qcResult, grade: "A", shift: "D" });
+  const finishing = (passedQty, qcResult) => ({ sourceLot: cu.result, useQty: passedQty, passedQty, scrapQty: 0, perBox: 10, qcResult, grade: "A", shift: "D" });
   const first = finishing(6, "pass");
   const beforeFirst = rbView.bomJobOfAction("recordFinishing", first);
   assert.deepEqual(JSON.parse(JSON.stringify(beforeFirst)), { id: "JOB-RB1", qtyDone: 0, rodLots: 0 }, "the module finds the BOM job that follows the finishing lot's WO");

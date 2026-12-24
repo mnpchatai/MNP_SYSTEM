@@ -1851,7 +1851,7 @@ test("?rfcure=1 seeds three items of one recipe with their own specs, work waiti
     const old = cured.find((lot) => !lot.params.method);
     assert.ok(old, "an old lot without a method");
     const held = cured.find((lot) => lot.params.method === "oven");
-    assert.deepEqual([held.qc, held.holdReasons], ["hold", ["เวลาอบ 36 นาที นอกสเปก"]]);
+    assert.deepEqual([held.qc, held.holdReasons], ["hold", ["เวลาอบ 36 นาที นอกสเปก 30±2"]]);
     const extra = master.requisitions.find((row) => row.extra);
     const wo = mine.find((order) => order.id === extra.orderId);
     assert.ok(extra.extra.reason.length >= 3);
