@@ -13,6 +13,43 @@ const seed = require("../../modules/rubberflow-seed.js");
 const NOW = Date.parse("2026-10-28T10:00:00+07:00");
 const { DAY, HOUR } = rules;
 
+test("mixing per batch: the traces give each lot its share and every lot of a requisition, and the station counts waiting batches", () => {
+  const lot = (id, batchNo) => ({ id, stage: "mixing", sources: [{ type: "requisition", id: "REQ-1" }], params: { batchNo } });
+  const requisition = (id, orderId, batches) => ({ id, orderId, batches, status: "issued", lines: [{ lotNo: "M-1", actualKg: 10 }] });
+  const d = {
+    orders: [{ id: "WO-1", status: "in_progress" }, { id: "WO-2", status: "completed" }],
+    requisitions: [requisition("REQ-1", "WO-1", 3), requisition("REQ-2", "WO-1", 3), requisition("REQ-3", "WO-2", 2)],
+    lots: [lot("MX-1", 1), lot("MX-2", 2)],
+    materialLots: [{ lotNo: "M-1" }], transfers: [], fgBoxes: [],
+  };
+  const [req] = derive.backwardTree(d, "MX-2").children;
+  assert.equal(req.children[0].kg, 3.3333, "one batch of three takes a third of the issued kilograms");
+  const forward = derive.forwardTree(d, { kind: "material", item: d.materialLots[0] });
+  assert.deepEqual(forward.children[0].children.map((child) => child.id), ["MX-1", "MX-2"], "every mixing lot of the requisition");
+  // REQ-1 เหลือ 1 ชุด + REQ-2 3 ชุด · REQ-3 ของ WO ที่ปิดแล้วไม่นับ
+  assert.equal(derive.stationBacklog(d, NOW, () => 0).find((row) => row.stage === "mixing").ready, 4);
+});
+
+test("chemicals wait to come back when the work order is cancelled, or completed for an RB-store requisition; a returned requisition keeps its mixing lots", () => {
+  const statuses = ["planned", "released", "in_progress", "on_hold", "completed", "cancelled"];
+  const requisition = (orderId, store, line = {}) => ({ id: `R-${orderId}-${store}`, orderId, store, status: "issued", lines: [{ actualKg: 4, ...line }] });
+  const data = { orders: statuses.map((status) => ({ id: status, status })) };
+  const states = (store, line) => statuses.map((status) => rules.requisitionReturnState(data, requisition(status, store, line)));
+  assert.deepEqual(states("RB"), [null, null, null, null, "pending", "pending"]);
+  assert.deepEqual(states("ST"), [null, null, null, null, null, "pending"]);
+  assert.deepEqual(states(undefined), [null, null, null, null, null, "pending"], "a requisition without a store is an ST-store one");
+  assert.deepEqual(states("RB", { returnedAt: NOW }), [null, null, null, null, "returned", "returned"]);
+
+  const lot = { id: "MX-1", stage: "mixing", sources: [{ type: "requisition", id: "R-completed-RB" }] };
+  const returned = { requisitions: [requisition("completed", "RB", { returnedAt: NOW })], transfers: [] };
+  const text = "ใบเบิก R-completed-RB คืนเคมีเข้าคลังแล้ว ยกเลิกล็อตผสมไม่ได้";
+  const blocker = rules.lotBlocker(returned, lot);
+  assert.equal(rules.downstreamText(blocker.kind, blocker.doc), text);
+  assert.equal(rules.lotBlocker(returned, lot, { forCancel: false }), null, "a correction stays allowed");
+  assert.equal(rules.lotBlocker({ requisitions: [requisition("completed", "RB")], transfers: [] }, lot), null, "nothing returned yet");
+  assert.equal(rules.lotBlocker(returned, { ...lot, stage: "extrusion" }), null);
+});
+
 test("inSpec judges target ± tol and one-sided limits, and blank values never pass", () => {
   const spec = { label: "ความหนา", unit: "mm", target: 2.5, tol: 0.12 };
   assert.equal(rules.inSpec(2.5, spec), true);

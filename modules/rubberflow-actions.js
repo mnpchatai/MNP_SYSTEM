@@ -94,7 +94,7 @@
     skipRest: (user) => Boolean(user.rbHead || user.qa), // ข้ามเวลาบ่ม: หัวหน้า RB (รวมผู้ช่วยผู้จัดการโรงงานขึ้นไปและ admin) หรือแผนก QA พร้อมเหตุผล (20261128010000)
     returnRequisition: (user) => Boolean(user.st || user.role === "admin"), // รับเคมีที่เบิกไปแล้วคืนเข้าล็อตเดิม (WO ถูกยกเลิก): แผนก ST (admin ไว้แก้ปัญหา)
     // คลังเคมี ST / RB (20261220010000 · ตรงกับ private.rf_save_chem_docs)
-    requestChem: (user) => Boolean(isChemPlanner(user) || user.rb), // ขอเบิกเคมีจาก ST / ยกเลิกใบที่ยังไม่จ่าย / คืนเคมีให้ ST / คืนใบเบิกคลัง RB ของ WO ที่ยกเลิก: แผนก RB หรือฝ่ายวางแผนคลังเคมี
+    requestChem: (user) => Boolean(isChemPlanner(user) || user.rb), // ขอเบิกเคมีจาก ST / ยกเลิกใบที่ยังไม่จ่าย / คืนเคมีให้ ST / คืนใบเบิกคลัง RB ของ WO ที่ยกเลิกหรือปิดแล้ว: แผนก RB หรือฝ่ายวางแผนคลังเคมี
     issueChem: (user) => Boolean(user.st || user.role === "admin"), // จ่ายเคมีตามใบขอเบิก / ปิดยอดที่เหลือ / รับคืน / ปฏิเสธใบคืน
     countRb: (user) => Boolean(isChemPlanner(user) || isRbCountHead(user)), // นับ / ปรับยอดคลัง RB: ผู้จัดการแผนก RB หรือฝ่ายวางแผนคลังเคมี
   });
@@ -263,18 +263,34 @@
   // ---------- สูตรยาง ----------
 
   // ค่าที่ฟอร์มสูตรกรอก (ใช้ทั้งสร้างและออก revision ใหม่) · รหัสสูตรไม่อยู่ในนี้
-  // ผสมสองขั้น: อุณหภูมิ 0–1000 °C เวลา (นาที) มากกว่า 0 ถึง 1440 · ใช้ทั้งค่าตามสูตรและค่าที่บันทึกที่สถานีผสม
-  function stageValues(row, stage, { requireTime = true } = {}) {
+  // อุณหภูมิ 0–1000 °C เวลา (นาที) มากกว่า 0 ถึง 1440 · ใช้ทั้งค่าตามสูตรและค่าที่บันทึกที่สถานีผสม · ขั้นเตรียมวัตถุดิบ (0) มีแค่เวลา
+  function stageValues(row, stage) {
+    const part = rules().partLabel(stage);
     const temp = (value, label) => {
-      const n = num(value, `${label} ขั้น ${stage}`);
-      if (n < 0 || n > 1000) fail(`${label} ขั้น ${stage} ต้องอยู่ระหว่าง 0–1000 °C`);
+      const n = num(value, `${label} ${part}`);
+      if (n < 0 || n > 1000) fail(`${label} ${part} ต้องอยู่ระหว่าง 0–1000 °C`);
       return n;
     };
-    const mixerTemp = temp(row?.mixerTemp, "อุณหภูมิเครื่องผสม");
-    const dumpTemp = temp(row?.dumpTemp, "อุณหภูมิปล่อยยาง");
-    const mixMin = num(row?.mixMin, `เวลาผสม ขั้น ${stage}`);
-    if (requireTime && (mixMin <= 0 || mixMin > 1440)) fail(`เวลาผสม ขั้น ${stage} ต้องมากกว่า 0 และไม่เกิน 1,440 นาที`);
-    return { stage, mixerTemp, dumpTemp, mixMin };
+    const temps = stage === 0 ? {} : { mixerTemp: temp(row?.mixerTemp, "อุณหภูมิเครื่องผสม"), dumpTemp: temp(row?.dumpTemp, "อุณหภูมิปล่อยยาง") };
+    const mixMin = num(row?.mixMin, `เวลาผสม ${part}`);
+    if (mixMin <= 0 || mixMin > 1440) fail(`เวลาผสม ${part} ต้องมากกว่า 0 และไม่เกิน 1,440 นาที`);
+    return { stage, ...temps, mixMin };
+  }
+
+  // แถวค่าการผสมที่กรอก → แถวที่เก็บ เรียงตามส่วน · required(stage) = ส่วนที่ต้องมี · ส่วนไม่บังคับที่เว้นว่างทั้งชุด = ไม่เก็บ · กรอกบางช่อง = ต้องกรอกให้ครบ
+  // fieldMessages(stage) = ส่วนที่แจ้งช่องที่ขาดทีละช่อง (ฟอร์มสูตร ขั้น 1 และ 2) แทนข้อความของทั้งส่วน
+  function mixRows(given, required, fieldMessages = () => false) {
+    const R = rules();
+    const rows = Array.isArray(given) ? given : [];
+    const stages = rows.map((row) => Number(row?.stage));
+    if (stages.some((stage, index) => !R.MIX_PARTS.includes(stage) || stages.indexOf(stage) !== index)) fail("ขั้นผสมไม่ถูกต้อง");
+    return R.MIX_PARTS.flatMap((stage) => {
+      const row = rows.find((item) => Number(item.stage) === stage);
+      const keys = R.mixKeys(stage);
+      if (!required(stage) && keys.every((key) => blankInput(row?.[key]))) return [];
+      if (!fieldMessages(stage) && keys.some((key) => blankInput(row?.[key]))) fail(R.partIncompleteText(stage));
+      return [stageValues(row, stage)];
+    });
   }
 
   // สเปกมิติการฉีดของสูตร (20261129010000 · ตรงกับ private.rf_parse_extrusion_spec): ต่อค่า (ความหนา ความกว้าง น้ำหนักต่อเมตร) ไม่กรอกทั้งคู่ = ไม่มีสเปกของค่านั้น
@@ -359,7 +375,8 @@
       productCode,
       uom: p.uom || "m",
       batchKg: batchKg ?? num(p.batchKg, "น้ำหนักต่อชุดผสม"),
-      stages: rules().MIX_STAGES.map((stage) => stageValues((p.stages ?? []).find((row) => Number(row?.stage) === stage), stage)),
+      // ขั้น 1 และ 2 บังคับ · ขั้น 3 และขั้นเตรียมวัตถุดิบไม่บังคับ (ไม่กรอก = ไม่มีค่ามาตรฐาน)
+      stages: mixRows(p.stages, (stage) => rules().MIX_STAGES.includes(stage), (stage) => rules().MIX_STAGES.includes(stage)),
       dumpTol: zeroOk(p.dumpTol, 5, 100, "ค่าเผื่ออุณหภูมิปล่อยยาง"),
       restHours: zeroOk(p.restHours, 4, 1000, "เวลาบ่มขั้นต่ำ"),
       yieldPerKg: num(p.yieldPerKg, "ผลผลิตต่อกิโลกรัม"),
@@ -763,39 +780,45 @@
     return transfer;
   }
 
+  // เหตุผลกักอัตโนมัติของล็อตผสม: ขั้น 1–3 ที่สูตรมีค่ามาตรฐาน เทียบ Dump temp ด้วยค่าเผื่อเดียวกัน (dumpTol) · ส่วนที่สูตรไม่กำหนดและขั้นเตรียมวัตถุดิบไม่ทำให้กัก
+  function mixHoldReasons(recipe, stages) {
+    return stages.flatMap((row) => {
+      const standard = row.stage > 0 ? rules().recipeStage(recipe, row.stage) : null;
+      return standard && Math.abs(row.dumpTemp - standard.dumpTemp) > recipe.dumpTol ? [`Dump temp ขั้น ${row.stage} ${row.dumpTemp}°C นอกช่วง ${standard.dumpTemp}±${recipe.dumpTol}`] : [];
+    });
+  }
+
+  // หนึ่งล็อตผสมต่อหนึ่งชุดผสม (20270307010000): p.batchNo = ชุดที่ของใบเบิกที่ยังไม่มีล็อต · ใบเบิกเป็น consumed เมื่อครบทุกชุด
   function recordMixing(d, p, ctx) {
     needRight(ctx, "station");
-    const { HOUR } = rules();
+    const R = rules();
+    const { HOUR } = R;
     const requisition = find(d.requisitions, p.reqId, "ใบเบิก");
     if (requisition.status !== "issued") fail("ใบเบิกยังจ่ายวัตถุดิบไม่ครบ หรือถูกใช้ไปแล้ว");
     needOrderOpen(d, requisition.orderId, ctx);
-    const recipe = rules().recipeOf(d.recipes, requisition.recipeId, requisition.recipeRevision) || fail(`ไม่พบสูตร${ref(requisition.recipeId)}`);
-    // บันทึกทั้งสองขั้น (อุณหภูมิเครื่องผสม Dump temp เวลาเป็นนาที)
-    const stages = rules().MIX_STAGES.map((stage) => stageValues((p.stages ?? []).find((row) => Number(row?.stage) === stage), stage));
+    const recipe = R.recipeOf(d.recipes, requisition.recipeId, requisition.recipeRevision) || fail(`ไม่พบสูตร${ref(requisition.recipeId)}`);
+    // สูตรที่ไม่มีค่ามาตรฐานของขั้น 1 / 2 (ข้อมูลรูปเก่า) บันทึกไม่ได้ แทนที่จะปล่อยผ่านโดยไม่เทียบ
+    for (const stage of R.MIX_STAGES) if (!R.recipeStage(recipe, stage)) fail(`สูตร ${recipe.id} ไม่มีค่ามาตรฐานขั้น ${stage} กรุณาออกฉบับแก้ไขใหม่ของสูตรก่อน`);
+    const batchNo = num(p.batchNo, "ชุดผสมที่");
+    if (!R.waitingBatches(requisition, d.lots).includes(batchNo)) fail(R.BATCH_TAKEN_TEXT);
+    const stages = mixRows(p.stages, (stage) => R.mixPartRequired(recipe, stage));
     const outputKg = num(p.outputKg, "น้ำหนักยางที่ได้");
     const scrapKg = Number(p.scrapKg) || 0;
-    const issued = requisition.lines.reduce((sum, line) => sum + line.actualKg, 0);
-    if (outputKg + scrapKg > issued + 0.5) fail(`น้ำหนักยางรวมเกินวัตถุดิบที่จ่าย (${issued.toFixed(2)} kg)`);
-    const reasons = [];
-    // Dump temp ของแต่ละขั้นเทียบกับค่าของสูตรในขั้นนั้นด้วยค่าเผื่อเดียวกัน (dumpTol) ขั้นไหนหลุด = ล็อตถูก QC Hold
-    for (const row of stages) {
-      const standard = rules().recipeStage(recipe, row.stage);
-      // สูตรที่ไม่มีค่ามาตรฐานของขั้นนี้ (ข้อมูลรูปเก่า) บันทึกไม่ได้ แทนที่จะปล่อยผ่านโดยไม่เทียบ
-      if (!standard) fail(`สูตร ${recipe.id} ไม่มีค่ามาตรฐานขั้น ${row.stage} กรุณาออกฉบับแก้ไขใหม่ของสูตรก่อน`);
-      if (Math.abs(row.dumpTemp - standard.dumpTemp) > recipe.dumpTol) {
-        reasons.push(`Dump temp ขั้น ${row.stage} ${row.dumpTemp}°C นอกช่วง ${standard.dumpTemp}±${recipe.dumpTol}`);
-      }
-    }
+    const issued = R.issuedPerBatchKg(requisition);
+    if (outputKg + scrapKg > issued + 0.5 + 1e-9) fail(`น้ำหนักยางรวมเกินวัตถุดิบที่จ่าย${requisition.batches > 1 ? "ต่อชุดผสม" : ""} (${issued.toFixed(2)} kg)`);
+    const reasons = mixHoldReasons(recipe, stages);
     const lot = newLot(d, "mixing", "MX", {
       orderId: requisition.orderId, recipeId: recipe.id, uom: "kg", machine: p.machine, shift: p.shift,
       sources: [{ type: "requisition", id: requisition.id }],
-      params: { stages, batches: requisition.batches },
+      params: { batchNo, batches: 1, stages },
       goodQty: outputKg, scrapQty: scrapKg, scrapReason: p.scrapReason || "",
       qc: reasons.length ? "hold" : "pass", holdReasons: reasons,
       readyAt: ctx.now + recipe.restHours * HOUR,
     }, ctx);
-    requisition.status = "consumed";
-    requisition.consumedBy = lot.id;
+    if (!R.waitingBatches(requisition, d.lots).length) {
+      requisition.status = "consumed";
+      requisition.consumedBy = lot.id;
+    }
     startOrderIfReleased(d, requisition.orderId, ctx);
     audit(d, ctx, "บันทึกการผสม", `${lot.id} ${outputKg} kg${reasons.length ? " (QC Hold อัตโนมัติ)" : ""}`);
     return lot.id;
@@ -820,6 +843,7 @@
   // รับเคมีที่เบิกไปแล้วคืนเข้าล็อตเดิม (ตรงกับ private.rf_return_requisitions ของ 20261128010000): ใบเบิกที่จ่ายแล้วและยังไม่ได้ผสมของ WO ที่ถูกยกเลิก · แผนก ST
   // kgs = ยอดที่คืนจริงตามลำดับบรรทัด (บรรทัดที่จ่ายไปต้องกรอก ไม่มีคืนใส่ 0) 0..ที่จ่าย · คืนไม่ครบต้องมีเหตุผล 3-300 · รับคืนได้ครั้งเดียวต่อใบ
   // ยอดคืนบวกเข้าล็อตเดิมของบรรทัด (ไม่เกินยอดรับเข้าของล็อต) ล็อตคงวันหมดอายุและสถานะเดิม (ล็อตที่หมดอายุแล้วยังหมดอายุ FEFO ข้ามเหมือนเดิม)
+  // ใบคลัง RB ของ WO ที่ปิดแล้ว (completed) คืนได้เหมือน WO ที่ยกเลิก (20270307010000 · rules.requisitionReturnState)
   // คลังของใบ (20261220010000): ใบเดิมของคลัง ST = กติกาเดิม (ST รับคืนเข้า qtyKg) · ใบเบิกคลัง RB = กลุ่มวางแผน / RB คืนเข้า rbKg ของล็อตเดิม
   // เพดานของล็อต: คลัง ST + คลัง RB + ที่คืนระหว่างทาง + ที่คืนครั้งนี้ ไม่เกินยอดรับเข้า
   function returnRequisition(d, { id, kgs, note }, ctx) {
@@ -828,23 +852,26 @@
     needRight(ctx, store === "RB" ? "requestChem" : "returnRequisition");
     const state = rules().requisitionReturnState(d, requisition);
     if (state === "returned") fail(`ใบเบิก ${requisition.id} รับคืนแล้ว (รับคืนได้ครั้งเดียว)`);
-    if (state !== "pending") fail("รับคืนได้เฉพาะใบเบิกที่จ่ายแล้วและยังไม่ได้ผสม ของใบสั่งผลิตที่ถูกยกเลิก");
+    if (state !== "pending") fail(`รับคืนได้เฉพาะใบเบิกที่จ่ายแล้วและยังไม่ได้ผสม ของใบสั่งผลิตที่${store === "RB" ? "ถูกยกเลิกหรือปิดแล้ว" : "ถูกยกเลิก"}`);
     const list = Array.isArray(kgs) ? kgs : [];
     let short = false;
+    // ใบที่ผสมไปบางชุดแล้ว คืนได้เฉพาะส่วนของชุดที่ยังไม่ผสม (20270307010000 · rules.returnableKgOf)
+    const partly = rules().mixedBatchCount(requisition, d.lots) > 0;
     const amounts = requisition.lines.map((line, index) => {
       const issued = typeof line.actualKg === "number" ? line.actualKg : 0;
       if (!(issued > 0)) return 0;
+      const most = rules().returnableKgOf(requisition, line, d.lots);
       const raw = list[index];
       if (raw === undefined || raw === null || String(raw).trim() === "") fail(`กรุณาระบุจำนวนที่คืนของ ${line.materialCode} (ล็อต ${line.lotNo}) ไม่มีของคืนใส่ 0`);
       const kg = Number(raw);
       if (!Number.isFinite(kg) || kg < 0) fail(`จำนวนที่คืนของ ${line.materialCode} ต้องเป็นตัวเลขไม่ติดลบ`);
       // ไม่ปัดทศนิยม: ใบเบิกเก่าที่ชั่งเองอาจจ่ายเกิน 4 ตำแหน่ง ช่องกรอกตั้งต้นที่ยอดจ่ายจริงจึงคืนเต็มยอดได้ (ตรงกับฐานข้อมูล)
-      if (kg > issued + 1e-9) fail(`${line.materialCode} คืนได้ไม่เกินที่จ่ายไป ${issued} kg`);
-      if (kg < issued - 1e-9) short = true;
+      if (kg > most + 1e-9) fail(`${line.materialCode} คืนได้ไม่เกิน${partly ? "ส่วนที่ยังไม่ผสม" : "ที่จ่ายไป"} ${most} kg`);
+      if (kg < most - 1e-9) short = true;
       return kg;
     });
     const why = typeof note === "string" ? note.trim() : "";
-    if (short && why.length < 3) fail("คืนไม่ครบตามที่จ่ายไป กรุณาระบุเหตุผล (อย่างน้อย 3 ตัวอักษร)");
+    if (short && why.length < 3) fail(`คืนไม่ครบตาม${partly ? "ส่วนที่ยังไม่ผสม" : "ที่จ่ายไป"} กรุณาระบุเหตุผล (อย่างน้อย 3 ตัวอักษร)`);
     if (why.length > 300) fail("เหตุผลยาวเกิน 300 ตัวอักษร");
     const R = rules();
     const added = new Map();
@@ -1394,7 +1421,8 @@
   };
 
   // แก้ตัวเลขของล็อต: งานดี ของเสีย สาเหตุของเสีย ปริมาณที่ใช้จากใบส่งมอบ (ไม่ใช่ล็อตผสม) และค่าที่วัด (rules.FIX_PARAMS) · ค่าที่ไม่ส่ง (undefined) = คงเดิม
-  // p = { lotId, reason, goodQty?, scrapQty?, scrapReason?, useQty?, params?: { thickness, …, stage1: { mixerTemp, dumpTemp, mixMin }, stage2: {…} } }
+  // p = { lotId, reason, goodQty?, scrapQty?, scrapReason?, useQty?, params?: { thickness, …, stage0: { mixMin }, stage1: { mixerTemp, dumpTemp, mixMin }, stage2: {…}, stage3: {…} } }
+  // ล็อตผสมต่อชุด: ส่วนไม่บังคับเพิ่ม / แก้ / ลบได้ (ว่างทั้งชุด = ลบ) · ล็อตเดิมทั้งใบ: สองขั้นเท่านั้น และเทียบน้ำหนักทั้งใบ
   function correctLot(d, p, ctx) {
     needFix(ctx);
     const R = rules();
@@ -1430,21 +1458,22 @@
     if (lot.stage === "mixing") {
       const requisition = d.requisitions.find((row) => row.id === source?.id) ?? null;
       const recipe = R.recipeOf(d.recipes, lot.recipeId ?? requisition?.recipeId, requisition?.recipeRevision) || fail(`ไม่พบสูตร${ref(lot.recipeId)}`);
-      params.stages = R.MIX_STAGES.map((stage) => {
-        const old = (lot.params?.stages ?? []).find((row) => Number(row?.stage) === stage) ?? {};
+      const batch = R.isBatchLot(lot);
+      for (const stage of R.MIX_STAGES) if (!R.recipeStage(recipe, stage)) fail(`สูตร ${recipe.id} ไม่มีค่ามาตรฐานขั้น ${stage}`);
+      const oldRow = (stage) => (lot.params?.stages ?? []).find((row) => Number(row?.stage) === stage);
+      // ค่าที่ไม่ส่ง (undefined) = คงเดิม · ล็อตเดิมทั้งใบมีแค่สองขั้น
+      const merged = (batch ? R.MIX_PARTS : R.MIX_STAGES).map((stage) => {
         const raw = given[`stage${stage}`] && typeof given[`stage${stage}`] === "object" ? given[`stage${stage}`] : {};
-        const row = stageValues({ mixerTemp: raw.mixerTemp ?? old.mixerTemp, dumpTemp: raw.dumpTemp ?? old.dumpTemp, mixMin: raw.mixMin ?? old.mixMin }, stage);
-        for (const key of R.FIX_PARAMS.mixing) note(`stage${stage}.${key}`, old[key], row[key]);
-        return row;
+        return { stage, ...Object.fromEntries(R.mixKeys(stage).map((key) => [key, raw[key] ?? oldRow(stage)?.[key]])) };
       });
-      const issued = requisition ? requisition.lines.reduce((sum, line) => sum + (Number(line.actualKg) || 0), 0) : Infinity;
-      if (good + scrap > issued + 0.5) fail(`น้ำหนักยางรวมเกินวัตถุดิบที่จ่าย (${issued.toFixed(2)} kg)`);
-      reasons = [];
-      for (const row of params.stages) {
-        const standard = R.recipeStage(recipe, row.stage);
-        if (!standard) fail(`สูตร ${recipe.id} ไม่มีค่ามาตรฐานขั้น ${row.stage}`);
-        if (Math.abs(row.dumpTemp - standard.dumpTemp) > recipe.dumpTol) reasons.push(`Dump temp ขั้น ${row.stage} ${row.dumpTemp}°C นอกช่วง ${standard.dumpTemp}±${recipe.dumpTol}`);
+      params.stages = mixRows(merged, (stage) => (batch ? R.mixPartRequired(recipe, stage) : R.MIX_STAGES.includes(stage)));
+      for (const stage of R.MIX_PARTS) {
+        const next = params.stages.find((row) => row.stage === stage);
+        for (const key of R.mixKeys(stage)) note(`stage${stage}.${key}`, oldRow(stage)?.[key], next?.[key]);
       }
+      const issued = !requisition ? Infinity : batch ? R.issuedPerBatchKg(requisition) : R.issuedKgOf(requisition);
+      if (good + scrap > issued + 0.5 + 1e-9) fail(`น้ำหนักยางรวมเกินวัตถุดิบที่จ่าย${batch && requisition.batches > 1 ? "ต่อชุดผสม" : ""} (${issued.toFixed(2)} kg)`);
+      reasons = mixHoldReasons(recipe, params.stages);
     } else if (lot.stage === "extrusion") {
       const rework = given.reworkKg === undefined ? Number(params.reworkKg) || 0 : blankInput(given.reworkKg) ? 0 : num(given.reworkKg, "ยางหมุนเวียน");
       const pct = (rework / (use + rework)) * 100;
@@ -1517,6 +1546,7 @@
   }
 
   // ยกเลิกล็อต: ใบส่งมอบของล็อตที่ยังไม่ยกเลิก / SR รับล็อตแท่ง / WH รับหรือส่งมอบกล่อง = ยกเลิกไม่ได้ · NCR / ผลตรวจที่เปิดอยู่ไม่ห้าม
+  // ใบเบิกคืนเคมีไปแล้ว = ยกเลิกล็อตผสมไม่ได้ (rules.lotBlocker)
   // ผล: ล็อตผสม → ใบเบิกกลับเป็น issued · สถานีอื่น → ใบส่งมอบต้นทางได้คงเหลือคืน · ตัวนับแม่พิมพ์ลด · ล็อตตกแต่งที่นับแล้ว → ยอดผลิตของ WO ลด กล่องที่ยังไม่ถึง WH เป็น cancelled
   function cancelLot(d, p, ctx) {
     needFix(ctx);
@@ -1613,7 +1643,7 @@
     const R = rules();
     const requisition = find(d.requisitions, p.id, "ใบเบิก");
     if (R.isCancelled(requisition)) fail(`ใบเบิก ${requisition.id} ถูกยกเลิกไปแล้ว`);
-    const blocker = R.requisitionBlocker(requisition);
+    const blocker = R.requisitionBlocker(requisition, d.lots);
     if (blocker) failDownstream(blocker);
     if (requisition.status !== "issued") fail("ยกเลิกได้เฉพาะใบเบิกที่จ่ายแล้วและยังไม่ได้ผสม");
     if ((requisition.lines ?? []).some((line) => line && Object.hasOwn(line, "returnedAt"))) fail(`ใบเบิก ${requisition.id} รับเคมีคืนแล้ว ยกเลิกไม่ได้`);

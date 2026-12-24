@@ -79,7 +79,8 @@
     if (hit.kind === "box") return ui.kv([["สินค้า", esc(rules.orderLabel(it))], ["จำนวน", esc(`${fmtNum(it.qty)} ${unitText(it.uom)}`)], ["เกรด", esc(it.grade)], ["สถานะ", ui.status(it.status)], ["ล็อตต้นทาง", ui.mono(it.lotId)]]);
     if (hit.kind === "order") return ui.kv([["ลูกค้า", esc(it.customer)], ["สินค้า", esc(rules.orderLabel(it))], ["ความคืบหน้า", esc(`${fmtNum(it.producedQty)} / ${fmtNum(it.targetQty)} ${unitText(it.uom)}`)], ["สถานะ", ui.status(it.status)]]);
     if (hit.kind === "transfer") return ui.kv([["เส้นทาง", esc(`${STAGE_LABEL[it.from]} → ${STAGE_LABEL[it.to]}`)], ["ล็อต", ui.mono(it.lotId)], ["จำนวน", esc(`${it.qtySent} ${unitText(it.uom)}`)], ["สถานะ", ui.status(it.status)]]);
-    if (hit.kind === "requisition") return ui.kv([["ใบสั่งผลิต", ui.mono(it.orderId)], ["จำนวน", esc(`${it.batches} ชุดผสม · ${fmtNum(it.totalKg, 2)} kg`)], ["สถานะ", ui.status(it.status)]]);
+    // ผสมไปบางชุด = "ผสมแล้ว m/n ชุด"
+    if (hit.kind === "requisition") return ui.kv([["ใบสั่งผลิต", ui.mono(it.orderId)], ["จำนวน", esc(`${it.batches} ชุดผสม · ${fmtNum(it.totalKg, 2)} kg`)], ["สถานะ", it.status === "issued" && rules.mixedBatchCount(it, data.lots) > 0 ? ui.badge("info", rules.mixedText(it, data.lots)) : ui.status(it.status)]]);
     return ui.kv([["ชื่อ", esc(it.name)], ["รอบตั้งแต่ล้าง", esc(`${fmtNum(it.usageSinceClean)} / ${fmtNum(it.cleanEvery)}`)]]);
   }
 
@@ -190,6 +191,7 @@
     const order = data.orders.find((row) => row.id === (it.orderId || it.id));
     const rows = [];
     if (kind === "lot") rows.push(["ขั้นตอน", STAGE_LABEL[it.stage]], ["จำนวนงานดี", `${fmtNum(it.goodQty, 2)} ${unitText(it.uom)}`], ["QC", String(it.qc).toUpperCase()], ["ล็อตต้นทาง", derive.parentLotIds(data, it).join(", ") || (it.sources?.[0]?.id ?? "-")]);
+    if (kind === "lot" && rules.isBatchLot(it)) rows.splice(1, 0, ["ชุดผสมที่", String(it.params.batchNo)]);
     if (kind === "box") rows.push(["สินค้า", rules.orderLabel(it)], ["จำนวน", `${fmtNum(it.qty)} ${unitText(it.uom)}`], ["เกรด", it.grade], ["ล็อตตกแต่ง", it.lotId]);
     if (kind === "material") { const material = data.materials.find((row) => row.code === it.materialCode); rows.push(["วัตถุดิบ", material?.name ?? "-"], ["รับเข้า", `${fmtNum(it.initialKg, 2)} kg`], ["หมดอายุ", fmtDate(it.expiry)], ["ผู้ขาย", it.supplier]); }
     if (kind === "requisition") rows.push(["จำนวน", `${it.batches} ชุดผสม · ${fmtNum(it.totalKg, 2)} kg`], ["รายการ", `${it.lines.length} ล็อตวัตถุดิบ`]);

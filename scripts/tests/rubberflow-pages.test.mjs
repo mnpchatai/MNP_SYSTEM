@@ -562,10 +562,18 @@ test("RubberFlow and BOM go live: real employees by role, every persona in test 
 test("two-stage recipe: the recipe form and the mixing station have six stage inputs, the forms send stages, and no recipe or product name is shown", async () => {
   const env = load();
   env.store.setUser("U01");
+  // ฟอร์มสูตร: กลุ่มละส่วนเหมือนสถานีผสม · ขั้น 1 และ 2 บังคับ เตรียมวัตถุดิบ (เวลาอย่างเดียว) และขั้น 3 ไม่บังคับ
   const stageInputs = (html) => {
-    for (const stage of [1, 2]) {
-      for (const key of ["mixerTemp", "dumpTemp", "mixMin"]) assert.match(html, new RegExp(`name="${key}${stage}"`), `${key}${stage}`);
-      for (const label of [`อุณหภูมิเครื่องผสม ขั้น ${stage} (°C)`, `อุณหภูมิปล่อยยาง ขั้น ${stage} (°C)`, `เวลาผสม ขั้น ${stage} (นาที)`]) assert.ok(html.includes(label), label);
+    const groups = [...html.matchAll(/<fieldset class="rf-mix-part">([\s\S]*?)<\/fieldset>/g)].map((group) => group[1]);
+    assert.equal(groups.length, 4, "one group per part");
+    assert.ok(groups[0].startsWith("<legend>เตรียมวัตถุดิบ<span> (ไม่บังคับ)</span></legend>"));
+    assert.match(groups[0], /เวลาเตรียม \(นาที\)[\s\S]*name="mixMin0"/);
+    assert.doesNotMatch(groups[0], /mixerTemp|dumpTemp| required/);
+    for (const stage of [1, 2, 3]) {
+      assert.ok(groups[stage].startsWith(`<legend>ผสมขั้น ${stage}${stage === 3 ? "<span> (ไม่บังคับ)</span>" : ""}</legend>`), `legend ${stage}`);
+      for (const key of ["mixerTemp", "dumpTemp", "mixMin"]) assert.match(groups[stage], new RegExp(`name="${key}${stage}"`), `${key}${stage}`);
+      for (const label of ["อุณหภูมิเครื่องผสม (°C)", "อุณหภูมิปล่อยยาง (°C)", "เวลาผสม (นาที)"]) assert.ok(groups[stage].includes(label), label);
+      assert.equal((groups[stage].match(/ required/g) ?? []).length, stage === 3 ? 0 : 3, `required fields of part ${stage}`);
     }
     assert.doesNotMatch(html, /name="mixSec"|name="name"|name="productName"|เวลาผสม \(s\)/);
   };
@@ -575,9 +583,21 @@ test("two-stage recipe: the recipe form and the mixing station have six stage in
   stageInputs(built.html);
   assert.match(built.html, /name="stage\[\]"/, "each material line has a stage select");
   assert.match(built.html, /name="productCode"/);
-  // สถานีผสม: หกช่อง + ตารางล็อตแสดงสองขั้น (ข้อมูลสาธิตมีใบเบิกที่จ่ายแล้วรอผสม)
+  // สถานีผสม: กลุ่มละส่วน (เตรียมวัตถุดิบ, ผสมขั้น 1–3) ชื่อส่วนอยู่ที่หัวกลุ่มที่เดียว + ตารางล็อตแสดงสองขั้น (ข้อมูลสาธิตมีใบเบิกที่จ่ายแล้วรอผสม)
   const mixing = await env.render("p=mixing");
-  stageInputs(mixing);
+  const groups = [...mixing.matchAll(/<fieldset class="rf-mix-part" data-rf-part="(\d)">([\s\S]*?)<\/fieldset>/g)];
+  assert.deepEqual(groups.map((group) => group[1]), ["0", "1", "2", "3"], "parts in order");
+  assert.match(groups[0][2], /^<legend>เตรียมวัตถุดิบ<span data-rf-part-optional="0"> \(ไม่บังคับ\)<\/span><\/legend>/);
+  assert.match(groups[0][2], /name="mixMin0"/);
+  assert.doesNotMatch(groups[0][2], /mixerTemp|dumpTemp| required/);
+  for (const stage of [1, 2, 3]) {
+    const html = groups[stage][2];
+    assert.ok(html.startsWith(`<legend>ผสมขั้น ${stage}<span data-rf-part-optional="${stage}"${stage === 3 ? "" : " hidden"}>`), `legend ${stage}`);
+    for (const key of ["mixerTemp", "dumpTemp", "mixMin"]) assert.match(html, new RegExp(`name="${key}${stage}"[^>]*inputmode="decimal"`), `${key}${stage}`);
+    for (const label of ["อุณหภูมิเครื่องผสม (°C)", "อุณหภูมิปล่อยยาง (°C)", "เวลาผสม (นาที)"]) assert.ok(html.includes(label), label);
+    assert.equal((html.match(/ required/g) ?? []).length, stage === 3 ? 0 : 3, `required fields of part ${stage}`);
+  }
+  assert.doesNotMatch(mixing, /name="mixSec"|name="name"|name="productName"|เวลาผสม \(s\)/);
   assert.match(mixing, /ขั้น 1: [\d.]+°C · [\d.]+ นาที/);
   assert.doesNotMatch(mixing, /undefined|NaN/);
   // หน้าสูตร/ใบสั่งผลิต: รหัสสูตร (+ รหัสสินค้า) ไม่มีชื่อ
@@ -608,7 +628,7 @@ test("two-stage recipe: the recipe form and the mixing station have six stage in
   const req = env.store.data().requisitions.find((row) => row.status === "issued");
   const recipe = env.store.data().recipes.find((row) => row.id === req.recipeId);
   const mixForm = { ...env.root, dataset: { rfForm: "recordMixing", rfSuccess: "บันทึก {result} แล้ว" }, handlers: {}, __values: {
-    reqId: req.id, machine: "BM-02 Banbury 110L", shift: "D", outputKg: "10", scrapKg: "", scrapReason: "",
+    reqId: req.id, batchNo: "1", machine: "BM-02 Banbury 110L", shift: "D", outputKg: "10", scrapKg: "", scrapReason: "",
     mixerTemp1: "80", dumpTemp1: String(recipe.stages[0].dumpTemp), mixMin1: "3",
     mixerTemp2: "90", dumpTemp2: String(recipe.stages[1].dumpTemp + recipe.dumpTol + 2), mixMin2: "2",
   } };
@@ -2028,4 +2048,133 @@ test("pressing เปิดกล้อง twice while the permission prompt is 
   assert.equal(scan.camera.textContent, "ปิดกล้อง");
   scan.dialog.close();
   assert.equal(stream.track.stopped, true);
+});
+
+// ---------- หนึ่งล็อตผสมต่อหนึ่งชุดผสม ----------
+test("a completed work order's RB requisition waits to come back as closed, and once returned the mixing lot's cancel button says why it is off", async () => {
+  const env = load();
+  env.store.setUser("U01");
+  const data = () => env.store.data();
+  const req = data().requisitions.find((row) => row.status === "issued" && row.lines.some((line) => line.actualKg > 0));
+  const dialogs = env.context.MNP_RUBBERFLOW_DIALOGS;
+  data().orders.find((row) => row.id === req.orderId).status = "completed";
+  req.store = "RB";
+  for (const line of req.lines) data().materialLots.find((lot) => lot.lotNo === line.lotNo).initialKg += 10000;
+  const page = () => env.render(`p=requisition&sel=${req.id}`);
+  const button = /<button [^>]*class="([^"]*)"[^>]*data-rf-open="returnRequisition"/;
+
+  // ยังไม่ผสมเลย: คืนได้ (ปุ่มหลัก) และยกเลิกใบได้ตามเดิม (ปุ่มรอง)
+  let html = await page();
+  assert.equal(button.exec(html)?.[1], "btn rf-btn small");
+  assert.match(html, /<button class="btn rf-btn secondary small"[^>]*data-rf-open="requisitionCancel"/);
+
+  req.batches = 3;
+  data().lots.push({ id: "MX-TEST-1", stage: "mixing", orderId: req.orderId, recipeId: req.recipeId, uom: "kg", sources: [{ type: "requisition", id: req.id }], params: { batchNo: 1, batches: 1, stages: [] }, goodQty: 10, scrapQty: 0, qc: "pass", holdReasons: [], transferredQty: 0, createdAt: 1, readyAt: 1 });
+  html = await page();
+  assert.match(html, /WO ปิดแล้ว · รอคืนเข้าคลัง RB/);
+  assert.match(text(html), new RegExp(`WO ${req.orderId} ปิดแล้ว ผสมแล้ว 1/3 ชุด เคมีของชุดที่ยังไม่ผสม คืนเข้าคลังเคมี RB ล็อตเดิม`));
+  assert.doesNotMatch(html, new RegExp(`WO ${req.orderId} ถูกยกเลิก`));
+  assert.match(dialogs.returnRequisition(env.ctx(), { id: req.id }).html, /data-rf-form="returnRequisition"/);
+  // ใบคลัง ST ของ WO ที่ปิดแล้วไม่มีงานรับคืน
+  req.store = "ST";
+  assert.doesNotMatch(await page(), /data-rf-open="returnRequisition"|รอ ST รับคืน|รอคืนเข้าคลัง RB/);
+  assert.equal(dialogs.returnRequisition(env.ctx(), { id: req.id }), null);
+  req.store = "RB";
+
+  const share = req.lines.map((line) => env.context.MNP_RUBBERFLOW_RULES.returnableKgOf(req, line, data().lots));
+  const sent = env.store.run("returnRequisition", { id: req.id, kgs: share });
+  assert.equal(sent.ok, true, sent.error?.message);
+  const why = `ใบเบิก ${req.id} คืนเคมีเข้าคลังแล้ว ยกเลิกล็อตผสมไม่ได้`;
+  const dialog = dialogs.lotCancel(env.ctx(), { lotId: "MX-TEST-1" }).html;
+  assert.ok(dialog.includes(why));
+  assert.match(dialog, /type="submit" form="rf-lot-cancel" disabled/);
+  assert.match(await env.render("p=mixing"), new RegExp(`disabled title="${why}" aria-label="ยกเลิก MX-TEST-1`));
+  assert.ok(dialogs.lotFix(env.ctx(), { lotId: "MX-TEST-1" }), "the lot can still be corrected");
+});
+
+test("one mixing record per batch: the form offers only waiting batches, keeps the chosen requisition, and every screen says which batches are mixed", async () => {
+  const env = load();
+  env.store.setUser("U01");
+  const data = env.store.data();
+  const first = data.requisitions.find((row) => row.status === "issued");
+  // ใบเบิกใบที่สองอยู่หลังใบแรกในตัวเลือก: สามชุด
+  const req = { ...structuredClone(first), id: `${first.id}-B`, batches: 3 };
+  data.requisitions.push(req);
+  const recipe = env.context.MNP_RUBBERFLOW_RULES.recipeOf(data.recipes, req.recipeId, req.recipeRevision);
+  const perBatch = req.lines.reduce((sum, line) => sum + line.actualKg, 0) / 3;
+  const mixForm = { ...env.root, dataset: { rfForm: "recordMixing", rfSuccess: "บันทึก {result} แล้ว" }, handlers: {}, __values: {
+    reqId: req.id, batchNo: "2", machine: "BM-02 Banbury 110L", shift: "D", outputKg: String(+(perBatch - 1).toFixed(2)), scrapKg: "", scrapReason: "",
+    mixMin0: "", mixerTemp1: "80", dumpTemp1: String(recipe.stages[0].dumpTemp), mixMin1: "3", mixerTemp2: "90", dumpTemp2: String(recipe.stages[1].dumpTemp), mixMin2: "2", mixerTemp3: "", dumpTemp3: "", mixMin3: "",
+  } };
+  mixForm.addEventListener = (type, handler) => { mixForm.handlers[type] = handler; };
+  const select = (value) => ({ value, addEventListener() {} });
+  const reqSelect = { value: req.id, addEventListener(type, handler) { this[type] = handler; } };
+  const batchSelect = { ...select(""), innerHTML: "" };
+  const blank = () => ({ textContent: "", title: "", hidden: false, innerHTML: "" });
+  env.fakes["form[data-rf-form]"] = [mixForm];
+  env.fakes["[data-rf-mixing]"] = [{ querySelector: (selector) => (selector === "[data-rf-req]" ? reqSelect : selector === "[data-rf-batch]" ? batchSelect : blank()), querySelectorAll: () => [] }];
+  let html = await env.render("p=mixing");
+  // เปลี่ยนใบเบิกในฟอร์ม: ตัวเลือกชุดเป็นของใบที่เพิ่งเลือก
+  reqSelect.value = first.id;
+  reqSelect.change();
+  assert.equal(batchSelect.innerHTML, '<option value="1">1</option>');
+  reqSelect.value = req.id;
+  reqSelect.change();
+  assert.equal(batchSelect.innerHTML, '<option value="1">1</option><option value="2">2</option><option value="3">3</option>');
+  const optionsOf = (page, name) => new RegExp(`<select[^>]*name="${name}"[^>]*>([\\s\\S]*?)</select>`).exec(page)[1];
+  assert.match(optionsOf(html, "reqId"), new RegExp(`>${req.id} · ${req.orderId} · ผสมแล้ว 0/3 ชุด<`));
+  assert.match(optionsOf(html, "reqId"), new RegExp(`>${first.id} · ${first.orderId}<`), "one batch = no count part");
+  await mixForm.handlers.submit({ preventDefault() {} });
+  const lot = env.store.data().lots.find((row) => row.stage === "mixing" && row.sources[0].id === req.id);
+  assert.deepEqual([lot.params.batchNo, lot.params.batches, lot.params.stages.length], [2, 1, 2]);
+
+  // วาดใหม่: ใบเดิมยังถูกเลือกแม้ไม่ใช่ใบแรก และชุดที่เหลือคือ 1 กับ 3
+  env.fakes["form[data-rf-form]"] = [];
+  html = await env.render("p=mixing");
+  assert.match(optionsOf(html, "reqId"), new RegExp(`<option value="${req.id}" selected>[^<]*ผสมแล้ว 1/3 ชุด<`));
+  assert.equal(optionsOf(html, "batchNo"), '<option value="1">1</option><option value="3">3</option>');
+  assert.match(html, /<strong>ชุดที่ 2<\/strong>/, "the lot list names the batch");
+
+  const requisitions = await env.render(`p=requisition&sel=${req.id}`);
+  assert.match(requisitions, /ผสมแล้ว 1\/3 ชุด/);
+  assert.match(requisitions, new RegExp(`${lot.id}[\\s\\S]{0,80}ชุดที่ 2`), "the requisition names the lot of each batch");
+  assert.match(requisitions, new RegExp(`disabled title="[^"]*${lot.id}[^"]*" aria-label="ยกเลิก ${req.id}`), "a partly mixed requisition cannot be cancelled");
+
+  const dialogs = env.context.MNP_RUBBERFLOW_DIALOGS;
+  assert.match(dialogs.requisitionCancel(env.ctx(), { id: req.id }).html, new RegExp(lot.id));
+  assert.match(dialogs.lotCancel(env.ctx(), { lotId: lot.id }).html, new RegExp(`ชุดที่ 2 ของใบเบิก ${req.id} กลับไปรอผสม`));
+  const fix = dialogs.lotFix(env.ctx(), { lotId: lot.id }).html;
+  assert.deepEqual([...fix.matchAll(/<fieldset class="rf-mix-part"><legend>([^<]*)/g)].map((match) => match[1]), ["เตรียมวัตถุดิบ", "ผสมขั้น 1", "ผสมขั้น 2", "ผสมขั้น 3"]);
+  for (const name of ["params.stage0.mixMin", "params.stage1.dumpTemp", "params.stage3.mixerTemp"]) assert.ok(fix.includes(`name="${name}"`), name);
+  assert.match(dialogs.tag(env.ctx(), { kind: "lot", id: lot.id }).html, /ชุดผสมที่<\/td><td><strong>2</);
+
+  // สูตรที่มีค่ามาตรฐานเตรียมวัตถุดิบและขั้น 3: หน้าสูตรแสดงสองแถวนั้นด้วย (ข้อมูลของ store เปลี่ยนชุดหลังบันทึก อ่านใหม่)
+  const live = env.store.data();
+  const standards = env.context.MNP_RUBBERFLOW_RULES.recipeOf(live.recipes, req.recipeId, req.recipeRevision);
+  standards.stages = [{ stage: 0, mixMin: 12 }, ...standards.stages, { stage: 3, mixerTemp: 60, dumpTemp: 95, mixMin: 2 }];
+  const view = text(await env.render(`p=recipes&sel=${recipe.id}&rev=${recipe.revision}`));
+  assert.match(view, /เตรียมวัตถุดิบ — — 12/);
+  assert.match(view, /ขั้น 3 60 95 ± \d+ 2/);
+
+  // WO ถูกยกเลิก: หน้าต่างรับคืนกรอกไว้แค่ส่วนของสองชุดที่ยังไม่ผสม
+  live.orders.find((row) => row.id === req.orderId).status = "cancelled";
+  const back = dialogs.returnRequisition(env.ctx(), { id: req.id }).html;
+  assert.match(back, /ผสมแล้ว 1\/3 ชุด คืนได้เฉพาะส่วนของชุดที่ยังไม่ผสม และคืนแล้วจะยกเลิกล็อตผสมของใบนี้ไม่ได้/);
+  const line = req.lines[0];
+  const most = Math.round((Math.round(line.actualKg * 1e4) * 2) / 3) / 1e4;
+  assert.ok(back.includes(`name="issuedKg[]" value="${most}"`));
+  assert.ok(back.includes(`value="${+most.toFixed(3)}"`));
+
+  // WO ที่ยกเลิกหรือปิดแล้วผสมใหม่ไม่ได้: หน้าต่างยกเลิกล็อตบอกแค่ว่ากลับเป็นยังไม่ผสม (ทั้งล็อตต่อชุดและล็อตเดิมทั้งใบ)
+  const liveLot = live.lots.find((row) => row.id === lot.id);
+  const cancelText = () => text(dialogs.lotCancel(env.ctx(), { lotId: lot.id }).html);
+  for (const status of ["cancelled", "completed"]) {
+    live.orders.find((row) => row.id === req.orderId).status = status;
+    liveLot.params.batchNo = 2;
+    assert.match(cancelText(), new RegExp(`ชุดที่ 2 ของใบเบิก ${req.id} กลับเป็นยังไม่ผสม`), status);
+    assert.doesNotMatch(cancelText(), /ผสมใหม่ได้|รอผสม/, status);
+    delete liveLot.params.batchNo;
+    assert.match(cancelText(), new RegExp(`ใบเบิก ${req.id} กลับเป็นยังไม่ผสม`), status);
+    assert.doesNotMatch(cancelText(), /ผสมใหม่ได้|รอผสม|ชุดที่ 2 ของใบเบิก/, status);
+  }
 });

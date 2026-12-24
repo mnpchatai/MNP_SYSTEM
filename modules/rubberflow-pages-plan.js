@@ -55,7 +55,7 @@
     const flow = ui.stationLine(backlog.map((row) => ({
       id: row.stage, label: STAGE_LABEL[row.stage], href: ctx.canSee(row.stage) ? ctx.url(row.stage) : "",
       facts: [
-        { count: row.held, label: "กักรอตัดสิน", tone: "warn" }, { count: row.incoming, label: "รอรับมอบ" }, { count: row.ready, label: row.stage === "mixing" ? "ใบเบิกรอผสม" : "รับแล้วรอใช้" },
+        { count: row.held, label: "กักรอตัดสิน", tone: "warn" }, { count: row.incoming, label: "รอรับมอบ" }, { count: row.ready, label: row.stage === "mixing" ? "ชุดรอผสม" : "รับแล้วรอใช้" },
         { count: row.resting, label: "กำลังบ่ม" }, { count: row.sendable, label: "พร้อมส่งต่อ" },
       ],
       rate: { text: yieldText(row.lots, 1), low: hasOutput(row.lots) && yieldOf(row.lots) < YIELD_TARGET[row.stage], target: `${YIELD_TARGET[row.stage]}%` },
@@ -206,9 +206,12 @@
         selected.status === "draft" && ctx.can("approveRecipe") ? ui.button("อนุมัติสูตร", { action: "approveRecipe", args: { id: selected.id, revision: selected.revision }, className: "small", confirmText: "" }) : "",
       ].filter(Boolean).join(" ");
       const revisions = history.length > 1 ? `<nav class="rf-tabs" aria-label="ฉบับแก้ไขของสูตร ${esc(selected.id)}">${history.map((recipe) => `<a class="rf-tab${recipe.revision === selected.revision ? " is-active" : ""}" href="${esc(ctx.pageUrl({ sel: recipe.id, rev: recipe.revision }))}">${esc(`Rev.${recipe.revision} ${ui.statusLabel(recipe.status)}`)}</a>`).join("")}</nav>` : "";
-      const stageRows = rules.MIX_STAGES.map((stage) => {
+      // ขั้นเตรียมวัตถุดิบมีแค่เวลา · ส่วนไม่บังคับที่สูตรไม่มีค่ามาตรฐานไม่มีแถว
+      const stageRows = rules.MIX_PARTS.map((stage) => {
         const row = rules.recipeStage(selected, stage);
-        return row ? `<tr><td class="nowrap">${esc(`ขั้น ${stage}`)}</td><td class="right rf-mono">${esc(String(row.mixerTemp))}</td><td class="right rf-mono">${esc(`${row.dumpTemp} ± ${selected.dumpTol}`)}</td><td class="right rf-mono">${esc(String(row.mixMin))}</td></tr>` : "";
+        if (!row) return "";
+        const temps = stage === 0 ? ["—", "—"] : [String(row.mixerTemp), `${row.dumpTemp} ± ${selected.dumpTol}`];
+        return `<tr><td class="nowrap">${esc(stage === 0 ? "เตรียมวัตถุดิบ" : `ขั้น ${stage}`)}</td><td class="right rf-mono">${esc(temps[0])}</td><td class="right rf-mono">${esc(temps[1])}</td><td class="right rf-mono">${esc(String(row.mixMin))}</td></tr>`;
       });
       detail = ui.card(`${revisions}<div class="rf-grid rf-g3 rf-facts">
           ${weight ? "" : `<div><span class="small muted">PHR รวม</span><strong>${esc(fmtNum(totalPhr(selected), 1))}</strong></div>`}
@@ -233,12 +236,13 @@
   function standardsFields(ctx, current) {
     const { ui, rules } = ctx;
     const standards = rules.recipeStandards(current);
-    // ผสมสองขั้น: สองแถว แถวละสามช่อง (อุณหภูมิเครื่องผสม อุณหภูมิปล่อยยาง เวลา)
-    const stageFields = standards.stages.map((value) => {
-      const stage = value.stage;
-      return `${ui.field(`อุณหภูมิเครื่องผสม ขั้น ${stage} (°C)`, ui.input(`mixerTemp${stage}`, { type: "number", step: "any", min: 0, max: 1000, required: true, value: String(value.mixerTemp) }), { required: true })}
-        ${ui.field(`อุณหภูมิปล่อยยาง ขั้น ${stage} (°C)`, ui.input(`dumpTemp${stage}`, { type: "number", step: "any", min: 0, max: 1000, required: true, value: String(value.dumpTemp) }), { required: true })}
-        ${ui.field(`เวลาผสม ขั้น ${stage} (นาที)`, ui.input(`mixMin${stage}`, { type: "number", step: "any", min: 0, required: true, value: String(value.mixMin) }), { required: true })}`;
+    // กลุ่มละส่วนเหมือนฟอร์มบันทึกการผสม: ขั้น 1 และ 2 บังคับ · เตรียมวัตถุดิบ (เวลาอย่างเดียว) และขั้น 3 เว้นว่างทั้งกลุ่ม = สูตรไม่มีค่ามาตรฐานของส่วนนั้น
+    const partFields = rules.MIX_PARTS.map((stage) => {
+      const value = standards.stages.find((row) => row.stage === stage) ?? {};
+      const required = rules.MIX_STAGES.includes(stage);
+      const labels = { mixerTemp: "อุณหภูมิเครื่องผสม (°C)", dumpTemp: "อุณหภูมิปล่อยยาง (°C)", mixMin: stage === 0 ? "เวลาเตรียม (นาที)" : "เวลาผสม (นาที)" };
+      const inputs = rules.mixKeys(stage).map((key) => ui.field(labels[key], ui.input(`${key}${stage}`, { type: "number", step: "any", min: 0, max: key === "mixMin" ? 1440 : 1000, required, value: String(value[key] ?? "") }), { required })).join("");
+      return `<fieldset class="rf-mix-part"><legend>${esc(stage === 0 ? "เตรียมวัตถุดิบ" : `ผสมขั้น ${stage}`)}${required ? "" : "<span> (ไม่บังคับ)</span>"}</legend><div class="rf-mix-fields">${inputs}</div></fieldset>`;
     }).join("");
     // สเปกมิติการฉีด (ไม่บังคับ · 20261129010000): ต่อค่ากรอกค่ามาตรฐานและค่าเผื่อคู่กัน · เว้นว่างทั้งคู่ = ล็อตฉีดของสูตรนี้ไม่ถูกกักตามค่านั้น
     // ฉบับที่อนุมัติแล้วแก้ไม่ได้ (ฐานข้อมูลเทียบสเปกตอนอนุมัติด้วย) จึงแก้ได้ในร่างหรือฉบับแก้ไขใหม่เท่านั้น
@@ -254,8 +258,8 @@
       uom: ui.field("หน่วยสินค้า", ui.select("uom", [{ value: "m", label: "เมตร (m)" }, { value: "pcs", label: "ชิ้น (pcs)" }], { value: standards.uom })),
       yieldPerKg: ui.field("ผลผลิตต่อ kg", ui.input("yieldPerKg", { type: "number", value: String(standards.yieldPerKg), step: "any" })),
       restHours: ui.field("เวลาบ่มขั้นต่ำ (ชม.)", ui.input("restHours", { type: "number", value: String(standards.restHours), step: "any" })),
-      mixing: `<div class="rf-grid rf-g3">${stageFields}
-        ${ui.field("ค่าเผื่ออุณหภูมิปล่อยยางทั้งสองขั้น (±°C)", ui.input("dumpTol", { type: "number", value: String(standards.dumpTol), step: "any", min: 0 }))}
+      mixing: `<div class="rf-mix rf-mix-parts" data-rf-mod="mixing">${partFields}</div><div class="rf-grid rf-g3">
+        ${ui.field("ค่าเผื่ออุณหภูมิปล่อยยางทุกขั้น (±°C)", ui.input("dumpTol", { type: "number", value: String(standards.dumpTol), step: "any", min: 0 }))}
       </div>`,
       spec: `<div class="rf-stack rf-tight"><strong class="small">สเปกมิติการฉีด</strong><div class="rf-grid rf-g2">${specFields}</div></div>`,
     };

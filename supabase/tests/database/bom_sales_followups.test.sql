@@ -280,7 +280,7 @@ select lives_ok($$ select sf_t.rf(jsonb_build_object('requisitions', jsonb_build
 select lives_ok($$ select sf_t.rf(jsonb_build_object('lots', jsonb_build_object('upsert', jsonb_build_array(jsonb_build_object(
   'id', 'MX-SF-1', 'stage', 'mixing', 'orderId', current_setting('test.wo_a3'), 'recipeId', 'RCF-1', 'uom', 'kg', 'machine', 'KN-01 Kneader 75L', 'shift', 'D',
   'sources', jsonb_build_array(jsonb_build_object('type', 'requisition', 'id', 'REQ-SF-1')),
-  'params', '{"stages":[{"stage":1,"mixerTemp":80,"dumpTemp":116,"mixMin":3},{"stage":2,"mixerTemp":90,"dumpTemp":141,"mixMin":2}],"batches":1}'::jsonb,
+  'params', '{"batchNo":1,"stages":[{"stage":1,"mixerTemp":80,"dumpTemp":116,"mixMin":3},{"stage":2,"mixerTemp":90,"dumpTemp":141,"mixMin":2}],"batches":1}'::jsonb,
   'goodQty', 58, 'scrapQty', 1.5, 'scrapReason', '', 'qc', 'pass', 'holdReasons', '[]'::jsonb)))), 'recordMixing') $$,
   'and records the mixing lot');
 select is((select w ->> 'status' from jsonb_array_elements(public.app_rf_master() -> 'orders') w where w ->> 'id' = current_setting('test.wo_a3')), 'in_progress',

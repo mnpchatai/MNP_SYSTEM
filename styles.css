@@ -2795,6 +2795,18 @@ button.rf-badge:hover, a.rf-badge:hover { border-color: var(--m500, var(--primar
 .rf-page .input, .rf-page .select { min-height: 36px; padding: 6px 10px; }
 .rf-page .textarea { min-height: 76px; padding: 6px 10px; }
 .rf-page .empty { padding: 28px 16px; }
+/* ฟอร์มบันทึกการผสม: กลุ่มละส่วน ช่องกรอกสูง 44px สำหรับแท็บเล็ต/มือถือข้างเครื่องผสม · จอกว้างสามค่าของส่วนอยู่แถวเดียว */
+.rf-page .rf-mix .input, .rf-page .rf-mix .select { min-height: 44px; }
+.rf-page .rf-mix > .rf-grid { align-items: start; }
+.rf-mix-top { grid-template-columns: minmax(0, 2.4fr) minmax(0, .8fr) minmax(0, 1.4fr) minmax(0, 1.4fr); }
+@media (max-width: 1100px) { .rf-mix-top { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .rf-mix-top { grid-template-columns: minmax(0, 1fr); } }
+.rf-mix-parts { display: grid; gap: 10px; margin-bottom: 12px; }
+.rf-mix-part { min-width: 0; margin: 0; padding: 6px 12px 0; border: 1px solid var(--rf-mod-line); border-left: 4px solid var(--rf-mod); border-radius: var(--radius-md); background: var(--rf-mod-soft); }
+.rf-mix-part > legend { padding: 3px 12px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--rf-mod) 55%, #000); color: #fff; font-size: var(--text-meta); font-weight: 700; }
+.rf-mix-part > legend span { font-weight: 500; }
+.rf-mix-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 12px; align-items: start; }
+@media (max-width: 760px) { .rf-mix-fields { grid-template-columns: minmax(0, 1fr); } }
 .rf-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 16px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 /* ช่องตัวเลขเทียบสเปกขณะพิมพ์ */
 .rf-page .input.rf-ok, .rf-modal .input.rf-ok { border-color: var(--success); background: var(--success-soft); }

@@ -213,8 +213,8 @@
     const unit = listOf(p.unit)[index];
     return { materialCode, stage, unit, kg: rules.amountToKg(listOf(p.amount)[index], unit) };
   });
-  // ฟอร์มสูตรและฟอร์มผสมมีช่อง mixerTemp1 dumpTemp1 mixMin1 / ...2 (ขั้น 1 และขั้น 2) รวมเป็น stages
-  const stagesOf = (p) => rules.MIX_STAGES.map((stage) => ({ stage, mixerTemp: p[`mixerTemp${stage}`], dumpTemp: p[`dumpTemp${stage}`], mixMin: p[`mixMin${stage}`] }));
+  // ฟอร์มสูตรและฟอร์มผสมมีช่อง mixMin0 (เตรียมวัตถุดิบ) และ mixerTemp1 dumpTemp1 mixMin1 / ...2 / ...3 รวมเป็น stages · ส่วนไม่บังคับที่เว้นว่าง action ตัดทิ้งเอง
+  const stagesOf = (p) => rules.MIX_PARTS.map((stage) => ({ stage, ...Object.fromEntries(rules.mixKeys(stage).map((key) => [key, p[`${key}${stage}`]])) }));
   // ฟอร์มสูตรแบบน้ำหนักมีแค่รหัสสูตรกับวัตถุดิบ (ไม่มีช่อง uom): ค่ามาตรฐานการผสมที่ฐานข้อมูลบังคับมาจากค่าเริ่มต้น (สูตรใหม่) หรือจากฉบับที่แก้ต่อ (ร่างที่ค้างอยู่ ไม่มีก็ฉบับที่ใช้งาน)
   // ฟอร์ม "ค่ามาตรฐานการผสม" ส่งค่ามาตรฐานพร้อม keepItems = รายการวัตถุดิบมาจากร่างเดิม · ฟอร์มสูตรเดิมแบบ PHR ส่งครบทุกช่องเหมือนเดิม
   const recipeItemsOf = (recipe) => (recipe?.items ?? []).map((item) => ({ materialCode: item.materialCode, stage: item.stage, unit: item.unit, kg: item.kg, phr: item.phr }));
@@ -246,7 +246,7 @@
     saveMaterial: (p) => ({ ...p, active: p.active !== "0" }),
     shipBoxes: (p) => ({ ids: p.ids ?? [] }),
     // รับเคมีคืน: returnedKg[] ตามลำดับบรรทัดของใบเบิก → kgs · note = เหตุผล (จำเป็นเมื่อคืนไม่ครบ)
-    // ช่องกรอกแสดง 3 ตำแหน่ง: ค่าที่ห่างจากยอดจ่าย (issuedKg[]) ไม่ถึง 0.0005 ส่งเป็นยอดจ่ายเต็ม จึงคืนครบได้โดยไม่ต้องใส่เหตุผล
+    // ช่องกรอกแสดง 3 ตำแหน่ง: ค่าที่ห่างจากยอดที่คืนได้ (issuedKg[] = ยอดจ่าย หรือส่วนของชุดที่ยังไม่ผสม) ไม่ถึง 0.0005 ส่งเป็นยอดเต็ม จึงคืนครบได้โดยไม่ต้องใส่เหตุผล
     returnRequisition: (p) => {
       const issued = listOf(p.issuedKg);
       const kgs = listOf(p.returnedKg).map((raw, index) => {

@@ -1785,3 +1785,43 @@ test("SR rod slots (20270301010000): one lot in several slots follows the databa
     for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
   }
 });
+
+// ผสมยางทีละชุด: ?rfmix=1 (คู่กับ ?sandbox=1 และ &as=persona-rbh / persona-rb) ใส่ใบเบิกตัวอย่างครบทุกกรณีครั้งเดียว
+test("?rfmix=1 seeds a part-mixed requisition, a two-part recipe one, a cancelled WO and a completed one with unmixed shares, and an old whole lot", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const keys = ["MNP_RUBBERFLOW_RULES", "MNP_RUBBERFLOW_ACTIONS", "MNP_RUBBERFLOW_SEED"];
+  const saved = Object.fromEntries(keys.map((key) => [key, globalThis[key]]));
+  try {
+    const R = require("../../modules/rubberflow-rules.js");
+    globalThis.MNP_RUBBERFLOW_RULES = R;
+    globalThis.MNP_RUBBERFLOW_ACTIONS = require("../../modules/rubberflow-actions.js");
+    globalThis.MNP_RUBBERFLOW_SEED = require("../../modules/rubberflow-seed.js");
+    const warnings = [];
+    const { client: sb } = createMockSupabase({ sandbox: true, rfMix: true, as: "persona-rbh", now: () => NOW, warn: (message) => warnings.push(message) });
+    const master = (await sb.rpc("app_rf_master", {})).data;
+    assert.deepEqual(warnings.filter((message) => String(message).includes("rfmix")), []);
+    const mine = master.orders.filter((order) => order.customerPo.startsWith("DEMO-MIX"));
+    const of = (po) => {
+      const order = mine.find((row) => row.customerPo === po);
+      const requisition = master.requisitions.find((row) => row.orderId === order.id);
+      return { order, requisition, lots: R.mixingLotsOf(requisition, master.lots) };
+    };
+    const part = of("DEMO-MIX-3");
+    assert.deepEqual([part.requisition.batches, part.requisition.status, part.lots.map((lot) => lot.params.batchNo), R.waitingBatches(part.requisition, master.lots)], [3, "issued", [1], [2, 3]]);
+    assert.deepEqual(master.recipes.find((row) => row.id === part.requisition.recipeId).stages.map((row) => row.stage), [0, 1, 2, 3], "all four parts");
+    const two = of("DEMO-MIX-12");
+    assert.deepEqual([two.requisition.status, two.lots.length, master.recipes.find((row) => row.id === two.requisition.recipeId && row.revision === two.requisition.recipeRevision).stages.map((row) => row.stage)], ["issued", 0, [1, 2]]);
+    const stopped = of("DEMO-MIX-CANCEL");
+    assert.deepEqual([stopped.order.status, stopped.requisition.status, stopped.lots.length, R.requisitionReturnState(master, stopped.requisition)], ["cancelled", "issued", 1, "pending"]);
+    const line = stopped.requisition.lines[0];
+    assert.ok(R.returnableKgOf(stopped.requisition, line, master.lots) < line.actualKg);
+    const old = of("DEMO-MIX-OLD");
+    assert.deepEqual([old.requisition.status, old.lots.length, R.isBatchLot(old.lots[0]), old.lots[0].params.batches], ["consumed", 1, false, 2]);
+    const closed = of("DEMO-MIX-CLOSED");
+    assert.deepEqual([closed.order.status, closed.requisition.store, closed.requisition.status, closed.requisition.batches, closed.lots.map((lot) => lot.params.batchNo), R.requisitionReturnState(master, closed.requisition)], ["completed", "RB", "issued", 3, [1], "pending"]);
+    assert.equal((await sb.rpc("app_rf_master", {})).data.version, master.version, "seeded once");
+  } finally {
+    for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
+  }
+});
