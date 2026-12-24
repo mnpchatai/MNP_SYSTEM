@@ -102,11 +102,13 @@
   // งานจากใบสั่งผลิต (BOM) บนหน้าภาพรวม: ช่องว่างที่หน้าวางไว้ (bomJobsSlot) เติมหลังหน้าผูก event เสร็จ (modules/factory-kit.js mountDeptJobs) ไม่ให้ตัวผูกของหน้านี้ผูกปุ่มของ BOM ซ้ำ
   // bomJobsShown = หน้าที่วาดอยู่แสดงข้อมูลของ BOM: module-bom.js วาดหน้านี้ใหม่เมื่อ store ของ BOM เปลี่ยน (ไม่วาดหน้า RubberFlow อื่นที่ไม่เกี่ยว ซึ่งอาจมีฟอร์มที่กรอกค้าง)
   let bomJobsShown = false;
+  // งาน RB เป็นแถวสั้นแยกแท็บ · แท็บและ "ดูทั้งหมด" อยู่ใน URL (?jobs= ?alljobs=) จึงคงอยู่เมื่อหน้าวาดใหม่เองทุกนาที
+  const mountBomJobs = (slot, ctx) => window.MNP_FACTORY.mountDeptJobs(slot, "RB", { rows: { tab: ctx.params.get("jobs"), all: ctx.params.get("alljobs") === "1", url: ctx.pageUrl } });
   // BOM โหลดเสร็จ/ไม่สำเร็จขณะ RubberFlow มี dialog หรือฟอร์มที่แก้ค้าง: เติมเฉพาะช่องการ์ด BOM (ช่องอยู่นอก dialog) ไม่วาดทั้งหน้าใหม่ · mountDeptJobs ผูกปุ่มของช่องครั้งเดียวต่อการเติม และลบช่องเองเมื่อไม่มีการ์ด
   const remountBomJobs = () => {
     if (!bomJobsShown || !onRfRoute()) return;
     const slot = document.querySelector(".content")?.querySelector("[data-bom-jobs]");
-    if (slot) bomJobsShown = window.MNP_FACTORY.mountDeptJobs(slot, "RB");
+    if (slot) bomJobsShown = mountBomJobs(slot, makeContext(new URLSearchParams(location.hash.split("?")[1] ?? "")));
   };
   const bomJobsSlot = () => (window.MNP_FACTORY?.mountDeptJobs && state.employee?.isSandbox === true ? '<div data-bom-jobs></div>' : "");
   window.MNP_RUBBERFLOW = { get transforms() { return TRANSFORMS; }, showsBomJobs: () => bomJobsShown && onRfRoute(), remountBomJobs: () => remountBomJobs(), runAction: (name, payload, successText) => runAction(name, payload, successText), store, PATH, url, context: (params) => makeContext(params), isEditing: () => isEditing(), bomJobOfAction: (name, payload) => bomJobOfAction(name, payload), showBomFeedback: (before) => showBomFeedback(before), checkMaterials: (options) => checkMaterials(options), can: (permission) => storeApi.can(store.user(), permission), openChemicalNeeds: () => openChemicalNeeds(), draftChemicalNeeds: (draftOrders, reservedDraftOrders) => draftChemicalNeeds(draftOrders, reservedDraftOrders) };
@@ -124,7 +126,7 @@
   const ganttPopupOpen = () => Boolean(document.querySelectorAll("[data-gantt-ui] [data-popup]:not([hidden])").length);
   const isEditing = () => onRfRoute() && (dirty || Boolean(document.querySelectorAll("dialog[data-rf-dialog][open]").length) || ganttPopupOpen());
   // ช่องค้นหา/สแกน/ตัวเลือกบทบาทสาธิตไม่นับเป็นการแก้ · ปุ่มที่เปิดหน้า/dialog หรือสั่ง action เองไม่ได้แก้ฟอร์ม (dialog นับจากการเปิดอยู่)
-  const NOT_EDITING = "[data-rf-search], [data-rf-scan], [data-rf-user], [data-rf-open], [data-rf-go], [data-rf-action], [data-rf-close], [data-rf-retry], [data-rf-reset], [data-rf-purge], [data-rf-audit-reload], [data-gantt-ui]";
+  const NOT_EDITING = "[data-rf-search], [data-rf-scan], [data-rf-user], [data-rf-open], [data-rf-go], [data-rf-action], [data-rf-close], [data-rf-retry], [data-rf-reset], [data-rf-purge], [data-rf-audit-reload], [data-rf-lots-toggle], [data-gantt-ui]";
   function markDirty(event) {
     if (!store.isRemote() || !event?.isTrusted || !onRfRoute()) return;
     const target = event.target;
@@ -695,8 +697,25 @@
     }
   }
 
+  // ดูล็อตทั้งหมด / ย่อรายการ: เปิดปิดแถวเก่าในหน้าเดิม ไม่วาดใหม่ (ฟอร์มที่กรอกค้างอยู่เหนือตารางไม่หาย) · จำใน URL ให้การวาดใหม่ครั้งถัดไปคงไว้
+  function bindLotsToggle(root) {
+    root.querySelector("[data-rf-lots-toggle]")?.addEventListener("click", (event) => {
+      const button = event.currentTarget;
+      const open = button.getAttribute("aria-expanded") !== "true";
+      root.querySelectorAll("[data-rf-old-lot]").forEach((row) => { row.hidden = !open; });
+      button.setAttribute("aria-expanded", String(open));
+      button.textContent = open ? "ย่อรายการ" : button.dataset.rfLotsToggle;
+      const [path, query = ""] = location.hash.split("?");
+      const params = new URLSearchParams(query);
+      if (open) params.set("lots", "all"); else params.delete("lots");
+      const text = params.toString(); // URLSearchParams.size ไม่มีใน Safari ก่อน 17
+      history.replaceState(history.state, "", `${path}${text ? `?${text}` : ""}`);
+    });
+  }
+
   function bindPage(root, ctx) {
     bindRoot(root, ctx);
+    bindLotsToggle(root);
     root.querySelector("[data-rf-user]")?.addEventListener("change", (event) => {
       const user = store.setUser(event.target.value);
       const page = ctx.page ?? "dashboard";
@@ -843,7 +862,7 @@
     const root = document.querySelector(".content");
     bindPage(root, ctx);
     const bomJobs = root.querySelector("[data-bom-jobs]");
-    if (bomJobs) bomJobsShown = window.MNP_FACTORY.mountDeptJobs(bomJobs, "RB");
+    if (bomJobs) bomJobsShown = mountBomJobs(bomJobs, ctx);
     ui.enhanceDates(root);
     ui.labelTables(root);
     bind?.(root, ctx);

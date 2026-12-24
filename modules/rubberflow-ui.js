@@ -48,6 +48,17 @@
   const card = (body, { title = "", actions = "", flush = false, className = "" } = {}) => `<section class="card rf-card${className ? ` ${className}` : ""}">${title || actions ? `<div class="rf-card-head"><h2>${title}</h2><div class="rf-row">${actions}</div></div>` : ""}<div class="rf-card-body${flush ? " is-flush" : ""}">${body}</div></section>`;
   const stat = ({ label, value, sub = "", tone = "" }) => `<div class="card rf-stat${tone ? ` is-${esc(tone)}` : ""}"><span class="rf-stat-label">${esc(label)}</span><strong class="rf-stat-value">${esc(value)}</strong>${sub ? `<span class="rf-stat-sub">${esc(sub)}</span>` : ""}</div>`;
   const stats = (items) => `<div class="rf-grid rf-g4">${items.map(stat).join("")}</div>`;
+  // แถบตัวเลขของสถานี: ตัวเลขทั้งชุดอยู่ในแผ่นเดียว แถวเดียว (แทนการ์ดตัวเลขสี่ใบที่ดันฟอร์มลงล่าง) · รายการแบบเดียวกับ stats
+  const statStrip = (items) => `<dl class="card rf-strip">${items.map(({ label, value, sub = "", tone = "" }) => `<div${tone ? ` class="is-${esc(tone)}"` : ""}><dt>${esc(label)}</dt><dd><strong>${esc(value)}</strong>${sub ? ` <span>${esc(sub)}</span>` : ""}</dd></div>`).join("")}</dl>`;
+  // สายการผลิต: สถานีเรียงต่อกันเป็นสายเดียว หัวสถานีเป็นลูกศรชี้ไปสถานีถัดไป ใต้หัวคืองานที่ค้าง (เฉพาะที่ไม่เป็นศูนย์) กดแล้วเข้าสถานีนั้น
+  // items = [{ id, label, href, facts: [{ count, label, tone }], rate?: { text, low, target } }] · href ว่าง = สถานีที่ผู้ใช้เปิดไม่ได้ ไม่เป็นลิงก์
+  const stationLine = (items) => `<ol class="card rf-line" aria-label="สายการผลิต">${items.map((item, index) => {
+    const facts = item.facts.filter((fact) => fact.count > 0);
+    const body = `<span class="rf-line-head"><span class="rf-line-name">${icon(item.id)}<span>${esc(`${index + 1}. ${item.label}`)}</span></span></span>
+      <span class="rf-line-body">${facts.length ? facts.map((fact) => `<span class="rf-line-fact${fact.tone ? ` is-${esc(fact.tone)}` : ""}"><strong>${esc(String(fact.count))}</strong> ${esc(fact.label)}</span>`).join(" ") : '<span class="rf-line-clear">ไม่มีงานค้าง</span>'}
+      ${item.rate ? `<span class="rf-line-rate${item.rate.low ? " is-low" : ""}">ของดี <strong>${esc(item.rate.text)}</strong> <span>เป้า ${esc(item.rate.target)}</span></span>` : ""}</span>`;
+    return `<li class="rf-line-step" data-rf-mod="${attr(item.id)}">${item.href ? `<a class="rf-line-link" href="${attr(item.href)}">${body}</a>` : `<div class="rf-line-link">${body}</div>`}</li>`;
+  }).join("")}</ol>`;
   const callout = (tone, html) => `<div class="rf-callout is-${esc(tone)}" role="note"><span class="rf-callout-ico" aria-hidden="true">${icon(tone)}</span><div class="rf-callout-body">${html}</div></div>`;
   // สถานะว่างหน้าตาเดียวกับ emptyState() ของ app.js (ไอคอนกล่องรับ + ข้อความ) · ช่องว่างในตาราง (ui.table) เป็นข้อความล้วน
   // action = ปุ่ม/ลิงก์ที่เป็นทางไปต่อ (HTML ที่ผู้เรียกสร้างและ escape เอง) วางใต้ข้อความของสถานะว่าง
@@ -351,7 +362,7 @@
 
   const api = {
     module: "",
-    STATUS, ICONS, icon, badge, status, statusLabel, pageHead, headingWithNote, card, stat, stats, callout, empty, kv, progress, table, tabs, mono,
+    STATUS, ICONS, icon, badge, status, statusLabel, pageHead, headingWithNote, card, stat, stats, statStrip, stationLine, callout, empty, kv, progress, table, tabs, mono,
     field, input, textarea, select, specInput, formErrors, validateForm, submitButton, button, confirmOptions, openButton, link, dialog, closeButton,
     CODE39, barcode, dualChart, controlChart, histogram, labelTables, urgent, filePick, enhanceDates,
   };

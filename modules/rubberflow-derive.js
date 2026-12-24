@@ -101,7 +101,27 @@
     return fromLot(start.item, 0);
   }
 
-  const api = { buildAlerts, scanCodeOf, lookupCode, parentLotIds, childLots, backwardTree, forwardTree };
+  // เป้าหมายอัตราได้ของดีต่อสถานี (%) และรวม 4 ขั้นตอน
+  const YIELD_TARGET = Object.freeze({ mixing: 99, extrusion: 97, curing: 98, finishing: 99, overall: 95 });
+  // งานค้างของแต่ละสถานี (สายการผลิตบนหน้าภาพรวมและหน้าส่งมอบ WIP) · transferable(lot) = จำนวนที่ล็อตส่งต่อได้ตอนนี้ (actions.transferableQty)
+  // held กักรอตัดสิน · resting กำลังบ่ม (ห้องผสม) · incoming ใบส่งมอบที่รอรับ · ready รับแล้วยังใช้ไม่หมด (ห้องผสม = ใบเบิกที่จ่ายครบรอผสม) · sendable ล็อตที่พร้อมส่งต่อ
+  function stationBacklog(d, now, transferable) {
+    const { STAGES, mixableRequisitions } = rules();
+    return STAGES.map((stage) => {
+      const lots = d.lots.filter((lot) => lot.stage === stage);
+      const inbound = d.transfers.filter((transfer) => transfer.to === stage);
+      return {
+        stage, lots,
+        held: lots.filter((lot) => lot.qc === "hold").length,
+        resting: stage === "mixing" ? lots.filter((lot) => lot.readyAt > now).length : 0,
+        incoming: inbound.filter((transfer) => transfer.status === "in_transit").length,
+        ready: stage === "mixing" ? mixableRequisitions(d).length : inbound.filter((transfer) => transfer.status === "received" && transfer.remaining > 0.0001).length,
+        sendable: lots.filter((lot) => transferable(lot) > 0).length,
+      };
+    });
+  }
+
+  const api = { buildAlerts, YIELD_TARGET, stationBacklog, scanCodeOf, lookupCode, parentLotIds, childLots, backwardTree, forwardTree };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_RUBBERFLOW_DERIVE = api;
 })(typeof window !== "undefined" ? window : globalThis);

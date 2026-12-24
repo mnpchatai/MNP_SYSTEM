@@ -966,7 +966,20 @@ function bomSlot() {
   };
   return slot;
 }
-// เปิดหน้าภาพรวมของ RubberFlow ในฐานะ persona หนึ่ง · คืนช่องที่ BOM เติมการ์ดให้
+// แถวงานของช่อง (jobRows) และปุ่มต่องาน { jobId: [ชื่อปุ่ม] } อ่านจาก HTML ของการ์ดหรือของแถว
+const rowsOf = (html) => html.match(/<li class="rf-job">[\s\S]*?<\/li>/g) ?? [];
+const buttonsByJob = (html) => {
+  const jobs = {};
+  for (const match of html.matchAll(/data-rf-(?:open|action)="(\w+)" data-rf-args="([^"]*)"/g)) (jobs[decodeArgs(match[2]).jobId] ??= []).push(match[1]);
+  return Object.fromEntries(Object.entries(jobs).sort(([a], [b]) => a.localeCompare(b)));
+};
+// ทุกแท็บของรายการงาน RB (ไม่ตัดจำนวน) ต่อกัน: ต้องได้งานและปุ่มครบเท่าการ์ดของ BOM งานของฉัน
+const allJobRows = (env) => ["in_progress", "queued", "hold"].map((tab) => {
+  const slot = bomSlot();
+  env.context.MNP_FACTORY.mountDeptJobs(slot, "RB", { rows: { tab, all: true, url: (extra) => `#/rubberflow?jobs=${extra.jobs}` } });
+  return slot.innerHTML.includes(`aria-selected="true" href="#/rubberflow?jobs=${tab}"`) ? slot.innerHTML : "";
+}).join("");
+// เปิดหน้าภาพรวมของ RubberFlow ในฐานะ persona หนึ่ง · คืนช่องที่ BOM เติมงานให้
 async function rubberflowDashboard({ employee, rfUser = "U01", bomUser, capture = null }) {
   const env = load({ employee, route: "rubberflow", capture });
   env.rf.store.setUser(rfUser);
@@ -981,7 +994,7 @@ async function rubberflowDashboard({ employee, rfUser = "U01", bomUser, capture 
   return { env, slot, html, shown, dialog };
 }
 
-test("RubberFlow: RB staff see the RB job cards of BOM งานของฉัน on the overview, with exactly the same buttons, bound once", async () => {
+test("RubberFlow: RB staff see the RB jobs of BOM งานของฉัน on the overview as short rows, with exactly the same buttons, bound once", async () => {
   const { env, slot, html } = await rubberflowDashboard({ employee: emp("RB"), bomUser: "B04" });
   const work = await workPage(env);
   const expected = cardsOf(work.html);
@@ -989,7 +1002,11 @@ test("RubberFlow: RB staff see the RB job cards of BOM งานของฉั�
   assert.match(html, /<div data-bom-jobs><\/div>/, "the page only holds an empty slot; the section is placed after RubberFlow bound its own buttons");
   assert.equal(slot.removed, false);
   assert.equal(env.rf.showsBomJobs(), true, "the page tells module-bom it shows BOM data (repaint path)");
-  assert.deepEqual(plain(cardsOf(slot.innerHTML)), plain(expected), "string-identical to the BOM page for the same user");
+  assert.deepEqual(cardsOf(slot.innerHTML), [], "rows, not cards");
+  assert.ok(rowsOf(slot.innerHTML).length >= 1);
+  const rows = allJobRows(env);
+  assert.equal(rowsOf(rows).length, expected.length, "every RB job is in one of the tabs");
+  assert.deepEqual(plain(buttonsByJob(rows)), plain(buttonsByJob(work.html)), "the same buttons per job as the BOM page for the same user");
   assert.match(slot.innerHTML, /งานจากใบสั่งผลิต \(BOM\)/);
   assert.doesNotMatch(slot.innerHTML, /#\/pp\?p=work/, "no link to a BOM work page (งานของฉัน is no longer in BOM)");
   assert.doesNotMatch(slot.innerHTML, /data-rf-open="jobRubberflow"/, "RB staff do not open the WO: planning does (factory step 6)");
@@ -1018,7 +1035,8 @@ test("RubberFlow: a click on a BOM card opens the real BOM dialog; resume runs t
   assert.equal(env.store.run("setJobStatus", { jobId: job.id, status: "hold", reason: "รอวัตถุดิบ" }).ok, true);
   const second = bomSlot();
   env.fakes["[data-bom-jobs]"] = [second];
-  await env.open("RUBBERFLOW");
+  await env.open("RUBBERFLOW", "jobs=hold");
+  assert.match(second.innerHTML, /พักโดย [^<]*รอวัตถุดิบ/, "the held tab says who held it and why");
   const resume = second.buttons("action").find((button) => button.name === "setJobStatus");
   assert.ok(resume, "the held job offers resume / back to queue");
   env.log.renders = 0;
@@ -1040,12 +1058,11 @@ test("RubberFlow: a click on a BOM card opens the real BOM dialog; resume runs t
   assert.equal(env.log.renders, 0);
 });
 
-test("RubberFlow: a planner sees the RB cards with the close button, same as BOM งานของฉัน for RB; other departments see no section", async () => {
+test("RubberFlow: a planner sees the RB jobs with the close button, same as BOM งานของฉัน for RB; other departments see no section", async () => {
   const planner = await rubberflowDashboard({ employee: emp("PP"), rfUser: "U03", bomUser: "B03" });
   const work = await workPage(planner.env, "p=work&dept=RB");
-  assert.deepEqual(plain(cardsOf(planner.slot.innerHTML)), plain(cardsOf(work.html)));
   assert.match(planner.slot.innerHTML, /data-rf-open="jobClose"/);
-  assert.deepEqual(plain(buttonsByCard(planner.slot.innerHTML)), plain(buttonsByCard(work.html)));
+  assert.deepEqual(plain(buttonsByJob(allJobRows(planner.env))), plain(buttonsByJob(work.html)));
   // the planner also gets the "create the WO" button (planning opens WOs)
   assert.match(planner.slot.innerHTML, /data-rf-open="jobRubberflow"/);
   for (const [dept, userId] of [["GR", "B05"], ["ST", "B08"]]) {
@@ -1053,6 +1070,28 @@ test("RubberFlow: a planner sees the RB cards with the close button, same as BOM
     assert.equal(other.html, "<notfound></notfound>", `${dept} cannot open the RubberFlow overview at all (step 6)`);
     assert.equal(other.env.rf.showsBomJobs(), false, `${dept}: the page does not claim BOM data`);
   }
+});
+
+test("RubberFlow job rows: sorted by due date, tabs by status with the overdue count, a long list is cut at 8 with a link to all of it", async () => {
+  const { env } = await rubberflowDashboard({ employee: emp("RB"), bomUser: "B04" });
+  const data = env.store.data();
+  const seed = data.jobs.find((entry) => entry.dept === "RB" && liveOrder(data, entry) && entry.status !== "done" && !entry.externalRef);
+  const now = env.context.MNP_BOM.context(new URLSearchParams()).now;
+  data.jobs = data.jobs.filter((entry) => entry.dept !== "RB");
+  for (let i = 0; i < 12; i += 1) data.jobs.push({ ...seed, id: `J-Q${String(i).padStart(2, "0")}`, status: "queued", qtyDone: 0, dueAt: now + (6 - i) * 86400000 + 3600000 });
+  data.jobs.push({ ...seed, id: "J-NOW", status: "in_progress", qtyDone: 1, qtyPlanned: 4, dueAt: now + 86400000 });
+  const mount = (rows) => { const slot = bomSlot(); env.context.MNP_FACTORY.mountDeptJobs(slot, "RB", { rows: { tab: null, all: false, url: (extra) => `#/x?${JSON.stringify(extra).replace(/"/g, "")}`, ...rows } }); return slot.innerHTML; };
+  const jobIds = (html) => rowsOf(html).map((row) => decodeArgs(row.match(/data-rf-args="([^"]*)"/)[1]).jobId);
+  const first = mount({});
+  assert.deepEqual(plain(jobIds(first)), ["J-NOW"], "opens on the running jobs");
+  assert.match(first, /กำลังทำ 1</);
+  assert.match(first, /รอคิว 12 · เลยกำหนด 5</, "queued jobs past their date are called out on the tab");
+  assert.doesNotMatch(first, /พักงาน \d/, "a tab without jobs is not shown");
+  const queued = mount({ tab: "queued" });
+  assert.deepEqual(plain(jobIds(queued)), ["11", "10", "09", "08", "07", "06", "05", "04"].map((n) => `J-Q${n}`), "earliest due date first");
+  assert.match(queued, /ดูทั้งหมด 12 งาน/);
+  assert.equal(rowsOf(mount({ tab: "queued", all: true })).length, 12);
+  assert.deepEqual(plain(jobIds(mount({ tab: "hold" }))), ["J-NOW"], "a tab that ran empty falls back to the first one with jobs");
 });
 
 test("RubberFlow: outside test mode no section and no placeholder; a loading BOM shows one line; a failed or missing BOM is skipped quietly", async () => {
@@ -1130,7 +1169,7 @@ for (const editing of ["dialog", "dirty"]) {
     assert.equal(env.log.renders, 0, "the page is not redrawn over the open dialog or the typed input");
     assert.equal(env.app.innerHTML, before, "the RubberFlow page, its dialog and its fields are untouched");
     const work = await workPage(env);
-    assert.deepEqual(plain(cardsOf(slot.innerHTML)), plain(cardsOf(work.html)), "the slot now shows the same cards as BOM งานของฉัน");
+    assert.deepEqual(plain(buttonsByJob(allJobRows(env))), plain(buttonsByJob(work.html)), "the slot now shows the same jobs as BOM งานของฉัน");
     assert.match(slot.innerHTML, /งานจากใบสั่งผลิต \(BOM\)/);
     assert.doesNotMatch(slot.innerHTML, /กำลังโหลดงานจากใบสั่งผลิต/);
     const buttonCount = [...slot.innerHTML.matchAll(/data-rf-(?:open|action)="/g)].length;
@@ -1258,7 +1297,9 @@ test("RubberFlow: module-bom repaints the RubberFlow overview only while it show
   const rf = read("modules/module-rubberflow.js");
   assert.match(rf, /showsBomJobs: \(\) => bomJobsShown && onRfRoute\(\)/);
   assert.match(rf, /bomJobsShown = false;\r?\n    app\.innerHTML = shell/, "reset on every render, so another RubberFlow page never counts");
-  assert.match(rf, /mountDeptJobs\(bomJobs, "RB"\)/);
+  assert.match(rf, /if \(bomJobs\) bomJobsShown = mountBomJobs\(bomJobs, ctx\);/);
+  assert.match(rf, /const NOT_EDITING = "[^"]*\[data-rf-lots-toggle\]/, "opening the old lots is not editing a form");
+  assert.doesNotMatch(rf, /params\.size/, "missing before Safari 17: the page would lose its ?p=");
   assert.match(rf, /bindPage\(root, ctx\);\r?\n    const bomJobs = root\.querySelector\("\[data-bom-jobs\]"\);/, "the slot is filled after RubberFlow's own binder ran");
   assert.match(read("modules/rubberflow-pages-plan.js"), /ctx\.bomJobsSlot\?\.\(\)/);
   assert.doesNotMatch(rf, /bom-job-|rf-card bom-job|jobCard/);
