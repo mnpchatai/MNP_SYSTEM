@@ -2116,8 +2116,8 @@
   //   สีแดงบนแผนผัง = ใบที่จะช้ากว่ากำหนดส่งเข้าคลังเท่านั้น (รอคิว งานเกินกำลัง เส้นกำหนด วันหยุด ใช้สีอื่น) · ไม่มีรายชื่อลูกค้า (ชื่ออยู่บนแท่ง / ชื่อแถว)
   //   ภาพย่อของเครื่องหมายบนแท่งใช้สีพื้นลูกค้าสีเดียว (KEY_CUST) ให้เห็นว่าเครื่องหมายอยู่บนสีลูกค้าใดก็ได้
   const KEY_BAR = (cls, inner = "") => `<span class="gantt-bar ${cls}">${inner}</span>`;
-  const KEY_CUST = "is-cust-6"; // ม่วงกล้วยไม้: ไม่ใกล้สีสถานะใด (ขอบกับพื้นแยกกันชัดในภาพย่อ)
-  const KEY_CUSTOMERS = ["is-cust-1", "is-cust-2", "is-cust-0"]; // เขียวมะนาวอ่อน ฟ้า ชมพู: สามสีที่ต่างกันมาก
+  const KEY_CUST = "is-cust-6"; // ม่วง: ไม่ใกล้สีสถานะใด (ขอบกับพื้นแยกกันชัดในภาพย่อ)
+  const KEY_CUSTOMERS = ["is-cust-1", "is-cust-2", "is-cust-0"]; // เขียวมะนาว ฟ้า ชมพู: สามสีที่ต่างกันมาก
   const LEGEND_ITEMS = Object.freeze([
     { id: "customer", text: "สีพื้น = ลูกค้า (ชื่ออยู่บนแท่งหรือข้างแท่ง)", draw: () => KEY_CUSTOMERS.map((cls) => `<span class="gantt-key-mini">${KEY_BAR(`is-todo ${cls}`)}</span>`).join("") },
     { id: "customer-side", text: "สีพื้น = ลูกค้า (ชื่ออยู่ในคอลัมน์ซ้าย)", draw: () => KEY_CUSTOMERS.map((cls) => `<span class="gantt-key-mini">${KEY_BAR(`is-todo ${cls}`)}</span>`).join("") },
@@ -2125,7 +2125,7 @@
     { id: "late", text: "ขอบแดง = ใบที่จะช้ากว่ากำหนดส่งเข้าคลัง", draw: () => KEY_BAR(`is-todo is-order-late ${KEY_CUST}`) },
     { id: "estimate", text: "ขอบเส้นประ = ประมาณจากค่าตั้งต้น", draw: () => KEY_BAR(`is-progress is-fallback ${KEY_CUST}`) },
     { id: "done", text: "ต้นแท่งสีเข้ม = ทำไปแล้ว", draw: () => KEY_BAR(`is-progress ${KEY_CUST}`, '<span class="gantt-fill" style="width:45%"></span>') },
-    { id: "over", text: "แถบน้ำตาล = สัปดาห์ที่งานเกินกำลัง (8 สัปดาห์ข้างหน้า)", draw: () => '<span class="gantt-over-wk"></span>' },
+    { id: "over", text: "แถบกรมท่า = สัปดาห์ที่งานเกินกำลัง (8 สัปดาห์ข้างหน้า)", draw: () => '<span class="gantt-over-wk"></span>' },
     { id: "span", text: "แถบบางบนหัวใบ = ช่วงของทั้งใบ", draw: () => KEY_BAR(`is-span is-todo ${KEY_CUST}`) },
     { id: "whdue", text: "กำหนดส่งเข้าคลัง", draw: () => '<span class="gantt-whdue">◆</span>' },
     { id: "deptdue", text: "กำหนดเสร็จของแผนก", draw: () => '<span class="gantt-due"></span>' },

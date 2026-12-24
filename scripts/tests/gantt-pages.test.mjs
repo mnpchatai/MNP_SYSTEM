@@ -2630,6 +2630,32 @@ test("palette (computed from styles.css): text ≥ 4.5:1 on every customer fill 
     // แท่งแคบไม่มีขอบในแท่ง: สีพื้นต้องแยกจากสีพื้นหน้า (ธีมมืด ≥ 2:1 ไม่เป็นก้อนดำ)
     if (theme === "dark") for (const tone of tones) assert.ok(ratio(pal[tone], tokens["--paper"]) >= 2, `dark ${tone} ${pal[tone]} on the page ${ratio(pal[tone], tokens["--paper"]).toFixed(2)}`);
   }
+  // ผิวกระจก: สีที่เห็นจริง = สีลูกค้า 86% บนพื้นหน้า + แสงขาวไล่จากบน (--gantt-sheen) · ตัวอักษรยังอ่านออก และลูกค้ายังแยกกันได้
+  const over = (under, top, alpha) => `#${[1, 3, 5].map((i) => Math.round(parseInt(under.slice(i, i + 2), 16) * (1 - alpha) + parseInt(top.slice(i, i + 2), 16) * alpha).toString(16).padStart(2, "0")).join("")}`;
+  const sheens = [...css.matchAll(/--gantt-sheen: linear-gradient\(180deg, rgb\(255 255 255 \/ (\.\d+)\)/g)].map(([, alpha]) => Number(alpha));
+  assert.equal(sheens.length, 2, "one sheen per theme");
+  for (const [theme, tokens, pal, sheen] of [["light", light, lightPal, sheens[0]], ["dark", dark, darkPal, sheens[1]]]) {
+    const glass = tones.map((tone) => over(tokens["--paper"], pal[tone], 0.86));
+    const lit = [...glass, ...tones.map((tone) => pal[`${tone}-done`])].flatMap((shade) => [shade, over(shade, "#ffffff", sheen)]);
+    for (const shade of lit) assert.ok(ratio(tokens["--ink"], shade) >= 4.5, `${theme}: text on glass ${shade} ${ratio(tokens["--ink"], shade).toFixed(2)}`);
+    const seen = glass.map((shade) => over(shade, "#ffffff", sheen / 3));
+    for (let i = 0; i < seen.length; i += 1) for (let j = i + 1; j < seen.length; j += 1) {
+      const d = deltaE2000(seen[i], seen[j]);
+      assert.ok(d >= ([8, 9].includes(i) || [8, 9].includes(j) ? 8 : 11), `${theme}: ${tones[i]} / ${tones[j]} too alike through the glass (ΔE00 ${d.toFixed(2)})`);
+    }
+  }
+  // ขอบแดงของใบช้า (--gantt-late) เห็นชัดบนวงสีพื้นหน้า และไม่ใกล้สีลูกค้าใด
+  const lateReds = [...css.matchAll(/--gantt-late: (#[0-9a-f]{6})/g)].map(([, hex]) => hex);
+  assert.equal(lateReds.length, 2, "one late red per theme");
+  for (const [tokens, pal, red] of [[light, lightPal, lateReds[0]], [dark, darkPal, lateReds[1]]]) {
+    assert.ok(ratio(red, tokens["--paper"]) >= 3, `late edge ${red}`);
+    for (let i = 0; i < G.CUSTOMER_TONES; i += 1) assert.ok(hueGap(hslHue(red), hslHue(pal[`--gantt-c${i}`])) >= 25, `late edge / c${i}`);
+  }
+  // เบลอจริงเฉพาะผิวที่ลอยทับแท่ง (ไม่ใส่กับแท่ง) และมีทางทึบเมื่อเครื่องไม่รองรับหรือผู้ใช้ลดความโปร่งใส
+  const blurred = css.split("\n").filter((row) => row.includes("backdrop-filter: blur(") && row.includes(".gantt"));
+  assert.ok(blurred.length >= 3 && blurred.every((row) => row.startsWith("    .gantt") || row.startsWith("    :is(.gantt")), "blur rules live inside the @supports / @media block");
+  assert.ok(blurred.every((row) => !/gantt-bar|gantt-fill/.test(row)), "no blur on bars");
+  assert.match(css, /@supports \(\(backdrop-filter[^{]*\{\s*@media screen and \(not \(prefers-reduced-transparency: reduce\)\)/);
   // สีพื้นและส่วนที่ทำแล้วห่างจากสีช้า เสี่ยง เสร็จ ของทั้งสองธีม ≥ 25° บนวงสี HSL (ใบยังไม่เริ่มบนพื้นเขียวไม่ดูเหมือนเสร็จ) · ฟ้า น้ำเงิน คราม ใช้ได้
   const statusHues = [light, dark].flatMap((tokens) => ["--warning", "--danger", "--success"].map((name) => [name, hslHue(tokens[name])]));
   for (const pal of [lightPal, darkPal]) for (let i = 0; i < G.CUSTOMER_TONES; i += 1) for (const shade of [`--gantt-c${i}`, `--gantt-c${i}-done`]) {
@@ -2644,13 +2670,13 @@ test("palette (computed from styles.css): text ≥ 4.5:1 on every customer fill 
 
 test("bar edge: red means one thing, an order that will be late to the warehouse; every other bar has its own customer colour, deeper; queue wait, overload, due lines and holidays are not red", () => {
   const css = fs.readFileSync("styles.css", "utf8");
-  assert.match(css, /\.gantt-bar\.is-order-late \{ --gs: var\(--danger\); --gantt-ring: inset 0 0 0 1px var\(--paper\); \}/);
+  assert.match(css, /\.gantt-bar\.is-order-late \{ --gs: var\(--gantt-late\); --gantt-ring: inset 0 0 0 1px var\(--paper\); \}/);
   assert.doesNotMatch(css, /\.gantt-bar(\.is-\w+)*\.is-(late|risk|progress|todo|done)\b[^{]*\{/, "no bar rule by state");
   const lineOf = (start) => { const line = css.split(/\r?\n/).find((text) => text.startsWith(start)); assert.ok(line, start); return line; };
   for (const start of [".gantt-day.is-sun {", ".gantt-due {", ".gantt-whdue {", ".gantt-mark.is-urgent {", ".gantt-over-wk {", ".gantt-cap-bottleneck {", ".gantt-cap-cell.is-over {", ".gantt-cap-table tr.is-bottleneck .gantt-cap-lane {"]) assert.doesNotMatch(lineOf(start), /--danger/, `${start} is not red`);
   assert.match(css, /\.gantt-chip \{ --gs: var\(--quiet\); \}/);
   for (const [state, token] of [["progress", "primary"], ["done", "success"], ["risk", "warning"], ["late", "danger"]]) assert.ok(css.includes(`.gantt-chip.is-${state} { --gs: var(--${token}); }`), state);
-  assert.match(css, /\.gantt-bar \{ --gc: var\(--gantt-cn\); --gc-done: var\(--gantt-cn-done\); --gs: var\(--gc-done\);[^}]*background: var\(--gantt-sheen\), var\(--gc\); border: 2px solid var\(--gs\);[^}]*box-shadow: var\(--gantt-ring\),/);
+  assert.match(css, /\.gantt-bar \{ --gc: var\(--gantt-cn\); --gc-done: var\(--gantt-cn-done\); --gs: color-mix\(in srgb, var\(--gc-done\) 72%, var\(--gc\)\);[^}]*background: var\(--gantt-sheen\), color-mix\(in srgb, var\(--gc\) 86%, transparent\); border: 2px solid var\(--gs\);[^}]*box-shadow: var\(--gantt-ring\),/);
   for (const rule of [/\.gantt-bar:hover \{ box-shadow: var\(--gantt-ring\),/, /\.gantt-bar:focus-visible \{[^}]*box-shadow: var\(--gantt-ring\),/, /\.gantt-bar\.is-span \{[^}]*box-shadow: var\(--gantt-ring\); \}/]) assert.match(css, rule, "hover, focus and the whole-order bar keep the inner ring");
   assert.match(css, /\.gantt-fill \{[^}]*background: var\(--gantt-sheen\), var\(--gc-done\); \}/, "finished share = deeper customer shade");
   assert.doesNotMatch(css, /\.gantt-bar\.is-(progress|done|risk|late) \{ --gb/, "no per-state fill rules");
@@ -2680,7 +2706,7 @@ test("legend wording: fill = customer (where the name is depends on the view), r
   assert.equal(textOf("customer"), "สีพื้น = ลูกค้า (ชื่ออยู่บนแท่งหรือข้างแท่ง)");
   assert.equal(textOf("customer-side"), "สีพื้น = ลูกค้า (ชื่ออยู่ในคอลัมน์ซ้าย)");
   assert.equal(textOf("late"), "ขอบแดง = ใบที่จะช้ากว่ากำหนดส่งเข้าคลัง");
-  assert.equal(textOf("over"), "แถบน้ำตาล = สัปดาห์ที่งานเกินกำลัง (8 สัปดาห์ข้างหน้า)");
+  assert.equal(textOf("over"), "แถบกรมท่า = สัปดาห์ที่งานเกินกำลัง (8 สัปดาห์ข้างหน้า)");
   assert.equal(textOf("estimate"), "ขอบเส้นประ = ประมาณจากค่าตั้งต้น");
   assert.equal(textOf("done"), "ต้นแท่งสีเข้ม = ทำไปแล้ว");
   const html = G.legendHtml(G.legendMarks(overviewModel("st=late,risk,progress,todo,done"), { view: "overview", range, holidays: new Set(), now: NOW }));
