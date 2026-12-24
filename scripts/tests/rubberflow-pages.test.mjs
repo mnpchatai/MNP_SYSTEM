@@ -2322,10 +2322,14 @@ test("two people on one step: the form of step 1 never saves into step 2, it clo
   await page.submit(key(1));
   assert.equal(JSON.stringify(stagesOf()), before, "step 2 is not recorded from the form of step 1");
   assert.match(env.log.toasts.at(-1).join(), /ขั้นนี้มีคนบันทึกแล้ว ค่าที่กรอกไม่ได้ถูกบันทึก,error/);
-  assert.doesNotMatch(env.log.hash, /job=/);
+  const closed = (html) => {
+    assert.match(html, /role="alert">ขั้นนี้มีคนบันทึกแล้ว</);
+    assert.doesNotMatch(html, /data-rff-form=/, "no other form opens by itself in its place");
+  };
+  closed(page.node.innerHTML);
   // ข้อมูลใหม่เข้ามาเองขณะเปิดฟอร์มขั้น 1: หน้าไม่สลับไปเปิดฟอร์มขั้น 2 เงียบ ๆ
   const late = floorPage(env, `p=work&job=${encodeURIComponent(key(1))}`);
-  assert.match(late.html, /role="alert">ขั้นนี้มีคนบันทึกแล้ว</);
+  closed(late.html);
   assert.ok(late.html.includes(`data-rff-open="${key(2)}"`), "step 2 waits in the list");
 });
 
@@ -2338,7 +2342,7 @@ test("a job that left the queue while its form was open says so instead of doing
   assert.match(env.log.toasts.at(-1).join(), /งานนี้ไม่อยู่ในคิวแล้ว ค่าที่กรอกไม่ได้ถูกบันทึก,error/);
 });
 
-test("a lost answer: pressing save again on the step that is already stored does not record the next step", async () => {
+test("a form still open on a step that is already stored records nothing, however often it is sent", async () => {
   const { env, key, stagesOf, byOther } = floorJob();
   const page = floorPage(env, `p=work&job=${encodeURIComponent(key(1))}`);
   byOther(1); // ฐานข้อมูลรับไปแล้ว ข้อมูลล่าสุดมาถึง แต่ฟอร์มเดิมยังเปิดอยู่
@@ -2356,7 +2360,28 @@ test("the head's table: a ticked row that someone recorded first stops the save,
   byOther(1, 1);
   await page.saveTable();
   assert.equal(JSON.stringify(stagesOf()), "[[1,[1]]]", "nothing was saved: not step 2 of batch 1, not batch 2");
-  assert.match(page.node.innerHTML, /1 ล็อตที่ติ๊กไว้มีคนบันทึกแล้วหรือทำต่อไม่ได้ ยังไม่มีล็อตไหนถูกบันทึก/);
+  assert.match(page.node.innerHTML, /1 ล็อตที่ติ๊กไว้มีคนบันทึกแล้วหรือทำต่อไม่ได้ เอาออกจากรายการที่จะบันทึกแล้ว/);
   assert.match(page.node.innerHTML, new RegExp(`data-rff-pick="${key(1, 2).replace("|", "\\|")}" checked`), "the other row stays ticked");
   assert.doesNotMatch(page.node.innerHTML, new RegExp(`data-rff-pick="${key(2, 1).replace("|", "\\|")}" checked`), "step 2 is not ticked by itself");
+});
+
+test("the head's table says so when a redraw takes a ticked row away before save is pressed", async () => {
+  const { env, key, stagesOf, byOther } = floorJob({ batches: 2 });
+  const page = floorPage(env, "p=mixing");
+  page.pick(key(1, 1));
+  page.pick(key(1, 2));
+  byOther(1, 1);
+  const redrawn = floorPage(env, "p=mixing").html; // ข้อมูลใหม่เข้ามา หน้าวาดใหม่เอง
+  assert.match(redrawn, /data-rff-problem>1 ล็อตที่ติ๊กไว้มีคนบันทึกแล้วหรือทำต่อไม่ได้/);
+  assert.match(redrawn, /บันทึก 1 ล็อต/);
+  assert.equal(JSON.stringify(stagesOf()), "[[1,[1]]]");
+});
+
+test("typing in a table row whose step someone recorded says so instead of ignoring the value", () => {
+  const { env, key, byOther } = floorJob({ batches: 2 });
+  const page = floorPage(env, "p=mixing");
+  byOther(1, 1);
+  const input = { dataset: { job: key(1, 1), k: "mixerTemp" }, value: "81" };
+  page.node.handlers.input({ target: { closest: () => input } });
+  assert.match(page.node.innerHTML, /data-rff-problem>ขั้นนี้มีคนบันทึกแล้ว</);
 });

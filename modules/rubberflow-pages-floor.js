@@ -168,7 +168,8 @@
     const asked = ctx.params.get("job");
     // ระหว่างรอผลบันทึก: ฟอร์มค้างที่งานเดิม (ข้อมูลในหน้าขยับไปขั้นถัดไปแล้ว)
     const chosen = ui.saving?.single ?? jobs.find((job) => job.key === asked) ?? null;
-    const shown = chosen ?? jobs.find(F().canStart) ?? null;
+    // งานที่เปิดไว้หายไป: ไม่เปิดงานอื่นแทนเอง (ฟอร์มขั้นถัดไปที่เติมค่าไว้แล้วจะถูกกดบันทึกต่อโดยไม่ทันสังเกต)
+    const shown = chosen ?? (asked ? null : jobs.find(F().canStart)) ?? null;
     const filters = [{ id: null, label: "ทุกสถานี" }, ...R().STAGES.map((id) => ({ id, label: R().STAGE_LABEL[id] }))];
     const filterHtml = `<div class="rff-filter" role="group" aria-label="กรองตามสถานี">${filters.map((row) => { const count = F().readyCount(all, row.id); return `<button type="button" data-rff-station="${row.id ?? ""}" aria-pressed="${station === row.id}">${esc(row.label)} <b>${count}</b></button>`; }).join("")}</div>`;
     const groups = F().groupsOf(jobs).map((group) => {
@@ -186,6 +187,14 @@
 
   // ---------- ตารางบันทึกหลายล็อต (หัวหน้า RB) ----------
   const pickable = (ctx, station) => jobsOf(ctx).filter((job) => job.station === station && F().canStart(job));
+  // แถวที่ติ๊กไว้ทำต่อไม่ได้แล้ว (คนอื่นบันทึกไปก่อน / ถูกกัก): เอาออกพร้อมบอกเสมอ ทั้งตอนวาดหน้าใหม่และตอนกดบันทึก
+  function dropLost(jobs, station) {
+    const lost = [...ui.picked].filter((key) => { const job = jobs.find((row) => row.key === key); return !job || (job.station === station && !F().canStart(job)); });
+    if (!lost.length) return false;
+    for (const key of lost) { ui.picked.delete(key); if (!jobs.some((job) => job.key === key)) ui.drafts.delete(key); }
+    ui.error = { key: null, table: station, text: `${lost.length} ล็อตที่ติ๊กไว้มีคนบันทึกแล้วหรือทำต่อไม่ได้ เอาออกจากรายการที่จะบันทึกแล้ว ตรวจก่อนกดบันทึก` };
+    return true;
+  }
   function tableHtml(ctx, station, jobs, title) {
     const env = envOf(ctx);
     const rows = jobs.map((job) => { const draft = draftOf(job); return { job, draft, fields: F().fieldsOf(job, draft, ctx.data, env).filter((field) => field.k !== "shift" && !(field.extra && !draft.touched[field.k])) }; });
@@ -227,7 +236,7 @@
     if (isStaff(ctx) || !ctx.can("station")) {
       return `${tabs}${doneHtml(ctx)}<div class="card rf-card rff-goto"><span class="rff-ico">${uiIcon(STATION_ICON[station])}</span><p>${ready.length ? `พร้อมทำ ${ready.length} งาน` : "ไม่มีงานค้าง"}</p>${ctx.ui.link(isStaff(ctx) && ctx.can("station") ? "บันทึกที่งานของฉัน" : "ดูคิวงาน", ctx.url("work", { station }), "btn rf-btn")}</div>`;
     }
-    for (const key of [...ui.picked]) if (!all.some((job) => job.key === key) && !ui.saving) ui.picked.delete(key);
+    if (!ui.saving) dropLost(all, station);
     const steps = [...new Set(ready.map((job) => job.step))].sort();
     const tables = steps.map((step) => { const list = ready.filter((job) => job.step === step); return tableHtml(ctx, station, list, list[0].label); }).join("");
     const waiting = jobs.filter((job) => !F().canStart(job));
@@ -302,7 +311,7 @@
     for (const row of sent) if (conflict && !now.has(row.job.key)) { ui.drafts.delete(row.job.key); ui.picked.delete(row.job.key); }
     ui.error = { key: job.key, table, text: table && sent.length > 1 ? `${text} (${job.ref}) ยังไม่มีล็อตไหนถูกบันทึก` : text };
     // งานหายไปจากคิวแล้ว (คนอื่นทำไปแล้ว): ปิดฟอร์ม บอกเหตุผลที่รายการ
-    if (!table && !now.has(job.key)) { host.setParams({ job: null }); ui.error = null; ui.done = null; host.paint(); root.showToast?.(text, "error"); return; }
+    if (!table && !now.has(job.key)) { host.setParams({ job: job.key }); ui.error = null; ui.done = null; host.paint({ error: true }); root.showToast?.(text, "error"); return; }
     host.paint({ error: true });
   }
 
@@ -373,7 +382,10 @@
     // ค่าของช่องเปลี่ยน: อัปเดตสีและคำเตือนของช่องนั้นในที่เดิม (ไม่วาดทั้งหน้า) · ช่องที่ทำให้ช่องอื่นโผล่/หายจึงวาดใหม่
     const update = (input, value) => {
       const job = jobBy(input.dataset.job);
-      if (!job) return;
+      if (!job) {
+        if (table) { ui.error = { key: null, table, text: goneText(jobsOf(host.fresh()), input.dataset.job) }; host.paint({ error: true }); }
+        return;
+      }
       const ctxNow = host.fresh();
       const draft = draftOf(job);
       const shape = () => F().fieldsOf(job, draft, ctxNow.data, envOf(ctxNow)).map((field) => `${field.k}${field.std ?? ""}`).join();
@@ -443,15 +455,8 @@
       }
       if (at("[data-rff-save]")) {
         const all = jobsOf(host.fresh());
-        // แถวที่ติ๊กไว้ทำต่อไม่ได้แล้ว (คนอื่นบันทึกไปก่อน / ถูกกัก): ไม่บันทึกแถวที่เหลือไปเงียบ ๆ ให้ตรวจก่อน
-        const lost = [...ui.picked].filter((key) => { const job = all.find((row) => row.key === key); return !job || (job.station === table && !F().canStart(job)); });
-        if (lost.length) {
-          for (const key of lost) { ui.picked.delete(key); if (!all.some((job) => job.key === key)) ui.drafts.delete(key); }
-          ui.done = null;
-          ui.error = { key: null, table, text: `${lost.length} ล็อตที่ติ๊กไว้มีคนบันทึกแล้วหรือทำต่อไม่ได้ ยังไม่มีล็อตไหนถูกบันทึก ตรวจแล้วกดบันทึกอีกครั้ง` };
-          host.paint({ error: true });
-          return;
-        }
+        // ไม่บันทึกแถวที่เหลือไปเงียบ ๆ ให้ตรวจก่อน
+        if (dropLost(all, table)) { ui.done = null; host.paint({ error: true }); return; }
         const jobs = all.filter((job) => job.station === table && F().canStart(job) && ui.picked.has(job.key));
         if (jobs.length) save(host, jobs, table);
       }
@@ -467,8 +472,8 @@
       ui.drafts.delete(key);
       ui.error = null;
       ui.done = null;
-      host.setParams({ job: null });
-      host.paint();
+      host.setParams({ job: key }); // คงงานที่หายไว้ใน URL: รายการบอกเหตุผล และไม่เปิดงานอื่นแทน
+      host.paint({ error: true });
       root.showToast?.(`${text} ค่าที่กรอกไม่ได้ถูกบันทึก`, "error");
     });
   }
