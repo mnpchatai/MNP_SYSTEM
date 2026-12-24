@@ -5375,7 +5375,8 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .gantt-count { font-variant-numeric: tabular-nums; font-weight: 700; }
 .gantt-empty { margin: 0; padding: 28px 16px; text-align: center; color: var(--muted); background: var(--paper); border: 1px dashed var(--line); border-radius: var(--radius-md); }
 
-.gantt-scroll { position: relative; overflow: auto; max-height: max(320px, calc(100vh - 230px)); max-height: max(320px, calc(100dvh - 230px)); background: var(--gantt-air), var(--paper); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 10px 28px -18px color-mix(in srgb, var(--primary) 45%, transparent); overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+/* กรอบเป็นเงานอกกล่อง ไม่ใช่ border: border 1 px ทำให้ขอบซ้ายตกครึ่งพิกเซลบนจอที่ขยาย 125–175% แล้วมีเศษตัวอักษรโผล่ข้างคอลัมน์ชื่อ */
+.gantt-scroll { position: relative; overflow: auto; max-height: max(320px, calc(100vh - 230px)); max-height: max(320px, calc(100dvh - 230px)); background: var(--gantt-air), var(--paper); border: 0; border-radius: 14px; box-shadow: 0 0 0 1px var(--line), 0 10px 28px -18px color-mix(in srgb, var(--primary) 45%, transparent); overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .gantt-scroll:focus-visible { outline: 3px solid var(--primary); outline-offset: -3px; }
 .gantt-inner { position: relative; width: calc(var(--gantt-label) + var(--gantt-w)); }
 .gantt-head { position: sticky; top: 0; z-index: 4; display: flex; background: var(--paper); border-bottom: 1px solid var(--line); }
@@ -5444,9 +5445,8 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
    สถานะเป็นวงนอก 1.5 px เว้นช่องสีพื้นหน้า 1 px (--gantt-ring ใช้ต่อใน hover / โฟกัส) · ขอบเส้นประของประมาณการไม่มีในแท่งแคบ (title และหน้าต่างรายละเอียดบอกอยู่)
    พักงาน / โฟกัส (outline) ถอยออกไปนอกวงสถานะ */
 .gantt-bar.is-thin { border-width: 0; border-radius: 3px; }
-/* ธีมสว่าง: สีพื้นอ่อนเกินไปสำหรับแท่งไม่กี่พิกเซล ใช้สีเดียวกับขอบของแท่งปกติ */
-.gantt-bar.is-thin { background: var(--gantt-sheen), color-mix(in srgb, var(--gc-done) 72%, var(--gc)); }
-:root[data-theme="dark"] .gantt-bar.is-thin { background: var(--gantt-sheen), var(--gc); }
+/* สีพื้นทึบเดิม (ส่วนที่ทำแล้วต้องยังเข้มกว่าให้เห็น) + ขอบบาง 1 px สีเดียวกับขอบแท่งปกติ: สีอ่อนในธีมสว่างไม่กลืนกับพื้น */
+.gantt-bar.is-thin { --gantt-ring: inset 0 0 0 1px var(--gs); background: var(--gantt-sheen), var(--gc); }
 .gantt-bar.is-thin.is-order-late { --gantt-ring: 0 0 0 1px var(--paper), 0 0 0 2.5px var(--gs); }
 .gantt-bar.is-thin > .gantt-fill { top: 0; bottom: 0; left: 0; max-width: 100%; }
 .gantt .gantt-bar.is-thin:is(.is-hold, :focus-visible) { outline-offset: 4px; }
@@ -5818,16 +5818,16 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .gantt-baseline-lines { margin: 0; padding-left: 18px; font-size: var(--text-meta); }
 /* กระจกฝ้า (acrylic): เฉพาะผิวที่มีแท่งเลื่อนผ่านข้างใต้ · หัววันที่ใช้ ::before เพราะ backdrop-filter บนหัวเองทำให้มุมซ้ายบน (ลูกของมัน) เบลอเลขวันไม่ได้
    คอลัมน์ชื่อเบลอเฉพาะภาพรวม (แผนกละช่อง ไม่เกิน 9 ช่อง) · มุมมองอื่นมีได้หลายร้อยแถว คงทึบ · เครื่องที่ไม่รองรับ หรือผู้ใช้ตั้งลดความโปร่งใส = พื้นทึบ
-   ห้ามครอบกระจกด้วย not (prefers-reduced-transparency): Safari / Firefox ไม่รู้จักคำถามนี้ จะข้ามกระจกทั้งก้อน · เงาซ้าย 1 px ของคอลัมน์ชื่อปิดช่องครึ่งพิกเซลบนจอที่ขยาย 150%
+   ห้ามครอบกระจกด้วย not (prefers-reduced-transparency): Safari / Firefox ไม่รู้จักคำถามนี้ จะข้ามกระจกทั้งก้อน
    ภาพรวมไม่ต้องมีปลายจางที่ขอบคอลัมน์ (.gantt-edge): เห็นแท่งต่อเข้าไปใต้กระจกอยู่แล้ว */
 .gantt { --gantt-air: radial-gradient(70% 90% at 12% 0%, color-mix(in srgb, #4f8dff 13%, transparent), transparent 70%), radial-gradient(60% 80% at 92% 8%, color-mix(in srgb, #a56bff 11%, transparent), transparent 70%), radial-gradient(80% 70% at 60% 105%, color-mix(in srgb, #2fd0dc 12%, transparent), transparent 72%); }
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+@supports (color: color-mix(in srgb, red 50%, blue)) and ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   @media screen {
     .gantt { --glass-head: 82%; --glass-side: 74%; --glass-pop: 86%; }
     .gantt-head { background: transparent; }
     .gantt-head::before { content: ""; position: absolute; z-index: -1; inset: 0; background: color-mix(in srgb, var(--paper) var(--glass-head), transparent); -webkit-backdrop-filter: blur(14px) saturate(1.5); backdrop-filter: blur(14px) saturate(1.5); }
     .gantt-corner { background: color-mix(in srgb, var(--paper) var(--glass-head), transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
-    .gantt.is-overview .gantt-row > .gantt-label.is-band { background: color-mix(in srgb, var(--paper) var(--glass-side), transparent); box-shadow: -1px 0 0 var(--paper); -webkit-backdrop-filter: blur(12px) saturate(1.5); backdrop-filter: blur(12px) saturate(1.5); }
+    .gantt.is-overview .gantt-row > .gantt-label.is-band { background: color-mix(in srgb, var(--paper) var(--glass-side), transparent); -webkit-backdrop-filter: blur(12px) saturate(1.5); backdrop-filter: blur(12px) saturate(1.5); }
     .gantt.is-overview .gantt-row:nth-child(even) > .gantt-label.is-band { background: color-mix(in srgb, color-mix(in srgb, var(--primary) 5%, var(--paper)) var(--glass-side), transparent); }
     .gantt.is-overview .gantt-edge { visibility: hidden; }
     :is(.gantt-popup, .gantt-legend, .gantt-more > .gantt-tools) { background: color-mix(in srgb, var(--paper) var(--glass-pop), transparent); border-color: color-mix(in srgb, var(--line) 70%, transparent); -webkit-backdrop-filter: blur(22px) saturate(1.6); backdrop-filter: blur(22px) saturate(1.6); }
@@ -5835,6 +5835,7 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
   @media screen and (prefers-reduced-transparency: reduce) {
     .gantt { --glass-head: 100%; --glass-side: 100%; --glass-pop: 100%; }
     .gantt-head::before, .gantt-corner, .gantt.is-overview .gantt-row > .gantt-label.is-band, :is(.gantt-popup, .gantt-legend, .gantt-more > .gantt-tools) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+    .gantt.is-overview .gantt-edge { visibility: visible; }
   }
 }
 /* บอกบนกระดาษว่าภาพรวมไม่รวมแผนกใด (บนจอปุ่มแสดง / ซ่อนบอกอยู่แล้ว) */
