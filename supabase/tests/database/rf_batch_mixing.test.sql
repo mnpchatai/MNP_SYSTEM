@@ -72,6 +72,13 @@ create function bm_t.s3(p_dump numeric default 95) returns jsonb language sql im
   select jsonb_build_object('stage', 3, 'mixerTemp', 60, 'dumpTemp', p_dump, 'mixMin', 2) $$;
 create function bm_t.all4() returns jsonb language sql stable as $$ select jsonb_build_array(bm_t.s0(), bm_t.s1(), bm_t.s2(), bm_t.s3()) $$;
 create function bm_t.two() returns jsonb language sql stable as $$ select jsonb_build_array(bm_t.s1(), bm_t.s2()) $$;
+-- ขั้นผสมที่บันทึกตั้งแต่ 20270309010000 มี at by machine shift (auto) ที่เซิร์ฟเวอร์ประทับ: ตัดออกเพื่อเทียบเฉพาะค่าที่บันทึก
+create function bm_t.plain(p_stages jsonb) returns jsonb language sql immutable as $$
+  select jsonb_agg(t.e - array['at', 'by', 'machine', 'shift', 'auto'] order by t.ord) from jsonb_array_elements(p_stages) with ordinality as t(e, ord)
+$$;
+create function bm_t.params(p_id text) returns jsonb language sql stable as $$
+  select (bm_t.lot(p_id) -> 'params') || jsonb_build_object('stages', bm_t.plain(bm_t.lot(p_id) -> 'params' -> 'stages'))
+$$;
 -- แถวล็อตผสมที่ client ส่ง
 create function bm_t.row(p_id text, p_req text, p_params jsonb, p_good numeric default 48, p_scrap numeric default 0) returns jsonb language sql stable as $$
   select jsonb_build_object('id', p_id, 'stage', 'mixing', 'uom', 'kg', 'machine', 'KN-01', 'shift', 'D',
@@ -239,8 +246,12 @@ select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
 select set_config('test.v0', bm_t.rver()::text, true);
 select lives_ok($$ select bm_t.mix('MX-A1', 'REQ-A', 1, jsonb_build_array(bm_t.s3(), bm_t.s2(), bm_t.s1(), bm_t.s0(999)), 50, 0.5) $$,
   'RB records batch 1 (exactly one batch plus 0.5 kg)');
-select is(bm_t.lot('MX-A1') -> 'params', jsonb_build_object('batchNo', 1, 'batches', 1, 'stages', jsonb_build_array(bm_t.s0(999), bm_t.s1(), bm_t.s2(), bm_t.s3())),
+select is(bm_t.params('MX-A1'), jsonb_build_object('batchNo', 1, 'batches', 1, 'stages', jsonb_build_array(bm_t.s0(999), bm_t.s1(), bm_t.s2(), bm_t.s3())),
   'the lot stores its batch number, one batch and the parts in order');
+select ok((select count(*) = 4 and bool_and(coalesce(jsonb_typeof(s.e -> 'at') = 'number' and s.e ->> 'by' = bm_t.lot('MX-A1') ->> 'operator'
+                                                     and s.e ->> 'machine' = 'KN-01' and s.e ->> 'shift' = 'D' and not (s.e ? 'auto'), false))
+           from jsonb_array_elements(bm_t.lot('MX-A1') -> 'params' -> 'stages') as s(e)),
+  'each part is stamped by the server with its time, recorder, machine and shift (nothing was marked as filled in by the system)');
 select is(bm_t.lot('MX-A1') ->> 'qc' || ' ' || (bm_t.lot('MX-A1') ->> 'holdReasons'), 'pass []', 'preparation far from its standard never holds');
 select is(bm_t.req_state('REQ-A'), 'issued/-', 'the requisition stays issued with batches waiting');
 reset role;
@@ -273,7 +284,7 @@ select throws_ok($$ select bm_t.mix('MX-A9', 'REQ-A', 1, bm_t.all4()) $$, 'RF_IN
 
 -- ส่วนที่สูตรไม่มีค่ามาตรฐาน: ไม่บังคับและไม่กัก
 select lives_ok($$ select bm_t.mix('MX-B1', 'REQ-B', 1, bm_t.two()) $$, 'mix 1 and 2 are enough on a two-row recipe');
-select is(bm_t.lot('MX-B1') -> 'params' -> 'stages', bm_t.two(), 'a part not done has no row');
+select is(bm_t.plain(bm_t.lot('MX-B1') -> 'params' -> 'stages'), bm_t.two(), 'a part not done has no row');
 select lives_ok($$ select bm_t.mix('MX-B2', 'REQ-B', 2, jsonb_build_array(bm_t.s0(5), bm_t.s1(), bm_t.s2(), bm_t.s3(500))) $$,
   'optional parts may be recorded without a standard');
 select is(bm_t.lot('MX-B2') ->> 'qc' || ' ' || jsonb_array_length(bm_t.lot('MX-B2') -> 'params' -> 'stages'), 'pass 4',
@@ -315,7 +326,7 @@ select is(bm_t.changes('MX-B1'), '{"stage0.mixMin":[8,9],"stage3.dumpTemp":[70,7
 select lives_ok($$ select bm_t.fix_stages('MX-B1', bm_t.two()) $$, 'and removes them by leaving the rows out');
 select is(bm_t.changes('MX-B1'),
   '{"stage0.mixMin":[9,null],"stage3.mixerTemp":[60,null],"stage3.dumpTemp":[72,null],"stage3.mixMin":[2,null]}'::jsonb, 'removed values go to null');
-select is(bm_t.lot('MX-B1') -> 'params', jsonb_build_object('batchNo', 1, 'batches', 1, 'stages', bm_t.two()), 'the lot keeps its batch number');
+select is(bm_t.params('MX-B1'), jsonb_build_object('batchNo', 1, 'batches', 1, 'stages', bm_t.two()), 'the lot keeps its batch number');
 -- batchNo แก้ไม่ได้ · กติกาเดียวกับตอนสร้าง
 select throws_ok($$ select bm_t.fix('lots', 'MX-B1', jsonb_build_object('params', (bm_t.lot('MX-B1') -> 'params') || '{"batchNo":2}'::jsonb), 'correctLot') $$,
   'RF_INVALID_CORRECTION', 'the batch number is not editable: nothing changed');

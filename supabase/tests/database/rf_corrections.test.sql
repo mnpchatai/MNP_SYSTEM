@@ -149,6 +149,18 @@ create function rc_t.receive(p_id text, p_qty numeric) returns jsonb language sq
   select rc_t.rf(jsonb_build_object('transfers', jsonb_build_object('upsert', jsonb_build_array(
     rc_t.tr(p_id) || jsonb_build_object('status', 'received', 'qtyReceived', p_qty)))), 'receiveTransfer')
 $$;
+-- ใบส่งมอบเดิม (ก่อน 20270309010000 สร้างผ่าน RPC ไม่ได้แล้ว): ใส่ตรงแบบที่ตัวเขียนเดิมทำ (20270113010000) = แถว in_transit
+-- และ transferred_qty ของล็อตเพิ่ม · เรียกหลัง reset role เท่านั้น
+create function rc_t.old_note(p_id text, p_lot text, p_qty numeric) returns void language plpgsql as $$
+begin
+  insert into public.rf_transfers (is_test, transfer_no, lot_no, order_no, from_stage, to_stage, uom, qty_sent, remaining, note, status, created_by)
+  select true, p_id, l.lot_no, l.order_no, l.stage, case l.stage when 'mixing' then 'extrusion' when 'extrusion' then 'curing' else 'finishing' end,
+         l.uom, p_qty, 0, '', 'in_transit', current_setting('test.p_sbx_rb_staff')::uuid
+  from public.rf_lots l where l.is_test and l.lot_no = p_lot;
+  update public.rf_lots set transferred_qty = trim_scale(round(transferred_qty + p_qty, 3)), updated_at = now() where is_test and lot_no = p_lot;
+  update public.rf_master_state set version = version + 1 where is_test;
+end;
+$$;
 create function rc_t.qc(p_id text, p_lot text, p_result text) returns jsonb language sql volatile as $$
   select rc_t.rf(jsonb_build_object('qcRecords', jsonb_build_object('upsert', jsonb_build_array(jsonb_build_object(
     'id', p_id, 'lotId', p_lot, 'orderId', rc_t.lot(p_lot) ->> 'orderId', 'stage', rc_t.lot(p_lot) ->> 'stage',
@@ -159,6 +171,12 @@ create function rc_t.extrude(p_id text, p_wo text, p_tr text, p_qty numeric, p_p
     'id', p_id, 'stage', 'extrusion', 'orderId', p_wo, 'uom', 'm', 'machine', 'EX-11', 'shift', 'D', 'dieId', 'DIE-C',
     'sources', jsonb_build_array(jsonb_build_object('type', 'transfer', 'id', p_tr, 'qty', p_qty)),
     'params', p_params, 'goodQty', 120, 'scrapQty', 2, 'scrapReason', '', 'qc', 'pass')))), 'recordExtrusion')
+$$;
+create function rc_t.extrude_lot(p_id text, p_wo text, p_lot text, p_qty numeric, p_params jsonb) returns jsonb language sql volatile as $$
+  select rc_t.rf(jsonb_build_object('lots', jsonb_build_object('upsert', jsonb_build_array(jsonb_build_object(
+    'id', p_id, 'stage', 'extrusion', 'orderId', p_wo, 'uom', 'm', 'machine', 'EX-11', 'shift', 'D', 'dieId', 'DIE-C',
+    'sources', jsonb_build_array(jsonb_build_object('type', 'lot', 'id', p_lot, 'qty', p_qty)),
+    'params', p_params, 'goodQty', 1, 'scrapQty', 0, 'scrapReason', '')))), 'recordExtrusion')
 $$;
 create function rc_t.finish(p_extra jsonb) returns jsonb language sql volatile as $$
   select rc_t.rf(jsonb_build_object('lots', jsonb_build_object('upsert', jsonb_build_array(
@@ -283,7 +301,16 @@ update public.rf_lots set ready_at = now() - interval '1 hour' where is_test and
 update public.rf_master_state set version = version + 1 where is_test;
 set local role authenticated;
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
-select ok(rc_t.transfer('TR-C1', 'MX-C1', 30) is not null, 'RB sends 30 kg of MX-C1 to extrusion');
+-- 20270309010000: สร้างใบส่งมอบใหม่ไม่ได้อีก (ทุกคน) · ใบเดิมยังรับ แก้ ยกเลิก และใช้ต่อได้ จึงใส่ใบเดิมตรง ๆ
+select throws_ok($$ select rc_t.transfer('TR-C1', 'MX-C1', 30) $$, 'RF_TRANSFER_CLOSED', 'RB staff cannot create a new transfer note, even for a passed and rested lot');
+select public.app_sandbox_enter(current_setting('test.p_sbx_rb_mgr')::uuid);
+select throws_ok($$ select rc_t.transfer('TR-C1', 'MX-C1', 30) $$, 'RF_TRANSFER_CLOSED', 'nor can the RB head');
+select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
+select throws_ok($$ select rc_t.transfer('TR-C1', 'MX-C1', 30) $$, 'RF_TRANSFER_CLOSED', 'nor the PP planner');
+reset role;
+select rc_t.old_note('TR-C1', 'MX-C1', 30);
+set local role authenticated;
+select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
 
 -- 5. ใบส่งมอบระหว่างทาง: แก้ / ยกเลิก -------------------------------------------------------------------------------------------
 select throws_ok($$ select rc_t.trfix('TR-C1', '{"qtySent":35}'::jsonb, 'correctTransfer', 'นับใหม่ได้ 35') $$, 'RF_FORBIDDEN', 'RB staff cannot correct a transfer');
@@ -353,7 +380,8 @@ select ok(rc_t.req('REQ-C1') ->> 'status' = 'issued' and rc_t.req('REQ-C1') -> '
 select throws_ok($$ select rc_t.lotfix('MX-C1', '{}'::jsonb, 'cancelLot', 'อีกครั้ง') $$, 'RF_INVALID_TRANSITION', 'a cancelled lot cannot be cancelled again');
 select throws_ok($$ select rc_t.lotfix('MX-C1', '{"goodQty":50}'::jsonb, 'correctLot', 'แก้') $$, 'RF_INVALID_TRANSITION', 'nor corrected');
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
-select throws_ok($$ select rc_t.transfer('TR-C2', 'MX-C1', 10) $$, 'RF_INVALID_TRANSITION', 'a cancelled lot cannot be transferred');
+select throws_ok($$ select rc_t.extrude_lot('EX-C0', 'WO-C', 'MX-C1', 10, '{"reworkKg":0}'::jsonb) $$, 'RF_INVALID_TRANSITION',
+  'the next station cannot take a cancelled lot');
 select public.app_sandbox_enter(current_setting('test.p_sbx_qa_mgr')::uuid);
 select throws_ok($$ select rc_t.qc('QC-C1', 'MX-C1', 'hold') $$, 'RF_INVALID_TRANSITION', 'QA cannot record a result on a cancelled lot');
 
@@ -403,7 +431,7 @@ select ok(rc_t.lotfix('EX-S1', rc_t.use_qty('EX-S1', 25) || rc_t.params('EX-S1',
 select is((rc_t.tr('TR-S1') ->> 'remaining')::numeric, 15::numeric, 'the transfer gives the extra 5 kg');
 select is((rc_t.mold('DIE-C') ->> 'totalUsage')::numeric || '/' || (rc_t.mold('DIE-C') ->> 'usageSinceClean')::numeric, '220/220', 'the die counter follows the length (-20 m)');
 select is((rc_t.lot('EX-S1') -> 'sources' -> 0 ->> 'qty')::numeric || '/' || (rc_t.lot('EX-S1') -> 'params' ->> 'useKg')::numeric, '25/25', 'the lot records the new use');
-select is(rc_t.lot('EX-S1') ->> 'qc' || ' ' || (rc_t.lot('EX-S1') ->> 'holdReasons'), 'hold ["ความหนา 2.7 mm นอกสเปก"]', 'the new thickness holds the lot');
+select is(rc_t.lot('EX-S1') ->> 'qc' || ' ' || (rc_t.lot('EX-S1') ->> 'holdReasons'), 'hold ["ความหนา 2.7 mm นอกสเปก 2.5±0.12"]', 'the new thickness holds the lot');
 select is((select array_agg(k order by k) from jsonb_object_keys(rc_t.lot('EX-S1') -> 'corrections' -> 0 -> 'changes') k),
   array['goodQty', 'thickness', 'useQty'], 'the changed fields are listed');
 select public.app_sandbox_enter(current_setting('test.p_sbx_qa_staff')::uuid);
