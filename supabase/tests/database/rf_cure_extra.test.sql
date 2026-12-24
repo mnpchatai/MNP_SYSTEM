@@ -330,12 +330,19 @@ select is(ce_t.verdict('CU-1'), 'pass []', 'nor is one that the new spec would h
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
 select throws_ok($$ select ce_t.fix('lots', 'CU-1', '{"goodQty":9}', 'correctLot') $$, 'RF_FORBIDDEN', 'RB staff still cannot correct a lot');
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_mgr')::uuid);
+select lives_ok($$ select ce_t.fix('lots', 'CU-1', '{"scrapReason":"note 1"}', 'correctLot') $$, 'a correction that leaves the cure values alone');
+select is(ce_t.verdict('CU-1'), 'pass []', 'does not hold a passed lot because the spec became tighter');
 select throws_ok($$ select ce_t.fix('lots', 'CU-1', '{"params":{"method":"hcm","temp":160,"time":240,"pressure":150}}', 'correctLot') $$, 'RF_INVALID_CORRECTION',
   'sending another method or a pressure for an oven lot changes nothing');
 select lives_ok($$ select ce_t.fix('lots', 'CU-1', '{"params":{"method":"hcm","temp":161,"time":240,"pressure":150}}', 'correctLot') $$, 'the RB head corrects the temperature');
 select is(ce_t.lot('CU-1') -> 'params', '{"method":"oven","temp":161,"time":240}'::jsonb, 'the stored method stays and no pressure appears');
 select is(ce_t.lot('CU-1') -> 'corrections' -> -1 -> 'changes', '{"temp":[160,161]}'::jsonb, 'only the temperature is in the changes');
 select is(ce_t.verdict('CU-1'), 'hold ["อุณหภูมิอบ 161 °C นอกสเปก", "เวลาอบ 240 นาที นอกสเปก"]', 'judged by the spec as it is now');
+-- ปลดล็อตที่กักได้เฉพาะ QA: หัวหน้า RB ลบสเปกแล้วแก้ช่องอื่นของล็อต ผลกักเดิมคงอยู่
+select lives_ok($$ select ce_t.spec('RB-T-01', '{}'::jsonb) $$, 'the RB head clears the spec');
+select lives_ok($$ select ce_t.fix('lots', 'CU-1', '{"scrapReason":"note 2"}', 'correctLot') $$, 'and corrects something other than the cure values');
+select is(ce_t.verdict('CU-1'), 'hold ["อุณหภูมิอบ 161 °C นอกสเปก", "เวลาอบ 240 นาที นอกสเปก"]', 'the lot stays on hold with its reasons');
+select lives_ok($$ select ce_t.spec('RB-T-01', current_setting('test.spec2')::jsonb) $$, 'the spec is put back');
 select lives_ok($$ select ce_t.fix('lots', 'CU-1', '{"params":{"temp":155,"time":200}}', 'correctLot') $$, 'a correction without a method');
 select is(ce_t.verdict('CU-1') || ' ' || (ce_t.lot('CU-1') -> 'params' ->> 'method'), 'pass [] oven', 'uses the stored one and passes');
 select throws_ok($$ select ce_t.fix('lots', 'CU-4', '{"params":{"temp":200,"time":150}}', 'correctLot') $$, 'RF_INVALID_LOT', 'an HCM lot still needs its pressure');

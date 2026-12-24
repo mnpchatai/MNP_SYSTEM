@@ -946,7 +946,10 @@ begin
 
   -- qc / เหตุผลกัก: ตกแต่งไม่แตะ · fail คงเดิม · เหตุผลอัตโนมัติใหม่มี = hold · ไม่มี + ไม่มีผลตรวจ QA และไม่มี NCR ที่ยังไม่ปิดของล็อต = pass
   --   · มีผลตรวจ QA = qc ของ QA คงเดิม · เหตุผลที่ NCR เติม ("เปิด <เลข NCR>") คงอยู่ เหตุผลอัตโนมัติถูกแทน
-  if v_old.stage = 'finishing' then
+  -- ล็อตอบที่มีวิธีอบและค่าอบไม่ได้เปลี่ยน (20270308010000): ผลเดิมคงอยู่ แม้สเปกของรหัสยางเปลี่ยนไปแล้ว
+  --   (หัวหน้า RB ตั้งสเปกได้ แต่ปลดล็อตที่กักได้เฉพาะ QA · การแก้สเปกแล้วแก้ช่องอื่นของล็อตจึงไม่ปลดหรือกักล็อต)
+  if v_old.stage = 'finishing'
+     or (v_old.stage = 'curing' and v_old.params ? 'method' and not v_changes ?| array['temp', 'time', 'pressure']) then
     v_qc := v_old.qc;
     v_reasons := v_old.hold_reasons;
   else

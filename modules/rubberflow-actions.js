@@ -1513,7 +1513,9 @@
         note(key, lot.params?.[key], params[key]);
       }
       if (good + scrap > use + 1e-9) fail("งานดี + ของเสีย ต้องไม่เกินปริมาณที่นำเข้าอบ");
-      reasons = R.cureHoldReasons(params, method ? R.cureSpecOf(d, d.orders.find((row) => row.id === lot.orderId), method.id) : null);
+      // ค่าอบไม่เปลี่ยน = ผลเดิมคงอยู่ แม้สเปกเปลี่ยนไปแล้ว (ปลดล็อตที่กักได้เฉพาะ QA)
+      const sameCure = method && !method.keys.some((key) => key in changes);
+      reasons = sameCure ? null : R.cureHoldReasons(params, method ? R.cureSpecOf(d, d.orders.find((row) => row.id === lot.orderId), method.id) : null);
     } else {
       // ตกแต่ง: จำนวนต่อกล่องแก้ได้เฉพาะล็อตที่มีกล่อง (ล็อตที่ไปคลังยางเส้นยาว SR ไม่มีกล่อง)
       const boxed = Number(lot.params?.perBox) > 0;

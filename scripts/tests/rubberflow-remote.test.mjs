@@ -2484,9 +2484,15 @@ test("curing by item: two items of one recipe follow their own spec, Oven is in 
   // แก้สเปกไม่เปลี่ยนล็อตที่บันทึกแล้ว · แก้ล็อตใช้สเปกปัจจุบันและคงวิธีอบเดิม
   await go(s, rig, "persona-qah", "saveCureSpec", { itemCode: "RB-A", cure: { oven: { time: pair("300", "5") } } });
   assert.deepEqual((await master()).lots.find((row) => row.id === oven.id).holdReasons, ["เวลาอบ 300 นาที นอกสเปก"]);
+  // ปลดล็อตที่กักได้เฉพาะ QA: ค่าอบไม่เปลี่ยน ผลกักเดิมคงอยู่ แม้สเปกใหม่ครอบค่านั้นแล้ว (หน้าจอและฐานข้อมูลตรงกัน)
+  await go(s, rig, "persona-rbh", "correctLot", { lotId: oven.id, reason: "ระบุสาเหตุ", scrapReason: "ฟองอากาศ" });
+  for (const lots of [(await master()).lots, rig.store.data().lots]) {
+    const kept = lots.find((row) => row.id === oven.id);
+    assert.deepEqual([kept.scrapReason, kept.qc, kept.holdReasons], ["ฟองอากาศ", "hold", ["เวลาอบ 300 นาที นอกสเปก"]]);
+  }
   await go(s, rig, "persona-rbh", "correctLot", { lotId: oven.id, reason: "อ่านเวลาผิด", params: { method: "hcm", time: 302 } });
   let corrected = (await master()).lots.find((row) => row.id === oven.id);
-  assert.deepEqual([corrected.params, corrected.qc, corrected.corrections[0].changes], [{ method: "oven", temp: 160, time: 302 }, "pass", { time: [300, 302] }]);
+  assert.deepEqual([corrected.params, corrected.qc, corrected.corrections.at(-1).changes], [{ method: "oven", temp: 160, time: 302 }, "pass", { time: [300, 302] }]);
   assert.equal(await rpcSave(s, "persona-rbh", (snap) => ({ lots: { upsert: [{ ...snap.lots.find((row) => row.id === oven.id), params: { method: "hcm", temp: 160, time: 250, pressure: 5 }, correction: { reason: "ส่งตรง" } }] } }), "correctLot"), undefined);
   corrected = (await master()).lots.find((row) => row.id === oven.id);
   assert.deepEqual([corrected.params, corrected.holdReasons], [{ method: "oven", temp: 160, time: 250 }, ["เวลาอบ 250 นาที นอกสเปก"]], "the database ignores a sent method and pressure");

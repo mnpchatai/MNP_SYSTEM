@@ -3614,7 +3614,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         // วิธีอบมาจากล็อตที่เก็บ (ค่าที่ client ส่งเมิน)
         for (const key of RF_CURE_KEYS[rfCureMethod(lot.params?.method) ?? "hcm"]) { params[key] = numOf(given[key] ?? params[key], "RF_INVALID_LOT"); note(key, lot.params?.[key], params[key]); }
         if (good + scrap > use + 1e-9) fail("RF_INVALID_LOT");
-        reasons = curingReasons(lot, params);
+        // ค่าอบไม่เปลี่ยน = ผลเดิมคงอยู่ แม้สเปกเปลี่ยนไปแล้ว (ปลดล็อตที่กักได้เฉพาะ QA)
+        reasons = rfCureMethod(lot.params?.method) && !RF_CURE_KEYS[lot.params.method].some((key) => key in changes) ? null : curingReasons(lot, params);
       } else {
         if (isNum(lot.params?.perBox)) {
           const perBox = numOf(given.perBox ?? lot.params.perBox, "RF_INVALID_LOT");
@@ -3915,11 +3916,6 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         if (!master) fail("RF_FORBIDDEN");
         if (!prev) {
           // ใบใหม่จ่ายทันที (สถานะที่ client ส่งมาเมิน): ตรงกับ rf_save_requisitions
-          const order = next.orders.find((row) => row.id === record.orderId);
-          if (!order || !["released", "in_progress"].includes(order.status)) fail(bad);
-          if (!Number.isInteger(record.batches) || record.batches < 1 || record.batches > 10) fail(bad);
-          const recipe = next.recipes.find((row) => row.id === order.recipeId && row.revision === order.recipeRevision);
-          if (!recipe) fail(bad);
           // มีช่อง extra = เบิกเกินใบสั่งผลิต (20270308010000): หัวหน้า RB เท่านั้น พร้อมเหตุผล 3-300 จำนวนชุดตามที่ส่ง (ไม่เทียบยอดที่ WO ยังต้องใช้)
           const over = Object.hasOwn(record, "extra");
           let extraReason = "";
@@ -3927,7 +3923,13 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
             if (!head) fail("RF_FORBIDDEN");
             extraReason = rfPlain(record.extra) && typeof record.extra.reason === "string" ? record.extra.reason.trim() : "";
             if (extraReason.length < 3 || extraReason.length > 300) fail(bad);
+            if (meta.extra_requisition) fail(bad); // คำสั่งละหนึ่งใบ
           }
+          const order = next.orders.find((row) => row.id === record.orderId);
+          if (!order || !["released", "in_progress"].includes(order.status)) fail(bad);
+          if (!Number.isInteger(record.batches) || record.batches < 1 || record.batches > 10) fail(bad);
+          const recipe = next.recipes.find((row) => row.id === order.recipeId && row.revision === order.recipeRevision);
+          if (!recipe) fail(bad);
           // จำนวน batch ต้องเท่ากับที่ WO ยังไม่ได้เบิก (ไม่เกิน 10 ต่อใบ): เบิกครบแล้ว (0) หรือไม่ตรง = RF_INVALID_REQUISITION · ถ้าใบเบิกของ WO นี้เปลี่ยนหลัง base = client ถือสำเนาเก่า ได้ RF_STALE แทน (ตรงกับ SQL)
           // ใบเบิกเกินไม่นับเป็นยอดที่เบิกแล้วของ WO
           if (!over && record.batches !== R.nextRequisitionBatches(order, recipe, next.requisitions.filter((row) => !row.extra))) {
