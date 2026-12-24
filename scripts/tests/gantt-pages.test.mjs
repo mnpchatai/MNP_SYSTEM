@@ -2836,6 +2836,41 @@ test("clipped name beside a bar goes before or past the due mark, never over it"
   assert.ok(before.place === "left" && before.x + before.width <= 350);
 });
 
+test("a named queue is always the order's own: at the front of that queue it finishes earlier, and the days never exceed its wait there", () => {
+  const base = Date.parse("2026-12-01T09:00:00+07:00");
+  const iso = (days) => new Date(base + days * DAY).toISOString();
+  let seed = 5;
+  const pick = (limit) => { seed = (seed * 48271) % 2147483647; return seed % limit; };
+  let named = 0;
+  for (let round = 0; round < 250; round += 1) {
+    const orders = [];
+    const jobs = [];
+    const plan = [];
+    for (let o = 0; o < 2 + pick(5); o += 1) {
+      orders.push({ id: `O${o}`, whDue: iso(2 + pick(25)), status: "released" });
+      for (const dept of ["RB", "GR", "PT", "BG", "PK"]) {
+        if (!pick(3)) continue;
+        const id = `${o}${dept}`;
+        jobs.push({ id, orderId: `O${o}`, dept, itemCode: dept, name: "x", kind: "SE", uom: "pcs", qtyPlanned: 100, qtyDone: 0, qtyReject: 0, status: "queued", createdAt: iso(-3), reports: [] });
+        plan.push({ jobId: id, dept, rank: 10 + pick(50), manualDays: 1 + pick(8) });
+      }
+    }
+    const input = { now: base, holidays: [], orders, jobs, plan, fallbackDays: {} };
+    const result = P.buildSchedule(input);
+    for (const order of result.orders) {
+      const cause = P.delayCause(result, input, order.id);
+      if (cause?.cause !== "queue") continue;
+      named += 1;
+      const id = `${order.id.slice(1)}${cause.dept}`;
+      const stage = result.stages.find((row) => row.id === id);
+      const front = P.buildSchedule({ ...input, plan: plan.map((row) => (row.jobId === id ? { ...row, rank: 1 } : row)) }).orders.find((row) => row.id === order.id);
+      assert.ok(front.finish < order.finish, `${round} ${id}: earlier at the front`);
+      assert.ok(cause.days <= (stage.workStart - stage.readyAt) / DAY + 1, `${round} ${id}: ${cause.days} days`);
+    }
+  }
+  assert.ok(named > 100, `${named} named`);
+});
+
 test("why an order is late: one sentence from the engine's own queue, no cause is made up, and no date changes", () => {
   const base = Date.parse("2026-12-01T09:00:00+07:00");
   const iso = (days) => new Date(base + days * DAY).toISOString();
@@ -2905,8 +2940,16 @@ test("why an order is late: one sentence from the engine's own queue, no cause i
   for (const value of [
     upstream([["a1", "A", "GR", 1, grDone], ["a2", "A", "PT", 3]]),
     upstream([["a1", "A", "GR", 1, { status: "cancelled" }], ["a2", "A", "PT", 3]]),
-    (() => { const head = upstream([["a1", "A", "GR", 1]]); return { ...head, plan: head.plan.map((row) => (row.jobId === "a1" ? { ...row, rank: 0 } : row)) }; })(),
+    (() => { const head = upstream([["a1", "A", "GR", 1]]); return { ...head, plan: head.plan.map((row) => ({ ...row, rank: row.jobId === "a1" ? 1 : row.rank + 1 })) }; })(),
   ]) for (const jobs of [value.jobs, [...value.jobs].reverse()]) assert.equal(run({ ...value, jobs }).cause.dept, "PK");
+  // รอ GR แค่ 1 วัน แต่รอ PK นาน: วันของคิวปลายทางต้องไม่ไปอยู่ใต้ชื่อ GR (B ใช้ GR อีกเครื่อง)
+  const two2 = queueOf([["c1", "C", "GR", 1], ["b1", "B", "GR", 10], ["a1", "A", "GR", 1], ["b2", "B", "PK", 1], ["a2", "A", "PK", 1]], 9);
+  two2.capacity = { groups: ["M1", "M2"].map((id, sort) => ({ id, dept: "GR", name: id, units: 1, active: true, sort })), itemGroups: [], overtime: [] };
+  two2.plan = two2.plan.map((row) => (row.dept === "GR" ? { ...row, machineGroupId: row.jobId === "b1" ? "M2" : "M1" } : row));
+  const small = run(two2);
+  const waitOf = (id) => { const stage = small.result.stages.find((row) => row.id === id); return (stage.workStart - stage.readyAt) / DAY; };
+  assert.ok(waitOf("a1") > 0.5 && waitOf("a1") < 2 && waitOf("a2") > 8, "the fixture waits a day at GR and long at PK");
+  assert.equal(small.cause.dept, "PK");
   const pastQueue = run(input(-4, [job("b1", "B"), job("a1", "A")], plan([["b1", 1], ["a1", 2]])));
   assert.equal(pastQueue.cause.cause, "", "already past due: the wait ahead does not explain the days already lost");
 
