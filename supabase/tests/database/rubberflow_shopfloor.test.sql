@@ -592,7 +592,14 @@ select throws_ok($$ select public.app_rf_save(jsonb_build_object('transfers', js
 select throws_ok($$ select public.app_rf_save(jsonb_build_object('lots', jsonb_build_object('upsert', jsonb_build_array(current_setting('test.ex')::jsonb || '{"id":"EX-3","sources":[{"type":"transfer","id":"TR-2","lotId":"EX-1","qty":10}]}'::jsonb))), (public.app_rf_master() ->> 'version')::bigint, 'recordExtrusion') $$, 'RF_INVALID_LOT', 'a transfer sent to curing cannot be used for extrusion');
 
 -- 12. อบ (สถานีที่ 3) ----------------------------------------------------------------------------
-select set_config('test.cu', '{"id":"X","stage":"curing","orderId":"WO-S1","uom":"m","shift":"E","moldId":"MD-1","machine":"ใครก็ได้","sources":[{"type":"transfer","id":"TR-2","lotId":"EX-1","qty":280}],"params":{"temp":200,"time":150,"pressure":150},"goodQty":270,"scrapQty":10,"scrapReason":"ฟองอากาศที่ผิว"}', true);
+-- สเปกการอบของสินค้าของ WO-S1 (งาน JOB-S1-RB = RB-A · 20270308010000) · การตั้งสเปกตรวจใน rf_cure_extra.test.sql
+reset role;
+insert into public.rf_cure_specs (is_test, item_code, cure) values
+  (true, 'RB-A', '{"hcm":{"temp":{"target":200,"tol":6},"time":{"target":150,"tol":10},"pressure":{"target":150,"tol":15}}}');
+update public.rf_master_state set version = version + 1 where is_test;
+set local role authenticated;
+select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
+select set_config('test.cu', '{"id":"X","stage":"curing","orderId":"WO-S1","uom":"m","shift":"E","moldId":"MD-1","machine":"ใครก็ได้","sources":[{"type":"transfer","id":"TR-2","lotId":"EX-1","qty":280}],"params":{"method":"hcm","temp":200,"time":150,"pressure":150},"goodQty":270,"scrapQty":10,"scrapReason":"ฟองอากาศที่ผิว"}', true);
 select throws_ok($$ select public.app_rf_save(jsonb_build_object('lots', jsonb_build_object('upsert', jsonb_build_array(current_setting('test.cu')::jsonb || '{"id":"CU-1"}'::jsonb))), (public.app_rf_master() ->> 'version')::bigint, 'recordCuring') $$, 'RF_INVALID_TRANSITION', 'curing needs the transfer to be received first');
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
 select set_config('test.bv', (public.app_bom_master() ->> 'version')::text, true);
@@ -602,14 +609,14 @@ select is((public.app_bom_master() ->> 'version')::bigint, current_setting('test
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
 select throws_ok($$ select public.app_rf_save(jsonb_build_object('lots', jsonb_build_object('upsert', jsonb_build_array(current_setting('test.cu')::jsonb || '{"id":"CU-1","goodQty":275}'::jsonb))), (public.app_rf_master() ->> 'version')::bigint, 'recordCuring') $$, 'RF_INVALID_LOT', 'good + scrap cannot exceed the quantity put in the mold');
 select throws_ok($$ select public.app_rf_save(jsonb_build_object('lots', jsonb_build_object('upsert', jsonb_build_array(current_setting('test.cu')::jsonb || '{"id":"CU-1","moldId":"MD-NOPE"}'::jsonb))), (public.app_rf_master() ->> 'version')::bigint, 'recordCuring') $$, 'RF_INVALID_LOT', 'an unknown mold is refused');
-select throws_ok($$ select public.app_rf_save(jsonb_build_object('lots', jsonb_build_object('upsert', jsonb_build_array(current_setting('test.cu')::jsonb || '{"id":"CU-1","params":{"temp":200,"time":150}}'::jsonb))), (public.app_rf_master() ->> 'version')::bigint, 'recordCuring') $$, 'RF_INVALID_LOT', 'a missing parameter is refused');
+select throws_ok($$ select public.app_rf_save(jsonb_build_object('lots', jsonb_build_object('upsert', jsonb_build_array(current_setting('test.cu')::jsonb || '{"id":"CU-1","params":{"method":"hcm","temp":200,"time":150}}'::jsonb))), (public.app_rf_master() ->> 'version')::bigint, 'recordCuring') $$, 'RF_INVALID_LOT', 'a missing parameter is refused');
 select set_config('test.res', (public.app_rf_save(jsonb_build_object('lots', jsonb_build_object('upsert', jsonb_build_array(current_setting('test.cu')::jsonb || '{"id":"CU-1"}'::jsonb))), (public.app_rf_master() ->> 'version')::bigint, 'recordCuring'))::text, true);
 select is(current_setting('test.res')::jsonb -> 'changes' -> 'lots' -> 'upsert' -> 0 ->> 'qc', 'pass', 'curing parameters in spec: QC pass');
 select is(current_setting('test.res')::jsonb -> 'changes' -> 'lots' -> 'upsert' -> 0 ->> 'machine', 'แม่พิมพ์ 24 cavity', 'the machine is the mold name (not the client text)');
 select is(current_setting('test.res')::jsonb -> 'changes' -> 'lots' -> 'upsert' -> 0 ->> 'moldId', 'MD-1', 'the mold is recorded');
 select is((select x ->> 'usageSinceClean' from jsonb_array_elements(public.app_rf_master() -> 'molds') x where x ->> 'id' = 'MD-1'), '12', 'the mold shots are 280 pieces / 24 cavities rounded up');
 select is((select x ->> 'remaining' from jsonb_array_elements(public.app_rf_master() -> 'transfers') x where x ->> 'id' = 'TR-2'), '20', 'the transfer has 20 left');
-select set_config('test.res', (public.app_rf_save(jsonb_build_object('lots', jsonb_build_object('upsert', jsonb_build_array(current_setting('test.cu')::jsonb || '{"id":"CU-2","sources":[{"type":"transfer","id":"TR-2","lotId":"EX-1","qty":20}],"params":{"temp":215,"time":150,"pressure":150},"goodQty":18,"scrapQty":2}'::jsonb))), (public.app_rf_master() ->> 'version')::bigint, 'recordCuring'))::text, true);
+select set_config('test.res', (public.app_rf_save(jsonb_build_object('lots', jsonb_build_object('upsert', jsonb_build_array(current_setting('test.cu')::jsonb || '{"id":"CU-2","sources":[{"type":"transfer","id":"TR-2","lotId":"EX-1","qty":20}],"params":{"method":"hcm","temp":215,"time":150,"pressure":150},"goodQty":18,"scrapQty":2}'::jsonb))), (public.app_rf_master() ->> 'version')::bigint, 'recordCuring'))::text, true);
 select is(current_setting('test.res')::jsonb -> 'changes' -> 'lots' -> 'upsert' -> 0 ->> 'qc', 'hold', 'a temperature out of spec puts the lot on hold');
 select is(current_setting('test.res')::jsonb -> 'changes' -> 'lots' -> 'upsert' -> 0 -> 'holdReasons' ->> 0, 'อุณหภูมิอบ 215 °C นอกสเปก', 'the reason names the parameter');
 select is((select x ->> 'usageSinceClean' from jsonb_array_elements(public.app_rf_master() -> 'molds') x where x ->> 'id' = 'MD-1'), '13', 'one more shot for the 20 pieces');
@@ -803,7 +810,7 @@ select ok(exists (select 1 from jsonb_array_elements(public.app_rf_audit()) a wh
 select is((select count(*) from jsonb_array_elements(public.app_bom_audit()) a where a ->> 'action' = 'rubberflow:receiveTransfer'), 0::bigint, 'no receipt writes a BOM history row');
 select is((select count(*) from jsonb_array_elements(public.app_bom_audit()) a where a ->> 'action' = 'rubberflow:recordFinishing'), 0::bigint, 'no finishing save of the unlinked work order wrote a BOM history row');
 select is((select count(*) from jsonb_array_elements(public.app_bom_audit()) a where a ->> 'action' = 'rubberflow:addQcRecord'), 0::bigint, 'nor did the QA pass of FN-1');
-select is(public.app_rf_master_since(0) -> 'changes', (select jsonb_object_agg(l, jsonb_build_object('upsert', public.app_rf_master() -> l, 'delete', '[]'::jsonb)) from unnest(array['materials','recipes','orders','molds','materialLots','requisitions','lots','transfers','fgBoxes','qcRecords','ncrs','purchaseOrders','chemDocs']) l), 'the delta from version 0 equals the snapshot for all twelve lists');
+select is(public.app_rf_master_since(0) -> 'changes', (select jsonb_object_agg(l, jsonb_build_object('upsert', public.app_rf_master() -> l, 'delete', '[]'::jsonb)) from unnest(array['materials','recipes','orders','molds','materialLots','requisitions','lots','transfers','fgBoxes','qcRecords','ncrs','purchaseOrders','chemDocs','cureSpecs']) l), 'the delta from version 0 equals the snapshot for all twelve lists');
 select set_config('test.vb', (public.app_rf_master() ->> 'version')::text, true);
 select set_config('test.res', public.app_rf_save(jsonb_build_object('molds', jsonb_build_object('upsert', jsonb_build_array(current_setting('test.mold')::jsonb || '{"id":"DIE-9","name":"หัวดายใหม่"}'::jsonb))), current_setting('test.vb')::bigint, 'saveMold')::text, true);
 select is(current_setting('test.res')::jsonb -> 'changes', public.app_rf_master_since(current_setting('test.vb')::bigint) -> 'changes', 'the reply to a save equals the delta RPC from the same base');
@@ -821,7 +828,7 @@ select set_config('test.pre_version', public.app_rf_master() ->> 'version', true
 select set_config('test.pre_bom_version', public.app_bom_master() ->> 'version', true);
 select set_config('test.purge', public.app_sandbox_purge_rf()::text, true);
 select ok((current_setting('test.purge')::jsonb ->> 'deleted')::integer > 40, 'the purge reports the many rows it deleted');
-select is(public.app_rf_master() - 'epoch', (select jsonb_build_object('version', current_setting('test.pre_version')::bigint) || jsonb_object_agg(l, '[]'::jsonb) from unnest(array['materials','recipes','orders','molds','materialLots','requisitions','lots','transfers','fgBoxes','qcRecords','ncrs','purchaseOrders','chemDocs']) l), 'all twelve lists are empty again and the counter keeps its value');
+select is(public.app_rf_master() - 'epoch', (select jsonb_build_object('version', current_setting('test.pre_version')::bigint) || jsonb_object_agg(l, '[]'::jsonb) from unnest(array['materials','recipes','orders','molds','materialLots','requisitions','lots','transfers','fgBoxes','qcRecords','ncrs','purchaseOrders','chemDocs','cureSpecs']) l), 'every list is empty again and the counter keeps its value');
 select is(public.app_bom_master() ->> 'version', current_setting('test.pre_bom_version'), 'the purge did not touch BOM');
 reset role;
 select is((select count(*) from public.rf_molds where is_test) + (select count(*) from public.rf_material_lots where is_test) + (select count(*) from public.rf_requisitions where is_test)
