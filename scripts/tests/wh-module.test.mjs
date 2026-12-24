@@ -520,6 +520,8 @@ test("RubberFlow finishing list: each lot sent to the customer through WH shows 
   const rf = env.rf.store.data();
   rf.fgBoxes.find((row) => row.id === "BOX-A-001").status = "shipped";
   assert.match(rowOf(page(), "FN-A"), /WH รับแล้ว · ส่งมอบแล้ว 1\/3/);
-  // the short list keeps an old lot whose boxes still wait for WH
-  assert.notEqual(rowOf(page("p=finishing"), "FN-B"), "");
+  // the short list keeps an old lot whose boxes still wait for WH, and hides (never drops) the other old ones
+  assert.doesNotMatch(rowOf(page("p=finishing"), "FN-B"), /^<tr[^>]* hidden/);
+  assert.match(rowOf(page("p=finishing"), "FN-A"), /^<tr[^>]* data-rf-old-lot hidden/);
+  assert.match(rowOf(page(), "FN-A"), /^<tr[^>]* data-rf-old-lot>/, "?lots=all opens them");
 });

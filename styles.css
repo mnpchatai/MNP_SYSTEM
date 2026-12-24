@@ -3019,7 +3019,9 @@ a.rf-line-link:focus-visible { outline: 3px solid var(--m500); outline-offset: -
 /* ---------- งานจากใบสั่งผลิตแบบแถวสั้น (jobRows ใน factory-kit.js) ---------- */
 .rf-page .rf-jobs-card { padding-bottom: 4px; }
 .rf-jobs-card .rf-card-head [data-bom-sync] { margin-right: auto; }
-.rf-jobs { margin: 0 -14px; padding: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr) minmax(130px, 200px) auto; column-gap: 18px; list-style: none; }
+.rf-jobs { margin: 0 -14px; padding: 0; display: grid; grid-template-columns: max-content minmax(200px, 1fr) minmax(130px, 200px) auto; column-gap: 18px; list-style: none; }
+/* จอไม่กว้างพอ: ปุ่มของแถวตัดเป็นสองบรรทัด ชื่อชิ้นงานจึงไม่ถูกบีบ */
+@media (max-width: 1400px) { .rf-jobs { grid-template-columns: max-content minmax(200px, 1fr) minmax(110px, 160px) fit-content(260px); } }
 .rf-job { padding: 10px 14px; display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; row-gap: 6px; border-top: 1px solid var(--soft-line); }
 .rf-job-due { font-size: var(--text-meta); }
 .rf-job-name { min-width: 0; font-size: var(--text-ui); line-height: 1.4; overflow-wrap: anywhere; }
@@ -3038,6 +3040,7 @@ a.rf-line-link:focus-visible { outline: 3px solid var(--m500); outline-offset: -
 .rf-gate-list li { padding: 8px 0; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px 18px; font-size: var(--text-ui); }
 .rf-gate-list li + li { border-top: 1px solid var(--soft-line); }
 .rf-gate-list p { margin: 0; }
+.rf-page .rf-lots tr[hidden] { display: none !important; } /* ล็อตเก่าที่ซ่อนไว้ (การ์ดมือถือเป็น grid) */
 /* ปุ่มของแถวตารางอยู่บรรทัดเดียวบนจอกว้าง แถวจึงไม่สูงเกินข้อมูล */
 @media (min-width: 1280px) { .rf-page .rf-row-acts { flex-wrap: nowrap; gap: 6px; } .rf-page .rf-row-acts .btn.small { padding: 0 10px; white-space: nowrap; } }
 
@@ -3057,7 +3060,7 @@ body:has(.rf-page) .rf-modal .input, body:has(.rf-page) .rf-modal .select, body:
   .rf-page :is(.btn, .input, .select, .textarea), body:has(.rf-page) .rf-modal :is(.btn, .input, .select, .textarea) { min-height: 44px; }
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 1240px) {
   .rf-jobs { grid-template-columns: minmax(0, 1fr) minmax(110px, 200px); }
   .rf-job-acts { justify-content: flex-start; grid-column: 1 / -1; }
   .rf-job-due { grid-column: 1 / -1; }

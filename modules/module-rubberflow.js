@@ -697,8 +697,24 @@
     }
   }
 
+  // ดูล็อตทั้งหมด / ย่อรายการ: เปิดปิดแถวเก่าในหน้าเดิม ไม่วาดใหม่ (ฟอร์มที่กรอกค้างอยู่เหนือตารางไม่หาย) · จำใน URL ให้การวาดใหม่ครั้งถัดไปคงไว้
+  function bindLotsToggle(root) {
+    root.querySelector("[data-rf-lots-toggle]")?.addEventListener("click", (event) => {
+      const button = event.currentTarget;
+      const open = button.getAttribute("aria-expanded") !== "true";
+      root.querySelectorAll("[data-rf-old-lot]").forEach((row) => { row.hidden = !open; });
+      button.setAttribute("aria-expanded", String(open));
+      button.textContent = open ? "ย่อรายการ" : button.dataset.rfLotsToggle;
+      const [path, query = ""] = location.hash.split("?");
+      const params = new URLSearchParams(query);
+      if (open) params.set("lots", "all"); else params.delete("lots");
+      history.replaceState(history.state, "", `${path}${params.size ? `?${params}` : ""}`);
+    });
+  }
+
   function bindPage(root, ctx) {
     bindRoot(root, ctx);
+    bindLotsToggle(root);
     root.querySelector("[data-rf-user]")?.addEventListener("change", (event) => {
       const user = store.setUser(event.target.value);
       const page = ctx.page ?? "dashboard";

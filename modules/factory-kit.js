@@ -114,7 +114,7 @@
 
   // ข้อเท็จจริงและปุ่มของงานหนึ่งงาน ใช้ทั้งการ์ด (jobCard) และแถวสั้น (jobRow): กติกาปุ่มอยู่ที่เดียว · opts ชุดเดียวกับ jobCard
   function jobParts(ctx, job, opts = {}) {
-    const { rules, ui, data, user } = ctx;
+    const { ui, data, user } = ctx;
     const { actions = true } = opts;
     const orderOf = opts.orderOf ?? ((id) => data.orders.find((entry) => entry.id === id));
     const order = orderOf(job.orderId);

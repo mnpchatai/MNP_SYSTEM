@@ -100,7 +100,8 @@
   };
 
   // ตารางล็อตของสถานี: columns = [{ label, render(lot) → HTML }]
-  // แสดงล็อตล่าสุด LOT_CAP ล็อต และล็อตเก่าที่ยังต้องทำต่อ (กักรอตัดสิน กำลังบ่ม พร้อมส่งต่อ กล่องรอ WH รับเข้า) เสมอ · ที่เหลืออยู่หลัง "ดูทั้งหมด" (?lots=all)
+  // แสดงล็อตล่าสุด LOT_CAP ล็อต และล็อตเก่าที่ยังต้องทำต่อ (กักรอตัดสิน กำลังบ่ม พร้อมส่งต่อ กล่องรอ WH รับเข้า) เสมอ · ที่เหลือซ่อนไว้หลัง "ดูทั้งหมด"
+  // ปุ่มเปิดแถวที่ซ่อนในหน้าเดิม (bindLotsToggle ใน module-rubberflow.js) ไม่วาดหน้าใหม่ ค่าที่กรอกค้างในฟอร์มของสถานีจึงไม่หาย · จำไว้ใน URL (?lots=all)
   const LOT_CAP = 10;
   function stageLots(ctx, stage, columns) {
     const { data, now, ui, rules, actions } = ctx;
@@ -111,10 +112,10 @@
     const atWh = new Set(stage === "finishing" ? (data.fgBoxes ?? []).filter((box) => box.status === "pending_wh").map((box) => box.lotId) : []);
     const pending = (lot) => !isCancelledRow(lot) && (lot.qc === "hold" || (stage === "mixing" && lot.readyAt > now) || atWh.has(lot.id) || actions.transferableQty(lot, now) > 0);
     const showAll = ctx.params.get("lots") === "all";
-    const lots = showAll ? every : every.filter((lot, index) => index < LOT_CAP || pending(lot));
-    const more = showAll ? every.length > LOT_CAP : every.length > lots.length;
-    const toggle = more ? `<div class="rf-more">${ui.link(showAll ? "ย่อรายการ" : `ดูทั้งหมด ${every.length} ล็อต`, ctx.pageUrl({ lots: showAll ? null : "all" }), "btn rf-btn secondary small")}</div>` : "";
-    const rows = lots.map((lot) => {
+    const old = new Set(every.filter((lot, index) => index >= LOT_CAP && !pending(lot)));
+    const allLabel = `ดูทั้งหมด ${every.length} ล็อต`;
+    const toggle = old.size ? `<div class="rf-more"><button type="button" class="btn rf-btn secondary small" data-rf-lots-toggle="${esc(allLabel)}" aria-expanded="${showAll}">${showAll ? "ย่อรายการ" : esc(allLabel)}</button></div>` : "";
+    const rows = every.map((lot) => {
       const cancelled = isCancelledRow(lot);
       const available = actions.transferableQty(lot, now);
       const resting = !cancelled && stage === "mixing" && lot.readyAt > now;
@@ -127,7 +128,7 @@
       const sentAll = !cancelled && NEXT_STAGE[stage] && available === 0 && lot.transferredQty >= lot.goodQty - 1e-6 ? '<div class="small muted">ส่งต่อครบแล้ว</div>' : "";
       const qc = cancelled ? `<span title="${esc(cancelledTitle(lot))}">${ui.status("cancelled")}</span>`
         : `${ui.status(lot.qc)}${lot.holdReasons?.length ? `<div class="small rf-warn-text">${esc(lot.holdReasons.join(", "))}</div>` : ""}${resting ? `<div class="small muted">⏱ บ่มอีก ${esc(fmtDuration(lot.readyAt - now))}</div>` : ""}${lot.params?.skipRest?.reason ? `<div class="small muted">${esc(`ข้ามเวลาบ่มโดย ${lot.params.skipRest.by || "-"}: ${lot.params.skipRest.reason}`)}</div>` : ""}`;
-      return `<tr${cancelled ? ' class="is-cancelled"' : ""}><td>${strike(ui.mono(lot.id), lot)}<div class="small muted">${esc(`${fmtDateTime(lot.createdAt)} · ${lot.operator ?? "-"}`)}</div>${fixLog(ctx, lot)}</td><td class="rf-mono small">${esc(lot.orderId)}</td>
+      return `<tr${cancelled ? ' class="is-cancelled"' : ""}${old.has(lot) ? ` data-rf-old-lot${showAll ? "" : " hidden"}` : ""}><td>${strike(ui.mono(lot.id), lot)}<div class="small muted">${esc(`${fmtDateTime(lot.createdAt)} · ${lot.operator ?? "-"}`)}</div>${fixLog(ctx, lot)}</td><td class="rf-mono small">${esc(lot.orderId)}</td>
         ${columns.map((column) => `<td class="small">${column.render(lot)}</td>`).join("")}
         <td class="right nowrap">${strike(`${esc(fmtNum(lot.goodQty, 2))} / <span class="muted">${esc(fmtNum(lot.scrapQty, 2))}</span> ${esc(unitText(lot.uom))}`, lot)}</td>
         <td>${qc}${sentAll}</td>
