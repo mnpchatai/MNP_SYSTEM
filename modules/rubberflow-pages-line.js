@@ -422,7 +422,7 @@
     });
     const rbStore = rules.requisitionStore(requisition) === "RB";
     const right = root.MNP_RUBBERFLOW_STORE?.rightForRequisitionReturn?.(requisition) ?? "returnRequisition";
-    const share = rules.mixedBatchCount(requisition, data.lots) > 0 ? ui.callout("warn", esc(`${rules.mixedText(requisition, data.lots)} คืนได้เฉพาะส่วนของชุดที่ยังไม่ผสม`)) : "";
+    const share = rules.mixedBatchCount(requisition, data.lots) > 0 ? ui.callout("warn", esc(`${rules.mixedText(requisition, data.lots)} คืนได้เฉพาะส่วนของชุดที่ยังไม่ผสม และคืนแล้วจะยกเลิกล็อตผสมของใบนี้ไม่ได้`)) : "";
     const body = `${share}${ui.callout("info", rbStore ? "ยอดที่คืนบวกเข้าคลังเคมี RB ของล็อตเดิมแต่ละบรรทัด ล็อตคงวันหมดอายุและสถานะเดิม ใบเบิกผสมใบต่อไปจ่ายตาม FEFO จากคลัง RB" : "ยอดที่คืนบวกเข้าล็อตเดิมของแต่ละบรรทัด ล็อตคงวันหมดอายุและสถานะเดิม ล็อตที่หมดอายุแล้วยังใช้เบิกไม่ได้ (ระบบจ่ายตาม FEFO ข้ามล็อตนั้น)")}
       ${ui.table(["วัตถุดิบ", "ล็อตเดิม", { label: "จ่ายไป (kg)", className: "right" }, { label: "คืนจริง (kg)", className: "right", title: "ไม่มีของคืนใส่ 0" }], rows)}
       ${ui.field("เหตุผล (จำเป็นเมื่อคืนไม่ครบ)", ui.input("note", { placeholder: "เช่น หกระหว่างขนย้าย", extra: 'maxlength="300"' }))}`;

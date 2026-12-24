@@ -2159,7 +2159,7 @@ test("one mixing record per batch: the form offers only waiting batches, keeps t
   // WO ถูกยกเลิก: หน้าต่างรับคืนกรอกไว้แค่ส่วนของสองชุดที่ยังไม่ผสม
   live.orders.find((row) => row.id === req.orderId).status = "cancelled";
   const back = dialogs.returnRequisition(env.ctx(), { id: req.id }).html;
-  assert.match(back, /ผสมแล้ว 1\/3 ชุด คืนได้เฉพาะส่วนของชุดที่ยังไม่ผสม/);
+  assert.match(back, /ผสมแล้ว 1\/3 ชุด คืนได้เฉพาะส่วนของชุดที่ยังไม่ผสม และคืนแล้วจะยกเลิกล็อตผสมของใบนี้ไม่ได้/);
   const line = req.lines[0];
   const most = Math.round((Math.round(line.actualKg * 1e4) * 2) / 3) / 1e4;
   assert.ok(back.includes(`name="issuedKg[]" value="${most}"`));

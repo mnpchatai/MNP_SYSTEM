@@ -3826,8 +3826,23 @@ test("cancel after production started (20261128010000): the dialog lists what ha
   const partlyMixed = dialogs.orderCancel(env.ctx("p=orders&sel=DEMO-26007"), { orderId: "DEMO-26007" }).html;
   assert.ok(partlyMixed.includes(`เคมีที่เบิกไปแล้ว (${reqId})`), "the rest still comes back");
   assert.match(partlyMixed, /ยางที่ผสมแล้ว/, "and the mixed rubber is named as kept");
+  // WO ที่ปิดแล้ว: บอกเฉพาะใบที่ยังรอรับคืนอยู่จริง (ใบคลัง RB ที่ยังไม่คืน) ไม่ใช่ใบที่คืนแล้ว หรือใบเดิมของคลัง ST ซึ่งคืนได้เฉพาะ WO ที่ยกเลิก
+  const closedReq = rfData.requisitions.find((req) => req.id === reqId);
+  const closedWo = rfData.orders.find((row) => row.id === closedReq.orderId);
+  const kept = { status: closedWo.status, store: closedReq.store };
+  const chemicalsNamed = () => dialogs.orderCancel(env.ctx("p=orders&sel=DEMO-26007"), { orderId: "DEMO-26007" }).html.includes("เคมีที่เบิกไปแล้ว");
+  closedWo.status = "completed";
+  closedReq.store = "RB";
+  assert.equal(chemicalsNamed(), true, "a closed order's RB requisition still waits for the return");
+  closedReq.lines[0].returnedAt = 1;
+  assert.equal(chemicalsNamed(), false, "nothing is left to return once it was returned");
+  delete closedReq.lines[0].returnedAt;
+  closedReq.store = "ST";
+  assert.equal(chemicalsNamed(), false, "ST gets no return task for a closed order");
+  Object.assign(closedWo, { status: kept.status });
+  closedReq.store = kept.store;
   rfData.lots.pop();
-  rfData.requisitions.find((req) => req.id === reqId).batches = 1;
+  closedReq.batches = 1;
   env.store.setUser("B04");
   assert.equal(dialogs.orderCancel(env.ctx("p=orders&sel=DEMO-26007"), { orderId: "DEMO-26007" }), null, "only the planning group gets the dialog");
   env.store.setUser("B03");
