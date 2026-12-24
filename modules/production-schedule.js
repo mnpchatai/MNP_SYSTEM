@@ -1134,6 +1134,9 @@
     if (most === queue) {
       const others = new Map(arrayOf(result.stages).filter((stage) => stage.orderId !== orderId && !stage.done && !stage.synthetic).map((stage) => [stage.id, stage]));
       const waitsAt = (dept) => arrayOf(result.stages).some((stage) => stage.orderId === orderId && stage.dept === dept && !stage.done && Number.isFinite(stage.readyAt) && stage.workStart - stage.readyAt >= CAUSE_MIN_MS);
+      // งาน RB ของใบอื่นที่ใส่เป็นเสร็จ: คง "ยังมีล็อตที่ SR ไม่รับ" ไว้ ไม่ให้ SR / QA ของใบนั้นย้อนไปเสร็จตามล็อตที่รับไปแล้ว
+      const rodRows = input?.rod instanceof Map ? [...input.rod] : Object.entries(input?.rod && typeof input.rod === "object" ? input.rod : {});
+      const rodOpen = Object.fromEntries(rodRows.map(([id, row]) => [id, row && others.has(String(id)) ? { ...row, srPending: true } : row]));
       let best = null;
       for (const dept of [...QUEUE_DEPTS].reverse()) {
         if (!waitsAt(dept)) continue;
@@ -1141,7 +1144,7 @@
           const stage = job?.dept === dept ? others.get(String(job.id)) : null;
           return stage ? { ...job, status: "done", doneAt: new Date(stage.plannedFinish).toISOString() } : job;
         });
-        const without = buildSchedule({ ...input, now, jobs }).orders.find((row) => row.id === orderId)?.finish;
+        const without = buildSchedule({ ...input, now, jobs, ...(dept === "RB" ? { rod: rodOpen } : {}) }).orders.find((row) => row.id === orderId)?.finish;
         const gain = Number.isFinite(without) ? order.finish - without : 0;
         if (gain > (best?.gain ?? 0)) best = { dept, gain, days: daysBetween(without, order.finish) };
       }

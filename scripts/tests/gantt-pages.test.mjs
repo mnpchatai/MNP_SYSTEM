@@ -2953,6 +2953,13 @@ test("why an order is late: one sentence from the engine's own queue, no cause i
   const waitOf = (id) => { const stage = small.result.stages.find((row) => row.id === id); return (stage.workStart - stage.readyAt) / DAY; };
   assert.ok(waitOf("a1") > 0.5 && waitOf("a1") < 2 && waitOf("a2") > 8, "the fixture waits a day at GR and long at PK");
   assert.equal(small.cause.dept, "PK");
+  // ใบอื่นมีล็อต RB ที่ SR รับและ QA ปล่อยแล้วบางส่วนระหว่างที่ RB ยังทำอยู่: A รอ RB 1 วัน แต่รอ GR นาน
+  const lots = queueOf([["c1", "C", "RB", 1], ["a1", "A", "RB", 1], ["b1", "B", "RB", 15, { status: "in_progress", reports: [{ at: iso(-12), kind: "" }] }], ["b2", "B", "GR", 3], ["a2", "A", "GR", 1]], 20);
+  lots.capacity = { groups: ["M1", "M2"].map((id, sort) => ({ id, dept: "RB", name: id, units: 1, active: true, sort })), itemGroups: [], overtime: [] };
+  lots.plan = lots.plan.map((row) => (row.dept === "RB" ? { ...row, machineGroupId: row.jobId === "b1" ? "M2" : "M1" } : row));
+  const rodRow = { srFirstAt: iso(-11), srLastAt: iso(-10), srPending: false, qaReleaseAt: iso(-6), qaBlocked: false };
+  for (const rod of [{ b1: rodRow }, new Map([["b1", rodRow]]), null]) assert.equal(run({ ...lots, rod }).cause.dept, "GR");
+  assert.equal(rodRow.srPending, false, "the lot data itself is untouched");
   // เครื่องติดงานของใบอื่นที่เริ่มไปแล้ว = รอคิวของแผนกนั้นเหมือนกัน
   const running = run(queueOf([["b1", "B", "PK", 20, { status: "in_progress" }], ["a1", "A", "PK", 1]], 4));
   assert.equal(running.cause.dept, "PK");
