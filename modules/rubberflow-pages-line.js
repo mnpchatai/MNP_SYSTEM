@@ -18,6 +18,11 @@
   };
   // ยังไม่มีล็อตที่ผลิต = ยังไม่มีอัตราให้บอก แสดง "—" (ไม่ใช่ 100%)
   const stageYieldText = (lots) => (lots.some((lot) => lot.goodQty + lot.scrapQty > 0) ? `${stageYield(lots).toFixed(2)}%` : "—");
+  // ตัวเลขอัตราได้ของดีของสถานี เทียบเป้าหมายเดียวกับสายการผลิตบนหน้าภาพรวม (derive.YIELD_TARGET) · ต่ำกว่าเป้า = สีเตือน
+  const yieldStat = (ctx, stage, label, lots) => {
+    const target = ctx.derive.YIELD_TARGET[stage];
+    return { label, value: stageYieldText(lots), sub: `เป้า ${target}%`, tone: stageYield(lots) < target ? "warn" : "" };
+  };
   // งานที่รับมอบเข้าสถานีแล้ว (Gatekeeper ยอมให้ใช้) และที่ยังรอรับ
   const inbound = (data, stage) => ({
     ready: data.transfers.filter((transfer) => transfer.to === stage && transfer.status === "received" && transfer.remaining > 0.0001),
@@ -56,15 +61,20 @@
   }
   const reasonField = (ctx, placeholder) => ctx.ui.field("เหตุผล", ctx.ui.input("reason", { required: true, placeholder, extra: 'minlength="3" maxlength="300"' }), { required: true });
 
+  // ด่านรับมอบของสถานี: ใบที่รอรับแสดงเป็นแถวพร้อมปุ่มรับมอบ (หน้าต่างเดียวกับหน้าส่งมอบ WIP) ไม่ต้องสลับหน้า · บัญชีที่เปิดหน้า WIP ไม่ได้เห็นแต่จำนวน
   function gateNotice(ctx, stage) {
+    const { ui, rules } = ctx;
     const { ready, waiting } = inbound(ctx.data, stage);
+    const label = rules.STAGE_LABEL[stage];
+    if (waiting.length && ctx.canSee("wip")) {
+      const rows = waiting.map((transfer) => `<li><div><strong class="rf-mono">${esc(transfer.lotId)}</strong><p class="small muted">${esc(`${transfer.orderId} · จาก${rules.STAGE_LABEL[transfer.from] ?? "-"}`)}</p></div><span class="nowrap">${esc(`${rules.fmtNum(transfer.qtySent, 2)} ${unitText(transfer.uom)}`)}</span>${ui.openButton("รับมอบ", "receive", { id: transfer.id }, { className: "small", ariaLabel: `รับมอบ ${transfer.lotId}` })}</li>`);
+      return ui.card(`${ready.length ? "" : `<p class="muted"><strong>ด่านรับมอบ:</strong> รับมอบก่อนจึงเริ่มบันทึกการผลิตได้</p>`}<ul class="rf-gate-list">${rows.join("")}</ul>`, { title: esc(`รอรับมอบเข้าสถานี ${waiting.length} ใบ`) });
+    }
     if (ready.length) return "";
     // ไม่มีใบรอรับ = งานยังมาไม่ถึง: พาไปสถานีก่อนหน้าที่ต้องส่งมอบมาให้ (ไม่ทิ้งให้ผู้ใช้หาทางเอง)
-    const prev = ctx.rules.PREV_STAGE?.[stage];
-    const next = waiting.length
-      ? ` · มี ${waiting.length} ใบส่งมอบรอรับ ${ctx.ui.link("ไปหน้ารับมอบ", ctx.url("wip"), "btn rf-btn secondary small")}`
-      : prev && ctx.canSee(prev) ? ` ${ctx.ui.link(`ไปสถานี${ctx.rules.STAGE_LABEL[prev]}`, ctx.url(prev), "btn rf-btn secondary small")}` : "";
-    return ctx.ui.callout("warn", `<strong>ด่านรับมอบ:</strong> ยังไม่มีงานที่รับมอบเข้าสถานี${esc(ctx.rules.STAGE_LABEL[stage])} จึงยังเริ่มบันทึกการผลิตไม่ได้${next}`);
+    const prev = rules.PREV_STAGE?.[stage];
+    const next = waiting.length ? `<p class="muted">${esc(`มี ${waiting.length} ใบส่งมอบรอรับ`)}</p>` : prev && ctx.canSee(prev) ? ui.link(`ไปสถานี${rules.STAGE_LABEL[prev]}`, ctx.url(prev), "btn rf-btn secondary") : "";
+    return `<section class="card rf-gate"><div><strong>ด่านรับมอบ:</strong> ยังไม่มีงานที่รับมอบเข้าสถานี${esc(label)} จึงยังเริ่มบันทึกการผลิตไม่ได้</div>${next}</section>`;
   }
 
   // ตัวเลือกใบส่งมอบที่รับแล้ว — data-rf-inbound ให้ bind เติมปริมาณคงเหลือลงช่องถัดไปอัตโนมัติ
@@ -90,12 +100,20 @@
   };
 
   // ตารางล็อตของสถานี: columns = [{ label, render(lot) → HTML }]
+  // แสดงล็อตล่าสุด LOT_CAP ล็อต และล็อตเก่าที่ยังต้องทำต่อ (กักรอตัดสิน กำลังบ่ม พร้อมส่งต่อ กล่องรอ WH รับเข้า) เสมอ · ที่เหลืออยู่หลัง "ดูทั้งหมด" (?lots=all)
+  const LOT_CAP = 10;
   function stageLots(ctx, stage, columns) {
     const { data, now, ui, rules, actions } = ctx;
     const { NEXT_STAGE, fmtDateTime, fmtDuration, fmtNum } = rules;
     // รายการแสดงล็อตที่ถูกยกเลิกด้วย (ขีดฆ่า ไม่มีปุ่ม) · ยอดและตัวเลือกของหน้าใช้ ctx.data ที่ไม่มีล็อตที่ยกเลิก
     const all = ctx.allData ?? data;
-    const lots = all.lots.filter((lot) => lot.stage === stage).sort((a, b) => b.createdAt - a.createdAt);
+    const every = all.lots.filter((lot) => lot.stage === stage).sort((a, b) => b.createdAt - a.createdAt);
+    const atWh = new Set(stage === "finishing" ? (data.fgBoxes ?? []).filter((box) => box.status === "pending_wh").map((box) => box.lotId) : []);
+    const pending = (lot) => !isCancelledRow(lot) && (lot.qc === "hold" || (stage === "mixing" && lot.readyAt > now) || atWh.has(lot.id) || actions.transferableQty(lot, now) > 0);
+    const showAll = ctx.params.get("lots") === "all";
+    const lots = showAll ? every : every.filter((lot, index) => index < LOT_CAP || pending(lot));
+    const more = showAll ? every.length > LOT_CAP : every.length > lots.length;
+    const toggle = more ? `<div class="rf-more">${ui.link(showAll ? "ย่อรายการ" : `ดูทั้งหมด ${every.length} ล็อต`, ctx.pageUrl({ lots: showAll ? null : "all" }), "btn rf-btn secondary small")}</div>` : "";
     const rows = lots.map((lot) => {
       const cancelled = isCancelledRow(lot);
       const available = actions.transferableQty(lot, now);
@@ -104,18 +122,18 @@
         ui.openButton("ป้าย", "tag", { kind: "lot", id: lot.id }, { className: "secondary small", ariaLabel: `พิมพ์ป้าย ${lot.id}` }),
         resting && ctx.can("skipRest") ? ui.openButton("ข้ามเวลาบ่ม", "skipRest", { lotId: lot.id }, { className: "secondary small", ariaLabel: `ข้ามเวลาบ่ม ${lot.id}` }) : "",
         NEXT_STAGE[stage] && available > 0 ? ui.openButton("ส่งต่อ", "transfer", { lotId: lot.id }, { className: "small" }) : "",
-        NEXT_STAGE[stage] && available === 0 && lot.transferredQty >= lot.goodQty - 1e-6 ? `<span class="small muted">ส่งต่อครบแล้ว</span>` : "",
         fixButtons(ctx, { editDialog: "lotFix", cancelDialog: "lotCancel", args: { lotId: lot.id }, label: lot.id, blocker: rules.lotBlocker(all, lot, { rodStatus: ctx.rodLotStatus }) }),
       ].filter(Boolean).join(" ");
+      const sentAll = !cancelled && NEXT_STAGE[stage] && available === 0 && lot.transferredQty >= lot.goodQty - 1e-6 ? '<div class="small muted">ส่งต่อครบแล้ว</div>' : "";
       const qc = cancelled ? `<span title="${esc(cancelledTitle(lot))}">${ui.status("cancelled")}</span>`
         : `${ui.status(lot.qc)}${lot.holdReasons?.length ? `<div class="small rf-warn-text">${esc(lot.holdReasons.join(", "))}</div>` : ""}${resting ? `<div class="small muted">⏱ บ่มอีก ${esc(fmtDuration(lot.readyAt - now))}</div>` : ""}${lot.params?.skipRest?.reason ? `<div class="small muted">${esc(`ข้ามเวลาบ่มโดย ${lot.params.skipRest.by || "-"}: ${lot.params.skipRest.reason}`)}</div>` : ""}`;
       return `<tr${cancelled ? ' class="is-cancelled"' : ""}><td>${strike(ui.mono(lot.id), lot)}<div class="small muted">${esc(`${fmtDateTime(lot.createdAt)} · ${lot.operator ?? "-"}`)}</div>${fixLog(ctx, lot)}</td><td class="rf-mono small">${esc(lot.orderId)}</td>
         ${columns.map((column) => `<td class="small">${column.render(lot)}</td>`).join("")}
         <td class="right nowrap">${strike(`${esc(fmtNum(lot.goodQty, 2))} / <span class="muted">${esc(fmtNum(lot.scrapQty, 2))}</span> ${esc(unitText(lot.uom))}`, lot)}</td>
-        <td>${qc}</td>
-        <td class="right"><div class="rf-row rf-end">${buttons}</div></td></tr>`;
+        <td>${qc}${sentAll}</td>
+        <td class="right"><div class="rf-row rf-end rf-row-acts">${buttons}</div></td></tr>`;
     });
-    return ui.card(ui.table(["ล็อต", "ใบสั่งผลิต", ...columns.map((column) => column.label), { label: "งานดี / เสีย", className: "right" }, "QC", { label: "จัดการ", className: "right" }], rows, { emptyText: "ยังไม่มีล็อตที่บันทึก" }), { title: "ล็อตที่บันทึกแล้ว", flush: true });
+    return ui.card(`${ui.table(["ล็อต", "ใบสั่งผลิต", ...columns.map((column) => column.label), { label: "งานดี / เสีย", className: "right" }, "QC", { label: "จัดการ", className: "right" }], rows, { emptyText: "ยังไม่มีล็อตที่บันทึก", className: "rf-lots" })}${toggle}`, { title: "ล็อตที่บันทึกแล้ว", flush: true });
   }
 
   // ข้ามเวลาบ่ม (หัวหน้า RB / QA): ต้องมีเหตุผล เก็บไว้ที่ล็อตและบันทึกการใช้งาน · ส่งทันทีเมื่อกดยืนยัน
@@ -541,8 +559,8 @@
           ${ui.field("สาเหตุของเสีย", ui.input("scrapReason", { placeholder: "เช่น เศษติดใบโรเตอร์" }))}
         </div><div data-rf-dump-warn></div><div class="rf-row">${ui.submitButton("บันทึกการผสม")}<span class="small muted" data-rf-rest></span></div></form>`;
     const html = `${ui.pageHead("สถานีที่ 1 · ผสมยาง", "รับวัตถุดิบที่เบิกแล้วมาผสม บันทึกอุณหภูมิปล่อยยางและเวลา ยางทุกชุดผสมต้องบ่มครบเวลาก่อนส่งไปฉีด")}
-      ${ui.stats([
-        { label: "อัตราได้ของดี ห้องผสม", value: stageYieldText(lots), sub: "เป้าหมาย ≥ 99.0%" },
+      ${ui.statStrip([
+        yieldStat(ctx, "mixing", "อัตราได้ของดี ห้องผสม", lots),
         { label: "ผลิตแล้วสะสม", value: `${fmtNum(lots.reduce((sum, lot) => sum + lot.goodQty, 0), 0)} kg` },
         { label: "กำลังบ่ม", value: String(resting.length), sub: resting[0] ? `ใกล้ครบ: ${fmtDuration(Math.min(...resting.map((lot) => lot.readyAt)) - now)}` : "ไม่มี" },
         { label: "ของเสียสะสม", value: `${fmtNum(lots.reduce((sum, lot) => sum + lot.scrapQty, 0), 1)} kg` },
@@ -619,8 +637,8 @@
         ${ui.field("สาเหตุของเสีย", ui.input("scrapReason"))}
       </div><div data-rf-dim-warn></div><div data-rf-rework-warn></div><div class="rf-row">${ui.submitButton("บันทึกการฉีด")}</div></form>`, { title: "บันทึกการฉีด" }) : "";
     const html = `${ui.pageHead("สถานีที่ 2 · ฉีดขึ้นรูป", "ใช้ได้เฉพาะยางที่รับมอบแล้ว คุมสัดส่วนยางหมุนเวียนไม่เกิน 10% และตรวจมิติชิ้นงานกับสเปกของสูตร")}
-      ${ui.stats([
-        { label: "อัตราได้ของดี การฉีด", value: stageYieldText(lots), sub: "เป้าหมาย ≥ 97.0%" },
+      ${ui.statStrip([
+        yieldStat(ctx, "extrusion", "อัตราได้ของดี การฉีด", lots),
         { label: "ผลิตแล้วสะสม", value: fmtNum(lots.reduce((sum, lot) => sum + lot.goodQty, 0)), sub: "m / pcs" },
         { label: "ยางหมุนเวียนเฉลี่ย", value: `${avgRework.toFixed(1)}%`, sub: `เพดาน ${s.reworkMaxPct}%` },
         { label: "งานรอเข้าเครื่อง", value: String(ready.length), sub: "ใบส่งมอบที่รับแล้ว" },
@@ -705,11 +723,11 @@
         ${ui.field("สาเหตุของเสีย", ui.input("scrapReason", { placeholder: "เช่น ฟองอากาศ, ยางไม่เต็มแบบ" }))}
       </div><div data-rf-spec-warn></div><div class="rf-row">${ui.submitButton("บันทึกการอบ")}</div></form>`, { title: "บันทึกการอบ" }) : "";
     const html = `${ui.pageHead("สถานีที่ 3 · อบ HCM", "คุมอุณหภูมิ เวลา และความดันตามสเปก ถ้าค่าหลุดช่วง ระบบจะกักกันล็อตอัตโนมัติ และนับรอบการใช้แม่พิมพ์ให้")}
-      ${ui.stats([
-        { label: "อัตราได้ของดี การอบ", value: stageYieldText(lots), sub: "เป้าหมาย ≥ 98.0%" },
+      ${ui.statStrip([
+        yieldStat(ctx, "curing", "อัตราได้ของดี การอบ", lots),
         { label: "ผ่านการอบสะสม", value: fmtNum(lots.reduce((sum, lot) => sum + lot.goodQty, 0)), sub: "m / pcs" },
         { label: "อุณหภูมิเฉลี่ย", value: `${avgTemp.toFixed(1)}°C`, sub: `มาตรฐาน ${s.temp.target} ± ${s.temp.tol}` },
-        { label: "ล็อตถูกกักกัน", value: String(lots.filter((lot) => lot.qc === "hold").length), tone: "warn" },
+        { label: "ล็อตถูกกักกัน", value: String(lots.filter((lot) => lot.qc === "hold").length), tone: lots.some((lot) => lot.qc === "hold") ? "warn" : "" },
       ])}
       ${gateNotice(ctx, "curing")}${form}
       ${stageLots(ctx, "curing", [
@@ -791,8 +809,8 @@
         ${shiftField(ctx)}
       </div><div data-rf-stopped-note hidden>${ui.callout("warn", STOPPED_NOTE)}</div><div data-rf-linked-note hidden>${ui.callout("info", "WO นี้มาจากงาน RB ของใบสั่งผลิต (BOM): ถ้าส่งเข้าคลังยางเส้นยาว (SR) ไม่สร้างกล่องสินค้า · SR รับเข้าและตรวจขนาด แล้วงาน RB ของใบจึงนับยอด · ถ้าส่งมอบให้ลูกค้าผ่านคลังสินค้าสำเร็จรูป (WH) สร้างกล่อง · WH รับเข้าแล้วงาน RB ของใบจึงนับยอด")}</div><div class="rf-row">${ui.submitButton("บันทึกและพิมพ์ป้ายกล่อง")}</div></form>`, { title: "บันทึกการส่งมอบและบรรจุ" }) : "";
     const html = `${ui.pageHead("สถานีที่ 4 · ส่งมอบและบรรจุ", "ตัดแต่งครีบ ตรวจ 100% แล้วบรรจุกล่อง ระบบสร้างเลขกล่องให้อัตโนมัติ แล้วคลังสินค้าสำเร็จรูป (WH) รับเข้า")}
-      ${ui.stats([
-        { label: "อัตราได้ของดี ตกแต่ง", value: stageYieldText(lots), sub: "เป้าหมาย ≥ 99.0%" },
+      ${ui.statStrip([
+        yieldStat(ctx, "finishing", "อัตราได้ของดี ตกแต่ง", lots),
         { label: "ผ่าน QC สะสม", value: fmtNum(lots.reduce((sum, lot) => sum + lot.goodQty, 0)), sub: "m / pcs" },
         { label: "กล่องรอ WH รับเข้า", value: String(data.fgBoxes.filter((box) => box.status === "pending_wh").length) },
         { label: "ล็อตพร้อมออก CoA", value: String(lots.filter((lot) => lot.qc === "pass").length) },
@@ -873,20 +891,18 @@
 
   // ---------- ส่งมอบ WIP ----------
   pages.wip = (ctx) => {
-    const { data, now, ui, rules, actions, params } = ctx;
-    const { STAGES, STAGE_LABEL, NEXT_STAGE, fmtDateTime, fmtNum } = rules;
+    const { data, now, ui, rules, derive, actions, params } = ctx;
+    const { STAGE_LABEL, NEXT_STAGE, fmtDateTime, fmtNum } = rules;
     const tab = ["in_transit", "received", "all"].includes(params.get("tab")) ? params.get("tab") : "in_transit";
     // แท็บ "ทั้งหมด" แสดงใบที่ถูกยกเลิกด้วย (ขีดฆ่า เหตุผลใน title และประวัติใต้เลขที่)
     const all = ctx.allData ?? data;
     const rows = [...all.transfers].sort((a, b) => b.createdAt - a.createdAt).filter((transfer) => tab === "all" || transfer.status === tab).filter((transfer) => includes(`${transfer.id} ${transfer.lotId} ${transfer.orderId}`, ctx.q));
     const sendable = data.lots.filter((lot) => actions.transferableQty(lot, now) > 0).sort((a, b) => b.createdAt - a.createdAt);
-    // หนึ่งแถวต่อสถานี: ชื่อคอลัมน์อยู่ครั้งเดียวที่หัวตาราง (ไม่พิมพ์ซ้ำทุกการ์ด)
-    const flowRows = STAGES.map((stage) => {
-      const inTransit = data.transfers.filter((transfer) => transfer.to === stage && transfer.status === "in_transit").length;
-      const available = data.transfers.filter((transfer) => transfer.to === stage && transfer.status === "received" && transfer.remaining > 0).length;
-      return `<tr><td><strong>${esc(STAGE_LABEL[stage])}</strong></td><td class="right">${esc(stage === "mixing" ? "-" : String(inTransit))}</td><td class="right">${esc(stage === "mixing" ? `${data.requisitions.filter((requisition) => requisition.status === "issued").length} ใบเบิก` : String(available))}</td><td class="right">${esc(`${sendable.filter((lot) => lot.stage === stage).length} ล็อต`)}</td></tr>`;
-    });
-    const flow = ui.card(ui.table(["สถานี", { label: "รอรับมอบ", className: "right" }, { label: "รับแล้วรอใช้", className: "right" }, { label: "พร้อมส่งต่อ", className: "right" }], flowRows), { flush: true });
+    // สายการผลิตเดียวกับหน้าภาพรวม เฉพาะเรื่องการส่งมอบ
+    const flow = ui.stationLine(derive.stationBacklog(data, now, (lot) => actions.transferableQty(lot, now)).map((row) => ({
+      id: row.stage, label: STAGE_LABEL[row.stage], href: ctx.canSee(row.stage) ? ctx.url(row.stage) : "",
+      facts: [{ count: row.incoming, label: "รอรับมอบ" }, { count: row.ready, label: row.stage === "mixing" ? "ใบเบิกรอผสม" : "รับแล้วรอใช้" }, { count: row.sendable, label: "พร้อมส่งต่อ" }],
+    })));
     const sendRows = sendable.map((lot) => `<tr><td>${ui.mono(lot.id)}<div class="small muted">${esc(lot.orderId)}</div></td><td>${esc(`${STAGE_LABEL[lot.stage]} → ${STAGE_LABEL[NEXT_STAGE[lot.stage]]}`)}</td><td class="right">${esc(`${fmtNum(actions.transferableQty(lot, now), 2)} ${unitText(lot.uom)}`)}</td><td class="right">${ui.openButton("สร้างใบส่งมอบ", "transfer", { lotId: lot.id }, { className: "small" })}</td></tr>`);
     const transferRows = rows.map((transfer) => {
       const cancelled = isCancelledRow(transfer);
@@ -895,13 +911,13 @@
       return `<tr${cancelled ? ' class="is-cancelled"' : ""}><td>${strike(ui.mono(transfer.id), transfer)}<div class="small muted">${esc(`${fmtDateTime(transfer.createdAt)} · ${transfer.createdBy ?? "-"}`)}</div>${fixLog(ctx, transfer)}</td><td class="rf-mono small">${esc(transfer.lotId)}<div class="muted">${esc(transfer.orderId)}</div></td>
         <td class="small">${esc(`${STAGE_LABEL[transfer.from]} → ${STAGE_LABEL[transfer.to]}`)}</td><td class="right nowrap">${strike(esc(`${fmtNum(transfer.qtySent, 2)} ${unitText(transfer.uom)}`), transfer)}</td><td class="right">${diff === null ? "-" : strike(esc(fmtNum(transfer.qtyReceived, 2)), transfer)}</td>
         <td class="right${diff < 0 ? " rf-late" : ""}">${diff === null ? "-" : esc(fmtNum(diff, 2))}</td><td>${cancelled ? `<span title="${esc(cancelledTitle(transfer))}">${ui.status("cancelled")}</span>` : ui.status(transfer.status)}${transfer.condition && transfer.condition !== "ok" ? `<div class="small rf-warn-text">${esc(transfer.condition)}</div>` : ""}</td>
-        <td class="right"><div class="rf-row rf-end">${buttons}</div></td></tr>`;
+        <td class="right"><div class="rf-row rf-end rf-row-acts">${buttons}</div></td></tr>`;
     });
     const tabs = ui.tabs([{ id: "in_transit", label: `รอรับมอบ (${data.transfers.filter((transfer) => transfer.status === "in_transit").length})` }, { id: "received", label: "รับมอบแล้ว" }, { id: "all", label: "ทั้งหมด" }], tab, (id) => ctx.pageUrl({ tab: id === "in_transit" ? null : id, q: null }));
     const html = `${ui.pageHead("ส่งมอบงานระหว่างผลิต (WIP)", "ด่านรับมอบ (Gatekeeper): สถานีถัดไปเริ่มผลิตได้ก็ต่อเมื่อสแกนรับมอบและยืนยันจำนวนจริงแล้ว")}
       ${flow}
-      ${sendable.length ? ui.card(ui.table(["ล็อต", "เส้นทาง", { label: "ส่งได้", className: "right" }, { label: "", className: "right" }], sendRows), { title: "ล็อตที่พร้อมส่งต่อ", flush: true }) : ""}
-      ${ui.card(`<div class="rf-listbar">${tabs}${searchForm(ctx, "ค้นหาใบส่งมอบ ล็อต ใบสั่งผลิต…")}</div>${ui.table(["ใบส่งมอบ", "ล็อตต้นทาง", "เส้นทาง", { label: "ส่ง", className: "right" }, { label: "รับจริง", className: "right" }, { label: "ผลต่าง", className: "right" }, "สถานะ", { label: "", className: "right" }], transferRows, { emptyText: "ไม่มีใบส่งมอบ" })}`, { flush: true })}`;
+      ${ui.card(`<div class="rf-listbar">${tabs}${searchForm(ctx, "ค้นหาใบส่งมอบ ล็อต ใบสั่งผลิต…")}</div>${ui.table(["ใบส่งมอบ", "ล็อตต้นทาง", "เส้นทาง", { label: "ส่ง", className: "right" }, { label: "รับจริง", className: "right" }, { label: "ผลต่าง", className: "right" }, "สถานะ", { label: "", className: "right" }], transferRows, { emptyText: tab === "in_transit" && !ctx.q ? "ไม่มีใบส่งมอบที่รอรับ" : "ไม่มีใบส่งมอบ", className: "rf-lots" })}`, { flush: true })}
+      ${sendable.length ? ui.card(ui.table(["ล็อต", "เส้นทาง", { label: "ส่งได้", className: "right" }, { label: "", className: "right" }], sendRows), { title: "ล็อตที่พร้อมส่งต่อ", flush: true }) : ""}`;
     return { html };
   };
 

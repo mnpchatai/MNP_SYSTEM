@@ -31,8 +31,9 @@
   pages.dashboard = (ctx) => {
     const { data, now, ui, rules, derive, actions } = ctx;
     const { STAGES, STAGE_LABEL, DAY, fmtDate, fmtNum } = rules;
-    const byStage = Object.fromEntries(STAGES.map((stage) => [stage, data.lots.filter((lot) => lot.stage === stage)]));
-    const stageYield = Object.fromEntries(STAGES.map((stage) => [stage, yieldOf(byStage[stage])]));
+    const { YIELD_TARGET } = derive;
+    const backlog = derive.stationBacklog(data, now, (lot) => actions.transferableQty(lot, now));
+    const stageYield = Object.fromEntries(backlog.map((row) => [row.stage, yieldOf(row.lots)]));
     const overall = STAGES.reduce((product, stage) => product * (stageYield[stage] / 100), 1) * 100;
     const starts = [...Array(10)].map((_, i) => new Date(now - (9 - i) * DAY).setHours(0, 0, 0, 0));
     // ผลผลิตสำเร็จรูปแยกตามหน่วยของ WO (ทุกหน่วย ไม่ใช่เฉพาะเมตร) · หลายหน่วย = แท็บเลือกหน่วยของกราฟ (?out=) ค่าตั้งต้น = หน่วยที่ผลิตมากสุด
@@ -48,29 +49,23 @@
     });
     const outLabel = outUnit ? unitText(outUnit) : "";
     const outTabs = output.units.length > 1 ? ui.tabs(output.units.map((unit) => ({ id: unit, label: unitText(unit) })), outUnit, (id) => ctx.pageUrl({ out: id === output.units[0] ? null : id })) : "";
-    const mixingScrapKg = byStage.mixing.reduce((sum, lot) => sum + lot.scrapQty, 0);
-    const wipAt = (stage) => data.transfers.filter((transfer) => transfer.to === stage && (transfer.status === "in_transit" || transfer.remaining > 0));
     const active = data.orders.filter((order) => ["released", "in_progress", "on_hold"].includes(order.status));
-    const alerts = derive.buildAlerts(data, now);
-    // ล็อตที่ผ่านแล้วและยังมียอดรอส่งไปสถานีถัดไป (ข้อเท็จจริงของ RB เอง · สินค้าสำเร็จรูปในคลังเป็นของ WH ดูที่ #/wh)
-    const waitingHandover = data.lots.filter((lot) => actions.transferableQty(lot, now) > 0).length;
 
-    // หนึ่งแถวต่อสถานี: ชื่อคอลัมน์อยู่ครั้งเดียวที่หัวตาราง (ไม่พิมพ์ซ้ำทุกการ์ด) · งานรอ = ใบส่งมอบที่รอเข้าสถานี (ห้องผสม = ชุดผสมที่กำลังบ่ม)
-    const flowRows = STAGES.map((stage, i) => {
-      const lots = byStage[stage];
-      const held = lots.filter((lot) => lot.qc === "hold").length;
-      const name = `${i + 1}. ${esc(STAGE_LABEL[stage])}`;
-      return `<tr><td>${ctx.canSee(stage) ? `<a href="${esc(ctx.url(stage))}">${name}</a>` : name}</td><td class="right">${esc(String(lots.length))}</td><td class="right">${esc(yieldText(lots))}</td>
-        <td>${esc(stage !== "mixing" ? `${wipAt(stage).length} ใบส่งมอบ` : `บ่มอยู่ ${lots.filter((lot) => lot.readyAt > now).length} ชุดผสม`)}</td><td>${held ? ui.badge("warn", `กักรอตัดสิน ${held}`) : ""}</td></tr>`;
-    });
-    const flow = ui.card(ui.table(["สถานี", { label: "ล็อต", className: "right" }, { label: "อัตราได้ของดี", className: "right" }, "งานรอ", ""], flowRows), { flush: true });
+    // สายการผลิตนำหน้า (ผู้ใช้เลือก 2026-12-24): งานค้างอยู่สถานีไหน กดแล้วเข้าสถานีนั้น · การแจ้งเตือนอยู่ที่ปุ่มบนแถบเครื่องมือที่เดียว
+    const flow = ui.stationLine(backlog.map((row) => ({
+      id: row.stage, label: STAGE_LABEL[row.stage], href: ctx.canSee(row.stage) ? ctx.url(row.stage) : "",
+      facts: [
+        { count: row.held, label: "กักรอตัดสิน", tone: "warn" }, { count: row.incoming, label: "รอรับมอบ" }, { count: row.ready, label: row.stage === "mixing" ? "ใบเบิกรอผสม" : "รับแล้วรอใช้" },
+        { count: row.resting, label: "กำลังบ่ม" }, { count: row.sendable, label: "พร้อมส่งต่อ" },
+      ],
+      rate: { text: yieldText(row.lots, 1), low: hasOutput(row.lots) && yieldOf(row.lots) < YIELD_TARGET[row.stage], target: `${YIELD_TARGET[row.stage]}%` },
+    })));
 
     const orderRows = active.map((order) => `<tr>
         <td>${ui.link(order.id, ctx.url("orders", { q: order.id }), "rf-mono")}${order.priority === "urgent" ? ` ${ui.urgent()}` : ""}</td>
         <td>${esc(order.customer)}<div class="small muted rf-mono">${esc(rules.orderLabel(order))}</div></td>
         <td class="rf-progress-cell">${ui.progress(order.producedQty, order.targetQty)}<div class="small muted">${esc(`${fmtNum(order.producedQty)} / ${fmtNum(order.targetQty)} ${unitText(order.uom)}`)}</div></td>
         <td class="nowrap">${esc(fmtDate(order.dueDate))}</td><td>${ui.status(order.status)}</td></tr>`);
-    const alertList = alerts.length ? alerts.slice(0, 8).map((alert) => ui.callout(alert.tone, `<strong>${esc(alert.title)}</strong><br>${esc(alert.text)}`)).join("") : ui.empty("ไม่มีการแจ้งเตือน");
 
     // ยังไม่มีล็อตที่บันทึกผลผลิตเลย: กราฟสองใบบอกว่าว่าง ไม่วาดแกนที่ไม่มีความหมาย (ของเสีย 0% ของล็อตจริงยังวาดเป็นกราฟ)
     const hasProduction = data.lots.some((lot) => lot.goodQty + lot.scrapQty > 0);
@@ -78,22 +73,13 @@
     // ยังไม่มีข้อมูลเลย: ขั้นแรกคือสูตรยางที่อนุมัติ (ใบสั่งผลิตเปิดที่โมดูล BOM โดยฝ่ายวางแผน · โรงงานขั้น 6) · ปุ่มเดียวนี้หายไปเมื่อมีใบสั่งแล้วหรือมีสูตรที่อนุมัติแล้ว
     const start = data.orders.length || rules.approvedRecipes(data.recipes).length ? "" : ctx.canSee("recipes") ? ui.link("สร้างสูตรยาง", ctx.url("recipes"), "btn rf-btn") : "";
     const html = `${ui.pageHead("ภาพรวม RB", `ข้อมูล ณ ${rules.fmtDateTime(now)}`, start)}
-      ${ctx.bomJobsSlot?.() ?? ""}
-      ${ui.stats([
-        { label: "อัตราได้ของดีรวม 4 ขั้นตอน", value: hasProduction ? `${overall.toFixed(1)}%` : "—", sub: "เป้าหมาย ≥ 95.0%", tone: overall >= 95 ? "good" : "warn" },
-        { label: "ใบสั่งผลิตที่เปิดอยู่", value: String(active.length), sub: `ด่วน ${active.filter((order) => order.priority === "urgent").length} รายการ` },
-        { label: "ของเสียห้องผสม (สะสม)", value: `${fmtNum(mixingScrapKg, 1)} kg`, },
-        { label: "ล็อตรอส่งมอบ WIP", value: String(waitingHandover) },
-      ])}
       ${flow}
+      ${ctx.bomJobsSlot?.() ?? ""}
       <div class="rf-grid rf-g2">
         ${ui.card(!hasProduction ? noProduction : `${outTabs}${ui.dualChart({ labels: days.map((day) => day.day), area: days.map((day) => day.output), line: days.map((day) => day.yield), leftName: outLabel ? `ผลผลิต (${outLabel})` : "ผลผลิต", rightName: "อัตราได้ของดี %", rightDomain: [90, 100], unitLeft: outLabel, unitRight: "%" })}`, { title: "ผลผลิตสำเร็จรูปและอัตราได้ของดีรายวัน" })}
-        ${ui.card(!hasProduction ? noProduction : ui.dualChart({ labels: STAGES.map((stage) => STAGE_LABEL[stage]), bars: STAGES.map((stage) => +(100 - stageYield[stage]).toFixed(2)), leftName: "ของเสีย (%)", unitLeft: "%" }), { title: "สัดส่วนของเสียแยกตามขั้นตอน (%)" })}
+        ${ui.card(!hasProduction ? noProduction : ui.dualChart({ labels: STAGES.map((stage) => STAGE_LABEL[stage]), bars: STAGES.map((stage) => +(100 - stageYield[stage]).toFixed(2)), leftName: "ของเสีย (%)", unitLeft: "%" }), { title: "สัดส่วนของเสียแยกตามขั้นตอน (%)", actions: hasProduction ? `<span class="rf-overall${overall < YIELD_TARGET.overall ? " is-low" : ""}">อัตราได้ของดีรวม 4 ขั้นตอน <strong>${esc(overall.toFixed(1))}%</strong> <span>เป้า ${YIELD_TARGET.overall}%</span></span>` : "" })}
       </div>
-      <div class="rf-grid rf-g2-wide">
-        ${ui.card(ui.table(["เลขที่", "ลูกค้า / สินค้า", "ความคืบหน้า", "กำหนดส่ง", "สถานะ"], orderRows, { emptyText: "ไม่มีใบสั่งผลิตที่กำลังดำเนินการ" }), { title: "ใบสั่งผลิตที่กำลังดำเนินการ", actions: ctx.canSee("orders") ? ui.link("ดูทั้งหมด", ctx.url("orders"), "btn rf-btn secondary small") : "", flush: true })}
-        ${ui.card(`<div class="rf-stack rf-alert-list">${alertList}</div>`, { title: "การแจ้งเตือน" })}
-      </div>`;
+      ${ui.card(ui.table(["เลขที่", "ลูกค้า / สินค้า", "ความคืบหน้า", "กำหนดส่ง", "สถานะ"], orderRows, { emptyText: "ไม่มีใบสั่งผลิตที่กำลังดำเนินการ" }), { title: "ใบสั่งผลิตที่กำลังดำเนินการ", actions: ctx.canSee("orders") ? ui.link("ดูทั้งหมด", ctx.url("orders"), "btn rf-btn secondary small") : "", flush: true })}`;
     return { html };
   };
 

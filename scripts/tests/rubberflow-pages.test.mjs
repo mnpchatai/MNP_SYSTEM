@@ -163,13 +163,17 @@ test("the dashboard, stations and quality pages show the prototype's facts from 
   env.store.setUser("U01");
   const dashboard = text(await env.render());
   assert.match(dashboard, /อัตราได้ของดีรวม 4 ขั้นตอน/);
-  assert.match(dashboard, /ใบสั่งผลิตที่เปิดอยู่ 3/, "released + in_progress orders");
+
   // โรงงานขั้น 6: หน้าภาพรวมเป็นของแผนก RB อย่างเดียว · การ์ดสินค้าพร้อมส่งในคลัง (ของ WH) ถูกแทนด้วยล็อตรอส่งมอบ WIP · ชื่อหน้า = "ภาพรวม RB"
   assert.match(dashboard, /ภาพรวม RB/);
   assert.doesNotMatch(dashboard, /ภาพรวมโรงงาน|สินค้าพร้อมส่งในคลัง|รอ WH รับเข้า/, "no finished-goods box counts on the RB overview");
-  assert.match(dashboard, /ล็อตรอส่งมอบ WIP \d+/, "the RB fact that replaces the warehouse card");
+  // สายการผลิตนำหน้า (ผู้ใช้เลือก 2026-12-24): 4 สถานีเรียงกัน งานค้างเฉพาะที่ไม่เป็นศูนย์ กดแล้วเข้าสถานี · การแจ้งเตือนอยู่ที่ปุ่มบนแถบเครื่องมือที่เดียว
   assert.match(dashboard, /1\. ผสมยาง[\s\S]*4\. ส่งมอบและบรรจุ/);
-  assert.equal((dashboard.match(/ล็อตทั้งหมด|งานรอเข้า/g) ?? []).length, 0, "station labels are table column heads, not repeated on every card");
+  assert.match(dashboard, /1 กักรอตัดสิน/, "the held extrusion lot shows on the line");
+  const line = (await env.render()).match(/<ol class="card rf-line"[\s\S]*?<\/ol>/)[0];
+  assert.deepEqual([...line.matchAll(/<a class="rf-line-link" href="([^"]*)"/g)].map((match) => match[1]), ["mixing", "extrusion", "curing", "finishing"].map((stage) => `#/rubberflow?p=${stage}`));
+  assert.doesNotMatch(line, /<strong>0<\/strong>/, "a zero is not printed");
+  assert.doesNotMatch(await env.render(), /<h2>การแจ้งเตือน<\/h2>/);
   assert.match(await env.render(), /rf-chart-area[\s\S]*rf-chart-bar/, "both SVG charts are drawn");
   const mixing = await env.render("p=mixing");
   assert.match(mixing, /สถานีที่ 1 · ผสมยาง/);
@@ -226,8 +230,8 @@ test("the dashboard, stations and quality pages show the prototype's facts from 
   assert.match(trace, /rf-node is-hit/);
   const wip = text(await env.render("p=wip"));
   assert.match(wip, /รอรับมอบ/);
-  assert.match(wip, /ผสมยาง[\s\S]*ส่งมอบและบรรจุ/, "the stations are the rows of one table");
-  assert.equal((wip.match(/รับแล้วรอใช้/g) ?? []).length, 1, "each column name is printed once, not on every station card");
+  assert.match(wip, /1\. ผสมยาง[\s\S]*4\. ส่งมอบและบรรจุ/, "the same station line as the overview");
+  assert.doesNotMatch(wip, /เป้า \d+%/, "only the handover facts, no yield");
   // the finished-goods tab is gone (step 6): the old link tab=fg gets one line when the account cannot open the WH module (the redirect for those who can is tested in factory-menu.test.mjs)
   const warehouse = await env.render("p=warehouse&tab=fg");
   assert.doesNotMatch(warehouse, /data-rf-form="shipBoxes"|name="ids\[\]"|data-rf-ship|rf-ship/);
@@ -491,7 +495,8 @@ test("pages carry their module hue, and the side menu, page head and callouts us
   const sub = env.module.nav[0].subnav("rubberflow");
   assert.match(sub, new RegExp(`class="rf-nav-item" data-rf-mod="orders" [^>]*><span class="rf-nav-ico" aria-hidden="true"><span class="rf-ico" aria-hidden="true">${svg("clipboard")}</span></span><span class="rf-nav-text">ใบสั่งผลิต</span>`));
   const gated = await env.render("p=extrusion");
-  assert.match(gated, new RegExp(`<div class="rf-callout is-warn" role="note"><span class="rf-callout-ico" aria-hidden="true"><span class="rf-ico" aria-hidden="true">${svg("warning")}</span></span><div class="rf-callout-body"><strong>ด่านรับมอบ:`));
+  assert.match(gated, /<section class="card rf-gate"><div><strong>ด่านรับมอบ:/, "nothing to receive is a quiet next step, not a warning");
+  assert.match(env.context.MNP_RUBBERFLOW_UI.callout("warn", "x"), new RegExp(`<div class="rf-callout is-warn" role="note"><span class="rf-callout-ico" aria-hidden="true"><span class="rf-ico" aria-hidden="true">${svg("warning")}</span></span><div class="rf-callout-body">x`));
   assert.match(await env.render(), /<div class="rf-page" data-module="rf" data-rf-mod="dashboard">/);
   env.store.setUser(null);
 });
@@ -1118,8 +1123,11 @@ test("an empty overview points at the first step; the station gates and the mixi
   const gate = pages.extrusion({ ...base, data: { ...base.data, transfers: [] } }).html;
   assert.match(gate, /ด่านรับมอบ[\s\S]*href="[^"]*mixing[^"]*"[^>]*>ไปสถานีผสมยาง</);
   const waiting = pages.extrusion({ ...base, data: { ...base.data, transfers: [{ id: "T-1", to: "extrusion", status: "in_transit", remaining: 5, lotId: "L", uom: "m", orderId: "O" }] } }).html;
-  assert.match(waiting, /ไปหน้ารับมอบ/);
-  assert.doesNotMatch(waiting, /ไปสถานีผสมยาง/, "a waiting transfer keeps its own link");
+  assert.match(waiting, /รอรับมอบเข้าสถานี 1 ใบ[\s\S]*data-rf-open="receive" data-rf-args="[^"]*T-1[^"]*"/, "the waiting transfer is received right here");
+  assert.doesNotMatch(waiting, /ไปสถานีผสมยาง/, "a waiting transfer keeps its own button");
+  const noWip = pages.extrusion({ ...base, canSee: (page) => page !== "wip", data: { ...base.data, transfers: [{ id: "T-1", to: "extrusion", status: "in_transit", remaining: 5, lotId: "L", uom: "m", orderId: "O" }] } }).html;
+  assert.match(noWip, /มี 1 ใบส่งมอบรอรับ/);
+  assert.doesNotMatch(noWip, /data-rf-open="receive"/, "an account without the WIP page gets no receive button");
   const mixing = pages.mixing({ ...base, data: { ...base.data, requisitions: [] } }).html;
   assert.match(mixing, /ต้องเบิกเคมีก่อน[\s\S]*href="[^"]*requisition[^"]*"[^>]*>ไปหน้าเบิกเคมี</);
   // บัญชีที่เปิดหน้านั้นไม่ได้ไม่เห็นลิงก์ (ไม่พาไปหน้าที่ถูกปฏิเสธ)

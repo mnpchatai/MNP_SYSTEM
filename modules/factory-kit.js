@@ -112,19 +112,13 @@
   const cardTitle = (title, href) => (href ? `<a class="bom-card-link" href="${attr(href)}">${esc(title)}</a>` : esc(title));
   const cardClass = (href) => (href ? " has-link" : "");
 
-  // การ์ดงานผลิต (หนึ่งงานต่อแผนก × ชิ้นงาน) · opts = { planner, dept, show, orderOf, actions = true, href, body?, main?, more?, extra? }
-  // body = HTML แทนบรรทัดยอดและแถบความคืบหน้า (งาน GR ที่ตั้งขั้นตอน: ความคืบหน้ารายขั้น) · main / more = ปุ่มของโมดูลที่เรียก (ดูข้างล่าง) · extra = บรรทัดสถานะของโมดูล (เช่น คำขอเบิกที่รอ SR) ใต้บรรทัดยางเส้นยาว
-  // planner && dept === "ALL" = แสดงป้ายแผนกหน้ารหัสชิ้นงาน · actions: false = การ์ดเดียวกันแบบอ่านอย่างเดียว (ไม่มีปุ่ม)
-  // href = หน้ารายละเอียดของงาน (ข้อความ หรือฟังก์ชัน job → ข้อความ): คลิกที่ไหนของการ์ดก็เปิดหน้านั้น · ไม่ให้ = การ์ดไม่เป็นลิงก์
-  function jobCard(ctx, job, opts = {}) {
+  // ข้อเท็จจริงและปุ่มของงานหนึ่งงาน ใช้ทั้งการ์ด (jobCard) และแถวสั้น (jobRow): กติกาปุ่มอยู่ที่เดียว · opts ชุดเดียวกับ jobCard
+  function jobParts(ctx, job, opts = {}) {
     const { rules, ui, data, user } = ctx;
-    const { planner = false, dept = null, actions = true } = opts;
-    const href = typeof opts.href === "function" ? opts.href(job) : opts.href ?? null;
+    const { actions = true } = opts;
     const orderOf = opts.orderOf ?? ((id) => data.orders.find((entry) => entry.id === id));
     const order = orderOf(job.orderId);
-    const [tone, label] = JOB_TONE[job.status] ?? ["", job.status];
     const canWork = actions && ctx.helpers.canWorkJob(user, job) && ["released", "in_progress"].includes(order?.status) && job.status !== "done";
-    const left = Math.max(0, job.qtyPlanned - job.qtyDone);
     const started = job.qtyDone > 0 || job.status === "in_progress";
     const linkedJob = Boolean(ctx.helpers.isLinkedJob?.(job));
     // งานที่พักอยู่รายงานผลไม่ได้ ต้องกด "ทำต่อ" / "คืนคิว" ก่อน
@@ -144,18 +138,62 @@
     if (canWork) more.push(job.status === "hold" ? ui.button(resume ? "ทำต่อ" : "คืนคิว", { action: "setJobStatus", args: { jobId: job.id, status: resume ? "in_progress" : "queued" }, className: "secondary small" }) : ui.openButton("พักงาน", "jobHold", { jobId: job.id }, { className: "secondary small" }));
     // งานที่จะไม่มีใครรายงานแล้ว: ฝ่ายวางแผนปิดงานพร้อมเหตุผล (ไม่เพิ่มยอด) ใบจึงปิดได้
     if (canWork && ctx.helpers.canPlan(user)) more.push(ui.openButton("ปิดงานนี้", "jobClose", { jobId: job.id }, { className: "secondary small" }));
-    const closedBy = ctx.helpers.jobCloseNote(job);
-    const heldBy = closedBy ? null : ctx.helpers.jobHoldNote?.(job);
     if (actions && job.status !== "done" && ctx.helpers.canLinkRubberflow(user, job) && ["released", "in_progress"].includes(order?.status) && !job.externalRef) more.push(ui.openButton("สร้าง WO ใน RubberFlow", "jobRubberflow", { jobId: job.id }, { className: "secondary small" }));
     if (actions && job.externalRef) { const woHref = rfOrderHref(job.externalRef.woId); if (woHref) more.push(ui.link(`WO ${job.externalRef.woId}`, woHref, "btn rf-btn secondary small")); }
+    const closedBy = ctx.helpers.jobCloseNote(job);
+    const heldBy = closedBy ? null : ctx.helpers.jobHoldNote?.(job);
+    const linkedNote = canWork && linkedJob ? '<p class="small muted" title="ยอดของงานนี้เพิ่มเองเมื่อคลังยางเส้นยาว (SR) รับยางเส้นยาวจากล็อตตกแต่งของ WO เข้าคลังและผ่านตรวจขนาด">ยอดมาจากการรับเข้าคลัง SR</p>' : "";
+    return { started, main, more, closedBy, heldBy, linkedNote };
+  }
+
+  // การ์ดงานผลิต (หนึ่งงานต่อแผนก × ชิ้นงาน) · opts = { planner, dept, show, orderOf, actions = true, href, body?, main?, more?, extra? }
+  // body = HTML แทนบรรทัดยอดและแถบความคืบหน้า (งาน GR ที่ตั้งขั้นตอน: ความคืบหน้ารายขั้น) · main / more = ปุ่มของโมดูลที่เรียก (ดูข้างล่าง) · extra = บรรทัดสถานะของโมดูล (เช่น คำขอเบิกที่รอ SR) ใต้บรรทัดยางเส้นยาว
+  // planner && dept === "ALL" = แสดงป้ายแผนกหน้ารหัสชิ้นงาน · actions: false = การ์ดเดียวกันแบบอ่านอย่างเดียว (ไม่มีปุ่ม)
+  // href = หน้ารายละเอียดของงาน (ข้อความ หรือฟังก์ชัน job → ข้อความ): คลิกที่ไหนของการ์ดก็เปิดหน้านั้น · ไม่ให้ = การ์ดไม่เป็นลิงก์
+  function jobCard(ctx, job, opts = {}) {
+    const { rules, ui, data } = ctx;
+    const { planner = false, dept = null, actions = true } = opts;
+    const href = typeof opts.href === "function" ? opts.href(job) : opts.href ?? null;
+    const [tone, label] = JOB_TONE[job.status] ?? ["", job.status];
+    const left = Math.max(0, job.qtyPlanned - job.qtyDone);
+    const { started, main, more, closedBy, heldBy, linkedNote } = jobParts(ctx, job, opts);
     const amount = started ? `ได้แล้ว ${rules.fmtQty(job.qtyDone)} จาก ${rules.fmtQty(job.qtyPlanned)} ${uomText(ctx, job.uom)}` : `ต้องได้ ${rules.fmtQty(job.qtyPlanned)} ${uomText(ctx, job.uom)}`;
     // งาน GR: ยางเส้นยาวที่คลังยางเส้นยาว (SR) จ่ายให้ใบนี้แล้ว ต่อเส้นยางที่ชิ้นงานนี้ใช้ (rules.rodIssueNeeds)
     const rodLine = job.dept === "GR" && job.status !== "done" ? rules.rodIssueNeeds(data, job.orderId).filter((need) => need.grJobs.some((entry) => entry.id === job.id))
       .map((need) => `<p class="small muted" title="${attr(`${need.itemCode} · GR ต้องใช้ ${rules.fmtQty(need.need)} ${uomText(ctx, need.uom)}`)}">${esc(`ยางเส้นยาวจาก SR ${rules.fmtQty(need.issued)}/${rules.fmtQty(need.need)} ${uomText(ctx, need.uom)}`)}</p>`).join("") : "";
     return `<article class="card rf-card bom-job${tone ? ` is-${tone}` : ""}${cardClass(href)}"><div class="bom-job-top"><span class="bom-job-state">${esc(label)}</span>${dueText(ctx, job.dueAt, job.status === "done")}</div>
         <h2>${cardTitle(job.name, href)}</h2><p class="small muted">${planner && dept === "ALL" ? `${deptChip(job.dept, rules.DEPT_LABEL)} ` : ""}<span class="rf-mono">${esc(job.itemCode)}</span> · ใบ ${ui.link(job.orderId, ctx.url("orders", { sel: job.orderId }))}</p>
-        ${opts.body ?? `<div class="bom-job-amount"><span>${esc(amount)}</span>${started && job.status !== "done" ? `<span class="muted">เหลือ ${esc(rules.fmtQty(left))}</span>` : ""}</div>${started ? ui.progress(job.qtyDone, job.qtyPlanned, job.status === "hold" ? "bad" : "") : ""}`}${job.qtyReject ? `<p class="small muted">เสีย ${esc(rules.fmtQty(job.qtyReject))}</p>` : ""}${closedBy ? `<p class="small muted">${esc(`ปิดงานโดย ${closedBy.by}: ${closedBy.reason}`)}</p>` : ""}${heldBy ? `<p class="small muted">${esc(`พักโดย ${heldBy.by}: ${heldBy.reason}`)}</p>` : ""}${rodLine}${actions ? opts.extra ?? "" : ""}${canWork && linkedJob ? '<p class="small muted" title="ยอดของงานนี้เพิ่มเองเมื่อคลังยางเส้นยาว (SR) รับยางเส้นยาวจากล็อตตกแต่งของ WO เข้าคลังและผ่านตรวจขนาด">ยอดมาจากการรับเข้าคลัง SR</p>' : ""}
+        ${opts.body ?? `<div class="bom-job-amount"><span>${esc(amount)}</span>${started && job.status !== "done" ? `<span class="muted">เหลือ ${esc(rules.fmtQty(left))}</span>` : ""}</div>${started ? ui.progress(job.qtyDone, job.qtyPlanned, job.status === "hold" ? "bad" : "") : ""}`}${job.qtyReject ? `<p class="small muted">เสีย ${esc(rules.fmtQty(job.qtyReject))}</p>` : ""}${closedBy ? `<p class="small muted">${esc(`ปิดงานโดย ${closedBy.by}: ${closedBy.reason}`)}</p>` : ""}${heldBy ? `<p class="small muted">${esc(`พักโดย ${heldBy.by}: ${heldBy.reason}`)}</p>` : ""}${rodLine}${actions ? opts.extra ?? "" : ""}${linkedNote}
         ${main}${more.length ? `<div class="rf-row bom-job-more">${more.join("")}</div>` : ""}</article>`;
+  }
+
+  // งานหนึ่งงานเป็นแถวสั้น (กำหนดส่ง · ชิ้นงานและใบ · ยอด · ปุ่ม) ปุ่มชุดเดียวกับการ์ด
+  function jobRow(ctx, job, opts = {}) {
+    const { rules, ui } = ctx;
+    const { started, main, more, heldBy, linkedNote } = jobParts(ctx, job, opts);
+    const unit = uomText(ctx, job.uom);
+    return `<li class="rf-job"><div class="rf-job-due">${dueText(ctx, job.dueAt, false)}</div>
+      <div class="rf-job-name"><strong>${esc(job.name)}</strong><p class="small muted"><span class="rf-mono">${esc(job.itemCode)}</span> · ใบ ${ui.link(job.orderId, ctx.url("orders", { sel: job.orderId }))}</p>${heldBy ? `<p class="small muted">${esc(`พักโดย ${heldBy.by}: ${heldBy.reason}`)}</p>` : ""}${linkedNote}</div>
+      <div class="rf-job-amount"><span>${started ? `<strong>${esc(rules.fmtQty(job.qtyDone))}</strong> / ` : ""}${esc(`${rules.fmtQty(job.qtyPlanned)} ${unit}`)}${job.qtyReject ? ` <span class="muted">เสีย ${esc(rules.fmtQty(job.qtyReject))}</span>` : ""}</span>${started ? ui.progress(job.qtyDone, job.qtyPlanned, job.status === "hold" ? "bad" : "") : ""}</div>
+      <div class="rf-job-acts">${main}${more.join("")}</div></li>`;
+  }
+
+  // รายการงานของแผนกแบบแถวสั้น แยกแท็บตามสถานะ เรียงตามกำหนดส่ง · rows = { tab, all, url(extra) } มาจาก URL ของหน้าที่วาง จึงคงอยู่เมื่อหน้าวาดใหม่เอง
+  // แท็บที่ไม่มีงานไม่แสดง · แท็บที่เลือกไว้ว่างลง (งานเสร็จหมด) = แท็บแรกที่มีงาน · งานเลยกำหนดบอกที่แท็บด้วย งานที่รอคิวจนเลยกำหนดจึงไม่หลุดสายตา
+  const ROW_CAP = 8;
+  const ROW_TABS = Object.freeze(["in_progress", "queued", "hold"]);
+  function jobRows(ctx, board, { tab = null, all = false, url }) {
+    const { ui } = ctx;
+    const jobs = board.open.slice().sort((a, b) => a.dueAt - b.dueAt || a.id.localeCompare(b.id));
+    const groups = ROW_TABS.map((id) => ({ id, jobs: jobs.filter((job) => (ROW_TABS.includes(job.status) ? job.status : "queued") === id) })).filter((group) => group.jobs.length);
+    const current = groups.find((group) => group.id === tab) ?? groups[0];
+    const label = (group) => { const late = group.jobs.filter((job) => job.dueAt < ctx.now).length; return `${JOB_TONE[group.id][1]} ${group.jobs.length}${late ? ` · เลยกำหนด ${late}` : ""}`; };
+    const shown = all ? current.jobs : current.jobs.slice(0, ROW_CAP);
+    const toggle = current.jobs.length > ROW_CAP ? `<div class="rf-more">${ui.link(all ? "ย่อรายการ" : `ดูทั้งหมด ${current.jobs.length} งาน`, url({ jobs: current.id, alljobs: all ? null : "1" }), "btn rf-btn secondary small")}</div>` : "";
+    return {
+      tabs: ui.tabs(groups.map((group) => ({ id: group.id, label: label(group) })), current.id, (id) => url({ jobs: id, alljobs: null })),
+      list: `<ul class="rf-jobs">${shown.map((job) => jobRow(ctx, job, { orderOf: board.orderOf })).join("")}</ul>${toggle}`,
+    };
   }
 
   // dialog รายงานผลของงานผลิต (ฟอร์ม data-rf-form="reportJob" ส่งผ่าน bindRoot) · null = รายงานไม่ได้ (ไม่พบงาน พักอยู่ ยอดมาจากการรับเข้าคลัง หรืองาน GR ที่ยอดมาจากผลรายวัน)
@@ -490,7 +528,8 @@
   // slot = ช่องว่างที่หน้านั้นวางไว้ (ต้องไม่อยู่ในส่วนที่ตัวผูก data-rf-* ของหน้านั้นผูกไปแล้ว: เรียกหลังหน้านั้นผูกเสร็จ ปุ่มของการ์ดจึงผูกครั้งเดียวด้วยคำสั่งและ dialog ของ BOM)
   // รายการและปุ่มตามผู้ใช้ BOM คนเดียวกับหน้า BOM (ฝ่ายวางแผนเห็นงานของแผนกนั้นพร้อมปิดงาน · แผนก dept ลงมือได้ · แผนกอื่นไม่มีการ์ด) · นอกโหมดทดสอบหรือ BOM ไม่พร้อม = ไม่แสดงอะไร
   // คืน true = หน้านั้นแสดงข้อมูลของ BOM (กำลังโหลด หรือมีรายการ หรือว่าง): module-bom.js จึงวาดหน้านั้นใหม่เมื่อ store ของ BOM เปลี่ยน (บันทึกสำเร็จ ย้อนกลับ โหลดเสร็จ) · false = ไม่เกี่ยวกับ BOM
-  function mountDeptJobs(slot, dept, { title = "งานจากใบสั่งผลิต (BOM)" } = {}) {
+  // rows = { tab, all, url } → แถวสั้นแยกแท็บ (jobRows) แทนการ์ด · ไม่ให้ = การ์ดชุดเดียวกับ BOM
+  function mountDeptJobs(slot, dept, { title = "งานจากใบสั่งผลิต (BOM)", rows = null } = {}) {
     const employee = state.employee;
     const bom = root.MNP_BOM;
     const hub = root.MNP_BOM_PAGES?.hub;
@@ -513,7 +552,10 @@
     const { cards } = hub.boardCards(ctx, board);
     if (!cards.length) { slot.remove?.(); return true; }
     bom.clearEditing?.(); // หน้าใหม่ = ไม่มีฟอร์มที่แก้ค้างจากหน้า BOM ก่อนหน้า
-    slot.innerHTML = `<div class="rf-row"><h2 class="bom-h3">${esc(title)}</h2><span class="small muted" role="status" data-bom-sync>${esc(bom.syncText?.() ?? "")}</span></div><div class="bom-job-grid">${cards.join("")}</div>`;
+    const sync = `<span class="small muted" role="status" data-bom-sync>${esc(bom.syncText?.() ?? "")}</span>`;
+    const listed = rows ? jobRows(ctx, board, rows) : null;
+    slot.innerHTML = listed ? `<section class="card rf-card rf-jobs-card"><div class="rf-card-head"><h2>${esc(title)}</h2>${sync}${listed.tabs}</div>${listed.list}</section>`
+      : `<div class="rf-row"><h2 class="bom-h3">${esc(title)}</h2>${sync}</div><div class="bom-job-grid">${cards.join("")}</div>`;
     bindRoot(slot, ctx, { run: ctx.runAction, transforms: bom.transforms?.(), openDialog: (name, args) => bom.openDialog(name, args, ctx), ui });
     return true;
   }

@@ -508,7 +508,7 @@ test("wording: no bare 'รับเข้าคลัง' in the RubberFlow fin
 
 test("RubberFlow finishing list: each lot sent to the customer through WH shows where it is — รอ WH รับเข้า, WH รับแล้ว, ส่งมอบแล้ว — and a held lot shows none; the badge links to the lot page for those who can open WH", async () => {
   const env = whEnv("staff");
-  const page = () => env.context.MNP_RUBBERFLOW_PAGES.finishing(env.rf.context(new URLSearchParams("p=finishing"))).html;
+  const page = (query = "p=finishing&lots=all") => env.context.MNP_RUBBERFLOW_PAGES.finishing(env.rf.context(new URLSearchParams(query))).html;
   const rowOf = (html, lotId) => (html.match(/<tr[^>]*>[\s\S]*?<\/tr>/g) ?? []).find((row) => row.includes(`>${lotId}<`)) ?? "";
   const html = page();
   assert.match(rowOf(html, "FN-B"), /<span class="rf-badge is-warn">รอ WH รับเข้า<\/span>/);
@@ -520,4 +520,6 @@ test("RubberFlow finishing list: each lot sent to the customer through WH shows 
   const rf = env.rf.store.data();
   rf.fgBoxes.find((row) => row.id === "BOX-A-001").status = "shipped";
   assert.match(rowOf(page(), "FN-A"), /WH รับแล้ว · ส่งมอบแล้ว 1\/3/);
+  // the short list keeps an old lot whose boxes still wait for WH
+  assert.notEqual(rowOf(page("p=finishing"), "FN-B"), "");
 });

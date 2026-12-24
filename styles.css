@@ -2697,10 +2697,7 @@ button.rf-badge:hover, a.rf-badge:hover { border-color: var(--m500, var(--primar
 .rf-facts { margin-bottom: 12px; }
 .rf-facts > div { display: grid; gap: 2px; }
 .rf-col-phr { width: 120px; }
-.rf-flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-.rf-step { padding: 12px 14px; display: grid; gap: 6px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-md); text-decoration: none; }
-.rf-step h3 { margin: 0; font-size: var(--text-body); }
-.rf-step-no { color: var(--muted); font-family: ui-monospace, monospace; font-size: var(--text-caption); font-weight: 700; }
+
 .rf-big { font-size: var(--text-page); font-weight: 700; }
 .rf-whys { margin: 4px 0 0; padding-left: 20px; }
 .rf-alert-list { max-height: 330px; overflow-y: auto; }
@@ -2777,9 +2774,9 @@ button.rf-badge:hover, a.rf-badge:hover { border-color: var(--m500, var(--primar
 .rf-nav-count { margin-left: auto; padding: 0 7px; color: #fff; background: var(--warning-strong); border-radius: var(--radius-pill); font-size: var(--text-caption); font-weight: 700; }
 
 @media (min-width: 761px) and (max-width: 1040px) { .rf-pagenav { display: flex; } }
-@media (max-width: 1100px) { .rf-g4, .rf-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rf-split, .rf-g2-wide { grid-template-columns: 1fr; } }
+@media (max-width: 1100px) { .rf-g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rf-split, .rf-g2-wide { grid-template-columns: 1fr; } }
 @media (max-width: 760px) {
-  .rf-g2, .rf-g3, .rf-g4, .rf-flow { grid-template-columns: 1fr; }
+  .rf-g2, .rf-g3, .rf-g4 { grid-template-columns: 1fr; }
   /* การ์ดตัวเลข KPI เป็น 2×2 บนมือถือ ไม่ให้ 4 ใบกินจอแรกทั้งจอ */
   .rf-g4:has(> .rf-stat) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rf-persona .select { min-width: 0; flex: 1; }
@@ -2837,8 +2834,8 @@ button.rf-badge:hover, a.rf-badge:hover { border-color: var(--m500, var(--primar
 [data-rf-mod="mixing"] { --rf-mod: var(--m500, #14b8a6); }
 [data-rf-mod="curing"] { --rf-mod: var(--m700, #0f766e); }
 [data-rf-mod="finishing"] { --rf-mod: var(--m800, #115e59); }
-[data-rf-mod], .rf-step { --rf-mod-soft: color-mix(in srgb, var(--rf-mod) 11%, var(--paper)); --rf-mod-line: color-mix(in srgb, var(--rf-mod) 28%, var(--paper)); --rf-mod-ink: color-mix(in srgb, var(--rf-mod) 45%, var(--ink)); }
-:root[data-theme="dark"] [data-rf-mod], :root[data-theme="dark"] .rf-step { --rf-mod-soft: color-mix(in srgb, var(--rf-mod) 22%, var(--paper)); --rf-mod-line: color-mix(in srgb, var(--rf-mod) 40%, var(--paper)); --rf-mod-ink: color-mix(in srgb, var(--rf-mod) 55%, white); }
+[data-rf-mod] { --rf-mod-soft: color-mix(in srgb, var(--rf-mod) 11%, var(--paper)); --rf-mod-line: color-mix(in srgb, var(--rf-mod) 28%, var(--paper)); --rf-mod-ink: color-mix(in srgb, var(--rf-mod) 45%, var(--ink)); }
+:root[data-theme="dark"] [data-rf-mod] { --rf-mod-soft: color-mix(in srgb, var(--rf-mod) 22%, var(--paper)); --rf-mod-line: color-mix(in srgb, var(--rf-mod) 40%, var(--paper)); --rf-mod-ink: color-mix(in srgb, var(--rf-mod) 55%, white); }
 .rf-ico { display: inline-grid; place-items: center; font-style: normal; line-height: 1; }
 .rf-ico .ui-icon { width: 1.1em; height: 1.1em; vertical-align: 0; }
 .rf-nav-ico, .rf-mod-ico { color: var(--rf-mod-ink); }
@@ -2983,19 +2980,72 @@ body:has(.rf-page) .sandbox-banner { margin: 12px 0 0; }
 .rf-page .rf-node.is-hit { border-color: var(--rf-mod); box-shadow: 0 0 0 3px var(--rf-mod-soft); }
 .rf-page .rf-login h1 { font-size: var(--text-page); }
 
-/* ---------- สายการผลิต 4 สถานี: การ์ดขาว จุดสีประจำสถานี มีลูกศรเชื่อม ---------- */
-.rf-page .rf-flow { gap: 0; }
-.rf-page .rf-step { position: relative; margin-right: 18px; padding: 14px 16px; border: 1px solid var(--card-border); border-radius: var(--radius-md); background: var(--paper); box-shadow: var(--elev-1); }
-.rf-page .rf-step:nth-child(1) { --rf-mod: #1d6fd3; }
-.rf-page .rf-step:nth-child(2) { --rf-mod: #7b3fd1; }
-.rf-page .rf-step:nth-child(3) { --rf-mod: #0f8ba0; }
-.rf-page .rf-step:nth-child(4) { --rf-mod: #4f6478; margin-right: 0; }
-.rf-page .rf-step:not(:nth-child(4))::after { content: ""; position: absolute; top: 50%; right: -11px; width: 12px; height: 12px; margin-top: -6px; border-top: 2px solid var(--rf-mod-line); border-right: 2px solid var(--rf-mod-line); transform: rotate(45deg); }
-.rf-page .rf-step h3 { color: var(--ink); font-size: var(--text-title); }
-.rf-page .rf-step-no { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-family: inherit; font-size: var(--text-caption); letter-spacing: .04em; }
-.rf-page .rf-step-no::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--rf-mod); }
-.rf-page .rf-step .rf-kv dd { font-weight: 600; }
-.rf-page a.rf-step:hover { border-color: var(--rf-mod); box-shadow: var(--elev-2); }
+/* ---------- สายการผลิต 4 สถานี (ui.stationLine): หัวสถานีเป็นลูกศรต่อกันเป็นสายเดียว เฉดเขียวเข้มขึ้นตามลำดับ ตัวขาวอ่านได้ทุกเฉด (m700 ขึ้นไป) ---------- */
+.rf-page .rf-line { --arrow: 16px; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: auto 1fr; gap: 0; list-style: none; overflow: hidden; }
+.rf-line-step { min-width: 0; display: grid; grid-row: span 2; grid-template-rows: subgrid; --line-bg: var(--m700); }
+.rf-line-step:nth-child(2) { --line-bg: color-mix(in srgb, var(--m700) 45%, var(--m800)); }
+.rf-line-step:nth-child(3) { --line-bg: var(--m800); }
+.rf-line-step:nth-child(4) { --line-bg: var(--m900); }
+/* subgrid: ชื่อสถานีที่ยาวสองบรรทัดทำให้หัวทั้งสี่สูงเท่ากัน สายจึงไม่ขาด */
+.rf-line-link { min-width: 0; display: grid; grid-row: span 2; grid-template-rows: subgrid; color: var(--ink); text-decoration: none; }
+.rf-line-head { min-height: 48px; margin-right: calc(-1 * var(--arrow) + 3px); padding: 8px 20px 8px 30px; display: flex; align-items: center; color: #fff; background: var(--line-bg); clip-path: polygon(0 0, calc(100% - var(--arrow)) 0, 100% 50%, calc(100% - var(--arrow)) 100%, 0 100%, var(--arrow) 50%); transition: filter .15s ease-out; }
+.rf-line-step:first-child .rf-line-head { padding-left: 18px; clip-path: polygon(0 0, calc(100% - var(--arrow)) 0, 100% 50%, calc(100% - var(--arrow)) 100%, 0 100%); }
+.rf-line-step:last-child .rf-line-head { margin-right: 0; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, var(--arrow) 50%); }
+.rf-line-name { min-width: 0; display: flex; align-items: center; gap: 8px; font-size: var(--text-title); font-weight: 700; line-height: 1.3; }
+.rf-line-body { padding: 14px 18px 14px 20px; display: flex; flex-direction: column; gap: 4px; }
+.rf-line-step + .rf-line-step .rf-line-body { border-left: 1px solid var(--soft-line); }
+.rf-line-fact { display: flex; align-items: baseline; gap: 8px; font-size: var(--text-ui); }
+.rf-line-fact strong { min-width: 1.4ch; font-size: var(--text-page); line-height: 1.2; font-variant-numeric: tabular-nums; }
+.rf-line-fact.is-warn { color: var(--warning-ink); font-weight: 600; }
+.rf-line-clear { color: var(--muted); font-size: var(--text-ui); line-height: 1.9; }
+.rf-line-rate, .rf-overall { color: var(--muted); font-size: var(--text-meta); font-variant-numeric: tabular-nums; }
+.rf-line-rate { margin-top: auto; padding-top: 8px; }
+.rf-line-rate strong, .rf-overall strong { color: var(--ink); font-size: var(--text-ui); }
+.rf-line-rate.is-low strong, .rf-overall.is-low strong { color: var(--warning-ink); }
+a.rf-line-link:focus-visible { outline: 3px solid var(--m500); outline-offset: -3px; }
+@media (hover: hover) { a.rf-line-link:hover .rf-line-head { filter: brightness(1.14); } a.rf-line-link:hover .rf-line-body { background: var(--mod-tint, var(--shell)); } }
+
+/* ---------- แถบตัวเลขของสถานี (ui.statStrip) ---------- */
+.rf-page .rf-strip { margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); overflow: hidden; }
+.rf-strip > div { padding: 12px 18px; }
+.rf-strip > div + div { border-left: 1px solid var(--soft-line); }
+.rf-strip dt { color: var(--muted); font-size: var(--text-caption); font-weight: 600; }
+.rf-strip dd { margin: 2px 0 0; color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
+.rf-strip dd span { white-space: nowrap; }
+.rf-strip dd strong { margin-right: 4px; color: var(--ink); font-size: var(--text-page); line-height: 1.25; }
+.rf-strip > .is-warn { background: var(--warning-soft); }
+.rf-strip > .is-warn :is(dt, dd, strong) { color: var(--warning-ink); }
+
+/* ---------- งานจากใบสั่งผลิตแบบแถวสั้น (jobRows ใน factory-kit.js) ---------- */
+.rf-page .rf-jobs-card { padding-bottom: 4px; }
+.rf-jobs-card .rf-card-head [data-bom-sync] { margin-right: auto; }
+.rf-jobs { margin: 0 -14px; padding: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr) minmax(130px, 200px) auto; column-gap: 18px; list-style: none; }
+.rf-job { padding: 10px 14px; display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; row-gap: 6px; border-top: 1px solid var(--soft-line); }
+.rf-job-due { font-size: var(--text-meta); }
+.rf-job-name { min-width: 0; font-size: var(--text-ui); line-height: 1.4; overflow-wrap: anywhere; }
+.rf-job-name p { margin: 0; }
+.rf-job-amount { display: grid; gap: 5px; font-size: var(--text-ui); font-variant-numeric: tabular-nums; }
+.rf-job-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.rf-page .rf-job-acts .btn { width: auto; min-height: 40px; padding: 0 12px; }
+.rf-more { padding: 10px 14px; display: flex; justify-content: center; border-top: 1px solid var(--soft-line); }
+.rf-jobs-card .rf-more { margin: 0 -14px; }
+
+/* ---------- ด่านรับมอบของสถานี ---------- */
+.rf-page .rf-gate { padding: 18px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; font-size: var(--text-ui); }
+.rf-gate > div { flex: 1 1 280px; }
+.rf-gate p { margin: 0; }
+.rf-gate-list { margin: 0; padding: 0; list-style: none; }
+.rf-gate-list li { padding: 8px 0; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px 18px; font-size: var(--text-ui); }
+.rf-gate-list li + li { border-top: 1px solid var(--soft-line); }
+.rf-gate-list p { margin: 0; }
+/* ปุ่มของแถวตารางอยู่บรรทัดเดียวบนจอกว้าง แถวจึงไม่สูงเกินข้อมูล */
+@media (min-width: 1280px) { .rf-page .rf-row-acts { flex-wrap: nowrap; gap: 6px; } .rf-page .rf-row-acts .btn.small { padding: 0 10px; white-space: nowrap; } }
+
+/* หัวหน้าของ RubberFlow เตี้ยลง: งานขึ้นมาอยู่จอแรก */
+.rf-page[data-module="rf"] .rf-pagehead { padding: 12px 18px; border-radius: 16px; }
+.rf-page[data-module="rf"] .rf-pagehead h1 { font-size: var(--text-page); }
+.rf-page[data-module="rf"] .rf-pagehead .rf-mod-ico { flex-basis: 42px; width: 42px; height: 42px; border-radius: 12px; }
+.rf-page[data-module="rf"] .rf-pagehead .rf-mod-ico .ui-icon { width: 24px; height: 24px; }
 
 /* ---------- dialog (อยู่นอก .rf-page) ---------- */
 body:has(.rf-page) .rf-modal { border: 0; border-radius: var(--radius-lg); }
@@ -3008,11 +3058,40 @@ body:has(.rf-page) .rf-modal .input, body:has(.rf-page) .rf-modal .select, body:
 }
 
 @media (max-width: 1100px) {
-  .rf-page .rf-flow { gap: 12px; }
-  .rf-page .rf-step { margin-right: 0; }
-  .rf-page .rf-step::after { display: none; }
+  .rf-jobs { grid-template-columns: minmax(0, 1fr) minmax(110px, 200px); }
+  .rf-job-acts { justify-content: flex-start; grid-column: 1 / -1; }
+  .rf-job-due { grid-column: 1 / -1; }
+}
+@media (max-width: 860px) {
+  /* จอแคบ: สายการผลิตเรียงลง หัวสถานีเป็นแถบซ้ายต่อกัน ปลายชี้ลงไปสถานีถัดไป */
+  .rf-page .rf-line { --arrow: 9px; grid-template-columns: 1fr; grid-template-rows: none; }
+  .rf-line-step, .rf-line-link { grid-row: auto; grid-template-rows: none; }
+  .rf-line-link { grid-template-columns: minmax(118px, 36%) minmax(0, 1fr); }
+  .rf-line-step .rf-line-head, .rf-line-step:first-child .rf-line-head, .rf-line-step:last-child .rf-line-head { margin: 0 0 calc(-1 * var(--arrow) + 3px); padding: 14px 10px 16px 14px; clip-path: polygon(0 0, 50% var(--arrow), 100% 0, 100% calc(100% - var(--arrow)), 50% 100%, 0 calc(100% - var(--arrow))); }
+  .rf-line-step:first-child .rf-line-head { clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--arrow)), 50% 100%, 0 calc(100% - var(--arrow))); }
+  .rf-line-step:last-child .rf-line-head { margin-bottom: 0; clip-path: polygon(0 0, 50% var(--arrow), 100% 0, 100% 100%, 0 100%); }
+  .rf-line-name { font-size: var(--text-ui); }
+  .rf-line-body { padding: 10px 14px; flex-flow: row wrap; align-items: baseline; gap: 0 14px; }
+  .rf-line-step + .rf-line-step .rf-line-body { border-left: 0; border-top: 1px solid var(--soft-line); }
+  .rf-line-rate { flex-basis: 100%; margin-top: 0; padding-top: 2px; }
+  .rf-page .rf-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rf-strip > div { padding: 10px 14px; }
+  .rf-strip > div:nth-child(odd) { border-left: 0; }
+  .rf-strip > div:nth-child(n + 3) { border-top: 1px solid var(--soft-line); }
 }
 @media (max-width: 760px) {
+  .rf-jobs { grid-template-columns: minmax(0, 1fr); }
+  .rf-job { padding: 12px 14px; row-gap: 8px; }
+  .rf-jobs-card .rf-card-head .rf-tabs { flex: 1 1 100%; }
+  /* ล็อตและใบส่งมอบบนมือถือ: สองคอลัมน์ ชื่อช่องอยู่เหนือค่า การ์ดจึงเตี้ยลงครึ่งหนึ่ง · เลขที่และปุ่มเต็มแถว */
+  .rf-page .rf-table.rf-lots:not(.bom-tree-table) tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
+  .rf-page .rf-table.rf-lots:not(.bom-tree-table) td { min-height: 0; padding: 6px 0; border-bottom: 0; }
+  .rf-page .rf-table.rf-lots:not(.bom-tree-table) td[data-label]::before { position: static; display: block; width: auto; }
+  .rf-page .rf-table.rf-lots:not(.bom-tree-table) td:is(:first-child, :last-child, [colspan]) { grid-column: 1 / -1; }
+  .rf-page .rf-table.rf-lots:not(.bom-tree-table) td:is(:first-child, :last-child)::before { display: none; }
+  .rf-page .rf-row-acts { justify-content: flex-start; }
+  .rf-page .rf-job-acts .btn { min-height: 44px; }
+  .rf-page .rf-job-acts .bom-job-main { flex: 1 1 140px; }
   .rf-page .rf-stat-value { font-size: var(--text-page); }
   .rf-page .rf-stat { padding: 12px 14px; }
 }
