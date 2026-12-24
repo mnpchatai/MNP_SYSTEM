@@ -3008,7 +3008,7 @@ test("a transfer receipt does not touch the BOM job; when pieces pass finishing 
   const sr2 = await fresh("persona-rb");
   await saved(rf(sr2).run("receiveTransfer", { id: tr2.result, qtyReceived: 10 }));
   const rb3 = await fresh("persona-rb");
-  const cu = await saved(rf(rb3).run("recordCuring", { transferId: tr2.result, useQty: 10, moldId: "MD-1", temp: 200, time: 150, pressure: 150, goodQty: 10 }));
+  const cu = await saved(rf(rb3).run("recordCuring", { transferId: tr2.result, useQty: 10, moldId: "MD-1", method: "hcm", temp: 200, time: 150, pressure: 150, goodQty: 10 }));
   const tr3 = await saved(rf(rb3).run("createTransfer", { lotId: cu.result, qty: 10 }));
   const sr3 = await fresh("persona-rb");
   await saved(rf(sr3).run("receiveTransfer", { id: tr3.result, qtyReceived: 10 }));
@@ -3249,7 +3249,7 @@ test("releasing a PI opens one planned WO per RB job that can be served (numbers
   const start = new Date(NOW).setHours(0, 0, 0, 0);
   assert.deepEqual({ ...first, createdAt: 0 }, {
     id: `${TODAY_WO}-01`, customer: "Acme Trading", customerPo: id, recipeId: "RC-TEST-01", recipeRevision: 1, productCode: "P-TEST", uom: "pcs", color: "BK",
-    targetQty: 10, producedQty: 0, startDate: start, dueDate: NOW + 86400000, priority: "normal", status: "planned", sourceJobId: "JOB-A1", targetKg: 5.25, kgPerUnit: 0.525,
+    targetQty: 10, producedQty: 0, startDate: start, dueDate: NOW + 86400000, priority: "normal", status: "planned", sourceJobId: "JOB-A1", targetKg: 5.25, kgPerUnit: 0.525, itemCode: "RB-W",
     note: `จาก BOM งาน JOB-A1 · PI ${id} · RB-W 10 pcs ≈ 5.25 kg · เปิดอัตโนมัติตอนปล่อยใบ`, createdAt: 0, createdBy: first.createdBy,
   });
   assert.ok(first.createdBy, "created by the planner who released");

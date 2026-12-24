@@ -184,12 +184,40 @@
       };
     });
   }
+  // การอบ: สเปกเป็นของรหัสยางต่อวิธีอบ จึงแยกกราฟต่อค่า รหัสยาง และวิธี ตัดสินด้วยสเปกปัจจุบัน ล็อตที่ยางไม่มีสเปกของค่านั้นไม่นับ
+  // id = cu.<ค่า>.<วิธี>.<รหัสยาง> · ล็อตเก่าที่ไม่มีวิธีอบ = กราฟ cu.<ค่า> ของค่ากลางเดิม (มีเฉพาะเมื่อมีล็อตแบบนั้น)
+  function curingChars(rules, data) {
+    const lots = data.lots.filter((row) => row.stage === "curing");
+    const groups = new Map();
+    for (const lot of lots) {
+      const method = rules.cureMethodOf(lot.params?.method);
+      if (!method) continue;
+      const order = data.orders.find((row) => row.id === lot.orderId);
+      const itemCode = rules.orderItemCode(order);
+      const spec = rules.cureSpecOf(data, order, method.id);
+      for (const key of method.keys) {
+        if (!spec[key]) continue;
+        const id = `cu.${key}.${method.id}.${itemCode}`;
+        if (!groups.has(id)) groups.set(id, { id, key, method, itemCode, spec: { ...rules.cureField(method.id, key), ...spec[key] }, lots: [] });
+        groups.get(id).lots.push(lot);
+      }
+    }
+    const keys = Object.keys(rules.OLD_CURE_SPEC);
+    const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+    const rows = [...groups.values()].sort((a, b) => keys.indexOf(a.key) - keys.indexOf(b.key) || compare(a.itemCode, b.itemCode) || compare(a.method.id, b.method.id));
+    const points = (list, key) => list.map((lot) => ({ id: lot.id, at: lot.createdAt, v: lot.params?.[key] }));
+    const old = lots.filter((lot) => !rules.cureMethodOf(lot.params?.method));
+    return [
+      ...rows.map((row) => ({ id: row.id, label: `อบ · ${row.spec.label} · ${row.itemCode} · ${row.method.label}`, spec: row.spec, source: () => points(row.lots, row.key) })),
+      ...(old.length ? keys.map((key) => ({ id: `cu.${key}`, label: `อบ · ${rules.OLD_CURE_SPEC[key].label}`, spec: rules.OLD_CURE_SPEC[key], source: () => points(old, key) })) : []),
+    ];
+  }
   // ค่าที่ติดตาม: มาจากไหนและใช้สเปกใด
   const spcChars = (rules, data) => {
     const { SPECS } = rules;
     return [
       ...extrusionChars(rules, data),
-      ...["temp", "time", "pressure"].map((key) => ({ id: `cu.${key}`, label: `อบ · ${SPECS.curing[key].label}`, spec: SPECS.curing[key], source: (d) => d.lots.filter((lot) => lot.stage === "curing").map((lot) => ({ id: lot.id, at: lot.createdAt, v: lot.params[key] })) })),
+      ...curingChars(rules, data),
       ...Object.entries(SPECS.lab).map(([key, spec]) => ({ id: `lab.${key}`, label: `แล็บ · ${spec.label}`, spec, source: (d) => d.qcRecords.flatMap((record) => record.tests.filter((test) => test.key === key).map((test) => ({ id: record.lotId, at: record.at, v: test.value }))) })),
       ...mixingChars(rules, data),
     ];
@@ -235,6 +263,50 @@
       rootNode.querySelector("[data-rf-pick]")?.addEventListener("submit", (event) => event.preventDefault());
     };
     return { html, picker, bind };
+  };
+
+  // ---------- สเปกการอบต่อรหัสยาง ----------
+  // รายการเดียว ใช้ทั้งหน้าสูตรยาง (แท็บสเปกการอบ) และโมดูล QA (แท็บ SPC): หนึ่งรหัสยางต่อแถว คอลัมน์ Oven และ HCM · กำหนด / แก้ได้เฉพาะหัวหน้า RB หรือหัวหน้า QA (cureSpec)
+  const CURE_ROWS = 100;
+  views.cureSpecs = (ctx) => {
+    const { ui, rules, params, q } = ctx;
+    const needle = String(q ?? "").toLowerCase();
+    const list = rules.cureItems(ctx.data).filter((item) => !needle || item.itemCode.toLowerCase().includes(needle));
+    const limit = Math.max(CURE_ROWS, Math.min(5000, Number(params.get("n")) || CURE_ROWS));
+    const shown = list.slice(0, limit);
+    const may = ctx.can("cureSpec");
+    const rows = shown.map((item) => {
+      const cells = rules.CURE_METHODS.map((method) => {
+        const text = rules.cureSpecText(method.id, item.spec?.cure?.[method.id]);
+        return `<td class="small">${text ? esc(text) : '<span class="muted">ยังไม่กำหนด</span>'}</td>`;
+      }).join("");
+      const label = item.empty ? "กำหนดสเปก" : "แก้ไข";
+      return `<tr><td class="rf-mono">${esc(item.itemCode)}</td>${cells}${may ? `<td class="right">${ui.openButton(label, "cureSpec", { itemCode: item.itemCode }, { className: "secondary small", ariaLabel: `${label} ${item.itemCode}` })}</td>` : ""}</tr>`;
+    });
+    const search = `<form novalidate class="rf-search" data-rf-search role="search"><label class="sr-only" for="rf-cure-q">ค้นหา</label>${ui.input("q", { id: "rf-cure-q", type: "search", value: q, placeholder: "ค้นหารหัสยาง…" })}<button class="btn rf-btn secondary" type="submit">ค้นหา</button></form>`;
+    const clear = q ? ui.link("ล้างตัวกรอง", ctx.pageUrl({ q: null, n: null }), "btn rf-btn secondary small") : "";
+    const more = list.length > shown.length ? `<div class="rf-card-pad rf-row">${ui.link(`แสดงเพิ่ม (อีก ${list.length - shown.length})`, ctx.pageUrl({ n: limit + CURE_ROWS }), "btn rf-btn secondary small")}</div>` : "";
+    const head = ["รหัสยาง", ...rules.CURE_METHODS.map((method) => method.label), ...(may ? [{ label: "จัดการ", className: "right" }] : [])];
+    return ui.card(`<div class="rf-listbar">${search}${clear}</div>${ui.table(head, rows, { emptyText: q ? "ไม่พบรหัสยาง" : "ยังไม่มีรหัสยาง" })}${more}`, { flush: true });
+  };
+
+  // ค่าเป้าหมาย ± ค่าเผื่อของแต่ละค่าต่อวิธีอบ · เว้นว่างทั้งคู่ = ไม่กำหนด (action ตรวจคู่ที่กรอกครึ่งเดียว)
+  dialogs.cureSpec = (ctx, { itemCode = "" } = {}) => {
+    const { ui, rules } = ctx;
+    if (!itemCode || !ctx.can("cureSpec")) return null;
+    const row = (ctx.data.cureSpecs ?? []).find((item) => item.id === itemCode) ?? null;
+    const parts = rules.CURE_METHODS.map((method) => {
+      const spec = row?.cure?.[method.id] ?? {};
+      const inputs = method.keys.map((key) => {
+        const meta = rules.cureField(method.id, key);
+        const half = (part, label) => ui.field(label, ui.input(`cure.${method.id}.${key}.${part}`, { type: "number", step: "any", min: 0, value: spec[key] ? String(spec[key][part]) : "" }));
+        return `${half("target", `${meta.label} ค่าเป้าหมาย (${meta.unit})`)}${half("tol", `${meta.label} ค่าเผื่อ ± (${meta.unit})`)}`;
+      }).join("");
+      return `<fieldset class="rf-mix-part"><legend>${esc(method.label)}</legend><div class="rf-grid rf-g2">${inputs}</div></fieldset>`;
+    }).join("");
+    const edited = row?.updatedBy ? `<p class="small muted">${esc(`แก้ไขล่าสุด ${row.updatedBy} · ${rules.fmtDateTime(row.updatedAt)}`)}</p>` : "";
+    const html = ui.dialog("cureSpec", `สเปกการอบ · ${itemCode}`, `<form novalidate data-rf-form="saveCureSpec" data-rf-args='${esc(JSON.stringify({ itemCode }))}' data-rf-success="บันทึกสเปกการอบ {result} แล้ว" id="rf-cure-spec"><div class="rf-mix rf-mix-parts" data-rf-mod="curing">${parts}</div>${edited}</form>`, { wide: true, footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="rf-cure-spec">บันทึกสเปก</button>` });
+    return { html };
   };
 
   // ---------- สืบย้อนกลับ ----------

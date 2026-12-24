@@ -307,7 +307,7 @@ test("the gatekeeper: a station can only consume a transfer it received, within 
   assert.equal(transfer.remaining, transfer.qtySent - 3);
   rejects(() => A.receiveTransfer(d, { id: transfer.id, qtyReceived: 1 }, ctx("finisher")), /รับไปแล้ว/);
   rejects(() => A.recordFinishing(d, { transferId: transfer.id, useQty: transfer.remaining + 1, passedQty: 1, perBox: 10 }, ctx("finisher")), /เกินที่รับมา/);
-  rejects(() => A.recordCuring(d, { transferId: transfer.id, useQty: 1, moldId: "MD-OR-24", temp: 200, time: 150, pressure: 150, goodQty: 1 }, ctx("curer")), /ไม่ได้ส่งมาที่สถานีนี้/);
+  rejects(() => A.recordCuring(d, { transferId: transfer.id, useQty: 1, moldId: "MD-OR-24", method: "hcm", temp: 200, time: 150, pressure: 150, goodQty: 1 }, ctx("curer")), /ไม่ได้ส่งมาที่สถานีนี้/);
 });
 
 test("extrusion caps rework at 10%, auto-holds out-of-spec dimensions and counts die usage", () => {
@@ -343,7 +343,7 @@ test("curing checks good + scrap against the input, auto-holds on temperature an
   A.receiveTransfer(d, { id: transferId, qtyReceived: sendQty }, ctx("curer"));
   const transfer = d.transfers.find((row) => row.id === transferId);
   assert.ok(transfer.remaining >= 100, "enough to cure 100 pieces");
-  const base = { transferId: transfer.id, useQty: 100, moldId: "MD-OR-24", shift: "E", temp: 200, time: 150, pressure: 150, goodQty: 98, scrapQty: 2 };
+  const base = { transferId: transfer.id, useQty: 100, moldId: "MD-OR-24", shift: "E", method: "hcm", temp: 200, time: 150, pressure: 150, goodQty: 98, scrapQty: 2 };
   rejects(() => A.recordCuring(d, { ...base, goodQty: 99 }, ctx("curer")), /ต้องไม่เกินปริมาณที่นำเข้าอบ/);
   const mold = d.molds.find((row) => row.id === "MD-OR-24");
   const shots = mold.usageSinceClean;

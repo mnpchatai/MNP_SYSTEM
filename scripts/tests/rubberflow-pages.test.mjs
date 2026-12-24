@@ -221,10 +221,10 @@ test("the dashboard, stations and quality pages show the prototype's facts from 
   assert.doesNotMatch(ncrAnswer, /data-rf-form="closeNcr"/, "RB answers the NCR; QA closes it in #/qa");
   const ncr = quality.ncrList(qctx, { canClose: true });
   assert.match(ncr, /data-rf-form="closeNcr"/, "the open NCR has a close form for QC (in the QA module)");
-  const spc = quality.spc(env.ctx("ch=cu.temp"));
+  const spc = quality.spc(env.ctx("ch=cu.temp.hcm.DS-1825"));
   assert.match(spc.html, /แผนภูมิควบคุม · อบ · อุณหภูมิอบ/);
   assert.match(spc.html, /rf-spc-chart/);
-  assert.match(spc.picker, /<option value="cu.temp" selected>/);
+  assert.match(spc.picker, /<option value="cu.temp.hcm.DS-1825" selected>/);
   const trace = quality.trace(env.ctx(`q=${env.store.data().fgBoxes[0].id}`)).html;
   assert.match(trace, /ย้อนกลับไปต้นทาง/);
   assert.match(trace, /rf-node is-hit/);
@@ -2243,4 +2243,135 @@ test("one mixing record per batch: the form offers only waiting batches, keeps t
     assert.match(cancelText(), new RegExp(`ใบเบิก ${req.id} กลับเป็นยังไม่ผสม`), status);
     assert.doesNotMatch(cancelText(), /ผสมใหม่ได้|รอผสม|ชุดที่ 2 ของใบเบิก/, status);
   }
+});
+
+test("cure specs on screen: the recipes tab and the dialog (set only with the right), the curing form asks for the method first and the lot lists show how each lot was cured", async () => {
+  const env = load();
+  const dialogs = () => env.context.MNP_RUBBERFLOW_DIALOGS;
+  env.store.setUser("U02"); // manager
+  const data = env.store.data();
+  data.cureSpecs = [{ id: "DS-1825", cure: { oven: { temp: { target: 160, tol: 5 }, time: { target: 240, tol: 10 } } }, updatedBy: "หัวหน้า ทดสอบ", updatedAt: Date.now() }];
+  const plain = await env.render("p=recipes");
+  assert.match(plain, /href="#\/rubberflow\?p=recipes&amp;view=cure">สเปกการอบ<\/a>/);
+  const list = await env.render("p=recipes&view=cure");
+  assert.match(list, /<td class="rf-mono">DS-1825<\/td><td class="small">160 ± 5 °C · 240 ± 10 นาที<\/td><td class="small"><span class="muted">ยังไม่กำหนด<\/span><\/td>/);
+  assert.match(list, /data-rf-open="cureSpec" data-rf-args="\{&quot;itemCode&quot;:&quot;DS-1825&quot;\}" aria-label="แก้ไข DS-1825"/);
+  assert.match(list, /aria-label="กำหนดสเปก /, "an item without any spec");
+  assert.ok(list.indexOf("กำหนดสเปก ") < list.indexOf("แก้ไข DS-1825"), "items without a spec come first");
+  assert.doesNotMatch(list, /undefined|NaN/);
+  assert.match(await env.render("p=recipes&view=cure&q=zzz"), /ไม่พบรหัสยาง/);
+
+  const dialog = dialogs().cureSpec(env.ctx(), { itemCode: "DS-1825" }).html;
+  assert.match(dialog, /<h3>สเปกการอบ · DS-1825<\/h3>/);
+  assert.match(dialog, /data-rf-form="saveCureSpec"/);
+  assert.match(dialog, /<legend>Oven<\/legend>[\s\S]*name="cure\.oven\.temp\.target" type="number" value="160"[\s\S]*<legend>HCM<\/legend>[\s\S]*name="cure\.hcm\.pressure\.tol" type="number" value=""/);
+  assert.doesNotMatch(dialog, /name="cure\.oven\.pressure/, "Oven has no pressure");
+  assert.equal((dialog.match(/แก้ไขล่าสุด หัวหน้า ทดสอบ/g) ?? []).length, 1);
+
+  const curing = await env.render("p=curing");
+  assert.match(curing, /<h1>สถานีที่ 3 · อบยาง<\/h1>/);
+  assert.doesNotMatch(curing, /อุณหภูมิอบเฉลี่ย/);
+  assert.match(curing, /HCM · [\d.]+ °C · \d+ วินาที · \d+ bar/, "the lot list shows the method and its values");
+
+  env.store.setUser("U07"); // curer: reads the list, cannot set
+  const readOnly = await env.render("p=recipes&view=cure");
+  if (!/ไม่มีสิทธิ์เข้าถึง/.test(readOnly)) assert.doesNotMatch(readOnly, /data-rf-open="cureSpec"/);
+  assert.equal(dialogs().cureSpec(env.ctx(), { itemCode: "DS-1825" }), null);
+});
+
+test("an extra requisition on screen: the button is the head's, the dialog asks for batches and a reason, and the requisition says it is beyond the work order", async () => {
+  const env = load();
+  const dialogs = () => env.context.MNP_RUBBERFLOW_DIALOGS;
+  env.store.setUser("U05"); // mixer: no extra button, no dialog
+  assert.doesNotMatch(await env.render("p=requisition"), /data-rf-open="extraRequisition"/);
+  assert.equal(dialogs().extraRequisition(env.ctx()), null);
+
+  env.store.setUser("U02");
+  const data = env.store.data();
+  assert.match(await env.render("p=requisition"), /data-rf-open="extraRequisition">เบิกเกินใบสั่งผลิต<\/button>/);
+  const form = dialogs().extraRequisition(env.ctx()).html;
+  assert.match(form, /data-rf-form="createRequisition" data-rf-right="extraRequisition"/);
+  assert.match(form, /จำนวนชุดผสม <span class="field-required">\(จำเป็น\)<\/span><\/label><input[^>]*name="batches"[^>]*min="1" max="10"[^>]*required/);
+  assert.match(form, /เหตุผล <span class="field-required">\(จำเป็น\)<\/span><\/label><input[^>]*name="extra\.reason"[^>]*required/);
+  assert.match(form, /เลือกใบสั่งผลิต…/);
+
+  const order = data.orders.find((row) => ["released", "in_progress"].includes(row.status));
+  const id = env.store.run("createRequisition", { orderId: order.id, batches: "1", extra: { reason: XSS } });
+  assert.equal(id.ok, true, id.error?.message);
+  const html = await env.render(`p=requisition&sel=${id.result}`);
+  assert.match(text(html), /เกินใบสั่งผลิต/);
+  assert.match(text(html), /เหตุผลที่เบิกเกิน &lt;script&gt;/);
+  assert.doesNotMatch(html, /<script>alert/);
+  const tag = dialogs().tag(env.ctx(), { kind: "requisition", id: id.result }).html;
+  assert.match(tag, /<td>เหตุผลที่เบิกเกิน<\/td><td><strong>&lt;script&gt;/);
+});
+
+test("the curing form: the item's spec picks the only method, pressure shows for HCM only, no spec gives the notice with the set button, and typed values come back after setting one", async () => {
+  const env = load();
+  env.store.setUser("U02");
+  const data = env.store.data();
+  const transfer = data.transfers.find((row) => row.to === "curing" && row.status === "received" && row.remaining > 0)
+    ?? (() => { const sent = data.transfers.find((row) => row.to === "curing"); Object.assign(sent, { status: "received", remaining: sent.qtySent }); return sent; })();
+  const order = data.orders.find((row) => row.id === transfer.orderId);
+  const itemCode = env.context.MNP_RUBBERFLOW_RULES.orderItemCode(order);
+  env.context.Event = class { constructor(type) { this.type = type; } };
+  const draw = () => {
+    const make = () => ({ value: "", textContent: "", innerHTML: "", hidden: false, handlers: {}, classes: new Set(),
+      addEventListener(type, handler) { (this.handlers[type] ??= []).push(handler); },
+      dispatchEvent(event) { for (const handler of this.handlers[event.type] ?? []) handler(event); },
+      classList: null });
+    const nodes = new Map();
+    const node = (selector) => {
+      if (!nodes.has(selector)) { const item = make(); item.classList = { toggle: (name, on) => (on ? item.classes.add(name) : item.classes.delete(name)) }; nodes.set(selector, item); }
+      return nodes.get(selector);
+    };
+    const form = node("form");
+    Object.assign(form, { querySelector: (selector) => (selector === "[data-rf-inbound]" ? node('[name="transferId"]') : node(selector)), querySelectorAll: () => [] });
+    Object.defineProperty(form, "__values", { get: () => Object.fromEntries([...nodes].filter(([selector]) => selector.startsWith('[name="')).map(([selector, item]) => [selector.slice(7, -2), item.value])) });
+    const opened = [];
+    env.context.MNP_RUBBERFLOW_PAGES.curing(env.ctx()).bind({ querySelector: (selector) => (selector === "[data-rf-curing]" ? form : null) }, { openDialog: (name, args) => opened.push([name, args]) });
+    const field = (name) => node(`[name="${name}"]`);
+    const choose = (name, value) => { field(name).value = value; field(name).dispatchEvent({ type: "change" }); };
+    return { node, field, choose, opened };
+  };
+
+  data.cureSpecs = [{ id: itemCode, cure: { oven: { temp: { target: 160, tol: 5 } } } }];
+  let page = draw();
+  page.choose("transferId", transfer.id);
+  assert.equal(page.field("method").value, "oven", "one specified method is chosen for the user");
+  assert.equal(page.node("[data-rf-cure-pressure]").hidden, true, "Oven has no pressure");
+  assert.equal(page.node("[data-rf-time-unit]").textContent, " (นาที)");
+  assert.equal(page.node('[data-rf-cure-hint="temp"]').textContent, "สเปก 160 ± 5 °C");
+  assert.equal(page.node("[data-rf-cure-note]").innerHTML, "");
+  page.field("temp").value = "190";
+  page.field("temp").dispatchEvent({ type: "input" });
+  assert.match(page.node("[data-rf-spec-warn]").innerHTML, /อุณหภูมิอบ อยู่นอกสเปก/);
+  assert.ok(page.field("temp").classes.has("rf-out"));
+
+  page.choose("method", "hcm");
+  assert.equal(page.node("[data-rf-cure-pressure]").hidden, false);
+  assert.equal(page.node("[data-rf-time-unit]").textContent, " (วินาที)");
+  assert.equal(page.field("temp").value, "190", "typed values stay");
+  assert.equal(page.node("[data-rf-spec-warn]").innerHTML, "");
+  const note = page.node("[data-rf-cure-note]");
+  assert.match(note.innerHTML, /ยังไม่กำหนดสเปกอบ HCM ระบบจะไม่กักอัตโนมัติ[\s\S]*data-rf-cure-set>กำหนดสเปก</);
+  note.dispatchEvent({ type: "click", target: { closest: () => ({}) } });
+  assert.deepEqual(JSON.parse(JSON.stringify(page.opened)), [["cureSpec", { itemCode }]]);
+
+  for (const round of [1, 2]) {
+    const again = draw();
+    assert.deepEqual([again.field("transferId").value, again.field("method").value, again.field("temp").value], [transfer.id, "hcm", "190"], `redraw ${round}`);
+  }
+
+  // กรอกต่อแล้ว = วาดใหม่เป็นฟอร์มเปล่า · ผู้ที่กำหนดสเปกไม่ได้ (curer) เห็นแต่ข้อความ
+  draw().node("form").dispatchEvent({ type: "input" });
+  data.cureSpecs = [];
+  env.store.setUser("U07");
+  const curer = draw();
+  assert.equal(curer.field("transferId").value, "");
+  curer.choose("transferId", transfer.id);
+  assert.equal(curer.field("method").value, "", "no spec: nothing is chosen");
+  curer.choose("method", "oven");
+  assert.match(curer.node("[data-rf-cure-note]").innerHTML, /ยังไม่กำหนดสเปกอบ Oven/);
+  assert.doesNotMatch(curer.node("[data-rf-cure-note]").innerHTML, /data-rf-cure-set/);
 });

@@ -266,7 +266,7 @@ test("actions: a mixing requisition draws the RB store and is put back there by 
 });
 
 test("store: the chemical documents are the 13th list and each button names its right; the database code has a Thai message", () => {
-  assert.deepEqual(storeApi.REMOTE_LISTS.slice(-2), ["purchaseOrders", "chemDocs"]);
+  assert.deepEqual(storeApi.REMOTE_LISTS.slice(-3), ["purchaseOrders", "chemDocs", "cureSpecs"]);
   const person = (role, dept) => storeApi.personaUser({ id: `${role}-${dept}`, first_name: "ก", last_name: "ข", role: { code: role }, department: { code: dept } });
   const rights = (user) => ["requestChem", "issueChem", "countRb"].map((right) => storeApi.can(user, right));
   assert.deepEqual(rights(person("staff", "RB")), [true, false, false], "RB staff ask and return, never issue nor count");

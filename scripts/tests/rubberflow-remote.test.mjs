@@ -879,7 +879,7 @@ test("the whole line on the database: receive → FEFO requisition (issued at on
   const tr2 = (await go(s, rig, "persona-rb", "createTransfer", { lotId: ex, qty: 100 })).result;
   await go(s, rig, "persona-rb", "receiveTransfer", { id: tr2, qtyReceived: 100 });
   // อบ: แม่พิมพ์ 2 cavity นับรอบ ceil((98 + 2) / 2) = 50
-  const cu = (await go(s, rig, "persona-rb", "recordCuring", { transferId: tr2, useQty: 100, moldId: "MD-1", temp: 200, time: 150, pressure: 150, goodQty: 98, scrapQty: 2, shift: "D" })).result;
+  const cu = (await go(s, rig, "persona-rb", "recordCuring", { transferId: tr2, useQty: 100, moldId: "MD-1", method: "hcm", temp: 200, time: 150, pressure: 150, goodQty: 98, scrapQty: 2, shift: "D" })).result;
   assert.equal((await master()).molds.find((row) => row.id === "MD-1").usageSinceClean, 50);
   await inSync(s, rig, "cured");
   const tr3 = (await go(s, rig, "persona-rb", "createTransfer", { lotId: cu, qty: 98 })).result;
@@ -1199,7 +1199,7 @@ test("mixing holds the lot per stage, the QC decision releases it and adds the p
   const ex = (await go(s, rig, "persona-rb", "recordExtrusion", { transferId: tr1, useKg: 47, thickness: 2.5, width: 18, weightPerM: 160, goodQty: 20, dieId: "DIE-1" })).result;
   const tr2 = (await go(s, rig, "persona-rb", "createTransfer", { lotId: ex, qty: 20 })).result;
   await go(s, rig, "persona-rb", "receiveTransfer", { id: tr2, qtyReceived: 20 });
-  const cu = (await go(s, rig, "persona-rb", "recordCuring", { transferId: tr2, useQty: 20, moldId: "MD-1", temp: 200, time: 150, pressure: 150, goodQty: 20 })).result;
+  const cu = (await go(s, rig, "persona-rb", "recordCuring", { transferId: tr2, useQty: 20, moldId: "MD-1", method: "hcm", temp: 200, time: 150, pressure: 150, goodQty: 20 })).result;
   const tr3 = (await go(s, rig, "persona-rb", "createTransfer", { lotId: cu, qty: 20 })).result;
   await go(s, rig, "persona-rb", "receiveTransfer", { id: tr3, qtyReceived: 20 });
   const fn = (await go(s, rig, "persona-rb", "recordFinishing", { transferId: tr3, useQty: 20, passedQty: 20, perBox: 20, qcResult: "hold" })).result;
@@ -1245,7 +1245,7 @@ async function toFinishing(s, rig, tr1, afterReceive) {
   const tr2 = (await go(s, rig, "persona-rb", "createTransfer", { lotId: ex, qty: 100 })).result;
   await go(s, rig, "persona-rb", "receiveTransfer", { id: tr2, qtyReceived: 100 });
   await afterReceive();
-  const cu = (await go(s, rig, "persona-rb", "recordCuring", { transferId: tr2, useQty: 100, moldId: "MD-1", temp: 200, time: 150, pressure: 150, goodQty: 100 })).result;
+  const cu = (await go(s, rig, "persona-rb", "recordCuring", { transferId: tr2, useQty: 100, moldId: "MD-1", method: "hcm", temp: 200, time: 150, pressure: 150, goodQty: 100 })).result;
   const tr3 = (await go(s, rig, "persona-rb", "createTransfer", { lotId: cu, qty: 100 })).result;
   await go(s, rig, "persona-rb", "receiveTransfer", { id: tr3, qtyReceived: 100 });
   await afterReceive();
@@ -1457,7 +1457,7 @@ test("the database builds the boxes of a finishing lot itself: boxes sent by a c
   const ex = (await go(s, rig, "persona-rb", "recordExtrusion", { transferId: tr1, useKg: 47, thickness: 2.5, width: 18, weightPerM: 160, goodQty: 100, scrapQty: 2, dieId: "DIE-1", shift: "D" })).result;
   const tr2 = (await go(s, rig, "persona-rb", "createTransfer", { lotId: ex, qty: 100 })).result;
   await go(s, rig, "persona-rb", "receiveTransfer", { id: tr2, qtyReceived: 100 });
-  const cu = (await go(s, rig, "persona-rb", "recordCuring", { transferId: tr2, useQty: 100, moldId: "MD-1", temp: 200, time: 150, pressure: 150, goodQty: 98, scrapQty: 2, shift: "D" })).result;
+  const cu = (await go(s, rig, "persona-rb", "recordCuring", { transferId: tr2, useQty: 100, moldId: "MD-1", method: "hcm", temp: 200, time: 150, pressure: 150, goodQty: 98, scrapQty: 2, shift: "D" })).result;
   const tr3 = (await go(s, rig, "persona-rb", "createTransfer", { lotId: cu, qty: 98 })).result;
   await go(s, rig, "persona-rb", "receiveTransfer", { id: tr3, qtyReceived: 98 });
   await s.as("persona-rb");
@@ -1500,9 +1500,10 @@ async function sendPo(s, persona, changes, action = "createPurchaseOrder") {
 }
 
 test("the purchase order list is the 12th list: in the snapshot, in the delta and in the store, and the materials carry the safety stock and the shelf life", async () => {
-  // 20261220010000 เพิ่มชุดที่ 13 (chemDocs) ต่อท้าย
-  assert.equal(storeApi.REMOTE_LISTS.length, 13);
-  assert.equal(storeApi.REMOTE_LISTS.at(-2), "purchaseOrders");
+  // 20261220010000 เพิ่มชุดที่ 13 (chemDocs) · 20270308010000 เพิ่มชุดที่ 14 (cureSpecs) ต่อท้าย
+  assert.equal(storeApi.REMOTE_LISTS.length, 14);
+  assert.equal(storeApi.REMOTE_LISTS.indexOf("purchaseOrders"), 11);
+  assert.equal(storeApi.REMOTE_LISTS.at(-1), "cureSpecs");
   const s = await session();
   const rig = await s.make();
   assert.deepEqual(rig.store.data().purchaseOrders, []);
@@ -2124,7 +2125,7 @@ test("batch 1: correcting a counted finishing lot re-cuts its boxes and moves th
     return (await go(s, rig, "persona-rb", stage, { transferId: tr, ...payload })).result;
   };
   const ex = await chain(mx, 48, "recordExtrusion", { useKg: 47, thickness: 2.5, width: 18, weightPerM: 160, goodQty: 100, scrapQty: 0, dieId: "DIE-1", machine: "EX-11 Extruder Ø90", shift: "D" });
-  const cu = await chain(ex, 100, "recordCuring", { useQty: 100, moldId: "MD-1", temp: 200, time: 150, pressure: 150, goodQty: 98, scrapQty: 2, shift: "D" });
+  const cu = await chain(ex, 100, "recordCuring", { useQty: 100, moldId: "MD-1", method: "hcm", temp: 200, time: 150, pressure: 150, goodQty: 98, scrapQty: 2, shift: "D" });
   const fn = await chain(cu, 98, "recordFinishing", { useQty: 98, passedQty: 98, scrapQty: 0, perBox: 40, qcResult: "pass", grade: "A", shift: "D" });
   assert.equal((await master()).orders[0].producedQty, 98);
   await go(s, rig, "persona-rbh", "correctLot", { lotId: fn, reason: "นับผิด", goodQty: 70 });
@@ -2352,4 +2353,223 @@ test("the recipe's standards decide which parts a batch must record; optional pa
   s.mock.rf.edit((m) => { m.version += 1; const recipe = m.recipes.find((row) => row.id === "RC-TEST-01"); recipe.stages = recipe.stages.filter((row) => row.stage !== 1); });
   assert.equal(await sendMixing(s, { order, requisition: plain, params: { batchNo: 1, stages: STAGES2 } }), "RF_INVALID_RECIPE");
   assert.equal(await sendMixing(s, { order, requisition: plain, params: { batchNo: 1, stages: [STAGES2[1]] } }), "RF_INVALID_LOT");
+});
+
+// ---------- สเปกการอบต่อรหัสยาง และใบเบิกเกินใบสั่งผลิต (20270308010000) ----------
+// ส่งตรงถึงฐานข้อมูลจำลอง (ข้ามการตรวจของหน้า): คืนรหัสข้อผิดพลาด (undefined = บันทึกได้)
+async function rpcSave(s, persona, changes, action, base) {
+  await s.as(persona);
+  const snapshot = await s.call("app_rf_master");
+  const reply = await s.mock.client.rpc("app_rf_save", { p_changes: typeof changes === "function" ? changes(snapshot) : changes, p_base_version: base ?? snapshot.version, p_action: action });
+  if (reply.error) assert.equal((await s.call("app_rf_master")).version, snapshot.version, `${persona} ${action}: nothing was written`);
+  return reply.error?.code;
+}
+const specRows = (...rows) => ({ cureSpecs: { upsert: rows.map(([id, cure]) => ({ id, cure })) } });
+const pair = (target, tol) => ({ target, tol });
+
+test("cure specs: only the RB head or the QA head sets one, the database checks its shape, the item, stale copies, and writes the audit line from what it stored", async () => {
+  const s = await session();
+  const rig = await s.make();
+  await prepare(s, rig);
+  const master = () => s.call("app_rf_master");
+  assert.deepEqual((await master()).cureSpecs, []);
+  assert.equal((await master()).orders[0].itemCode, "P-TEST", "a manual work order takes the product code as its item");
+  const good = specRows(["P-TEST", { oven: { temp: pair(160, 5) } }]);
+
+  // สิทธิ์: พนักงาน RB พนักงาน QA หัวหน้า ST ไม่ได้ (ตรวจก่อนเนื้อหา)
+  for (const persona of ["persona-rb", "persona-qa", "persona-sth"]) {
+    await s.as(persona);
+    assert.match(rig.store.run("saveCureSpec", { itemCode: "P-TEST", cure: { oven: { temp: pair("160", "5") } } }).error.message, /กำหนดสเปกการอบได้เฉพาะ/, persona);
+    assert.equal(await rpcSave(s, persona, good, "saveCureSpec"), "RF_FORBIDDEN", persona);
+    assert.equal(await rpcSave(s, persona, specRows(["NOPE", { bad: 1 }]), "saveCureSpec"), "RF_FORBIDDEN", `${persona}: the right is checked before the content`);
+  }
+
+  // หัวหน้า RB: ค่าจากฟอร์ม (สตริง · คู่ว่าง = ไม่กำหนด) · ครึ่งคู่ = หน้าบอกก่อน
+  await s.as("persona-rbh");
+  assert.equal(rig.store.run("saveCureSpec", { itemCode: "P-TEST", cure: { oven: { temp: pair("160", "") } } }).error.message, "ต้องกรอกค่าเป้าหมายและค่าเผื่อของอุณหภูมิอบให้ครบคู่");
+  await go(s, rig, "persona-rbh", "saveCureSpec", { itemCode: "P-TEST", cure: { oven: { temp: pair("160", "5"), time: pair("240", "10") }, hcm: { temp: pair("", ""), time: pair("", ""), pressure: pair("", "") } } });
+  let [row] = (await master()).cureSpecs;
+  assert.deepEqual([row.id, row.cure, row.updatedBy.length > 0], ["P-TEST", { oven: { temp: pair(160, 5), time: pair(240, 10) } }, true], "a method without a pair is not stored");
+  await inSync(s, rig, "spec saved");
+
+  // เหมือนเดิม = ไม่เขียน
+  const version = (await master()).version;
+  assert.equal(await rpcSave(s, "persona-rbh", specRows(["P-TEST", row.cure]), "saveCureSpec"), undefined);
+  assert.equal((await master()).version, version);
+
+  // หัวหน้า QA แก้ได้ · สำเนาเก่า (ฐานก่อนการแก้ของผู้อื่น) = RF_STALE
+  await go(s, rig, "persona-qah", "saveCureSpec", { itemCode: "P-TEST", cure: { hcm: { pressure: pair("150", "0") } } });
+  [row] = (await master()).cureSpecs;
+  assert.deepEqual(row.cure, { hcm: { pressure: pair(150, 0) } });
+  assert.equal(await rpcSave(s, "persona-rbh", good, "saveCureSpec", version), "RF_STALE");
+  const audit = (await s.call("app_rf_audit", { p_limit: 1 }))[0];
+  assert.deepEqual([audit.action, audit.cure_specs], ["saveCureSpec", [{ item: "P-TEST", before: { oven: { temp: pair(160, 5), time: pair(240, 10) } }, after: { hcm: { pressure: pair(150, 0) } } }]]);
+
+  // ล้างสเปก ({}) = แถวที่ไม่มีสเปก
+  assert.equal(await rpcSave(s, "persona-rbh", specRows(["P-TEST", {}]), "saveCureSpec"), undefined);
+  assert.deepEqual((await master()).cureSpecs[0].cure, {});
+
+  const invalid = [
+    ["pressure under Oven", { oven: { pressure: pair(150, 5) } }],
+    ["target 0", { oven: { temp: pair(0, 5) } }],
+    ["negative tolerance", { hcm: { temp: pair(200, -1) } }],
+    ["half a pair", { hcm: { temp: { target: 200 } } }],
+    ["an extra key in a pair", { hcm: { temp: { target: 200, tol: 6, unit: "C" } } }],
+    ["a text number", { hcm: { temp: pair("200", 6) } }],
+    ["too large", { hcm: { temp: pair(1000001, 6) } }],
+    ["an unknown method", { steam: { temp: pair(100, 1) } }],
+    ["not an object", [1]],
+  ];
+  for (const [label, cure] of invalid) assert.equal(await rpcSave(s, "persona-rbh", specRows(["P-TEST", cure]), "saveCureSpec"), "RF_INVALID_SPEC", label);
+  assert.equal(await rpcSave(s, "persona-rbh", specRows(["NOT-AN-ITEM", {}]), "saveCureSpec"), "RF_INVALID_SPEC", "the item must be known");
+  assert.equal(await rpcSave(s, "persona-rbh", specRows(["P-TEST", {}], ["P-TEST", {}]), "saveCureSpec"), "RF_INVALID_SPEC", "the same item twice");
+  assert.equal(await rpcSave(s, "persona-rbh", (snap) => ({ ...good, orders: { upsert: [snap.orders[0]] } }), "saveCureSpec"), "RF_INVALID_SPEC", "another section");
+  assert.equal(await rpcSave(s, "persona-rbh", good, "createOrder"), "RF_INVALID_SPEC", "cureSpecs under another action");
+});
+
+test("curing by item: two items of one recipe follow their own spec, Oven is in minutes and HCM in seconds, no spec means no hold, and a correction keeps the method", async () => {
+  const storage = memoryStorage();
+  seedBom(storage);
+  const bom = JSON.parse(storage.getItem(BOM_KEY));
+  bom.jobs.find((row) => row.id === "JOB-RB2").itemCode = "RB-A";
+  bom.jobs.find((row) => row.id === "JOB-RB3").itemCode = "RB-B";
+  storage.setItem(BOM_KEY, JSON.stringify(bom));
+  const s = await session({ storage });
+  const rig = await s.make();
+  const { order: orderA } = await prepare(s, rig, { linked: true });
+  await s.as("persona-pp");
+  const orderB = (await saved(rig.store.run("createOrder", { ...ORDER, customerPo: "PI-R", sourceJobId: "JOB-RB3", uom: "pcs", targetQty: 90, targetKg: 45, kgPerUnit: 0.5 }))).result;
+  await saved(rig.store.run("setOrderStatus", { id: orderB, status: "released" }));
+  const master = () => s.call("app_rf_master");
+  assert.deepEqual((await master()).orders.map((row) => [row.id, row.itemCode, row.productCode]), [[orderA, "RB-A", "P-TEST"], [orderB, "RB-B", "P-TEST"]].sort((a, b) => a[0].localeCompare(b[0])));
+
+  const toCuring = async (order) => {
+    const { mx } = await mixAndSend(s, rig, order);
+    await go(s, rig, "persona-rbh", "endRest", { lotId: mx, reason: "ทดสอบเร่งด่วน" });
+    const tr1 = (await go(s, rig, "persona-rb", "createTransfer", { lotId: mx, qty: 48 })).result;
+    await go(s, rig, "persona-rb", "receiveTransfer", { id: tr1, qtyReceived: 48 });
+    const ex = (await go(s, rig, "persona-rb", "recordExtrusion", { transferId: tr1, useKg: 47, thickness: 2.5, width: 18, weightPerM: 160, goodQty: 40, dieId: "DIE-1" })).result;
+    const tr2 = (await go(s, rig, "persona-rb", "createTransfer", { lotId: ex, qty: 40 })).result;
+    await go(s, rig, "persona-rb", "receiveTransfer", { id: tr2, qtyReceived: 40 });
+    return tr2;
+  };
+  const trA = await toCuring(orderA);
+  const trB = await toCuring(orderB);
+  await go(s, rig, "persona-rbh", "saveCureSpec", { itemCode: "RB-A", cure: { oven: { temp: pair("160", "5"), time: pair("240", "10") }, hcm: { time: pair("150", "10") } } });
+
+  const base = (transferId) => ({ transferId, useQty: 10, moldId: "MD-1", shift: "D", goodQty: 10 });
+  await s.as("persona-rb");
+  assert.equal(rig.store.run("recordCuring", { ...base(trA), temp: 160, time: 240 }).error.message, "ต้องเลือกวิธีอบ (Oven หรือ HCM)");
+  // ฐานข้อมูล: ล็อตใหม่ไม่มีวิธีอบ / HCM ไม่มีความดัน = RF_INVALID_LOT
+  const raw = (params) => (snap) => {
+    const transfer = snap.transfers.find((item) => item.id === trA);
+    return { lots: { upsert: [{ id: `CU-${TODAY}-80`, stage: "curing", orderId: orderA, recipeId: "RC-TEST-01", uom: transfer.uom, moldId: "MD-1", shift: "D", sources: [{ type: "transfer", id: trA, lotId: transfer.lotId, qty: 10 }], params, goodQty: 10, scrapQty: 0 }] } };
+  };
+  for (const params of [{ temp: 160, time: 240 }, { method: "steam", temp: 160, time: 240 }, { method: "hcm", temp: 160, time: 240 }]) {
+    assert.equal(await rpcSave(s, "persona-rb", raw(params), "recordCuring"), "RF_INVALID_LOT", JSON.stringify(params));
+  }
+
+  const record = async (payload) => {
+    const id = (await go(s, rig, "persona-rb", "recordCuring", payload)).result;
+    return (await master()).lots.find((row) => row.id === id);
+  };
+  const oven = await record({ ...base(trA), method: "oven", temp: 160, time: 300, pressure: 999 });
+  assert.deepEqual([oven.params, oven.qc, oven.holdReasons], [{ method: "oven", temp: 160, time: 300 }, "hold", ["เวลาอบ 300 นาที นอกสเปก"]]);
+  const hcm = await record({ ...base(trA), method: "hcm", temp: 100, time: 300, pressure: 1 });
+  assert.deepEqual([hcm.qc, hcm.holdReasons], ["hold", ["เวลาอบ 300 s นอกสเปก"]], "no temperature or pressure spec for HCM: not held for them");
+  const free = await record({ ...base(trB), method: "oven", temp: 10, time: 1 });
+  assert.deepEqual([free.qc, free.holdReasons], ["pass", []], "the other item of the same recipe has no spec");
+  await inSync(s, rig, "cured");
+
+  // แก้สเปกไม่เปลี่ยนล็อตที่บันทึกแล้ว · แก้ล็อตใช้สเปกปัจจุบันและคงวิธีอบเดิม
+  await go(s, rig, "persona-qah", "saveCureSpec", { itemCode: "RB-A", cure: { oven: { time: pair("300", "5") } } });
+  assert.deepEqual((await master()).lots.find((row) => row.id === oven.id).holdReasons, ["เวลาอบ 300 นาที นอกสเปก"]);
+  // ปลดล็อตที่กักได้เฉพาะ QA: ค่าอบไม่เปลี่ยน ผลกักเดิมคงอยู่ แม้สเปกใหม่ครอบค่านั้นแล้ว (หน้าจอและฐานข้อมูลตรงกัน)
+  await go(s, rig, "persona-rbh", "correctLot", { lotId: oven.id, reason: "ระบุสาเหตุ", scrapReason: "ฟองอากาศ" });
+  for (const lots of [(await master()).lots, rig.store.data().lots]) {
+    const kept = lots.find((row) => row.id === oven.id);
+    assert.deepEqual([kept.scrapReason, kept.qc, kept.holdReasons], ["ฟองอากาศ", "hold", ["เวลาอบ 300 นาที นอกสเปก"]]);
+  }
+  await go(s, rig, "persona-rbh", "correctLot", { lotId: oven.id, reason: "อ่านเวลาผิด", params: { method: "hcm", time: 302 } });
+  let corrected = (await master()).lots.find((row) => row.id === oven.id);
+  assert.deepEqual([corrected.params, corrected.qc, corrected.corrections.at(-1).changes], [{ method: "oven", temp: 160, time: 302 }, "pass", { time: [300, 302] }]);
+  assert.equal(await rpcSave(s, "persona-rbh", (snap) => ({ lots: { upsert: [{ ...snap.lots.find((row) => row.id === oven.id), params: { method: "hcm", temp: 160, time: 250, pressure: 5 }, correction: { reason: "ส่งตรง" } }] } }), "correctLot"), undefined);
+  corrected = (await master()).lots.find((row) => row.id === oven.id);
+  assert.deepEqual([corrected.params, corrected.holdReasons], [{ method: "oven", temp: 160, time: 250 }, ["เวลาอบ 250 นาที นอกสเปก"]], "the database ignores a sent method and pressure");
+
+  // ล็อตเก่า (ไม่มีวิธีอบ) ใช้ค่ากลางเดิม แม้ยางมีสเปก และไม่ได้วิธีอบจากการแก้
+  s.mock.rf.edit((m) => {
+    m.version += 1;
+    const lot = m.lots.find((row) => row.id === hcm.id);
+    delete lot.params.method;
+    lot.qc = "pass";
+    lot.holdReasons = [];
+    m.versions.lots[lot.id] = m.version;
+  });
+  await rig.store.catchUp();
+  await go(s, rig, "persona-rbh", "correctLot", { lotId: hcm.id, reason: "อ่านค่าผิด", params: { method: "oven", temp: 190, time: 150, pressure: 150 } });
+  const old = (await master()).lots.find((row) => row.id === hcm.id);
+  assert.deepEqual([old.params, old.qc, old.holdReasons], [{ temp: 190, time: 150, pressure: 150 }, "hold", ["อุณหภูมิอบ 190 °C นอกสเปก"]]);
+  await inSync(s, rig, "old lot corrected");
+});
+
+test("an extra requisition: RB head only, with a reason and 1-10 batches; it takes chemicals but never counts toward what the work order needs", async () => {
+  const s = await session();
+  const rig = await s.make();
+  const { order } = await prepare(s, rig);
+  // เคมีอยู่คลัง RB อย่างเดียว (ยอด ST = 0) การยกเลิกใบจึงคืนได้ไม่เกินยอดรับเข้า
+  s.mock.rf.edit((m) => { m.version += 1; for (const lot of m.materialLots) { lot.qtyKg = 0; m.versions.materialLots[lot.lotNo] = m.version; } });
+  await rig.store.catchUp();
+  const master = () => s.call("app_rf_master");
+  const R = globalThis.MNP_RUBBERFLOW_RULES;
+  const left = async () => {
+    const m = await master();
+    const wo = m.orders.find((row) => row.id === order);
+    return R.remainingBatches(wo, R.recipeOf(m.recipes, wo.recipeId, wo.recipeRevision), m.requisitions);
+  };
+  const rbTotal = async () => +(await master()).materialLots.reduce((sum, row) => sum + row.rbKg, 0).toFixed(3);
+  assert.equal(await left(), 1);
+  const first = (await go(s, rig, "persona-rb", "createRequisition", { orderId: order })).result;
+  assert.equal(await left(), 0);
+
+  // พนักงาน RB: ใบปกติเบิกไม่ได้แล้ว และเบิกเกินไม่ได้
+  const asRow = (extra, batches = 1) => (snap) => ({ requisitions: { upsert: [{ id: `REQ-${TODAY}-50`, orderId: order, batches, recipeId: snap.orders[0].recipeId, recipeRevision: 1, lines: [], status: "issued", ...(extra === undefined ? {} : { extra }) }] } });
+  await s.as("persona-rb");
+  assert.match(rig.store.run("createRequisition", { orderId: order }).error.message, /ครบ|แล้ว/);
+  assert.equal(await rpcSave(s, "persona-rb", asRow(undefined), "createRequisition"), "RF_INVALID_REQUISITION");
+  assert.match(rig.store.run("createRequisition", { orderId: order, batches: 1, extra: { reason: "ของเสีย" } }).error.message, /เบิกเกินใบสั่งผลิตได้เฉพาะ/);
+  assert.equal(await rpcSave(s, "persona-rb", asRow({ reason: "ของเสีย" }), "createRequisition"), "RF_FORBIDDEN");
+
+  await s.as("persona-rbh");
+  assert.equal(rig.store.run("createRequisition", { orderId: order, batches: 1, extra: { reason: " ab " } }).error.message, "ต้องระบุเหตุผลที่เบิกเกินใบสั่งผลิต 3-300 ตัวอักษร");
+  for (const extra of [{ reason: "ab" }, { reason: "ก".repeat(301) }, {}, { reason: 123 }, "ของเสีย", null]) {
+    assert.equal(await rpcSave(s, "persona-rbh", asRow(extra), "createRequisition"), "RF_INVALID_REQUISITION", JSON.stringify(extra));
+  }
+  for (const batches of [0, 11, 1.5]) assert.equal(await rpcSave(s, "persona-rbh", asRow({ reason: "ของเสีย" }, batches), "createRequisition"), "RF_INVALID_REQUISITION", `${batches} batches`);
+  assert.equal(await rpcSave(s, "persona-rbh", asRow({ reason: "ของเสีย" }, 10), "createRequisition"), "RF_INSUFFICIENT_STOCK", "stock still decides");
+
+  const before = await rbTotal();
+  const extraId = (await go(s, rig, "persona-rbh", "createRequisition", { orderId: order, batches: "1", extra: { reason: "  ชุดแรกเสียตอนตั้งเครื่อง  " } })).result;
+  const stored = (await master()).requisitions.find((row) => row.id === extraId);
+  assert.deepEqual([stored.extra, stored.batches, stored.status], [{ reason: "ชุดแรกเสียตอนตั้งเครื่อง" }, 1, "issued"]);
+  assert.equal(await rbTotal(), +(before - 50).toFixed(3), "the chemicals leave the RB store");
+  assert.equal(await left(), 0);
+  const audit = (await s.call("app_rf_audit", { p_limit: 1 }))[0];
+  assert.deepEqual(audit.extra_requisition, { requisition: extraId, order, batches: 1, reason: "ชุดแรกเสียตอนตั้งเครื่อง" });
+  assert.equal(audit.entries[0].action, "เบิกเกินใบสั่งผลิต");
+  assert.match(audit.entries[0].detail, /ชุดแรกเสียตอนตั้งเครื่อง/);
+  await inSync(s, rig, "extra requisition");
+
+  // สำเนาใบเดิมที่แก้ extra มาเอง = เมิน
+  assert.equal(await rpcSave(s, "persona-rbh", (snap) => ({ requisitions: { upsert: [{ ...snap.requisitions.find((row) => row.id === extraId), extra: { reason: "แก้เอง" } }] } }), "createRequisition"), undefined);
+  assert.equal((await master()).requisitions.find((row) => row.id === extraId).extra.reason, "ชุดแรกเสียตอนตั้งเครื่อง");
+
+  // ยกเลิกใบปกติ: WO กลับมาเบิกตามปกติได้ 1 ชุด (ใบเกินที่ยังอยู่ไม่ถูกนับ) · ยกเลิกใบเกินแล้วเหตุผลยังอยู่
+  await go(s, rig, "persona-rbh", "cancelRequisition", { id: first, reason: "เบิกผิด" });
+  assert.equal(await left(), 1);
+  await go(s, rig, "persona-rbh", "cancelRequisition", { id: extraId, reason: "ไม่ต้องใช้แล้ว" });
+  const cancelled = (await master()).requisitions.find((row) => row.id === extraId);
+  assert.deepEqual([cancelled.status, cancelled.extra], ["cancelled", { reason: "ชุดแรกเสียตอนตั้งเครื่อง" }]);
+  assert.equal(await left(), 1);
+  await inSync(s, rig, "cancelled");
 });

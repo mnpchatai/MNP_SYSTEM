@@ -409,7 +409,7 @@
   }
 
   function bindSpecInputs(root) {
-    // ช่องที่มีสเปกคงที่ (สถานีอบ) · มิติของสถานีฉีดใช้สเปกของสูตรและลงสีเองในหน้า (pages.extrusion)
+    // ช่องที่มีสเปกคงที่ (ผลตรวจแล็บ) · สถานีฉีด (สเปกของสูตร) และสถานีอบ (สเปกของรหัสยาง) ลงสีเองในหน้า
     root.querySelectorAll("[data-spec]").forEach((input) => {
       const paint = () => {
         const lsl = input.dataset.lsl === "" ? undefined : Number(input.dataset.lsl);

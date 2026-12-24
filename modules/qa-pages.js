@@ -176,8 +176,13 @@
     if (id === "ncr") return done(`${head(rfCan(rf, "qcDecision") ? rfScope(ui.openButton("เปิด NCR", "ncr", {}, { className: "" })) : "")}${ncrView(ctx, rf)}`);
     if (id === "coa") return done(`${head()}${coaView(ctx, rf)}`);
     if (id === "spc") {
+      // แท็บย่อย "สเปกการอบ" (?view=cure): หัวหน้า QA กำหนดสเปกการอบที่นี่ (ไม่เห็นเมนู RubberFlow) · รายการเดียวกับหน้าสูตรยางของ RubberFlow
+      const view = ctx.params?.get("view") === "cure" ? "cure" : "chart";
+      const tabs = ui.tabs([{ id: "chart", label: "กราฟ SPC" }, { id: "cure", label: "สเปกการอบ" }], view, (tab) => ctx.pageUrl({ view: tab === "cure" ? "cure" : null, ch: null, q: null, n: null }));
+      const noData = () => rfNote(ctx, rf) || ui.card(ui.empty("ไม่มีข้อมูล RubberFlow"));
+      if (view === "cure") return done(`${head()}${tabs}${rf.status === "ready" ? rfScope(rfViews().cureSpecs(rf.ctx)) : noData()}`);
       const spc = spcOf(ctx, rf);
-      return done(`${head(spc?.picker ?? "")}${spc ? spc.html : rfNote(ctx, rf) || ui.card(ui.empty("ไม่มีข้อมูล RubberFlow"))}`, (node) => spc?.bind?.(node));
+      return done(`${head(spc?.picker ?? "")}${tabs}${spc ? spc.html : noData()}`, (node) => spc?.bind?.(node));
     }
     if (id === "trace") return done(`${head()}${traceView(ctx, rf)}`);
     if (id === "material") return done(`${head()}${materialView(ctx, rf)}`);
@@ -194,5 +199,5 @@
     { id: "material", label: "วัตถุดิบที่กัก", icon: "flask", params: { tab: "material" } },
   ]);
 
-  root.MNP_QA_PAGES = Object.freeze({ landing, MENU, workCount, workData, KEEP: Object.freeze(["lot", "ch"]) });
+  root.MNP_QA_PAGES = Object.freeze({ landing, MENU, workCount, workData, KEEP: Object.freeze(["lot", "ch", "view"]) });
 })(window);

@@ -195,6 +195,7 @@
     if (kind === "box") rows.push(["สินค้า", rules.orderLabel(it)], ["จำนวน", `${fmtNum(it.qty)} ${unitText(it.uom)}`], ["เกรด", it.grade], ["ล็อตตกแต่ง", it.lotId]);
     if (kind === "material") { const material = data.materials.find((row) => row.code === it.materialCode); rows.push(["วัตถุดิบ", material?.name ?? "-"], ["รับเข้า", `${fmtNum(it.initialKg, 2)} kg`], ["หมดอายุ", fmtDate(it.expiry)], ["ผู้ขาย", it.supplier]); }
     if (kind === "requisition") rows.push(["จำนวน", `${it.batches} ชุดผสม · ${fmtNum(it.totalKg, 2)} kg`], ["รายการ", `${it.lines.length} ล็อตวัตถุดิบ`]);
+    if (kind === "requisition" && it.extra) rows.push(["เหตุผลที่เบิกเกิน", it.extra.reason]);
     if (kind === "transfer") rows.push(["เส้นทาง", `${STAGE_LABEL[it.from]} → ${STAGE_LABEL[it.to]}`], ["ล็อต", it.lotId], ["จำนวนส่ง", `${it.qtySent} ${unitText(it.uom)}`]);
     if (kind === "order") rows.push(["ลูกค้า", it.customer], ["จำนวน", `${fmtNum(it.targetQty)} ${unitText(it.uom)}`], ["กำหนดส่ง", fmtDate(it.dueDate)]);
     const code = codeOf(hit);
@@ -231,7 +232,7 @@
     const body = `<div class="rf-doc rf-printable rf-stack">
         <div class="rf-row rf-between"><div><h2>CERTIFICATE OF ANALYSIS</h2></div>${ui.barcode(lot.id, { height: 36 })}</div>
         ${ui.kv([["ลูกค้า", esc(`${order?.customer ?? "-"} (PO ${order?.customerPo || "-"})`)], ["สินค้า", esc(order?.productCode || "-")], ["สูตร", esc(`${recipe?.id ?? "-"} Rev.${recipe?.revision ?? "-"}`)], ["ล็อต", `${ui.mono(lot.id)} ${esc(`(ผลิต ${fmtDate(lot.createdAt)})`)}`],
-          ["จำนวน", esc(`${rules.fmtNum(lot.goodQty)} ${unitText(lot.uom)} · ${boxes.length} กล่อง · เกรด ${lot.grade || "A"}`)], curing ? ["สภาวะอบ", esc(`${curing.params.temp}°C · ${curing.params.time} s · ${curing.params.pressure} bar (${curing.id})`)] : null])}
+          ["จำนวน", esc(`${rules.fmtNum(lot.goodQty)} ${unitText(lot.uom)} · ${boxes.length} กล่อง · เกรด ${lot.grade || "A"}`)], curing ? ["สภาวะอบ", esc(`${rules.cureText(curing.params)} (${curing.id})`)] : null])}
         ${ui.table(["รายการทดสอบ", "วิธีทดสอบ", "สเปก", "ผลทดสอบ", "ผล"], Object.entries(SPECS.lab).map(([key, spec]) => `<tr><td>${esc(spec.label)}</td><td>${esc(spec.method)}</td><td>${esc(specText(spec))}</td><td>${esc(latest[key] ? `${latest[key].value} ${spec.unit}` : "ไม่ได้ทดสอบ")}</td><td>${esc(latest[key] ? (latest[key].pass ? "PASS" : "FAIL") : "-")}</td></tr>`), { className: "rf-doc-table" })}
         <div><strong>${esc(`สรุปผล: ${allPass ? "ผ่านเกณฑ์ (ACCEPTED)" : "ยังไม่สามารถรับรองได้"}`)}</strong></div>
         ${allPass ? "" : ui.badge("bad", "มีรายการไม่ผ่านหรือล็อตยังถูกกักกัน")}

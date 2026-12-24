@@ -13,7 +13,7 @@
     warehouse: "คลังวัตถุดิบ",
     mixing: "ผสมยาง",
     extrusion: "ฉีดขึ้นรูป",
-    curing: "อบ HCM",
+    curing: "อบยาง",
     finishing: "ส่งมอบและบรรจุ",
     fg: "คลังสินค้าสำเร็จรูป",
   });
@@ -33,17 +33,13 @@
 
   // ช่วงกระบวนการที่ใช้ตัดสิน QC Hold อัตโนมัติ (target ± tol หรือ min/max)
   // มิติการฉีดไม่มีค่ากลาง: target / tol มาจากสูตรยาง (recipe.extrusionSpec · extrusionSpecOf) ที่นี่เก็บเฉพาะชื่อ หน่วย และเพดานยางหมุนเวียน
+  // การอบไม่มีค่ากลางเช่นกัน: สเปกอยู่ต่อรหัสยางต่อวิธีอบ (cureSpecs · cureSpecOf)
   const SPECS = Object.freeze({
     extrusion: Object.freeze({
       thickness: Object.freeze({ label: "ความหนา", unit: "mm" }),
       width: Object.freeze({ label: "ความกว้าง", unit: "mm" }),
       weightPerM: Object.freeze({ label: "น้ำหนักต่อเมตร", unit: "g/m" }),
       reworkMaxPct: 10,
-    }),
-    curing: Object.freeze({
-      temp: Object.freeze({ label: "อุณหภูมิอบ", unit: "°C", target: 200, tol: 6 }),
-      time: Object.freeze({ label: "เวลาอบ", unit: "s", target: 150, tol: 10 }),
-      pressure: Object.freeze({ label: "ความดัน", unit: "bar", target: 150, tol: 15 }),
     }),
     lab: Object.freeze({
       hardness: Object.freeze({ label: "ความแข็ง", unit: "Shore A", target: 65, tol: 5, method: "ASTM D2240" }),
@@ -99,6 +95,87 @@
   // เหตุผลที่ล็อตฉีดถูกกัก: ค่าที่สูตรกำหนดแต่วัดได้นอกช่วง (ข้อความเดียวกับฐานข้อมูล "ความหนา 2.68 mm นอกสเปก")
   const extrusionHoldReasons = (params, spec) => EXTRUSION_KEYS.filter((key) => spec[key] && !inSpec(params?.[key], spec[key]))
     .map((key) => `${spec[key].label} ${params[key]} ${spec[key].unit} นอกสเปก`);
+
+  // ---------- สเปกการอบต่อรหัสยาง (ตรงกับ public.rf_cure_specs) ----------
+  // "ยาง" = รหัสยางใน BOM ของงาน (order.itemCode) ไม่ใช่รหัสสูตร · แยกตามวิธีอบ: Oven เวลาเป็นนาที ไม่มีความดัน · HCM เวลาเป็นวินาที
+  // data.cureSpecs = [{ id: รหัสยาง, cure: { oven?: { temp?: {target, tol}, time? }, hcm?: { temp?, time?, pressure? } }, updatedAt, updatedBy }]
+  // ไม่มีสเปกของวิธีที่เลือก = บันทึกได้ ไม่กักอัตโนมัติ
+  const CURE_METHODS = Object.freeze([
+    Object.freeze({ id: "oven", label: "Oven", timeUnit: "นาที", reasonUnit: "นาที", keys: Object.freeze(["temp", "time"]) }),
+    Object.freeze({ id: "hcm", label: "HCM", timeUnit: "วินาที", reasonUnit: "s", keys: Object.freeze(["temp", "time", "pressure"]) }),
+  ]);
+  const cureMethodOf = (id) => CURE_METHODS.find((method) => method.id === id) ?? null;
+  const cureKeys = (method) => cureMethodOf(method)?.keys ?? [];
+  const CURE_FIELD = Object.freeze({ temp: Object.freeze({ label: "อุณหภูมิอบ", unit: "°C" }), time: Object.freeze({ label: "เวลาอบ", unit: "" }), pressure: Object.freeze({ label: "ความดัน", unit: "bar" }) });
+  // ชื่อ หน่วย ของค่าหนึ่งในวิธีอบหนึ่ง (หน่วยของเวลาตามวิธี · ยังไม่เลือกวิธี = ไม่มีหน่วย)
+  const cureField = (method, key) => ({ label: CURE_FIELD[key].label, unit: key === "time" ? cureMethodOf(method)?.timeUnit ?? "" : CURE_FIELD[key].unit });
+  // ค่ากลางเดิม: ใช้กับล็อตเก่าที่บันทึกก่อนมีวิธีอบ (params ไม่มี method) เท่านั้น
+  const OLD_CURE_SPEC = Object.freeze({
+    temp: Object.freeze({ label: "อุณหภูมิอบ", unit: "°C", target: 200, tol: 6 }),
+    time: Object.freeze({ label: "เวลาอบ", unit: "s", target: 150, tol: 10 }),
+    pressure: Object.freeze({ label: "ความดัน", unit: "bar", target: 150, tol: 15 }),
+  });
+  const orderItemCode = (order) => order?.itemCode ?? order?.productCode ?? "";
+  // สเปกของวิธีอบหนึ่งของรหัสยาง { key: {target, tol} } · ไม่มีรหัส / แถว / วิธี = {}
+  function cureSpecFor(data, itemCode, method) {
+    const row = itemCode ? (data?.cureSpecs ?? []).find((item) => item.id === itemCode) : null;
+    return row?.cure?.[method] ?? {};
+  }
+  const cureSpecOf = (data, order, method) => cureSpecFor(data, orderItemCode(order), method);
+  // เหตุผลที่ล็อตอบถูกกัก (ข้อความเดียวกับฐานข้อมูล) · ล็อตที่มีวิธีอบ: ค่าที่สเปกกำหนดแต่อยู่นอก target ± tol · ล็อตเก่า: ค่ากลางเดิม
+  function cureHoldReasons(params, spec) {
+    const method = cureMethodOf(params?.method);
+    if (!method) {
+      return Object.entries(OLD_CURE_SPEC).filter(([key, row]) => !inSpec(params?.[key], row)).map(([key, row]) => `${row.label} ${params?.[key]} ${row.unit} นอกสเปก`);
+    }
+    return method.keys.filter((key) => spec?.[key] && !inSpec(params[key], spec[key]))
+      .map((key) => `${CURE_FIELD[key].label} ${params[key]} ${key === "time" ? method.reasonUnit : CURE_FIELD[key].unit} นอกสเปก`);
+  }
+  // ค่าที่บันทึกของล็อตอบ เช่น "HCM · 200 °C · 150 วินาที · 150 bar" · ล็อตเก่าไม่มีวิธีอบ แสดงแต่ค่า
+  function cureText(params) {
+    const method = cureMethodOf(params?.method);
+    const keys = method ? method.keys : ["temp", "time", "pressure"];
+    const timeUnit = method?.timeUnit ?? "วินาที";
+    const values = keys.filter((key) => !isBlank(params?.[key])).map((key) => `${params[key]} ${key === "time" ? timeUnit : CURE_FIELD[key].unit}`);
+    return [...(method ? [method.label] : []), ...values].join(" · ");
+  }
+  // สเปกของวิธีอบหนึ่ง เช่น "160 ± 5 °C · 240 ± 10 นาที" · ไม่มีค่าใดกำหนด = ""
+  const cureSpecText = (method, spec) => cureKeys(method).filter((key) => spec?.[key])
+    .map((key) => `${spec[key].target} ± ${spec[key].tol} ${cureField(method, key).unit}`).join(" · ");
+  const CURE_METHOD_REQUIRED_TEXT = "ต้องเลือกวิธีอบ (Oven หรือ HCM)";
+  const CURE_SPEC_INVALID_TEXT = "สเปกการอบไม่ถูกต้อง ค่าเป้าหมายต้องมากกว่า 0 ค่าเผื่อต้องไม่ติดลบ และ Oven ไม่มีความดัน";
+  const curePairText = (name) => `ต้องกรอกค่าเป้าหมายและค่าเผื่อของ${name}ให้ครบคู่`;
+  // ค่าที่กรอกในฟอร์มสเปก { oven: { temp: { target, tol } } } (สตริง) → cure ที่เก็บ · คู่ว่าง = ไม่กำหนด · วิธีที่ไม่มีค่าเลย = ไม่เก็บ · คืน { cure } หรือ { error }
+  function cureSpecInput(raw) {
+    const cure = {};
+    const source = raw ?? {};
+    if (Object.keys(source).some((id) => !cureMethodOf(id))) return { error: CURE_SPEC_INVALID_TEXT };
+    for (const method of CURE_METHODS) {
+      const rows = source[method.id] ?? {};
+      const out = {};
+      for (const [key, pair] of Object.entries(rows)) {
+        const blank = [pair?.target, pair?.tol].map((value) => String(value ?? "").trim() === "");
+        if (blank[0] && blank[1]) continue;
+        if (!method.keys.includes(key)) return { error: CURE_SPEC_INVALID_TEXT };
+        if (blank[0] || blank[1]) return { error: curePairText(CURE_FIELD[key].label) };
+        const target = Number(pair.target);
+        const tol = Number(pair.tol);
+        if (!(target > 0 && target <= 1e6) || !(tol >= 0 && tol <= 1e6)) return { error: CURE_SPEC_INVALID_TEXT };
+        out[key] = { target, tol };
+      }
+      const ordered = Object.fromEntries(method.keys.filter((key) => out[key]).map((key) => [key, out[key]]));
+      if (Object.keys(ordered).length) cure[method.id] = ordered;
+    }
+    return { cure };
+  }
+  // รายการของหน้าสเปกการอบ: รหัสยางของใบสั่งผลิตทุกใบ + รหัสที่มีสเปกบันทึกไว้ · ที่ยังไม่มีสเปกเลยขึ้นก่อน แล้วเรียงตามรหัส
+  function cureItems(data) {
+    const specs = new Map((data?.cureSpecs ?? []).map((row) => [row.id, row]));
+    const codes = new Set([...(data?.orders ?? []).map(orderItemCode).filter(Boolean), ...specs.keys()]);
+    return [...codes].map((itemCode) => ({ itemCode, spec: specs.get(itemCode) ?? null }))
+      .map((item) => ({ ...item, empty: !CURE_METHODS.some((method) => cureSpecText(method.id, item.spec?.cure?.[method.id])) }))
+      .sort((a, b) => Number(b.empty) - Number(a.empty) || (a.itemCode < b.itemCode ? -1 : a.itemCode > b.itemCode ? 1 : 0));
+  }
 
   const weighTolerance = (targetKg) => Math.max(WEIGH_TOL_MIN_KG, (targetKg * WEIGH_TOL_PCT) / 100);
 
@@ -264,7 +341,8 @@
     if (!(total > 0)) total = Number(order.targetQty) / Number(recipe.yieldPerKg);
     if (!Number.isFinite(total) || total <= 0) return 0;
     // ใบเบิกที่หัวหน้า RB ยกเลิก (เคมีคืนเข้าล็อตเดิมแล้ว) ไม่นับเป็นยอดที่ WO เบิกไป (ตรงกับ rf_save_requisitions หลัง batch 1)
-    const covered = (requisitions ?? []).filter((row) => row.orderId === order.id && !isCancelled(row)).reduce((sum, row) => {
+    // ใบเบิกเกินใบสั่งผลิต (row.extra) ไม่นับเช่นกัน: ไม่ลดยอดที่ WO ยังต้องเบิกตามปกติ (เคมีที่ออกจากคลังจริงยังนับในสต็อก ต้นทุน และรายงานการใช้)
+    const covered = (requisitions ?? []).filter((row) => row.orderId === order.id && !isCancelled(row) && !row.extra).reduce((sum, row) => {
       const kg = Number.isFinite(Number(row.batches)) && Number(row.batches) > 0 ? Number(row.batches) * Number(recipe.batchKg) : Number(row.totalKg);
       return sum + (Number.isFinite(kg) ? kg : 0);
     }, 0);
@@ -273,6 +351,10 @@
 
   // จำนวน batch ที่ใบเบิกใบหนึ่งเบิกได้สูงสุด (ตรงกับ check ของตาราง rf_requisitions)
   const MAX_REQ_BATCHES = 10;
+  // ใบเบิกเกินใบสั่งผลิต (หัวหน้า RB พร้อมเหตุผล): row.extra = { reason }
+  const EXTRA_LABEL = "เกินใบสั่งผลิต";
+  const EXTRA_ACTION_TEXT = "เบิกเกินใบสั่งผลิต";
+  const EXTRA_REASON_TEXT = "ต้องระบุเหตุผลที่เบิกเกินใบสั่งผลิต 3-300 ตัวอักษร";
   // batch ที่ WO ยังไม่ได้เบิก = ปัดขึ้น((กิโลที่ WO ต้องใช้ − กิโลที่ใบเบิกทุกใบของ WO นี้เบิกไปแล้ว (batch × น้ำหนักต่อ batch)) ÷ น้ำหนักต่อ batch) · 0 = เบิกครบแล้ว
   // กฎเดียวกับเซิร์ฟเวอร์ (rf_save_requisitions) และโหมดสาธิต · ใบเบิกไม่มีสถานะยกเลิก จึงนับทุกใบ
   function remainingBatches(order, recipe, requisitions) {
@@ -665,6 +747,8 @@
     if (!roleCode) return user.role === "manager";
     return String(user.dept ?? "").toUpperCase() === "QA" && ["department_manager", "assistant_department_manager"].includes(roleCode);
   }
+  // กำหนดสเปกการอบ = หัวหน้า RB (rbHead) หรือหัวหน้า QA (ฐานข้อมูล private.rf_is_rb_head or private.qa_head)
+  const canSetCureSpec = (user) => Boolean(user?.rbHead) || canQaRelease(user);
   // ปลดกักกันวัตถุดิบ (ล็อตเคมี hold → available) = หัวหน้า QA (canQaRelease) หรือหัวหน้า ST (ผู้จัดการ / ผู้ช่วยผู้จัดการแผนก ST) · เจ้าของสั่ง 2026-11-24 "วัตถุดิบที่กักให้มี 2 ที่ คือ QA และ ST และให้หัวหน้า ST ปลดได้ด้วย"
   // ฐานข้อมูล private.material_release_ok · RF_MATERIAL_RELEASE_HEAD_ONLY · นิยามเดียวของฝั่งหน้าจอ (RubberFlow can("releaseMaterial") · หน้าวัตถุดิบที่กักของ #/qa และ #/st) · พนักงาน ST / QA กักกันได้แต่ปลดไม่ได้
   const MATERIAL_RELEASE_TEXT = "ปลดกักกันวัตถุดิบได้เฉพาะหัวหน้า QA หัวหน้า ST หรือผู้จัดการโรงงาน/ผู้ดูแลระบบ";
@@ -776,6 +860,7 @@
   const api = {
     isCancelled, activeRows, activeData, FIX_REASON_MIN, FIX_REASON_MAX, FIX_FORBIDDEN_TEXT, FIX_INVALID_TEXT, FIX_BELOW_USED_TEXT, downstreamText, FIX_PARAMS, boxTouched, lotBlocker, transferUser, transferBlocker, requisitionBlocker, fixFieldLabel, dailyOutputByUnit,
     QA_RELEASE_TEXT, canQaRelease, MATERIAL_RELEASE_TEXT, canReleaseMaterial,
+    CURE_METHODS, cureMethodOf, cureKeys, cureField, OLD_CURE_SPEC, orderItemCode, cureSpecFor, cureSpecOf, cureHoldReasons, cureText, cureSpecText, cureSpecInput, cureItems, canSetCureSpec, CURE_METHOD_REQUIRED_TEXT, CURE_SPEC_INVALID_TEXT, EXTRA_LABEL, EXTRA_ACTION_TEXT, EXTRA_REASON_TEXT,
     DAY, HOUR, STAGES, STAGE_LABEL, NEXT_STAGE, PREV_STAGE, SHIFTS, MACHINES, SPECS, WEIGH_TOL_PCT, WEIGH_TOL_MIN_KG,
     MIX_STAGES, MIX_PARTS, mixKeys, mixPartRequired, BATCH_TAKEN_TEXT, partIncompleteText, isBatchLot, mixingLotsOf, requisitionBatches, waitingBatches, mixedBatchCount, mixedText, issuedPerBatchKg, shareKg, returnableKgOf, PARTS, partLabel, isWeightRecipe, weightBatchKg, phrAsWeight, amountToKg, plainNum, lineWeightText, partTotals, partTotalText, itemStage, recipeStage, RECIPE_DEFAULTS, recipeStandards, recipeLabel, orderLabel, unitText, inSpec, specText, specLimits, EXTRUSION_KEYS, extrusionSpecOf, orderExtrusionSpec, extrusionHoldReasons, weighTolerance, recipeLines, totalPhr, revisionsOf, currentRecipe, recipeOf, currentRecipes, approvedRecipes, lotState, allocateFefo, OPEN_ORDER, orderRemainingKg, MAX_REQ_BATCHES, remainingBatches, nextRequisitionBatches, suggestOrderKg, chemicalNeeds, stats, cpkVerdict,
     fmtDate, fmtDateTime, fmtNum, fmtDuration, ymd, toInputDate, fromInputDate, niceScale,

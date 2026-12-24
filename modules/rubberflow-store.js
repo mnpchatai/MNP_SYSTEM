@@ -2,7 +2,7 @@
 // ไม่มี DOM/Supabase: storage ส่งเข้ามาได้ (localStorage ในเบราว์เซอร์ / Map ในเทสต์) เทสต์ด้วย node --test (scripts/tests/rubberflow-store.test.mjs)
 //
 // สองโหมด: (1) ไม่ส่ง remote = ข้อมูลทั้งชุดอยู่ใน localStorage ของเบราว์เซอร์นี้ (ข้อมูลสมมติ + บทบาทสาธิต 9 คน ใช้ใน Node เทสต์) เหมือนต้นแบบ
-// (2) ส่ง remote = ข้อมูลทั้ง 13 ชุด (วัตถุดิบ สูตรยางทุก revision ใบสั่งผลิต WO ล็อตวัตถุดิบ ใบเบิก ล็อตผลิต ส่งมอบ กล่อง QC NCR แม่พิมพ์ ใบสั่งซื้อ เอกสารคลังเคมี) อยู่ใน Supabase ผ่าน app_rf_master (โหลดครั้งแรก)
+// (2) ส่ง remote = ข้อมูลทั้ง 14 ชุด (วัตถุดิบ สูตรยางทุก revision ใบสั่งผลิต WO ล็อตวัตถุดิบ ใบเบิก ล็อตผลิต ส่งมอบ กล่อง QC NCR แม่พิมพ์ ใบสั่งซื้อ เอกสารคลังเคมี สเปกการอบ) อยู่ใน Supabase ผ่าน app_rf_master (โหลดครั้งแรก)
 // app_rf_save (บันทึก คืนส่วนต่างตั้งแต่เวอร์ชันฐาน) และ app_rf_master_since (ตามทัน) ชนกันรายระเบียน · บันทึกการใช้งานอ่านจาก app_rf_audit · ไม่มีข้อมูลธุรกิจเหลืออยู่ในเบราว์เซอร์
 // (คีย์ mnp-rubberflow-local-v1 ของรุ่นก่อนไม่ถูกอ่านและไม่ถูกแตะ) · ผู้ใช้คือบัญชีทดสอบ (persona) ของ admin (personaUser)
 // บทบาทเป็นแค่ตัวซ่อน/แสดงเมนูและปุ่ม สิทธิ์จริงทุกชุดตัดสินที่ฐานข้อมูล (ดูข้อจำกัดในหัวข้อ "RubberFlow MES" ของ README)
@@ -23,7 +23,7 @@
     { id: "requisition", label: "เบิกเคมี", group: "สายการผลิต" },
     { id: "mixing", label: "1 · ผสมยาง", group: "สายการผลิต" },
     { id: "extrusion", label: "2 · ฉีดขึ้นรูป", group: "สายการผลิต" },
-    { id: "curing", label: "3 · อบ HCM", group: "สายการผลิต" },
+    { id: "curing", label: "3 · อบยาง", group: "สายการผลิต" },
     { id: "finishing", label: "4 · ส่งมอบและบรรจุ", group: "สายการผลิต" },
     { id: "wip", label: "ส่งมอบ WIP", group: "สายการผลิต" },
     { id: "ncr", label: "NCR ที่ RB ต้องตอบ", group: "คุณภาพ" },
@@ -86,6 +86,8 @@
     skipRest: Object.freeze(["admin", "manager", "qc"]), // ข้ามเวลาบ่ม (พร้อมเหตุผล): ผู้จัดการ / QC แทนหัวหน้า RB และ QA ของโหมดฐานข้อมูล
     returnRequisition: Object.freeze(["admin", "manager", "store"]), // รับเคมีที่เบิกไปแล้วคืนเข้าล็อตเดิม (WO ถูกยกเลิก): เจ้าหน้าที่คลัง
     fixRecord: Object.freeze(["admin", "manager"]), // แก้ไข / ยกเลิกล็อต ใบส่งมอบ ใบเบิกที่บันทึกแล้ว (โหมดสาธิต: ผู้จัดการแทนหัวหน้า RB)
+    extraRequisition: Object.freeze(["admin", "manager"]), // เบิกเกินใบสั่งผลิต (โหมดสาธิต: ผู้จัดการแทนหัวหน้า RB)
+    cureSpec: Object.freeze(["admin", "manager", "qc"]), // สเปกการอบ (โหมดสาธิต: ผู้จัดการ / QC แทนหัวหน้า RB และหัวหน้า QA)
   });
   const DB_CAN = Object.freeze({
     approveRecipe: (user) => Boolean(user.rbHead),
@@ -121,6 +123,8 @@
     countRb: (user) => Boolean(isChemPlanner(user) || isRbCountHead(user)), // นับ / ปรับยอดคลัง RB: ผู้จัดการแผนก RB หรือฝ่ายวางแผนคลังเคมี (พนักงาน RB และผู้จัดการแผนกอื่นนับไม่ได้)
     // แก้ไข / ยกเลิกรายการที่บันทึกแล้ว (batch 1): หัวหน้า RB เท่านั้น (rbHead = private.rf_is_rb_head ตัวเดียวกับอนุมัติสูตรและข้ามเวลาบ่ม) · ไม่ใช่ "ของตัวเองวันเดียวกัน"
     fixRecord: (user) => Boolean(user.rbHead),
+    extraRequisition: (user) => Boolean(user.rbHead), // เบิกเกินใบสั่งผลิต: หัวหน้า RB เท่านั้น
+    cureSpec: (user) => Boolean(root.MNP_RUBBERFLOW_RULES?.canSetCureSpec?.(user)), // สเปกการอบ: หัวหน้า RB หรือหัวหน้า QA
   });
 
   // ปุ่ม/ฟอร์มของคำสั่งแต่ละตัวต้องมีสิทธิ์ข้อใด (module-rubberflow.js ซ่อนปุ่ม/ปิดฟอร์มที่ไม่ใช่สิทธิ์ของบัญชี · ฐานข้อมูลตัดสินจริงอีกครั้ง) · คำสั่งที่ไม่อยู่ในตารางนี้ไม่ถูกจำกัดที่หน้าจอ
@@ -135,6 +139,7 @@
     requestChemicals: "requestChem", cancelChemicalRequest: "requestChem", returnChemicals: "requestChem",
     issueChemicals: "issueChem", closeChemicalRequest: "issueChem", receiveChemicalReturn: "issueChem", rejectChemicalReturn: "issueChem", countRbStock: "countRb",
     correctLot: "fixRecord", cancelLot: "fixRecord", correctTransfer: "fixRecord", cancelTransfer: "fixRecord", cancelRequisition: "fixRecord",
+    saveCureSpec: "cureSpec",
   });
   // dialog ที่เปิดจากปุ่ม → คำสั่งที่ dialog นั้นส่ง
   const DIALOG_ACTION = Object.freeze({
@@ -145,6 +150,7 @@
     chemRequest: "requestChemicals", chemReturn: "returnChemicals", rbCount: "countRbStock", chemIssue: "issueChemicals", chemClose: "closeChemicalRequest", chemReject: "rejectChemicalReturn",
     // แก้ไข / ยกเลิกรายการที่บันทึกแล้ว (หัวหน้า RB · batch 1)
     lotFix: "correctLot", lotCancel: "cancelLot", transferFix: "correctTransfer", transferCancel: "cancelTransfer", requisitionCancel: "cancelRequisition",
+    cureSpec: "saveCureSpec", extraRequisition: "createRequisition",
   });
   const rightForAction = (name) => ACTION_RIGHT[name] ?? null;
   // คืนใบเบิกของ WO ที่ยกเลิก (ใบคลัง RB: หรือปิดแล้ว): สิทธิ์ขึ้นกับคลังของใบ (20261220010000) · ใบคลัง RB = ฝ่ายวางแผนคลังเคมี / RB (requestChem) · ใบเดิมคลัง ST = ST / admin (returnRequisition)
@@ -191,13 +197,15 @@
 
   const clone = (value) => (typeof structuredClone === "function" ? structuredClone(value) : JSON.parse(JSON.stringify(value)));
 
-  // ---------- โหมดฐานข้อมูล (remote): ข้อมูลทั้ง 13 ชุดอยู่ใน Supabase ----------
+  // ---------- โหมดฐานข้อมูล (remote): ข้อมูลทั้ง 14 ชุดอยู่ใน Supabase ----------
   // วัตถุดิบ (materials) · สูตรยางทุก revision (recipes) · ใบสั่งผลิต WO (orders) · ล็อตวัตถุดิบ (materialLots) · ใบเบิก (requisitions) · ล็อตผลิต MX/EX/CU/FN (lots) ·
   // ใบส่งมอบ WIP (transfers) · กล่องสินค้า (fgBoxes) · ผลตรวจ QC (qcRecords) · NCR (ncrs) · แม่พิมพ์/หัวดาย (molds) · ใบสั่งซื้อ (purchaseOrders) ·
-  // เอกสารคลังเคมี ST / RB (chemDocs: ใบขอเบิก CR ใบคืน CT ใบนับคลัง RB CC · 20261220010000) — ไม่มีชุดไหนเหลืออยู่ในเครื่อง
+  // เอกสารคลังเคมี ST / RB (chemDocs: ใบขอเบิก CR ใบคืน CT ใบนับคลัง RB CC · 20261220010000) · สเปกการอบต่อรหัสยาง (cureSpecs · ฐานข้อมูลรุ่นก่อนไม่ส่ง = ว่าง) — ไม่มีชุดไหนเหลืออยู่ในเครื่อง
   // ชนกันรายระเบียน ไม่ใช่ทั้งชุด · เลขเอกสาร WO/REQ/MX/EX/CU/FN/TR/QC/NCR/RM ออกจากข้อมูลที่มีในฐานข้อมูล (เลขสูงสุดของวันนั้น + 1 · action ส่ง ctx.remote) ซ้ำ = ฐานข้อมูลตอบ RF_STALE
   // ตัวเลขที่ฐานข้อมูลคำนวณเอง (สต็อกล็อตหลังชั่ง ยอดส่งต่อ/คงเหลือของใบส่งมอบ ยอดผลิตของใบสั่งผลิต การใช้แม่พิมพ์) action ยังคำนวณสำเนาของตัวเองให้หน้าจอเห็นทันที — ส่วนต่างที่ตอบกลับแก้ให้ตรงของจริง
-  const REMOTE_LISTS = Object.freeze(["materials", "recipes", "orders", "materialLots", "requisitions", "lots", "transfers", "fgBoxes", "qcRecords", "ncrs", "molds", "purchaseOrders", "chemDocs"]);
+  const REMOTE_LISTS = Object.freeze(["materials", "recipes", "orders", "materialLots", "requisitions", "lots", "transfers", "fgBoxes", "qcRecords", "ncrs", "molds", "purchaseOrders", "chemDocs", "cureSpecs"]);
+  // ชุดที่ส่งขึ้นฐานข้อมูลเฉพาะบางช่อง: สเปกการอบส่งแค่ { id, cure } (ผู้แก้และเวลาเป็นของเซิร์ฟเวอร์)
+  const MASTER_PAYLOAD = Object.freeze({ cureSpecs: ({ id, cure }) => ({ id, cure }) });
   const compareKey = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   // กุญแจของระเบียน: วัตถุดิบ = code · สูตร = รหัส + revision · ล็อตวัตถุดิบ = lotNo · ที่เหลือ = id
   const byId = (record) => record.id;
@@ -215,6 +223,7 @@
     molds: byId,
     purchaseOrders: byId,
     chemDocs: byId,
+    cureSpecs: byId,
   });
   const deleteKey = (list, target) => (list === "recipes" ? MASTER_KEY.recipes(target ?? {}) : String(target?.code ?? target?.lotNo ?? target?.id ?? ""));
 
@@ -234,7 +243,8 @@
       const key = MASTER_KEY[list];
       const old = new Map((before[list] ?? []).map((record) => [key(record), record]));
       const upsert = [];
-      for (const record of after[list] ?? []) if (!old.has(key(record)) || !sameValue(old.get(key(record)), record)) upsert.push(clone(record));
+      const sent = MASTER_PAYLOAD[list] ?? ((record) => record);
+      for (const record of after[list] ?? []) if (!old.has(key(record)) || !sameValue(old.get(key(record)), record)) upsert.push(clone(sent(record)));
       if (upsert.length) changes[list] = { upsert };
     }
     return changes;
@@ -297,6 +307,7 @@
       RF_INVALID_MATERIAL_LOT: "ข้อมูลล็อตวัตถุดิบไม่ถูกต้อง",
       RF_INVALID_CHEM: "ข้อมูลเอกสารคลังเคมีไม่ถูกต้อง (จำนวนต้องมากกว่า 0 ไม่เกินยอดคงค้างหรือยอดในคลัง RB รายการไม่ซ้ำ การปิดยอด ปฏิเสธใบคืน และการนับต้องมีเหตุผล 3-300 ตัวอักษร)",
       RF_INVALID_REQUISITION: "ข้อมูลใบเบิกไม่ถูกต้อง",
+      RF_INVALID_SPEC: "สเปกการอบไม่ถูกต้อง ค่าเป้าหมายต้องมากกว่า 0 ค่าเผื่อต้องไม่ติดลบ และ Oven ไม่มีความดัน",
       RF_INVALID_LOT: "ข้อมูลล็อตผลิตไม่ถูกต้อง",
       RF_INVALID_TRANSFER: "ข้อมูลใบส่งมอบไม่ถูกต้อง (ล็อตต้องผ่าน QC ครบเวลาบ่ม และปริมาณไม่เกินที่ส่งต่อได้)",
       RF_INVALID_BOX: "ข้อมูลกล่องสินค้าไม่ถูกต้อง (รับเข้าและย้อนรับเข้าต้องครบทุกกล่องของล็อต การย้อนต้องมีเหตุผล 3-300 ตัวอักษร)",
@@ -658,7 +669,7 @@
   }
 
   // remote = { load(): Promise<snapshot>, save(changes, baseVersion, action, audit, epoch): Promise<delta>, since(version): Promise<delta>, audit(limit): Promise<[{at, user, action, detail}]>, purge(): Promise<{deleted}> }
-  // snapshot = { version, epoch, <ทั้ง 13 ชุด> } · delta = { version, epoch, changes: { <ชุด>: { upsert: [...], delete: [...] } } }
+  // snapshot = { version, epoch, <ทั้ง 14 ชุด> } · delta = { version, epoch, changes: { <ชุด>: { upsert: [...], delete: [...] } } }
   // ไม่ส่ง remote = ทั้งชุดอยู่ใน localStorage เหมือนเดิม (ชุดสาธิต + บทบาทสาธิต) · persona() = ผู้ใช้ปัจจุบันของโหมดฐานข้อมูล
   // storage: { getItem, setItem, removeItem } · seed: buildSeed() · actions: ตาราง action · now: () => ms
   // salesStopped(wo) = WO ที่ยกเลิกพร้อมใบที่ฝ่ายวางแผนเลือกหยุดหลังฝ่ายขายยกเลิกกลางทาง (ตรวจจากข้อมูล BOM ที่โหลดอยู่ · 20261227010000): ยังบันทึกล็อตตกแต่งได้

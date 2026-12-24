@@ -77,6 +77,8 @@
     receiveMaterial: (user) => Boolean(user.st || user.role === "admin"), // รับวัตถุดิบเข้าคลัง (รวมรับเข้าตามใบสั่งซื้อ): แผนก ST เท่านั้น (admin ไว้แก้ปัญหา)
     holdMaterial: (user) => Boolean(user.planner || user.st || user.qa), // กักกันล็อตวัตถุดิบ: ST หรือ QA (ปลดกักกัน = releaseMaterial)
     requisition: (user) => Boolean(user.planner || user.rb), // เบิกเคมี (สร้างใบเบิกและจ่ายทันที) / จ่ายใบเก่าที่ค้างชั่ง: แผนก RB
+    extraRequisition: (user) => Boolean(user.rbHead), // เบิกเกินใบสั่งผลิต: หัวหน้า RB ขึ้นไปเท่านั้น
+    cureSpec: (user) => Boolean(rules().canSetCureSpec?.(user)), // สเปกการอบต่อรหัสยาง: หัวหน้า RB หรือหัวหน้า QA (นิยามเดียว rules.canSetCureSpec)
     station: (user) => Boolean(user.planner || user.rb), // ผสม ฉีด อบ ตกแต่ง ข้ามเวลาบ่ม ทำความสะอาดแม่พิมพ์: แผนก RB
     sendTransfer: (user) => Boolean(user.planner || user.rb), // สร้างใบส่งมอบ WIP: แผนก RB
     receiveTransfer: (user) => Boolean(user.planner || user.rb), // รับมอบ WIP ระหว่างสถานี: แผนก RB (20261204010000 · เดิมแผนก SR)
@@ -108,6 +110,8 @@
     closePurchaseLine: "ปิดยอดที่เหลือของใบสั่งซื้อได้โดยแผนกคลังวัตถุดิบ (ST) เท่านั้น",
     holdMaterial: "กักกันล็อตวัตถุดิบได้โดยแผนกคลังวัตถุดิบ (ST) หรือ QA",
     requisition: "เบิกเคมีได้โดยพนักงานแผนก RB หรือฝ่ายวางแผน",
+    extraRequisition: "เบิกเกินใบสั่งผลิตได้เฉพาะผู้จัดการแผนก RB ผู้ช่วยผู้จัดการแผนก RB ผู้บริหารโรงงาน หรือผู้ดูแลระบบ",
+    cureSpec: "กำหนดสเปกการอบได้เฉพาะผู้จัดการแผนกหรือผู้ช่วยผู้จัดการแผนกของ RB และ QA ผู้บริหารโรงงาน หรือผู้ดูแลระบบ",
     station: "บันทึกการผลิตของสถานีได้โดยพนักงานแผนก RB หรือฝ่ายวางแผน",
     sendTransfer: "สร้างใบส่งมอบ WIP ได้โดยพนักงานแผนก RB หรือฝ่ายวางแผน",
     receiveTransfer: "รับมอบ WIP ได้โดยพนักงานแผนก RB หรือฝ่ายวางแผน",
@@ -475,14 +479,24 @@
   // คลังเคมีของ RB (20261220010000): ใบใหม่จัดสรร FEFO และตัดยอดคลัง RB (rbKg) ของล็อต store "RB" · คลัง RB ไม่พอ = ขอเบิกจาก ST ก่อน (requestChemicals)
   // จำนวน batch ไม่ได้กรอก: คำนวณจาก WO (ที่ WO ต้องใช้ − ที่ใบเบิกก่อนหน้าเบิกไปแล้ว ปัดขึ้นเป็น batch · ใบละไม่เกิน 10) ค่า batches ที่ส่งมาเมิน · WO ที่เบิกครบแล้วเบิกอีกไม่ได้
   // ctx.history (เฉพาะตัวสร้างข้อมูลสาธิต modules/rubberflow-seed.js ที่จำลองประวัติเบิกทีละ batch) ใช้ batches ที่ส่งมาโดยไม่ตรวจยอดที่เบิกแล้ว
-  function createRequisition(d, { orderId, batches, note }, ctx) {
+  function createRequisition(d, { orderId, batches, note, extra }, ctx) {
     needRight(ctx, "requisition");
-    const { recipeLines, allocateFefo } = rules();
+    const R = rules();
+    const { recipeLines, allocateFefo } = R;
+    // เบิกเกินใบสั่งผลิต = มีช่อง extra: หัวหน้า RB พร้อมเหตุผล จำนวนชุดตามที่กรอก (ไม่เทียบยอดที่ WO ยังต้องใช้)
+    const over = extra !== undefined;
+    let reason = "";
+    if (over) {
+      needRight(ctx, "extraRequisition");
+      reason = typeof extra?.reason === "string" ? extra.reason.trim() : "";
+      if (reason.length < R.FIX_REASON_MIN || reason.length > R.FIX_REASON_MAX) fail(R.EXTRA_REASON_TEXT);
+    }
     const order = find(d.orders, orderId, "ใบสั่งผลิต");
     if (!["released", "in_progress"].includes(order.status)) fail('ใบสั่งผลิตต้องอยู่ในสถานะ "ปล่อยผลิต" หรือ "กำลังผลิต"');
     const recipe = rules().recipeOf(d.recipes, order.recipeId, order.recipeRevision) || fail(`ไม่พบสูตร${ref(order.recipeId)}`);
-    const n = ctx.history ? num(batches, "จำนวนชุดผสม") : rules().nextRequisitionBatches(order, recipe, d.requisitions);
-    if (ctx.history && (!Number.isInteger(n) || n < 1 || n > 10)) fail("จำนวนชุดผสมต้องเป็นจำนวนเต็ม 1–10");
+    const asEntered = over || ctx.history;
+    const n = asEntered ? num(batches, "จำนวนชุดผสม") : rules().nextRequisitionBatches(order, recipe, d.requisitions);
+    if (asEntered && (!Number.isInteger(n) || n < 1 || n > 10)) fail("จำนวนชุดผสมต้องเป็นจำนวนเต็ม 1–10");
     if (n < 1) fail(`${order.id} เบิกเคมีครบตามที่ใบสั่งผลิตต้องใช้แล้ว`);
     // จองสต็อกที่ใบเบิกเก่าที่ค้างอยู่สัญญาไว้แล้ว ใบเบิกสองใบจึงไม่หยิบกิโลเดียวกัน
     const reserved = reservedByOpenRequisitions(d, ctx, "RB");
@@ -504,8 +518,9 @@
     d.requisitions.unshift({
       id, orderId, recipeId: recipe.id, recipeRevision: recipe.revision, batches: n, totalKg: recipe.batchKg * n, lines,
       status: "issued", note: note || "", requestedBy: ctx.user?.name, createdAt: ctx.now, issuedAt: ctx.now, issuedBy: ctx.user?.name, store: "RB",
+      ...(over ? { extra: { reason } } : {}),
     });
-    audit(d, ctx, "เบิกเคมีและจ่ายวัตถุดิบ", `${id} (${order.id}, ${n} batch)`);
+    audit(d, ctx, over ? R.EXTRA_ACTION_TEXT : "เบิกเคมีและจ่ายวัตถุดิบ", `${id} (${order.id}, ${n} batch)${over ? ` — ${reason}` : ""}`.slice(0, 300));
     return id;
   }
 
@@ -1133,18 +1148,19 @@
 
   function recordCuring(d, p, ctx) {
     needRight(ctx, "station");
-    const { SPECS, inSpec } = rules();
+    const R = rules();
+    const method = R.cureMethodOf(p.method) ?? fail(R.CURE_METHOD_REQUIRED_TEXT);
     const useQty = num(p.useQty, "ปริมาณที่นำเข้าอบ");
     const transfer = takeFromTransfer(d, p.transferId, "curing", useQty, ctx);
     const mold = find(d.molds, p.moldId, "แม่พิมพ์/สายอบ");
-    const params = { temp: num(p.temp, "อุณหภูมิ"), time: num(p.time, "เวลาอบ"), pressure: num(p.pressure, "ความดัน") };
+    // Oven ไม่มีความดัน: ค่าที่ส่งมาไม่เก็บ
+    const params = { method: method.id, ...Object.fromEntries(method.keys.map((key) => [key, num(p[key], R.cureField(method.id, key).label)])) };
     const good = num(p.goodQty, "ปริมาณงานดี");
     const scrap = Number(p.scrapQty) || 0;
     if (good + scrap > useQty + 1e-9) fail("งานดี + ของเสีย ต้องไม่เกินปริมาณที่นำเข้าอบ");
-    const reasons = ["temp", "time", "pressure"]
-      .filter((key) => !inSpec(params[key], SPECS.curing[key]))
-      .map((key) => `${SPECS.curing[key].label} ${params[key]} ${SPECS.curing[key].unit} นอกสเปก`);
     const order = d.orders.find((row) => row.id === transfer.orderId);
+    // สเปกของรหัสยางของ WO ตามวิธีอบ · ไม่มีสเปก = ไม่กักอัตโนมัติ
+    const reasons = R.cureHoldReasons(params, R.cureSpecOf(d, order, method.id));
     const lot = newLot(d, "curing", "CU", {
       orderId: transfer.orderId, uom: order?.uom || "m", shift: p.shift, moldId: mold.id, machine: mold.name,
       sources: [{ type: "transfer", id: transfer.id, lotId: transfer.lotId, qty: useQty }],
@@ -1489,13 +1505,17 @@
       Object.assign(params, { reworkKg: rework, reworkPct: +pct.toFixed(2), useKg: use });
       reasons = R.extrusionHoldReasons(params, spec);
     } else if (lot.stage === "curing") {
-      for (const key of R.FIX_PARAMS.curing) {
+      // วิธีอบมาจากล็อตที่เก็บเสมอ (แก้ไม่ได้ ค่าที่ส่งมาเมิน) · ล็อตเก่าไม่มีวิธีอบ = ค่ากลางเดิม · ล็อตใหม่ตัดสินด้วยสเปกปัจจุบัน
+      const method = R.cureMethodOf(lot.params?.method);
+      for (const key of method ? method.keys : R.FIX_PARAMS.curing) {
         if (given[key] === undefined) continue;
-        params[key] = num(given[key], R.SPECS.curing[key].label);
+        params[key] = num(given[key], R.cureField(method?.id, key).label);
         note(key, lot.params?.[key], params[key]);
       }
       if (good + scrap > use + 1e-9) fail("งานดี + ของเสีย ต้องไม่เกินปริมาณที่นำเข้าอบ");
-      reasons = R.FIX_PARAMS.curing.filter((key) => !R.inSpec(params[key], R.SPECS.curing[key])).map((key) => `${R.SPECS.curing[key].label} ${params[key]} ${R.SPECS.curing[key].unit} นอกสเปก`);
+      // ค่าอบไม่เปลี่ยน = ผลเดิมคงอยู่ แม้สเปกเปลี่ยนไปแล้ว (ปลดล็อตที่กักได้เฉพาะ QA)
+      const sameCure = method && !method.keys.some((key) => key in changes);
+      reasons = sameCure ? null : R.cureHoldReasons(params, method ? R.cureSpecOf(d, d.orders.find((row) => row.id === lot.orderId), method.id) : null);
     } else {
       // ตกแต่ง: จำนวนต่อกล่องแก้ได้เฉพาะล็อตที่มีกล่อง (ล็อตที่ไปคลังยางเส้นยาว SR ไม่มีกล่อง)
       const boxed = Number(lot.params?.perBox) > 0;
@@ -1795,12 +1815,30 @@
     audit(d, ctx, "บันทึกทำความสะอาดแม่พิมพ์/หัวดาย", id);
   }
 
+  // สเปกการอบของรหัสยางหนึ่งรหัส (หัวหน้า RB หรือหัวหน้า QA) · cure จากฟอร์มเป็นสตริง · เหมือนที่เก็บอยู่ = ไม่เขียน · แก้สเปกไม่เปลี่ยนล็อตที่บันทึกแล้ว
+  function saveCureSpec(d, { itemCode, cure }, ctx) {
+    needRight(ctx, "cureSpec");
+    const R = rules();
+    const id = String(itemCode ?? "").trim();
+    if (!id) fail("ไม่พบรหัสยาง");
+    const parsed = R.cureSpecInput(cure);
+    if (parsed.error) fail(parsed.error);
+    d.cureSpecs ??= [];
+    const index = d.cureSpecs.findIndex((item) => item.id === id);
+    const row = d.cureSpecs[index] ?? null;
+    if (row && JSON.stringify(R.cureSpecInput(row.cure).cure) === JSON.stringify(parsed.cure)) return id;
+    const next = { id, cure: parsed.cure, createdAt: row?.createdAt ?? ctx.now, updatedAt: ctx.now, updatedBy: ctx.user?.name };
+    if (row) d.cureSpecs[index] = next; else d.cureSpecs.push(next);
+    audit(d, ctx, "บันทึกสเปกการอบ", id);
+    return id;
+  }
+
   const api = {
     ORDER_FLOW, createOrder, setOrderStatus, saveMaterial, createRecipe, saveRecipe, approveRecipe, createRequisition, issueRequisition, receiveMaterial, createPurchaseOrder, receivePurchaseLine, closePurchaseLine, cancelPurchaseOrder, setMaterialLotStatus,
     recordMixing, endRest, returnRequisition, recordExtrusion, recordCuring, recordFinishing, shipBoxes, transferableQty, createTransfer, receiveTransfer,
     receiveBoxes, reverseBoxReceipt, reverseBoxShip, FINISH_DESTINATIONS,
     correctLot, cancelLot, correctTransfer, cancelTransfer, cancelRequisition,
-    addQcRecord, createNcr, updateNcr, closeNcr, saveMold, cleanMold,
+    addQcRecord, createNcr, updateNcr, closeNcr, saveMold, cleanMold, saveCureSpec,
     requestChemicals, cancelChemicalRequest, issueChemicals, closeChemicalRequest, countRbStock, returnChemicals, receiveChemicalReturn, rejectChemicalReturn,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

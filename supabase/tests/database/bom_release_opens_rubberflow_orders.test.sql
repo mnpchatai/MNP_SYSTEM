@@ -188,7 +188,7 @@ select is((select w - 'createdAt' from jsonb_array_elements(public.app_rf_master
                      'productCode', 'P-1', 'uom', 'pcs', 'color', 'OR01', 'targetQty', 100, 'producedQty', 0,
                      'startDate', current_setting('test.today')::bigint, 'dueDate', 4102444800000, 'priority', 'normal',
                      'note', 'จาก BOM งาน JOB-A-01 · PI 261108-26001 · RB-K 100 pcs ≈ 210 kg · เปิดอัตโนมัติตอนปล่อยใบ',
-                     'status', 'planned', 'createdBy', current_setting('test.n_sbx_pp_staff'), 'targetKg', 210, 'kgPerUnit', 2.1, 'sourceJobId', 'JOB-A-01'),
+                     'status', 'planned', 'createdBy', current_setting('test.n_sbx_pp_staff'), 'targetKg', 210, 'kgPerUnit', 2.1, 'sourceJobId', 'JOB-A-01', 'itemCode', 'RB-K'),
   'the work order carries the PI customer and number, the approved recipe, the job unit, the item color, the quantities, the kilograms per unit, the planned status and the releaser as creator');
 select is((select w ->> 'color' from jsonb_array_elements(public.app_rf_master() -> 'orders') w where w ->> 'id' = current_setting('test.wp') || '10'), 'ดำ',
   'an item without a color gets the default color');
