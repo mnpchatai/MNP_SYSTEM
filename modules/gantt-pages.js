@@ -294,14 +294,16 @@
         if (avoid.from < left && avoid.from - width >= minX) return onLeft(text, width, avoid.from - width);
       }
     }
-    if (clip && list.length && inner >= CLIP_MIN) return { text: list[0].text, place: "in", x: left, width: inner, from: left, to: right };
-    // ชื่อบริษัทที่ยาวเกินเพดาน / เกินที่ว่างข้างแท่ง: ตัดท้ายชื่อข้างแท่งแทนการไม่แสดงชื่อ (ชื่อเต็มอยู่ใน title)
-    if (clip && list.length && !avoid) {
+    // ตัดท้ายชื่อ (ชื่อเต็มอยู่ใน title): ที่ที่กว้างกว่าระหว่างในแท่งกับข้างแท่ง
+    if (clip && list.length) {
       const { text, width: own } = list[list.length - 1];
-      const roomRight = Math.min(own, cap, maxX - right - LABEL_GAP - reserve);
-      const roomLeft = Math.min(own, cap, left - LABEL_GAP - minX - reserve);
+      const room = (free) => (avoid ? 0 : Math.min(own, cap, free - LABEL_GAP - reserve));
+      const roomRight = room(maxX - right);
+      const roomLeft = room(left - minX);
+      if (inner >= CLIP_MIN && inner >= Math.max(roomRight, roomLeft)) return { text: list[0].text, place: "in", x: left, width: inner, from: left, to: right };
       if (roomRight >= SIDE_CLIP_MIN) return onRight(text, roomRight + reserve, right + LABEL_GAP);
       if (roomLeft >= SIDE_CLIP_MIN) return onLeft(text, roomLeft + reserve, left - LABEL_GAP - roomLeft - reserve);
+      if (inner >= CLIP_MIN) return { text: list[0].text, place: "in", x: left, width: inner, from: left, to: right };
     }
     return { text: "", place: "none", x: left, width: 0, from: left, to: right };
   }
@@ -682,7 +684,7 @@
   function delaySentence(cause) {
     if (!cause) return "";
     const late = `ช้า ${Math.max(0, num(cause.daysLate))} วัน`;
-    if (cause.cause === "queue") return `${late} เพราะรอคิว ${cause.waits.map((wait) => `${wait.dept} ${wait.days} วัน`).join(" และ ")}`;
+    if (cause.cause === "queue") return `${late} เพราะรอคิว ${cause.dept} ${cause.days} วัน`;
     if (cause.cause === "start") return `${late} เพราะตั้งให้ ${cause.dept} เริ่มได้ไม่ก่อน ${fmtDate(cause.date)}`;
     if (cause.cause === "work") return `${late} เพราะงานที่เหลือใช้เวลาเกินกำหนด แม้ไม่ต้องรอคิว`;
     return late;
@@ -1643,9 +1645,11 @@
   const WHDUE_HALF = 7; // ครึ่งความกว้างของเครื่องหมาย ◆ (กันที่ในช่อง)
   // ภาพรวม: วางแท่งของบรรทัดหนึ่ง (แผนก หรือเครื่องหนึ่งเครื่อง) เป็นช่อง → { items: [{ row, geometry, label, due, extras, lane, from, to }], count }
   //   ช่วงที่กันในช่อง = แท่ง ∪ พักยาง / ทำจริง ∪ แท่งจางของการลองจัด ∪ ◆ กำหนดส่งเข้าคลัง (เฉพาะแถบ WH: วันรับเข้าคลังเทียบกำหนดส่งเข้าคลังของใบ)
-  //   แท่งในคิวต่อกันพอดีอยู่ช่องเดียวกันได้ (ไม่มีระยะห่าง) · แผนกที่ไม่แยกเครื่อง: ยอมเพิ่มอีกหนึ่งช่องถ้าทำให้ชื่อลูกค้าข้างแท่งสั้นมีที่ (มากกว่านั้น = แผนกกินที่จอเกินไป)
+  //   บรรทัดของเครื่อง: แท่งในคิวต่อกันพอดีอยู่ช่องเดียวกัน (ไม่มีระยะห่าง)
+  //   แผนกที่ไม่แยกเครื่อง: กันที่ให้ชื่อลูกค้าของทุกแท่ง เริ่มจากชื่อเต็ม แล้วลดเหลือชื่อตัดท้ายเมื่อช่องเกิน NAME_LANES (คิวยาวต่อกันจึงยังอ่านได้ทุกแท่ง)
   //   แล้ววางป้ายในที่ว่างของช่อง: ในแท่ง → ข้างแท่งถึงแท่งข้างเคียง → ตัดท้ายในแท่ง · ชื่อเต็มอยู่ใน title / aria-label
-  const NAME_ROOM_MAX = 120;
+  const NAME_ROOMS = Object.freeze([120, 90, SIDE_CLIP_MIN]);
+  const NAME_LANES = 4;
   function bandLayout(group, model, layout, { machine = false } = {}) {
     const total = chartWidth(layout.range, layout.dayPx);
     const items = [];
@@ -1665,13 +1669,17 @@
     }
     let packed = packLanes(items, 0);
     if (!machine) {
-      const roomy = packLanes(items.map((item) => {
-        const name = Math.min(NAME_ROOM_MAX, textWidth(item.texts[item.texts.length - 1])) + item.reserve;
-        const right = item.geometry.left + item.geometry.width;
-        if (name + LABEL_INSET <= item.geometry.width || right + LABEL_GAP + name > total) return item;
-        return { from: item.from, to: Math.max(item.to, (item.due !== null && item.due > right ? item.due + WHDUE_HALF : right) + LABEL_GAP * 2 + name) };
-      }), 0);
-      if (roomy.count <= packed.count + 1) packed = roomy;
+      for (const room of NAME_ROOMS) {
+        packed = packLanes(items.map((item) => {
+          const name = Math.min(room, textWidth(item.texts[item.texts.length - 1])) + item.reserve;
+          const { left, width } = item.geometry;
+          if (name + LABEL_INSET <= width) return item;
+          const right = item.due !== null && item.due > left + width ? item.due + WHDUE_HALF : left + width;
+          if (right + LABEL_GAP + name > total) return { from: Math.min(item.from, left - LABEL_GAP * 2 - name), to: item.to };
+          return { from: item.from, to: Math.max(item.to, right + LABEL_GAP * 2 + name) };
+        }), 0);
+        if (packed.count <= NAME_LANES) break;
+      }
     }
     items.forEach((item, index) => { item.lane = packed.lanes[index]; });
     const lanes = Array.from({ length: packed.count }, () => []);
@@ -2451,7 +2459,7 @@
     const isOpen = (id) => (remembered.groups.has(`${filters.view}:${id}`) ? remembered.groups.get(`${filters.view}:${id}`) : defaults.has(id));
     const width = chartWidth(range, zoom.dayPx);
     // ผู้แก้: คอลัมน์ชื่อกว้างขึ้นบนจอแคบ (ปุ่ม 44 px) + ที่วางหน้าต่างยืนยัน (data-popup อยู่ในกรอบของ section)
-    const html = `<section class="gantt${edit ? " is-edit" : ""}${run ? " is-trial" : ""}${filters.view === "overview" ? " is-overview" : ""}" data-gantt-ui data-gantt-zoom="${esc(filters.zoom)}">${toolbar}${trialPanel}${note}<div class="gantt-scroll" data-gantt-scroll tabindex="0" role="region" aria-label="แผนผังการผลิต เลื่อนซ้ายขวาเพื่อดูวันที่" style="--gantt-day:${zoom.dayPx}px;--gantt-w:${width}px">
+    const html = `<section class="gantt${edit ? " is-edit" : ""}${run ? " is-trial" : ""}${filters.view === "overview" ? " is-overview" : ""}" data-gantt-ui data-gantt-zoom="${esc(filters.zoom)}">${toolbar}${trialPanel}${note}${model.hidden?.depts?.length ? `<p class="gantt-print-note">ภาพรวมนี้ไม่รวม ${esc(model.hidden.depts.join(" "))}</p>` : ""}<div class="gantt-scroll" data-gantt-scroll tabindex="0" role="region" aria-label="แผนผังการผลิต เลื่อนซ้ายขวาเพื่อดูวันที่" style="--gantt-day:${zoom.dayPx}px;--gantt-w:${width}px">
       <div class="gantt-inner">${headHtml(layout)}<div class="gantt-body">${gridHtml(layout)}<div class="gantt-rows" data-gantt-rows>${rowsHtml(model, layout, labels, isOpen, edit)}</div></div></div></div>${edit && !run ? `<div class="gantt-confirm-host" data-gantt-confirm-host></div>` : ""}${baselineHost}</section>`;
 
     const bind = (node) => {

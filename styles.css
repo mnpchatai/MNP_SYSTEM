@@ -5812,6 +5812,8 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .gantt-ghost { position: absolute; z-index: 0; top: 3px; bottom: 3px; background: color-mix(in srgb, var(--ink) 7%, transparent); border: 1px solid color-mix(in srgb, var(--ink) 32%, transparent); border-radius: 5px; }
 .gantt-row.is-group .gantt-ghost { top: 9px; bottom: 9px; }
 .gantt-baseline-lines { margin: 0; padding-left: 18px; font-size: var(--text-meta); }
+/* บอกบนกระดาษว่าภาพรวมไม่รวมแผนกใด (บนจอปุ่มแสดง / ซ่อนบอกอยู่แล้ว) */
+.gantt-print-note { display: none; }
 /* พิมพ์มุมมองนี้: A4 แนวนอน · ซ่อนเมนูข้าง หัวเว็บ แถบเครื่องมือ ปุ่ม และ popup · แผนผังย่อตาม --gantt-print-zoom (printView) · มีผลเฉพาะเมื่อกดพิมพ์จากเมนูส่งออก (html.gantt-printing) */
 @page gantt-print { size: A4 landscape; margin: 8mm; }
 @media print {
@@ -5820,6 +5822,7 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
   html.gantt-printing :is(.app-shell, .main, .content) { display: block; max-width: none; margin: 0; padding: 0; background: #fff; box-shadow: none; }
   html.gantt-printing .gantt { page: gantt-print; zoom: var(--gantt-print-zoom, 1); }
   html.gantt-printing .gantt :is(.gantt-toolbar, .gantt-trial-forms, .gantt-trial-head button, .gantt-trial-list button, .gantt-confirm-host, [data-popup], .gantt-moves) { display: none !important; }
+  html.gantt-printing .gantt-print-note { display: block; margin: 0 0 6px; }
   html.gantt-printing :is(.gantt-scroll, .gantt-cap-scroll) { max-height: none; overflow: visible; border: 0; }
   html.gantt-printing :is(.gantt-head, .gantt-corner, .gantt-label, .gantt-cap-lane) { position: static; }
   html.gantt-printing :is(.gantt-row, .gantt-cap-table tr, .gantt-hist-item) { break-inside: avoid; }

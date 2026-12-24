@@ -1103,8 +1103,9 @@
   // เทียบแผนจริงกับการคำนวณซ้ำด้วยเครื่องคำนวณเดียวกันบนข้อมูลเดียวกันที่เหลือแค่งานของใบนี้:
   //   ใบอยู่ตัวเดียว (ไม่มีใบอื่นในคิว) และใบอยู่ตัวเดียวโดยไม่มี "เริ่มได้ไม่ก่อน" → ความช้าแยกเป็นสามส่วนที่บวกกันได้พอดี
   //     queue = เวลาเสร็จที่เลื่อนเพราะงานของใบอื่น · start = ที่เลื่อนเพราะ "เริ่มได้ไม่ก่อน" · work = งานที่เหลือของใบเองเทียบกำหนด (ติดลบ = ยังมีเวลาเหลือ)
-  //   ส่วนที่มากสุดเป็นเหตุ · queue: ไล่ย้อนจากปลายสายของใบไปหาแผนกที่งานรอเครื่องเพราะใบอื่น (นานสุดก่อน · ตัวเดียวไม่ถึงจำนวนวันที่ช้า = เพิ่มอีกแผนก)
-  // → null (ไม่มีใบนี้ / ไม่ช้า) | { daysLate, cause: "queue", waits: [{ dept, days }] } | { daysLate, cause: "start", dept, date } | { daysLate, cause: "work" }
+  //   ส่วนที่มากสุดเป็นเหตุ · queue: ไล่ย้อนจากปลายสายของใบไปหางานแรกที่รอเครื่องเพราะใบอื่น แล้วหยุดที่แผนกนั้น
+  //     (แผนกก่อนหน้าเร็วขึ้นก็ยังมารอเครื่องเดิม การรอของแผนกก่อนหน้าจึงไม่ใช่เหตุของวันเสร็จนี้)
+  // → null (ไม่มีใบนี้ / ไม่ช้า) | { daysLate, cause: "queue", dept, days } | { daysLate, cause: "start", dept, date } | { daysLate, cause: "work" }
   //   | { daysLate, cause: "" } = ไม่รู้เหตุ (ใบเลยกำหนดไปแล้วก่อนตอนนี้ เหตุอยู่ในอดีตที่แผนไม่รู้ · หรือหาแผนกที่รอไม่พบ) ผู้แสดงต้องบอกแค่จำนวนวัน
   const CAUSE_MIN_MS = HOUR_MS; // ส่วนที่น้อยกว่านี้ไม่นับเป็นเหตุ
   function delayCause(result, input, orderId) {
@@ -1114,7 +1115,7 @@
     const daysLate = order.daysLate;
     const unknown = { daysLate, cause: "" };
     const now = msOf(result.now) ?? msOf(input?.now);
-    if (now === null) return unknown;
+    if (now === null || dueEnd < now) return unknown;
     const own = arrayOf(input?.jobs).filter((job) => job?.orderId === orderId);
     const alone = (plan) => buildSchedule({ ...input, now, jobs: own, orders: arrayOf(input?.orders).filter((row) => row?.id === orderId), plan });
     const finishOf = (run) => run.orders[0]?.finish;
@@ -1131,24 +1132,25 @@
     if (most === queue) {
       const lone = new Map(single.stages.map((stage) => [stage.id, stage]));
       const mine = arrayOf(result.stages).filter((stage) => stage?.orderId === orderId);
-      const waits = new Map();
       // ปลายสาย = งานที่เสร็จช้าสุดของ PK (ไม่มี PK = ของทั้งใบ) → แผนกก่อนหน้าที่เสร็จช้าสุด … จนถึงงานที่เริ่มได้ทันที
       const pack = mine.filter((stage) => stage.dept === "PK");
       const latest = (list) => list.reduce((best, stage) => (best === null || stage.plannedFinish > best.plannedFinish ? stage : best), null);
       let at = latest(pack.length ? pack : mine.filter((stage) => stage.dept !== "WH"));
-      while (at && !at.done) {
-        const waited = Number.isFinite(at.readyAt) ? at.workStart - at.readyAt : 0;
-        const base = lone.get(at.id);
+      for (const seen = new Set(); at && !at.done && !seen.has(at.id);) {
+        seen.add(at.id);
+        const { id, dept, workStart, readyAt, startNotBefore } = at;
+        const waited = Number.isFinite(readyAt) ? workStart - readyAt : 0;
+        const base = lone.get(id);
         const ownWait = base && Number.isFinite(base.readyAt) ? base.workStart - base.readyAt : 0; // รองานของใบเดียวกันเอง ไม่ใช่ใบอื่น
-        if (waited - ownWait >= CAUSE_MIN_MS) waits.set(at.dept, (waits.get(at.dept) ?? 0) + waited - ownWait);
-        const { dept, startNotBefore } = at;
-        const before = latest(mine.filter((stage) => (PREDECESSORS[dept] ?? []).includes(stage.dept)));
+        if (waited - ownWait >= CAUSE_MIN_MS) return { daysLate, cause: "queue", dept, days: Math.max(1, Math.round((waited - ownWait) / DAY_MS)) };
+        // รองานของใบเดียวกันบนเครื่องเดียวกัน = ไล่ต่อที่งานนั้น · เริ่มได้ทันทีที่พร้อม = ไล่ต่อที่แผนกก่อนหน้า
+        const before = waited >= CAUSE_MIN_MS
+          ? latest(mine.filter((stage) => stage.dept === dept && stage.id !== id && stage.plannedFinish <= workStart))
+          : latest(mine.filter((stage) => (PREDECESSORS[dept] ?? []).includes(stage.dept)));
         if (!before || before.done || before.plannedFinish <= Math.max(now, startNotBefore ?? -Infinity)) break;
         at = before;
       }
-      const sorted = [...waits].sort((a, b) => b[1] - a[1]).map(([dept, ms]) => ({ dept, days: Math.max(1, Math.round(ms / DAY_MS)) }));
-      if (!sorted.length) return unknown;
-      return { daysLate, cause: "queue", waits: sorted.slice(0, sorted[0].days >= daysLate ? 1 : 2) };
+      return unknown;
     }
     if (most === start) {
       const before = new Map(free.stages.map((stage) => [stage.id, stage]));
@@ -1157,7 +1159,7 @@
         .sort((a, b) => b.moved - a.moved)[0];
       return held && held.moved > 0 ? { daysLate, cause: "start", dept: held.stage.dept, date: held.stage.startNotBefore } : unknown;
     }
-    return dueEnd < now ? unknown : { daysLate, cause: "work" };
+    return { daysLate, cause: "work" };
   }
 
   // ---------- เฟส 4 M2: ลองจัดแผน (what-if) · ไม่เก็บ ไม่ส่งอะไรออก (กติกาเจ้าของ 2026-12-03) ----------

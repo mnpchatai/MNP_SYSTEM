@@ -2792,12 +2792,27 @@ test("overload in the timeline: only weeks above capacity, the amount over (not 
   assert.doesNotMatch(G.rowsHtml(overviewModel("gd=PT"), layout, LABELS, () => true), /gantt-over/);
 });
 
-test("why an order is late: one sentence from the engine's own queue; the parts add up to the delay, no cause is made up, and no date changes", () => {
+test("overview without machine groups: a long back-to-back queue keeps a readable customer name on every bar, day and week zoom", () => {
+  const m = overviewModel();
+  const seed = m.groups.find((group) => group.dept === "GR").rows[0];
+  for (const count of [20, 60]) {
+    const orders = Array.from({ length: count }, (_, index) => ({ id: `Q${index}`, no: `Q-${index}`, customer: index % 2 ? "ลูกค้าสาธิต ออสเตรเลีย" : "บริษัท สาธิตชิ้นส่วนยานยนต์ จำกัด" }));
+    const rows = orders.map((order, index) => ({ ...seed, id: order.id, orderId: order.id, start: NOW + index * 2 * DAY, finish: NOW + (index + 1) * 2 * DAY, actualStart: null, actualFinish: null, short: [], source: "fallback" }));
+    for (const [zoom, dayPx] of [["day", 36], ["week", 11]]) {
+      const layout = { ...OV_LAYOUT(), range: G.rangeOf({ start: NOW - 3 * DAY, end: NOW + (count * 2 + 20) * DAY }, NOW), zoom, dayPx };
+      const { items, count: lanes } = G.bandLayout({ dept: "GR", rows }, { ...m, orderById: new Map(orders.map((order) => [order.id, order])) }, layout);
+      assert.deepEqual(items.filter((item) => item.label.place === "none" || item.label.width < 60).map((item) => item.row.id), [], `${count} ${zoom}`);
+      assert.ok(lanes <= 7, `${count} ${zoom}: ${lanes} lanes`);
+    }
+  }
+});
+
+test("why an order is late: one sentence from the engine's own queue, no cause is made up, and no date changes", () => {
   const base = Date.parse("2026-12-01T09:00:00+07:00");
   const iso = (days) => new Date(base + days * DAY).toISOString();
   const job = (id, orderId, extra = {}) => ({ id, orderId, dept: "GR", itemCode: "X", name: "X", kind: "SE", uom: "pcs", qtyPlanned: 100, qtyDone: 0, qtyReject: 0, status: "queued", dueAt: iso(30), createdAt: iso(-3), reports: [], ...extra });
   const plan = (rows) => rows.map(([jobId, rank, extra]) => ({ jobId, dept: "GR", rank, ...extra }));
-  const input = (whDue, jobs, plans, extra = {}) => ({ now: base, holidays: [], orders: [{ id: "A", customer: "เอ", whDue: iso(whDue), status: "released" }, { id: "B", customer: "บี", whDue: iso(60), status: "released" }], jobs, plan: plans, fallbackDays: { GR: 3 }, ...extra });
+  const input = (whDue, jobs, plans, extra = {}) => ({ now: base, holidays: [], orders: [{ id: "A", customer: "เอ", whDue: iso(whDue), status: "released" }, { id: "B", customer: "บี", whDue: iso(60), status: "released" }, { id: "C", customer: "ซี", whDue: iso(60), status: "released" }], jobs, plan: plans, fallbackDays: { GR: 3 }, ...extra });
   const run = (value) => { const result = P.buildSchedule(value); return { result, cause: P.delayCause(result, value, "A") }; };
 
   // รอคิว: B สามงานอยู่ก่อน
@@ -2806,7 +2821,7 @@ test("why an order is late: one sentence from the engine's own queue; the parts 
   const { result, cause } = run(queued);
   assert.equal(result.orders.find((order) => order.id === "A").late, true);
   assert.equal(cause.cause, "queue");
-  assert.deepEqual(cause.waits.map((wait) => wait.dept), ["GR"]);
+  assert.equal(cause.dept, "GR");
   assert.equal(JSON.stringify(queued), before, "the input is not touched");
   assert.deepEqual(P.buildSchedule(queued).orders, result.orders, "the schedule is not touched");
   assert.match(G.delaySentence(cause), /^ช้า \d+ วัน เพราะรอคิว GR \d+ วัน$/);
@@ -2823,12 +2838,26 @@ test("why an order is late: one sentence from the engine's own queue; the parts 
   assert.equal(own.cause.cause, "work");
   assert.match(G.delaySentence(own.cause), /^ช้า \d+ วัน เพราะงานที่เหลือใช้เวลาเกินกำหนด แม้ไม่ต้องรอคิว$/);
 
+  // แผนกปลายทางรอเครื่องอยู่แล้ว: การรอของแผนกก่อนหน้าไม่เลื่อนวันเสร็จ จึงไม่ใช่เหตุ
+  const far = (days) => ({ manualDays: days });
+  const two = (withB) => input(3, [...(withB ? [job("bGR", "B")] : []), job("aGR", "A"), job("cPK", "C", { dept: "PK", itemCode: "Y" }), job("aPK", "A", { dept: "PK", itemCode: "Y" })], [
+    ...(withB ? [{ jobId: "bGR", dept: "GR", rank: 1, ...far(4) }] : []), { jobId: "aGR", dept: "GR", rank: 2, ...far(1) },
+    { jobId: "cPK", dept: "PK", rank: 1, ...far(25) }, { jobId: "aPK", dept: "PK", rank: 2, ...far(1) },
+  ], { fallbackDays: { GR: 1, PK: 1 } });
+  const both = run(two(true));
+  const finishA = (value) => value.result.orders.find((order) => order.id === "A").finish;
+  assert.equal(finishA(run(two(false))), finishA(both), "without B's GR job, A finishes at the same time");
+  assert.equal(both.cause.dept, "PK", "so only PK is the cause");
+  assert.match(G.delaySentence(both.cause), /^ช้า \d+ วัน เพราะรอคิว PK \d+ วัน$/);
+  const pastQueue = run(input(-4, [job("b1", "B"), job("a1", "A")], plan([["b1", 1], ["a1", 2]])));
+  assert.equal(pastQueue.cause.cause, "", "already past due: the wait ahead does not explain the days already lost");
+
   // เลยกำหนดไปแล้วก่อนวันนี้: แผนไม่รู้อดีต = บอกแค่จำนวนวัน
   const past = run(input(-4, [job("a1", "A")], plan([["a1", 1]])));
   assert.equal(past.cause.cause, "");
   assert.match(G.delaySentence(past.cause), /^ช้า \d+ วัน$/);
   assert.equal(G.delaySentence(null), "");
-  assert.equal(G.delaySentence({ daysLate: 5, cause: "queue", waits: [{ dept: "GR", days: 3 }, { dept: "PK", days: 2 }] }), "ช้า 5 วัน เพราะรอคิว GR 3 วัน และ PK 2 วัน");
+  assert.equal(G.delaySentence({ daysLate: 5, cause: "queue", dept: "GR", days: 7 }), "ช้า 5 วัน เพราะรอคิว GR 7 วัน");
 
   // รายละเอียด: ประโยคแทนบรรทัดสถานะของงานที่ยังไม่เสร็จในใบที่ช้า ครั้งเดียว
   const m = overviewModel();
