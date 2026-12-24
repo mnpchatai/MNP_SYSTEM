@@ -5377,7 +5377,8 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 
 /* กรอบเป็นเงานอกกล่อง ไม่ใช่ border: border 1 px ทำให้ขอบซ้ายตกครึ่งพิกเซลบนจอที่ขยาย 125–175% แล้วมีเศษตัวอักษรโผล่ข้างคอลัมน์ชื่อ */
 .gantt-scroll { position: relative; overflow: auto; max-height: max(320px, calc(100vh - 230px)); max-height: max(320px, calc(100dvh - 230px)); background: var(--gantt-air), var(--paper); border: 0; border-radius: 14px; box-shadow: 0 0 0 1px var(--line), 0 10px 28px -18px color-mix(in srgb, var(--primary) 45%, transparent); overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
-.gantt-scroll:focus-visible { outline: 3px solid var(--primary); outline-offset: -3px; }
+@media (forced-colors: active) { .gantt-scroll { border: 1px solid; } }
+.gantt-scroll:focus-visible { outline: 3px solid var(--primary); outline-offset: 0; }
 .gantt-inner { position: relative; width: calc(var(--gantt-label) + var(--gantt-w)); }
 .gantt-head { position: sticky; top: 0; z-index: 4; display: flex; background: var(--paper); border-bottom: 1px solid var(--line); }
 .gantt-corner { position: sticky; left: 0; z-index: 5; display: flex; align-items: flex-end; flex: none; width: var(--gantt-label); padding: 0 10px 7px; background: var(--paper); border-right: 1px solid var(--line); }
