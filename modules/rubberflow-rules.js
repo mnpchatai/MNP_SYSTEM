@@ -569,6 +569,24 @@
   const lotInTransitKg = (data, lotNo) => round9(chemReturnsPending(data).reduce((sum, doc) => sum + (doc.lines ?? []).filter((line) => line?.lotNo === lotNo).reduce((kg, line) => kg + (Number(line.kg) || 0), 0), 0));
   // ยอดนับสูงสุดของล็อตในคลัง RB = ยอดรับเข้า − คลัง ST − ที่คืนระหว่างทาง
   const rbCountCapKg = (data, lot) => Math.max(0, round9((Number(lot?.initialKg) || 0) - lotKg(lot, "ST") - lotInTransitKg(data, lot?.lotNo)));
+  // เคมีกองเดียวกันถูกบวกสองครั้งได้: กองที่เหลือของใบเบิกรอคืนยังอยู่บนชั้น RB · นับคลังรวมกองนั้น แล้วคืนใบเบิกอีก (ฐานข้อมูลกันแค่ยอดรับเข้าของล็อต) หน้าจอจึงเตือนทั้งสองทาง
+  const returnableLotNos = (data, requisition) => [...new Set((requisition?.lines ?? []).filter((line) => returnableKgOf(requisition, line, data?.lots) > 0).map((line) => line.lotNo))];
+  // ก่อนนับ: ใบเบิกคลัง RB ที่รอคืนและมีเคมีอยู่ในล็อตที่จะนับ → [{ requisition, lotNos }]
+  const returnsBeforeCount = (data, lotNos) => returnableRequisitions(data, "RB")
+    .map((requisition) => ({ requisition, lotNos: returnableLotNos(data, requisition).filter((lotNo) => lotNos.includes(lotNo)) }))
+    .filter((row) => row.lotNos.length);
+  // ก่อนคืน: ล็อตของใบเบิกคลัง RB ที่ถูกนับหลังจ่ายใบนี้ → Map ล็อต → เวลาที่นับล่าสุด (ยอดนับอาจรวมกองที่จะคืนแล้ว)
+  function countedSinceIssue(data, requisition) {
+    const counted = new Map();
+    if (requisitionStore(requisition) !== "RB") return counted;
+    const lotNos = returnableLotNos(data, requisition);
+    const issuedAt = Number(requisition?.issuedAt ?? requisition?.createdAt) || 0;
+    for (const doc of chemDocsOf(data)) {
+      if (doc?.kind !== "count" || !(Number(doc.createdAt) >= issuedAt)) continue;
+      for (const line of doc.lines ?? []) if (lotNos.includes(line?.lotNo)) counted.set(line.lotNo, Math.max(counted.get(line.lotNo) ?? 0, Number(doc.createdAt)));
+    }
+    return counted;
+  }
 
   // ST เห็นล็อตก่อนยืนยันการจ่าย: FEFO จากคลัง ST ต่อบรรทัด · kgs = ยอดจ่ายครั้งนี้ตามลำดับบรรทัด (ไม่ส่ง / ว่าง = ยอดคงค้างทั้งหมด · 0 = ไม่จ่ายบรรทัดนี้)
   // คืน [{ materialCode, openKg, kg, picks: [{ lotNo, kg, expiry }], shortageKg }] · ฐานข้อมูลจัดสรรเองอีกครั้งตอนบันทึก (ผลเดียวกันถ้าข้อมูลไม่เปลี่ยน)
@@ -763,7 +781,7 @@
     fmtDate, fmtDateTime, fmtNum, fmtDuration, ymd, toInputDate, fromInputDate, niceScale,
     issuedKgOf, requisitionReturnState, returnableRequisitions, mixableRequisitions, requisitionStore,
     poLineReceived, poLineReceipts, poLineClosed, poLineOpen, poLineDone, poTouched,
-    STORES, lotKg, CHEM_REASON_MIN, CHEM_REASON_MAX, chemDocsOf, chemLineOpenKg, chemRequestOpen, chemRequestsToIssue, chemReturnsPending, lotInTransitKg, rbCountCapKg, weighingReservedKg,
+    STORES, lotKg, CHEM_REASON_MIN, CHEM_REASON_MAX, chemDocsOf, chemLineOpenKg, chemRequestOpen, chemRequestsToIssue, chemReturnsPending, lotInTransitKg, rbCountCapKg, returnsBeforeCount, countedSinceIssue, weighingReservedKg,
     chemIssuePreview, rbStockLots, rbUsage,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

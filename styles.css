@@ -2717,6 +2717,12 @@ button.rf-badge:hover, a.rf-badge:hover { border-color: var(--m500, var(--primar
 .rf-modal-close { width: 36px; height: 36px; display: grid; place-items: center; color: var(--muted); background: none; border: 0; border-radius: var(--radius-md); font-size: var(--text-heading); line-height: 1; cursor: pointer; }
 .rf-modal-close:hover { background: var(--shell); color: var(--ink); }
 .rf-modal-body { padding: 16px 18px; overflow-y: auto; display: grid; gap: 12px; }
+/* หน้าต่างนับคลัง RB และคืนเคมี: คำเตือนเหนือตารางไม่ล้นขอบ · จอแคบ ช่องกรอกยอดอยู่ในจอโดยไม่ต้องเลื่อนข้าง */
+#rf-rb-count, #rf-return-req { min-width: 0; }
+@media (max-width: 620px) {
+  :is(#rf-rb-count, #rf-return-req) .rf-table :is(th, td) { padding-inline: 5px; }
+  :is(#rf-rb-count, #rf-return-req) .rf-table .input { min-width: 9ch; padding-inline: 8px; }
+}
 .rf-modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--line); }
 .rf-scan-hit { padding: 14px; }
 .rf-camera { width: 100%; max-height: 280px; background: #000; border-radius: var(--radius-md); }

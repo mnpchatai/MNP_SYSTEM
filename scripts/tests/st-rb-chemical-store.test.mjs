@@ -101,6 +101,66 @@ test("rules: in transit, the count ceiling, the work lists and the usage of the 
   assert.deepEqual([rules.returnableRequisitions(d).length, rules.returnableRequisitions(d, "RB").map((row) => row.id), rules.returnableRequisitions(d, "ST").map((row) => row.id)], [2, ["REQ-RB"], ["REQ-ST"]]);
 });
 
+// กองเดียวกันถูกบวกสองครั้ง: นับคลัง RB รวมเคมีที่เหลือของใบเบิกรอคืน แล้วคืนใบเบิกอีก (หน้าจอเตือนทั้งสองทาง ไม่ห้ามบันทึก)
+function leftover() {
+  const d = state();
+  for (const lotNo of ["A-1", "B-1"]) Object.assign(d.materialLots.find((row) => row.lotNo === lotNo), { rbKg: 50, initialKg: 1000 });
+  d.recipes = [{ id: "R", revision: 1, status: "approved", batchKg: 60, yieldPerKg: 1, stages: [], items: [{ materialCode: "MAT-A", phr: 100, stage: 1 }, { materialCode: "MAT-B", phr: 50, stage: 1 }] }];
+  d.orders = [{ id: "WO-1", status: "released", recipeId: "R", recipeRevision: 1, targetKg: 60, targetQty: 60 }];
+  const id = A.createRequisition(d, { orderId: "WO-1" }, remote(rbUser)); // A-1 40 kg · B-1 20 kg
+  return { d, id, requisition: d.requisitions[0], order: d.orders[0] };
+}
+const count = (d, lotNo, countedKg, at) => A.countRbStock(d, { lines: [{ lotNo, countedKg }], reason: "นับประจำเดือน" }, remote(plannerUser, at));
+const before = (d, lotNos = ["A-1", "B-1", "A-2"]) => rules.returnsBeforeCount(d, lotNos).map((row) => [row.requisition.id, row.lotNos]);
+
+test("rules: before a count, only an RB requisition still waiting for its return is named, with the counted lots it holds", () => {
+  const { d, id, requisition, order } = leftover();
+  assert.deepEqual(before(d), [], "an open work order still mixes these chemicals");
+  for (const status of ["cancelled", "completed"]) {
+    order.status = status;
+    assert.deepEqual(before(d), [[id, ["A-1", "B-1"]]], status);
+  }
+  assert.deepEqual(before(d, ["B-1"]), [[id, ["B-1"]]], "only the lots on the count sheet");
+  assert.deepEqual(before(d, ["A-2"]), [], "none of its lots is counted");
+  requisition.store = "ST";
+  order.status = "cancelled";
+  assert.deepEqual(before(d), [], "an old requisition goes back to the ST store, not to the RB store");
+  requisition.store = "RB";
+  A.returnRequisition(d, { id, kgs: [40, 20] }, remote(rbUser));
+  assert.deepEqual(before(d), [], "returned: the count may start");
+});
+
+test("rules: before a return, the lots counted after the requisition was issued are listed with the latest count", () => {
+  const { d, requisition, order } = leftover();
+  const counted = () => [...rules.countedSinceIssue(d, requisition)];
+  assert.deepEqual(counted(), [], "never counted");
+  d.chemDocs.push({ id: "CC-OLD", kind: "count", status: "done", createdAt: NOW - 1, lines: [{ lotNo: "A-1", materialCode: "MAT-A", beforeKg: 60, countedKg: 50 }] });
+  assert.deepEqual(counted(), [], "a count before the issue cannot hold the issued pile");
+  d.chemDocs.push({ id: "CT-1", kind: "return", status: "pending", createdAt: NOW + 5, lines: [{ lotNo: "A-1", materialCode: "MAT-A", kg: 1, receivedKg: null }] });
+  assert.deepEqual(counted(), [], "a return to ST is not a count");
+  count(d, "A-2", 0, NOW + 10);
+  assert.deepEqual(counted(), [], "a count of another lot");
+  // นับตอน WO ยังเปิดก็นับรวมกองนี้ได้: เทียบกับเวลาจ่าย ไม่ใช่เวลาปิด WO
+  count(d, "A-1", 50, NOW + 20);
+  order.status = "completed";
+  count(d, "A-1", 48, NOW + 30);
+  assert.deepEqual(counted(), [["A-1", NOW + 30]], "the latest count of the lot; B-1 was not counted");
+  requisition.store = "ST";
+  assert.deepEqual(counted(), [], "a return into the ST store does not add to the counted RB balance");
+});
+
+test("actions: a counted pile returned again adds up twice, a return of 0 with a reason closes the requisition without adding", () => {
+  const twice = leftover();
+  twice.order.status = "cancelled";
+  assert.deepEqual(kg(twice.d, "A-1"), [100, 10]);
+  count(twice.d, "A-1", 50, NOW + 10); // บนชั้น 10 + กองที่เหลือ 40
+  const zero = structuredClone(twice.d);
+  A.returnRequisition(twice.d, { id: twice.id, kgs: [40, 20] }, remote(rbUser, NOW + 20));
+  assert.deepEqual(kg(twice.d, "A-1"), [100, 90], "the warning does not block the save: 40 kg counted twice");
+  A.returnRequisition(zero, { id: twice.id, kgs: [0, 20], note: "นับรวมแล้ว" }, remote(rbUser, NOW + 20));
+  assert.deepEqual([kg(zero, "A-1"), kg(zero, "B-1"), rules.returnableRequisitions(zero, "RB")], [[100, 50], [200, 50], []]);
+});
+
 test("actions: RB asks, ST issues FEFO in part, closes the rest; a request is cancelled only before anything was issued", () => {
   const d = state();
   rejects(() => A.requestChemicals(d, { lines: [{ materialCode: "MAT-A", qtyKg: "" }] }, remote(rbUser)), /อย่างน้อย 1 รายการ/);

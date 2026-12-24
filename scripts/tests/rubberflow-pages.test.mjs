@@ -1304,6 +1304,72 @@ test("a requisition of a cancelled WO waits for the store to take the chemicals 
   assert.doesNotMatch(html, /data-rf-open="returnRequisition"/);
 });
 
+test("the RB count dialog says to return a waiting requisition first, and the return dialog says when its lot was counted after the issue", async () => {
+  const env = load();
+  env.store.setUser("U01");
+  const data = env.store.data();
+  const dialogs = env.context.MNP_RUBBERFLOW_DIALOGS;
+  const requisition = data.requisitions.find((row) => row.status === "issued" && row.lines.some((line) => line.actualKg > 0));
+  requisition.store = "RB";
+  const lots = [...new Set(requisition.lines.map((line) => line.lotNo))].map((lotNo) => data.materialLots.find((row) => row.lotNo === lotNo));
+  for (const lot of lots) Object.assign(lot, { rbKg: 5, initialKg: Number(lot.initialKg) + 1000 });
+  data.chemDocs = (data.chemDocs ?? []).filter((doc) => doc.kind !== "count");
+  // ผู้มีสิทธิ์ทุกอย่าง ยกเว้นที่ระบุ
+  const ctx = (denied = []) => ({ ...env.ctx(), can: (right) => !denied.includes(right) });
+  const countHtml = (denied) => dialogs.rbCount(ctx(denied), {}).html;
+  const returnHtml = () => dialogs.returnRequisition(ctx(), { id: requisition.id }).html;
+  const badges = (html, label) => html.split(`<span class="rf-badge is-warn">${label}`).length - 1;
+
+  // WO ยังเปิด: ไม่มีคำเตือน
+  assert.doesNotMatch(countHtml(), /รอคืน|บวกสองครั้ง|data-rf-open="returnRequisition"/);
+  data.orders.find((order) => order.id === requisition.orderId).status = "cancelled";
+  const html = countHtml();
+  assert.equal(html.split(`>${requisition.id}<`).length - 1, 1, "the requisition is named once");
+  assert.match(html, /คืนเคมีของใบเบิกต่อไปนี้เข้าคลัง RB ก่อน แล้วค่อยนับล็อตที่มีป้าย “รอคืน”/);
+  assert.equal(badges(html, "รอคืน"), lots.length, "one badge per lot of the requisition, none on the other lots");
+  assert.match(html, /<button data-rf-right="requestChem" [^>]*data-rf-open="returnRequisition"[^>]*>คืนเข้าคลัง RB</);
+  assert.match(html, /data-rf-form="countRbStock"[\s\S]*type="submit"/, "a warning only: the count can still be saved");
+  assert.doesNotMatch(countHtml(["requestChem"]), /data-rf-open="returnRequisition"/, "no button without the right");
+
+  // ปุ่มคืนในหน้าต่างนับ: มีค่าที่กรอกไว้ถามก่อน ไม่มีปล่อยให้ตัวเปิด dialog กลางทำงาน
+  const opened = [];
+  let click;
+  let typed = "";
+  dialogs.rbCount(ctx(), {}).bind({ addEventListener: (type, handler, capture) => { assert.ok(type === "click" && capture === true); click = handler; }, querySelectorAll: () => [{ value: "" }, { value: typed }] }, { openDialog: (...args) => opened.push(args) });
+  const press = async () => {
+    let stopped = false;
+    await click({ target: { closest: () => ({ dataset: { rfArgs: JSON.stringify({ id: requisition.id }) } }) }, stopPropagation: () => { stopped = true; } });
+    return stopped;
+  };
+  const confirms = env.log.confirms.length;
+  assert.equal(await press(), false);
+  assert.equal(env.log.confirms.length, confirms, "nothing typed: no question");
+  typed = "12";
+  env.log.confirmAnswer = false;
+  assert.equal(await press(), true);
+  assert.equal(env.log.confirms.length, confirms + 1);
+  assert.equal(opened.length, 0, "keeps the count dialog and its values");
+  env.log.confirmAnswer = true;
+  await press();
+  assert.deepEqual(JSON.parse(JSON.stringify(opened)), [["returnRequisition", { id: requisition.id }]]);
+
+  // ยังไม่ถูกนับหลังจ่าย: หน้าต่างคืนไม่เตือน
+  assert.doesNotMatch(returnHtml(), /นับแล้ว|บวกสองครั้ง/);
+  const line = { lotNo: lots[0].lotNo, materialCode: lots[0].materialCode, beforeKg: 5, countedKg: 9 };
+  data.chemDocs.unshift({ id: "CC-1", kind: "count", status: "done", createdAt: requisition.issuedAt - 1, lines: [line] });
+  assert.doesNotMatch(returnHtml(), /นับแล้ว|บวกสองครั้ง/, "counted before the issue");
+  data.chemDocs.unshift({ id: "CC-2", kind: "count", status: "done", createdAt: requisition.issuedAt + 60000, lines: [line] });
+  const warned = returnHtml();
+  assert.match(warned, /ยอดนับอาจรวมเคมีกองนี้แล้ว ถ้ารวมแล้วให้คืน 0 และระบุเหตุผล/);
+  assert.equal(badges(warned, "นับแล้ว"), requisition.lines.filter((row) => row.lotNo === lots[0].lotNo).length, "only the counted lot");
+  assert.equal(warned.split("เมื่อ ").length - 1, 1, "one count: its time is said once, in the warning");
+  data.chemDocs.unshift({ id: "CC-3", kind: "count", status: "done", createdAt: requisition.issuedAt + 7200000, lines: [{ ...line, lotNo: lots[1].lotNo, materialCode: lots[1].materialCode }] });
+  assert.equal(returnHtml().split('<div class="small muted">เมื่อ ').length - 1, requisition.lines.filter((row) => [lots[0].lotNo, lots[1].lotNo].includes(row.lotNo)).length, "two counts: each lot says its own time");
+  requisition.store = "ST";
+  assert.doesNotMatch(returnHtml(), /นับแล้ว|บวกสองครั้ง/, "a return into the ST store");
+  assert.doesNotMatch(countHtml(), /รอคืน|บวกสองครั้ง/);
+});
+
 test("a mold card status also follows the PM life, the return dialog names the field once, and the work-order table writes a space before the colour (7a 7d 7h)", async () => {
   const env = load();
   env.store.setUser("U01");
