@@ -15,7 +15,7 @@
 import { createItwoMock } from "./pilot-harness-itwo-mock.mjs";
 import { addFlowDemo } from "./pilot-harness-flow-demo.mjs";
 
-export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, ncrLab = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, bomDemo = false, ganttDemo = false, srScale = 0, flowScale = 0, mdrTrendDemo = false, mdrCureDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
+export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, ncrLab = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, rfMix = false, bomDemo = false, ganttDemo = false, srScale = 0, flowScale = 0, mdrTrendDemo = false, mdrCureDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
   const YEAR = "2569";
   const DAY = 86400000;
   const startedAt = now();
@@ -708,10 +708,11 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     })),
   ];
   // ?rffix=1&as=persona-rbh (โหมดทดสอบ): เปิดเป็นบัญชีทดสอบนั้นทันที (สถานการณ์แก้ไข / ยกเลิกของ RubberFlow batch 1 · หัวหน้า RB เทียบกับพนักงาน RB)
+  // ?rfmix=1&as=persona-rbh (โหมดทดสอบ): เหมือนกัน กับสถานการณ์ผสมทีละชุด (rfMixScenario)
   // ?ganttdemo=1&as=persona-pp / persona-grh / persona-gr (แผนผลิตเฟส 2): ฝ่ายวางแผนแก้ทุกคิว · หัวหน้า GR แก้คิวของ GR · พนักงาน GR อ่านอย่างเดียว
   //   เฟส 3.1 (20270126010000): as=persona-grh ตั้งค่ากลุ่มเครื่อง / OT ของ GR และเปลี่ยนกลุ่มเครื่องของงาน GR ที่ฝ่ายวางแผนล็อกได้ · as=persona-pp เห็นกำลังการผลิตอย่างเดียว
   //   as=persona-fm (ผู้จัดการโรงงาน) / persona-afm (ผู้ช่วย) แก้เรื่องเครื่องจักรทุกแผนกและจัดคิวทุกแผนก · as=persona-gm (ผู้จัดการทั่วไป) จัดคิวได้ แก้เรื่องเครื่องจักรไม่ได้
-  let personaId = (rfFix || ganttDemo) && sandbox && /^persona-[a-z0-9-]+$/.test(String(as ?? "")) ? String(as) : null;
+  let personaId = (rfFix || rfMix || ganttDemo) && sandbox && /^persona-[a-z0-9-]+$/.test(String(as ?? "")) ? String(as) : null;
   if (personaId) { try { storage?.setItem?.(PERSONA_KEY, personaId); } catch { /* storage ปิดอยู่ */ } }
   function currentPersona() {
     if (personaId === null) { try { personaId = storage?.getItem?.(PERSONA_KEY) ?? "persona-1"; } catch { personaId = "persona-1"; } }
@@ -3209,12 +3210,14 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   // ?rfdemo=1: ฐานว่าง (ยังไม่มีวัตถุดิบและสูตร) = ใส่ชุดสาธิตของ RubberFlow ครั้งเดียว ทุกระเบียนเป็นรุ่น 1 · ชุดสาธิตโหลดทีหลังสคริปต์นี้ จึงลองใหม่จนกว่าจะมี
   // ?rffix=1 ใช้ชุดสาธิตเดียวกัน: มีล็อตที่แก้ / ยกเลิกได้ ล็อตที่ยกเลิกไม่ได้เพราะใบส่งมอบใช้อยู่ ใบส่งมอบที่รอรับมอบ และใบเบิกที่จ่ายแล้วรอผสม (rfFixScenario เติมถ้าขาด)
   // ?ganttdemo=1 ใช้ชุดสาธิตเดียวกัน (สารเคมีของงาน RB บนแผนผัง) แล้วทำให้สารเร่ง TMTD ในมือไม่พอ (rfGanttShortage)
-  let rfDemoDone = !(rfDemo || rfFix || ganttDemo);
+  // ?rfmix=1 ใช้ชุดสาธิตเดียวกัน แล้วเติมสถานการณ์หนึ่งล็อตผสมต่อหนึ่งชุดผสม (rfMixScenario)
+  let rfDemoDone = !(rfDemo || rfFix || rfMix || ganttDemo);
   function rfDemoSeed() {
     if (rfDemoDone) return;
     if (rfMaster.materials.length || rfMaster.recipes.length) {
       rfDemoDone = true;
       rfGanttShortage();
+      rfMixScenario();
       // ชุดสาธิตที่เก็บไว้ก่อนเฟส 2: สูตรสาธิต DEMO-W01 ยังไม่มีรหัสสินค้า (เวลามาตรฐานผูกกับรหัสสินค้า) → ใส่รหัสสินค้าสาธิตให้ครั้งเดียว
       const stale = rfMaster.recipes.filter((recipe) => recipe.id === "DEMO-W01" && !recipe.productCode);
       if (stale.length) { for (const recipe of stale) recipe.productCode = "DEMO-P01"; rfPersist(); }
@@ -3235,6 +3238,61 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     for (const requisition of rfMaster.requisitions) if (requisition && requisition.store !== "RB" && requisition.store !== "ST") requisition.store = "ST";
     rfPersist();
     rfGanttShortage();
+    rfMixScenario();
+  }
+  // ?rfmix=1 (ข้อมูลสมมติ · สร้างครั้งเดียวต่อชุดข้อมูล ด้วย action จริงของ modules/rubberflow-actions.js):
+  //   สูตร DEMO-MIX4 มีค่ามาตรฐานครบ 4 ส่วน + ใบเบิก 3 ชุดที่ผสมแล้วชุดที่ 1 · ใบเบิก 2 ชุดของ DEMO-W01 (มีค่าเฉพาะขั้น 1 และ 2)
+  //   WO ที่ยกเลิกพร้อมใบเบิกที่ผสมไปแล้ว 1/3 ชุด (คืนได้เฉพาะส่วนที่ยังไม่ผสม) · ล็อตเดิมที่บันทึกทั้งใบ (2 ชุด)
+  function rfMixScenario() {
+    if (!rfMix || rfMaster.mixSeeded) return;
+    const A = globalThis.MNP_RUBBERFLOW_ACTIONS;
+    const R = globalThis.MNP_RUBBERFLOW_RULES;
+    const base = rfMaster.recipes.find((row) => row.id === "DEMO-W01" && row.status === "approved");
+    if (!A || !R || !base) return;
+    const d = { ...clone(Object.fromEntries(RF_LISTS.map((list) => [list, rfMaster[list]]))), counters: {}, users: [], audit: [] };
+    // เลขเอกสารของโหมดสาธิตนับจาก counters: ตั้งต้นที่เลขสูงสุดที่มีอยู่ ไม่ให้ซ้ำของเดิม
+    for (const row of [...d.orders, ...d.requisitions, ...d.lots]) {
+      const match = /^(.+-\d{8})-(\d+)$/.exec(String(row.id));
+      if (match) d.counters[match[1]] = Math.max(d.counters[match[1]] ?? 0, Number(match[2]));
+    }
+    const user = { name: "สมชาย วางแผน" };
+    const at = (hoursAgo) => ({ now: startedAt - hoursAgo * R.HOUR, user, history: true });
+    const standards = [{ stage: 0, mixMin: 12 }, { stage: 1, mixerTemp: 80, dumpTemp: 115, mixMin: 3 }, { stage: 2, mixerTemp: 90, dumpTemp: 140, mixMin: 2 }, { stage: 3, mixerTemp: 60, dumpTemp: 95, mixMin: 2 }];
+    if (!d.recipes.some((row) => row.id === "DEMO-MIX4")) d.recipes.push({ ...clone(base), id: "DEMO-MIX4", revision: 1, stages: standards });
+    const requisitionFor = (recipeId, customerPo, batches, hoursAgo) => {
+      const orderId = A.createOrder(d, { customer: "บจก. สาธิตผสมยาง", customerPo, recipeId, targetQty: batches * 450, color: "ดำ", startDate: startedAt - DAY, dueDate: startedAt + 7 * DAY }, at(hoursAgo + 2));
+      A.setOrderStatus(d, { id: orderId, status: "released" }, at(hoursAgo + 1.5));
+      return { orderId, reqId: A.createRequisition(d, { orderId, batches }, at(hoursAgo)) };
+    };
+    const mixFirst = (reqId, hoursAgo) => A.recordMixing(d, { reqId, batchNo: 1, machine: "BM-02 Banbury 110L", shift: "D", stages: standards, outputKg: 74, scrapKg: 0.4, scrapReason: "เศษติดใบโรเตอร์" }, at(hoursAgo));
+    try {
+      mixFirst(requisitionFor("DEMO-MIX4", "DEMO-MIX-3", 3, 6).reqId, 5);
+      requisitionFor("DEMO-W01", "DEMO-MIX-12", 2, 4);
+      const stopped = requisitionFor("DEMO-MIX4", "DEMO-MIX-CANCEL", 3, 30);
+      mixFirst(stopped.reqId, 29);
+      Object.assign(d.orders.find((row) => row.id === stopped.orderId), { status: "cancelled", cancelledAt: startedAt - 2 * R.HOUR });
+      const old = requisitionFor("DEMO-W01", "DEMO-MIX-OLD", 2, 50);
+      const key = `MX-${R.ymd(startedAt - 49 * R.HOUR)}`;
+      const lotId = `${key}-${String((d.counters[key] ?? 0) + 1).padStart(2, "0")}`;
+      d.lots.push({
+        id: lotId, stage: "mixing", orderId: old.orderId, recipeId: "DEMO-W01", uom: "kg", machine: "BM-02 Banbury 110L", shift: "D",
+        sources: [{ type: "requisition", id: old.reqId }], params: { stages: standards.slice(1, 3), batches: 2 }, goodQty: 149, scrapQty: 0.8, scrapReason: "เศษติดใบโรเตอร์",
+        qc: "pass", holdReasons: [], transferredQty: 0, createdAt: startedAt - 49 * R.HOUR, operator: user.name, readyAt: startedAt - 45 * R.HOUR,
+      });
+      Object.assign(d.requisitions.find((row) => row.id === old.reqId), { status: "consumed", consumedBy: lotId });
+      Object.assign(d.orders.find((row) => row.id === old.orderId), { status: "in_progress" });
+    } catch (error) {
+      warnOnce("rf-mix", `[pilot harness] สร้างข้อมูล ?rfmix=1 ไม่ได้: ${error.message}`);
+      return;
+    }
+    rfMaster.version += 1;
+    for (const list of RF_LISTS) {
+      const before = new Map(rfMaster[list].map((record) => [RF_ID[list](record), JSON.stringify(record)]));
+      for (const record of d[list]) if (before.get(RF_ID[list](record)) !== JSON.stringify(record)) rfMaster.versions[list][RF_ID[list](record)] = rfMaster.version;
+      rfMaster[list] = d[list].sort(rfSorter(list));
+    }
+    rfMaster.mixSeeded = true;
+    rfPersist();
   }
   // ?ganttdemo=1 (แผนผลิต เฟส 4 M1): สารเร่ง TMTD ในมือเหลือ 2.8 kg (ล็อตแรก · ล็อตอื่นว่าง) = งาน RB ที่เริ่มทีหลังในแผนได้ไม่ครบ (เครื่องหมายวัตถุดิบไม่พอ) · ครั้งเดียวต่อชุดข้อมูล (ตัวเลขสมมติ)
   function rfGanttShortage() {
@@ -3270,7 +3328,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   const rfCanonRecipe = (record) => {
     const out = clone(record);
     if (Array.isArray(out.items)) out.items = out.items.map((item) => (item && typeof item === "object" && !Array.isArray(item) ? { ...item, stage: item.stage ?? 1 } : item));
-    if (Array.isArray(out.stages)) out.stages = out.stages.slice().sort((a, b) => Number(a?.stage) - Number(b?.stage));
+    // ขั้นเตรียมวัตถุดิบ (0) เก็บแค่เวลา: ช่องอื่นในแถวนั้นเมิน
+    if (Array.isArray(out.stages)) out.stages = out.stages.map((row) => (row?.stage === 0 ? { stage: 0, mixMin: row.mixMin } : row)).sort((a, b) => Number(a?.stage) - Number(b?.stage));
     if (out.productCode === undefined || out.productCode === null) out.productCode = "";
     else if (typeof out.productCode === "string") out.productCode = out.productCode.trim();
     // สเปกการฉีด (20261129010000): null / {} = ไม่มีสเปก ไม่เก็บช่องนี้ (ตรงกับ private.rf_parse_extrusion_spec ที่คืน null และ rf_records ที่ไม่ส่งช่องว่าง)
@@ -3284,10 +3343,39 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     && Object.keys(row).every((name) => name === "target" || name === "tol")
     && typeof row.target === "number" && Number.isFinite(row.target) && row.target > 0 && row.target <= 1e6
     && typeof row.tol === "number" && Number.isFinite(row.tol) && row.tol >= 0 && row.tol <= 1e6);
-  const rfStagesValid = (stages) => Array.isArray(stages) && stages.length === 2
-    && stages.every((row, index) => row && typeof row === "object" && row.stage === index + 1
-      && [row.mixerTemp, row.dumpTemp].every((value) => typeof value === "number" && value >= 0 && value <= 1000)
-      && typeof row.mixMin === "number" && row.mixMin > 0 && row.mixMin <= 1440);
+  // ค่าการผสมหนึ่งแถว: ขั้นเตรียมวัตถุดิบ (0) มีแค่เวลา ขั้นอื่นมีอุณหภูมิสองค่าด้วย
+  const rfStageRowValid = (row) => (row.stage === 0 || [row.mixerTemp, row.dumpTemp].every((value) => typeof value === "number" && value >= 0 && value <= 1000))
+    && typeof row.mixMin === "number" && row.mixMin > 0 && row.mixMin <= 1440;
+  // ค่ามาตรฐานของสูตร (20270307010000): 2-4 แถว ขั้น 1 2 บังคับ ขั้น 0 และ 3 ไม่บังคับ ไม่ซ้ำ
+  const rfStagesValid = (stages) => {
+    if (!Array.isArray(stages) || stages.length < 2 || stages.length > 4 || !stages.every(rfPlain)) return false;
+    const numbers = stages.map((row) => row.stage);
+    return numbers.every((stage, index) => [0, 1, 2, 3].includes(stage) && numbers.indexOf(stage) === index)
+      && numbers.includes(1) && numbers.includes(2) && stages.every(rfStageRowValid);
+  };
+  // ค่าที่บันทึกของล็อตผสม (ตรงกับ private.rf_lot_values): batch = ล็อตต่อชุดผสม (ส่วนที่สูตรมีค่ามาตรฐานบังคับ น้ำหนักเทียบต่อชุด) · ไม่ใช่ = ล็อตเดิมทั้งใบ สองขั้น
+  function rfMixValues({ R, recipe, requisition, stages, batch, good, scrap }) {
+    const standard = (stage) => (recipe.stages ?? []).find((item) => item.stage === stage) ?? null;
+    const allowed = batch ? R.MIX_PARTS : R.MIX_STAGES;
+    if (!Array.isArray(stages) || !stages.every(rfPlain) || (!batch && stages.length !== allowed.length)) fail("RF_INVALID_LOT");
+    const numbers = stages.map((row) => row.stage);
+    if (!numbers.every((stage, index) => allowed.includes(stage) && numbers.indexOf(stage) === index)) fail("RF_INVALID_LOT");
+    const rows = [];
+    const reasons = [];
+    // ตรวจทีละส่วนตามลำดับ (เหมือนฐานข้อมูล): ไม่ส่งส่วนที่บังคับ / ค่าผิด = RF_INVALID_LOT · ส่งขั้น 1 / 2 ของสูตรที่ไม่มีค่ามาตรฐาน = RF_INVALID_RECIPE
+    for (const stage of allowed) {
+      const row = stages[numbers.indexOf(stage)];
+      const std = standard(stage);
+      if (!row) { if (R.MIX_STAGES.includes(stage) || std) fail("RF_INVALID_LOT"); continue; }
+      if (!rfStageRowValid(row)) fail("RF_INVALID_LOT");
+      if (!std && R.MIX_STAGES.includes(stage)) fail("RF_INVALID_RECIPE");
+      rows.push(Object.fromEntries([["stage", stage], ...R.mixKeys(stage).map((key) => [key, row[key]])]));
+      if (std && stage > 0 && Math.abs(row.dumpTemp - std.dumpTemp) > recipe.dumpTol) reasons.push(`Dump temp ขั้น ${stage} ${row.dumpTemp}°C นอกช่วง ${std.dumpTemp}±${recipe.dumpTol}`);
+    }
+    const issued = requisition.lines.reduce((sum, line) => sum + (line.actualKg ?? 0), 0) / (batch ? requisition.batches : 1);
+    if (good + scrap > issued + 0.5 + 1e-9) fail("RF_INVALID_LOT");
+    return { stages: rows, reasons };
+  }
   const rfSame = (a, b, owned) => bomCanon(bomWithout(a, owned)) === bomCanon(bomWithout(b, owned));
 
   // บันทึกการเปลี่ยนแปลงทั้งชุดในธุรกรรมเดียว (ตรงกับ app_rf_save): คืน { next, ops, wrote } โดย ops = งานของ BOM ที่ต้องเขียนต่อเมื่อบันทึกสำเร็จ (ผูกงาน / ป้อนยอดผลิตกลับ / ล้างการผูกตอนยกเลิก)
@@ -3341,7 +3429,11 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         if (lot.stage === "finishing") finishBlock(lot);
         if (lot.stage === "mixing") {
           const requisition = next.requisitions.find((item) => item.id === source?.id);
-          if (requisition?.status === "consumed") { requisition.status = "issued"; delete requisition.consumedBy; stampVersion("requisitions", requisition.id); }
+          // ล็อตชุดไหนของใบก็ได้: ใบกลับเป็น issued (ชุดนั้นว่างอีกครั้ง) และเลขรุ่นของใบขยับเสมอ
+          if (requisition) {
+            if (requisition.status === "consumed") { requisition.status = "issued"; delete requisition.consumedBy; }
+            stampVersion("requisitions", requisition.id);
+          }
         } else {
           const transfer2 = next.transfers.find((item) => item.id === source?.id);
           if (transfer2 && transfer2.status !== "cancelled") { transfer2.remaining = round3(transfer2.remaining + (Number(source.qty) || 0)); stampVersion("transfers", transfer2.id); }
@@ -3388,21 +3480,16 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       if (lot.stage === "mixing") {
         const requisition = next.requisitions.find((item) => item.id === source?.id);
         const recipe = next.recipes.find((item) => item.id === (lot.recipeId ?? requisition?.recipeId) && item.revision === requisition?.recipeRevision) ?? fail("RF_INVALID_LOT");
-        const stages = Array.isArray(given.stages) ? given.stages : params.stages;
-        if (!Array.isArray(stages) || stages.length !== R.MIX_STAGES.length) fail("RF_INVALID_LOT");
-        stages.forEach((stage, i) => { if (stage?.stage !== R.MIX_STAGES[i] || ![stage.mixerTemp, stage.dumpTemp, stage.mixMin].every(isNum) || !(stage.mixMin > 0)) fail("RF_INVALID_LOT"); });
-        for (const stage of stages) {
-          const old = (lot.params?.stages ?? []).find((item) => item.stage === stage.stage) ?? {};
-          for (const key of ["mixerTemp", "dumpTemp", "mixMin"]) note(`stage${stage.stage}.${key}`, old[key], stage[key]);
+        if (!requisition) fail("RF_INVALID_LOT");
+        // ชุดที่ (params.batchNo) มาจากล็อตที่เก็บเท่านั้น · ค่าที่ client ส่งเมิน
+        const values = rfMixValues({ R, recipe, requisition, stages: Array.isArray(given.stages) ? given.stages : params.stages, batch: R.isBatchLot(lot), good, scrap });
+        for (const stage of R.MIX_PARTS) {
+          const old = (lot.params?.stages ?? []).find((item) => item.stage === stage);
+          const fresh = values.stages.find((item) => item.stage === stage);
+          for (const key of R.mixKeys(stage)) note(`stage${stage}.${key}`, old?.[key], fresh?.[key]);
         }
-        params.stages = stages.map((stage) => ({ stage: stage.stage, mixerTemp: stage.mixerTemp, dumpTemp: stage.dumpTemp, mixMin: stage.mixMin }));
-        const issued = (requisition?.lines ?? []).reduce((sum, line) => sum + (line.actualKg ?? 0), 0);
-        if (good + scrap > issued + 0.5) fail("RF_INVALID_LOT");
-        reasons = [];
-        for (const stage of params.stages) {
-          const standard = (recipe.stages ?? []).find((item) => item.stage === stage.stage) ?? fail("RF_INVALID_LOT");
-          if (Math.abs(stage.dumpTemp - standard.dumpTemp) > recipe.dumpTol) reasons.push(`Dump temp ขั้น ${stage.stage} ${stage.dumpTemp}°C นอกช่วง ${standard.dumpTemp}±${recipe.dumpTol}`);
-        }
+        params.stages = values.stages;
+        reasons = values.reasons;
       } else if (lot.stage === "extrusion") {
         const rework = numOf(given.reworkKg ?? 0, "RF_INVALID_LOT");
         const pct = (rework / (use + rework)) * 100;
@@ -3514,8 +3601,10 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       stampVersion("transfers", transfer.id);
       return;
     }
-    // cancelRequisition: เฉพาะ issued · consumed = ล็อตผสมใช้อยู่ · เคมีกลับล็อตเดิมในคลังของใบ (เพดานเดียวกับ rf_return_requisitions)
+    // cancelRequisition: เฉพาะ issued · มีล็อตผสมที่ยังไม่ยกเลิก (สถานะใดก็ตาม) = ล็อตแรกใช้อยู่ · เคมีกลับล็อตเดิมในคลังของใบ (เพดานเดียวกับ rf_return_requisitions)
     const requisition = row;
+    const mixed = R.mixingLotsOf(requisition, next.lots)[0];
+    if (mixed) downstream("lot", mixed.id);
     if (requisition.status === "consumed") downstream("lot", requisition.consumedBy ?? requisition.id);
     if (requisition.status !== "issued" || requisition.lines.some((line) => Object.hasOwn(line, "returnedAt"))) fail("RF_INVALID_TRANSITION");
     const store = requisition.store === "RB" ? "RB" : "ST";
@@ -3588,8 +3677,6 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     const R = new Proxy({}, { get: (_, key) => (globalThis.MNP_RUBBERFLOW_RULES ?? fail("RF_RULES_MISSING"))[key] });
     const stOrAdmin = actor.dept === "ST" || actor.role === "admin"; // สั่งซื้อ รับเข้า ยกเลิกใบสั่งซื้อ และรับล็อตใหม่: แผนก ST หรือ admin เท่านั้น (20261119010000_rf_purchase_by_st.sql)
     const inDept = (dept) => planner || actor.dept === dept; // สมาชิกแผนกนั้น หรือกลุ่มวางแผน (ทำได้ทุกอย่าง)
-    const claims = []; // ใบเบิก issued → consumed ต้องมาพร้อมล็อตผสมที่เพิ่มในคำสั่งเดียวกัน
-    const mixingNew = [];
     const newLots = []; // ล็อตวัตถุดิบที่เพิ่มในคำสั่งนี้ · receipts = การตรวจสอบรับเข้าของใบสั่งซื้อ (ต้องมาคู่กับล็อตใหม่ที่ตรงกันล็อตเดียว)
     const receipts = [];
     const partReceipts = []; // รับบรรทัดของซื้อ (ไม่มีล็อต)
@@ -3672,8 +3759,10 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
           const issued = typeof old.actualKg === "number" ? old.actualKg : 0;
           let kg = kgOf(line.returnedKg);
           if (kg === null) { if (issued > 0) fail(bad); kg = 0; }
-          if (typeof kg !== "number" || !Number.isFinite(kg) || kg < 0 || kg > 1e9 || kg > issued + 1e-9) fail(bad);
-          if (kg < issued - 1e-9) short = true;
+          // ใบที่ผสมไปบางชุดแล้ว คืนได้เฉพาะส่วนของชุดที่ยังไม่ผสม (20270307010000)
+          const most = R.returnableKgOf(prev, old, next.lots);
+          if (typeof kg !== "number" || !Number.isFinite(kg) || kg < 0 || kg > 1e9 || kg > most + 1e-9) fail(bad);
+          if (kg < most - 1e-9) short = true;
           return kg;
         });
         if (short && note.length < 3) fail(bad);
@@ -3731,7 +3820,6 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         for (const key of ["orderId", "recipeId", "recipeRevision", "batches", "totalKg"]) if (record[key] !== prev[key]) fail(bad);
         if (!Array.isArray(record.lines) || record.lines.length !== prev.lines.length) fail(bad);
         const lines = prev.lines.map((line) => ({ ...line }));
-        let weighed = 0;
         record.lines.forEach((line, i) => {
           const old = prev.lines[i];
           if (line.materialCode !== old.materialCode || line.lotNo !== old.lotNo || line.targetKg !== old.targetKg || (line.stage ?? 1) !== (old.stage ?? 1)) fail(bad);
@@ -3751,21 +3839,13 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
           next.materialLots[lotIndex] = { ...lot, [store === "RB" ? "rbKg" : "qtyKg"]: Math.round((R.lotKg(lot, store) - kg) * 1e6) / 1e6 };
           stampVersion("materialLots", lot.lotNo);
           lines[i] = { ...old, actualKg: kg, weighedAt: at, weighedBy: actor.name };
-          weighed += 1;
         });
         const out = { ...prev, lines };
-        if (record.status === "consumed") {
-          if (prev.status !== "issued" || weighed) fail("RF_INVALID_TRANSITION");
-          out.status = "consumed";
-          out.consumedBy = String(record.consumedBy ?? "");
-          claims.push({ req: prev.id, lot: out.consumedBy });
-        } else {
-          const expected = lines.every((line) => line.actualKg !== null) ? "issued" : "weighing";
-          if (action === "issueRequisition" && expected !== "issued") fail(bad);
-          if (record.status !== expected) fail("RF_INVALID_TRANSITION");
-          if (prev.status === "weighing" && expected === "issued") { out.issuedAt = at; out.issuedBy = actor.name; }
-          out.status = expected;
-        }
+        const expected = lines.every((line) => line.actualKg !== null) ? "issued" : "weighing";
+        if (action === "issueRequisition" && expected !== "issued") fail(bad);
+        if (record.status !== expected) fail("RF_INVALID_TRANSITION");
+        if (prev.status === "weighing" && expected === "issued") { out.issuedAt = at; out.issuedBy = actor.name; }
+        out.status = expected;
         put(out);
         return null;
       }
@@ -3833,25 +3913,22 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         const reasons = [];
         if (record.stage === "mixing") {
           if (source?.type !== "requisition") fail(bad);
-          const requisition = current.requisitions.find((row) => row.id === source.id);
-          if (!requisition || requisition.status !== "issued" || requisition.orderId !== record.orderId) fail("RF_INVALID_TRANSITION");
+          const requisition = next.requisitions.find((row) => row.id === source.id);
+          // ใบที่คนอื่นเพิ่งผสมครบ / ยกเลิก = RF_STALE (เลขรุ่นของใบขยับทุกล็อตผสม)
+          if (!requisition) fail(bad);
+          if (requisition.status !== "issued") fail(stale("requisitions", requisition.id) ? "RF_STALE" : "RF_INVALID_TRANSITION");
           const recipe = next.recipes.find((row) => row.id === requisition.recipeId && row.revision === requisition.recipeRevision);
           if (!recipe) fail(bad);
-          const stages = record.params.stages;
-          if (!Array.isArray(stages) || stages.length !== R.MIX_STAGES.length) fail(bad);
-          stages.forEach((row, i) => { if (row?.stage !== R.MIX_STAGES[i] || ![row.mixerTemp, row.dumpTemp, row.mixMin].every((value) => typeof value === "number" && Number.isFinite(value)) || !(row.mixMin > 0)) fail(bad); });
-          const issued = requisition.lines.reduce((sum, line) => sum + (line.actualKg ?? 0), 0);
-          if (good + scrap > issued + 0.5) fail(bad);
-          // Dump temp แต่ละขั้นเทียบกับค่าของสูตรในขั้นนั้น (ค่าเผื่อ dumpTol) · ขั้นไหนหลุด = QC Hold · สูตรที่ไม่มีค่ามาตรฐานของขั้นนั้นไม่รับ
-          for (const row of stages) {
-            const standard = (recipe.stages ?? []).find((item) => item.stage === row.stage);
-            if (!standard) fail(bad);
-            if (Math.abs(row.dumpTemp - standard.dumpTemp) > recipe.dumpTol) reasons.push(`Dump temp ขั้น ${row.stage} ${row.dumpTemp}°C นอกช่วง ${standard.dumpTemp}±${recipe.dumpTol}`);
-          }
-          out.params = { stages: clone(stages), batches: requisition.batches };
+          const batchNo = record.params.batchNo;
+          if (!Number.isInteger(batchNo)) fail(bad);
+          // ชุดนอกช่วง / มีล็อตแล้ว (ล็อตเดิมทั้งใบถือทุกชุด)
+          if (!R.waitingBatches(requisition, next.lots).includes(batchNo)) fail(stale("requisitions", requisition.id) ? "RF_STALE" : bad);
+          const values = rfMixValues({ R, recipe, requisition, stages: record.params.stages, batch: true, good, scrap });
+          if (requisition.orderId !== record.orderId) fail(bad);
+          reasons.push(...values.reasons);
+          out.params = { batchNo, batches: 1, stages: values.stages };
           out.recipeId = recipe.id;
           out.readyAt = at + (Number(recipe.restHours) || 4) * R.HOUR;
-          mixingNew.push({ lot: record.id, req: requisition.id });
         } else {
           if (source?.type !== "transfer") fail(bad);
           const ti = next.transfers.findIndex((row) => row.id === source.id);
@@ -3944,6 +4021,12 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         if (record.stage !== "finishing") out.qc = reasons.length ? "hold" : "pass";
         out.holdReasons = reasons;
         put(out);
+        // ใบเบิกของล็อตผสมขยับเลขรุ่นเสมอ · ครบทุกชุด = consumed (consumedBy = ล็อตนี้)
+        if (record.stage === "mixing") {
+          const ri = next.requisitions.findIndex((row) => row.id === source.id);
+          if (!R.waitingBatches(next.requisitions[ri], next.lots).length) next.requisitions[ri] = { ...next.requisitions[ri], status: "consumed", consumedBy: record.id };
+          stampVersion("requisitions", source.id);
+        }
         // ผสมครั้งแรกของใบที่ปล่อยผลิตแล้ว = เริ่มผลิต (ใบ released → in_progress)
         if (record.stage === "mixing" && order.status === "released") {
           const oi = next.orders.findIndex((row) => row.id === order.id);
@@ -4361,6 +4444,9 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         seen.add(`${list}|${id}`);
         const index = next[list].findIndex((row) => RF_ID[list](row) === id);
         const prev = index === -1 ? null : next[list][index];
+        // สถานะใช้ผสมแล้วของใบเบิกเป็นของเซิร์ฟเวอร์ (คำนวณจากล็อตผสม): สำเนาที่ client เปลี่ยนแค่สถานะ โดยไม่ได้จ่ายบรรทัดใดเพิ่ม = เมิน
+        if (list === "requisitions" && prev && record.status === "consumed" && action === "recordMixing"
+          && bomCanon((prev.lines ?? []).map((line) => line?.actualKg ?? null)) === bomCanon((record.lines ?? []).map((line) => line?.actualKg ?? null))) continue;
         // เท่าของล่าสุดทุกช่อง (ไม่นับตราของเซิร์ฟเวอร์) = ไม่ทำอะไร ไม่ตรวจชน ไม่ตรวจสิทธิ์ (เหมือนตัวเขียนของฐานข้อมูล)
         // เอกสารคลังเคมีตัดสินว่า "เปลี่ยน" และ "ชน" ตามความหมายของคำสั่งในตัวเขียนของตัวเอง (chemDoc)
         if (prev && list !== "chemDocs" && !(list === "purchaseOrders" && typeof record.createdAt === "number" && record.createdAt !== prev.createdAt) && rfSame(rfNorm(list, prev), rfNorm(list, record), RF_NOOP[list])) continue;
@@ -4549,9 +4635,6 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       }
     }
     // ---- ตรวจความครบของคำสั่ง และคำนวณตัวเลขที่ฐานข้อมูลคำนวณเอง ----
-    // ใบเบิกที่ถูกใช้ผสม (issued → consumed) กับล็อตผสมที่เพิ่ม ต้องมาคู่กัน
-    for (const claim of claims) if (!mixingNew.some((row) => row.lot === claim.lot && row.req === claim.req)) fail("RF_INVALID_TRANSITION");
-    for (const row of mixingNew) if (!claims.some((claim) => claim.lot === row.lot && claim.req === row.req)) fail("RF_INVALID_TRANSITION");
     // รับบรรทัดของซื้อมาพร้อมล็อตวัตถุดิบไม่ได้ (ตรงกับตรวจใน app_rf_save)
     if (partReceipts.length && newLots.length) fail("RF_INVALID_PURCHASE");
     // ตรวจสอบรับเข้า: ล็อตวัตถุดิบใหม่ล็อตเดียวของคำสั่งนี้ ต้องตรงกับบรรทัดที่รับ (เลขล็อต วัตถุดิบ ปริมาณ วันหมดอายุ)
@@ -7175,11 +7258,14 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       if (!costSeeCost(actor)) fail("RF_FORBIDDEN");
       const rf = costRfData();
       const requisitions = new Map((rf.requisitions ?? []).map((row) => [row.id, row]));
-      const lots = (rf.lots ?? []).filter((lot) => lot.stage === "mixing").sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)).slice(0, 200).map((lot) => {
+      const lots = (rf.lots ?? []).filter((lot) => lot.stage === "mixing" && !lot.cancelled).sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)).slice(0, 200).map((lot) => {
         const mixed = (lot.sources ?? []).filter((source) => source?.type === "requisition").map((source) => requisitions.get(source.id)).filter(Boolean);
+        // ล็อตต่อชุดผสม (20270307010000): นับหนึ่งชุด กิโลของใบเบิกหารด้วยจำนวนชุด (ปัด 4 ตำแหน่ง) · ล็อตเดิมทั้งใบตามเดิม
+        const batchLot = lot.params?.batchNo !== undefined && lot.params.batchNo !== null;
+        const share = (kg, row) => (kg === null || kg === undefined ? null : batchLot ? Math.round(Math.round(kg * 1e4) / (Number(row.batches) || 1)) / 1e4 : kg);
         return {
           lotNo: lot.id, orderId: lot.orderId, recipeId: lot.recipeId, recipeRevision: mixed[0]?.recipeRevision ?? lot.recipeRevision ?? null, batches: Number(lot.params?.batches) || 0, createdAt: Number(lot.createdAt) || 0,
-          requisitions: mixed.map((row) => ({ id: row.id, issuedAt: row.issuedAt ?? null, lines: (row.lines ?? []).map((line) => ({ materialCode: line.materialCode, stage: line.stage ?? 1, targetKg: line.targetKg ?? null, actualKg: line.actualKg ?? null, weighedAt: line.weighedAt ?? null })) })),
+          requisitions: mixed.map((row) => ({ id: row.id, issuedAt: row.issuedAt ?? null, lines: (row.lines ?? []).map((line) => ({ materialCode: line.materialCode, stage: line.stage ?? 1, targetKg: share(line.targetKg, row), actualKg: share(line.actualKg, row), weighedAt: line.weighedAt ?? null })) })),
         };
       });
       return clone({
@@ -7531,6 +7617,8 @@ export function installMockSupabase(win, create, options = {}) {
     rfDemo: params.has("rfdemo"),
     // ?rffix=1&as=persona-rbh (หรือ persona-rb) คู่กับ ?sandbox=1 = ชุดสาธิตของ RubberFlow + เปิดเป็นบัญชีทดสอบนั้น: ดูปุ่มแก้ไข / ยกเลิกของหัวหน้า RB (batch 1)
     rfFix: params.has("rffix"),
+    // ?rfmix=1&as=persona-rbh (หรือ persona-rb) คู่กับ ?sandbox=1 = ชุดสาธิตของ RubberFlow + ใบเบิกหลายชุดที่ผสมทีละชุด (หนึ่งล็อตผสมต่อหนึ่งชุดผสม)
+    rfMix: params.has("rfmix"),
     // ?bomdemo=1 = ฐานข้อมูลจำลองของ BOM ที่ยังว่าง เริ่มด้วยชุดสาธิตของ modules/bom-seed.js (ชิ้นงาน BOM ใบสั่งผลิต เป้าพร้อมจำนวนคน)
     bomDemo: params.has("bomdemo"),
     // ?ganttdemo=1 = ชุดสาธิตของ ?bomdemo=1 + ใบสาธิตแผนผลิต (ช้า / เสี่ยง / PT-BG คู่ขนาน) + วันหยุดบริษัทข้างหน้า · เปิดที่ #/pp?p=gantt

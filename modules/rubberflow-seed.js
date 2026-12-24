@@ -211,7 +211,7 @@
       if (until === "request") return { reqId };
       const kg = recipeLines(recipe).reduce((sum, line) => sum + line.kgPerBatch, 0);
       const mx = A.recordMixing(d, {
-        reqId, machine: isM ? "KN-01 Kneader 75L" : "BM-02 Banbury 110L", shift: "D",
+        reqId, batchNo: 1, machine: isM ? "KN-01 Kneader 75L" : "BM-02 Banbury 110L", shift: "D",
         stages: recipe.stages.map((row) => ({
           stage: row.stage, mixerTemp: r1(gauss(row.mixerTemp, 1.5)),
           dumpTemp: r1(gauss(row.dumpTemp, recipe.dumpTol / 3.2)), mixMin: r1(gauss(row.mixMin, 0.1)),

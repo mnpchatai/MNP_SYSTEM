@@ -804,7 +804,7 @@ const go = async (s, rig, persona, name, payload) => {
 // ใบเบิก 1 batch (จ่ายทันที) → ผสม → (ข้ามเวลาบ่ม) → ส่งมอบ → SR รับ : คืน id ของแต่ละเอกสาร
 async function mixAndSend(s, rig, order, { dump1 = 110, outputKg = 48 } = {}) {
   const requisition = (await go(s, rig, "persona-rb", "createRequisition", { orderId: order, batches: 1, note: "ทดสอบ" })).result;
-  const mx = (await go(s, rig, "persona-rb", "recordMixing", { reqId: requisition, machine: "KN-01 Kneader 75L", shift: "D", stages: [{ ...STAGES2[0], dumpTemp: dump1 }, STAGES2[1]], outputKg, scrapKg: 1 })).result;
+  const mx = (await go(s, rig, "persona-rb", "recordMixing", { reqId: requisition, batchNo: 1, machine: "KN-01 Kneader 75L", shift: "D", stages: [{ ...STAGES2[0], dumpTemp: dump1 }, STAGES2[1]], outputKg, scrapKg: 1 })).result;
   return { requisition, mx };
 }
 
@@ -846,7 +846,7 @@ test("the whole line on the database: receive → FEFO requisition (issued at on
   await inSync(s, rig, "second requisition issued");
 
   // ผสม: สองขั้น · Dump temp ขั้น 2 ตามสูตร → ผ่าน · ใบเบิกถูกใช้ · ใบสั่งผลิต released → in_progress ในคำสั่งเดียวกัน
-  const mx = (await go(s, rig, "persona-rb", "recordMixing", { reqId: requisition, machine: "KN-01 Kneader 75L", shift: "D", stages: STAGES2, outputKg: 48, scrapKg: 1 })).result;
+  const mx = (await go(s, rig, "persona-rb", "recordMixing", { reqId: requisition, batchNo: 1, machine: "KN-01 Kneader 75L", shift: "D", stages: STAGES2, outputKg: 48, scrapKg: 1 })).result;
   assert.equal(mx, `MX-${TODAY}-01`);
   const mixed = (await master()).lots[0];
   assert.deepEqual([mixed.qc, mixed.holdReasons, mixed.operator, mixed.readyAt], ["pass", [], "ประยุทธ รีดยาง", NOW + 4 * 3600000]);
@@ -1011,7 +1011,7 @@ test("an old requisition that is still weighing: weigh it line by line within th
   assert.equal(old(first).status, "issued");
   await inSync(s, rig, "both issued");
   // mixing takes the issued old requisition like any other
-  const mx = (await go(s, rig, "persona-rb", "recordMixing", { reqId: first, machine: "KN-01 Kneader 75L", shift: "D", stages: STAGES2, outputKg: 49, scrapKg: 0.5 })).result;
+  const mx = (await go(s, rig, "persona-rb", "recordMixing", { reqId: first, batchNo: 1, machine: "KN-01 Kneader 75L", shift: "D", stages: STAGES2, outputKg: 49, scrapKg: 0.5 })).result;
   assert.equal((await master()).requisitions.find((row) => row.id === first).consumedBy, mx);
   await rig.store.loadAudit(true);
   const actions = rig.store.audit().entries.map((entry) => entry.action);
@@ -1421,12 +1421,12 @@ test("a station lot is recorded only on a released / in-progress / on-hold work 
   const requisition = (await go(s, rig, "persona-rb", "createRequisition", { orderId: order, batches: 1 })).result;
   await go(s, rig, "persona-rbh", "setOrderStatus", { id: order, status: "cancelled" });
   await s.as("persona-rb");
-  const mixing = { reqId: requisition, machine: "KN-01 Kneader 75L", shift: "D", stages: STAGES2, outputKg: 48, scrapKg: 1 };
+  const mixing = { reqId: requisition, batchNo: 1, machine: "KN-01 Kneader 75L", shift: "D", stages: STAGES2, outputKg: 48, scrapKg: 1 };
   assert.match(rig.store.run("recordMixing", mixing).error.message, /ถูกยกเลิกแล้ว/, "the page refuses before sending");
   // ข้ามหน้าจอ: ส่งล็อตผสม + ใบเบิกที่ใช้แล้วตรงไปที่ฐานข้อมูล → RF_INVALID_TRANSITION และไม่มีอะไรเปลี่ยน
   const snapshot = await s.call("app_rf_master");
   const lot = { id: `MX-${TODAY}-99`, stage: "mixing", orderId: order, recipeId: "RC-TEST-01", uom: "kg", machine: "KN-01", shift: "D", sources: [{ type: "requisition", id: requisition }],
-    params: { stages: STAGES2, batches: 1 }, goodQty: 48, scrapQty: 1, qc: "pass", holdReasons: [], transferredQty: 0, createdAt: NOW, operator: "x" };
+    params: { batchNo: 1, stages: STAGES2, batches: 1 }, goodQty: 48, scrapQty: 1, qc: "pass", holdReasons: [], transferredQty: 0, createdAt: NOW, operator: "x" };
   const changes = { lots: { upsert: [lot] }, requisitions: { upsert: [{ ...snapshot.requisitions[0], status: "consumed", consumedBy: lot.id }] } };
   const reply = await s.mock.client.rpc("app_rf_save", { p_changes: changes, p_base_version: snapshot.version, p_action: "recordMixing" });
   assert.equal(reply.error?.code, "RF_INVALID_TRANSITION", "a cancelled work order takes no mixing lot");
@@ -1440,7 +1440,7 @@ test("a work order on hold still takes station lots", async () => {
   const { order } = await prepare(s, rig);
   const requisition = (await go(s, rig, "persona-rb", "createRequisition", { orderId: order, batches: 1 })).result;
   await go(s, rig, "persona-rbh", "setOrderStatus", { id: order, status: "on_hold" });
-  const mx = (await go(s, rig, "persona-rb", "recordMixing", { reqId: requisition, machine: "KN-01 Kneader 75L", shift: "D", stages: STAGES2, outputKg: 48, scrapKg: 1 })).result;
+  const mx = (await go(s, rig, "persona-rb", "recordMixing", { reqId: requisition, batchNo: 1, machine: "KN-01 Kneader 75L", shift: "D", stages: STAGES2, outputKg: 48, scrapKg: 1 })).result;
   const master = await s.call("app_rf_master");
   assert.ok(master.lots.some((row) => row.id === mx));
   assert.equal(master.orders[0].status, "on_hold");
@@ -2149,4 +2149,162 @@ test("batch 1: correcting a counted finishing lot re-cuts its boxes and moves th
   m = await master();
   assert.deepEqual([m.orders[0].producedQty, m.fgBoxes.every((box) => box.status === "cancelled"), m.transfers.find((row) => row.id === m.lots.find((item) => item.id === fn).sources[0].id).remaining], [0, true, 98]);
   await inSync(s, rig, "finishing cancelled");
+});
+
+// ---------- หนึ่งล็อตผสมต่อหนึ่งชุดผสม (20270307010000) ----------
+// ส่งล็อตผสมตรงไปที่ฐานข้อมูล (ข้ามหน้าจอ) ในนาม RB คืนรหัสข้อผิดพลาด (undefined = บันทึกได้) · ไม่ผ่าน = ไม่มีอะไรเปลี่ยน
+async function sendMixing(s, { order, requisition, params, goodQty = 48, scrapQty = 1, id = `MX-${TODAY}-90`, base }) {
+  await s.as("persona-rb");
+  const snapshot = await s.call("app_rf_master");
+  const lot = { id, stage: "mixing", orderId: order, uom: "kg", machine: "KN-01", shift: "D", sources: [{ type: "requisition", id: requisition }], params, goodQty, scrapQty, qc: "pass", holdReasons: [], transferredQty: 0, createdAt: NOW, operator: "x" };
+  const reply = await s.mock.client.rpc("app_rf_save", { p_changes: { lots: { upsert: [lot] } }, p_base_version: base ?? snapshot.version, p_action: "recordMixing" });
+  if (reply.error) assert.equal((await s.call("app_rf_master")).version, snapshot.version, `${reply.error.code}: nothing was written`);
+  return reply.error?.code;
+}
+const mixInput = (reqId, batchNo, extra = {}) => ({ reqId, batchNo, machine: "KN-01 Kneader 75L", shift: "D", stages: STAGES2, outputKg: 48, scrapKg: 1, ...extra });
+const reqOf = async (s, id) => (await s.call("app_rf_master")).requisitions.find((row) => row.id === id);
+
+test("one mixing record per batch: each batch once, the requisition stays issued until every batch is mixed, and a cancelled lot frees only its batch", async () => {
+  const s = await session();
+  const rig = await s.make();
+  const { order } = await prepare(s, rig, { target: 400 });
+  const requisition = (await go(s, rig, "persona-rb", "createRequisition", { orderId: order })).result;
+  assert.equal((await reqOf(s, requisition)).batches, 2);
+  const before = (await s.call("app_rf_master")).version;
+
+  const second = (await go(s, rig, "persona-rb", "recordMixing", mixInput(requisition, 2))).result;
+  const lot = (await s.call("app_rf_master")).lots.find((row) => row.id === second);
+  assert.deepEqual([lot.params.batchNo, lot.params.batches, lot.params.stages, lot.readyAt], [2, 1, STAGES2, NOW + 4 * 3600000]);
+  assert.deepEqual([(await reqOf(s, requisition)).status, (await reqOf(s, requisition)).consumedBy], ["issued", undefined], "one of two batches is mixed");
+  await inSync(s, rig, "batch 2 mixed first");
+
+  // กติกาของฐานข้อมูล: ชุดซ้ำ / นอกช่วง / ไม่บอกชุด / ส่วนขาดหรือผิด / เกินวัตถุดิบต่อชุด (50 kg + 0.5)
+  const send = (params, extra) => sendMixing(s, { order, requisition, params, ...extra });
+  assert.equal(await send({ batchNo: 2, stages: STAGES2 }, { base: before }), "RF_STALE", "the requisition moved on with the other mixing lot");
+  assert.equal(await send({ batchNo: 2, stages: STAGES2 }), "RF_INVALID_LOT", "batch 2 is taken");
+  assert.equal(await send({ batchNo: 3, stages: STAGES2 }), "RF_INVALID_LOT", "there is no batch 3");
+  assert.equal(await send({ stages: STAGES2 }), "RF_INVALID_LOT", "a new lot names its batch");
+  assert.equal(await send({ batchNo: "1", stages: STAGES2 }), "RF_INVALID_LOT");
+  assert.equal(await send({ batchNo: 1.5, stages: STAGES2 }), "RF_INVALID_LOT");
+  assert.equal(await send({ batchNo: 1, stages: [STAGES2[0]] }), "RF_INVALID_LOT", "stage 2 is missing");
+  assert.equal(await send({ batchNo: 1, stages: [...STAGES2, STAGES2[1]] }), "RF_INVALID_LOT", "a part twice");
+  assert.equal(await send({ batchNo: 1, stages: [...STAGES2, { stage: 4, mixerTemp: 1, dumpTemp: 1, mixMin: 1 }] }), "RF_INVALID_LOT", "an unknown part");
+  assert.equal(await send({ batchNo: 1, stages: [{ ...STAGES2[0], mixMin: 1441 }, STAGES2[1]] }), "RF_INVALID_LOT");
+  assert.equal(await send({ batchNo: 1, stages: STAGES2 }, { goodQty: 50, scrapQty: 0.6 }), "RF_INVALID_LOT", "over one batch of material");
+  assert.match(rig.store.run("recordMixing", mixInput(requisition, 2)).error.message, /ชุดผสมนี้บันทึกแล้ว/, "the page says it first");
+
+  // ยกเลิกใบเบิกไม่ได้ขณะมีล็อตผสม (บอกล็อตแรก)
+  const cancel = await (async () => {
+    await s.as("persona-rbh");
+    const snapshot = await s.call("app_rf_master");
+    const row = snapshot.requisitions.find((item) => item.id === requisition);
+    return s.mock.client.rpc("app_rf_save", { p_changes: { requisitions: { upsert: [{ ...row, status: "cancelled", cancel: { reason: "ทดสอบยกเลิก" } }] } }, p_base_version: snapshot.version, p_action: "cancelRequisition" });
+  })();
+  assert.equal(cancel.error?.message, `RF_USED_DOWNSTREAM lot:${second}`);
+
+  // ชุดที่สอง = ครบ: ใบเบิก consumed โดยล็อตล่าสุด
+  const first = (await go(s, rig, "persona-rb", "recordMixing", mixInput(requisition, 1))).result;
+  assert.deepEqual([(await reqOf(s, requisition)).status, (await reqOf(s, requisition)).consumedBy], ["consumed", first]);
+  await inSync(s, rig, "both batches mixed");
+
+  // ต้นทุน: ล็อตรายชุดนับหนึ่งชุด กิโลของใบหารสอง
+  await s.as("persona-1");
+  const cost = await s.call("app_rf_cost_data");
+  const costLot = cost.lots.find((row) => row.lotNo === second);
+  assert.equal(costLot.batches, 1);
+  assert.deepEqual(costLot.requisitions[0].lines.map((line) => [line.materialCode, line.actualKg]).reduce((sum, [code, kg]) => ({ ...sum, [code]: (sum[code] ?? 0) + kg }), {}), { "EPDM-55": 31.25, "CB-N550": 18.75 });
+
+  // ยกเลิกล็อตของชุดแรกที่บันทึก: ใบกลับเป็น issued ว่างเฉพาะชุดนั้น
+  await go(s, rig, "persona-rbh", "cancelLot", { lotId: second, reason: "บันทึกผิดชุด" });
+  assert.deepEqual([(await reqOf(s, requisition)).status, (await reqOf(s, requisition)).consumedBy], ["issued", undefined]);
+  assert.deepEqual(rules.waitingBatches(await reqOf(s, requisition), (await s.call("app_rf_master")).lots), [2]);
+  await inSync(s, rig, "batch 2 freed");
+  await go(s, rig, "persona-rb", "recordMixing", mixInput(requisition, 2));
+  assert.equal((await reqOf(s, requisition)).status, "consumed");
+});
+
+test("a cancelled work order with a partly mixed requisition takes back only the unmixed batches' chemicals", async () => {
+  const s = await session();
+  const rig = await s.make();
+  const { order } = await prepare(s, rig, { target: 400 });
+  const requisition = (await go(s, rig, "persona-rb", "createRequisition", { orderId: order })).result;
+  await go(s, rig, "persona-rb", "recordMixing", mixInput(requisition, 1));
+  // ใบที่กำลังผลิตถูกยกเลิกจากฝั่งใบ PI (ไม่ใช่ปุ่มของ RubberFlow): ตั้งสถานะในฐานข้อมูลจำลองแล้วให้หน้าตามทัน
+  // ยอด ST ของข้อมูลทดสอบ (stockRb) ซ้ำกับคลัง RB: เอาออกก่อน ไม่ให้ยอดคืนชนเพดานยอดรับเข้าของล็อต
+  s.mock.rf.edit((m) => {
+    m.version += 1;
+    m.orders.find((row) => row.id === order).status = "cancelled";
+    m.versions.orders[order] = m.version;
+    for (const lot of m.materialLots) { lot.qtyKg = 0; m.versions.materialLots[lot.lotNo] = m.version; }
+  });
+  await rig.store.catchUp();
+  await s.as("persona-rb");
+  const req = await reqOf(s, requisition);
+  const full = req.lines.map((line) => line.actualKg);
+  const share = req.lines.map((line) => rules.returnableKgOf(req, line, rig.store.data().lots));
+  assert.deepEqual(share, full.map((kg) => Math.round(Math.round(kg * 1e4) / 2) / 1e4));
+  assert.match(rig.store.run("returnRequisition", { id: requisition, kgs: full, note: "คืนเต็ม" }).error.message, /ส่วนที่ยังไม่ผสม/);
+
+  // ข้ามหน้าจอ: เกินส่วนที่ยังไม่ผสม = ปฏิเสธ · น้อยกว่าโดยไม่มีเหตุผล = ปฏิเสธ
+  const send = async (kgs, returnNote = "") => {
+    const snapshot = await s.call("app_rf_master");
+    const row = snapshot.requisitions.find((item) => item.id === requisition);
+    const lines = row.lines.map((line, i) => ({ ...line, returnedKg: kgs[i] }));
+    return (await s.mock.client.rpc("app_rf_save", { p_changes: { requisitions: { upsert: [{ ...row, lines, returnNote }] } }, p_base_version: snapshot.version, p_action: "returnRequisition" })).error?.code;
+  };
+  assert.equal(await send(full), "RF_INVALID_REQUISITION");
+  assert.equal(await send(share.map((kg) => kg - 0.5)), "RF_INVALID_REQUISITION", "short without a note");
+
+  const rbKg = async () => Object.fromEntries((await s.call("app_rf_master")).materialLots.map((lot) => [lot.lotNo, lot.rbKg]));
+  const before = await rbKg();
+  await go(s, rig, "persona-rb", "returnRequisition", { id: requisition, kgs: share });
+  const after = await rbKg();
+  req.lines.forEach((line, i) => assert.ok(after[line.lotNo] >= before[line.lotNo] + share[i] - 1e-9, line.lotNo));
+  assert.deepEqual((await reqOf(s, requisition)).lines.map((line) => line.returnedKg), share);
+  await inSync(s, rig, "unmixed share returned");
+});
+
+test("the recipe's standards decide which parts a batch must record; optional parts may be added and removed by a correction", async () => {
+  const s = await session();
+  const rig = await s.make();
+  const { order } = await prepare(s, rig);
+  const parts = [{ stage: 0, mixMin: 12 }, ...STAGES2, { stage: 3, mixerTemp: 60, dumpTemp: 95, mixMin: 2 }];
+  await s.as("persona-1");
+  await saved(rig.store.run("createRecipe", { ...RECIPE, id: "RC-MIX4", stages: parts }));
+  await saved(rig.store.run("approveRecipe", { id: "RC-MIX4", revision: 1 }));
+  assert.deepEqual((await s.call("app_rf_master")).recipes.find((row) => row.id === "RC-MIX4").stages, parts, "the four parts are stored in order, preparation keeps its minutes only");
+  await s.as("persona-pp");
+  const four = (await saved(rig.store.run("createOrder", { ...ORDER, recipeId: "RC-MIX4" }))).result;
+  await saved(rig.store.run("setOrderStatus", { id: four, status: "released" }));
+  const requisition = (await go(s, rig, "persona-rb", "createRequisition", { orderId: four })).result;
+  const send = (stages) => sendMixing(s, { order: four, requisition, params: { batchNo: 1, stages } });
+  assert.equal(await send(STAGES2), "RF_INVALID_LOT", "the recipe has standards for preparation and stage 3");
+  assert.equal(await send(parts.slice(0, 3)), "RF_INVALID_LOT", "stage 3 is missing");
+  assert.match(rig.store.run("recordMixing", mixInput(requisition, 1, { stages: parts.slice(1) })).error.message, /ต้องกรอกค่าของ ขั้นเตรียมวัตถุดิบ ให้ครบ/);
+  const hot = [parts[0], parts[1], parts[2], { ...parts[3], dumpTemp: 101 }];
+  const held = (await go(s, rig, "persona-rb", "recordMixing", mixInput(requisition, 1, { stages: hot }))).result;
+  const lot = (await s.call("app_rf_master")).lots.find((row) => row.id === held);
+  assert.deepEqual([lot.qc, lot.holdReasons, lot.params.stages], ["hold", ["Dump temp ขั้น 3 101°C นอกช่วง 95±5"], hot]);
+  await inSync(s, rig, "four parts recorded");
+
+  // สูตรสองขั้น: ส่วนที่สูตรไม่มีค่ามาตรฐานไม่บังคับ · แก้ไขเพิ่มแล้วเอาออกได้
+  const plain = (await go(s, rig, "persona-rb", "createRequisition", { orderId: order })).result;
+  const mx = (await go(s, rig, "persona-rb", "recordMixing", mixInput(plain, 1))).result;
+  const lotNow = async () => (await s.call("app_rf_master")).lots.find((row) => row.id === mx);
+  await go(s, rig, "persona-rbh", "correctLot", { lotId: mx, reason: "จดขั้น 3 ตกไป", params: { stage3: { mixerTemp: 60, dumpTemp: 200, mixMin: 2 } } });
+  assert.deepEqual((await lotNow()).params.stages.map((row) => row.stage), [1, 2, 3]);
+  assert.equal((await lotNow()).qc, "pass", "a part without a recipe standard holds nothing");
+  assert.deepEqual((await lotNow()).corrections.at(-1).changes["stage3.dumpTemp"], [null, 200]);
+  assert.match(rig.store.run("correctLot", { lotId: mx, reason: "กรอกไม่ครบ", params: { stage0: { mixMin: "" }, stage3: { mixMin: "" } } }).error.message, /ต้องกรอกค่าของ ขั้น 3 ให้ครบ/);
+  await go(s, rig, "persona-rbh", "correctLot", { lotId: mx, reason: "ไม่ได้ทำขั้น 3", params: { stage3: { mixerTemp: "", dumpTemp: "", mixMin: "" } } });
+  assert.deepEqual((await lotNow()).params.stages.map((row) => row.stage), [1, 2]);
+  assert.deepEqual((await lotNow()).corrections.at(-1).changes["stage3.mixMin"], [2, null]);
+  assert.equal((await lotNow()).params.batchNo, 1, "the batch number stays");
+  await inSync(s, rig, "optional part added and removed");
+
+  // สูตรข้อมูลเก่าที่ไม่มีค่ามาตรฐานขั้น 1: ส่งแถวขั้น 1 = RF_INVALID_RECIPE · ไม่ส่ง = RF_INVALID_LOT
+  await go(s, rig, "persona-rbh", "cancelLot", { lotId: mx, reason: "ทดสอบสูตรเก่า" });
+  s.mock.rf.edit((m) => { m.version += 1; const recipe = m.recipes.find((row) => row.id === "RC-TEST-01"); recipe.stages = recipe.stages.filter((row) => row.stage !== 1); });
+  assert.equal(await sendMixing(s, { order, requisition: plain, params: { batchNo: 1, stages: STAGES2 } }), "RF_INVALID_RECIPE");
+  assert.equal(await sendMixing(s, { order, requisition: plain, params: { batchNo: 1, stages: [STAGES2[1]] } }), "RF_INVALID_LOT");
 });

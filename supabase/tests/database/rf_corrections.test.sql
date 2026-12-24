@@ -137,7 +137,7 @@ create function rc_t.use_qty(p_id text, p_qty numeric) returns jsonb language sq
   select jsonb_build_object('sources', jsonb_build_array((rc_t.lot(p_id) -> 'sources' -> 0) || jsonb_build_object('qty', p_qty)))
 $$;
 create function rc_t.mix_params(p_dump2 numeric) returns jsonb language sql immutable as $$
-  select jsonb_build_object('params', jsonb_build_object('stages', jsonb_build_array(
+  select jsonb_build_object('params', jsonb_build_object('batchNo', 1, 'stages', jsonb_build_array(
     jsonb_build_object('stage', 1, 'mixerTemp', 80, 'dumpTemp', 115, 'mixMin', 3),
     jsonb_build_object('stage', 2, 'mixerTemp', 90, 'dumpTemp', p_dump2, 'mixMin', 2)), 'batches', 1))
 $$;

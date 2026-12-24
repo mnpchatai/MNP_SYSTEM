@@ -106,9 +106,13 @@
   const MIX_STAGES = Object.freeze([1, 2]);
   // สูตรตามใบสูตรจริงของโรงงาน (สูตรแบบน้ำหนัก): หนึ่งชุดผสมมี 4 ส่วน = ขั้นเตรียมวัตถุดิบ (0) + ผสมขั้น 1 2 3 · แต่ละบรรทัดใส่เป็นน้ำหนักต่อชุดผสม { materialCode, stage 0..3, kg, unit "kg"|"g", phr = kg }
   // kg เป็นกิโลกรัมเสมอ (ไม่เกิน 4 ตำแหน่ง) unit คือหน่วยที่ผู้ใช้กรอก/แสดง · phr เขียนเท่า kg เพื่อให้ตัวคำนวณเดิมที่แบ่งตาม phr ÷ รวม phr × batchKg ได้ kg เดิมเป๊ะ · batchKg = ผลรวม kg (คำนวณ ไม่ได้กรอก)
-  // ค่าผสม (mixerTemp dumpTemp mixMin) ยังมีเฉพาะขั้น 1 และ 2 (MIX_STAGES) · ขั้นเตรียมและขั้น 3 เป็นแค่ส่วนของรายการวัตถุดิบ · สูตรเดิมแบบ PHR (stage 1|2) ใช้ได้เหมือนเดิม
+  // ค่ามาตรฐานและค่าที่บันทึกตอนผสม (20270307010000): ขั้น 1 และ 2 (MIX_STAGES) บังคับ · ขั้น 3 มีค่ามาตรฐานได้ (ไม่บังคับ) · ขั้นเตรียมวัตถุดิบมีแค่เวลา (mixMin) · สูตรเดิมแบบ PHR (stage 1|2) ใช้ได้เหมือนเดิม
   const PARTS = Object.freeze([0, 1, 2, 3]);
   const partLabel = (stage) => (Number(stage) === 0 ? "ขั้นเตรียมวัตถุดิบ" : `ขั้น ${Number(stage)}`);
+  const MIX_PARTS = PARTS;
+  const mixKeys = (stage) => (Number(stage) === 0 ? ["mixMin"] : ["mixerTemp", "dumpTemp", "mixMin"]);
+  // ส่วนที่ต้องบันทึกตอนผสมของสูตร: ขั้น 1 2 เสมอ · ส่วนอื่นเมื่อสูตร (revision ของใบเบิก) มีค่ามาตรฐานของส่วนนั้น
+  const mixPartRequired = (recipe, stage) => MIX_STAGES.includes(stage) || Boolean(recipeStage(recipe, stage));
   const isWeightItem = (item) => typeof item?.kg === "number" && Number.isFinite(item.kg);
   const isWeightRecipe = (recipe) => Array.isArray(recipe?.items) && recipe.items.length > 0 && recipe.items.every(isWeightItem);
   const round4 = (value) => Math.round(Number(value) * 1e4) / 1e4;
@@ -129,9 +133,10 @@
     stages: Object.freeze([{ stage: 1, mixerTemp: 80, dumpTemp: 110, mixMin: 3 }, { stage: 2, mixerTemp: 90, dumpTemp: 130, mixMin: 2 }]),
   });
   function recipeStandards(recipe) {
-    const stages = MIX_STAGES.map((stage) => {
+    // ขั้นเตรียมวัตถุดิบ (เวลาอย่างเดียว) และขั้น 3 ที่สูตรมี ถูกเก็บต่อไปด้วย · สูตรที่ไม่มี = ไม่เติมค่าให้
+    const stages = MIX_PARTS.flatMap((stage) => {
       const row = recipeStage(recipe, stage) ?? RECIPE_DEFAULTS.stages.find((fallback) => fallback.stage === stage);
-      return { stage, mixerTemp: row.mixerTemp, dumpTemp: row.dumpTemp, mixMin: row.mixMin };
+      return row ? [Object.fromEntries([["stage", stage], ...mixKeys(stage).map((key) => [key, row[key]])])] : [];
     });
     return {
       productCode: recipe?.productCode ?? RECIPE_DEFAULTS.productCode,
@@ -497,6 +502,37 @@
   // ใบเบิกที่หน้าผสมยางเลือกได้: จ่ายครบแล้ว (issued) และ WO ยังไม่ถูกยกเลิก
   const mixableRequisitions = (data) => (data?.requisitions ?? []).filter((requisition) => requisition.status === "issued" && (data?.orders ?? []).find((order) => order.id === requisition.orderId)?.status !== "cancelled");
 
+  // ---------- หนึ่งล็อตผสมต่อหนึ่งชุดผสม (20270307010000) ----------
+  // ล็อตผสมใหม่มี params.batchNo (ชุดที่ 1..batches ของใบเบิก) · ล็อตเดิม (ไม่มี batchNo) คือทั้งใบ จึงถือครองทุกชุด · ล็อตที่ยกเลิกไม่นับ
+  const BATCH_TAKEN_TEXT = "ชุดผสมนี้บันทึกแล้ว เลือกชุดผสมที่ยังรอผสม";
+  const partIncompleteText = (stage) => `ต้องกรอกค่าของ ${partLabel(stage)} ให้ครบ`;
+  const isBatchLot = (lot) => lot?.params?.batchNo !== undefined && lot.params.batchNo !== null;
+  // ล็อตผสม (ยังไม่ยกเลิก) ของใบเบิก เรียงตามเลขล็อต
+  const mixingLotsOf = (requisition, lots) => activeRows(lots)
+    .filter((lot) => lot.stage === "mixing" && (lot.sources ?? []).some((source) => source?.type === "requisition" && source.id === requisition?.id))
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  function requisitionBatches(requisition, lots) {
+    const mine = mixingLotsOf(requisition, lots);
+    const whole = mine.find((lot) => !isBatchLot(lot));
+    return Array.from({ length: Math.max(0, Math.floor(Number(requisition?.batches) || 0)) }, (_, index) => ({
+      batchNo: index + 1,
+      lot: whole ?? mine.find((lot) => Number(lot.params.batchNo) === index + 1) ?? null,
+    }));
+  }
+  const waitingBatches = (requisition, lots) => requisitionBatches(requisition, lots).filter((row) => !row.lot).map((row) => row.batchNo);
+  const mixedBatchCount = (requisition, lots) => requisitionBatches(requisition, lots).filter((row) => row.lot).length;
+  // ข้อความ "ผสมแล้ว 1/3 ชุด" ของใบที่มีหลายชุด · ใบชุดเดียว = "" (สถานะบอกอยู่แล้ว)
+  const mixedText = (requisition, lots) => (Number(requisition?.batches) > 1 ? `ผสมแล้ว ${mixedBatchCount(requisition, lots)}/${requisition.batches} ชุด` : "");
+  const issuedPerBatchKg = (requisition) => issuedKgOf(requisition) / (Number(requisition?.batches) || 1);
+  // เคมีของบรรทัดที่ยังคืนได้ = ส่วนของชุดที่ยังไม่ผสม (ตรงกับ private.rf_return_requisitions: นับล็อตผสมที่ใช้งาน ปัด 4 ตำแหน่ง) · ยังไม่ผสมเลย = ยอดที่จ่ายเป๊ะ ไม่ปัด
+  // คิดเป็นจำนวนเต็มหน่วยหนึ่งในหมื่นกิโลกรัม ให้ครึ่งพอดีปัดตรงกับ round() ของฐานข้อมูล
+  function returnableKgOf(requisition, line, lots) {
+    const actual = typeof line?.actualKg === "number" ? line.actualKg : 0;
+    const batches = Number(requisition?.batches) || 0;
+    const mixed = mixingLotsOf(requisition, lots).length;
+    return mixed && batches ? Math.round((Math.round(actual * 1e4) * Math.max(0, batches - mixed)) / batches) / 1e4 : actual;
+  }
+
   // ---------- เอกสารคลังเคมี ST / RB (chemDocs · ตรงกับ private.rf_save_chem_docs ของ 20261220010000 และ mock ของ harness) ----------
   // { id: CR- | CT- | CC- -yyyymmdd-nn, kind: request | return | count, status, lines, note, reason, createdAt, createdBy, doneAt?, doneBy? }
   // request: open → partial → done | closed (ST ปิดยอดพร้อมเหตุผล) | cancelled (RB ยกเลิกก่อนจ่าย) · lines [{ materialCode, qtyKg, issuedKg, issues: [{ lotNo, kg, at, by }] }]
@@ -637,7 +673,7 @@
     wh: (doc) => `ทำรายการไม่ได้ เพราะคลังสินค้าสำเร็จรูป (WH) รับหรือส่งมอบกล่องของล็อต ${doc} แล้ว ให้คลังสินค้าสำเร็จรูป (WH) ย้อนการรับเข้าก่อน`,
   });
   const downstreamText = (kind, doc) => (DOWNSTREAM_TEXT[kind] ? DOWNSTREAM_TEXT[kind](doc) : FIX_INVALID_TEXT);
-  // ค่าที่หัวหน้า RB แก้ได้ต่อสถานี (นอกจากงานดี ของเสีย สาเหตุของเสีย และปริมาณที่ใช้จากต้นทาง) · ผสม = ทั้งสองขั้น (stage<N>.<ค่า>)
+  // ค่าที่หัวหน้า RB แก้ได้ต่อสถานี (นอกจากงานดี ของเสีย สาเหตุของเสีย และปริมาณที่ใช้จากต้นทาง) · ผสม = ทุกส่วนที่บันทึก (stage<N>.<ค่า>)
   const FIX_PARAMS = Object.freeze({
     mixing: Object.freeze(["mixerTemp", "dumpTemp", "mixMin"]),
     extrusion: Object.freeze(["thickness", "width", "weightPerM", "reworkKg"]),
@@ -668,7 +704,12 @@
     if (user) return { kind: "lot", doc: user.id };
     return Number(transfer.remaining) < Number(transfer.qtyReceived) - 1e-9 ? { kind: "lot", doc: transfer.id } : null;
   }
-  const requisitionBlocker = (requisition) => (requisition?.status === "consumed" ? { kind: "lot", doc: requisition.consumedBy ?? requisition.id } : null);
+  // ใบเบิกที่มีล็อตผสมที่ยังไม่ยกเลิก (ผสมบางชุดหรือครบ) ยกเลิกไม่ได้ · บอกล็อตแรกตามเลขล็อต
+  function requisitionBlocker(requisition, lots) {
+    const lot = mixingLotsOf(requisition, lots)[0];
+    if (lot) return { kind: "lot", doc: lot.id };
+    return requisition?.status === "consumed" ? { kind: "lot", doc: requisition.consumedBy ?? requisition.id } : null;
+  }
   // ชื่อค่าในประวัติการแก้ไข (changes ของ corrections) → ข้อความไทย
   const FIX_FIELD_LABEL = Object.freeze({
     goodQty: "งานดี", scrapQty: "ของเสีย", scrapReason: "สาเหตุของเสีย", useQty: "ปริมาณที่ใช้จากต้นทาง", qtySent: "จำนวนที่ส่ง", qtyReceived: "จำนวนที่รับจริง",
@@ -677,7 +718,7 @@
   });
   function fixFieldLabel(key) {
     const match = /^stage(\d+)\.(\w+)$/.exec(String(key));
-    return match ? `${FIX_FIELD_LABEL[match[2]] ?? match[2]} ขั้น ${match[1]}` : FIX_FIELD_LABEL[key] ?? String(key);
+    return match ? `${FIX_FIELD_LABEL[match[2]] ?? match[2]} ${partLabel(match[1])}` : FIX_FIELD_LABEL[key] ?? String(key);
   }
 
   // ผลผลิตสำเร็จรูปรายวันแยกหน่วย (ล็อตตกแต่งที่ไม่ถูกยกเลิก): starts = เวลาเริ่มของแต่ละวัน · คืน { units (มากสุดก่อน), byUnit: { หน่วย: [ยอดต่อวัน] } }
@@ -702,7 +743,7 @@
     isCancelled, activeRows, activeData, FIX_REASON_MIN, FIX_REASON_MAX, FIX_FORBIDDEN_TEXT, FIX_INVALID_TEXT, FIX_BELOW_USED_TEXT, downstreamText, FIX_PARAMS, boxTouched, lotBlocker, transferUser, transferBlocker, requisitionBlocker, fixFieldLabel, dailyOutputByUnit,
     QA_RELEASE_TEXT, canQaRelease, MATERIAL_RELEASE_TEXT, canReleaseMaterial,
     DAY, HOUR, STAGES, STAGE_LABEL, NEXT_STAGE, PREV_STAGE, SHIFTS, MACHINES, SPECS, WEIGH_TOL_PCT, WEIGH_TOL_MIN_KG,
-    MIX_STAGES, PARTS, partLabel, isWeightRecipe, weightBatchKg, phrAsWeight, amountToKg, plainNum, lineWeightText, partTotals, partTotalText, itemStage, recipeStage, RECIPE_DEFAULTS, recipeStandards, recipeLabel, orderLabel, unitText, inSpec, specText, specLimits, EXTRUSION_KEYS, extrusionSpecOf, orderExtrusionSpec, extrusionHoldReasons, weighTolerance, recipeLines, totalPhr, revisionsOf, currentRecipe, recipeOf, currentRecipes, approvedRecipes, lotState, allocateFefo, OPEN_ORDER, orderRemainingKg, MAX_REQ_BATCHES, remainingBatches, nextRequisitionBatches, suggestOrderKg, chemicalNeeds, stats, cpkVerdict,
+    MIX_STAGES, MIX_PARTS, mixKeys, mixPartRequired, BATCH_TAKEN_TEXT, partIncompleteText, isBatchLot, mixingLotsOf, requisitionBatches, waitingBatches, mixedBatchCount, mixedText, issuedPerBatchKg, returnableKgOf, PARTS, partLabel, isWeightRecipe, weightBatchKg, phrAsWeight, amountToKg, plainNum, lineWeightText, partTotals, partTotalText, itemStage, recipeStage, RECIPE_DEFAULTS, recipeStandards, recipeLabel, orderLabel, unitText, inSpec, specText, specLimits, EXTRUSION_KEYS, extrusionSpecOf, orderExtrusionSpec, extrusionHoldReasons, weighTolerance, recipeLines, totalPhr, revisionsOf, currentRecipe, recipeOf, currentRecipes, approvedRecipes, lotState, allocateFefo, OPEN_ORDER, orderRemainingKg, MAX_REQ_BATCHES, remainingBatches, nextRequisitionBatches, suggestOrderKg, chemicalNeeds, stats, cpkVerdict,
     fmtDate, fmtDateTime, fmtNum, fmtDuration, ymd, toInputDate, fromInputDate, niceScale,
     issuedKgOf, requisitionReturnState, returnableRequisitions, mixableRequisitions, requisitionStore,
     poLineReceived, poLineReceipts, poLineClosed, poLineOpen, poLineDone, poTouched,

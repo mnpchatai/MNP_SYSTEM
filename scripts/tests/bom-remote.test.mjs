@@ -2972,7 +2972,7 @@ test("a transfer receipt does not touch the BOM job; when pieces pass finishing 
   const rb = await asPersona(scene, "persona-rb", realClock);
   await rf(rb).ensureLoaded();
   const req = await saved(rf(rb).run("createRequisition", { orderId: wo.id, batches: 1 }));
-  const lot = await saved(rf(rb).run("recordMixing", { reqId: req.result, machine: "KN-01 Kneader 75L", shift: "D", stages: [{ stage: 1, mixerTemp: 80, dumpTemp: 110, mixMin: 3 }, { stage: 2, mixerTemp: 90, dumpTemp: 130, mixMin: 2 }], outputKg: 10.5 }));
+  const lot = await saved(rf(rb).run("recordMixing", { reqId: req.result, batchNo: 1, machine: "KN-01 Kneader 75L", shift: "D", stages: [{ stage: 1, mixerTemp: 80, dumpTemp: 110, mixMin: 3 }, { stage: 2, mixerTemp: 90, dumpTemp: 130, mixMin: 2 }], outputKg: 10.5 }));
   // ข้ามเวลาบ่ม: หัวหน้า RB พร้อมเหตุผล (20261128010000) · พนักงาน RB ทั่วไปไม่มีสิทธิ์
   assert.equal(rf(rb).run("endRest", { lotId: lot.result, reason: "ทดสอบเร่งด่วน" }).ok, false, "RB staff cannot skip the rest time");
   const rbHead = await asPersona(scene, "persona-rbh", realClock);

@@ -2677,7 +2677,7 @@
     if (!store || !rfReady(ctx)) return null;
     try { return store.data().requisitions ?? null; } catch { return null; }
   };
-  // WO ของ RubberFlow ที่ผูกกับงานของใบ + ใบเบิกเคมีของ WO เหล่านั้น (ใช้ทั้งกล่องยกเลิกใบและกล่องเปิดใบกลับมาแก้): stopped = WO ที่ยังไม่ปิดซึ่งจะถูกยกเลิกหรือหยุด · issuedReqs = ใบเบิกที่เบิกเคมีไปแล้วและยังไม่ผสม (ST ต้องรับคืน) · mixedReqs = ผสมแล้ว
+  // WO ของ RubberFlow ที่ผูกกับงานของใบ + ใบเบิกเคมีของ WO เหล่านั้น (ใช้ทั้งกล่องยกเลิกใบและกล่องเปิดใบกลับมาแก้): stopped = WO ที่ยังไม่ปิดซึ่งจะถูกยกเลิกหรือหยุด · issuedReqs = ใบเบิกที่เบิกเคมีไปแล้วและยังผสมไม่ครบ (ต้องรับคืนส่วนที่ยังไม่ผสม) · mixedReqs = ผสมแล้ว (ใบที่ผสมไปบางชุดอยู่ทั้งสองกลุ่ม)
   const rfLinkedInfo = (ctx, order) => {
     const rfOrders = rfOrdersOf(ctx);
     const woOf = (job) => (Array.isArray(rfOrders) ? rfOrders.find((row) => row.id === job.externalRef.woId && row.sourceJobId === job.id) ?? null : null);
@@ -2688,7 +2688,8 @@
     const woIds = new Set(linked.map((entry) => entry.id));
     const reqs = (rfRequisitionsOf(ctx) ?? []).filter((req) => woIds.has(req.orderId));
     const issuedReqs = reqs.filter((req) => ["issued", "weighing"].includes(req.status) && req.lines.some((line) => Number(line.actualKg) > 0));
-    const mixedReqs = reqs.filter((req) => req.status === "consumed");
+    const lots = reqs.length ? rfStore(ctx)?.data?.().lots ?? [] : [];
+    const mixedReqs = reqs.filter((req) => req.status === "consumed" || (root.MNP_RUBBERFLOW_RULES?.mixingLotsOf?.(req, lots) ?? []).length > 0);
     return { linked, stopped, done, woText, issuedReqs, mixedReqs };
   };
   // เคมีที่เบิกไปแล้วของ WO ที่จะถูกยกเลิก: ใบเดิมของคลัง ST = ST รับคืนเข้าล็อตเดิม · ใบเบิกคลัง RB (20261220010000) = แผนก RB คืนเข้าคลังเคมี RB ที่หน้าเบิกเคมี · "" = ไม่มี
