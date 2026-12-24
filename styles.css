@@ -5284,7 +5284,7 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
    ความต่าง CIEDE2000 (scripts/tests/gantt-pages.test.mjs): สีพื้น 8 สีแรกกับสีกลาง ≥ 15.3 ทั้งสองธีม · c8 c9 กับทุกสี ≥ 10.3
    ส่วนที่ทำแล้วของแต่ละสีกับสีพื้นและส่วนที่ทำแล้วของสีอื่น (รวมสีกลาง) ≥ 10.3 (แท่งที่ทำไปมากแล้วไม่ดูเป็นลูกค้ารายอื่น)
    ธีมสว่าง = สีสด ตัวอักษร --ink · ธีมมืด = สีเดียวกันแบบเข้ม สว่างพอกันและห่างจากสีพื้นหน้า ≥ 2:1 (แท่งแคบไม่เป็นก้อนดำ) ตัวอักษร --ink ของธีมมืด · --gantt-cn = ใบไม่มีลูกค้า (สีกลาง)
-   ความต่างสี (WCAG · คำนวณจากค่าในบรรทัดนี้): ตัวอักษรบนสีพื้นและส่วนที่ทำแล้ว ≥ 4.55 · ส่วนที่ทำแล้วเข้มกว่าสีพื้น ≥ 1.45 เท่า (ธีมมืด ≥ 1.35)
+   ความต่างสี (WCAG · คำนวณจากค่าในบรรทัดนี้): ตัวอักษรบนสีพื้นและส่วนที่ทำแล้ว ≥ 4.55 · ส่วนที่ทำแล้วเข้มกว่าสีพื้น ≥ 1.4 เท่า (ธีมมืด ≥ 1.35)
    ขอบแท่ง 2 px: ปกติ = สีลูกค้าเดียวกันเข้มขึ้น · แดง = ใบที่จะช้ากว่ากำหนดส่งเข้าคลังเท่านั้น (.is-order-late) มีวงสีพื้นหน้า 1 px (--gantt-ring) คั่นไม่ให้แดงติดสีลูกค้า · แท่งแคบ (.is-thin) เป็นวงนอก
    ผิวกระจก (เจ้าของ 2026-12-24 · acrylic): แสงไล่จากบนลงล่าง (--gantt-sheen) + เส้นแสงใต้ขอบบน (--gantt-rim) + เงานุ่มสีเดียวกับแท่ง
    ตัวแท่งโปร่ง 14% (เห็นวันหยุดและเส้นวันนี้จาง ๆ ข้างใต้ · แท่งแคบทึบ) ไม่ใช้ backdrop-filter (มีได้หลายร้อยแท่ง · เลื่อนต้องลื่นบนมือถือ) · เบลอจริงใช้เฉพาะผิวที่ลอยทับแท่ง: หัววันที่ คอลัมน์ชื่อของภาพรวม และหน้าต่างลอย (ท้ายหมวดนี้) */
@@ -5444,7 +5444,9 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
    สถานะเป็นวงนอก 1.5 px เว้นช่องสีพื้นหน้า 1 px (--gantt-ring ใช้ต่อใน hover / โฟกัส) · ขอบเส้นประของประมาณการไม่มีในแท่งแคบ (title และหน้าต่างรายละเอียดบอกอยู่)
    พักงาน / โฟกัส (outline) ถอยออกไปนอกวงสถานะ */
 .gantt-bar.is-thin { border-width: 0; border-radius: 3px; }
-.gantt-bar.is-thin { background: var(--gantt-sheen), var(--gc); }
+/* ธีมสว่าง: สีพื้นอ่อนเกินไปสำหรับแท่งไม่กี่พิกเซล ใช้สีเดียวกับขอบของแท่งปกติ */
+.gantt-bar.is-thin { background: var(--gantt-sheen), color-mix(in srgb, var(--gc-done) 72%, var(--gc)); }
+:root[data-theme="dark"] .gantt-bar.is-thin { background: var(--gantt-sheen), var(--gc); }
 .gantt-bar.is-thin.is-order-late { --gantt-ring: 0 0 0 1px var(--paper), 0 0 0 2.5px var(--gs); }
 .gantt-bar.is-thin > .gantt-fill { top: 0; bottom: 0; left: 0; max-width: 100%; }
 .gantt .gantt-bar.is-thin:is(.is-hold, :focus-visible) { outline-offset: 4px; }
@@ -5815,17 +5817,24 @@ tr.row-link :is(a:not(.row-link-main), button, input, select, textarea) { positi
 .gantt-row.is-group .gantt-ghost { top: 9px; bottom: 9px; }
 .gantt-baseline-lines { margin: 0; padding-left: 18px; font-size: var(--text-meta); }
 /* กระจกฝ้า (acrylic): เฉพาะผิวที่มีแท่งเลื่อนผ่านข้างใต้ · หัววันที่ใช้ ::before เพราะ backdrop-filter บนหัวเองทำให้มุมซ้ายบน (ลูกของมัน) เบลอเลขวันไม่ได้
-   คอลัมน์ชื่อเบลอเฉพาะภาพรวม (แผนกละช่อง ไม่เกิน 9 ช่อง) · มุมมองอื่นมีได้หลายร้อยแถว คงทึบ · เครื่องที่ไม่รองรับ หรือผู้ใช้ตั้งลดความโปร่งใส = พื้นทึบเดิม
+   คอลัมน์ชื่อเบลอเฉพาะภาพรวม (แผนกละช่อง ไม่เกิน 9 ช่อง) · มุมมองอื่นมีได้หลายร้อยแถว คงทึบ · เครื่องที่ไม่รองรับ หรือผู้ใช้ตั้งลดความโปร่งใส = พื้นทึบ
+   ห้ามครอบกระจกด้วย not (prefers-reduced-transparency): Safari / Firefox ไม่รู้จักคำถามนี้ จะข้ามกระจกทั้งก้อน · เงาซ้าย 1 px ของคอลัมน์ชื่อปิดช่องครึ่งพิกเซลบนจอที่ขยาย 150%
    ภาพรวมไม่ต้องมีปลายจางที่ขอบคอลัมน์ (.gantt-edge): เห็นแท่งต่อเข้าไปใต้กระจกอยู่แล้ว */
 .gantt { --gantt-air: radial-gradient(70% 90% at 12% 0%, color-mix(in srgb, #4f8dff 13%, transparent), transparent 70%), radial-gradient(60% 80% at 92% 8%, color-mix(in srgb, #a56bff 11%, transparent), transparent 70%), radial-gradient(80% 70% at 60% 105%, color-mix(in srgb, #2fd0dc 12%, transparent), transparent 72%); }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  @media screen and (not (prefers-reduced-transparency: reduce)) {
+  @media screen {
+    .gantt { --glass-head: 82%; --glass-side: 74%; --glass-pop: 86%; }
     .gantt-head { background: transparent; }
-    .gantt-head::before { content: ""; position: absolute; z-index: -1; inset: 0; background: color-mix(in srgb, var(--paper) 72%, transparent); -webkit-backdrop-filter: blur(14px) saturate(1.5); backdrop-filter: blur(14px) saturate(1.5); }
-    .gantt-corner { background: color-mix(in srgb, var(--paper) 78%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
-    .gantt.is-overview .gantt-row > .gantt-label.is-band { background: color-mix(in srgb, var(--paper) 74%, transparent); -webkit-backdrop-filter: blur(12px) saturate(1.5); backdrop-filter: blur(12px) saturate(1.5); }
+    .gantt-head::before { content: ""; position: absolute; z-index: -1; inset: 0; background: color-mix(in srgb, var(--paper) var(--glass-head), transparent); -webkit-backdrop-filter: blur(14px) saturate(1.5); backdrop-filter: blur(14px) saturate(1.5); }
+    .gantt-corner { background: color-mix(in srgb, var(--paper) var(--glass-head), transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+    .gantt.is-overview .gantt-row > .gantt-label.is-band { background: color-mix(in srgb, var(--paper) var(--glass-side), transparent); box-shadow: -1px 0 0 var(--paper); -webkit-backdrop-filter: blur(12px) saturate(1.5); backdrop-filter: blur(12px) saturate(1.5); }
+    .gantt.is-overview .gantt-row:nth-child(even) > .gantt-label.is-band { background: color-mix(in srgb, color-mix(in srgb, var(--primary) 5%, var(--paper)) var(--glass-side), transparent); }
     .gantt.is-overview .gantt-edge { visibility: hidden; }
-    :is(.gantt-popup, .gantt-legend, .gantt-more > .gantt-tools) { background: color-mix(in srgb, var(--paper) 86%, transparent); border-color: color-mix(in srgb, var(--line) 70%, transparent); -webkit-backdrop-filter: blur(22px) saturate(1.6); backdrop-filter: blur(22px) saturate(1.6); }
+    :is(.gantt-popup, .gantt-legend, .gantt-more > .gantt-tools) { background: color-mix(in srgb, var(--paper) var(--glass-pop), transparent); border-color: color-mix(in srgb, var(--line) 70%, transparent); -webkit-backdrop-filter: blur(22px) saturate(1.6); backdrop-filter: blur(22px) saturate(1.6); }
+  }
+  @media screen and (prefers-reduced-transparency: reduce) {
+    .gantt { --glass-head: 100%; --glass-side: 100%; --glass-pop: 100%; }
+    .gantt-head::before, .gantt-corner, .gantt.is-overview .gantt-row > .gantt-label.is-band, :is(.gantt-popup, .gantt-legend, .gantt-more > .gantt-tools) { -webkit-backdrop-filter: none; backdrop-filter: none; }
   }
 }
 /* บอกบนกระดาษว่าภาพรวมไม่รวมแผนกใด (บนจอปุ่มแสดง / ซ่อนบอกอยู่แล้ว) */

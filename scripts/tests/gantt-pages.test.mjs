@@ -2653,9 +2653,18 @@ test("palette (computed from styles.css): text ≥ 4.5:1 on every customer fill 
   }
   // เบลอจริงเฉพาะผิวที่ลอยทับแท่ง (ไม่ใส่กับแท่ง) และมีทางทึบเมื่อเครื่องไม่รองรับหรือผู้ใช้ลดความโปร่งใส
   const blurred = css.split("\n").filter((row) => row.includes("backdrop-filter: blur(") && row.includes(".gantt"));
-  assert.ok(blurred.length >= 3 && blurred.every((row) => row.startsWith("    .gantt") || row.startsWith("    :is(.gantt")), "blur rules live inside the @supports / @media block");
+  const glass = css.slice(css.indexOf("@supports ((backdrop-filter: blur(1px))")).split("\n}")[0];
+  assert.ok(blurred.length >= 4 && blurred.every((row) => glass.includes(row)), "every blur rule is inside the @supports block");
   assert.ok(blurred.every((row) => !/gantt-bar|gantt-fill/.test(row)), "no blur on bars");
-  assert.match(css, /@supports \(\(backdrop-filter[^{]*\{\s*@media screen and \(not \(prefers-reduced-transparency: reduce\)\)/);
+  // Safari / Firefox ไม่รู้จัก prefers-reduced-transparency: ถ้าครอบด้วย not (...) กระจกหายทั้งก้อน จึงเปิดก่อนแล้วคืนพื้นทึบทีหลัง
+  assert.match(glass, /^@supports[^{]*\{\s*@media screen \{/);
+  assert.doesNotMatch(css, /@media[^{]*not \(prefers-reduced-transparency/);
+  const [frosted, solid] = glass.split("@media screen and (prefers-reduced-transparency: reduce)");
+  assert.ok(blurred.every((row) => frosted.includes(row)));
+  for (const name of ["head", "side", "pop"]) { assert.match(frosted, new RegExp(`--glass-${name}: \\d\\d%`)); assert.match(solid, new RegExp(`--glass-${name}: 100%`)); }
+  assert.match(solid, /-webkit-backdrop-filter: none; backdrop-filter: none/);
+  // แท่งแคบธีมสว่าง (ไม่มีขอบ) เข้มกว่าพื้นหน้าพอให้เห็น
+  for (const tone of tones) { const thin = over(lightPal[tone], lightPal[`${tone}-done`], 0.72); assert.ok(ratio(thin, light["--paper"]) >= 1.5, `thin ${tone} ${ratio(thin, light["--paper"]).toFixed(2)}`); }
   // สีพื้นและส่วนที่ทำแล้วห่างจากสีช้า เสี่ยง เสร็จ ของทั้งสองธีม ≥ 25° บนวงสี HSL (ใบยังไม่เริ่มบนพื้นเขียวไม่ดูเหมือนเสร็จ) · ฟ้า น้ำเงิน คราม ใช้ได้
   const statusHues = [light, dark].flatMap((tokens) => ["--warning", "--danger", "--success"].map((name) => [name, hslHue(tokens[name])]));
   for (const pal of [lightPal, darkPal]) for (let i = 0; i < G.CUSTOMER_TONES; i += 1) for (const shade of [`--gantt-c${i}`, `--gantt-c${i}-done`]) {
