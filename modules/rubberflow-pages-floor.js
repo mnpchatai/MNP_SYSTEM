@@ -180,7 +180,7 @@
       return `<section class="rff-group"><h2>${esc(group.label)} <span>${group.jobs.length}</span></h2><ul>${list.map((job) => rowHtml(ctx, job, job.key === shown?.key)).join("")}</ul>${more > 0 ? `<button class="btn rf-btn secondary" type="button" data-rff-more="work:${group.id}">ดูอีก ${more} งาน</button>` : ""}</section>`;
     }).join("");
     // งานที่เปิดไว้หายจากคิวตอนข้อมูลใหม่เข้ามา: ฟอร์มปิดเอง จึงต้องบอกเหตุผล
-    const gone = asked && !chosen && !ui.done ? `<div class="rff-alert" role="alert">${esc(goneText(all, asked))}</div>` : "";
+    const gone = asked && !chosen && !ui.done?.keys.includes(asked) ? `<div class="rff-alert" role="alert">${esc(goneText(all, asked))}</div>` : "";
     const empty = `<div class="card rf-card">${ctx.ui.empty("ไม่มีงานค้าง", station ? '<button class="btn rf-btn secondary" type="button" data-rff-station="">ดูทุกสถานี</button>' : "")}</div>`;
     return `<div class="rff-work${chosen ? " has-open" : ""}"><div class="rff-list">${filterHtml}${doneHtml(ctx)}${gone}${groups || empty}</div>${shown ? `<div class="rff-panel">${sheetHtml(ctx, shown)}</div>` : ""}</div>`;
   }
@@ -188,11 +188,16 @@
   // ---------- ตารางบันทึกหลายล็อต (หัวหน้า RB) ----------
   const pickable = (ctx, station) => jobsOf(ctx).filter((job) => job.station === station && F().canStart(job));
   // แถวที่ติ๊กไว้ทำต่อไม่ได้แล้ว (คนอื่นบันทึกไปก่อน / ถูกกัก): เอาออกพร้อมบอกเสมอ ทั้งตอนวาดหน้าใหม่และตอนกดบันทึก
+  // เฉพาะแถวของสถานีนี้ (ขั้นอยู่ในคีย์) แถวที่ติ๊กไว้ที่สถานีอื่นรอแจ้งที่หน้าของมันเอง
+  const STEP_STATION = Object.freeze({ mix: "mixing", ext: "extrusion", cur: "curing", fin: "finishing" });
+  const stationOfKey = (key) => STEP_STATION[String(key).split("|")[1]?.slice(0, 3)];
   function dropLost(jobs, station) {
-    const lost = [...ui.picked].filter((key) => { const job = jobs.find((row) => row.key === key); return !job || (job.station === station && !F().canStart(job)); });
+    const lost = [...ui.picked].filter((key) => { if (stationOfKey(key) !== station) return false; const job = jobs.find((row) => row.key === key); return !job || !F().canStart(job); });
     if (!lost.length) return false;
     for (const key of lost) { ui.picked.delete(key); if (!jobs.some((job) => job.key === key)) ui.drafts.delete(key); }
-    ui.error = { key: null, table: station, text: `${lost.length} ล็อตที่ติ๊กไว้มีคนบันทึกแล้วหรือทำต่อไม่ได้ เอาออกจากรายการที่จะบันทึกแล้ว ตรวจก่อนกดบันทึก` };
+    // เหตุผลที่ฐานข้อมูลเพิ่งปฏิเสธ (เช่น ตากไม่ครบ) ต้องยังอ่านได้
+    const before = ui.error?.table === station && !ui.error.k ? `${ui.error.text} · ` : "";
+    ui.error = { key: null, table: station, text: `${before}${lost.length} ล็อตที่ติ๊กไว้มีคนบันทึกแล้วหรือทำต่อไม่ได้ เอาออกจากรายการที่จะบันทึกแล้ว ตรวจก่อนกดบันทึก` };
     return true;
   }
   function tableHtml(ctx, station, jobs, title) {
@@ -292,7 +297,7 @@
     for (const { job, row } of sent) { remember(job, row); ui.drafts.delete(job.key); ui.picked.delete(job.key); }
     const texts = sent.map(({ job }, index) => F().resultText(job, ctx.data, ids[index], ctx.now));
     const held = sent.length - texts.filter((text) => !text.includes("กักรอ QC")).length;
-    ui.done = { lots: ids, text: sent.length === 1 ? texts[0] : `บันทึกแล้ว ${sent.length} ล็อต${held ? ` ถูกกักรอ QC ${held} ล็อต` : ""}` };
+    ui.done = { lots: ids, keys: sent.map(({ job }) => job.key), text: sent.length === 1 ? texts[0] : `บันทึกแล้ว ${sent.length} ล็อต${held ? ` ถูกกักรอ QC ${held} ล็อต` : ""}` };
     if (!table) host.setParams({ job: null });
     host.paint({ focus: "[data-rff-done]" });
   }
@@ -456,6 +461,7 @@
       if (at("[data-rff-save]")) {
         const all = jobsOf(host.fresh());
         // ไม่บันทึกแถวที่เหลือไปเงียบ ๆ ให้ตรวจก่อน
+        ui.error = null;
         if (dropLost(all, table)) { ui.done = null; host.paint({ error: true }); return; }
         const jobs = all.filter((job) => job.station === table && F().canStart(job) && ui.picked.has(job.key));
         if (jobs.length) save(host, jobs, table);

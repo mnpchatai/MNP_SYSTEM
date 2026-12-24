@@ -2385,3 +2385,19 @@ test("typing in a table row whose step someone recorded says so instead of ignor
   page.node.handlers.input({ target: { closest: () => input } });
   assert.match(page.node.innerHTML, /data-rff-problem>ขั้นนี้มีคนบันทึกแล้ว</);
 });
+
+test("a lost row is reported at its own station only, after the reason of a refused save, and a message of an earlier save does not hide a lost job", async () => {
+  const { env, key, byOther } = floorJob({ batches: 2 });
+  const ui = env.context.MNP_RUBBERFLOW_FLOOR_UI.state;
+  const page = floorPage(env, "p=mixing");
+  page.pick(key(1, 1));
+  byOther(1, 1);
+  assert.doesNotMatch(floorPage(env, "p=finishing").html, /data-rff-problem/, "nothing was ticked at this station");
+  ui.error = { key: null, table: "mixing", text: "ยางยังตากไม่ครบเวลา" };
+  assert.match(floorPage(env, "p=mixing").html, /data-rff-problem>ยางยังตากไม่ครบเวลา · 1 ล็อตที่ติ๊กไว้/);
+  const work = () => floorPage(env, `p=work&job=${encodeURIComponent(key(1, 1))}`).html;
+  ui.done = { lots: ["MX-1"], keys: ["mx:OTHER:1|mix1"], text: "บันทึกแล้ว" };
+  assert.match(work(), /role="alert">ขั้นนี้มีคนบันทึกแล้ว</);
+  ui.done = { lots: ["MX-1"], keys: [key(1, 1)], text: "บันทึกแล้ว" };
+  assert.doesNotMatch(work(), /ขั้นนี้มีคนบันทึกแล้ว/, "no false alarm for the user's own save");
+});
