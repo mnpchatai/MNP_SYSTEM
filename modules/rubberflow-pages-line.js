@@ -60,6 +60,12 @@
     return `${edit}${cancel}`;
   }
   const woClosedText = (data, requisition) => (data.orders.find((row) => row.id === requisition.orderId)?.status === "completed" ? "ปิดแล้ว" : "ถูกยกเลิก");
+  // ปุ่มเปิดหน้าต่างคืนเคมีของใบเบิก · สิทธิ์ขึ้นกับคลังของใบ (rightForRequisitionReturn) ไม่มีสิทธิ์ = ไม่มีปุ่ม
+  function returnButton(ctx, requisition, ariaLabel = "") {
+    const right = root.MNP_RUBBERFLOW_STORE?.rightForRequisitionReturn?.(requisition) ?? "returnRequisition";
+    if (!ctx.can(right)) return "";
+    return ctx.ui.openButton(ctx.rules.requisitionStore(requisition) === "RB" ? "คืนเข้าคลัง RB" : "รับคืนเคมี", "returnRequisition", { id: requisition.id }, { className: "small", ariaLabel }).replace("<button ", `<button data-rf-right="${esc(right)}" `);
+  }
   const reasonField = (ctx, placeholder) => ctx.ui.field("เหตุผล", ctx.ui.input("reason", { required: true, placeholder, extra: 'minlength="3" maxlength="300"' }), { required: true });
 
   // ด่านรับมอบของสถานี: ใบที่รอรับแสดงเป็นแถวพร้อมปุ่มรับมอบ (หน้าต่างเดียวกับหน้าส่งมอบ WIP) ไม่ต้องสลับหน้า · บัญชีที่เปิดหน้า WIP ไม่ได้เห็นแต่จำนวน
@@ -309,8 +315,7 @@
       if (returnState === "pending") {
         // ใบเบิกคลัง RB (20261220010000): RB / ฝ่ายวางแผนคืนเข้าคลัง RB ล็อตเดิม · ใบเดิมของคลัง ST: ST รับคืน (สิทธิ์ตามคลังของใบ rightForRequisitionReturn)
         const rbStore = rules.requisitionStore(selected) === "RB";
-        const right = root.MNP_RUBBERFLOW_STORE?.rightForRequisitionReturn?.(selected) ?? "returnRequisition";
-        const button = ctx.can(right) ? ui.openButton(rbStore ? "คืนเข้าคลัง RB" : "รับคืนเคมี", "returnRequisition", { id: selected.id }, { className: "small" }).replace("<button ", `<button data-rf-right="${esc(right)}" `) : "";
+        const button = returnButton(ctx, selected);
         const unmixed = rules.mixedBatchCount(selected, data.lots) > 0 ? `${rules.mixedText(selected, data.lots)} เคมีของชุดที่ยังไม่ผสม` : "เคมีที่จ่ายไปแล้วยังไม่ได้ผสม";
         parts.push(ui.callout("warn", `<div class="rf-row rf-between"><span>${esc(rbStore ? `WO ${selected.orderId} ${woClosedText(data, selected)} ${unmixed} คืนเข้าคลังเคมี RB ล็อตเดิม` : `WO ${selected.orderId} ถูกยกเลิก ${unmixed} รอคลังวัตถุดิบ (ST) รับคืนเข้าล็อตเดิม`)}</span>${button}</div>`));
       }
@@ -405,9 +410,11 @@
   // รับเคมีคืน (แผนก ST): ใบเบิกที่จ่ายแล้วของ WO ที่ยกเลิก · กรอกยอดที่คืนจริงต่อบรรทัด (ค่าเริ่ม = ที่จ่ายไป) คืนไม่ครบต้องมีเหตุผล · รับคืนได้ครั้งเดียวต่อใบ
   dialogs.returnRequisition = (ctx, { id }) => {
     const { data, now, ui, rules } = ctx;
-    const { fmtDate, fmtNum } = rules;
+    const { fmtDate, fmtDateTime, fmtNum } = rules;
     const requisition = data.requisitions.find((row) => row.id === id);
     if (!requisition || rules.requisitionReturnState?.(data, requisition) !== "pending") return null;
+    // ล็อตที่ถูกนับในคลัง RB หลังจ่ายใบนี้: ยอดนับอาจรวมกองที่จะคืนแล้ว · เตือนอย่างเดียว (ทางออก = คืน 0 พร้อมเหตุผล)
+    const counted = rules.countedSinceIssue(data, requisition);
     const rows = requisition.lines.map((line) => {
       const lot = data.materialLots.find((row) => row.lotNo === line.lotNo);
       const issued = typeof line.actualKg === "number" ? line.actualKg : 0;
@@ -418,12 +425,13 @@
         // แสดง 3 ตำแหน่ง (ยอดจ่ายจริงอาจยาวกว่านั้น) · issuedKg[] เก็บยอดที่คืนได้เต็ม: ค่าที่ห่างจากยอดนั้นไม่ถึง 0.0005 ส่งเป็นยอดเต็ม (คืนครบ)
         ? `<input type="hidden" name="issuedKg[]" value="${esc(String(most))}">${ui.input("returnedKg[]", { type: "number", step: "any", min: 0, value: String(+most.toFixed(3)), extra: `max="${esc(String(+most.toFixed(3)))}" aria-label="${esc(`คืน ${line.materialCode} (kg)`)}"` })}`
         : `<input type="hidden" name="issuedKg[]" value="0"><input type="hidden" name="returnedKg[]" value="0"><span class="muted">—</span>`;
-      return `<tr><td class="rf-mono">${esc(line.materialCode)}</td><td class="rf-mono small">${esc(line.lotNo)}${state === "expired" || state === "hold" ? ` ${ui.badge("warn", state === "expired" ? "หมดอายุแล้ว" : "กักกัน")}` : ""}<div class="small muted">${esc(lot ? `หมดอายุ ${fmtDate(lot.expiry)}` : "ไม่พบล็อต")}</div></td><td class="right rf-mono">${esc(fmtNum(issued, 3))}</td><td class="right">${control}</td></tr>`;
+      return `<tr><td class="rf-mono">${esc(line.materialCode)}</td><td class="rf-mono small">${esc(line.lotNo)}${state === "expired" || state === "hold" ? ` ${ui.badge("warn", state === "expired" ? "หมดอายุแล้ว" : "กักกัน")}` : ""}${counted.has(line.lotNo) ? ` ${ui.badge("warn", "นับแล้ว")}<div class="small muted">${esc(`เมื่อ ${fmtDateTime(counted.get(line.lotNo))}`)}</div>` : ""}<div class="small muted">${esc(lot ? `หมดอายุ ${fmtDate(lot.expiry)}` : "ไม่พบล็อต")}</div></td><td class="right rf-mono">${esc(fmtNum(issued, 3))}</td><td class="right">${control}</td></tr>`;
     });
     const rbStore = rules.requisitionStore(requisition) === "RB";
     const right = root.MNP_RUBBERFLOW_STORE?.rightForRequisitionReturn?.(requisition) ?? "returnRequisition";
     const share = rules.mixedBatchCount(requisition, data.lots) > 0 ? ui.callout("warn", esc(`${rules.mixedText(requisition, data.lots)} คืนได้เฉพาะส่วนของชุดที่ยังไม่ผสม และคืนแล้วจะยกเลิกล็อตผสมของใบนี้ไม่ได้`)) : "";
-    const body = `${share}${ui.callout("info", rbStore ? "ยอดที่คืนบวกเข้าคลังเคมี RB ของล็อตเดิมแต่ละบรรทัด ล็อตคงวันหมดอายุและสถานะเดิม ใบเบิกผสมใบต่อไปจ่ายตาม FEFO จากคลัง RB" : "ยอดที่คืนบวกเข้าล็อตเดิมของแต่ละบรรทัด ล็อตคงวันหมดอายุและสถานะเดิม ล็อตที่หมดอายุแล้วยังใช้เบิกไม่ได้ (ระบบจ่ายตาม FEFO ข้ามล็อตนั้น)")}
+    const recount = counted.size ? ui.callout("warn", "ล็อตที่มีป้าย “นับแล้ว” ถูกนับในคลัง RB หลังจ่ายใบเบิกนี้ ยอดนับอาจรวมเคมีกองนี้แล้ว ถ้ารวมแล้วให้คืน 0 และระบุเหตุผล ไม่อย่างนั้นยอดจะถูกบวกสองครั้ง") : "";
+    const body = `${share}${recount}${ui.callout("info", rbStore ? "ยอดที่คืนบวกเข้าคลังเคมี RB ของล็อตเดิมแต่ละบรรทัด ล็อตคงวันหมดอายุและสถานะเดิม ใบเบิกผสมใบต่อไปจ่ายตาม FEFO จากคลัง RB" : "ยอดที่คืนบวกเข้าล็อตเดิมของแต่ละบรรทัด ล็อตคงวันหมดอายุและสถานะเดิม ล็อตที่หมดอายุแล้วยังใช้เบิกไม่ได้ (ระบบจ่ายตาม FEFO ข้ามล็อตนั้น)")}
       ${ui.table(["วัตถุดิบ", "ล็อตเดิม", { label: "จ่ายไป (kg)", className: "right" }, { label: "คืนจริง (kg)", className: "right", title: "ไม่มีของคืนใส่ 0" }], rows)}
       ${ui.field("เหตุผล (จำเป็นเมื่อคืนไม่ครบ)", ui.input("note", { placeholder: "เช่น หกระหว่างขนย้าย", extra: 'maxlength="300"' }))}`;
     const html = ui.dialog("returnRequisition", `${rbStore ? "คืนเข้าคลัง RB" : "รับเคมีคืน"} · ${requisition.id}`, `<form novalidate data-rf-form="returnRequisition" data-rf-right="${esc(right)}" data-rf-args='${esc(JSON.stringify({ id: requisition.id }))}' data-rf-success="${rbStore ? "คืนเคมีของใบเบิก {result} เข้าคลัง RB แล้ว" : "รับเคมีคืนตามใบเบิก {result} แล้ว"}" id="rf-return-req">${body}</form>`, { wide: true, footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="rf-return-req">${rbStore ? "คืนเข้าคลัง RB" : "รับคืนเข้าคลังวัตถุดิบ (ST)"}</button>` });
@@ -550,9 +558,13 @@
     const { data, now, ui, rules } = ctx;
     const lots = rules.rbStockLots(data, now);
     if (!lots.length || !ctx.can("countRb")) return null;
-    const rows = lots.map(({ lot, rbKg }) => `<tr><td>${ui.mono(lot.materialCode)}<div class="small muted">${esc(materialName(data, lot.materialCode))}</div></td><td class="rf-mono small">${esc(lot.lotNo)}<input type="hidden" name="lotNo[]" value="${esc(lot.lotNo)}"></td>
+    // ใบเบิกที่รอคืนเข้าคลัง RB: เคมีกองนั้นยังอยู่บนชั้นแต่ไม่อยู่ในยอดระบบ นับรวมแล้วคืนทีหลัง = บวกสองครั้ง · เตือนอย่างเดียว ไม่ห้ามบันทึก
+    const waiting = rules.returnsBeforeCount(data, lots.map(({ lot }) => lot.lotNo));
+    const waitingLots = new Set(waiting.flatMap((row) => row.lotNos));
+    const returnFirst = waiting.length ? ui.callout("warn", `<div class="rf-stack rf-tight"><div>คืนเคมีของใบเบิกต่อไปนี้เข้าคลัง RB ก่อน แล้วค่อยนับล็อตที่มีป้าย “รอคืน” ไม่อย่างนั้นยอดจะถูกบวกสองครั้ง</div>${waiting.map(({ requisition }) => `<div class="rf-row rf-between"><strong class="rf-mono">${esc(requisition.id)}</strong>${returnButton(ctx, requisition, `คืน ${requisition.id} เข้าคลัง RB`)}</div>`).join("")}</div>`) : "";
+    const rows = lots.map(({ lot, rbKg }) => `<tr><td>${ui.mono(lot.materialCode)}<div class="small muted">${esc(materialName(data, lot.materialCode))}</div></td><td class="rf-mono small">${esc(lot.lotNo)}${waitingLots.has(lot.lotNo) ? ` ${ui.badge("warn", "รอคืน")}` : ""}<input type="hidden" name="lotNo[]" value="${esc(lot.lotNo)}"></td>
       <td class="right rf-mono">${esc(rules.fmtNum(rbKg, 3))}</td><td>${ui.input("countedKg[]", { type: "number", step: "any", min: 0, value: "", placeholder: rules.fmtNum(rbKg, 3), extra: `max="${esc(String(+rules.rbCountCapKg(data, lot).toFixed(4)))}" aria-label="${esc(`นับได้ ${lot.lotNo} (kg)`)}"` })}</td></tr>`);
-    const body = `${ui.table(["วัตถุดิบ", "ล็อต", { label: "ในระบบ (kg)", className: "right" }, { label: "นับได้ (kg)", className: "right", title: "เว้นว่าง = ไม่เปลี่ยน" }], rows)}
+    const body = `${returnFirst}${ui.table(["วัตถุดิบ", "ล็อต", { label: "ในระบบ (kg)", className: "right" }, { label: "นับได้ (kg)", className: "right", title: "เว้นว่าง = ไม่เปลี่ยน" }], rows)}
       <div class="rf-grid rf-g2">${ui.field("เหตุผล", ui.input("reason", { required: true, placeholder: "เช่น นับสต็อกสิ้นเดือน", extra: 'minlength="3" maxlength="300"' }), { required: true })}${ui.field("หมายเหตุ", ui.input("note", { extra: 'maxlength="300"' }))}</div>`;
     const html = ui.dialog("rbCount", "นับยอดคลังเคมี RB", `<form novalidate data-rf-form="countRbStock" data-rf-success="บันทึกยอดนับ {result} แล้ว" id="rf-rb-count">${body}</form>`, { wide: true, footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="rf-rb-count">บันทึกยอดนับ</button>` });
     return { html };
