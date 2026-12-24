@@ -122,7 +122,7 @@ test("department view: one group per department in flow order, rows sorted by pl
   assert.equal(m.groups.find((group) => group.id === "dept:GR").label, LABELS.dept.GR, "the full department name");
   assert.deepEqual(ids(m.groups.find((group) => group.id === "dept:GR")), ["a-gr2", "a-gr1", "b-gr"], "by planned start");
   assert.deepEqual(ids(m.groups.find((group) => group.id === "dept:PT")), ["b-pt"], "the done PT job is hidden");
-  assert.deepEqual(m.counts, { late: 2, risk: 1, progress: 2, todo: 4, done: 1 }, "counts include the hidden state so the chip tells what it would add");
+  assert.deepEqual(m.counts, { late: 1, risk: 1, progress: 2, todo: 4, done: 1 }, "counts include the hidden state so the chip tells what it would add");
   const all = model("st=late,risk,progress,todo,done");
   assert.deepEqual(ids(all.groups.find((group) => group.id === "dept:PT")), ["a-pt", "b-pt"]);
   assert.equal(all.rows, 10);
@@ -136,7 +136,7 @@ test("filters: department select, search over order number / customer / item cod
   assert.ok(model("q=pi-b").groups.every((group) => group.rows.every((row) => row.orderId === "PI-B")), "order number");
   assert.ok(model("q=%E0%B8%9A%E0%B8%B5").groups.every((group) => group.rows.every((row) => row.orderId === "PI-B")), "customer: บี");
   assert.equal(model("q=nothing-like-this").groups.length, 0);
-  assert.deepEqual(model("gd=GR&st=late").groups.map((group) => ids(group)), [["a-gr1"]]);
+  assert.deepEqual(model("gd=GR&st=late").groups.map((group) => ids(group)), [["a-gr2", "a-gr1"]], "late = every unfinished job of a late order, whatever the job's own state");
   // ตัวนับของชิปคิดหลังค้นหา + แผนก ก่อนกรองสถานะ
   assert.deepEqual(model("gd=GR").counts, { late: 1, risk: 0, progress: 1, todo: 1, done: 0 });
 });
@@ -165,8 +165,9 @@ test("order view: orders by warehouse due, a row per department with PT and BG o
   // ใบที่แถวถูกกรองหมดจะหายไป · ตัวกรองแผนกใช้ในมุมมองใบด้วย
   assert.deepEqual(model("gv=order&gd=PT").groups.map((group) => group.id), ["order:PI-B"]);
   assert.deepEqual(model("gv=order&gd=PT&st=done").groups.map((group) => group.id), ["order:PI-A"]);
-  // ตัวนับชิปในมุมมองใบนับแถวแผนก
-  assert.equal(Object.values(m.counts).reduce((sum, n) => sum + n, 0), 9, "five departments of A (incl. the done PT) + RB… counted per row, not per job");
+  // ตัวนับชิปในมุมมองใบนับแถวแผนก · ช้านับใบ
+  assert.equal(m.counts.late, 1, "one late order, whatever the number of its rows");
+  assert.equal(m.counts.risk + m.counts.progress + m.counts.todo + m.counts.done, 7, "the others are counted per row, not per job");
 });
 
 test("groups start open when the rows are few; with more than 150 rows only the first group (or the module's own department) starts open", () => {
@@ -248,10 +249,13 @@ test("html: the toolbar is a view switch, zoom switch, today, search, department
   for (const label of ["ตามแผนก", "ตามใบสั่งผลิต", "วัน", "สัปดาห์", "วันนี้"]) assert.ok(html.includes(`>${label}</button>`), label);
   assert.match(html, /<input class="input" id="gantt-q" type="search"/);
   assert.match(html, /<select class="select" data-gantt-dept/);
-  for (const label of ["ช้ากว่ากำหนด", "เสี่ยง", "กำลังทำ", "ยังไม่เริ่ม", "เสร็จแล้ว"]) assert.match(html, new RegExp(`aria-pressed="(true|false)"[^>]*><i class="gantt-dot" aria-hidden="true"></i>${label} <span class="gantt-count">\\d+</span>`), label);
+  for (const label of ["ช้ากว่ากำหนด", "เสี่ยง", "กำลังทำ", "ยังไม่เริ่ม", "เสร็จแล้ว"]) assert.match(html, new RegExp(`aria-pressed="(true|false)"[^>]*>(<i class="gantt-dot" aria-hidden="true"></i>)?${label}( <span class="gantt-count">\\d+ (ใบ|แท่ง)</span>)?</button>`), label);
+  assert.match(html, /<i class="gantt-dot" aria-hidden="true"><\/i>ช้ากว่ากำหนด <span class="gantt-count">\d+ ใบ<\/span>/, "late counts orders and says so; the only chip with a border sample");
+  assert.match(html, />เสี่ยง <span class="gantt-count">\d+ แท่ง<\/span>/, "risk counts bars and says so");
   assert.match(html, /gantt-chip is-done"[^>]*aria-pressed="false"/, "done is off by default");
   assert.match(html, /gantt-chip is-todo active"[^>]*aria-pressed="true"/);
-  assert.equal((html.match(/gantt-count/g) ?? []).length, 5, "the counts appear once, on the chips");
+  assert.equal((html.match(/gantt-count/g) ?? []).length, 2, "only the two counts someone acts on are printed (the rest is in the chip's title)");
+  assert.equal((html.match(/gantt-dot/g) ?? []).length, 1);
   assert.ok(html.includes('data-gantt-go="#/pp?p=gantt&amp;gv=order"'), "links keep the state in the URL");
   assert.match(html, /<option value="" selected>ทุกแผนก<\/option>/);
   assert.ok(html.includes(`<option value="GR">${rules.DEPT_LABEL.GR}</option>`));
@@ -1421,7 +1425,7 @@ test("material shortage: a bought part goes to the job that starts first; the sh
   const html = G.render({ ...ctxOf("gd=ST", data), user: USERS.grStaff, helpers }, { dept: null }).html;
   assert.match(html, /class="gantt-bar is-todo is-short is-cust-(\d|none)" data-gantt-bar="stage" data-id="S2"[^>]*aria-label="[^"]*วัตถุดิบไม่พอ"/, "the short job is marked and says so to a screen reader");
   assert.doesNotMatch(html, /is-short is-cust-(\d|none)" data-gantt-bar="stage" data-id="S1"/);
-  assert.match(html, /class="filter gantt-chip is-short" aria-pressed="false" data-gantt-go="[^"]*gs=1[^"]*"[^>]*>.*วัตถุดิบไม่พอ <span class="gantt-count">1<\/span>/);
+  assert.match(html, /class="filter gantt-chip is-short" aria-pressed="false" data-gantt-go="[^"]*gs=1[^"]*"[^>]*>.*วัตถุดิบไม่พอ <span class="gantt-count">1<span class="gantt-unit"> งาน<\/span><\/span>/);
   const only = G.render({ ...ctxOf("gd=ST&gs=1", data), user: USERS.grStaff, helpers }, { dept: null }).html;
   assert.match(only, /data-id="S2"/);
   assert.doesNotMatch(only, /data-id="S1"/, "gs=1 hides jobs with enough material");
@@ -2071,8 +2075,9 @@ test("overview is the first view and the default: no gv or an unknown gv opens i
 });
 
 test("overview model: one band per department in flow order, one bar per order (its jobs merged: earliest start, latest finish, worst state, progress by quantity), sorted by start; counts per bar; done hidden by default", () => {
-  const m = overviewModel();
-  assert.deepEqual(m.groups.map((group) => group.id), ["band:RB", "band:QA", "band:GR", "band:PT", "band:BG", "band:WH"]);
+  assert.deepEqual(overviewModel().groups.map((group) => group.id), ["band:RB", "band:GR", "band:PT", "band:BG"], "ST SR QA WH start hidden");
+  const m = overviewModel("gx=1");
+  assert.deepEqual(m.groups.map((group) => group.id), ["band:RB", "band:QA", "band:GR", "band:PT", "band:BG", "band:WH"], "gx=1 shows every department");
   assert.ok(m.groups.every((group) => group.kind === "band" && group.label === LABELS.dept[group.dept]), "the department name once per band");
   const gr = m.groups.find((group) => group.dept === "GR");
   assert.deepEqual(ids(gr), ["PI-A|GR", "PI-B|GR"], "one bar per order, by start");
@@ -2084,14 +2089,16 @@ test("overview model: one band per department in flow order, one bar per order (
   assert.equal(a.state, "late", "worst state of the jobs (late beats progress)");
   assert.equal(a.progress, 0.2, "progress weighted by planned quantity: (0 × 100 + 0.4 × 100) / 200");
   assert.deepEqual(ids(m.groups.find((group) => group.dept === "PT")), ["PI-B|PT"], "PI-A's finished PT bar is hidden by default");
-  assert.deepEqual(m.counts, { late: 2, risk: 1, progress: 1, todo: 4, done: 1 }, "the chips count bars, not jobs (GR of PI-A counts once, as late)");
+  assert.deepEqual(m.counts, { late: 1, risk: 1, progress: 1, todo: 4, done: 1 }, "late counts orders (PI-A is late in GR and in WH: one order); the others count bars");
   assert.deepEqual(ids(overviewModel("st=late,risk,progress,todo,done").groups.find((group) => group.dept === "PT")), ["PI-A|PT", "PI-B|PT"]);
   // ตัวกรองเดิมใช้ได้: แผนก · ค้นหา · ชิปสถานะ
   assert.deepEqual(overviewModel("gd=BG").groups.map((group) => group.id), ["band:BG"]);
   assert.deepEqual(overviewModel("", { dept: "GR" }).groups.map((group) => group.id), ["band:GR"], "a department module opens on its own band");
   assert.ok(overviewModel("q=pi-b").groups.every((group) => group.rows.every((row) => row.orderId === "PI-B")));
-  assert.deepEqual(overviewModel("st=late").groups.map((group) => ids(group)), [["PI-A|GR"], ["PI-A|WH"]]);
+  const lateOnly = overviewModel("st=late&gx=1");
+  assert.ok(lateOnly.groups.length > 2 && lateOnly.groups.every((group) => group.rows.every((row) => row.orderId === "PI-A" && row.orderLate && row.state !== "done")), "the late chip keeps every unfinished bar of the late order");
   assert.equal(overviewModel("st=none").groups.length, 0);
+  assert.equal(m.groups.flatMap((group) => group.rows).some((row) => row.orderId === "PI-B" && row.orderLate), false, "PI-B is on time: no red edge");
 });
 
 test("packLanes: no two spans in a lane overlap or come closer than the gap; the lane count is the minimum (the deepest overlap); input order is kept; 2000 spans stay fast", () => {
@@ -2151,6 +2158,11 @@ test("bar labels: width estimate (Thai marks take no space), inside → right �
   const week = G.placeLabel(["x".repeat(30), "ลูกค้า เอ"], { left: 100, width: 10 }, 2000, { zoom: "week" });
   assert.ok(G.textWidth("x".repeat(30)) > G.SIDE_MAX.week && week.text === "ลูกค้า เอ", "week zoom: a side label longer than the cap falls back");
   // ◆ คร่อมปลายแท่ง (ห่างไม่ถึง 9 px) ที่ขอบซ้ายของแผนผัง: ข้าม ◆ ไปวางทางขวา ไม่หายไป
+  const longName = "x".repeat(80);
+  const cut = G.placeLabel([`${longName} · A`, longName], { left: 500, width: 20 }, 2000, { clip: true });
+  assert.deepEqual([cut.text, cut.place, cut.width], [longName, "right", G.SIDE_MAX.day], "a name over the cap is cut beside the bar instead of vanishing");
+  assert.equal(G.placeLabel([longName], { left: 500, width: 20 }, 2000, { clip: true, free: { from: 300, to: 540 } }).place, "left", "…on the side that has room");
+  assert.equal(G.placeLabel([longName], { left: 500, width: 20 }, 2000, { clip: true, free: { from: 480, to: 540 } }).place, "none", "…and not when only a few letters would fit");
   const straddle = G.placeLabel(texts, { left: 44, width: 11 }, 1100, { zoom: "week", avoid: { from: 51, to: 69 } });
   assert.deepEqual([straddle.place, straddle.x, straddle.from], ["right", 69, 44], "a ◆ straddling the bar end: the label goes right after the ◆");
   const straddleLeft = G.placeLabel(texts, { left: 1050, width: 11 }, 1070, { zoom: "week", avoid: { from: 1041, to: 1059 } });
@@ -2214,7 +2226,7 @@ test("bar labels: width estimate (Thai marks take no space), inside → right �
 });
 
 test("overview html: one band row per department with its name once, bars in lanes that never overlap (side labels included), accessible names with customer, order, department, dates and state; no move buttons", () => {
-  const m = overviewModel("st=late,risk,progress,todo,done");
+  const m = overviewModel("st=late,risk,progress,todo,done&gx=1");
   const layout = OV_LAYOUT();
   for (const group of m.groups) {
     const { items, count } = G.bandLayout(group, m, layout);
@@ -2226,7 +2238,7 @@ test("overview html: one band row per department with its name once, bars in lan
     }
     for (let i = 0; i < items.length; i += 1) for (let j = i + 1; j < items.length; j += 1) {
       if (items[i].lane !== items[j].lane) continue;
-      assert.ok(items[i].to + G.LANE_GAP <= items[j].from || items[j].to + G.LANE_GAP <= items[i].from, `${group.dept}: bars ${i} and ${j} overlap`);
+      assert.ok(items[i].to <= items[j].from || items[j].to <= items[i].from, `${group.dept}: bars ${i} and ${j} overlap`);
     }
     assert.ok(count >= 1 && count <= items.length);
   }
@@ -2236,10 +2248,10 @@ test("overview html: one band row per department with its name once, bars in lan
     const name = group.label.split(" · ").slice(1).join(" · ");
     assert.equal(html.split(`<span class="gantt-band-name">${name}</span>`).length - 1, 1, `${group.dept}: name once`);
     assert.ok(html.includes(`<span class="gantt-band-code">${group.dept}</span>`), `${group.dept}: the code tile`);
-    assert.ok(html.includes(`<span class="gantt-band-n">${group.count} ใบ</span>`), `${group.dept}: the order count`);
+    assert.ok(html.includes(`title="${group.label} · ${group.count} ใบ"`), `${group.dept}: full name and order count in the title`);
   }
   assert.doesNotMatch(html, /data-gantt-group|data-gantt-move|gantt-label-sub/, "no group toggles, move buttons or second label lines");
-  assert.match(html, /<div class="gantt-row is-band" data-gantt-band="GR" style="--lanes:\d+">/);
+  assert.match(html, /<div class="gantt-row is-band" data-gantt-band="GR">[\s\S]*?<div class="gantt-line" style="--lanes:\d+">/);
   assert.match(html, /aria-label="ลูกค้า เอ PI-A [^"]*เจียร์แปรรูปยาง[^"]*"/, "the accessible name starts with customer and order");
   assert.match(html, /<span class="gantt-bar-(text|out[^"]*)" [^>]*aria-hidden="true">(<span class="gantt-short is-lead" aria-hidden="true">!<\/span>)?<b>ลูกค้า (เอ|บี)<\/b><span class="gantt-lt-rest"> · PI-[AB] · \d+%<\/span>/, "the visible label is customer first, bold, the rest lighter (hidden from screen readers: the name already says it)");
   // หัวแผนผัง: มุมซ้ายบอกคอลัมน์ · ชื่อเดือนติดซ้าย (ช่องเดือนแคบไม่มีชื่อ)
@@ -2256,6 +2268,7 @@ test("overview html: one band row per department with its name once, bars in lan
   const wh = m.groups.find((group) => group.dept === "WH");
   const farDue = { ...m, orderById: new Map([...m.orderById].map(([id, order]) => [id, { ...order, whDue: NOW + 25 * DAY }])) };
   const [item] = G.bandLayout(wh, farDue, layout).items;
+  assert.equal(item.row.dept, "WH");
   assert.equal(item.label.place, "right");
   assert.equal(item.label.x, item.geometry.left + item.geometry.width + 4, "next to the bar, not past the ◆");
   assert.ok(item.label.x + item.label.width < item.due - 7, "the label ends before the ◆");
@@ -2313,14 +2326,17 @@ test("toolbar: secondary commands sit in one เพิ่มเติม menu (d
 test("legend: one สัญลักษณ์ button before the alerts chip opens a data-popup panel beside it (shared closePopup, no blur); it lists only the marks this view can show, each once, drawn with the real classes", () => {
   const range = G.rangeOf({ start: NOW - 3 * DAY, end: NOW + 30 * DAY }, NOW);
   const order = G.legendMarks(model("gv=order&st=late,risk,progress,todo,done"), { view: "order", range, holidays: new Set(), now: NOW });
-  assert.ok(["customer-side", "state", "done", "estimate", "span", "whdue", "actual", "hold", "today", "off"].every((id) => order.includes(id)), `order view: ${order}`);
+  assert.ok(["customer-side", "late", "estimate", "span", "whdue", "actual", "hold", "today", "off"].every((id) => order.includes(id)), `order view: ${order}`);
   assert.ok(!order.includes("customer") && !order.includes("nocust"), "the order view names the customer in the left column; every order has a customer");
+  assert.ok(!order.includes("done"), "the order view's bars carry the % as a number: no darker share");
   assert.ok(!order.includes("ghost") && !order.includes("deptdue"), "no what-if ghost outside the trial, no department due line in the order view");
   const dept = G.legendMarks(model("st=late,risk,progress,todo,done"), { view: "dept", range, holidays: new Set(), now: NOW });
-  assert.ok(dept.includes("deptdue") && dept.includes("customer-side") && !dept.includes("whdue") && !dept.includes("span"), `dept view: ${dept}`);
-  const overview = G.legendMarks(overviewModel("st=late,risk,progress,todo,done"), { view: "overview", range, holidays: new Set(), now: NOW, trial: true });
+  assert.ok(dept.includes("deptdue") && dept.includes("done") && dept.includes("customer-side") && !dept.includes("whdue") && !dept.includes("span"), `dept view: ${dept}`);
+  const overview = G.legendMarks(overviewModel("st=late,risk,progress,todo,done&gx=1"), { view: "overview", range, holidays: new Set(), now: NOW, trial: true });
   assert.ok(overview.includes("whdue") && overview.includes("ghost") && overview.includes("customer") && !overview.includes("customer-side") && !overview.includes("span"), `overview: ${overview}`);
-  assert.deepEqual(overview.slice(0, 2), ["customer", "state"], "fill (customer) first, then the edge (state)");
+  assert.deepEqual(overview.slice(0, 2), ["customer", "late"], "fill (customer) first, then the red edge (late order)");
+  assert.ok(!overview.includes("over") && !overview.includes("done"));
+  assert.ok(G.legendMarks(overviewModel(), { view: "overview", range, holidays: new Set(), now: NOW, over: new Map([["GR:all", [{}]]]) }).includes("over"), "the overload strip is explained only when a week is over");
   const clipped = G.legendMarks(overviewModel("st=late,risk,progress,todo,done"), { view: "overview", range: { ...range, start: NOW, end: NOW + 30 * DAY }, holidays: new Set(), now: NOW });
   assert.ok(clipped.includes("cut"), "a bar that starts before the range adds the clipped-edge mark");
   assert.ok(!overview.includes("cut"), "…and nothing clips in the full range");
@@ -2333,7 +2349,7 @@ test("legend: one สัญลักษณ์ button before the alerts chip open
   const { html: page } = G.render(rawCtx("", fixtureData(3)), { dept: null });
   assert.match(page, /<div class="gantt-legend-wrap">[\s\S]*?<\/div><\/div>(<details class="gantt-alerts|<\/div>)/, "the button ends the chip row, before the alerts chip");
   const css = fs.readFileSync("styles.css", "utf8");
-  assert.match(css, /\.gantt-bar\.is-fallback \{ border-style: dashed; \}/, "estimate = the same status edge, dashed (colour = state, style = estimate)");
+  assert.match(css, /\.gantt-bar\.is-fallback:not\(\.is-order-late\) \{ border-style: dashed; \}/, "estimate = the same edge, dashed; the red edge of a late order stays solid");
   assert.doesNotMatch(css, /\.gantt-bar\.is-fallback::after|--gantt-hatch/, "no hatch behind the text");
   assert.match(css, /\.gantt-bar\.is-cut-start \{[^}]*border-top-left-radius: 0;/, "clipped start is square");
   assert.match(css, /\.gantt-legend\[hidden\] \{ display: none; \}/);
@@ -2343,11 +2359,12 @@ test("legend: one สัญลักษณ์ button before the alerts chip open
 test("plan board look: shortage '!' at the bar's start or at the start of the side label (never filling a small bar); the reserve counts in the side width; segmented view and zoom; search icon in the field; wide letters measured", () => {
   const layout = OV_LAYOUT();
   const m = overviewModel("st=late,risk,progress,todo,done");
-  const row = { ...m.groups.find((group) => group.dept === "GR").rows[0], short: [{ code: "X" }] };
+  const first = m.groups.find((group) => group.dept === "GR").rows[0];
+  const row = { ...first, finish: first.start + DAY, short: [{ code: "X" }] };
   const tiny = { left: 100, width: 20 };
   const side = G.placeLabel(["ab"], tiny, 2000, { reserve: 16 });
   assert.equal(side.width, G.textWidth("ab") + 16, "the side label keeps room for the '!' at its start");
-  const html = G.rowsHtml({ ...m, groups: [{ ...m.groups.find((group) => group.dept === "GR"), rows: [row] }] }, layout, LABELS, () => true);
+  const html = G.rowsHtml({ ...m, groups: [{ ...m.groups.find((group) => group.dept === "GR"), rows: [row], lines: null }] }, layout, LABELS, () => true);
   assert.match(html, /<span class="gantt-bar-out is-(right|left)"[^>]*aria-hidden="true"><span class="gantt-short is-lead" aria-hidden="true">!<\/span><b>/, "a narrow overview bar: the '!' leads the side label");
   assert.doesNotMatch(html, /<span class="gantt-short" aria-hidden="true">!<\/span><\/button>/, "…and not inside the small bar");
   // มุมมองแผนก (ไม่มีป้าย): แท่งกว้างพอ = "!" ต้นแท่ง · แท่งแคบ = ถัดจากแท่ง
@@ -2367,33 +2384,37 @@ test("plan board look: shortage '!' at the bar's start or at the start of the si
   const css = fs.readFileSync("styles.css", "utf8");
   assert.match(css, /\.gantt \{ --gantt-on: var\(--ink\);/, "text on a bar = the theme's text colour (dark on the light customer tints, light on the dark ones)");
   assert.doesNotMatch(css, /--gantt-on: #|--gantt-done-mix|--gantt-done-k|--gb-done/, "no white-on-status text or status shade left over");
-  assert.match(css, /\.gantt-band-head \{ position: sticky; top: 61px;/, "the department name stays in view while a tall band scrolls");
+  assert.match(css, /\.gantt-band-head \{ position: sticky; top: 56px;/, "the department name stays in view while a tall band scrolls");
 });
 
-test("label room matches the CSS: in-bar room = bar − 20 px (3 px status edge, solid or dashed), the '!' takes 18 px inside or at the start of a side label; a narrow bar's '!' after it is reserved in the lane", () => {
+test("label room matches the CSS: in-bar room = bar − 18 px (2 px edge, solid or dashed), the '!' takes 18 px inside or at the start of a side label; a narrow bar's '!' after it is reserved in the lane", () => {
   const css = fs.readFileSync("styles.css", "utf8");
-  // ป้ายในแท่ง: ขอบ 1.5 + 1.5 (แท่งประมาณการ) · max-width 100% − 8 px · padding 3 + 3 = 17 · ป้าย "!" ในแท่ง 14 + ระยะ 4 · ป้าย "!" ต้นป้ายข้างแท่ง 14 + 4
+  // ป้ายในแท่ง: ขอบ 2 + 2 · max-width 100% − 8 px · padding 3 + 3 = 18 · ป้าย "!" ในแท่ง 14 + ระยะ 4 · ป้าย "!" ต้นป้ายข้างแท่ง 14 + 4
   assert.match(css, /\.gantt-bar-text \{[^}]*max-width: calc\(100% - 8px\);[^}]*padding: 0 3px;/);
-  assert.match(css, /\.gantt-bar \{[^}]*border: 3px solid var\(--gs\);/, "the bar edge is 3 px");
-  assert.doesNotMatch(css.match(/\.gantt-bar\.is-fallback \{[^}]*\}/)[0], /width|px/, "an estimate keeps the same edge width (only the style changes)");
+  assert.match(css, /\.gantt-bar \{[^}]*border: 2px solid var\(--gs\);/, "the bar edge is 2 px");
+  assert.doesNotMatch(css.match(/\.gantt-bar\.is-fallback:not\(\.is-order-late\) \{[^}]*\}/)[0], /width|px/, "an estimate keeps the same edge width (only the style changes)");
   assert.match(css, /\.gantt-bar:has\(> \.gantt-bar-text\) > \.gantt-short \{[^}]*margin: 0 0 0 4px;/);
   assert.match(css, /\.gantt-bar\.is-short \.gantt-bar-text \{ max-width: calc\(100% - 26px\); \}/, "8 px of the plain label + the 18 px mark");
   assert.match(css, /\.gantt-short\.is-lead \{[^}]*margin: 0 4px 0 0;/);
   assert.match(css, /\.gantt-short \{[^}]*width: 14px;/);
   assert.match(css, /\.gantt-short\.is-after \{ left: calc\(100% \+ 3px\); \}/);
   const w = G.textWidth("ab");
-  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 20 }, 500).place, "in", "exactly bar − 20 px fits inside");
-  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 19 }, 500).place, "right", "one pixel less does not");
-  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 38 }, 500, { reserve: 18 }).place, "in", "with the '!': bar − 20 − 18");
-  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 37 }, 500, { reserve: 18 }).place, "right");
+  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 18 }, 500).place, "in", "exactly bar − 18 px fits inside");
+  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 17 }, 500).place, "right", "one pixel less does not");
+  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 36 }, 500, { reserve: 18 }).place, "in", "with the '!': bar − 18 − 18");
+  assert.equal(G.placeLabel(["ab"], { left: 0, width: w + 35 }, 500, { reserve: 18 }).place, "right");
   assert.equal(G.placeLabel(["ab"], { left: 0, width: 4 }, 500, { reserve: 18 }).width, w + 18, "the side label reserves the leading '!'");
   // แท่งแคบไม่มีป้าย (ไม่มีที่เลย) + วัตถุดิบไม่พอ: "!" ถัดจากแท่ง 17 px อยู่ในช่วงที่กัน
   const m = overviewModel("st=late,risk,progress,todo,done");
   const layout = OV_LAYOUT();
   const gr = m.groups.find((group) => group.dept === "GR");
-  const tiny = { ...gr.rows[0], finish: gr.rows[0].start + 20 * 60000, short: [{ code: "X" }] };
-  const [item] = G.bandLayout({ ...gr, rows: [tiny] }, { ...m, orderById: new Map([...m.orderById].map(([id, order]) => [id, { ...order, customer: "ก".repeat(60), no: "" }])) }, layout).items;
-  assert.equal(item.label.place, "none", "no text fits anywhere");
+  const tiny = { ...gr.rows[0], finish: gr.rows[0].start + 20 * 60000, actualStart: null, actualFinish: null, short: [{ code: "X" }] };
+  // งานข้างเคียงชิดสองด้าน = ข้างแท่งไม่มีที่ให้ชื่อแม้ตัดท้ายแล้ว
+  const pxMs = 86400000 / layout.dayPx;
+  const before = { ...tiny, start: tiny.start - 60 * pxMs, finish: tiny.start, short: [] };
+  const after = { ...tiny, start: tiny.start + 45 * pxMs, finish: tiny.start + 105 * pxMs, short: [] };
+  const [, item] = G.bandLayout({ ...gr, rows: [before, tiny, after] }, { ...m, orderById: new Map([...m.orderById].map(([id, order]) => [id, { ...order, customer: "ก".repeat(60), no: "" }])) }, layout, { machine: true }).items;
+  assert.deepEqual([item.lane, item.label.place], [0, "none"], "no text fits anywhere");
   assert.ok(item.geometry.width < 24);
   assert.equal(item.to, item.geometry.left + item.geometry.width + 17, "the after-mark is inside the packed span");
 });
@@ -2471,7 +2492,7 @@ test("customer colour in every view: each bar of an order carries its customer's
       const orderId = kind === "stage" ? fixture().stages.find((item) => item.id === id).orderId : id;
       const cust = cls.split(" ").filter((name) => name.startsWith("is-cust-"));
       assert.equal(cust.length, 1, `one customer class: ${cls}`);
-      assert.match(cls, /^(is-span )?is-(late|risk|progress|todo|done)( |$)/, `the state class stays first: ${cls}`);
+      assert.match(cls, /^(is-span )?is-(late|risk|progress|todo|done)( |$)/, `the state class stays first (the red edge has its own class): ${cls}`);
       (out.get(orderId) ?? out.set(orderId, new Set()).get(orderId)).add(cust[0]);
     }
     return out;
@@ -2574,7 +2595,7 @@ test("palette (computed from styles.css): text ≥ 4.5:1 on every customer fill 
   const dark = vars(css.match(/^:root\[data-theme="dark"\] \{([\s\S]*?)^\}/m)[1]);
   const lightPal = vars(css.match(/^\.gantt \{ --gantt-cn:[^}]*\}/m)[0]);
   const darkPal = vars(css.match(/^:root\[data-theme="dark"\] \.gantt \{ --gantt-cn:[^}]*\}/m)[0]);
-  assert.match(css, /\.gantt \{ --gantt-on: var\(--ink\); --gantt-ring: inset 0 0 0 1px var\(--paper\);/, "text on bars = the theme's ink; the inner ring = the page colour");
+  assert.match(css, /\.gantt \{ --gantt-on: var\(--ink\);/, "text on bars = the theme's ink");
   const tones = [...Array.from({ length: G.CUSTOMER_TONES }, (_, i) => `--gantt-c${i}`), "--gantt-cn"];
   for (let i = 0; i < G.CUSTOMER_TONES; i += 1) assert.ok(css.includes(`.gantt-bar.is-cust-${i} { --gc: var(--gantt-c${i}); --gc-done: var(--gantt-c${i}-done); }`), `class for tone ${i}`);
   assert.ok(!css.includes(`.gantt-bar.is-cust-${G.CUSTOMER_TONES} `), "no class beyond the palette");
@@ -2621,14 +2642,17 @@ test("palette (computed from styles.css): text ≥ 4.5:1 on every customer fill 
   assert.match(css, /\.gantt-fill \{ position: absolute; top: 1px; bottom: 1px; left: 1px; max-width: calc\(100% - 2px\);/, "the finished share sits inside the ring, never against the edge");
 });
 
-test("status edge and chips: the bar edge is the state colour (solid 3 px with a light inner ring, dashed for an estimate), the chips show the same colour as a ring, the fill is the customer's; no per-state fill left", () => {
+test("bar edge: red means one thing, an order that will be late to the warehouse; every other bar has its own customer colour, deeper; queue wait, overload, due lines and holidays are not red", () => {
   const css = fs.readFileSync("styles.css", "utf8");
-  assert.match(css, /:is\(\.gantt-bar, \.gantt-chip\) \{ --gs: var\(--quiet\); \}/);
-  for (const [state, token] of [["progress", "primary"], ["done", "success"], ["risk", "warning"], ["late", "danger"]]) assert.ok(css.includes(`:is(.gantt-bar, .gantt-chip).is-${state} { --gs: var(--${token}); }`), state);
-  assert.match(css, /\.gantt-bar \{ --gc: var\(--gantt-cn\); --gc-done: var\(--gantt-cn-done\);[^}]*background: var\(--gantt-sheen\), var\(--gc\); border: 3px solid var\(--gs\);[^}]*box-shadow: var\(--gantt-ring\),/);
+  assert.match(css, /\.gantt-bar\.is-order-late \{ --gs: var\(--danger\); --gantt-ring: inset 0 0 0 1px var\(--paper\); \}/);
+  assert.doesNotMatch(css, /\.gantt-bar(\.is-\w+)*\.is-(late|risk|progress|todo|done)\b[^{]*\{/, "no bar rule by state");
+  const lineOf = (start) => { const line = css.split(/\r?\n/).find((text) => text.startsWith(start)); assert.ok(line, start); return line; };
+  for (const start of [".gantt-day.is-sun {", ".gantt-due {", ".gantt-whdue {", ".gantt-mark.is-urgent {", ".gantt-over-wk {", ".gantt-cap-bottleneck {", ".gantt-cap-cell.is-over {", ".gantt-cap-table tr.is-bottleneck .gantt-cap-lane {"]) assert.doesNotMatch(lineOf(start), /--danger/, `${start} is not red`);
+  assert.match(css, /\.gantt-chip \{ --gs: var\(--quiet\); \}/);
+  for (const [state, token] of [["progress", "primary"], ["done", "success"], ["risk", "warning"], ["late", "danger"]]) assert.ok(css.includes(`.gantt-chip.is-${state} { --gs: var(--${token}); }`), state);
+  assert.match(css, /\.gantt-bar \{ --gc: var\(--gantt-cn\); --gc-done: var\(--gantt-cn-done\); --gs: var\(--gc-done\);[^}]*background: var\(--gantt-sheen\), var\(--gc\); border: 2px solid var\(--gs\);[^}]*box-shadow: var\(--gantt-ring\),/);
   for (const rule of [/\.gantt-bar:hover \{ box-shadow: var\(--gantt-ring\),/, /\.gantt-bar:focus-visible \{[^}]*box-shadow: var\(--gantt-ring\),/, /\.gantt-bar\.is-span \{[^}]*box-shadow: var\(--gantt-ring\); \}/]) assert.match(css, rule, "hover, focus and the whole-order bar keep the inner ring");
   assert.match(css, /\.gantt-fill \{[^}]*background: var\(--gantt-sheen\), var\(--gc-done\); \}/, "finished share = deeper customer shade");
-  assert.match(css, /\.gantt-bar\.is-fallback \{ border-style: dashed; \}/);
   assert.doesNotMatch(css, /\.gantt-bar\.is-(progress|done|risk|late) \{ --gb/, "no per-state fill rules");
   assert.doesNotMatch(css, /\.gantt-bar[^{]*\{[^}]*--gb\b/, "bars no longer use --gb");
   assert.match(css, /\.gantt \.gantt-chip \.gantt-dot \{ width: 12px; height: 10px; border-radius: 3px; background: var\(--paper\); box-shadow: inset 0 0 0 2\.5px var\(--gs\); \}/, "chip swatch = a small ring in the state colour (12 × 10: the six chips fit at 1280 px with three-digit counts)");
@@ -2641,31 +2665,41 @@ test("status edge and chips: the bar edge is the state colour (solid 3 px with a
   assert.match(css, /\.gantt-bar\.is-cut-start::before, \.gantt-bar\.is-cut-end::after \{[^}]*width: min\(12px, 50%\);/, "the cut fade never covers more than half a (6 px) bar");
   assert.match(css, /\.gantt-edge \{[^}]*width: min\(12px, 50%\);[^}]*margin-left: max\(-12px, -50%\);/, "the sticky fade at the name column too, and it still takes no room");
   const { html } = G.render(rawCtx("", fixtureData(3)), { dept: null });
-  for (const state of ["late", "risk", "progress", "todo", "done"]) assert.match(html, new RegExp(`class="filter gantt-chip is-${state}( active)?"[^>]*><i class="gantt-dot" aria-hidden="true"></i>`), state);
+  assert.match(html, /class="filter gantt-chip is-late( active)?"[^>]*><i class="gantt-dot" aria-hidden="true"><\/i>/);
+  for (const state of ["risk", "progress", "todo", "done"]) assert.doesNotMatch(html, new RegExp(`class="filter gantt-chip is-${state}( active)?"[^>]*><i`), `${state}: no border sample, the bars have no such border`);
+  // แถวของใบ: ขอบแดงบนทุกแท่งที่ยังไม่เสร็จของใบที่ช้า ไม่มีบนใบที่ทัน
+  const rows = G.rowsHtml(model("gv=order&st=late,risk,progress,todo,done"), OV_LAYOUT(), LABELS, () => true);
+  const bars = [...rows.matchAll(/class="gantt-bar ([^"]*)" data-gantt-bar="(?:order|agg)" data-id="([^"]+)"/g)];
+  assert.ok(bars.length > 5);
+  for (const [, cls, id] of bars) assert.equal(cls.includes("is-order-late"), id === "PI-A" && !/\bis-done\b/.test(cls), `${id}: ${cls}`);
 });
 
-test("legend wording: fill = customer (where the name is depends on the view), edge = state with five rings, dashed edge = estimate, deeper start = done; each once", () => {
+test("legend wording: fill = customer (where the name is depends on the view), red edge = late order, dashed edge = estimate, deeper start = done (department view only); each once", () => {
   const range = G.rangeOf({ start: NOW - 3 * DAY, end: NOW + 30 * DAY }, NOW);
   const textOf = (id) => G.LEGEND_ITEMS.find((item) => item.id === id).text;
   assert.equal(textOf("customer"), "สีพื้น = ลูกค้า (ชื่ออยู่บนแท่งหรือข้างแท่ง)");
   assert.equal(textOf("customer-side"), "สีพื้น = ลูกค้า (ชื่ออยู่ในคอลัมน์ซ้าย)");
-  assert.equal(textOf("state"), "สีขอบ = สถานะ (ชื่ออยู่บนชิปด้านบน)");
+  assert.equal(textOf("late"), "ขอบแดง = ใบที่จะช้ากว่ากำหนดส่งเข้าคลัง");
+  assert.equal(textOf("over"), "แถบน้ำตาล = สัปดาห์ที่งานเกินกำลัง (8 สัปดาห์ข้างหน้า)");
   assert.equal(textOf("estimate"), "ขอบเส้นประ = ประมาณจากค่าตั้งต้น");
   assert.equal(textOf("done"), "ต้นแท่งสีเข้ม = ทำไปแล้ว");
   const html = G.legendHtml(G.legendMarks(overviewModel("st=late,risk,progress,todo,done"), { view: "overview", range, holidays: new Set(), now: NOW }));
-  assert.equal((html.match(/<span class="gantt-key-mini"><span class="gantt-bar is-(late|risk|progress|todo|done) is-cust-none"><\/span><\/span>/g) ?? []).length, 5, "five status rings on the neutral fill");
+  assert.match(html, /<span class="gantt-bar is-todo is-order-late is-cust-6"><\/span>/);
   assert.match(html, /<span class="gantt-key is-customer" aria-hidden="true">(<span class="gantt-key-mini"><span class="gantt-bar is-todo is-cust-\d"><\/span><\/span>){3}<\/span>/, "three customer fills with one edge colour");
-  assert.match(html, /<span class="gantt-bar is-progress is-cust-\d"><span class="gantt-fill" style="width:45%"><\/span><\/span>/);
-  for (const text of ["สีพื้น = ลูกค้า", "สีขอบ = สถานะ", "ขอบเส้นประ", "ต้นแท่งสีเข้ม"]) assert.equal(html.split(text).length - 1, 1, `${text} once`);
+  const dept = G.legendHtml(G.legendMarks(model("st=late,risk,progress,todo,done"), { view: "dept", range, holidays: new Set(), now: NOW }));
+  assert.match(dept, /<span class="gantt-bar is-progress is-cust-\d"><span class="gantt-fill" style="width:45%"><\/span><\/span>/);
+  assert.doesNotMatch(html, /ต้นแท่งสีเข้ม/);
+  for (const text of ["สีพื้น = ลูกค้า", "ขอบแดง", "ขอบเส้นประ"]) assert.equal(html.split(text).length - 1, 1, `${text} once`);
   assert.doesNotMatch(html, /ลูกค้า เอ|ลูกค้า บี/, "no list of customers");
 });
 
-test("narrow bars (< THIN_BAR_PX, from the drawn width): no edge inside, the status is an outer ring with a page-coloured gap, the whole bar shows the customer colour; never an inside label", () => {
+test("narrow bars (< THIN_BAR_PX, from the drawn width): no edge inside, a late order is an outer red ring with a page-coloured gap, the whole bar shows the customer colour; never an inside label", () => {
   const css = fs.readFileSync("styles.css", "utf8");
   assert.equal(G.THIN_BAR_PX, 18);
-  assert.match(css, /\.gantt-bar\.is-thin \{ --gantt-ring: 0 0 0 1px var\(--paper\), 0 0 0 2\.5px var\(--gs\); border-width: 0; border-radius: 3px; \}/, "status = outer ring after a 1 px page-coloured gap (kept by hover and focus, which reuse --gantt-ring)");
+  assert.match(css, /\.gantt-bar\.is-thin \{ border-width: 0; border-radius: 3px; \}/);
+  assert.match(css, /\.gantt-bar\.is-thin\.is-order-late \{ --gantt-ring: 0 0 0 1px var\(--paper\), 0 0 0 2\.5px var\(--gs\); \}/, "late order = outer red ring after a 1 px page-coloured gap (kept by hover and focus, which reuse --gantt-ring)");
   assert.match(css, /\.gantt \.gantt-bar\.is-thin:is\(\.is-hold, :focus-visible\) \{ outline-offset: 4px; \}/, "the hold and focus outlines sit outside the status ring");
-  assert.match(css, /\.gantt \.gantt-bar\.is-thin:hover \{ --gantt-ring: 0 0 0 1px var\(--paper\), 0 0 0 4px var\(--gs\); \}/, "hover thickens the ring (the usual hover glow hides under it)");
+  assert.match(css, /\.gantt \.gantt-bar\.is-thin:hover \{ --gantt-ring: 0 0 0 1px var\(--paper\), 0 0 0 3px var\(--gs\); \}/, "hover thickens the ring (the usual hover glow hides under it)");
   assert.match(css, /\.gantt-bar\.is-thin\.is-cut-start \{ clip-path: inset\(-8px -8px -8px 0\); \}/, "no ring on the cut side");
   assert.match(css, /\.gantt-bar\.is-thin\.is-cut-end \{ clip-path: inset\(-8px 0 -8px -8px\); \}/);
   assert.match(css, /\.gantt-bar\.is-thin\.is-cut-start\.is-cut-end \{ clip-path: inset\(-8px 0\); \}/);
@@ -2677,8 +2711,130 @@ test("narrow bars (< THIN_BAR_PX, from the drawn width): no edge inside, the sta
   const bars = [...html.matchAll(/<span class="gantt-bar-wrap" style="left:[\d.]+px;width:([\d.]+)px[^"]*"><button type="button" class="gantt-bar ([^"]*)"/g)];
   assert.ok(bars.some(([, w]) => Number(w) < 18) && bars.some(([, w]) => Number(w) >= 18), "the fixture draws both kinds");
   for (const [, w, cls] of bars) assert.equal(/\bis-thin\b/.test(cls), Number(w) < 18, `width ${w}: ${cls}`);
-  // ป้ายไม่อยู่ในแท่งแคบ: ที่ในแท่ง = กว้าง − 20 < 0
+  // ป้ายไม่อยู่ในแท่งแคบ: ที่ในแท่ง = กว้าง − 18 < 0
   for (let width = G.MIN_BAR_PX; width < G.THIN_BAR_PX; width += 1) assert.notEqual(G.placeLabel(["ก"], { left: 100, width }, 600).place, "in", `${width} px`);
+});
+
+// ---------- ภาพรวมแบบโปร่ง: บรรทัดละเครื่อง · แผนกที่ซ่อน · งานเกินกำลัง · เหตุที่ช้า ----------
+const lineStage = (id, orderId, laneId, unit, from, to, extra = {}) => stage({ id, jobId: id, orderId, dept: "GR", laneId, unit, plannedStart: NOW + from * DAY, workStart: NOW + from * DAY, readyAt: NOW, plannedFinish: NOW + to * DAY, state: "todo", ...extra });
+function lanedFixture() {
+  const base = fixture();
+  const lanes = [{ id: "GR:g1", dept: "GR", name: "กลุ่มใหญ่", units: 2, virtual: false }, { id: "GR:g2", dept: "GR", name: "กลุ่มเล็ก", units: 1, virtual: false }];
+  const mine = [
+    lineStage("l1", "PI-A", "GR:g1", 1, 0, 2), lineStage("l2", "PI-A", "GR:g1", 1, 2, 4), lineStage("l3", "PI-B", "GR:g1", 1, 4, 6), lineStage("l4", "PI-A", "GR:g1", 1, 6, 8),
+    lineStage("l5", "PI-B", "GR:g1", 2, 0, 3), lineStage("l6", "PI-B", "GR:g2", 1, 1, 2), lineStage("l7", "PI-B", "GR:none", null, 1, 3, { hold: true }),
+  ];
+  const stages = [...base.stages.filter((item) => item.dept !== "GR"), ...mine];
+  return { ...base, stages, lanes, byDept: { ...base.byDept, GR: mine.map((item) => item.id) } };
+}
+test("overview of a department with machine groups: one line per machine in lane order, neighbouring jobs of one order merge, another order between them keeps two bars, held jobs go last; each bar has its own key", () => {
+  const m = G.buildModel({ result: lanedFixture(), items: ITEMS, labels: LABELS, filters: rawFilters("gd=GR") });
+  const [gr] = m.groups;
+  assert.equal(gr.laned, true);
+  assert.deepEqual(gr.lines.map((line) => line.name), ["กลุ่มใหญ่ 1", "กลุ่มใหญ่ 2", "กลุ่มเล็ก", "พักงาน"]);
+  assert.deepEqual(gr.lines[0].rows.map((row) => [row.orderId, row.stages.map((item) => item.id)]), [["PI-A", ["l1", "l2"]], ["PI-B", ["l3"]], ["PI-A", ["l4"]]]);
+  const keys = gr.rows.map((row) => row.key);
+  assert.equal(new Set(keys).size, keys.length, "every bar can be told apart");
+  // ค้นหา PI-A: ช่วงที่มี PI-B คั่นยังเป็นสองแท่ง (ไม่รวมเป็นแท่งยาวทับช่วงของใบอื่น)
+  const found = G.buildModel({ result: lanedFixture(), items: ITEMS, labels: LABELS, filters: rawFilters("gd=GR&q=PI-A") });
+  assert.deepEqual(found.groups[0].lines[0].rows.map((row) => row.stages.length), [2, 1]);
+  const layout = OV_LAYOUT();
+  assert.equal(G.bandLayout({ dept: "GR", rows: gr.lines[0].rows }, m, layout, { machine: true }).count, 1, "jobs that touch stay on the machine's one line");
+  const html = G.rowsHtml(m, layout, LABELS, () => true);
+  assert.equal((html.match(/class="gantt-line-name"/g) ?? []).length, 4);
+  assert.equal((html.match(/class="gantt-line"/g) ?? []).length, 4);
+  for (const key of keys) assert.equal(html.split(`data-key="${key}"`).length - 1, 1, key);
+  assert.match(html, /<span class="gantt-band-name sr-only">/, "the lines carry the machine names; the department name stays readable");
+});
+
+test("overview hides the departments without a queue (ST SR QA WH) by default: a button shows and hides them, choosing one always shows it, the shortage filter too; late orders left only there are announced", () => {
+  assert.deepEqual(G.auxDepts(), ["ST", "SR", "QA", "WH"]);
+  const page = (query, data = fixtureData(3)) => G.render(rawCtx(query, data), { dept: null }).html;
+  const closed = page("");
+  assert.match(closed, /<button [^>]*data-gantt-aux data-gantt-go="#\/pp\?p=gantt&amp;gx=1"[^>]*><span class="gantt-aux-word">แสดง<\/span><span class="gantt-aux-sign">\+<\/span> ST SR QA WH<\/button>/);
+  assert.doesNotMatch(closed, /data-gantt-band="(ST|SR|QA|WH)"/);
+  const open = page("gx=1");
+  assert.match(open, /<button [^>]*data-gantt-aux data-gantt-go="#\/pp\?p=gantt"[^>]*><span class="gantt-aux-word">ซ่อน<\/span><span class="gantt-aux-sign">−<\/span> ST SR QA WH<\/button>/);
+  assert.match(open, /data-gantt-band="WH"/);
+  const wh = page("gd=WH");
+  assert.match(wh, /data-gantt-band="WH"/, "picking WH shows WH without the button");
+  assert.doesNotMatch(wh, /data-gantt-aux/);
+  for (const query of ["gv=dept", "gv=order", "gv=capacity"]) assert.doesNotMatch(page(query), /data-gantt-aux/, query);
+  assert.match(page("gv=dept"), /data-gantt-group="dept:WH"/, "the other views are unchanged");
+  // PI-A ช้า แต่เหลืองานเฉพาะในแผนกที่ซ่อน
+  const base = fixture();
+  const left = { ...base, stages: base.stages.map((item) => (item.orderId === "PI-A" && !["QA", "WH"].includes(item.dept) ? { ...item, done: true, state: "done" } : item)) };
+  const m = G.buildModel({ result: left, items: ITEMS, labels: LABELS, filters: rawFilters("") });
+  assert.equal(m.counts.late, 1, "the chip still counts the order");
+  assert.equal(m.hidden.late, 1, "…and the button says where it is");
+  assert.equal(overviewModel().hidden.late, 0);
+  assert.ok(G.buildModel({ result: left, items: ITEMS, labels: LABELS, filters: rawFilters("gs=1") }).hidden.depts.length === 0, "the shortage filter hides nothing");
+});
+
+test("overload in the timeline: only weeks above capacity, the amount over (not the load), 'ประมาณ' when the load is estimated; a link to the capacity view; nothing for a normal week", () => {
+  const week = 7 * DAY;
+  const load = { weeks: [{ start: NOW, end: NOW + week }, { start: NOW + week, end: NOW + 2 * week }, { start: NOW + 2 * week, end: NOW + 3 * week }], rows: [
+    { laneId: "GR:all", cells: [{ pct: 162, loadHours: 77.8, availableHours: 48, stageIds: ["s1"] }, { pct: 100, loadHours: 48, availableHours: 48, stageIds: [] }, { pct: null, loadHours: 5, availableHours: 0, stageIds: ["s2"] }] },
+    { laneId: "PT:all", cells: [{ pct: 80, loadHours: 40, availableHours: 48, stageIds: [] }, { pct: null, loadHours: 0, availableHours: 0, stageIds: [] }, { pct: 100.3, loadHours: 48.1, availableHours: 48, stageIds: [] }] },
+  ] };
+  const over = G.overloadWeeks(load, { stages: [{ id: "s1", source: "fallback" }, { id: "s2", source: "standard" }] });
+  assert.deepEqual([...over.keys()], ["GR:all"], "at or under capacity (or under 1% over): nothing");
+  assert.deepEqual(over.get("GR:all").map((item) => [item.over, item.estimate]), [[62, true], [null, false]]);
+  const layout = { ...OV_LAYOUT(), over, overHref: (dept) => `#/pp?p=gantt&gv=capacity&gd=${dept}` };
+  const html = G.rowsHtml(overviewModel("gd=GR"), layout, LABELS, () => true);
+  assert.equal((html.match(/class="gantt-over-wk"/g) ?? []).length, 2);
+  assert.match(html, /data-gantt-go="#\/pp\?p=gantt&amp;gv=capacity&amp;gd=GR"[^>]*aria-label="GR สัปดาห์ [^"]*งานเกินกำลังประมาณ 62% \(งาน 78 ชม\. กำลัง 48 ชม\.\)[^"]*"[^>]*><span>งานเกินกำลังประมาณ 62%<\/span>/);
+  assert.match(html, /<span>งานเกินกำลัง 5 ชม\.<\/span>/, "a week with no capacity says the hours");
+  assert.doesNotMatch(html, /162%/);
+  assert.match(G.rowsHtml(overviewModel("gd=GR"), { ...layout, zoom: "week", dayPx: 11 }, LABELS, () => true), /<span>เกิน ~62%<\/span>/, "short in the week zoom");
+  assert.match(G.rowsHtml(model("gd=GR"), layout, LABELS, () => true), /class="gantt-row is-group"[\s\S]*?gantt-over-wk/, "ตามแผนก: in the group head, no extra row");
+  assert.doesNotMatch(G.rowsHtml(model("gv=order"), layout, LABELS, () => true), /gantt-over/);
+  assert.doesNotMatch(G.rowsHtml(overviewModel("gd=PT"), layout, LABELS, () => true), /gantt-over/);
+});
+
+test("why an order is late: one sentence from the engine's own queue; the parts add up to the delay, no cause is made up, and no date changes", () => {
+  const base = Date.parse("2026-12-01T09:00:00+07:00");
+  const iso = (days) => new Date(base + days * DAY).toISOString();
+  const job = (id, orderId, extra = {}) => ({ id, orderId, dept: "GR", itemCode: "X", name: "X", kind: "SE", uom: "pcs", qtyPlanned: 100, qtyDone: 0, qtyReject: 0, status: "queued", dueAt: iso(30), createdAt: iso(-3), reports: [], ...extra });
+  const plan = (rows) => rows.map(([jobId, rank, extra]) => ({ jobId, dept: "GR", rank, ...extra }));
+  const input = (whDue, jobs, plans, extra = {}) => ({ now: base, holidays: [], orders: [{ id: "A", customer: "เอ", whDue: iso(whDue), status: "released" }, { id: "B", customer: "บี", whDue: iso(60), status: "released" }], jobs, plan: plans, fallbackDays: { GR: 3 }, ...extra });
+  const run = (value) => { const result = P.buildSchedule(value); return { result, cause: P.delayCause(result, value, "A") }; };
+
+  // รอคิว: B สามงานอยู่ก่อน
+  const queued = input(5, [job("b1", "B"), job("b2", "B"), job("b3", "B"), job("a1", "A")], plan([["b1", 1], ["b2", 2], ["b3", 3], ["a1", 4]]));
+  const before = JSON.stringify(queued);
+  const { result, cause } = run(queued);
+  assert.equal(result.orders.find((order) => order.id === "A").late, true);
+  assert.equal(cause.cause, "queue");
+  assert.deepEqual(cause.waits.map((wait) => wait.dept), ["GR"]);
+  assert.equal(JSON.stringify(queued), before, "the input is not touched");
+  assert.deepEqual(P.buildSchedule(queued).orders, result.orders, "the schedule is not touched");
+  assert.match(G.delaySentence(cause), /^ช้า \d+ วัน เพราะรอคิว GR \d+ วัน$/);
+  assert.equal(P.delayCause(result, queued, "B"), null, "on time = no sentence");
+  assert.equal(P.delayCause(result, queued, "nobody"), null);
+
+  // เริ่มได้ไม่ก่อน
+  const held = run(input(5, [job("a1", "A")], plan([["a1", 1, { startNotBefore: "2026-12-14" }]])));
+  assert.equal(held.cause.cause, "start");
+  assert.match(G.delaySentence(held.cause), /^ช้า \d+ วัน เพราะตั้งให้ GR เริ่มได้ไม่ก่อน 14 ธ\.ค\. 2569$/);
+
+  // งานของใบเอง: ไม่มีคิว ไม่มีข้อจำกัด
+  const own = run(input(1, [job("a1", "A")], plan([["a1", 1]])));
+  assert.equal(own.cause.cause, "work");
+  assert.match(G.delaySentence(own.cause), /^ช้า \d+ วัน เพราะงานที่เหลือใช้เวลาเกินกำหนด แม้ไม่ต้องรอคิว$/);
+
+  // เลยกำหนดไปแล้วก่อนวันนี้: แผนไม่รู้อดีต = บอกแค่จำนวนวัน
+  const past = run(input(-4, [job("a1", "A")], plan([["a1", 1]])));
+  assert.equal(past.cause.cause, "");
+  assert.match(G.delaySentence(past.cause), /^ช้า \d+ วัน$/);
+  assert.equal(G.delaySentence(null), "");
+  assert.equal(G.delaySentence({ daysLate: 5, cause: "queue", waits: [{ dept: "GR", days: 3 }, { dept: "PK", days: 2 }] }), "ช้า 5 วัน เพราะรอคิว GR 3 วัน และ PK 2 วัน");
+
+  // รายละเอียด: ประโยคแทนบรรทัดสถานะของงานที่ยังไม่เสร็จในใบที่ช้า ครั้งเดียว
+  const m = overviewModel();
+  const row = m.groups.find((group) => group.dept === "GR").rows[0];
+  const lines = G.popupModel(row, m, LABELS, rules.UOMS, P.FALLBACK_DAYS, { delay: "ช้า 3 วัน เพราะรอคิว GR 4 วัน" }).lines;
+  assert.deepEqual(lines.filter(([label]) => label === "สถานะ").map(([, value]) => value), ["ช้า 3 วัน เพราะรอคิว GR 4 วัน"]);
 });
 
 // ---------- กำหนดจำนวนวันเอง (20270221010000): ลากปลายแท่ง · ช่องจำนวนวัน · วงเล็บท้ายแท่ง · ประวัติ · ตัวโหลด ----------

@@ -1099,6 +1099,67 @@
     };
   }
 
+  // ---------- เหตุที่ใบเลยกำหนดส่งเข้าคลัง (อ่านอย่างเดียว · ไม่เปลี่ยนวันใด) ----------
+  // เทียบแผนจริงกับการคำนวณซ้ำด้วยเครื่องคำนวณเดียวกันบนข้อมูลเดียวกันที่เหลือแค่งานของใบนี้:
+  //   ใบอยู่ตัวเดียว (ไม่มีใบอื่นในคิว) และใบอยู่ตัวเดียวโดยไม่มี "เริ่มได้ไม่ก่อน" → ความช้าแยกเป็นสามส่วนที่บวกกันได้พอดี
+  //     queue = เวลาเสร็จที่เลื่อนเพราะงานของใบอื่น · start = ที่เลื่อนเพราะ "เริ่มได้ไม่ก่อน" · work = งานที่เหลือของใบเองเทียบกำหนด (ติดลบ = ยังมีเวลาเหลือ)
+  //   ส่วนที่มากสุดเป็นเหตุ · queue: ไล่ย้อนจากปลายสายของใบไปหาแผนกที่งานรอเครื่องเพราะใบอื่น (นานสุดก่อน · ตัวเดียวไม่ถึงจำนวนวันที่ช้า = เพิ่มอีกแผนก)
+  // → null (ไม่มีใบนี้ / ไม่ช้า) | { daysLate, cause: "queue", waits: [{ dept, days }] } | { daysLate, cause: "start", dept, date } | { daysLate, cause: "work" }
+  //   | { daysLate, cause: "" } = ไม่รู้เหตุ (ใบเลยกำหนดไปแล้วก่อนตอนนี้ เหตุอยู่ในอดีตที่แผนไม่รู้ · หรือหาแผนกที่รอไม่พบ) ผู้แสดงต้องบอกแค่จำนวนวัน
+  const CAUSE_MIN_MS = HOUR_MS; // ส่วนที่น้อยกว่านี้ไม่นับเป็นเหตุ
+  function delayCause(result, input, orderId) {
+    const order = arrayOf(result?.orders).find((row) => row?.id === orderId);
+    const dueEnd = order && Number.isFinite(order.whDue) ? endOfBangkokDay(order.whDue) : NaN;
+    if (!order?.late || !Number.isFinite(dueEnd) || !Number.isFinite(order.finish)) return null;
+    const daysLate = order.daysLate;
+    const unknown = { daysLate, cause: "" };
+    const now = msOf(result.now) ?? msOf(input?.now);
+    if (now === null) return unknown;
+    const own = arrayOf(input?.jobs).filter((job) => job?.orderId === orderId);
+    const alone = (plan) => buildSchedule({ ...input, now, jobs: own, orders: arrayOf(input?.orders).filter((row) => row?.id === orderId), plan });
+    const finishOf = (run) => run.orders[0]?.finish;
+    const freeRows = planRowsOf(input?.plan).map((row) => (row && typeof row === "object" ? { ...row, startNotBefore: null } : row));
+    const single = alone(input?.plan ?? null);
+    const free = alone(Array.isArray(input?.plan) || !input?.plan ? freeRows : { ...input.plan, plans: freeRows });
+    if (!Number.isFinite(finishOf(single)) || !Number.isFinite(finishOf(free))) return unknown;
+    const queue = order.finish - finishOf(single);
+    const start = finishOf(single) - finishOf(free);
+    const work = finishOf(free) - dueEnd;
+    const most = Math.max(queue, start, work);
+    if (most < CAUSE_MIN_MS) return unknown;
+
+    if (most === queue) {
+      const lone = new Map(single.stages.map((stage) => [stage.id, stage]));
+      const mine = arrayOf(result.stages).filter((stage) => stage?.orderId === orderId);
+      const waits = new Map();
+      // ปลายสาย = งานที่เสร็จช้าสุดของ PK (ไม่มี PK = ของทั้งใบ) → แผนกก่อนหน้าที่เสร็จช้าสุด … จนถึงงานที่เริ่มได้ทันที
+      const pack = mine.filter((stage) => stage.dept === "PK");
+      const latest = (list) => list.reduce((best, stage) => (best === null || stage.plannedFinish > best.plannedFinish ? stage : best), null);
+      let at = latest(pack.length ? pack : mine.filter((stage) => stage.dept !== "WH"));
+      while (at && !at.done) {
+        const waited = Number.isFinite(at.readyAt) ? at.workStart - at.readyAt : 0;
+        const base = lone.get(at.id);
+        const ownWait = base && Number.isFinite(base.readyAt) ? base.workStart - base.readyAt : 0; // รองานของใบเดียวกันเอง ไม่ใช่ใบอื่น
+        if (waited - ownWait >= CAUSE_MIN_MS) waits.set(at.dept, (waits.get(at.dept) ?? 0) + waited - ownWait);
+        const { dept, startNotBefore } = at;
+        const before = latest(mine.filter((stage) => (PREDECESSORS[dept] ?? []).includes(stage.dept)));
+        if (!before || before.done || before.plannedFinish <= Math.max(now, startNotBefore ?? -Infinity)) break;
+        at = before;
+      }
+      const sorted = [...waits].sort((a, b) => b[1] - a[1]).map(([dept, ms]) => ({ dept, days: Math.max(1, Math.round(ms / DAY_MS)) }));
+      if (!sorted.length) return unknown;
+      return { daysLate, cause: "queue", waits: sorted.slice(0, sorted[0].days >= daysLate ? 1 : 2) };
+    }
+    if (most === start) {
+      const before = new Map(free.stages.map((stage) => [stage.id, stage]));
+      const held = single.stages.filter((stage) => !stage.done && Number.isFinite(stage.startNotBefore))
+        .map((stage) => ({ stage, moved: stage.plannedStart - (before.get(stage.id)?.plannedStart ?? stage.plannedStart) }))
+        .sort((a, b) => b.moved - a.moved)[0];
+      return held && held.moved > 0 ? { daysLate, cause: "start", dept: held.stage.dept, date: held.stage.startNotBefore } : unknown;
+    }
+    return dueEnd < now ? unknown : { daysLate, cause: "work" };
+  }
+
   // ---------- เฟส 4 M2: ลองจัดแผน (what-if) · ไม่เก็บ ไม่ส่งอะไรออก (กติกาเจ้าของ 2026-12-03) ----------
   // วันตามปฏิทินเวลากรุงเทพที่ต่างกันของสองเวลา (ms): + = to ช้ากว่า from · ไม่ใช่ตัวเลข = null
   function daysBetween(from, to) {
@@ -1421,7 +1482,7 @@
 
   const api = {
     QUEUE_DEPTS, PREDECESSORS, FIXED_STAGE_DAYS, RUBBER_REST_DAYS, FALLBACK_DAYS, STAGE_DEPTS, SETTING_MAX_DAYS, ACTUAL_SOURCES,
-    settingsOf, rodIndex, endOfBangkokDay, jobHours, actualsOf, stageState, buildSchedule, isJobStarted, queueOrder, compareSchedules, capacityLoad,
+    settingsOf, rodIndex, endOfBangkokDay, jobHours, actualsOf, stageState, buildSchedule, isJobStarted, queueOrder, compareSchedules, capacityLoad, delayCause,
     partNeeds, materialShortages,
     TRIAL_ORDER_PREFIX, daysBetween, trialOrder, applyTrials, whatIf, planReportRows, lateReportRows, loadReportRows, baselineIndex, baselineReportRows, historyReportRows, baselineCandidates,
     alertState,
