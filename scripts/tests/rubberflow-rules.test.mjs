@@ -9,6 +9,7 @@ globalThis.MNP_RUBBERFLOW_RULES = rules;
 const derive = require("../../modules/rubberflow-derive.js");
 globalThis.MNP_RUBBERFLOW_ACTIONS = require("../../modules/rubberflow-actions.js");
 const seed = require("../../modules/rubberflow-seed.js");
+const storeApi = require("../../modules/rubberflow-store.js");
 
 const NOW = Date.parse("2026-10-28T10:00:00+07:00");
 const { DAY, HOUR } = rules;
@@ -480,4 +481,64 @@ test("recipeStandards: a new recipe gets the defaults, a revision carries every 
   assert.deepEqual(plain(rules.recipeStandards(from)), { productCode: "FG-9", uom: "pcs", yieldPerKg: 7.5, restHours: 6, dumpTol: 3, stages: [{ stage: 1, mixerTemp: 82, dumpTemp: 118, mixMin: 5 }, { stage: 2, mixerTemp: 95, dumpTemp: 141, mixMin: 4 }], extrusionSpec: { thickness: { target: 2.5, tol: 0.1 } } }, "stages in order, items left out");
   assert.equal("extrusionSpec" in rules.recipeStandards({ ...from, extrusionSpec: undefined }), false);
   assert.deepEqual(plain(rules.recipeStandards({ uom: "m", stages: [{ stage: 1, mixerTemp: 1, dumpTemp: 2, mixMin: 3 }] }).stages[1]), { stage: 2, mixerTemp: 90, dumpTemp: 130, mixMin: 2 }, "a missing stage falls back to its default");
+});
+
+test("cure spec: it follows the item of the work order (not the recipe); an item, method or value without a spec never holds; lots without a method keep the old constants", () => {
+  const data = { cureSpecs: [
+    { id: "RB-A", cure: { oven: { temp: { target: 160, tol: 5 }, time: { target: 240, tol: 10 } }, hcm: { time: { target: 150, tol: 10 } } } },
+    { id: "RB-B", cure: { oven: { temp: { target: 180, tol: 2 } } } },
+  ] };
+  const a = { recipeId: "R1", productCode: "P", itemCode: "RB-A" };
+  const b = { recipeId: "R1", productCode: "P", itemCode: "RB-B" };
+  assert.deepEqual([rules.orderItemCode(a), rules.orderItemCode({ productCode: "P" }), rules.orderItemCode(undefined)], ["RB-A", "P", ""]);
+  const reasons = (order, params) => rules.cureHoldReasons(params, rules.cureSpecOf(data, order, params.method));
+  assert.deepEqual(reasons(a, { method: "oven", temp: 180, time: 300 }), ["อุณหภูมิอบ 180 °C นอกสเปก", "เวลาอบ 300 นาที นอกสเปก"]);
+  assert.deepEqual(reasons(b, { method: "oven", temp: 180, time: 300 }), [], "the other item of the same recipe: 180 is its target, it has no time spec");
+  assert.deepEqual(reasons(a, { method: "hcm", temp: 1, time: 300, pressure: 1 }), ["เวลาอบ 300 s นอกสเปก"]);
+  assert.deepEqual(reasons(b, { method: "hcm", temp: 1, time: 1, pressure: 1 }), [], "no spec for the method");
+  assert.deepEqual(reasons({ itemCode: "RB-C" }, { method: "oven", temp: 1, time: 1 }), [], "no spec at all");
+  assert.deepEqual(reasons(a, { method: "oven", temp: 165, time: 230 }), [], "the edges are inside");
+  assert.deepEqual(rules.cureHoldReasons({ temp: 210, time: 150 }, {}), ["อุณหภูมิอบ 210 °C นอกสเปก", "ความดัน undefined bar นอกสเปก"], "an old lot: 200±6 / 150±10 / 150±15, pressure required");
+  assert.equal(rules.cureText({ method: "oven", temp: 160, time: 240 }), "Oven · 160 °C · 240 นาที");
+  assert.equal(rules.cureText({ method: "hcm", temp: 200, time: 150, pressure: 150 }), "HCM · 200 °C · 150 วินาที · 150 bar");
+  assert.equal(rules.cureText({ temp: 200, time: 150, pressure: 150 }), "200 °C · 150 วินาที · 150 bar");
+  assert.equal(rules.cureSpecText("oven", data.cureSpecs[0].cure.oven), "160 ± 5 °C · 240 ± 10 นาที");
+  assert.equal(rules.cureSpecText("hcm", undefined), "");
+});
+
+test("cure spec input: an empty pair is not defined, half a pair and anything out of shape are refused", () => {
+  const blank = { target: "", tol: "" };
+  assert.deepEqual(rules.cureSpecInput({ oven: { temp: { target: "160", tol: "0" }, time: blank }, hcm: { temp: blank, time: blank, pressure: blank } }), { cure: { oven: { temp: { target: 160, tol: 0 } } } });
+  assert.deepEqual(rules.cureSpecInput({}), { cure: {} });
+  assert.equal(rules.cureSpecInput({ hcm: { pressure: { target: "", tol: "5" } } }).error, "ต้องกรอกค่าเป้าหมายและค่าเผื่อของความดันให้ครบคู่");
+  for (const bad of [{ oven: { pressure: { target: 1, tol: 1 } } }, { steam: {} }, { oven: { temp: { target: 0, tol: 1 } } }, { oven: { temp: { target: 1, tol: -1 } } }, { oven: { temp: { target: 1000001, tol: 1 } } }]) {
+    assert.equal(rules.cureSpecInput(bad).error, rules.CURE_SPEC_INVALID_TEXT, JSON.stringify(bad));
+  }
+});
+
+test("cure spec list and rights: items without any spec come first; the RB head and the QA head set one, their staff and the ST head do not", () => {
+  const data = { orders: [{ itemCode: "RB-B" }, { productCode: "RB-C" }, { itemCode: "RB-B" }, { productCode: "" }], cureSpecs: [{ id: "RB-A", cure: { hcm: { temp: { target: 200, tol: 6 } } } }, { id: "RB-C", cure: {} }] };
+  assert.deepEqual(rules.cureItems(data).map((item) => [item.itemCode, item.empty]), [["RB-B", true], ["RB-C", true], ["RB-A", false]]);
+  const user = (role, dept) => storeApi.personaUser({ id: "x", first_name: "ก", last_name: "ข", role: { code: role }, department: { code: dept } });
+  for (const [role, dept] of [["department_manager", "RB"], ["assistant_department_manager", "RB"], ["department_manager", "QA"], ["assistant_department_manager", "QA"], ["factory_manager", "GR"], ["general_manager", "MT"], ["admin", "MT"]]) {
+    assert.equal(rules.canSetCureSpec(user(role, dept)), true, `${role} ${dept}`);
+    assert.equal(storeApi.can(user(role, dept), "cureSpec"), true, `${role} ${dept}`);
+  }
+  for (const [role, dept] of [["staff", "RB"], ["supervisor", "RB"], ["staff", "QA"], ["department_manager", "ST"], ["staff", "PP"]]) {
+    assert.equal(rules.canSetCureSpec(user(role, dept)), false, `${role} ${dept}`);
+    assert.equal(storeApi.can(user(role, dept), "cureSpec"), false, `${role} ${dept}`);
+  }
+  assert.equal(storeApi.can(user("department_manager", "RB"), "extraRequisition"), true);
+  assert.equal(storeApi.can(user("department_manager", "QA"), "extraRequisition"), false);
+  assert.equal(storeApi.can(user("staff", "RB"), "extraRequisition"), false);
+  assert.deepEqual([storeApi.rightForAction("saveCureSpec"), storeApi.rightForDialog("cureSpec"), storeApi.rightForDialog("extraRequisition")], ["cureSpec", "cureSpec", "requisition"]);
+});
+
+test("an extra requisition does not count toward what the work order still needs", () => {
+  const order = { id: "WO-1", status: "in_progress", targetQty: 300 };
+  const recipe = { batchKg: 50, yieldPerKg: 6 };
+  const row = (over) => ({ orderId: "WO-1", status: "issued", batches: 1, totalKg: 50, ...over });
+  assert.equal(rules.remainingBatches(order, recipe, []), 1);
+  assert.equal(rules.remainingBatches(order, recipe, [row({ extra: { reason: "ของเสีย" } })]), 1);
+  assert.equal(rules.remainingBatches(order, recipe, [row({})]), 0);
 });

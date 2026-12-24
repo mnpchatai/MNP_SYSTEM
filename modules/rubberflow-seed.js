@@ -148,6 +148,7 @@
       qcRecords: [],
       ncrs: [],
       molds: [],
+      cureSpecs: [],
       audit: [],
     };
   }
@@ -172,6 +173,11 @@
       status: recipe.id === "RC-NR-AM01" ? "draft" : "approved", createdAt: now - 120 * DAY, createdBy: user("qc").name,
       approvedBy: recipe.id === "RC-NR-AM01" ? undefined : user("manager").name, approvedAt: now - 110 * DAY,
     }));
+
+    // สเปกการอบสาธิตต่อรหัสยาง (HCM) ของสินค้าในสูตรที่อนุมัติ · WO ที่ผูกงาน BOM ใช้รหัสยางของงาน (ไม่มีสเปก = ไม่กักอัตโนมัติ)
+    const hcm = () => ({ temp: { target: 200, tol: 6 }, time: { target: 150, tol: 10 }, pressure: { target: 150, tol: 15 } });
+    d.cureSpecs = [...new Set(d.recipes.filter((recipe) => recipe.status === "approved" && recipe.productCode).map((recipe) => recipe.productCode))]
+      .map((id) => ({ id, cure: { hcm: hcm() }, createdAt: now - 100 * DAY, updatedAt: now - 100 * DAY, updatedBy: user("qc").name }));
 
     // ล็อตวัตถุดิบ: หมดอายุแล้วหนึ่ง ใกล้หมดอายุหนึ่ง ที่เหลือปกติ
     const suppliers = ["บจก. โพลีเคม ไทย", "บจก. สยามคาร์บอน", "บจก. เคมีภัณฑ์ตะวันออก"];
@@ -237,7 +243,7 @@
       A.receiveTransfer(d, { id: tr2, qtyReceived: exLot.goodQty, condition: "ok" }, at(start + 9.4 * HOUR, "curer"));
       const scrapC = Math.round(exLot.goodQty * (0.01 + rnd() * 0.015));
       const cu = A.recordCuring(d, {
-        transferId: tr2, useQty: exLot.goodQty, moldId: isM ? "CL-UHF-01" : "MD-OR-24", shift: "E",
+        transferId: tr2, useQty: exLot.goodQty, moldId: isM ? "CL-UHF-01" : "MD-OR-24", shift: "E", method: "hcm",
         temp: r1(gauss(200, 1.6)), time: Math.round(gauss(150, 2.5)), pressure: Math.round(gauss(150, 4)),
         goodQty: exLot.goodQty - scrapC, scrapQty: scrapC, scrapReason: "ฟองอากาศที่ผิว",
       }, at(start + 10 * HOUR, "curer"));
@@ -268,7 +274,7 @@
       const isM = d.orders.find((row) => row.id === exLot.orderId)?.uom === "m";
       const t1 = A.createTransfer(d, { lotId: exId, qty }, at(start, "extruder"));
       A.receiveTransfer(d, { id: t1, qtyReceived: qty, condition: "ok" }, at(start + 0.3 * HOUR, "curer"));
-      const cu = A.recordCuring(d, { transferId: t1, useQty: qty, moldId: isM ? "CL-UHF-01" : "MD-OR-24", shift: "D", temp: 200, time: 150, pressure: 150, goodQty: qty, scrapQty: 0 }, at(start + HOUR, "curer"));
+      const cu = A.recordCuring(d, { transferId: t1, useQty: qty, moldId: isM ? "CL-UHF-01" : "MD-OR-24", shift: "D", method: "hcm", temp: 200, time: 150, pressure: 150, goodQty: qty, scrapQty: 0 }, at(start + HOUR, "curer"));
       const t2 = A.createTransfer(d, { lotId: cu, qty }, at(start + 2 * HOUR, "curer"));
       A.receiveTransfer(d, { id: t2, qtyReceived: qty, condition: "ok" }, at(start + 2.3 * HOUR, "finisher"));
       return A.recordFinishing(d, { transferId: t2, useQty: qty, passedQty: qty, scrapQty: 0, perBox: 3, grade: "A", qcResult: "pass", destination: "customer", shift: "D" }, at(start + 3 * HOUR, "finisher"));

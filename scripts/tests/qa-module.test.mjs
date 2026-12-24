@@ -447,8 +447,8 @@ test("SPC: the chart picker and the charts of the RubberFlow view; ?ch= selects 
   assert.equal(h1Of(first), "SPC");
   assert.match(first, /rf-spc-chart/);
   assert.match(first, /<option value="ex\.thickness\.RC-EPDM-DS01" selected>/, "the first value is the Door Seal thickness");
-  const cu = await env.open("tab=spc&ch=cu.temp");
-  assert.match(cu, /<option value="cu\.temp" selected>/);
+  const cu = await env.open("tab=spc&ch=cu.temp.hcm.DS-1825");
+  assert.match(cu, /<option value="cu\.temp\.hcm\.DS-1825" selected>/);
   assert.match(cu, /แผนภูมิควบคุม · อบ · อุณหภูมิอบ/);
   assert.equal(env.nav().find((item) => item.active)?.label, "SPC");
   // the select of the header changes the page (the binder is the page's own)
@@ -456,7 +456,7 @@ test("SPC: the chart picker and the charts of the RubberFlow view; ?ch= selects 
   const form = { handlers: {}, addEventListener(type, handler) { this.handlers[type] = handler; } };
   env.fakes["[data-rf-ch]"] = [select];
   env.fakes["[data-rf-pick]"] = [form];
-  await env.open("tab=spc&ch=cu.temp");
+  await env.open("tab=spc&ch=cu.temp.hcm.DS-1825");
   select.handlers.change({ target: { value: "lab.hardness" } });
   assert.equal(env.log.hash, "#/qa?tab=spc&ch=lab.hardness");
   let prevented = false;
@@ -626,4 +626,17 @@ test("every text from the data is escaped on every QA page", async () => {
   assert.match(await env.open(""), /&lt;script&gt;/);
   assert.match(await env.open("tab=ncr"), /&lt;script&gt;/);
   assert.match(await env.open("tab=records"), /&lt;script&gt;/);
+});
+
+test("SPC: the sub-tab สเปกการอบ lists the items (shared RubberFlow view); only the QA head gets the set button", async () => {
+  const env = load();
+  const chart = await env.asDb(HEAD).open("tab=spc");
+  assert.match(chart, /<a class="rf-tab" role="tab" aria-selected="false" href="#\/qa\?tab=spc&amp;view=cure">สเปกการอบ<\/a>/);
+  const list = await env.asDb(HEAD).open("tab=spc&view=cure");
+  assert.equal(h1Of(list), "SPC");
+  assert.match(list, /<div data-rf-scope="rubberflow"><section class="card rf-card">/);
+  assert.match(list, /<th>รหัสยาง<\/th><th>Oven<\/th><th>HCM<\/th>/);
+  assert.doesNotMatch(list, /data-rf-pick/, "no chart picker on the list");
+  assert.match(list, /data-rf-open="cureSpec"/);
+  assert.doesNotMatch(await env.asDb(STAFF).open("tab=spc&view=cure"), /data-rf-open="cureSpec"/);
 });

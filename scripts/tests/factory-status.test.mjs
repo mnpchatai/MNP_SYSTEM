@@ -115,7 +115,7 @@ test("RB: the four RubberFlow stages from the linked work order; held lot = trou
     { id: "CU-1", orderId: "WO-T", stage: "curing", goodQty: 14, qc: "hold" },
   ] };
   const node = nodeOf(S.build(d, { now: NOW, rf }), "DEMO-26001", "RB");
-  assert.deepEqual(node.steps.map((step) => step.name), ["ผสมยาง", "ฉีดขึ้นรูป", "อบ HCM", "ส่งมอบและบรรจุ"]);
+  assert.deepEqual(node.steps.map((step) => step.name), ["ผสมยาง", "ฉีดขึ้นรูป", "อบยาง", "ส่งมอบและบรรจุ"]);
   assert.deepEqual(node.steps.map((step) => step.status), ["ok", "in", "da", "ne"]);
   assert.equal(node.status, "da");
   assert.match(node.problem, /CU-1/);

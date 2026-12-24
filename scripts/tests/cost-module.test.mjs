@@ -684,7 +684,7 @@ test("#/cost?recipe=: ต้นทุนต่อชุดผสม/kg · แย
   // กราฟต้นทุนสะสม: 7 ขั้นตามลำดับงาน · ขั้นที่ราคาไม่ครบ (ขั้นเตรียม / ขั้น 1) มี ≥ · ยังไม่ครบ = ไม่บอกก้อนใหญ่สุด
   const flow = html.match(/<ol class="cost-flow"[\s\S]*?<\/ol>/)[0];
   assert.match(flow, /^<ol class="cost-flow" style="--steps:7" aria-label="ต้นทุนสะสมต่อชุดผสม">/);
-  assert.deepEqual([...flow.matchAll(/<span class="cost-flow-name"><span>([^<]*)<\/span>/g)].map((match) => match[1]), ["ขั้นเตรียมวัตถุดิบ", "ขั้น 1", "ขั้น 2", "ขั้น 3", "ฉีดขึ้นรูป", "อบ HCM", "ส่งมอบและบรรจุ"], "ขั้น 3 ไม่มีค่าแรง (0 นาที) แต่มีวัตถุดิบ = ยังแสดง");
+  assert.deepEqual([...flow.matchAll(/<span class="cost-flow-name"><span>([^<]*)<\/span>/g)].map((match) => match[1]), ["ขั้นเตรียมวัตถุดิบ", "ขั้น 1", "ขั้น 2", "ขั้น 3", "ฉีดขึ้นรูป", "อบยาง", "ส่งมอบและบรรจุ"], "ขั้น 3 ไม่มีค่าแรง (0 นาที) แต่มีวัตถุดิบ = ยังแสดง");
   // ขั้นเตรียม: วัตถุดิบ (71 − 15) × 10 = 560 · ค่าแรง 30 นาที × 2 คน = 60 → เริ่มที่ 0 · ขั้น 1: เริ่มต่อจาก 620 ÷ 1,046.10
   assert.match(flow, /style="--from:0%;--mat:53\.5\d*%;--lab:5\.7\d*%;--end:59\.2\d*%"><div class="cost-flow-plot" role="img" aria-label="ขั้นเตรียมวัตถุดิบ: วัตถุดิบ 560\.00 บาท · ค่าแรง 60\.00 บาท · 59\.3% ของรวม \(ยอดบางส่วน\)"/);
   assert.match(flow, /style="--from:59\.2\d*%;/, "each step starts where the one before it ended");

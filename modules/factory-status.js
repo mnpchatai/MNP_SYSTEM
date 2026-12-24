@@ -28,7 +28,7 @@
     ok: Object.freeze({ id: "ok", label: "เสร็จ", hint: "แผนกนี้ทำครบ" }),
   });
   // RB = 4 สถานีของ RubberFlow (rubberflow-rules.js STAGES) · ชื่อเดียวกับที่ RubberFlow แสดง
-  const RB_STAGES = Object.freeze([["mixing", "ผสมยาง"], ["extrusion", "ฉีดขึ้นรูป"], ["curing", "อบ HCM"], ["finishing", "ส่งมอบและบรรจุ"]]);
+  const RB_STAGES = Object.freeze([["mixing", "ผสมยาง"], ["extrusion", "ฉีดขึ้นรูป"], ["curing", "อบยาง"], ["finishing", "ส่งมอบและบรรจุ"]]);
   const STEP_DEPTS = Object.freeze(["GR", "PT", "BG", "PK"]);
   const HAND_NAME = Object.freeze({ GR: "ส่งให้ PK", PT: "ส่งให้ PK", BG: "ส่งให้ PK", PK: "ส่งให้ WH" });
   const WORK_NAME = Object.freeze({ GR: "แปรรูป", PT: "ขึ้นรูป", BG: "เย็บ", PK: "ประกอบ" });

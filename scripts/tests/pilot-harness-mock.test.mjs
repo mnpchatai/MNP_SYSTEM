@@ -1825,3 +1825,40 @@ test("?rfmix=1 seeds a part-mixed requisition, a two-part recipe one, a cancelle
     for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
   }
 });
+
+// สเปกการอบและใบเบิกเกิน: ?rfcure=1 (คู่กับ ?sandbox=1 และ &as=persona-rbh / persona-rb / persona-qah) ใส่งานรออบสามรหัสยางของสูตรเดียวกันครั้งเดียว
+test("?rfcure=1 seeds three items of one recipe with their own specs, work waiting at curing, an old lot, a held Oven lot and an extra requisition", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const keys = ["MNP_RUBBERFLOW_RULES", "MNP_RUBBERFLOW_ACTIONS", "MNP_RUBBERFLOW_SEED"];
+  const saved = Object.fromEntries(keys.map((key) => [key, globalThis[key]]));
+  try {
+    const R = require("../../modules/rubberflow-rules.js");
+    globalThis.MNP_RUBBERFLOW_RULES = R;
+    globalThis.MNP_RUBBERFLOW_ACTIONS = require("../../modules/rubberflow-actions.js");
+    globalThis.MNP_RUBBERFLOW_SEED = require("../../modules/rubberflow-seed.js");
+    const warnings = [];
+    const { client: sb } = createMockSupabase({ sandbox: true, rfCure: true, as: "persona-qah", now: () => NOW, warn: (message) => warnings.push(message) });
+    const master = (await sb.rpc("app_rf_master", {})).data;
+    assert.deepEqual(warnings.filter((message) => String(message).includes("rfcure")), []);
+    const mine = master.orders.filter((order) => order.customerPo.startsWith("DEMO-CURE"));
+    assert.deepEqual(mine.map((order) => order.itemCode).sort(), ["RB-DEMO-W01-18-60", "RB-DEMO-W01-25-80", "RB-DEMO-W01-32-95"]);
+    assert.equal(new Set(mine.map((order) => order.recipeId)).size, 1, "one recipe");
+    const methods = (itemCode) => Object.keys(master.cureSpecs.find((row) => row.id === itemCode)?.cure ?? {}).sort();
+    assert.deepEqual([methods("RB-DEMO-W01-18-60"), methods("RB-DEMO-W01-25-80"), methods("RB-DEMO-W01-32-95")], [["hcm", "oven"], ["oven"], []]);
+    for (const order of mine) assert.ok(master.transfers.some((row) => row.orderId === order.id && row.to === "curing" && row.status === "received" && row.remaining > 0), order.itemCode);
+    const cured = master.lots.filter((lot) => lot.stage === "curing" && mine.some((order) => order.id === lot.orderId));
+    const old = cured.find((lot) => !lot.params.method);
+    assert.ok(old, "an old lot without a method");
+    const held = cured.find((lot) => lot.params.method === "oven");
+    assert.deepEqual([held.qc, held.holdReasons], ["hold", ["เวลาอบ 36 นาที นอกสเปก"]]);
+    const extra = master.requisitions.find((row) => row.extra);
+    const wo = mine.find((order) => order.id === extra.orderId);
+    assert.ok(extra.extra.reason.length >= 3);
+    assert.equal(R.remainingBatches(wo, R.recipeOf(master.recipes, wo.recipeId, wo.recipeRevision), master.requisitions), 0, "fully drawn: staff have nothing left to draw");
+    // โหลดซ้ำไม่สร้างซ้ำ
+    assert.equal((await sb.rpc("app_rf_master", {})).data.orders.length, master.orders.length);
+  } finally {
+    for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
+  }
+});

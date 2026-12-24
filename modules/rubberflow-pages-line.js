@@ -1,4 +1,4 @@
-// RubberFlow MES (แผนก RB โหมดทดสอบ) — หน้าสายการผลิต: เบิกเคมี · 1 ผสมยาง · 2 ฉีดขึ้นรูป · 3 อบ HCM · 4 ส่งมอบและบรรจุ · ส่งมอบ WIP
+// RubberFlow MES (แผนก RB โหมดทดสอบ) — หน้าสายการผลิต: เบิกเคมี · 1 ผสมยาง · 2 ฉีดขึ้นรูป · 3 อบยาง · 4 ส่งมอบและบรรจุ · ส่งมอบ WIP
 // ยกมาจาก pages/Requisition.jsx (สถานีชั่งรายบรรทัดถูกแทนด้วยการเบิกแบบจ่ายทันที), Mixing.jsx, Extrusion.jsx, Curing.jsx, Finishing.jsx, Wip.jsx และ components/StageCommon.jsx ของต้นแบบ
 // ลงทะเบียนใน window.MNP_RUBBERFLOW_PAGES / _DIALOGS กติกา event อยู่ที่ modules/module-rubberflow.js — โหลดหลัง modules/rubberflow-ui.js
 (function (root) {
@@ -200,7 +200,21 @@
       for (const key of rules.EXTRUSION_KEYS) fields.push(numberField(`${rules.SPECS.extrusion[key].label} (${rules.SPECS.extrusion[key].unit})`, `params.${key}`, lot.params?.[key], { required: Boolean(spec[key]), hint: spec[key] ? `มาตรฐาน ${rules.specText(spec[key])}` : "" }));
       fields.push(numberField("ยางหมุนเวียน (kg)", "params.reworkKg", lot.params?.reworkKg ?? 0, { required: false }));
     } else if (lot.stage === "curing") {
-      for (const key of rules.FIX_PARAMS.curing) fields.push(numberField(`${rules.SPECS.curing[key].label} (${rules.SPECS.curing[key].unit})`, `params.${key}`, lot.params?.[key], { hint: `มาตรฐาน ${rules.specText(rules.SPECS.curing[key])}` }));
+      // วิธีอบของล็อตแก้ไม่ได้ (ไม่มี name = ไม่ถูกส่ง) · ล็อตเก่าไม่มีวิธีอบ: ช่องและมาตรฐานเดิม
+      const method = rules.cureMethodOf(lot.params?.method);
+      if (method) {
+        const spec = rules.cureSpecOf(data, data.orders.find((row) => row.id === lot.orderId), method.id);
+        fields.push(ui.field("วิธีอบ", `<input class="input rf-input" value="${esc(method.label)}" aria-label="วิธีอบ" readonly>`));
+        for (const key of method.keys) {
+          const meta = rules.cureField(method.id, key);
+          fields.push(numberField(`${meta.label} (${meta.unit})`, `params.${key}`, lot.params?.[key], { hint: cureHint(rules, method.id, key, spec) }));
+        }
+      } else {
+        for (const key of rules.FIX_PARAMS.curing) {
+          const spec = rules.OLD_CURE_SPEC[key];
+          fields.push(numberField(`${spec.label} (${spec.unit})`, `params.${key}`, lot.params?.[key], { hint: `มาตรฐาน ${rules.specText(spec)}` }));
+        }
+      }
     } else if (Number(lot.params?.perBox) > 0) {
       fields.push(numberField("จำนวนต่อกล่อง", "params.perBox", lot.params.perBox));
     }
@@ -209,6 +223,9 @@
     const html = ui.dialog("lotFix", `แก้ไขล็อต · ${lot.id}`, `<form novalidate data-rf-form="correctLot" data-rf-args='${esc(JSON.stringify({ lotId: lot.id }))}' data-rf-success="แก้ไข {result} แล้ว" id="rf-lot-fix">${body}</form>`, { wide: true, footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="rf-lot-fix">บันทึกการแก้ไข</button>` });
     return { html };
   };
+
+  // ข้อความสเปกใต้ช่องของค่าอบหนึ่งค่า · สเปกไม่กำหนดค่านั้น = ""
+  const cureHint = (rules, method, key, spec) => (spec?.[key] ? `สเปก ${spec[key].target} ± ${spec[key].tol} ${rules.cureField(method, key).unit}` : "");
 
   // สิ่งที่การยกเลิกล็อตคืนกลับ (แสดงก่อนยืนยัน)
   function lotCancelEffects(ctx, lot) {
@@ -281,7 +298,7 @@
     const lines = (requisition.lines ?? []).filter((line) => Number(line.actualKg) > 0).map((line) => `${line.materialCode} ${rules.fmtNum(line.actualKg, 3)} kg → ล็อต ${line.lotNo}`);
     const body = blocker ? ui.callout("bad", esc(rules.downstreamText(blocker.kind, blocker.doc)))
       : requisition.status !== "issued" ? ui.callout("bad", "ยกเลิกได้เฉพาะใบเบิกที่จ่ายแล้วและยังไม่ได้ผสม")
-      : `${effectsCallout(ctx, [`เคมีกลับเข้า${store} ล็อตเดิม:`, ...lines, "ใบสั่งผลิตเบิกชุดผสมนี้ใหม่ได้"])}${reasonField(ctx, "เช่น เบิกผิดใบสั่งผลิต")}`;
+      : `${effectsCallout(ctx, [`เคมีกลับเข้า${store} ล็อตเดิม:`, ...lines, ...(requisition.extra ? [] : ["ใบสั่งผลิตเบิกชุดผสมนี้ใหม่ได้"])])}${reasonField(ctx, "เช่น เบิกผิดใบสั่งผลิต")}`;
     const off = Boolean(blocker) || requisition.status !== "issued";
     const html = ui.dialog("requisitionCancel", `ยกเลิกใบเบิก · ${requisition.id}`, `<form novalidate data-rf-form="cancelRequisition" data-rf-args='${esc(JSON.stringify({ id: requisition.id }))}' data-rf-success="ยกเลิก {result} แล้ว" id="rf-req-cancel">${body}</form>`, { wide: true, footer: `${ui.closeButton("ไม่ยกเลิก")}<button class="btn rf-btn danger" type="submit" form="rf-req-cancel"${off ? " disabled" : ""}>ยกเลิกใบเบิก</button>` });
     return { html };
@@ -303,7 +320,8 @@
       const partly = requisition.status === "issued" && rules.mixedBatchCount(requisition, data.lots) > 0;
       // WO ที่ปิดแล้ว (เฉพาะใบคลัง RB) บอก "ปิดแล้ว" แทน "ถูกยกเลิก"
       const stateBadge = returnState === "pending" ? ui.badge("warn", rules.requisitionStore(requisition) === "RB" ? `WO ${woClosedText(data, requisition)} · รอคืนเข้าคลัง RB` : "WO ถูกยกเลิก · รอ ST รับคืน") : returnState === "returned" ? ui.badge("good", "รับคืนแล้ว") : partly ? ui.badge("info", rules.mixedText(requisition, data.lots)) : ui.status(requisition.status);
-      return `<a class="rf-list-item${requisition.id === selected?.id ? " is-selected" : ""}" href="${esc(ctx.pageUrl({ sel: requisition.id }))}"${requisition.id === selected?.id ? ' aria-current="true"' : ""}${isCancelledRow(requisition) ? ` title="${esc(cancelledTitle(requisition))}"` : ""}><div class="rf-row rf-between">${strike(`<strong class="rf-mono">${esc(requisition.id)}</strong>`, requisition)}${stateBadge}</div><div class="small muted">${esc(`${requisition.orderId} · ${requisition.batches} ชุดผสม · ${fmtNum(requisition.totalKg, 1)} kg${left ? ` · ค้างจ่าย ${left}/${requisition.lines.length}` : ""}`)}</div></a>`;
+      const badges = requisition.extra ? `<span class="rf-row">${ui.badge("warn", rules.EXTRA_LABEL)} ${stateBadge}</span>` : stateBadge;
+      return `<a class="rf-list-item${requisition.id === selected?.id ? " is-selected" : ""}" href="${esc(ctx.pageUrl({ sel: requisition.id }))}"${requisition.id === selected?.id ? ' aria-current="true"' : ""}${isCancelledRow(requisition) ? ` title="${esc(cancelledTitle(requisition))}"` : ""}><div class="rf-row rf-between">${strike(`<strong class="rf-mono">${esc(requisition.id)}</strong>`, requisition)}${badges}</div><div class="small muted">${esc(`${requisition.orderId} · ${requisition.batches} ชุดผสม · ${fmtNum(requisition.totalKg, 1)} kg${left ? ` · ค้างจ่าย ${left}/${requisition.lines.length}` : ""}`)}</div></a>`;
     }).join("");
 
     let detail = ui.card(ui.empty("ยังไม่มีใบเบิก"));
@@ -339,6 +357,7 @@
           ${lineStatus ? `<td>${line.actualKg === null ? ui.badge("warn", "รอจ่าย") : ui.badge("good", "จ่ายแล้ว")}</td>` : ""}${returnedNote ? `<td class="right rf-mono">${esc(fmtNum(line.returnedKg ?? 0, 3))}</td>` : ""}</tr>`;
       });
       parts.push(ui.card(`<div class="rf-card-pad">${ui.kv([["ใบสั่งผลิต", esc(`${order?.id ?? "-"} · ${order?.customer ?? ""}`)], ["สูตร", esc(`${rules.recipeLabel(recipe)} · ${selected.batches} ชุดผสม · ${fmtNum(selected.totalKg, 2)} kg`)], ["ผู้ขอเบิก", esc(`${selected.requestedBy ?? "-"} · ${fmtDateTime(selected.createdAt)}`)],
+        selected.extra ? ["เหตุผลที่เบิกเกิน", esc(selected.extra.reason ?? "")] : null,
         selected.issuedBy ? ["ผู้จ่าย", esc(`${selected.issuedBy} · ${fmtDateTime(selected.issuedAt)}`)] : null, mixedInto ? ["ใช้ผสมเป็น", mixedInto] : null,
         returnedNote ? ["ผู้รับคืน", esc(`${returnedNote.returnedBy || "-"} · ${fmtDateTime(returnedNote.returnedAt)}${returnedNote.returnNote ? ` · ${returnedNote.returnNote}` : ""}`)] : null,
         selected.cancelled ? ["ยกเลิกโดย", esc(`${selected.cancelled.by || "-"} · ${fmtDateTime(selected.cancelled.at)} · ${selected.cancelled.reason ?? ""}`)] : null])}</div>
@@ -347,26 +366,38 @@
       { title: `ใบเบิก ${esc(selected.id)}`, actions: isCancelledRow(selected) ? "" : `${ui.openButton("พิมพ์ป้าย", "tag", { kind: "requisition", id: selected.id }, { className: "secondary small" })}${["issued", "consumed"].includes(selected.status) && returnState !== "returned" ? fixButtons(ctx, { cancelDialog: "requisitionCancel", args: { id: selected.id }, label: selected.id, blocker: rules.requisitionBlocker(selected, all.lots) }) : ""}`, flush: true }));
       detail = `<div class="rf-stack">${parts.join("")}</div>`;
     }
-    const html = `${ui.pageHead("เบิกเคมี", "แตกสูตรเป็นรายการเบิก จัดสรรล็อตตามหลัก FEFO บล็อกล็อตหมดอายุ และจ่ายทันทีเมื่อกดเบิก", ui.openButton("สร้างใบเบิก", "createRequisition", {}, { className: "" }))}
+    const html = `${ui.pageHead("เบิกเคมี", "แตกสูตรเป็นรายการเบิก จัดสรรล็อตตามหลัก FEFO บล็อกล็อตหมดอายุ และจ่ายทันทีเมื่อกดเบิก", `${ui.openButton("สร้างใบเบิก", "createRequisition", {}, { className: "" })}${ctx.can("extraRequisition") ? ui.openButton("เบิกเกินใบสั่งผลิต", "extraRequisition") : ""}`)}
       <div class="rf-split">${ui.card(`<div class="rf-list rf-list-tall">${listHtml || ui.empty("ยังไม่มีใบเบิก")}</div>`, { title: "ใบเบิก", flush: true })}${detail}</div>`;
     return { html };
   };
 
-  dialogs.createRequisition = (ctx) => {
+  // หน้าต่างเบิกเคมีตามสูตร · ใบปกติ: จำนวนชุดผสมมาจาก WO · เบิกเกินใบสั่งผลิต (หัวหน้า RB): WO ที่เปิดอยู่ทุกใบ (รวมที่เบิกครบแล้ว) กรอกจำนวนชุด 1–10 และเหตุผล
+  dialogs.createRequisition = (ctx) => requisitionDialog(ctx, false);
+  dialogs.extraRequisition = (ctx) => (ctx.can("extraRequisition") ? requisitionDialog(ctx, true) : null);
+  function requisitionDialog(ctx, extra) {
     const { data, now, ui, rules } = ctx;
+    const name = extra ? "extraRequisition" : "createRequisition";
+    const formId = extra ? "rf-extra-req" : "rf-create-req";
     const { recipeLines, allocateFefo, fmtNum } = rules;
     // ลิสต์เฉพาะ WO ที่ยังมีชุดผสม (batch) ไม่ได้เบิก (เบิกครบแล้วไม่ขึ้นอีก) · จำนวนชุดผสมมาจาก WO ไม่ต้องกรอก
     const batchesOf = (order) => {
       const recipe = rules.recipeOf(data.recipes, order.recipeId, order.recipeRevision);
       return recipe ? rules.nextRequisitionBatches(order, recipe, data.requisitions) : 0;
     };
-    const orders = data.orders.filter((order) => ["released", "in_progress"].includes(order.status) && batchesOf(order) > 0);
-    const body = !orders.length ? ui.empty("ไม่มีใบสั่งผลิตที่รอเบิกเคมี") : `<div class="rf-grid rf-g3">
-        ${ui.field("ใบสั่งผลิต", ui.select("orderId", orders.map((order) => ({ value: order.id, label: `${order.id} · ${rules.orderLabel(order)}` })), { value: orders[0]?.id ?? "", extra: "data-rf-order required" }), { required: true })}
-        ${ui.field("จำนวนชุดผสม", ui.input("batches", { type: "number", value: "", extra: "data-rf-batches readonly" }))}
+    const orders = data.orders.filter((order) => ["released", "in_progress"].includes(order.status)
+      && (extra ? rules.recipeOf(data.recipes, order.recipeId, order.recipeRevision) : batchesOf(order) > 0));
+    const orderField = ui.field("ใบสั่งผลิต", ui.select("orderId", orders.map((order) => ({ value: order.id, label: `${order.id} · ${rules.orderLabel(order)}` })), { ...(extra ? { placeholder: "เลือกใบสั่งผลิต…" } : { value: orders[0]?.id ?? "" }), extra: "data-rf-order required" }), { required: true });
+    const batchesField = extra
+      ? ui.field("จำนวนชุดผสม", ui.input("batches", { type: "number", step: "1", min: 1, max: 10, required: true, extra: "data-rf-batches" }), { required: true })
+      : ui.field("จำนวนชุดผสม", ui.input("batches", { type: "number", value: "", extra: "data-rf-batches readonly" }));
+    const reasonInput = extra ? ui.field("เหตุผล", ui.input("extra.reason", { required: true, extra: 'minlength="3" maxlength="300"' }), { required: true }) : "";
+    const body = !orders.length ? ui.empty(extra ? "ไม่มีใบสั่งผลิตที่เปิดอยู่" : "ไม่มีใบสั่งผลิตที่รอเบิกเคมี") : `<div class="rf-grid ${extra ? "rf-g2" : "rf-g3"}">
+        ${orderField}
+        ${batchesField}
+        ${reasonInput}
         ${ui.field("หมายเหตุ", ui.input("note"))}
-      </div><div class="muted small" data-rf-recipe-line></div><div data-rf-shortage></div><div data-rf-preview></div>`;
-    const html = ui.dialog("createRequisition", "เบิกเคมีตามสูตร", `<form novalidate data-rf-form="createRequisition" data-rf-success="เบิก {result} แล้ว" id="rf-create-req">${body}</form>`, { footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="rf-create-req" data-rf-submit title="จ่ายทันที หักสต็อกตามล็อตที่แสดง"${orders.length ? "" : " disabled"}>เบิก</button>`, wide: true });
+      </div><div class="muted small" data-rf-recipe-line></div>${extra ? "<div data-rf-normal-left></div>" : ""}<div data-rf-shortage></div><div data-rf-preview></div>`;
+    const html = ui.dialog(name, extra ? "เบิกเกินใบสั่งผลิต" : "เบิกเคมีตามสูตร", `<form novalidate data-rf-form="createRequisition"${extra ? ' data-rf-right="extraRequisition"' : ""} data-rf-success="เบิก {result} แล้ว" id="${formId}">${body}</form>`, { footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="${formId}" data-rf-submit title="จ่ายทันที หักสต็อกตามล็อตที่แสดง"${orders.length ? "" : " disabled"}>เบิก</button>`, wide: true });
     const bind = (dialog, bindCtx) => {
       const submit = dialog.querySelector("[data-rf-submit]");
       const orderSelect = dialog.querySelector("[data-rf-order]");
@@ -379,13 +410,19 @@
       const paint = () => {
         const order = data.orders.find((row) => row.id === orderSelect.value);
         const recipe = order && rules.recipeOf(data.recipes, order.recipeId, order.recipeRevision);
-        const n = order ? batchesOf(order) : 0;
-        batches.value = n ? String(n) : "";
-        // เหลือเกิน 10 batch: ใบนี้เบิกได้ 10 ที่เหลือเบิกเป็นใบถัดไป (บอกใน title ไม่เพิ่มข้อความถาวร)
         const left = order && recipe ? rules.remainingBatches(order, recipe, data.requisitions) : 0;
-        batches.title = left > n ? `ใบนี้เบิกได้สูงสุด ${n} ชุดผสม · เหลืออีก ${left - n} ชุดผสม ต้องเบิกเป็นใบถัดไป` : "";
+        let n = order ? batchesOf(order) : 0;
+        if (extra) {
+          const typed = Number(batches.value);
+          n = order && Number.isInteger(typed) && typed >= 1 && typed <= rules.MAX_REQ_BATCHES ? typed : 0;
+          dialog.querySelector("[data-rf-normal-left]").innerHTML = left > 0 ? ui.callout("info", esc(`ใบสั่งผลิตนี้ยังเบิกตามปกติได้อีก ${left} ชุด`)) : "";
+        } else {
+          batches.value = n ? String(n) : "";
+          // เหลือเกิน 10 batch: ใบนี้เบิกได้ 10 ที่เหลือเบิกเป็นใบถัดไป (บอกใน title ไม่เพิ่มข้อความถาวร)
+          batches.title = left > n ? `ใบนี้เบิกได้สูงสุด ${n} ชุดผสม · เหลืออีก ${left - n} ชุดผสม ต้องเบิกเป็นใบถัดไป` : "";
+        }
         // บรรทัด "ไม่ใส่" (kg = 0) ไม่เบิกจึงไม่อยู่ในตัวอย่าง
-        const preview = recipe ? recipeLines(recipe).filter((line) => line.kgPerBatch > 0).map((line) => ({ ...line, need: line.kgPerBatch * n, ...allocateFefo(data.materialLots, line.materialCode, line.kgPerBatch * n, now, reserved, "RB") })) : [];
+        const preview = recipe && n ? recipeLines(recipe).filter((line) => line.kgPerBatch > 0).map((line) => ({ ...line, need: line.kgPerBatch * n, ...allocateFefo(data.materialLots, line.materialCode, line.kgPerBatch * n, now, reserved, "RB") })) : [];
         const short = preview.some((row) => row.shortage > 0.0001);
         // ปุ่ม "ขอเบิกจาก ST" เปิดหน้าต่างขอเบิกพร้อมจำนวนที่คลัง RB ขาดของใบเบิกนี้ (รวมต่อวัตถุดิบ)
         const shortBy = new Map();
@@ -393,10 +430,12 @@
         shortRows = [...shortBy].map(([materialCode, qtyKg]) => ({ materialCode, qtyKg }));
         dialog.querySelector("[data-rf-recipe-line]").textContent = recipe ? `สูตร ${rules.recipeLabel(recipe)} · น้ำหนักรวม ${fmtNum(recipe.batchKg * n, 2)} kg` : "";
         dialog.querySelector("[data-rf-shortage]").innerHTML = short ? ui.callout("bad", `<div>คลังเคมี RB มีพร้อมใช้ไม่พอ (ไม่นับล็อตหมดอายุหรือกักกัน)</div>${mayRequest ? '<button class="btn rf-btn secondary small" type="button" data-rf-po-short>ขอเบิกจาก ST</button>' : "<div>ให้แผนก RB ขอเบิกจาก ST ก่อน</div>"}`) : "";
-        dialog.querySelector("[data-rf-preview]").innerHTML = ui.table(["วัตถุดิบ", "ขั้น", { label: "ต้องใช้ (kg)", className: "right" }, "ล็อตที่ระบบจะจ่าย (FEFO)"], preview.map((row) => `<tr><td class="rf-mono">${esc(row.materialCode)}</td><td class="nowrap">${esc(rules.partLabel(row.stage))}</td><td class="right rf-mono">${esc(fmtNum(row.need, 3))}</td><td class="small">${row.picks.map((pick) => `<div class="rf-mono">${esc(`${pick.lotNo} → ${pick.kg.toFixed(3)} kg`)}</div>`).join("")}${row.shortage > 0.0001 ? ui.badge("bad", `ขาด ${row.shortage.toFixed(2)} kg`) : ""}</td></tr>`), { emptyText: "เลือกใบสั่งผลิตก่อน" });
-        if (submit) submit.disabled = !order || short;
+        dialog.querySelector("[data-rf-preview]").innerHTML = ui.table(["วัตถุดิบ", "ขั้น", { label: "ต้องใช้ (kg)", className: "right" }, "ล็อตที่ระบบจะจ่าย (FEFO)"], preview.map((row) => `<tr><td class="rf-mono">${esc(row.materialCode)}</td><td class="nowrap">${esc(rules.partLabel(row.stage))}</td><td class="right rf-mono">${esc(fmtNum(row.need, 3))}</td><td class="small">${row.picks.map((pick) => `<div class="rf-mono">${esc(`${pick.lotNo} → ${pick.kg.toFixed(3)} kg`)}</div>`).join("")}${row.shortage > 0.0001 ? ui.badge("bad", `ขาด ${row.shortage.toFixed(2)} kg`) : ""}</td></tr>`), { emptyText: order ? "กรอกจำนวนชุดผสมก่อน" : "เลือกใบสั่งผลิตก่อน" });
+        // เบิกเกิน: ยังไม่เลือก/ยังไม่กรอก = กดได้ แล้วฟอร์มบอกช่องที่ขาด
+        if (submit) submit.disabled = (!extra && !order) || short;
       };
       orderSelect.addEventListener("change", paint);
+      if (extra) batches.addEventListener("input", paint);
       // ปุ่มอยู่ในกล่องที่วาดซ้ำทุกครั้ง จึงผูกที่กล่อง: เปิดหน้าต่างขอเบิกจาก ST พร้อมส่วนที่ขาดของใบเบิกนี้ (แทน dialog นี้)
       dialog.querySelector("[data-rf-shortage]").addEventListener("click", (event) => {
         if (!event.target?.closest?.("[data-rf-po-short]")) return;
@@ -609,7 +648,7 @@
     };
     const form = issued.length === 0 ? ui.callout("warn", `ยังไม่มีใบเบิกที่จ่ายแล้ว ต้องเบิกเคมีก่อน${ctx.canSee("requisition") ? ` ${ui.link("ไปหน้าเบิกเคมี", ctx.url("requisition"), "btn rf-btn secondary small")}` : ""}`)
       : `<form novalidate class="rf-mix" data-rf-mod="mixing" data-rf-form="recordMixing" data-rf-success="บันทึก {result} แล้ว" data-rf-mixing><div class="rf-grid rf-mix-top">
-          ${ui.field("ใบเบิกที่จ่ายครบ", ui.select("reqId", issued.map((requisition) => ({ value: requisition.id, label: [requisition.id, requisition.orderId, rules.mixedText(requisition, data.lots)].filter(Boolean).join(" · ") })), { value: chosen.id, extra: "data-rf-req required" }), { required: true })}
+          ${ui.field("ใบเบิกที่จ่ายครบ", ui.select("reqId", issued.map((requisition) => ({ value: requisition.id, label: [requisition.id, requisition.orderId, requisition.extra ? rules.EXTRA_LABEL : "", rules.mixedText(requisition, data.lots)].filter(Boolean).join(" · ") })), { value: chosen.id, extra: "data-rf-req required" }), { required: true })}
           ${ui.field("ชุดผสมที่", ui.select("batchNo", batchOptions(chosen), { extra: "data-native-select data-rf-batch required" }), { required: true })}
           ${machineField(ctx, "เครื่องผสม", MACHINES.mixing)}
           ${shiftField(ctx)}
@@ -773,49 +812,106 @@
     return { html, bind };
   };
 
-  // ---------- สถานีที่ 3 อบ HCM ----------
+  // ---------- สถานีที่ 3 อบยาง ----------
+  // สเปกอบอยู่ต่อรหัสยางต่อวิธีอบ (Oven / HCM · rules.cureSpecOf) จึงลงคำใบ้ ป้ายหน่วย และสีตามใบส่งมอบและวิธีที่เลือก
+  // ค่าที่กรอกค้างตอนกดปุ่ม "กำหนดสเปก": บันทึกสเปกแล้วหน้าถูกวาดใหม่ (โหมดฐานข้อมูลวาดอีกรอบเมื่อฐานข้อมูลตอบ) จึงเติมกลับจนกว่าจะกรอกต่อ ส่งฟอร์ม หรือเปลี่ยนหน้า
+  let cureDraft = null;
   pages.curing = (ctx) => {
     const { data, ui, rules } = ctx;
-    const { SPECS, fmtNum } = rules;
-    const s = SPECS.curing;
+    const { fmtNum, CURE_METHODS } = rules;
     const lots = data.lots.filter((lot) => lot.stage === "curing");
     const { ready } = inbound(data, "curing");
     const tools = data.molds.filter((mold) => mold.kind !== "die");
-    const avgTemp = lots.length ? lots.reduce((sum, lot) => sum + lot.params.temp, 0) / lots.length : 0;
+    const cureInput = (key, label) => ui.field(label, ui.input(key, { type: "number", step: "any", required: true }), { hint: `<span data-rf-cure-hint="${key}"></span>`, required: true });
     const form = ready.length ? ui.card(`<form novalidate data-rf-form="recordCuring" data-rf-success="บันทึก {result} แล้ว" data-rf-curing><div class="rf-grid rf-g4">
         ${inboundSelect(ctx, "curing")}
+        ${ui.field("วิธีอบ", ui.select("method", CURE_METHODS.map((method) => ({ value: method.id, label: method.label })), { placeholder: "เลือกวิธีอบ…", extra: "data-rf-method required" }), { required: true })}
         ${ui.field("ปริมาณที่นำเข้าอบ", ui.input("useQty", { type: "number", step: "any", required: true }), { hint: '<span data-rf-remaining></span>', required: true })}
         ${ui.field("แม่พิมพ์ / สายอบ", ui.select("moldId", tools.map((mold) => ({ value: mold.id, label: `${mold.id} · ${mold.name}` })), { extra: "required" }), { required: true })}
         ${shiftField(ctx)}
-        ${ui.specInput("temp", s.temp.label, s.temp, { required: true })}
-        ${ui.specInput("time", s.time.label, s.time, { required: true })}
-        ${ui.specInput("pressure", s.pressure.label, s.pressure, { required: true })}
-        <div></div>
+        ${cureInput("temp", "อุณหภูมิอบ (°C)")}
+        ${cureInput("time", "เวลาอบ").replace(">เวลาอบ", ">เวลาอบ<span data-rf-time-unit></span>")}
+        ${cureInput("pressure", "ความดัน (bar)").replace('<div class="field rf-field', '<div data-rf-cure-pressure hidden class="field rf-field')}
         ${withUnitSlot(ui.field("งานดี", ui.input("goodQty", { type: "number", step: "any", required: true }), { required: true }), "งานดี")}
         ${withUnitSlot(ui.field("ของเสีย", ui.input("scrapQty", { type: "number", step: "any" })), "ของเสีย")}
         ${ui.field("สาเหตุของเสีย", ui.input("scrapReason", { placeholder: "เช่น ฟองอากาศ, ยางไม่เต็มแบบ" }))}
-      </div><div data-rf-spec-warn></div><div class="rf-row">${ui.submitButton("บันทึกการอบ")}</div></form>`, { title: "บันทึกการอบ" }) : "";
-    const html = `${ui.pageHead("สถานีที่ 3 · อบ HCM", "คุมอุณหภูมิ เวลา และความดันตามสเปก ถ้าค่าหลุดช่วง ระบบจะกักกันล็อตอัตโนมัติ และนับรอบการใช้แม่พิมพ์ให้")}
+      </div><div data-rf-cure-note></div><div data-rf-spec-warn></div><div class="rf-row">${ui.submitButton("บันทึกการอบ")}</div></form>`, { title: "บันทึกการอบ" }) : "";
+    const html = `${ui.pageHead("สถานีที่ 3 · อบยาง", "อบแบบ Oven หรือ HCM ตามสเปกของยาง ถ้าค่าหลุดสเปก ระบบจะกักกันล็อตอัตโนมัติ และนับรอบการใช้แม่พิมพ์ให้")}
       ${ui.statStrip([
         yieldStat(ctx, "curing", "อัตราได้ของดี การอบ", lots),
         { label: "ผ่านการอบสะสม", value: fmtNum(lots.reduce((sum, lot) => sum + lot.goodQty, 0)), sub: "m / pcs" },
-        { label: "อุณหภูมิเฉลี่ย", value: `${avgTemp.toFixed(1)}°C`, sub: `มาตรฐาน ${s.temp.target} ± ${s.temp.tol}` },
         { label: "ล็อตถูกกักกัน", value: String(lots.filter((lot) => lot.qc === "hold").length), tone: lots.some((lot) => lot.qc === "hold") ? "warn" : "" },
       ])}
       ${gateNotice(ctx, "curing")}${form}
       ${stageLots(ctx, "curing", [
         { label: "แม่พิมพ์ / สายอบ", render: (lot) => ui.mono(lot.moldId ?? "-") },
-        { label: "อุณหภูมิ · เวลา · ความดัน", render: (lot) => esc(`${lot.params.temp}°C · ${lot.params.time}s · ${lot.params.pressure} bar`) },
+        { label: "สภาวะอบ", render: (lot) => esc(rules.cureText(lot.params)) },
       ])}`;
-    const bind = (rootNode) => {
+    const bind = (rootNode, bindCtx) => {
       const form = rootNode.querySelector("[data-rf-curing]");
       if (!form) return;
-      bindInbound(form, data, "useQty");
-      const paint = () => {
-        const out = ["temp", "time", "pressure"].filter((key) => { const input = form.querySelector(`[name="${key}"]`); return input.value !== "" && !rules.inSpec(input.value, s[key]); });
-        form.querySelector("[data-rf-spec-warn]").innerHTML = out.length ? ui.callout("warn", esc(`${out.map((key) => s[key].label).join(", ")} อยู่นอกสเปก ล็อตนี้จะถูกกักกันอัตโนมัติ`)) : "";
+      const picked = bindInbound(form, data, "useQty");
+      const control = (name) => form.querySelector(`[name="${name}"]`);
+      const methodSelect = control("method");
+      const note = form.querySelector("[data-rf-cure-note]");
+      let chosen = false; // ผู้ใช้เลือกวิธีอบเอง: เปลี่ยนใบส่งมอบแล้วไม่เปลี่ยนวิธีให้
+      const orderOf = () => { const transfer = picked(); return transfer ? data.orders.find((row) => row.id === transfer.orderId) ?? null : null; };
+      // ยางมีสเปกวิธีเดียว = เลือกให้ · ไม่มีหรือมีสองวิธี = ไม่เลือกไว้
+      const preselect = () => {
+        if (chosen) return;
+        const order = orderOf();
+        const specified = order ? CURE_METHODS.filter((method) => rules.cureSpecText(method.id, rules.cureSpecOf(data, order, method.id))) : [];
+        methodSelect.value = specified.length === 1 ? specified[0].id : "";
       };
-      ["temp", "time", "pressure"].forEach((key) => form.querySelector(`[name="${key}"]`).addEventListener("input", paint));
+      const paint = () => {
+        const order = orderOf();
+        const method = rules.cureMethodOf(methodSelect.value);
+        const spec = method && order ? rules.cureSpecOf(data, order, method.id) : {};
+        form.querySelector("[data-rf-time-unit]").textContent = method ? ` (${method.timeUnit})` : "";
+        form.querySelector("[data-rf-cure-pressure]").hidden = method?.id !== "hcm";
+        const out = [];
+        for (const key of ["temp", "time", "pressure"]) {
+          const input = control(key);
+          const row = method?.keys.includes(key) ? spec[key] : null;
+          form.querySelector(`[data-rf-cure-hint="${key}"]`).textContent = row ? cureHint(rules, method.id, key, spec) : "";
+          const filled = Boolean(row) && input.value !== "";
+          const ok = filled && rules.inSpec(input.value, row);
+          input.classList.toggle("rf-ok", ok);
+          input.classList.toggle("rf-out", filled && !ok);
+          if (filled && !ok) out.push(rules.cureField(method.id, key).label);
+        }
+        form.querySelector("[data-rf-spec-warn]").innerHTML = out.length ? ui.callout("warn", esc(`${out.join(", ")} อยู่นอกสเปก ล็อตนี้จะถูกกักกันอัตโนมัติ`)) : "";
+        const itemCode = order ? rules.orderItemCode(order) : "";
+        note.innerHTML = method && itemCode && !rules.cureSpecText(method.id, spec)
+          ? ui.callout("warn", `<div class="rf-row rf-between"><span>${esc(`ยาง ${itemCode} ยังไม่กำหนดสเปกอบ ${method.label} ระบบจะไม่กักอัตโนมัติ`)}</span>${ctx.can("cureSpec") ? '<button class="btn rf-btn secondary small" type="button" data-rf-cure-set>กำหนดสเปก</button>' : ""}</div>`)
+          : "";
+      };
+      control("transferId").addEventListener("change", () => { preselect(); paint(); });
+      methodSelect.addEventListener("change", () => { chosen = methodSelect.value !== ""; paint(); });
+      ["temp", "time", "pressure"].forEach((key) => control(key).addEventListener("input", paint));
+      note.addEventListener("click", (event) => {
+        if (!event.target?.closest?.("[data-rf-cure-set]")) return;
+        const order = orderOf();
+        if (!order) return;
+        cureDraft = { values: [...new FormData(form).entries()], chosen };
+        root.addEventListener?.("hashchange", () => { cureDraft = null; }, { once: true });
+        (bindCtx ?? ctx).openDialog?.("cureSpec", { itemCode: rules.orderItemCode(order) });
+      });
+      if (cureDraft) {
+        const { values } = cureDraft;
+        chosen = cureDraft.chosen;
+        const transferId = values.find(([name]) => name === "transferId")?.[1] ?? "";
+        if (ready.some((transfer) => transfer.id === transferId)) {
+          control("transferId").value = transferId;
+          control("transferId").dispatchEvent(new Event("change"));
+          for (const [name, value] of values) if (control(name) && name !== "transferId") control(name).value = value;
+        }
+      }
+      // กรอกต่อหรือส่งฟอร์มแล้ว = ค่าที่จำไว้ใช้ไม่ได้อีก
+      const forget = () => { cureDraft = null; };
+      form.addEventListener("input", forget);
+      form.addEventListener("submit", forget, true);
+      paint();
     };
     return { html, bind };
   };

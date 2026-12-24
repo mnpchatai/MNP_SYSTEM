@@ -212,12 +212,12 @@
   // 7 ขั้นตามลำดับงาน (ตรงกับ private.rf_standard_steps): สถานีผสมแยก 4 ส่วน แล้วฉีดขึ้นรูป อบ ส่งมอบและบรรจุ
   const STATIONS = Object.freeze([
     Object.freeze({ id: "mixing", label: "ผสมยาง" }), Object.freeze({ id: "extrusion", label: "ฉีดขึ้นรูป" }),
-    Object.freeze({ id: "curing", label: "อบ HCM" }), Object.freeze({ id: "finishing", label: "ส่งมอบและบรรจุ" }),
+    Object.freeze({ id: "curing", label: "อบยาง" }), Object.freeze({ id: "finishing", label: "ส่งมอบและบรรจุ" }),
   ]);
   const STEPS = Object.freeze([
     { id: "prep", label: "ผสม · ขั้นเตรียมวัตถุดิบ", station: "mixing" }, { id: "mix1", label: "ผสม · ขั้น 1", station: "mixing" },
     { id: "mix2", label: "ผสม · ขั้น 2", station: "mixing" }, { id: "mix3", label: "ผสม · ขั้น 3", station: "mixing" },
-    { id: "extrusion", label: "ฉีดขึ้นรูป", station: "extrusion" }, { id: "curing", label: "อบ HCM", station: "curing" },
+    { id: "extrusion", label: "ฉีดขึ้นรูป", station: "extrusion" }, { id: "curing", label: "อบยาง", station: "curing" },
     { id: "finishing", label: "ส่งมอบและบรรจุ", station: "finishing" },
   ].map((step) => Object.freeze(step)));
   const stepLabel = (id) => STEPS.find((step) => step.id === id)?.label ?? String(id);

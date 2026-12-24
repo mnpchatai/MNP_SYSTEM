@@ -169,8 +169,14 @@
 
   // ---------- สูตรยาง ----------
   // หนึ่งรหัสสูตรหนึ่งแถว (revision ที่ใช้งาน: อนุมัติแล้ว ไม่มีก็ร่างล่าสุด) · เลือกดู revision อื่นด้วย ?rev= · ออก revision ใหม่ = แก้สูตรที่อนุมัติแล้ว (ฐานข้อมูลเก็บทุก revision เปลี่ยนแปลงไม่ได้)
+  // แท็บ "สเปกการอบ" (?view=cure) ใช้รายการเดียวกับหน้า SPC ของโมดูล QA (MNP_RUBBERFLOW_VIEWS.quality.cureSpecs)
+  const recipeTabs = (ctx, view) => ctx.ui.tabs([{ id: "recipes", label: "สูตรยาง" }, { id: "cure", label: "สเปกการอบ" }], view,
+    (id) => ctx.pageUrl({ view: id === "cure" ? "cure" : null, sel: null, rev: null, q: null, n: null }));
   pages.recipes = (ctx) => {
     const { data, ui, rules, params } = ctx;
+    if (params.get("view") === "cure") {
+      return { html: `${ui.pageHead("สูตรยาง", "สเปกการอบต่อรหัสยาง แยก Oven และ HCM ยางที่ยังไม่กำหนดสเปกบันทึกการอบได้แต่ระบบไม่กักอัตโนมัติ")}${recipeTabs(ctx, "cure")}${root.MNP_RUBBERFLOW_VIEWS?.quality?.cureSpecs(ctx) ?? ""}` };
+    }
     const { recipeLines, totalPhr, fmtDate, fmtNum, currentRecipes, revisionsOf, recipeOf } = rules;
     const rows = currentRecipes(data.recipes);
     const selectedId = rows.find((recipe) => recipe.id === params.get("sel"))?.id ?? rows[0]?.id ?? null;
@@ -227,6 +233,7 @@
       { title: esc(rules.recipeLabel(selected)), actions });
     }
     const html = `${ui.pageHead("สูตรยาง", "สูตรใส่เป็นน้ำหนักต่อชุดผสมตามใบสูตรของโรงงาน (ขั้นเตรียมวัตถุดิบ + ขั้น 1–3) สูตรเดิมแบบ PHR ยังใช้ได้ สูตรต้องได้รับอนุมัติก่อนใช้เปิดใบสั่งผลิต · สูตรที่อนุมัติแล้วแก้ตรงๆ ไม่ได้ ต้องออกฉบับแก้ไขใหม่", ctx.can("editMaster") ? ui.openButton("สร้างสูตรใหม่", "createRecipe", {}, { className: "" }) : "")}
+      ${recipeTabs(ctx, "recipes")}
       <div class="rf-split">${ui.card(`<div class="rf-list">${list || ui.empty("ยังไม่มีสูตร")}</div>`, { title: "สูตรทั้งหมด", flush: true })}${detail}</div>`;
     return { html };
   };
@@ -781,7 +788,7 @@
   // ข้อความที่ผู้บันทึกเขียนเอง (entries) แสดงเป็นหมายเหตุรองใต้รายละเอียด ไม่ใช่ข้อมูลที่ระบบตรวจ · ทุกรายการ (ล็อตวัตถุดิบ ใบเบิก ล็อตผลิต ฯลฯ) อยู่ในฐานข้อมูลและบันทึกที่นี่เหมือนกัน
   const AUDIT_ACTION_LABEL = Object.freeze({
     saveMaterial: "บันทึกวัตถุดิบ", createRecipe: "สร้างสูตรใหม่", saveRecipe: "แก้สูตร / ออกฉบับแก้ไขใหม่", approveRecipe: "อนุมัติสูตร", createOrder: "เปิดใบสั่งผลิต", setOrderStatus: "เปลี่ยนสถานะใบสั่งผลิต",
-    receiveMaterial: "รับวัตถุดิบเข้าคลัง", createPurchaseOrder: "สั่งซื้อวัตถุดิบ", receivePurchaseLine: "ตรวจสอบรับเข้าตามใบสั่งซื้อ", closePurchaseLine: "ปิดยอดที่เหลือของใบสั่งซื้อ", cancelPurchaseOrder: "ยกเลิกใบสั่งซื้อ", setMaterialLotStatus: "กักกัน/ปลดกักกันล็อตวัตถุดิบ", createRequisition: "เบิกเคมี (จ่ายทันที)", weighLine: "ชั่งวัตถุดิบ (ใบเก่า)", issueRequisition: "จ่ายทั้งใบเบิก (ใบเก่า)", recordMixing: "บันทึกการผสม", endRest: "ข้ามเวลาบ่ม", returnRequisition: "รับเคมีคืนเข้าล็อตเดิม",
+    receiveMaterial: "รับวัตถุดิบเข้าคลัง", createPurchaseOrder: "สั่งซื้อวัตถุดิบ", receivePurchaseLine: "ตรวจสอบรับเข้าตามใบสั่งซื้อ", closePurchaseLine: "ปิดยอดที่เหลือของใบสั่งซื้อ", cancelPurchaseOrder: "ยกเลิกใบสั่งซื้อ", setMaterialLotStatus: "กักกัน/ปลดกักกันล็อตวัตถุดิบ", createRequisition: "เบิกเคมี (จ่ายทันที)", saveCureSpec: "บันทึกสเปกการอบ", weighLine: "ชั่งวัตถุดิบ (ใบเก่า)", issueRequisition: "จ่ายทั้งใบเบิก (ใบเก่า)", recordMixing: "บันทึกการผสม", endRest: "ข้ามเวลาบ่ม", returnRequisition: "รับเคมีคืนเข้าล็อตเดิม",
     recordExtrusion: "บันทึกการฉีด", recordCuring: "บันทึกการอบ", recordFinishing: "บันทึกการตกแต่ง/บรรจุ", createTransfer: "ส่งมอบ WIP", receiveTransfer: "รับมอบ WIP", receiveBoxes: "รับกล่องสินค้าเข้าคลังสินค้าสำเร็จรูป (WH)", shipBoxes: "ส่งมอบกล่องสินค้าให้ลูกค้า", reverseBoxReceipt: "ย้อนการรับกล่องเข้าคลังสินค้าสำเร็จรูป (WH)", reverseBoxShip: "ย้อนการส่งมอบกล่องสินค้า",
     addQcRecord: "บันทึกผล QC", createNcr: "เปิด NCR", updateNcr: "บันทึกการแก้ไข/ป้องกัน NCR", closeNcr: "ปิด NCR", cleanMold: "บันทึกล้างแม่พิมพ์", saveMold: "บันทึกแม่พิมพ์/หัวดาย",
     // คลังเคมี ST / RB (20261220010000 · private.rf_client_actions)
@@ -791,7 +798,7 @@
     correctLot: "แก้ไขล็อต", cancelLot: "ยกเลิกล็อต", correctTransfer: "แก้ไขใบส่งมอบ WIP", cancelTransfer: "ยกเลิกใบส่งมอบ WIP", cancelRequisition: "ยกเลิกใบเบิก",
   });
   const AUDIT_SECTION_LABEL = Object.freeze({
-    chemDocs: "เอกสารคลังเคมี", materials: "วัตถุดิบ", recipes: "สูตร", orders: "ใบสั่งผลิต", materialLots: "ล็อตวัตถุดิบ", requisitions: "ใบเบิก", lots: "ล็อตผลิต", transfers: "ใบส่งมอบ", fgBoxes: "กล่องสินค้า", qcRecords: "ผลตรวจ QC", ncrs: "NCR", molds: "แม่พิมพ์", purchaseOrders: "ใบสั่งซื้อ",
+    chemDocs: "เอกสารคลังเคมี", materials: "วัตถุดิบ", recipes: "สูตร", orders: "ใบสั่งผลิต", materialLots: "ล็อตวัตถุดิบ", requisitions: "ใบเบิก", lots: "ล็อตผลิต", transfers: "ใบส่งมอบ", fgBoxes: "กล่องสินค้า", qcRecords: "ผลตรวจ QC", ncrs: "NCR", molds: "แม่พิมพ์", purchaseOrders: "ใบสั่งซื้อ", cureSpecs: "สเปกการอบ",
   });
   // "orders +1, recipes +2" (เซิร์ฟเวอร์เขียน) → "ใบสั่งผลิต +1, สูตร +2"
   const auditCounts = (detail) => String(detail ?? "").split(", ").map((part) => part.replace(/^[A-Za-z]+/, (key) => AUDIT_SECTION_LABEL[key] ?? key)).join(", ");
