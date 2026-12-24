@@ -1103,8 +1103,9 @@
   // เทียบแผนจริงกับการคำนวณซ้ำด้วยเครื่องคำนวณเดียวกันบนข้อมูลเดียวกันที่เหลือแค่งานของใบนี้:
   //   ใบอยู่ตัวเดียว (ไม่มีใบอื่นในคิว) และใบอยู่ตัวเดียวโดยไม่มี "เริ่มได้ไม่ก่อน" → ความช้าแยกเป็นสามส่วนที่บวกกันได้พอดี
   //     queue = เวลาเสร็จที่เลื่อนเพราะงานของใบอื่น · start = ที่เลื่อนเพราะ "เริ่มได้ไม่ก่อน" · work = งานที่เหลือของใบเองเทียบกำหนด (ติดลบ = ยังมีเวลาเหลือ)
-  //   ส่วนที่มากสุดเป็นเหตุ · queue: คำนวณแผนซ้ำโดยย้ายงานที่รอทำของใบนี้ไปหัวคิวทีละแผนก (คิวแผนกอื่นคงเดิม) แผนกที่ทำให้ใบนี้เสร็จเร็วขึ้นมากสุดคือแผนกที่รอ
-  //     (ย้ายไปหัวคิวแล้วไปรอที่แผนกถัดไปแทน = วันเสร็จไม่ขยับ = ไม่ใช่เหตุ) · นับไม่เกินเวลารอเครื่องที่สั้นลงในแผนกนั้นเอง · เท่ากัน = แผนกท้ายสุดของสาย
+  //   ส่วนที่มากสุดเป็นเหตุ · queue: คำนวณแผนซ้ำทีละแผนก โดยให้งานของใบอื่นในแผนกนั้นเสร็จตามเวลาเดิมแต่ไม่กินเครื่อง (ใส่เป็นงานที่เสร็จแล้ว ณ เวลานั้น)
+  //     = ใบนี้ไม่ต้องรอเครื่องของแผนกนั้น โดยแผนของใบอื่นในแผนกถัดไปไม่ขยับตาม · แผนกที่ทำให้ใบนี้เสร็จเร็วขึ้นมากสุดคือแผนกที่รอ · เท่ากัน = แผนกท้ายสุดของสาย
+  //     (ไม่ต้องรอที่นี่แล้วไปรอที่แผนกถัดไปแทน = วันเสร็จไม่ขยับ = ไม่ใช่เหตุ)
   //     days = วันเสร็จที่เร็วขึ้น (วันปฏิทิน) · ไม่มีแผนกเดียวที่อธิบายได้อย่างน้อยครึ่งหนึ่งของส่วน queue (เช่น สองสายเสร็จพร้อมกัน) = ไม่ระบุแผนก
   // → null (ไม่มีใบนี้ / ไม่ช้า) | { daysLate, cause: "queue", dept, days } | { daysLate, cause: "start", dept, date } | { daysLate, cause: "work" }
   //   | { daysLate, cause: "" } = ไม่รู้เหตุ (ใบเลยกำหนดไปแล้วก่อนตอนนี้ เหตุอยู่ในอดีตที่แผนไม่รู้ · หรือไม่มีแผนกเดียวที่เป็นเหตุ) ผู้แสดงต้องบอกแค่จำนวนวัน
@@ -1131,21 +1132,18 @@
     if (most < CAUSE_MIN_MS) return unknown;
 
     if (most === queue) {
-      const base = input?.plan && typeof input.plan === "object" && !Array.isArray(input.plan) ? input.plan : {};
-      const mine = new Set(own.map((job) => String(job.id)));
-      const waitsAt = (run, dept) => new Map(run.stages.filter((stage) => stage.orderId === orderId && stage.dept === dept && !stage.done && Number.isFinite(stage.readyAt)).map((stage) => [stage.id, stage.workStart - stage.readyAt]));
+      const others = new Map(arrayOf(result.stages).filter((stage) => stage.orderId !== orderId && !stage.done && !stage.synthetic).map((stage) => [stage.id, stage]));
+      const waitsAt = (dept) => arrayOf(result.stages).some((stage) => stage.orderId === orderId && stage.dept === dept && !stage.done && Number.isFinite(stage.readyAt) && stage.workStart - stage.readyAt >= CAUSE_MIN_MS);
       let best = null;
       for (const dept of [...QUEUE_DEPTS].reverse()) {
-        const waits = [...waitsAt(result, dept)].filter(([, wait]) => wait >= CAUSE_MIN_MS);
-        const line = arrayOf(result.queues?.[dept]).map(String);
-        const front = [...line.filter((id) => mine.has(id)), ...line.filter((id) => !mine.has(id))];
-        if (!waits.length || front.every((id, index) => id === line[index])) continue;
-        const run = buildSchedule({ ...input, now, plan: { ...base, plans: planRowsOf(input?.plan), queues: { ...result.queues, [dept]: front } } });
-        const without = run.orders.find((row) => row.id === orderId)?.finish;
-        const left = waitsAt(run, dept);
-        const shorter = Math.max(...waits.map(([id, wait]) => wait - (left.get(id) ?? wait))); // งานที่รอสั้นลงมากสุด (ไม่รวมทุกงาน: จะนับซ้ำ)
-        const gain = Number.isFinite(without) && shorter >= CAUSE_MIN_MS ? Math.min(order.finish - without, shorter) : 0;
-        if (gain > (best?.gain ?? 0)) best = { dept, gain, days: daysBetween(order.finish - gain, order.finish) };
+        if (!waitsAt(dept)) continue;
+        const jobs = arrayOf(input?.jobs).map((job) => {
+          const stage = job?.dept === dept ? others.get(String(job.id)) : null;
+          return stage ? { ...job, status: "done", doneAt: new Date(stage.plannedFinish).toISOString() } : job;
+        });
+        const without = buildSchedule({ ...input, now, jobs }).orders.find((row) => row.id === orderId)?.finish;
+        const gain = Number.isFinite(without) ? order.finish - without : 0;
+        if (gain > (best?.gain ?? 0)) best = { dept, gain, days: daysBetween(without, order.finish) };
       }
       return best && best.days >= 1 && best.gain * 2 >= queue ? { daysLate, cause: "queue", dept: best.dept, days: best.days } : unknown;
     }
