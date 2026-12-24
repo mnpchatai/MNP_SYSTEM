@@ -1298,6 +1298,8 @@ test("RubberFlow: module-bom repaints the RubberFlow overview only while it show
   assert.match(rf, /showsBomJobs: \(\) => bomJobsShown && onRfRoute\(\)/);
   assert.match(rf, /bomJobsShown = false;\r?\n    app\.innerHTML = shell/, "reset on every render, so another RubberFlow page never counts");
   assert.match(rf, /if \(bomJobs\) bomJobsShown = mountBomJobs\(bomJobs, ctx\);/);
+  assert.match(rf, /const NOT_EDITING = "[^"]*\[data-rf-lots-toggle\]/, "opening the old lots is not editing a form");
+  assert.doesNotMatch(rf, /params\.size/, "missing before Safari 17: the page would lose its ?p=");
   assert.match(rf, /bindPage\(root, ctx\);\r?\n    const bomJobs = root\.querySelector\("\[data-bom-jobs\]"\);/, "the slot is filled after RubberFlow's own binder ran");
   assert.match(read("modules/rubberflow-pages-plan.js"), /ctx\.bomJobsSlot\?\.\(\)/);
   assert.doesNotMatch(rf, /bom-job-|rf-card bom-job|jobCard/);

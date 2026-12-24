@@ -126,7 +126,7 @@
   const ganttPopupOpen = () => Boolean(document.querySelectorAll("[data-gantt-ui] [data-popup]:not([hidden])").length);
   const isEditing = () => onRfRoute() && (dirty || Boolean(document.querySelectorAll("dialog[data-rf-dialog][open]").length) || ganttPopupOpen());
   // ช่องค้นหา/สแกน/ตัวเลือกบทบาทสาธิตไม่นับเป็นการแก้ · ปุ่มที่เปิดหน้า/dialog หรือสั่ง action เองไม่ได้แก้ฟอร์ม (dialog นับจากการเปิดอยู่)
-  const NOT_EDITING = "[data-rf-search], [data-rf-scan], [data-rf-user], [data-rf-open], [data-rf-go], [data-rf-action], [data-rf-close], [data-rf-retry], [data-rf-reset], [data-rf-purge], [data-rf-audit-reload], [data-gantt-ui]";
+  const NOT_EDITING = "[data-rf-search], [data-rf-scan], [data-rf-user], [data-rf-open], [data-rf-go], [data-rf-action], [data-rf-close], [data-rf-retry], [data-rf-reset], [data-rf-purge], [data-rf-audit-reload], [data-rf-lots-toggle], [data-gantt-ui]";
   function markDirty(event) {
     if (!store.isRemote() || !event?.isTrusted || !onRfRoute()) return;
     const target = event.target;
@@ -708,7 +708,8 @@
       const [path, query = ""] = location.hash.split("?");
       const params = new URLSearchParams(query);
       if (open) params.set("lots", "all"); else params.delete("lots");
-      history.replaceState(history.state, "", `${path}${params.size ? `?${params}` : ""}`);
+      const text = params.toString(); // URLSearchParams.size ไม่มีใน Safari ก่อน 17
+      history.replaceState(history.state, "", `${path}${text ? `?${text}` : ""}`);
     });
   }
 
