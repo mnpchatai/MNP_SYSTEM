@@ -2716,7 +2716,7 @@ button.rf-badge:hover, a.rf-badge:hover { border-color: var(--m500, var(--primar
 .rf-modal-head h3 { margin: 0; font-size: var(--text-title); }
 .rf-modal-close { width: 36px; height: 36px; display: grid; place-items: center; color: var(--muted); background: none; border: 0; border-radius: var(--radius-md); font-size: var(--text-heading); line-height: 1; cursor: pointer; }
 .rf-modal-close:hover { background: var(--shell); color: var(--ink); }
-.rf-modal-body { padding: 16px 18px; overflow-y: auto; display: grid; gap: 12px; }
+.rf-modal-body { padding: 16px 18px; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 /* หน้าต่างนับคลัง RB และคืนเคมี: คำเตือนเหนือตารางไม่ล้นขอบ · จอแคบ ช่องกรอกยอดอยู่ในจอโดยไม่ต้องเลื่อนข้าง */
 #rf-rb-count, #rf-return-req { min-width: 0; }
 @media (max-width: 620px) {
@@ -3025,6 +3025,8 @@ a.rf-line-link:focus-visible { outline: 3px solid var(--m500); outline-offset: -
 
 /* ---------- แถบตัวเลขของสถานี (ui.statStrip) ---------- */
 .rf-page .rf-strip { margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); overflow: hidden; }
+.rf-page .rf-strip:has(> div:nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+[data-rf-curing] > :is([data-rf-cure-note], [data-rf-spec-warn]):not(:empty) { margin-bottom: 12px; }
 .rf-strip > div { padding: 12px 18px; }
 .rf-strip > div + div { border-left: 1px solid var(--soft-line); }
 .rf-strip dt { color: var(--muted); font-size: var(--text-caption); font-weight: 600; }
@@ -3095,7 +3097,8 @@ body:has(.rf-page) .rf-modal .input, body:has(.rf-page) .rf-modal .select, body:
   .rf-line-body { padding: 10px 14px; flex-flow: row wrap; align-items: baseline; gap: 0 14px; }
   .rf-line-step + .rf-line-step .rf-line-body { border-left: 0; border-top: 1px solid var(--soft-line); }
   .rf-line-rate { flex-basis: 100%; margin-top: 0; padding-top: 2px; }
-  .rf-page .rf-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rf-page .rf-strip, .rf-page .rf-strip:has(> div:nth-child(3):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rf-strip > div:nth-child(odd):last-child { grid-column: 1 / -1; }
   .rf-strip > div { padding: 10px 14px; }
   .rf-strip > div:nth-child(odd) { border-left: 0; }
   .rf-strip > div:nth-child(n + 3) { border-top: 1px solid var(--soft-line); }
