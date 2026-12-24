@@ -1103,10 +1103,10 @@
   // เทียบแผนจริงกับการคำนวณซ้ำด้วยเครื่องคำนวณเดียวกันบนข้อมูลเดียวกันที่เหลือแค่งานของใบนี้:
   //   ใบอยู่ตัวเดียว (ไม่มีใบอื่นในคิว) และใบอยู่ตัวเดียวโดยไม่มี "เริ่มได้ไม่ก่อน" → ความช้าแยกเป็นสามส่วนที่บวกกันได้พอดี
   //     queue = เวลาเสร็จที่เลื่อนเพราะงานของใบอื่น · start = ที่เลื่อนเพราะ "เริ่มได้ไม่ก่อน" · work = งานที่เหลือของใบเองเทียบกำหนด (ติดลบ = ยังมีเวลาเหลือ)
-  //   ส่วนที่มากสุดเป็นเหตุ · queue: ไล่ย้อนจากปลายสายของใบไปหางานแรกที่รอเครื่องเพราะใบอื่น แล้วหยุดที่แผนกนั้น
-  //     (แผนกก่อนหน้าเร็วขึ้นก็ยังมารอเครื่องเดิม การรอของแผนกก่อนหน้าจึงไม่ใช่เหตุของวันเสร็จนี้)
+  //   ส่วนที่มากสุดเป็นเหตุ · queue: คำนวณแผนซ้ำโดยเอางานของใบอื่นออกทีละแผนก แผนกที่ทำให้วันเสร็จของใบนี้เร็วขึ้นมากสุดคือแผนกที่รอ
+  //     days = วันเสร็จที่เร็วขึ้น (วันปฏิทิน) · ไม่มีแผนกเดียวที่อธิบายได้อย่างน้อยครึ่งหนึ่งของส่วน queue (เช่น สองสายเสร็จพร้อมกัน) = ไม่ระบุแผนก
   // → null (ไม่มีใบนี้ / ไม่ช้า) | { daysLate, cause: "queue", dept, days } | { daysLate, cause: "start", dept, date } | { daysLate, cause: "work" }
-  //   | { daysLate, cause: "" } = ไม่รู้เหตุ (ใบเลยกำหนดไปแล้วก่อนตอนนี้ เหตุอยู่ในอดีตที่แผนไม่รู้ · หรือหาแผนกที่รอไม่พบ) ผู้แสดงต้องบอกแค่จำนวนวัน
+  //   | { daysLate, cause: "" } = ไม่รู้เหตุ (ใบเลยกำหนดไปแล้วก่อนตอนนี้ เหตุอยู่ในอดีตที่แผนไม่รู้ · หรือไม่มีแผนกเดียวที่เป็นเหตุ) ผู้แสดงต้องบอกแค่จำนวนวัน
   const CAUSE_MIN_MS = HOUR_MS; // ส่วนที่น้อยกว่านี้ไม่นับเป็นเหตุ
   function delayCause(result, input, orderId) {
     const order = arrayOf(result?.orders).find((row) => row?.id === orderId);
@@ -1130,27 +1130,17 @@
     if (most < CAUSE_MIN_MS) return unknown;
 
     if (most === queue) {
-      const lone = new Map(single.stages.map((stage) => [stage.id, stage]));
-      const mine = arrayOf(result.stages).filter((stage) => stage?.orderId === orderId);
-      // ปลายสาย = งานที่เสร็จช้าสุดของ PK (ไม่มี PK = ของทั้งใบ) → แผนกก่อนหน้าที่เสร็จช้าสุด … จนถึงงานที่เริ่มได้ทันที
-      const pack = mine.filter((stage) => stage.dept === "PK");
-      const latest = (list) => list.reduce((best, stage) => (best === null || stage.plannedFinish > best.plannedFinish ? stage : best), null);
-      let at = latest(pack.length ? pack : mine.filter((stage) => stage.dept !== "WH"));
-      for (const seen = new Set(); at && !at.done && !seen.has(at.id);) {
-        seen.add(at.id);
-        const { id, dept, workStart, readyAt, startNotBefore } = at;
-        const waited = Number.isFinite(readyAt) ? workStart - readyAt : 0;
-        const base = lone.get(id);
-        const ownWait = base && Number.isFinite(base.readyAt) ? base.workStart - base.readyAt : 0; // รองานของใบเดียวกันเอง ไม่ใช่ใบอื่น
-        if (waited - ownWait >= CAUSE_MIN_MS) return { daysLate, cause: "queue", dept, days: Math.max(1, Math.round((waited - ownWait) / DAY_MS)) };
-        // รองานของใบเดียวกันบนเครื่องเดียวกัน = ไล่ต่อที่งานนั้น · เริ่มได้ทันทีที่พร้อม = ไล่ต่อที่แผนกก่อนหน้า
-        const before = waited >= CAUSE_MIN_MS
-          ? latest(mine.filter((stage) => stage.dept === dept && stage.id !== id && stage.plannedFinish <= workStart))
-          : latest(mine.filter((stage) => (PREDECESSORS[dept] ?? []).includes(stage.dept)));
-        if (!before || before.done || before.plannedFinish <= Math.max(now, startNotBefore ?? -Infinity)) break;
-        at = before;
+      const jobs = arrayOf(input?.jobs);
+      const depts = new Set(own.map((job) => job.dept));
+      let best = null;
+      for (const dept of depts) {
+        const rest = jobs.filter((job) => job?.dept !== dept || job.orderId === orderId);
+        if (rest.length === jobs.length) continue;
+        const without = buildSchedule({ ...input, now, jobs: rest }).orders.find((row) => row.id === orderId)?.finish;
+        const gain = Number.isFinite(without) ? order.finish - without : 0;
+        if (gain > (best?.gain ?? 0)) best = { dept, gain, days: daysBetween(without, order.finish) };
       }
-      return unknown;
+      return best && best.days >= 1 && best.gain * 2 >= queue ? { daysLate, cause: "queue", dept: best.dept, days: best.days } : unknown;
     }
     if (most === start) {
       const before = new Map(free.stages.map((stage) => [stage.id, stage]));

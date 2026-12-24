@@ -1667,21 +1667,27 @@
       if (row.short?.length && geometry.width < SHORT_IN_MIN) to = Math.max(to, geometry.left + geometry.width + AFTER_MARK_PX);
       items.push({ row, order, geometry, due, extras, from, to, reserve: row.short?.length ? SHORT_MARK_PX : 0, texts: overviewTexts(row, order) });
     }
-    let packed = packLanes(items, 0);
+    // แท่งแคบของใบที่ช้ามีวงแดงนอกแท่ง: เว้นป้ายออกไปอีก 2 px ไม่ให้ชิดวง
+    const ringOf = (item) => (item.row.orderLate && item.geometry.width < THIN_BAR_PX ? 2 : 0);
+    let boxes = items;
+    let packed = packLanes(boxes, 0);
     if (!machine) {
       for (const room of NAME_ROOMS) {
-        packed = packLanes(items.map((item) => {
+        boxes = items.map((item) => {
           const name = Math.min(room, textWidth(item.texts[item.texts.length - 1])) + item.reserve;
-          const { left, width } = item.geometry;
-          if (name + LABEL_INSET <= width) return item;
+          const left = item.geometry.left - ringOf(item);
+          const width = item.geometry.width + ringOf(item) * 2;
+          if (name + LABEL_INSET <= item.geometry.width) return item;
           const right = item.due !== null && item.due > left + width ? item.due + WHDUE_HALF : left + width;
           if (right + LABEL_GAP + name > total) return { from: Math.min(item.from, left - LABEL_GAP * 2 - name), to: item.to };
           return { from: item.from, to: Math.max(item.to, right + LABEL_GAP * 2 + name) };
-        }), 0);
+        });
+        packed = packLanes(boxes, 0);
         if (packed.count <= NAME_LANES) break;
       }
     }
-    items.forEach((item, index) => { item.lane = packed.lanes[index]; });
+    // hold = ขอบซ้ายที่กันไว้ (รวมชื่อที่ต้องอยู่ซ้ายแท่งเมื่อชิดขอบขวาของแผนผัง): ป้ายของแท่งก่อนหน้าห้ามล้ำ
+    items.forEach((item, index) => { item.lane = packed.lanes[index]; item.hold = boxes[index].from; });
     const lanes = Array.from({ length: packed.count }, () => []);
     for (const item of items) lanes[item.lane].push(item);
     for (const lane of lanes) {
@@ -1690,9 +1696,8 @@
       lane.forEach((item, index) => {
         const avoid = item.due === null ? null : { from: item.due - WHDUE_HALF - 2, to: item.due + WHDUE_HALF + 2 };
         const next = lane[index + 1];
-        // แท่งแคบของใบที่ช้ามีวงแดงนอกแท่ง: เว้นป้ายออกไปอีก 2 px ไม่ให้ชิดวง
-        const ring = item.row.orderLate && item.geometry.width < THIN_BAR_PX ? 2 : 0;
-        item.label = placeLabel(item.texts, { left: item.geometry.left - ring, width: item.geometry.width + ring * 2 }, total, { zoom: layout.zoom, reserve: item.reserve, avoid, free: { from: used, to: next ? next.from - LABEL_GAP : total }, clip: true });
+        const ring = ringOf(item);
+        item.label = placeLabel(item.texts, { left: item.geometry.left - ring, width: item.geometry.width + ring * 2 }, total, { zoom: layout.zoom, reserve: item.reserve, avoid, free: { from: used, to: next ? Math.min(next.from, next.hold) - LABEL_GAP : total }, clip: true });
         item.from = Math.min(item.from, item.label.from);
         item.to = Math.max(item.to, item.label.to);
         used = item.to + LABEL_GAP;

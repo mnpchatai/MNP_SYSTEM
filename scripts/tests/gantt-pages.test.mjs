@@ -2807,6 +2807,23 @@ test("overview without machine groups: a long back-to-back queue keeps a readabl
   }
 });
 
+test("overview without machine groups: narrow bars of late orders and a bar at the right edge keep their name too", () => {
+  const m = overviewModel();
+  const seed = m.groups.find((group) => group.dept === "GR").rows[0];
+  const names = (count, days, customer, orderLate, end) => {
+    const orders = Array.from({ length: count }, (_, index) => ({ id: `Q${index}`, no: `Q-${index}`, customer }));
+    const rows = orders.map((order, index) => ({ ...seed, id: order.id, orderId: order.id, orderLate, start: NOW + index * days * DAY, finish: NOW + (index + 1) * days * DAY, actualStart: null, actualFinish: null, short: [], source: "fallback" }));
+    return ["day", "week"].map((zoom) => {
+      const layout = { ...OV_LAYOUT(), range: G.rangeOf({ start: NOW - 3 * DAY, end: NOW + end * DAY }, NOW), zoom, dayPx: zoom === "day" ? 36 : 11 };
+      if (end === count * days) layout.range = { ...layout.range, days: Math.ceil((NOW + end * DAY - layout.range.start) / DAY) }; // แท่งสุดท้ายชิดขอบขวาของแผนผัง
+      return G.bandLayout({ dept: "GR", rows }, { ...m, orderById: new Map(orders.map((order) => [order.id, order])) }, layout).items.filter((item) => item.label.place === "none").length;
+    });
+  };
+  assert.deepEqual(names(40, 0.25, "ลูกค้าสาธิต ออสเตรเลีย", true, 40), [0, 0]);
+  assert.deepEqual(names(20, 1, "ABC", false, 20), [0, 0]);
+  assert.deepEqual(names(20, 1, "ABC", true, 20), [0, 0]);
+});
+
 test("why an order is late: one sentence from the engine's own queue, no cause is made up, and no date changes", () => {
   const base = Date.parse("2026-12-01T09:00:00+07:00");
   const iso = (days) => new Date(base + days * DAY).toISOString();
@@ -2849,6 +2866,24 @@ test("why an order is late: one sentence from the engine's own queue, no cause i
   assert.equal(finishA(run(two(false))), finishA(both), "without B's GR job, A finishes at the same time");
   assert.equal(both.cause.dept, "PK", "so only PK is the cause");
   assert.match(G.delaySentence(both.cause), /^ช้า \d+ วัน เพราะรอคิว PK \d+ วัน$/);
+  // แผนกที่ระบุต้องเป็นแผนกที่เอาคิวออกแล้ววันเสร็จเร็วขึ้นจริง
+  const queueOf = (list, due) => {
+    const jobs = list.map(([id, orderId, dept, , extra]) => job(id, orderId, { dept, itemCode: dept, ...extra }));
+    const plans = list.map(([jobId, , dept, days], index) => ({ jobId, dept, rank: index + 1, manualDays: days }));
+    return input(due, jobs, plans, { fallbackDays: { GR: 1, PT: 1, PK: 1 } });
+  };
+  const without = (value, dept) => P.buildSchedule({ ...value, jobs: value.jobs.filter((row) => row.dept !== dept || row.orderId === "A") }).orders.find((order) => order.id === "A").finish;
+  // รองานของใบเดียวกันคร่อมวันหยุด ไม่ใช่รอคิว: PK ไม่มีงานของใบอื่น
+  const sibling = run(queueOf([["b1", "B", "GR", 2], ["a1", "A", "GR", 2], ["a2", "A", "PK", 1], ["a3", "A", "PK", 1]], 4));
+  assert.equal(sibling.cause.dept, "GR");
+  // ปลายทางติดเครื่องอยู่แล้ว: เอาคิว GR ออกอย่างเดียววันเสร็จไม่ขยับ
+  const busy = queueOf([["b1", "B", "GR", 2], ["b2", "B", "PK", 5, { status: "in_progress" }], ["a1", "A", "GR", 3], ["a2", "A", "PK", 1]], 4);
+  assert.equal(without(busy, "GR"), finishA(run(busy)));
+  assert.notEqual(run(busy).cause.dept, "GR");
+  // สองสายเสร็จพร้อมกัน: ไม่มีแผนกเดียวที่เป็นเหตุ
+  const tie = queueOf([["b1", "B", "GR", 5], ["b2", "B", "PT", 2], ["a1", "A", "GR", 3], ["a2", "A", "PT", 6], ["a3", "A", "PK", 1]], 7);
+  assert.equal(without(tie, "GR"), finishA(run(tie)));
+  assert.equal(run(tie).cause.dept, undefined);
   const pastQueue = run(input(-4, [job("b1", "B"), job("a1", "A")], plan([["b1", 1], ["a1", 2]])));
   assert.equal(pastQueue.cause.cause, "", "already past due: the wait ahead does not explain the days already lost");
 
