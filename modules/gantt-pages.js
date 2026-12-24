@@ -297,12 +297,16 @@
     // ตัดท้ายชื่อ (ชื่อเต็มอยู่ใน title): ที่ที่กว้างกว่าระหว่างในแท่งกับข้างแท่ง
     if (clip && list.length) {
       const { text, width: own } = list[list.length - 1];
-      const room = (free) => (avoid ? 0 : Math.min(own, cap, free - LABEL_GAP - reserve));
-      const roomRight = room(maxX - right);
-      const roomLeft = room(left - minX);
+      // ที่ว่างข้างแท่งแต่ละช่วง [จาก, ถึง] · มี ◆ ข้างแท่ง = ก่อนถึง ◆ หรือเลย ◆ ไป
+      const roomIn = ([from, to]) => Math.min(own, cap, to - from - reserve);
+      const widest = (spans) => spans.reduce((best, span) => (roomIn(span) > roomIn(best) ? span : best));
+      const rightSpan = widest(avoid && avoid.to > right ? [[right + LABEL_GAP, Math.min(maxX, avoid.from)], [Math.max(right + LABEL_GAP, avoid.to), maxX]] : [[right + LABEL_GAP, maxX]]);
+      const leftSpan = widest(avoid && avoid.from < left ? [[Math.max(minX, avoid.to), left - LABEL_GAP], [minX, Math.min(left - LABEL_GAP, avoid.from)]] : [[minX, left - LABEL_GAP]]);
+      const roomRight = roomIn(rightSpan);
+      const roomLeft = roomIn(leftSpan);
       if (inner >= CLIP_MIN && inner >= Math.max(roomRight, roomLeft)) return { text: list[0].text, place: "in", x: left, width: inner, from: left, to: right };
-      if (roomRight >= SIDE_CLIP_MIN) return onRight(text, roomRight + reserve, right + LABEL_GAP);
-      if (roomLeft >= SIDE_CLIP_MIN) return onLeft(text, roomLeft + reserve, left - LABEL_GAP - roomLeft - reserve);
+      if (roomRight >= SIDE_CLIP_MIN) return onRight(text, roomRight + reserve, rightSpan[0]);
+      if (roomLeft >= SIDE_CLIP_MIN) return onLeft(text, roomLeft + reserve, leftSpan[1] - roomLeft - reserve);
       if (inner >= CLIP_MIN) return { text: list[0].text, place: "in", x: left, width: inner, from: left, to: right };
     }
     return { text: "", place: "none", x: left, width: 0, from: left, to: right };

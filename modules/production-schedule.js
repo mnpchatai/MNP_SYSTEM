@@ -1104,6 +1104,7 @@
   //   ใบอยู่ตัวเดียว (ไม่มีใบอื่นในคิว) และใบอยู่ตัวเดียวโดยไม่มี "เริ่มได้ไม่ก่อน" → ความช้าแยกเป็นสามส่วนที่บวกกันได้พอดี
   //     queue = เวลาเสร็จที่เลื่อนเพราะงานของใบอื่น · start = ที่เลื่อนเพราะ "เริ่มได้ไม่ก่อน" · work = งานที่เหลือของใบเองเทียบกำหนด (ติดลบ = ยังมีเวลาเหลือ)
   //   ส่วนที่มากสุดเป็นเหตุ · queue: คำนวณแผนซ้ำโดยเอางานของใบอื่นออกทีละแผนก แผนกที่ทำให้วันเสร็จของใบนี้เร็วขึ้นมากสุดคือแผนกที่รอ
+  //     นับเฉพาะแผนกที่งานของใบนี้รอเครื่องสั้นลงจริง (คิวต้นทางของใบอื่นทำให้เครื่องปลายทางว่างเร็วขึ้นได้ แต่ใบนี้ไม่ได้รอที่ต้นทาง) · เท่ากัน = แผนกท้ายสุดของสาย
   //     days = วันเสร็จที่เร็วขึ้น (วันปฏิทิน) · ไม่มีแผนกเดียวที่อธิบายได้อย่างน้อยครึ่งหนึ่งของส่วน queue (เช่น สองสายเสร็จพร้อมกัน) = ไม่ระบุแผนก
   // → null (ไม่มีใบนี้ / ไม่ช้า) | { daysLate, cause: "queue", dept, days } | { daysLate, cause: "start", dept, date } | { daysLate, cause: "work" }
   //   | { daysLate, cause: "" } = ไม่รู้เหตุ (ใบเลยกำหนดไปแล้วก่อนตอนนี้ เหตุอยู่ในอดีตที่แผนไม่รู้ · หรือไม่มีแผนกเดียวที่เป็นเหตุ) ผู้แสดงต้องบอกแค่จำนวนวัน
@@ -1131,13 +1132,15 @@
 
     if (most === queue) {
       const jobs = arrayOf(input?.jobs);
-      const depts = new Set(own.map((job) => job.dept));
+      const waitsAt = (run, dept) => run.stages.reduce((sum, stage) => sum + (stage.orderId === orderId && stage.dept === dept && !stage.done && Number.isFinite(stage.readyAt) ? Math.max(0, stage.workStart - stage.readyAt) : 0), 0);
       let best = null;
-      for (const dept of depts) {
+      for (const dept of [...QUEUE_DEPTS].reverse()) {
+        const waited = waitsAt(result, dept);
         const rest = jobs.filter((job) => job?.dept !== dept || job.orderId === orderId);
-        if (rest.length === jobs.length) continue;
-        const without = buildSchedule({ ...input, now, jobs: rest }).orders.find((row) => row.id === orderId)?.finish;
-        const gain = Number.isFinite(without) ? order.finish - without : 0;
+        if (waited < CAUSE_MIN_MS || rest.length === jobs.length) continue;
+        const run = buildSchedule({ ...input, now, jobs: rest });
+        const without = run.orders.find((row) => row.id === orderId)?.finish;
+        const gain = Number.isFinite(without) && waited - waitsAt(run, dept) >= CAUSE_MIN_MS ? order.finish - without : 0;
         if (gain > (best?.gain ?? 0)) best = { dept, gain, days: daysBetween(without, order.finish) };
       }
       return best && best.days >= 1 && best.gain * 2 >= queue ? { daysLate, cause: "queue", dept: best.dept, days: best.days } : unknown;

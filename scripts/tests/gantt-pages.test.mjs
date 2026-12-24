@@ -2824,6 +2824,18 @@ test("overview without machine groups: narrow bars of late orders and a bar at t
   assert.deepEqual(names(20, 1, "ABC", true, 20), [0, 0]);
 });
 
+test("clipped name beside a bar goes before or past the due mark, never over it", () => {
+  const long = ["Mitsubishi Electric Automation Thailand"];
+  const place = (geometry, avoid, total = 400) => G.placeLabel(long, geometry, total, { zoom: "week", avoid, clip: true });
+  const after = place({ left: 100, width: 11 }, { from: 115, to: 133 });
+  assert.equal(after.place, "right");
+  assert.ok(after.x >= 133 && after.width >= 64);
+  const over = place({ left: 100, width: 11 }, { from: 300, to: 318 });
+  assert.ok(over.place === "right" && over.x + over.width <= 300);
+  const before = place({ left: 380, width: 11 }, { from: 350, to: 368 });
+  assert.ok(before.place === "left" && before.x + before.width <= 350);
+});
+
 test("why an order is late: one sentence from the engine's own queue, no cause is made up, and no date changes", () => {
   const base = Date.parse("2026-12-01T09:00:00+07:00");
   const iso = (days) => new Date(base + days * DAY).toISOString();
@@ -2884,6 +2896,17 @@ test("why an order is late: one sentence from the engine's own queue, no cause i
   const tie = queueOf([["b1", "B", "GR", 5], ["b2", "B", "PT", 2], ["a1", "A", "GR", 3], ["a2", "A", "PT", 6], ["a3", "A", "PK", 1]], 7);
   assert.equal(without(tie, "GR"), finishA(run(tie)));
   assert.equal(run(tie).cause.dept, undefined);
+  // คิว GR ของใบอื่นทำให้เครื่อง PK ว่างช้า แต่ใบนี้ไม่ได้รอที่ GR: ต้องบอกว่ารอ PK ไม่ว่างานจะเรียงมาอย่างไร
+  const upstream = (own, extra = {}) => {
+    const value = queueOf([["b1", "B", "GR", 10], ...own, ["b2", "B", "PK", 1], ["a9", "A", "PK", 1]], 8);
+    return { ...value, ...extra };
+  };
+  const grDone = { status: "done", qtyDone: 100, finishedAt: iso(-1) };
+  for (const value of [
+    upstream([["a1", "A", "GR", 1, grDone], ["a2", "A", "PT", 3]]),
+    upstream([["a1", "A", "GR", 1, { status: "cancelled" }], ["a2", "A", "PT", 3]]),
+    (() => { const head = upstream([["a1", "A", "GR", 1]]); return { ...head, plan: head.plan.map((row) => (row.jobId === "a1" ? { ...row, rank: 0 } : row)) }; })(),
+  ]) for (const jobs of [value.jobs, [...value.jobs].reverse()]) assert.equal(run({ ...value, jobs }).cause.dept, "PK");
   const pastQueue = run(input(-4, [job("b1", "B"), job("a1", "A")], plan([["b1", 1], ["a1", 2]])));
   assert.equal(pastQueue.cause.cause, "", "already past due: the wait ahead does not explain the days already lost");
 
