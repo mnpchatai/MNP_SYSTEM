@@ -196,6 +196,18 @@ test("a save whose answer was lost counts as done only when it is our own record
   assert.equal(F.alreadySaved(next, { ...second, stages: [{ ...second.stages[0], dumpTemp: 141 }] }, view(d), STAFF.name), false, "other values = someone else's step");
 });
 
+test("the key of a job names its step, so a form opened for one step cannot find the next one", () => {
+  const { d, reqId } = floor();
+  const first = only(d, NOW, "mixing");
+  assert.equal(first.key, `mx:${reqId}:1|mix1`);
+  save(d, first, {}, NOW);
+  const later = jobs(d, NOW + 4 * HOUR);
+  assert.equal(later.find((job) => job.key === first.key), undefined);
+  assert.equal(F.movedOn(later, first.key), true, "the same batch waits for another step");
+  assert.equal(F.movedOn(later, later[0].key), false);
+  assert.equal(F.movedOn(later, "mx:REQ-0:1|mix1"), false, "a job that is gone altogether");
+});
+
 test("the message after a save names the lot and what comes next", () => {
   const { d } = floor();
   const first = only(d, NOW, "mixing");

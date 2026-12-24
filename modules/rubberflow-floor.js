@@ -3,6 +3,7 @@
 // ไม่มี DOM/Supabase เทสต์ด้วย node --test (scripts/tests/rubberflow-floor.test.mjs) · โหลดหลัง modules/rubberflow-rules.js
 //
 // งาน (job) = ขั้นถัดไปของหนึ่งชุดผสม / หนึ่งล็อต / หนึ่งใบส่งมอบเดิม คำนวณจากข้อมูลทุกครั้ง ไม่เก็บแยก
+// job.key มีขั้นอยู่ด้วย (ของ|ขั้น): ฟอร์มที่เปิดไว้สำหรับขั้น 1 จึงหาขั้น 2 ของชุดเดียวกันไม่เจอ และบันทึกค่าไปลงผิดขั้นไม่ได้
 // ร่าง (draft) = { values, touched } ค่าที่ผู้ใช้แตะแล้วอยู่ใน values · ช่องที่ยังไม่แตะใช้ค่าที่เติมให้ (defaults) และส่งชื่อช่องไปใน auto[]
 (function (root) {
   const rules = () => root.MNP_RUBBERFLOW_RULES;
@@ -30,7 +31,7 @@
       const code = R.orderItemCode(order);
       const waiting = job.qc === "hold" ? "hold" : job.readyAt > now ? "rest" : job.next ? "rush" : "ready";
       out.push({
-        ...job, status: waiting, itemCode: code, name: opts.itemName?.(code) || code || order.recipeId || "-",
+        ...job, key: `${job.key}|${job.step}`, status: waiting, itemCode: code, name: opts.itemName?.(code) || code || order.recipeId || "-",
         urgent: order.priority === "urgent", due: Number(order.dueDate) || Infinity, since: Math.max(Number(job.since) || 0, Number(job.readyAt) || 0),
       });
     };
@@ -112,6 +113,8 @@
   const sortJobs = (jobs) => [...jobs].sort((a, b) => STATUS.indexOf(a.status) - STATUS.indexOf(b.status)
     || (a.status === "rest" ? a.readyAt - b.readyAt : a.status === "rush" ? a.since - b.since : Number(b.urgent) - Number(a.urgent) || a.due - b.due || a.since - b.since)
     || (a.key < b.key ? -1 : 1));
+  // คีย์ที่ไม่อยู่ในคิวแล้ว แต่ของชิ้นเดิมไปอยู่ขั้นอื่น = มีคนบันทึกขั้นนั้นแล้ว
+  const movedOn = (jobs, key) => { const item = `${String(key).split("|")[0]}|`; return jobs.some((job) => job.key !== key && job.key.startsWith(item)); };
   const canStart = (job) => job.status === "rush" || job.status === "ready";
   const readyCount = (jobs, station = null) => jobs.filter((job) => canStart(job) && (!station || job.station === station)).length;
   const groupsOf = (jobs) => STATUS.map((id) => ({ id, label: GROUP_LABEL[id], jobs: jobs.filter((job) => job.status === id) })).filter((group) => group.jobs.length);
@@ -317,7 +320,7 @@
     return "";
   }
 
-  const api = { STATUS, GROUP_LABEL, SCRAP_REASONS, OTHER, jobsOf, sortJobs, canStart, readyCount, groupsOf, resultOptions, fieldsOf, emptyDraft, valueOf, setValue, fieldState, rangeOf, outFields, check, payloadOf, alreadySaved, resultText, shiftAt, numberOf };
+  const api = { STATUS, GROUP_LABEL, SCRAP_REASONS, OTHER, jobsOf, sortJobs, movedOn, canStart, readyCount, groupsOf, resultOptions, fieldsOf, emptyDraft, valueOf, setValue, fieldState, rangeOf, outFields, check, payloadOf, alreadySaved, resultText, shiftAt, numberOf };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MNP_RUBBERFLOW_FLOOR = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -15,14 +15,14 @@
   // บันทึกชนกับคนอื่น: store โหลดข้อมูลล่าสุดให้แล้ว
   const CONFLICT = Object.freeze(["RF_STEP_TAKEN", "RF_CONFLICT", "RF_STALE", "RF_RESTING", "RF_LOT_UNAVAILABLE", "RF_TRANSFER_UNAVAILABLE"]);
   const TAKEN_TEXT = "ขั้นนี้มีคนบันทึกแล้ว";
+  const GONE_TEXT = "งานนี้ไม่อยู่ในคิวแล้ว";
+  const goneText = (jobs, key) => (F().movedOn(jobs, key) ? TAKEN_TEXT : GONE_TEXT);
 
   // ---------- สถานะของหน้า (อยู่ข้ามการวาดใหม่) ----------
   const ui = { drafts: new Map(), picked: new Set(), more: new Set(), opened: new Set(), shift: null, saving: null, error: null, done: null };
-  const draftKey = (job) => `${job.key}|${job.step}`;
   const draftOf = (job) => {
-    const key = draftKey(job);
-    if (!ui.drafts.has(key)) ui.drafts.set(key, F().emptyDraft());
-    return ui.drafts.get(key);
+    if (!ui.drafts.has(job.key)) ui.drafts.set(job.key, F().emptyDraft());
+    return ui.drafts.get(job.key);
   };
   const device = (() => {
     let memory = {};
@@ -178,8 +178,10 @@
       const more = group.jobs.length - list.length;
       return `<section class="rff-group"><h2>${esc(group.label)} <span>${group.jobs.length}</span></h2><ul>${list.map((job) => rowHtml(ctx, job, job.key === shown?.key)).join("")}</ul>${more > 0 ? `<button class="btn rf-btn secondary" type="button" data-rff-more="work:${group.id}">ดูอีก ${more} งาน</button>` : ""}</section>`;
     }).join("");
+    // งานที่เปิดไว้หายจากคิวตอนข้อมูลใหม่เข้ามา: ฟอร์มปิดเอง จึงต้องบอกเหตุผล
+    const gone = asked && !chosen && !ui.done ? `<div class="rff-alert" role="alert">${esc(goneText(all, asked))}</div>` : "";
     const empty = `<div class="card rf-card">${ctx.ui.empty("ไม่มีงานค้าง", station ? '<button class="btn rf-btn secondary" type="button" data-rff-station="">ดูทุกสถานี</button>' : "")}</div>`;
-    return `<div class="rff-work${chosen ? " has-open" : ""}"><div class="rff-list">${filterHtml}${doneHtml(ctx)}${groups || empty}</div>${shown ? `<div class="rff-panel">${sheetHtml(ctx, shown)}</div>` : ""}</div>`;
+    return `<div class="rff-work${chosen ? " has-open" : ""}"><div class="rff-list">${filterHtml}${doneHtml(ctx)}${gone}${groups || empty}</div>${shown ? `<div class="rff-panel">${sheetHtml(ctx, shown)}</div>` : ""}</div>`;
   }
 
   // ---------- ตารางบันทึกหลายล็อต (หัวหน้า RB) ----------
@@ -278,7 +280,7 @@
   function succeeded(host, sent, table) {
     const ctx = host.fresh();
     const ids = sent.map(({ job, row }) => row.newId ?? job.lot?.id).filter(Boolean);
-    for (const { job, row } of sent) { remember(job, row); ui.drafts.delete(draftKey(job)); ui.picked.delete(job.key); }
+    for (const { job, row } of sent) { remember(job, row); ui.drafts.delete(job.key); ui.picked.delete(job.key); }
     const texts = sent.map(({ job }, index) => F().resultText(job, ctx.data, ids[index], ctx.now));
     const held = sent.length - texts.filter((text) => !text.includes("กักรอ QC")).length;
     ui.done = { lots: ids, text: sent.length === 1 ? texts[0] : `บันทึกแล้ว ${sent.length} ล็อต${held ? ` ถูกกักรอ QC ${held} ล็อต` : ""}` };
@@ -289,18 +291,18 @@
     const ctx = host.fresh();
     // คำตอบหายแต่ฐานข้อมูลรับไปแล้ว: ข้อมูลล่าสุดมีของที่เพิ่งส่งครบ = สำเร็จ
     if (sent.every(({ job, row }) => F().alreadySaved(job, row, ctx.data, ctx.user?.name))) { succeeded(host, sent, table); return; }
-    const now = new Map(jobsOf(ctx).map((job) => [draftKey(job), job]));
+    const now = new Map(jobsOf(ctx).map((job) => [job.key, job]));
     // เลขที่จองไว้ถูกล็อตอื่นใช้ไปแล้ว (อีกเครื่องบันทึกพร้อมกัน): จองใหม่ตอนกดครั้งถัดไป
     for (const { job, row } of sent) if (row.newId && ctx.allData.lots.some((lot) => lot.id === row.newId)) delete draftOf(job).newId;
     const conflict = CONFLICT.includes(error?.code);
-    const gone = conflict ? sent.find(({ job }) => { const next = now.get(draftKey(job)); return !next || !F().canStart(next); }) : null;
+    const gone = conflict ? sent.find(({ job }) => { const next = now.get(job.key); return !next || !F().canStart(next); }) : null;
     const index = Number.isInteger(error?.row) ? error.row : gone ? sent.indexOf(gone) : -1;
     const job = sent[index]?.job ?? sent[0].job;
     const text = gone && error.code !== "RF_RESTING" ? TAKEN_TEXT : conflict && error.code !== "RF_RESTING" ? "ข้อมูลเพิ่งเปลี่ยน โหลดล่าสุดให้แล้ว ค่าที่กรอกยังอยู่ กดบันทึกอีกครั้ง" : errorText(error) || "บันทึกไม่สำเร็จ ค่าที่กรอกยังอยู่ กดบันทึกอีกครั้ง";
-    for (const row of sent) if (conflict && !now.has(draftKey(row.job))) { ui.drafts.delete(draftKey(row.job)); ui.picked.delete(row.job.key); }
+    for (const row of sent) if (conflict && !now.has(row.job.key)) { ui.drafts.delete(row.job.key); ui.picked.delete(row.job.key); }
     ui.error = { key: job.key, table, text: table && sent.length > 1 ? `${text} (${job.ref}) ยังไม่มีล็อตไหนถูกบันทึก` : text };
     // งานหายไปจากคิวแล้ว (คนอื่นทำไปแล้ว): ปิดฟอร์ม บอกเหตุผลที่รายการ
-    if (!table && ![...now.values()].some((row) => row.key === job.key)) { host.setParams({ job: null }); ui.error = null; ui.done = null; host.paint(); root.showToast?.(text, "error"); return; }
+    if (!table && !now.has(job.key)) { host.setParams({ job: null }); ui.error = null; ui.done = null; host.paint(); root.showToast?.(text, "error"); return; }
     host.paint({ error: true });
   }
 
@@ -440,15 +442,34 @@
         return;
       }
       if (at("[data-rff-save]")) {
-        const jobs = pickable(host.fresh(), table).filter((job) => ui.picked.has(job.key));
+        const all = jobsOf(host.fresh());
+        // แถวที่ติ๊กไว้ทำต่อไม่ได้แล้ว (คนอื่นบันทึกไปก่อน / ถูกกัก): ไม่บันทึกแถวที่เหลือไปเงียบ ๆ ให้ตรวจก่อน
+        const lost = [...ui.picked].filter((key) => { const job = all.find((row) => row.key === key); return !job || (job.station === table && !F().canStart(job)); });
+        if (lost.length) {
+          for (const key of lost) { ui.picked.delete(key); if (!all.some((job) => job.key === key)) ui.drafts.delete(key); }
+          ui.done = null;
+          ui.error = { key: null, table, text: `${lost.length} ล็อตที่ติ๊กไว้มีคนบันทึกแล้วหรือทำต่อไม่ได้ ยังไม่มีล็อตไหนถูกบันทึก ตรวจแล้วกดบันทึกอีกครั้ง` };
+          host.paint({ error: true });
+          return;
+        }
+        const jobs = all.filter((job) => job.station === table && F().canStart(job) && ui.picked.has(job.key));
         if (jobs.length) save(host, jobs, table);
       }
     });
     node.addEventListener("submit", (event) => {
       event.preventDefault();
       if (ui.saving) return;
-      const job = jobBy(event.target.dataset.rffForm);
-      if (job) save(host, [job], null);
+      const key = event.target.dataset.rffForm;
+      const job = jobBy(key);
+      if (job) { save(host, [job], null); return; }
+      // ขั้นของฟอร์มนี้ไม่อยู่ในคิวแล้ว: ไม่บันทึก ปิดฟอร์มและบอกเหตุผล (ห้ามเปลี่ยนไปบันทึกขั้นถัดไปแทน)
+      const text = goneText(jobsOf(host.fresh()), key);
+      ui.drafts.delete(key);
+      ui.error = null;
+      ui.done = null;
+      host.setParams({ job: null });
+      host.paint();
+      root.showToast?.(`${text} ค่าที่กรอกไม่ได้ถูกบันทึก`, "error");
     });
   }
 

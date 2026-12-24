@@ -189,7 +189,7 @@ test("the dashboard, stations and quality pages show the prototype's facts from 
   const resting = env.store.data().lots.find((lot) => lot.stage === "mixing" && lot.readyAt > Date.now());
   env.store.run("endRest", { lotId: resting.id, reason: "ทดสอบเร่งด่วน" });
   const extrusion = await env.render("p=extrusion");
-  assert.match(extrusion, new RegExp(`data-row="lot:${resting.id}"`), "the lot itself is the source");
+  assert.match(extrusion, new RegExp(`data-row="lot:${resting.id}\\|extrude"`), "the lot itself is the source");
   assert.doesNotMatch(extrusion, /data-rf-form="recordExtrusion"|ด่านรับมอบ/);
   // ช่วงของขนาดมาจากสูตรของ WO อยู่ที่หัวตาราง · ช่องขนาดว่างให้วัดจริง
   assert.match(extrusion, /ความหนา <small>mm<\/small><small class="rff-range">2\.5 ± 0\.12<\/small>/);
@@ -2126,7 +2126,7 @@ test("one mixing record per batch: the form offers only waiting batches, keeps t
   const perBatch = req.lines.reduce((sum, line) => sum + line.actualKg, 0) / 3;
   const rows = (page) => [...page.matchAll(/data-row="(mx:[^"]+)"/g)].map((match) => match[1]);
   let html = await env.render("p=mixing");
-  assert.deepEqual(rows(html).sort(), [`mx:${first.id}:1`, ...[1, 2, 3].map((n) => `mx:${req.id}:${n}`)].sort(), "every batch waits as its own row");
+  assert.deepEqual(rows(html).sort(), [`mx:${first.id}:1|mix1`, ...[1, 2, 3].map((n) => `mx:${req.id}:${n}|mix1`)].sort(), "every batch waits as its own row");
   assert.match(html, new RegExp(`<small>ชุดที่ 2/3 · ${req.id}</small>`));
   const saved = env.store.run("recordMixing", { reqId: req.id, batchNo: "2", machine: "BM-02 Banbury 110L", shift: "D", outputKg: String(+(perBatch - 1).toFixed(2)), stages: recipe.stages });
   assert.equal(saved.ok, true, saved.error?.message);
@@ -2135,7 +2135,7 @@ test("one mixing record per batch: the form offers only waiting batches, keeps t
 
   // วาดใหม่: ชุดที่เหลือคือ 1 กับ 3
   html = await env.render("p=mixing");
-  assert.deepEqual(rows(html).filter((key) => key.includes(req.id)).sort(), [`mx:${req.id}:1`, `mx:${req.id}:3`]);
+  assert.deepEqual(rows(html).filter((key) => key.includes(req.id)).sort(), [`mx:${req.id}:1|mix1`, `mx:${req.id}:3|mix1`]);
   assert.match(html, /<strong>ชุดที่ 2<\/strong>/, "the lot list names the batch");
 
   const requisitions = await env.render(`p=requisition&sel=${req.id}`);
@@ -2272,4 +2272,91 @@ test("curing on the floor: without a route the method is asked first, values wit
   // เส้นทางอบของรหัสยางตั้งแล้ว: ไม่ถามวิธีอบ
   data.cureSpecs[0].cure.route = "oven";
   assert.deepEqual([job().label, keys()], ["อบ Oven", ["temp", "time"]]);
+});
+
+// ---------- หน้าเครื่อง: ฟอร์มของขั้นหนึ่งต้องไม่บันทึกลงขั้นถัดไป ----------
+// ผูก event ของหน้ากับช่องจำลอง แล้วยิง submit / ปุ่มบันทึกของตารางเหมือนในเบราว์เซอร์
+function floorPage(env, query) {
+  env.log.hash = `#/rubberflow?${query}`;
+  env.context.history = { replaceState: (_, __, href) => { env.log.hash = href.slice(href.indexOf("#")); }, pushState: (_, __, href) => { env.log.hash = href.slice(href.indexOf("#")); } };
+  const node = { handlers: {}, isConnected: true, innerHTML: "", addEventListener(type, handler) { this.handlers[type] = handler; }, querySelector: () => null, querySelectorAll: () => [], contains: () => false };
+  const ctx = env.ctx(query);
+  const page = env.context.MNP_RUBBERFLOW_PAGES[ctx.params.get("p")](ctx);
+  page.bind({ querySelector: () => node, querySelectorAll: () => [] }, { ...ctx, fresh: () => env.ctx(env.log.hash.split("?")[1] ?? "") });
+  const settle = () => new Promise((resolve) => { setImmediate(resolve); });
+  const save = () => ({ closest: (selector) => (selector === "[data-rff-save]" ? { dataset: {} } : null) });
+  return {
+    html: page.html, node,
+    submit: async (key) => { node.handlers.submit({ preventDefault() {}, target: { dataset: { rffForm: key } } }); await settle(); },
+    pick: (key) => node.handlers.change({ target: { matches: (selector) => selector === "[data-rff-pick]", dataset: { rffPick: key }, checked: true } }),
+    saveTable: async () => { node.handlers.click({ target: save() }); await settle(); },
+  };
+}
+// ชุดผสมที่ขั้น 1 ไม่ต้องตาก: บันทึกขั้น 1 แล้วขั้น 2 พร้อมทำทันที (จังหวะที่ฟอร์มเก่าเคยไปโดนขั้นถัดไป)
+function floorJob({ batches = 1 } = {}) {
+  const env = load();
+  env.store.setUser("U01");
+  const data = env.store.data();
+  const req = data.requisitions.find((row) => row.status === "issued");
+  req.batches = batches;
+  const recipe = env.context.MNP_RUBBERFLOW_RULES.recipeOf(data.recipes, req.recipeId, req.recipeRevision);
+  recipe.stages = [1, 2, 3].map((stage) => ({ stage, mixerTemp: 80, dumpTemp: 115, mixMin: 3, restHours: 0 }));
+  env.storage.set("mnp_rf_floor_device", "{}");
+  const key = (step, batch = 1) => `mx:${req.id}:${batch}|mix${step}`;
+  const stagesOf = () => env.store.data().lots.concat(env.store.data().openLots ?? []).filter((lot, index, all) => lot.stage === "mixing" && lot.sources?.[0]?.id === req.id && all.findIndex((row) => row.id === lot.id) === index).map((lot) => [lot.params.batchNo, lot.params.stages.map((row) => row.stage)]).sort();
+  const byOther = (step, batch = 1) => {
+    const lot = env.store.data().lots.concat(env.store.data().openLots ?? []).find((row) => row.stage === "mixing" && row.sources?.[0]?.id === req.id && Number(row.params.batchNo) === batch);
+    const saved = env.store.run("recordMixing", { reqId: req.id, batchNo: String(batch), ...(lot ? { lotId: lot.id } : {}), machine: "BM-02 Banbury 110L", shift: "D", stages: [{ ...recipe.stages[step - 1] }] });
+    assert.equal(saved.ok, true, saved.error?.message);
+  };
+  return { env, key, stagesOf, byOther };
+}
+
+test("two people on one step: the form of step 1 never saves into step 2, it closes and says someone recorded the step", async () => {
+  const { env, key, stagesOf, byOther } = floorJob();
+  const page = floorPage(env, `p=work&job=${encodeURIComponent(key(1))}`);
+  assert.ok(page.html.includes(`data-rff-form="${key(1)}"`), "the form belongs to one step");
+  byOther(1);
+  const before = JSON.stringify(stagesOf());
+  assert.equal(before, "[[1,[1]]]");
+  await page.submit(key(1));
+  assert.equal(JSON.stringify(stagesOf()), before, "step 2 is not recorded from the form of step 1");
+  assert.match(env.log.toasts.at(-1).join(), /ขั้นนี้มีคนบันทึกแล้ว ค่าที่กรอกไม่ได้ถูกบันทึก,error/);
+  assert.doesNotMatch(env.log.hash, /job=/);
+  // ข้อมูลใหม่เข้ามาเองขณะเปิดฟอร์มขั้น 1: หน้าไม่สลับไปเปิดฟอร์มขั้น 2 เงียบ ๆ
+  const late = floorPage(env, `p=work&job=${encodeURIComponent(key(1))}`);
+  assert.match(late.html, /role="alert">ขั้นนี้มีคนบันทึกแล้ว</);
+  assert.ok(late.html.includes(`data-rff-open="${key(2)}"`), "step 2 waits in the list");
+});
+
+test("a job that left the queue while its form was open says so instead of doing nothing", async () => {
+  const { env, key, stagesOf } = floorJob();
+  const page = floorPage(env, `p=work&job=${encodeURIComponent(key(1))}`);
+  env.store.data().requisitions.find((row) => key(1).startsWith(`mx:${row.id}:`)).status = "cancelled";
+  await page.submit(key(1));
+  assert.equal(stagesOf().length, 0);
+  assert.match(env.log.toasts.at(-1).join(), /งานนี้ไม่อยู่ในคิวแล้ว ค่าที่กรอกไม่ได้ถูกบันทึก,error/);
+});
+
+test("a lost answer: pressing save again on the step that is already stored does not record the next step", async () => {
+  const { env, key, stagesOf, byOther } = floorJob();
+  const page = floorPage(env, `p=work&job=${encodeURIComponent(key(1))}`);
+  byOther(1); // ฐานข้อมูลรับไปแล้ว ข้อมูลล่าสุดมาถึง แต่ฟอร์มเดิมยังเปิดอยู่
+  await page.submit(key(1));
+  await page.submit(key(1));
+  assert.equal(JSON.stringify(stagesOf()), "[[1,[1]]]");
+});
+
+test("the head's table: a ticked row that someone recorded first stops the save, and the other rows are not saved quietly", async () => {
+  const { env, key, stagesOf, byOther } = floorJob({ batches: 2 });
+  const page = floorPage(env, "p=mixing");
+  assert.ok(page.html.includes(`data-row="${key(1, 1)}"`) && page.html.includes(`data-row="${key(1, 2)}"`));
+  page.pick(key(1, 1));
+  page.pick(key(1, 2));
+  byOther(1, 1);
+  await page.saveTable();
+  assert.equal(JSON.stringify(stagesOf()), "[[1,[1]]]", "nothing was saved: not step 2 of batch 1, not batch 2");
+  assert.match(page.node.innerHTML, /1 ล็อตที่ติ๊กไว้มีคนบันทึกแล้วหรือทำต่อไม่ได้ ยังไม่มีล็อตไหนถูกบันทึก/);
+  assert.match(page.node.innerHTML, new RegExp(`data-rff-pick="${key(1, 2).replace("|", "\\|")}" checked`), "the other row stays ticked");
+  assert.doesNotMatch(page.node.innerHTML, new RegExp(`data-rff-pick="${key(2, 1).replace("|", "\\|")}" checked`), "step 2 is not ticked by itself");
 });
