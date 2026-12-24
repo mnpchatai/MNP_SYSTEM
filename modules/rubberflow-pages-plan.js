@@ -40,7 +40,7 @@
     const output = rules.dailyOutputByUnit(data.lots, starts, DAY);
     const outUnit = output.units.includes(ctx.params.get("out")) ? ctx.params.get("out") : output.units[0] ?? null;
     const days = starts.map((start, i) => {
-      const dayLots = data.lots.filter((lot) => lot.createdAt >= start && lot.createdAt < start + DAY);
+      const dayLots = data.lots.filter((lot) => { const at = rules.lotDoneAt(lot); return at >= start && at < start + DAY; });
       return {
         day: fmtDate(start).split(" ").slice(0, 2).join(" "),
         output: outUnit ? Math.round(output.byUnit[outUnit][i]) : 0,
@@ -55,8 +55,8 @@
     const flow = ui.stationLine(backlog.map((row) => ({
       id: row.stage, label: STAGE_LABEL[row.stage], href: ctx.canSee(row.stage) ? ctx.url(row.stage) : "",
       facts: [
-        { count: row.held, label: "กักรอตัดสิน", tone: "warn" }, { count: row.incoming, label: "รอรับมอบ" }, { count: row.ready, label: row.stage === "mixing" ? "ชุดรอผสม" : "รับแล้วรอใช้" },
-        { count: row.resting, label: "กำลังบ่ม" }, { count: row.sendable, label: "พร้อมส่งต่อ" },
+        { count: row.held, label: "กักรอตัดสิน", tone: "warn" }, { count: row.incoming, label: "รอรับมอบ" }, { count: row.ready, label: "พร้อมทำ" },
+        { count: row.resting, label: "กำลังตาก" },
       ],
       rate: { text: yieldText(row.lots, 1), low: hasOutput(row.lots) && yieldOf(row.lots) < YIELD_TARGET[row.stage], target: `${YIELD_TARGET[row.stage]}%` },
     })));
@@ -217,13 +217,13 @@
         const row = rules.recipeStage(selected, stage);
         if (!row) return "";
         const temps = stage === 0 ? ["—", "—"] : [String(row.mixerTemp), `${row.dumpTemp} ± ${selected.dumpTol}`];
-        return `<tr><td class="nowrap">${esc(stage === 0 ? "เตรียมวัตถุดิบ" : `ขั้น ${stage}`)}</td><td class="right rf-mono">${esc(temps[0])}</td><td class="right rf-mono">${esc(temps[1])}</td><td class="right rf-mono">${esc(String(row.mixMin))}</td></tr>`;
+        return `<tr><td class="nowrap">${esc(stage === 0 ? "เตรียมวัตถุดิบ" : `ขั้น ${stage}`)}</td><td class="right rf-mono">${esc(temps[0])}</td><td class="right rf-mono">${esc(temps[1])}</td><td class="right rf-mono">${esc(String(row.mixMin))}</td><td class="right rf-mono">${esc(String(rules.stageRest(selected, stage)))}</td></tr>`;
       });
       detail = ui.card(`${revisions}<div class="rf-grid rf-g3 rf-facts">
           ${weight ? "" : `<div><span class="small muted">PHR รวม</span><strong>${esc(fmtNum(totalPhr(selected), 1))}</strong></div>`}
           <div><span class="small muted">น้ำหนักต่อชุดผสม</span><strong>${esc(`${selected.batchKg} kg`)}</strong></div>
-          <div><span class="small muted">บ่มขั้นต่ำ</span><strong>${esc(`${selected.restHours} ชม.`)}</strong></div></div>
-        ${ui.table(["ขั้นผสม", { label: "เครื่องผสม (°C)", className: "right" }, { label: "อุณหภูมิปล่อยยาง (°C)", className: "right" }, { label: "เวลาผสม (นาที)", className: "right" }], stageRows)}
+        </div>
+        ${ui.table(["ขั้นผสม", { label: "เครื่องผสม (°C)", className: "right" }, { label: "อุณหภูมิปล่อยยาง (°C)", className: "right" }, { label: "เวลาผสม (นาที)", className: "right" }, { label: "ตากหลังขั้น (ชม.)", className: "right" }], stageRows)}
         ${root.MNP_COST_LABOUR?.recipeSection?.(selected) ?? ""}
         ${weight ? partTables : ui.table(["รหัส", "วัตถุดิบ", "หมวด", "ขั้น", { label: "PHR", className: "right" }, { label: "kg / ชุดผสม", className: "right" }, "การจัดเก็บ"], lines)}
         ${ui.kv([["หน่วยสินค้า", esc(selected.uom)], ["ผลผลิตโดยประมาณ", esc(`${selected.yieldPerKg} ${selected.uom} ต่อคอมปาวด์ 1 kg`)],
@@ -248,7 +248,8 @@
       const value = standards.stages.find((row) => row.stage === stage) ?? {};
       const required = rules.MIX_STAGES.includes(stage);
       const labels = { mixerTemp: "อุณหภูมิเครื่องผสม (°C)", dumpTemp: "อุณหภูมิปล่อยยาง (°C)", mixMin: stage === 0 ? "เวลาเตรียม (นาที)" : "เวลาผสม (นาที)" };
-      const inputs = rules.mixKeys(stage).map((key) => ui.field(labels[key], ui.input(`${key}${stage}`, { type: "number", step: "any", min: 0, max: key === "mixMin" ? 1440 : 1000, required, value: String(value[key] ?? "") }), { required })).join("");
+      const inputs = rules.mixKeys(stage).map((key) => ui.field(labels[key], ui.input(`${key}${stage}`, { type: "number", step: "any", min: 0, max: key === "mixMin" ? 1440 : 1000, required, value: String(value[key] ?? "") }), { required })).join("")
+        + ui.field("ตากหลังขั้นนี้ (ชม.)", ui.input(`restHours${stage}`, { type: "number", step: "any", min: 0, max: 1000, required, value: String(value.restHours ?? ""), extra: 'title="0 = ทำขั้นถัดไปได้ทันที"' }), { required });
       return `<fieldset class="rf-mix-part"><legend>${esc(stage === 0 ? "เตรียมวัตถุดิบ" : `ผสมขั้น ${stage}`)}${required ? "" : "<span> (ไม่บังคับ)</span>"}</legend><div class="rf-mix-fields">${inputs}</div></fieldset>`;
     }).join("");
     // สเปกมิติการฉีด (ไม่บังคับ · 20261129010000): ต่อค่ากรอกค่ามาตรฐานและค่าเผื่อคู่กัน · เว้นว่างทั้งคู่ = ล็อตฉีดของสูตรนี้ไม่ถูกกักตามค่านั้น
@@ -264,7 +265,6 @@
       product: ui.field("รหัสสินค้า", ui.input("productCode", { value: standards.productCode })),
       uom: ui.field("หน่วยสินค้า", ui.select("uom", [{ value: "m", label: "เมตร (m)" }, { value: "pcs", label: "ชิ้น (pcs)" }], { value: standards.uom })),
       yieldPerKg: ui.field("ผลผลิตต่อ kg", ui.input("yieldPerKg", { type: "number", value: String(standards.yieldPerKg), step: "any" })),
-      restHours: ui.field("เวลาบ่มขั้นต่ำ (ชม.)", ui.input("restHours", { type: "number", value: String(standards.restHours), step: "any" })),
       mixing: `<div class="rf-mix rf-mix-parts" data-rf-mod="mixing">${partFields}</div><div class="rf-grid rf-g3">
         ${ui.field("ค่าเผื่ออุณหภูมิปล่อยยางทุกขั้น (±°C)", ui.input("dumpTol", { type: "number", value: String(standards.dumpTol), step: "any", min: 0 }))}
       </div>`,
@@ -309,7 +309,6 @@
         ${fields.uom}
         ${ui.field("น้ำหนักต่อชุดผสม (kg)", ui.input("batchKg", { type: "number", value: String(current?.batchKg ?? 50), step: "any", extra: "data-rf-batch" }))}
         ${fields.yieldPerKg}
-        ${fields.restHours}
       </div>
       ${fields.mixing}
       ${fields.spec}
@@ -420,7 +419,7 @@
     const draft = rules.revisionsOf(ctx.data.recipes, id).find((recipe) => recipe.status === "draft");
     if (!draft || !rules.isWeightRecipe(draft)) return null;
     const fields = standardsFields(ctx, draft);
-    const body = `<div class="rf-grid rf-g3">${fields.product}${fields.uom}${fields.yieldPerKg}${fields.restHours}</div>
+    const body = `<div class="rf-grid rf-g3">${fields.product}${fields.uom}${fields.yieldPerKg}</div>
       ${fields.mixing}
       ${fields.spec}`;
     const html = ui.dialog("recipeStandards", `ค่ามาตรฐานการผสม ${draft.id} Rev.${draft.revision}`, `<form novalidate data-rf-form="saveRecipe" data-rf-args="${esc(JSON.stringify({ id: draft.id, keepItems: true }))}" data-rf-success="บันทึกค่ามาตรฐานการผสมแล้ว (รออนุมัติ)" id="rf-recipe-standards">${body}</form>`, { footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="rf-recipe-standards">บันทึกค่ามาตรฐาน</button>`, wide: true });
@@ -788,7 +787,7 @@
   // ข้อความที่ผู้บันทึกเขียนเอง (entries) แสดงเป็นหมายเหตุรองใต้รายละเอียด ไม่ใช่ข้อมูลที่ระบบตรวจ · ทุกรายการ (ล็อตวัตถุดิบ ใบเบิก ล็อตผลิต ฯลฯ) อยู่ในฐานข้อมูลและบันทึกที่นี่เหมือนกัน
   const AUDIT_ACTION_LABEL = Object.freeze({
     saveMaterial: "บันทึกวัตถุดิบ", createRecipe: "สร้างสูตรใหม่", saveRecipe: "แก้สูตร / ออกฉบับแก้ไขใหม่", approveRecipe: "อนุมัติสูตร", createOrder: "เปิดใบสั่งผลิต", setOrderStatus: "เปลี่ยนสถานะใบสั่งผลิต",
-    receiveMaterial: "รับวัตถุดิบเข้าคลัง", createPurchaseOrder: "สั่งซื้อวัตถุดิบ", receivePurchaseLine: "ตรวจสอบรับเข้าตามใบสั่งซื้อ", closePurchaseLine: "ปิดยอดที่เหลือของใบสั่งซื้อ", cancelPurchaseOrder: "ยกเลิกใบสั่งซื้อ", setMaterialLotStatus: "กักกัน/ปลดกักกันล็อตวัตถุดิบ", createRequisition: "เบิกเคมี (จ่ายทันที)", saveCureSpec: "บันทึกสเปกการอบ", weighLine: "ชั่งวัตถุดิบ (ใบเก่า)", issueRequisition: "จ่ายทั้งใบเบิก (ใบเก่า)", recordMixing: "บันทึกการผสม", endRest: "ข้ามเวลาบ่ม", returnRequisition: "รับเคมีคืนเข้าล็อตเดิม",
+    receiveMaterial: "รับวัตถุดิบเข้าคลัง", createPurchaseOrder: "สั่งซื้อวัตถุดิบ", receivePurchaseLine: "ตรวจสอบรับเข้าตามใบสั่งซื้อ", closePurchaseLine: "ปิดยอดที่เหลือของใบสั่งซื้อ", cancelPurchaseOrder: "ยกเลิกใบสั่งซื้อ", setMaterialLotStatus: "กักกัน/ปลดกักกันล็อตวัตถุดิบ", createRequisition: "เบิกเคมี (จ่ายทันที)", saveCureSpec: "บันทึกสเปกการอบ", weighLine: "ชั่งวัตถุดิบ (ใบเก่า)", issueRequisition: "จ่ายทั้งใบเบิก (ใบเก่า)", recordMixing: "บันทึกการผสม", endRest: "ข้ามเวลาตาก", returnRequisition: "รับเคมีคืนเข้าล็อตเดิม",
     recordExtrusion: "บันทึกการฉีด", recordCuring: "บันทึกการอบ", recordFinishing: "บันทึกการตกแต่ง/บรรจุ", createTransfer: "ส่งมอบ WIP", receiveTransfer: "รับมอบ WIP", receiveBoxes: "รับกล่องสินค้าเข้าคลังสินค้าสำเร็จรูป (WH)", shipBoxes: "ส่งมอบกล่องสินค้าให้ลูกค้า", reverseBoxReceipt: "ย้อนการรับกล่องเข้าคลังสินค้าสำเร็จรูป (WH)", reverseBoxShip: "ย้อนการส่งมอบกล่องสินค้า",
     addQcRecord: "บันทึกผล QC", createNcr: "เปิด NCR", updateNcr: "บันทึกการแก้ไข/ป้องกัน NCR", closeNcr: "ปิด NCR", cleanMold: "บันทึกล้างแม่พิมพ์", saveMold: "บันทึกแม่พิมพ์/หัวดาย",
     // คลังเคมี ST / RB (20261220010000 · private.rf_client_actions)

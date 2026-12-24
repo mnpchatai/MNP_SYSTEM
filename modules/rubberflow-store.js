@@ -17,6 +17,7 @@
   // เมนูของโมดูล (id = ค่า p= ใน URL) เรียงตามกลุ่มที่แสดงในแถบข้าง
   const MODULES = Object.freeze([
     { id: "dashboard", label: "ภาพรวม RB", group: "ภาพรวม" },
+    { id: "work", label: "งานของฉัน", group: "ภาพรวม" },
     { id: "orders", label: "ใบสั่งผลิต", group: "ใบสั่งผลิตและสูตร" },
     { id: "recipes", label: "สูตรยาง", group: "ใบสั่งผลิตและสูตร" },
     { id: "gantt", label: "แผนผลิต", group: "ใบสั่งผลิตและสูตร" },
@@ -25,7 +26,7 @@
     { id: "extrusion", label: "2 · ฉีดขึ้นรูป", group: "สายการผลิต" },
     { id: "curing", label: "3 · อบยาง", group: "สายการผลิต" },
     { id: "finishing", label: "4 · ส่งมอบและบรรจุ", group: "สายการผลิต" },
-    { id: "wip", label: "ส่งมอบ WIP", group: "สายการผลิต" },
+    { id: "wip", label: "ใบส่งมอบเดิม", group: "สายการผลิต" },
     { id: "ncr", label: "NCR ที่ RB ต้องตอบ", group: "คุณภาพ" },
     { id: "warehouse", label: "คลังเคมี RB", group: "คลังเคมีและเครื่องมือ" },
     { id: "molds", label: "แม่พิมพ์และหัวดาย", group: "คลังเคมีและเครื่องมือ" },
@@ -42,7 +43,7 @@
   const ROLES = Object.freeze({
     admin: { label: "ผู้ดูแลระบบ", modules: MODULE_IDS },
     manager: { label: "ผู้จัดการโรงงาน", modules: Object.freeze(MODULE_IDS.filter((id) => id !== "audit")) },
-    planner: { label: "ฝ่ายวางแผนการผลิต", modules: Object.freeze(["dashboard", "orders", "recipes", "wip", "ncr", "warehouse"]) },
+    planner: { label: "ฝ่ายวางแผนการผลิต", modules: Object.freeze(["dashboard", "work", "orders", "recipes", "wip", "ncr", "warehouse"]) },
     store: { label: "เจ้าหน้าที่คลัง", modules: Object.freeze(["dashboard", "requisition", "warehouse", "wip"]) },
     mixer: { label: "พนักงานผสมยาง", modules: Object.freeze(["dashboard", "requisition", "mixing", "wip", "warehouse"]) },
     extruder: { label: "พนักงานฉีดยาง", modules: Object.freeze(["dashboard", "extrusion", "wip", "molds"]) },
@@ -51,8 +52,8 @@
     qc: { label: "วิศวกรควบคุมคุณภาพ", modules: Object.freeze(["dashboard", "recipes", "warehouse", "molds", "wip"]) },
     // บัญชีทดสอบของโหมดฐานข้อมูล (personaUser): พนักงานแผนก RB ทำงานสายผลิตทั้งสาย รวมรับมอบ WIP ระหว่างสถานี (20261204010000) · แผนกอื่นดูได้อย่างเดียว
     // แผนก SR / WH เปิดหน้า RubberFlow ไม่ได้ในโหมดฐานข้อมูล (canOpenRubberFlowPage = RB · PP · ผู้จัดการ) จึงไม่มีบทบาทเมนูของตัวเองแล้ว (เดิม sr / warehouse) · ทำงานที่โมดูล SR / WH
-    rb: { label: "พนักงานแผนก RB", modules: Object.freeze(["dashboard", "orders", "recipes", "requisition", "mixing", "extrusion", "curing", "finishing", "wip", "ncr", "warehouse", "molds"]) },
-    viewer: { label: "ดูข้อมูลอย่างเดียว", modules: Object.freeze(["dashboard", "orders", "recipes", "wip", "warehouse"]) },
+    rb: { label: "พนักงานแผนก RB", modules: Object.freeze(["dashboard", "work", "orders", "recipes", "requisition", "mixing", "extrusion", "curing", "finishing", "wip", "ncr", "warehouse", "molds"]) },
+    viewer: { label: "ดูข้อมูลอย่างเดียว", modules: Object.freeze(["dashboard", "work", "orders", "recipes", "wip", "warehouse"]) },
   });
 
   // กล่องสินค้าของคลังสินค้าสำเร็จรูป (ตรงกับ private.rf_save_boxes ของ 20261207010000) รับผู้ใช้ทั้งรูปของ RubberFlow (personaUser: role / dept / roleCode / whHead)
@@ -83,7 +84,7 @@
     qaRelease: Object.freeze(["admin", "manager", "qc"]), // ปล่อยล็อตที่กัก (โหมดสาธิต: ผู้จัดการ / QC แทนหัวหน้า QA)
     releaseMaterial: Object.freeze(["admin", "manager", "qc"]), // ปลดกักกันวัตถุดิบ (โหมดสาธิต: ผู้จัดการ / QC แทนหัวหน้า QA / หัวหน้า ST)
     holdMaterial: Object.freeze(["admin", "manager", "qc"]), // กักกันล็อตวัตถุดิบ
-    skipRest: Object.freeze(["admin", "manager", "qc"]), // ข้ามเวลาบ่ม (พร้อมเหตุผล): ผู้จัดการ / QC แทนหัวหน้า RB และ QA ของโหมดฐานข้อมูล
+    skipRest: Object.freeze(["admin", "manager", "qc"]), // ข้ามเวลาตาก (พร้อมเหตุผล): ผู้จัดการ / QC แทนหัวหน้า RB และ QA ของโหมดฐานข้อมูล
     returnRequisition: Object.freeze(["admin", "manager", "store"]), // รับเคมีที่เบิกไปแล้วคืนเข้าล็อตเดิม (WO ถูกยกเลิก): เจ้าหน้าที่คลัง
     fixRecord: Object.freeze(["admin", "manager"]), // แก้ไข / ยกเลิกล็อต ใบส่งมอบ ใบเบิกที่บันทึกแล้ว (โหมดสาธิต: ผู้จัดการแทนหัวหน้า RB)
     extraRequisition: Object.freeze(["admin", "manager"]), // เบิกเกินใบสั่งผลิต (โหมดสาธิต: ผู้จัดการแทนหัวหน้า RB)
@@ -100,7 +101,7 @@
     qaRelease: (user) => qaRelease(user), // ผลตรวจผ่าน/ไม่ผ่านของล็อตที่กัก: หัวหน้า QA หรือผู้จัดการโรงงานขึ้นไปเท่านั้น (นิยามเดียว rules.canQaRelease) · พนักงาน QA บันทึก "กักต่อ" ได้
     releaseMaterial: (user) => Boolean(root.MNP_RUBBERFLOW_RULES?.canReleaseMaterial?.(user)), // ปลดกักกันวัตถุดิบ: หัวหน้า QA หรือหัวหน้า ST หรือผู้จัดการโรงงานขึ้นไป (นิยามเดียว rules.canReleaseMaterial)
     holdMaterial: (user) => Boolean(user.planner || user.st || user.qa),
-    skipRest: (user) => Boolean(user.rbHead || user.qa), // ข้ามเวลาบ่มพร้อมเหตุผล: หัวหน้า RB (รวมผู้ช่วยผู้จัดการโรงงานขึ้นไปและ admin) หรือแผนก QA (20261128010000) · ฐานข้อมูลประทับเวลาและผู้ข้ามเอง
+    skipRest: (user) => Boolean(user.rbHead || user.qa), // ข้ามเวลาตากพร้อมเหตุผล: หัวหน้า RB (รวมผู้ช่วยผู้จัดการโรงงานขึ้นไปและ admin) หรือแผนก QA (20261128010000) · ฐานข้อมูลประทับเวลาและผู้ข้ามเอง
     returnRequisition: (user) => Boolean(user.st || user.role === "admin"), // รับเคมีที่เบิกไปแล้วคืนเข้าล็อตเดิมเมื่อ WO ถูกยกเลิก: แผนก ST (admin ไว้แก้ปัญหา)
     // ชุดที่ย้ายขึ้นฐานข้อมูลในขั้นที่ 2: โหมดสาธิตไม่จำกัดสิทธิ์ของปุ่มเหล่านี้ (ไม่อยู่ใน CAN)
     receiveMaterial: (user) => Boolean(user.st || user.role === "admin"), // รับวัตถุดิบเข้าคลัง (รวมรับเข้าตามใบสั่งซื้อ): แผนก ST เท่านั้น (admin ไว้แก้ปัญหา) ตาม 20261119010000_rf_purchase_by_st.sql
@@ -121,7 +122,7 @@
     requestChem: (user) => Boolean(isChemPlanner(user) || user.rb), // ขอเบิกเคมีจาก ST · ยกเลิกใบที่ยังไม่จ่าย · คืนเคมีให้ ST · คืนใบเบิกคลัง RB ของ WO ที่ยกเลิกหรือปิดแล้ว: แผนก RB หรือฝ่ายวางแผนคลังเคมี
     issueChem: (user) => Boolean(user.st || user.role === "admin"), // จ่ายเคมีตามใบขอเบิก · ปิดยอดที่เหลือ · รับคืนทั้งใบ · ปฏิเสธใบคืน
     countRb: (user) => Boolean(isChemPlanner(user) || isRbCountHead(user)), // นับ / ปรับยอดคลัง RB: ผู้จัดการแผนก RB หรือฝ่ายวางแผนคลังเคมี (พนักงาน RB และผู้จัดการแผนกอื่นนับไม่ได้)
-    // แก้ไข / ยกเลิกรายการที่บันทึกแล้ว (batch 1): หัวหน้า RB เท่านั้น (rbHead = private.rf_is_rb_head ตัวเดียวกับอนุมัติสูตรและข้ามเวลาบ่ม) · ไม่ใช่ "ของตัวเองวันเดียวกัน"
+    // แก้ไข / ยกเลิกรายการที่บันทึกแล้ว (batch 1): หัวหน้า RB เท่านั้น (rbHead = private.rf_is_rb_head ตัวเดียวกับอนุมัติสูตรและข้ามเวลาตาก) · ไม่ใช่ "ของตัวเองวันเดียวกัน"
     fixRecord: (user) => Boolean(user.rbHead),
     extraRequisition: (user) => Boolean(user.rbHead), // เบิกเกินใบสั่งผลิต: หัวหน้า RB เท่านั้น
     cureSpec: (user) => Boolean(root.MNP_RUBBERFLOW_RULES?.canSetCureSpec?.(user)), // สเปกการอบ: หัวหน้า RB หรือหัวหน้า QA
@@ -169,7 +170,9 @@
   const ALL_ROLE_PAGES = Object.freeze(["gantt"]);
   const canSee = (user, moduleId) => Boolean(user) && Boolean(ROLES[user.role]) && (ALL_ROLE_PAGES.includes(moduleId) || ROLES[user.role].modules.includes(moduleId) || (Boolean(user.db) && (moduleId === "audit" || user.role === "planner")));
   const canSeeRbStore = (user) => Boolean(user) && Boolean(ROLES[user.role]) && RB_STORE_ROLES.includes(user.role);
-  const homeOf = (user) => (user && ROLES[user.role] ? ROLES[user.role].modules[0] : "dashboard");
+  // พนักงาน RB (ไม่ใช่หัวหน้า) เปิดมาเจอ "งานของฉัน" · หัวหน้า RB ฝ่ายวางแผน และผู้จัดการเจอภาพรวมเหมือนเดิม
+  const isRbStaff = (user) => user?.role === "rb" && !user.rbHead;
+  const homeOf = (user) => (isRbStaff(user) ? "work" : user && ROLES[user.role] ? ROLES[user.role].modules[0] : "dashboard");
 
   // state ที่อ่านจาก storage ต้องมีโครงครบ ไม่เช่นนั้นถือว่าเสีย (สร้างชุดสาธิตใหม่)
   const LISTS = ["users", "materials", "materialLots", "recipes", "orders", "requisitions", "lots", "transfers", "fgBoxes", "qcRecords", "ncrs", "molds", "audit"];
@@ -297,6 +300,8 @@
       BOM_QA_HEAD_ONLY: "เฉพาะหัวหน้า QA หรือผู้จัดการโรงงาน/ผู้ดูแลระบบ ตัดสินล็อตยางเส้นยาวที่กักได้",
       RF_MATERIAL_RELEASE_HEAD_ONLY: "ปลดกักกันวัตถุดิบได้เฉพาะหัวหน้า QA หัวหน้า ST หรือผู้จัดการโรงงาน/ผู้ดูแลระบบ",
       RF_INVALID_TRANSITION: "รายการอยู่ในสถานะที่ทำรายการนี้ไม่ได้ (อาจมีผู้อื่นเปลี่ยนสถานะไปก่อน) ระบบโหลดข้อมูลล่าสุดให้แล้ว",
+      RF_RESTING: "ยางยังตากไม่ครบเวลา ระบบโหลดเวลาล่าสุดให้แล้ว",
+      RF_TRANSFER_CLOSED: "ไม่ต้องสร้างใบส่งมอบระหว่างสถานีแล้ว สถานีถัดไปหยิบล็อตที่ผ่านได้เลย",
       RF_RESET: "ข้อมูล RubberFlow ทดสอบถูกล้างและเริ่มใหม่แล้ว ระบบโหลดข้อมูลล่าสุดให้แล้ว กรุณาลองทำรายการอีกครั้ง",
       RF_NOT_DEPLOYED: "ฐานข้อมูลยังไม่มีระบบ RubberFlow (ยังไม่ได้ติดตั้ง migration) ติดต่อผู้ดูแลระบบ",
       RF_REVISION_IMMUTABLE: "สูตรฉบับที่อนุมัติแล้วแก้ไม่ได้ ให้ออกฉบับแก้ไขใหม่",
@@ -309,7 +314,7 @@
       RF_INVALID_REQUISITION: "ข้อมูลใบเบิกไม่ถูกต้อง",
       RF_INVALID_SPEC: "สเปกการอบไม่ถูกต้อง ค่าเป้าหมายต้องมากกว่า 0 ค่าเผื่อต้องไม่ติดลบ และ Oven ไม่มีความดัน",
       RF_INVALID_LOT: "ข้อมูลล็อตผลิตไม่ถูกต้อง",
-      RF_INVALID_TRANSFER: "ข้อมูลใบส่งมอบไม่ถูกต้อง (ล็อตต้องผ่าน QC ครบเวลาบ่ม และปริมาณไม่เกินที่ส่งต่อได้)",
+      RF_INVALID_TRANSFER: "ข้อมูลใบส่งมอบไม่ถูกต้อง (ล็อตต้องผ่าน QC ครบเวลาตาก และปริมาณไม่เกินที่ส่งต่อได้)",
       RF_INVALID_BOX: "ข้อมูลกล่องสินค้าไม่ถูกต้อง (รับเข้าและย้อนรับเข้าต้องครบทุกกล่องของล็อต การย้อนต้องมีเหตุผล 3-300 ตัวอักษร)",
       RF_INVALID_ORDER: "ข้อมูลใบสั่งผลิตไม่ถูกต้อง หรือใบสั่งผลิตอยู่ในสถานะที่รับยอดผลิตไม่ได้",
       RF_INVALID_QC: "ข้อมูลผลตรวจ QC ไม่ถูกต้อง",
@@ -328,7 +333,7 @@
   }
   // การชน: ระเบียนที่แตะถูกผู้อื่นแก้ไปก่อน · เวอร์ชันฐานไม่ตรงฐานข้อมูล · เลขซ้ำ · สถานะเปลี่ยนไปแล้ว · งาน BOM ที่ผูกเปลี่ยนไป → ตามทันฐานข้อมูลก่อนให้ผู้ใช้ทำรายการใหม่
   // RF_USED_DOWNSTREAM / RF_BELOW_USED (batch 1): ปลายทางที่หน้าจอยังไม่เห็นอาจเพิ่งถูกผู้อื่นบันทึก จึงตามทันเหมือนการชน · RF_INVALID_CORRECTION = ข้อมูลที่ส่งผิดเอง ไม่ใช่การชน
-  const CONFLICT_CODES = Object.freeze(["RF_STALE", "RF_INVALID_PAYLOAD", "RF_CONFLICT", "RF_INVALID_TRANSITION", "RF_INVALID_SOURCE_JOB", "RF_REVISION_ORDER", "RF_RESET", "RF_INSUFFICIENT_STOCK", "RF_LOT_UNAVAILABLE", "RF_USED_DOWNSTREAM", "RF_BELOW_USED"]);
+  const CONFLICT_CODES = Object.freeze(["RF_STALE", "RF_INVALID_PAYLOAD", "RF_CONFLICT", "RF_INVALID_TRANSITION", "RF_INVALID_SOURCE_JOB", "RF_REVISION_ORDER", "RF_RESET", "RF_INSUFFICIENT_STOCK", "RF_LOT_UNAVAILABLE", "RF_USED_DOWNSTREAM", "RF_BELOW_USED", "RF_RESTING"]);
 
   // พนักงานที่ล็อกอิน (state.employee ของ app.js: บัญชีทดสอบในโหมดทดสอบ หรือพนักงานจริง) → ผู้ใช้ของ RubberFlow
   // planner = กลุ่มวางแผน (admin · ผู้ช่วยผู้จัดการโรงงานขึ้นไป · ผู้จัดการแผนกในสายผลิต · แผนก PP ตรงกับ private.bom_can_edit) ทำได้ทุกอย่างของข้อมูลหลัก · rb = สมาชิกแผนก RB ทุกตำแหน่ง · rbHead = หัวหน้า RB ขึ้นไป (อนุมัติสูตร ปล่อยผลิต)

@@ -92,13 +92,15 @@
   }
   // สเปกที่ใช้ตัดสินล็อตฉีดของ WO = สเปกของ revision ที่ WO ผูก (ร่าง revision ใหม่ไม่มีผลกับ WO ที่เปิดไปแล้ว)
   const orderExtrusionSpec = (recipes, order) => (order ? extrusionSpecOf(recipeOf(recipes, order.recipeId, order.recipeRevision)) : {});
-  // เหตุผลที่ล็อตฉีดถูกกัก: ค่าที่สูตรกำหนดแต่วัดได้นอกช่วง (ข้อความเดียวกับฐานข้อมูล "ความหนา 2.68 mm นอกสเปก")
+  // ช่วงที่ยอมรับในข้อความกัก "2.5±0.1" (ตัวเดียวกับฐานข้อมูล 20270309010000)
+  const rangeText = (spec) => `${spec.target}±${spec.tol}`;
+  // เหตุผลที่ล็อตฉีดถูกกัก: ค่าที่สูตรกำหนดแต่วัดได้นอกช่วง (ข้อความเดียวกับฐานข้อมูล "ความหนา 2.68 mm นอกสเปก 2.5±0.1")
   const extrusionHoldReasons = (params, spec) => EXTRUSION_KEYS.filter((key) => spec[key] && !inSpec(params?.[key], spec[key]))
-    .map((key) => `${spec[key].label} ${params[key]} ${spec[key].unit} นอกสเปก`);
+    .map((key) => `${spec[key].label} ${params[key]} ${spec[key].unit} นอกสเปก ${rangeText(spec[key])}`);
 
   // ---------- สเปกการอบต่อรหัสยาง (ตรงกับ public.rf_cure_specs) ----------
   // "ยาง" = รหัสยางใน BOM ของงาน (order.itemCode) ไม่ใช่รหัสสูตร · แยกตามวิธีอบ: Oven เวลาเป็นนาที ไม่มีความดัน · HCM เวลาเป็นวินาที
-  // data.cureSpecs = [{ id: รหัสยาง, cure: { oven?: { temp?: {target, tol}, time? }, hcm?: { temp?, time?, pressure? } }, updatedAt, updatedBy }]
+  // data.cureSpecs = [{ id: รหัสยาง, cure: { oven?: { temp?: {target, tol}, time? }, hcm?: { temp?, time?, pressure? }, route? }, updatedAt, updatedBy }]
   // ไม่มีสเปกของวิธีที่เลือก = บันทึกได้ ไม่กักอัตโนมัติ
   const CURE_METHODS = Object.freeze([
     Object.freeze({ id: "oven", label: "Oven", timeUnit: "นาที", reasonUnit: "นาที", keys: Object.freeze(["temp", "time"]) }),
@@ -122,6 +124,20 @@
     return row?.cure?.[method] ?? {};
   }
   const cureSpecOf = (data, order, method) => cureSpecFor(data, orderItemCode(order), method);
+  // เส้นทางอบต่อรหัสยาง (cure.route · 20270309010000): ลำดับวิธีอบที่ต้องบันทึก · ไม่ตั้ง = พนักงานเลือก Oven หรือ HCM เอง (null)
+  const CURE_ROUTES = Object.freeze([
+    Object.freeze({ id: "oven", label: "Oven", steps: Object.freeze(["oven"]) }),
+    Object.freeze({ id: "hcm", label: "HCM", steps: Object.freeze(["hcm"]) }),
+    Object.freeze({ id: "oven_hcm", label: "Oven ต่อด้วย HCM", steps: Object.freeze(["oven", "hcm"]) }),
+  ]);
+  const cureRouteOf = (id) => CURE_ROUTES.find((route) => route.id === id) ?? null;
+  const cureRouteFor = (data, order) => {
+    const itemCode = orderItemCode(order);
+    const row = itemCode ? (data?.cureSpecs ?? []).find((item) => item.id === itemCode) : null;
+    return cureRouteOf(row?.cure?.route);
+  };
+  // ขั้นที่บันทึกแล้วของล็อตอบ Oven ต่อด้วย HCM (params.steps) · ล็อตวิธีเดียว = []
+  const cureStepsOf = (lot) => (Array.isArray(lot?.params?.steps) ? lot.params.steps : []);
   // เหตุผลที่ล็อตอบถูกกัก (ข้อความเดียวกับฐานข้อมูล) · ล็อตที่มีวิธีอบ: ค่าที่สเปกกำหนดแต่อยู่นอก target ± tol · ล็อตเก่า: ค่ากลางเดิม
   function cureHoldReasons(params, spec) {
     const method = cureMethodOf(params?.method);
@@ -129,10 +145,13 @@
       return Object.entries(OLD_CURE_SPEC).filter(([key, row]) => !inSpec(params?.[key], row)).map(([key, row]) => `${row.label} ${params?.[key]} ${row.unit} นอกสเปก`);
     }
     return method.keys.filter((key) => spec?.[key] && !inSpec(params[key], spec[key]))
-      .map((key) => `${CURE_FIELD[key].label} ${params[key]} ${key === "time" ? method.reasonUnit : CURE_FIELD[key].unit} นอกสเปก`);
+      .map((key) => `${CURE_FIELD[key].label} ${params[key]} ${key === "time" ? method.reasonUnit : CURE_FIELD[key].unit} นอกสเปก ${rangeText(spec[key])}`);
   }
-  // ค่าที่บันทึกของล็อตอบ เช่น "HCM · 200 °C · 150 วินาที · 150 bar" · ล็อตเก่าไม่มีวิธีอบ แสดงแต่ค่า
+  // ล็อต Oven ต่อด้วย HCM: เหตุผลของทุกขั้น ขึ้นต้นด้วยชื่อขั้น ("Oven อุณหภูมิอบ 175 °C นอกสเปก 160±5")
+  const cureStepReasons = (steps, specOf) => steps.flatMap((step) => cureHoldReasons(step, specOf(step.method)).map((text) => `${cureMethodOf(step.method).label} ${text}`));
+  // ค่าที่บันทึกของล็อตอบ เช่น "HCM · 200 °C · 150 วินาที · 150 bar" · ล็อตเก่าไม่มีวิธีอบ แสดงแต่ค่า · Oven ต่อด้วย HCM = สองขั้นคั่นด้วย →
   function cureText(params) {
+    if (Array.isArray(params?.steps)) return params.steps.map(cureText).join(" → ");
     const method = cureMethodOf(params?.method);
     const keys = method ? method.keys : ["temp", "time", "pressure"];
     const timeUnit = method?.timeUnit ?? "วินาที";
@@ -148,8 +167,9 @@
   // ค่าที่กรอกในฟอร์มสเปก { oven: { temp: { target, tol } } } (สตริง) → cure ที่เก็บ · คู่ว่าง = ไม่กำหนด · วิธีที่ไม่มีค่าเลย = ไม่เก็บ · คืน { cure } หรือ { error }
   function cureSpecInput(raw) {
     const cure = {};
-    const source = raw ?? {};
-    if (Object.keys(source).some((id) => !cureMethodOf(id))) return { error: CURE_SPEC_INVALID_TEXT };
+    const { route: rawRoute, ...source } = raw ?? {};
+    const route = String(rawRoute ?? "").trim();
+    if (Object.keys(source).some((id) => !cureMethodOf(id)) || (route && !cureRouteOf(route))) return { error: CURE_SPEC_INVALID_TEXT };
     for (const method of CURE_METHODS) {
       const rows = source[method.id] ?? {};
       const out = {};
@@ -166,6 +186,7 @@
       const ordered = Object.fromEntries(method.keys.filter((key) => out[key]).map((key) => [key, out[key]]));
       if (Object.keys(ordered).length) cure[method.id] = ordered;
     }
+    if (route) cure.route = route;
     return { cure };
   }
   // รายการของหน้าสเปกการอบ: รหัสยางของใบสั่งผลิตทุกใบ + รหัสที่มีสเปกบันทึกไว้ · ที่ยังไม่มีสเปกเลยขึ้นก่อน แล้วเรียงตามรหัส
@@ -203,6 +224,16 @@
     return n === 2 ? 2 : 1;
   }
   const recipeStage = (recipe, stage) => (recipe?.stages ?? []).find((row) => Number(row.stage) === stage) ?? null;
+  // เวลาตากหลังแต่ละขั้น (stages[].restHours · 20270309010000): มีทุกขั้นหรือไม่มีเลย · สูตรเดิม (ค่าเดียว restHours) = ตากหลังขั้นสุดท้าย ระหว่างขั้น 0
+  const recipeSteps = (recipe) => MIX_PARTS.filter((stage) => mixPartRequired(recipe, stage));
+  const hasStageRest = (recipe) => (recipe?.stages ?? []).some((row) => !isBlank(row?.restHours));
+  function stageRest(recipe, stage) {
+    const total = Number(recipe?.restHours) || 0;
+    if (hasStageRest(recipe)) { const row = recipeStage(recipe, stage); return isBlank(row?.restHours) ? total : Number(row.restHours) || 0; }
+    return stage === recipeSteps(recipe).at(-1) ? total : 0;
+  }
+  // ขั้นถัดไปที่ต้องบันทึกของล็อตผสม (ยังไม่มีล็อต = ขั้นแรก) · ครบแล้ว = null
+  const nextMixStage = (recipe, lot) => { const done = (lot?.params?.stages ?? []).map((row) => Number(row?.stage)); return recipeSteps(recipe).find((stage) => !done.includes(stage)) ?? null; };
   // ค่ามาตรฐานการผสมของสูตร (ฐานข้อมูลบังคับทุกค่า การผสมเทียบอุณหภูมิปล่อยยางกับค่านี้): ฟอร์มสูตรแบบน้ำหนักกรอกแค่รหัสสูตรกับวัตถุดิบ
   // สูตรใหม่ได้ค่าเริ่มต้นด้านล่าง · ฉบับแก้ไขใหม่รับค่าต่อจากฉบับที่แก้ · แก้ค่าได้ที่ปุ่ม "ค่ามาตรฐานการผสม" ของร่างสูตร
   const RECIPE_DEFAULTS = Object.freeze({
@@ -213,7 +244,8 @@
     // ขั้นเตรียมวัตถุดิบ (เวลาอย่างเดียว) และขั้น 3 ที่สูตรมี ถูกเก็บต่อไปด้วย · สูตรที่ไม่มี = ไม่เติมค่าให้
     const stages = MIX_PARTS.flatMap((stage) => {
       const row = recipeStage(recipe, stage) ?? RECIPE_DEFAULTS.stages.find((fallback) => fallback.stage === stage);
-      return row ? [Object.fromEntries([["stage", stage], ...mixKeys(stage).map((key) => [key, row[key]])])] : [];
+      // เวลาตากหลังขั้น: สูตรเดิมที่มีค่าเดียวอ่านเป็นหลังขั้นสุดท้าย (stageRest)
+      return row ? [{ ...Object.fromEntries([["stage", stage], ...mixKeys(stage).map((key) => [key, row[key]])]), restHours: stageRest(recipe ?? RECIPE_DEFAULTS, stage) }] : [];
     });
     return {
       productCode: recipe?.productCode ?? RECIPE_DEFAULTS.productCode,
@@ -605,7 +637,7 @@
     }));
   }
   const waitingBatches = (requisition, lots) => requisitionBatches(requisition, lots).filter((row) => !row.lot).map((row) => row.batchNo);
-  const mixedBatchCount = (requisition, lots) => requisitionBatches(requisition, lots).filter((row) => row.lot).length;
+  const mixedBatchCount = (requisition, lots) => requisitionBatches(requisition, lots).filter((row) => row.lot && !inProgress(row.lot)).length;
   // ข้อความ "ผสมแล้ว 1/3 ชุด" ของใบที่มีหลายชุด · ใบชุดเดียว = "" (สถานะบอกอยู่แล้ว)
   const mixedText = (requisition, lots) => (Number(requisition?.batches) > 1 ? `ผสมแล้ว ${mixedBatchCount(requisition, lots)}/${requisition.batches} ชุด` : "");
   const issuedPerBatchKg = (requisition) => issuedKgOf(requisition) / (Number(requisition?.batches) || 1);
@@ -652,7 +684,7 @@
   // ยอดนับสูงสุดของล็อตในคลัง RB = ยอดรับเข้า − คลัง ST − ที่คืนระหว่างทาง
   const rbCountCapKg = (data, lot) => Math.max(0, round9((Number(lot?.initialKg) || 0) - lotKg(lot, "ST") - lotInTransitKg(data, lot?.lotNo)));
   // เคมีกองเดียวกันถูกบวกสองครั้งได้: กองที่เหลือของใบเบิกรอคืนยังอยู่บนชั้น RB · นับคลังรวมกองนั้น แล้วคืนใบเบิกอีก (ฐานข้อมูลกันแค่ยอดรับเข้าของล็อต) หน้าจอจึงเตือนทั้งสองทาง
-  const returnableLotNos = (data, requisition) => [...new Set((requisition?.lines ?? []).filter((line) => returnableKgOf(requisition, line, data?.lots) > 0).map((line) => line.lotNo))];
+  const returnableLotNos = (data, requisition) => [...new Set((requisition?.lines ?? []).filter((line) => returnableKgOf(requisition, line, startedLots(data)) > 0).map((line) => line.lotNo))];
   // ก่อนนับ: ใบเบิกคลัง RB ที่รอคืนและมีเคมีอยู่ในล็อตที่จะนับ → [{ requisition, lotNos }]
   const returnsBeforeCount = (data, lotNos) => returnableRequisitions(data, "RB")
     .map((requisition) => ({ requisition, lotNos: returnableLotNos(data, requisition).filter((lotNo) => lotNos.includes(lotNo)) }))
@@ -763,14 +795,28 @@
   // ระเบียนที่ถูกยกเลิกไม่นับในยอดรวม อัตราได้ของดี ภาพรวม ตัวเลือก เอกสารพิมพ์ และต้นทุน: ผู้อ่านใช้ activeRows / activeData ตัวเดียวนี้
   const isCancelled = (row) => Boolean(row) && (Boolean(row.cancelled) || row.status === "cancelled");
   const activeRows = (rows) => (Array.isArray(rows) ? rows.filter((row) => !isCancelled(row)) : []);
+  // ล็อตที่ยังทำไม่ครบขั้น (20270309010000 · inProgress มีเฉพาะตอนเป็นจริง): ยังไม่มียอดและผล QC ผู้อ่านยอด ต้นทุน คิว QC และสถานีถัดไปใช้ doneRows
+  const inProgress = (lot) => lot?.inProgress === true;
+  // ขั้นที่บันทึกแล้วของล็อตที่ยังไม่ครบ เช่น "ขั้น 1, ขั้น 2" / "Oven"
+  const stepsDoneText = (lot) => (lot?.stage === "mixing" ? (lot.params?.stages ?? []).map((row) => partLabel(row.stage)) : cureStepsOf(lot).map((step) => cureMethodOf(step.method)?.label ?? "")).filter(Boolean).join(", ");
+  const doneRows = (lots) => activeRows(lots).filter((lot) => !inProgress(lot));
+  // เวลาที่ล็อตเสร็จจริง = เวลาของขั้นสุดท้าย (ล็อตบันทึกครั้งเดียว / ล็อตเดิม = เวลาที่สร้าง)
+  const lotDoneAt = (lot) => {
+    const steps = lot?.stage === "mixing" ? lot.params?.stages : cureStepsOf(lot);
+    return Math.max(Number(lot?.createdAt) || 0, ...(Array.isArray(steps) ? steps : []).map((row) => Number(row?.at) || 0));
+  };
   const FIX_LISTS = Object.freeze(["lots", "transfers", "requisitions", "fgBoxes"]);
   // สำเนาตื้นของข้อมูลที่ไม่มีระเบียนที่ถูกยกเลิกในสี่ชุดนี้ (ชุดอื่นเป็นอาร์เรย์เดิม) · หน้าที่แสดงรายการพร้อมระเบียนที่ยกเลิก (ขีดฆ่า) อ่านข้อมูลเต็มเอง
   function activeData(data) {
     if (!data || typeof data !== "object") return data;
     const out = { ...data };
     for (const list of FIX_LISTS) if (Array.isArray(data[list])) out[list] = activeRows(data[list]);
+    // ล็อตที่ยังไม่ครบขั้นแยกไว้ที่ openLots: หน้าที่นับยอดจากข้อมูลชุดนี้จึงไม่เห็น · ชุดผสมที่ถูกถือครองแล้วดูที่ startedLots
+    if (Array.isArray(out.lots)) { out.openLots = out.lots.filter(inProgress); out.lots = out.lots.filter((lot) => !inProgress(lot)); }
     return out;
   }
+  // ล็อตที่เริ่มแล้วทั้งหมด (ครบขั้น + ยังไม่ครบ) ของข้อมูลเต็มหรือของ activeData
+  const startedLots = (data) => [...activeRows(data?.lots), ...activeRows(data?.openLots)];
   const FIX_REASON_MIN = 3;
   const FIX_REASON_MAX = 300;
   // ข้อความของคำปฏิเสธที่หน้าจอบอกก่อนส่ง (ตรงกับสัญญา batch 1)
@@ -794,12 +840,16 @@
   });
   // กล่องที่ WH แตะแล้ว (รับเข้า / ส่งมอบ) ของล็อต
   const boxTouched = (box) => !isCancelled(box) && (box.status === "in_stock" || box.status === "shipped" || Boolean(box.receivedAt));
+  // ล็อตของสถานีถัดไปที่หยิบล็อตนี้ไปใช้โดยตรง (sources type 'lot') เรียงตามเลข
+  const lotUsers = (data, lotId) => startedLots(data).filter((row) => (row.sources ?? []).some((source) => source?.type === "lot" && source.id === lotId)).sort((a, b) => (a.id < b.id ? -1 : 1));
   // ปลายทางที่ใช้ระเบียนอยู่ (ยกเลิกก่อนไม่ได้) → { kind, doc } หรือ null · rodStatus(lotId) = สถานะล็อตแท่งใน SR (ไม่รู้ = null ให้เซิร์ฟเวอร์ตัดสิน)
   function lotBlocker(data, lot, { rodStatus = null, forCancel = true } = {}) {
     if (!lot) return null;
     if (forCancel) {
       const transfer = (data?.transfers ?? []).find((row) => row.lotId === lot.id && !isCancelled(row));
       if (transfer) return { kind: "transfer", doc: transfer.id };
+      const user = lotUsers(data, lot.id)[0];
+      if (user) return { kind: "lot", doc: user.id };
       // ใบเบิกคืนเคมีไปแล้ว (คืนได้ครั้งเดียว): เคมีของชุดที่ยกเลิกจะไม่มีทางกลับเข้าคลัง · ห้ามเฉพาะยกเลิก แก้ไขล็อตยังได้
       if (lot.stage === "mixing") {
         const reqId = lot.sources?.find((source) => source?.type === "requisition")?.id;
@@ -815,7 +865,7 @@
     return null;
   }
   // ใบส่งมอบที่รับแล้วถูกใช้ต่อ: ล็อตที่ยังไม่ถูกยกเลิกที่ใช้ใบนี้เป็นต้นทาง
-  const transferUser = (data, transfer) => (data?.lots ?? []).find((lot) => !isCancelled(lot) && (lot.sources ?? []).some((source) => source?.type === "transfer" && source.id === transfer?.id)) ?? null;
+  const transferUser = (data, transfer) => startedLots(data).find((lot) => (lot.sources ?? []).some((source) => source?.type === "transfer" && source.id === transfer?.id)) ?? null;
   function transferBlocker(data, transfer) {
     if (!transfer || transfer.status !== "received") return null;
     const user = transferUser(data, transfer);
@@ -835,6 +885,8 @@
     mixerTemp: "อุณหภูมิเครื่องผสม", dumpTemp: "อุณหภูมิปล่อยยาง", mixMin: "เวลาผสม",
   });
   function fixFieldLabel(key) {
+    const step = /^(oven|hcm)\.(\w+)$/.exec(String(key));
+    if (step) return `${FIX_FIELD_LABEL[step[2]] ?? step[2]} (${cureMethodOf(step[1]).label})`;
     const match = /^stage(\d+)\.(\w+)$/.exec(String(key));
     return match ? `${FIX_FIELD_LABEL[match[2]] ?? match[2]} ${partLabel(match[1])}` : FIX_FIELD_LABEL[key] ?? String(key);
   }
@@ -843,7 +895,7 @@
   function dailyOutputByUnit(lots, starts, day = DAY) {
     const byUnit = {};
     const totals = {};
-    for (const lot of activeRows(lots)) {
+    for (const lot of doneRows(lots)) {
       if (lot.stage !== "finishing") continue;
       const index = starts.findIndex((start) => lot.createdAt >= start && lot.createdAt < start + day);
       if (index === -1) continue;
@@ -858,7 +910,7 @@
   }
 
   const api = {
-    isCancelled, activeRows, activeData, FIX_REASON_MIN, FIX_REASON_MAX, FIX_FORBIDDEN_TEXT, FIX_INVALID_TEXT, FIX_BELOW_USED_TEXT, downstreamText, FIX_PARAMS, boxTouched, lotBlocker, transferUser, transferBlocker, requisitionBlocker, fixFieldLabel, dailyOutputByUnit,
+    isCancelled, activeRows, stepsDoneText, doneRows, inProgress, startedLots, lotUsers, lotDoneAt, activeData, recipeSteps, hasStageRest, stageRest, nextMixStage, CURE_ROUTES, cureRouteOf, cureRouteFor, cureStepsOf, cureStepReasons, rangeText, FIX_REASON_MIN, FIX_REASON_MAX, FIX_FORBIDDEN_TEXT, FIX_INVALID_TEXT, FIX_BELOW_USED_TEXT, downstreamText, FIX_PARAMS, boxTouched, lotBlocker, transferUser, transferBlocker, requisitionBlocker, fixFieldLabel, dailyOutputByUnit,
     QA_RELEASE_TEXT, canQaRelease, MATERIAL_RELEASE_TEXT, canReleaseMaterial,
     CURE_METHODS, cureMethodOf, cureKeys, cureField, OLD_CURE_SPEC, orderItemCode, cureSpecFor, cureSpecOf, cureHoldReasons, cureText, cureSpecText, cureSpecInput, cureItems, canSetCureSpec, CURE_METHOD_REQUIRED_TEXT, CURE_SPEC_INVALID_TEXT, EXTRA_LABEL, EXTRA_ACTION_TEXT, EXTRA_REASON_TEXT,
     DAY, HOUR, STAGES, STAGE_LABEL, NEXT_STAGE, PREV_STAGE, SHIFTS, MACHINES, SPECS, WEIGH_TOL_PCT, WEIGH_TOL_MIN_KG,

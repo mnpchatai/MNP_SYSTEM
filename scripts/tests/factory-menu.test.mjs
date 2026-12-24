@@ -9,7 +9,7 @@ import vm from "node:vm";
 const FILES = [
   "vendor/qrcode-generator/qrcode.js", "modules/ui-icons.js", "modules/department-access.js",
   "modules/rubberflow-rules.js", "modules/rubberflow-derive.js", "modules/rubberflow-actions.js", "modules/rubberflow-seed.js", "modules/rubberflow-store.js",
-  "modules/rubberflow-ui.js", "modules/factory-kit.js", "modules/rubberflow-pages-plan.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js",
+  "modules/rubberflow-ui.js", "modules/factory-kit.js", "modules/rubberflow-pages-plan.js", "modules/rubberflow-floor.js", "modules/rubberflow-pages-floor.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js",
   "modules/bom-rules.js", "modules/bom-xlsx.js", "modules/bom-actions.js", "modules/bom-seed.js", "modules/bom-store.js", "modules/bom-pages.js", "modules/bom-hub.js", "modules/module-bom.js",
   "modules/st-pages.js", "modules/module-st.js", "modules/module-sr.js", "modules/qa-pages.js", "modules/module-qa.js", "modules/gr-pages.js", "modules/dept-pages.js", "modules/module-gr.js", "modules/module-pt.js", "modules/module-bg.js", "modules/module-pk.js", "modules/wh-pages.js", "modules/module-wh.js", "modules/sa-pages.js", "modules/module-sa.js",
   "modules/working-time.js", "modules/cost-rules.js", "modules/production-schedule.js", "modules/factory-status.js", "modules/factory-board-pages.js", "modules/gantt-pages.js",
@@ -1407,7 +1407,7 @@ test("side menu: QA has งานของฉัน (counted by its cards), ผ�
   env.store.setUser("B12");
   const html = await env.open("FACTORY_QA");
   assert.equal(h1Of(html), "งานของฉัน");
-  const cards = cardsOf(html).filter((card) => !/กำลังบ่มยาง/.test(card)).length; // a resting mixing lot (skip ageing) is a card but not waiting work
+  const cards = cardsOf(html).filter((card) => !/กำลังตากยาง/.test(card)).length; // a resting mixing lot (skip ageing) is a card but not waiting work
   assert.ok(cards >= 4, "a rod lot, a line lot, a chemical lot and an NCR");
   const items = plain(navOf(env, "FACTORY_QA").items);
   assert.deepEqual(items.map((item) => [item.label, item.href]), [["งานของฉัน", "#/qa"], ["ผลตรวจ", "#/qa?tab=records"], ["NCR", "#/qa?tab=ncr"], ["CoA", "#/qa?tab=coa"], ["SPC", "#/qa?tab=spc"], ["สืบย้อนกลับ", "#/qa?tab=trace"], ["วัตถุดิบที่กัก", "#/qa?tab=material"], ["แผนผลิต", "#/qa?tab=gantt"]]);

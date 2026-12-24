@@ -10,7 +10,7 @@ import vm from "node:vm";
 const FILES = [
   "vendor/qrcode-generator/qrcode.js", "modules/ui-icons.js", "modules/department-access.js",
   "modules/rubberflow-rules.js", "modules/rubberflow-derive.js", "modules/rubberflow-actions.js", "modules/rubberflow-seed.js", "modules/rubberflow-store.js",
-  "modules/rubberflow-ui.js", "modules/factory-kit.js", "modules/rubberflow-pages-plan.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js",
+  "modules/rubberflow-ui.js", "modules/factory-kit.js", "modules/rubberflow-pages-plan.js", "modules/rubberflow-floor.js", "modules/rubberflow-pages-floor.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js",
   "modules/bom-rules.js", "modules/bom-xlsx.js", "modules/bom-actions.js", "modules/bom-seed.js", "modules/bom-store.js", "modules/bom-pages.js", "modules/bom-hub.js", "modules/module-bom.js",
   "modules/st-pages.js", "modules/module-st.js", "modules/module-sr.js", "modules/qa-pages.js", "modules/module-qa.js", "modules/gr-pages.js", "modules/dept-pages.js", "modules/module-gr.js", "modules/module-pt.js", "modules/module-bg.js", "modules/module-pk.js", "modules/wh-pages.js", "modules/module-wh.js",
 ];
@@ -197,21 +197,21 @@ test("งานของฉัน: the page opens on it; staff and planning see 
   assert.equal((html.match(/<h1>/g) ?? []).length, 1);
 });
 
-// โรงงานขั้น 6: QA เปิดหน้า RubberFlow ไม่ได้แล้ว สิทธิ์ข้ามเวลาบ่มที่ QA มีอยู่ (DB: หัวหน้า RB หรือแผนก QA) จึงมีที่ "งานของฉัน" ของโมดูลนี้ด้วย · dialog / คำสั่ง / สิทธิ์ชุดเดียวกับหน้าผสมของ RubberFlow
+// โรงงานขั้น 6: QA เปิดหน้า RubberFlow ไม่ได้แล้ว สิทธิ์ข้ามเวลาตากที่ QA มีอยู่ (DB: หัวหน้า RB หรือแผนก QA) จึงมีที่ "งานของฉัน" ของโมดูลนี้ด้วย · dialog / คำสั่ง / สิทธิ์ชุดเดียวกับหน้าผสมของ RubberFlow
 test("งานของฉัน: QA members skip the ageing of a resting mixing lot here with the same RubberFlow dialog and right; accounts without the right, and ST / WH, do not get it", async () => {
   const env = load();
   const resting = env.rf.store.data().lots.find((lot) => lot.stage === "mixing" && lot.readyAt > Date.now());
   assert.ok(resting, "the demo has a batch that is still resting");
-  const groupOf = (html) => html.split('<h2 class="bom-h3">').find((part) => part.startsWith("ล็อตผสมที่กำลังบ่ม")) ?? "";
+  const groupOf = (html) => html.split('<h2 class="bom-h3">').find((part) => part.startsWith("ล็อตผสมที่กำลังตาก")) ?? "";
   for (const employee of [STAFF, HEAD]) {
     const html = await env.asDb(employee).open("");
     const group = groupOf(html);
     assert.ok(group, `${employee.role.code}: the resting lots are listed`);
     assert.match(group, /data-rf-scope="rubberflow"|<div class="bom-job-grid">/);
     const card = cardOf(html, resting.id);
-    assert.match(card, new RegExp(`data-rf-open="skipRest"[^>]*>ข้ามเวลาบ่ม<`), "the button opens the RubberFlow dialog");
+    assert.match(card, new RegExp(`data-rf-open="skipRest"[^>]*>ข้ามเวลาตาก<`), "the button opens the RubberFlow dialog");
     assert.equal(JSON.parse(card.match(/data-rf-args="([^"]*)"/)[1].replaceAll("&quot;", '"')).lotId, resting.id);
-    assert.match(html, /<div data-rf-scope="rubberflow"><h2 class="bom-h3">ล็อตผสมที่กำลังบ่ม/, "inside the scope that RubberFlow's binder owns");
+    assert.match(html, /<div data-rf-scope="rubberflow"><h2 class="bom-h3">ล็อตผสมที่กำลังตาก/, "inside the scope that RubberFlow's binder owns");
     // the dialog is the one the RubberFlow mixing page uses, built with the same context and asking for a reason
     const dialog = env.context.MNP_RUBBERFLOW_DIALOGS.skipRest(env.rf.context(new URLSearchParams()), { lotId: resting.id });
     assert.match(dialog.html, /data-rf-form="endRest"/);
@@ -265,7 +265,7 @@ test("งานของฉัน: each source shows at most six cards and says 
   const all = await env.open("all=1");
   assert.equal(cardsOf(all).filter((card) => /ตัดสินล็อต /.test(card)).length, held);
   assert.doesNotMatch(all, /แสดงทั้งหมด/);
-  assert.equal(env.nav()[0].count, cardsOf(all).filter((card) => !/กำลังบ่มยาง/.test(card)).length, "the menu counts every waiting card, shown or not (a resting lot is not work waiting)");
+  assert.equal(env.nav()[0].count, cardsOf(all).filter((card) => !/กำลังตากยาง/.test(card)).length, "the menu counts every waiting card, shown or not (a resting lot is not work waiting)");
 });
 
 test("qcRecord dialog: a held lot offers a QA staff only 'hold / re-check'; the head (and any lot that is not held) gets every result; changing the lot re-checks it", async () => {
@@ -587,7 +587,7 @@ test("finishing page: RB reads the QC badge and hold reasons but has no CoA butt
   // skip ageing (endRest): unchanged rights and the button is on the mixing page
   const rfApi = env.rfApi;
   assert.deepEqual([emp("RB", "department_manager"), STAFF, emp("RB", "staff"), emp("PP", "staff")].map((employee) => rfApi.can(rfApi.personaUser(employee), "skipRest")), [true, true, false, false]);
-  assert.match(read("modules/rubberflow-pages-line.js"), /ctx\.can\("skipRest"\) \? ui\.openButton\("ข้ามเวลาบ่ม", "skipRest"/);
+  assert.match(read("modules/rubberflow-pages-line.js"), /ctx\.can\("skipRest"\) \? ui\.openButton\("ข้ามเวลาตาก", "skipRest"/);
 });
 
 test("the QA module files: pages in qa-pages.js, loaded before module-qa.js with one new ?v= on every entry; no copy of the RubberFlow quality screens", () => {
@@ -635,7 +635,7 @@ test("SPC: the sub-tab สเปกการอบ lists the items (shared Rubbe
   const list = await env.asDb(HEAD).open("tab=spc&view=cure");
   assert.equal(h1Of(list), "SPC");
   assert.match(list, /<div data-rf-scope="rubberflow"><section class="card rf-card">/);
-  assert.match(list, /<th>รหัสยาง<\/th><th>Oven<\/th><th>HCM<\/th>/);
+  assert.match(list, /<th>รหัสยาง<\/th><th>เส้นทางอบ<\/th><th>Oven<\/th><th>HCM<\/th>/);
   assert.doesNotMatch(list, /data-rf-pick/, "no chart picker on the list");
   assert.match(list, /data-rf-open="cureSpec"/);
   assert.doesNotMatch(await env.asDb(STAFF).open("tab=spc&view=cure"), /data-rf-open="cureSpec"/);

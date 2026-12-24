@@ -385,9 +385,9 @@ select is(g2_t.ex('EX-GS-1', 'WO-GS', 'TR-GS-1', 'MX-GS-1', '{"thickness":2.55,"
 select set_config('test.res', g2_t.ex('EX-GS-2', 'WO-GS', 'TR-GS-1', 'MX-GS-1', '{"thickness":2.7,"width":18,"weightPerM":160}'::jsonb)::text, true);
 select is(current_setting('test.res')::jsonb -> 'changes' -> 'lots' -> 'upsert' -> 0 ->> 'qc', 'hold',
   'a thickness out of the approved revision spec holds the lot (the draft revision 2 with 2.7 does not apply to this work order)');
-select is(current_setting('test.res')::jsonb -> 'changes' -> 'lots' -> 'upsert' -> 0 -> 'holdReasons', '["ความหนา 2.7 mm นอกสเปก"]'::jsonb, 'the reason names only that measurement');
+select is(current_setting('test.res')::jsonb -> 'changes' -> 'lots' -> 'upsert' -> 0 -> 'holdReasons', '["ความหนา 2.7 mm นอกสเปก 2.5±0.12"]'::jsonb, 'the reason names only that measurement');
 select is(g2_t.ex('EX-GS-3', 'WO-GS', 'TR-GS-1', 'MX-GS-1', '{"thickness":2.5,"width":18.3,"weightPerM":160}'::jsonb) -> 'changes' -> 'lots' -> 'upsert' -> 0 -> 'holdReasons',
-  '["ความกว้าง 18.3 mm นอกสเปก"]'::jsonb, 'a width out of spec holds the lot');
+  '["ความกว้าง 18.3 mm นอกสเปก 18±0.25"]'::jsonb, 'a width out of spec holds the lot');
 select set_config('test.res', g2_t.ex('EX-GN-1', 'WO-GN', 'TR-GN-1', 'MX-GN-1', '{"thickness":3.2,"width":3.2,"weightPerM":9}'::jsonb)::text, true);
 select is(current_setting('test.res')::jsonb -> 'changes' -> 'lots' -> 'upsert' -> 0 ->> 'qc', 'pass', 'a recipe without a spec never holds a lot for its dimensions');
 select is(current_setting('test.res')::jsonb -> 'changes' -> 'lots' -> 'upsert' -> 0 -> 'params' ->> 'thickness', '3.2', 'the measured values are still recorded');

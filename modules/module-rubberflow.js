@@ -68,7 +68,7 @@
     },
   } : null;
   // โหมดฐานข้อมูล: "ตอนนี้" ตามนาฬิกาเซิร์ฟเวอร์ (modules/server-clock.js จาก header Date ของคำตอบ Supabase) เพราะเวลาในข้อมูล (readyAt, createdAt)
-  // ฐานข้อมูลประทับด้วยนาฬิกาเซิร์ฟเวอร์ ถ้านาฬิกาเครื่องคลาด เช่นช้ากว่า หลัง "ข้ามเวลาบ่ม" หน้าจอจะเห็นว่ายังบ่มอยู่ · โหมดในเครื่องใช้เวลาเครื่อง
+  // ฐานข้อมูลประทับด้วยนาฬิกาเซิร์ฟเวอร์ ถ้านาฬิกาเครื่องคลาด เช่นช้ากว่า หลัง "ข้ามเวลาตาก" หน้าจอจะเห็นว่ายังตากอยู่ · โหมดในเครื่องใช้เวลาเครื่อง
   const clockNow = () => (remote && typeof window.MNP_SERVER_CLOCK?.now === "function" ? window.MNP_SERVER_CLOCK.now() : Date.now());
   // WO ที่ยกเลิกพร้อมใบสั่งผลิตที่ฝ่ายวางแผนเลือก "หยุด" หลังฝ่ายขายยกเลิกกลางทาง (ตรงกับ private.rf_wo_sales_stopped · 20261227010000): WO cancelled ที่ผูกงานของใบ cancelled ทางเลือก stop
   // และเวลายกเลิกตรงกัน · RB ยังบันทึกล็อตตกแต่งของ WO นี้ได้ (ผลผ่านไปคลังยางเส้นยาว SR เท่านั้น เป็นสต็อกกลาง) · ใช้ข้อมูล BOM ที่โหลดอยู่ เซิร์ฟเวอร์ตัดสินซ้ำเสมอ
@@ -126,7 +126,7 @@
   const ganttPopupOpen = () => Boolean(document.querySelectorAll("[data-gantt-ui] [data-popup]:not([hidden])").length);
   const isEditing = () => onRfRoute() && (dirty || Boolean(document.querySelectorAll("dialog[data-rf-dialog][open]").length) || ganttPopupOpen());
   // ช่องค้นหา/สแกน/ตัวเลือกบทบาทสาธิตไม่นับเป็นการแก้ · ปุ่มที่เปิดหน้า/dialog หรือสั่ง action เองไม่ได้แก้ฟอร์ม (dialog นับจากการเปิดอยู่)
-  const NOT_EDITING = "[data-rf-search], [data-rf-scan], [data-rf-user], [data-rf-open], [data-rf-go], [data-rf-action], [data-rf-close], [data-rf-retry], [data-rf-reset], [data-rf-purge], [data-rf-audit-reload], [data-rf-lots-toggle], [data-gantt-ui]";
+  const NOT_EDITING = "[data-rf-search], [data-rf-scan], [data-rf-user], [data-rf-open], [data-rf-go], [data-rf-action], [data-rf-close], [data-rf-retry], [data-rf-reset], [data-rf-purge], [data-rf-audit-reload], [data-rf-lots-toggle], [data-gantt-ui], [data-rf-floor]"; // data-rf-floor: ร่างของหน้างานอยู่ในหน่วยความจำ (rubberflow-pages-floor.js) วาดใหม่แล้วไม่หาย
   function markDirty(event) {
     if (!store.isRemote() || !event?.isTrusted || !onRfRoute()) return;
     const target = event.target;
@@ -138,9 +138,11 @@
     dirty = true;
   }
   for (const type of ["input", "change", "click"]) document.addEventListener?.(type, markDirty, true);
+  // กำลังพิมพ์หรือรอผลบันทึกในหน้างาน: ไม่วาดทับ (คีย์บอร์ดมือถือปิด / ข้อความผลบันทึกหาย) หน้าวาดเองเมื่อบันทึกเสร็จหรือเปลี่ยนงาน
+  const floorBusy = () => Boolean(window.MNP_RUBBERFLOW_FLOOR_UI?.busy?.());
   const refreshForOthers = () => {
     if (isEditing()) showToast("มีผู้อื่นอัปเดตข้อมูล RubberFlow ข้อมูลล่าสุดจะแสดงเมื่อเปิดหน้านี้ใหม่");
-    else renderRoute();
+    else if (!floorBusy()) renderRoute();
   };
   // หน้า BOM (#/bom) วาดปุ่มเปิด/ปล่อยใบสั่งผลิตยางและ WO รอปล่อย (โรงงานขั้น 6): บันทึกชนกัน (RF_STALE) ย้อนกลับ หรือผู้อื่นบันทึก = วาดใหม่ด้วย
   // หน้าโมดูล WH (#/wh) วาดกล่องสินค้า โมดูล ST (#/st) วาดล็อตเคมี ใบสั่งซื้อ และเอกสารคลังเคมี และโมดูล QA (#/qa) วาดผลตรวจ NCR ล็อตที่กัก จาก store นี้ด้วย: บันทึกสำเร็จ ผู้อื่นบันทึก หรือย้อนกลับ = วาดหน้านั้นใหม่ (ไม่ทับ dialog ที่เปิดอยู่)
@@ -164,10 +166,10 @@
       // ผู้อื่นบันทึกระหว่างนั้น = แจ้งเมื่อกำลังแก้อยู่ · เนื้อหาต่างเพราะฐานข้อมูลประทับเวลา/ผู้บันทึกให้ระเบียนของเราเอง = วาดใหม่เงียบๆ เมื่อไม่ได้แก้อะไรค้าง
       if (event.held) return;
       if (event.others) refreshForOthers();
-      else if (event.changed && !isEditing()) renderRoute();
+      else if (event.changed && !isEditing() && !floorBusy()) renderRoute();
     } else if (event.type === "pending") showToast("มีผู้อื่นบันทึกข้อมูล RubberFlow ไปแล้ว ระบบจะรวมข้อมูลล่าสุดให้เมื่อบันทึกหรือเปิดหน้านี้ใหม่");
     else if (event.type === "synced") refreshForOthers();
-    else if (event.type === "reverted" && isEditing()) updateSync(); // ข้อมูลย้อนกลับแล้ว และ runAction แจ้งข้อความไทยของข้อผิดพลาดให้แล้ว
+    else if (event.type === "reverted" && (isEditing() || floorBusy())) updateSync(); // ข้อมูลย้อนกลับแล้ว และ runAction แจ้งข้อความไทยของข้อผิดพลาดให้แล้ว
     else if (event.type !== "status") renderRoute();
   });
   // หน้ากลับมาโฟกัสขณะอยู่ที่หน้า RubberFlow: ตามทันการบันทึกของผู้อื่น (มีฟอร์มค้างไม่รวม แค่แจ้ง)
@@ -178,14 +180,16 @@
   document.addEventListener?.("visibilitychange", catchUpOnFocus);
 
   // ---------- URL ----------
+  // ไม่มี p= = หน้าแรกของผู้ใช้ (พนักงาน RB = งานของฉัน · คนอื่น = ภาพรวม)
+  const homePage = () => storeApi.homeOf(store.user());
   function url(page = "dashboard", extra = {}) {
     const query = new URLSearchParams();
-    if (page && page !== "dashboard") query.set("p", page);
+    if (page && page !== homePage()) query.set("p", page);
     for (const [key, value] of Object.entries(extra)) if (value !== null && value !== undefined && value !== "") query.set(key, String(value));
     const text = query.toString();
     return `#/${PATH}${text ? `?${text}` : ""}`;
   }
-  const currentPage = (params) => storeApi.findModule(params.get("p") ?? "dashboard")?.id ?? null;
+  const currentPage = (params) => storeApi.findModule(params.get("p") ?? homePage())?.id ?? null;
 
   // ---------- ค่าจากฟอร์ม ----------
   // name → ค่า · name[] → อาร์เรย์ · a.b → ออบเจ็กต์ซ้อน (ค่าทั้งหมดเป็นสตริง action แปลงเลขเอง)
@@ -214,7 +218,7 @@
     return { materialCode, stage, unit, kg: rules.amountToKg(listOf(p.amount)[index], unit) };
   });
   // ฟอร์มสูตรและฟอร์มผสมมีช่อง mixMin0 (เตรียมวัตถุดิบ) และ mixerTemp1 dumpTemp1 mixMin1 / ...2 / ...3 รวมเป็น stages · ส่วนไม่บังคับที่เว้นว่าง action ตัดทิ้งเอง
-  const stagesOf = (p) => rules.MIX_PARTS.map((stage) => ({ stage, ...Object.fromEntries(rules.mixKeys(stage).map((key) => [key, p[`${key}${stage}`]])) }));
+  const stagesOf = (p) => rules.MIX_PARTS.map((stage) => ({ stage, ...Object.fromEntries([...rules.mixKeys(stage), "restHours"].filter((key) => key !== "restHours" || p[`restHours${stage}`] !== undefined).map((key) => [key, p[`${key}${stage}`]])) }));
   // ฟอร์มสูตรแบบน้ำหนักมีแค่รหัสสูตรกับวัตถุดิบ (ไม่มีช่อง uom): ค่ามาตรฐานการผสมที่ฐานข้อมูลบังคับมาจากค่าเริ่มต้น (สูตรใหม่) หรือจากฉบับที่แก้ต่อ (ร่างที่ค้างอยู่ ไม่มีก็ฉบับที่ใช้งาน)
   // ฟอร์ม "ค่ามาตรฐานการผสม" ส่งค่ามาตรฐานพร้อม keepItems = รายการวัตถุดิบมาจากร่างเดิม · ฟอร์มสูตรเดิมแบบ PHR ส่งครบทุกช่องเหมือนเดิม
   const recipeItemsOf = (recipe) => (recipe?.items ?? []).map((item) => ({ materialCode: item.materialCode, stage: item.stage, unit: item.unit, kg: item.kg, phr: item.phr }));
@@ -343,12 +347,6 @@
     } catch { /* ไม่มีชื่อก็แสดงรหัสอย่างเดียว */ }
     return null;
   }
-  // ฟอร์มที่กำลังกรอก (หน้าไม่ถูกวาดใหม่ระหว่างแก้): รอ BOM โหลดเสร็จแล้วให้ฟอร์มปรับเอง · null = ไม่ใช่โหมดฐานข้อมูล
-  function bomLoaded() {
-    const bom = bomStore();
-    if (!bom) return null;
-    try { return bom.status() === "ready" ? Promise.resolve() : bom.ensureLoaded(); } catch { return null; }
-  }
   function bomJobOfAction(name, payload) {
     if (name !== "recordFinishing" && name !== "addQcRecord") return null;
     const bom = bomStore();
@@ -359,7 +357,7 @@
     if (name === "recordFinishing") {
       // ผ่านแล้วส่งมอบให้ลูกค้า (destination customer): ยังไม่นับยอดเข้างาน BOM จนกว่า WH จะรับกล่องเข้า จึงไม่มียอดให้แจ้งที่นี่
       if ((payload?.qcResult || "pass") !== "pass" || payload?.destination === "customer") return null;
-      orderId = data.transfers.find((row) => row.id === payload?.transferId)?.orderId;
+      orderId = (data.lots.find((row) => row.id === payload?.sourceLot) ?? data.transfers.find((row) => row.id === payload?.transferId))?.orderId;
     } else {
       const lot = data.lots.find((row) => row.id === payload?.lotId);
       if (lot?.stage !== "finishing" || lot.destination === "customer") return null;
@@ -552,9 +550,9 @@
   }
 
   // โหมดฐานข้อมูล: กำลังโหลด หรือโหลดไม่สำเร็จ (ปุ่มลองใหม่) แทนเนื้อหาหน้า
-  function loadStateHtml() {
+  function loadStateHtml(page) {
     if (store.status() === "error") return `<section class="card rf-card" role="alert"><h1>โหลดข้อมูล RubberFlow ไม่สำเร็จ</h1><p class="muted">${escapeHtml(store.error()?.message ?? "")}</p><div class="rf-row"><button class="btn rf-btn" type="button" data-rf-retry>ลองอีกครั้ง</button></div></section>`;
-    return ui.card(ui.empty("กำลังโหลดข้อมูล RubberFlow…"));
+    return window.MNP_RUBBERFLOW_FLOOR_UI?.skeleton?.(page) || ui.card(ui.empty("กำลังโหลดข้อมูล RubberFlow…"));
   }
 
   function deniedHtml(user) {
@@ -581,6 +579,7 @@
       rodLotStatus: (lotNo) => rodLotStatus(lotNo),
       q: String(params.get("q") ?? "").trim().slice(0, 100),
       url,
+      fresh: () => makeContext(new URLSearchParams(location.hash.split("?")[1] ?? "")), // ข้อมูลล่าสุดของหน้าเดิม (หน้างานวาดเองโดยไม่เรียก renderRoute)
       pageUrl: (extra = {}) => url(page ?? "dashboard", { ...Object.fromEntries([...params.entries()].filter(([key]) => key !== "p")), ...extra }),
       ui, rules, derive, actions, store,
       can: (permission) => storeApi.can(user, permission),
@@ -609,7 +608,6 @@
       bomItems: () => bomItems(),
       // WO ที่ยกเลิกพร้อมใบที่ฝ่ายวางแผนเลือกหยุด: บันทึกล็อตตกแต่งได้ (ปลายทางคลังยางเส้นยาว SR เท่านั้น) · null = BOM ยังไม่โหลด (bomLoaded รอได้)
       bomSalesStopped,
-      bomLoaded: () => bomLoaded(),
       // WO ที่ผูกงานของ BOM (กฎเดียวกับ private.bom_rod_wo_linked): มี sourceJobId และงานนั้นมีอยู่ใน BOM ที่โหลดแล้ว
       // BOM ยังไม่โหลด / โหมดในเครื่อง = ถือตาม sourceJobId อย่างเดียว · ใช้ซ่อนช่องจำนวนต่อกล่องและบอกว่าแท่งไปคลังแท่งยาว (SR)
       bomLinked: (order) => {
@@ -846,7 +844,7 @@
       location.hash = url(storeApi.homeOf(user));
       return undefined;
     } else if (!storeApi.canSee(user, page)) body = deniedHtml(user);
-    else if (store.status() !== "ready") body = `${pageNavHtml(user, page)}${loadStateHtml()}`;
+    else if (store.status() !== "ready") body = `${pageNavHtml(user, page)}${loadStateHtml(page)}`;
     else {
       const render = pages[page];
       const built = render ? render(ctx) : { html: ui.card(ui.empty("หน้านี้ยังไม่พร้อม")) };
@@ -878,16 +876,17 @@
     return undefined;
   }
 
-  // นาฬิกาบ่มยาง/แจ้งเตือนเดินเองทุกนาที เฉพาะเมื่อแท็บมองเห็น อยู่หน้า RubberFlow ไม่มี dialog เปิด ไม่ได้พิมพ์อยู่ และไม่มีฟอร์มที่กรอกค้าง
+  // นาฬิกาตากยาง/แจ้งเตือนเดินเองทุกนาที เฉพาะเมื่อแท็บมองเห็น อยู่หน้า RubberFlow ไม่มี dialog เปิด ไม่ได้พิมพ์อยู่ และไม่มีฟอร์มที่กรอกค้าง
   // ช่องพิมพ์ที่ modules/searchable-select.js สร้างแทน <select> (.ss-input) ตั้ง value เองโดยไม่มี attribute จึงไม่นับ ใช้ <select> ตัวจริงที่ซ่อนอยู่แทน
   const hasDraft = () => [...document.querySelectorAll(".rf-page input, .rf-page textarea, .rf-page select")]
     .some((node) => {
-      if (node.classList.contains("ss-input")) return false;
+      if (node.classList.contains("ss-input") || node.closest?.("[data-rf-floor]")) return false;
       if (node.type === "checkbox" || node.type === "radio") return node.checked !== node.defaultChecked;
       if (node.tagName === "SELECT") return node.selectedIndex !== Math.max(0, [...node.options].findIndex((option) => option.defaultSelected)); // ไม่มี selected = ตัวแรก
       return node.value !== node.defaultValue;
     });
   const idleForRefresh = () => {
+    if (floorBusy()) return false;
     if (document.hidden || !location.hash.startsWith(`#/${PATH}`) || !storeApi.usesRubberFlow(state.employee)) return false;
     if (document.querySelector("dialog[open]") || ganttPopupOpen()) return false;
     const active = document.activeElement;
@@ -896,7 +895,7 @@
   };
   window.setInterval(() => { if (idleForRefresh()) renderRoute(); }, 60000);
 
-  // ล็อตผสมที่จะบ่มครบภายใน 5 นาที: วาดหน้าใหม่ตอนครบเลย ไม่รอรอบนาที ปุ่ม "ส่งต่อ" จึงขึ้นตรงเวลา
+  // ล็อตผสมที่จะตากครบภายใน 5 นาที: วาดหน้าใหม่ตอนครบเลย ไม่รอรอบนาที ปุ่ม "ส่งต่อ" จึงขึ้นตรงเวลา
   // เวลาเทียบตามนาฬิกาเดียวกับหน้า (clockNow: นาฬิกาเซิร์ฟเวอร์ในโหมดฐานข้อมูล) ตัวตั้งเวลานับระยะห่าง จึงไม่ขึ้นกับนาฬิกาเครื่อง
   // ช่วยกรณีนาฬิกาเซิร์ฟเวอร์ยังไม่มีตัวอย่าง หรือคลาดเหลือไม่กี่ร้อยมิลลิวินาที · ตอนครบไม่ว่าง (dialog เปิด กำลังพิมพ์ ฟอร์มค้าง) = รอรอบนาทีเหมือนเดิม
   const READY_SOON_MS = 5 * 60000;
@@ -906,7 +905,7 @@
     readyTimer = null;
     if (typeof window.setTimeout !== "function" || store.status() !== "ready") return;
     const now = clockNow();
-    const next = Math.min(...rules.activeRows(store.data().lots).filter((lot) => lot.stage === "mixing" && lot.readyAt > now).map((lot) => lot.readyAt));
+    const next = Math.min(...rules.startedLots(store.data()).filter((lot) => lot.stage === "mixing" && lot.readyAt > now).map((lot) => lot.readyAt));
     if (!Number.isFinite(next) || next - now > READY_SOON_MS) return;
     readyTimer = window.setTimeout(() => {
       readyTimer = null;

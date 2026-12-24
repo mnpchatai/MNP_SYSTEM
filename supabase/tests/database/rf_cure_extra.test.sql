@@ -302,15 +302,15 @@ select lives_ok($$ select ce_t.cu('CU-2', 'TR-1', ce_t.oven(165, 250) || '{"pres
 select ok(not (ce_t.lot('CU-2') -> 'params' ? 'pressure'), 'and not stored');
 select is(ce_t.verdict('CU-2'), 'pass []', 'values on the tolerance limit pass');
 select lives_ok($$ select ce_t.cu('CU-3', 'TR-1', ce_t.oven(154, 260)) $$, 'an oven cure out of spec is recorded');
-select is(ce_t.verdict('CU-3'), 'hold ["อุณหภูมิอบ 154 °C นอกสเปก", "เวลาอบ 260 นาที นอกสเปก"]', 'and held, with the oven time in minutes');
+select is(ce_t.verdict('CU-3'), 'hold ["อุณหภูมิอบ 154 °C นอกสเปก 160±5", "เวลาอบ 260 นาที นอกสเปก 240±10"]', 'and held, with the oven time in minutes');
 select lives_ok($$ select ce_t.cu('CU-4', 'TR-1', ce_t.hcm(207, 161, 170)) $$, 'an HCM cure out of spec');
-select is(ce_t.verdict('CU-4'), 'hold ["อุณหภูมิอบ 207 °C นอกสเปก", "เวลาอบ 161 s นอกสเปก", "ความดัน 170 bar นอกสเปก"]', 'is held for all three, time in seconds');
+select is(ce_t.verdict('CU-4'), 'hold ["อุณหภูมิอบ 207 °C นอกสเปก 200±6", "เวลาอบ 161 s นอกสเปก 150±10", "ความดัน 170 bar นอกสเปก 150±15"]', 'is held for all three, time in seconds');
 select is(ce_t.lot('CU-4') -> 'params', '{"method":"hcm","temp":207,"time":161,"pressure":170}'::jsonb, 'and keeps its pressure');
 select lives_ok($$ select ce_t.cu('CU-5', 'TR-1', ce_t.hcm(194, 140, 135)) $$, 'HCM on the lower limits');
 select is(ce_t.verdict('CU-5'), 'pass []', 'passes');
 -- สินค้าคนละตัวของสูตรเดียวกันใช้สเปกคนละชุด
 select lives_ok($$ select ce_t.cu('CU-6', 'TR-2', ce_t.oven(160, 240)) $$, 'the same values on the other item of the recipe');
-select is(ce_t.verdict('CU-6'), 'hold ["อุณหภูมิอบ 160 °C นอกสเปก"]', 'are held by that item''s spec, and its time (no key) is not checked');
+select is(ce_t.verdict('CU-6'), 'hold ["อุณหภูมิอบ 160 °C นอกสเปก 180±5"]', 'are held by that item''s spec, and its time (no key) is not checked');
 select lives_ok($$ select ce_t.cu('CU-7', 'TR-2', ce_t.oven(180, 9999)) $$, 'only the defined key counts');
 select is(ce_t.verdict('CU-7'), 'pass []', 'so it passes');
 select lives_ok($$ select ce_t.cu('CU-8', 'TR-2', ce_t.hcm(1, 1, 1)) $$, 'a method without a spec');
@@ -318,7 +318,7 @@ select is(ce_t.verdict('CU-8'), 'pass []', 'is recorded and never held');
 select lives_ok($$ select ce_t.cu('CU-9', 'TR-3', ce_t.oven(999, 999)) $$, 'an item without any spec (only the real side has one)');
 select is(ce_t.verdict('CU-9'), 'pass []', 'is recorded and never held');
 select lives_ok($$ select ce_t.cu('CU-10', 'TR-M', ce_t.oven(160, 1)) $$, 'a manual work order');
-select is(ce_t.verdict('CU-10'), 'hold ["อุณหภูมิอบ 160 °C นอกสเปก"]', 'is judged by the spec of its product code');
+select is(ce_t.verdict('CU-10'), 'hold ["อุณหภูมิอบ 160 °C นอกสเปก 105±5"]', 'is judged by the spec of its product code');
 
 -- 9. แก้สเปกไม่แตะล็อตเดิม · correctLot -----------------------------------------------------------------------------------------
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_mgr')::uuid);
@@ -337,11 +337,11 @@ select throws_ok($$ select ce_t.fix('lots', 'CU-1', '{"params":{"method":"hcm","
 select lives_ok($$ select ce_t.fix('lots', 'CU-1', '{"params":{"method":"hcm","temp":161,"time":240,"pressure":150}}', 'correctLot') $$, 'the RB head corrects the temperature');
 select is(ce_t.lot('CU-1') -> 'params', '{"method":"oven","temp":161,"time":240}'::jsonb, 'the stored method stays and no pressure appears');
 select is(ce_t.lot('CU-1') -> 'corrections' -> -1 -> 'changes', '{"temp":[160,161]}'::jsonb, 'only the temperature is in the changes');
-select is(ce_t.verdict('CU-1'), 'hold ["อุณหภูมิอบ 161 °C นอกสเปก", "เวลาอบ 240 นาที นอกสเปก"]', 'judged by the spec as it is now');
+select is(ce_t.verdict('CU-1'), 'hold ["อุณหภูมิอบ 161 °C นอกสเปก 155±2", "เวลาอบ 240 นาที นอกสเปก 200±10"]', 'judged by the spec as it is now');
 -- ปลดล็อตที่กักได้เฉพาะ QA: หัวหน้า RB ลบสเปกแล้วแก้ช่องอื่นของล็อต ผลกักเดิมคงอยู่
 select lives_ok($$ select ce_t.spec('RB-T-01', '{}'::jsonb) $$, 'the RB head clears the spec');
 select lives_ok($$ select ce_t.fix('lots', 'CU-1', '{"scrapReason":"note 2"}', 'correctLot') $$, 'and corrects something other than the cure values');
-select is(ce_t.verdict('CU-1'), 'hold ["อุณหภูมิอบ 161 °C นอกสเปก", "เวลาอบ 240 นาที นอกสเปก"]', 'the lot stays on hold with its reasons');
+select is(ce_t.verdict('CU-1'), 'hold ["อุณหภูมิอบ 161 °C นอกสเปก 155±2", "เวลาอบ 240 นาที นอกสเปก 200±10"]', 'the lot stays on hold with its reasons');
 select lives_ok($$ select ce_t.spec('RB-T-01', current_setting('test.spec2')::jsonb) $$, 'the spec is put back');
 select lives_ok($$ select ce_t.fix('lots', 'CU-1', '{"params":{"temp":155,"time":200}}', 'correctLot') $$, 'a correction without a method');
 select is(ce_t.verdict('CU-1') || ' ' || (ce_t.lot('CU-1') -> 'params' ->> 'method'), 'pass [] oven', 'uses the stored one and passes');

@@ -20,7 +20,7 @@
       if (pct >= 0.85) alerts.push({ tone: pct >= 1 ? "bad" : "warn", module: "molds", title: `ถึงรอบล้าง ${mold.id}`, text: `${mold.name} ใช้ไป ${Math.round(pct * 100)}% ของรอบทำความสะอาด` });
     });
     d.lots.filter((lot) => lot.qc === "hold").forEach((lot) => alerts.push({ tone: "warn", module: lot.stage, params: { q: lot.id }, target: { dept: "QA", query: {} }, title: `กักรอตัดสิน ${lot.id}`, text: (lot.holdReasons || []).join(", ") || "รอผลตัดสินจาก QC" }));
-    d.lots.filter((lot) => lot.stage === "mixing" && lot.readyAt > now).forEach((lot) => alerts.push({ tone: "info", module: "mixing", title: `กำลังบ่มยาง ${lot.id}`, text: `เหลืออีก ${fmtDuration(lot.readyAt - now)} จึงส่งต่อไปฉีดได้` }));
+    rules().startedLots(d).filter((lot) => lot.stage === "mixing" && lot.readyAt > now).forEach((lot) => alerts.push({ tone: "info", module: "mixing", title: `กำลังตากยาง ${lot.id}`, text: `เหลืออีก ${fmtDuration(lot.readyAt - now)} จึงส่งต่อไปฉีดได้` }));
     d.transfers.filter((transfer) => transfer.status === "in_transit").forEach((transfer) => alerts.push({ tone: "info", module: "wip", title: `รอรับมอบ ${transfer.id}`, text: `${STAGE_LABEL[transfer.from]} → ${STAGE_LABEL[transfer.to]} ${transfer.qtySent} ${transfer.uom}` }));
     d.orders.filter((order) => ["released", "in_progress", "on_hold"].includes(order.status) && order.dueDate - now < 3 * DAY).forEach((order) => alerts.push({ tone: order.dueDate < now ? "bad" : "warn", module: "orders", title: `ใกล้กำหนดส่ง ${order.id}`, text: `${order.customer} ส่ง ${fmtDate(order.dueDate)} ผลิตแล้ว ${Math.round((order.producedQty / order.targetQty) * 100)}%` }));
     d.ncrs.filter((ncr) => ncr.status === "open").forEach((ncr) => alerts.push({ tone: ncr.severity === "critical" ? "bad" : "warn", module: "ncr", title: `NCR เปิดอยู่ ${ncr.id}`, text: ncr.title }));
@@ -43,7 +43,7 @@
     if (!code) return null;
     const order = d.orders.find((item) => item.id === code);
     if (order) return { kind: "order", item: order };
-    const lot = d.lots.find((item) => item.id === code);
+    const lot = [...d.lots, ...(d.openLots ?? [])].find((item) => item.id === code); // รวมล็อตที่ยังทำไม่ครบขั้น
     if (lot) return { kind: "lot", item: lot };
     const box = d.fgBoxes.find((item) => item.id === code);
     if (box) return { kind: "box", item: box };
@@ -96,7 +96,7 @@
         kind: "material", id: start.item.lotNo, item: start.item,
         children: requisitions.map((requisition) => {
           // ใบเบิกหนึ่งใบมีล็อตผสมได้หลายล็อต (ชุดละล็อต)
-          return { kind: "requisition", id: requisition.id, item: requisition, children: rules().mixingLotsOf(requisition, d.lots).map((lot) => fromLot(lot, 0)) };
+          return { kind: "requisition", id: requisition.id, item: requisition, children: rules().mixingLotsOf(requisition, rules().startedLots(d)).map((lot) => fromLot(lot, 0)) };
         }),
       };
     }
@@ -106,18 +106,22 @@
   // เป้าหมายอัตราได้ของดีต่อสถานี (%) และรวม 4 ขั้นตอน
   const YIELD_TARGET = Object.freeze({ mixing: 99, extrusion: 97, curing: 98, finishing: 99, overall: 95 });
   // งานค้างของแต่ละสถานี (สายการผลิตบนหน้าภาพรวมและหน้าส่งมอบ WIP) · transferable(lot) = จำนวนที่ล็อตส่งต่อได้ตอนนี้ (actions.transferableQty)
-  // held กักรอตัดสิน · resting กำลังบ่ม (ห้องผสม) · incoming ใบส่งมอบที่รอรับ · ready รับแล้วยังใช้ไม่หมด (ห้องผสม = ชุดผสมของใบเบิกที่จ่ายครบที่ยังรอผสม) · sendable ล็อตที่พร้อมส่งต่อ
+  // ready รวมล็อตที่ผ่านของสถานีก่อนหน้าที่ตากครบและยังเหลือ (หยิบได้เลย ไม่มีใบส่งมอบ · 20270309010000) และขั้นที่ค้างของสถานีนั้น
+  // held กักรอตัดสิน · resting กำลังตาก (ห้องผสม) · incoming ใบส่งมอบที่รอรับ · ready รับแล้วยังใช้ไม่หมด (ห้องผสม = ชุดผสมของใบเบิกที่จ่ายครบที่ยังรอผสม) · sendable ล็อตที่พร้อมส่งต่อ
   function stationBacklog(d, now, transferable) {
-    const { STAGES, mixableRequisitions, waitingBatches } = rules();
+    const { STAGES, PREV_STAGE, mixableRequisitions, waitingBatches, startedLots } = rules();
+    const started = startedLots(d);
     return STAGES.map((stage) => {
+      const open = (d.openLots ?? []).filter((lot) => lot.stage === stage);
       const lots = d.lots.filter((lot) => lot.stage === stage);
       const inbound = d.transfers.filter((transfer) => transfer.to === stage);
       return {
         stage, lots,
         held: lots.filter((lot) => lot.qc === "hold").length,
-        resting: stage === "mixing" ? lots.filter((lot) => lot.readyAt > now).length : 0,
+        resting: stage === "mixing" ? [...lots, ...open].filter((lot) => lot.readyAt > now).length : 0,
         incoming: inbound.filter((transfer) => transfer.status === "in_transit").length,
-        ready: stage === "mixing" ? mixableRequisitions(d).reduce((sum, requisition) => sum + waitingBatches(requisition, d.lots).length, 0) : inbound.filter((transfer) => transfer.status === "received" && transfer.remaining > 0.0001).length,
+        ready: open.filter((lot) => !(lot.readyAt > now)).length + (stage === "mixing" ? mixableRequisitions(d).reduce((sum, requisition) => sum + waitingBatches(requisition, started).length, 0)
+          : inbound.filter((transfer) => transfer.status === "received" && transfer.remaining > 0.0001).length + d.lots.filter((lot) => lot.stage === PREV_STAGE[stage] && transferable(lot) > 0).length),
         sendable: lots.filter((lot) => transferable(lot) > 0).length,
       };
     });
