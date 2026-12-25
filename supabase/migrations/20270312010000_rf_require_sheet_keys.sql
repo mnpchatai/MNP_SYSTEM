@@ -15,6 +15,7 @@
 -- นิยามที่ replace (ลายเซ็นเดิม คง owner / grant เดิม · เริ่มจากนิยามล่าสุดบน main bfba5c4e
 --   · md5 ของ pg_get_functiondef ก่อนแก้ วัดบนฐาน local ที่ apply migration ครบถึง 20270311010000 ขึ้นบรรทัดแบบ LF):
 --   - private.rf_save_lots(public.employees, text, boolean, boolean, text, jsonb, bigint, bigint)  จาก 20270311010000  14a748e0567e0f5aa09620a2d010c86a
+--   ตรวจหลัง apply (วัดแบบเดียวกัน): md5 = e4cb90f13ad093ffa151457b989f7c41 · proacl = {postgres=X/postgres}
 --
 -- ลำดับ deploy (AGENTS.md "Deployment order"): หน้าเว็บบน main ตั้งแต่ bfba5c4e ส่งคีย์ทั้งสองทุกครั้ง จึง apply ก่อนหรือหลัง merge ก็ได้
 --   ต้องได้รับอนุมัติจากผู้ใช้สำหรับไฟล์นี้ก่อน apply · เทียบ md5 ข้างบนกับ production แล้ว apply "ไฟล์ที่อยู่บน branch" ตรง ๆ
