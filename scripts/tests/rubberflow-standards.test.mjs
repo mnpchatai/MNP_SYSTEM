@@ -169,3 +169,50 @@ test("recipe check: mixing numbers on the sheet that differ from the recipe are 
   assert.equal(rules.standardRecipe({ ...data, orders: [] }, sheet(), [{ code: "DM01", recipeId: "R-1" }])?.id, "R-1");
   assert.equal(rules.standardRecipe({ ...data, orders: [] }, sheet()), null);
 });
+
+test("codes on order without a sheet: one row per code, the earliest delivery first, and the order's own colour is never used", () => {
+  const order = (id, itemCode, dueDate, extra = {}) => ({ id, itemCode, dueDate, status: "released", customer: "ลูกค้าตัวอย่าง ข", color: "ดำ", ...extra });
+  const CODED = "RB-DM02-01-RD02-300-0-50";
+  const data = {
+    standards: [sheet(), sheet({ id: "STD-R", color: "RD02" })],
+    orders: [
+      order("WO-1", ITEM, 50), // มีใบใช้งานสองสี: ต้องเลือกสี ไม่ใช่ไม่มีใบ
+      order("WO-2", "RB-DM01-02-BK01-1000-10-20", 40), // มีใบใช้งาน
+      order("WO-3", CODED, 30), order("WO-4", ` ${CODED.toLowerCase()} `, 20, { status: "planned" }),
+      order("WO-5", "RB-DM03-01-300-0-50", 25, { color: "แดง" }),
+      order("WO-6", "FG-100", 10, { status: "on_hold" }),
+      order("WO-7", "RB-DM04-01-300-0-50", 5, { status: "completed" }), order("WO-8", "RB-DM05-01-300-0-50", 5, { status: "cancelled" }),
+      order("WO-9", "RB-DM06-01-300-0-50", null), order("WO-0", "", 1),
+    ],
+  };
+  assert.equal(rules.standardFor(data, data.orders[0]).needColor, true);
+  const rows = rules.standardMissing(data);
+  assert.deepEqual(rows.map((row) => [row.code, row.color, row.valid, row.dueDate, row.orders.map((item) => item.id), row.drafts.length, row.needsNew]), [
+    ["FG-100", "", false, 10, ["WO-6"], 0, true],
+    [CODED, "RD02", true, 20, ["WO-4", "WO-3"], 0, true],
+    ["RB-DM03-01-300-0-50", "", true, 25, ["WO-5"], 0, true],
+    ["RB-DM06-01-300-0-50", "", true, Infinity, ["WO-9"], 0, true],
+  ]);
+  assert.equal(rows[1].itemCode, "RB-DM02-01-300-0-50", "the sheet's own code has no colour in it");
+  assert.deepEqual(rules.standardMissing({}), [], "an older database sends no sheets");
+});
+
+test("codes on order without a sheet: a draft that would be used is named, and another customer's draft or colour is not", () => {
+  const order = (id, customer, extra = {}) => ({ id, itemCode: "RB-DM01-02-BK01-1000-10-20", customer, status: "released", dueDate: 1, ...extra });
+  const draft = (id, extra = {}) => sheet({ id, status: "draft", ...extra });
+  const rows = (standards, orders) => rules.standardMissing({ standards, orders }).map((row) => [row.drafts.map((item) => item.id), row.needsNew]);
+  assert.deepEqual(rows([draft("D-1")], [order("WO-1", "ก"), order("WO-2", "ข")]), [[["D-1"], false]], "one general draft serves both orders");
+  assert.deepEqual(rows([draft("D-1", { customer: "ก" })], [order("WO-1", "ก"), order("WO-2", "ข")]), [[["D-1"], true]], "the other customer still needs a sheet");
+  assert.deepEqual(rows([draft("D-1", { customer: "ค" }), draft("D-2", { color: "RD02" }), draft("D-3", { status: "retired" })], [order("WO-1", "ก")]), [[[], true]]);
+  assert.deepEqual(rows([sheet({ customer: "ก" })], [order("WO-1", "ก"), order("WO-2", "ข")]), [[[], true]], "an approved sheet of one customer does not cover the others");
+});
+
+test("what is wrong with a draft falls in three causes, and a sheet can have more than one", () => {
+  const causes = (extra) => rules.standardGaps(sheet({ status: "draft", ...extra })).map(rules.gapCause);
+  assert.deepEqual(causes({}), []);
+  assert.deepEqual(causes({ unknownCode: true }), ["code"]);
+  assert.deepEqual(causes({ itemCode: "FG-100" }).slice(0, 1), ["code"]);
+  assert.deepEqual(causes({ color: "" }), ["value"]);
+  assert.deepEqual(causes({ unknownCode: true, values: values({ oven: { temp: { target: 160 } } }), issues: [{ path: "itemCode", text: "อ่านรหัสได้สองแบบ" }] }), ["code", "value", "note"], "a problem noted at import is a note, whatever field it is about");
+  assert.deepEqual(rules.STD_CAUSES.map((cause) => cause.id), ["code", "value", "note"]);
+});

@@ -2731,3 +2731,171 @@ test("a lost row is reported at its own station only, after the reason of a refu
   ui.done = { lots: ["MX-1"], keys: [key(1, 1)], text: "บันทึกแล้ว" };
   assert.doesNotMatch(work(), /ขั้นนี้มีคนบันทึกแล้ว/, "no false alarm for the user's own save");
 });
+
+// ใบสั่งผลิตสมมติที่ยังเปิดอยู่ (ค่าอื่นมาจากใบสั่งผลิตในชุดสาธิต)
+function addOrder(env, id, itemCode, days, extra = {}) {
+  const { DAY } = env.context.MNP_RUBBERFLOW_RULES;
+  const base = env.store.data().orders[0];
+  env.store.data().orders.push({ ...structuredClone(base), id, itemCode, demoItemCode: undefined, status: "released", customer: "ลูกค้าตัวอย่าง ก", color: "ดำ", dueDate: Date.now() + days * DAY, ...extra });
+}
+const needRows = (html) => html.match(/<li class="rfs-need[\s\S]*?<\/li>/g) ?? [];
+
+test("codes on order without a sheet: listed by delivery date, a draft leads to that draft, and the new-sheet form opens with the code", async () => {
+  const env = load();
+  env.store.setUser("U02");
+  const drafts = env.store.data().standards.filter((row) => row.status === "draft");
+  addOrder(env, "WO-T-1", "RB-DM08-01-RD02-300-0-50", 9);
+  addOrder(env, "WO-T-2", "RB-DM08-01-RD02-300-0-50", -3);
+  addOrder(env, "WO-T-3", "RB-DM09-01-300-0-50", -2);
+  addOrder(env, "WO-T-4", drafts[0].itemCode, 4);
+  const all = await env.render("p=recipes&view=std");
+  assert.match(text(all), /สั่งผลิตแล้ว ยังไม่มีใบ ?4/, "three codes here and one demo order");
+  const html = await env.render("p=recipes&view=std&st=none");
+  const rows = needRows(html).map((row) => text(row).replace(/\s+/g, " ").trim());
+  assert.equal(rows.length, 4);
+  assert.match(html, /class="rfs-page is-alone"/, "no sheet beside a list of codes that have none");
+  assert.match(rows[0], /RB-DM08-01-300-0-50 .*RD02 ?เลยกำหนดส่ง .* WO-T-2 และอีก 1 ใบสั่งผลิต ?สร้างใบ/);
+  assert.match(rows[1], /RB-DM09-01-300-0-50 ?เลยกำหนดส่ง .* WO-T-3 ?สร้างใบ/);
+  assert.match(rows.find((row) => row.includes("WO-T-4")), /มีร่างแล้ว รออนุมัติ ?เปิดร่าง$/, "no second sheet for a code that has a draft");
+  assert.match(rows.find((row) => row.includes("OR-4030")), /รหัสไม่ใช่รูปแบบ RB- ออกใบมาตรฐานไม่ได้$/);
+  assert.doesNotMatch(rows.join(), /ดำ/, "the order's colour is not shown as a fact");
+  assert.doesNotMatch(html, /undefined|NaN|Infinity/);
+  assert.equal(needRows(await env.render("p=recipes&view=std&st=none&q=WO-T-3")).length, 1);
+  assert.match(await env.render("p=recipes&view=std&st=none&q=zzz"), /ไม่พบใบที่ตรงกับ “zzz”/);
+
+  const page = standardsPage(env, "p=recipes&view=std&st=none");
+  await page.click("[data-rfs-new]", { rfsNew: "RB-DM08-01-RD02-300-0-50" });
+  assert.match(page.node.innerHTML, /data-rfs-f="itemCode"[^>]*value="RB-DM08-01-300-0-50"/);
+  assert.match(page.node.innerHTML, /data-rfs-f="color"[^>]*value="RD02"/);
+  const bare = standardsPage(env, "p=recipes&view=std&st=none");
+  await bare.click("[data-rfs-new]", { rfsNew: "RB-DM09-01-300-0-50" });
+  assert.match(bare.node.innerHTML, /data-rfs-f="itemCode"[^>]*value="RB-DM09-01-300-0-50"/);
+  assert.doesNotMatch(bare.node.innerHTML, /data-rfs-f="color"[^>]*value="[^"]/, "the colour is asked, not guessed");
+  const open = standardsPage(env, "p=recipes&view=std&st=none");
+  await open.click("[data-rfs-open]", { rfsOpen: drafts[0].id });
+  assert.match(env.log.hash, new RegExp(`st=none.*sel=${drafts[0].id}`));
+  assert.match(open.node.innerHTML, /rfs-flow/);
+});
+
+test("codes on order without a sheet: what is typed for one code stays with that code, and saving makes a draft of it", async () => {
+  const env = load();
+  env.store.setUser("U02");
+  addOrder(env, "WO-T-1", "RB-DM08-01-RD02-300-0-50", 9);
+  addOrder(env, "WO-T-2", "RB-DM09-01-300-0-50", 5);
+  const key = "new:RB-DM08-01-RD02-300-0-50";
+  const page = standardsPage(env, "p=recipes&view=std&st=none");
+  await page.click("[data-rfs-new]", { rfsNew: "RB-DM08-01-RD02-300-0-50" });
+  assert.doesNotMatch(await env.render("p=recipes&view=std&st=none"), /กรอกต่อ/, "opening the form is not an edit");
+  env.log.hash = `#/rubberflow?p=recipes&view=std&st=none&sel=${encodeURIComponent(key)}`;
+  page.type(key, "oven.temp", "150");
+  const rows = needRows(await env.render("p=recipes&view=std&st=none"));
+  assert.match(rows.find((row) => row.includes("WO-T-1")), />กรอกต่อ</);
+  assert.match(rows.find((row) => row.includes("WO-T-2")), />สร้างใบ</);
+  await page.submit(key);
+  const made = env.store.data().standards.find((row) => row.itemCode === "RB-DM08-01-300-0-50");
+  assert.deepEqual([made?.color, made?.status, made?.values.oven.temp.target], ["RD02", "draft", 150], env.log.toasts.at(-1)?.[0]);
+  assert.match(text(needRows(await env.render("p=recipes&view=std&st=none")).find((row) => row.includes("WO-T-1"))), /มีร่างแล้ว ต้องแก้\s*เปิดร่าง/);
+});
+
+test("codes on order without a sheet: people who cannot draft see the list without the button, and a full set of sheets hides the bar", async () => {
+  const env = load();
+  env.store.setUser("U02");
+  addOrder(env, "WO-T-1", "RB-DM08-01-RD02-300-0-50", 9);
+  const ctx = env.ctx("p=recipes&view=std&st=none");
+  const reader = env.context.MNP_RUBBERFLOW_STANDARDS.view({ ...ctx, can: () => false });
+  assert.match(reader.html, /WO-T-1/);
+  assert.doesNotMatch(reader.html, /data-rfs-new|data-rfs-pick/);
+  env.store.data().orders = env.store.data().orders.filter((order) => order.id !== "WO-T-1" && env.context.MNP_RUBBERFLOW_RULES.orderItemCode(order).startsWith("RB-"));
+  assert.doesNotMatch(await env.render("p=recipes&view=std"), /rfs-needbar/);
+  assert.match(await env.render("p=recipes&view=std&st=none"), /ใบสั่งผลิตที่เปิดอยู่มีใบมาตรฐานใช้งานครบแล้ว/);
+  env.store.data().standards = [];
+  addOrder(env, "WO-T-2", "RB-DM08-01-RD02-300-0-50", 9);
+  assert.match(await env.render("p=recipes&view=std&st=none"), /WO-T-2/, "the list works before the first sheet exists");
+});
+
+test("sheets that need a fix can be narrowed by cause, and the cause chosen is the one the row names first", async () => {
+  const env = load();
+  env.store.setUser("U02");
+  const base = env.store.data().standards.find((row) => row.status === "draft" && env.context.MNP_RUBBERFLOW_RULES.standardState(row) === "ready");
+  const add = (id, extra) => env.store.data().standards.push({ ...structuredClone(base), id, color: id, ...extra });
+  add("CODE", { unknownCode: true });
+  add("BOTH", { unknownCode: true, issues: [{ path: "oven.min", text: "อ่านได้สองค่า" }] });
+  add("NOTE", { issues: [{ path: "", text: "หมายเหตุจากใบเดิม" }] });
+  const fix = await env.render("p=recipes&view=std&st=fix");
+  const chips = text(fix.match(/<div class="rfs-whys"[\s\S]*?<\/div>/)[0]).replace(/\s+/g, " ");
+  assert.match(chips, /รหัสยาง 2.*ขาดค่า 1.*ปัญหาจากใบเดิม 2/);
+  assert.doesNotMatch(await env.render("p=recipes&view=std"), /rfs-whys/, "only under the state it explains");
+  const list = (html) => [...html.matchAll(/data-rfs-open="([^"]+)"/g)].map((match) => match[1]);
+  const note = await env.render("p=recipes&view=std&st=fix.note");
+  assert.deepEqual(list(note).sort(), ["BOTH", "NOTE"]);
+  assert.match(note.slice(note.indexOf('data-rfs-open="BOTH"')), /^[\s\S]*?<small[^>]*>อ่านได้สองค่า/);
+  assert.deepEqual(list(await env.render("p=recipes&view=std&st=fix.code")).sort(), ["BOTH", "CODE"]);
+  assert.equal(list(await env.render("p=recipes&view=std&st=fix.zzz")).length, 4, "an unknown cause shows every sheet that needs a fix");
+  const page = standardsPage(env, "p=recipes&view=std&st=fix");
+  await page.click("[data-rfs-why]", { rfsWhy: "code" });
+  assert.match(env.log.hash, /st=fix\.code/);
+  await page.click("[data-rfs-why]", { rfsWhy: "code" });
+  assert.match(env.log.hash, /st=fix(&|$)/, "a second tap shows every cause again");
+});
+
+test("bulk approval: every value that holds a lot is shown with its tolerance, and sheets with an open tolerance come apart", async () => {
+  const env = load();
+  env.store.setUser("U02");
+  const { data } = env.store;
+  const rules = env.context.MNP_RUBBERFLOW_RULES;
+  const base = data().standards.find((row) => row.itemCode === DOOR_STD && row.status === "approved");
+  const closed = { ...structuredClone(base), id: "STD-CLOSED", status: "draft", rev: 3 };
+  closed.values.oven = { ...closed.values.oven, temp: { target: 92, tol: 5 }, min: { target: 40, tol: 2 } };
+  closed.values.raw = Object.fromEntries(Object.entries(closed.values.raw).map(([id, pair]) => [id, { ...pair, tol: 0.1 }]));
+  const open = { ...structuredClone(closed), id: "STD-OPEN", color: "RD02", rev: 1, customer: "ลูกค้าตัวอย่าง ก" };
+  open.values.oven.min = { target: 45 };
+  data().standards.push(closed, open);
+  data().standardTols = data().standardTols.map((row) => (row.id === "ovenMin" ? { ...row, tol: null } : row));
+  assert.deepEqual([rules.standardOpenTols(closed.values, rules.standardTols(data())).length > 0, rules.standardOpenTols(open.values, rules.standardTols(data())).length > 0], [false, true]);
+  const dialog = env.context.MNP_RUBBERFLOW_DIALOGS.standardApprove(env.ctx(), { ids: ["STD-CLOSED", "STD-OPEN"] }).html;
+  const [first, second] = dialog.match(/<section class="rfs-bulk">[\s\S]*?<\/section>/g);
+  assert.match(text(first), /^\s*ยังมีค่าที่ไม่กักล็อต 1 ใบ[\s\S]*RD02[\s\S]*ลูกค้าตัวอย่าง ก[\s\S]*Rev\.1/);
+  assert.match(first, /<b class="is-off">45<\/b>/);
+  assert.match(text(second), /^\s*กักล็อตได้ทุกค่า 1 ใบ[\s\S]*Rev\.3 แทน Rev\.2/);
+  assert.match(second, /<b>92 ?± ?5<\/b>/);
+  assert.match(second, /<b>40 ?± ?2<\/b>/);
+  assert.match(second, /<b>88 ?± ?5<\/b>/, "the department's tolerance is the one that will be used");
+  assert.doesNotMatch(second, /is-off/);
+  assert.match(text(dialog), /แทนที่ใบที่ใช้งานอยู่ 1 ใบ มีผลกับล็อตที่บันทึกหลังจากนี้/);
+  assert.match(dialog, /data-rf-args='[^']*STD-CLOSED[^']*STD-OPEN/);
+  assert.doesNotMatch(env.context.MNP_RUBBERFLOW_DIALOGS.standardApprove(env.ctx(), { ids: ["STD-OPEN"] }).html, /rfs-bulk/, "one sheet keeps its own dialog");
+});
+
+test("a sheet with a second draft says in its row why it cannot be ticked, and the new parts escape text from the data", async () => {
+  const env = load();
+  env.store.setUser("U02");
+  const all = env.store.data().standards;
+  const ready = all.filter((row) => row.status === "draft" && env.context.MNP_RUBBERFLOW_RULES.standardState(row) === "ready");
+  all.push({ ...structuredClone(ready[0]), id: "STD-TWIN" });
+  const html = await env.render("p=recipes&view=std&st=ready");
+  assert.match(html, /data-rfs-pick="STD-TWIN" disabled aria-describedby="rfs-twin-STD-TWIN"/);
+  assert.match(html, /<small id="rfs-twin-STD-TWIN">มีร่างซ้ำ เปิดใบแล้วอนุมัติทีละใบ<\/small>/);
+  assert.doesNotMatch(html, new RegExp(`id="rfs-twin-${ready[1].id}"`));
+  env.store.setUser("U03");
+  assert.doesNotMatch(await env.render("p=recipes&view=std&st=ready"), /rfs-twin-/, "people who cannot approve have no box to explain");
+
+  env.store.setUser("U02");
+  addOrder(env, XSS, "RB-DM08-01-300-0-50", 2, { customer: XSS });
+  addOrder(env, "WO-T-9", `RB-${XSS}`, 1);
+  all.push({ ...structuredClone(ready[1]), id: "STD-X", color: XSS, customer: XSS });
+  for (const query of ["st=none", "st=ready", `st=none&sel=${encodeURIComponent(`new:${XSS}`)}`, `st=${encodeURIComponent(`fix.${XSS}`)}`]) assert.doesNotMatch(await env.render(`p=recipes&view=std&${query}`), /<script>alert/i, query);
+  assert.doesNotMatch(env.context.MNP_RUBBERFLOW_DIALOGS.standardApprove(env.ctx(), { ids: [ready[1].id, "STD-X"] }).html, /<script>alert/i);
+});
+
+test("the alert for waiting sheets reaches the approver only and opens the list that waits", async () => {
+  const env = load();
+  env.store.setUser("U02");
+  const count = (html) => Number(/แจ้งเตือน \((\d+)\)/.exec(text(html))?.[1]);
+  const head = count(await env.render("p=recipes&view=std"));
+  const alerts = env.context.MNP_RUBBERFLOW_DIALOGS.alerts(env.ctx());
+  assert.match(alerts.html ?? alerts, /ใบมาตรฐานรออนุมัติ 2 ใบ[\s\S]*?href="#\/rubberflow\?p=recipes&amp;view=std&amp;st=ready"/);
+  env.store.setUser("U03");
+  assert.equal(count(await env.render("p=recipes&view=std")), head - 1);
+  const other = env.context.MNP_RUBBERFLOW_DIALOGS.alerts(env.ctx());
+  assert.doesNotMatch(other.html ?? other, /ใบมาตรฐานรออนุมัติ/);
+});

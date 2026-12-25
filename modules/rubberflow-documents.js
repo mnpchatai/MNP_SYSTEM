@@ -244,7 +244,7 @@
   // ---------- การแจ้งเตือน ----------
   dialogs.alerts = (ctx) => {
     const { data, now, ui, derive } = ctx;
-    const alerts = derive.buildAlerts(data, now);
+    const alerts = derive.buildAlerts(data, now, ctx.can);
     const body = alerts.length ? `<div class="rf-stack">${alerts.map((alert) => ui.callout(alert.tone, `<div class="rf-row rf-between rf-grow"><div><strong>${esc(alert.title)}</strong><br>${esc(alert.text)}</div>${alertHref(ctx, alert) ? `<a class="btn rf-btn secondary small" href="${esc(alertHref(ctx, alert))}" data-rf-close>ไปที่หน้า</a>` : ""}</div>`)).join("")}</div>` : ui.empty("ไม่มีการแจ้งเตือน");
     const html = ui.dialog("alerts", "การแจ้งเตือน", body);
     return { html };

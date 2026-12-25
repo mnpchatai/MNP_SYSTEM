@@ -518,7 +518,7 @@
     const { data, user, now } = ctx;
     // โหมดฐานข้อมูล: ผู้ใช้คือพนักงานที่ล็อกอิน (หรือบัญชีทดสอบที่ admin เลือกในโหมดทดสอบ) ไม่มีตัวเลือกบทบาทสาธิตและไม่มีรีเซ็ต (ข้อมูลหลักอยู่ในฐานข้อมูล) · ล้างข้อมูลทดสอบ = เฉพาะ admin ตัวจริงในโหมดทดสอบ (ฐานข้อมูลตรวจซ้ำ)
     if (store.isRemote()) {
-      const alerts = user && store.status() === "ready" ? derive.buildAlerts(data, now) : [];
+      const alerts = user && store.status() === "ready" ? derive.buildAlerts(data, now, ctx.can) : [];
       const bad = alerts.some((alert) => alert.tone === "bad");
       const tools = user && store.status() === "ready" ? `<form novalidate class="rf-scan" data-rf-scan role="search"><label class="sr-only" for="rf-scan-code">สแกนหรือพิมพ์รหัส</label>${ui.input("code", { id: "rf-scan-code", placeholder: "สแกนหรือพิมพ์รหัส: ล็อต กล่อง ใบสั่งผลิต ล็อตวัตถุดิบ…", type: "search" })}<button class="btn rf-btn secondary" type="submit">ค้นหา</button></form>
         <div class="rf-row">${ui.openButton(`แจ้งเตือน${alerts.length ? ` (${alerts.length})` : ""}`, "alerts", {}, { className: `secondary rf-alerts-btn${bad ? " is-bad" : alerts.length ? " is-warn" : ""}` })}</div>` : "";
@@ -528,7 +528,7 @@
     const persona = `<label class="rf-persona"><span>บทบาทสาธิต</span>${ui.select("user", options, { value: user?.id ?? "", placeholder: user ? null : "เลือกบทบาทสาธิต…", extra: "data-rf-user" })}</label>`;
     // ยังไม่เลือกบทบาท: มีแค่ช่องเลือกบทบาท (สแกน แจ้งเตือน และรีเซ็ตใช้ได้หลังรู้บทบาท)
     if (!user) return `<div class="rf-toolbar">${persona}</div>`;
-    const alerts = derive.buildAlerts(data, now);
+    const alerts = derive.buildAlerts(data, now, ctx.can);
     const bad = alerts.some((alert) => alert.tone === "bad");
     return `<div class="rf-toolbar">
         ${persona}

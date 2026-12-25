@@ -534,3 +534,22 @@ test("an extra requisition does not count toward what the work order still needs
   assert.equal(rules.remainingBatches(order, recipe, [row({ extra: { reason: "ของเสีย" } })]), 1);
   assert.equal(rules.remainingBatches(order, recipe, [row({})]), 0);
 });
+
+test("alerts: sheets waiting for approval are one line with their number, only for people who can approve", () => {
+  const d = seed.buildSeed(NOW);
+  const ready = d.standards.filter((sheet) => rules.standardState(sheet) === "ready").length;
+  assert.ok(ready > 1);
+  const approver = (right) => right === "approveStandard";
+  const waiting = (alerts) => alerts.filter((alert) => /^ใบมาตรฐานรออนุมัติ/.test(alert.title));
+  const alerts = derive.buildAlerts(d, NOW, approver);
+  assert.deepEqual(waiting(alerts).map((alert) => [alert.title, alert.module, { ...alert.params }]), [[`ใบมาตรฐานรออนุมัติ ${ready} ใบ`, "recipes", { view: "std", st: "ready" }]]);
+  const rank = { bad: 0, warn: 1, info: 2 };
+  assert.deepEqual(alerts.map((alert) => alert.tone), alerts.map((alert) => alert.tone).sort((a, b) => rank[a] - rank[b]));
+  const others = derive.buildAlerts(d, NOW, (right) => right !== "approveStandard");
+  assert.deepEqual([waiting(others).length, others.length], [0, alerts.length - 1]);
+  assert.equal(derive.buildAlerts(d, NOW).length, others.length, "a caller that names no rights shows nothing extra");
+  d.standards = d.standards.filter((sheet) => rules.standardState(sheet) !== "ready");
+  assert.deepEqual(waiting(derive.buildAlerts(d, NOW, approver)), [], "drafts that still need a fix do not wait for the approver");
+  delete d.standards;
+  assert.deepEqual(waiting(derive.buildAlerts(d, NOW, approver)), [], "an older database sends no sheets");
+});

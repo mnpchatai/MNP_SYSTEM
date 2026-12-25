@@ -1988,6 +1988,11 @@ test("?rfstd=N adds N made-up sheets in every state, the same ones each time, on
     // ชุดเดิมทุกครั้ง และเปิดซ้ำไม่เพิ่ม
     assert.deepEqual(generated(await rfScenario(rf, { rfStd: 136 }).master()), sheets);
     assert.deepEqual(generated(await rfScenario(rf, { rfStd: 136, storage: s.storage }).master()), sheets);
+    // ใบสั่งผลิตของรหัสที่ยังไม่มีใบ: หนึ่งแถวต่อรหัส บางรหัสหลายใบสั่งผลิต บางรหัสมีร่างแล้ว
+    const missing = R.standardMissing(master);
+    assert.ok(missing.length > 30, String(missing.length));
+    assert.ok(missing.some((row) => row.orders.length > 1) && missing.some((row) => row.valid && !row.color));
+    assert.deepEqual([...new Set(missing.filter((row) => row.drafts.length).map((row) => R.standardState(row.drafts[0])))].sort(), ["fix", "ready"]);
     // อนุมัติร่างที่พร้อมได้จริง
     const ready = sheets.find((sheet) => R.standardState(sheet) === "ready" && drafts.filter((key) => key === `${sheet.itemCode}|${sheet.color}|${sheet.customer}`).length === 1);
     const approved = await s.run("persona-rbh", "approveStandards", { ids: [ready.id] });

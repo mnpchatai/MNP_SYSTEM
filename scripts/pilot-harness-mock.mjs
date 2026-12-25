@@ -3484,6 +3484,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     const colors = ["BK01", "RD02", "GN03", "WH01", "OR01", "YE03"];
     const rows = [];
     const items = [];
+    const drafted = {};
     const valuesFor = (type) => {
       const size = (target) => (random() < 0.6 ? { target, tol: one([0.2, 0.3, 0.5]) } : { target });
       const profile = random() < 0.5 ? { od: size(int(20, 60)) } : { th: size(int(2, 9)) };
@@ -3506,7 +3507,9 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       // วงนอกเท่าลำดับกลุ่ม: รหัสจึงไม่ซ้ำกัน
       const size = `${100 + ((group * 7) % 29) * 50}-${type === "01" ? 0 : 2 + (group % 13)}-${100 + group}`;
       const itemCode = `RB-${compound}-${type}-${size}`;
-      if (kind !== "unknown") items.push([`RB-${compound}-${type}-${color}-${size}`, `ยางสาธิต ${compound} ${color} ลำดับ ${group + 1}`]);
+      const fullCode = `RB-${compound}-${type}-${color}-${size}`;
+      if (kind !== "unknown") items.push([fullCode, `ยางสาธิต ${compound} ${color} ลำดับ ${group + 1}`]);
+      if (["ready", "missing", "twin"].includes(kind)) drafted[kind] ??= fullCode;
       const values = valuesFor(type);
       const head = { itemCode, color };
       if (kind === "missing") {
@@ -3531,9 +3534,46 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     rfMaster.version += 1;
     rfMaster.standards = [...rfMaster.standards.filter((row) => !row.id.startsWith("STD-GEN-")), ...rows].sort(rfSorter("standards"));
     for (const row of rows) rfMaster.versions.standards[row.id] = rfMaster.version;
+    rfStdOrders(drafted, items);
     rfMaster.stdSeeded = rfStdCount;
     rfPersist();
     rfDemoBomItems(items);
+  }
+  // ใบสั่งผลิตที่ยังไม่มีใบมาตรฐานของชุด ?rfstd=N (รายการ "ยังไม่มีใบ"): สูงสุด 36 รหัส บางรหัสมีหลายใบสั่งผลิต ไม่ระบุสี หรือเลยกำหนดส่ง + รหัสที่มีแค่ร่าง (พร้อมอนุมัติ / ต้องแก้ / ร่างซ้ำ)
+  function rfStdOrders(drafted, items) {
+    const A = globalThis.MNP_RUBBERFLOW_ACTIONS;
+    const R = globalThis.MNP_RUBBERFLOW_RULES;
+    const base = rfMaster.recipes.find((row) => row.id === "DEMO-W01" && row.status === "approved");
+    if (!A || !R || !base || rfMaster.orders.some((order) => String(order.customerPo).startsWith("DEMO-STD-"))) return;
+    const d = { ...clone(Object.fromEntries(RF_LISTS.map((list) => [list, rfMaster[list]]))), counters: {}, users: [], audit: [] };
+    for (const row of d.orders) {
+      const match = /^(.+-\d{8})-(\d+)$/.exec(String(row.id));
+      if (match) d.counters[match[1]] = Math.max(d.counters[match[1]] ?? 0, Number(match[2]));
+    }
+    const before = new Set(d.orders.map((order) => order.id));
+    const user = { name: RF_DEMO_STD_BY };
+    const order = (itemCode, dueDays, { customer = "ก", release = true } = {}) => {
+      const now = startedAt - 5 * R.HOUR;
+      const id = A.createOrder(d, { customer: `ลูกค้าตัวอย่าง ${customer}`, customerPo: `DEMO-STD-${d.orders.length - before.size + 1}`, recipeId: base.id, targetQty: 400, color: "ดำ", startDate: startedAt - 20 * DAY, dueDate: startedAt + dueDays * DAY }, { now, user, history: true });
+      Object.assign(d.orders.find((row) => row.id === id), { demoItemCode: itemCode });
+      if (release) A.setOrderStatus(d, { id, status: "released" }, { now: now + R.HOUR, user, history: true });
+    };
+    try {
+      const colors = ["BK01", "RD02", "GN03", "", "WH01"];
+      for (let index = 0; index < Math.min(36, Math.round(rfStdCount / 4)); index += 1) {
+        const type = `0${1 + (index % 5)}`;
+        const code = ["RB", `DM0${1 + (index % 9)}`, type, colors[index % colors.length], 200 + ((index * 11) % 17) * 100, type === "01" ? 0 : 2 + (index % 9), 2000 + index].filter((part) => part !== "").join("-");
+        items.push([code, `ยางสาธิตที่ยังไม่มีใบ ลำดับ ${index + 1}`]);
+        const dueDays = ((index * 7) % 41) - 2;
+        for (let copy = 0; copy < (index % 6 === 0 ? 3 : 1); copy += 1) order(code, dueDays + copy * 4, { customer: ["ก", "ข", "ค"][(index + copy) % 3], release: index % 4 !== 3 });
+      }
+      [drafted.ready, drafted.missing, drafted.twin].filter(Boolean).forEach((code, index) => order(code, 3 + index * 2));
+    } catch (error) {
+      warnOnce("rf-std", `[pilot harness] สร้างใบสั่งผลิตของ ?rfstd ไม่ได้: ${error.message}`);
+      return;
+    }
+    rfMaster.orders = d.orders.map((row) => bomWithout(row, ["itemCode"])).sort(rfSorter("orders"));
+    for (const row of rfMaster.orders) if (!before.has(row.id)) rfMaster.versions.orders[row.id] = rfMaster.version;
   }
   // ?rfmix=1 (ข้อมูลสมมติ · สร้างครั้งเดียวต่อชุดข้อมูล ด้วย action จริงของ modules/rubberflow-actions.js):
   //   สูตร DEMO-MIX4 มีค่ามาตรฐานครบ 4 ส่วน + ใบเบิก 3 ชุดที่ผสมแล้วชุดที่ 1 · ใบเบิก 2 ชุดของ DEMO-W01 (มีค่าเฉพาะขั้น 1 และ 2)

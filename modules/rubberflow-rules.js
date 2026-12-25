@@ -197,24 +197,49 @@
   // ชื่อสีและชื่อลูกค้าเทียบแบบไม่สนตัวพิมพ์และช่องว่างซ้ำ (ตรงกับ private.rf_std_key)
   const nameKey = (value) => String(value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
   // RB-<สูตรยาง>-<รูปทรง>[-<สี>]-<ยาว>-<รู/หนา>-<วงนอก> → รหัสไม่รวมสี + สี (ตรงกับ private.rf_std_code) · รหัสรูปอื่นคืนทั้งรหัส ไม่มีสี valid = false
+  const codeText = (raw) => String(raw ?? "").replace(/\s+/g, "").replace(/-{2,}/g, "-").toUpperCase();
   function stdCode(raw) {
-    const full = String(raw ?? "").replace(/\s+/g, "").replace(/-{2,}/g, "-").toUpperCase();
+    const full = codeText(raw);
     const parts = full.split("-");
     const tail = parts.slice(-3);
     if (parts[0] !== "RB" || parts.length < 6 || !tail.every((part) => /^\d+(\.\d+)?$/.test(part))) return { code: full, color: "", compound: "", type: "", valid: false };
     return { code: [...parts.slice(0, 3), ...tail].join("-"), color: parts.slice(3, -3).join("-"), compound: parts[1], type: parts[2], valid: true };
   }
-  // ใบที่ใช้กับใบสั่งผลิต: ใบที่อนุมัติของรหัสนั้น (รหัสระบุสี = ต้องตรงสี) · ใบของลูกค้ารายนั้นมาก่อนใบทั่วไป · เหลือหลายสี = ต้องเลือกสี (จำไว้ที่ order.stdColor)
-  function standardFor(data, order, pickId) {
+  // ใบของสถานะหนึ่งที่ตรงกับใบสั่งผลิต: รหัสเดียวกัน (รหัสระบุสี = ต้องตรงสี) · ใบของลูกค้ารายนั้นมาก่อนใบทั่วไป
+  function standardChoices(data, order, status = "approved") {
     const item = stdCode(orderItemCode(order));
     const color = nameKey(item.color);
-    const usable = item.code ? (data?.standards ?? []).filter((row) => row.status === "approved" && row.itemCode === item.code && (!color || nameKey(row.color) === color)) : [];
+    const usable = item.code ? (data?.standards ?? []).filter((row) => row.status === status && row.itemCode === item.code && (!color || nameKey(row.color) === color)) : [];
     const customer = nameKey(order?.customer);
     const own = customer ? usable.filter((row) => nameKey(row.customer) === customer) : [];
-    const choices = (own.length ? own : usable.filter((row) => !nameKey(row.customer))).sort((a, b) => (nameKey(a.color) < nameKey(b.color) ? -1 : 1));
+    return (own.length ? own : usable.filter((row) => !nameKey(row.customer))).sort((a, b) => (nameKey(a.color) < nameKey(b.color) ? -1 : 1));
+  }
+  // ใบที่ใช้กับใบสั่งผลิต: ใบที่อนุมัติแล้ว · เหลือหลายสี = ต้องเลือกสี (จำไว้ที่ order.stdColor)
+  function standardFor(data, order, pickId) {
+    const choices = standardChoices(data, order);
     const sheet = choices.length < 2 ? choices[0] ?? null
       : choices.find((row) => row.id === pickId) ?? choices.find((row) => nameKey(row.color) === nameKey(order?.stdColor)) ?? null;
     return { sheet, choices, needColor: choices.length > 1 && !sheet };
+  }
+  // รหัสยางของใบสั่งผลิตที่ยังเปิดอยู่ซึ่งไม่มีใบใช้งาน: หนึ่งแถวต่อรหัส เรียงตามกำหนดส่งที่ใกล้สุด · ต้องเลือกสี (needColor) = มีใบแล้ว จึงไม่อยู่ในนี้
+  // color มาจากรหัสเท่านั้น (สีของใบสั่งผลิตเชื่อไม่ได้ ระบบใส่ "ดำ" ให้เมื่อ BOM ไม่ระบุ) · drafts = ร่างที่ใบสั่งผลิตเหล่านี้จะใช้เมื่ออนุมัติ · needsNew = มีใบสั่งผลิตที่ไม่มีแม้แต่ร่าง
+  function standardMissing(data) {
+    const rows = new Map();
+    for (const order of data?.orders ?? []) {
+      const code = codeText(orderItemCode(order));
+      if (!code || !OPEN_ORDER.includes(order.status) || standardFor(data, order).choices.length) continue;
+      if (!rows.has(code)) { const item = stdCode(code); rows.set(code, { code, itemCode: item.code, color: item.color, valid: item.valid, dueDate: Infinity, orders: [], drafts: [], needsNew: false }); }
+      const row = rows.get(code);
+      const drafts = standardChoices(data, order, "draft");
+      row.orders.push(order);
+      row.dueDate = Math.min(row.dueDate, Number(order.dueDate) || Infinity);
+      row.needsNew ||= !drafts.length;
+      row.drafts.push(...drafts.filter((sheet) => !row.drafts.includes(sheet)));
+    }
+    const due = (order) => Number(order.dueDate) || Infinity;
+    const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+    for (const row of rows.values()) row.orders.sort((a, b) => compare(due(a), due(b)) || compare(a.id, b.id));
+    return [...rows.values()].sort((a, b) => compare(a.dueDate, b.dueDate) || compare(a.code, b.code));
   }
   const standardTols = (data) => Object.fromEntries(STD_TOLS.map(({ id }) => {
     const tol = (data?.standardTols ?? []).find((row) => row.id === id)?.tol;
@@ -385,6 +410,11 @@
     }
     return [...gaps, ...(row?.issues ?? []).map((issue) => ({ path: issue.path ?? "", text: issue.text, issue: true }))];
   }
+  // เรื่องที่ต้องแก้ ใช้กรองรายการ "ต้องแก้": รหัสยาง (ไม่ถูกรูปแบบหรือไม่มีใน BOM) · ค่าที่ขาด · ปัญหาที่จดไว้ตอนนำเข้าใบเดิม
+  const STD_CAUSES = Object.freeze([
+    Object.freeze({ id: "code", label: "รหัสยาง" }), Object.freeze({ id: "value", label: "ขาดค่า" }), Object.freeze({ id: "note", label: "ปัญหาจากใบเดิม" }),
+  ]);
+  const gapCause = (gap) => (gap.issue ? "note" : gap.path === "itemCode" ? "code" : "value");
   // ป้ายสถานะบนหน้าจอ: ต้องแก้ (ร่างที่ยังขาด) · รออนุมัติ (ร่างครบ) · ใช้งาน · เลิกใช้
   const STD_STATES = Object.freeze([
     Object.freeze({ id: "fix", label: "ต้องแก้" }), Object.freeze({ id: "ready", label: "รออนุมัติ" }),
@@ -1218,8 +1248,8 @@
     isCancelled, activeRows, stepsDoneText, doneRows, inProgress, startedLots, lotUsers, lotDoneAt, activeData, recipeSteps, hasStageRest, stageRest, nextMixStage, CURE_ROUTES, cureRouteOf, cureRouteFor, cureStepsOf, cureStepReasons, rangeText, FIX_REASON_MIN, FIX_REASON_MAX, FIX_FORBIDDEN_TEXT, FIX_INVALID_TEXT, FIX_BELOW_USED_TEXT, downstreamText, FIX_PARAMS, boxTouched, lotBlocker, transferUser, transferBlocker, requisitionBlocker, fixFieldLabel, dailyOutputByUnit,
     QA_RELEASE_TEXT, canQaRelease, MATERIAL_RELEASE_TEXT, canReleaseMaterial,
     CURE_METHODS, cureMethodOf, cureKeys, cureField, OLD_CURE_SPEC, orderItemCode, cureSpecFor, cureSpecOf, cureHoldReasons, cureText, hasStd, canSetTolerance, CURE_METHOD_REQUIRED_TEXT, STD_COLOR_TEXT,
-    STD_RAW, STD_SHAPES, HCM_CABINETS, STD_TOLS, STD_STATES, STD_RPM_MAX, cabinetTolKey, nameKey, stdCode, standardFor, standardTols, withTol, standardSpec, standardRef, pairText, pairHolds, pairOut, standardHoldReasons, standardDiffs, standardEntries, STD_SETTINGS, STD_STATIONS, STD_FIELDS, stdFieldOf, stdFieldName, stdValueAt, standardForm, standardPayload, standardChanges, standardSettings, extrusionText,
-    standardGaps, standardState, standardKey, standardRevs, standardTwins, standardPairs, standardOpenTols, standardValues, standardTolMap, standardTolsChanged, standardSame, withoutTols, standardRecipeDiffs, standardRecipe, EXTRA_LABEL, EXTRA_ACTION_TEXT, EXTRA_REASON_TEXT,
+    STD_RAW, STD_SHAPES, HCM_CABINETS, STD_TOLS, STD_STATES, STD_RPM_MAX, cabinetTolKey, nameKey, stdCode, standardChoices, standardFor, standardMissing, standardTols, withTol, standardSpec, standardRef, pairText, pairHolds, pairOut, standardHoldReasons, standardDiffs, standardEntries, STD_SETTINGS, STD_STATIONS, STD_FIELDS, stdFieldOf, stdFieldName, stdValueAt, standardForm, standardPayload, standardChanges, standardSettings, extrusionText,
+    standardGaps, STD_CAUSES, gapCause, standardState, standardKey, standardRevs, standardTwins, standardPairs, standardOpenTols, standardValues, standardTolMap, standardTolsChanged, standardSame, withoutTols, standardRecipeDiffs, standardRecipe, EXTRA_LABEL, EXTRA_ACTION_TEXT, EXTRA_REASON_TEXT,
     DAY, HOUR, STAGES, STAGE_LABEL, NEXT_STAGE, PREV_STAGE, SHIFTS, MACHINES, SPECS, WEIGH_TOL_PCT, WEIGH_TOL_MIN_KG,
     MIX_STAGES, MIX_PARTS, mixKeys, mixPartRequired, BATCH_TAKEN_TEXT, partIncompleteText, isBatchLot, mixingLotsOf, requisitionBatches, waitingBatches, mixedBatchCount, mixedText, issuedPerBatchKg, shareKg, returnableKgOf, PARTS, partLabel, isWeightRecipe, weightBatchKg, phrAsWeight, amountToKg, plainNum, lineWeightText, partTotals, partTotalText, itemStage, recipeStage, RECIPE_DEFAULTS, recipeStandards, recipeLabel, orderLabel, unitText, inSpec, specText, specLimits, EXTRUSION_KEYS, extrusionSpecOf, orderExtrusionSpec, extrusionHoldReasons, weighTolerance, recipeLines, totalPhr, revisionsOf, currentRecipe, recipeOf, currentRecipes, approvedRecipes, lotState, allocateFefo, OPEN_ORDER, orderRemainingKg, MAX_REQ_BATCHES, remainingBatches, nextRequisitionBatches, suggestOrderKg, chemicalNeeds, stats, cpkVerdict,
     fmtDate, fmtDateTime, fmtNum, fmtDuration, ymd, toInputDate, fromInputDate, niceScale,
