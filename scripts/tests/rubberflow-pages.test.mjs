@@ -2317,7 +2317,7 @@ test("standard sheet form: a sheet approved or replaced while someone types keep
   assert.match(await env.render("p=recipes&view=std&sel=" + other.id), /แก้ค้างไว้/, "the list still marks the sheet that has typed values");
   env.log.hash = `#/rubberflow?p=recipes&view=std&sel=${draft.id}`;
   await second.submit(draft.id);
-  assert.match(text(second.node.innerHTML), /Rev\.3 เพิ่งถูกอนุมัติโดย [\s\S]*ค่าที่กรอกยังอยู่ครบแต่ยังไม่ได้บันทึก[\s\S]*ร่าง Rev\.4/);
+  assert.match(text(second.node.innerHTML), /Rev\.3 เพิ่งถูกอนุมัติโดย [\s\S]*ช่องที่คุณแก้ย้ายมาแล้วแต่ยังไม่ได้บันทึก[\s\S]*ร่าง Rev\.4/);
   assert.match(second.node.innerHTML, /data-rfs-f="oven\.temp"[^>]*value="97"/);
   assert.equal(sheets().some((row) => row.status === "draft"), false, "nothing is saved before the person checks it");
   await second.submit(`rev:${draft.id}`);
@@ -2328,6 +2328,111 @@ test("standard sheet form: a sheet approved or replaced while someone types keep
   await idle.click("[data-rfs-edit]", { rfsEdit: next.id });
   assert.equal(env.store.run("approveStandards", { ids: [next.id] }).ok, true);
   assert.doesNotMatch(await env.render(`p=recipes&view=std&sel=${next.id}`), /data-rfs-form=/);
+});
+
+// อีกคนออก Rev. ใหม่ของใบที่ใช้งานอยู่แล้วอนุมัติ (แก้เฉพาะช่องที่ให้มา) · draftId = แก้ร่างนั้นแล้วอนุมัติ
+function approveNext(env, itemCode, change, draftId = "") {
+  const rules = env.context.MNP_RUBBERFLOW_RULES;
+  const back = env.store.user().id;
+  env.store.setUser("U02");
+  const base = env.store.data().standards.find((row) => (draftId ? row.id === draftId : row.itemCode === itemCode && row.status === "approved"));
+  const saved = env.store.run("saveStandard", { ...rules.standardPayload({ ...rules.standardForm(base), ...change }), ...(draftId ? { id: draftId } : {}) });
+  assert.equal(saved.ok, true, saved.error?.message);
+  const id = saved.result;
+  assert.equal(env.store.run("approveStandards", { ids: [id] }).ok, true);
+  env.store.setUser(back);
+  return id;
+}
+const alertOf = (html) => text(html.match(/<div class="rfs-alert[\s\S]*?<\/div>/)?.[0] ?? "").trim();
+
+test("standard sheet form: only the fields the person changed move to the sheet approved meanwhile, and a field both changed is named", async () => {
+  for (const mode of ["replaced", "same draft"]) {
+    const env = load();
+    env.store.setUser("U02");
+    const rules = env.context.MNP_RUBBERFLOW_RULES;
+    const sheets = () => env.store.data().standards.filter((row) => row.itemCode === DOOR_STD);
+    let id = sheets().find((row) => row.status === "approved").id;
+    let key = `rev:${id}`;
+    if (mode === "same draft") key = id = env.store.run("saveStandard", rules.standardPayload({ ...rules.standardForm(sheets().find((row) => row.id === id)), "oven.temp": "95" })).result;
+    const page = standardsPage(env, `p=recipes&view=std&sel=${id}`);
+    await page.click("[data-rfs-edit]", { rfsEdit: key });
+    page.type(key, "mix.notes", "ข้อความใหม่");
+    page.type(key, "hcm.1.speed", "7");
+    const live = approveNext(env, DOOR_STD, { "oven.temp": "110", "hcm.1.temp": "99", "hcm.1.speed": "9" }, mode === "same draft" ? id : "");
+    await page.submit(key);
+    const alert = alertOf(page.node.innerHTML);
+    assert.match(alert, /แก้ช่องเดียวกับคุณ ฟอร์มนี้ใช้ค่าที่คุณกรอก: [^,]*สายพาน[^,]*\(Rev\.3 ใช้ 9\)$/, mode);
+    assert.doesNotMatch(alert, /Oven/, "a field only the other person changed is not a clash");
+    await page.submit(`rev:${live}`);
+    const { values, rev } = sheets().find((row) => row.status === "draft");
+    assert.deepEqual([rev, values.oven.temp.target, values.hcm.cabinets[0].temp.target, values.hcm.cabinets[0].speed, plain(values.mix.notes)], [4, 110, 99, 7, ["ข้อความใหม่"]], mode);
+  }
+});
+
+test("standard sheet form: a tolerance set by the QA head moves alone, and HCM values are named when the new revision has no HCM", async () => {
+  const env = load();
+  env.store.setUser("U09");
+  const sheets = () => env.store.data().standards.filter((row) => row.itemCode === DOOR_STD);
+  const used = sheets().find((row) => row.status === "approved");
+  const page = standardsPage(env, `p=recipes&view=std&sel=${used.id}`);
+  await page.click("[data-rfs-edit]", { rfsEdit: `rev:${used.id}` });
+  page.type(`rev:${used.id}`, "oven.temp.tol", "7");
+  page.type(`rev:${used.id}`, "hcm.1.temp.tol", "3");
+  const live = approveNext(env, DOOR_STD, { "oven.temp": "110", "hcm.on": false });
+  await page.submit(`rev:${used.id}`);
+  assert.match(alertOf(page.node.innerHTML), /ค่า HCM ที่คุณกรอกไม่ได้ใช้ เพราะ Rev\.3 ไม่มีขั้น HCM/);
+  await page.submit(`rev:${live}`);
+  const draft = sheets().find((row) => row.status === "draft");
+  assert.deepEqual([plain(draft.values.oven.temp), draft.values.hcm], [{ target: 110, tol: 7 }, undefined]);
+});
+
+test("standard sheet form: values typed in two drafts of one code are both accounted for, and a changed colour is not dropped silently", async () => {
+  const env = load();
+  env.store.setUser("U02");
+  const rules = env.context.MNP_RUBBERFLOW_RULES;
+  const all = env.store.data().standards;
+  const ready = all.find((row) => row.status === "draft" && rules.standardState(row) === "ready");
+  all.push({ ...structuredClone(ready), id: "STD-TWIN" });
+  const type = async (id, values) => {
+    const page = standardsPage(env, `p=recipes&view=std&sel=${id}`);
+    await page.click("[data-rfs-edit]", { rfsEdit: id });
+    for (const [path, value] of Object.entries(values)) page.type(id, path, value);
+  };
+  await type(ready.id, { "mix.notes": "NOTE-A", color: "GN09" });
+  await type("STD-TWIN", { "mix.notes": "NOTE-B", "step3.note": "NOTE-C" });
+  assert.equal(env.store.run("approveStandards", { ids: [ready.id] }).ok, true);
+  for (const sel of [ready.id, "STD-TWIN"]) {
+    const html = await env.render(`p=recipes&view=std&sel=${sel}`);
+    assert.match(html, new RegExp(`data-rfs-form="rev:${ready.id}"`), "both links lead to the form that holds the values");
+    assert.match(html, /<textarea[^>]*data-rfs-f="mix\.notes"[^>]*>NOTE-A</);
+    assert.match(html, /data-rfs-f="step3\.note"[^>]*value="NOTE-C"/);
+    assert.match(alertOf(html), /ไม่ได้ย้ายสีที่แก้เป็น GN09 เพราะ Rev\. ใหม่ใช้รหัสยาง สี และลูกค้าเดิม[\s\S]*จึงไม่ได้ย้ายค่าเหล่านี้มา: [^,]*NOTE-B$/);
+  }
+});
+
+test("standard sheet for a customer who already has one: staff without the tolerance right are sent to that sheet", async () => {
+  const env = load();
+  env.store.setUser("U02");
+  const rules = env.context.MNP_RUBBERFLOW_RULES;
+  const general = env.store.data().standards.find((row) => row.itemCode === DOOR_STD && row.status === "approved");
+  approveNext(env, DOOR_STD, { customer: "ลูกค้าทดสอบ ก" });
+  const count = env.store.data().standards.length;
+  env.store.setUser("U05");
+  const key = `for:${general.id}`;
+  const page = standardsPage(env, `p=recipes&view=std&sel=${general.id}`);
+  await page.click("[data-rfs-edit]", { rfsEdit: key });
+  page.type(key, "customer", "ลูกค้าทดสอบ  ก");
+  page.type(key, "oven.temp", "97");
+  await page.submit(key);
+  assert.match(text(page.node.innerHTML), /มีใบ RB-DM04-05-2000-2\.5-18 · BK01 · ลูกค้าทดสอบ ก Rev\.1 ใช้งานอยู่แล้ว ให้เปิดใบนั้นแล้วกดออก Rev\. ใหม่/);
+  assert.equal(env.store.data().standards.length, count, "nothing is sent");
+  // ออก Rev. ใหม่จากใบของลูกค้ารายนั้นได้ ค่าเผื่อเดิมอยู่ครบ
+  const own = env.store.data().standards.find((row) => row.customer === "ลูกค้าทดสอบ ก");
+  const next = standardsPage(env, `p=recipes&view=std&sel=${own.id}`);
+  await next.click("[data-rfs-edit]", { rfsEdit: `rev:${own.id}` });
+  next.type(`rev:${own.id}`, "oven.temp", "97");
+  await next.submit(`rev:${own.id}`);
+  assert.deepEqual(plain(rules.standardRevs(env.store.data(), own).find((row) => row.status === "draft")?.values.oven.temp), { target: 97, tol: 5 });
 });
 
 test("standard sheet for one customer: staff who may not set tolerances start without them and can save, the head keeps them", async () => {

@@ -308,6 +308,13 @@
     ...STD_SETTINGS.hcm.map(([key, label, unit]) => ({ station: "hcm", path: `hcm.${key}`, label, unit, kind: "text" })),
   ].map((field) => Object.freeze(field)));
   const stdFieldOf = (path) => STD_FIELDS.find((field) => field.path === path) ?? null;
+  // ชื่อช่องเมื่ออยู่นอกหัวข้อของสถานี เช่น "Oven อุณหภูมิ" · ช่องค่าเผื่อ = "ค่าเผื่อ…"
+  function stdFieldName(path) {
+    if (path === "hcm.on") return "ขั้น HCM";
+    const field = stdFieldOf(path.replace(/\.tol$/, ""));
+    const name = `${{ oven: "Oven ", step3: "ขั้นที่ 3 " }[field.station] ?? ""}${field.label}`;
+    return path.endsWith(".tol") ? `ค่าเผื่อ ${name}` : name;
+  }
   // ค่าดิบของหนึ่งช่องในใบ
   function stdValueAt(values, field) {
     const [station, part, key] = field.path.split(".");
@@ -350,8 +357,8 @@
       return text ? `${withUnit(text, tol ? "" : field.unit)}${tol ? `±${tol} ${field.unit}` : ""}` : "ไม่มี";
     };
     const route = a["hcm.on"] !== b["hcm.on"];
-    return [...(route ? [{ label: "ขั้น HCM", from: a["hcm.on"] ? "มี" : "ไม่มี", to: b["hcm.on"] ? "มี" : "ไม่มี" }] : []),
-      ...STD_FIELDS.filter((field) => !(route && field.station === "hcm")).map((field) => ({ label: field.station === "oven" ? `Oven ${field.label}` : field.station === "step3" ? `ขั้นที่ 3 ${field.label}` : field.label, from: show(a, field), to: show(b, field) })).filter((row) => row.from !== row.to)];
+    return [...(route ? [{ label: stdFieldName("hcm.on"), from: a["hcm.on"] ? "มี" : "ไม่มี", to: b["hcm.on"] ? "มี" : "ไม่มี" }] : []),
+      ...STD_FIELDS.filter((field) => !(route && field.station === "hcm")).map((field) => ({ label: stdFieldName(field.path), from: show(a, field), to: show(b, field) })).filter((row) => row.from !== row.to)];
   }
 
   // ช่องที่ยังขาดหรือขัดกัน อนุมัติไม่ได้จนกว่าจะแก้ (ตรงกับ private.rf_std_gaps) · ค่าเผื่อที่ยังไม่ตั้งไม่นับว่าขาด
@@ -1211,7 +1218,7 @@
     isCancelled, activeRows, stepsDoneText, doneRows, inProgress, startedLots, lotUsers, lotDoneAt, activeData, recipeSteps, hasStageRest, stageRest, nextMixStage, CURE_ROUTES, cureRouteOf, cureRouteFor, cureStepsOf, cureStepReasons, rangeText, FIX_REASON_MIN, FIX_REASON_MAX, FIX_FORBIDDEN_TEXT, FIX_INVALID_TEXT, FIX_BELOW_USED_TEXT, downstreamText, FIX_PARAMS, boxTouched, lotBlocker, transferUser, transferBlocker, requisitionBlocker, fixFieldLabel, dailyOutputByUnit,
     QA_RELEASE_TEXT, canQaRelease, MATERIAL_RELEASE_TEXT, canReleaseMaterial,
     CURE_METHODS, cureMethodOf, cureKeys, cureField, OLD_CURE_SPEC, orderItemCode, cureSpecFor, cureSpecOf, cureHoldReasons, cureText, hasStd, canSetTolerance, CURE_METHOD_REQUIRED_TEXT, STD_COLOR_TEXT,
-    STD_RAW, STD_SHAPES, HCM_CABINETS, STD_TOLS, STD_STATES, STD_RPM_MAX, cabinetTolKey, nameKey, stdCode, standardFor, standardTols, withTol, standardSpec, standardRef, pairText, pairHolds, pairOut, standardHoldReasons, standardDiffs, standardEntries, STD_SETTINGS, STD_STATIONS, STD_FIELDS, stdFieldOf, stdValueAt, standardForm, standardPayload, standardChanges, standardSettings, extrusionText,
+    STD_RAW, STD_SHAPES, HCM_CABINETS, STD_TOLS, STD_STATES, STD_RPM_MAX, cabinetTolKey, nameKey, stdCode, standardFor, standardTols, withTol, standardSpec, standardRef, pairText, pairHolds, pairOut, standardHoldReasons, standardDiffs, standardEntries, STD_SETTINGS, STD_STATIONS, STD_FIELDS, stdFieldOf, stdFieldName, stdValueAt, standardForm, standardPayload, standardChanges, standardSettings, extrusionText,
     standardGaps, standardState, standardKey, standardRevs, standardTwins, standardPairs, standardOpenTols, standardValues, standardTolMap, standardTolsChanged, standardSame, withoutTols, standardRecipeDiffs, standardRecipe, EXTRA_LABEL, EXTRA_ACTION_TEXT, EXTRA_REASON_TEXT,
     DAY, HOUR, STAGES, STAGE_LABEL, NEXT_STAGE, PREV_STAGE, SHIFTS, MACHINES, SPECS, WEIGH_TOL_PCT, WEIGH_TOL_MIN_KG,
     MIX_STAGES, MIX_PARTS, mixKeys, mixPartRequired, BATCH_TAKEN_TEXT, partIncompleteText, isBatchLot, mixingLotsOf, requisitionBatches, waitingBatches, mixedBatchCount, mixedText, issuedPerBatchKg, shareKg, returnableKgOf, PARTS, partLabel, isWeightRecipe, weightBatchKg, phrAsWeight, amountToKg, plainNum, lineWeightText, partTotals, partTotalText, itemStage, recipeStage, RECIPE_DEFAULTS, recipeStandards, recipeLabel, orderLabel, unitText, inSpec, specText, specLimits, EXTRUSION_KEYS, extrusionSpecOf, orderExtrusionSpec, extrusionHoldReasons, weighTolerance, recipeLines, totalPhr, revisionsOf, currentRecipe, recipeOf, currentRecipes, approvedRecipes, lotState, allocateFefo, OPEN_ORDER, orderRemainingKg, MAX_REQ_BATCHES, remainingBatches, nextRequisitionBatches, suggestOrderKg, chemicalNeeds, stats, cpkVerdict,

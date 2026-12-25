@@ -302,7 +302,8 @@ revoke all on function private.rf_std_usable(jsonb) from public, anon, authentic
 -- ใบของล็อตใหม่หนึ่งขั้น (ผู้เรียก: rf_save_lots / rf_add_step ซึ่งตรวจสิทธิ์แล้ว) · คืน {id, rev, spec} หรือ null = ไม่มีใบ
 --   ใบของลูกค้ารายนั้นก่อนใบทั่วไป · เหลือหลายสี = ใบที่ client เลือก → สีที่จำไว้กับใบสั่งผลิต → RF_STD_COLOR_REQUIRED · สีที่เลือกจำไว้ที่ rf_orders.std_color
 --   p_client = {id, rev} ที่ผู้บันทึกเห็นบนจอ (null = ไม่เห็นใบ): ไม่ตรงกับใบที่ใช้จริง = RF_STALE (ใบเปลี่ยนหลังเวอร์ชันฐาน) หรือ RF_INVALID_LOT
-create function private.rf_lot_std(p_ord public.rf_orders, p_client jsonb, p_part text, p_base bigint, p_cur bigint)
+--   p_oven = std ของขั้น Oven ในล็อตเดียวกัน (ขั้น HCM เท่านั้น): HCM ที่ใช้สีเดิมของล็อตไม่ทับสีที่ล็อตอื่นแก้ไว้แล้ว
+create function private.rf_lot_std(p_ord public.rf_orders, p_client jsonb, p_part text, p_base bigint, p_cur bigint, p_oven jsonb default null)
 returns jsonb
 language plpgsql
 security definer
@@ -337,13 +338,16 @@ begin
     perform private.rf_fail(coalesce(v_row.changed_version, 0), p_base, p_cur, 'RF_INVALID_LOT');
   end if;
   if v_row.id is null then return null; end if;
-  if v_n > 1 and private.rf_std_key(p_ord.std_color) <> v_row.color_key then
+  if v_n > 1 and private.rf_std_key(p_ord.std_color) <> v_row.color_key
+     and (private.rf_std_key(p_ord.std_color) = '' or not exists (
+       select 1 from public.rf_standards s
+       where s.is_test = (select private.bom_test_mode()) and s.std_no = p_oven ->> 'id' and s.color_key = v_row.color_key)) then
     update public.rf_orders set std_color = v_row.color, updated_at = now() where id = p_ord.id;
   end if;
   return jsonb_build_object('id', v_row.std_no, 'rev', v_row.rev, 'spec', private.rf_std_spec(v_row.content, p_part));
 end;
 $$;
-revoke all on function private.rf_lot_std(public.rf_orders, jsonb, text, bigint, bigint) from public, anon, authenticated;
+revoke all on function private.rf_lot_std(public.rf_orders, jsonb, text, bigint, bigint, jsonb) from public, anon, authenticated;
 
 -- ค่า 4 ตู้ที่ถูกแก้ {hcm.c<ตู้>.temp|speed: [เดิม, ใหม่]} (ล็อตที่ไม่มี cabinets = {})
 create function private.rf_cabinet_changes(p_old jsonb, p_new jsonb)
@@ -1089,7 +1093,7 @@ begin
     if not found then raise exception 'RF_INVALID_LOT'; end if;
     if v_good + v_scrap > (p_old.sources #>> '{0,qty}')::numeric + 0.000000001 then raise exception 'RF_INVALID_LOT'; end if;
     -- ใบมาตรฐาน (20270310010000): std ของเซิร์ฟเวอร์ทับที่ client ส่งมาเสมอ
-    v_vals := private.rf_cure_step('hcm', v_one || jsonb_build_object('std', private.rf_lot_std(v_ord, v_one -> 'std', 'hcm', p_base, p_cur)), null, '');
+    v_vals := private.rf_cure_step('hcm', v_one || jsonb_build_object('std', private.rf_lot_std(v_ord, v_one -> 'std', 'hcm', p_base, p_cur, p_old.params #> '{steps,0,std}')), null, '');
     v_step := (v_vals -> 'params') || jsonb_build_object('moldId', v_mold.mold_no, 'at', private.bom_ms(now()), 'by', p_actor_name, 'shift', v_shift);
     v_out := p_old.params || jsonb_build_object('steps', (p_old.params -> 'steps') || jsonb_build_array(v_step));
     v_reasons := p_old.hold_reasons || (v_vals -> 'reasons');

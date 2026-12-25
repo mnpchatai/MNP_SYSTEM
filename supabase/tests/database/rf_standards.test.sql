@@ -27,7 +27,7 @@ select is((select count(*)::integer from pg_trigger g where not g.tgisinternal a
 create temp table st_funcs (fn regprocedure, definer boolean) on commit drop;
 insert into st_funcs select f::regprocedure, true from unnest(array[
   'private.rf_std_key(text)', 'private.rf_std_code(text)', 'private.rf_std_pairs(jsonb)', 'private.rf_std_no_tol(jsonb)', 'private.rf_std_pair(jsonb,text)',
-  'private.rf_std_spec(jsonb,text)', 'private.rf_pair_out(numeric,jsonb)', 'private.rf_std_usable(jsonb)', 'private.rf_lot_std(public.rf_orders,jsonb,text,bigint,bigint)',
+  'private.rf_std_spec(jsonb,text)', 'private.rf_pair_out(numeric,jsonb)', 'private.rf_std_usable(jsonb)', 'private.rf_lot_std(public.rf_orders,jsonb,text,bigint,bigint,jsonb)',
   'private.rf_cabinet_changes(jsonb,jsonb)', 'private.rf_std_node(jsonb,text[])', 'private.rf_std_list(jsonb,integer)', 'private.rf_std_num(jsonb)',
   'private.rf_std_read_pair(jsonb)', 'private.rf_std_texts(jsonb,text[])', 'private.rf_parse_standard(jsonb)', 'private.rf_std_gaps(public.rf_standards,boolean)',
   'private.rf_save_standard(uuid,boolean,boolean,jsonb,bigint,bigint)', 'private.rf_approve_standards(uuid,jsonb,bigint,bigint)',
@@ -747,6 +747,7 @@ select throws_ok($$ select st_t.cu('CU-H3', 'H', st_t.steps(st_t.oven(1, 1, null
   'RF_STALE', 'the sheet changed after the version on screen');
 select lives_ok($$ select st_t.cu('CU-H5', 'H', st_t.steps(st_t.oven(160, 60, st_t.ref('STD-S15b'))), 0) $$, 'a third lot waits after Oven');
 select lives_ok($$ select st_t.cu('CU-H6', 'H', st_t.steps(st_t.oven(160, 60, st_t.ref('STD-S15b'))), 0) $$, 'and a fourth');
+select lives_ok($$ select st_t.cu('CU-H7', 'H', st_t.steps(st_t.oven(160, 60, st_t.ref('STD-S15b'))), 0) $$, 'and a fifth');
 select lives_ok($$ select st_t.cu('CU-H3', 'H', st_t.steps(st_t.oven(1, 1, null), st_t.hcm(array[146, 146, 160, 145], st_t.ref('STD-S15b')))) $$, 'HCM against the new revision');
 select is(st_t.verdict('CU-H3'), '["hold",["HCM ตู้ 1 146 °C นอกสเปก 150±1"]]'::jsonb, 'is judged by it');
 select is((st_t.lot('CU-H3') #>> '{params,steps,0,std,id}') || ' ' || (st_t.lot('CU-H3') #>> '{params,steps,1,std,id}'), 'STD-S15 STD-S15b', 'each step keeps its own sheet');
@@ -765,6 +766,9 @@ select lives_ok($$ select st_t.cu('CU-H5', 'H', st_t.steps(st_t.oven(1, 1, null)
 select is(jsonb_build_array(st_t.verdict('CU-H5'), st_t.rec('orders', 'WO-H') -> 'stdColor'), '[["pass",[]],"BK01"]'::jsonb, 'nothing is held and the colour is remembered');
 select lives_ok($$ select st_t.cu('CU-H6', 'H', st_t.steps(st_t.oven(1, 1, null), st_t.hcm(array[1, 146, 160, 145], st_t.ref('STD-S15R')))) $$, 'the next lot names the other colour');
 select is(jsonb_build_array(st_t.lot('CU-H6') -> 'qc', st_t.lot('CU-H6') #> '{params,steps,1,std,id}', st_t.rec('orders', 'WO-H') -> 'stdColor'), '["hold","STD-S15R","RD02"]'::jsonb, 'and is judged by it');
+-- ล็อตที่ใช้สีเดิมของตัวเองไม่ทับสีที่ล็อตอื่นแก้ไว้แล้ว
+select lives_ok($$ select st_t.cu('CU-H7', 'H', st_t.steps(st_t.oven(1, 1, null), st_t.hcm(array[1, 1, 1, 1], st_t.ref('STD-S15c')))) $$, 'an older lot finishes with the colour of its own Oven step');
+select is(jsonb_build_array(st_t.lot('CU-H7') #> '{params,steps,1,std,id}', st_t.rec('orders', 'WO-H') -> 'stdColor'), '["STD-S15c","RD02"]'::jsonb, 'which does not bring back the colour another lot corrected');
 
 -- ปล่อยล็อตที่กัก: หัวหน้า QA
 reset role;

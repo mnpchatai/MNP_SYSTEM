@@ -245,6 +245,29 @@ test("a rubber code without a colour asks for the colour, and the work order rem
   assert.deepEqual([d.orders[0].stdColor, d.lots.find((lot) => lot.stage === "curing").params.steps[0].std.id], [SHEET.color, SHEET.id], "the newer choice is remembered");
 });
 
+test("a colour corrected on a later lot stays when an older lot finishes its HCM step", () => {
+  const { d } = floor();
+  let now = NOW;
+  const [order] = d.orders;
+  order.itemCode = "RB-DM07-05-1000-2.5-18";
+  const red = { ...structuredClone(SHEET), id: "STD-20261001-02", color: "RD02" };
+  d.standards.push(red);
+  save(d, only(d, now, "mixing"), {}, now);
+  save(d, only(d, now += 4 * HOUR, "mixing"), {}, now);
+  save(d, only(d, now += 4 * HOUR, "mixing"), { goodQty: "58" }, now);
+  save(d, only(d, now, "extrusion"), { std: SHEET.id, useQty: "40", thickness: "2.5", width: "18", goodQty: "110" }, now);
+  const curing = (open) => jobs(d, now).filter((job) => job.station === "curing" && Boolean(job.openLot) === open);
+  save(d, curing(false)[0], { std: SHEET.id, useQty: "30", moldId: "CL-UHF-01" }, now);
+  const [wrong] = curing(true);
+  save(d, curing(false)[0], { std: red.id, useQty: "30", moldId: "CL-UHF-01" }, now);
+  assert.equal(order.stdColor, "RD02");
+  save(d, wrong, { moldId: "CL-UHF-01", goodQty: "30" }, now);
+  assert.deepEqual([d.lots.find((lot) => lot.id === wrong.openLot).params.steps[1].std.id, order.stdColor], [SHEET.id, "RD02"]);
+  const [later] = curing(true);
+  save(d, later, { std: SHEET.id, moldId: "CL-UHF-01", goodQty: "30" }, now);
+  assert.equal(order.stdColor, SHEET.color, "a colour picked at the HCM step that differs from the Oven step is a new choice");
+});
+
 test("a second colour approved after the Oven step does not stop the HCM step", () => {
   const { d } = floor();
   let now = NOW;

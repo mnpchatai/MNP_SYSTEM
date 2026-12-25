@@ -3902,8 +3902,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     stampVersion("standards", id);
   }
   // ใบของล็อตใหม่หนึ่งขั้น (ตรงกับ private.rf_lot_std): { id, rev, spec } หรือ null · client = { id, rev } ที่ผู้บันทึกเห็นบนจอ ไม่ตรงกับใบที่ใช้จริง = RF_STALE / RF_INVALID_LOT
-  // สีที่เลือกเมื่อรหัสยางมีใบหลายสี จำไว้ที่ order.stdColor
-  function rfLotStd({ R, next, order, client, part, stale, stampVersion }) {
+  // สีที่เลือกเมื่อรหัสยางมีใบหลายสี จำไว้ที่ order.stdColor · oven = std ของขั้น Oven ในล็อตเดียวกัน: HCM ที่ใช้สีเดิมของล็อตไม่ทับสีที่ล็อตอื่นแก้ไว้แล้ว
+  function rfLotStd({ R, next, order, client, part, oven, stale, stampVersion }) {
     let id = null;
     let rev = null;
     if (rfPlain(client)) {
@@ -3916,7 +3916,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     const { sheet } = found;
     if ((sheet?.id ?? null) !== id || (sheet?.rev ?? null) !== rev) fail(stale("standards", id) || (sheet && stale("standards", sheet.id)) ? "RF_STALE" : "RF_INVALID_LOT");
     if (!sheet) return null;
-    if (found.choices.length > 1 && R.nameKey(order.stdColor) !== R.nameKey(sheet.color)) {
+    const before = next.standards.find((row) => row.id === oven?.id);
+    if (found.choices.length > 1 && R.nameKey(order.stdColor) !== R.nameKey(sheet.color) && !(order.stdColor && before && R.nameKey(before.color) === R.nameKey(sheet.color))) {
       order.stdColor = sheet.color;
       stampVersion("orders", order.id);
     }
@@ -4607,7 +4608,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         const failFor = (name, id, code) => fail(stale(name, id) ? "RF_STALE" : code);
         const textOf = (value, max) => { const text = String(value ?? "").trim(); if (text.length > max) fail(bad); return text; };
         const targetsOf = (spec) => Object.fromEntries(Object.entries(spec ?? {}).map(([key, row]) => [key, row.target]));
-        const stdOf = (order, client, part) => rfLotStd({ R, next, order, client, part, stale, stampVersion });
+        const stdOf = (order, client, part, oven) => rfLotStd({ R, next, order, client, part, oven, stale, stampVersion });
         // ล็อตผสมที่ครบทุกขั้นของใบ = จำนวนชุด จึงใช้ใบเบิกหมด (ชุดที่ค้างขั้นไม่นับ)
         const allMixed = (requisition) => R.mixingLotsOf(requisition, next.lots).filter((row) => !row.inProgress).length >= requisition.batches;
         if (prev) {
@@ -4648,7 +4649,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
               if (sentSteps.length !== old.length + 1 || !rfPlain(one) || one.method !== "hcm" || goodSent === null) fail(bad);
               const mold = next.molds.find((row) => row.id === record.moldId) ?? fail(bad);
               if (goodSent + scrapSent > (Number(prev.sources?.[0]?.qty) || 0) + 1e-9) fail(bad);
-              const std = stdOf(order, one.std, "hcm");
+              const std = stdOf(order, one.std, "hcm", old[0]?.std);
               const values = rfStdCureStep(R, "hcm", one, std);
               const step = { ...values.params, moldId: mold.id, at, by: actor.name, shift };
               out.params = { ...prev.params, steps: [...old, step] };

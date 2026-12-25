@@ -184,10 +184,9 @@
 
   // ---------- ฟอร์ม (สร้าง แก้ร่าง ออก Rev. ใหม่ ใบเฉพาะลูกค้า) ----------
   // ค่าตั้งต้นของฟอร์ม · ใบเฉพาะลูกค้าเป็นใบใหม่: คนที่กำหนดค่าเผื่อไม่ได้เริ่มโดยไม่มีค่าเผื่อของใบเดิม (คัดลอกมาจะบันทึกไม่ผ่านสิทธิ์)
-  const isTol = (path) => path.endsWith(".tol");
   function formOf(ctx, edit) {
     const form = R().standardForm(edit.sheet);
-    if (edit.key.startsWith("for:") && !ctx.can("setTolerance")) for (const path of Object.keys(form).filter(isTol)) form[path] = "";
+    if (edit.key.startsWith("for:") && !ctx.can("setTolerance")) for (const path of Object.keys(form)) if (path.endsWith(".tol")) form[path] = "";
     return form;
   }
   // กุญแจของฟอร์ม → { key, sheet (ใบที่ตั้งต้น), id (ร่างที่แก้), lockHead } · null = เปิดไม่ได้แล้ว
@@ -206,33 +205,51 @@
     if (!ui.edits.has(key)) openForm(ctx, edit);
     return true;
   }
-  // opened = ค่าตอนเปิดฟอร์ม (ใช้ดูว่าแก้แล้วหรือยัง)
-  function openForm(ctx, edit, more = {}) {
+  // opened = ค่าตอนเปิดฟอร์ม (ใช้ดูว่าแก้ช่องไหนแล้วบ้าง) · from = ใบที่ค่าในฟอร์มถูกย้ายมา (settle)
+  function openForm(ctx, edit) {
     const form = formOf(ctx, edit);
-    ui.edits.set(edit.key, { form, opened: JSON.stringify(form), tag: tagOf(edit.sheet), errors: {}, message: "", ...more });
+    ui.edits.set(edit.key, { form, opened: { ...form }, tag: tagOf(edit.sheet), errors: {}, message: "", from: [] });
   }
-  // ใบที่ฟอร์มเปิดมาถูกอนุมัติหรือถูกแทนระหว่างกรอก: ย้ายค่าที่กรอกไปต่อบนใบที่ใช้งานอยู่ ไม่ทิ้ง · คืนกุญแจที่ใช้ต่อ หรือ "" = ไม่มีค่าที่ต้องเก็บ
+  const editedPaths = ({ form, opened }) => Object.keys(form).filter((path) => (form[path] ?? "") !== (opened[path] ?? ""));
+  const HEAD_NAMES = { itemCode: "รหัสยาง", color: "สี", customer: "ลูกค้า" };
+  // ใบที่ฟอร์มเปิดมาถูกอนุมัติหรือถูกแทนระหว่างกรอก: ย้ายเฉพาะช่องที่ผู้ใช้แก้ไปต่อบนใบที่ใช้งานอยู่ ช่องอื่นเป็นค่าของใบนั้น (ไม่ย้อนค่าที่คนอื่นเพิ่งอนุมัติ)
+  // ช่องที่แก้ทั้งสองฝ่าย ย้ายไม่ได้ หรือชนกับฟอร์มที่กรอกค้างไว้ บอกชื่อช่องในข้อความ · คืนกุญแจที่ใช้ต่อ หรือ "" = ไม่มีค่าที่ต้องเก็บ
   function settle(ctx, key) {
     if (!ui.edits.has(key) || editOf(ctx, key)) return key;
     const from = byId(ctx, key.replace(/^(rev|for):/, ""));
     const live = from ? R().standardRevs(ctx.data, from).find((row) => row.status === "approved") : null;
-    const { form } = ui.edits.get(key);
-    const keep = Boolean(live) && touched(key);
+    const old = ui.edits.get(key);
+    const mine = editedPaths(old);
     ui.edits.delete(key);
-    if (!keep) return "";
+    if (!live || !mine.length) return "";
     const edit = editOf(ctx, `${key.startsWith("for:") ? "for" : "rev"}:${live.id}`);
-    const what = live.id === from.id ? "เพิ่งถูกอนุมัติ" : `ถูกแทนด้วย ${revText(live)}`;
-    openForm(ctx, edit, { sel: from.id, message: `${nameOf(from)} ${revText(from)} ${what}โดย ${live.approvedBy || "ผู้อื่น"} ค่าที่กรอกยังอยู่ครบแต่ยังไม่ได้บันทึก ตรวจแล้วกดบันทึกเป็นร่าง${edit.lockHead ? ` Rev.${live.rev + 1}` : "ใหม่"}` });
+    if (!ui.edits.has(edit.key)) openForm(ctx, edit);
     const draft = ui.edits.get(edit.key);
-    // ค่าเผื่อที่บัญชีนี้กำหนดไม่ได้ใช้ของใบที่ใช้งานอยู่
-    for (const [path, value] of Object.entries(form)) if (!isTol(path) || ctx.can("setTolerance")) draft.form[path] = value;
+    const before = new Set(editedPaths(draft));
+    const [head, body] = [mine.filter((path) => edit.lockHead && HEAD_NAMES[path]), mine.filter((path) => !(edit.lockHead && HEAD_NAMES[path]))];
+    const taken = body.filter((path) => before.has(path) && draft.form[path] !== old.form[path]);
+    const moved = body.filter((path) => !taken.includes(path));
+    for (const path of moved) draft.form[path] = old.form[path];
+    // ใบที่ใช้งานอยู่ไม่มีขั้น HCM แล้ว: ค่าของตู้ที่กรอกไว้ไม่แสดงและไม่ถูกบันทึก
+    const noHcm = (path) => /^hcm\.(?!on$)/.test(path) && !draft.form["hcm.on"];
+    const both = moved.filter((path) => !noHcm(path) && (draft.opened[path] ?? "") !== (old.opened[path] ?? "") && draft.opened[path] !== draft.form[path]);
+    const nameOfPath = (path) => HEAD_NAMES[path] ?? R().stdFieldName(path);
+    const shown = (path, value) => (path === "hcm.on" ? (value ? "มี" : "ไม่มี") : String(value ?? "").split("\n").join(" / ") || "ว่าง");
+    draft.from.push(...old.from, from.id);
+    draft.message = [draft.message,
+      `${nameOf(from)} ${revText(from)} ${live.id === from.id ? "เพิ่งถูกอนุมัติ" : `ถูกแทนด้วย ${revText(live)} `}โดย ${live.approvedBy || "ผู้อื่น"}${moved.length ? ` ช่องที่คุณแก้ย้ายมาแล้วแต่ยังไม่ได้บันทึก ตรวจแล้วกดบันทึกเป็นร่าง${edit.lockHead ? ` Rev.${live.rev + 1}` : "ใหม่"}` : ""}`,
+      both.length ? `${revText(live)} แก้ช่องเดียวกับคุณ ฟอร์มนี้ใช้ค่าที่คุณกรอก: ${both.map((path) => `${nameOfPath(path)} (${revText(live)} ใช้ ${shown(path, draft.opened[path])})`).join(", ")}` : "",
+      moved.some(noHcm) ? `ค่า HCM ที่คุณกรอกไม่ได้ใช้ เพราะ ${revText(live)} ไม่มีขั้น HCM` : "",
+      taken.length ? `ฟอร์มนี้แก้ช่องเดียวกันค้างไว้ก่อนแล้ว จึงไม่ได้ย้ายค่าเหล่านี้มา: ${taken.map((path) => `${nameOfPath(path)} ${shown(path, old.form[path])}`).join(", ")}` : "",
+      head.length ? `ไม่ได้ย้าย${head.map((path) => `${nameOfPath(path)}ที่แก้เป็น ${shown(path, old.form[path])}`).join(" ")} เพราะ Rev. ใหม่ใช้รหัสยาง สี และลูกค้าเดิม ถ้าต้องเปลี่ยนให้สร้างใบใหม่` : "",
+    ].filter(Boolean).join("\n");
     return edit.key;
   }
   // ฟอร์มของใบนี้ที่กรอกค้างไว้จริง (เปิดฟอร์มแล้วไม่ได้แก้ไม่นับ)
-  const touched = (key) => { const draft = ui.edits.get(key); return Boolean(draft) && JSON.stringify(draft.form) !== draft.opened; };
+  const touched = (key) => ui.edits.has(key) && editedPaths(ui.edits.get(key)).length > 0;
   const editsOf = (id) => [id, `rev:${id}`, `for:${id}`].filter(touched);
-  // sel = ใบที่ URL ชี้อยู่ตอนฟอร์มถูกย้าย (settle)
-  const keyOfSel = (sel) => (sel ? [...ui.edits].find(([key, draft]) => key === sel || key === `rev:${sel}` || key === `for:${sel}` || draft.sel === sel)?.[0] ?? "" : "");
+  // URL อาจยังชี้ใบที่ค่าถูกย้ายออกมา (from)
+  const keyOfSel = (sel) => (sel ? [...ui.edits].find(([key, draft]) => key === sel || key === `rev:${sel}` || key === `for:${sel}` || draft.from.includes(sel))?.[0] ?? "" : "");
   function formHtml(ctx, edit) {
     const rules = R();
     const draft = ui.edits.get(edit.key);
@@ -269,7 +286,7 @@
     const shown = { itemCode: edit.lockHead ? edit.sheet.itemCode : rules.stdCode(form.itemCode).code, color: edit.lockHead ? edit.sheet.color : form.color, customer: edit.lockHead ? edit.sheet.customer : form.customer };
     const note = !may.draft && may.tol ? '<p class="rfs-muted">บัญชีนี้แก้ได้เฉพาะค่าเผื่อ</p>' : may.draft && !may.tol ? `<p class="rfs-muted">ค่าเผื่อแก้ได้เฉพาะหัวหน้า RB หรือหัวหน้า QA${edit.key.startsWith("for:") ? " ใบนี้จึงเริ่มโดยไม่มีค่าเผื่อของใบเดิม" : ""}</p>` : "";
     return `<form class="card rfs-sheet is-form" novalidate data-rfs-form="${esc(edit.key)}">${headHtml(ctx, shown, { title: edit.title })}<div class="rfs-body">
-        ${draft.message ? `<div class="rfs-alert" role="alert" tabindex="-1"><p>${esc(draft.message)}</p>${draft.stale ? '<button class="btn rf-btn secondary small" type="button" data-rfs-refresh>ทิ้งค่าที่กรอก แล้วเปิดค่าล่าสุด</button>' : ""}</div>` : ""}${note}${head}
+        ${draft.message ? `<div class="rfs-alert" role="alert" tabindex="-1">${draft.message.split("\n").map((line) => `<p>${esc(line)}</p>`).join("")}${draft.stale ? '<button class="btn rf-btn secondary small" type="button" data-rfs-refresh>ทิ้งค่าที่กรอก แล้วเปิดค่าล่าสุด</button>' : ""}</div>` : ""}${note}${head}
         <ol class="rfs-flow">${rules.STD_STATIONS.map((station) => `<li><span class="rfs-node" aria-hidden="true">${icon(STATION_ICON[station.id])}</span><div><h3>${esc(station.label)}</h3>${body[station.id] ? body[station.id]() : group(of(station.id).map((field) => control(field)).join(""))}</div></li>`).join("")}</ol></div>
       <footer><button class="btn rf-btn secondary" type="button" data-rfs-cancel${ui.saving ? " disabled" : ""}>ทิ้งที่แก้</button><button class="btn rf-btn" type="submit"${ui.saving ? " disabled" : ""}>${ui.saving ? "กำลังบันทึก…" : "บันทึกร่าง"}</button></footer></form>`;
   }
@@ -310,10 +327,11 @@
     ui.saving = false;
     if (!outcome.ok) { fail(outcome.error); return; }
     const after = host.now();
-    const saved = byId(after, result.result) ?? R().standardRevs(after.data, { ...payload, itemCode: R().stdCode(payload.itemCode).code, color: payload.color || R().stdCode(payload.itemCode).color }).find((row) => row.status === "draft");
+    const saved = byId(after, result.result) ?? R().standardRevs(after.data, headOf(payload)).find((row) => row.status === "draft");
     done(saved, after);
   }
   const savedText = (sheet) => `บันทึก ${nameOf(sheet)} ${revText(sheet)} แล้ว สถานะ${R().STD_STATES.find((row) => row.id === R().standardState(sheet)).label}`;
+  const headOf = (payload) => { const item = R().stdCode(payload.itemCode); return { ...payload, itemCode: item.code, color: payload.color || item.color }; };
   function saveForm(host, key) {
     const ctx = host.now();
     if (ui.saving) return;
@@ -336,6 +354,14 @@
     if (edit.lockHead) Object.assign(payload, { itemCode: edit.sheet.itemCode, color: edit.sheet.color, customer: edit.sheet.customer });
     if (!String(payload.itemCode).trim()) { fail({ fields: [{ path: "itemCode", text: "กรุณากรอกรหัสยาง" }] }); return; }
     if (key.startsWith("for:") && !String(payload.customer).trim()) { fail({ fields: [{ path: "customer", text: "กรุณากรอกชื่อลูกค้า" }] }); return; }
+    // รหัส สี และลูกค้านี้มีใบใช้งานอยู่แล้ว: คนที่กำหนดค่าเผื่อไม่ได้ต้องเริ่มจากใบนั้น (ฐานข้อมูลเทียบค่าเผื่อกับใบนั้นและไม่รับใบที่เริ่มเปล่า)
+    if (!edit.id && !edit.lockHead && !ctx.can("setTolerance")) {
+      const used = R().standardRevs(ctx.data, headOf(payload)).find((row) => row.status === "approved");
+      if (used && R().standardTolsChanged(used.values, R().standardValues(payload.values).values)) {
+        fail({ fields: [{ path: String(payload.customer).trim() ? "customer" : "itemCode", text: `มีใบ ${nameOf(used)} ${revText(used)} ใช้งานอยู่แล้ว ให้เปิดใบนั้นแล้วกดออก Rev. ใหม่` }] });
+        return;
+      }
+    }
     if (key.startsWith("rev:") && !R().standardChanges(edit.sheet, { ...payload, values: R().standardValues(payload.values).values }).length && !R().standardValues(payload.values).errors.length) { draft.message = "ยังไม่ได้แก้ค่าไหนจาก Rev. ที่ใช้งานอยู่"; host.paint({ error: true }); return; }
     send(host, payload, { fail, done: (saved) => { ui.edits.delete(key); finish(host, saved); } });
   }

@@ -1211,11 +1211,13 @@
 
   const blankInput = (value) => value === undefined || value === null || String(value).trim() === "";
   // ใบมาตรฐานของล็อตใหม่หนึ่งขั้น ({ id, rev, spec } หรือ null = ยังไม่มีใบ) · เหลือหลายสีต้องเลือกสีก่อน (จำไว้กับใบสั่งผลิต: โหมดฐานข้อมูลเซิร์ฟเวอร์เป็นคนจำ)
-  function takeStandard(d, order, part, pickId, ctx) {
+  // oven = std ของขั้น Oven ในล็อตเดียวกัน (ขั้น HCM): ใช้สีเดิมของล็อต = ไม่ทับสีที่ล็อตอื่นแก้ไว้แล้ว
+  function takeStandard(d, order, part, pickId, ctx, oven) {
     const R = rules();
     const { sheet, choices, needColor } = R.standardFor(d, order, pickId);
     if (needColor) fail(R.STD_COLOR_TEXT);
-    if (!ctx.remote && choices.length > 1) order.stdColor = sheet.color;
+    const before = (d.standards ?? []).find((row) => row.id === oven?.id);
+    if (!ctx.remote && choices.length > 1 && !(order.stdColor && before && R.nameKey(before.color) === R.nameKey(sheet.color))) order.stdColor = sheet.color;
     return R.standardRef(d, order, part, sheet?.id);
   }
   // ค่าที่วัดของล็อตฉีด: ค่าที่ใบมาตรฐานมีต้องกรอก · ค่าอื่นกรอกหรือเว้นก็ได้ (เว้น = ไม่มีช่องนั้นใน params)
@@ -1281,9 +1283,9 @@
     temp: num(rows?.[n - 1]?.temp, `อุณหภูมิ HCM ตู้ ${n}`), speed: num(rows?.[n - 1]?.speed, `ความเร็วสายพาน HCM ตู้ ${n}`),
   }));
   // ขั้นอบหนึ่งขั้นที่เก็บกับล็อต: Oven = อุณหภูมิ + เวลา (auto = ช่องที่ระบบเติมจากใบและไม่ได้แก้) · HCM = 4 ตู้
-  function cureStep(d, order, method, p, ctx) {
+  function cureStep(d, order, method, p, ctx, oven) {
     const R = rules();
-    const std = takeStandard(d, order, method, p.stdId, ctx);
+    const std = takeStandard(d, order, method, p.stdId, ctx, oven);
     if (method === "hcm") return { method, cabinets: cabinetValues(p.cabinets), std };
     const values = Object.fromEntries(R.cureKeys(method).map((key) => [key, num(p[key], R.cureField(method, key).label)]));
     const targets = Object.fromEntries(Object.entries(std?.spec ?? {}).map(([key, pair]) => [key, pair.target]));
@@ -1299,7 +1301,7 @@
       needOrderOpen(d, lot.orderId, ctx);
       const order = d.orders.find((row) => row.id === lot.orderId);
       const mold = find(d.molds, p.moldId, "แม่พิมพ์/สายอบ");
-      const values = cureStep(d, order, "hcm", p, ctx);
+      const values = cureStep(d, order, "hcm", p, ctx, R.cureStepsOf(lot)[0].std);
       const good = num(p.goodQty, "ปริมาณงานดี");
       const scrap = Number(p.scrapQty) || 0;
       if (good + scrap > (Number(lot.sources?.[0]?.qty) || 0) + 1e-9) fail("งานดี + ของเสีย ต้องไม่เกินปริมาณที่นำเข้าอบ");

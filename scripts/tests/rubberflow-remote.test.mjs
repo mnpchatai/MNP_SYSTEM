@@ -2736,6 +2736,8 @@ test("standard sheets, curing and holds: the route and the four cabinets come fr
   assert.deepEqual([(await lot(first)).qc, (await lot(first)).params.steps[1].std], ["pass", { id: "STD-B", rev: 1, spec: { cabinets: [{}, {}, {}, {}] } }]);
   await go(s, rig, "persona-rb", "recordCuring", { openLot: next, moldId: "MD-1", stdId: "STD-B-RD", cabinets: cabinets(1, 90, 140, 146), goodQty: 2 });
   assert.deepEqual([(await lot(next)).params.steps[1].std.id, (await lot(next)).holdReasons], ["STD-B-RD", ["HCM ตู้ 1 1 °C นอกสเปก 88±5"]]);
+  const remembered = async () => { const { orderId } = await lot(next); return rig.store.data().orders.find((row) => row.id === orderId).stdColor; };
+  assert.equal(await remembered(), rig.store.data().standards.find((row) => row.id === "STD-B").color, "a lot that keeps the colour of its own Oven step does not undo the newer choice");
   await inSync(s, rig, "a second colour after the Oven step");
 
   // แก้ล็อตใหม่: ตัดสินด้วยใบที่เก็บกับล็อต แม้มี Rev. ใหม่และค่าเผื่อเปลี่ยนแล้ว
