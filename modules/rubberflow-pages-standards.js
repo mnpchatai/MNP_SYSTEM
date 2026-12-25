@@ -205,15 +205,15 @@
     if (!ui.edits.has(key)) openForm(ctx, edit);
     return true;
   }
-  // opened = ค่าตอนเปิดฟอร์ม (ใช้ดูว่าแก้ช่องไหนแล้วบ้าง) · from = ใบที่ค่าในฟอร์มถูกย้ายมา (settle)
+  // opened = ค่าตอนเปิดฟอร์ม (ใช้ดูว่าแก้ช่องไหนแล้วบ้าง) · from / moves / notes = ใบที่ค่าในฟอร์มถูกย้ายมา และข้อความของการย้าย (settle)
   function openForm(ctx, edit) {
     const form = formOf(ctx, edit);
-    ui.edits.set(edit.key, { form, opened: { ...form }, tag: tagOf(edit.sheet), errors: {}, message: "", from: [] });
+    ui.edits.set(edit.key, { form, opened: { ...form }, tag: tagOf(edit.sheet), errors: {}, message: "", from: [], moves: [], notes: [] });
   }
   const editedPaths = ({ form, opened }) => Object.keys(form).filter((path) => (form[path] ?? "") !== (opened[path] ?? ""));
   const HEAD_NAMES = { itemCode: "รหัสยาง", color: "สี", customer: "ลูกค้า" };
   // ใบที่ฟอร์มเปิดมาถูกอนุมัติหรือถูกแทนระหว่างกรอก: ย้ายเฉพาะช่องที่ผู้ใช้แก้ไปต่อบนใบที่ใช้งานอยู่ ช่องอื่นเป็นค่าของใบนั้น (ไม่ย้อนค่าที่คนอื่นเพิ่งอนุมัติ)
-  // ช่องที่แก้ทั้งสองฝ่าย ย้ายไม่ได้ หรือชนกับฟอร์มที่กรอกค้างไว้ บอกชื่อช่องในข้อความ · คืนกุญแจที่ใช้ต่อ หรือ "" = ไม่มีค่าที่ต้องเก็บ
+  // ช่องที่แก้ทั้งสองฝ่าย หรือค่าที่ย้ายมาใช้ไม่ได้ บอกไว้ใน notes ซึ่งตามฟอร์มไปจนกว่าจะบันทึกหรือทิ้ง · คืนกุญแจที่ใช้ต่อ หรือ "" = ไม่มีอะไรต้องเก็บ
   function settle(ctx, key) {
     if (!ui.edits.has(key) || editOf(ctx, key)) return key;
     const from = byId(ctx, key.replace(/^(rev|for):/, ""));
@@ -221,33 +221,50 @@
     const old = ui.edits.get(key);
     const mine = editedPaths(old);
     ui.edits.delete(key);
-    if (!live || !mine.length) return "";
+    if (!live || !(mine.length || old.notes.length)) return "";
     const edit = editOf(ctx, `${key.startsWith("for:") ? "for" : "rev"}:${live.id}`);
     if (!ui.edits.has(edit.key)) openForm(ctx, edit);
     const draft = ui.edits.get(edit.key);
     const before = new Set(editedPaths(draft));
-    const [head, body] = [mine.filter((path) => edit.lockHead && HEAD_NAMES[path]), mine.filter((path) => !(edit.lockHead && HEAD_NAMES[path]))];
-    const taken = body.filter((path) => before.has(path) && draft.form[path] !== old.form[path]);
-    const moved = body.filter((path) => !taken.includes(path));
-    for (const path of moved) draft.form[path] = old.form[path];
-    // ใบที่ใช้งานอยู่ไม่มีขั้น HCM แล้ว: ค่าของตู้ที่กรอกไว้ไม่แสดงและไม่ถูกบันทึก
-    const noHcm = (path) => /^hcm\.(?!on$)/.test(path) && !draft.form["hcm.on"];
-    const both = moved.filter((path) => !noHcm(path) && (draft.opened[path] ?? "") !== (old.opened[path] ?? "") && draft.opened[path] !== draft.form[path]);
+    const rev = revText(live);
     const nameOfPath = (path) => HEAD_NAMES[path] ?? R().stdFieldName(path);
     const shown = (path, value) => (path === "hcm.on" ? (value ? "มี" : "ไม่มี") : String(value ?? "").split("\n").join(" / ") || "ว่าง");
-    draft.from.push(...old.from, from.id);
-    draft.message = [draft.message,
-      `${nameOf(from)} ${revText(from)} ${live.id === from.id ? "เพิ่งถูกอนุมัติ" : `ถูกแทนด้วย ${revText(live)} `}โดย ${live.approvedBy || "ผู้อื่น"}${moved.length ? ` ช่องที่คุณแก้ย้ายมาแล้วแต่ยังไม่ได้บันทึก ตรวจแล้วกดบันทึกเป็นร่าง${edit.lockHead ? ` Rev.${live.rev + 1}` : "ใหม่"}` : ""}`,
-      both.length ? `${revText(live)} แก้ช่องเดียวกับคุณ ฟอร์มนี้ใช้ค่าที่คุณกรอก: ${both.map((path) => `${nameOfPath(path)} (${revText(live)} ใช้ ${shown(path, draft.opened[path])})`).join(", ")}` : "",
-      moved.some(noHcm) ? `ค่า HCM ที่คุณกรอกไม่ได้ใช้ เพราะ ${revText(live)} ไม่มีขั้น HCM` : "",
+    const changed = (path) => (draft.opened[path] ?? "") !== (old.opened[path] ?? "");
+    // หัวใบของ Rev. ใหม่แก้ไม่ได้ · ที่แก้แล้วตรงกับใบที่ใช้งานอยู่ไม่ต้องบอก
+    const locked = (path) => edit.lockHead && Boolean(HEAD_NAMES[path]);
+    const sameHead = (path) => (path === "itemCode" ? R().stdCode(old.form[path]).code === live.itemCode : R().nameKey(old.form[path]) === R().nameKey(live[path]));
+    const head = mine.filter((path) => locked(path) && !sameHead(path));
+    const taken = mine.filter((path) => !locked(path) && before.has(path) && draft.form[path] !== old.form[path]);
+    let moved = mine.filter((path) => !locked(path) && !taken.includes(path));
+    for (const path of moved) draft.form[path] = old.form[path];
+    // ค่าเผื่อของค่าที่ใบให้เป็นช่วงแล้ว ใช้ไม่ได้
+    const ranged = moved.filter((path) => path.endsWith(".tol") && draft.form[path] && isRange(draft.form[path.slice(0, -4)]));
+    for (const path of ranged) draft.form[path] = draft.opened[path];
+    moved = moved.filter((path) => !ranged.includes(path));
+    // ฟอร์มไม่มีขั้น HCM: ค่าของตู้ไม่แสดงและไม่ถูกบันทึก
+    const cabinet = (path) => /^hcm\.(?!on$)/.test(path);
+    const noHcm = !draft.form["hcm.on"];
+    const closed = noHcm && moved.includes("hcm.on");
+    const both = moved.filter((path) => !(noHcm && cabinet(path)) && changed(path) && draft.opened[path] !== draft.form[path]);
+    draft.notes.push(...old.notes, ...[
+      both.length ? `${rev} แก้ช่องเดียวกับคุณ ฟอร์มนี้ใช้ค่าที่คุณกรอก: ${both.map((path) => `${nameOfPath(path)} (${rev} ใช้ ${shown(path, draft.opened[path])})`).join(", ")}` : "",
+      ranged.length ? `ค่าที่คุณกรอกไม่ได้ใช้ เพราะ ${rev} ให้ค่านั้นเป็นช่วงแล้ว: ${ranged.map((path) => `${nameOfPath(path)} ${shown(path, old.form[path])}`).join(", ")}` : "",
+      closed && draft.opened["hcm.on"] && Object.keys(draft.opened).some((path) => cabinet(path) && changed(path)) ? `${rev} แก้ค่า HCM ด้วย แต่ฟอร์มนี้ไม่มีขั้น HCM ตามที่คุณเลือก` : "",
+      noHcm && !closed && moved.some(cabinet) ? `ค่า HCM ที่คุณกรอกไม่ได้ใช้ เพราะ${draft.opened["hcm.on"] ? "ฟอร์มนี้ปิดขั้น HCM ไว้" : ` ${rev} ไม่มีขั้น HCM`}` : "",
       taken.length ? `ฟอร์มนี้แก้ช่องเดียวกันค้างไว้ก่อนแล้ว จึงไม่ได้ย้ายค่าเหล่านี้มา: ${taken.map((path) => `${nameOfPath(path)} ${shown(path, old.form[path])}`).join(", ")}` : "",
       head.length ? `ไม่ได้ย้าย${head.map((path) => `${nameOfPath(path)}ที่แก้เป็น ${shown(path, old.form[path])}`).join(" ")} เพราะ Rev. ใหม่ใช้รหัสยาง สี และลูกค้าเดิม ถ้าต้องเปลี่ยนให้สร้างใบใหม่` : "",
-    ].filter(Boolean).join("\n");
+    ].filter(Boolean));
+    const edited = editedPaths(draft).length > 0;
+    // ใบที่ใช้งานอยู่มีค่าที่กรอกครบแล้ว
+    if (!edited && !draft.notes.length) { ui.edits.delete(edit.key); return ""; }
+    draft.from.push(...old.from, from.id);
+    draft.moves.push(`${nameOf(from)} ${revText(from)} ${live.id === from.id ? "เพิ่งถูกอนุมัติ" : `ถูกแทนด้วย ${rev} `}โดย ${live.approvedBy || "ผู้อื่น"}${edited ? ` ช่องที่คุณแก้ย้ายมาแล้วแต่ยังไม่ได้บันทึก ตรวจแล้วกดบันทึกเป็นร่าง${edit.lockHead ? ` Rev.${live.rev + 1}` : "ใหม่"}` : ""}`);
+    draft.message = [...draft.moves, ...draft.notes].join("\n");
     return edit.key;
   }
-  // ฟอร์มของใบนี้ที่กรอกค้างไว้จริง (เปิดฟอร์มแล้วไม่ได้แก้ไม่นับ)
   const touched = (key) => ui.edits.has(key) && editedPaths(ui.edits.get(key)).length > 0;
-  const editsOf = (id) => [id, `rev:${id}`, `for:${id}`].filter(touched);
+  // ฟอร์มของใบนี้ที่กรอกค้างไว้จริง หรือมีข้อความที่ยังไม่ได้จัดการ (เปิดฟอร์มแล้วไม่ได้แก้ไม่นับ)
+  const editsOf = (id) => [id, `rev:${id}`, `for:${id}`].filter((key) => touched(key) || ui.edits.get(key)?.notes.length > 0);
   // URL อาจยังชี้ใบที่ค่าถูกย้ายออกมา (from)
   const keyOfSel = (sel) => (sel ? [...ui.edits].find(([key, draft]) => key === sel || key === `rev:${sel}` || key === `for:${sel}` || draft.from.includes(sel))?.[0] ?? "" : "");
   function formHtml(ctx, edit) {
@@ -336,11 +353,13 @@
     const ctx = host.now();
     if (ui.saving) return;
     // ฟอร์มถูกย้ายไปใบอื่นแล้ว (settle): วาดใหม่ให้ตรวจก่อน ไม่บันทึกทันที
-    if (settle(ctx, key) !== key || !ui.edits.has(key)) { host.paint({ error: true }); return; }
+    const at = settle(ctx, key);
+    if (!at) ui.done = "ไม่มีค่าที่ต่างจากใบที่ใช้งานอยู่ จึงไม่ได้บันทึก";
+    if (at !== key || !ui.edits.has(key)) { host.paint(at ? { error: true } : { focus: "[data-rfs-done]" }); return; }
     const edit = editOf(ctx, key);
     const draft = ui.edits.get(key);
     if (!edit) return;
-    Object.assign(draft, { errors: {}, message: "", stale: false });
+    Object.assign(draft, { errors: {}, message: "", moves: [], notes: [], stale: false });
     const fail = (error) => {
       const known = (error?.fields ?? []).map((row) => [row.path, row.text]);
       Object.assign(draft, { errors: Object.fromEntries(known.reverse()), message: known.length ? "" : errorText(error) });

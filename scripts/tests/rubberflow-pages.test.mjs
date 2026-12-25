@@ -2202,6 +2202,10 @@ function standardsPage(env, query = "p=recipes&view=std") {
       const field = { value, dataset: { rfsF: path }, matches: (selector) => selector === "[data-rfs-f]", closest: (selector) => (selector === "[data-rfs-form]" ? { dataset: { rfsForm: key } } : null), removeAttribute() {} };
       node.handlers.input({ target: field });
     },
+    toggleHcm: (key, checked) => {
+      const target = { checked, dataset: {}, matches: (selector) => selector === "[data-rfs-hcm]", closest: (selector) => (selector === "[data-rfs-form]" ? { dataset: { rfsForm: key } } : null) };
+      node.handlers.change({ target });
+    },
     submit: async (key) => { node.handlers.submit({ preventDefault() {}, target: { dataset: { rfsForm: key } } }); await settle(); },
     at,
   };
@@ -2408,6 +2412,58 @@ test("standard sheet form: values typed in two drafts of one code are both accou
     assert.match(html, /data-rfs-f="step3\.note"[^>]*value="NOTE-C"/);
     assert.match(alertOf(html), /ไม่ได้ย้ายสีที่แก้เป็น GN09 เพราะ Rev\. ใหม่ใช้รหัสยาง สี และลูกค้าเดิม[\s\S]*จึงไม่ได้ย้ายค่าเหล่านี้มา: [^,]*NOTE-B$/);
   }
+});
+
+test("standard sheet form: what could not move is told until the person deals with it, also after another approval", async () => {
+  const env = load();
+  env.store.setUser("U02");
+  const rules = env.context.MNP_RUBBERFLOW_RULES;
+  const ready = env.store.data().standards.find((row) => row.status === "draft" && rules.standardState(row) === "ready");
+  const page = standardsPage(env, `p=recipes&view=std&sel=${ready.id}`);
+  await page.click("[data-rfs-edit]", { rfsEdit: ready.id });
+  page.type(ready.id, "color", "GN09");
+  assert.equal(env.store.run("approveStandards", { ids: [ready.id] }).ok, true);
+  const other = env.store.data().standards.find((row) => row.itemCode === DOOR_STD && row.status === "approved");
+  assert.match(await env.render(`p=recipes&view=std&sel=${other.id}`), /แก้ค้างไว้/, "the list marks the sheet although no field differs");
+  const live = approveNext(env, ready.itemCode, { "oven.temp": "150" });
+  await env.render(`p=recipes&view=std&sel=${other.id}`);
+  const html = await env.render(`p=recipes&view=std&sel=${ready.id}`);
+  assert.match(html, new RegExp(`data-rfs-form="rev:${live}"`));
+  assert.match(alertOf(html), /ถูกแทนด้วย Rev\.2 [\s\S]*ไม่ได้ย้ายสีที่แก้เป็น GN09/);
+  assert.doesNotMatch(alertOf(html), /ช่องที่คุณแก้ย้ายมาแล้ว/, "no field moved");
+});
+
+test("standard sheet form: the same values as the approved sheet leave nothing to save, and the reason a value is not used is the true one", async () => {
+  const open = async (user, change) => {
+    const env = load();
+    env.store.setUser(user);
+    const used = env.store.data().standards.find((row) => row.itemCode === DOOR_STD && row.status === "approved");
+    const key = `rev:${used.id}`;
+    const page = standardsPage(env, `p=recipes&view=std&sel=${used.id}`);
+    await page.click("[data-rfs-edit]", { rfsEdit: key });
+    for (const [path, value] of Object.entries(change)) page.type(key, path, value);
+    return { env, page, key, draft: () => env.store.data().standards.find((row) => row.itemCode === DOOR_STD && row.status === "draft") };
+  };
+  const same = await open("U02", { "oven.temp": "110" });
+  approveNext(same.env, DOOR_STD, { "oven.temp": "110" });
+  await same.page.submit(same.key);
+  assert.doesNotMatch(same.page.node.innerHTML, /data-rfs-form=/);
+  assert.match(text(same.page.node.innerHTML), /ไม่มีค่าที่ต่างจากใบที่ใช้งานอยู่ จึงไม่ได้บันทึก/);
+
+  // ค่าเผื่อของค่าที่ใบใหม่ให้เป็นช่วง
+  const tol = await open("U09", { "oven.temp.tol": "7", "oven.min.tol": "9" });
+  const live = approveNext(tol.env, DOOR_STD, { "oven.temp": "100-120", "oven.temp.tol": "" });
+  await tol.page.submit(tol.key);
+  assert.match(alertOf(tol.page.node.innerHTML), /ค่าที่คุณกรอกไม่ได้ใช้ เพราะ Rev\.3 ให้ค่านั้นเป็นช่วงแล้ว: ค่าเผื่อ Oven อุณหภูมิ[^,]* 7$/);
+  await tol.page.submit(`rev:${live}`);
+  assert.deepEqual([plain(tol.draft().values.oven.temp), tol.draft().values.oven.min.tol], [{ min: 100, max: 120 }, 9]);
+
+  // ผู้ใช้ปิด HCM เอง ขณะที่ใบใหม่ยังมีและแก้ค่าของตู้
+  const off = await open("U02", { "hcm.1.speed": "7" });
+  off.page.toggleHcm(off.key, false);
+  approveNext(off.env, DOOR_STD, { "hcm.1.temp": "99" });
+  await off.page.submit(off.key);
+  assert.match(alertOf(off.page.node.innerHTML), /Rev\.3 แก้ค่า HCM ด้วย แต่ฟอร์มนี้ไม่มีขั้น HCM ตามที่คุณเลือก$/);
 });
 
 test("standard sheet for a customer who already has one: staff without the tolerance right are sent to that sheet", async () => {
