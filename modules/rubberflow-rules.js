@@ -230,10 +230,10 @@
     if (part === "oven") return compact({ temp: v.oven?.temp, time: withTol(v.oven?.min, tols?.ovenMin) });
     return { cabinets: HCM_CABINETS.map((n) => compact({ temp: withTol(v.hcm?.cabinets?.[n - 1]?.temp, tols?.[cabinetTolKey(n)]), speed: v.hcm?.cabinets?.[n - 1]?.speed })) };
   }
-  // { id, rev, spec } ของขั้นหนึ่งของใบสั่งผลิต · ไม่มีใบ หรือใบไม่มีค่าของ HCM = null (กรอกเอง ไม่กัก)
+  // { id, rev, spec } ของขั้นหนึ่งของใบสั่งผลิต · ไม่มีใบ = null (กรอกเอง ไม่กัก) · ใบที่ไม่มีค่าของ HCM = ช่วงว่างทุกตู้ (ไม่กักเช่นกัน แต่ล็อตยังบอกได้ว่าใช้ใบไหน)
   function standardRef(data, order, part, pickId) {
     const { sheet } = standardFor(data, order, pickId);
-    if (!sheet || (part === "hcm" && !sheet.values?.hcm)) return null;
+    if (!sheet) return null;
     return { id: sheet.id, rev: sheet.rev, spec: standardSpec(sheet.values, standardTols(data), part) };
   }
   // ช่วงในข้อความกัก "146±5" / "140–150" · ยังไม่มีค่าเผื่อ = ค่าเป้าหมายอย่างเดียว

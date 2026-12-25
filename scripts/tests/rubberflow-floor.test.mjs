@@ -214,7 +214,7 @@ test("four cabinets: the staff form needs every cabinet checked, a changed value
   assert.deepEqual([lot.qc, lot.holdReasons, lot.params.steps[1].std.rev], ["hold", ["HCM ตู้ 3 197 °C นอกสเปก 190±6"], 2]);
 });
 
-test("a rubber code without a colour asks for the colour once, and the work order remembers it", () => {
+test("a rubber code without a colour asks for the colour, and the work order remembers it for the next form", () => {
   const { d } = floor();
   let now = NOW;
   d.orders[0].itemCode = "RB-DM07-05-1000-2.5-18";
@@ -235,8 +235,46 @@ test("a rubber code without a colour asks for the colour once, and the work orde
   save(d, job, { std: red.id, useQty: "40", thickness: "2.5", width: "18", goodQty: "110" }, now);
   assert.deepEqual([d.orders[0].stdColor, d.lots.find((lot) => lot.stage === "extrusion").params.std.id], ["RD02", red.id]);
   const next = only(d, now, "curing");
-  assert.ok(!F.fieldsOf(next, null, view(d), ENV).some((field) => field.k === "std"), "not asked again");
+  const colour = (row, form) => { const field = F.fieldsOf(row, form, view(d), ENV).find((entry) => entry.k === "std"); return field && [F.valueOf(form, field), field.options.length]; };
+  assert.deepEqual(colour(next, null), [red.id, 2], "filled in, and a wrong choice can be corrected");
   assert.deepEqual([next.label, F.curePlan(next, null, view(d)).twoStep], ["อบ Oven", false], "the red sheet has no HCM");
+  const other = F.emptyDraft();
+  F.setValue(other, "std", SHEET.id);
+  assert.deepEqual([F.curePlan(next, other, view(d)).twoStep, F.payloadOf(next, other, view(d), ENV).row.stdId], [true, SHEET.id]);
+  save(d, next, { std: SHEET.id, moldId: "CL-UHF-01" }, now);
+  assert.deepEqual([d.orders[0].stdColor, d.lots.find((lot) => lot.stage === "curing").params.steps[0].std.id], [SHEET.color, SHEET.id], "the newer choice is remembered");
+});
+
+test("a second colour approved after the Oven step does not stop the HCM step", () => {
+  const { d } = floor();
+  let now = NOW;
+  d.orders[0].itemCode = "RB-DM07-05-1000-2.5-18";
+  save(d, only(d, now, "mixing"), {}, now);
+  save(d, only(d, now += 4 * HOUR, "mixing"), {}, now);
+  save(d, only(d, now += 4 * HOUR, "mixing"), { goodQty: "58" }, now);
+  save(d, only(d, now, "extrusion"), { useQty: "40", thickness: "2.5", width: "18", goodQty: "110" }, now);
+  save(d, only(d, now, "curing"), { moldId: "CL-UHF-01" }, now);
+  assert.equal(d.orders[0].stdColor, undefined, "one colour: nothing to remember");
+  // สีที่สองไม่มี HCM · ใบสีเดิมออก Rev. ใหม่ด้วย
+  const red = { ...structuredClone(SHEET), id: "STD-20261001-02", color: "RD02" };
+  delete red.values.hcm;
+  const next = { ...structuredClone(SHEET), id: "STD-20261001-03", rev: 2 };
+  d.standards.find((row) => row.id === SHEET.id).status = "retired";
+  d.standards.push(red, next);
+  const job = only(d, now, "curing");
+  const colour = (draft) => { const field = F.fieldsOf(job, draft, view(d), ENV).find((entry) => entry.k === "std"); return [F.valueOf(draft, field), F.standardOf(job, draft, view(d)).std?.id]; };
+  assert.ok(job.openLot);
+  assert.deepEqual(colour(null), [next.id, next.id], "starts with the colour used in the Oven");
+  d.orders[0].stdColor = "RD02";
+  assert.deepEqual(colour(null), [next.id, next.id], "whatever another lot of the order chose since");
+  const draft = F.emptyDraft();
+  F.setValue(draft, "std", SHEET.id);
+  assert.deepEqual(colour(draft), [next.id, next.id], "a sheet replaced while the form was open: the same colour's new sheet");
+  F.setValue(draft, "std", red.id);
+  assert.deepEqual(colour(draft), [red.id, red.id]);
+  save(d, job, { std: red.id, moldId: "CL-UHF-01", ...Object.fromEntries([1, 2, 3, 4].flatMap((n) => [[`t${n}`, "999"], [`s${n}`, "1"]])), goodQty: "100" }, now);
+  const lot = d.lots.find((entry) => entry.stage === "curing");
+  assert.deepEqual([lot.qc, lot.params.steps[1].std.id, lot.params.steps[1].std.spec.cabinets], ["pass", red.id, [{}, {}, {}, {}]], "a sheet without HCM sets no limit");
 });
 
 test("the form stops at the first wrong field and says which one", () => {

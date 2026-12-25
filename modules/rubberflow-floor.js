@@ -130,13 +130,23 @@
   // ---------- ใบมาตรฐานของงาน ----------
   // สถานีของใบที่งานนี้ใช้ · สีที่เลือกในฟอร์มอยู่ที่ draft.values.std (id ของใบ) ก่อนฐานข้อมูลจำไว้กับใบสั่งผลิต
   const pickOf = (draft) => draft?.values?.std || undefined;
-  const choiceOf = (job, draft, data) => rules().standardFor(data, job.order, pickOf(draft));
+  // ใบที่เลือกไว้ถูกแทนระหว่างกรอก = ใบใหม่ของสีเดิม · ขั้น HCM ตั้งต้นด้วยสีของใบที่ล็อตนั้นใช้ตอนอบ Oven (รหัสอาจเพิ่งมีใบหลายสีหลังจากนั้น)
+  function choiceOf(job, draft, data) {
+    const R = rules();
+    const pick = pickOf(draft);
+    const found = R.standardFor(data, job.order, pick);
+    if (found.choices.length < 2 || found.choices.some((row) => row.id === pick)) return found;
+    const used = pick ?? (job.openLot ? R.cureStepsOf(job.lot)[0]?.std?.id : undefined);
+    const color = R.nameKey((data?.standards ?? []).find((row) => row.id === used)?.color);
+    const sheet = color ? found.choices.find((row) => R.nameKey(row.color) === color) : null;
+    return sheet ? { ...found, sheet, needColor: false } : found;
+  }
   // เส้นทางอบของฟอร์มนี้: { method, twoStep, asks (ยังไม่มีใบ ผู้บันทึกเลือกเอง) }
   function curePlan(job, draft, data) {
     const R = rules();
     if (job.openLot) return { method: "hcm", twoStep: true, asks: false };
     const { sheet, needColor } = choiceOf(job, draft, data);
-    const route = sheet ? R.cureRouteFor(data, job.order, pickOf(draft)) : needColor ? null : R.cureRouteOf(draft?.values?.route);
+    const route = sheet ? R.cureRouteFor(data, job.order, sheet.id) : needColor ? null : R.cureRouteOf(draft?.values?.route);
     return { method: route?.steps[0] ?? "", twoStep: (route?.steps.length ?? 0) > 1, asks: !sheet && !needColor };
   }
   // มาตรฐานที่ฟอร์มใช้: { sheet, choices, needColor, std { id, rev, spec } | null, settings [{ label, text }], before [{ label, text }] (เตรียมก่อนฉีด), notes [] (ผสมขั้น 1–2) }
@@ -179,7 +189,8 @@
     // ค่าของใบมาตรฐาน → ช่อง: ค่าเดียวเติมให้ (fill = false: ค่าที่ต้องวัดเอง) · ช่วงไม่เติม · ยังไม่มีค่าเผื่อ = ไม่กัก
     const fromPair = (pair, fill = true) => (!pair ? {} : pair.min !== undefined ? { pair } : { [fill ? "std" : "spec"]: pair.target, ...(pair.tol === undefined ? {} : { tol: pair.tol }) });
     const standard = ["extrusion", "curing"].includes(job.station) ? standardOf(job, draft, data) : null;
-    const colorChoice = () => { if (standard.needColor || pickOf(draft)) choice("std", "สีของยาง", standard.choices.map((row) => ({ value: row.id, label: row.color }))); };
+    // รหัสที่มีใบหลายสี: ช่องสีอยู่ทุกครั้ง เติมสีที่จำไว้ให้ เลือกผิดล็อตก่อนจึงแก้ได้ที่ล็อตถัดไป
+    const colorChoice = () => { if (standard.choices.length > 1) choice("std", "สีของยาง", standard.choices.map((row) => ({ value: row.id, label: row.color })), { fill: standard.sheet?.id ?? "" }); };
 
     if (job.station === "mixing") {
       const standard = R.recipeStage(job.recipe, job.mixStage) ?? {};
@@ -212,7 +223,7 @@
       machines(plain(R.MACHINES.extrusion), "เครื่องฉีด");
     } else if (job.station === "curing") {
       const plan = curePlan(job, draft, data);
-      if (!job.openLot) colorChoice();
+      colorChoice();
       if (plan.asks) choice("route", "วิธีอบ", R.CURE_ROUTES.map((row) => ({ value: row.id, label: row.label })));
       if (!job.openLot) number("useQty", "จำนวนที่เข้าอบ", unit, { fill: String(job.max), max: job.max });
       const spec = standard.std?.spec;
@@ -242,7 +253,9 @@
 
   const emptyDraft = () => ({ values: {}, touched: {} });
   // ค่าที่แสดงของช่อง: ที่ผู้ใช้แตะแล้ว หรือค่าที่เติมให้ (ค่ามาตรฐาน / ค่าของอุปกรณ์)
-  const valueOf = (draft, field) => (draft?.touched?.[field.k] ? draft.values[field.k] ?? "" : field.std !== undefined ? String(field.std) : field.fill ?? "");
+  // สีที่เลือกไว้แต่ใบนั้นไม่อยู่ในตัวเลือกแล้ว = ค่าที่เติมให้ (choiceOf)
+  const gone = (draft, field) => field.k === "std" && !field.options.some((row) => row.value === draft.values.std);
+  const valueOf = (draft, field) => (draft?.touched?.[field.k] && !gone(draft, field) ? draft.values[field.k] ?? "" : field.std !== undefined ? String(field.std) : field.fill ?? "");
   function setValue(draft, k, value) {
     draft.values[k] = value;
     draft.touched[k] = true;
@@ -349,7 +362,7 @@
     if (job.station === "curing") {
       const plan = curePlan(job, draft, data);
       const cure = { moldId: value("moldId"), shift, ...(plan.method === "hcm" ? { cabinets: rules().HCM_CABINETS.map((cab) => ({ temp: value(`t${cab}`), speed: value(`s${cab}`) })) } : { temp: value("temp"), time: value("time"), auto }) };
-      if (job.openLot) return { action: "recordCuring", row: { openLot: job.openLot, ...cure, ...amounts } };
+      if (job.openLot) return { action: "recordCuring", row: { openLot: job.openLot, ...pick, ...cure, ...amounts } };
       return { action: "recordCuring", row: { ...source, ...pick, ...(plan.asks ? { route: value("route") } : {}), useQty: value("useQty"), ...cure, ...(plan.twoStep ? {} : amounts), ...id } };
     }
     const [qcResult, destination] = String(value("result") ?? "").split(":");

@@ -2299,6 +2299,57 @@ test("standard sheet form: a new revision starts from the approved values, an er
   assert.deepEqual(JSON.parse(JSON.stringify(sheets().map((row) => [row.rev, row.status]).sort())), [[1, "retired"], [2, "retired"], [3, "approved"]]);
 });
 
+test("standard sheet form: a sheet approved or replaced while someone types keeps what was typed and goes on as the next revision", async () => {
+  const env = load();
+  env.store.setUser("U02");
+  const sheets = () => env.store.data().standards.filter((row) => row.itemCode === DOOR_STD);
+  const [used, other] = [sheets().find((row) => row.status === "approved"), env.store.data().standards.find((row) => row.itemCode !== DOOR_STD && row.status === "approved")];
+  const page = standardsPage(env, `p=recipes&view=std&sel=${used.id}`);
+  await page.click("[data-rfs-edit]", { rfsEdit: `rev:${used.id}` });
+  page.type(`rev:${used.id}`, "oven.temp", "95");
+  await page.submit(`rev:${used.id}`);
+  const draft = sheets().find((row) => row.status === "draft");
+  // ร่างถูกอนุมัติระหว่างที่อีกคนแก้ร่างนั้นอยู่
+  const second = standardsPage(env, `p=recipes&view=std&sel=${draft.id}`);
+  await second.click("[data-rfs-edit]", { rfsEdit: draft.id });
+  second.type(draft.id, "oven.temp", "97");
+  assert.equal(env.store.run("approveStandards", { ids: [draft.id] }).ok, true);
+  assert.match(await env.render("p=recipes&view=std&sel=" + other.id), /แก้ค้างไว้/, "the list still marks the sheet that has typed values");
+  env.log.hash = `#/rubberflow?p=recipes&view=std&sel=${draft.id}`;
+  await second.submit(draft.id);
+  assert.match(text(second.node.innerHTML), /Rev\.3 เพิ่งถูกอนุมัติโดย [\s\S]*ค่าที่กรอกยังอยู่ครบแต่ยังไม่ได้บันทึก[\s\S]*ร่าง Rev\.4/);
+  assert.match(second.node.innerHTML, /data-rfs-f="oven\.temp"[^>]*value="97"/);
+  assert.equal(sheets().some((row) => row.status === "draft"), false, "nothing is saved before the person checks it");
+  await second.submit(`rev:${draft.id}`);
+  const next = sheets().find((row) => row.status === "draft");
+  assert.deepEqual([next.rev, next.values.oven.temp.target], [4, 97], env.log.toasts.at(-1)?.[0]);
+  // เปิดฟอร์มไว้เฉยๆ ไม่มีอะไรต้องเก็บ: กลับไปหน้าอ่าน
+  const idle = standardsPage(env, `p=recipes&view=std&sel=${next.id}`);
+  await idle.click("[data-rfs-edit]", { rfsEdit: next.id });
+  assert.equal(env.store.run("approveStandards", { ids: [next.id] }).ok, true);
+  assert.doesNotMatch(await env.render(`p=recipes&view=std&sel=${next.id}`), /data-rfs-form=/);
+});
+
+test("standard sheet for one customer: staff who may not set tolerances start without them and can save, the head keeps them", async () => {
+  const env = load();
+  env.store.setUser("U02");
+  const used = env.store.data().standards.find((row) => row.itemCode === DOOR_STD && row.status === "approved");
+  const key = `for:${used.id}`;
+  const tolOf = (html) => html.match(/data-rfs-f="oven\.temp\.tol"[^>]*value="([^"]*)"/)[1];
+  const open = async () => { const page = standardsPage(env, `p=recipes&view=std&sel=${used.id}`); await page.click("[data-rfs-edit]", { rfsEdit: key }); return page; };
+  const head = await open();
+  assert.equal(tolOf(head.node.innerHTML), "5");
+  await head.click("[data-rfs-cancel]", {}, { form: key });
+  env.store.setUser("U05");
+  const page = await open();
+  assert.equal(tolOf(page.node.innerHTML), "");
+  assert.match(text(page.node.innerHTML), /ใบนี้จึงเริ่มโดยไม่มีค่าเผื่อของใบเดิม/);
+  page.type(key, "customer", "ลูกค้าทดสอบ ก");
+  await page.submit(key);
+  const saved = env.store.data().standards.find((row) => row.customer === "ลูกค้าทดสอบ ก");
+  assert.deepEqual([saved?.status, plain(saved?.values.oven.temp)], ["draft", { target: 92 }], text(page.node.innerHTML).slice(0, 400));
+});
+
 test("standard sheets: a missing value is filled in place and the sheet moves to waiting for approval", async () => {
   const env = load();
   env.store.setUser("U02");

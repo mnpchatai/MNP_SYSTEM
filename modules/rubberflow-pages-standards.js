@@ -59,7 +59,7 @@
     const twins = picking && R().standardTwins(ctx.data, sheet).length > 0;
     const tick = picking ? `<label class="rfs-tick"${twins ? ' title="มีร่างซ้ำของรหัสนี้ เปิดใบแล้วเลือกอนุมัติทีละใบ"' : ""}><input type="checkbox" data-rfs-pick="${esc(sheet.id)}"${ui.picked.has(sheet.id) ? " checked" : ""}${twins ? " disabled" : ""} aria-label="เลือก ${esc(nameOf(sheet))}"></label>` : "";
     return `<li${picking ? ' class="is-pick"' : ""}>${tick}<button type="button" data-rfs-open="${esc(sheet.id)}"${sheet.id === openId ? ' class="is-open" aria-current="true"' : ""}>
-      <span class="rfs-main"><strong>${esc(sheet.itemCode)}</strong><span>${colorHtml(sheet.color)}${customerHtml(sheet)}<span>${esc(revText(sheet))}</span></span>${note}</span>${editsOf(ctx, sheet.id).length ? ctx.ui.badge("info", "แก้ค้างไว้") : now.st ? "" : badgeHtml(ctx, state)}</button></li>`;
+      <span class="rfs-main"><strong>${esc(sheet.itemCode)}</strong><span>${colorHtml(sheet.color)}${customerHtml(sheet)}<span>${esc(revText(sheet))}</span></span>${note}</span>${editsOf(sheet.id).length ? ctx.ui.badge("info", "แก้ค้างไว้") : now.st ? "" : badgeHtml(ctx, state)}</button></li>`;
   }
   const pickable = (ctx, rows) => rows.filter(({ sheet }) => !R().standardTwins(ctx.data, sheet).length);
   function rowsHtml(ctx, all, now, openId) {
@@ -183,6 +183,13 @@
   const doneHtml = () => (ui.done ? `<p class="rfs-done" role="status" tabindex="-1" data-rfs-done>${icon("approve")}<span>${esc(ui.done)}</span></p>` : "");
 
   // ---------- ฟอร์ม (สร้าง แก้ร่าง ออก Rev. ใหม่ ใบเฉพาะลูกค้า) ----------
+  // ค่าตั้งต้นของฟอร์ม · ใบเฉพาะลูกค้าเป็นใบใหม่: คนที่กำหนดค่าเผื่อไม่ได้เริ่มโดยไม่มีค่าเผื่อของใบเดิม (คัดลอกมาจะบันทึกไม่ผ่านสิทธิ์)
+  const isTol = (path) => path.endsWith(".tol");
+  function formOf(ctx, edit) {
+    const form = R().standardForm(edit.sheet);
+    if (edit.key.startsWith("for:") && !ctx.can("setTolerance")) for (const path of Object.keys(form).filter(isTol)) form[path] = "";
+    return form;
+  }
   // กุญแจของฟอร์ม → { key, sheet (ใบที่ตั้งต้น), id (ร่างที่แก้), lockHead } · null = เปิดไม่ได้แล้ว
   function editOf(ctx, key) {
     if (key === NEW) return { key, sheet: null, id: null, lockHead: false, title: "สร้างใบมาตรฐาน" };
@@ -196,13 +203,36 @@
   function startEdit(ctx, key) {
     const edit = editOf(ctx, key);
     if (!edit) return false;
-    if (!ui.edits.has(key)) ui.edits.set(key, { form: R().standardForm(edit.sheet), tag: tagOf(edit.sheet), errors: {}, message: "" });
+    if (!ui.edits.has(key)) openForm(ctx, edit);
     return true;
   }
+  // opened = ค่าตอนเปิดฟอร์ม (ใช้ดูว่าแก้แล้วหรือยัง)
+  function openForm(ctx, edit, more = {}) {
+    const form = formOf(ctx, edit);
+    ui.edits.set(edit.key, { form, opened: JSON.stringify(form), tag: tagOf(edit.sheet), errors: {}, message: "", ...more });
+  }
+  // ใบที่ฟอร์มเปิดมาถูกอนุมัติหรือถูกแทนระหว่างกรอก: ย้ายค่าที่กรอกไปต่อบนใบที่ใช้งานอยู่ ไม่ทิ้ง · คืนกุญแจที่ใช้ต่อ หรือ "" = ไม่มีค่าที่ต้องเก็บ
+  function settle(ctx, key) {
+    if (!ui.edits.has(key) || editOf(ctx, key)) return key;
+    const from = byId(ctx, key.replace(/^(rev|for):/, ""));
+    const live = from ? R().standardRevs(ctx.data, from).find((row) => row.status === "approved") : null;
+    const { form } = ui.edits.get(key);
+    const keep = Boolean(live) && touched(key);
+    ui.edits.delete(key);
+    if (!keep) return "";
+    const edit = editOf(ctx, `${key.startsWith("for:") ? "for" : "rev"}:${live.id}`);
+    const what = live.id === from.id ? "เพิ่งถูกอนุมัติ" : `ถูกแทนด้วย ${revText(live)}`;
+    openForm(ctx, edit, { sel: from.id, message: `${nameOf(from)} ${revText(from)} ${what}โดย ${live.approvedBy || "ผู้อื่น"} ค่าที่กรอกยังอยู่ครบแต่ยังไม่ได้บันทึก ตรวจแล้วกดบันทึกเป็นร่าง${edit.lockHead ? ` Rev.${live.rev + 1}` : "ใหม่"}` });
+    const draft = ui.edits.get(edit.key);
+    // ค่าเผื่อที่บัญชีนี้กำหนดไม่ได้ใช้ของใบที่ใช้งานอยู่
+    for (const [path, value] of Object.entries(form)) if (!isTol(path) || ctx.can("setTolerance")) draft.form[path] = value;
+    return edit.key;
+  }
   // ฟอร์มของใบนี้ที่กรอกค้างไว้จริง (เปิดฟอร์มแล้วไม่ได้แก้ไม่นับ)
-  const touched = (ctx, key) => JSON.stringify(ui.edits.get(key)?.form) !== JSON.stringify(R().standardForm(editOf(ctx, key)?.sheet));
-  const editsOf = (ctx, id) => [id, `rev:${id}`, `for:${id}`].filter((key) => ui.edits.has(key) && touched(ctx, key));
-  const keyOfSel = (sel) => [...ui.edits.keys()].find((key) => key === sel || key === `rev:${sel}` || key === `for:${sel}`) ?? "";
+  const touched = (key) => { const draft = ui.edits.get(key); return Boolean(draft) && JSON.stringify(draft.form) !== draft.opened; };
+  const editsOf = (id) => [id, `rev:${id}`, `for:${id}`].filter(touched);
+  // sel = ใบที่ URL ชี้อยู่ตอนฟอร์มถูกย้าย (settle)
+  const keyOfSel = (sel) => (sel ? [...ui.edits].find(([key, draft]) => key === sel || key === `rev:${sel}` || key === `for:${sel}` || draft.sel === sel)?.[0] ?? "" : "");
   function formHtml(ctx, edit) {
     const rules = R();
     const draft = ui.edits.get(edit.key);
@@ -237,7 +267,7 @@
         ${headField("color", 'สี <span class="field-required">(จำเป็น)</span>', { list: "rfs-colors", max: 40 })}
         ${headField("customer", edit.key.startsWith("for:") ? 'ลูกค้า <span class="field-required">(จำเป็น)</span>' : "ลูกค้า", { list: "rfs-customers", placeholder: edit.key.startsWith("for:") ? "" : "เว้นว่าง = ใช้กับทุกลูกค้า", max: 120 })}</div>${datalistsHtml(ctx)}</section>`;
     const shown = { itemCode: edit.lockHead ? edit.sheet.itemCode : rules.stdCode(form.itemCode).code, color: edit.lockHead ? edit.sheet.color : form.color, customer: edit.lockHead ? edit.sheet.customer : form.customer };
-    const note = !may.draft && may.tol ? '<p class="rfs-muted">บัญชีนี้แก้ได้เฉพาะค่าเผื่อ</p>' : may.draft && !may.tol ? '<p class="rfs-muted">ค่าเผื่อแก้ได้เฉพาะหัวหน้า RB หรือหัวหน้า QA</p>' : "";
+    const note = !may.draft && may.tol ? '<p class="rfs-muted">บัญชีนี้แก้ได้เฉพาะค่าเผื่อ</p>' : may.draft && !may.tol ? `<p class="rfs-muted">ค่าเผื่อแก้ได้เฉพาะหัวหน้า RB หรือหัวหน้า QA${edit.key.startsWith("for:") ? " ใบนี้จึงเริ่มโดยไม่มีค่าเผื่อของใบเดิม" : ""}</p>` : "";
     return `<form class="card rfs-sheet is-form" novalidate data-rfs-form="${esc(edit.key)}">${headHtml(ctx, shown, { title: edit.title })}<div class="rfs-body">
         ${draft.message ? `<div class="rfs-alert" role="alert" tabindex="-1"><p>${esc(draft.message)}</p>${draft.stale ? '<button class="btn rf-btn secondary small" type="button" data-rfs-refresh>ทิ้งค่าที่กรอก แล้วเปิดค่าล่าสุด</button>' : ""}</div>` : ""}${note}${head}
         <ol class="rfs-flow">${rules.STD_STATIONS.map((station) => `<li><span class="rfs-node" aria-hidden="true">${icon(STATION_ICON[station.id])}</span><div><h3>${esc(station.label)}</h3>${body[station.id] ? body[station.id]() : group(of(station.id).map((field) => control(field)).join(""))}</div></li>`).join("")}</ol></div>
@@ -257,8 +287,9 @@
     const now = stateOf(ctx);
     const all = sheetsOf(ctx);
     if (ui.pickedIn !== now.st) { ui.picked.clear(); ui.pickedIn = now.st; }
-    const key = now.sel === NEW ? NEW : keyOfSel(now.sel);
     if (now.sel === NEW && ctx.can("draftStandard")) startEdit(ctx, NEW);
+    for (const key of [...ui.edits.keys()]) settle(ctx, key);
+    const key = now.sel === NEW ? NEW : keyOfSel(now.sel);
     const edit = key && ui.edits.has(key) ? editOf(ctx, key) : null;
     if (key && !edit) ui.edits.delete(key);
     const list = filtered(all, now);
@@ -285,9 +316,12 @@
   const savedText = (sheet) => `บันทึก ${nameOf(sheet)} ${revText(sheet)} แล้ว สถานะ${R().STD_STATES.find((row) => row.id === R().standardState(sheet)).label}`;
   function saveForm(host, key) {
     const ctx = host.now();
+    if (ui.saving) return;
+    // ฟอร์มถูกย้ายไปใบอื่นแล้ว (settle): วาดใหม่ให้ตรวจก่อน ไม่บันทึกทันที
+    if (settle(ctx, key) !== key || !ui.edits.has(key)) { host.paint({ error: true }); return; }
     const edit = editOf(ctx, key);
     const draft = ui.edits.get(key);
-    if (!edit || !draft || ui.saving) return;
+    if (!edit) return;
     Object.assign(draft, { errors: {}, message: "", stale: false });
     const fail = (error) => {
       const known = (error?.fields ?? []).map((row) => [row.path, row.text]);
@@ -419,7 +453,7 @@
       const form = at("[data-rfs-form]")?.dataset.rfsForm;
       if (at("[data-rfs-refresh]")) { ui.edits.delete(form); startEdit(host.now(), form); host.paint({ focus: ".rfs-sheet h2" }); return; }
       if (at("[data-rfs-cancel]")) {
-        if (touched(host.now(), form) && root.confirmDialog && !(await root.confirmDialog({ title: "ทิ้งค่าที่แก้ไว้?", message: "ค่าที่กรอกในฟอร์มนี้ยังไม่ได้บันทึก", confirmLabel: "ทิ้งที่แก้", cancelLabel: "แก้ต่อ" }))) return;
+        if (touched(form) && root.confirmDialog && !(await root.confirmDialog({ title: "ทิ้งค่าที่แก้ไว้?", message: "ค่าที่กรอกในฟอร์มนี้ยังไม่ได้บันทึก", confirmLabel: "ทิ้งที่แก้", cancelLabel: "แก้ต่อ" }))) return;
         ui.edits.delete(form);
         if (form === NEW) host.setParams({ sel: "" });
         ui.focus = ".rfs-sheet h2";

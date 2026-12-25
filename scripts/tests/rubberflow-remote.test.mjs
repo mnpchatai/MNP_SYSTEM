@@ -2723,6 +2723,21 @@ test("standard sheets, curing and holds: the route and the four cabinets come fr
   assert.deepEqual((await lot(past)).holdReasons.slice(2), ["HCM ตู้ 1 94 °C นอกสเปก 88±5", "HCM ตู้ 3 147 °C นอกสเปก 140±6"]);
   await inSync(s, rig, "cured by sheet");
 
+  // สีที่สองอนุมัติหลังอบ Oven (รหัส B): ต้องบอกสี · ใบที่ไม่มี HCM ก็เลือกได้ ไม่กัก
+  await approved(sheetB("STD-B-RD", "RD02", sheetValues()));
+  await go(s, rig, "persona-rb", "recordCuring", { sourceLot: exB, useQty: 2, moldId: "MD-1", stdId: "STD-B", method: "oven", temp: 160, time: 60, goodQty: 2 });
+  const waiting = async () => (await go(s, rig, "persona-rb", "recordCuring", { sourceLot: exB, useQty: 3, moldId: "MD-1", stdId: "STD-B-RD", method: "oven", temp: 160, time: 60 })).result;
+  const [first, next] = [await waiting(), await waiting()];
+  s.mock.rf.edit((m) => { m.version += 1; const order = m.orders.find((row) => row.id === m.lots.find((item) => item.id === first).orderId); delete order.stdColor; m.versions.orders[order.id] = m.version; });
+  assert.equal(await addStep(first, hcmStep(cabinets(88, 90, 140, 146), null)), "RF_STD_COLOR_REQUIRED");
+  await rig.store.catchUp();
+  assert.equal(rig.store.run("recordCuring", { openLot: first, moldId: "MD-1", cabinets: cabinets(1, 1, 1, 1), goodQty: 2 }).error.message, rules.STD_COLOR_TEXT);
+  await go(s, rig, "persona-rb", "recordCuring", { openLot: first, moldId: "MD-1", stdId: "STD-B", cabinets: cabinets(1, 1, 1, 1), goodQty: 2 });
+  assert.deepEqual([(await lot(first)).qc, (await lot(first)).params.steps[1].std], ["pass", { id: "STD-B", rev: 1, spec: { cabinets: [{}, {}, {}, {}] } }]);
+  await go(s, rig, "persona-rb", "recordCuring", { openLot: next, moldId: "MD-1", stdId: "STD-B-RD", cabinets: cabinets(1, 90, 140, 146), goodQty: 2 });
+  assert.deepEqual([(await lot(next)).params.steps[1].std.id, (await lot(next)).holdReasons], ["STD-B-RD", ["HCM ตู้ 1 1 °C นอกสเปก 88±5"]]);
+  await inSync(s, rig, "a second colour after the Oven step");
+
   // แก้ล็อตใหม่: ตัดสินด้วยใบที่เก็บกับล็อต แม้มี Rev. ใหม่และค่าเผื่อเปลี่ยนแล้ว
   assert.equal(await rpcSave(s, "persona-rbh", tolRows(["hcmLow", 1], ["hcmHigh", 1]), "saveStandardTol"), undefined);
   await approved(sheetRow("STD-A2", sheetValues({ oven: { temp: target(200, 1), min: target(60, 5) } })));

@@ -745,6 +745,8 @@ select st_t.put('STD-S15b', 'RB-DM15-02-1000-10-20', jsonb_set(current_setting('
 set local role authenticated;
 select throws_ok($$ select st_t.cu('CU-H3', 'H', st_t.steps(st_t.oven(1, 1, null), st_t.hcm(array[146, 146, 160, 145], current_setting('test.h')::jsonb)), 10, current_setting('test.base')::bigint) $$,
   'RF_STALE', 'the sheet changed after the version on screen');
+select lives_ok($$ select st_t.cu('CU-H5', 'H', st_t.steps(st_t.oven(160, 60, st_t.ref('STD-S15b'))), 0) $$, 'a third lot waits after Oven');
+select lives_ok($$ select st_t.cu('CU-H6', 'H', st_t.steps(st_t.oven(160, 60, st_t.ref('STD-S15b'))), 0) $$, 'and a fourth');
 select lives_ok($$ select st_t.cu('CU-H3', 'H', st_t.steps(st_t.oven(1, 1, null), st_t.hcm(array[146, 146, 160, 145], st_t.ref('STD-S15b')))) $$, 'HCM against the new revision');
 select is(st_t.verdict('CU-H3'), '["hold",["HCM ตู้ 1 146 °C นอกสเปก 150±1"]]'::jsonb, 'is judged by it');
 select is((st_t.lot('CU-H3') #>> '{params,steps,0,std,id}') || ' ' || (st_t.lot('CU-H3') #>> '{params,steps,1,std,id}'), 'STD-S15 STD-S15b', 'each step keeps its own sheet');
@@ -752,8 +754,17 @@ reset role;
 select st_t.put('STD-S15c', 'RB-DM15-02-1000-10-20', current_setting('test.s15')::jsonb - 'hcm', 3);
 set local role authenticated;
 select throws_ok($$ select st_t.cu('CU-H4', 'H', st_t.steps(st_t.oven(1, 1, null), st_t.hcm(array[1, 1, 1, 1], st_t.ref('STD-S15b')))) $$, 'RF_INVALID_LOT', 'a retired sheet cannot judge the HCM step');
-select lives_ok($$ select st_t.cu('CU-H4', 'H', st_t.steps(st_t.oven(1, 1, null), st_t.hcm(array[1, 1, 1, 1], null))) $$, 'when the sheet in use has no HCM the step has no sheet');
-select is(jsonb_build_array(st_t.verdict('CU-H4'), st_t.lot('CU-H4') #> '{params,steps,1,std}'), '[["pass",[]],null]'::jsonb, 'and is not held');
+select lives_ok($$ select st_t.cu('CU-H4', 'H', st_t.steps(st_t.oven(1, 1, null), st_t.hcm(array[1, 1, 1, 1], st_t.ref('STD-S15c')))) $$, 'the sheet in use has no HCM: the step names it');
+select is(jsonb_build_array(st_t.verdict('CU-H4'), st_t.lot('CU-H4') #> '{params,steps,1,std}'), '[["pass",[]],{"id":"STD-S15c","rev":3,"spec":{"cabinets":[{},{},{},{}]}}]'::jsonb, 'and nothing is held');
+-- สีที่สองอนุมัติหลังอบ Oven: ต้องบอกสี แล้วล็อตที่ค้างไปต่อได้ (รวมใบที่ไม่มี HCM)
+reset role;
+select st_t.put('STD-S15R', 'RB-DM15-02-1000-10-20', current_setting('test.s15')::jsonb, 1, 'RD02');
+set local role authenticated;
+select throws_ok($$ select st_t.cu('CU-H5', 'H', st_t.steps(st_t.oven(1, 1, null), st_t.hcm(array[1, 1, 1, 1], null))) $$, 'RF_STD_COLOR_REQUIRED', 'a second colour was approved after the Oven step: one must be named');
+select lives_ok($$ select st_t.cu('CU-H5', 'H', st_t.steps(st_t.oven(1, 1, null), st_t.hcm(array[1, 1, 1, 1], st_t.ref('STD-S15c')))) $$, 'the colour whose sheet has no HCM can be named');
+select is(jsonb_build_array(st_t.verdict('CU-H5'), st_t.rec('orders', 'WO-H') -> 'stdColor'), '[["pass",[]],"BK01"]'::jsonb, 'nothing is held and the colour is remembered');
+select lives_ok($$ select st_t.cu('CU-H6', 'H', st_t.steps(st_t.oven(1, 1, null), st_t.hcm(array[1, 146, 160, 145], st_t.ref('STD-S15R')))) $$, 'the next lot names the other colour');
+select is(jsonb_build_array(st_t.lot('CU-H6') -> 'qc', st_t.lot('CU-H6') #> '{params,steps,1,std,id}', st_t.rec('orders', 'WO-H') -> 'stdColor'), '["hold","STD-S15R","RD02"]'::jsonb, 'and is judged by it');
 
 -- ปล่อยล็อตที่กัก: หัวหน้า QA
 reset role;

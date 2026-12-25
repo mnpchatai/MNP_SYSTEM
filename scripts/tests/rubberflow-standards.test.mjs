@@ -68,7 +68,7 @@ test("tolerance order: the sheet's own, then the department's, then none; the lo
   assert.equal(rules.standardRef(oven, order, "oven").spec.temp.tol, undefined, "there is no department value for the oven temperature");
   const range = { ...data, standards: [sheet({ values: values({ raw: { od: { min: 19, max: 21 } } }) })] };
   assert.deepEqual(plain(rules.standardRef(range, order, "extrusion").spec.outerDia), { min: 19, max: 21 });
-  assert.equal(rules.standardRef({ ...data, standards: [sheet({ values: values({ hcm: undefined }) })] }, order, "hcm"), null, "a sheet without HCM values sets nothing for HCM");
+  assert.deepEqual(plain(rules.standardRef({ ...data, standards: [sheet({ values: values({ hcm: undefined }) })] }, order, "hcm")), { id: "STD-1", rev: 1, spec: { cabinets: [{}, {}, {}, {}] } }, "a sheet without HCM values is named but sets no limit");
   assert.equal(rules.standardRef({}, order, "oven"), null);
 });
 

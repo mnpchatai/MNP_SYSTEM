@@ -3241,8 +3241,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       rfDemoDone = true;
       rfGanttShortage();
       rfMixScenario();
+      rfFloorScenario(); // แทนใบสั่งผลิตและล็อตทั้งหมด จึงมาก่อน rfCureScenario ที่เติมต่อท้าย
       rfCureScenario();
-      rfFloorScenario();
       rfStdScenario();
       // ชุดสาธิตที่เก็บไว้ก่อนเฟส 2: สูตรสาธิต DEMO-W01 ยังไม่มีรหัสสินค้า (เวลามาตรฐานผูกกับรหัสสินค้า) → ใส่รหัสสินค้าสาธิตให้ครั้งเดียว
       const stale = rfMaster.recipes.filter((recipe) => recipe.id === "DEMO-W01" && !recipe.productCode);
@@ -3265,8 +3265,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     rfPersist();
     rfGanttShortage();
     rfMixScenario();
-    rfCureScenario();
     rfFloorScenario();
+    rfCureScenario();
     rfStdScenario();
   }
   // ---- ข้อมูลสมมติของใบมาตรฐานสำหรับชุดสาธิต (ค่า รหัสยาง และลูกค้าแต่งขึ้นทั้งหมด) ----
@@ -3913,7 +3913,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     } else if (client !== undefined && client !== null) fail("RF_INVALID_LOT");
     const found = R.standardFor(next, { ...order, itemCode: rfItemCode(order) ?? "" }, id);
     if (found.needColor) fail(stale("standards", id) ? "RF_STALE" : "RF_STD_COLOR_REQUIRED");
-    const sheet = part === "hcm" && !found.sheet?.values?.hcm ? null : found.sheet;
+    const { sheet } = found;
     if ((sheet?.id ?? null) !== id || (sheet?.rev ?? null) !== rev) fail(stale("standards", id) || (sheet && stale("standards", sheet.id)) ? "RF_STALE" : "RF_INVALID_LOT");
     if (!sheet) return null;
     if (found.choices.length > 1 && R.nameKey(order.stdColor) !== R.nameKey(sheet.color)) {

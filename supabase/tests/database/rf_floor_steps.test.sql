@@ -87,16 +87,16 @@ create function fl_t.sheet(p_rev integer, p_hcm boolean) returns void language s
     || case when p_hcm then '{"hcm":{"cabinets":[{"temp":{"target":200,"tol":6},"speed":2},{"temp":{"target":200,"tol":6},"speed":2},{"temp":{"target":200,"tol":6},"speed":2},{"temp":{"target":200,"tol":6},"speed":2}]}}'::jsonb else '{}'::jsonb end);
   update public.rf_master_state set version = version + 1 where is_test;
 $$;
--- ใบที่ผู้บันทึกเห็นบนจอ {id, rev} · ไม่มีใบ (หรือขั้น HCM ของใบที่ไม่มี HCM) = JSON null
-create function fl_t.sheet_ref(p_part text default 'oven') returns jsonb language sql stable security definer as $$
+-- ใบที่ผู้บันทึกเห็นบนจอ {id, rev} · ไม่มีใบ = JSON null
+create function fl_t.sheet_ref() returns jsonb language sql stable security definer as $$
   select coalesce((select jsonb_build_object('id', s.std_no, 'rev', s.rev) from public.rf_standards s
-    where s.is_test and s.item_code = 'P-R3' and s.status = 'approved' and (p_part <> 'hcm' or s.content ? 'hcm')), 'null'::jsonb)
+    where s.is_test and s.item_code = 'P-R3' and s.status = 'approved'), 'null'::jsonb)
 $$;
 create function fl_t.oven(p_temp numeric default 160, p_auto jsonb default null) returns jsonb language sql stable as $$
   select jsonb_build_object('method', 'oven', 'temp', p_temp, 'time', 240, 'std', fl_t.sheet_ref()) || case when p_auto is null then '{}'::jsonb else jsonb_build_object('auto', p_auto) end
 $$;
 create function fl_t.hcm(p_temp numeric default 200) returns jsonb language sql stable as $$
-  select jsonb_build_object('method', 'hcm', 'cabinets', (select jsonb_agg(jsonb_build_object('temp', p_temp, 'speed', 2)) from generate_series(1, 4)), 'std', fl_t.sheet_ref('hcm'))
+  select jsonb_build_object('method', 'hcm', 'cabinets', (select jsonb_agg(jsonb_build_object('temp', p_temp, 'speed', 2)) from generate_series(1, 4)), 'std', fl_t.sheet_ref())
 $$;
 create function fl_t.steps(variadic p_steps jsonb[]) returns jsonb language sql immutable as $$ select jsonb_build_object('steps', to_jsonb(p_steps)) $$;
 create function fl_t.curow(p_id text, p_src jsonb, p_params jsonb, p_good numeric default 0, p_scrap numeric default 0, p_mold text default 'OV-T') returns jsonb language sql immutable as $$
@@ -326,7 +326,7 @@ select is(fl_t.state('CU-0'), 'false|pass|20|0|0', 'one method finishes the lot'
 select throws_ok($$ select fl_t.cu('CU-X', fl_t.src('EX-1', 20), fl_t.steps(fl_t.hcm())) $$, 'RF_INVALID_LOT', 'two steps start with Oven, with or without a sheet');
 select set_config('test.v3', fl_t.rver()::text, true);
 select fl_t.sheet(1, true);
-select is(fl_t.sheet_ref('hcm'), '{"id":"STD-FL1","rev":1}'::jsonb, 'the item now has an approved sheet with Oven and HCM');
+select is(fl_t.sheet_ref(), '{"id":"STD-FL1","rev":1}'::jsonb, 'the item now has an approved sheet with Oven and HCM');
 select throws_ok($$ select fl_t.cu('CU-1', fl_t.src('EX-1', 100), fl_t.oven(), 98) $$, 'RF_INVALID_LOT', 'the item needs both steps');
 select throws_ok($$ select fl_t.cu('CU-1', fl_t.src('EX-1', 100), fl_t.oven() - 'std', 98, 0, 'OV-T', current_setting('test.v3')::bigint) $$, 'RF_STALE', 'a client that has not seen the sheet is told so');
 select throws_ok($$ select fl_t.cu('CU-1', fl_t.src('EX-1', 100), fl_t.steps(fl_t.hcm())) $$, 'RF_INVALID_LOT', 'HCM does not come first');
@@ -438,7 +438,7 @@ select ok(not (fl_t.lot('CU-4') #> '{params,steps,0}' ? 'std') and not (fl_t.lot
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
 select lives_ok($$ select fl_t.cu('CU-5', fl_t.src('EX-1', 20), fl_t.steps(fl_t.oven())) $$, 'another lot, Oven only');
 select fl_t.as_old('CU-5', '[{"method":"oven","temp":168,"time":240,"moldId":"OV-T"}]', '["Oven อุณหภูมิอบ 168 °C นอกสเปก 160±5"]');
-select throws_ok($$ select fl_t.cu('CU-5', fl_t.src('EX-1', 20), fl_t.steps(fl_t.oven(), '{"method":"hcm","temp":200,"time":150,"pressure":150}'::jsonb || jsonb_build_object('std', fl_t.sheet_ref('hcm'))), 20, 0, 'HC-T') $$, 'RF_INVALID_LOT',
+select throws_ok($$ select fl_t.cu('CU-5', fl_t.src('EX-1', 20), fl_t.steps(fl_t.oven(), '{"method":"hcm","temp":200,"time":150,"pressure":150}'::jsonb || jsonb_build_object('std', fl_t.sheet_ref())), 20, 0, 'HC-T') $$, 'RF_INVALID_LOT',
   'its HCM step cannot be recorded in the old shape any more (four cabinets are required)');
 select lives_ok($$ select fl_t.cu('CU-5', fl_t.src('EX-1', 20), fl_t.steps(fl_t.oven(), jsonb_set(fl_t.hcm(), '{cabinets,2,temp}', '207')), 20, 0, 'HC-T') $$,
   'the old lot in progress is finished with the four cabinets');

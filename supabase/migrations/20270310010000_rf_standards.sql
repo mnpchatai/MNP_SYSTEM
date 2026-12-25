@@ -331,7 +331,6 @@ begin
   limit 1;
   select s.changed_version into v_seen from public.rf_standards s where s.is_test = (select private.bom_test_mode()) and s.std_no = v_id;
   if v_n > 1 and v_row.id is null then perform private.rf_fail(coalesce(v_seen, 0), p_base, p_cur, 'RF_STD_COLOR_REQUIRED'); end if;
-  if p_part = 'hcm' and not coalesce(v_row.content ? 'hcm', false) then v_row := null; end if;
   if v_row.std_no is distinct from v_id or v_row.rev is distinct from v_rev then
     -- ใบที่ client ถือถูกแทนหรือเลิกใช้หลังเวอร์ชันฐาน หรือใบที่ใช้จริงเพิ่งอนุมัติ = RF_STALE
     if v_seen > p_base then perform private.rf_fail(v_seen, p_base, p_cur, 'RF_INVALID_LOT'); end if;
