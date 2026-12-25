@@ -342,8 +342,9 @@ select throws_ok($$ select st_t.save('STD-X', 'RB-DM02-02-1000-10-20', current_s
 
 -- อนุมัติ: หัวหน้า RB เท่านั้น
 select set_config('test.a', st_t.audits()::text, true);
-select public.app_sandbox_enter(current_setting('test.p_' || x.persona)::uuid),
-       throws_ok($$ select st_t.approve(array['STD-A1']) $$, 'RF_FORBIDDEN', 'cannot approve: ' || x.persona)
+-- หนึ่งคอลัมน์ต่อแถว: pg_prove นับผลเฉพาะบรรทัดที่ขึ้นต้นด้วย ok / not ok · case = สลับบทบาทก่อนแล้วจึงตรวจ
+select case when public.app_sandbox_enter(current_setting('test.p_' || x.persona)::uuid) is not null then
+       throws_ok($$ select st_t.approve(array['STD-A1']) $$, 'RF_FORBIDDEN', 'cannot approve: ' || x.persona) end
 from unnest(array['sbx_pp_staff', 'sbx_rb_staff', 'sbx_qa_staff', 'sbx_qa_mgr', 'sbx_qa_amgr_t', 'sbx_st_staff', 'sbx_pk_mgr', 'sbx_pk_staff']) x(persona);
 select throws_ok($$ select st_t.rf(st_t.sec('standards', '[1]'), 'approveStandards') $$, 'RF_FORBIDDEN', 'refused before the content is looked at when approving');
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
@@ -491,8 +492,8 @@ select lives_ok($$ select st_t.approve(array['STD-F1']) $$, 'and approves');
 
 -- 8. ค่าเผื่อกลาง -------------------------------------------------------------------------------------------------------------
 select set_config('test.a', st_t.audits()::text, true);
-select public.app_sandbox_enter(current_setting('test.p_' || x.persona)::uuid),
-       throws_ok($$ select st_t.tol('raw', 1) $$, 'RF_FORBIDDEN', 'cannot set a department tolerance: ' || x.persona)
+select case when public.app_sandbox_enter(current_setting('test.p_' || x.persona)::uuid) is not null then
+       throws_ok($$ select st_t.tol('raw', 1) $$, 'RF_FORBIDDEN', 'cannot set a department tolerance: ' || x.persona) end
 from unnest(array['sbx_pp_staff', 'sbx_rb_staff', 'sbx_qa_staff', 'sbx_st_staff', 'sbx_pk_mgr', 'sbx_pk_staff']) x(persona);
 select throws_ok($$ select st_t.rf(st_t.sec('standardTols', '[1]'), 'saveStandardTol') $$, 'RF_FORBIDDEN', 'refused before the content is looked at when setting a tolerance');
 select is(public.app_rf_master() -> 'standardTols', '[]'::jsonb, 'nothing is set, and the real tolerance is not shown');
