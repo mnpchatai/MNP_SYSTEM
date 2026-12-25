@@ -158,32 +158,35 @@
       return Object.entries(specs).map(([key, spec]) => ({ lot, code, base: `ex.${key}.${code}`, rank: keys.indexOf(key), label: `ฉีด · ${spec.label} · ${code}`, spec, v: lot.params?.[key] }));
     }));
   }
-  // อุณหภูมิปล่อยยางขั้น 2 ของการผสม: แยกกราฟต่อสูตรที่มีล็อตผสม · สเปก = ค่ามาตรฐานขั้น 2 ± dumpTol ของ revision ที่ WO ผูก (เดิมผูกสูตรตัวอย่างรหัสเดียว)
-  // id = mx.dump.<รหัสสูตร> (สเปกที่สองขึ้นไปของสูตรเดียวกันต่อท้าย .2 .3 และบอกสเปกในชื่อ)
+  // อุณหภูมิปล่อยยางของการผสม: แยกกราฟต่อสูตรที่มีล็อตผสม · สเปก = ค่าที่ล็อตนั้นใช้ (ใบมาตรฐานที่เก็บกับล็อต หรือสูตรของ WO) ± dumpTol · ขั้น 2 ก่อน · ใบไม่ให้ขั้น 2 = ขั้น 1
+  // id = mx.dump.<รหัสสูตร> ของขั้น 2 · mx.dump1.<รหัสสูตร> ของขั้น 1 (สเปกที่สองขึ้นไปของสูตรเดียวกันต่อท้าย .2 .3 และบอกสเปกในชื่อ)
   function mixingChars(rules, data) {
     const groups = new Map();
     for (const lot of data.lots.filter((row) => row.stage === "mixing")) {
       const order = data.orders.find((row) => row.id === lot.orderId);
       const recipe = rules.recipeOf(data.recipes, lot.recipeId ?? order?.recipeId, order?.recipeRevision);
-      const standard = rules.recipeStage(recipe, 2);
-      if (!recipe || !standard || !Number.isFinite(Number(standard.dumpTemp))) continue;
-      const spec = { label: "อุณหภูมิปล่อยยาง", unit: "°C", target: Number(standard.dumpTemp), tol: Number(recipe.dumpTol) || 0 };
-      const group = `${recipe.id}\u0000${spec.target}\u0000${spec.tol}`;
-      if (!groups.has(group)) groups.set(group, { recipeId: recipe.id, spec, lots: [] });
+      const want = recipe ? rules.mixSpecOf(recipe, lot) : null;
+      const stage = [2, 1].find((n) => want && rules.mixRow(want, n)?.dumpTemp);
+      if (!stage) continue;
+      const { target, tol } = rules.mixRow(want, stage).dumpTemp;
+      const spec = { label: "อุณหภูมิปล่อยยาง", unit: "°C", target, tol };
+      const base = `mx.dump${stage === 2 ? "" : stage}.${recipe.id}`;
+      const group = `${base}\u0000${spec.target}\u0000${spec.tol}`;
+      if (!groups.has(group)) groups.set(group, { recipeId: recipe.id, base, stage, spec, lots: [] });
       groups.get(group).lots.push(lot);
     }
     const rows = [...groups.values()].sort((a, b) => (a.recipeId < b.recipeId ? -1 : a.recipeId > b.recipeId ? 1 : 0));
     const seen = new Map();
     return rows.map((row) => {
-      const base = `mx.dump.${row.recipeId}`;
+      const { base } = row;
       const n = (seen.get(base) ?? 0) + 1;
       seen.set(base, n);
-      const several = rows.filter((other) => other.recipeId === row.recipeId).length > 1;
+      const several = rows.filter((other) => other.base === base).length > 1;
       return {
         id: n > 1 ? `${base}.${n}` : base,
-        label: `ผสม · อุณหภูมิปล่อยยางขั้น 2 · ${row.recipeId}${several ? ` (${rules.specText(row.spec)})` : ""}`,
+        label: `ผสม · อุณหภูมิปล่อยยางขั้น ${row.stage} · ${row.recipeId}${several ? ` (${rules.specText(row.spec)})` : ""}`,
         spec: row.spec,
-        source: () => row.lots.map((lot) => ({ id: lot.id, at: lot.createdAt, v: lot.params?.stages?.find((stage) => Number(stage.stage) === 2)?.dumpTemp })),
+        source: () => row.lots.map((lot) => ({ id: lot.id, at: lot.createdAt, v: lot.params?.stages?.find((stage) => Number(stage.stage) === row.stage)?.dumpTemp })),
       };
     });
   }

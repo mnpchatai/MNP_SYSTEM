@@ -26,10 +26,13 @@
     { id: "N", label: "กะ N (23:00–07:00)" },
   ].map((shift) => Object.freeze(shift)));
 
+  // ชื่อเครื่องตามใบมาตรฐานการผลิต (เจ้าของ 2026-12-25) · ฉีดและอบมีเครื่องเดียวต่อขั้น ระบบบันทึกให้ ไม่ถาม · ชื่อเครื่องอบตรงกับที่ฐานข้อมูลตั้งให้ล็อตที่ไม่ระบุแม่พิมพ์
   const MACHINES = Object.freeze({
-    mixing: Object.freeze(["KN-01 Kneader 75L", "BM-02 Banbury 110L"]),
-    extrusion: Object.freeze(["EX-11 Extruder Ø90", "EX-12 Extruder Ø60"]),
+    mixing: Object.freeze(["เครื่องตียาง Auto", "Auto เล็ก", "2 ลูกกลิ้ง"]),
+    extrusion: Object.freeze(["เครื่องฉีด"]), oven: Object.freeze(["ตู้อบ"]), hcm: Object.freeze(["HCM"]),
   });
+  // เครื่องที่เติมให้ต่อขั้นผสม (ใบไม่ได้บอกเครื่องของขั้นเตรียมวัตถุดิบ = เลือกเอง)
+  const MIX_MACHINE = Object.freeze({ 1: "เครื่องตียาง Auto", 2: "เครื่องตียาง Auto", 3: "2 ลูกกลิ้ง" });
 
   // ช่วงกระบวนการที่ใช้ตัดสิน QC Hold อัตโนมัติ (target ± tol หรือ min/max)
   // มิติการฉีดไม่มีค่ากลาง: target / tol มาจากสูตรยาง (recipe.extrusionSpec · extrusionSpecOf) ที่นี่เก็บเฉพาะชื่อ หน่วย และเพดานยางหมุนเวียน
@@ -251,7 +254,7 @@
   function standardSpec(values, tols, part) {
     const v = values ?? {};
     const compact = (row) => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== undefined));
-    if (part === "extrusion") return compact({ rpm: v.extrusion?.rpm, ...Object.fromEntries(STD_RAW.map((field) => [field.param, withTol(v.raw?.[field.id], tols?.raw)])) });
+    if (part === "extrusion") return compact({ rpm: v.extrusion?.rpm, ...Object.fromEntries(STD_RAW.map((field) => [field.param, withTol(v.raw?.[field.id], tols?.raw)])), step3: v.step3 });
     if (part === "oven") return compact({ temp: v.oven?.temp, time: withTol(v.oven?.min, tols?.ovenMin) });
     return { cabinets: HCM_CABINETS.map((n) => compact({ temp: withTol(v.hcm?.cabinets?.[n - 1]?.temp, tols?.[cabinetTolKey(n)]), speed: v.hcm?.cabinets?.[n - 1]?.speed })) };
   }
@@ -261,9 +264,9 @@
     if (!sheet) return null;
     return { id: sheet.id, rev: sheet.rev, spec: standardSpec(sheet.values, standardTols(data), part) };
   }
-  // ช่วงในข้อความกัก "146±5" / "140–150" · ยังไม่มีค่าเผื่อ = ค่าเป้าหมายอย่างเดียว
-  const pairText = (pair) => (!pair ? "" : pair.min !== undefined ? `${pair.min}–${pair.max}` : pair.tol === undefined ? `${pair.target}` : `${pair.target}±${pair.tol}`);
-  const pairHolds = (pair) => Boolean(pair) && (pair.min !== undefined || pair.tol !== undefined);
+  // ช่วงในข้อความกัก "146±5" / "140–150" / "ไม่เกิน 92" · ยังไม่มีค่าเผื่อ = ค่าเป้าหมายอย่างเดียว
+  const pairText = (pair) => (!pair ? "" : pair.min !== undefined ? `${pair.min}–${pair.max}` : pair.max !== undefined ? `ไม่เกิน ${pair.max}` : pair.tol === undefined ? `${pair.target}` : `${pair.target}±${pair.tol}`);
+  const pairHolds = (pair) => Boolean(pair) && (pair.min !== undefined || pair.max !== undefined || pair.tol !== undefined);
   const pairOut = (value, pair) => pairHolds(pair) && !inSpec(value, pair);
   const holdText = (label, value, unit, pair) => `${label} ${value} ${unit} นอกสเปก ${pairText(pair)}`;
   // เหตุผลกักของล็อตที่บันทึกตามใบมาตรฐาน (ข้อความเดียวกับฐานข้อมูล) · รอบเครื่องและความเร็วสายพานไม่กักเสมอ
@@ -275,13 +278,30 @@
     return HCM_CABINETS.filter((n) => pairOut(params?.cabinets?.[n - 1]?.temp, spec?.cabinets?.[n - 1]?.temp))
       .map((n) => holdText(`HCM ตู้ ${n}`, params.cabinets[n - 1].temp, "°C", spec.cabinets[n - 1].temp));
   }
-  // ค่าที่ไม่กักแต่ต่างจากใบ ให้เห็นย้อนหลัง: รอบเครื่อง (ใบมีได้หลายค่า ตรงค่าใดค่าหนึ่งก็พอ) และความเร็วสายพาน
+  // ขั้นที่ 3 ในใบเป็นข้อความ: ตัวเลขเดียว ("60" / "60 °C") = เติมให้และเทียบได้ · มีตัวเลขแต่ไม่ใช่ค่าเดียว ("55-60") = ให้กรอกเอง · ไม่มีตัวเลข = แสดงให้ดู
+  const step3Number = (text) => { const match = /^(\d+(?:\.\d+)?)\s*(?:°\s*C|นาที)?$/.exec(String(text ?? "").trim()); return match ? Number(match[1]) : null; };
+  const step3Asks = (text) => /\d/.test(String(text ?? ""));
+  const step3Text = (step) => [step?.method, isBlank(step?.temp) ? "" : `${step.temp} °C`, isBlank(step?.min) ? "" : `${step.min} นาที`].filter(Boolean).join(" · ");
+  function step3Diffs(step, want) {
+    if (!step || !want) return [];
+    const numbers = [["temp", "อุณหภูมิ", "°C"], ["min", "เวลา", "นาที"]].filter(([key]) => step3Number(want[key]) !== null && !isBlank(step[key]) && Math.abs(step3Number(want[key]) - Number(step[key])) >= 1e-9)
+      .map(([key, label, unit]) => `ขั้นที่ 3 ${label} ${step[key]} ${unit} ใบกำหนด ${step3Number(want[key])}`);
+    return [...(want.method && nameKey(want.method) !== nameKey(step.method) ? [`ขั้นที่ 3 ${step.method} ใบกำหนด ${want.method}`] : []), ...numbers];
+  }
+  // ค่าที่ไม่กักแต่ต่างจากใบ ให้เห็นย้อนหลัง: ขั้นที่ 3 รอบเครื่อง (ใบมีได้หลายค่า ตรงค่าใดค่าหนึ่งก็พอ) และความเร็วสายพาน
+  // ค่าผสมที่ไม่กัก (อุณหภูมิเครื่อง เวลา) แต่ต่างจากใบ
+  const mixDiffs = (stages, spec) => (spec.stages ? stages ?? [] : []).flatMap((row) => {
+    const want = mixRow(spec, row.stage) ?? {};
+    return [["mixerTemp", "เครื่องผสม", "°C"], ["mixMin", "เวลา", "นาที"]].filter(([key]) => want[key]?.target !== undefined && !isBlank(row[key]) && Math.abs(want[key].target - Number(row[key])) >= 1e-9)
+      .map(([key, label, unit]) => `ขั้น ${row.stage} ${label} ${row[key]} ${unit} ใบกำหนด ${want[key].target}`);
+  });
   function standardDiffs(params, std) {
     const spec = std?.spec;
     if (!spec) return [];
+    const step3 = step3Diffs(params?.step3, spec.step3);
     const rpm = spec.rpm?.length && !isBlank(params?.rpm) && !spec.rpm.some((value) => Math.abs(value - Number(params.rpm)) < 1e-9)
       ? [`รอบเครื่อง ${params.rpm} RPM ใบกำหนด ${spec.rpm.join(" หรือ ")}`] : [];
-    return [...rpm, ...HCM_CABINETS.filter((n) => {
+    return [...step3, ...mixDiffs(params?.stages, spec), ...rpm, ...HCM_CABINETS.filter((n) => {
       const target = spec.cabinets?.[n - 1]?.speed;
       const speed = params?.cabinets?.[n - 1]?.speed;
       return target !== undefined && !isBlank(speed) && Math.abs(target - Number(speed)) >= 1e-9;
@@ -308,7 +328,7 @@
     return { key, label, text: text && withUnit(text, unit) };
   }).filter((row) => row.text);
 
-  // ทุกช่องของใบ เรียงตามลำดับผลิต ใช้วาดใบ ฟอร์ม และเทียบสอง Rev. · kind: text | pair (ค่า ± ค่าเผื่อ หรือช่วง) | rpm | number | notes
+  // ทุกช่องของใบ เรียงตามลำดับผลิต ใช้วาดใบ ฟอร์ม และเทียบสอง Rev. · kind: text | pair (ค่า ± ค่าเผื่อ หรือช่วง) | rpm | number (zero = ใส่ 0 ได้) | notes | flag (มี = จริง)
   // use: hold = หลุดช่วงแล้วกักล็อต · record = บันทึกค่าจริงแต่ไม่กัก · ไม่มี = แสดงให้พนักงานดู
   const STD_STATIONS = Object.freeze([
     Object.freeze({ id: "mix", label: "ผสมขั้น 1–2" }), Object.freeze({ id: "step3", label: "ขั้นที่ 3 ก่อนฉีด" }), Object.freeze({ id: "extrusion", label: "ฉีดยาง" }),
@@ -316,9 +336,11 @@
   ]);
   const STD_FIELDS = Object.freeze([
     { station: "mix", path: "mix.notes", label: "คำแนะนำ", kind: "notes" },
-    ...[1, 2].flatMap((stage) => [["mixerTemp", "อุณหภูมิเครื่องผสม", "°C"], ["dumpTemp", "อุณหภูมิปล่อยยาง", "°C"], ["mixMin", "เวลาผสม", "นาที"]]
-      .map(([key, label, unit]) => ({ station: "mix", path: `mix.${stage}.${key}`, label: `ขั้น ${stage} ${label}`, unit, kind: "number", stage, key }))),
-    ...STD_SETTINGS.step3.map(([key, label, unit]) => ({ station: "step3", path: `step3.${key}`, label, unit, kind: "text" })),
+    ...[1, 2].flatMap((stage) => [["mixerTemp", "อุณหภูมิเครื่องผสม", "°C", { use: "record" }], ...(stage === 2 ? [["mixerMax", "อุณหภูมิเครื่องผสม ไม่เกิน", "°C", { use: "hold" }]] : []),
+      ["dumpTemp", "อุณหภูมิปล่อยยาง", "°C", { use: "hold" }], ["mixMin", "เวลาผสม", "นาที", { use: "record" }], ["restHours", "เวลาตาก", "ชม.", { zero: true }]]
+      .map(([key, label, unit, more]) => ({ station: "mix", path: `mix.${stage}.${key}`, label: `ขั้น ${stage} ${label}`, unit, kind: "number", stage, key, ...more }))),
+    { station: "mix", path: "mix.noColor", label: "ไม่ผสมสี", kind: "flag" },
+    ...STD_SETTINGS.step3.map(([key, label, unit]) => ({ station: "step3", path: `step3.${key}`, label, unit, kind: "text", ...(key === "note" ? {} : { use: "record" }) })),
     ...STD_SETTINGS.extrusion.flatMap(([key, label, unit]) => (key === "water" ? [0, 1, 2].map((index) => ({ station: "extrusion", path: `extrusion.water.${index}`, label: `${label} จุด ${index + 1}`, unit, kind: "text" }))
       : [{ station: "extrusion", path: `extrusion.${key}`, label, unit, kind: "text" }])),
     { station: "extrusion", path: "extrusion.rpm", label: "รอบเครื่อง", unit: "RPM", kind: "rpm", use: "record" },
@@ -352,7 +374,7 @@
     const form = { itemCode: sheet?.itemCode ?? "", color: sheet?.color ?? "", customer: sheet?.customer ?? "", "hcm.on": sheet?.values?.hcm ? "1" : "" };
     for (const field of STD_FIELDS) {
       const value = stdValueAt(sheet?.values, field);
-      form[field.path] = field.kind === "pair" ? (value?.min !== undefined ? `${value.min}-${value.max}` : String(value?.target ?? "")) : field.kind === "notes" ? (value ?? []).join("\n") : field.kind === "rpm" ? (value ?? []).join(" / ") : String(value ?? "");
+      form[field.path] = field.kind === "flag" ? (value ? "1" : "") : field.kind === "pair" ? (value?.min !== undefined ? `${value.min}-${value.max}` : String(value?.target ?? "")) : field.kind === "notes" ? (value ?? []).join("\n") : field.kind === "rpm" ? (value ?? []).join(" / ") : String(value ?? "");
       if (field.kind === "pair") form[`${field.path}.tol`] = String(value?.tol ?? "");
     }
     return form;
@@ -364,7 +386,7 @@
     for (const field of STD_FIELDS) {
       if (field.station === "hcm" && !form["hcm.on"]) continue;
       const [station, part, key] = field.path.split(".");
-      const value = field.kind === "pair" ? { target: number(field.path), tol: number(`${field.path}.tol`) } : field.kind === "number" ? number(field.path) : form[field.path] ?? "";
+      const value = field.kind === "flag" ? Boolean(form[field.path]) : field.kind === "pair" ? { target: number(field.path), tol: number(`${field.path}.tol`) } : field.kind === "number" ? number(field.path) : form[field.path] ?? "";
       const home = (values[station] ??= {});
       if (field.stage) { const row = ((home.stages ??= [{ stage: 1 }, { stage: 2 }]))[field.stage - 1]; row[key] = value; }
       else if (field.cab) ((home.cabinets ??= [{}, {}, {}, {}])[field.cab - 1])[key] = value;
@@ -377,6 +399,7 @@
   function standardChanges(before, after) {
     const [a, b] = [standardForm(before), standardForm(after)];
     const show = (form, field) => {
+      if (field.kind === "flag") return form[field.path] ? "ใช่" : "ไม่ใช่";
       const tol = field.kind === "pair" ? form[`${field.path}.tol`] : "";
       const text = field.kind === "notes" ? form[field.path].split("\n").join(" / ") : form[field.path];
       return text ? `${withUnit(text, tol ? "" : field.unit)}${tol ? `±${tol} ${field.unit}` : ""}` : "ไม่มี";
@@ -441,6 +464,9 @@
   const STD_RPM_MAX = 4;
   const STD_VALUE_TEXT = "ค่าต้องเป็นตัวเลขมากกว่า 0";
   const STD_TOL_TEXT = "ค่าเผื่อต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป";
+  // เวลาตากมากสุดของหนึ่งขั้น (เท่ากับที่สูตรยางรับได้)
+  const STD_REST_MAX = 1000;
+  const STD_REST_TEXT = "เวลาตากต้องเป็นตัวเลข 0–1,000 ชม.";
   // ค่าที่กรอกในฟอร์ม (สตริงหรือตัวเลข) → values ที่เก็บ (ตรงกับ private.rf_parse_standard) · คืน { values, errors: [{ path, text }] }
   // คู่ค่า: { target, tol } หรือช่วงในช่องเดียว "140-150" · รอบเครื่องหลายค่าคั่นด้วย / หรือ ,
   function standardValues(raw) {
@@ -479,14 +505,19 @@
     if (notes.length > STD_NOTES_MAX) bad("mix.notes", `ใส่ได้ไม่เกิน ${STD_NOTES_MAX} ข้อ`);
     const stages = MIX_STAGES.map((stage) => {
       const row = (v.mix?.stages ?? []).find((item) => Number(item?.stage) === stage);
-      const values = pack(Object.fromEntries(mixKeys(stage).map((key) => [key, number(row?.[key], `mix.${stage}.${key}`)])));
+      const rest = number(row?.restHours, `mix.${stage}.restHours`, STD_REST_TEXT, null);
+      const values = pack({
+        ...Object.fromEntries([...mixKeys(stage), ...(stage === 2 ? ["mixerMax"] : [])].map((key) => [key, number(row?.[key], `mix.${stage}.${key}`)])),
+        restHours: rest > STD_REST_MAX ? bad(`mix.${stage}.restHours`, STD_REST_TEXT) : rest,
+      });
+      if (values?.mixerMax !== undefined && values.mixerTemp > values.mixerMax) bad(`mix.${stage}.mixerTemp`, "ต้องไม่เกินค่าสูงสุดที่ใบกำหนด");
       return values ? { stage, ...values } : undefined;
     }).filter(Boolean);
     const water = [0, 1, 2].map((index) => text(v.extrusion?.water?.[index], `extrusion.water.${index}`) ?? "");
     const rpm = (Array.isArray(v.extrusion?.rpm) ? v.extrusion.rpm : String(v.extrusion?.rpm ?? "").split(/[/,]/)).filter((value) => !blank(value)).map((value) => number(value, "extrusion.rpm")).filter((value) => value !== undefined);
     if (rpm.length > STD_RPM_MAX) bad("extrusion.rpm", `ใส่ได้ไม่เกิน ${STD_RPM_MAX} ค่า`);
     const values = pack({
-      mix: pack({ notes: notes.length ? notes : undefined, stages: stages.length ? stages : undefined }),
+      mix: pack({ notes: notes.length ? notes : undefined, stages: stages.length ? stages : undefined, noColor: v.mix?.noColor === true ? true : undefined }),
       step3: pack(Object.fromEntries(["method", "temp", "min", "note"].map((key) => [key, text(v.step3?.[key], `step3.${key}`)]))),
       extrusion: pack({
         ...Object.fromEntries(["screen", "chiller", "plate", "shaft", "head"].map((key) => [key, text(v.extrusion?.[key], `extrusion.${key}`)])),
@@ -514,14 +545,13 @@
     return text(a) === text(b);
   };
   const withoutTols = (value) => (Array.isArray(value) ? value.map(withoutTols) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== "tol").map(([key, item]) => [key, withoutTols(item)])) : value);
-  // ตัวเลขผสมขั้น 1–2 ในใบที่ไม่ตรงกับสูตรยาง (ผสมใช้ตัวเลขของสูตรเสมอ ข้อนี้เตือนอย่างเดียว)
-  function standardRecipeDiffs(values, recipe) {
-    if (!recipe) return [];
-    return (values?.mix?.stages ?? []).flatMap((row) => {
-      const std = recipeStage(recipe, Number(row.stage)) ?? {};
-      return mixKeys(row.stage).filter((key) => row[key] !== undefined && !isBlank(std[key]) && Math.abs(Number(std[key]) - row[key]) >= 1e-9)
-        .map((key) => ({ path: `mix.${row.stage}.${key}`, text: `ขั้น ${row.stage} ${FIX_FIELD_LABEL[key]}: ใบ ${row[key]} สูตร ${std[key]}` }));
-    });
+  // ค่าผสมที่ใบไม่ได้ให้ ตอนผสมจึงใช้ของสูตรยาง (mixSpec) → ชื่อช่อง · ขั้น 2 ที่ใบไม่มีอุณหภูมิปล่อยยาง = ไม่ต้องกรอก จึงไม่อยู่ในนี้
+  function standardMixGaps(values) {
+    return STD_FIELDS.filter((field) => {
+      if (!field.stage || field.key === "mixerMax") return false;
+      const row = (values?.mix?.stages ?? []).find((item) => Number(item.stage) === field.stage);
+      return row?.[field.key] === undefined && !(field.stage === 2 && ((field.key === "mixerTemp" && row?.mixerMax !== undefined) || (field.key === "dumpTemp" && row)));
+    }).map((field) => field.label);
   }
   // สูตรของรหัสยาง: จากใบสั่งผลิตล่าสุดของรหัสนั้น หรือสูตรที่ BOM ผูกกับสูตรยาง (compounds) · ไม่รู้ = null (ไม่เทียบ)
   function standardRecipe(data, sheet, compounds = []) {
@@ -565,8 +595,58 @@
     if (hasStageRest(recipe)) { const row = recipeStage(recipe, stage); return isBlank(row?.restHours) ? total : Number(row.restHours) || 0; }
     return stage === recipeSteps(recipe).at(-1) ? total : 0;
   }
+  // ---------- กติกาของหนึ่งชุดผสม (ตรงกับ private.rf_mix_spec) ----------
+  // ใบมาตรฐานก่อน ค่าที่ใบไม่ให้และชุดที่ไม่มีใบใช้ของสูตรยาง (เจ้าของ 2026-12-25) → { stages: [{ stage, mixerTemp?, dumpTemp?, mixMin?, restHours }], color?, step3? }
+  //   ค่าของขั้น = { target, tol? } หรือ { max } · ไม่มีคีย์ = ขั้นนั้นไม่ต้องกรอกค่านี้ (ขั้น 2 ของใบไม่มีอุณหภูมิปล่อยยาง) · อุณหภูมิปล่อยยางใช้ค่าเผื่อ dumpTol ของสูตร
+  //   color = สีที่ต้องใส่ตอนขั้น 2 · step3 = ขั้นที่ 3 บันทึกตอนฉีด จึงไม่อยู่ในขั้นผสม
+  function mixSpec(recipe, sheet = null) {
+    const v = sheet?.values ?? {};
+    const steps = recipeSteps(recipe).filter((stage) => !(stage === 3 && v.step3));
+    const stages = steps.map((stage) => {
+      const base = recipeStage(recipe, stage) ?? {};
+      const row = (v.mix?.stages ?? []).find((item) => Number(item.stage) === stage);
+      const pair = (key) => { const value = row?.[key] ?? (isBlank(base[key]) ? undefined : Number(base[key])); return value === undefined ? undefined : { target: value }; };
+      const pairs = {
+        mixerTemp: stage === 0 ? undefined : row?.mixerMax === undefined ? pair("mixerTemp") : { ...(row.mixerTemp === undefined ? {} : { target: row.mixerTemp }), max: row.mixerMax },
+        dumpTemp: stage === 0 || (stage === 2 && row && row.dumpTemp === undefined) ? undefined : withTol(pair("dumpTemp"), Number(recipe?.dumpTol) || 0),
+        mixMin: pair("mixMin"),
+      };
+      const rest = hasStageRest(recipe) ? stageRest(recipe, stage) : stage === steps.at(-1) ? Number(recipe?.restHours) || 0 : 0;
+      return { stage, ...Object.fromEntries(Object.entries(pairs).filter(([, value]) => value)), restHours: row?.restHours ?? rest };
+    });
+    return { stages, ...(sheet?.color && !v.mix?.noColor ? { color: sheet.color } : {}), ...(v.step3 ? { step3: true } : {}) };
+  }
+  // ใบของชุดผสมใหม่ที่เก็บคู่กับล็อต { id, rev, spec } · ไม่มีใบ = null
+  const mixRef = (recipe, sheet) => (sheet ? { id: sheet.id, rev: sheet.rev, spec: mixSpec(recipe, sheet) } : null);
+  // กติกาของล็อตผสมที่มีอยู่: ชุดที่เริ่มแล้วใช้ใบที่เก็บไว้กับล็อต (ใบใหม่ไม่มีผล) · ชุดที่เริ่มโดยไม่มีใบใช้สูตรจนจบ
+  const mixSpecOf = (recipe, lot) => lot?.params?.std?.spec ?? mixSpec(recipe);
+  const mixRow = (spec, stage) => spec.stages.find((row) => row.stage === Number(stage)) ?? null;
+  const mixSteps = (spec) => spec.stages.map((row) => row.stage);
+  const mixAsks = (row) => mixKeys(row.stage).filter((key) => row[key]);
+  const mixRest = (spec, stage) => Number(mixRow(spec, stage)?.restHours) || 0;
+  // เหตุผลกักของล็อตผสม: อุณหภูมิเครื่องเกินที่ใบกำหนด (ต่ำกว่าไม่กัก) และอุณหภูมิปล่อยยางนอกค่าเผื่อ · ค่าอื่นและขั้นที่ไม่มีในกติกาไม่กัก
+  const mixHoldReasons = (spec, stages) => stages.flatMap((row) => {
+    const want = mixRow(spec, row.stage) ?? {};
+    return [
+      ...(pairOut(row.mixerTemp, want.mixerTemp) ? [`เครื่องผสมขั้น ${row.stage} ${row.mixerTemp}°C เกินที่กำหนด (${pairText(want.mixerTemp)})`] : []),
+      ...(pairOut(row.dumpTemp, want.dumpTemp) ? [`Dump temp ขั้น ${row.stage} ${row.dumpTemp}°C นอกช่วง ${pairText(want.dumpTemp)}`] : []),
+    ];
+  });
+  // สีที่ต้องใส่ตอนผสมขั้น 2 ของใบสั่งผลิต: รหัสสีเดียว = รู้แล้ว · หลายรหัส = เลือกตอนผสม · ไม่มีใบหรือใบบอกไม่ผสมสี = []
+  const mixColors = (data, order) => {
+    const { sheet, choices, needColor } = order ? standardFor(data, order) : {};
+    return (needColor ? choices : sheet ? [sheet] : []).filter((row) => row.color && !row.values?.mix?.noColor).map((row) => row.color);
+  };
+  // ขั้นที่ 3 ต้องบันทึกตอนฉีดหรือไม่ (ตรงกับ private.rf_step3_due): ล็อตผสมบันทึกไปแล้ว = ไม่ถามซ้ำ · ใบ (ตอนนี้หรือตอนผสม) มีขั้นที่ 3 หรือใบเบิกจ่ายเคมีขั้น 3 = บันทึก
+  function step3Due(data, mixLotId, sheet) {
+    const lot = (data?.lots ?? []).find((row) => row.id === mixLotId);
+    if ((lot?.params?.stages ?? []).some((row) => Number(row?.stage) === 3)) return false;
+    if (sheet?.values?.step3 || lot?.params?.std?.spec?.step3) return true;
+    const reqId = (lot?.sources ?? []).find((source) => source?.type === "requisition")?.id;
+    return ((data?.requisitions ?? []).find((row) => row.id === reqId)?.lines ?? []).some((line) => Number(line?.stage) === 3);
+  }
   // ขั้นถัดไปที่ต้องบันทึกของล็อตผสม (ยังไม่มีล็อต = ขั้นแรก) · ครบแล้ว = null
-  const nextMixStage = (recipe, lot) => { const done = (lot?.params?.stages ?? []).map((row) => Number(row?.stage)); return recipeSteps(recipe).find((stage) => !done.includes(stage)) ?? null; };
+  const nextMixStage = (spec, lot) => { const done = (lot?.params?.stages ?? []).map((row) => Number(row?.stage)); return mixSteps(spec).find((stage) => !done.includes(stage)) ?? null; };
   // ค่ามาตรฐานการผสมของสูตร (ฐานข้อมูลบังคับทุกค่า การผสมเทียบอุณหภูมิปล่อยยางกับค่านี้): ฟอร์มสูตรแบบน้ำหนักกรอกแค่รหัสสูตรกับวัตถุดิบ
   // สูตรใหม่ได้ค่าเริ่มต้นด้านล่าง · ฉบับแก้ไขใหม่รับค่าต่อจากฉบับที่แก้ · แก้ค่าได้ที่ปุ่ม "ค่ามาตรฐานการผสม" ของร่างสูตร
   const RECIPE_DEFAULTS = Object.freeze({
@@ -1220,6 +1300,8 @@
   function fixFieldLabel(key) {
     const cabinet = /^hcm\.c(\d)\.(temp|speed)$/.exec(String(key));
     if (cabinet) return `${cabinet[2] === "temp" ? "อุณหภูมิ" : "สายพาน"} HCM ตู้ ${cabinet[1]}`;
+    const step3 = /^step3\.(\w+)$/.exec(String(key));
+    if (step3) return `${{ method: "วิธี", temp: "อุณหภูมิ", min: "เวลา" }[step3[1]] ?? step3[1]} ขั้นที่ 3`;
     const step = /^(oven|hcm)\.(\w+)$/.exec(String(key));
     if (step) return `${FIX_FIELD_LABEL[step[2]] ?? step[2]} (${cureMethodOf(step[1]).label})`;
     const match = /^stage(\d+)\.(\w+)$/.exec(String(key));
@@ -1245,12 +1327,12 @@
   }
 
   const api = {
-    isCancelled, activeRows, stepsDoneText, doneRows, inProgress, startedLots, lotUsers, lotDoneAt, activeData, recipeSteps, hasStageRest, stageRest, nextMixStage, CURE_ROUTES, cureRouteOf, cureRouteFor, cureStepsOf, cureStepReasons, rangeText, FIX_REASON_MIN, FIX_REASON_MAX, FIX_FORBIDDEN_TEXT, FIX_INVALID_TEXT, FIX_BELOW_USED_TEXT, downstreamText, FIX_PARAMS, boxTouched, lotBlocker, transferUser, transferBlocker, requisitionBlocker, fixFieldLabel, dailyOutputByUnit,
+    isCancelled, activeRows, stepsDoneText, doneRows, inProgress, startedLots, lotUsers, lotDoneAt, activeData, recipeSteps, hasStageRest, stageRest, nextMixStage, mixSpec, mixRef, mixSpecOf, mixRow, mixSteps, mixAsks, mixRest, mixHoldReasons, mixColors, step3Due, step3Number, step3Asks, step3Text, CURE_ROUTES, cureRouteOf, cureRouteFor, cureStepsOf, cureStepReasons, rangeText, FIX_REASON_MIN, FIX_REASON_MAX, FIX_FORBIDDEN_TEXT, FIX_INVALID_TEXT, FIX_BELOW_USED_TEXT, downstreamText, FIX_PARAMS, boxTouched, lotBlocker, transferUser, transferBlocker, requisitionBlocker, fixFieldLabel, dailyOutputByUnit,
     QA_RELEASE_TEXT, canQaRelease, MATERIAL_RELEASE_TEXT, canReleaseMaterial,
     CURE_METHODS, cureMethodOf, cureKeys, cureField, OLD_CURE_SPEC, orderItemCode, cureSpecFor, cureSpecOf, cureHoldReasons, cureText, hasStd, canSetTolerance, CURE_METHOD_REQUIRED_TEXT, STD_COLOR_TEXT,
     STD_RAW, STD_SHAPES, HCM_CABINETS, STD_TOLS, STD_STATES, STD_RPM_MAX, cabinetTolKey, nameKey, stdCode, standardChoices, standardFor, standardMissing, standardTols, withTol, standardSpec, standardRef, pairText, pairHolds, pairOut, standardHoldReasons, standardDiffs, standardEntries, STD_SETTINGS, STD_STATIONS, STD_FIELDS, stdFieldOf, stdFieldName, stdValueAt, standardForm, standardPayload, standardChanges, standardSettings, extrusionText,
-    standardGaps, STD_CAUSES, gapCause, standardState, standardKey, standardRevs, standardTwins, standardPairs, standardOpenTols, standardValues, standardTolMap, standardTolsChanged, standardSame, withoutTols, standardRecipeDiffs, standardRecipe, EXTRA_LABEL, EXTRA_ACTION_TEXT, EXTRA_REASON_TEXT,
-    DAY, HOUR, STAGES, STAGE_LABEL, NEXT_STAGE, PREV_STAGE, SHIFTS, MACHINES, SPECS, WEIGH_TOL_PCT, WEIGH_TOL_MIN_KG,
+    standardGaps, STD_CAUSES, gapCause, standardState, standardKey, standardRevs, standardTwins, standardPairs, standardOpenTols, standardValues, standardTolMap, standardTolsChanged, standardSame, withoutTols, standardMixGaps, standardRecipe, EXTRA_LABEL, EXTRA_ACTION_TEXT, EXTRA_REASON_TEXT,
+    DAY, HOUR, STAGES, STAGE_LABEL, NEXT_STAGE, PREV_STAGE, SHIFTS, MACHINES, MIX_MACHINE, SPECS, WEIGH_TOL_PCT, WEIGH_TOL_MIN_KG,
     MIX_STAGES, MIX_PARTS, mixKeys, mixPartRequired, BATCH_TAKEN_TEXT, partIncompleteText, isBatchLot, mixingLotsOf, requisitionBatches, waitingBatches, mixedBatchCount, mixedText, issuedPerBatchKg, shareKg, returnableKgOf, PARTS, partLabel, isWeightRecipe, weightBatchKg, phrAsWeight, amountToKg, plainNum, lineWeightText, partTotals, partTotalText, itemStage, recipeStage, RECIPE_DEFAULTS, recipeStandards, recipeLabel, orderLabel, unitText, inSpec, specText, specLimits, EXTRUSION_KEYS, extrusionSpecOf, orderExtrusionSpec, extrusionHoldReasons, weighTolerance, recipeLines, totalPhr, revisionsOf, currentRecipe, recipeOf, currentRecipes, approvedRecipes, lotState, allocateFefo, OPEN_ORDER, orderRemainingKg, MAX_REQ_BATCHES, remainingBatches, nextRequisitionBatches, suggestOrderKg, chemicalNeeds, stats, cpkVerdict,
     fmtDate, fmtDateTime, fmtNum, fmtDuration, ymd, toInputDate, fromInputDate, niceScale,
     issuedKgOf, requisitionReturnState, returnableRequisitions, mixableRequisitions, requisitionStore,

@@ -1848,7 +1848,8 @@ const rfStorage = () => {
   return { getItem: (key) => (map.has(key) ? map.get(key) : null), setItem: (key, value) => map.set(key, String(value)), removeItem: (key) => map.delete(key) };
 };
 // ชุดสาธิตของ mock พร้อมตัวช่วย: master() และ save(persona, ชื่อ action, payload) ผ่าน store ของหน้าจริง (คืนผลของฐานข้อมูลจำลอง)
-function rfScenario({ storeApi, A, seed }, options) {
+// options.now = นาฬิกาของฐานข้อมูลและหน้า · tamper(lot) = แก้ล็อตที่หน้ากำลังส่ง (จำลองหน้าเว็บรุ่นก่อน / คำสั่งที่แต่งเอง)
+function rfScenario({ storeApi, A, seed }, { tamper = null, ...options }) {
   const storage = options.storage ?? rfStorage();
   const warnings = [];
   const { client } = createMockSupabase({ sandbox: true, as: "persona-rbh", now: () => NOW, warn: (message) => warnings.push(String(message)), ...options, storage });
@@ -1858,14 +1859,15 @@ function rfScenario({ storeApi, A, seed }, options) {
     return reply.data;
   };
   const master = () => call("app_rf_master");
-  const run = async (persona, name, payload) => {
+  const clock = options.now ?? (() => NOW);
+  const run = async (persona, name, payload, edit = tamper) => {
     await call("app_sandbox_enter", { p_persona_id: persona });
     const row = (await call("app_sandbox_status")).personas.find((item) => item.id === persona);
     const store = storeApi.createStore({
-      storage: rfStorage(), seed: () => seed.buildSeed(NOW), actions: A, now: () => NOW, persona: () => storeApi.personaUser(row),
+      storage: rfStorage(), seed: () => seed.buildSeed(NOW), actions: A, now: clock, persona: () => storeApi.personaUser(row),
       remote: {
         load: master,
-        save: (changes, baseVersion, action, audit, epoch) => call("app_rf_save", { p_changes: changes, p_base_version: baseVersion, p_action: action, p_audit: audit ?? [], p_epoch: epoch ?? null }),
+        save: (changes, baseVersion, action, audit, epoch) => call("app_rf_save", { p_changes: edit ? tampered(changes, edit) : changes, p_base_version: baseVersion, p_action: action, p_audit: audit ?? [], p_epoch: epoch ?? null }),
         since: (version) => call("app_rf_master_since", { p_version: version }),
         audit: (limit) => call("app_rf_audit", { p_limit: limit }),
         purge: () => call("app_sandbox_purge_rf"),
@@ -1879,7 +1881,12 @@ function rfScenario({ storeApi, A, seed }, options) {
   };
   return { client, storage, warnings, master, run };
 }
-const scenarioWarnings = (warnings) => warnings.filter((message) => /\?rf(cure|floor|std)/.test(message));
+function tampered(changes, edit) {
+  const out = structuredClone(changes);
+  for (const lot of out.lots?.upsert ?? []) edit(lot);
+  return out;
+}
+const scenarioWarnings = (warnings) => warnings.filter((message) => /\?rf(cure|floor|flow|std)/.test(message));
 const invented = (master) => {
   for (const sheet of master.standards) {
     assert.match(sheet.itemCode, /^RB-DM0[1-9]-0[1-5]-\d/, sheet.itemCode);
@@ -1937,6 +1944,108 @@ test("?rfcure=1 seeds four items of one recipe by their standard sheets, two old
     assert.equal(master.lots.find((lot) => lot.id === both.result).qc, "pass");
     const after = [noMethod, oldHcm].map((lot) => master.lots.find((row) => row.id === lot.id));
     assert.deepEqual(after.map((lot) => [lot.qc, "std" in lot.params]), [["hold", false], ["pass", false]]);
+    assert.deepEqual(scenarioWarnings(s.warnings), []);
+  });
+});
+
+test("?rfflow=1 can be worked from the requisition to the hand-over by the sheet, the server repeats every rule, and a page from before this change is still accepted", async () => {
+  await withRubberflow(async (rf) => {
+    const { R } = rf;
+    let clock = NOW;
+    const s = rfScenario(rf, { rfFlow: true, now: () => clock });
+    let master = await s.master();
+    assert.deepEqual(scenarioWarnings(s.warnings), []);
+    invented(master);
+    const order = (po) => master.orders.find((row) => row.customerPo === `DEMO-FLOW-${po}`);
+    const requisition = (po) => master.requisitions.find((row) => row.orderId === order(po).id && row.status === "issued");
+    const refused = async (name, payload, edit, code) => {
+      const out = await s.run("persona-rb", name, payload, edit);
+      assert.equal(out.ok, false, name);
+      if (code) assert.match(out.error.message, code);
+    };
+    const done = async (name, payload, edit) => {
+      const out = await s.run("persona-rb", name, payload, edit);
+      assert.equal(out.ok, true, `${name}: ${out.error?.message}`);
+      master = await s.master();
+      return master.lots.find((lot) => lot.id === out.result) ?? out.result;
+    };
+    const step1 = { stage: 1, mixerTemp: 78, dumpTemp: 112, mixMin: 4 };
+    const step2 = { stage: 2, mixerTemp: 92, mixMin: 5, color: "BK01" };
+    const MIXED = { outputKg: 74, scrapKg: 0.4, scrapReason: "เศษ" };
+    const step3 = { added: true, method: "2 ลูกกลิ้ง", temp: 55, min: 6 };
+    const size = { rpm: 510, thickness: 2, width: 20 };
+
+    // มีใบ: ขั้น 1 → ตาก 8 ชม. → ขั้น 2 (สี ไม่เกินที่กำหนด) → ตาก 6 ชม. → ฉีดพร้อมขั้นที่ 3 → Oven → HCM → ตกแต่ง
+    const sheet = { reqId: requisition("SHEET").id, batchNo: 8, machine: "เครื่องตียาง Auto", shift: "D" };
+    await refused("recordMixing", { ...sheet, stages: [step1] }, (lot) => { lot.params.std = null; });
+    const lot = await done("recordMixing", { ...sheet, stages: [step1] });
+    assert.deepEqual([lot.params.std.id, lot.params.std.spec.color, lot.params.std.spec.step3, lot.readyAt - clock], ["STD-FLOW-01", "BK01", true, 8 * R.HOUR]);
+    const next = { ...sheet, lotId: lot.id, stages: [step2], ...MIXED };
+    await refused("recordMixing", next, null, /ตาก/);
+    clock += 8 * R.HOUR;
+    await refused("recordMixing", { ...next, stages: [{ ...step2, color: "" }] }, null, /ยืนยันว่าใส่สี BK01/);
+    await refused("recordMixing", next, (row) => { delete row.params.stages[1].color; });
+    const mixed = await done("recordMixing", next);
+    assert.deepEqual([mixed.qc, mixed.params.stages[1].color, "dumpTemp" in mixed.params.stages[1], mixed.readyAt - clock], ["pass", "BK01", false, 6 * R.HOUR], "92 is the limit itself");
+    clock += 6 * R.HOUR;
+    const shot = { sourceLot: mixed.id, useKg: 40, goodQty: 200, scrapQty: 2, shift: "D", step3, ...size };
+    await refused("recordExtrusion", { ...shot, step3: null }, null, /เคมีขั้นที่ 3/);
+    await refused("recordExtrusion", shot, (row) => { row.params.step3 = null; });
+    await refused("recordExtrusion", shot, (row) => { delete row.params.step3.temp; });
+    const extruded = await done("recordExtrusion", shot);
+    assert.deepEqual([extruded.machine, extruded.dieId, extruded.params.step3, extruded.qc], ["เครื่องฉีด", undefined, step3, "pass"]);
+    // หน้าเว็บรุ่นก่อน: ไม่มีคีย์ step3 และส่งหัวดาย = ยังรับและนับรอบ
+    const usage = master.molds.find((row) => row.id === "DIE-DS-01").usageSinceClean;
+    const old = await done("recordExtrusion", { ...shot, useKg: 30, goodQty: 150, dieId: "DIE-DS-01" }, (row) => { delete row.params.step3; });
+    assert.deepEqual([old.dieId, "step3" in old.params, master.molds.find((row) => row.id === "DIE-DS-01").usageSinceClean], ["DIE-DS-01", false, usage + 150]);
+    await refused("recordExtrusion", { ...shot, useKg: 1, goodQty: 1 }, (row) => { row.dieId = "NOPE"; });
+    const baked = await done("recordCuring", { sourceLot: extruded.id, useQty: 200, shift: "D", temp: 155, time: 90 });
+    const cured = await done("recordCuring", { openLot: baked.id, shift: "D", cabinets: [[86, 4], [90, 4.2], [138, 4.4], [144, 4.4]].map(([temp, speed]) => ({ temp, speed })), goodQty: 198, scrapQty: 2 });
+    assert.deepEqual([baked.machine, cured.machine, cured.moldId, cured.params.steps.some((step) => "moldId" in step), cured.qc], ["ตู้อบ", "HCM", undefined, false, "pass"]);
+    const finished = await done("recordFinishing", { sourceLot: cured.id, useQty: 198, passedQty: 198, perBox: 50, grade: "A" });
+    assert.deepEqual([finished.qc, finished.boxes], ["pass", 4]);
+
+    // หัวหน้าแก้ค่าขั้นที่ 3 ได้ ล็อตที่เกินค่าสูงสุดถูกกัก และแก้ค่าผสมตัดสินด้วยใบที่เก็บกับล็อต
+    const fix = await s.run("persona-rbh", "correctLot", { lotId: extruded.id, reason: "อ่านค่าผิด", params: { step3: { temp: 57 } } });
+    assert.equal(fix.ok, true, fix.error?.message);
+    const hot = master.lots.find((row) => row.stage === "mixing" && row.qc === "hold");
+    assert.deepEqual(hot.holdReasons, ["เครื่องผสมขั้น 2 97°C เกินที่กำหนด (ไม่เกิน 92)"]);
+    const cooled = await s.run("persona-rbh", "correctLot", { lotId: hot.id, reason: "อ่านค่าผิด", params: { stage2: { mixerTemp: 90 } } });
+    assert.equal(cooled.ok, true, cooled.error?.message);
+    master = await s.master();
+    const after = master.lots.find((row) => row.id === hot.id);
+    assert.deepEqual([after.qc, after.params.stages[1].color, after.params.std.id], ["pass", "BK01", "STD-FLOW-01"]);
+    const corrected = master.lots.find((row) => row.id === extruded.id);
+    assert.deepEqual([corrected.params.step3, corrected.corrections.at(-1).changes], [{ ...step3, temp: 57 }, { "step3.temp": [55, 57] }]);
+
+    // ไม่มีใบ: ค่าของสูตร ไม่ถามสี · เคมีขั้น 3 ในใบเบิกยังต้องยืนยันตอนฉีด
+    const recipe = R.recipeOf(master.recipes, order("NOSHEET").recipeId, order("NOSHEET").recipeRevision);
+    const plain = await done("recordMixing", { reqId: requisition("NOSHEET").id, batchNo: 2, machine: "Auto เล็ก", shift: "D", stages: recipe.stages, ...MIXED });
+    assert.deepEqual([plain.params.std, plain.qc, "color" in plain.params.stages[1]], [null, "pass", false]);
+    // หน้าเว็บรุ่นก่อนไม่ส่งคีย์ std แม้รหัสนี้มีใบ: ใช้สูตร
+    const before = await done("recordMixing", { reqId: requisition("NOSHEET").id, batchNo: 3, machine: "Auto เล็ก", shift: "D", stages: recipe.stages, ...MIXED }, (row) => { delete row.params.std; });
+    assert.equal("std" in before.params, false);
+
+    // หลายสี: เลือกสีตอนผสม จำไว้กับใบสั่งผลิต · ใบที่ไม่ผสมสีไม่ถามสี
+    const pick = { reqId: requisition("COLORS").id, batchNo: 1, machine: "เครื่องตียาง Auto", shift: "D", stages: [step1] };
+    await refused("recordMixing", pick, null, /สี/);
+    const picked = await done("recordMixing", { ...pick, stdId: "STD-FLOW-03" });
+    assert.deepEqual([picked.params.std.spec.color, order("COLORS").stdColor], ["WH01", "WH01"]);
+    const open = master.lots.find((row) => row.orderId === order("NOCOLOR").id && row.inProgress);
+    const clear = await done("recordMixing", { reqId: requisition("NOCOLOR").id, batchNo: 2, lotId: open.id, machine: "Auto เล็ก", shift: "D", stages: [{ stage: 2, mixerTemp: 90, mixMin: 5 }], ...MIXED });
+    assert.deepEqual([clear.qc, "color" in clear.params.stages[1]], ["pass", false]);
+
+    // แก้สีที่ชุดถัดไปแล้วค่อยฉีดและอบชุดแรกด้วยสีเดิมของมัน: ใบสั่งผลิตยังจำสีที่แก้
+    const finish = async (lot, color) => { clock += 24 * R.HOUR; return done("recordMixing", { ...pick, lotId: lot.id, batchNo: lot.params.batchNo, stages: [{ ...step2, color }], ...MIXED }); };
+    const white = await finish(picked, "WH01");
+    await finish(await done("recordMixing", { ...pick, batchNo: 2, stdId: "STD-FLOW-02" }), "BK01");
+    assert.equal(order("COLORS").stdColor, "BK01");
+    clock += 24 * R.HOUR;
+    const own = { stdId: "STD-FLOW-03", shift: "D" };
+    const shape = { ...size, thickness: 3, width: 22 };
+    const pale = await done("recordExtrusion", { ...shot, ...own, ...shape, sourceLot: white.id });
+    const bakedPale = await done("recordCuring", { ...own, sourceLot: pale.id, useQty: 50, temp: 155, time: 90, goodQty: 50 });
+    assert.deepEqual([pale.params.std.id, (bakedPale.params.steps?.[0] ?? bakedPale.params).std.id, order("COLORS").stdColor], ["STD-FLOW-03", "STD-FLOW-03", "BK01"]);
     assert.deepEqual(scenarioWarnings(s.warnings), []);
   });
 });

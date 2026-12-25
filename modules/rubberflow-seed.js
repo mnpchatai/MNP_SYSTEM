@@ -162,13 +162,13 @@
     const head = USERS.find((row) => row.role === "manager").name;
     const cabinets = (temps, speeds) => temps.map((temp, index) => ({ temp: { target: temp }, speed: speeds[index] }));
     const base = (over) => ({
-      mix: { notes: ["ใส่เคมีที่ 80 °C", "กลับยาง 2 ครั้ง แล้วแบ่ง 2 ส่วนเท่ากัน"] },
-      step3: { method: "เครื่อง Auto เล็ก", temp: "60", min: "5" },
+      mix: { notes: ["ใส่เคมีที่ 80 °C", "กลับยาง 2 ครั้ง แล้วแบ่งยาง"] },
+      step3: { method: "Auto เล็ก", temp: "60", min: "5" },
       ...over,
       extrusion: { screen: "0.8", chiller: "24", water: ["26", "29", "31"], head: "#2", ...over.extrusion },
     });
     const door = base({
-      mix: { notes: ["ใส่เคมีที่ 80 °C", "กลับยางที่ 95 และ 108 °C"], stages: [{ stage: 1, mixerTemp: 80, dumpTemp: 115, mixMin: 3 }, { stage: 2, mixerTemp: 90, dumpTemp: 135, mixMin: 2 }] },
+      mix: { notes: ["ใส่เคมีที่ 80 °C", "กลับยางที่ 95 และ 108 °C"], stages: [{ stage: 1, mixerTemp: 80, dumpTemp: 115, mixMin: 3 }, { stage: 2, mixerMax: 95, mixMin: 2 }] },
       extrusion: { plate: "19.4", rpm: [540, 600] },
       raw: { th: { target: 2.5, tol: 0.12 }, w: { target: 18, tol: 0.25 } },
       oven: { temp: { target: 92, tol: 5 }, min: { target: 50, tol: 5 }, tray: "ถาดเล็ก ไม่เกิน 6 เส้น" },
@@ -203,7 +203,7 @@
   }
 
   function buildSeed(now = Date.now()) {
-    const { DAY, HOUR, recipeLines } = rules();
+    const { DAY, HOUR, recipeLines, MACHINES, MIX_MACHINE, mixSpec, standardFor, step3Due, step3Number } = rules();
     const A = actions();
     const rnd = mulberry32(20261028);
     const gauss = (mean, sd) => {
@@ -258,19 +258,27 @@
 
     // ค่าที่วัดตอนฉีด: เส้นขอบประตู = รอบเครื่อง ความหนา ความกว้าง น้ำหนักต่อเมตร · โอริง (ไม่มีใบมาตรฐาน) = วงนอกอย่างเดียว
     const rawSize = (thickness, width, weightPerM, isM) => (isM ? { rpm: 540, thickness, width, weightPerM } : { outerDia: r1(thickness * 1.6, 2) });
+    // ขั้นที่ 3 ที่กรอกพร้อมการฉีดตามใบ (ไม่ต้องบันทึก = ไม่มี)
+    const step3Of = (order, mixLotId) => {
+      const { sheet } = standardFor(d, order);
+      const want = sheet?.values.step3;
+      return step3Due(d, mixLotId, sheet) ? { added: true, method: want?.method ?? "2 ลูกกลิ้ง", temp: step3Number(want?.temp) ?? undefined, min: step3Number(want?.min) ?? undefined } : undefined;
+    };
     // เดินหนึ่ง batch ผ่านสายผลิต หยุดหลังขั้น `until`
     const chain = (orderId, start, until = "finishing", opts = {}) => {
       const order = d.orders.find((row) => row.id === orderId);
       const recipe = d.recipes.find((row) => row.id === order.recipeId);
       const isM = order.uom === "m";
+      // ล็อตที่บันทึกก่อนเลิกถามหัวดายและแม่พิมพ์ (ประวัติเกิน 5 วัน) ยังมีค่าเดิม
+      const tool = (key, line, round) => (start < now - 5 * DAY ? { [key]: isM ? line : round } : {});
       const reqId = A.createRequisition(d, { orderId, batches: 1 }, { ...at(start, "store"), history: true });
       if (until === "request") return { reqId };
       const kg = recipeLines(recipe).reduce((sum, line) => sum + line.kgPerBatch, 0);
       const mx = A.recordMixing(d, {
-        reqId, batchNo: 1, machine: isM ? "KN-01 Kneader 75L" : "BM-02 Banbury 110L", shift: "D",
+        reqId, batchNo: 1, machine: MIX_MACHINE[1], shift: "D",
         stages: recipe.stages.map((row) => ({
           stage: row.stage, mixerTemp: r1(gauss(row.mixerTemp, 1.5)),
-          dumpTemp: r1(gauss(row.dumpTemp, recipe.dumpTol / 3.2)), mixMin: r1(gauss(row.mixMin, 0.1)),
+          dumpTemp: r1(gauss(row.dumpTemp, recipe.dumpTol / 3.2)), mixMin: r1(gauss(row.mixMin, 0.1)), color: mixSpec(recipe, standardFor(d, order).sheet).color,
         })),
         outputKg: r1(kg * (0.985 + rnd() * 0.008), 2), scrapKg: r1(kg * 0.004, 2), scrapReason: "เศษติดใบโรเตอร์",
       }, at(start + HOUR, "mixer"));
@@ -282,8 +290,8 @@
       const useKg = mxLot.goodQty;
       const yieldQty = Math.floor(useKg * recipe.yieldPerKg * (isM ? 0.97 : 0.96));
       const ex = A.recordExtrusion(d, {
-        transferId: tr1, useKg, reworkKg: r1(useKg * 0.05, 2), machine: isM ? "EX-11 Extruder Ø90" : "EX-12 Extruder Ø60", shift: "D",
-        dieId: isM ? "DIE-DS-01" : "DIE-OR-03",
+        transferId: tr1, useKg, reworkKg: r1(useKg * 0.05, 2), machine: MACHINES.extrusion[0], shift: "D",
+        ...tool("dieId", "DIE-DS-01", "DIE-OR-03"), step3: step3Of(order, mx),
         ...rawSize(opts.badThickness ? 2.68 : r1(gauss(2.5, 0.032), 3), r1(gauss(18, 0.06), 2), r1(gauss(160, 1.6), 1), isM),
         goodQty: yieldQty, scrapQty: Math.round(yieldQty * 0.02), scrapReason: "เศษช่วงเริ่มเดินเครื่อง",
       }, at(start + 7 * HOUR, "extruder"));
@@ -295,10 +303,10 @@
       const oven = { temp: r1(gauss(92, 0.9)), time: Math.round(gauss(50, 1.1)) };
       const shiftT = r1(gauss(0, 1.1));
       const done = { goodQty: exLot.goodQty - scrapC, scrapQty: scrapC, scrapReason: "ฟองอากาศที่ผิว" };
-      const cu = A.recordCuring(d, { transferId: tr2, useQty: exLot.goodQty, moldId: isM ? "CL-UHF-01" : "MD-OR-24", shift: "E", ...oven, ...(isM ? {} : { route: "oven", ...done }) }, at(start + 9.6 * HOUR, "curer"));
+      const cu = A.recordCuring(d, { transferId: tr2, useQty: exLot.goodQty, ...tool("moldId", "CL-UHF-01", "MD-OR-24"), shift: "E", ...oven, ...(isM ? {} : { route: "oven", ...done }) }, at(start + 9.6 * HOUR, "curer"));
       if (isM) {
         const cabinets = [[88, 4.2], [88, 4.4], [140, 4.6], [146, 4.7]].map(([temp, speed]) => ({ temp: r1(temp + shiftT), speed }));
-        A.recordCuring(d, { openLot: cu, moldId: "CL-UHF-01", shift: "E", cabinets, ...done }, at(start + 10.6 * HOUR, "curer"));
+        A.recordCuring(d, { openLot: cu, ...tool("moldId", "CL-UHF-01", ""), shift: "E", cabinets, ...done }, at(start + 10.6 * HOUR, "curer"));
       }
       const cuLot = d.lots.find((lot) => lot.id === cu);
       if (cuLot.qc === "hold") A.addQcRecord(d, { lotId: cu, values: { hardness: 66 }, result: "pass", note: "ตรวจ 100% ผ่าน" }, at(start + 11 * HOUR, "qc"));
@@ -324,10 +332,9 @@
       const exLot = d.lots.find((lot) => lot.id === exId);
       const qty = Math.min(6, Math.floor(exLot?.goodQty ?? 0));
       if (!(qty > 0) || exLot.qc !== "pass") return null;
-      const isM = d.orders.find((row) => row.id === exLot.orderId)?.uom === "m";
       const t1 = A.createTransfer(d, { lotId: exId, qty }, at(start, "extruder"));
       A.receiveTransfer(d, { id: t1, qtyReceived: qty, condition: "ok" }, at(start + 0.3 * HOUR, "curer"));
-      const cu = A.recordCuring(d, { transferId: t1, useQty: qty, moldId: isM ? "CL-UHF-01" : "MD-OR-24", shift: "D", route: "oven", temp: 92, time: 95, goodQty: qty, scrapQty: 0 }, at(start + HOUR, "curer"));
+      const cu = A.recordCuring(d, { transferId: t1, useQty: qty, shift: "D", route: "oven", temp: 92, time: 95, goodQty: qty, scrapQty: 0 }, at(start + HOUR, "curer"));
       const t2 = A.createTransfer(d, { lotId: cu, qty }, at(start + 2 * HOUR, "curer"));
       A.receiveTransfer(d, { id: t2, qtyReceived: qty, condition: "ok" }, at(start + 2.3 * HOUR, "finisher"));
       return A.recordFinishing(d, { transferId: t2, useQty: qty, passedQty: qty, scrapQty: 0, perBox: 3, grade: "A", qcResult: "pass", destination: "customer", shift: "D" }, at(start + 3 * HOUR, "finisher"));

@@ -276,32 +276,36 @@
 
   // ค่าที่ฟอร์มสูตรกรอก (ใช้ทั้งสร้างและออก revision ใหม่) · รหัสสูตรไม่อยู่ในนี้
   // อุณหภูมิ 0–1000 °C เวลา (นาที) มากกว่า 0 ถึง 1440 · ใช้ทั้งค่าตามสูตรและค่าที่บันทึกที่สถานีผสม · ขั้นเตรียมวัตถุดิบ (0) มีแค่เวลา
-  function stageValues(row, stage) {
+  // keys = ค่าที่ต้องกรอกของขั้นนั้น (ชุดผสมที่ใช้ใบมาตรฐานอาจไม่มีอุณหภูมิปล่อยยาง)
+  function stageValues(row, stage, keys) {
     const part = rules().partLabel(stage);
     const temp = (value, label) => {
       const n = num(value, `${label} ${part}`);
       if (n < 0 || n > 1000) fail(`${label} ${part} ต้องอยู่ระหว่าง 0–1000 °C`);
       return n;
     };
-    const temps = stage === 0 ? {} : { mixerTemp: temp(row?.mixerTemp, "อุณหภูมิเครื่องผสม"), dumpTemp: temp(row?.dumpTemp, "อุณหภูมิปล่อยยาง") };
-    const mixMin = num(row?.mixMin, `เวลาผสม ${part}`);
-    if (mixMin <= 0 || mixMin > 1440) fail(`เวลาผสม ${part} ต้องมากกว่า 0 และไม่เกิน 1,440 นาที`);
-    return { stage, ...temps, mixMin };
+    const minutes = (value) => {
+      const n = num(value, `เวลาผสม ${part}`);
+      if (n <= 0 || n > 1440) fail(`เวลาผสม ${part} ต้องมากกว่า 0 และไม่เกิน 1,440 นาที`);
+      return n;
+    };
+    const read = { mixerTemp: (value) => temp(value, "อุณหภูมิเครื่องผสม"), dumpTemp: (value) => temp(value, "อุณหภูมิปล่อยยาง"), mixMin: minutes };
+    return { stage, ...Object.fromEntries(keys.map((key) => [key, read[key](row?.[key])])) };
   }
 
   // แถวค่าการผสมที่กรอก → แถวที่เก็บ เรียงตามส่วน · required(stage) = ส่วนที่ต้องมี · ส่วนไม่บังคับที่เว้นว่างทั้งชุด = ไม่เก็บ · กรอกบางช่อง = ต้องกรอกให้ครบ
   // fieldMessages(stage) = ส่วนที่แจ้งช่องที่ขาดทีละช่อง (ฟอร์มสูตร ขั้น 1 และ 2) แทนข้อความของทั้งส่วน
-  function mixRows(given, required, fieldMessages = () => false) {
+  function mixRows(given, required, fieldMessages = () => false, keysOf = rules().mixKeys) {
     const R = rules();
     const rows = Array.isArray(given) ? given : [];
     const stages = rows.map((row) => Number(row?.stage));
     if (stages.some((stage, index) => !R.MIX_PARTS.includes(stage) || stages.indexOf(stage) !== index)) fail("ขั้นผสมไม่ถูกต้อง");
     return R.MIX_PARTS.flatMap((stage) => {
       const row = rows.find((item) => Number(item.stage) === stage);
-      const keys = R.mixKeys(stage);
+      const keys = keysOf(stage);
       if (!required(stage) && keys.every((key) => blankInput(row?.[key]))) return [];
       if (!fieldMessages(stage) && keys.some((key) => blankInput(row?.[key]))) fail(R.partIncompleteText(stage));
-      return [stageValues(row, stage)];
+      return [stageValues(row, stage, keys)];
     });
   }
 
@@ -871,13 +875,8 @@
     return transfer;
   }
 
-  // เหตุผลกักอัตโนมัติของล็อตผสม: ขั้น 1–3 ที่สูตรมีค่ามาตรฐาน เทียบ Dump temp ด้วยค่าเผื่อเดียวกัน (dumpTol) · ส่วนที่สูตรไม่กำหนดและขั้นเตรียมวัตถุดิบไม่ทำให้กัก
-  function mixHoldReasons(recipe, stages) {
-    return stages.flatMap((row) => {
-      const standard = row.stage > 0 ? rules().recipeStage(recipe, row.stage) : null;
-      return standard && Math.abs(row.dumpTemp - standard.dumpTemp) > recipe.dumpTol ? [`Dump temp ขั้น ${row.stage} ${row.dumpTemp}°C นอกช่วง ${standard.dumpTemp}±${recipe.dumpTol}`] : [];
-    });
-  }
+  // ค่าที่ต้องกรอกของขั้น: ตามกติกาของชุด (ใบมาตรฐานก่อน ไม่มีใบ = สูตร) · ขั้นที่กติกาไม่มี (สูตรไม่กำหนดค่ามาตรฐาน) = ครบทุกค่าถ้ากรอก
+  const mixKeysOf = (spec) => (stage) => { const row = rules().mixRow(spec, stage); return row ? rules().mixAsks(row) : rules().mixKeys(stage); };
 
   // หนึ่งล็อตผสมต่อหนึ่งชุดผสม (20270307010000) บันทึกทีละขั้น (20270309010000): p.batchNo = ชุดที่ของใบเบิก · p.stages = ค่าของขั้นที่ทำเสร็จรอบนี้
   // ขั้นแรกสร้างล็อต (inProgress) ขั้นถัดไปเติมในล็อตเดิม · น้ำหนักที่ได้และของเสียถามเฉพาะขั้นสุดท้าย · หลายขั้นในครั้งเดียวได้เมื่อระหว่างขั้นไม่ต้องตาก
@@ -896,35 +895,48 @@
     // สูตรที่ไม่มีค่ามาตรฐานของขั้น 1 / 2 (ข้อมูลรูปเก่า) บันทึกไม่ได้ แทนที่จะปล่อยผ่านโดยไม่เทียบ
     for (const stage of R.MIX_STAGES) if (!R.recipeStage(recipe, stage)) fail(`สูตร ${recipe.id} ไม่มีค่ามาตรฐานขั้น ${stage} กรุณาออกฉบับแก้ไขใหม่ของสูตรก่อน`);
     if (open?.readyAt > ctx.now) fail(`${RESTING_TEXT} เหลืออีก ${R.fmtDuration(open.readyAt - ctx.now)}`);
+    // กติกาของชุด: ชุดใหม่ใช้ใบมาตรฐานของใบสั่งผลิต (ไม่มีใบ = สูตร) เก็บคู่กับล็อต ขั้นถัดไปของชุดเดิมใช้ชุดเดิมจนจบ (rules.mixSpec)
+    const order = d.orders.find((row) => row.id === requisition.orderId);
+    const std = open ? open.params?.std ?? null : R.mixRef(recipe, takeSheet(d, order, p.stdId, ctx));
+    const spec = std?.spec ?? R.mixSpec(recipe);
+    // ชุดที่มีใบ: ทำเฉพาะขั้นที่กติกามี · ไม่มีใบ: ส่วนที่สูตรไม่กำหนดกรอกเพิ่มได้เหมือนเดิม
+    const required = (stage) => Boolean(R.mixRow(spec, stage));
     const stored = open?.params?.stages ?? [];
     const done = stored.map((row) => Number(row.stage));
     const rows = Array.isArray(p.stages) ? p.stages : [];
     if (rows.some((row) => done.includes(Number(row?.stage)))) stepTaken();
     // แถวของขั้นที่สูตรต้องมีแต่เว้นว่าง = กรอกไม่ครบ · ขั้นที่ไม่ได้ส่งมา = ยังไม่ได้ทำ
     const sent = rows.map((row) => Number(row?.stage));
-    const values = mixRows(rows, (stage) => sent.includes(stage) && R.mixPartRequired(recipe, stage));
-    const left = R.recipeSteps(recipe).filter((stage) => !done.includes(stage));
+    const values = mixRows(std ? rows.filter((row) => required(Number(row?.stage))) : rows, (stage) => sent.includes(stage) && required(stage), undefined, mixKeysOf(spec));
+    const left = R.mixSteps(spec).filter((stage) => !done.includes(stage));
     if (!values.length) fail(R.partIncompleteText(left[0]));
     values.forEach((row, index) => {
-      if (R.mixPartRequired(recipe, row.stage) && row.stage !== left[index]) fail(R.partIncompleteText(left[index]));
-      if (index < values.length - 1 && R.stageRest(recipe, row.stage) > 0) fail(`ต้องตากยางหลัง${R.partLabel(row.stage)} ${R.stageRest(recipe, row.stage)} ชม. ก่อนบันทึกขั้นถัดไป`);
+      if (required(row.stage) && row.stage !== left[index]) fail(R.partIncompleteText(left[index]));
+      if (index < values.length - 1 && R.mixRest(spec, row.stage) > 0) fail(`ต้องตากยางหลัง${R.partLabel(row.stage)} ${R.mixRest(spec, row.stage)} ชม. ก่อนบันทึกขั้นถัดไป`);
     });
-    const added = values.map((row) => ({
-      ...row, at: ctx.now, by: ctx.user?.name ?? "", machine: p.machine ?? "", shift: p.shift ?? "",
-      ...autoKeys(rows.find((item) => Number(item.stage) === row.stage)?.auto, row, R.recipeStage(recipe, row.stage), R.mixKeys(row.stage)),
-    }));
+    const added = values.map((row) => {
+      const raw = rows.find((item) => Number(item.stage) === row.stage);
+      // ใบกำหนดสี: ผู้บันทึกยืนยันว่าใส่สีแล้วตอนขั้น 2
+      const color = row.stage === 2 ? spec.color : undefined;
+      if (color && String(raw?.color ?? "") !== color) fail(`กรุณายืนยันว่าใส่สี ${color} แล้ว`);
+      const want = R.mixRow(spec, row.stage) ?? {};
+      return {
+        ...row, ...(color ? { color } : {}), at: ctx.now, by: ctx.user?.name ?? "", machine: p.machine ?? "", shift: p.shift ?? "",
+        ...autoKeys(raw?.auto, row, Object.fromEntries(R.mixAsks({ ...want, stage: row.stage }).map((key) => [key, want[key].target])), R.mixKeys(row.stage)),
+      };
+    });
     const stages = [...stored, ...added];
     const last = values.at(-1).stage;
-    const complete = R.recipeSteps(recipe).every((stage) => stages.some((row) => Number(row.stage) === stage));
+    const complete = R.mixSteps(spec).every((stage) => stages.some((row) => Number(row.stage) === stage));
     const outputKg = complete ? num(p.outputKg, "น้ำหนักยางที่ได้") : 0;
     const scrapKg = complete ? Number(p.scrapKg) || 0 : 0;
     const issued = R.issuedPerBatchKg(requisition);
     if (outputKg + scrapKg > issued + 0.5 + 1e-9) fail(`น้ำหนักยางรวมเกินวัตถุดิบที่จ่าย${requisition.batches > 1 ? "ต่อชุดผสม" : ""} (${issued.toFixed(2)} kg)`);
-    const reasons = mixHoldReasons(recipe, stages);
+    const reasons = R.mixHoldReasons(spec, stages);
     const fields = {
-      machine: p.machine, shift: p.shift, params: { ...(open?.params ?? { batchNo, batches: 1 }), stages },
+      machine: p.machine, shift: p.shift, params: { ...(open?.params ?? { batchNo, batches: 1, std }), stages },
       goodQty: outputKg, scrapQty: scrapKg, scrapReason: complete ? p.scrapReason || "" : "",
-      qc: null, holdReasons: reasons, readyAt: ctx.now + R.stageRest(recipe, last) * HOUR,
+      qc: null, holdReasons: reasons, readyAt: ctx.now + R.mixRest(spec, last) * HOUR,
     };
     const lot = open ? Object.assign(open, fields) : newLot(d, "mixing", "MX", {
       orderId: requisition.orderId, recipeId: recipe.id, uom: "kg", sources: [{ type: "requisition", id: requisition.id }], inProgress: true, ...fields,
@@ -1211,14 +1223,36 @@
 
   const blankInput = (value) => value === undefined || value === null || String(value).trim() === "";
   // ใบมาตรฐานของล็อตใหม่หนึ่งขั้น ({ id, rev, spec } หรือ null = ยังไม่มีใบ) · เหลือหลายสีต้องเลือกสีก่อน (จำไว้กับใบสั่งผลิต: โหมดฐานข้อมูลเซิร์ฟเวอร์เป็นคนจำ)
-  // oven = std ของขั้น Oven ในล็อตเดียวกัน (ขั้น HCM): ใช้สีเดิมของล็อต = ไม่ทับสีที่ล็อตอื่นแก้ไว้แล้ว
-  function takeStandard(d, order, part, pickId, ctx, oven) {
+  // used = std ที่ยางนี้ใช้มาแล้ว (ฉีด = ชุดผสมต้นทาง · Oven = ล็อตฉีดต้นทาง · HCM = ขั้น Oven ในล็อตเดียวกัน): ใช้สีเดิม = ไม่ทับสีที่ล็อตอื่นแก้ไว้แล้ว
+  function takeSheet(d, order, pickId, ctx, used) {
     const R = rules();
     const { sheet, choices, needColor } = R.standardFor(d, order, pickId);
     if (needColor) fail(R.STD_COLOR_TEXT);
-    const before = (d.standards ?? []).find((row) => row.id === oven?.id);
+    const before = (d.standards ?? []).find((row) => row.id === used?.id);
     if (!ctx.remote && choices.length > 1 && !(order.stdColor && before && R.nameKey(before.color) === R.nameKey(sheet.color))) order.stdColor = sheet.color;
-    return R.standardRef(d, order, part, sheet?.id);
+    return sheet;
+  }
+  const takeStandard = (d, order, part, pickId, ctx, used) => rules().standardRef(d, order, part, takeSheet(d, order, pickId, ctx, used)?.id);
+  const lotStd = (d, lotId) => d.lots.find((row) => row.id === lotId)?.params?.std;
+  // ขั้นที่ 3 (ใส่เคมีขั้น 3 ก่อนฉีด) บันทึกพร้อมการฉีด: ต้องบันทึก = rules.step3Due · ค่าที่ใบมีตัวเลขต้องกรอก · บันทึกไว้ ไม่กักล็อต (ตรงกับ private.rf_step3_values)
+  const STEP3_METHOD_MAX = 60;
+  function step3Fields(raw, want) {
+    const { step3Asks } = rules();
+    const method = String(raw?.method ?? "").trim().slice(0, STEP3_METHOD_MAX);
+    if (!method) fail("กรุณาเลือกวิธีใส่เคมีขั้นที่ 3");
+    const out = { added: true, method };
+    for (const [key, label, max] of [["temp", "อุณหภูมิ", 1000], ["min", "เวลา", 1440]]) {
+      if (blankInput(raw?.[key])) { if (step3Asks(want?.[key])) fail(`กรุณาระบุ${label}ขั้นที่ 3`); continue; }
+      out[key] = num(raw[key], `${label}ขั้นที่ 3`);
+      if (out[key] < 0 || out[key] > max || (key === "min" && out[key] === 0)) fail(`${label}ขั้นที่ 3 ต้อง${key === "min" ? "มากกว่า 0 และ" : ""}ไม่เกิน ${max.toLocaleString("en-US")}`);
+    }
+    return out;
+  }
+  function takeStep3(d, p, lotId, std) {
+    const sheet = std ? (d.standards ?? []).find((row) => row.id === std.id) : null;
+    if (!rules().step3Due(d, lotId, sheet)) return null;
+    if (p.step3?.added !== true) fail("กรุณายืนยันว่าใส่เคมีขั้นที่ 3 แล้ว");
+    return step3Fields(p.step3, std?.spec?.step3);
   }
   // ค่าที่วัดของล็อตฉีด: ค่าที่ใบมาตรฐานมีต้องกรอก · ค่าอื่นกรอกหรือเว้นก็ได้ (เว้น = ไม่มีช่องนั้นใน params)
   function extrusionMeasures(p, spec) {
@@ -1255,21 +1289,22 @@
     const pct = (reworkKg / (useKg + reworkKg)) * 100;
     if (pct > SPECS.extrusion.reworkMaxPct) fail(`สัดส่วนยางหมุนเวียน ${pct.toFixed(1)}% เกิน ${SPECS.extrusion.reworkMaxPct}%`);
     const { orderId, source } = takeSource(d, p, "extrusion", useKg, ctx);
-    const die = find(d.molds, p.dieId, "หัวดาย");
+    // หัวดายไม่ถามแล้ว (เจ้าของ 2026-12-25) · ส่งมาก็ยังรับและนับรอบ
+    const die = p.dieId ? find(d.molds, p.dieId, "หัวดาย") : null;
     const order = d.orders.find((row) => row.id === orderId);
     // รอบเครื่องและขนาดยางดิบตามใบมาตรฐาน: บังคับเฉพาะค่าที่ใบมี · กักเฉพาะขนาดที่มีค่าเผื่อ รอบเครื่องไม่กัก · ไม่มีใบ = กรอกได้ ไม่บังคับ ไม่กัก (ตรงกับ private.rf_lot_values)
-    const std = takeStandard(d, order, "extrusion", p.stdId, ctx);
-    const params = { ...extrusionMeasures(p, std?.spec), reworkKg, reworkPct: +pct.toFixed(2), useKg, std };
+    const std = takeStandard(d, order, "extrusion", p.stdId, ctx, lotStd(d, source.lotId));
+    const step3 = takeStep3(d, p, source.lotId, std);
+    const params = { ...extrusionMeasures(p, std?.spec), step3, reworkKg, reworkPct: +pct.toFixed(2), useKg, std };
     const good = num(p.goodQty, "ปริมาณงานดี");
     const reasons = standardHoldReasons("extrusion", params, std?.spec);
     const lot = newLot(d, "extrusion", "EX", {
-      orderId, uom: order?.uom || "m", machine: p.machine, shift: p.shift, dieId: die.id,
+      orderId, uom: order?.uom || "m", machine: p.machine || rules().MACHINES.extrusion[0], shift: p.shift, ...(die ? { dieId: die.id } : {}),
       sources: [source],
       params, goodQty: good, scrapQty: Number(p.scrapQty) || 0, scrapReason: p.scrapReason || "",
       qc: reasons.length ? "hold" : "pass", holdReasons: reasons,
     }, ctx, p.newId);
-    die.usageSinceClean += good;
-    die.totalUsage += good;
+    if (die) addShots(die, good);
     audit(d, ctx, "บันทึกการฉีด", `${lot.id} ${good} ${lot.uom}${reasons.length ? " (QC Hold อัตโนมัติ)" : ""}`);
     return lot.id;
   }
@@ -1278,14 +1313,16 @@
   function recordExtrusion(d, p, ctx) { needRight(ctx, "station"); return recordExtrusionRows(d, p, ctx); }
 
   const addShots = (mold, shots) => { mold.usageSinceClean += shots; mold.totalUsage += shots; };
+  // แม่พิมพ์ / สายอบไม่ถามแล้ว (เจ้าของ 2026-12-25): ไม่ระบุ = ชื่อเครื่องของขั้นอบ ไม่นับรอบ · ส่งมาก็ยังรับและนับรอบ
+  const cureTool = (d, id, method) => { const mold = id ? find(d.molds, id, "แม่พิมพ์/สายอบ") : null; return { mold, at: mold ? { moldId: mold.id } : {}, machine: mold?.name ?? rules().MACHINES[method][0] }; };
   // ค่า 4 ตู้ของ HCM: อุณหภูมิและความเร็วสายพานครบทุกตู้
   const cabinetValues = (rows) => rules().HCM_CABINETS.map((n) => ({
     temp: num(rows?.[n - 1]?.temp, `อุณหภูมิ HCM ตู้ ${n}`), speed: num(rows?.[n - 1]?.speed, `ความเร็วสายพาน HCM ตู้ ${n}`),
   }));
   // ขั้นอบหนึ่งขั้นที่เก็บกับล็อต: Oven = อุณหภูมิ + เวลา (auto = ช่องที่ระบบเติมจากใบและไม่ได้แก้) · HCM = 4 ตู้
-  function cureStep(d, order, method, p, ctx, oven) {
+  function cureStep(d, order, method, p, ctx, used) {
     const R = rules();
-    const std = takeStandard(d, order, method, p.stdId, ctx, oven);
+    const std = takeStandard(d, order, method, p.stdId, ctx, used);
     if (method === "hcm") return { method, cabinets: cabinetValues(p.cabinets), std };
     const values = Object.fromEntries(R.cureKeys(method).map((key) => [key, num(p[key], R.cureField(method, key).label)]));
     const targets = Object.fromEntries(Object.entries(std?.spec ?? {}).map(([key, pair]) => [key, pair.target]));
@@ -1300,16 +1337,16 @@
       if (!R.inProgress(lot) || R.isCancelled(lot) || R.cureStepsOf(lot).length !== 1) stepTaken();
       needOrderOpen(d, lot.orderId, ctx);
       const order = d.orders.find((row) => row.id === lot.orderId);
-      const mold = find(d.molds, p.moldId, "แม่พิมพ์/สายอบ");
+      const { mold, at, machine } = cureTool(d, p.moldId, "hcm");
       const values = cureStep(d, order, "hcm", p, ctx, R.cureStepsOf(lot)[0].std);
       const good = num(p.goodQty, "ปริมาณงานดี");
       const scrap = Number(p.scrapQty) || 0;
       if (good + scrap > (Number(lot.sources?.[0]?.qty) || 0) + 1e-9) fail("งานดี + ของเสีย ต้องไม่เกินปริมาณที่นำเข้าอบ");
-      const step = { ...values, moldId: mold.id, at: ctx.now, by: ctx.user?.name ?? "", shift: p.shift ?? "" };
+      const step = { ...values, ...at, at: ctx.now, by: ctx.user?.name ?? "", shift: p.shift ?? "" };
       const reasons = [...(lot.holdReasons ?? []).filter((text) => !String(text).startsWith("เปิด ")), ...R.cureStepReasons([step])];
-      Object.assign(lot, { params: { ...lot.params, steps: [...lot.params.steps, step] }, moldId: mold.id, machine: mold.name, shift: p.shift, goodQty: good, scrapQty: scrap, scrapReason: p.scrapReason || "" });
+      Object.assign(lot, { params: { ...lot.params, steps: [...lot.params.steps, step] }, ...at, machine, shift: p.shift, goodQty: good, scrapQty: scrap, scrapReason: p.scrapReason || "" });
       finishLot(d, lot, reasons);
-      addShots(mold, Math.ceil((good + scrap) / (mold.perCycle || 1)));
+      if (mold) addShots(mold, Math.ceil((good + scrap) / (mold.perCycle || 1)));
       audit(d, ctx, "บันทึกการอบ", `${lot.id} HCM ${good} ${lot.uom}${lot.qc === "hold" ? " (QC Hold อัตโนมัติ)" : ""}`);
       return lot.id;
     }
@@ -1320,15 +1357,15 @@
     const sheetRoute = R.cureRouteFor(d, order, p.stdId);
     const route = sheetRoute ?? R.cureRouteOf(p.route || p.method) ?? fail(R.CURE_METHOD_REQUIRED_TEXT);
     if (sheetRoute && p.route && p.route !== route.id) fail(`ใบมาตรฐานของยางนี้กำหนดให้อบ ${route.label}`);
-    const mold = find(d.molds, p.moldId, "แม่พิมพ์/สายอบ");
-    const params = cureStep(d, order, route.steps[0], p, ctx);
-    const base = { orderId, uom: order?.uom || "m", shift: p.shift, moldId: mold.id, machine: mold.name, sources: [source] };
+    const { mold, at, machine } = cureTool(d, p.moldId, route.steps[0]);
+    const params = cureStep(d, order, route.steps[0], p, ctx, lotStd(d, source.lotId));
+    const base = { orderId, uom: order?.uom || "m", shift: p.shift, ...at, machine, sources: [source] };
     if (route.steps.length > 1) {
-      const step = { ...params, moldId: mold.id, at: ctx.now, by: ctx.user?.name ?? "", shift: p.shift ?? "" };
+      const step = { ...params, ...at, at: ctx.now, by: ctx.user?.name ?? "", shift: p.shift ?? "" };
       const lot = newLot(d, "curing", "CU", {
         ...base, params: { route: route.id, steps: [step] }, goodQty: 0, scrapQty: 0, scrapReason: "", qc: null, inProgress: true, holdReasons: R.cureStepReasons([step]),
       }, ctx, p.newId);
-      addShots(mold, Math.ceil(useQty / (mold.perCycle || 1)));
+      if (mold) addShots(mold, Math.ceil(useQty / (mold.perCycle || 1)));
       audit(d, ctx, "บันทึกการอบ", `${lot.id} Oven ${useQty} ${lot.uom}`);
       return lot.id;
     }
@@ -1340,7 +1377,7 @@
     const lot = newLot(d, "curing", "CU", {
       ...base, params, goodQty: good, scrapQty: scrap, scrapReason: p.scrapReason || "", qc: reasons.length ? "hold" : "pass", holdReasons: reasons,
     }, ctx, p.newId);
-    addShots(mold, Math.ceil((good + scrap) / (mold.perCycle || 1)));
+    if (mold) addShots(mold, Math.ceil((good + scrap) / (mold.perCycle || 1)));
     audit(d, ctx, "บันทึกการอบ", `${lot.id} ${good} ${lot.uom}${reasons.length ? " (QC Hold อัตโนมัติ)" : ""}`);
     return lot.id;
   }
@@ -1680,21 +1717,25 @@
       const recipe = R.recipeOf(d.recipes, lot.recipeId ?? requisition?.recipeId, requisition?.recipeRevision) || fail(`ไม่พบสูตร${ref(lot.recipeId)}`);
       const batch = R.isBatchLot(lot);
       for (const stage of R.MIX_STAGES) if (!R.recipeStage(recipe, stage)) fail(`สูตร ${recipe.id} ไม่มีค่ามาตรฐานขั้น ${stage}`);
+      // ชุดที่มีใบมาตรฐานตัดสินด้วยใบที่เก็บกับล็อต แก้ได้เฉพาะขั้นและค่าที่ใบกำหนด · นอกนั้นใช้สูตรเหมือนเดิม
+      const std = lot.params?.std ?? null;
+      const spec = R.mixSpecOf(recipe, lot);
+      const keysOf = mixKeysOf(spec);
       const oldRow = (stage) => (lot.params?.stages ?? []).find((row) => Number(row?.stage) === stage);
       // ค่าที่ไม่ส่ง (undefined) = คงเดิม · ล็อตเดิมทั้งใบมีแค่สองขั้น
-      const parts = open ? R.MIX_PARTS.filter(oldRow) : batch ? R.MIX_PARTS : R.MIX_STAGES;
+      const parts = open ? R.MIX_PARTS.filter(oldRow) : std ? R.mixSteps(spec) : batch ? R.MIX_PARTS : R.MIX_STAGES;
       const merged = parts.map((stage) => {
         const raw = given[`stage${stage}`] && typeof given[`stage${stage}`] === "object" ? given[`stage${stage}`] : {};
-        return { stage, ...Object.fromEntries(R.mixKeys(stage).map((key) => [key, raw[key] ?? oldRow(stage)?.[key]])) };
+        return { stage, ...Object.fromEntries(keysOf(stage).map((key) => [key, raw[key] ?? oldRow(stage)?.[key]])) };
       });
-      params.stages = mixRows(merged, (stage) => (open ? true : batch ? R.mixPartRequired(recipe, stage) : R.MIX_STAGES.includes(stage))).map((row) => mergeStep(oldRow(row.stage), row));
+      params.stages = mixRows(merged, (stage) => (open ? true : batch ? Boolean(R.mixRow(spec, stage)) : R.MIX_STAGES.includes(stage)), undefined, keysOf).map((row) => mergeStep(oldRow(row.stage), row));
       for (const stage of R.MIX_PARTS) {
         const next = params.stages.find((row) => row.stage === stage);
         for (const key of R.mixKeys(stage)) note(`stage${stage}.${key}`, oldRow(stage)?.[key], next?.[key]);
       }
       const issued = !requisition ? Infinity : batch ? R.issuedPerBatchKg(requisition) : R.issuedKgOf(requisition);
       if (good + scrap > issued + 0.5 + 1e-9) fail(`น้ำหนักยางรวมเกินวัตถุดิบที่จ่าย${batch && requisition.batches > 1 ? "ต่อชุดผสม" : ""} (${issued.toFixed(2)} kg)`);
-      reasons = mixHoldReasons(recipe, params.stages);
+      reasons = R.mixHoldReasons(spec, params.stages);
     } else if (lot.stage === "extrusion") {
       const rework = given.reworkKg === undefined ? Number(params.reworkKg) || 0 : blankInput(given.reworkKg) ? 0 : num(given.reworkKg, "ยางหมุนเวียน");
       const pct = (rework / (use + rework)) * 100;
@@ -1710,6 +1751,12 @@
       for (const key of keys) {
         note(key, lot.params?.[key], dims[key]);
         if (dims[key] === undefined) delete params[key]; else params[key] = dims[key];
+      }
+      // ขั้นที่ 3 ที่บันทึกพร้อมการฉีด: แก้วิธี อุณหภูมิ เวลาได้ ลบการยืนยันไม่ได้
+      if (params.step3 && given.step3 && typeof given.step3 === "object") {
+        const before = params.step3;
+        params.step3 = step3Fields(Object.fromEntries(["method", "temp", "min"].map((key) => [key, given.step3[key] === undefined ? before[key] : given.step3[key]])), std ? params.std?.spec?.step3 : null);
+        for (const key of ["method", "temp", "min"]) note(`step3.${key}`, before[key], params.step3[key]);
       }
       Object.assign(params, { reworkKg: rework, reworkPct: +pct.toFixed(2), useKg: use });
       reasons = std ? R.standardHoldReasons("extrusion", params, spec) : R.extrusionHoldReasons(params, spec);
