@@ -79,6 +79,8 @@
     // ล็อตที่กักอยู่: ตัดสินผ่าน/ไม่ผ่าน (ปล่อยล็อต) ได้เฉพาะหัวหน้า QA ขึ้นไป · พนักงาน QA เลือกได้แค่ "กักต่อ / ตรวจซ้ำ" (ฐานข้อมูลตรวจซ้ำ: RF_QA_HEAD_ONLY)
     const head = ctx.can("qaRelease");
     const restricted = (lot) => !head && lot?.qc === "hold";
+    // ใบมาตรฐานที่ล็อตนี้ถูกเทียบตอนบันทึก (ต่อขั้น) และค่าที่ต่างจากใบแต่ไม่กัก
+    const sheets = rules.standardEntries(target).map((row) => [[rules.cureMethodOf(row.method)?.label, `Rev.${row.std.rev}`].filter(Boolean).join(" "), ...row.diffs].join(" · ")).join(" / ");
     const options = [...data.lots].sort((a, b) => b.createdAt - a.createdAt).slice(0, 60).map((lot) => ({ value: lot.id, label: `${lot.id} · ${STAGE_LABEL[lot.stage]} · ${ui.statusLabel(lot.qc)}` }));
     const locked = restricted(target);
     const results = [{ value: "", label: "อัตโนมัติจากผลวัด", gate: true }, { value: "pass", label: "ผ่าน — ปลดกักกัน", gate: true }, { value: "hold", label: "กักกันต่อ / ตรวจซ้ำ" }, { value: "fail", label: "ไม่ผ่าน — ทิ้ง/แก้ไขงาน (Rework)", gate: true }]
@@ -86,7 +88,7 @@
     const body = `<div class="rf-grid rf-g2">
         ${ui.field("ล็อตที่ตรวจ", ui.select("lotId", options, { value: lotId, placeholder: "เลือก…", extra: "required data-qc-lot" }), { required: true })}
         ${ui.field("ผลตัดสิน", ui.select("result", results, { value: locked ? "hold" : "", extra: "data-qc-result" }), { hint: "เว้นว่างให้ระบบตัดสินจากค่าที่วัด" })}
-      </div><p class="small muted" role="note" data-qc-head-only${locked ? "" : " hidden"}>${esc(`ล็อตนี้กักอยู่ ตัดสินผ่านหรือไม่ผ่านได้${root.MNP_RUBBERFLOW_RULES?.QA_RELEASE_TEXT ?? "เฉพาะหัวหน้า QA"} · บัญชีนี้บันทึกกักต่อ/ตรวจซ้ำได้`)}</p>${target?.holdReasons?.length ? ui.callout("warn", esc(`สาเหตุที่กักกัน: ${target.holdReasons.join(", ")}`)) : ""}
+      </div><p class="small muted" role="note" data-qc-head-only${locked ? "" : " hidden"}>${esc(`ล็อตนี้กักอยู่ ตัดสินผ่านหรือไม่ผ่านได้${root.MNP_RUBBERFLOW_RULES?.QA_RELEASE_TEXT ?? "เฉพาะหัวหน้า QA"} · บัญชีนี้บันทึกกักต่อ/ตรวจซ้ำได้`)}</p>${target?.holdReasons?.length ? ui.callout("warn", `${esc(`สาเหตุที่กักกัน: ${target.holdReasons.join(", ")}`)}${sheets ? `<br>${esc(`ใบมาตรฐาน ${sheets}`)}` : ""}`) : ""}
       <div class="rf-grid rf-g3">${Object.entries(SPECS.lab).map(([key, spec]) => ui.specInput(`values.${key}`, `${spec.label} · ${spec.method}`, spec)).join("")}</div>
       ${ui.field("หมายเหตุ", ui.textarea("note"))}`;
     const html = ui.dialog("qcRecord", "บันทึกผลตรวจคุณภาพ", `<form novalidate data-rf-form="addQcRecord" data-rf-success="บันทึกผลตรวจ {result} แล้ว" id="rf-qc-record">${body}</form>`, { footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="rf-qc-record">บันทึกผล</button>`, wide: true });

@@ -290,6 +290,14 @@ test("qcRecord dialog: a held lot offers a QA staff only 'hold / re-check'; the 
     for (const value of ["", "pass", "hold", "fail"]) assert.doesNotMatch(optionOf(built.html, value), /disabled/, `${employee.role.code}: ${value}`);
     assert.match(built.html, /data-qc-head-only hidden/);
   }
+  // the sheet revisions the lot was compared with, and what differed without holding it · an old lot has none
+  const before = held.params;
+  const spec = { cabinets: [1, 2, 3, 4].map(() => ({ speed: 5 })) };
+  held.params = { method: "oven", temp: 160, time: 36 };
+  assert.doesNotMatch(build(HEAD, held.id).html, /ใบมาตรฐาน/);
+  held.params = { steps: [{ method: "oven", temp: 160, time: 36, std: { id: "STD-1", rev: 2, spec: {} } }, { method: "hcm", cabinets: [1, 2, 3, 4].map((n) => ({ temp: 200, speed: n === 1 ? 6 : 5 })), std: { id: "STD-2", rev: 3, spec } }] };
+  assert.match(build(HEAD, held.id).html, /<br>ใบมาตรฐาน Oven Rev\.2 \/ HCM Rev\.3 · สายพานตู้ 1 6 ใบกำหนด 5</);
+  held.params = before;
   // choosing another lot in the open dialog: the options follow the chosen lot
   const built = build(STAFF, free.id);
   const lotSelect = { value: free.id, handlers: {}, addEventListener(type, handler) { this.handlers[type] = handler; } };
