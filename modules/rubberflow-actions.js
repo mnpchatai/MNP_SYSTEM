@@ -43,6 +43,7 @@
     return n;
   }
 
+  const STD_APPROVE_MAX = 500; // ตรงกับ private.rf_approve_standards
   // รหัสวัตถุดิบ / รหัสสูตร ใช้รูปแบบเดียวกับฐานข้อมูล (rf_materials.code, rf_recipes.recipe_code) เพื่อบอกผู้ใช้ก่อนส่ง
   const MATERIAL_CODE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
   const RECIPE_CODE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,59}$/;
@@ -78,7 +79,11 @@
     holdMaterial: (user) => Boolean(user.planner || user.st || user.qa), // กักกันล็อตวัตถุดิบ: ST หรือ QA (ปลดกักกัน = releaseMaterial)
     requisition: (user) => Boolean(user.planner || user.rb), // เบิกเคมี (สร้างใบเบิกและจ่ายทันที) / จ่ายใบเก่าที่ค้างชั่ง: แผนก RB
     extraRequisition: (user) => Boolean(user.rbHead), // เบิกเกินใบสั่งผลิต: หัวหน้า RB ขึ้นไปเท่านั้น
-    cureSpec: (user) => Boolean(rules().canSetCureSpec?.(user)), // สเปกการอบต่อรหัสยาง: หัวหน้า RB หรือหัวหน้า QA (นิยามเดียว rules.canSetCureSpec)
+    // ใบมาตรฐานการผลิต (20270310010000): ร่าง = พนักงาน RB หรือฝ่ายวางแผน · ค่าเผื่อของใบและค่ากลาง = หัวหน้า RB หรือหัวหน้า QA (นิยามเดียว rules.canSetTolerance) · อนุมัติ = หัวหน้า RB
+    draftStandard: (user) => Boolean(user.planner || user.rb),
+    setTolerance: (user) => rules().canSetTolerance(user),
+    saveStandard: (user) => Boolean(user.planner || user.rb) || rules().canSetTolerance(user),
+    approveStandard: (user) => Boolean(user.rbHead),
     station: (user) => Boolean(user.planner || user.rb), // ผสม ฉีด อบ ตกแต่ง ข้ามเวลาตาก ทำความสะอาดแม่พิมพ์: แผนก RB
     sendTransfer: (user) => Boolean(user.planner || user.rb), // สร้างใบส่งมอบ WIP: แผนก RB
     receiveTransfer: (user) => Boolean(user.planner || user.rb), // รับมอบ WIP ระหว่างสถานี: แผนก RB (20261204010000 · เดิมแผนก SR)
@@ -111,7 +116,10 @@
     holdMaterial: "กักกันล็อตวัตถุดิบได้โดยแผนกคลังวัตถุดิบ (ST) หรือ QA",
     requisition: "เบิกเคมีได้โดยพนักงานแผนก RB หรือฝ่ายวางแผน",
     extraRequisition: "เบิกเกินใบสั่งผลิตได้เฉพาะผู้จัดการแผนก RB ผู้ช่วยผู้จัดการแผนก RB ผู้บริหารโรงงาน หรือผู้ดูแลระบบ",
-    cureSpec: "กำหนดสเปกการอบได้เฉพาะผู้จัดการแผนกหรือผู้ช่วยผู้จัดการแผนกของ RB และ QA ผู้บริหารโรงงาน หรือผู้ดูแลระบบ",
+    draftStandard: "แก้ค่าในใบมาตรฐานได้โดยพนักงานแผนก RB หรือฝ่ายวางแผน",
+    setTolerance: "กำหนดค่าเผื่อได้เฉพาะผู้จัดการแผนกหรือผู้ช่วยผู้จัดการแผนกของ RB และ QA ผู้บริหารโรงงาน หรือผู้ดูแลระบบ",
+    saveStandard: "แก้ใบมาตรฐานได้โดยพนักงานแผนก RB ฝ่ายวางแผน หรือหัวหน้า QA",
+    approveStandard: "อนุมัติใบมาตรฐานได้เฉพาะผู้จัดการแผนกหรือผู้ช่วยผู้จัดการแผนกของ RB ผู้บริหารโรงงาน หรือผู้ดูแลระบบ",
     station: "บันทึกการผลิตของสถานีได้โดยพนักงานแผนก RB หรือฝ่ายวางแผน",
     sendTransfer: "สร้างใบส่งมอบ WIP ได้โดยพนักงานแผนก RB หรือฝ่ายวางแผน",
     receiveTransfer: "รับมอบ WIP ได้โดยพนักงานแผนก RB หรือฝ่ายวางแผน",
@@ -1202,7 +1210,29 @@
   }
 
   const blankInput = (value) => value === undefined || value === null || String(value).trim() === "";
-  // มิติของล็อตฉีดจากค่าที่กรอก: สูตรกำหนดสเปกค่าใด ค่านั้นต้องกรอก · ไม่กำหนด = กรอกหรือเว้นก็ได้ (เว้น = ไม่มีช่องนั้นใน params)
+  // ใบมาตรฐานของล็อตใหม่หนึ่งขั้น ({ id, rev, spec } หรือ null = ยังไม่มีใบ) · เหลือหลายสีต้องเลือกสีก่อน (จำไว้กับใบสั่งผลิต: โหมดฐานข้อมูลเซิร์ฟเวอร์เป็นคนจำ)
+  function takeStandard(d, order, part, pickId, ctx) {
+    const R = rules();
+    const { sheet, choices, needColor } = R.standardFor(d, order, pickId);
+    if (needColor) fail(R.STD_COLOR_TEXT);
+    if (!ctx.remote && choices.length > 1) order.stdColor = sheet.color;
+    return R.standardRef(d, order, part, sheet?.id);
+  }
+  // ค่าที่วัดของล็อตฉีด: ค่าที่ใบมาตรฐานมีต้องกรอก · ค่าอื่นกรอกหรือเว้นก็ได้ (เว้น = ไม่มีช่องนั้นใน params)
+  function extrusionMeasures(p, spec) {
+    const { STD_RAW, SPECS } = rules();
+    const out = {};
+    for (const [key, label] of [["rpm", "รอบเครื่อง"], ...STD_RAW.map((field) => [field.param, field.name]), ["weightPerM", SPECS.extrusion.weightPerM.label]]) {
+      if (blankInput(p[key])) {
+        if (spec?.[key]) fail(`กรุณาระบุ${label} (ใบมาตรฐานกำหนดค่านี้)`);
+        continue;
+      }
+      out[key] = num(p[key], label);
+      if (out[key] < 0) fail(`${label}ต้องไม่ติดลบ`);
+    }
+    return out;
+  }
+  // มิติของล็อตฉีดที่บันทึกก่อนมีใบมาตรฐาน (แก้ไขเท่านั้น): สูตรกำหนดสเปกค่าใด ค่านั้นต้องกรอก · ไม่กำหนด = กรอกหรือเว้นก็ได้
   function extrusionDims(p, spec, order) {
     const { EXTRUSION_KEYS, SPECS } = rules();
     const out = {};
@@ -1217,7 +1247,7 @@
   }
 
   function extrudeOne(d, p, ctx) {
-    const { SPECS, orderExtrusionSpec, extrusionHoldReasons } = rules();
+    const { SPECS, standardHoldReasons } = rules();
     const useKg = num(p.useKg, "น้ำหนักยางที่ใช้");
     const reworkKg = Number(p.reworkKg) || 0;
     const pct = (reworkKg / (useKg + reworkKg)) * 100;
@@ -1225,12 +1255,11 @@
     const { orderId, source } = takeSource(d, p, "extrusion", useKg, ctx);
     const die = find(d.molds, p.dieId, "หัวดาย");
     const order = d.orders.find((row) => row.id === orderId);
-    // มิติ (ความหนา ความกว้าง น้ำหนักต่อเมตร): บังคับเฉพาะค่าที่สูตรของ WO กำหนดสเปก · ค่าอื่นไม่บังคับ ไม่กรอก = ไม่เก็บ (ตรงกับ rf_save_lots ของ batch 1)
-    const params = extrusionDims(p, orderExtrusionSpec(d.recipes, order), order);
-    Object.assign(params, { reworkKg, reworkPct: +pct.toFixed(2), useKg });
+    // รอบเครื่องและขนาดยางดิบตามใบมาตรฐาน: บังคับเฉพาะค่าที่ใบมี · กักเฉพาะขนาดที่มีค่าเผื่อ รอบเครื่องไม่กัก · ไม่มีใบ = กรอกได้ ไม่บังคับ ไม่กัก (ตรงกับ private.rf_lot_values)
+    const std = takeStandard(d, order, "extrusion", p.stdId, ctx);
+    const params = { ...extrusionMeasures(p, std?.spec), reworkKg, reworkPct: +pct.toFixed(2), useKg, std };
     const good = num(p.goodQty, "ปริมาณงานดี");
-    // สเปกมิติของสูตร (revision ที่ WO ผูก): กักเฉพาะค่าที่สูตรกำหนด · สูตรไม่มีสเปก = บันทึกค่าที่วัดโดยไม่กักตามมิติ (ตรงกับ rf_save_lots ของ 20261129010000)
-    const reasons = extrusionHoldReasons(params, orderExtrusionSpec(d.recipes, order));
+    const reasons = standardHoldReasons("extrusion", params, std?.spec);
     const lot = newLot(d, "extrusion", "EX", {
       orderId, uom: order?.uom || "m", machine: p.machine, shift: p.shift, dieId: die.id,
       sources: [source],
@@ -1247,26 +1276,35 @@
   function recordExtrusion(d, p, ctx) { needRight(ctx, "station"); return recordExtrusionRows(d, p, ctx); }
 
   const addShots = (mold, shots) => { mold.usageSinceClean += shots; mold.totalUsage += shots; };
-  // ค่าอบของหนึ่งขั้น: Oven ไม่มีความดัน (ค่าที่ส่งมาไม่เก็บ)
-  const cureValues = (method, p) => Object.fromEntries(method.keys.map((key) => [key, num(p[key], rules().cureField(method.id, key).label)]));
-  // เส้นทางอบของรหัสยาง (20270309010000): ตั้งแล้ววิธีต้องตามเส้นทาง · ไม่ตั้ง = ผู้บันทึกเลือก Oven หรือ HCM
+  // ค่า 4 ตู้ของ HCM: อุณหภูมิและความเร็วสายพานครบทุกตู้
+  const cabinetValues = (rows) => rules().HCM_CABINETS.map((n) => ({
+    temp: num(rows?.[n - 1]?.temp, `อุณหภูมิ HCM ตู้ ${n}`), speed: num(rows?.[n - 1]?.speed, `ความเร็วสายพาน HCM ตู้ ${n}`),
+  }));
+  // ขั้นอบหนึ่งขั้นที่เก็บกับล็อต: Oven = อุณหภูมิ + เวลา (auto = ช่องที่ระบบเติมจากใบและไม่ได้แก้) · HCM = 4 ตู้
+  function cureStep(d, order, method, p, ctx) {
+    const R = rules();
+    const std = takeStandard(d, order, method, p.stdId, ctx);
+    if (method === "hcm") return { method, cabinets: cabinetValues(p.cabinets), std };
+    const values = Object.fromEntries(R.cureKeys(method).map((key) => [key, num(p[key], R.cureField(method, key).label)]));
+    const targets = Object.fromEntries(Object.entries(std?.spec ?? {}).map(([key, pair]) => [key, pair.target]));
+    return { method, ...values, ...autoKeys(p.auto, values, targets, R.cureKeys(method)), std };
+  }
+  // เส้นทางอบมาจากใบมาตรฐาน (ใบมี HCM = Oven ต่อด้วย HCM · ไม่มี = Oven) · ยังไม่มีใบ = ผู้บันทึกเลือก Oven, HCM หรือ Oven ต่อด้วย HCM (p.route)
   // Oven ต่อด้วย HCM: Oven สร้างล็อต (inProgress ยังไม่มียอด นำเข้าทั้งยอด) → HCM (p.openLot) บันทึกในล็อตเดิม งานดีและของเสียครั้งเดียว
   function cureOne(d, p, ctx) {
     const R = rules();
-    const targets = (order, method) => Object.fromEntries(Object.entries(R.cureSpecOf(d, order, method)).map(([key, row]) => [key, row.target]));
     if (p.openLot) {
       const lot = find(d.lots, p.openLot, "ล็อต");
       if (!R.inProgress(lot) || R.isCancelled(lot) || R.cureStepsOf(lot).length !== 1) stepTaken();
       needOrderOpen(d, lot.orderId, ctx);
       const order = d.orders.find((row) => row.id === lot.orderId);
       const mold = find(d.molds, p.moldId, "แม่พิมพ์/สายอบ");
-      const method = R.cureMethodOf("hcm");
-      const values = cureValues(method, p);
+      const values = cureStep(d, order, "hcm", p, ctx);
       const good = num(p.goodQty, "ปริมาณงานดี");
       const scrap = Number(p.scrapQty) || 0;
       if (good + scrap > (Number(lot.sources?.[0]?.qty) || 0) + 1e-9) fail("งานดี + ของเสีย ต้องไม่เกินปริมาณที่นำเข้าอบ");
-      const step = { method: "hcm", ...values, moldId: mold.id, at: ctx.now, by: ctx.user?.name ?? "", shift: p.shift ?? "", ...autoKeys(p.auto, values, targets(order, "hcm"), method.keys) };
-      const reasons = [...(lot.holdReasons ?? []).filter((text) => !String(text).startsWith("เปิด ")), ...R.cureStepReasons([step], () => R.cureSpecOf(d, order, "hcm"))];
+      const step = { ...values, moldId: mold.id, at: ctx.now, by: ctx.user?.name ?? "", shift: p.shift ?? "" };
+      const reasons = [...(lot.holdReasons ?? []).filter((text) => !String(text).startsWith("เปิด ")), ...R.cureStepReasons([step])];
       Object.assign(lot, { params: { ...lot.params, steps: [...lot.params.steps, step] }, moldId: mold.id, machine: mold.name, shift: p.shift, goodQty: good, scrapQty: scrap, scrapReason: p.scrapReason || "" });
       finishLot(d, lot, reasons);
       addShots(mold, Math.ceil((good + scrap) / (mold.perCycle || 1)));
@@ -1276,18 +1314,17 @@
     const useQty = num(p.useQty, "ปริมาณที่นำเข้าอบ");
     const { orderId, source } = takeSource(d, p, "curing", useQty, ctx);
     const order = d.orders.find((row) => row.id === orderId);
-    const route = R.cureRouteFor(d, order);
-    const method = R.cureMethodOf(p.method || route?.steps[0]) ?? fail(R.CURE_METHOD_REQUIRED_TEXT);
-    if (route && route.steps[0] !== method.id) fail(`ยางนี้ตั้งเส้นทางอบเป็น ${route.label}`);
+    if (R.standardFor(d, order, p.stdId).needColor) fail(R.STD_COLOR_TEXT);
+    const sheetRoute = R.cureRouteFor(d, order, p.stdId);
+    const route = sheetRoute ?? R.cureRouteOf(p.route || p.method) ?? fail(R.CURE_METHOD_REQUIRED_TEXT);
+    if (sheetRoute && p.route && p.route !== route.id) fail(`ใบมาตรฐานของยางนี้กำหนดให้อบ ${route.label}`);
     const mold = find(d.molds, p.moldId, "แม่พิมพ์/สายอบ");
-    const values = cureValues(method, p);
-    const auto = autoKeys(p.auto, values, targets(order, method.id), method.keys);
-    const spec = R.cureSpecOf(d, order, method.id);
+    const params = cureStep(d, order, route.steps[0], p, ctx);
     const base = { orderId, uom: order?.uom || "m", shift: p.shift, moldId: mold.id, machine: mold.name, sources: [source] };
-    if (route?.steps.length > 1) {
-      const step = { method: method.id, ...values, moldId: mold.id, at: ctx.now, by: ctx.user?.name ?? "", shift: p.shift ?? "", ...auto };
+    if (route.steps.length > 1) {
+      const step = { ...params, moldId: mold.id, at: ctx.now, by: ctx.user?.name ?? "", shift: p.shift ?? "" };
       const lot = newLot(d, "curing", "CU", {
-        ...base, params: { route: route.id, steps: [step] }, goodQty: 0, scrapQty: 0, scrapReason: "", qc: null, inProgress: true, holdReasons: R.cureStepReasons([step], () => spec),
+        ...base, params: { route: route.id, steps: [step] }, goodQty: 0, scrapQty: 0, scrapReason: "", qc: null, inProgress: true, holdReasons: R.cureStepReasons([step]),
       }, ctx, p.newId);
       addShots(mold, Math.ceil(useQty / (mold.perCycle || 1)));
       audit(d, ctx, "บันทึกการอบ", `${lot.id} Oven ${useQty} ${lot.uom}`);
@@ -1296,9 +1333,8 @@
     const good = num(p.goodQty, "ปริมาณงานดี");
     const scrap = Number(p.scrapQty) || 0;
     if (good + scrap > useQty + 1e-9) fail("งานดี + ของเสีย ต้องไม่เกินปริมาณที่นำเข้าอบ");
-    const params = { method: method.id, ...values, ...auto };
-    // สเปกของรหัสยางของ WO ตามวิธีอบ · ไม่มีสเปก = ไม่กักอัตโนมัติ
-    const reasons = R.cureHoldReasons(params, spec);
+    // ไม่มีใบมาตรฐาน หรือใบยังไม่มีค่าเผื่อ = ไม่กักอัตโนมัติ
+    const reasons = R.cureHoldReasons(params);
     const lot = newLot(d, "curing", "CU", {
       ...base, params, goodQty: good, scrapQty: scrap, scrapReason: p.scrapReason || "", qc: reasons.length ? "hold" : "pass", holdReasons: reasons,
     }, ctx, p.newId);
@@ -1560,6 +1596,14 @@
     if (auto.length) out.auto = auto; else delete out.auto;
     return out;
   }
+  // ค่า 4 ตู้ที่แก้ (ฟอร์มส่ง { c1: { temp, speed }, … }) · ช่องที่ไม่ส่ง = คงเดิม · จดการเปลี่ยนเป็น hcm.c<ตู้>.temp|speed (ตรงกับ private.rf_cabinet_changes)
+  const fixCabinets = (cabinets, raw, note) => cabinets.map((row, index) => Object.fromEntries(["temp", "speed"].map((key) => {
+    const field = `hcm.c${index + 1}.${key}`;
+    const value = raw?.[`c${index + 1}`]?.[key];
+    const next = value === undefined ? row[key] : num(value, rules().fixFieldLabel(field));
+    note(field, row[key], next);
+    return [key, next];
+  })));
   // กล่องของล็อตตกแต่งตามยอดดีใหม่: เลขกล่องเดิมคงเลข กล่องที่ขาดเพิ่มต่อท้าย กล่องที่เกินเป็น cancelled (ไม่มีการลบ)
   function recutBoxes(d, lot, order, good, perBox, ctx) {
     const prefix = lot.id.replace("FN", "BOX");
@@ -1655,29 +1699,35 @@
       if (rework < 0 || pct > R.SPECS.extrusion.reworkMaxPct) fail(`สัดส่วนยางหมุนเวียน ${pct.toFixed(1)}% เกิน ${R.SPECS.extrusion.reworkMaxPct}%`);
       note("reworkKg", Number(lot.params?.reworkKg) || 0, rework);
       const order = d.orders.find((row) => row.id === lot.orderId);
-      const spec = R.orderExtrusionSpec(d.recipes, order);
-      const dims = extrusionDims(Object.fromEntries(R.EXTRUSION_KEYS.map((key) => [key, given[key] === undefined ? params[key] : given[key]])), spec, order);
-      for (const key of R.EXTRUSION_KEYS) {
+      // ล็อตที่มีคีย์ std ตัดสินด้วยใบมาตรฐานที่เก็บไว้กับล็อต (แก้ใบภายหลังไม่มีผล) · ล็อตก่อนหน้านั้นตัดสินด้วยสเปกของสูตรเหมือนเดิม
+      const std = R.hasStd(params);
+      const spec = std ? params.std?.spec : R.orderExtrusionSpec(d.recipes, order);
+      const keys = std ? ["rpm", ...R.STD_RAW.map((field) => field.param), "weightPerM"] : R.EXTRUSION_KEYS;
+      const values = Object.fromEntries(keys.map((key) => [key, given[key] === undefined ? params[key] : given[key]]));
+      const dims = std ? extrusionMeasures(values, spec) : extrusionDims(values, spec, order);
+      for (const key of keys) {
         note(key, lot.params?.[key], dims[key]);
         if (dims[key] === undefined) delete params[key]; else params[key] = dims[key];
       }
       Object.assign(params, { reworkKg: rework, reworkPct: +pct.toFixed(2), useKg: use });
-      reasons = R.extrusionHoldReasons(params, spec);
+      reasons = std ? R.standardHoldReasons("extrusion", params, spec) : R.extrusionHoldReasons(params, spec);
     } else if (lot.stage === "curing" && R.cureStepsOf(lot).length) {
       // Oven ต่อด้วย HCM: ฟอร์มส่ง params.oven / params.hcm · แก้เฉพาะขั้นที่บันทึกแล้ว
       const order = d.orders.find((row) => row.id === lot.orderId);
       params.steps = R.cureStepsOf(lot).map((step) => {
         const raw = given[step.method] && typeof given[step.method] === "object" ? given[step.method] : {};
+        if (step.cabinets) return mergeStep(step, { cabinets: fixCabinets(step.cabinets, raw, note) });
         const next = Object.fromEntries(R.cureKeys(step.method).map((key) => [key, raw[key] === undefined ? step[key] : num(raw[key], R.cureField(step.method, key).label)]));
         for (const key of Object.keys(next)) note(`${step.method}.${key}`, step[key], next[key]);
         return mergeStep(step, next);
       });
       if (good + scrap > use + 1e-9) fail("งานดี + ของเสีย ต้องไม่เกินปริมาณที่นำเข้าอบ");
-      reasons = Object.keys(changes).some((key) => key.includes(".")) ? R.cureStepReasons(params.steps, (method) => R.cureSpecOf(d, order, method)) : null;
+      reasons = Object.keys(changes).some((key) => /\.(temp|time|pressure)$/.test(key)) ? R.cureStepReasons(params.steps, (method) => R.cureSpecOf(d, order, method)) : null;
     } else if (lot.stage === "curing") {
-      // วิธีอบมาจากล็อตที่เก็บเสมอ (แก้ไม่ได้ ค่าที่ส่งมาเมิน) · ล็อตเก่าไม่มีวิธีอบ = ค่ากลางเดิม · ล็อตใหม่ตัดสินด้วยสเปกปัจจุบัน
+      // วิธีอบและใบมาตรฐานมาจากล็อตที่เก็บเสมอ (แก้ไม่ได้ ค่าที่ส่งมาเมิน) · ล็อตเก่าไม่มีวิธีอบ = ค่ากลางเดิม · ล็อตที่มีวิธีอบแต่ไม่มี std = สเปกการอบเดิม
       const method = R.cureMethodOf(lot.params?.method);
-      for (const key of method ? method.keys : R.FIX_PARAMS.curing) {
+      if (params.cabinets) params.cabinets = fixCabinets(params.cabinets, given.hcm, note);
+      for (const key of params.cabinets ? [] : method ? method.keys : R.FIX_PARAMS.curing) {
         if (given[key] === undefined) continue;
         params[key] = num(given[key], R.cureField(method?.id, key).label);
         note(key, lot.params?.[key], params[key]);
@@ -1685,7 +1735,7 @@
       if (params.auto) { params.auto = params.auto.filter((key) => !(key in changes)); if (!params.auto.length) delete params.auto; }
       if (good + scrap > use + 1e-9) fail("งานดี + ของเสีย ต้องไม่เกินปริมาณที่นำเข้าอบ");
       // ค่าอบไม่เปลี่ยน = ผลเดิมคงอยู่ แม้สเปกเปลี่ยนไปแล้ว (ปลดล็อตที่กักได้เฉพาะ QA)
-      const sameCure = method && !method.keys.some((key) => key in changes);
+      const sameCure = method && !Object.keys(changes).some((key) => method.keys.includes(key) || /^hcm\..+\.temp$/.test(key));
       reasons = sameCure ? null : R.cureHoldReasons(params, method ? R.cureSpecOf(d, d.orders.find((row) => row.id === lot.orderId), method.id) : null);
     } else {
       // ตกแต่ง: จำนวนต่อกล่องแก้ได้เฉพาะล็อตที่มีกล่อง (ล็อตที่ไปคลังยางเส้นยาว SR ไม่มีกล่อง)
@@ -1987,22 +2037,88 @@
     audit(d, ctx, "บันทึกทำความสะอาดแม่พิมพ์/หัวดาย", id);
   }
 
-  // สเปกการอบของรหัสยางหนึ่งรหัส (หัวหน้า RB หรือหัวหน้า QA) · cure จากฟอร์มเป็นสตริง · เหมือนที่เก็บอยู่ = ไม่เขียน · แก้สเปกไม่เปลี่ยนล็อตที่บันทึกแล้ว
-  function saveCureSpec(d, { itemCode, cure }, ctx) {
-    needRight(ctx, "cureSpec");
+  // ---------- ใบมาตรฐานการผลิต (20270310010000 · กติกาใน rubberflow-rules.js) ----------
+
+  const oneSpace = (value) => String(value ?? "").trim().replace(/\s+/g, " ");
+  const sheetName = (row) => [row.itemCode, row.color, row.customer].filter(Boolean).join(" · ") + ` Rev.${row.rev}`;
+  // ร่างหนึ่งใบ: ไม่มี id = ใบใหม่หรือ Rev. ใหม่ (ใบที่ใช้งานยังใช้ต่อจนกว่าร่างจะอนุมัติ) · มี id = แก้ร่าง · Rev. ฐานข้อมูลเป็นคนให้
+  // ค่าเผื่อที่ต่างจากฉบับก่อนใช้สิทธิ์ setTolerance ช่องอื่นใช้ draftStandard (ตรงกับ private.rf_save_standard) · เหมือนที่เก็บอยู่ = ไม่เขียน
+  function saveStandard(d, p, ctx) {
+    needRight(ctx, "saveStandard");
     const R = rules();
-    const id = String(itemCode ?? "").trim();
-    if (!id) fail("ไม่พบรหัสยาง");
-    const parsed = R.cureSpecInput(cure);
-    if (parsed.error) fail(parsed.error);
-    d.cureSpecs ??= [];
-    const index = d.cureSpecs.findIndex((item) => item.id === id);
-    const row = d.cureSpecs[index] ?? null;
-    if (row && JSON.stringify(R.cureSpecInput(row.cure).cure) === JSON.stringify(parsed.cure)) return id;
-    const next = { id, cure: parsed.cure, createdAt: row?.createdAt ?? ctx.now, updatedAt: ctx.now, updatedBy: ctx.user?.name };
-    if (row) d.cureSpecs[index] = next; else d.cureSpecs.push(next);
-    audit(d, ctx, "บันทึกสเปกการอบ", id);
-    return id;
+    d.standards ??= [];
+    const old = p.id ? find(d.standards, p.id, "ใบมาตรฐาน") : null;
+    if (old && old.status !== "draft") fail("ใบนี้อนุมัติหรือเลิกใช้แล้ว แก้ไม่ได้ ให้ออก Rev. ใหม่");
+    const item = R.stdCode(p.itemCode);
+    if (!item.code) fail("กรุณาระบุรหัสยาง");
+    const next = { itemCode: item.code, color: oneSpace(p.color) || item.color, customer: oneSpace(p.customer) };
+    if (item.color && R.nameKey(item.color) !== R.nameKey(next.color)) fail(`สีในรหัสยาง (${item.color}) ไม่ตรงกับสีของใบ (${next.color})`);
+    const parsed = R.standardValues(p.values);
+    if (parsed.errors.length) throw Object.assign(new Error(parsed.errors[0].text), { fields: parsed.errors });
+    const issues = (old?.issues ?? []).filter((issue) => !Array.isArray(p.issues) || p.issues.some((row) => row?.path === issue.path && row?.text === issue.text));
+    const sameKey = Boolean(old) && R.standardKey(old) === R.standardKey(next);
+    const revs = R.standardRevs(d, next).filter((row) => row.id !== old?.id);
+    const draft = sameKey ? null : revs.find((row) => row.status === "draft");
+    if (draft) fail(`มีร่างของรหัส สี และลูกค้านี้อยู่แล้ว (Rev.${draft.rev}) ให้แก้ในร่างนั้น`);
+    const before = old ?? revs.find((row) => row.status === "approved") ?? null;
+    const sameHead = Boolean(before) && ["itemCode", "color", "customer"].every((key) => before[key] === next[key]) && issues.length === (old?.issues ?? []).length;
+    const samePlain = sameHead && R.standardSame(before.values, parsed.values);
+    if (old && samePlain && R.standardSame(old.values, parsed.values, true)) return old.id;
+    if (!samePlain) needRight(ctx, "draftStandard");
+    if (R.standardTolsChanged(before?.values, parsed.values)) needRight(ctx, "setTolerance");
+    const rev = sameKey ? old.rev : Math.max(0, ...revs.map((row) => row.rev)) + 1;
+    const stamp = { updatedAt: ctx.now, updatedBy: ctx.user?.name ?? "" };
+    const row = old ? Object.assign(old, next, { rev, values: parsed.values, issues }, stamp)
+      : { id: nextId(d, "STD", ctx.now, ctx, d.standards, rowId), ...next, rev, status: "draft", values: parsed.values, issues, source: "", createdAt: ctx.now, createdBy: ctx.user?.name ?? "", ...stamp };
+    if (!old) d.standards.push(row);
+    audit(d, ctx, old ? "แก้ร่างใบมาตรฐาน" : rev > 1 ? "ออก Rev. ใหม่ของใบมาตรฐาน" : "สร้างใบมาตรฐาน", sheetName(row));
+    return row.id;
+  }
+
+  // อนุมัติหนึ่งใบหรือหลายใบ: ใบไหนมีปัญหา = ไม่อนุมัติทั้งชุด · ใบเดิมของรหัส + สี + ลูกค้าเดียวกัน (และร่างซ้ำจากการนำเข้า) เป็นเลิกใช้ในคำสั่งเดียวกัน
+  function approveStandards(d, { ids }, ctx) {
+    needRight(ctx, "approveStandard");
+    const R = rules();
+    const picked = [...new Set((Array.isArray(ids) ? ids : [ids]).filter(Boolean))].map((id) => find(d.standards ?? [], id, "ใบมาตรฐาน"));
+    if (!picked.length) fail("ยังไม่ได้เลือกใบมาตรฐาน");
+    if (picked.length > STD_APPROVE_MAX) fail(`อนุมัติได้ครั้งละไม่เกิน ${STD_APPROVE_MAX} ใบ`);
+    for (const row of picked) {
+      if (row.status !== "draft") fail(`${sheetName(row)} ไม่ได้อยู่ในสถานะร่างแล้ว`);
+      const gap = R.standardGaps(row)[0];
+      if (gap) fail(`${sheetName(row)} ยังอนุมัติไม่ได้: ${gap.text}`);
+      if (R.standardTwins(d, row).some((other) => picked.includes(other))) fail(`${row.itemCode} ${row.color} มีร่างซ้ำกันในชุดที่เลือก อนุมัติได้ใบเดียว`);
+      const used = R.standardRevs(d, row).find((other) => other.status === "approved");
+      if (used && used.rev > row.rev) fail(`${sheetName(row)} เก่ากว่าใบที่ใช้งานอยู่ (Rev.${used.rev})`);
+    }
+    for (const row of picked) {
+      for (const other of R.standardRevs(d, row)) if (other.id !== row.id && other.status !== "retired") Object.assign(other, { status: "retired", retiredAt: ctx.now });
+      Object.assign(row, { status: "approved", approvedAt: ctx.now, approvedBy: ctx.user?.name ?? "" });
+    }
+    audit(d, ctx, "อนุมัติใบมาตรฐาน", picked.length === 1 ? sheetName(picked[0]) : `${picked.length} ใบ`);
+    return picked.map((row) => row.id);
+  }
+
+  // ค่าเผื่อกลางของแผนก RB (ว่าง = ยังไม่ตั้ง) · มีผลกับล็อตที่บันทึกหลังจากนี้เท่านั้น
+  // tols = { ชื่อค่า: ค่าเผื่อ } หลายค่าในคำสั่งเดียว (หน้าต่างค่าเผื่อกลาง) หรือ id + tol ค่าเดียว · ค่าที่ไม่เปลี่ยนไม่เขียน
+  function saveStandardTol(d, { id, tol, tols }, ctx) {
+    needRight(ctx, "setTolerance");
+    const edits = Object.entries(tols ?? { [id]: tol }).map(([key, raw]) => {
+      const meta = rules().STD_TOLS.find((row) => row.id === key) ?? fail("ไม่พบค่าเผื่อที่เลือก");
+      const value = blankInput(raw) ? null : num(raw, `ค่าเผื่อ${meta.label}`);
+      if (value !== null && !(value >= 0 && value <= 1e6)) fail(`ค่าเผื่อ${meta.label}ต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป`);
+      return { ...meta, value };
+    });
+    d.standardTols ??= [];
+    const changed = edits.filter((edit) => (d.standardTols.find((row) => row.id === edit.id)?.tol ?? null) !== edit.value);
+    const texts = changed.map(({ id: key, label, unit, value }) => {
+      const old = d.standardTols.find((row) => row.id === key);
+      const text = `${label} ${old?.tol ?? "ยังไม่ตั้ง"} → ${value ?? "ยังไม่ตั้ง"} ${unit}`;
+      const next = { id: key, tol: value, history: [...(old?.history ?? []), { tol: value, by: ctx.user?.name ?? "", at: ctx.now }].slice(-50), updatedAt: ctx.now, updatedBy: ctx.user?.name ?? "" };
+      if (old) Object.assign(old, next); else d.standardTols.push(next);
+      return text;
+    });
+    if (texts.length) audit(d, ctx, "ตั้งค่าเผื่อกลาง", texts.join(" · "));
+    return changed.map((edit) => edit.id);
   }
 
   const api = {
@@ -2010,7 +2126,7 @@
     nextLotId, recordMixing, endRest, returnRequisition, recordExtrusion, recordCuring, recordFinishing, shipBoxes, transferableQty, createTransfer, receiveTransfer,
     receiveBoxes, reverseBoxReceipt, reverseBoxShip, FINISH_DESTINATIONS,
     correctLot, cancelLot, correctTransfer, cancelTransfer, cancelRequisition,
-    addQcRecord, createNcr, updateNcr, closeNcr, saveMold, cleanMold, saveCureSpec,
+    addQcRecord, createNcr, updateNcr, closeNcr, saveMold, cleanMold, saveStandard, approveStandards, saveStandardTol,
     requestChemicals, cancelChemicalRequest, issueChemicals, closeChemicalRequest, countRbStock, returnChemicals, receiveChemicalReturn, rejectChemicalReturn,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

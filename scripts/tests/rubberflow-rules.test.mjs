@@ -483,7 +483,7 @@ test("recipeStandards: a new recipe gets the defaults, a revision carries every 
   assert.deepEqual(plain(rules.recipeStandards({ uom: "m", stages: [{ stage: 1, mixerTemp: 1, dumpTemp: 2, mixMin: 3 }] }).stages[1]), { stage: 2, mixerTemp: 90, dumpTemp: 130, mixMin: 2, restHours: 0 }, "a missing stage falls back to its default");
 });
 
-test("cure spec: it follows the item of the work order (not the recipe); an item, method or value without a spec never holds; lots without a method keep the old constants", () => {
+test("old cure spec (lots recorded before the standard sheets): it follows the item of the work order (not the recipe); an item, method or value without a spec never holds; lots without a method keep the old constants", () => {
   const data = { cureSpecs: [
     { id: "RB-A", cure: { oven: { temp: { target: 160, tol: 5 }, time: { target: 240, tol: 10 } }, hcm: { time: { target: 150, tol: 10 } } } },
     { id: "RB-B", cure: { oven: { temp: { target: 180, tol: 2 } } } },
@@ -502,36 +502,28 @@ test("cure spec: it follows the item of the work order (not the recipe); an item
   assert.equal(rules.cureText({ method: "oven", temp: 160, time: 240 }), "Oven · 160 °C · 240 นาที");
   assert.equal(rules.cureText({ method: "hcm", temp: 200, time: 150, pressure: 150 }), "HCM · 200 °C · 150 วินาที · 150 bar");
   assert.equal(rules.cureText({ temp: 200, time: 150, pressure: 150 }), "200 °C · 150 วินาที · 150 bar");
-  assert.equal(rules.cureSpecText("oven", data.cureSpecs[0].cure.oven), "160 ± 5 °C · 240 ± 10 นาที");
-  assert.equal(rules.cureSpecText("hcm", undefined), "");
+  assert.equal(rules.cureText({ method: "hcm", cabinets: [{ temp: 110, speed: 6 }, { temp: 120, speed: 7 }, { temp: 130, speed: 8 }, { temp: 140, speed: 9 }], std: null }), "HCM · 110 / 120 / 130 / 140 °C · สายพาน 6 / 7 / 8 / 9");
 });
 
-test("cure spec input: an empty pair is not defined, half a pair and anything out of shape are refused", () => {
-  const blank = { target: "", tol: "" };
-  assert.deepEqual(rules.cureSpecInput({ oven: { temp: { target: "160", tol: "0" }, time: blank }, hcm: { temp: blank, time: blank, pressure: blank } }), { cure: { oven: { temp: { target: 160, tol: 0 } } } });
-  assert.deepEqual(rules.cureSpecInput({}), { cure: {} });
-  assert.equal(rules.cureSpecInput({ hcm: { pressure: { target: "", tol: "5" } } }).error, "ต้องกรอกค่าเป้าหมายและค่าเผื่อของความดันให้ครบคู่");
-  for (const bad of [{ oven: { pressure: { target: 1, tol: 1 } } }, { steam: {} }, { oven: { temp: { target: 0, tol: 1 } } }, { oven: { temp: { target: 1, tol: -1 } } }, { oven: { temp: { target: 1000001, tol: 1 } } }]) {
-    assert.equal(rules.cureSpecInput(bad).error, rules.CURE_SPEC_INVALID_TEXT, JSON.stringify(bad));
-  }
-});
-
-test("cure spec list and rights: items without any spec come first; the RB head and the QA head set one, their staff and the ST head do not", () => {
-  const data = { orders: [{ itemCode: "RB-B" }, { productCode: "RB-C" }, { itemCode: "RB-B" }, { productCode: "" }], cureSpecs: [{ id: "RB-A", cure: { hcm: { temp: { target: 200, tol: 6 } } } }, { id: "RB-C", cure: {} }] };
-  assert.deepEqual(rules.cureItems(data).map((item) => [item.itemCode, item.empty]), [["RB-B", true], ["RB-C", true], ["RB-A", false]]);
+test("standard sheet rights: RB and planning draft, the RB head and the QA head set tolerances, only the RB head approves", () => {
   const user = (role, dept) => storeApi.personaUser({ id: "x", first_name: "ก", last_name: "ข", role: { code: role }, department: { code: dept } });
   for (const [role, dept] of [["department_manager", "RB"], ["assistant_department_manager", "RB"], ["department_manager", "QA"], ["assistant_department_manager", "QA"], ["factory_manager", "GR"], ["general_manager", "MT"], ["admin", "MT"]]) {
-    assert.equal(rules.canSetCureSpec(user(role, dept)), true, `${role} ${dept}`);
-    assert.equal(storeApi.can(user(role, dept), "cureSpec"), true, `${role} ${dept}`);
+    assert.equal(rules.canSetTolerance(user(role, dept)), true, `${role} ${dept}`);
+    assert.equal(storeApi.can(user(role, dept), "setTolerance"), true, `${role} ${dept}`);
+    assert.equal(storeApi.can(user(role, dept), "saveStandard"), true, `${role} ${dept}`);
+    assert.equal(storeApi.can(user(role, dept), "approveStandard"), dept !== "QA", `${role} ${dept}`);
   }
   for (const [role, dept] of [["staff", "RB"], ["supervisor", "RB"], ["staff", "QA"], ["department_manager", "ST"], ["staff", "PP"]]) {
-    assert.equal(rules.canSetCureSpec(user(role, dept)), false, `${role} ${dept}`);
-    assert.equal(storeApi.can(user(role, dept), "cureSpec"), false, `${role} ${dept}`);
+    assert.equal(rules.canSetTolerance(user(role, dept)), false, `${role} ${dept}`);
+    assert.equal(storeApi.can(user(role, dept), "setTolerance"), false, `${role} ${dept}`);
+    assert.equal(storeApi.can(user(role, dept), "approveStandard"), false, `${role} ${dept}`);
   }
   assert.equal(storeApi.can(user("department_manager", "RB"), "extraRequisition"), true);
   assert.equal(storeApi.can(user("department_manager", "QA"), "extraRequisition"), false);
   assert.equal(storeApi.can(user("staff", "RB"), "extraRequisition"), false);
-  assert.deepEqual([storeApi.rightForAction("saveCureSpec"), storeApi.rightForDialog("cureSpec"), storeApi.rightForDialog("extraRequisition")], ["cureSpec", "cureSpec", "requisition"]);
+  assert.deepEqual([user("staff", "RB"), user("staff", "PP"), user("staff", "QA"), user("staff", "ST"), user("department_manager", "ST")].map((who) => storeApi.can(who, "draftStandard")), [true, true, false, false, true], "a production department manager is in the planning group");
+  assert.deepEqual(["saveStandard", "approveStandards", "saveStandardTol"].map(storeApi.rightForAction), ["saveStandard", "approveStandard", "setTolerance"]);
+  assert.equal(storeApi.rightForDialog("extraRequisition"), "requisition");
 });
 
 test("an extra requisition does not count toward what the work order still needs", () => {

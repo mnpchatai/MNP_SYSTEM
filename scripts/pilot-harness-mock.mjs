@@ -15,10 +15,12 @@
 import { createItwoMock } from "./pilot-harness-itwo-mock.mjs";
 import { addFlowDemo } from "./pilot-harness-flow-demo.mjs";
 
-export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, ncrLab = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, rfMix = false, rfFloor = null, rfCure = false, bomDemo = false, ganttDemo = false, srScale = 0, flowScale = 0, mdrTrendDemo = false, mdrCureDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
+export function createMockSupabase({ empty = false, sandbox = false, itwo = false, ncr = false, ncrLab = false, master = false, as = null, real = null, rfDemo = false, rfFix = false, rfMix = false, rfFloor = null, rfCure = false, rfStd = null, bomDemo = false, ganttDemo = false, srScale = 0, flowScale = 0, mdrTrendDemo = false, mdrCureDemo = false, now = () => Date.now(), warn = () => {}, objectUrl = null, storage = null } = {}) {
   const YEAR = "2569";
   const DAY = 86400000;
   const startedAt = now();
+  // ?rfstd=N: จำนวนใบมาตรฐานสมมติ (ว่างหรือ 1 = 136 · สูงสุด 1063) · null = ไม่ใส่
+  const rfStdCount = rfStd === null || rfStd === undefined || rfStd === false ? null : Number(rfStd) > 1 ? Math.min(1063, Math.floor(Number(rfStd))) : 136;
   const iso = (ms) => new Date(ms).toISOString();
   const ago = (days) => iso(startedAt - days * DAY);
   let lastStamp = 0;
@@ -575,7 +577,9 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       // ?srscale=N (คลังยางเส้นยาว SR): ชุดสาธิตเพิ่มราว N ล็อตแยกหลายช่อง ดูหน้าการ์ดช่องเทียบปริมาณจริง · เริ่มใหม่ถ้าชุดเดิมมีล็อตน้อยกว่า
       || (srScale > 0 && bomMaster.items.length > 0 && (bomMaster.rodLots?.length ?? 0) < srScale)
       || (flowScale > 0 && bomMaster.items.length > 0 && bomMaster.orders.filter((order) => String(order.id).startsWith("FLOW-")).length < flowScale);
-    if (bomMaster.items.length && !reseed) { bomDemoDone = true; return; }
+    // ชิ้นงานที่ชุดสาธิตของ RubberFlow ใส่ไว้ (rfDemo) ไม่นับ: ฐานยังถือว่าว่าง และคงชิ้นงานเหล่านั้นไว้
+    const rfItems = bomMaster.items.filter((item) => item.rfDemo);
+    if (bomMaster.items.length > rfItems.length && !reseed) { bomDemoDone = true; return; }
     const seedApi = globalThis.MNP_BOM_SEED;
     if (!seedApi?.buildSeed || !globalThis.MNP_BOM_RULES || !globalThis.MNP_BOM_ACTIONS) return;
     bomDemoDone = true;
@@ -597,6 +601,12 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       bomMaster[list] = clone(Array.isArray(demo[list]) ? demo[list] : []).sort(bomSorter(list));
       bomMaster.versions[list] = Object.fromEntries(bomMaster[list].map((record) => [BOM_ID[list](record), bomMaster.version]));
     }
+    for (const item of rfItems) {
+      if (bomMaster.items.some((row) => row.code === item.code)) continue;
+      bomMaster.items.push(item);
+      bomMaster.versions.items[item.code] = bomMaster.version;
+    }
+    if (rfItems.length) bomMaster.items.sort(bomSorter("items"));
     bomPersist();
   }
   function bomPersist() {
@@ -709,12 +719,13 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   ];
   // ?rffix=1&as=persona-rbh (โหมดทดสอบ): เปิดเป็นบัญชีทดสอบนั้นทันที (สถานการณ์แก้ไข / ยกเลิกของ RubberFlow batch 1 · หัวหน้า RB เทียบกับพนักงาน RB)
   // ?rfmix=1&as=persona-rbh (โหมดทดสอบ): เหมือนกัน กับสถานการณ์ผสมทีละชุด (rfMixScenario)
-  // ?rfcure=1&as=persona-rbh | persona-rb | persona-qah: สเปกการอบต่อรหัสยางและใบเบิกเกินใบสั่งผลิต (rfCureScenario)
+  // ?rfcure=1&as=persona-rbh | persona-rb | persona-qah: การอบตามใบมาตรฐานของรหัสยาง (และล็อตเก่าก่อนมีใบ) กับใบเบิกเกินใบสั่งผลิต (rfCureScenario)
   // ?rffloor=15&as=persona-rb | persona-rbh | persona-qah: คิวหน้างานทุกสถานะ (rfFloorScenario · ตัวเลข = จำนวนงาน เช่น 0 / 15 / 50)
+  // ?rfstd=136&as=persona-rbh | persona-rb | persona-qah: รายการใบมาตรฐานที่ปริมาณจริง (rfStdScenario · ใช้ร่วมกับ flag อื่นและ ?rffix=1 ได้)
   // ?ganttdemo=1&as=persona-pp / persona-grh / persona-gr (แผนผลิตเฟส 2): ฝ่ายวางแผนแก้ทุกคิว · หัวหน้า GR แก้คิวของ GR · พนักงาน GR อ่านอย่างเดียว
   //   เฟส 3.1 (20270126010000): as=persona-grh ตั้งค่ากลุ่มเครื่อง / OT ของ GR และเปลี่ยนกลุ่มเครื่องของงาน GR ที่ฝ่ายวางแผนล็อกได้ · as=persona-pp เห็นกำลังการผลิตอย่างเดียว
   //   as=persona-fm (ผู้จัดการโรงงาน) / persona-afm (ผู้ช่วย) แก้เรื่องเครื่องจักรทุกแผนกและจัดคิวทุกแผนก · as=persona-gm (ผู้จัดการทั่วไป) จัดคิวได้ แก้เรื่องเครื่องจักรไม่ได้
-  let personaId = (rfFix || rfMix || rfCure || rfFloor !== null || ganttDemo) && sandbox && /^persona-[a-z0-9-]+$/.test(String(as ?? "")) ? String(as) : null;
+  let personaId = (rfFix || rfMix || rfCure || rfFloor !== null || rfStdCount !== null || ganttDemo) && sandbox && /^persona-[a-z0-9-]+$/.test(String(as ?? "")) ? String(as) : null;
   if (personaId) { try { storage?.setItem?.(PERSONA_KEY, personaId); } catch { /* storage ปิดอยู่ */ } }
   function currentPersona() {
     if (personaId === null) { try { personaId = storage?.getItem?.(PERSONA_KEY) ?? "persona-1"; } catch { personaId = "persona-1"; } }
@@ -3137,8 +3148,10 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   const RF_KEY = sandbox ? "mnp-harness-rf-master" : "mnp-harness-rf-master-real";
   // chemDocs (20261220010000): เอกสารคลังเคมี ST / RB ใบขอเบิก CR ใบคืน CT ใบนับคลัง RB CC (ตรงกับ public.rf_chem_docs)
   const RF_LISTS = ["materials", "recipes", "orders", "materialLots", "requisitions", "lots", "transfers", "fgBoxes", "qcRecords", "ncrs", "molds", "purchaseOrders", "chemDocs",
-    // สเปกการอบต่อรหัสยาง (20270308010000 · ตรงกับ public.rf_cure_specs): { id: itemCode, cure, createdAt, updatedAt, updatedBy }
-    "cureSpecs"];
+    // สเปกการอบต่อรหัสยาง (20270308010000 · ตรงกับ public.rf_cure_specs): { id: itemCode, cure, createdAt, updatedAt, updatedBy } · อ่านอย่างเดียวตั้งแต่ 20270310010000 (ล็อตเดิมใช้ตอนแก้)
+    "cureSpecs",
+    // ใบมาตรฐานการผลิตและค่าเผื่อกลาง (20270310010000 · ตรงกับ public.rf_standards / rf_standard_tols)
+    "standards", "standardTols"];
   const RF_ID = { materials: (record) => record.code, recipes: (record) => `${record.id}|${record.revision}`, orders: (record) => record.id, materialLots: (record) => record.lotNo };
   for (const list of RF_LISTS) RF_ID[list] ??= (record) => record.id;
   const rfSorter = (list) => (list === "recipes" ? (a, b) => bomCmp(a.id, b.id) || a.revision - b.revision : (a, b) => bomCmp(RF_ID[list](a), RF_ID[list](b)));
@@ -3149,8 +3162,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     "requestChemicals", "cancelChemicalRequest", "issueChemicals", "closeChemicalRequest", "countRbStock", "returnChemicals", "receiveChemicalReturn", "rejectChemicalReturn",
     // แก้ไข / ยกเลิกรายการที่บันทึกแล้ว (RubberFlow batch 1 · หัวหน้า RB)
     "correctLot", "cancelLot", "correctTransfer", "cancelTransfer", "cancelRequisition",
-    // สเปกการอบ (20270308010000 · หัวหน้า RB หรือหัวหน้า QA)
-    "saveCureSpec"];
+    // ใบมาตรฐานการผลิต (20270310010000 · แทน saveCureSpec)
+    "saveStandard", "approveStandards", "saveStandardTol"];
   // คำสั่งของคลังเคมี: ส่งได้เฉพาะชุด chemDocs กับสำเนาล็อตวัตถุดิบ · ชุด chemDocs ส่งได้เฉพาะคำสั่งเหล่านี้ (ผิด = RF_INVALID_CHEM ตรงกับ app_rf_save)
   const RF_CHEM_ACTIONS = ["requestChemicals", "cancelChemicalRequest", "issueChemicals", "closeChemicalRequest", "countRbStock", "returnChemicals", "receiveChemicalReturn", "rejectChemicalReturn"];
   // คำสั่งของกล่อง: ทาง [จาก, ไป, ชนิดประวัติ] (ตรงกับ private.rf_save_boxes ของ 20261207010000) · ส่งได้เฉพาะชุด fgBoxes
@@ -3160,12 +3173,13 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   // ฟิลด์ที่เซิร์ฟเวอร์เป็นเจ้าของ (ตราผู้บันทึก/เวลา): ไม่นับเป็นการแก้เนื้อหา · RECIPE_OWNED / ORDER_OWNED รวมสถานะ (และยอดผลิต) ที่เปลี่ยนตามกฎของตัวเอง
   const RF_RECIPE_STAMPS = ["createdAt", "createdBy", "approvedAt", "approvedBy", "supersededAt"];
   const RF_RECIPE_OWNED = ["status", ...RF_RECIPE_STAMPS];
-  const RF_ORDER_STAMPS = ["createdAt", "createdBy", "releasedAt", "releasedBy", "completedAt", "cancelledAt"];
+  // stdColor = สีใบมาตรฐานที่เซิร์ฟเวอร์จำไว้กับใบสั่งผลิต (rf_orders.std_color) ค่าที่ client ส่งเมิน
+  const RF_ORDER_STAMPS = ["createdAt", "createdBy", "releasedAt", "releasedBy", "completedAt", "cancelledAt", "stdColor"];
   const RF_ORDER_OWNED = ["status", "producedQty", ...RF_ORDER_STAMPS];
   const RF_MATERIAL_STAMPS = ["createdAt", "createdBy", "updatedAt", "updatedBy"];
   // รหัสต้องตรงกับ check ของตาราง rf_* (rf_materials.code · rf_recipes.recipe_code · rf_orders.wo_no) ผิด = รหัสข้อผิดพลาดของชุดนั้น
   const RF_CODE = { materials: /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/, recipes: /^[A-Za-z0-9][A-Za-z0-9._-]{0,59}$/, orders: /^[A-Za-z0-9._-]{1,40}$/ };
-  const RF_BAD = { materials: "RF_INVALID_MATERIAL", recipes: "RF_INVALID_RECIPE", orders: "RF_INVALID_ORDER", materialLots: "RF_INVALID_MATERIAL_LOT", requisitions: "RF_INVALID_REQUISITION", lots: "RF_INVALID_LOT", transfers: "RF_INVALID_TRANSFER", fgBoxes: "RF_INVALID_BOX", qcRecords: "RF_INVALID_QC", ncrs: "RF_INVALID_NCR", molds: "RF_INVALID_MOLD", purchaseOrders: "RF_INVALID_PURCHASE", chemDocs: "RF_INVALID_CHEM", cureSpecs: "RF_INVALID_SPEC" };
+  const RF_BAD = { materials: "RF_INVALID_MATERIAL", recipes: "RF_INVALID_RECIPE", orders: "RF_INVALID_ORDER", materialLots: "RF_INVALID_MATERIAL_LOT", requisitions: "RF_INVALID_REQUISITION", lots: "RF_INVALID_LOT", transfers: "RF_INVALID_TRANSFER", fgBoxes: "RF_INVALID_BOX", qcRecords: "RF_INVALID_QC", ncrs: "RF_INVALID_NCR", molds: "RF_INVALID_MOLD", purchaseOrders: "RF_INVALID_PURCHASE", chemDocs: "RF_INVALID_CHEM", cureSpecs: "RF_INVALID_PAYLOAD", standards: "RF_INVALID_STANDARD", standardTols: "RF_INVALID_STANDARD" };
   // ชุดหน้างาน: เลขที่/รหัสของเอกสาร (lotNo ของล็อตวัตถุดิบ, id ของที่เหลือ) · ใบสั่งซื้อ = PO-yyyymmdd-nn (po_no)
   for (const list of RF_LISTS.slice(3)) RF_CODE[list] = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
   RF_CODE.purchaseOrders = /^PO-[0-9]{8}-[0-9]{2,6}$/;
@@ -3219,7 +3233,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   // ?ganttdemo=1 ใช้ชุดสาธิตเดียวกัน (สารเคมีของงาน RB บนแผนผัง) แล้วทำให้สารเร่ง TMTD ในมือไม่พอ (rfGanttShortage)
   // ?rfmix=1 ใช้ชุดสาธิตเดียวกัน แล้วเติมสถานการณ์หนึ่งล็อตผสมต่อหนึ่งชุดผสม (rfMixScenario)
   // ?rfcure=1 ใช้ชุดสาธิตเดียวกัน แล้วเติมงานอบหลายรหัสยางและใบเบิกเกินใบสั่งผลิต (rfCureScenario)
-  let rfDemoDone = !(rfDemo || rfFix || rfMix || rfCure || rfFloor !== null || ganttDemo);
+  // ?rfstd=N ใช้ชุดสาธิตเดียวกัน แล้วเติมใบมาตรฐาน N ใบ (rfStdScenario · ว่างหรือ 1 = 136 · สูงสุด 1063)
+  let rfDemoDone = !(rfDemo || rfFix || rfMix || rfCure || rfFloor !== null || rfStdCount !== null || ganttDemo);
   function rfDemoSeed() {
     if (rfDemoDone) return;
     if (rfMaster.materials.length || rfMaster.recipes.length) {
@@ -3228,6 +3243,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       rfMixScenario();
       rfCureScenario();
       rfFloorScenario();
+      rfStdScenario();
       // ชุดสาธิตที่เก็บไว้ก่อนเฟส 2: สูตรสาธิต DEMO-W01 ยังไม่มีรหัสสินค้า (เวลามาตรฐานผูกกับรหัสสินค้า) → ใส่รหัสสินค้าสาธิตให้ครั้งเดียว
       const stale = rfMaster.recipes.filter((recipe) => recipe.id === "DEMO-W01" && !recipe.productCode);
       if (stale.length) { for (const recipe of stale) recipe.productCode = "DEMO-P01"; rfPersist(); }
@@ -3251,9 +3267,45 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     rfMixScenario();
     rfCureScenario();
     rfFloorScenario();
+    rfStdScenario();
   }
-  // ?rfcure=1 (ข้อมูลสมมติ · สร้างครั้งเดียวต่อชุดข้อมูล ด้วย action จริงของ modules/rubberflow-actions.js): WO สามใบของสูตร DEMO-W01 คนละรหัสยาง มีงานรับมอบแล้วรออบทุกใบ
-  //   18-60 มีสเปกทั้ง Oven และ HCM (+ ล็อตเก่าไม่มีวิธีอบหนึ่งล็อต · เบิกครบแล้วและมีใบเบิกเกินหนึ่งใบ) · 25-80 มีสเปก Oven อย่างเดียว (+ ล็อต Oven ที่กักเพราะเวลา) · 32-95 ยังไม่มีสเปก
+  // ---- ข้อมูลสมมติของใบมาตรฐานสำหรับชุดสาธิต (ค่า รหัสยาง และลูกค้าแต่งขึ้นทั้งหมด) ----
+  const RF_DEMO_STD_BY = "สุรีย์ หัวหน้ารีด";
+  const rfDemoSheet = ({ id, itemCode, color, customer = "", rev = 1, status = "approved", values, issues = [], source = "", days = 30 }) => {
+    const at = startedAt - days * DAY;
+    return { id, itemCode, color, customer, rev, status, values: rfParseStandard(values), issues, source, createdAt: at, createdBy: RF_DEMO_STD_BY, updatedAt: at, updatedBy: RF_DEMO_STD_BY,
+      ...(status === "draft" ? {} : { approvedAt: at, approvedBy: RF_DEMO_STD_BY }), ...(status === "retired" ? { retiredAt: at + DAY } : {}) };
+  };
+  // cabinets = [[อุณหภูมิ, ความเร็วสายพาน] x 4] · ไม่ส่ง = ใบ Oven อย่างเดียว
+  const rfDemoValues = ({ raw, rpm, plate, temp, min, cabinets }) => ({
+    extrusion: { screen: "0.8", chiller: "24", water: ["26", "29", "31"], head: "#2", plate, rpm },
+    raw, oven: { temp, min, tray: "ถาดเล็ก ไม่เกิน 6 เส้น" },
+    ...(cabinets ? { hcm: { cabinets: cabinets.map(([target, speed]) => ({ temp: { target }, speed })), strands: "5" } } : {}),
+  });
+  const rfDemoAddSheets = (list, sheets) => { for (const sheet of sheets) if (!list.some((row) => row.id === sheet.id)) list.push(sheet); };
+  // รหัสยางของใบสาธิตต้องมีใน BOM (อนุมัติได้เฉพาะรหัสที่มี · ชื่อชิ้นงานแสดงบนหน้างาน): ใส่ชิ้นงาน RB ที่ยังไม่มี [[รหัส, ชื่อ]]
+  // ติดเครื่องหมาย rfDemo ให้ ?bomdemo=1 ยังเติมชุดสาธิตของตัวเองได้ (bomDemoSeed)
+  function rfDemoBomItems(rows) {
+    const master = bomLoad();
+    const have = new Set(master.items.map((item) => item.code));
+    const fresh = rows.filter(([code]) => !have.has(code));
+    if (!fresh.length) return;
+    master.version += 1;
+    for (const [code, name] of fresh) {
+      const parts = code.split("-");
+      const [lengthMm, holeMm, odMm] = parts.slice(-3).map(Number);
+      master.items.push({
+        code, kind: "RB", name, uom: "rod", weightG: 200, active: true, ownerDept: "RB", createdAt: startedAt, updatedAt: startedAt, rfDemo: true,
+        rubber: { compound: parts[1], type: parts[2], color: parts.slice(3, -3).join("-"), lengthMm, holeMm, odMm, kgPerRoll: 0.2, cutLengthCm: 10, pcsPerRoll: 10, sePerGr: 1 },
+      });
+      master.versions.items[code] = master.version;
+    }
+    master.items.sort(bomSorter("items"));
+    bomPersist();
+  }
+  // ?rfcure=1 (ข้อมูลสมมติ · สร้างครั้งเดียวต่อชุดข้อมูล ด้วย action จริงของ modules/rubberflow-actions.js): WO สี่ใบของสูตร DEMO-W01 คนละรหัสยาง มีงานรับมอบแล้วรออบทุกใบ
+  //   DM05 ใบมาตรฐานมี HCM = Oven ต่อด้วย HCM (+ ล็อตอบเก่าก่อนมีใบสองล็อต: ไม่มีวิธีอบ / HCM อุณหภูมิ เวลา ความดัน · เบิกครบแล้วและมีใบเบิกเกินหนึ่งใบ)
+  //   DM06 ใบ Oven อย่างเดียว (+ ล็อต Oven ที่กักเพราะเวลา) · DM07 ยังไม่มีใบ · DM08 รหัสไม่ระบุสีมีใบอนุมัติสองสี (BK01 มี HCM · WH01 Oven อย่างเดียว) ต้องเลือกสีก่อน
   function rfCureScenario() {
     if (!rfCure || rfMaster.cureSeeded) return;
     const A = globalThis.MNP_RUBBERFLOW_ACTIONS;
@@ -3265,47 +3317,73 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       const match = /^(.+-\d{8})-(\d+)$/.exec(String(row.id));
       if (match) d.counters[match[1]] = Math.max(d.counters[match[1]] ?? 0, Number(match[2]));
     }
-    const user = { name: "สุรีย์ หัวหน้ารีด" };
+    const user = { name: RF_DEMO_STD_BY };
     const at = (hoursAgo) => ({ now: startedAt - hoursAgo * R.HOUR, user, history: true });
     const stages = [{ stage: 1, mixerTemp: 80, dumpTemp: 115, mixMin: 3 }, { stage: 2, mixerTemp: 90, dumpTemp: 140, mixMin: 2 }];
+    const BOTH = "RB-DM05-04-BK01-2000-3-25";
+    const OVEN = "RB-DM06-02-RD02-500-12-20";
+    const NONE = "RB-DM07-01-GN03-300-0-10";
+    const PICK = "RB-DM08-05-1000-3-22";
+    const numbered = (prefix, hoursAgo) => {
+      const key = `${prefix}-${R.ymd(at(hoursAgo).now)}`;
+      d.counters[key] = (d.counters[key] ?? 0) + 1;
+      return `${key}-${String(d.counters[key]).padStart(2, "0")}`;
+    };
     // ใบส่งมอบรุ่นก่อน 20270309010000 (ส่งทั้งใบแล้วรอรับ)
     const oldTransfer = (lotId, qty, hoursAgo) => {
       const lot = d.lots.find((row) => row.id === lotId);
-      const key = `TR-${R.ymd(at(hoursAgo).now)}`;
-      d.counters[key] = (d.counters[key] ?? 0) + 1;
-      const id = `${key}-${String(d.counters[key]).padStart(2, "0")}`;
+      const id = numbered("TR", hoursAgo);
       lot.transferredQty = qty;
       d.transfers.push({ id, lotId, orderId: lot.orderId, from: lot.stage, to: R.NEXT_STAGE[lot.stage], uom: lot.uom, qtySent: qty, qtyReceived: null, remaining: 0, condition: null, note: "", status: "in_transit", createdAt: at(hoursAgo).now, createdBy: user.name });
       return id;
     };
     // WO หนึ่งใบ: เบิกครบหนึ่งชุด ผสม ฉีด แล้วรับมอบเข้าสถานีอบ (คืนเลขใบสั่งผลิตและใบส่งมอบที่รออบ)
-    const readyFor = (itemCode, customerPo, hoursAgo) => {
-      const orderId = A.createOrder(d, { customer: "บจก. สาธิตอบยาง", customerPo, recipeId: base.id, targetQty: 400, color: "ดำ", startDate: startedAt - 3 * DAY, dueDate: startedAt + 7 * DAY }, at(hoursAgo + 2));
+    const readyFor = (itemCode, customerPo, hoursAgo, measures = {}) => {
+      const orderId = A.createOrder(d, { customer: "ลูกค้าตัวอย่าง ก", customerPo, recipeId: base.id, targetQty: 400, color: "ดำ", startDate: startedAt - 3 * DAY, dueDate: startedAt + 7 * DAY }, at(hoursAgo + 2));
       Object.assign(d.orders.find((row) => row.id === orderId), { demoItemCode: itemCode, itemCode });
       A.setOrderStatus(d, { id: orderId, status: "released" }, at(hoursAgo + 1.5));
       const reqId = A.createRequisition(d, { orderId, batches: 1 }, at(hoursAgo));
       const mx = A.recordMixing(d, { reqId, batchNo: 1, machine: "BM-02 Banbury 110L", shift: "D", stages, outputKg: 74, scrapKg: 0.4, scrapReason: "เศษติดใบโรเตอร์" }, at(hoursAgo - 1));
       const toExtrusion = oldTransfer(mx, 74, hoursAgo - 7);
       A.receiveTransfer(d, { id: toExtrusion, qtyReceived: 74, condition: "ok" }, at(hoursAgo - 7.2));
-      const ex = A.recordExtrusion(d, { transferId: toExtrusion, useKg: 74, reworkKg: 3, machine: "EX-11 Extruder Ø90", shift: "D", dieId: "DIE-DS-01", goodQty: 420, scrapQty: 6, scrapReason: "เศษช่วงเริ่มเดินเครื่อง" }, at(hoursAgo - 8));
+      const ex = A.recordExtrusion(d, { transferId: toExtrusion, useKg: 74, reworkKg: 3, machine: "EX-11 Extruder Ø90", shift: "D", dieId: "DIE-DS-01", goodQty: 420, scrapQty: 6, scrapReason: "เศษช่วงเริ่มเดินเครื่อง", ...measures }, at(hoursAgo - 8));
       const toCuring = oldTransfer(ex, 420, hoursAgo - 9);
       A.receiveTransfer(d, { id: toCuring, qtyReceived: 420, condition: "ok" }, at(hoursAgo - 9.2));
       return { orderId, transferId: toCuring };
     };
-    const spec = (id, cure) => {
-      if (!d.cureSpecs.some((row) => row.id === id)) d.cureSpecs.push({ id, cure, createdAt: startedAt - 30 * DAY, updatedAt: startedAt - 30 * DAY, updatedBy: "สุรีย์ หัวหน้ารีด" });
+    // ล็อตอบที่บันทึกก่อนมีใบมาตรฐาน (ใส่เป็นข้อมูลที่เก็บไว้ ไม่มีคีย์ std): ใช้ 100 จากใบส่งมอบ
+    const oldLot = (source, hoursAgo, params, holdReasons = []) => {
+      const transfer = d.transfers.find((row) => row.id === source.transferId);
+      const mold = d.molds.find((row) => row.id === "CL-UHF-01");
+      const shots = Math.ceil(100 / (mold.perCycle || 1));
+      transfer.remaining -= 100;
+      mold.usageSinceClean += shots;
+      mold.totalUsage += shots;
+      d.lots.push({
+        id: numbered("CU", hoursAgo), stage: "curing", orderId: source.orderId, uom: transfer.uom, moldId: mold.id, machine: mold.name, shift: "D",
+        sources: [{ type: "transfer", id: transfer.id, lotId: transfer.lotId, qty: 100 }], params, goodQty: 98, scrapQty: 2, scrapReason: "ฟองอากาศที่ผิว",
+        qc: holdReasons.length ? "hold" : "pass", holdReasons, transferredQty: 0, createdAt: at(hoursAgo).now, operator: user.name,
+      });
     };
-    const cure = (transferId, hoursAgo, values) => A.recordCuring(d, { transferId, useQty: 100, moldId: "CL-UHF-01", shift: "D", goodQty: 98, scrapQty: 2, scrapReason: "ฟองอากาศที่ผิว", ...values }, at(hoursAgo));
     try {
-      spec("RB-DEMO-W01-18-60", { oven: { temp: { target: 160, tol: 5 }, time: { target: 240, tol: 10 } }, hcm: { temp: { target: 200, tol: 6 }, time: { target: 150, tol: 10 }, pressure: { target: 150, tol: 15 } } });
-      spec("RB-DEMO-W01-25-80", { oven: { temp: { target: 170, tol: 5 }, time: { target: 30, tol: 2 } } });
-      const both = readyFor("RB-DEMO-W01-18-60", "DEMO-CURE-BOTH", 40);
-      const oven = readyFor("RB-DEMO-W01-25-80", "DEMO-CURE-OVEN", 36);
-      readyFor("RB-DEMO-W01-32-95", "DEMO-CURE-NOSPEC", 32);
-      // ล็อตเก่า: บันทึกก่อนมีวิธีอบ (params ไม่มี method · เข้าเกณฑ์ค่ากลางเดิม)
-      const oldLot = cure(both.transferId, 20, { method: "hcm", temp: 200, time: 150, pressure: 150 });
-      delete d.lots.find((row) => row.id === oldLot).params.method;
-      cure(oven.transferId, 18, { method: "oven", temp: 170, time: 36 });
+      rfDemoAddSheets(d.standards, [
+        rfDemoSheet({ id: "STD-CURE-01", itemCode: "RB-DM05-04-2000-3-25", color: "BK01", values: rfDemoValues({ plate: "26", rpm: [500, 560], raw: { th: { target: 3, tol: 0.2 }, w: { target: 25, tol: 0.5 } }, temp: { target: 160, tol: 5 }, min: { target: 240, tol: 10 }, cabinets: [[88, 4.2], [88, 4.4], [140, 4.6], [146, 4.7]] }) }),
+        rfDemoSheet({ id: "STD-CURE-02", itemCode: "RB-DM06-02-500-12-20", color: "RD02", values: rfDemoValues({ plate: "22", rpm: [480], raw: { id: { target: 12, tol: 0.5 }, od: { target: 20, tol: 0.5 } }, temp: { target: 170, tol: 5 }, min: { target: 30, tol: 2 } }) }),
+      ]);
+      const both = readyFor(BOTH, "DEMO-CURE-BOTH", 40, { rpm: 500, thickness: 3, width: 25 });
+      const oven = readyFor(OVEN, "DEMO-CURE-OVEN", 36, { rpm: 480, innerDia: 12, outerDia: 20 });
+      readyFor(NONE, "DEMO-CURE-NOSPEC", 32);
+      readyFor(PICK, "DEMO-CURE-PICK", 28);
+      // ใบของรหัสหลายสีใส่หลังฉีด: สีจึงยังไม่ถูกจำไว้กับใบสั่งผลิต ผู้บันทึกการอบต้องเลือกเอง
+      rfDemoAddSheets(d.standards, [
+        rfDemoSheet({ id: "STD-CURE-03", itemCode: PICK, color: "BK01", values: rfDemoValues({ plate: "23", rpm: [520], raw: { th: { target: 3, tol: 0.3 } }, temp: { target: 160, tol: 5 }, min: { target: 60, tol: 5 }, cabinets: [[90, 4], [95, 4], [142, 4.2], [148, 4.2]] }), days: 10 }),
+        rfDemoSheet({ id: "STD-CURE-04", itemCode: PICK, color: "WH01", values: rfDemoValues({ plate: "23", rpm: [520], raw: { th: { target: 3, tol: 0.3 } }, temp: { target: 150, tol: 5 }, min: { target: 45, tol: 5 } }), days: 9 }),
+      ]);
+      // สเปกการอบรุ่นเดิมของ DM05 (อ่านอย่างเดียว): ใช้ตัดสินตอนแก้ล็อตเก่าที่มีวิธีอบ
+      if (!d.cureSpecs.some((row) => row.id === BOTH)) d.cureSpecs.push({ id: BOTH, cure: { hcm: { temp: { target: 200, tol: 6 }, time: { target: 150, tol: 10 }, pressure: { target: 150, tol: 15 } } }, createdAt: startedAt - 60 * DAY, updatedAt: startedAt - 60 * DAY, updatedBy: user.name });
+      oldLot(both, 22, { temp: 200, time: 150, pressure: 150 });
+      oldLot(both, 20, { method: "hcm", temp: 212, time: 150, pressure: 150 }, ["อุณหภูมิอบ 212 °C นอกสเปก 200±6"]);
+      A.recordCuring(d, { transferId: oven.transferId, useQty: 100, moldId: "CL-UHF-01", shift: "D", goodQty: 98, scrapQty: 2, scrapReason: "ฟองอากาศที่ผิว", method: "oven", temp: 170, time: 36 }, at(18));
       A.createRequisition(d, { orderId: both.orderId, batches: 1, extra: { reason: "ยางชุดแรกเสียตอนตั้งเครื่อง ต้องผสมชดเชย" } }, at(4));
     } catch (error) {
       warnOnce("rf-cure", `[pilot harness] สร้างข้อมูล ?rfcure=1 ไม่ได้: ${error.message}`);
@@ -3320,6 +3398,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     }
     rfMaster.cureSeeded = true;
     rfPersist();
+    rfDemoBomItems([[BOTH, "ยางสี่เหลี่ยมสาธิต DM05 ดำ 3 x 25"], [OVEN, "ท่อยางสาธิต DM06 แดง Ø20 รู 12"], [NONE, "ยางกลมตันสาธิต DM07 เขียว Ø10"], [PICK, "โปรไฟล์ยางสาธิต DM08 (หลายสี)"]]);
   }
   // ?rffloor=N (ข้อมูลสมมติ · สร้างครั้งเดียวต่อจำนวน ด้วย action จริงของ modules/rubberflow-actions.js): แทนใบสั่งผลิตและล็อตทั้งหมดด้วยคิวหน้างาน N งาน
   //   ชุดละ 10 งานของสูตรแบบ JBP-07 (ขั้น 1 ตาก 4 ชม. → ขั้น 2 ตาก 4 ชม. → ขั้น 3 ส่งฉีดทันที · Oven ต่อด้วย HCM) อยู่คนละขั้น แล้วเติมชุดรอผสมของ DEMO-W01 จนครบ N
@@ -3334,25 +3413,31 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     const user = { name: "สมชาย หน้างาน" };
     const at = (hoursAgo) => ({ now: startedAt - hoursAgo * R.HOUR, user, history: true });
     const stages = [{ stage: 1, mixerTemp: 80, dumpTemp: 115, mixMin: 3, restHours: 4 }, { stage: 2, mixerTemp: 90, dumpTemp: 140, mixMin: 2, restHours: 4 }, { stage: 3, mixerTemp: 60, dumpTemp: 95, mixMin: 2, restHours: 0 }];
-    if (!d.recipes.some((row) => row.id === "DEMO-JBP07")) d.recipes.push({ ...clone(base), id: "DEMO-JBP07", productCode: "JBP-07", revision: 1, stages, restHours: 0, extrusionSpec: { thickness: { target: 2.5, tol: 0.2 }, width: { target: 18, tol: 0.5 } } });
-    const floorItem = (index) => (index ? `JBP-07-${index}-A ยางเส้นกลวงกันกระแทกขอบประตูตู้คอนเทนเนอร์ สีดำ ความยาวพิเศษ` : "JBP-07");
-    for (let index = 0; index < Math.max(1, Math.floor(rfFloor / 10)); index += 1) if (!d.cureSpecs.some((row) => row.id === floorItem(index))) d.cureSpecs.push({ id: floorItem(index), cure: { oven: { temp: { target: 160, tol: 5 }, time: { target: 240, tol: 10 } }, hcm: { temp: { target: 200, tol: 6 }, time: { target: 150, tol: 10 }, pressure: { target: 150, tol: 15 } }, route: "oven_hcm" }, createdAt: startedAt - 30 * DAY, updatedAt: startedAt - 30 * DAY, updatedBy: user.name });
+    if (!d.recipes.some((row) => row.id === "DEMO-JBP07")) d.recipes.push({ ...clone(base), id: "DEMO-JBP07", productCode: "JBP-07", revision: 1, stages, restHours: 0 });
+    // รหัสยางต้องเป็นรูปแบบ RB จึงมีใบมาตรฐานได้ · ชื่อยาวอยู่ที่ชื่อชิ้นงานของ BOM (ไว้ดูการตัดบรรทัด)
+    const floorItem = (index) => `RB-DM09-05-BK01-${2000 + index}-3-25`;
+    const floorName = (index) => (index ? `ยางเส้นกลวงกันกระแทกขอบประตูตู้คอนเทนเนอร์ สีดำ ความยาวพิเศษ ชุดที่ ${index} (สาธิต)` : "ยางขอบประตูสาธิต");
+    const items = Array.from({ length: Math.max(1, Math.floor(rfFloor / 10)) }, (_, index) => [floorItem(index), floorName(index)]);
+    rfDemoAddSheets(d.standards, items.map((_, index) => rfDemoSheet({
+      id: `STD-FLOOR-${String(index + 1).padStart(2, "0")}`, itemCode: `RB-DM09-05-${2000 + index}-3-25`, color: "BK01",
+      values: rfDemoValues({ plate: "19.4", rpm: [500], raw: { th: { target: 2.5, tol: 0.2 }, w: { target: 18, tol: 0.5 } }, temp: { target: 160, tol: 5 }, min: { target: 240, tol: 10 }, cabinets: [[200, 4], [200, 4], [200, 4], [200, 4]] }),
+    })));
     for (const lot of d.materialLots) if (/^(DM-|TMTD)/.test(lot.materialCode)) { lot.qtyKg = (lot.qtyKg || 0) + 20000; lot.rbKg = 20000; }
     const requisition = (recipeId, itemCode, customerPo, batches, { hoursAgo, dueDays, priority = "normal" }) => {
-      const orderId = A.createOrder(d, { customer: "บจก. สาธิตหน้างาน", customerPo, recipeId, targetQty: batches * 450, color: "ดำ", startDate: startedAt - 2 * DAY, dueDate: startedAt + dueDays * DAY, priority }, at(hoursAgo + 2));
+      const orderId = A.createOrder(d, { customer: "ลูกค้าตัวอย่าง ข", customerPo, recipeId, targetQty: batches * 450, color: "ดำ", startDate: startedAt - 2 * DAY, dueDate: startedAt + dueDays * DAY, priority }, at(hoursAgo + 2));
       Object.assign(d.orders.find((row) => row.id === orderId), { demoItemCode: itemCode, itemCode });
       A.setOrderStatus(d, { id: orderId, status: "released" }, at(hoursAgo + 1.5));
       return A.createRequisition(d, { orderId, batches }, at(hoursAgo));
     };
     const mix = (reqId, batchNo, stage, hoursAgo, patch = {}) => A.recordMixing(d, { reqId, batchNo, machine: "BM-02 Banbury 110L", shift: "D", stages: [{ ...stages[stage - 1], restHours: undefined, ...patch }], ...(stage === 3 ? { outputKg: 74, scrapKg: 0.4, scrapReason: "เศษติดใบโรเตอร์" } : {}) }, at(hoursAgo));
     const mixTo = (reqId, batchNo, last, endHoursAgo, patch) => { for (let stage = 1; stage < last; stage += 1) mix(reqId, batchNo, stage, endHoursAgo + (last - stage) * 5); return mix(reqId, batchNo, last, endHoursAgo, patch); };
-    const extrude = (sourceLot, hoursAgo) => A.recordExtrusion(d, { sourceLot, useKg: 74, reworkKg: 0, machine: "EX-11 Extruder Ø90", shift: "D", dieId: "DIE-DS-01", thickness: 2.5, width: 18, goodQty: 420, scrapQty: 6, scrapReason: "เศษช่วงเริ่มเดินเครื่อง" }, at(hoursAgo));
+    const extrude = (sourceLot, hoursAgo) => A.recordExtrusion(d, { sourceLot, useKg: 74, reworkKg: 0, machine: "EX-11 Extruder Ø90", shift: "D", dieId: "DIE-DS-01", rpm: 500, thickness: 2.5, width: 18, goodQty: 420, scrapQty: 6, scrapReason: "เศษช่วงเริ่มเดินเครื่อง" }, at(hoursAgo));
     const oven = (sourceLot, hoursAgo) => A.recordCuring(d, { sourceLot, useQty: 420, method: "oven", moldId: "CL-UHF-01", shift: "D", temp: 160, time: 240 }, at(hoursAgo));
     // 10 งานของใบเบิกหนึ่งใบ ทุกงานอยู่คนละขั้น · names = รหัสยางของใบ (ชื่อยาวหนึ่งใบไว้ดูการตัดบรรทัด)
     const jbp = (index) => {
       const reqId = requisition("DEMO-JBP07", floorItem(index), `DEMO-FLOOR-${index + 1}`, 10, { hoursAgo: 60, dueDays: 2 + index });
       const cured = oven(extrude(mixTo(reqId, 1, 3, 20), 19.5), 14);
-      A.recordCuring(d, { openLot: cured, method: "hcm", moldId: "CL-UHF-01", shift: "D", temp: 200, time: 150, pressure: 150, goodQty: 412, scrapQty: 8, scrapReason: "ฟองอากาศที่ผิว" }, at(13.8));
+      A.recordCuring(d, { openLot: cured, method: "hcm", moldId: "CL-UHF-01", shift: "D", cabinets: Array.from({ length: 4 }, () => ({ temp: 200, speed: 4 })), goodQty: 412, scrapQty: 8, scrapReason: "ฟองอากาศที่ผิว" }, at(13.8));
       oven(extrude(mixTo(reqId, 2, 3, 12), 11.5), 0.3 + index / 10);
       extrude(mixTo(reqId, 3, 3, 9), 8.5);
       mixTo(reqId, 4, 3, 0.4 + index / 10);
@@ -3379,6 +3464,76 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     }
     rfMaster.floorSeeded = rfFloor;
     rfPersist();
+    rfDemoBomItems(items);
+  }
+  // ?rfstd=N (ข้อมูลสมมติ · สร้างครั้งเดียวต่อจำนวน · สุ่มแบบกำหนดเมล็ด ได้ชุดเดิมทุกครั้ง): เติมใบมาตรฐาน N ใบไว้ลองรายการใบที่ปริมาณจริง
+  //   ร่างครบ / ร่างขาดช่อง / ร่างมีปัญหาจากการนำเข้า / ใช้งาน / Rev. เก่าเลิกใช้ / ใบเฉพาะลูกค้า / ร่างซ้ำของรหัสเดียวกัน / รหัสที่ BOM ยังไม่มี
+  function rfStdScenario() {
+    if (rfStdCount === null || rfMaster.stdSeeded === rfStdCount) return;
+    const R = globalThis.MNP_RUBBERFLOW_RULES;
+    if (!R) return;
+    let seed = 20270310;
+    const random = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const int = (min, max) => min + Math.floor(random() * (max - min + 1));
+    const one = (list) => list[int(0, list.length - 1)];
+    const colors = ["BK01", "RD02", "GN03", "WH01", "OR01", "YE03"];
+    const rows = [];
+    const items = [];
+    const valuesFor = (type) => {
+      const size = (target) => (random() < 0.6 ? { target, tol: one([0.2, 0.3, 0.5]) } : { target });
+      const profile = random() < 0.5 ? { od: size(int(20, 60)) } : { th: size(int(2, 9)) };
+      const raw = type === "01" ? { od: size(int(10, 90)) } : type === "02" ? { id: size(int(3, 30)), od: size(int(31, 90)) }
+        : type === "05" ? profile : { th: size(int(2, 9)), w: size(int(15, 130)) };
+      const cabinets = random() < 0.6 ? [[88, 0], [92, 0], [142, 0], [148, 0]].map(([temp]) => [temp + int(-3, 3), int(30, 50) / 10]) : null;
+      const temp = random() < 0.15 ? { min: 90, max: 95 } : { target: one([92, 150, 160, 170]), tol: 5 };
+      const min = random() < 0.5 ? { target: one([45, 50, 65, 95]), tol: 5 } : { target: one([45, 50, 65, 95]) };
+      return rfDemoValues({ plate: String(int(12, 125)), rpm: random() < 0.2 ? [540, 600] : [one([430, 480, 500, 620])], raw, temp, min, cabinets });
+    };
+    const add = (sheet) => {
+      if (rows.length < rfStdCount) rows.push(rfDemoSheet({ ...sheet, id: `STD-GEN-${String(rows.length + 1).padStart(4, "0")}`, days: int(2, 200) }));
+    };
+    const KINDS = ["ready", "missing", "approved", "issue", "revised", "customer", "twin", "unknown", "ready", "missing", "approved", "ready", "approved", "ready", "missing", "issue", "ready", "approved", "ready", "missing"];
+    for (let group = 0; rows.length < rfStdCount; group += 1) {
+      const kind = KINDS[group % KINDS.length];
+      const compound = `DM0${1 + (group % 9)}`;
+      const type = `0${1 + (group % 5)}`;
+      const color = colors[group % colors.length];
+      // วงนอกเท่าลำดับกลุ่ม: รหัสจึงไม่ซ้ำกัน
+      const size = `${100 + ((group * 7) % 29) * 50}-${type === "01" ? 0 : 2 + (group % 13)}-${100 + group}`;
+      const itemCode = `RB-${compound}-${type}-${size}`;
+      if (kind !== "unknown") items.push([`RB-${compound}-${type}-${color}-${size}`, `ยางสาธิต ${compound} ${color} ลำดับ ${group + 1}`]);
+      const values = valuesFor(type);
+      const head = { itemCode, color };
+      if (kind === "missing") {
+        const drop = one(["plate", "rpm", "min", "temp", "raw", values.hcm ? "speed" : "plate"]);
+        if (drop === "plate" || drop === "rpm") delete values.extrusion[drop];
+        else if (drop === "raw") values.raw = {};
+        else if (drop === "speed") delete values.hcm.cabinets[int(0, 3)].speed;
+        else delete values.oven[drop];
+        add({ ...head, status: "draft", values });
+      } else if (kind === "issue") add({ ...head, status: "draft", values, issues: [{ path: "oven.min", text: "เวลาตู้อบในใบเดิมอ่านได้สองค่า (ตัวอย่าง)" }], source: "นำเข้าตัวอย่าง" });
+      else if (kind === "revised") {
+        add({ ...head, rev: 1, status: "retired", values: valuesFor(type) });
+        add({ ...head, rev: 2, values });
+      } else if (kind === "customer") {
+        add({ ...head, values });
+        add({ ...head, customer: `ลูกค้าตัวอย่าง ${one(["ก", "ข", "ค"])}`, values: valuesFor(type) });
+      } else if (kind === "twin") {
+        add({ ...head, rev: 1, status: "draft", values, source: "นำเข้าตัวอย่าง" });
+        add({ ...head, rev: 2, status: "draft", values: valuesFor(type), source: "นำเข้าตัวอย่าง" });
+      } else add({ ...head, status: kind === "approved" ? "approved" : "draft", values });
+    }
+    rfMaster.version += 1;
+    rfMaster.standards = [...rfMaster.standards.filter((row) => !row.id.startsWith("STD-GEN-")), ...rows].sort(rfSorter("standards"));
+    for (const row of rows) rfMaster.versions.standards[row.id] = rfMaster.version;
+    rfMaster.stdSeeded = rfStdCount;
+    rfPersist();
+    rfDemoBomItems(items);
   }
   // ?rfmix=1 (ข้อมูลสมมติ · สร้างครั้งเดียวต่อชุดข้อมูล ด้วย action จริงของ modules/rubberflow-actions.js):
   //   สูตร DEMO-MIX4 มีค่ามาตรฐานครบ 4 ส่วน + ใบเบิก 3 ชุดที่ผสมแล้วชุดที่ 1 · ใบเบิก 2 ชุดของ DEMO-W01 (มีค่าเฉพาะขั้น 1 และ 2)
@@ -3456,9 +3611,19 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     try { storage?.setItem?.(RF_KEY, JSON.stringify(rfMaster)); } catch { warnOnce("rf-storage", "[pilot harness] เก็บข้อมูล RubberFlow ลง storage ไม่ได้ ข้อมูลอยู่ในหน่วยความจำของหน้านี้เท่านั้น"); }
   }
   // itemCode ของ WO (private.rf_order_item_code · 20270308010000): รหัสยางของงาน BOM ที่ผูก · ไม่มีงาน = รหัสสินค้าของใบ · คิดตอนอ่าน ไม่เก็บ
-  // demoItemCode = ของ ?rfcure=1 เท่านั้น (แทนงาน BOM ให้ WO สาธิตสองใบของสูตรเดียวกันเป็นคนละรหัสยาง)
+  // demoItemCode = ของชุดสาธิตเท่านั้น (แทนงาน BOM ให้ WO สาธิตของสูตรเดียวกันเป็นคนละรหัสยาง)
   const rfItemCode = (order) => { const job = rfLinkedJob(order); return (job ? job.itemCode : order?.demoItemCode || order?.productCode) || null; };
-  const rfOut = (list, rows) => (list === "orders" ? rows.map((order) => { const itemCode = rfItemCode(order); return itemCode ? { ...order, itemCode } : order; }) : rows);
+  // รหัสยาง (ไม่รวมสี) ที่มีใน BOM: ใช้ตอนอนุมัติใบมาตรฐานและบอก unknownCode ตอนส่งให้หน้า
+  const rfKnownStdCodes = () => {
+    const R = globalThis.MNP_RUBBERFLOW_RULES;
+    return new Set(R ? (bomLoad().items ?? []).filter((item) => item.kind === "RB").map((item) => R.stdCode(item.code).code) : []);
+  };
+  const rfOut = (list, rows) => {
+    if (list === "orders") return rows.map((order) => { const itemCode = rfItemCode(order); return itemCode ? { ...order, itemCode } : order; });
+    if (list !== "standards" || !rows.length) return rows;
+    const known = rfKnownStdCodes();
+    return rows.map((row) => { const out = bomWithout(row, ["unknownCode"]); return known.has(out.itemCode) ? out : { ...out, unknownCode: true }; });
+  };
   const rfView = (current) => ({ version: current.version, epoch: current.epoch, ...Object.fromEntries(RF_LISTS.map((list) => [list, rfOut(list, clone(current[list]).sort(rfSorter(list)))])) });
   function rfDelta(current, since) {
     const changes = {};
@@ -3496,12 +3661,10 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   // รูปของสเปกการฉีด: object ที่มีเฉพาะ thickness / width / weightPerM แต่ละตัว { target > 0, tol >= 0 } ไม่เกิน 1,000,000 ไม่มีช่องอื่น (ผิด = RF_INVALID_RECIPE)
   const RF_EXTRUSION_KEYS = ["thickness", "width", "weightPerM"];
   const rfPlain = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-  // การอบ (20270308010000 · ตรงกับ private.rf_lot_values): params มี method (oven|hcm) = ตัดสินด้วยสเปกของรหัสยางตามวิธี (ไม่มีสเปก = ไม่กัก)
+  // การอบของล็อต / ขั้นที่ไม่มีคีย์ std (บันทึกก่อนใบมาตรฐาน · ใช้ตอนแก้ไขเท่านั้น): params มี method (oven|hcm) = ตัดสินด้วยสเปกเดิมของรหัสยาง (cureSpecs) ตามวิธี (ไม่มีสเปก = ไม่กัก)
   // ไม่มี method = ล็อตเก่า ตัดสินด้วยค่ากลางเดิม และต้องมีความดัน · Oven ไม่มีความดัน · เวลา Oven เป็นนาที HCM เป็นวินาที
   const RF_CURE_KEYS = { oven: ["temp", "time"], hcm: ["temp", "time", "pressure"] };
   const RF_OLD_CURE = { temp: { target: 200, tol: 6 }, time: { target: 150, tol: 10 }, pressure: { target: 150, tol: 15 } };
-  // เส้นทางอบ (20270309010000): oven | hcm | oven_hcm (สองขั้นในล็อตเดียว)
-  const RF_CURE_ROUTES = ["oven", "hcm", "oven_hcm"];
   const rfCureMethod = (value) => (typeof value === "string" && Object.hasOwn(RF_CURE_KEYS, value) ? value : null);
   // เหตุผลกักของค่าอบหนึ่งขั้น: ล็อตที่มีวิธีอบบอกช่วงที่ยอมรับด้วย (label = "Oven " / "HCM " ของล็อตสองขั้น) · ล็อตเก่าไม่มีวิธีอบ = ค่ากลางและข้อความเดิม
   const rfCureReasons = (params, methodSpec, label = "") => {
@@ -3556,28 +3719,241 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       stampVersion("molds", moldId);
     }
   };
-  // สเปกที่ส่งมากับ saveCureSpec → รูปที่เก็บ (วิธีที่ไม่มีค่า = ไม่เก็บ) · รูปผิด = null
-  const rfCureSpec = (cure) => {
-    if (!rfPlain(cure)) return null;
-    const out = {};
-    for (const [method, values] of Object.entries(cure)) {
-      if (method === "route") {
-        if (!RF_CURE_ROUTES.includes(values)) return null;
-        out.route = values;
-        continue;
-      }
-      if (!rfCureMethod(method) || !rfPlain(values)) return null;
-      const entry = {};
-      for (const [key, pair] of Object.entries(values)) {
-        if (!RF_CURE_KEYS[method].includes(key) || !rfPlain(pair) || Object.keys(pair).sort().join() !== "target,tol") return null;
-        const { target, tol } = pair;
-        if (typeof target !== "number" || !(target > 0 && target <= 1e6) || typeof tol !== "number" || !(tol >= 0 && tol <= 1e6)) return null;
-        entry[key] = { target, tol };
-      }
-      if (Object.keys(entry).length) out[method] = entry;
-    }
-    return out;
+  // ---- ใบมาตรฐานการผลิต (20270310010000 · ตรงกับ private.rf_parse_standard / rf_save_standard / rf_approve_standards / rf_save_standard_tols / rf_lot_std) ----
+  // กติกาของใบ (รหัส สี ช่องที่ขาด สเปกที่เก็บกับล็อต ข้อความกัก) ใช้ modules/rubberflow-rules.js ตัวเดียวกับหน้า
+  const RF_STD_TOL_KEYS = ["ovenMin", "hcmLow", "hcmHigh", "raw"];
+  const RF_STD_LOT_KEYS = ["rpm", "innerDia", "outerDia", "thickness", "width", "weightPerM"];
+  const rfStdBad = () => fail("RF_INVALID_STANDARD");
+  // อ่านข้อความแบบ private.bom_text: ไม่มี / null = "" · ไม่ใช่ข้อความ = ผิด · ตัดเฉพาะช่องว่างหัวท้าย (btrim)
+  const rfBomText = (value, max, min, code = "RF_INVALID_STANDARD") => {
+    const text = value === undefined || value === null ? "" : typeof value === "string" ? value.replace(/^ +| +$/g, "") : fail(code);
+    const length = [...text].length;
+    if (length < min || length > max) fail(code);
+    return text;
   };
+  const rfSquash = (text) => text.replace(/\s+/g, " ").replace(/^ | $/g, "");
+  const rfStdNode = (node, keys) => {
+    if (node === undefined || node === null) return {};
+    if (!rfPlain(node)) rfStdBad();
+    const entries = Object.entries(node).filter(([, value]) => value !== undefined);
+    if (entries.some(([key]) => !keys.includes(key))) rfStdBad();
+    return Object.fromEntries(entries);
+  };
+  const rfStdList = (node, max) => {
+    if (node === undefined || node === null) return [];
+    if (!Array.isArray(node) || node.length > max) rfStdBad();
+    return node;
+  };
+  // ค่ามาตรฐานต้องมากกว่า 0 (ค่าเผื่อเป็น 0 ได้) · ไม่ส่ง = null
+  const rfStdNum = (value, zero = false) => {
+    if (value === undefined || value === null) return null;
+    if (typeof value !== "number" || !(value >= 0 && value <= 1e6) || (!zero && value === 0)) rfStdBad();
+    return value;
+  };
+  const rfCompact = (row) => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null && value !== undefined));
+  const rfFilled = (row) => (Object.keys(row).length ? row : null);
+  const rfStdTexts = (node, keys) => Object.fromEntries(keys.map((key) => [key, rfBomText(node[key], 200, 0)]).filter(([, text]) => text));
+  // {target, tol?} หรือ {min, max} (min < max) · ไม่ส่ง = null
+  const rfStdPair = (node) => {
+    const row = rfStdNode(node, ["target", "tol", "min", "max"]);
+    const target = rfStdNum(row.target);
+    const min = rfStdNum(row.min);
+    const max = rfStdNum(row.max);
+    const tol = rfStdNum(row.tol, true);
+    if (!Object.keys(row).length) return null;
+    if (target !== null && min === null && max === null) return rfCompact({ target, tol });
+    if (target === null && tol === null && min !== null && max !== null && min < max) return { min, max };
+    return rfStdBad();
+  };
+  const rfParseStandard = (values) => {
+    const all = rfStdNode(values, ["mix", "step3", "extrusion", "raw", "oven", "hcm"]);
+    const mix = rfStdNode(all.mix, ["notes", "stages"]);
+    const step3 = rfStdNode(all.step3, ["method", "temp", "min", "note"]);
+    const ext = rfStdNode(all.extrusion, ["screen", "chiller", "water", "plate", "shaft", "head", "rpm"]);
+    const raw = rfStdNode(all.raw, ["id", "od", "th", "w"]);
+    const oven = rfStdNode(all.oven, ["temp", "min", "tray"]);
+    const hcm = rfStdNode(all.hcm, ["cabinets", "strands", "exitSize"]);
+    const notes = rfStdList(mix.notes, 12).map((note) => rfBomText(note, 200, 0)).filter(Boolean);
+    const stages = [];
+    for (const item of [...rfStdList(mix.stages, 2)].sort((a, b) => String(a?.stage).localeCompare(String(b?.stage)))) {
+      const row = rfStdNode(item, ["stage", "mixerTemp", "dumpTemp", "mixMin"]);
+      if (![1, 2].includes(row.stage) || stages.some((entry) => entry.stage === row.stage)) rfStdBad();
+      const one = rfCompact({ mixerTemp: rfStdNum(row.mixerTemp), dumpTemp: rfStdNum(row.dumpTemp), mixMin: rfStdNum(row.mixMin) });
+      if (Object.keys(one).length) stages.push({ ...one, stage: row.stage });
+    }
+    const water = rfStdList(ext.water, 3).map((text) => rfBomText(text, 200, 0));
+    if (water.length !== 0 && water.length !== 3) rfStdBad();
+    const rpm = rfStdList(ext.rpm, 4).map((value) => rfStdNum(value) ?? rfStdBad());
+    let cabinets = null;
+    if (Object.keys(hcm).length) {
+      if (rfStdList(hcm.cabinets, 4).length !== 4) rfStdBad();
+      cabinets = hcm.cabinets.map((item) => {
+        const row = rfStdNode(item, ["temp", "speed"]);
+        return rfCompact({ temp: rfStdPair(row.temp), speed: rfStdNum(row.speed) });
+      });
+    }
+    return rfCompact({
+      mix: rfFilled(rfCompact({ notes: notes.length ? notes : null, stages: stages.length ? stages : null })),
+      step3: rfFilled(rfStdTexts(step3, ["method", "temp", "min", "note"])),
+      extrusion: rfFilled({ ...rfStdTexts(ext, ["screen", "chiller", "plate", "shaft", "head"]), ...rfCompact({ water: water.some(Boolean) ? water : null, rpm: rpm.length ? rpm : null }) }),
+      raw: rfFilled(rfCompact(Object.fromEntries(["id", "od", "th", "w"].map((key) => [key, rfStdPair(raw[key])])))),
+      oven: rfFilled({ ...rfStdTexts(oven, ["tray"]), ...rfCompact({ temp: rfStdPair(oven.temp), min: rfStdPair(oven.min) }) }),
+      hcm: cabinets ? { ...rfStdTexts(hcm, ["strands", "exitSize"]), cabinets } : null,
+    });
+  };
+  // คำสั่งของใบมาตรฐาน (สิทธิ์ระดับคำสั่งตรวจใน app_rf_save ก่อนแล้ว) · เขียนลง next โดยตรง · meta = ข้อมูล audit ที่เซิร์ฟเวอร์เขียนจากค่าที่เก็บ
+  function rfStandardCommand({ R, action, changes, next, actor, at, draft, setTol, stale, stampVersion, meta }) {
+    const failFor = (list, id, code) => fail(stale(list, id) ? "RF_STALE" : code);
+    const keyOf = (row) => `${row.itemCode}|${R.nameKey(row.color)}|${R.nameKey(row.customer)}`;
+    if (action === "saveStandardTol") {
+      const seen = [];
+      for (const row of changes.standardTols?.upsert ?? []) {
+        if (!rfPlain(row)) rfStdBad();
+        const id = rfBomText(row.id, 20, 1);
+        if (!RF_STD_TOL_KEYS.includes(id) || seen.includes(id)) rfStdBad();
+        seen.push(id);
+        const tol = rfStdNum(row.tol, true);
+        const index = next.standardTols.findIndex((item) => item.id === id);
+        const old = next.standardTols[index] ?? null;
+        if ((old?.tol ?? null) === tol) continue;
+        if (old && stale("standardTols", id)) fail("RF_STALE");
+        const out = { id, tol, history: [...(old?.history ?? []), { tol, by: actor.name, at }].slice(-50), updatedAt: at, updatedBy: actor.name };
+        if (old) next.standardTols[index] = out; else next.standardTols.push(out);
+        (meta.standard_tols ??= []).push({ tolerance: id, before: old?.tol ?? null, after: tol });
+        stampVersion("standardTols", id);
+      }
+      return;
+    }
+    const rows = changes.standards?.upsert ?? [];
+    if (action === "approveStandards") {
+      const ids = [];
+      for (const row of rows) {
+        if (!rfPlain(row)) rfStdBad();
+        if (row.status !== "approved") continue;
+        const id = rfBomText(row.id, 60, 1);
+        if (ids.includes(id)) rfStdBad();
+        ids.push(id);
+      }
+      if (!ids.length) rfStdBad();
+      if (ids.length > 500) fail("RF_TOO_MANY");
+      const known = rfKnownStdCodes();
+      for (const id of ids) {
+        const sheet = next.standards.find((item) => item.id === id) ?? rfStdBad();
+        if (sheet.status !== "draft") failFor("standards", id, "RF_INVALID_TRANSITION");
+        if (stale("standards", id)) fail("RF_STALE");
+        if (R.standardGaps({ ...sheet, unknownCode: !known.has(sheet.itemCode) }).length) rfStdBad();
+        const twins = next.standards.filter((item) => item.id !== id && ["approved", "draft"].includes(item.status) && keyOf(item) === keyOf(sheet));
+        const live = twins.find((item) => item.status === "approved");
+        if (live && live.rev > sheet.rev) failFor("standards", live.id, "RF_REVISION_ORDER");
+        for (const item of twins) {
+          Object.assign(item, { status: "retired", retiredAt: at, updatedAt: at });
+          stampVersion("standards", item.id);
+        }
+        const retired = twins.map((item) => item.id).sort(bomCmp);
+        if (retired.some((other) => ids.includes(other))) rfStdBad();
+        Object.assign(sheet, { status: "approved", approvedAt: at, approvedBy: actor.name, updatedAt: at });
+        stampVersion("standards", id);
+        (meta.standards ??= []).push({ id, item: sheet.itemCode, color: sheet.color, customer: sheet.customer, rev: sheet.rev, approved: true, retired });
+      }
+      return;
+    }
+    // saveStandard: ร่างหนึ่งใบ · Rev. เซิร์ฟเวอร์ให้เอง
+    if (rows.length !== 1 || !rfPlain(rows[0])) rfStdBad();
+    const row = rows[0];
+    const id = rfBomText(row.id, 60, 1);
+    if (!/^STD-[A-Za-z0-9._-]{1,50}$/.test(id)) rfStdBad();
+    const itemCode = rfBomText(row.itemCode, 60, 1);
+    const parsed = R.stdCode(itemCode);
+    if (parsed.code !== itemCode || parsed.color) rfStdBad();
+    const color = rfSquash(rfBomText(row.color, 40, 0));
+    const customer = rfSquash(rfBomText(row.customer, 120, 0));
+    const values = rfParseStandard(row.values);
+    const issues = rfStdList(row.issues, 50).map((item) => {
+      const node = rfStdNode(item, ["path", "text"]);
+      return { path: rfBomText(node.path, 60, 0), text: rfBomText(node.text, 300, 1) };
+    });
+    const index = next.standards.findIndex((item) => item.id === id);
+    const old = next.standards[index] ?? null;
+    const sameKey = (item) => keyOf(item) === keyOf({ itemCode, color, customer });
+    let prev;
+    if (old) {
+      if (typeof row.createdAt === "number" && row.createdAt !== old.createdAt) failFor("standards", id, "RF_CONFLICT");
+      if (old.status !== "draft") failFor("standards", id, "RF_REVISION_IMMUTABLE");
+      if (old.itemCode === itemCode && old.color === color && old.customer === customer && bomCanon(old.values) === bomCanon(values) && bomCanon(old.issues) === bomCanon(issues)) return;
+      if (stale("standards", id)) fail("RF_STALE");
+      prev = old;
+    } else prev = next.standards.find((item) => item.status === "approved" && sameKey(item)) ?? null;
+    const oldIssues = old?.issues ?? [];
+    if (issues.some((issue) => !oldIssues.some((item) => bomCanon(item) === bomCanon(issue)))) rfStdBad();
+    const same = Boolean(old) && sameKey(old);
+    const other = same ? null : next.standards.find((item) => item.status === "draft" && item.id !== id && sameKey(item));
+    if (other) failFor("standards", other.id, "RF_CONFLICT");
+    if (!draft && (!prev || prev.itemCode !== itemCode || prev.color !== color || prev.customer !== customer
+      || bomCanon(R.withoutTols(prev.values)) !== bomCanon(R.withoutTols(values)) || bomCanon(oldIssues) !== bomCanon(issues))) fail("RF_FORBIDDEN");
+    if (!setTol) {
+      const before = new Map(R.standardPairs(prev?.values ?? {}).map((item) => [item.path, item.pair.tol]));
+      if (R.standardPairs(values).some(({ path, pair }) => pair.target !== undefined && (pair.tol ?? null) !== (before.get(path) ?? null))) fail("RF_FORBIDDEN");
+    }
+    const rev = same ? old.rev : next.standards.filter((item) => item.id !== id && sameKey(item)).reduce((max, item) => Math.max(max, item.rev), 0) + 1;
+    const fields = { itemCode, color, customer, rev, values, issues, updatedAt: at, updatedBy: actor.name };
+    if (old) next.standards[index] = { ...old, ...fields };
+    else next.standards.push({ id, status: "draft", source: "", createdAt: at, createdBy: actor.name, ...fields });
+    meta.standards = [{ id, item: itemCode, color, customer, rev, before: prev ? clone(prev.values) : null, after: clone(values) }];
+    stampVersion("standards", id);
+  }
+  // ใบของล็อตใหม่หนึ่งขั้น (ตรงกับ private.rf_lot_std): { id, rev, spec } หรือ null · client = { id, rev } ที่ผู้บันทึกเห็นบนจอ ไม่ตรงกับใบที่ใช้จริง = RF_STALE / RF_INVALID_LOT
+  // สีที่เลือกเมื่อรหัสยางมีใบหลายสี จำไว้ที่ order.stdColor
+  function rfLotStd({ R, next, order, client, part, stale, stampVersion }) {
+    let id = null;
+    let rev = null;
+    if (rfPlain(client)) {
+      id = rfBomText(client.id, 60, 1, "RF_INVALID_LOT");
+      rev = client.rev ?? null;
+      if (rev !== null && (typeof rev !== "number" || !(rev >= 1 && rev <= 9999))) fail("RF_INVALID_LOT");
+    } else if (client !== undefined && client !== null) fail("RF_INVALID_LOT");
+    const found = R.standardFor(next, { ...order, itemCode: rfItemCode(order) ?? "" }, id);
+    if (found.needColor) fail(stale("standards", id) ? "RF_STALE" : "RF_STD_COLOR_REQUIRED");
+    const sheet = part === "hcm" && !found.sheet?.values?.hcm ? null : found.sheet;
+    if ((sheet?.id ?? null) !== id || (sheet?.rev ?? null) !== rev) fail(stale("standards", id) || (sheet && stale("standards", sheet.id)) ? "RF_STALE" : "RF_INVALID_LOT");
+    if (!sheet) return null;
+    if (found.choices.length > 1 && R.nameKey(order.stdColor) !== R.nameKey(sheet.color)) {
+      order.stdColor = sheet.color;
+      stampVersion("orders", order.id);
+    }
+    return { id: sheet.id, rev: sheet.rev, spec: clone(R.standardSpec(sheet.values, R.standardTols(next), part)) };
+  }
+  const rfMeasure = (value) => (typeof value === "number" && value >= 0 && value <= 1e6 ? value : fail("RF_INVALID_LOT"));
+  // ค่าการฉีดของล็อตที่มี std (ตรงกับ private.rf_lot_values): ค่าที่ใบกำหนดบังคับ ที่เหลือไม่บังคับ · รอบเครื่องไม่กัก
+  function rfStdExtrusionValues(R, sent, std, use) {
+    const rework = sent.reworkKg ?? 0;
+    if (typeof rework !== "number" || !(rework >= 0 && rework <= 1e9)) fail("RF_INVALID_LOT");
+    const pct = (rework / (use + rework)) * 100;
+    if (pct > R.SPECS.extrusion.reworkMaxPct) fail("RF_INVALID_LOT");
+    const dims = {};
+    for (const key of RF_STD_LOT_KEYS) {
+      const value = sent[key];
+      if (value === undefined || value === null) { if (std?.spec?.[key] !== undefined) fail("RF_INVALID_LOT"); continue; }
+      dims[key] = rfMeasure(value);
+    }
+    return { params: { reworkKg: rework, reworkPct: +pct.toFixed(2), useKg: use, std, ...dims }, reasons: R.standardHoldReasons("extrusion", dims, std?.spec) };
+  }
+  // ค่าอบหนึ่งขั้นของล็อตที่มี std (ตรงกับ private.rf_cure_step): Oven = อุณหภูมิ เวลา · HCM = 4 ตู้ อุณหภูมิ + ความเร็วสายพาน
+  function rfStdCureStep(R, method, sent, std, label = "") {
+    if (!rfCureMethod(method)) fail("RF_INVALID_LOT");
+    let params;
+    if (method === "hcm") {
+      if (!Array.isArray(sent.cabinets) || sent.cabinets.length !== 4) fail("RF_INVALID_LOT");
+      params = { method, cabinets: sent.cabinets.map((cabinet) => ({ temp: rfMeasure(cabinet?.temp), speed: rfMeasure(cabinet?.speed) })), std };
+    } else params = { method, temp: rfMeasure(sent.temp), time: rfMeasure(sent.time), std };
+    return { params, reasons: R.standardHoldReasons(method, params, std?.spec, label) };
+  }
+  // ค่า 4 ตู้ที่ถูกแก้ {"hcm.c<ตู้>.temp|speed": [เดิม, ใหม่]} (ล็อตที่ไม่มี cabinets = ไม่มี)
+  const rfCabinetChanges = (old, fresh, note) => {
+    if (!Array.isArray(old?.cabinets)) return;
+    for (const n of [1, 2, 3, 4]) for (const key of ["temp", "speed"]) note(`hcm.c${n}.${key}`, old.cabinets[n - 1]?.[key], fresh?.cabinets?.[n - 1]?.[key]);
+  };
+  // ค่าอบที่เปลี่ยนแล้วต้องตัดสินใหม่ (ความเร็วสายพานอย่างเดียว = ผลเดิมคงอยู่)
+  const RF_CURE_JUDGED = ["temp", "time", "pressure", "oven.temp", "oven.time", "hcm.temp", "hcm.time", "hcm.pressure", "hcm.c1.temp", "hcm.c2.temp", "hcm.c3.temp", "hcm.c4.temp"];
   const rfExtrusionSpecValid = (spec) => rfPlain(spec) && Object.entries(spec).every(([key, row]) => RF_EXTRUSION_KEYS.includes(key) && rfPlain(row)
     && Object.keys(row).every((name) => name === "target" || name === "tol")
     && typeof row.target === "number" && Number.isFinite(row.target) && row.target > 0 && row.target <= 1e6
@@ -3691,6 +4067,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
   function rfFix({ action, row, sent, reason, at, actor, next, stampVersion, stale, ops, R, round3, transitKg }) {
     const failFor = (list, id, code) => fail(stale(list, id) ? "RF_STALE" : code);
     const cureOf = (lot) => { const code = rfItemCode(next.orders.find((item) => item.id === lot.orderId)); return next.cureSpecs.find((item) => item.id === code)?.cure ?? {}; };
+    // ล็อต / ขั้นที่บันทึกตั้งแต่มีใบมาตรฐาน = มีคีย์ std (ค่า null ได้) ตัดสินด้วยสเปกที่เก็บกับล็อต
+    const hasStd = (record) => rfPlain(record) && Object.hasOwn(record, "std");
     const by = actor.name;
     const isNum = (value) => typeof value === "number" && Number.isFinite(value);
     const numOf = (value, code) => (isNum(value) ? value : fail(code));
@@ -3809,6 +4187,12 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         }
         params.stages = values.stages.map((item) => rfMergeStep(stored.find((old) => old.stage === item.stage) ?? item, item));
         reasons = values.reasons;
+      } else if (lot.stage === "extrusion" && hasStd(lot.params)) {
+        const values = rfStdExtrusionValues(R, given, lot.params.std, use);
+        note("reworkKg", lot.params.reworkKg ?? 0, values.params.reworkKg);
+        for (const key of RF_STD_LOT_KEYS) { delete params[key]; note(key, lot.params[key], values.params[key]); }
+        Object.assign(params, values.params);
+        reasons = values.reasons;
       } else if (lot.stage === "extrusion") {
         const order = next.orders.find((item) => item.id === lot.orderId);
         const spec = next.recipes.find((item) => item.id === order?.recipeId && item.revision === order?.recipeRevision)?.extrusionSpec ?? {};
@@ -3823,13 +4207,26 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         const cure = cureOf(lot);
         reasons = [];
         params.steps = lot.params.steps.map((old, index) => {
-          const values = rfCureStep(old.method, rfPlain(given.steps?.[index]) ? given.steps[index] : {}, cure[old.method], old.method === "oven" ? "Oven " : "HCM ");
+          const given1 = rfPlain(given.steps?.[index]) ? given.steps[index] : {};
+          const prefix = old.method === "oven" ? "Oven " : "HCM ";
+          const values = hasStd(old) ? rfStdCureStep(R, old.method, given1, old.std, prefix) : rfCureStep(old.method, given1, cure[old.method], prefix);
           reasons.push(...values.reasons);
           for (const key of RF_CURE_KEYS[old.method]) note(`${old.method}.${key}`, old[key], values.params[key]);
+          rfCabinetChanges(old, values.params, note);
           return rfMergeStep(old, { ...values.params, moldId: old.moldId });
         });
         // ค่าอบไม่เปลี่ยน = ผลเดิมคงอยู่ แม้สเปกเปลี่ยนไปแล้ว
-        if (!Object.keys(changes).some((key) => /^(oven|hcm)\./.test(key))) reasons = null;
+        if (!RF_CURE_JUDGED.some((key) => key in changes)) reasons = null;
+      } else if (lot.stage === "curing" && hasStd(lot.params)) {
+        const values = rfStdCureStep(R, lot.params.method, given, lot.params.std);
+        for (const key of ["temp", "time", "cabinets", "std", "auto"]) delete params[key];
+        rfCabinetChanges(lot.params, values.params, note);
+        for (const key of RF_CURE_KEYS.oven) note(key, lot.params[key], values.params[key]);
+        Object.assign(params, values.params);
+        if (good + scrap > use + 1e-9) fail("RF_INVALID_LOT");
+        const auto = rfMergeStep(lot.params, values.params).auto;
+        if (auto) params.auto = auto;
+        reasons = RF_CURE_JUDGED.some((key) => key in changes) ? values.reasons : null;
       } else if (lot.stage === "curing") {
         // วิธีอบมาจากล็อตที่เก็บ (ค่าที่ client ส่งเมิน)
         const method = rfCureMethod(lot.params?.method);
@@ -3971,19 +4368,22 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
     // stock = สต็อกของซื้อฝั่ง BOM ที่ใบสั่งซื้อเขียน (สต็อกขั้นต่ำตอนสร้างใบ / บวกยอดตอนรับบรรทัดของซื้อ) · rods = ล็อตตกแต่งที่ผ่าน QC ของ WO ที่ผูกงาน BOM → ล็อตแท่งรอ SR รับ (20261202010000)
     // credit = นับ / ถอนยอดงาน RB ตอน WH รับ / ย้อนรับล็อตที่ส่งมอบให้ลูกค้าของ WO ที่ผูกงาน (20261207010000)
     const ops = { link: [], rods: [], unlink: [], stock: [], credit: [] };
-    // ข้อมูลประกอบของบรรทัด audit ที่เซิร์ฟเวอร์เขียนจากค่าที่เก็บ (cure_specs / extra_requisition)
+    // ข้อมูลประกอบของบรรทัด audit ที่เซิร์ฟเวอร์เขียนจากค่าที่เก็บ (standards / standard_tols / extra_requisition)
     const meta = {};
     // ใบสั่งซื้อ: ส่งชุดข้อมูลได้เฉพาะตามคำสั่ง · createPurchaseOrder = purchaseOrders + materials (ใช้แก้ safetyKg เท่านั้น) · receivePurchaseLine = purchaseOrders + materialLots · cancelPurchaseOrder = purchaseOrders · purchaseOrders ส่งได้เฉพาะสามคำสั่งนี้
     const PO_LISTS = { createPurchaseOrder: ["purchaseOrders", "materials"], receivePurchaseLine: ["purchaseOrders", "materialLots"], cancelPurchaseOrder: ["purchaseOrders"], closePurchaseLine: ["purchaseOrders"] };
     for (const list of Object.keys(changes)) {
       const sent = Array.isArray(changes[list]?.upsert) && changes[list].upsert.length > 0;
+      // ใบมาตรฐานและค่าเผื่อกลาง: ส่งได้เฉพาะคำสั่งของตัวเอง และคำสั่งเหล่านั้นส่งได้เฉพาะชุดของตัวเอง
+      if (sent && RF_LISTS.includes(list) && list !== "cureSpecs"
+        && ((list === "standards") !== ["saveStandard", "approveStandards"].includes(action) || (list === "standardTols") !== (action === "saveStandardTol"))) fail("RF_INVALID_STANDARD");
       if (sent && (PO_LISTS[action] ? !PO_LISTS[action].includes(list) : list === "purchaseOrders")) fail("RF_INVALID_PURCHASE");
       if (sent && RF_BOX_STEPS[action] && list !== "fgBoxes") fail("RF_INVALID_BOX");
       if (sent && ((list === "chemDocs" && !RF_CHEM_ACTIONS.includes(action)) || (RF_CHEM_ACTIONS.includes(action) && !["chemDocs", "materialLots"].includes(list)))) fail("RF_INVALID_CHEM");
     }
     // รูปของ payload และสิทธิ์ระดับส่วน (ก่อนตรวจรายระเบียน)
     for (const list of Object.keys(changes)) {
-      if (!RF_LISTS.includes(list)) fail("RF_INVALID_PAYLOAD");
+      if (!RF_LISTS.includes(list) || list === "cureSpecs") fail("RF_INVALID_PAYLOAD");
       const entry = changes[list];
       if (!entry || typeof entry !== "object" || Array.isArray(entry) || Object.keys(entry).some((key) => key !== "upsert")) fail("RF_INVALID_PAYLOAD");
       if (entry.upsert === undefined) continue;
@@ -4005,35 +4405,16 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         if (!["requisitions", "materialLots"].includes(list)) fail("RF_INVALID_REQUISITION");
       }
     }
-    // ---- สเปกการอบต่อรหัสยาง (saveCureSpec · 20270308010000) ----
-    // ชุด cureSpecs ใช้กับคำสั่งนี้เท่านั้น และคำสั่งนี้ส่งได้ชุดเดียว · สิทธิ์ (หัวหน้า RB หรือหัวหน้า QA) ตรวจก่อนเนื้อหา · รหัสยางต้องรู้จัก: ชิ้นงานชนิด RB ของ BOM หรือ itemCode ของ WO
-    if (action !== "saveCureSpec" && changes.cureSpecs?.upsert?.length) fail("RF_INVALID_SPEC");
-    if (action === "saveCureSpec") {
-      if (!(head || qaHead(actor))) fail("RF_FORBIDDEN");
-      if (Object.keys(changes).some((list) => list !== "cureSpecs")) fail("RF_INVALID_SPEC");
-      const known = new Set([...(bomLoad().items ?? []).filter((item) => item.kind === "RB").map((item) => item.code), ...next.orders.map(rfItemCode).filter(Boolean)]);
-      const sentIds = new Set();
-      for (const row of changes.cureSpecs?.upsert ?? []) {
-        const id = rfPlain(row) && typeof row.id === "string" ? row.id : "";
-        if (!id || [...id].length > 60 || !known.has(id) || sentIds.has(id)) fail("RF_INVALID_SPEC");
-        sentIds.add(id);
-        const cure = rfCureSpec(row.cure) ?? fail("RF_INVALID_SPEC");
-        const index = next.cureSpecs.findIndex((item) => item.id === id);
-        const prev = next.cureSpecs[index] ?? null;
-        if (prev && bomCanon(prev.cure) === bomCanon(cure)) continue;
-        if (prev && stale("cureSpecs", id)) fail("RF_STALE");
-        const out = { id, cure, createdAt: prev?.createdAt ?? at, updatedAt: at, updatedBy: actor.name };
-        if (prev) next.cureSpecs[index] = out; else next.cureSpecs.push(out);
-        (meta.cure_specs ??= []).push({ item: id, before: prev ? clone(prev.cure) : null, after: clone(cure) });
-        stampVersion("cureSpecs", id);
-      }
+    // กฎสเปก/FEFO/ความคลาดเคลื่อนการชั่ง/ใบมาตรฐานใช้ไฟล์ของหน้า (modules/rubberflow-rules.js โหลดก่อน) · เรียกตอนใช้จริงเท่านั้น
+    const R = new Proxy({}, { get: (_, key) => (globalThis.MNP_RUBBERFLOW_RULES ?? fail("RF_RULES_MISSING"))[key] });
+    // ---- ใบมาตรฐานการผลิตและค่าเผื่อกลาง (saveStandard / approveStandards / saveStandardTol · 20270310010000) ----
+    if (["saveStandard", "approveStandards", "saveStandardTol"].includes(action)) {
+      rfStandardCommand({ R, action, changes, next, actor, at, draft: planner || rfIsRb(actor), setTol: head || qaHead(actor), stale, stampVersion, meta });
       return { next, ops, wrote: mine.size, meta };
     }
     // ---- ชุดหน้างาน 8 ชุด (ล็อตวัตถุดิบ ใบเบิก ล็อตผลิต ใบส่งมอบ กล่อง ผลตรวจ NCR แม่พิมพ์) ----
     // สิทธิ์รายชุดและรายช่อง (เทียบระเบียนเดิมกับระเบียนใหม่) · ตัวเลขที่ฐานข้อมูลคำนวณเอง (สต็อกล็อตหลังชั่ง คงเหลือ/ยอดส่งต่อของใบส่งมอบ ยอดผลิตของใบสั่งผลิต การใช้แม่พิมพ์ สถานะกล่องตามผล QC)
     // ไม่เชื่อค่าที่ client ส่ง: ระเบียนที่ต่างจากของเดิมเฉพาะช่องเหล่านี้ถือว่าไม่มีอะไรเปลี่ยน (ข้าม) ค่าจริงมากับส่วนต่างที่ตอบกลับ · ตราผู้บันทึก/เวลาประทับใหม่ทับค่าที่ client ส่ง
-    // กฎสเปก/FEFO/ความคลาดเคลื่อนการชั่งใช้ไฟล์ของหน้า (modules/rubberflow-rules.js โหลดก่อน) · เรียกตอนใช้จริงเท่านั้น
-    const R = new Proxy({}, { get: (_, key) => (globalThis.MNP_RUBBERFLOW_RULES ?? fail("RF_RULES_MISSING"))[key] });
     const stOrAdmin = actor.dept === "ST" || actor.role === "admin"; // สั่งซื้อ รับเข้า ยกเลิกใบสั่งซื้อ และรับล็อตใหม่: แผนก ST หรือ admin เท่านั้น (20261119010000_rf_purchase_by_st.sql)
     const inDept = (dept) => planner || actor.dept === dept; // สมาชิกแผนกนั้น หรือกลุ่มวางแผน (ทำได้ทุกอย่าง)
     const newLots = []; // ล็อตวัตถุดิบที่เพิ่มในคำสั่งนี้ · receipts = การตรวจสอบรับเข้าของใบสั่งซื้อ (ต้องมาคู่กับล็อตใหม่ที่ตรงกันล็อตเดียว)
@@ -4225,8 +4606,8 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
         if (!record.id.startsWith(`${prefix}-`)) fail(bad);
         const failFor = (name, id, code) => fail(stale(name, id) ? "RF_STALE" : code);
         const textOf = (value, max) => { const text = String(value ?? "").trim(); if (text.length > max) fail(bad); return text; };
-        const cureOf = (order) => { const code = rfItemCode(order); return next.cureSpecs.find((row) => row.id === code)?.cure ?? {}; };
         const targetsOf = (spec) => Object.fromEntries(Object.entries(spec ?? {}).map(([key, row]) => [key, row.target]));
+        const stdOf = (order, client, part) => rfLotStd({ R, next, order, client, part, stale, stampVersion });
         // ล็อตผสมที่ครบทุกขั้นของใบ = จำนวนชุด จึงใช้ใบเบิกหมด (ชุดที่ค้างขั้นไม่นับ)
         const allMixed = (requisition) => R.mixingLotsOf(requisition, next.lots).filter((row) => !row.inProgress).length >= requisition.batches;
         if (prev) {
@@ -4267,9 +4648,9 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
               if (sentSteps.length !== old.length + 1 || !rfPlain(one) || one.method !== "hcm" || goodSent === null) fail(bad);
               const mold = next.molds.find((row) => row.id === record.moldId) ?? fail(bad);
               if (goodSent + scrapSent > (Number(prev.sources?.[0]?.qty) || 0) + 1e-9) fail(bad);
-              const spec = cureOf(order).hcm;
-              const values = rfCureStep("hcm", one, spec, "HCM ");
-              const step = { ...values.params, moldId: mold.id, at, by: actor.name, shift, ...rfAutoKeys(one.auto, values.params, targetsOf(spec), RF_CURE_KEYS.hcm) };
+              const std = stdOf(order, one.std, "hcm");
+              const values = rfStdCureStep(R, "hcm", one, std);
+              const step = { ...values.params, moldId: mold.id, at, by: actor.name, shift };
               out.params = { ...prev.params, steps: [...old, step] };
               reasons = [...(prev.holdReasons ?? []), ...values.reasons];
               machine = mold.name;
@@ -4406,28 +4787,28 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
           if (record.stage === "extrusion") {
             const mi = next.molds.findIndex((row) => row.id === record.dieId);
             if (mi === -1) fail(bad);
-            // สเปกมิติของสูตร (revision ที่ WO ผูก) กักเฉพาะค่าที่สูตรกำหนด
-            const spec = next.recipes.find((row) => row.id === order.recipeId && row.revision === order.recipeRevision)?.extrusionSpec ?? {};
-            const values = rfExtrusionValues(R, sent, spec, use);
+            // รอบเครื่องและขนาดยางดิบตามใบมาตรฐาน (ไม่มีใบ = ไม่บังคับ ไม่กัก)
+            const values = rfStdExtrusionValues(R, sent, stdOf(order, sent.std, "extrusion"), use);
             reasons.push(...values.reasons);
             out.params = values.params;
             next.molds[mi] = { ...next.molds[mi], usageSinceClean: round3(next.molds[mi].usageSinceClean + good), totalUsage: round3(next.molds[mi].totalUsage + good) };
             stampVersion("molds", next.molds[mi].id);
           } else if (record.stage === "curing") {
             const mold = next.molds.find((row) => row.id === record.moldId) ?? fail(bad);
-            // เส้นทางอบของรหัสยาง: มี = วิธีต้องตาม · oven_hcm = บันทึก Oven ก่อน (ยอด 0 ยังไม่ครบขั้น) แล้วต่อ HCM ในล็อตเดียวกัน
-            const cure = cureOf(order);
+            // เส้นทางอบมาจากใบมาตรฐาน: มีใบ = เริ่มที่ Oven เสมอ ใบที่มีค่า HCM = Oven ต่อด้วย HCM · ไม่มีใบ = ผู้บันทึกเลือกเอง
+            // Oven ต่อด้วย HCM = บันทึก Oven ก่อน (ยอด 0 ยังไม่ครบขั้น) แล้วต่อ HCM ในล็อตเดียวกัน
             let one = sent;
             if (Object.hasOwn(sent, "steps")) {
               if (!Array.isArray(sent.steps) || sent.steps.length !== 1 || !rfPlain(sent.steps[0])) fail(bad);
               one = sent.steps[0];
             }
             if (!rfCureMethod(one.method)) fail(bad);
-            if (Object.hasOwn(sent, "steps") !== (cure.route === "oven_hcm") || (cure.route && one.method !== (cure.route === "hcm" ? "hcm" : "oven"))) failFor("cureSpecs", rfItemCode(order), bad);
-            done = cure.route !== "oven_hcm";
-            if ((!done && (good > 0 || scrap > 0)) || (done && good + scrap > use + 1e-9)) fail(bad);
-            const values = rfCureStep(one.method, one, cure[one.method], done ? "" : "Oven ");
-            const auto = rfAutoKeys(one.auto, values.params, targetsOf(cure[one.method]), RF_CURE_KEYS[one.method]);
+            const std = stdOf(order, one.std, "oven");
+            done = !Object.hasOwn(sent, "steps");
+            if (std && (one.method !== "oven" || done === Boolean(next.standards.find((row) => row.id === std.id)?.values.hcm))) fail(bad);
+            if ((!done && (good > 0 || scrap > 0 || one.method !== "oven")) || (done && good + scrap > use + 1e-9)) fail(bad);
+            const values = rfStdCureStep(R, one.method, one, std, done ? "" : "Oven ");
+            const auto = rfAutoKeys(one.auto, values.params, targetsOf(std?.spec), RF_CURE_KEYS.oven);
             reasons.push(...values.reasons);
             out.params = done ? { ...values.params, ...auto } : { route: "oven_hcm", steps: [{ ...values.params, moldId: mold.id, at, by: actor.name, shift, ...auto }] };
             out.machine = mold.name;
@@ -4902,7 +5283,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       const bad = RF_BAD[list];
       for (const raw of changes[list]?.upsert ?? []) {
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) fail(bad);
-        const record = list === "recipes" ? rfCanonRecipe(raw) : list === "orders" ? bomWithout(raw, ["itemCode"]) : raw;
+        const record = list === "recipes" ? rfCanonRecipe(raw) : list === "orders" ? bomWithout(raw, ["itemCode", "stdColor"]) : raw;
         const key = list === "materials" ? record.code : list === "materialLots" ? record.lotNo : record.id;
         if (typeof key !== "string" || !RF_CODE[list].test(key)) fail(bad);
         if (list === "recipes" && !(Number.isInteger(record.revision) && record.revision >= 1 && record.revision <= 9999)) fail(bad);
@@ -5034,7 +5415,7 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
             if (to === "released" && from !== to && !planner) fail("RF_FORBIDDEN");
             if (from !== to && !(RF_FLOW[from] ?? []).includes(to)) fail("RF_INVALID_TRANSITION");
             const out = { ...clone(record), createdAt: prev.createdAt, createdBy: prev.createdBy, producedQty: prev.producedQty };
-            for (const stampKey of ["releasedAt", "releasedBy", "completedAt", "cancelledAt"]) if (prev[stampKey] !== undefined) out[stampKey] = prev[stampKey];
+            for (const stampKey of ["releasedAt", "releasedBy", "completedAt", "cancelledAt", "stdColor"]) if (prev[stampKey] !== undefined) out[stampKey] = prev[stampKey];
             if (from !== to) {
               if (to === "released") { out.releasedAt = at; out.releasedBy = actor.name; }
               if (to === "completed") out.completedAt = at;
@@ -7610,6 +7991,9 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
       // client ถือข้อมูลของรอบก่อนล้างข้อมูลทดสอบ: ไม่เขียนอะไร (null / ไม่ส่ง = ไม่ตรวจ)
       if (p_epoch !== undefined && p_epoch !== null && p_epoch !== current.epoch) fail("RF_RESET");
       if (typeof p_action !== "string" || !RF_ACTIONS.includes(p_action)) fail("RF_INVALID_ACTION");
+      // ใบมาตรฐาน (20270310010000) ตรวจสิทธิ์ก่อนเนื้อหา: อนุมัติ = หัวหน้า RB · ค่าเผื่อกลาง = หัวหน้า RB หรือหัวหน้า QA · ร่าง = แผนก RB กลุ่มวางแผน และผู้ตั้งค่าเผื่อ
+      if ((p_action === "approveStandards" && !rfIsHead(actor)) || (p_action === "saveStandardTol" && !(rfIsHead(actor) || qaHead(actor)))
+        || (p_action === "saveStandard" && !(bomIsPlanner(actor) || rfIsRb(actor) || rfIsHead(actor) || qaHead(actor)))) fail("RF_FORBIDDEN");
       if (!p_changes || typeof p_changes !== "object" || Array.isArray(p_changes)) fail("RF_INVALID_PAYLOAD");
       if (!Number.isInteger(p_base_version) || p_base_version < 0 || p_base_version > current.version) fail("RF_INVALID_PAYLOAD");
       const auditIn = p_audit === undefined || p_audit === null ? [] : p_audit;
@@ -8093,9 +8477,10 @@ export function installMockSupabase(win, create, options = {}) {
     rfFix: params.has("rffix"),
     // ?rfmix=1&as=persona-rbh (หรือ persona-rb) คู่กับ ?sandbox=1 = ชุดสาธิตของ RubberFlow + ใบเบิกหลายชุดที่ผสมทีละชุด (หนึ่งล็อตผสมต่อหนึ่งชุดผสม)
     rfMix: params.has("rfmix"),
-    // ?rfcure=1&as=persona-rbh (หรือ persona-rb / persona-qah) คู่กับ ?sandbox=1 = ชุดสาธิตของ RubberFlow + งานรออบของยางที่มีสเปกสองวิธี / Oven อย่างเดียว / ไม่มีสเปก และใบเบิกเกินใบสั่งผลิต
+    // ?rfcure=1&as=persona-rbh (หรือ persona-rb / persona-qah) คู่กับ ?sandbox=1 = ชุดสาธิตของ RubberFlow + งานรออบของรหัสยางที่ใบมาตรฐานมี HCM / Oven อย่างเดียว / ไม่มีใบ / หลายสี และใบเบิกเกินใบสั่งผลิต
     rfCure: params.has("rfcure"),
     // ?rffloor=15&as=persona-rb (หรือ persona-rbh / persona-qah) คู่กับ ?sandbox=1 = คิวหน้างานของ RubberFlow (ตัวเลข = จำนวนงาน · เปลี่ยนตัวเลข = สร้างใหม่ทั้งชุด)
+    rfStd: params.has("rfstd") ? params.get("rfstd") : null,
     rfFloor: params.has("rffloor") ? Math.max(0, Math.min(200, Number(params.get("rffloor")) || 0)) : null,
     // ?bomdemo=1 = ฐานข้อมูลจำลองของ BOM ที่ยังว่าง เริ่มด้วยชุดสาธิตของ modules/bom-seed.js (ชิ้นงาน BOM ใบสั่งผลิต เป้าพร้อมจำนวนคน)
     bomDemo: params.has("bomdemo"),

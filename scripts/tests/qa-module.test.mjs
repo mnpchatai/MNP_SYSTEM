@@ -10,7 +10,7 @@ import vm from "node:vm";
 const FILES = [
   "vendor/qrcode-generator/qrcode.js", "modules/ui-icons.js", "modules/department-access.js",
   "modules/rubberflow-rules.js", "modules/rubberflow-derive.js", "modules/rubberflow-actions.js", "modules/rubberflow-seed.js", "modules/rubberflow-store.js",
-  "modules/rubberflow-ui.js", "modules/factory-kit.js", "modules/rubberflow-pages-plan.js", "modules/rubberflow-floor.js", "modules/rubberflow-pages-floor.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js",
+  "modules/rubberflow-ui.js", "modules/factory-kit.js", "modules/rubberflow-pages-standards.js", "modules/rubberflow-pages-plan.js", "modules/rubberflow-floor.js", "modules/rubberflow-pages-floor.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js",
   "modules/bom-rules.js", "modules/bom-xlsx.js", "modules/bom-actions.js", "modules/bom-seed.js", "modules/bom-store.js", "modules/bom-pages.js", "modules/bom-hub.js", "modules/module-bom.js",
   "modules/st-pages.js", "modules/module-st.js", "modules/module-sr.js", "modules/qa-pages.js", "modules/module-qa.js", "modules/gr-pages.js", "modules/dept-pages.js", "modules/module-gr.js", "modules/module-pt.js", "modules/module-bg.js", "modules/module-pk.js", "modules/wh-pages.js", "modules/module-wh.js",
 ];
@@ -446,17 +446,17 @@ test("SPC: the chart picker and the charts of the RubberFlow view; ?ch= selects 
   const first = await env.asDb(STAFF).open("tab=spc");
   assert.equal(h1Of(first), "SPC");
   assert.match(first, /rf-spc-chart/);
-  assert.match(first, /<option value="ex\.thickness\.RC-EPDM-DS01" selected>/, "the first value is the Door Seal thickness");
-  const cu = await env.open("tab=spc&ch=cu.temp.hcm.DS-1825");
-  assert.match(cu, /<option value="cu\.temp\.hcm\.DS-1825" selected>/);
-  assert.match(cu, /แผนภูมิควบคุม · อบ · อุณหภูมิอบ/);
+  assert.match(first, /<option value="ex\.thickness\.RB-DM04-05-BK01-2000-2\.5-18" selected>/, "the first value is the Door Seal thickness");
+  const cu = await env.open("tab=spc&ch=cu.temp.hcm3.RB-DM04-05-BK01-2000-2.5-18");
+  assert.match(cu, /<option value="cu\.temp\.hcm3\.RB-DM04-05-BK01-2000-2\.5-18" selected>/);
+  assert.match(cu, /แผนภูมิควบคุม · อบ · อุณหภูมิตู้ 3/, "one chart per HCM cabinet");
   assert.equal(env.nav().find((item) => item.active)?.label, "SPC");
   // the select of the header changes the page (the binder is the page's own)
   const select = { handlers: {}, addEventListener(type, handler) { this.handlers[type] = handler; } };
   const form = { handlers: {}, addEventListener(type, handler) { this.handlers[type] = handler; } };
   env.fakes["[data-rf-ch]"] = [select];
   env.fakes["[data-rf-pick]"] = [form];
-  await env.open("tab=spc&ch=cu.temp.hcm.DS-1825");
+  await env.open("tab=spc&ch=cu.temp.hcm3.RB-DM04-05-BK01-2000-2.5-18");
   select.handlers.change({ target: { value: "lab.hardness" } });
   assert.equal(env.log.hash, "#/qa?tab=spc&ch=lab.hardness");
   let prevented = false;
@@ -628,15 +628,20 @@ test("every text from the data is escaped on every QA page", async () => {
   assert.match(await env.open("tab=records"), /&lt;script&gt;/);
 });
 
-test("SPC: the sub-tab สเปกการอบ lists the items (shared RubberFlow view); only the QA head gets the set button", async () => {
+test("SPC: the sub-tab มาตรฐานการผลิต shows the production standard sheets (shared RubberFlow view); the QA head sets tolerances and nobody approves a sheet there", async () => {
   const env = load();
   const chart = await env.asDb(HEAD).open("tab=spc");
-  assert.match(chart, /<a class="rf-tab" role="tab" aria-selected="false" href="#\/qa\?tab=spc&amp;view=cure">สเปกการอบ<\/a>/);
-  const list = await env.asDb(HEAD).open("tab=spc&view=cure");
+  assert.match(chart, /<a class="rf-tab" role="tab" aria-selected="false" href="#\/qa\?tab=spc&amp;view=std">มาตรฐานการผลิต<\/a>/);
+  const list = await env.asDb(HEAD).open("tab=spc&view=std");
   assert.equal(h1Of(list), "SPC");
-  assert.match(list, /<div data-rf-scope="rubberflow"><section class="card rf-card">/);
-  assert.match(list, /<th>รหัสยาง<\/th><th>เส้นทางอบ<\/th><th>Oven<\/th><th>HCM<\/th>/);
+  assert.match(list, /<div data-rf-scope="rubberflow"><div class="rfs" data-rfs>/);
+  assert.match(list, /data-rfs-open="STD-\d{8}-\d\d"/);
+  assert.match(list, /href="#\/qa\?tab=spc&amp;view=std&amp;sel=new"/, "links of the shared view stay in #/qa");
   assert.doesNotMatch(list, /data-rf-pick/, "no chart picker on the list");
-  assert.match(list, /data-rf-open="cureSpec"/);
-  assert.doesNotMatch(await env.asDb(STAFF).open("tab=spc&view=cure"), /data-rf-open="cureSpec"/);
+  assert.match(list, /data-rf-open="standardTols"/);
+  assert.equal(await env.asDb(HEAD).open("tab=spc&view=cure"), list, "the old link opens the same page");
+  assert.doesNotMatch(await env.asDb(HEAD).open("tab=spc&view=std&st=ready"), /data-rf-open="standardApprove"|data-rfs-pick/, "the QA head does not approve");
+  const staff = await env.asDb(STAFF).open("tab=spc&view=std");
+  assert.match(staff, /data-rfs-open=/, "QA staff read the sheets");
+  assert.doesNotMatch(staff, /data-rf-open="standard(Tols|Approve)"|data-rfs-(edit|new|fill)|sel=new/, "and get no button");
 });

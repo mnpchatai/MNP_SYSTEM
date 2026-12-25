@@ -2813,6 +2813,9 @@ button.rf-badge:hover, a.rf-badge:hover { border-color: var(--m500, var(--primar
 .rf-mix-part > legend span { font-weight: 500; }
 .rf-mix-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 12px; align-items: start; }
 @media (max-width: 760px) { .rf-mix-fields { grid-template-columns: minmax(0, 1fr); } }
+/* แก้ล็อต HCM: ตู้ละกรอบ ช่องคู่ (อุณหภูมิ สายพาน) · จอกว้างสองตู้ต่อแถว */
+.rf-mix-parts[data-rf-mod="curing"] .rf-mix-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 761px) { .rf-mix-parts[data-rf-mod="curing"] { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .rf-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 16px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 /* ช่องตัวเลขเทียบสเปกขณะพิมพ์ */
 .rf-page .input.rf-ok, .rf-modal .input.rf-ok { border-color: var(--success); background: var(--success-soft); }
@@ -7018,7 +7021,7 @@ fieldset.gra-why legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
 .rff-table tbody tr { border-top: 1px solid var(--soft-line); }
 .rff-table tr.is-picked { background: color-mix(in srgb, var(--m500) 12%, transparent); }
 .rff-table tbody :is(td, th) { padding: 8px; text-align: left; vertical-align: top; }
-.rff-table tbody th { min-width: 210px; color: var(--ink); background: none; font-size: var(--text-ui); line-height: 1.5; overflow-wrap: anywhere; }
+.rff-table tbody th { min-width: 210px; color: var(--ink); background: none; font-size: var(--text-ui); line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
 .rff-table tbody th a { color: inherit; text-decoration: none; }
 .rff-table tbody th a:hover { color: var(--mod-link); text-decoration: underline; }
 .rff-table tbody th small { display: block; color: var(--muted); }
@@ -7028,6 +7031,25 @@ fieldset.gra-why legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
 .rff-table td:is(.is-out, .has-range) .rff-hint { display: block; }
 .rff-table td .rff-error { max-width: 150px; }
 .rff-table .rff-select { max-width: 170px; }
+/* HCM 4 ตู้: 8 ช่องต่อแถว */
+/* งานฉีดมี 6 ช่องตัวเลขกับ 2 ตัวเลือก: แคบลงให้เห็นครบโดยไม่เลื่อนข้างบนจอ 1440 */
+.rff-table[data-rf-mod="extrusion"] :is(thead th, tbody td) { padding-inline: 6px; }
+.rff-table[data-rf-mod="extrusion"] thead th { white-space: normal; }
+.rff-table[data-rf-mod="extrusion"] tbody th { min-width: 180px; }
+.rff-table[data-rf-mod="extrusion"] .rff-box { width: 86px; }
+.rff-table[data-rf-mod="extrusion"] .rff-select { max-width: 134px; }
+.rff-table.is-cabs thead th.is-first { border-left: 1px solid rgba(255, 255, 255, .28); }
+.rff-table.is-cabs thead th[colspan] { padding-bottom: 0; font-size: var(--text-ui); }
+.rff-table.is-cabs :is(thead th, tbody td) { padding-inline: 4px; }
+.rff-table.is-cabs tbody th { width: 200px; min-width: 190px; }
+.rff-table.is-cabs .rff-box { width: 78px; }
+.rff-table.is-cabs :is([data-field^="t"], [data-field^="s"]):not([data-field="scrapQty"]) > .rff-box { width: 64px; }
+.rff-table.is-cabs :is([data-field^="t"], [data-field^="s"]):not([data-field="scrapQty"]) .rff-num { padding-inline: 4px; font-size: 16px; }
+.rff-table.is-cabs td .rff-hint { max-width: 64px; }
+/* คำเตือนของอุณหภูมิยาวไปใต้ช่องสายพานของตู้เดียวกันได้ (สายพานไม่มีคำเตือน) คำไทยจึงไม่ถูกตัดกลางคำ */
+.rff-table.is-cabs td.is-out[data-field^="t"]:not(:has(+ .has-range)) .rff-hint { width: 134px; max-width: none; margin-right: -70px; }
+.rff-table.is-cabs .rff-select { max-width: 126px; }
+.rff-table.is-cabs .rff-reason .rff-select { max-width: 84px; padding-inline: 6px; }
 .rff-reason { margin-top: 6px; }
 .rff-reason .rff-select { width: 112px; }
 .rff-pick { width: 56px; }
@@ -7072,14 +7094,16 @@ fieldset.gra-why legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
   .rff-table table, .rff-table tbody { display: block; }
   .rff-table thead { display: none; }
   .rff-table tbody tr { padding: 12px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
-  .rff-table tbody :is(td, th) { min-width: 0; padding: 0; }
-  .rff-table tbody th { grid-column: 1 / -1; grid-row: 1; padding-right: 52px; }
+  .rff-table tbody :is(td, th), .rff-table:is(.is-cabs, [data-rf-mod="extrusion"]) tbody :is(td, th) { width: auto; min-width: 0; padding: 0; }
+  .rff-table tbody th, .rff-table:is(.is-cabs, [data-rf-mod="extrusion"]) tbody th { grid-column: 1 / -1; grid-row: 1; padding-right: 52px; }
   .rff-table tbody td.rff-pick { position: relative; z-index: 1; grid-column: 1 / -1; grid-row: 1; width: auto; justify-self: end; }
   .rff-table td[data-label]::before { content: attr(data-label); display: block; font-size: var(--text-meta); font-weight: 600; }
   .rff-table td.is-none { display: none; }
   .rff-table td.is-choice { grid-column: 1 / -1; }
-  .rff-table :is(.rff-box, .rff-select, .rff-reason .rff-select) { width: 100%; max-width: none; }
-  .rff-table td .rff-hint { display: block; max-width: none; }
+  .rff-table :is(.rff-box, .rff-select, .rff-reason .rff-select), .rff-table[data-rf-mod="extrusion"] :is(.rff-box, .rff-select) { width: 100%; max-width: none; }
+  .rff-table td .rff-hint, .rff-table.is-cabs td .rff-hint { display: block; max-width: none; }
+  .rff-table.is-cabs td.is-out[data-field^="t"]:not(:has(+ .has-range)) .rff-hint { width: auto; margin-right: 0; }
+  .rff-table.is-cabs :is([data-field^="t"], [data-field^="s"]):not([data-field="scrapQty"]) > .rff-box, .rff-table.is-cabs .rff-box, .rff-table.is-cabs .rff-reason .rff-select, .rff-table.is-cabs .rff-select { width: 100%; max-width: none; }
   .rff-table td .rff-error { max-width: none; }
   .rff-wait li { flex-wrap: wrap; }
   .rff .rff-why { max-width: 100%; justify-content: flex-start; text-align: left; }
@@ -7088,6 +7112,222 @@ fieldset.gra-why legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
   .rff-bar:not(.is-on) { flex-wrap: wrap; }
   .rff-bar:not(.is-on) p { order: -1; flex: 1 0 100%; }
   .rff-bar p:empty { display: none; }
+}
+
+/* ค่าจากใบมาตรฐานในฟอร์มหน้างาน และแผงเครื่อง HCM 4 ตู้ (docs/specs/rubberflow-standards.md) */
+.rff-setup { padding: 14px 16px; display: grid; gap: 12px; border-radius: var(--radius-md); background: color-mix(in srgb, var(--m500) 12%, var(--paper)); }
+.rff-setup > .btn { justify-self: start; min-height: 44px; }
+.rff-set { display: grid; gap: 6px; }
+.rff-set h3 { margin: 0; font-size: var(--text-ui); }
+.rff .rff-set ul { padding-left: 20px; display: grid; gap: 4px; list-style: disc; }
+.rff-set dl { margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(130px, 100%), 1fr)); gap: 8px 12px; }
+.rff-set dt { color: var(--muted); font-size: var(--text-caption); }
+.rff-set dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.rff-picks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.rff .rff-picks button { min-width: 56px; min-height: 44px; padding: 4px 14px; background: var(--paper); border: 1.5px solid var(--line); border-radius: var(--radius-md); font-weight: 700; font-variant-numeric: tabular-nums; }
+.rff .rff-picks button:hover:enabled { border-color: var(--m500); }
+.rff .rff-picks button[aria-pressed="true"] { color: #fff; background: var(--m700); border-color: var(--m700); }
+.rff-machine { min-width: 0; padding: 16px; display: grid; gap: 12px; border-radius: var(--radius-lg); background: linear-gradient(160deg, var(--m800), var(--m950, var(--m900))); color: #fff; }
+.rff-machine > ol { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.rff .rff-machine li button { width: 100%; height: 100%; min-height: 116px; padding: 10px 6px; display: grid; gap: 4px; justify-items: center; align-content: center; border: 2px solid transparent; border-radius: var(--radius-md); background: rgba(255, 255, 255, .1); color: #fff; touch-action: manipulation; }
+.rff .rff-machine li button:hover:enabled { background: rgba(255, 255, 255, .18); }
+.rff .rff-machine li button[aria-pressed="true"] { border-color: #fff; }
+.rff-machine li :is(span, small) { font-size: var(--text-meta); font-variant-numeric: tabular-nums; }
+.rff-machine li b { font-size: 24px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.rff-machine li i { margin-left: 2px; font-size: var(--text-caption); font-style: normal; font-weight: 500; }
+.rff-machine li em { padding: 1px 8px; border-radius: var(--radius-pill); background: rgba(255, 255, 255, .16); font-size: var(--text-caption); font-style: normal; font-weight: 700; text-align: center; }
+.rff-machine li .is-ok em { background: #fff; color: #0b5238; }
+.rff-machine li .is-edited em { background: #fde68a; color: #451a03; }
+.rff .rff-machine li button.is-out { background: #b91c1c; }
+.rff .rff-machine li button.is-out:hover:enabled { background: #a31515; }
+.rff-machine li .is-out em { background: #fff; color: #991b1b; }
+.rff-machine .rff-confirm { width: 100%; min-height: 56px; background: #fff; border-color: #fff; color: var(--m900); font-size: var(--text-title); }
+.rff-machine .rff-confirm:hover:enabled { background: var(--m50); }
+.rff-machine .rff-checked { min-height: 44px; display: flex; align-items: center; justify-content: center; font-weight: 700; }
+.rff-machine .rff-checked:focus { outline: none; }
+.rff .rff-machine > .rff-error { padding: 8px 12px; border-radius: var(--radius-md); background: var(--danger-soft); }
+.rff-machine fieldset { min-width: 0; margin: 0; padding: 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px 20px; border: 0; border-radius: var(--radius-md); background: var(--paper); color: var(--ink); }
+.rff-machine legend { float: left; grid-column: 1 / -1; padding: 0; font-size: var(--text-title); font-weight: 700; }
+
+/* ===== ใบมาตรฐานการผลิต (modules/rubberflow-pages-standards.js) ===== */
+.rfs { min-width: 0; line-height: 1.6; }
+.rfs :is(h2, h3, h4, p, ul, ol, dl, dd) { margin: 0; }
+.rfs :is(ul, ol) { padding: 0; list-style: none; }
+.rfs button:where(:not(.btn)) { font: inherit; color: inherit; cursor: pointer; }
+.rfs :is(button, a, input, textarea):focus-visible { outline: 3px solid color-mix(in srgb, var(--m400) 75%, transparent); outline-offset: 2px; }
+.rfs :is(h2, .rfs-done, .rfs-alert):focus { outline: none; }
+.rfs :is(input, textarea):not([type="checkbox"]) { width: 100%; min-width: 0; min-height: 44px; padding: 8px 12px; border: 1.5px solid var(--line); border-radius: var(--radius-md); background: var(--paper); color: var(--ink); font: inherit; font-size: 16px; }
+.rfs input[type="checkbox"] { width: 22px; height: 22px; flex: none; margin: 0; accent-color: var(--m600); }
+.rfs :is(input, textarea):disabled { background: var(--soft-line); color: var(--muted); -webkit-text-fill-color: currentColor; opacity: 1; }
+.rfs [aria-invalid="true"] { border-color: var(--danger) !important; }
+.rfs .rfs-muted { color: var(--muted); }
+.rfs .rfs-error { color: var(--danger-ink); font-size: var(--text-meta); font-weight: 700; }
+.rfs-page { display: grid; grid-template-columns: minmax(300px, 360px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.rfs-page.is-alone { grid-template-columns: minmax(0, 1fr); }
+.rfs-page.is-alone > .rfs-done { grid-column: 1 / -1; }
+.rfs-color { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.rfs-color i { width: 14px; height: 14px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .28), 0 0 0 1px rgba(255, 255, 255, .5); }
+
+/* รายการ */
+.rfs .rfs-list { position: sticky; top: 76px; max-height: calc(100dvh - 92px); padding: 0; display: flex; flex-direction: column; overflow: clip; }
+.rfs-page.is-alone .rfs-list { position: static; max-height: none; }
+.rfs-top { flex: none; padding: 14px 16px; display: grid; gap: 12px; border-bottom: 1px solid var(--line); }
+.rfs-search { position: relative; display: block; }
+.rfs-search .ui-icon { position: absolute; left: 12px; top: 50%; width: 20px; height: 20px; color: var(--muted); transform: translateY(-50%); pointer-events: none; }
+.rfs .rfs-search input { padding-left: 40px; }
+/* ชื่อบน จำนวนล่าง: จำนวนหลักพันก็ยังอยู่แถวเดียว */
+.rfs-chips { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
+.rfs .rfs-chips button { min-height: 52px; padding: 5px 2px; border: 0; border-radius: var(--radius-md); background: color-mix(in srgb, var(--m500) 12%, var(--paper)); font-size: var(--text-meta); font-weight: 600; white-space: nowrap; }
+.rfs .rfs-chips button:hover { background: color-mix(in srgb, var(--m500) 24%, var(--paper)); }
+.rfs .rfs-chips button[aria-pressed="true"] { background: linear-gradient(135deg, var(--m700), var(--m900)); color: #fff; }
+.rfs-chips b { display: block; font-size: var(--text-ui); font-variant-numeric: tabular-nums; }
+.rfs-rows { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.rfs-rows li + li { border-top: 1px solid var(--soft-line); }
+.rfs-rows li { display: flex; align-items: stretch; }
+.rfs .rfs-rows li > button { flex: 1; min-width: 0; min-height: 68px; padding: 10px 16px; display: flex; align-items: center; gap: 10px; border: 0; background: none; text-align: left; }
+.rfs .rfs-rows li.is-pick > button { padding-left: 4px; }
+.rfs .rfs-rows li > button:hover { background: color-mix(in srgb, var(--m500) 8%, transparent); }
+.rfs .rfs-rows li > button.is-open { background: color-mix(in srgb, var(--m500) 18%, var(--paper)); }
+.rfs .rfs-rows li > button:focus-visible { outline-offset: -3px; }
+.rfs-main { flex: 1; min-width: 0; display: grid; gap: 1px; overflow-wrap: anywhere; }
+.rfs-main strong { font-size: var(--text-ui); font-variant-numeric: tabular-nums; }
+.rfs-main > span { display: flex; flex-wrap: wrap; gap: 2px 10px; color: var(--muted); font-size: var(--text-meta); }
+.rfs-main em { color: var(--ink); font-style: normal; font-weight: 600; }
+.rfs-main small { font-size: var(--text-caption); font-weight: 600; }
+.rfs-main .is-fix { color: var(--danger-ink); }
+.rfs-main .is-tol { color: var(--warning-ink); }
+.rfs-tick { flex: none; width: 48px; display: grid; place-items: center; cursor: pointer; }
+.rfs-all { position: sticky; top: 0; z-index: 1; min-height: 60px; padding: 6px 16px 6px 13px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line); background: var(--paper); }
+.rfs-all label { min-height: 44px; display: flex; align-items: center; gap: 13px; font-size: var(--text-ui); font-weight: 600; cursor: pointer; }
+.rfs-all .btn { min-height: 44px; white-space: nowrap; }
+.rfs-more { margin: 12px 16px 16px; }
+.rfs-none { padding: 32px 20px; display: grid; justify-items: center; gap: 12px; text-align: center; color: var(--muted); }
+
+/* ใบ */
+.rfs .rfs-sheet { min-width: 0; padding: 0; overflow: clip; }
+.rfs-sheet > header { padding: 18px 24px; display: flex; align-items: flex-start; gap: 12px; color: #fff; background: linear-gradient(135deg, var(--m700), var(--m900)); }
+.rfs-sheet > header > div { flex: 1; min-width: 0; }
+.rfs .rfs-sheet h2 { font-size: var(--text-heading); line-height: 1.35; overflow-wrap: anywhere; scroll-margin-top: 100px; }
+.rfs-sheet > header p { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: var(--text-ui); }
+.rfs-sheet > header .rfs-rev { flex: none; padding: 4px 12px; border-radius: var(--radius-sm); background: rgba(0, 0, 0, .24); font-weight: 700; white-space: nowrap; }
+.rfs .rfs-back { display: none; flex: none; width: 48px; height: 48px; place-items: center; border: 0; border-radius: var(--radius-md); background: rgba(0, 0, 0, .22); }
+.rfs-back svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.rfs-body { padding: 24px; display: grid; gap: 20px; }
+.rfs-sheet.is-dialog { overflow: visible; }
+.rfs-done { padding: 12px 16px; display: flex; align-items: center; gap: 12px; border-radius: var(--radius-md); background: color-mix(in srgb, var(--m500) 16%, var(--paper)); font-weight: 600; scroll-margin-top: 100px; }
+.rfs-done .ui-icon { width: 24px; height: 24px; flex: none; color: var(--mod-link); }
+.rfs-alert { padding: 12px 16px; display: grid; gap: 8px; justify-items: start; border-radius: var(--radius-md); background: var(--danger-soft); color: var(--danger-ink); font-weight: 600; }
+.rfs-issues { overflow: hidden; border-radius: var(--radius-md); background: var(--danger-soft); color: var(--danger-ink); }
+.rfs-issues li { min-height: 52px; padding: 6px 8px 6px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 600; }
+.rfs-issues li + li { border-top: 1px solid color-mix(in srgb, var(--danger) 25%, transparent); }
+.rfs-issues .btn { flex: none; min-height: 40px; }
+.rfs-flow > li { position: relative; padding-bottom: 28px; display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 16px; }
+.rfs-flow > li:last-child { padding-bottom: 0; }
+.rfs-flow > li:not(:last-child)::before { content: ""; position: absolute; left: 20px; top: 44px; bottom: 0; width: 4px; background: linear-gradient(var(--m500), var(--m200)); }
+.rfs-node { z-index: 0; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: linear-gradient(135deg, var(--m600), var(--m800)); color: #fff; }
+.rfs-node .ui-icon { width: 24px; height: 24px; }
+.rfs-flow > li > div { min-width: 0; display: grid; gap: 12px; align-content: start; }
+.rfs-flow h3 { min-height: 44px; display: flex; align-items: center; font-size: var(--text-title); }
+.rfs-flow h4 { font-size: var(--text-ui); }
+.rfs-flow dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px 24px; }
+.rfs-flow dt { color: var(--muted); font-size: var(--text-meta); }
+.rfs-flow dd { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.rfs-flow dd > b { font-size: var(--text-title); }
+.rfs-flow .is-missing dt { color: var(--danger-ink); font-weight: 700; }
+.rfs .rfs-notes { padding-left: 20px; display: grid; gap: 4px; list-style: disc; }
+.rfs-mark { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: var(--radius-sm); background: var(--soft-line); color: var(--muted); font-size: var(--text-caption); font-weight: 700; line-height: 1.6; white-space: nowrap; }
+.rfs-mark.is-hold { background: color-mix(in srgb, var(--m500) 20%, var(--paper)); color: var(--mod-link); }
+.rfs-mark.is-off { background: var(--warning-soft); color: var(--warning-ink); }
+.rfs .rfs-lack { color: var(--danger-ink); font-weight: 700; }
+.rfs-fill { max-width: 220px; display: flex; border: 1.5px solid var(--danger); border-radius: var(--radius-md); background: var(--danger-soft); overflow: hidden; }
+.rfs .rfs-fill input { flex: 1; width: 0; min-height: 44px; border: 0; border-radius: 0; background: transparent; }
+.rfs .rfs-fill button { flex: none; min-height: 44px; padding: 0 12px; border: 0; background: var(--danger-strong); color: #fff; font-size: var(--text-ui); font-weight: 700; }
+.rfs-fill :is(input, button):focus-visible { outline-offset: -3px; }
+.rfs-warn { padding: 12px 16px; display: grid; gap: 6px; border-radius: var(--radius-md); background: var(--warning-soft); color: var(--warning-ink); }
+.rfs-warn p { font-weight: 700; }
+.rfs .rfs-warn ul { padding-left: 20px; list-style: disc; }
+/* HCM: 4 ตู้เรียงตามสายพาน */
+.rfs-line { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.rfs .rfs-line { padding-bottom: 12px; border-bottom: 8px solid var(--m300); border-radius: 0 0 6px 6px; }
+.rfs-line > li { min-width: 0; padding: 12px; display: grid; gap: 6px; align-content: start; border-radius: var(--radius-md); background: color-mix(in srgb, var(--m500) 14%, var(--paper)); font-variant-numeric: tabular-nums; }
+.rfs-line > li > span:first-child { font-size: var(--text-meta); font-weight: 700; }
+.rfs-line > li > div > b { font-size: var(--text-title); white-space: nowrap; }
+.rfs-line .rfs-mark { margin: 2px 0 0; display: table; }
+.rfs-line .rfs-belt .rfs-mark { display: none; }
+.rfs-line small { color: var(--muted); font-size: var(--text-meta); }
+.rfs-line .rfs-fill { max-width: none; }
+.rfs-line .rfs-fill button { padding: 0 8px; }
+.rfs-revs { padding-top: 16px; display: grid; gap: 8px; border-top: 1px solid var(--line); }
+.rfs-revs h3 { font-size: var(--text-title); }
+.rfs .rfs-revs button { width: 100%; min-height: 48px; padding: 6px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; border: 0; border-radius: var(--radius-md); background: none; text-align: left; }
+.rfs .rfs-revs button:hover { background: color-mix(in srgb, var(--m500) 10%, transparent); }
+.rfs .rfs-revs button[aria-current] { background: color-mix(in srgb, var(--m500) 18%, var(--paper)); }
+.rfs-revs button > span:not(.rf-badge) { flex: 1; min-width: 180px; color: var(--muted); font-size: var(--text-ui); }
+.rfs-sheet > footer { position: sticky; bottom: 0; z-index: 2; padding: 12px 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; border-top: 1px solid var(--line); background: var(--paper); }
+.rfs-sheet > footer p { flex: 1; min-width: 180px; color: var(--muted); font-size: var(--text-ui); }
+.rfs-sheet > footer div { display: flex; flex-wrap: wrap; gap: 8px; }
+.rfs-sheet > footer .btn { min-height: 48px; }
+
+/* ฟอร์มของใบ */
+.rfs-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 14px 20px; align-items: start; }
+.rfs-headform .rfs-fields { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1.3fr); }
+.rfs-field { min-width: 0; display: grid; gap: 4px; }
+.rfs-field.is-wide { grid-column: 1 / -1; }
+.rfs-field > label { font-size: var(--text-ui); font-weight: 600; }
+.rfs-field textarea { resize: vertical; line-height: 1.6; }
+.rfs-box { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.rfs-box > span, .rfs-pair > span:last-child { flex: none; color: var(--muted); font-size: var(--text-ui); }
+.rfs-box input { flex: 1; }
+.rfs-pair { display: flex; align-items: center; gap: 8px; }
+.rfs-pair .is-tol { flex: 0 1 84px; gap: 4px; }
+.rfs-pair.is-range .is-tol { display: none; }
+.rfs .rfs-pair .is-tol input { padding-inline: 8px; }
+.rfs-field.is-need > :is(.rfs-box, .rfs-pair) input:not([data-rfs-f$=".tol"]) { border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); }
+.rfs-switch { min-height: 44px; display: flex; align-items: center; gap: 12px; font-weight: 600; cursor: pointer; }
+.rfs-line.is-form .rfs-pair { flex-wrap: wrap; }
+.rfs-line.is-form .rfs-pair:not(.is-range) .rfs-box:first-child { flex: 1 0 100%; }
+.rfs-line.is-form .rfs-pair .is-tol { flex: 1 1 0; }
+.rfs-names { max-height: 320px; overflow-y: auto; }
+
+@media (max-width: 1100px) {
+  .rfs-page { grid-template-columns: minmax(0, 1fr); }
+  .rfs .rfs-list { position: static; max-height: none; }
+  .rfs-page > .rfs-sheet { display: none; }
+  .rfs .rfs-rows li > button.is-open { background: none; }
+  /* ใต้ toast (50) เพื่อให้เห็นผลการอนุมัติ และเหนือเมนู แถบบน กับแถบติดตั้งแอป (45) */
+  .rfs-page.has-open > .rfs-sheet { position: fixed; inset: 0; z-index: 46; display: flex; flex-direction: column; border: 0; border-radius: 0; }
+  .rfs-page > .rfs-sheet > :is(header, footer) { flex: none; }
+  .rfs-page > .rfs-sheet > .rfs-body { flex: 1; min-height: 0; overflow-y: auto; align-content: start; }
+  .rfs .rfs-back { display: grid; }
+  .rfs-sheet > footer { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  body:has(.rfs-page.has-open) { overflow: hidden; }
+  body:has(.rfs-page.has-open) .toast { bottom: calc(120px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 760px) {
+  .rfs-sheet > header { padding: 12px 16px; }
+  .rfs-body { padding: 16px; }
+  .rfs-flow > li { padding-bottom: 24px; grid-template-columns: 36px minmax(0, 1fr); gap: 12px; }
+  .rfs-flow > li:not(:last-child)::before { left: 16px; top: 36px; }
+  .rfs-node { width: 36px; height: 36px; }
+  .rfs-node .ui-icon { width: 20px; height: 20px; }
+  .rfs-flow h3 { min-height: 36px; }
+  .rfs-headform .rfs-fields { grid-template-columns: minmax(0, 1fr); }
+  .rfs-flow dl { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .rfs-flow dl .is-missing { grid-column: 1 / -1; }
+  .rfs-flow dd .rfs-mark { margin-left: 0; display: table; }
+  .rfs-line { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rfs-sheet > footer { padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); }
+  .rfs-sheet > footer p { flex: 1 0 100%; }
+  .rfs-sheet > footer div { flex: 1; }
+  .rfs-sheet > footer .btn { flex: 1; }
+  .rff-machine { padding: 10px; }
+  .rff-machine > ol { gap: 4px; }
+  .rff-machine li b { font-size: 20px; }
+  .rff-machine li i { display: none; }
+  .rff .rff-machine li button { padding-inline: 2px; }
+  .rff-machine li em { padding-inline: 5px; }
+  .rff-machine fieldset { padding: 12px; gap: 12px; }
+  .rff-machine .rff-step { display: none; }
 }
 
 /* ---------- ระบบสำนักงาน: ฟอนต์ Kanit + หน้าเลือกระบบ (เจ้าของสั่ง 2026-12-02) ----------

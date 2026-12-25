@@ -403,13 +403,20 @@ set local role authenticated;
 
 -- 8. ใบส่งมอบที่รับแล้วกับล็อตฉีด · Part B มิติตามสเปก ------------------------------------------------------------------------------------
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
-select throws_ok($$ select rc_t.extrude('EX-S0', 'WO-S', 'TR-S1', 20, '{"reworkKg":0,"width":18,"weightPerM":160}'::jsonb) $$, 'RF_INVALID_LOT',
-  'the recipe of WO-S defines a thickness: it must be measured');
-select lives_ok($$ select rc_t.extrude('EX-S1', 'WO-S', 'TR-S1', 20, '{"reworkKg":0,"thickness":2.5}'::jsonb) $$,
-  'width and weight per metre are optional when the recipe has no spec for them');
-select is(rc_t.lot('EX-S1') -> 'params', '{"thickness":2.5,"reworkKg":0,"reworkPct":0,"useKg":20}'::jsonb, 'measurements not sent are not stored');
+select lives_ok($$ select rc_t.extrude('EX-S1', 'WO-S', 'TR-S1', 20, '{"reworkKg":0,"thickness":9}'::jsonb) $$,
+  'a new lot does not read the recipe spec of WO-S (standard sheets since 20270310010000)');
+select is(rc_t.lot('EX-S1') -> 'params', '{"std":null,"thickness":9,"reworkKg":0,"reworkPct":0,"useKg":20}'::jsonb,
+  'measurements not sent are not stored, and there was no standard sheet');
+select is(rc_t.lot('EX-S1') ->> 'qc', 'pass', 'so a thickness outside the recipe spec does not hold it');
 select lives_ok($$ select rc_t.extrude('EX-C9', 'WO-C', 'TR-C9', 10, '{"reworkKg":0}'::jsonb) $$, 'a recipe without a spec needs no measurement at all');
 select is(rc_t.lot('EX-C9') ->> 'qc', 'pass', 'and never holds the lot for its dimensions');
+-- EX-S1 เป็นล็อตที่บันทึกก่อนมีใบมาตรฐาน (ไม่มีคีย์ std): สเปกของสูตรยังใช้ตอนแก้
+reset role;
+update public.rf_lots set params = (params - 'std') || '{"thickness":2.5}' where is_test and lot_no = 'EX-S1';
+update public.rf_master_state set version = version + 1 where is_test;
+set local role authenticated;
+select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
+select is(rc_t.lot('EX-S1') -> 'params', '{"thickness":2.5,"reworkKg":0,"reworkPct":0,"useKg":20}'::jsonb, 'EX-S1 now has the shape of a lot recorded before the standard sheets');
 select is((rc_t.tr('TR-S1') ->> 'remaining')::numeric || '/' || (rc_t.mold('DIE-C') ->> 'totalUsage')::numeric, '30/240', 'the transfer has 30 kg left and the die counted 240 m');
 
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_mgr')::uuid);

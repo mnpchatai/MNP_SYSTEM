@@ -15,9 +15,9 @@ select ok(not has_table_privilege('authenticated', 'public.rf_lots', 'select') a
 select is((select count(*)::integer from pg_proc p
            where p.pronamespace = 'private'::regnamespace
              and p.proname in ('rf_stage_rest', 'rf_auto_keys', 'rf_merge_step', 'rf_cure_step', 'rf_cure_shots', 'rf_cure_usage', 'rf_mix_steps', 'rf_add_step',
-                               'rf_save_recipes', 'rf_parse_cure', 'rf_lot_values', 'rf_save_lots', 'rf_correct_lot', 'rf_save_transfers', 'rf_save_qc', 'rf_records')
+                               'rf_save_recipes', 'rf_lot_values', 'rf_save_lots', 'rf_correct_lot', 'rf_save_transfers', 'rf_save_qc', 'rf_records')
              and p.prosecdef and p.proconfig @> array['search_path=""']
-             and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')), 16,
+             and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')), 15,
   'the new helpers and the replaced functions are security definer, have an empty search_path and are closed to clients');
 select ok(has_function_privilege('authenticated', 'public.app_rf_cost_data()', 'execute') and not has_function_privilege('anon', 'public.app_rf_cost_data()', 'execute'),
   'the cost reader keeps its grants');
@@ -79,11 +79,24 @@ $$;
 create function fl_t.ex(p_id text, p_src jsonb, p_good numeric, p_scrap numeric default 0, p_thick numeric default 2.5, p_base bigint default null) returns jsonb language sql volatile as $$
   select fl_t.rf('lots', jsonb_build_array(fl_t.exrow(p_id, p_src, p_good, p_scrap, p_thick)), 'recordExtrusion', p_base)
 $$;
-create function fl_t.oven(p_temp numeric default 160, p_auto jsonb default null) returns jsonb language sql immutable as $$
-  select jsonb_build_object('method', 'oven', 'temp', p_temp, 'time', 240) || case when p_auto is null then '{}'::jsonb else jsonb_build_object('auto', p_auto) end
+-- ใบมาตรฐานของ P-R3 (สินค้าของ WO-1) ใส่ตรงในตาราง: สิทธิ์และการอนุมัติตรวจใน rf_standards.test.sql · ใบเดิมที่ใช้งานเป็น retired
+create function fl_t.sheet(p_rev integer, p_hcm boolean) returns void language sql volatile security definer as $$
+  update public.rf_standards set status = 'retired', retired_at = now() where is_test and item_code = 'P-R3' and status = 'approved';
+  insert into public.rf_standards (is_test, std_no, item_code, rev, status, approved_at, content) values (true, 'STD-FL' || p_rev, 'P-R3', p_rev, 'approved', now(),
+    '{"oven":{"temp":{"target":160,"tol":5},"min":{"target":240,"tol":10}}}'::jsonb
+    || case when p_hcm then '{"hcm":{"cabinets":[{"temp":{"target":200,"tol":6},"speed":2},{"temp":{"target":200,"tol":6},"speed":2},{"temp":{"target":200,"tol":6},"speed":2},{"temp":{"target":200,"tol":6},"speed":2}]}}'::jsonb else '{}'::jsonb end);
+  update public.rf_master_state set version = version + 1 where is_test;
 $$;
-create function fl_t.hcm(p_temp numeric default 200, p_auto jsonb default null) returns jsonb language sql immutable as $$
-  select jsonb_build_object('method', 'hcm', 'temp', p_temp, 'time', 150, 'pressure', 150) || case when p_auto is null then '{}'::jsonb else jsonb_build_object('auto', p_auto) end
+-- ใบที่ผู้บันทึกเห็นบนจอ {id, rev} · ไม่มีใบ (หรือขั้น HCM ของใบที่ไม่มี HCM) = JSON null
+create function fl_t.sheet_ref(p_part text default 'oven') returns jsonb language sql stable security definer as $$
+  select coalesce((select jsonb_build_object('id', s.std_no, 'rev', s.rev) from public.rf_standards s
+    where s.is_test and s.item_code = 'P-R3' and s.status = 'approved' and (p_part <> 'hcm' or s.content ? 'hcm')), 'null'::jsonb)
+$$;
+create function fl_t.oven(p_temp numeric default 160, p_auto jsonb default null) returns jsonb language sql stable as $$
+  select jsonb_build_object('method', 'oven', 'temp', p_temp, 'time', 240, 'std', fl_t.sheet_ref()) || case when p_auto is null then '{}'::jsonb else jsonb_build_object('auto', p_auto) end
+$$;
+create function fl_t.hcm(p_temp numeric default 200) returns jsonb language sql stable as $$
+  select jsonb_build_object('method', 'hcm', 'cabinets', (select jsonb_agg(jsonb_build_object('temp', p_temp, 'speed', 2)) from generate_series(1, 4)), 'std', fl_t.sheet_ref('hcm'))
 $$;
 create function fl_t.steps(variadic p_steps jsonb[]) returns jsonb language sql immutable as $$ select jsonb_build_object('steps', to_jsonb(p_steps)) $$;
 create function fl_t.curow(p_id text, p_src jsonb, p_params jsonb, p_good numeric default 0, p_scrap numeric default 0, p_mold text default 'OV-T') returns jsonb language sql immutable as $$
@@ -284,8 +297,9 @@ select throws_ok($$ select fl_t.ex('EX-2', fl_t.src('MX-1', 8.5), 50) $$, 'RF_IN
 select throws_ok($$ select fl_t.rf('lots', jsonb_build_array(fl_t.exrow('EX-2', fl_t.src('MX-2', 30), 180), fl_t.exrow('EX-3', fl_t.src('MX-2', 30), 180)), 'recordExtrusion') $$, 'RF_INVALID_LOT',
   'two rows of one table cannot share more than the lot has');
 select is(fl_t.state('MX-2'), 'false|pass|49|0|0', 'and nothing of it is taken');
-select lives_ok($$ select fl_t.ex('EX-2', fl_t.src('MX-1', 8), 45, 0, 2.7) $$, 'the last 8 kg, out of spec');
-select is(fl_t.lot('EX-2') ->> 'qc' || ' ' || (fl_t.lot('EX-2') ->> 'holdReasons'), 'hold ["ความหนา 2.7 mm นอกสเปก 2.5±0.1"]', 'the reason shows the value and the accepted range');
+select lives_ok($$ select fl_t.ex('EX-2', fl_t.src('MX-1', 8), 45, 0, 2.7) $$, 'the last 8 kg, outside the recipe spec');
+select is(jsonb_build_array(fl_t.lot('EX-2') -> 'qc', fl_t.lot('EX-2') -> 'holdReasons', fl_t.lot('EX-2') -> 'params' -> 'std'), '["pass",[],null]'::jsonb,
+  'a new lot does not read the recipe spec: without a standard sheet nothing holds it');
 
 -- ใบส่งมอบ: ใบใหม่ปิดทุกคน · ใบเดิมที่ยังเหลือใช้ต่อได้
 select throws_ok($$ select fl_t.rf('transfers', '[{"id":"TR-N","lotId":"MX-2","toStage":"extrusion","qtySent":10,"status":"in_transit"}]', 'createTransfer') $$, 'RF_TRANSFER_CLOSED', 'RB staff make no new transfer note');
@@ -306,28 +320,23 @@ select throws_ok($$ select fl_t.ex('EX-4', fl_t.src('MX-2', 31), 180) $$, 'RF_IN
 
 -- 7. เส้นทางอบ --------------------------------------------------------------------------------------------------------------------
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
-select throws_ok($$ select fl_t.rf('cureSpecs', '[{"id":"P-R3","cure":{"route":"oven_hcm"}}]', 'saveCureSpec') $$, 'RF_FORBIDDEN', 'RB staff cannot set a route');
--- ไม่มีเส้นทาง: ผู้บันทึกเลือกวิธีเอง
-select lives_ok($$ select fl_t.cu('CU-0', fl_t.src('EX-1', 20), fl_t.oven(300), 20) $$, 'without a spec the worker picks the method and nothing is held');
+-- ยังไม่มีใบ: ผู้บันทึกเลือกวิธีเอง
+select lives_ok($$ select fl_t.cu('CU-0', fl_t.src('EX-1', 20), fl_t.oven(300), 20) $$, 'without a sheet the worker picks the method and nothing is held');
 select is(fl_t.state('CU-0'), 'false|pass|20|0|0', 'one method finishes the lot');
-select throws_ok($$ select fl_t.cu('CU-X', fl_t.src('EX-1', 20), fl_t.steps(fl_t.oven())) $$, 'RF_INVALID_LOT', 'two steps need the route on the item');
-select public.app_sandbox_enter(current_setting('test.p_sbx_qa_mgr')::uuid);
-select throws_ok($$ select fl_t.rf('cureSpecs', '[{"id":"P-R3","cure":{"route":"hcm_oven"}}]', 'saveCureSpec') $$, 'RF_INVALID_SPEC', 'an unknown route is refused');
-select throws_ok($$ select fl_t.rf('cureSpecs', '[{"id":"P-R3","cure":{"route":null}}]', 'saveCureSpec') $$, 'RF_INVALID_SPEC', 'so is an empty one');
+select throws_ok($$ select fl_t.cu('CU-X', fl_t.src('EX-1', 20), fl_t.steps(fl_t.hcm())) $$, 'RF_INVALID_LOT', 'two steps start with Oven, with or without a sheet');
 select set_config('test.v3', fl_t.rver()::text, true);
-select lives_ok($$ select fl_t.rf('cureSpecs', '[{"id":"P-R3","cure":{"route":"oven_hcm","oven":{"temp":{"target":160,"tol":5},"time":{"target":240,"tol":10}},"hcm":{"temp":{"target":200,"tol":6},"pressure":{"target":150,"tol":15}}}}]', 'saveCureSpec') $$,
-  'the QA head sets Oven then HCM');
-select is(fl_t.rec('cureSpecs', 'P-R3') #>> '{cure,route}', 'oven_hcm', 'the route is stored');
-select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
+select fl_t.sheet(1, true);
+select is(fl_t.sheet_ref('hcm'), '{"id":"STD-FL1","rev":1}'::jsonb, 'the item now has an approved sheet with Oven and HCM');
 select throws_ok($$ select fl_t.cu('CU-1', fl_t.src('EX-1', 100), fl_t.oven(), 98) $$, 'RF_INVALID_LOT', 'the item needs both steps');
-select throws_ok($$ select fl_t.cu('CU-1', fl_t.src('EX-1', 100), fl_t.oven(), 98, 0, 'OV-T', current_setting('test.v3')::bigint) $$, 'RF_STALE', 'a client with the old spec is told so');
+select throws_ok($$ select fl_t.cu('CU-1', fl_t.src('EX-1', 100), fl_t.oven() - 'std', 98, 0, 'OV-T', current_setting('test.v3')::bigint) $$, 'RF_STALE', 'a client that has not seen the sheet is told so');
 select throws_ok($$ select fl_t.cu('CU-1', fl_t.src('EX-1', 100), fl_t.steps(fl_t.hcm())) $$, 'RF_INVALID_LOT', 'HCM does not come first');
 select throws_ok($$ select fl_t.cu('CU-1', fl_t.src('EX-1', 100), fl_t.steps(fl_t.oven(), fl_t.hcm()), 98) $$, 'RF_INVALID_LOT', 'the two steps are not recorded together');
 select throws_ok($$ select fl_t.cu('CU-1', fl_t.src('EX-1', 100), fl_t.steps(fl_t.oven()), 98) $$, 'RF_INVALID_LOT', 'no quantity after Oven');
 select set_config('test.ov', fl_t.usage('OV-T')::text, true);
 select lives_ok($$ select fl_t.cu('CU-1', fl_t.src('EX-1', 100), fl_t.steps(fl_t.oven(166, '["temp","time"]'))) $$, 'Oven is recorded for 100 m');
 select is(fl_t.state('CU-1') || ' ' || (fl_t.lot('CU-1') ->> 'holdReasons'), 'true|-|0|0|0 ["Oven อุณหภูมิอบ 166 °C นอกสเปก 160±5"]', 'out of spec, still in progress');
-select is((fl_t.lot('CU-1') #> '{params,steps,0}') - 'by', jsonb_build_object('method', 'oven', 'temp', 166, 'time', 240, 'moldId', 'OV-T', 'shift', 'D', 'auto', '["time"]'::jsonb,
+select is(fl_t.lot('CU-1') #>> '{params,steps,0,std,id}', 'STD-FL1', 'the step keeps the sheet it was judged by');
+select is((fl_t.lot('CU-1') #> '{params,steps,0}') - 'by' - 'std', jsonb_build_object('method', 'oven', 'temp', 166, 'time', 240, 'moldId', 'OV-T', 'shift', 'D', 'auto', '["time"]'::jsonb,
   'at', current_setting('test.now_ms')::bigint), 'the step keeps its oven, time and the auto field');
 select is(fl_t.state('EX-1'), 'false|pass|240|2|120', 'the rubber is taken from the extrusion lot at Oven');
 select is(fl_t.usage('OV-T') - current_setting('test.ov')::numeric, 10::numeric, 'the oven counts 100 / 10 cycles');
@@ -335,17 +344,17 @@ select throws_ok($$ select fl_t.fin('FN-0', fl_t.src('CU-1', 10), 10) $$, 'RF_IN
 select throws_ok($$ select fl_t.cu('CU-1', fl_t.src('EX-1', 100), fl_t.steps(fl_t.oven(), fl_t.oven()), 98, 0, 'HC-T') $$, 'RF_INVALID_LOT', 'the second step is HCM');
 select throws_ok($$ select fl_t.cu('CU-1', fl_t.src('EX-1', 100), fl_t.steps(fl_t.oven(), fl_t.hcm()), 98, 3, 'HC-T') $$, 'RF_INVALID_LOT', 'good + scrap cannot exceed what went in');
 select throws_ok($$ select fl_t.cu('CU-1', fl_t.src('EX-1', 100), fl_t.steps(fl_t.oven(), fl_t.hcm()), 98, 0, 'NONE') $$, 'RF_INVALID_LOT', 'HCM needs a known line');
--- เส้นทางที่เปลี่ยนภายหลังไม่กระทบล็อตที่เริ่มแล้ว
-select public.app_sandbox_enter(current_setting('test.p_sbx_rb_mgr')::uuid);
-select lives_ok($$ select fl_t.rf('cureSpecs', jsonb_build_array(jsonb_set(fl_t.rec('cureSpecs', 'P-R3'), '{cure,route}', '"oven"')), 'saveCureSpec') $$, 'the RB head changes the route');
-select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
-select throws_ok($$ select fl_t.cu('CU-2', fl_t.src('EX-1', 10), fl_t.hcm(), 10, 0, 'HC-T') $$, 'RF_INVALID_LOT', 'a new lot follows the new route');
+-- ใบ Rev. ใหม่ที่ไม่มี HCM ไม่กระทบล็อตที่เริ่มแล้ว
+select fl_t.sheet(2, false);
+select throws_ok($$ select fl_t.cu('CU-2', fl_t.src('EX-1', 10), fl_t.hcm() || jsonb_build_object('std', fl_t.sheet_ref()), 10, 0, 'HC-T') $$, 'RF_INVALID_LOT', 'a new lot follows the new sheet');
+select throws_ok($$ select fl_t.cu('CU-2', fl_t.src('EX-1', 10), fl_t.steps(fl_t.oven())) $$, 'RF_INVALID_LOT', 'two steps need HCM values on the sheet');
 select lives_ok($$ select fl_t.cu('CU-1', fl_t.src('EX-1', 100), fl_t.steps(fl_t.oven(1), fl_t.hcm()), 98, 2, 'HC-T') $$, 'the started lot is finished with HCM');
 select is(fl_t.state('CU-1') || ' ' || (fl_t.lot('CU-1') #>> '{params,steps,0,temp}') || ' ' || (fl_t.lot('CU-1') ->> 'moldId'), 'false|hold|98|2|0 166 HC-T', 'held for the Oven step, whose value is kept');
 select is(fl_t.usage('HC-T'), 10::numeric, 'the HCM line counts (98 + 2) / 10 cycles');
 select throws_ok($$ select fl_t.cu('CU-1', fl_t.src('EX-1', 100), fl_t.steps(fl_t.oven(), fl_t.hcm(), fl_t.hcm()), 98, 2, 'HC-T') $$, 'RF_INVALID_TRANSITION', 'and takes no more steps');
 select lives_ok($$ select fl_t.cu('CU-2', fl_t.src('EX-1', 10), fl_t.oven(160, '["temp"]'), 10) $$, 'a one-step route');
-select is(fl_t.lot('CU-2') -> 'params', '{"method":"oven","temp":160,"time":240,"auto":["temp"]}'::jsonb, 'keeps the plain shape');
+select is((fl_t.lot('CU-2') -> 'params') - 'std', '{"method":"oven","temp":160,"time":240,"auto":["temp"]}'::jsonb, 'keeps the plain shape');
+select is(fl_t.lot('CU-2') #>> '{params,std,id}', 'STD-FL2', 'with the sheet in use when it was recorded');
 select is((select x ->> 'status' from (select fl_t.fin('FN-1', fl_t.src('CU-2', 10), 10)) s, lateral (select fl_t.rec('orders', 'WO-1') x) o), 'in_progress', 'finishing takes straight from the curing lot');
 select is(fl_t.state('CU-2') || ' ' || (fl_t.lot('FN-1') ->> 'qc'), 'false|pass|10|0|10 pass', 'and the whole flow ran without a transfer note');
 
@@ -385,13 +394,63 @@ select lives_ok($$ select fl_t.mix('MX-P3', 'REQ-3', 2, jsonb_build_array(fl_t.s
 select is(fl_t.lot('MX-P3') ->> 'qc' || ' ' || (fl_t.lot('MX-P3') ->> 'holdReasons'), 'hold ["เปิด NCR-F"]', 'and held for the open NCR');
 -- Oven แล้วรอ HCM: แก้ปริมาณที่ใช้และยกเลิกได้ ยางกลับล็อตฉีด
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_mgr')::uuid);
-select lives_ok($$ select fl_t.rf('cureSpecs', jsonb_build_array(jsonb_set(fl_t.rec('cureSpecs', 'P-R3'), '{cure,route}', '"oven_hcm"')), 'saveCureSpec') $$, 'the route is Oven then HCM again');
+select lives_ok($$ select fl_t.sheet(3, true) $$, 'a newer sheet has HCM again');
 select set_config('test.ov', fl_t.usage('OV-T')::text, true);
 select lives_ok($$ select fl_t.cu('CU-3', fl_t.src('EX-1', 100), fl_t.steps(fl_t.oven())) $$, 'Oven of 100 m');
 select lives_ok($$ select fl_t.fix('lots', 'CU-3', jsonb_build_object('sources', fl_t.src('EX-1', 60)), 'correctLot') $$, 'the head lowers it to 60 m');
 select is(fl_t.state('EX-1') || ' ' || (fl_t.usage('OV-T') - current_setting('test.ov')::numeric), 'false|pass|240|2|90 6', 'rubber and oven cycles follow');
 select lives_ok($$ select fl_t.fix('lots', 'CU-3', '{}', 'cancelLot') $$, 'and cancels it');
 select is(fl_t.state('EX-1') || ' ' || (fl_t.usage('OV-T') - current_setting('test.ov')::numeric), 'false|pass|240|2|30 0', 'everything goes back');
+
+-- 9. ล็อตอบที่บันทึกก่อนมีใบมาตรฐาน (ไม่มีคีย์ std): อ่านและแก้ด้วยกติกาเดิม (rf_cure_specs) ------------------------------------
+-- สเปกเดิมเขียนผ่าน RPC ไม่ได้แล้ว และล็อตใหม่ไม่เป็นรูปเดิม จึงใส่ทั้งสองอย่างตรงในตาราง (HCM เดิม = อุณหภูมิ เวลา ความดัน)
+reset role;
+insert into public.rf_cure_specs (is_test, item_code, cure) values (true, 'P-R3',
+  '{"route":"oven_hcm","oven":{"temp":{"target":160,"tol":5},"time":{"target":240,"tol":10}},"hcm":{"temp":{"target":200,"tol":6},"pressure":{"target":150,"tol":15}}}');
+update public.rf_master_state set version = version + 1 where is_test;
+create function fl_t.as_old(p_id text, p_steps jsonb, p_reasons jsonb default '[]') returns void language sql volatile security definer as $$
+  update public.rf_lots set params = jsonb_build_object('route', 'oven_hcm', 'steps', p_steps), hold_reasons = p_reasons where is_test and lot_no = p_id;
+  update public.rf_master_state set version = version + 1 where is_test;
+$$;
+create function fl_t.verdict(p_id text) returns jsonb language sql stable as $$
+  select jsonb_build_array(fl_t.lot(p_id) -> 'qc', fl_t.lot(p_id) -> 'holdReasons')
+$$;
+-- แก้ค่าของขั้นหนึ่ง (p_path ใต้ params)
+create function fl_t.fixat(p_id text, p_path text[], p_value jsonb) returns jsonb language sql volatile as $$
+  select fl_t.fix('lots', p_id, jsonb_build_object('params', jsonb_set(fl_t.lot(p_id) -> 'params', p_path, p_value)), 'correctLot')
+$$;
+set local role authenticated;
+select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
+select lives_ok($$ select fl_t.cu('CU-4', fl_t.src('EX-1', 20), fl_t.steps(fl_t.oven())) $$, 'a two-step lot, Oven');
+select lives_ok($$ select fl_t.cu('CU-4', fl_t.src('EX-1', 20), fl_t.steps(fl_t.oven(), fl_t.hcm()), 20, 0, 'HC-T') $$, 'and HCM');
+select fl_t.as_old('CU-4', '[{"method":"oven","temp":160,"time":240,"moldId":"OV-T"},{"method":"hcm","temp":200,"time":150,"pressure":150,"moldId":"HC-T"}]');
+select is(fl_t.lot('CU-4') #>> '{params,steps,1,pressure}', '150', 'an old two-step lot is still read with its pressure');
+select public.app_sandbox_enter(current_setting('test.p_sbx_rb_mgr')::uuid);
+select throws_ok($$ select fl_t.fix('lots', 'CU-4', jsonb_build_object('params', (fl_t.lot('CU-4') -> 'params') #- '{steps,1,pressure}'), 'correctLot') $$, 'RF_INVALID_LOT',
+  'an old HCM step still needs its pressure');
+select lives_ok($$ select fl_t.fixat('CU-4', '{steps,0,temp}', '170') $$, 'the head corrects the Oven temperature of the old lot');
+select is(fl_t.verdict('CU-4'), '["hold",["Oven อุณหภูมิอบ 170 °C นอกสเปก 160±5"]]'::jsonb, 'judged by the old cure spec of the item');
+select lives_ok($$ select fl_t.fixat('CU-4', '{steps,1,pressure}', '170') $$, 'and the HCM pressure');
+select is(fl_t.verdict('CU-4'), '["hold",["Oven อุณหภูมิอบ 170 °C นอกสเปก 160±5","HCM ความดัน 170 bar นอกสเปก 150±15"]]'::jsonb, 'with the old HCM rule');
+select is(fl_t.changes('CU-4'), '{"hcm.pressure":[150,170]}'::jsonb, 'the change names the step');
+select ok(not (fl_t.lot('CU-4') #> '{params,steps,0}' ? 'std') and not (fl_t.lot('CU-4') #> '{params,steps,1}' ? 'std'), 'an old lot gets no sheet key');
+-- ล็อตเดิมที่ค้างหลัง Oven: ต่อด้วย HCM แบบใหม่ (4 ตู้ เทียบใบที่ใช้งานตอนบันทึก) ขั้น Oven ยังเป็นกติกาเดิม
+select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
+select lives_ok($$ select fl_t.cu('CU-5', fl_t.src('EX-1', 20), fl_t.steps(fl_t.oven())) $$, 'another lot, Oven only');
+select fl_t.as_old('CU-5', '[{"method":"oven","temp":168,"time":240,"moldId":"OV-T"}]', '["Oven อุณหภูมิอบ 168 °C นอกสเปก 160±5"]');
+select throws_ok($$ select fl_t.cu('CU-5', fl_t.src('EX-1', 20), fl_t.steps(fl_t.oven(), '{"method":"hcm","temp":200,"time":150,"pressure":150}'::jsonb || jsonb_build_object('std', fl_t.sheet_ref('hcm'))), 20, 0, 'HC-T') $$, 'RF_INVALID_LOT',
+  'its HCM step cannot be recorded in the old shape any more (four cabinets are required)');
+select lives_ok($$ select fl_t.cu('CU-5', fl_t.src('EX-1', 20), fl_t.steps(fl_t.oven(), jsonb_set(fl_t.hcm(), '{cabinets,2,temp}', '207')), 20, 0, 'HC-T') $$,
+  'the old lot in progress is finished with the four cabinets');
+select is(fl_t.verdict('CU-5'), '["hold",["Oven อุณหภูมิอบ 168 °C นอกสเปก 160±5","HCM ตู้ 3 207 °C นอกสเปก 200±6"]]'::jsonb, 'held for the old Oven step and the new HCM step');
+select ok(not (fl_t.lot('CU-5') #> '{params,steps,0}' ? 'std') and fl_t.lot('CU-5') #>> '{params,steps,1,std,id}' = 'STD-FL3', 'only the new step has a sheet');
+select public.app_sandbox_enter(current_setting('test.p_sbx_rb_mgr')::uuid);
+select lives_ok($$ select fl_t.fixat('CU-5', '{steps,1,cabinets,2,temp}', '200') $$, 'the head corrects cabinet 3');
+select is(fl_t.verdict('CU-5'), '["hold",["Oven อุณหภูมิอบ 168 °C นอกสเปก 160±5"]]'::jsonb, 'the Oven step is still judged by the old cure spec');
+select is(fl_t.changes('CU-5'), '{"hcm.c3.temp":[207,200]}'::jsonb, 'the change names the cabinet');
+select lives_ok($$ select fl_t.fixat('CU-5', '{steps,0,temp}', '161') $$, 'and the Oven temperature');
+select is(fl_t.verdict('CU-5'), '["pass",[]]'::jsonb, 'now it passes');
+
 reset role;
 select throws_ok($$ update public.rf_lots set in_progress = true where is_test and lot_no = 'EX-1' $$, '23514', null, 'the table itself refuses an in-progress extrusion lot');
 select throws_ok($$ update public.rf_lots set in_progress = true where is_test and lot_no = 'MX-W1' $$, '23514', null, 'and an in-progress lot with a result');

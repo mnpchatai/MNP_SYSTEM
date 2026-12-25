@@ -126,7 +126,7 @@
   const ganttPopupOpen = () => Boolean(document.querySelectorAll("[data-gantt-ui] [data-popup]:not([hidden])").length);
   const isEditing = () => onRfRoute() && (dirty || Boolean(document.querySelectorAll("dialog[data-rf-dialog][open]").length) || ganttPopupOpen());
   // ช่องค้นหา/สแกน/ตัวเลือกบทบาทสาธิตไม่นับเป็นการแก้ · ปุ่มที่เปิดหน้า/dialog หรือสั่ง action เองไม่ได้แก้ฟอร์ม (dialog นับจากการเปิดอยู่)
-  const NOT_EDITING = "[data-rf-search], [data-rf-scan], [data-rf-user], [data-rf-open], [data-rf-go], [data-rf-action], [data-rf-close], [data-rf-retry], [data-rf-reset], [data-rf-purge], [data-rf-audit-reload], [data-rf-lots-toggle], [data-gantt-ui], [data-rf-floor]"; // data-rf-floor: ร่างของหน้างานอยู่ในหน่วยความจำ (rubberflow-pages-floor.js) วาดใหม่แล้วไม่หาย
+  const NOT_EDITING = "[data-rf-search], [data-rf-scan], [data-rf-user], [data-rf-open], [data-rf-go], [data-rf-action], [data-rf-close], [data-rf-retry], [data-rf-reset], [data-rf-purge], [data-rf-audit-reload], [data-rf-lots-toggle], [data-gantt-ui], [data-rf-floor], [data-rfs] button, [data-rfs-q], [data-rfs-pick], [data-rfs-all]"; // [data-rfs]: หน้าใบมาตรฐานนับเฉพาะช่องที่พิมพ์ในใบ · data-rf-floor: ร่างของหน้างานอยู่ในหน่วยความจำ (rubberflow-pages-floor.js) วาดใหม่แล้วไม่หาย
   function markDirty(event) {
     if (!store.isRemote() || !event?.isTrusted || !onRfRoute()) return;
     const target = event.target;
@@ -346,6 +346,11 @@
       wakeBom(bom);
     } catch { /* ไม่มีชื่อก็แสดงรหัสอย่างเดียว */ }
     return null;
+  }
+  // สูตรยางของ BOM (รหัสสูตรยาง → สูตรผสมของ RubberFlow) ใช้เทียบใบมาตรฐานกับสูตร · BOM ยังไม่โหลด = ไม่เทียบ
+  function bomCompounds() {
+    const bom = bomStore();
+    try { return bom?.status() === "ready" ? bom.data().compounds ?? [] : []; } catch { return []; }
   }
   function bomJobOfAction(name, payload) {
     if (name !== "recordFinishing" && name !== "addQcRecord") return null;
@@ -606,6 +611,7 @@
         } catch { return []; }
       },
       bomItems: () => bomItems(),
+      bomCompounds: () => bomCompounds(),
       // WO ที่ยกเลิกพร้อมใบที่ฝ่ายวางแผนเลือกหยุด: บันทึกล็อตตกแต่งได้ (ปลายทางคลังยางเส้นยาว SR เท่านั้น) · null = BOM ยังไม่โหลด (bomLoaded รอได้)
       bomSalesStopped,
       // WO ที่ผูกงานของ BOM (กฎเดียวกับ private.bom_rod_wo_linked): มี sourceJobId และงานนั้นมีอยู่ใน BOM ที่โหลดแล้ว

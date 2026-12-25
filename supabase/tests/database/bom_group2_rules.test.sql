@@ -1,7 +1,8 @@
 -- กลุ่มแก้ 2 หลังทดสอบซ้ำ (20261129010000_bom_group2_rules.sql) ตรวจทั้งฝั่งอนุญาตและปฏิเสธของทุกกติกา:
 --   N1  ฝ่ายวางแผนปิดงานที่ผูก WO: planned / released ยกเลิก · in_progress / on_hold หยุด (ล็อตคงอยู่) · completed คงเดิม · RF version +1 และ audit bom:closeJob
 --       ปิดไม่สำเร็จไม่แตะ WO · งานที่ไม่ผูก WO ไม่แตะ RubberFlow · ป้อนกลับจาก RubberFlow ของงานที่ยังเปิดยังทำงาน
---   N2  สเปกมิติการฉีดอยู่ที่สูตร (rf_recipes.extrusion_spec): รูปผิดถูกปฏิเสธ · ร่างแก้ได้ · อนุมัติแล้วแก้ไม่ได้ · ล็อตฉีดกักเฉพาะค่าที่สูตรของ WO กำหนด
+--   N2  สเปกมิติการฉีดอยู่ที่สูตร (rf_recipes.extrusion_spec): รูปผิดถูกปฏิเสธ · ร่างแก้ได้ · อนุมัติแล้วแก้ไม่ได้
+--       ตั้งแต่ 20270310010000 ล็อตฉีดใหม่ไม่อ่านสเปกนี้ (ใช้ใบมาตรฐาน: rf_standards.test.sql) · ล็อตเดิมที่ไม่มีคีย์ std แก้แล้วยังกักเฉพาะค่าที่สูตรของ WO กำหนด
 --   U9  แก้บรรทัด / หมายเหตุของ BOM ในฉบับเดิม: คนเดียวกัน วันเดียวกัน ฉบับล่าสุด ไม่มีใบที่ไม่ใช่ร่างใช้ และต่อท้ายประวัติ · ขาดข้อใด = BOM_REVISION_IMMUTABLE
 --   #376 ยอดดี / เสียเปลี่ยนต้องมีรายการรายงานที่ผลรวมตรงกันทุกผู้เรียกรวมฝ่ายวางแผนและ admin · คืนงานที่ยังไม่มียอดเป็นรอคิวแล้วลดแผนยังทำได้
 -- (authenticated อ่านตาราง bom_* / rf_* ตรงไม่ได้ จึงอ่านตารางและเรียก private.* ด้วย reset role เสมอ)
@@ -356,7 +357,7 @@ set local role authenticated;
 select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
 select is(g2_t.job('JOB-G-F') ->> 'qtyDone', '3', 'the open job received the 3 pieces');
 
--- 9. N2 ล็อตฉีดใช้สเปกของสูตรที่ WO ผูก ----------------------------------------------------------------------------
+-- 9. N2 ล็อตฉีดกับสเปกของสูตรที่ WO ผูก: ล็อตใหม่ไม่อ่านแล้ว · ล็อตเดิม (ไม่มีคีย์ std) แก้ด้วยกติกาเดิม ------------------------
 select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
 select ok(g2_t.rf(jsonb_build_object('orders', jsonb_build_object('upsert', jsonb_build_array(
   current_setting('test.wo')::jsonb || '{"id":"WO-GS","recipeId":"RC-S","customerPo":"S-1"}'::jsonb,
@@ -364,6 +365,19 @@ select ok(g2_t.rf(jsonb_build_object('orders', jsonb_build_object('upsert', json
   'the planner opens a work order for the recipe with a spec and one for the recipe without');
 select is(g2_t.wo('WO-GS') ->> 'recipeRevision', '1', 'the work order uses the approved revision 1');
 reset role;
+-- ทำล็อตที่บันทึกแล้วให้เป็นรูปเดิม (บันทึกก่อนมีใบมาตรฐาน = ไม่มีคีย์ std) · เจ้าของฐานข้อมูลเท่านั้น
+create function g2_t.as_old(p_id text, p_patch jsonb) returns void language sql volatile security definer as $$
+  update public.rf_lots set params = (params - 'std') || p_patch where is_test and lot_no = p_id;
+  update public.rf_master_state set version = version + 1 where is_test;
+$$;
+-- หัวหน้า RB แก้ค่าของล็อต (p_params = params ทั้งก้อน)
+create function g2_t.fix(p_id text, p_params jsonb) returns jsonb language sql volatile as $$
+  select g2_t.rf(jsonb_build_object('lots', jsonb_build_object('upsert', jsonb_build_array(
+    g2_t.lot(p_id) || jsonb_build_object('params', p_params, 'correction', jsonb_build_object('reason', 'วัดใหม่'))))), 'correctLot')
+$$;
+create function g2_t.verdict(p_id text) returns jsonb language sql stable as $$
+  select jsonb_build_array(g2_t.lot(p_id) -> 'qc', g2_t.lot(p_id) -> 'holdReasons')
+$$;
 update public.rf_orders set status = 'in_progress' where is_test and wo_no in ('WO-GS', 'WO-GN');
 insert into public.rf_molds (is_test, mold_no, name, kind, unit, clean_every) values (true, 'DIE-G2', 'หัวดายทดสอบ', 'die', 'm', 100000);
 insert into public.rf_lots (is_test, lot_no, stage, order_no, uom, good_qty, qc, transferred_qty) values
@@ -379,27 +393,40 @@ select ok(g2_t.rf(jsonb_build_object('transfers', jsonb_build_object('upsert', j
   (select x || '{"status":"received","qtyReceived":50}'::jsonb from jsonb_array_elements(public.app_rf_master() -> 'transfers') x where x ->> 'id' = 'TR-GS-1'),
   (select x || '{"status":"received","qtyReceived":50}'::jsonb from jsonb_array_elements(public.app_rf_master() -> 'transfers') x where x ->> 'id' = 'TR-GN-1')))), 'receiveTransfer') is not null,
   'RB receives both mixing transfers at extrusion');
-select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
 select is(g2_t.ex('EX-GS-1', 'WO-GS', 'TR-GS-1', 'MX-GS-1', '{"thickness":2.55,"width":18.1,"weightPerM":999}'::jsonb) -> 'changes' -> 'lots' -> 'upsert' -> 0 ->> 'qc', 'pass',
-  'in spec for the dimensions the recipe defines: pass (the weight per metre has no spec, so 999 g/m does not hold the lot)');
+  'a lot within the recipe spec is recorded and passes');
 select set_config('test.res', g2_t.ex('EX-GS-2', 'WO-GS', 'TR-GS-1', 'MX-GS-1', '{"thickness":2.7,"width":18,"weightPerM":160}'::jsonb)::text, true);
-select is(current_setting('test.res')::jsonb -> 'changes' -> 'lots' -> 'upsert' -> 0 ->> 'qc', 'hold',
-  'a thickness out of the approved revision spec holds the lot (the draft revision 2 with 2.7 does not apply to this work order)');
-select is(current_setting('test.res')::jsonb -> 'changes' -> 'lots' -> 'upsert' -> 0 -> 'holdReasons', '["ความหนา 2.7 mm นอกสเปก 2.5±0.12"]'::jsonb, 'the reason names only that measurement');
-select is(g2_t.ex('EX-GS-3', 'WO-GS', 'TR-GS-1', 'MX-GS-1', '{"thickness":2.5,"width":18.3,"weightPerM":160}'::jsonb) -> 'changes' -> 'lots' -> 'upsert' -> 0 -> 'holdReasons',
-  '["ความกว้าง 18.3 mm นอกสเปก 18±0.25"]'::jsonb, 'a width out of spec holds the lot');
-select set_config('test.res', g2_t.ex('EX-GN-1', 'WO-GN', 'TR-GN-1', 'MX-GN-1', '{"thickness":3.2,"width":3.2,"weightPerM":9}'::jsonb)::text, true);
-select is(current_setting('test.res')::jsonb -> 'changes' -> 'lots' -> 'upsert' -> 0 ->> 'qc', 'pass', 'a recipe without a spec never holds a lot for its dimensions');
-select is(current_setting('test.res')::jsonb -> 'changes' -> 'lots' -> 'upsert' -> 0 -> 'params' ->> 'thickness', '3.2', 'the measured values are still recorded');
--- 20270113010000 (RubberFlow batch 1 Part B): ค่าที่วัดบังคับเฉพาะคีย์ที่สเปกของสูตรกำหนด · ไม่ส่ง = ไม่เก็บ
+select is(current_setting('test.res')::jsonb -> 'changes' -> 'lots' -> 'upsert' -> 0 ->> 'qc', 'pass',
+  'a new lot does not read the recipe spec: a thickness outside it does not hold the lot');
+select is(current_setting('test.res')::jsonb -> 'changes' -> 'lots' -> 'upsert' -> 0 -> 'params' -> 'std', 'null'::jsonb, 'it records that there was no standard sheet');
+select lives_ok($$ select g2_t.ex('EX-GS-3', 'WO-GS', 'TR-GS-1', 'MX-GS-1', '{"thickness":2.5,"width":18.3,"weightPerM":160}'::jsonb) $$, 'another new lot, outside the recipe width');
+select lives_ok($$ select g2_t.ex('EX-GN-1', 'WO-GN', 'TR-GN-1', 'MX-GN-1', '{"thickness":3.2,"width":3.2,"weightPerM":9}'::jsonb) $$, 'a lot of the recipe without a spec');
 select lives_ok($$ select g2_t.ex('EX-GN-2', 'WO-GN', 'TR-GN-1', 'MX-GN-1', '{"width":3.2,"weightPerM":9}'::jsonb) $$,
   'a recipe without a spec does not require any measurement (20270113010000)');
-select ok(not ((select l -> 'params' from jsonb_array_elements(public.app_rf_master() -> 'lots') l where l ->> 'id' = 'EX-GN-2') ? 'thickness'),
-  'a measurement that was not sent is not stored');
-select throws_ok($$ select g2_t.ex('EX-GS-4', 'WO-GS', 'TR-GS-1', 'MX-GS-1', '{"width":18,"weightPerM":160}'::jsonb) $$, 'RF_INVALID_LOT',
-  'a dimension the recipe spec defines (thickness) is still required');
-select lives_ok($$ select g2_t.ex('EX-GS-5', 'WO-GS', 'TR-GS-1', 'MX-GS-1', '{"thickness":2.5,"width":18}'::jsonb) $$,
-  'the weight per metre has no spec in this recipe, so it may be left out');
+select ok(not (g2_t.lot('EX-GN-2') -> 'params' ? 'thickness'), 'a measurement that was not sent is not stored');
+select lives_ok($$ select g2_t.ex('EX-GS-4', 'WO-GS', 'TR-GS-1', 'MX-GS-1', '{"width":18,"weightPerM":160}'::jsonb) $$,
+  'a new lot is not asked for a dimension the recipe spec defines (thickness)');
+
+-- ล็อตเดิม: กติกาของสูตร revision ที่ WO ผูก ยังใช้ตอนแก้
+select g2_t.as_old('EX-GS-2', '{"thickness":2.5}');
+select g2_t.as_old('EX-GS-3', '{"width":18}');
+select g2_t.as_old('EX-GN-1', '{}');
+select g2_t.as_old('EX-GS-1', '{}');
+select throws_ok($$ select g2_t.fix('EX-GS-2', (g2_t.lot('EX-GS-2') -> 'params') || '{"thickness":2.7}') $$, 'RF_FORBIDDEN', 'RB staff cannot correct an old lot');
+select public.app_sandbox_enter(current_setting('test.p_sbx_rb_mgr')::uuid);
+select lives_ok($$ select g2_t.fix('EX-GS-2', (g2_t.lot('EX-GS-2') -> 'params') || '{"thickness":2.7}') $$, 'the RB head corrects a lot recorded before the standard sheets');
+select is(g2_t.verdict('EX-GS-2'), '["hold",["ความหนา 2.7 mm นอกสเปก 2.5±0.12"]]'::jsonb,
+  'a thickness out of the approved revision spec holds the old lot (not the draft revision 2 with 2.7), naming only that measurement');
+select ok(not (g2_t.lot('EX-GS-2') -> 'params' ? 'std'), 'and it stays a lot without a standard sheet key');
+select lives_ok($$ select g2_t.fix('EX-GS-3', (g2_t.lot('EX-GS-3') -> 'params') || '{"width":18.3}') $$, 'the width of another old lot is corrected');
+select is(g2_t.verdict('EX-GS-3'), '["hold",["ความกว้าง 18.3 mm นอกสเปก 18±0.25"]]'::jsonb, 'a width out of spec holds the old lot');
+select lives_ok($$ select g2_t.fix('EX-GN-1', (g2_t.lot('EX-GN-1') -> 'params') || '{"thickness":9.9}') $$, 'an old lot of the recipe without a spec is corrected');
+select is(g2_t.verdict('EX-GN-1'), '["pass",[]]'::jsonb, 'a recipe without a spec never holds a lot for its dimensions');
+select is(g2_t.lot('EX-GN-1') -> 'params' ->> 'thickness', '9.9', 'the measured values are still recorded');
+select throws_ok($$ select g2_t.fix('EX-GS-1', (g2_t.lot('EX-GS-1') -> 'params') - 'thickness') $$, 'RF_INVALID_LOT',
+  'a dimension the recipe spec defines (thickness) is still required when an old lot is corrected');
+select lives_ok($$ select g2_t.fix('EX-GS-1', (g2_t.lot('EX-GS-1') -> 'params') - 'weightPerM') $$,
+  'the weight per metre has no spec in this recipe, so a correction may leave it out');
 
 select * from finish();
 rollback;

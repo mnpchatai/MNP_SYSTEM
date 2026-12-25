@@ -126,34 +126,35 @@
   };
 
   // ---------- SPC / Cpk ----------
-  // มิติการฉีด: สเปกเป็นของสูตร (20261129010000) จึงแยกกราฟต่อสูตรและสเปก ล็อตใช้สเปกของ revision ที่ WO ผูก ล็อตที่สูตรไม่กำหนดค่านั้นไม่นับ
-  // id = ex.<ค่า>.<รหัสสูตร> (สเปกที่สองขึ้นไปของสูตรเดียวกันต่อท้าย .2 .3 และบอกสเปกในชื่อ)
-  function extrusionChars(rules, data) {
+  // จุดของล็อต → กราฟต่อ base และสเปก: ค่าเดียวกันที่สเปกต่างกัน (เช่น ใบมาตรฐานคนละ Rev.) แยกกราฟ ตัวที่สองขึ้นไปต่อท้าย id ด้วย .2 .3 และบอกสเปกในชื่อ
+  function chartsOf(rules, entries) {
     const groups = new Map();
-    for (const lot of data.lots.filter((row) => row.stage === "extrusion")) {
-      const order = data.orders.find((row) => row.id === lot.orderId);
-      const spec = rules.orderExtrusionSpec(data.recipes, order);
-      for (const key of rules.EXTRUSION_KEYS) {
-        if (!spec[key]) continue;
-        const group = `${key}\u0000${order.recipeId}\u0000${spec[key].target}\u0000${spec[key].tol}`;
-        if (!groups.has(group)) groups.set(group, { key, recipeId: order.recipeId, spec: spec[key], lots: [] });
-        groups.get(group).lots.push(lot);
-      }
+    for (const { lot, v, ...entry } of entries) {
+      const group = `${entry.base}\u0000${rules.specText(entry.spec)}`;
+      if (!groups.has(group)) groups.set(group, { ...entry, points: [] });
+      groups.get(group).points.push({ id: lot.id, at: lot.createdAt, v });
     }
-    const rows = [...groups.values()].sort((a, b) => rules.EXTRUSION_KEYS.indexOf(a.key) - rules.EXTRUSION_KEYS.indexOf(b.key) || (a.recipeId < b.recipeId ? -1 : a.recipeId > b.recipeId ? 1 : 0));
+    const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+    const rows = [...groups.values()].sort((a, b) => a.rank - b.rank || compare(a.code, b.code) || compare(a.base, b.base));
     const seen = new Map();
     return rows.map((row) => {
-      const base = `ex.${row.key}.${row.recipeId}`;
-      const n = (seen.get(base) ?? 0) + 1;
-      seen.set(base, n);
-      const several = rows.filter((other) => other.key === row.key && other.recipeId === row.recipeId).length > 1;
-      return {
-        id: n > 1 ? `${base}.${n}` : base,
-        label: `ฉีด · ${row.spec.label} · ${row.recipeId}${several ? ` (${rules.specText(row.spec)})` : ""}`,
-        spec: row.spec,
-        source: () => row.lots.map((lot) => ({ id: lot.id, at: lot.createdAt, v: lot.params?.[row.key] })),
-      };
+      const n = (seen.get(row.base) ?? 0) + 1;
+      seen.set(row.base, n);
+      const several = rows.filter((other) => other.base === row.base).length > 1;
+      return { id: n > 1 ? `${row.base}.${n}` : row.base, label: `${row.label}${several ? ` (${rules.specText(row.spec)})` : ""}`, spec: row.spec, source: () => row.points };
     });
+  }
+  // ขนาดยางดิบของล็อตฉีด: ล็อตที่มีใบมาตรฐาน = กราฟต่อรหัสยาง ใช้ช่วงที่เก็บไว้กับล็อต · ล็อตก่อนหน้านั้น = กราฟต่อสูตร ใช้สเปกของ revision ที่ WO ผูก · ค่าที่ไม่มีช่วงกักไม่นับ
+  // id = ex.<ค่า>.<รหัสยาง หรือรหัสสูตร>
+  function extrusionChars(rules, data) {
+    const keys = [...new Set([...rules.EXTRUSION_KEYS, ...rules.STD_RAW.map((field) => field.param)])];
+    return chartsOf(rules, data.lots.filter((row) => row.stage === "extrusion").flatMap((lot) => {
+      const order = data.orders.find((row) => row.id === lot.orderId);
+      const std = rules.hasStd(lot.params);
+      const code = std ? rules.orderItemCode(order) : order?.recipeId;
+      const specs = std ? Object.fromEntries(rules.STD_RAW.filter((field) => rules.pairHolds(lot.params.std?.spec?.[field.param])).map((field) => [field.param, { label: field.label, unit: field.unit, ...lot.params.std.spec[field.param] }])) : rules.orderExtrusionSpec(data.recipes, order);
+      return Object.entries(specs).map(([key, spec]) => ({ lot, code, base: `ex.${key}.${code}`, rank: keys.indexOf(key), label: `ฉีด · ${spec.label} · ${code}`, spec, v: lot.params?.[key] }));
+    }));
   }
   // อุณหภูมิปล่อยยางขั้น 2 ของการผสม: แยกกราฟต่อสูตรที่มีล็อตผสม · สเปก = ค่ามาตรฐานขั้น 2 ± dumpTol ของ revision ที่ WO ผูก (เดิมผูกสูตรตัวอย่างรหัสเดียว)
   // id = mx.dump.<รหัสสูตร> (สเปกที่สองขึ้นไปของสูตรเดียวกันต่อท้าย .2 .3 และบอกสเปกในชื่อ)
@@ -184,32 +185,28 @@
       };
     });
   }
-  // การอบ: สเปกเป็นของรหัสยางต่อวิธีอบ จึงแยกกราฟต่อค่า รหัสยาง และวิธี ตัดสินด้วยสเปกปัจจุบัน ล็อตที่ยางไม่มีสเปกของค่านั้นไม่นับ
-  // id = cu.<ค่า>.<วิธี>.<รหัสยาง> · ล็อตเก่าที่ไม่มีวิธีอบ = กราฟ cu.<ค่า> ของค่ากลางเดิม (มีเฉพาะเมื่อมีล็อตแบบนั้น)
+  // การอบ: แยกกราฟต่อค่า รหัสยาง และวิธีอบ (HCM แยกต่อตู้) · ล็อตที่มีใบมาตรฐานใช้ช่วงที่เก็บไว้กับล็อต ล็อตก่อนหน้านั้นใช้สเปกการอบเดิม · ค่าที่ไม่มีช่วงกักไม่นับ
+  // id = cu.<ค่า>.<วิธี>.<รหัสยาง> (ตู้ HCM = hcm1–hcm4) · ล็อตเก่าที่ไม่มีวิธีอบ = กราฟ cu.<ค่า> ของค่ากลางเดิม (มีเฉพาะเมื่อมีล็อตแบบนั้น)
   function curingChars(rules, data) {
     const lots = data.lots.filter((row) => row.stage === "curing");
-    const groups = new Map();
-    const valuesOf = (lot, methodId) => rules.cureStepsOf(lot).find((step) => step.method === methodId) ?? lot.params;
-    for (const { lot, method } of lots.flatMap((lot) => (rules.cureStepsOf(lot).length ? rules.cureStepsOf(lot) : [lot.params]).map((row) => ({ lot, method: rules.cureMethodOf(row?.method) })))) {
-      if (!method) continue;
-      const order = data.orders.find((row) => row.id === lot.orderId);
-      const itemCode = rules.orderItemCode(order);
-      const spec = rules.cureSpecOf(data, order, method.id);
-      for (const key of method.keys) {
-        if (!spec[key]) continue;
-        const id = `cu.${key}.${method.id}.${itemCode}`;
-        if (!groups.has(id)) groups.set(id, { id, key, method, itemCode, spec: { ...rules.cureField(method.id, key), ...spec[key] }, lots: [] });
-        groups.get(id).lots.push(lot);
-      }
-    }
     const keys = Object.keys(rules.OLD_CURE_SPEC);
-    const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-    const rows = [...groups.values()].sort((a, b) => keys.indexOf(a.key) - keys.indexOf(b.key) || compare(a.itemCode, b.itemCode) || compare(a.method.id, b.method.id));
-    const points = (list, key, methodId) => list.map((lot) => ({ id: lot.id, at: lot.createdAt, v: valuesOf(lot, methodId)?.[key] }));
+    const entries = lots.flatMap((lot) => (rules.cureStepsOf(lot).length ? rules.cureStepsOf(lot) : [lot.params]).flatMap((row) => {
+      const method = rules.cureMethodOf(row?.method);
+      if (!method) return [];
+      const order = data.orders.find((item) => item.id === lot.orderId);
+      const itemCode = rules.orderItemCode(order);
+      const entry = (part, key, label, spec, v) => ({ lot, code: itemCode, base: `cu.${key}.${part}.${itemCode}`, rank: keys.indexOf(key), label: `อบ · ${label} · ${itemCode} · ${method.label}`, spec, v });
+      if (row.cabinets) {
+        return row.cabinets.map((cabinet, index) => ({ cabinet, n: index + 1, pair: row.std?.spec?.cabinets?.[index]?.temp })).filter(({ pair }) => rules.pairHolds(pair))
+          .map(({ cabinet, n, pair }) => entry(`hcm${n}`, "temp", `อุณหภูมิตู้ ${n}`, { label: `อุณหภูมิตู้ ${n}`, unit: "°C", ...pair }, cabinet.temp));
+      }
+      const spec = rules.hasStd(row) ? row.std?.spec : rules.cureSpecOf(data, order, method.id);
+      return method.keys.filter((key) => rules.pairHolds(spec?.[key])).map((key) => { const meta = rules.cureField(method.id, key); return entry(method.id, key, meta.label, { ...meta, ...spec[key] }, row[key]); });
+    }));
     const old = lots.filter((lot) => !rules.cureMethodOf(lot.params?.method) && !rules.cureStepsOf(lot).length);
     return [
-      ...rows.map((row) => ({ id: row.id, label: `อบ · ${row.spec.label} · ${row.itemCode} · ${row.method.label}`, spec: row.spec, source: () => points(row.lots, row.key, row.method.id) })),
-      ...(old.length ? keys.map((key) => ({ id: `cu.${key}`, label: `อบ · ${rules.OLD_CURE_SPEC[key].label}`, spec: rules.OLD_CURE_SPEC[key], source: () => points(old, key) })) : []),
+      ...chartsOf(rules, entries),
+      ...(old.length ? keys.map((key) => ({ id: `cu.${key}`, label: `อบ · ${rules.OLD_CURE_SPEC[key].label}`, spec: rules.OLD_CURE_SPEC[key], source: () => old.map((lot) => ({ id: lot.id, at: lot.createdAt, v: lot.params?.[key] })) })) : []),
     ];
   }
   // ค่าที่ติดตาม: มาจากไหนและใช้สเปกใด
@@ -263,52 +260,6 @@
       rootNode.querySelector("[data-rf-pick]")?.addEventListener("submit", (event) => event.preventDefault());
     };
     return { html, picker, bind };
-  };
-
-  // ---------- สเปกการอบต่อรหัสยาง ----------
-  // รายการเดียว ใช้ทั้งหน้าสูตรยาง (แท็บสเปกการอบ) และโมดูล QA (แท็บ SPC): หนึ่งรหัสยางต่อแถว คอลัมน์ Oven และ HCM · กำหนด / แก้ได้เฉพาะหัวหน้า RB หรือหัวหน้า QA (cureSpec)
-  const CURE_ROWS = 100;
-  views.cureSpecs = (ctx) => {
-    const { ui, rules, params, q } = ctx;
-    const needle = String(q ?? "").toLowerCase();
-    const list = rules.cureItems(ctx.data).filter((item) => !needle || item.itemCode.toLowerCase().includes(needle));
-    const limit = Math.max(CURE_ROWS, Math.min(5000, Number(params.get("n")) || CURE_ROWS));
-    const shown = list.slice(0, limit);
-    const may = ctx.can("cureSpec");
-    const rows = shown.map((item) => {
-      const cells = rules.CURE_METHODS.map((method) => {
-        const text = rules.cureSpecText(method.id, item.spec?.cure?.[method.id]);
-        return `<td class="small">${text ? esc(text) : '<span class="muted">ยังไม่กำหนด</span>'}</td>`;
-      }).join("");
-      const label = item.empty ? "กำหนดสเปก" : "แก้ไข";
-      const route = rules.cureRouteOf(item.spec?.cure?.route);
-      return `<tr><td class="rf-mono">${esc(item.itemCode)}</td><td class="small">${route ? esc(route.label) : '<span class="muted">เลือกตอนบันทึก</span>'}</td>${cells}${may ? `<td class="right">${ui.openButton(label, "cureSpec", { itemCode: item.itemCode }, { className: "secondary small", ariaLabel: `${label} ${item.itemCode}` })}</td>` : ""}</tr>`;
-    });
-    const search = `<form novalidate class="rf-search" data-rf-search role="search"><label class="sr-only" for="rf-cure-q">ค้นหา</label>${ui.input("q", { id: "rf-cure-q", type: "search", value: q, placeholder: "ค้นหารหัสยาง…" })}<button class="btn rf-btn secondary" type="submit">ค้นหา</button></form>`;
-    const clear = q ? ui.link("ล้างตัวกรอง", ctx.pageUrl({ q: null, n: null }), "btn rf-btn secondary small") : "";
-    const more = list.length > shown.length ? `<div class="rf-card-pad rf-row">${ui.link(`แสดงเพิ่ม (อีก ${list.length - shown.length})`, ctx.pageUrl({ n: limit + CURE_ROWS }), "btn rf-btn secondary small")}</div>` : "";
-    const head = ["รหัสยาง", "เส้นทางอบ", ...rules.CURE_METHODS.map((method) => method.label), ...(may ? [{ label: "จัดการ", className: "right" }] : [])];
-    return ui.card(`<div class="rf-listbar">${search}${clear}</div>${ui.table(head, rows, { emptyText: q ? "ไม่พบรหัสยาง" : "ยังไม่มีรหัสยาง" })}${more}`, { flush: true });
-  };
-
-  // ค่าเป้าหมาย ± ค่าเผื่อของแต่ละค่าต่อวิธีอบ · เว้นว่างทั้งคู่ = ไม่กำหนด (action ตรวจคู่ที่กรอกครึ่งเดียว)
-  dialogs.cureSpec = (ctx, { itemCode = "" } = {}) => {
-    const { ui, rules } = ctx;
-    if (!itemCode || !ctx.can("cureSpec")) return null;
-    const row = (ctx.data.cureSpecs ?? []).find((item) => item.id === itemCode) ?? null;
-    const parts = rules.CURE_METHODS.map((method) => {
-      const spec = row?.cure?.[method.id] ?? {};
-      const inputs = method.keys.map((key) => {
-        const meta = rules.cureField(method.id, key);
-        const half = (part, label) => ui.field(label, ui.input(`cure.${method.id}.${key}.${part}`, { type: "number", step: "any", min: 0, value: spec[key] ? String(spec[key][part]) : "" }));
-        return `${half("target", `${meta.label} ค่าเป้าหมาย (${meta.unit})`)}${half("tol", `${meta.label} ค่าเผื่อ ± (${meta.unit})`)}`;
-      }).join("");
-      return `<fieldset class="rf-mix-part"><legend>${esc(method.label)}</legend><div class="rf-grid rf-g2">${inputs}</div></fieldset>`;
-    }).join("");
-    const route = ui.field("เส้นทางอบ", ui.select("cure.route", [{ value: "", label: "ไม่กำหนด (เลือก Oven หรือ HCM ตอนบันทึก)" }, ...rules.CURE_ROUTES.map((item) => ({ value: item.id, label: item.label }))], { value: row?.cure?.route ?? "" }));
-    const edited = row?.updatedBy ? `<p class="small muted">${esc(`แก้ไขล่าสุด ${row.updatedBy} · ${rules.fmtDateTime(row.updatedAt)}`)}</p>` : "";
-    const html = ui.dialog("cureSpec", `สเปกการอบ · ${itemCode}`, `<form novalidate data-rf-form="saveCureSpec" data-rf-args='${esc(JSON.stringify({ itemCode }))}' data-rf-success="บันทึกสเปกการอบ {result} แล้ว" id="rf-cure-spec"><div class="rf-grid rf-g2">${route}</div><div class="rf-mix rf-mix-parts" data-rf-mod="curing">${parts}</div>${edited}</form>`, { wide: true, footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="rf-cure-spec">บันทึกสเปก</button>` });
-    return { html };
   };
 
   // ---------- สืบย้อนกลับ ----------

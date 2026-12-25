@@ -16,6 +16,7 @@ const FILES = [
   "modules/rubberflow-store.js",
   "modules/rubberflow-ui.js",
   "modules/rubberflow-scanner.js",
+  "modules/rubberflow-pages-standards.js",
   "modules/rubberflow-pages-plan.js",
   "modules/rubberflow-floor.js",
   "modules/rubberflow-pages-floor.js",
@@ -191,9 +192,9 @@ test("the dashboard, stations and quality pages show the prototype's facts from 
   const extrusion = await env.render("p=extrusion");
   assert.match(extrusion, new RegExp(`data-row="lot:${resting.id}\\|extrude"`), "the lot itself is the source");
   assert.doesNotMatch(extrusion, /data-rf-form="recordExtrusion"|ด่านรับมอบ/);
-  // ช่วงของขนาดมาจากสูตรของ WO อยู่ที่หัวตาราง · ช่องขนาดว่างให้วัดจริง
+  // ช่วงของขนาดมาจากใบมาตรฐานของรหัสยาง อยู่ที่หัวตาราง · ช่องขนาดว่างให้วัดจริง · น้ำหนักต่อเมตรไม่อยู่ในใบ จึงไม่อยู่ในตาราง
   assert.match(extrusion, /ความหนา <small>mm<\/small><small class="rff-range">2\.5 ± 0\.12<\/small>/);
-  for (const key of ["thickness", "width", "weightPerM", "goodQty"]) assert.match(extrusion, new RegExp(`data-k="${key}"[^>]*value=""`), `${key} starts empty`);
+  for (const key of ["rpm", "thickness", "width", "goodQty"]) assert.match(extrusion, new RegExp(`data-k="${key}"[^>]*value=""`), `${key} starts empty`);
   assert.doesNotMatch(extrusion, /\(m\/pcs\)/);
   // .rf-hint ตั้ง display:block จึงต้องมีกฎ [hidden] ของตัวเอง ไม่งั้น attribute hidden ไม่ซ่อนข้อความจริง
   assert.match(fs.readFileSync("styles.css", "utf8"), /\.rf-hint\[hidden\]\s*\{\s*display:\s*none;?\s*\}/, "a hidden spec hint is really hidden");
@@ -209,10 +210,10 @@ test("the dashboard, stations and quality pages show the prototype's facts from 
   assert.doesNotMatch(ncrAnswer, /data-rf-form="closeNcr"/, "RB answers the NCR; QA closes it in #/qa");
   const ncr = quality.ncrList(qctx, { canClose: true });
   assert.match(ncr, /data-rf-form="closeNcr"/, "the open NCR has a close form for QC (in the QA module)");
-  const spc = quality.spc(env.ctx("ch=cu.temp.hcm.DS-1825"));
+  const spc = quality.spc(env.ctx("ch=cu.temp.oven.RB-DM04-05-BK01-2000-2.5-18"));
   assert.match(spc.html, /แผนภูมิควบคุม · อบ · อุณหภูมิอบ/);
   assert.match(spc.html, /rf-spc-chart/);
-  assert.match(spc.picker, /<option value="cu.temp.hcm.DS-1825" selected>/);
+  assert.match(spc.picker, /<option value="cu\.temp\.oven\.RB-DM04-05-BK01-2000-2\.5-18" selected>/);
   const trace = quality.trace(env.ctx(`q=${env.store.data().fgBoxes[0].id}`)).html;
   assert.match(trace, /ย้อนกลับไปต้นทาง/);
   assert.match(trace, /rf-node is-hit/);
@@ -1004,7 +1005,7 @@ const withSteps = () => {
 };
 
 test("every form of RubberFlow and BOM is novalidate, so the browser never shows its English bubble", () => {
-  const files = ["modules/rubberflow-pages-plan.js", "modules/rubberflow-floor.js", "modules/rubberflow-pages-floor.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js", "modules/factory-kit.js", "modules/bom-pages.js", "modules/bom-hub.js", "modules/module-bom.js"];
+  const files = ["modules/rubberflow-pages-standards.js", "modules/rubberflow-pages-plan.js", "modules/rubberflow-floor.js", "modules/rubberflow-pages-floor.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js", "modules/factory-kit.js", "modules/bom-pages.js", "modules/bom-hub.js", "modules/module-bom.js"];
   let count = 0;
   for (const file of files) {
     for (const line of fs.readFileSync(file, "utf8").split("\n")) {
@@ -1354,24 +1355,18 @@ test("a mold card status also follows the PM life, the return dialog names the f
   assert.doesNotMatch(orders, /สี[A-Z]{2}\d{2}/, "a space between 'สี' and the colour code");
 });
 
-test("the extrusion spec lives on the recipe: the recipe form edits it, the recipe page shows it, and SPC charts each recipe's own spec (N2)", async () => {
+test("the extrusion spec left the recipe: no recipe form asks for it, a recipe that still has one shows it for its old lots, and SPC charts old lots by recipe and new lots by sheet", async () => {
   const env = load();
   env.store.setUser("U01");
   const dialogs = env.context.MNP_RUBBERFLOW_DIALOGS;
-  // ฟอร์มสูตร: หกช่องไม่บังคับ (ค่ามาตรฐาน + ค่าเผื่อ ต่อมิติ) · สูตร Door Seal ที่อนุมัติแล้วตั้งต้นด้วยสเปกเดิมในฉบับแก้ไขใหม่
-  const blank = dialogs.recipeEdit(env.ctx(), { id: "RC-NBR-OR02" }).html;
-  for (const key of ["thickness", "width", "weightPerM"]) {
-    assert.match(blank, new RegExp(`name="extrusionSpec\\.${key}\\.target"[^>]*value=""`), `${key} target is optional and empty`);
-    assert.match(blank, new RegExp(`name="extrusionSpec\\.${key}\\.tol"[^>]*value=""`));
-  }
-  assert.doesNotMatch(blank, /extrusionSpec[^"]*"[^>]*required/, "no spec field is required");
-  const edit = dialogs.recipeEdit(env.ctx(), { id: "RC-EPDM-DS01" }).html;
-  assert.match(edit, /name="extrusionSpec\.thickness\.target"[^>]*value="2.5"/);
-  assert.match(edit, /name="extrusionSpec\.weightPerM\.tol"[^>]*value="6"/);
-  // หน้าสูตร: บอกสเปกครั้งเดียวในรายละเอียด · สูตรที่ไม่มีสเปกบอกว่าไม่กักตามมิติ
-  assert.match(text(await env.render("p=recipes&sel=RC-EPDM-DS01")), /สเปกมิติการฉีด ความหนา 2.5 ± 0.12 mm · ความกว้าง 18 ± 0.25 mm · น้ำหนักต่อเมตร 160 ± 6 g\/m/);
-  assert.match(text(await env.render("p=recipes&sel=RC-NBR-OR02")), /สเปกมิติการฉีด ไม่กำหนด \(ล็อตฉีดไม่ถูกกักตามมิติ\)/);
-  // ฟอร์มส่งสเปกเป็นตัวเลข · กรอกค่ามาตรฐานโดยไม่มีค่าเผื่อ = ไม่บันทึก
+  // ฟอร์มสูตรทุกแบบไม่ถามขนาดยางดิบแล้ว (อยู่ในใบมาตรฐาน)
+  const doorSeal = env.store.data().recipes.find((row) => row.id === "RC-EPDM-DS01");
+  for (const id of ["RC-NBR-OR02", "RC-EPDM-DS01", "DEMO-W01"]) assert.doesNotMatch(dialogs.recipeEdit(env.ctx(), { id }).html, /extrusionSpec|สเปกมิติ/, id);
+  // หน้าสูตร: สูตรที่มีสเปกเดิมบอกว่าใช้กับล็อตเดิม · สูตรที่ไม่มีไม่พูดถึง
+  assert.doesNotMatch(await env.render("p=recipes&sel=RC-EPDM-DS01"), /สเปกมิติการฉีด/);
+  doorSeal.extrusionSpec = { thickness: { target: 2.5, tol: 0.1 }, weightPerM: { target: 160, tol: 6 } };
+  assert.match(text(await env.render("p=recipes&sel=RC-EPDM-DS01")), /สเปกมิติการฉีด \(ล็อตเดิม\) ความหนา 2.5 ± 0.1 mm · น้ำหนักต่อเมตร 160 ± 6 g\/m/);
+  // คำสั่งบันทึกสูตรยังรับสเปกเดิมได้ (หน้าเว็บรุ่นก่อนหน้านี้ที่เปิดค้างอยู่) และตรวจเหมือนเดิม
   const submit = async (values) => {
     const form = { ...env.root, dataset: { rfForm: "createRecipe", rfSuccess: "ok" }, handlers: {}, __values: {
       productCode: "", uom: "m", batchKg: "50", yieldPerKg: "6", restHours: "4", dumpTol: "5",
@@ -1390,12 +1385,16 @@ test("the extrusion spec lives on the recipe: the recipe form edits it, the reci
   assert.match(env.log.toasts.at(-1)[0], /กรอกความกว้างทั้งค่ามาตรฐานและค่าเผื่อ/);
   await submit({ id: "RC-SPEC-3" });
   assert.equal("extrusionSpec" in env.store.data().recipes.find((row) => row.id === "RC-SPEC-3"), false, "no spec typed = no spec");
-  // SPC: กราฟมิติแยกต่อสูตรที่มีสเปก (Door Seal) · ล็อตของสูตรโอริงที่ไม่มีสเปกไม่เข้ากราฟ
-  const built = env.context.MNP_RUBBERFLOW_VIEWS.quality.spc(env.ctx());
-  const spc = `${built.picker}${built.html}`;
-  assert.match(spc, /<option value="ex\.thickness\.RC-EPDM-DS01" selected>ฉีด · ความหนา · RC-EPDM-DS01<\/option>/, "the first chart is the Door Seal thickness");
-  assert.doesNotMatch(spc, /ex\.[a-zA-Z]+\.RC-NBR-OR02/, "the O-ring recipe has no spec, so no extrusion chart");
-  assert.match(spc, /สเปก 2.5 ± 0.12 mm/);
+  // SPC: ล็อตใหม่แยกกราฟตามรหัสยางด้วยช่วงที่ล็อตเก็บไว้ · ล็อตเก่า (ไม่มีใบ) แยกตามสูตรด้วยสเปกของสูตร · ล็อตโอริงไม่มีทั้งสองอย่าง จึงไม่มีกราฟ
+  const quality = env.context.MNP_RUBBERFLOW_VIEWS.quality;
+  const spc = (query = "") => { const built = quality.spc(env.ctx(query)); return `${built.picker}${built.html}`; };
+  assert.match(spc(), /<option value="ex\.thickness\.RB-DM04-05-BK01-2000-2\.5-18" selected>ฉีด · ความหนา · RB-DM04-05-BK01-2000-2\.5-18<\/option>/, "the first chart is the Door Seal thickness");
+  assert.match(spc(), /สเปก 2.5 ± 0.12 mm/);
+  assert.doesNotMatch(spc(), /value="ex\.[a-zA-Z]+\.RC-/, "no lot from before the sheets");
+  const before = env.store.data().lots.filter((lot) => lot.stage === "extrusion" && lot.params.std).slice(0, 2);
+  for (const lot of before) delete lot.params.std;
+  assert.match(spc("ch=ex.thickness.RC-EPDM-DS01"), /<option value="ex\.thickness\.RC-EPDM-DS01" selected>[\s\S]*n = 2 · สเปก 2.5 ± 0.1 mm/, "old lots keep the recipe's own spec");
+  assert.doesNotMatch(spc(), /ex\.[a-zA-Z]+\.RC-NBR-OR02/, "the O-ring lots have neither, so no extrusion chart");
 });
 
 test("receiving a WIP hand-over belongs to the RB department and the planning group, not to SR; the hand-over page stays in RubberFlow and names no SR receiver", async () => {
@@ -1655,17 +1654,16 @@ test("the weight recipe form asks only for the recipe code and the materials: ne
   assert.doesNotMatch(await env.render("p=recipes&sel=RC-EPDM-DS01"), /data-rf-open="recipeStandards"/, "no button on an approved or PHR recipe");
   assert.equal(dialogs.recipeStandards(env.ctx(), { id: "RC-EPDM-DS01" }), null);
   const standards = dialogs.recipeStandards(env.ctx(), { id: "DEMO-W01" }).html;
-  for (const name of ["productCode", "uom", "yieldPerKg", "dumpTol", "mixerTemp1", "dumpTemp1", "mixMin1", "restHours1", "mixerTemp2", "dumpTemp2", "mixMin2", "restHours2", "extrusionSpec.thickness.target", "extrusionSpec.weightPerM.tol"]) assert.ok(standards.includes(`name="${name}"`), name);
-  for (const name of ["materialCode[]", "amount[]", "batchKg", "id"]) assert.equal(standards.includes(`name="${name}"`), false, `${name} is not in the standards dialog`);
+  for (const name of ["productCode", "uom", "yieldPerKg", "dumpTol", "mixerTemp1", "dumpTemp1", "mixMin1", "restHours1", "mixerTemp2", "dumpTemp2", "mixMin2", "restHours2"]) assert.ok(standards.includes(`name="${name}"`), name);
+  for (const name of ["materialCode[]", "amount[]", "batchKg", "id", "extrusionSpec.thickness.target"]) assert.equal(standards.includes(`name="${name}"`), false, `${name} is not in the standards dialog`);
   assert.match(standards, /name="dumpTemp1"[^>]*value="115"/);
   assert.match(standards, /\(จำเป็น\)/, "required marks stay");
   const args = JSON.parse(standards.match(/data-rf-args="([^"]*)"/)[1].replaceAll("&quot;", '"'));
   const before = plain(recipe("DEMO-W01", approved.revision + 1).items);
-  await submit({ rfForm: "saveRecipe", productCode: "FG-77", uom: "pcs", yieldPerKg: "7.5", restHours: "6", dumpTol: "3", mixerTemp1: "82", dumpTemp1: "118", mixMin1: "4", mixerTemp2: "92", dumpTemp2: "141", mixMin2: "3", "extrusionSpec.thickness.target": "2.5", "extrusionSpec.thickness.tol": "0.1" }, { rfArgs: JSON.stringify(args) });
+  await submit({ rfForm: "saveRecipe", productCode: "FG-77", uom: "pcs", yieldPerKg: "7.5", restHours: "6", dumpTol: "3", mixerTemp1: "82", dumpTemp1: "118", mixMin1: "4", mixerTemp2: "92", dumpTemp2: "141", mixMin2: "3" }, { rfArgs: JSON.stringify(args) });
   const edited = recipe("DEMO-W01", approved.revision + 1);
   assert.deepEqual([edited.productCode, edited.uom, edited.yieldPerKg, edited.restHours, edited.dumpTol], ["FG-77", "pcs", 7.5, 6, 3]);
   assert.deepEqual(plain(edited.stages), [{ stage: 1, mixerTemp: 82, dumpTemp: 118, mixMin: 4 }, { stage: 2, mixerTemp: 92, dumpTemp: 141, mixMin: 3 }]);
-  assert.deepEqual(plain(edited.extrusionSpec), { thickness: { target: 2.5, tol: 0.1 } });
   assert.deepEqual(plain(edited.items), before, "the items are untouched");
   assert.equal(edited.batchKg, 20);
   assert.equal(edited.revision, approved.revision + 1, "same draft, no new revision");
@@ -1721,7 +1719,7 @@ test("a new revision of a PHR recipe can switch to the weight form: one choice o
   choose(0);
   assert.deepEqual([parts.weight.hidden, parts.weight.disabled, parts.phr.hidden, parts.phr.disabled], [true, true, false, false], "back to PHR before saving is still possible");
 
-  // บันทึกเป็นแบบน้ำหนัก: ฉบับใหม่เป็นร่างแบบน้ำหนัก ค่ามาตรฐานการผสม รหัสสินค้า และสเปกการฉีดตามฉบับเดิม · ฉบับเดิมไม่ถูกแตะ
+  // บันทึกเป็นแบบน้ำหนัก: ฉบับใหม่เป็นร่างแบบน้ำหนัก ค่ามาตรฐานการผสมและรหัสสินค้าตามฉบับเดิม · ฉบับเดิมไม่ถูกแตะ
   const approved = plain(recipe("RC-EPDM-DS01"));
   const form = { ...env.root, dataset: { rfForm: "saveRecipe", rfSuccess: "ok" }, handlers: {}, __values: { id: "RC-EPDM-DS01", "materialCode[]": ["EPDM-55", "CB-N550", "S-80"], "stage[]": ["0", "1", "3"], "amount[]": ["21.4286", "19.2857", "320"], "unit[]": ["kg", "kg", "g"] } };
   form.addEventListener = (type, handler) => { form.handlers[type] = handler; };
@@ -1736,7 +1734,6 @@ test("a new revision of a PHR recipe can switch to the weight form: one choice o
   assert.equal(next.batchKg, 41.0343);
   assert.deepEqual([next.productCode, next.uom, next.yieldPerKg, next.restHours, next.dumpTol], [approved.productCode, approved.uom, approved.yieldPerKg, approved.restHours, approved.dumpTol]);
   assert.deepEqual(plain(next.stages), approved.stages.map((row, index) => ({ ...row, restHours: index === approved.stages.length - 1 ? approved.restHours : 0 })), "the single rest of the old recipe is the rest after its last step");
-  assert.deepEqual(plain(next.extrusionSpec), approved.extrusionSpec);
   assert.equal(env.context.MNP_RUBBERFLOW_RULES.isWeightRecipe(recipe("RC-EPDM-DS01", approved.revision)), false, "the approved PHR revision is untouched");
   // ร่างแบบน้ำหนักแก้ต่อเป็นน้ำหนัก ไม่มีตัวเลือกรูปแบบ (ไม่มีทางกลับเป็น PHR) · ฉบับแก้ไขใหม่ของสูตรแบบน้ำหนักก็ไม่มี
   for (const id of ["RC-EPDM-DS01", "DEMO-W01"]) {
@@ -2182,39 +2179,155 @@ test("one mixing record per batch: the form offers only waiting batches, keeps t
   }
 });
 
-test("cure specs on screen: the recipes tab and the dialog (set only with the right), the curing form asks for the method first and the lot lists show how each lot was cured", async () => {
+// ---------- ใบมาตรฐานการผลิต (modules/rubberflow-pages-standards.js) ----------
+// ผูก event ของหน้ากับ node จำลอง แล้วยิงเหมือนในเบราว์เซอร์
+function standardsPage(env, query = "p=recipes&view=std") {
+  env.log.hash = `#/rubberflow?${query}`;
+  const setHash = (_, __, href) => { env.log.hash = href.slice(href.indexOf("#")); };
+  env.context.history = { replaceState: setHash, pushState: setHash };
+  const node = { handlers: {}, isConnected: true, innerHTML: "", addEventListener(type, handler) { this.handlers[type] = handler; }, querySelector: () => null, querySelectorAll: () => [], contains: () => false };
+  const ctx = env.ctx(query);
+  const view = env.context.MNP_RUBBERFLOW_STANDARDS.view(ctx);
+  view.bind({ querySelector: () => node });
+  const settle = () => new Promise((resolve) => { setImmediate(resolve); });
+  const at = (selector, dataset, form) => ({ closest: (asked) => (asked === selector ? { dataset, parentElement: form } : null) });
+  return {
+    view, node,
+    click: async (selector, dataset = {}, extra = {}) => {
+      const target = { closest: (asked) => (asked === selector ? { dataset, parentElement: { querySelector: () => ({ value: extra.value ?? "" }) } } : asked === "[data-rfs-form]" && extra.form ? { dataset: { rfsForm: extra.form } } : null) };
+      await node.handlers.click({ target });
+      await settle();
+    },
+    type: (key, path, value) => {
+      const field = { value, dataset: { rfsF: path }, matches: (selector) => selector === "[data-rfs-f]", closest: (selector) => (selector === "[data-rfs-form]" ? { dataset: { rfsForm: key } } : null), removeAttribute() {} };
+      node.handlers.input({ target: field });
+    },
+    submit: async (key) => { node.handlers.submit({ preventDefault() {}, target: { dataset: { rfsForm: key } } }); await settle(); },
+    at,
+  };
+}
+const DOOR_STD = "RB-DM04-05-2000-2.5-18";
+
+test("standard sheets on screen: the recipes tab lists them with their state, a sheet reads in production order, and only the right people get buttons", async () => {
   const env = load();
   const dialogs = () => env.context.MNP_RUBBERFLOW_DIALOGS;
   env.store.setUser("U02"); // manager
-  const data = env.store.data();
-  data.cureSpecs = [{ id: "DS-1825", cure: { oven: { temp: { target: 160, tol: 5 }, time: { target: 240, tol: 10 } } }, updatedBy: "หัวหน้า ทดสอบ", updatedAt: Date.now() }];
-  const plain = await env.render("p=recipes");
-  assert.match(plain, /href="#\/rubberflow\?p=recipes&amp;view=cure">สเปกการอบ<\/a>/);
-  const list = await env.render("p=recipes&view=cure");
-  assert.match(list, /<th>เส้นทางอบ<\/th>/);
-  assert.match(list, /<td class="rf-mono">DS-1825<\/td><td class="small"><span class="muted">เลือกตอนบันทึก<\/span><\/td><td class="small">160 ± 5 °C · 240 ± 10 นาที<\/td><td class="small"><span class="muted">ยังไม่กำหนด<\/span><\/td>/);
-  assert.match(list, /data-rf-open="cureSpec" data-rf-args="\{&quot;itemCode&quot;:&quot;DS-1825&quot;\}" aria-label="แก้ไข DS-1825"/);
-  assert.match(list, /aria-label="กำหนดสเปก /, "an item without any spec");
-  assert.ok(list.indexOf("กำหนดสเปก ") < list.indexOf("แก้ไข DS-1825"), "items without a spec come first");
-  assert.doesNotMatch(list, /undefined|NaN/);
-  assert.match(await env.render("p=recipes&view=cure&q=zzz"), /ไม่พบรหัสยาง/);
+  assert.match(await env.render("p=recipes"), /href="#\/rubberflow\?p=recipes&amp;view=std">มาตรฐานการผลิต<\/a>/);
+  const list = await env.render("p=recipes&view=std");
+  assert.match(list, /data-rfs-st="fix"[^>]*>ต้องแก้ <b>1<\/b>/);
+  assert.match(list, /data-rfs-st="ready"[^>]*>รออนุมัติ <b>2<\/b>/);
+  assert.match(list, /data-rfs-st="approved"[^>]*>ใช้งาน <b>4<\/b>/, "a retired revision is not in the list");
+  assert.match(list, /data-rf-open="standardTols"/);
+  assert.match(list, /สร้างใบมาตรฐาน<\/a>/);
+  assert.doesNotMatch(list, /undefined|NaN|type="checkbox"/);
+  assert.equal(await env.render("p=recipes&view=cure"), list, "the old link opens the same page");
+  assert.match(await env.render("p=recipes&view=std&q=zzz"), /ไม่พบใบที่ตรงกับ “zzz”/);
+  assert.match(await env.render("p=recipes&view=std&st=ready"), /data-rfs-pick=/, "ticks only on sheets that wait for approval");
 
-  const dialog = dialogs().cureSpec(env.ctx(), { itemCode: "DS-1825" }).html;
-  assert.match(dialog, /<h3>สเปกการอบ · DS-1825<\/h3>/);
-  assert.match(dialog, /data-rf-form="saveCureSpec"/);
-  assert.match(dialog, /<legend>Oven<\/legend>[\s\S]*name="cure\.oven\.temp\.target" type="number" value="160"[\s\S]*<legend>HCM<\/legend>[\s\S]*name="cure\.hcm\.pressure\.tol" type="number" value=""/);
-  assert.doesNotMatch(dialog, /name="cure\.oven\.pressure/, "Oven has no pressure");
-  assert.equal((dialog.match(/แก้ไขล่าสุด หัวหน้า ทดสอบ/g) ?? []).length, 1);
+  const id = env.store.data().standards.find((row) => row.itemCode === DOOR_STD && row.status === "approved").id;
+  const html = await env.render(`p=recipes&view=std&sel=${id}`);
+  const sheet = text(html.slice(html.indexOf("rfs-flow")));
+  assert.match(sheet, /ผสมขั้น 1–2[\s\S]*ขั้นที่ 3 ก่อนฉีด[\s\S]*ฉีดยาง[\s\S]*ตู้อบ \(Oven\)[\s\S]*HCM[\s\S]*ประวัติ Rev\./);
+  assert.match(sheet, /ความหนา 2\.5 ± 0\.12 mm กักล็อต/);
+  assert.match(sheet, /รอบเครื่อง 540 หรือ 600 RPM บันทึก/);
+  assert.match(sheet, /ตู้ 1 88 ± 5 °C กักล็อต สายพาน 4\.2/, "the department's tolerance fills the sheet's gap");
+  assert.match(sheet, /ไม่ตรงกับสูตร RC-EPDM-DS01 Rev\.\d+ ตอนผสมระบบใช้ตัวเลขของสูตร/);
+  assert.match(html, /data-rfs-edit="rev:/, "an approved sheet is changed by a new revision");
 
+  const ready = env.store.data().standards.find((row) => row.status === "draft" && env.context.MNP_RUBBERFLOW_RULES.standardState(row) === "ready");
+  assert.match(dialogs().standardApprove(env.ctx(), { ids: [ready.id] }).html, /ใบแรกของรหัสนี้[\s\S]*ยังไม่มีค่าเผื่อ จึงบันทึกได้แต่ไม่กักล็อต/);
+  assert.match(dialogs().standardTols(env.ctx()).html, /name="tols\.hcmLow"[^>]*value="5"/);
+  assert.match(dialogs().standardSheet(env.ctx(), { id }).html, /ใบมาตรฐาน RB-DM04-05-2000-2\.5-18 · BK01 Rev\.2/);
+
+  env.store.setUser("U03"); // planning: reads and drafts, cannot approve or set a tolerance
+  const reader = await env.render(`p=recipes&view=std&sel=${ready.id}`);
+  assert.match(reader, /rfs-flow/);
+  assert.match(reader, /data-rfs-edit=/);
+  assert.doesNotMatch(reader, /data-rf-open="standard(Approve|Tols)"/);
+  assert.equal(dialogs().standardApprove(env.ctx(), { ids: [ready.id] }), null);
+  assert.equal(dialogs().standardTols(env.ctx()), null);
+});
+
+test("standard sheets: text from the data is escaped everywhere, also in the dialogs and in a half-typed form", async () => {
+  const env = load();
+  env.store.setUser("U02");
+  const sheet = env.store.data().standards.find((row) => row.itemCode === DOOR_STD && row.status === "approved");
+  Object.assign(sheet, { customer: XSS, source: XSS, approvedBy: XSS });
+  sheet.values.mix.notes = [XSS];
+  sheet.values.oven.tray = XSS;
+  sheet.values.hcm.exitSize = XSS;
+  const draft = env.store.data().standards.find((row) => row.status === "draft");
+  Object.assign(draft, { issues: [{ path: "oven.min", text: XSS }], source: XSS, customer: XSS });
+  for (const query of [`sel=${sheet.id}`, `sel=${draft.id}`, "st=fix", "sel=new"]) assert.doesNotMatch(await env.render(`p=recipes&view=std&${query}`), /<script>alert/, query);
+  const dialogs = env.context.MNP_RUBBERFLOW_DIALOGS;
+  assert.doesNotMatch(dialogs.standardSheet(env.ctx(), { id: sheet.id }).html, /<script>alert/);
+  draft.issues = [];
+  assert.doesNotMatch(dialogs.standardApprove(env.ctx(), { ids: [draft.id] }).html, /<script>alert/);
+  const page = standardsPage(env, `p=recipes&view=std&sel=${draft.id}`);
+  await page.click("[data-rfs-edit]", { rfsEdit: draft.id });
+  assert.match(page.node.innerHTML, /data-rfs-form=/);
+  page.type(draft.id, "oven.temp", XSS);
+  await page.submit(draft.id);
+  assert.match(page.node.innerHTML, /aria-invalid="true"/);
+  assert.doesNotMatch(page.node.innerHTML, /<script>alert/);
+});
+
+test("standard sheet form: a new revision starts from the approved values, an error is named at its field, and what was typed survives", async () => {
+  const env = load();
+  env.store.setUser("U02");
+  const sheets = () => env.store.data().standards.filter((row) => row.itemCode === DOOR_STD);
+  const used = sheets().find((row) => row.status === "approved");
+  const key = `rev:${used.id}`;
+  const page = standardsPage(env, `p=recipes&view=std&sel=${used.id}`);
+  await page.click("[data-rfs-edit]", { rfsEdit: key });
+  assert.match(page.node.innerHTML, /data-rfs-f="oven\.temp"[^>]*value="92"/);
+  await page.submit(key);
+  assert.match(text(page.node.innerHTML), /ยังไม่ได้แก้ค่าไหน/);
+  assert.equal(sheets().length, 2, "nothing changed, nothing saved");
+  page.type(key, "oven.temp", "เก้าสิบ");
+  await page.submit(key);
+  assert.match(page.node.innerHTML, /data-rfs-f="oven\.temp"[^>]*value="เก้าสิบ"[^>]*aria-invalid="true"|aria-invalid="true"[^>]*data-rfs-f="oven\.temp"/, "the typed text stays with its error");
+  page.type(key, "oven.temp", "95");
+  await page.submit(key);
+  const draft = sheets().find((row) => row.status === "draft");
+  assert.ok(draft, env.log.toasts.at(-1)?.[0]);
+  assert.deepEqual([draft.rev, draft.values.oven.temp.target, draft.values.oven.temp.tol, draft.values.hcm.cabinets.length], [3, 95, 5, 4]);
+  assert.equal(sheets().find((row) => row.id === used.id).status, "approved", "the sheet in use stays in use until the new one is approved");
+  const approve = env.context.MNP_RUBBERFLOW_DIALOGS.standardApprove(env.ctx(), { ids: [draft.id] }).html;
+  assert.match(text(approve), /แทนที่ Rev\.2 ที่ใช้งานอยู่[\s\S]*อุณหภูมิ[\s\S]*92[\s\S]*95/);
+  assert.equal(env.store.run("approveStandards", { ids: [draft.id] }).ok, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(sheets().map((row) => [row.rev, row.status]).sort())), [[1, "retired"], [2, "retired"], [3, "approved"]]);
+});
+
+test("standard sheets: a missing value is filled in place and the sheet moves to waiting for approval", async () => {
+  const env = load();
+  env.store.setUser("U02");
+  const rules = env.context.MNP_RUBBERFLOW_RULES;
+  const sheet = () => env.store.data().standards.find((row) => row.itemCode === "RB-DM02-02-225-3-20");
+  assert.equal(rules.standardState(sheet()), "fix");
+  const page = standardsPage(env, `p=recipes&view=std&sel=${sheet().id}`);
+  await page.click("[data-rfs-fill-ok]", { rfsFillOk: "extrusion.plate" }, { value: " " });
+  assert.match(text(page.node.innerHTML), /กรุณากรอกค่าก่อน/);
+  assert.equal(rules.standardState(sheet()), "fix");
+  await page.click("[data-rfs-fill-ok]", { rfsFillOk: "extrusion.plate" }, { value: "19.8" });
+  assert.deepEqual([sheet().values.extrusion.plate, rules.standardState(sheet())], ["19.8", "ready"]);
+});
+
+test("a lot recorded before the sheets keeps its old text and its old form, a new HCM lot shows four cabinets", async () => {
+  const env = load();
+  env.store.setUser("U02");
   const curing = await env.render("p=curing");
   assert.match(curing, /<h1>สถานีที่ 3 · อบยาง<\/h1>/);
-  assert.doesNotMatch(curing, /อุณหภูมิอบเฉลี่ย/);
-  assert.match(curing, /HCM · [\d.]+ °C · \d+ วินาที · \d+ bar/, "the lot list shows the method and its values");
-
-  env.store.setUser("U07"); // curer: reads the list, cannot set
-  const readOnly = await env.render("p=recipes&view=cure");
-  if (!/ไม่มีสิทธิ์เข้าถึง/.test(readOnly)) assert.doesNotMatch(readOnly, /data-rf-open="cureSpec"/);
-  assert.equal(dialogs().cureSpec(env.ctx(), { itemCode: "DS-1825" }), null);
+  assert.match(curing, /HCM · [\d.]+ \/ [\d.]+ \/ [\d.]+ \/ [\d.]+ °C · สายพาน 4\.2 \/ 4\.4 \/ 4\.6 \/ 4\.7/);
+  const lots = env.store.data().lots.filter((row) => row.stage === "curing" && row.params.steps?.length === 2);
+  const dialog = (lot) => env.context.MNP_RUBBERFLOW_DIALOGS.lotFix(env.ctx("p=curing"), { lotId: lot.id }).html;
+  assert.equal((dialog(lots[0]).match(/name="params\.hcm\.c\d\.temp"/g) ?? []).length, 4);
+  const old = lots[1];
+  old.params = { method: "hcm", temp: 200, time: 150, pressure: 150 };
+  assert.match(await env.render("p=curing"), /HCM · 200 °C · 150 วินาที · 150 bar/);
+  const form = dialog(old);
+  assert.match(form, /name="params\.pressure"/);
+  assert.doesNotMatch(form, /params\.hcm\.c/);
 });
 
 test("an extra requisition on screen: the button is the head's, the dialog asks for batches and a reason, and the requisition says it is beyond the work order", async () => {
@@ -2244,7 +2357,7 @@ test("an extra requisition on screen: the button is the head's, the dialog asks 
   assert.match(tag, /<td>เหตุผลที่เบิกเกิน<\/td><td><strong>&lt;script&gt;/);
 });
 
-test("curing on the floor: without a route the method is asked first, values without a spec say so and never hold, the pressure is for HCM only", async () => {
+test("curing on the floor without a sheet: the way of curing is asked first (Oven, HCM or Oven then HCM), and nothing holds the lot", async () => {
   const env = load();
   env.store.setUser("U02");
   const floor = env.context.MNP_RUBBERFLOW_FLOOR;
@@ -2252,25 +2365,30 @@ test("curing on the floor: without a route the method is asked first, values wit
   const lot = data.lots.find((row) => row.stage === "extrusion" && row.qc === "hold");
   Object.assign(lot, { qc: "pass", holdReasons: [] });
   const order = data.orders.find((row) => row.id === lot.orderId);
-  const itemCode = env.context.MNP_RUBBERFLOW_RULES.orderItemCode(order);
-  data.cureSpecs = [{ id: itemCode, cure: { oven: { temp: { target: 160, tol: 5 } } } }];
+  const { code } = env.context.MNP_RUBBERFLOW_RULES.stdCode(env.context.MNP_RUBBERFLOW_RULES.orderItemCode(order));
+  const all = data.standards;
+  data.standards = all.filter((row) => row.itemCode !== code);
+  const ENV = { shift: "D", machine: () => "" };
   const job = () => floor.jobsOf(env.ctx().data, Date.now()).find((row) => row.sourceLot === lot.id);
   const draft = floor.emptyDraft();
-  const fields = () => JSON.parse(JSON.stringify(floor.fieldsOf(job(), draft, env.ctx().data, { shift: "D", machine: () => "" })));
-  const keys = () => fields().map((field) => field.k).filter((key) => ["method", "temp", "time", "pressure"].includes(key));
-  assert.deepEqual(keys(), ["method"], "the method comes first: its fields wait for it");
-  assert.equal(floor.check(job(), draft, env.ctx().data, { shift: "D", machine: () => "" }).k, "method");
-  floor.setValue(draft, "method", "oven");
-  assert.deepEqual(keys(), ["method", "temp", "time"], "Oven has no pressure");
-  const field = (key) => fields().find((row) => row.k === key);
-  assert.deepEqual([floor.valueOf(draft, field("temp")), floor.rangeOf(field("temp")), field("temp").unit], ["160", "160 ± 5", "°C"]);
-  assert.deepEqual([floor.valueOf(draft, field("time")), floor.rangeOf(field("time")), field("time").unit], ["", "ยังไม่มีสเปก", "นาที"]);
-  floor.setValue(draft, "time", "999");
-  assert.equal(floor.outFields(job(), draft, env.ctx().data, { shift: "D", machine: () => "" }).length, 0);
-  floor.setValue(draft, "method", "hcm");
-  assert.deepEqual([keys(), field("time").unit], [["method", "temp", "time", "pressure"], "วินาที"]);
-  // เส้นทางอบของรหัสยางตั้งแล้ว: ไม่ถามวิธีอบ
-  data.cureSpecs[0].cure.route = "oven";
+  const fields = () => JSON.parse(JSON.stringify(floor.fieldsOf(job(), draft, env.ctx().data, ENV)));
+  const SETTINGS = ["route", "temp", "time", "t1", "s1", "t4", "s4", "pressure"];
+  const keys = () => fields().map((field) => field.k).filter((key) => SETTINGS.includes(key));
+  assert.deepEqual(keys(), ["route"], "the choice comes first: its fields wait for it");
+  assert.deepEqual(fields().find((row) => row.k === "route").options.map((row) => row.label), ["Oven", "HCM", "Oven ต่อด้วย HCM"]);
+  assert.equal(floor.check(job(), draft, env.ctx().data, ENV).k, "route");
+  floor.setValue(draft, "route", "oven");
+  assert.deepEqual(keys(), ["route", "temp", "time"], "Oven has no pressure and no cabinets");
+  assert.equal(fields().some((row) => row.k === "goodQty"), true);
+  floor.setValue(draft, "temp", "999");
+  assert.equal(floor.outFields(job(), draft, env.ctx().data, ENV).length, 0, "no sheet, no range");
+  floor.setValue(draft, "route", "hcm");
+  assert.deepEqual(keys(), ["route", "t1", "s1", "t4", "s4"], "time and pressure of HCM are not asked any more");
+  floor.setValue(draft, "route", "oven_hcm");
+  assert.deepEqual(keys(), ["route", "temp", "time"]);
+  assert.equal(fields().some((row) => row.k === "goodQty"), false, "the Oven step of two asks for no yield");
+  // มีใบแล้ว: ไม่ถามวิธีอบ ใบบอกเอง
+  data.standards = all;
   assert.deepEqual([job().label, keys()], ["อบ Oven", ["temp", "time"]]);
 });
 

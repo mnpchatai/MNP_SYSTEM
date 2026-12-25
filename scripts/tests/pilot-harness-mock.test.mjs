@@ -1826,39 +1826,189 @@ test("?rfmix=1 seeds a part-mixed requisition, a two-part recipe one, a cancelle
   }
 });
 
-// สเปกการอบและใบเบิกเกิน: ?rfcure=1 (คู่กับ ?sandbox=1 และ &as=persona-rbh / persona-rb / persona-qah) ใส่งานรออบสามรหัสยางของสูตรเดียวกันครั้งเดียว
-test("?rfcure=1 seeds three items of one recipe with their own specs, work waiting at curing, an old lot, a held Oven lot and an extra requisition", async () => {
+// ใบมาตรฐานและใบเบิกเกิน: ชุดสาธิต ?rfcure=1 / ?rffloor=N / ?rfstd=N (คู่กับ ?sandbox=1 และ &as=persona-rbh / persona-rb / persona-qah) ค่าและรหัสทั้งหมดสมมติ
+async function withRubberflow(run) {
   const { createRequire } = await import("node:module");
   const require = createRequire(import.meta.url);
   const keys = ["MNP_RUBBERFLOW_RULES", "MNP_RUBBERFLOW_ACTIONS", "MNP_RUBBERFLOW_SEED"];
   const saved = Object.fromEntries(keys.map((key) => [key, globalThis[key]]));
   try {
     const R = require("../../modules/rubberflow-rules.js");
+    const A = require("../../modules/rubberflow-actions.js");
     globalThis.MNP_RUBBERFLOW_RULES = R;
-    globalThis.MNP_RUBBERFLOW_ACTIONS = require("../../modules/rubberflow-actions.js");
+    globalThis.MNP_RUBBERFLOW_ACTIONS = A;
     globalThis.MNP_RUBBERFLOW_SEED = require("../../modules/rubberflow-seed.js");
-    const warnings = [];
-    const { client: sb } = createMockSupabase({ sandbox: true, rfCure: true, as: "persona-qah", now: () => NOW, warn: (message) => warnings.push(message) });
-    const master = (await sb.rpc("app_rf_master", {})).data;
-    assert.deepEqual(warnings.filter((message) => String(message).includes("rfcure")), []);
-    const mine = master.orders.filter((order) => order.customerPo.startsWith("DEMO-CURE"));
-    assert.deepEqual(mine.map((order) => order.itemCode).sort(), ["RB-DEMO-W01-18-60", "RB-DEMO-W01-25-80", "RB-DEMO-W01-32-95"]);
-    assert.equal(new Set(mine.map((order) => order.recipeId)).size, 1, "one recipe");
-    const methods = (itemCode) => Object.keys(master.cureSpecs.find((row) => row.id === itemCode)?.cure ?? {}).sort();
-    assert.deepEqual([methods("RB-DEMO-W01-18-60"), methods("RB-DEMO-W01-25-80"), methods("RB-DEMO-W01-32-95")], [["hcm", "oven"], ["oven"], []]);
-    for (const order of mine) assert.ok(master.transfers.some((row) => row.orderId === order.id && row.to === "curing" && row.status === "received" && row.remaining > 0), order.itemCode);
-    const cured = master.lots.filter((lot) => lot.stage === "curing" && mine.some((order) => order.id === lot.orderId));
-    const old = cured.find((lot) => !lot.params.method);
-    assert.ok(old, "an old lot without a method");
-    const held = cured.find((lot) => lot.params.method === "oven");
-    assert.deepEqual([held.qc, held.holdReasons], ["hold", ["เวลาอบ 36 นาที นอกสเปก 30±2"]]);
-    const extra = master.requisitions.find((row) => row.extra);
-    const wo = mine.find((order) => order.id === extra.orderId);
-    assert.ok(extra.extra.reason.length >= 3);
-    assert.equal(R.remainingBatches(wo, R.recipeOf(master.recipes, wo.recipeId, wo.recipeRevision), master.requisitions), 0, "fully drawn: staff have nothing left to draw");
-    // โหลดซ้ำไม่สร้างซ้ำ
-    assert.equal((await sb.rpc("app_rf_master", {})).data.orders.length, master.orders.length);
+    await run({ R, A, seed: globalThis.MNP_RUBBERFLOW_SEED, storeApi: require("../../modules/rubberflow-store.js") });
   } finally {
     for (const key of keys) { if (saved[key] === undefined) delete globalThis[key]; else globalThis[key] = saved[key]; }
   }
+}
+const rfStorage = () => {
+  const map = new Map();
+  return { getItem: (key) => (map.has(key) ? map.get(key) : null), setItem: (key, value) => map.set(key, String(value)), removeItem: (key) => map.delete(key) };
+};
+// ชุดสาธิตของ mock พร้อมตัวช่วย: master() และ save(persona, ชื่อ action, payload) ผ่าน store ของหน้าจริง (คืนผลของฐานข้อมูลจำลอง)
+function rfScenario({ storeApi, A, seed }, options) {
+  const storage = options.storage ?? rfStorage();
+  const warnings = [];
+  const { client } = createMockSupabase({ sandbox: true, as: "persona-rbh", now: () => NOW, warn: (message) => warnings.push(String(message)), ...options, storage });
+  const call = async (name, args) => {
+    const reply = await client.rpc(name, args);
+    if (reply.error) throw new Error(reply.error.message);
+    return reply.data;
+  };
+  const master = () => call("app_rf_master");
+  const run = async (persona, name, payload) => {
+    await call("app_sandbox_enter", { p_persona_id: persona });
+    const row = (await call("app_sandbox_status")).personas.find((item) => item.id === persona);
+    const store = storeApi.createStore({
+      storage: rfStorage(), seed: () => seed.buildSeed(NOW), actions: A, now: () => NOW, persona: () => storeApi.personaUser(row),
+      remote: {
+        load: master,
+        save: (changes, baseVersion, action, audit, epoch) => call("app_rf_save", { p_changes: changes, p_base_version: baseVersion, p_action: action, p_audit: audit ?? [], p_epoch: epoch ?? null }),
+        since: (version) => call("app_rf_master_since", { p_version: version }),
+        audit: (limit) => call("app_rf_audit", { p_limit: limit }),
+        purge: () => call("app_sandbox_purge_rf"),
+      },
+    });
+    await store.ensureLoaded();
+    const out = store.run(name, payload);
+    if (!out.ok) return out;
+    const saved = await out.saving;
+    return saved.ok ? out : saved;
+  };
+  return { client, storage, warnings, master, run };
+}
+const scenarioWarnings = (warnings) => warnings.filter((message) => /\?rf(cure|floor|std)/.test(message));
+const invented = (master) => {
+  for (const sheet of master.standards) {
+    assert.match(sheet.itemCode, /^RB-DM0[1-9]-0[1-5]-\d/, sheet.itemCode);
+    assert.ok(["BK01", "RD02", "GN03", "WH01", "OR01", "YE03"].includes(sheet.color), sheet.color);
+    assert.match(sheet.customer, /^(ลูกค้า(ตัวอย่าง|สาธิต).*)?$/, sheet.customer);
+  }
+};
+
+test("?rfcure=1 seeds four items of one recipe by their standard sheets, two old lots, a held Oven lot and an extra requisition, and the queue can be worked", async () => {
+  await withRubberflow(async (rf) => {
+    const { R } = rf;
+    const s = rfScenario(rf, { rfCure: true });
+    let master = await s.master();
+    assert.deepEqual(scenarioWarnings(s.warnings), []);
+    const mine = () => master.orders.filter((order) => order.customerPo.startsWith("DEMO-CURE"));
+    const order = (po) => mine().find((row) => row.customerPo === `DEMO-CURE-${po}`);
+    assert.deepEqual(mine().map((row) => row.itemCode).sort(), ["RB-DM05-04-BK01-2000-3-25", "RB-DM06-02-RD02-500-12-20", "RB-DM07-01-GN03-300-0-10", "RB-DM08-05-1000-3-22"]);
+    assert.equal(new Set(mine().map((row) => row.recipeId)).size, 1, "one recipe");
+    assert.deepEqual(["BOTH", "OVEN", "NOSPEC", "PICK"].map((po) => R.cureRouteFor(master, order(po))?.id ?? null), ["oven_hcm", "oven", null, null]);
+    assert.deepEqual(["BOTH", "OVEN", "NOSPEC", "PICK"].map((po) => R.standardFor(master, order(po)).needColor), [false, false, false, true]);
+    assert.ok(master.standards.filter((sheet) => sheet.id.startsWith("STD-CURE-")).every((sheet) => sheet.status === "approved" && !sheet.unknownCode && R.standardGaps(sheet).length === 0));
+    invented(master);
+    const waiting = (po) => master.transfers.find((row) => row.orderId === order(po).id && row.to === "curing" && row.status === "received" && row.remaining > 0);
+    for (const po of ["BOTH", "OVEN", "NOSPEC", "PICK"]) assert.ok(waiting(po), po);
+    const cured = () => master.lots.filter((lot) => lot.stage === "curing" && mine().some((row) => row.id === lot.orderId));
+    const noMethod = cured().find((lot) => !lot.params.method);
+    const oldHcm = cured().find((lot) => lot.params.method === "hcm");
+    assert.deepEqual([noMethod, oldHcm].map((lot) => [lot && "std" in lot.params, lot?.qc]), [[false, "pass"], [false, "hold"]]);
+    const held = cured().find((lot) => lot.params.method === "oven");
+    assert.deepEqual([held.qc, held.holdReasons, held.params.std.id], ["hold", ["เวลาอบ 36 นาที นอกสเปก 30±2"], "STD-CURE-02"]);
+    const extra = master.requisitions.find((row) => row.extra);
+    const wo = mine().find((row) => row.id === extra.orderId);
+    assert.ok(extra.extra.reason.length >= 3);
+    assert.equal(R.remainingBatches(wo, R.recipeOf(master.recipes, wo.recipeId, wo.recipeRevision), master.requisitions), 0, "fully drawn: staff have nothing left to draw");
+    // โหลดซ้ำไม่สร้างซ้ำ
+    assert.equal((await s.master()).orders.length, master.orders.length);
+
+    // รหัสหลายสี: ต้องเลือกสีก่อน แล้วสีที่เลือกถูกจำกับใบสั่งผลิต
+    const pick = { transferId: waiting("PICK").id, useQty: 10, moldId: "CL-UHF-01", shift: "D", method: "oven", temp: 150, time: 45, goodQty: 10 };
+    assert.equal((await s.run("persona-rb", "recordCuring", pick)).error.message, R.STD_COLOR_TEXT);
+    assert.equal((await s.run("persona-rb", "recordCuring", { ...pick, stdId: "STD-CURE-04" })).ok, true);
+    // Oven ต่อด้วย HCM จากใบ
+    const both = await s.run("persona-rb", "recordCuring", { transferId: waiting("BOTH").id, useQty: 10, moldId: "CL-UHF-01", shift: "D", temp: 160, time: 240 });
+    assert.equal(both.ok, true, both.error?.message);
+    const hcm = await s.run("persona-rb", "recordCuring", { openLot: both.result, moldId: "CL-UHF-01", shift: "D", cabinets: [{ temp: 88, speed: 4.2 }, { temp: 88, speed: 4.4 }, { temp: 140, speed: 4.6 }, { temp: 146, speed: 4.7 }], goodQty: 10 });
+    assert.equal(hcm.ok, true, hcm.error?.message);
+    // ล็อตเก่าแก้ตามกฎเดิม
+    for (const [lot, params] of [[noMethod, { temp: 190 }], [oldHcm, { temp: 200 }]]) {
+      const fixed = await s.run("persona-rbh", "correctLot", { lotId: lot.id, reason: "อ่านค่าผิด", params });
+      assert.equal(fixed.ok, true, fixed.error?.message);
+    }
+    master = await s.master();
+    assert.equal(order("PICK").stdColor, "WH01");
+    assert.deepEqual(master.lots.find((lot) => lot.id === both.result).params.steps.map((step) => [step.method, step.std.id]), [["oven", "STD-CURE-01"], ["hcm", "STD-CURE-01"]]);
+    assert.equal(master.lots.find((lot) => lot.id === both.result).qc, "pass");
+    const after = [noMethod, oldHcm].map((lot) => master.lots.find((row) => row.id === lot.id));
+    assert.deepEqual(after.map((lot) => [lot.qc, "std" in lot.params]), [["hold", false], ["pass", false]]);
+    assert.deepEqual(scenarioWarnings(s.warnings), []);
+  });
+});
+
+test("?rffloor=N keeps its queues with a standard sheet for every item, so Oven then HCM still comes from the sheet", async () => {
+  await withRubberflow(async (rf) => {
+    const { R } = rf;
+    const s = rfScenario(rf, { rfFloor: 25 });
+    const master = await s.master();
+    assert.deepEqual(scenarioWarnings(s.warnings), []);
+    // งานเร่งด่วน (DEMO-FLOOR-URGENT) เป็นของสูตรสาธิตเดิม ไม่มีใบ
+    const mine = master.orders.filter((order) => /^DEMO-FLOOR-\d+$/.test(order.customerPo));
+    assert.equal(mine.length, 2);
+    for (const order of mine) assert.equal(R.standardFor(master, order).sheet?.status, "approved", order.itemCode);
+    assert.ok(mine.every((order) => R.cureRouteFor(master, order).id === "oven_hcm"));
+    const curing = master.lots.filter((lot) => lot.stage === "curing" && lot.params.route === "oven_hcm");
+    assert.ok(curing.length > 0);
+    assert.ok(curing.some((lot) => lot.inProgress) && curing.some((lot) => !lot.inProgress), "lots waiting for HCM and finished lots");
+    assert.ok(curing.filter((lot) => !lot.inProgress).every((lot) => lot.qc === "pass" && lot.params.steps[1].std.spec.cabinets.length === 4));
+    invented(master);
+    assert.equal((await s.master()).lots.length, master.lots.length, "not created twice");
+    const none = rfScenario(rf, { rfFloor: 0 });
+    assert.equal((await none.master()).lots.length, 0);
+    assert.deepEqual(scenarioWarnings(none.warnings), []);
+  });
+});
+
+test("?rfstd=N adds N made-up sheets in every state, the same ones each time, once per data set, beside the other demo flags", async () => {
+  await withRubberflow(async (rf) => {
+    const { R } = rf;
+    const generated = (master) => master.standards.filter((sheet) => sheet.id.startsWith("STD-GEN-"));
+    for (const [rfStd, count] of [["", 136], ["1", 136], [1, 136], ["200", 200], ["5000", 1063]]) {
+      assert.equal(generated(await rfScenario(rf, { rfStd }).master()).length, count, String(rfStd));
+    }
+    const s = rfScenario(rf, { rfStd: 136 });
+    const master = await s.master();
+    assert.deepEqual(scenarioWarnings(s.warnings), []);
+    const sheets = generated(master);
+    const count = (test) => sheets.filter(test).length;
+    assert.deepEqual(Object.keys(Object.fromEntries(sheets.map((sheet) => [R.standardState(sheet), 1]))).sort(), ["approved", "fix", "ready", "retired"]);
+    assert.ok(count((sheet) => sheet.status === "draft" && sheet.issues.length) > 0, "import issues");
+    assert.ok(count((sheet) => sheet.status === "draft" && !sheet.issues.length && !sheet.unknownCode && R.standardGaps(sheet).length) > 0, "missing fields");
+    assert.ok(count((sheet) => sheet.customer) > 0, "customer sheets");
+    assert.ok(count((sheet) => sheet.status === "retired" && sheets.some((other) => other.status === "approved" && other.itemCode === sheet.itemCode && other.color === sheet.color && other.rev > sheet.rev)) > 0, "retired revisions");
+    const drafts = sheets.filter((sheet) => sheet.status === "draft").map((sheet) => `${sheet.itemCode}|${sheet.color}|${sheet.customer}`);
+    assert.ok(drafts.length > new Set(drafts).size, "duplicate drafts of one key");
+    assert.ok(count((sheet) => sheet.unknownCode) > 0 && count((sheet) => !sheet.unknownCode) > 0, "known and unknown codes");
+    invented(master);
+    // ชุดเดิมทุกครั้ง และเปิดซ้ำไม่เพิ่ม
+    assert.deepEqual(generated(await rfScenario(rf, { rfStd: 136 }).master()), sheets);
+    assert.deepEqual(generated(await rfScenario(rf, { rfStd: 136, storage: s.storage }).master()), sheets);
+    // อนุมัติร่างที่พร้อมได้จริง
+    const ready = sheets.find((sheet) => R.standardState(sheet) === "ready" && drafts.filter((key) => key === `${sheet.itemCode}|${sheet.color}|${sheet.customer}`).length === 1);
+    const approved = await s.run("persona-rbh", "approveStandards", { ids: [ready.id] });
+    assert.equal(approved.ok, true, approved.error?.message);
+    assert.equal((await s.master()).standards.find((sheet) => sheet.id === ready.id).status, "approved");
+
+    const all = rfScenario(rf, { rfStd: 30, rfCure: true, rfFix: true, rfMix: true });
+    const both = await all.master();
+    assert.equal(generated(both).length, 30);
+    assert.ok(both.orders.some((order) => order.customerPo.startsWith("DEMO-CURE")));
+    assert.equal(new Set(both.standards.map((sheet) => sheet.id)).size, both.standards.length);
+    assert.deepEqual(scenarioWarnings(all.warnings), []);
+
+    // ข้อมูลที่เบราว์เซอร์เก็บไว้ก่อนมีใบมาตรฐานยังเปิดได้
+    const stored = JSON.parse(s.storage.getItem("mnp-harness-rf-master"));
+    delete stored.standards;
+    delete stored.standardTols;
+    delete stored.versions.standards;
+    delete stored.versions.standardTols;
+    s.storage.setItem("mnp-harness-rf-master", JSON.stringify(stored));
+    const reopened = await rfScenario(rf, { storage: s.storage }).master();
+    assert.deepEqual([reopened.standards, reopened.standardTols, reopened.orders.length], [[], [], master.orders.length]);
+  });
 });

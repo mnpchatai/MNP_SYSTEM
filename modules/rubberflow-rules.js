@@ -66,6 +66,7 @@
 
   function specText(spec) {
     if (spec.target !== undefined) return `${spec.target} ± ${spec.tol} ${spec.unit}`;
+    if (spec.min !== undefined && spec.max !== undefined) return `${spec.min}–${spec.max} ${spec.unit}`;
     if (spec.min !== undefined) return `≥ ${spec.min} ${spec.unit}`;
     return `≤ ${spec.max} ${spec.unit}`;
   }
@@ -98,7 +99,8 @@
   const extrusionHoldReasons = (params, spec) => EXTRUSION_KEYS.filter((key) => spec[key] && !inSpec(params?.[key], spec[key]))
     .map((key) => `${spec[key].label} ${params[key]} ${spec[key].unit} นอกสเปก ${rangeText(spec[key])}`);
 
-  // ---------- สเปกการอบต่อรหัสยาง (ตรงกับ public.rf_cure_specs) ----------
+  // ---------- การอบ ----------
+  // สเปกการอบต่อรหัสยาง (public.rf_cure_specs) เลิกใช้กับล็อตใหม่แล้ว เหลือไว้ตัดสินตอนแก้ล็อตที่บันทึกก่อนมีใบมาตรฐาน (params ไม่มี std)
   // "ยาง" = รหัสยางใน BOM ของงาน (order.itemCode) ไม่ใช่รหัสสูตร · แยกตามวิธีอบ: Oven เวลาเป็นนาที ไม่มีความดัน · HCM เวลาเป็นวินาที
   // data.cureSpecs = [{ id: รหัสยาง, cure: { oven?: { temp?: {target, tol}, time? }, hcm?: { temp?, time?, pressure? }, route? }, updatedAt, updatedBy }]
   // ไม่มีสเปกของวิธีที่เลือก = บันทึกได้ ไม่กักอัตโนมัติ
@@ -124,22 +126,24 @@
     return row?.cure?.[method] ?? {};
   }
   const cureSpecOf = (data, order, method) => cureSpecFor(data, orderItemCode(order), method);
-  // เส้นทางอบต่อรหัสยาง (cure.route · 20270309010000): ลำดับวิธีอบที่ต้องบันทึก · ไม่ตั้ง = พนักงานเลือก Oven หรือ HCM เอง (null)
+  // เส้นทางอบ: ลำดับวิธีอบที่ต้องบันทึก มาจากใบมาตรฐาน (มี HCM = Oven ต่อด้วย HCM · ไม่มี = Oven) · ยังไม่มีใบ = ผู้บันทึกเลือกเอง (null)
   const CURE_ROUTES = Object.freeze([
     Object.freeze({ id: "oven", label: "Oven", steps: Object.freeze(["oven"]) }),
     Object.freeze({ id: "hcm", label: "HCM", steps: Object.freeze(["hcm"]) }),
     Object.freeze({ id: "oven_hcm", label: "Oven ต่อด้วย HCM", steps: Object.freeze(["oven", "hcm"]) }),
   ]);
   const cureRouteOf = (id) => CURE_ROUTES.find((route) => route.id === id) ?? null;
-  const cureRouteFor = (data, order) => {
-    const itemCode = orderItemCode(order);
-    const row = itemCode ? (data?.cureSpecs ?? []).find((item) => item.id === itemCode) : null;
-    return cureRouteOf(row?.cure?.route);
+  const cureRouteFor = (data, order, pickId) => {
+    const { sheet } = standardFor(data, order, pickId);
+    return sheet ? cureRouteOf(sheet.values?.hcm ? "oven_hcm" : "oven") : null;
   };
+  // ล็อตหรือขั้นที่บันทึกหลังมีใบมาตรฐาน: มีคีย์ std เสมอ ({ id, rev, spec } หรือ null = ตอนนั้นยังไม่มีใบ)
+  const hasStd = (row) => Boolean(row) && typeof row === "object" && row.std !== undefined;
   // ขั้นที่บันทึกแล้วของล็อตอบ Oven ต่อด้วย HCM (params.steps) · ล็อตวิธีเดียว = []
   const cureStepsOf = (lot) => (Array.isArray(lot?.params?.steps) ? lot.params.steps : []);
-  // เหตุผลที่ล็อตอบถูกกัก (ข้อความเดียวกับฐานข้อมูล) · ล็อตที่มีวิธีอบ: ค่าที่สเปกกำหนดแต่อยู่นอก target ± tol · ล็อตเก่า: ค่ากลางเดิม
+  // เหตุผลที่ล็อตอบถูกกัก (ข้อความเดียวกับฐานข้อมูล) · มี std: ใบมาตรฐานที่เก็บไว้กับล็อต · ล็อตที่มีวิธีอบแต่ไม่มี std: ค่าที่สเปกเดิมกำหนด · ล็อตเก่าสุด: ค่ากลางเดิม
   function cureHoldReasons(params, spec) {
+    if (hasStd(params)) return standardHoldReasons(params.method, params, params.std?.spec);
     const method = cureMethodOf(params?.method);
     if (!method) {
       return Object.entries(OLD_CURE_SPEC).filter(([key, row]) => !inSpec(params?.[key], row)).map(([key, row]) => `${row.label} ${params?.[key]} ${row.unit} นอกสเปก`);
@@ -148,54 +152,346 @@
       .map((key) => `${CURE_FIELD[key].label} ${params[key]} ${key === "time" ? method.reasonUnit : CURE_FIELD[key].unit} นอกสเปก ${rangeText(spec[key])}`);
   }
   // ล็อต Oven ต่อด้วย HCM: เหตุผลของทุกขั้น ขึ้นต้นด้วยชื่อขั้น ("Oven อุณหภูมิอบ 175 °C นอกสเปก 160±5")
-  const cureStepReasons = (steps, specOf) => steps.flatMap((step) => cureHoldReasons(step, specOf(step.method)).map((text) => `${cureMethodOf(step.method).label} ${text}`));
+  const cureStepReasons = (steps, specOf) => steps.flatMap((step) => (hasStd(step) ? standardHoldReasons(step.method, step, step.std?.spec, "Oven ")
+    : cureHoldReasons(step, specOf(step.method)).map((text) => `${cureMethodOf(step.method).label} ${text}`)));
   // ค่าที่บันทึกของล็อตอบ เช่น "HCM · 200 °C · 150 วินาที · 150 bar" · ล็อตเก่าไม่มีวิธีอบ แสดงแต่ค่า · Oven ต่อด้วย HCM = สองขั้นคั่นด้วย →
   function cureText(params) {
     if (Array.isArray(params?.steps)) return params.steps.map(cureText).join(" → ");
     const method = cureMethodOf(params?.method);
+    if (Array.isArray(params?.cabinets)) return `${method.label} · ${params.cabinets.map((row) => row.temp).join(" / ")} °C · สายพาน ${params.cabinets.map((row) => row.speed).join(" / ")}`;
     const keys = method ? method.keys : ["temp", "time", "pressure"];
     const timeUnit = method?.timeUnit ?? "วินาที";
     const values = keys.filter((key) => !isBlank(params?.[key])).map((key) => `${params[key]} ${key === "time" ? timeUnit : CURE_FIELD[key].unit}`);
     return [...(method ? [method.label] : []), ...values].join(" · ");
   }
-  // สเปกของวิธีอบหนึ่ง เช่น "160 ± 5 °C · 240 ± 10 นาที" · ไม่มีค่าใดกำหนด = ""
-  const cureSpecText = (method, spec) => cureKeys(method).filter((key) => spec?.[key])
-    .map((key) => `${spec[key].target} ± ${spec[key].tol} ${cureField(method, key).unit}`).join(" · ");
-  const CURE_METHOD_REQUIRED_TEXT = "ต้องเลือกวิธีอบ (Oven หรือ HCM)";
-  const CURE_SPEC_INVALID_TEXT = "สเปกการอบไม่ถูกต้อง ค่าเป้าหมายต้องมากกว่า 0 ค่าเผื่อต้องไม่ติดลบ และ Oven ไม่มีความดัน";
-  const curePairText = (name) => `ต้องกรอกค่าเป้าหมายและค่าเผื่อของ${name}ให้ครบคู่`;
-  // ค่าที่กรอกในฟอร์มสเปก { oven: { temp: { target, tol } } } (สตริง) → cure ที่เก็บ · คู่ว่าง = ไม่กำหนด · วิธีที่ไม่มีค่าเลย = ไม่เก็บ · คืน { cure } หรือ { error }
-  function cureSpecInput(raw) {
-    const cure = {};
-    const { route: rawRoute, ...source } = raw ?? {};
-    const route = String(rawRoute ?? "").trim();
-    if (Object.keys(source).some((id) => !cureMethodOf(id)) || (route && !cureRouteOf(route))) return { error: CURE_SPEC_INVALID_TEXT };
-    for (const method of CURE_METHODS) {
-      const rows = source[method.id] ?? {};
-      const out = {};
-      for (const [key, pair] of Object.entries(rows)) {
-        const blank = [pair?.target, pair?.tol].map((value) => String(value ?? "").trim() === "");
-        if (blank[0] && blank[1]) continue;
-        if (!method.keys.includes(key)) return { error: CURE_SPEC_INVALID_TEXT };
-        if (blank[0] || blank[1]) return { error: curePairText(CURE_FIELD[key].label) };
-        const target = Number(pair.target);
-        const tol = Number(pair.tol);
-        if (!(target > 0 && target <= 1e6) || !(tol >= 0 && tol <= 1e6)) return { error: CURE_SPEC_INVALID_TEXT };
-        out[key] = { target, tol };
-      }
-      const ordered = Object.fromEntries(method.keys.filter((key) => out[key]).map((key) => [key, out[key]]));
-      if (Object.keys(ordered).length) cure[method.id] = ordered;
-    }
-    if (route) cure.route = route;
-    return { cure };
+  const CURE_METHOD_REQUIRED_TEXT = "ต้องเลือกวิธีอบ (Oven, HCM หรือ Oven ต่อด้วย HCM)";
+  const STD_COLOR_TEXT = "รหัสยางนี้มีใบมาตรฐานหลายสี กรุณาเลือกสีของยาง";
+  // ---------- ใบมาตรฐานการผลิตต่อรหัสยาง + สี (ตรงกับ public.rf_standards / rf_standard_tols · docs/specs/rubberflow-standards.md) ----------
+  // data.standards = [{ id, itemCode (ไม่รวมสี), color, customer ("" = ทั่วไป), rev, status draft|approved|retired, values, issues: [{ path, text }], source, … }]
+  // values = { mix: { notes[], stages[]: { stage 1|2, mixerTemp?, dumpTemp?, mixMin? } }, step3: { method, temp, min, note }, extrusion: { screen, chiller, water[3], plate, shaft, head, rpm[] },
+  //            raw: { id?, od?, th?, w? }, oven: { temp, min, tray }, hcm?: { cabinets[4]: { temp, speed }, strands, exitSize } }
+  // ค่าที่กักได้เป็นคู่ { target, tol? } หรือช่วง { min, max } · ช่องว่าง = ไม่มีคีย์ · ค่าที่แสดงอย่างเดียวเป็นข้อความ
+  const STD_RAW = Object.freeze([
+    Object.freeze({ id: "id", param: "innerDia", label: "ID", name: "เส้นผ่านศูนย์กลางใน (ID)", unit: "mm" }),
+    Object.freeze({ id: "od", param: "outerDia", label: "OD", name: "เส้นผ่านศูนย์กลางนอก (OD)", unit: "mm" }),
+    Object.freeze({ id: "th", param: "thickness", label: "ความหนา", name: "ความหนา", unit: "mm" }),
+    Object.freeze({ id: "w", param: "width", label: "ความกว้าง", name: "ความกว้าง", unit: "mm" }),
+  ]);
+  // รูปทรงจากรหัสยาง (ช่วงที่ 3 ของรหัส) → ขนาดยางดิบที่ต้องมี · โปรไฟล์ = ตามช่องที่ใบมี
+  const STD_SHAPES = Object.freeze({
+    "01": Object.freeze({ label: "กลมตัน", raw: Object.freeze(["od"]) }),
+    "02": Object.freeze({ label: "ท่อ", raw: Object.freeze(["id", "od"]) }),
+    "03": Object.freeze({ label: "แผ่น", raw: Object.freeze(["th", "w"]) }),
+    "04": Object.freeze({ label: "สี่เหลี่ยม", raw: Object.freeze(["th", "w"]) }),
+    "05": Object.freeze({ label: "โปรไฟล์", raw: Object.freeze([]) }),
+  });
+  const HCM_CABINETS = Object.freeze([1, 2, 3, 4]);
+  // ค่าเผื่อกลางของแผนก RB (data.standardTols = [{ id, tol, history }]) ใช้เมื่อใบไม่ได้ให้ค่าเผื่อเอง · ยังไม่ตั้ง = บันทึกได้ ไม่กัก
+  const STD_TOLS = Object.freeze([
+    Object.freeze({ id: "ovenMin", label: "เวลาตู้อบ", unit: "นาที" }),
+    Object.freeze({ id: "hcmLow", label: "อุณหภูมิ HCM ตู้ 1–2", unit: "°C" }),
+    Object.freeze({ id: "hcmHigh", label: "อุณหภูมิ HCM ตู้ 3–4", unit: "°C" }),
+    Object.freeze({ id: "raw", label: "ขนาดยางดิบ", unit: "mm" }),
+  ]);
+  const cabinetTolKey = (cabinet) => (Number(cabinet) <= 2 ? "hcmLow" : "hcmHigh");
+  // ชื่อสีและชื่อลูกค้าเทียบแบบไม่สนตัวพิมพ์และช่องว่างซ้ำ (ตรงกับ private.rf_std_key)
+  const nameKey = (value) => String(value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+  // RB-<สูตรยาง>-<รูปทรง>[-<สี>]-<ยาว>-<รู/หนา>-<วงนอก> → รหัสไม่รวมสี + สี (ตรงกับ private.rf_std_code) · รหัสรูปอื่นคืนทั้งรหัส ไม่มีสี valid = false
+  function stdCode(raw) {
+    const full = String(raw ?? "").replace(/\s+/g, "").replace(/-{2,}/g, "-").toUpperCase();
+    const parts = full.split("-");
+    const tail = parts.slice(-3);
+    if (parts[0] !== "RB" || parts.length < 6 || !tail.every((part) => /^\d+(\.\d+)?$/.test(part))) return { code: full, color: "", compound: "", type: "", valid: false };
+    return { code: [...parts.slice(0, 3), ...tail].join("-"), color: parts.slice(3, -3).join("-"), compound: parts[1], type: parts[2], valid: true };
   }
-  // รายการของหน้าสเปกการอบ: รหัสยางของใบสั่งผลิตทุกใบ + รหัสที่มีสเปกบันทึกไว้ · ที่ยังไม่มีสเปกเลยขึ้นก่อน แล้วเรียงตามรหัส
-  function cureItems(data) {
-    const specs = new Map((data?.cureSpecs ?? []).map((row) => [row.id, row]));
-    const codes = new Set([...(data?.orders ?? []).map(orderItemCode).filter(Boolean), ...specs.keys()]);
-    return [...codes].map((itemCode) => ({ itemCode, spec: specs.get(itemCode) ?? null }))
-      .map((item) => ({ ...item, empty: !CURE_METHODS.some((method) => cureSpecText(method.id, item.spec?.cure?.[method.id])) }))
-      .sort((a, b) => Number(b.empty) - Number(a.empty) || (a.itemCode < b.itemCode ? -1 : a.itemCode > b.itemCode ? 1 : 0));
+  // ใบที่ใช้กับใบสั่งผลิต: ใบที่อนุมัติของรหัสนั้น (รหัสระบุสี = ต้องตรงสี) · ใบของลูกค้ารายนั้นมาก่อนใบทั่วไป · เหลือหลายสี = ต้องเลือกสี (จำไว้ที่ order.stdColor)
+  function standardFor(data, order, pickId) {
+    const item = stdCode(orderItemCode(order));
+    const color = nameKey(item.color);
+    const usable = item.code ? (data?.standards ?? []).filter((row) => row.status === "approved" && row.itemCode === item.code && (!color || nameKey(row.color) === color)) : [];
+    const customer = nameKey(order?.customer);
+    const own = customer ? usable.filter((row) => nameKey(row.customer) === customer) : [];
+    const choices = (own.length ? own : usable.filter((row) => !nameKey(row.customer))).sort((a, b) => (nameKey(a.color) < nameKey(b.color) ? -1 : 1));
+    const sheet = choices.length < 2 ? choices[0] ?? null
+      : choices.find((row) => row.id === pickId) ?? choices.find((row) => nameKey(row.color) === nameKey(order?.stdColor)) ?? null;
+    return { sheet, choices, needColor: choices.length > 1 && !sheet };
+  }
+  const standardTols = (data) => Object.fromEntries(STD_TOLS.map(({ id }) => {
+    const tol = (data?.standardTols ?? []).find((row) => row.id === id)?.tol;
+    return [id, tol === null || tol === undefined ? null : Number(tol)];
+  }));
+  // ค่าเผื่อที่ใช้จริง: ของใบเอง → ค่ากลาง → ไม่มี (คู่ที่ไม่มี tol ไม่กัก) · ค่าที่ใบให้เป็นช่วงใช้ช่วงนั้น
+  const withTol = (pair, tol) => (!pair || pair.target === undefined || pair.tol !== undefined || tol === null || tol === undefined ? pair : { ...pair, tol });
+  // มาตรฐานของหนึ่งขั้นที่เก็บคู่กับล็อต (params.std.spec): ค่าเผื่อถูกตัดสินตอนบันทึก แก้ใบหรือค่ากลางภายหลังไม่เปลี่ยนล็อต (ตรงกับ private.rf_std_spec)
+  function standardSpec(values, tols, part) {
+    const v = values ?? {};
+    const compact = (row) => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== undefined));
+    if (part === "extrusion") return compact({ rpm: v.extrusion?.rpm, ...Object.fromEntries(STD_RAW.map((field) => [field.param, withTol(v.raw?.[field.id], tols?.raw)])) });
+    if (part === "oven") return compact({ temp: v.oven?.temp, time: withTol(v.oven?.min, tols?.ovenMin) });
+    return { cabinets: HCM_CABINETS.map((n) => compact({ temp: withTol(v.hcm?.cabinets?.[n - 1]?.temp, tols?.[cabinetTolKey(n)]), speed: v.hcm?.cabinets?.[n - 1]?.speed })) };
+  }
+  // { id, rev, spec } ของขั้นหนึ่งของใบสั่งผลิต · ไม่มีใบ หรือใบไม่มีค่าของ HCM = null (กรอกเอง ไม่กัก)
+  function standardRef(data, order, part, pickId) {
+    const { sheet } = standardFor(data, order, pickId);
+    if (!sheet || (part === "hcm" && !sheet.values?.hcm)) return null;
+    return { id: sheet.id, rev: sheet.rev, spec: standardSpec(sheet.values, standardTols(data), part) };
+  }
+  // ช่วงในข้อความกัก "146±5" / "140–150" · ยังไม่มีค่าเผื่อ = ค่าเป้าหมายอย่างเดียว
+  const pairText = (pair) => (!pair ? "" : pair.min !== undefined ? `${pair.min}–${pair.max}` : pair.tol === undefined ? `${pair.target}` : `${pair.target}±${pair.tol}`);
+  const pairHolds = (pair) => Boolean(pair) && (pair.min !== undefined || pair.tol !== undefined);
+  const pairOut = (value, pair) => pairHolds(pair) && !inSpec(value, pair);
+  const holdText = (label, value, unit, pair) => `${label} ${value} ${unit} นอกสเปก ${pairText(pair)}`;
+  // เหตุผลกักของล็อตที่บันทึกตามใบมาตรฐาน (ข้อความเดียวกับฐานข้อมูล) · รอบเครื่องและความเร็วสายพานไม่กักเสมอ
+  function standardHoldReasons(part, params, spec, prefix = "") {
+    if (part === "extrusion") return STD_RAW.filter((field) => pairOut(params?.[field.param], spec?.[field.param])).map((field) => holdText(field.label, params[field.param], field.unit, spec[field.param]));
+    if (part === "oven") {
+      return [["temp", "อุณหภูมิอบ", "°C"], ["time", "เวลาอบ", "นาที"]].filter(([key]) => pairOut(params?.[key], spec?.[key])).map(([key, label, unit]) => holdText(`${prefix}${label}`, params[key], unit, spec[key]));
+    }
+    return HCM_CABINETS.filter((n) => pairOut(params?.cabinets?.[n - 1]?.temp, spec?.cabinets?.[n - 1]?.temp))
+      .map((n) => holdText(`HCM ตู้ ${n}`, params.cabinets[n - 1].temp, "°C", spec.cabinets[n - 1].temp));
+  }
+  // ค่าที่ไม่กักแต่ต่างจากใบ ให้เห็นย้อนหลัง: รอบเครื่อง (ใบมีได้หลายค่า ตรงค่าใดค่าหนึ่งก็พอ) และความเร็วสายพาน
+  function standardDiffs(params, std) {
+    const spec = std?.spec;
+    if (!spec) return [];
+    const rpm = spec.rpm?.length && !isBlank(params?.rpm) && !spec.rpm.some((value) => Math.abs(value - Number(params.rpm)) < 1e-9)
+      ? [`รอบเครื่อง ${params.rpm} RPM ใบกำหนด ${spec.rpm.join(" หรือ ")}`] : [];
+    return [...rpm, ...HCM_CABINETS.filter((n) => {
+      const target = spec.cabinets?.[n - 1]?.speed;
+      const speed = params?.cabinets?.[n - 1]?.speed;
+      return target !== undefined && !isBlank(speed) && Math.abs(target - Number(speed)) >= 1e-9;
+    }).map((n) => `สายพานตู้ ${n} ${params.cabinets[n - 1].speed} ใบกำหนด ${spec.cabinets[n - 1].speed}`)];
+  }
+  // การบันทึกหนึ่งครั้งของล็อตที่มีใบมาตรฐาน (ล็อตขั้นเดียว = params · Oven ต่อด้วย HCM = แต่ละขั้น) → [{ std, diffs }]
+  const standardEntries = (lot) => (cureStepsOf(lot).length ? cureStepsOf(lot) : [lot?.params ?? {}]).filter((row) => row.std).map((row) => ({ std: row.std, method: row.method ?? "", diffs: standardDiffs(row, row.std) }));
+
+  // ค่าที่ใบให้ไว้ดูอย่างเดียว (ตั้งเครื่อง / วิธีวาง) ต่อสถานี: [ช่อง, ชื่อ, หน่วย]
+  const STD_SETTINGS = Object.freeze({
+    step3: Object.freeze([["method", "วิธี", ""], ["temp", "อุณหภูมิ", "°C"], ["min", "เวลา", "นาที"], ["note", "หมายเหตุ", ""]]),
+    extrusion: Object.freeze([["plate", "หน้าแปลน", "mm"], ["shaft", "เพลา", "mm"], ["head", "หัวโมลด์", ""], ["screen", "ตะแกรง", "mm"], ["chiller", "น้ำ Chiller", "°C"], ["water", "น้ำเครื่องฉีด", "°C"]]),
+    oven: Object.freeze([["tray", "วางถาด", ""]]),
+    hcm: Object.freeze([["strands", "จำนวนเส้น", "เส้น"], ["exitSize", "ขนาดที่ออกจากเครื่อง", "mm"]]),
+  });
+  // ข้อความของค่าที่เป็นตัวเลขล้วนต่อท้ายด้วยหน่วย (ค่าที่พิมพ์หน่วยหรือคำอธิบายมาแล้วแสดงตามที่พิมพ์)
+  const withUnit = (text, unit) => (unit && /^[\d\s.,/×x*→–-]+$/.test(text) ? `${text} ${unit}` : text);
+  // ค่าที่วัดของล็อตฉีดเป็นข้อความเดียว (ล็อตเก่าไม่มีรอบเครื่องและ ID / OD)
+  const extrusionText = (params) => [["rpm", "รอบเครื่อง", "RPM"], ...STD_RAW.map((field) => [field.param, field.label, field.unit]), ["weightPerM", SPECS.extrusion.weightPerM.label, SPECS.extrusion.weightPerM.unit]]
+    .filter(([key]) => !isBlank(params?.[key])).map(([key, label, unit]) => `${label} ${params[key]} ${unit}`).join(" · ");
+  const standardSettings = (values, station) => (STD_SETTINGS[station] ?? []).map(([key, label, unit]) => {
+    const raw = values?.[station]?.[key];
+    const text = Array.isArray(raw) ? raw.filter(Boolean).join(" → ") : String(raw ?? "");
+    return { key, label, text: text && withUnit(text, unit) };
+  }).filter((row) => row.text);
+
+  // ทุกช่องของใบ เรียงตามลำดับผลิต ใช้วาดใบ ฟอร์ม และเทียบสอง Rev. · kind: text | pair (ค่า ± ค่าเผื่อ หรือช่วง) | rpm | number | notes
+  // use: hold = หลุดช่วงแล้วกักล็อต · record = บันทึกค่าจริงแต่ไม่กัก · ไม่มี = แสดงให้พนักงานดู
+  const STD_STATIONS = Object.freeze([
+    Object.freeze({ id: "mix", label: "ผสมขั้น 1–2" }), Object.freeze({ id: "step3", label: "ขั้นที่ 3 ก่อนฉีด" }), Object.freeze({ id: "extrusion", label: "ฉีดยาง" }),
+    Object.freeze({ id: "oven", label: "ตู้อบ (Oven)" }), Object.freeze({ id: "hcm", label: "HCM" }),
+  ]);
+  const STD_FIELDS = Object.freeze([
+    { station: "mix", path: "mix.notes", label: "คำแนะนำ", kind: "notes" },
+    ...[1, 2].flatMap((stage) => [["mixerTemp", "อุณหภูมิเครื่องผสม", "°C"], ["dumpTemp", "อุณหภูมิปล่อยยาง", "°C"], ["mixMin", "เวลาผสม", "นาที"]]
+      .map(([key, label, unit]) => ({ station: "mix", path: `mix.${stage}.${key}`, label: `ขั้น ${stage} ${label}`, unit, kind: "number", stage, key }))),
+    ...STD_SETTINGS.step3.map(([key, label, unit]) => ({ station: "step3", path: `step3.${key}`, label, unit, kind: "text" })),
+    ...STD_SETTINGS.extrusion.flatMap(([key, label, unit]) => (key === "water" ? [0, 1, 2].map((index) => ({ station: "extrusion", path: `extrusion.water.${index}`, label: `${label} จุด ${index + 1}`, unit, kind: "text" }))
+      : [{ station: "extrusion", path: `extrusion.${key}`, label, unit, kind: "text" }])),
+    { station: "extrusion", path: "extrusion.rpm", label: "รอบเครื่อง", unit: "RPM", kind: "rpm", use: "record" },
+    ...STD_RAW.map((field) => ({ station: "extrusion", path: `raw.${field.id}`, label: `ยางดิบ ${field.label}`, unit: field.unit, kind: "pair", use: "hold", tolKey: "raw", raw: field.id })),
+    { station: "oven", path: "oven.temp", label: "อุณหภูมิ", unit: "°C", kind: "pair", use: "hold", tolKey: null },
+    { station: "oven", path: "oven.min", label: "เวลา", unit: "นาที", kind: "pair", use: "hold", tolKey: "ovenMin" },
+    ...STD_SETTINGS.oven.map(([key, label, unit]) => ({ station: "oven", path: `oven.${key}`, label, unit, kind: "text" })),
+    ...HCM_CABINETS.flatMap((cab) => [
+      { station: "hcm", path: `hcm.${cab}.temp`, label: `อุณหภูมิตู้ ${cab}`, unit: "°C", kind: "pair", use: "hold", tolKey: cabinetTolKey(cab), cab },
+      { station: "hcm", path: `hcm.${cab}.speed`, label: `สายพานตู้ ${cab}`, unit: "", kind: "number", use: "record", cab },
+    ]),
+    ...STD_SETTINGS.hcm.map(([key, label, unit]) => ({ station: "hcm", path: `hcm.${key}`, label, unit, kind: "text" })),
+  ].map((field) => Object.freeze(field)));
+  const stdFieldOf = (path) => STD_FIELDS.find((field) => field.path === path) ?? null;
+  // ค่าดิบของหนึ่งช่องในใบ
+  function stdValueAt(values, field) {
+    const [station, part, key] = field.path.split(".");
+    if (field.stage) return (values?.mix?.stages ?? []).find((row) => Number(row.stage) === field.stage)?.[key];
+    if (field.cab) return values?.hcm?.cabinets?.[field.cab - 1]?.[key];
+    return key === undefined ? values?.[station]?.[part] : values?.[station]?.[part]?.[key];
+  }
+  // ใบ → ค่าในฟอร์ม { ช่อง: ข้อความ } (ค่าเผื่อของช่องอยู่ที่ "<ช่อง>.tol" · มีขั้น HCM = "hcm.on")
+  function standardForm(sheet) {
+    const form = { itemCode: sheet?.itemCode ?? "", color: sheet?.color ?? "", customer: sheet?.customer ?? "", "hcm.on": sheet?.values?.hcm ? "1" : "" };
+    for (const field of STD_FIELDS) {
+      const value = stdValueAt(sheet?.values, field);
+      form[field.path] = field.kind === "pair" ? (value?.min !== undefined ? `${value.min}-${value.max}` : String(value?.target ?? "")) : field.kind === "notes" ? (value ?? []).join("\n") : field.kind === "rpm" ? (value ?? []).join(" / ") : String(value ?? "");
+      if (field.kind === "pair") form[`${field.path}.tol`] = String(value?.tol ?? "");
+    }
+    return form;
+  }
+  // ค่าในฟอร์ม → payload ของ saveStandard (ตรวจและแปลงเป็นตัวเลขที่ standardValues) · จุลภาคบนแป้นตัวเลขมือถือ = จุดทศนิยม ยกเว้นรอบเครื่องที่ใช้คั่นหลายค่า
+  function standardPayload(form) {
+    const values = {};
+    const number = (path) => String(form[path] ?? "").trim().replace(/(\d),(?=\d)/g, "$1.");
+    for (const field of STD_FIELDS) {
+      if (field.station === "hcm" && !form["hcm.on"]) continue;
+      const [station, part, key] = field.path.split(".");
+      const value = field.kind === "pair" ? { target: number(field.path), tol: number(`${field.path}.tol`) } : field.kind === "number" ? number(field.path) : form[field.path] ?? "";
+      const home = (values[station] ??= {});
+      if (field.stage) { const row = ((home.stages ??= [{ stage: 1 }, { stage: 2 }]))[field.stage - 1]; row[key] = value; }
+      else if (field.cab) ((home.cabinets ??= [{}, {}, {}, {}])[field.cab - 1])[key] = value;
+      else if (key === undefined) home[part] = value;
+      else (home[part] ??= [])[Number(key)] = value;
+    }
+    return { itemCode: form.itemCode ?? "", color: form.color ?? "", customer: form.customer ?? "", values };
+  }
+  // ค่าที่ต่างกันของสองใบ [{ label, from, to }] (ให้ผู้อนุมัติเห็นว่า Rev. ใหม่เปลี่ยนอะไร)
+  function standardChanges(before, after) {
+    const [a, b] = [standardForm(before), standardForm(after)];
+    const show = (form, field) => {
+      const tol = field.kind === "pair" ? form[`${field.path}.tol`] : "";
+      const text = field.kind === "notes" ? form[field.path].split("\n").join(" / ") : form[field.path];
+      return text ? `${withUnit(text, tol ? "" : field.unit)}${tol ? `±${tol} ${field.unit}` : ""}` : "ไม่มี";
+    };
+    const route = a["hcm.on"] !== b["hcm.on"];
+    return [...(route ? [{ label: "ขั้น HCM", from: a["hcm.on"] ? "มี" : "ไม่มี", to: b["hcm.on"] ? "มี" : "ไม่มี" }] : []),
+      ...STD_FIELDS.filter((field) => !(route && field.station === "hcm")).map((field) => ({ label: field.station === "oven" ? `Oven ${field.label}` : field.station === "step3" ? `ขั้นที่ 3 ${field.label}` : field.label, from: show(a, field), to: show(b, field) })).filter((row) => row.from !== row.to)];
+  }
+
+  // ช่องที่ยังขาดหรือขัดกัน อนุมัติไม่ได้จนกว่าจะแก้ (ตรงกับ private.rf_std_gaps) · ค่าเผื่อที่ยังไม่ตั้งไม่นับว่าขาด
+  function standardGaps(row) {
+    const v = row?.values ?? {};
+    const item = stdCode(row?.itemCode);
+    const gaps = [];
+    const need = (ok, path, text) => { if (!ok) gaps.push({ path, text }); };
+    need(item.valid && !item.color, "itemCode", "รหัสยางไม่ถูกรูปแบบ");
+    if (item.valid && row?.unknownCode) gaps.push({ path: "itemCode", text: "ยังไม่มีรหัสนี้ใน BOM" });
+    need(nameKey(row?.color), "color", "ไม่มีสี");
+    need(v.extrusion?.plate, "extrusion.plate", "ไม่มีขนาดหน้าแปลน");
+    need(v.extrusion?.rpm?.length, "extrusion.rpm", "ไม่มีรอบเครื่อง");
+    const raw = STD_SHAPES[item.type]?.raw ?? [];
+    for (const field of STD_RAW) if (raw.includes(field.id)) need(v.raw?.[field.id], `raw.${field.id}`, `ไม่มีขนาดยางดิบ ${field.label}`);
+    if (!raw.length) need(STD_RAW.some((field) => v.raw?.[field.id]), "raw", "ไม่มีขนาดยางดิบ");
+    need(v.oven?.temp, "oven.temp", "ไม่มีอุณหภูมิตู้อบ");
+    need(v.oven?.min, "oven.min", "ไม่มีเวลาตู้อบ");
+    if (v.hcm) {
+      for (const n of HCM_CABINETS) {
+        need(v.hcm.cabinets?.[n - 1]?.temp, `hcm.${n}.temp`, `ไม่มีอุณหภูมิ HCM ตู้ ${n}`);
+        need(v.hcm.cabinets?.[n - 1]?.speed !== undefined, `hcm.${n}.speed`, `ไม่มีความเร็วสายพาน HCM ตู้ ${n}`);
+      }
+    }
+    return [...gaps, ...(row?.issues ?? []).map((issue) => ({ path: issue.path ?? "", text: issue.text, issue: true }))];
+  }
+  // ป้ายสถานะบนหน้าจอ: ต้องแก้ (ร่างที่ยังขาด) · รออนุมัติ (ร่างครบ) · ใช้งาน · เลิกใช้
+  const STD_STATES = Object.freeze([
+    Object.freeze({ id: "fix", label: "ต้องแก้" }), Object.freeze({ id: "ready", label: "รออนุมัติ" }),
+    Object.freeze({ id: "approved", label: "ใช้งาน" }), Object.freeze({ id: "retired", label: "เลิกใช้" }),
+  ]);
+  const standardState = (row) => (row.status === "draft" ? (standardGaps(row).length ? "fix" : "ready") : row.status);
+  // Rev. ทั้งหมดของรหัสยาง + สี + ลูกค้าเดียวกัน ใหม่สุดก่อน
+  const standardKey = (row) => `${row.itemCode}|${nameKey(row.color)}|${nameKey(row.customer)}`;
+  const standardRevs = (data, sheet) => (data?.standards ?? []).filter((row) => standardKey(row) === standardKey(sheet)).sort((a, b) => b.rev - a.rev);
+  // ร่างอื่นของรหัส + สี + ลูกค้าเดียวกัน (มีได้จากการนำเข้าใบเดิมเท่านั้น): อนุมัติได้ใบเดียว ที่เหลือเป็นเลิกใช้ จึงเลือกพร้อมกันหลายใบไม่ได้
+  const standardTwins = (data, sheet) => standardRevs(data, sheet).filter((row) => row.status === "draft" && row.id !== sheet.id);
+  // คู่ค่าที่กักได้ทุกตัวของใบ [{ path, pair, tolKey }] · tolKey = ค่าเผื่อกลางที่ใช้เมื่อใบไม่ได้ให้ (อุณหภูมิตู้อบไม่มีค่ากลาง · ตรงกับ private.rf_std_pairs)
+  const standardPairs = (values) => [
+    ...STD_RAW.map((field) => ({ path: `raw.${field.id}`, pair: values?.raw?.[field.id], tolKey: "raw" })),
+    { path: "oven.temp", pair: values?.oven?.temp, tolKey: null },
+    { path: "oven.min", pair: values?.oven?.min, tolKey: "ovenMin" },
+    ...HCM_CABINETS.map((n) => ({ path: `hcm.${n}.temp`, pair: values?.hcm?.cabinets?.[n - 1]?.temp, tolKey: cabinetTolKey(n) })),
+  ].filter((row) => row.pair);
+  // ค่าที่ยังไม่มีค่าเผื่อทั้งในใบและค่ากลาง จึงยังไม่กัก
+  const standardOpenTols = (values, tols) => standardPairs(values).filter(({ pair, tolKey }) => !pairHolds(withTol(pair, tolKey ? tols[tolKey] : null))).map((row) => row.path);
+
+  const STD_TEXT_MAX = 200;
+  const STD_NOTES_MAX = 12;
+  const STD_RPM_MAX = 4;
+  const STD_VALUE_TEXT = "ค่าต้องเป็นตัวเลขมากกว่า 0";
+  const STD_TOL_TEXT = "ค่าเผื่อต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป";
+  // ค่าที่กรอกในฟอร์ม (สตริงหรือตัวเลข) → values ที่เก็บ (ตรงกับ private.rf_parse_standard) · คืน { values, errors: [{ path, text }] }
+  // คู่ค่า: { target, tol } หรือช่วงในช่องเดียว "140-150" · รอบเครื่องหลายค่าคั่นด้วย / หรือ ,
+  function standardValues(raw) {
+    const errors = [];
+    const bad = (path, text) => { errors.push({ path, text }); return undefined; };
+    const blank = (value) => String(value ?? "").trim() === "";
+    const text = (value, path) => {
+      const out = String(value ?? "").trim().replace(/[ \t]+/g, " ");
+      return out.length > STD_TEXT_MAX ? bad(path, `ยาวเกิน ${STD_TEXT_MAX} ตัวอักษร`) : out || undefined;
+    };
+    const number = (value, path, message = STD_VALUE_TEXT, min = 0) => {
+      if (blank(value)) return undefined;
+      const out = Number(value);
+      return Number.isFinite(out) && (min === null ? out >= 0 : out > min) && out <= 1e6 ? out : bad(path, message);
+    };
+    const pair = (value, path) => {
+      if (!value || typeof value !== "object") return undefined;
+      const range = /^(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)$/.exec(String(value.target ?? "").trim());
+      const [min, max] = range ? [range[1], range[2]] : [value.min, value.max];
+      if (!blank(min) || !blank(max)) {
+        const low = number(min, path);
+        const high = number(max, path);
+        return low !== undefined && high !== undefined && low < high ? { min: low, max: high } : errors.some((row) => row.path === path) ? undefined : bad(path, "ช่วงต้องมีค่าต่ำสุดน้อยกว่าค่าสูงสุด");
+      }
+      const target = number(value.target, path);
+      const tol = number(value.tol, `${path}.tol`, STD_TOL_TEXT, null);
+      if (target === undefined) return tol === undefined || errors.some((row) => row.path === path) ? undefined : bad(path, "มีค่าเผื่อแต่ไม่มีค่ามาตรฐาน");
+      return tol === undefined ? { target } : { target, tol };
+    };
+    const pack = (row) => {
+      const out = Object.fromEntries(Object.entries(row).filter(([, value]) => value !== undefined));
+      return Object.keys(out).length ? out : undefined;
+    };
+    const v = raw ?? {};
+    const notes = (Array.isArray(v.mix?.notes) ? v.mix.notes : String(v.mix?.notes ?? "").split("\n")).map((note, index) => text(note, `mix.notes.${index}`)).filter(Boolean);
+    if (notes.length > STD_NOTES_MAX) bad("mix.notes", `ใส่ได้ไม่เกิน ${STD_NOTES_MAX} ข้อ`);
+    const stages = MIX_STAGES.map((stage) => {
+      const row = (v.mix?.stages ?? []).find((item) => Number(item?.stage) === stage);
+      const values = pack(Object.fromEntries(mixKeys(stage).map((key) => [key, number(row?.[key], `mix.${stage}.${key}`)])));
+      return values ? { stage, ...values } : undefined;
+    }).filter(Boolean);
+    const water = [0, 1, 2].map((index) => text(v.extrusion?.water?.[index], `extrusion.water.${index}`) ?? "");
+    const rpm = (Array.isArray(v.extrusion?.rpm) ? v.extrusion.rpm : String(v.extrusion?.rpm ?? "").split(/[/,]/)).filter((value) => !blank(value)).map((value) => number(value, "extrusion.rpm")).filter((value) => value !== undefined);
+    if (rpm.length > STD_RPM_MAX) bad("extrusion.rpm", `ใส่ได้ไม่เกิน ${STD_RPM_MAX} ค่า`);
+    const values = pack({
+      mix: pack({ notes: notes.length ? notes : undefined, stages: stages.length ? stages : undefined }),
+      step3: pack(Object.fromEntries(["method", "temp", "min", "note"].map((key) => [key, text(v.step3?.[key], `step3.${key}`)]))),
+      extrusion: pack({
+        ...Object.fromEntries(["screen", "chiller", "plate", "shaft", "head"].map((key) => [key, text(v.extrusion?.[key], `extrusion.${key}`)])),
+        water: water.some(Boolean) ? water : undefined, rpm: rpm.length ? rpm : undefined,
+      }),
+      raw: pack(Object.fromEntries(STD_RAW.map((field) => [field.id, pair(v.raw?.[field.id], `raw.${field.id}`)]))),
+      oven: pack({ temp: pair(v.oven?.temp, "oven.temp"), min: pair(v.oven?.min, "oven.min"), tray: text(v.oven?.tray, "oven.tray") }),
+      hcm: v.hcm ? {
+        cabinets: HCM_CABINETS.map((n) => pack({ temp: pair(v.hcm.cabinets?.[n - 1]?.temp, `hcm.${n}.temp`), speed: number(v.hcm.cabinets?.[n - 1]?.speed, `hcm.${n}.speed`) }) ?? {}),
+        ...pack({ strands: text(v.hcm.strands, "hcm.strands"), exitSize: text(v.hcm.exitSize, "hcm.exitSize") }),
+      } : undefined,
+    }) ?? {};
+    return { values, errors };
+  }
+  // ค่าเผื่อของใบ (ช่อง → ค่า) และตัวใบที่ถอดค่าเผื่อออก: ตั้งค่าเผื่อกับแก้ค่าอื่นใช้คนละสิทธิ์
+  const standardTolMap = (values) => Object.fromEntries(standardPairs(values).filter(({ pair }) => pair.tol !== undefined).map(({ path, pair }) => [path, pair.tol]));
+  // ค่าเผื่อที่ต่างจากฉบับก่อน (ค่าที่เอาออกจากใบหรือให้เป็นช่วงไม่นับ · ตรงกับ private.rf_save_standard)
+  function standardTolsChanged(before, after) {
+    const old = standardTolMap(before);
+    return standardPairs(after).some(({ path, pair }) => pair.target !== undefined && pair.tol !== old[path]);
+  }
+  // ค่าอื่นนอกจากค่าเผื่อเหมือนกันหรือไม่ (จัดลำดับช่องใหม่ก่อนเทียบ ฐานข้อมูลคืนลำดับช่องไม่เหมือนฟอร์ม)
+  const standardSame = (a, b, keepTols = false) => {
+    const text = (values) => { const clean = standardValues(values).values; return JSON.stringify(keepTols ? clean : withoutTols(clean)); };
+    return text(a) === text(b);
+  };
+  const withoutTols = (value) => (Array.isArray(value) ? value.map(withoutTols) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== "tol").map(([key, item]) => [key, withoutTols(item)])) : value);
+  // ตัวเลขผสมขั้น 1–2 ในใบที่ไม่ตรงกับสูตรยาง (ผสมใช้ตัวเลขของสูตรเสมอ ข้อนี้เตือนอย่างเดียว)
+  function standardRecipeDiffs(values, recipe) {
+    if (!recipe) return [];
+    return (values?.mix?.stages ?? []).flatMap((row) => {
+      const std = recipeStage(recipe, Number(row.stage)) ?? {};
+      return mixKeys(row.stage).filter((key) => row[key] !== undefined && !isBlank(std[key]) && Math.abs(Number(std[key]) - row[key]) >= 1e-9)
+        .map((key) => ({ path: `mix.${row.stage}.${key}`, text: `ขั้น ${row.stage} ${FIX_FIELD_LABEL[key]}: ใบ ${row[key]} สูตร ${std[key]}` }));
+    });
+  }
+  // สูตรของรหัสยาง: จากใบสั่งผลิตล่าสุดของรหัสนั้น หรือสูตรที่ BOM ผูกกับสูตรยาง (compounds) · ไม่รู้ = null (ไม่เทียบ)
+  function standardRecipe(data, sheet, compounds = []) {
+    const item = stdCode(sheet?.itemCode);
+    const order = (data?.orders ?? []).filter((row) => stdCode(orderItemCode(row)).code === item.code && row.recipeId).sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
+    const recipeId = order?.recipeId ?? compounds.find((row) => row.code === item.compound)?.recipeId;
+    return recipeId ? currentRecipe(data?.recipes ?? [], recipeId) ?? null : null;
   }
 
   const weighTolerance = (targetKg) => Math.max(WEIGH_TOL_MIN_KG, (targetKg * WEIGH_TOL_PCT) / 100);
@@ -779,8 +1075,8 @@
     if (!roleCode) return user.role === "manager";
     return String(user.dept ?? "").toUpperCase() === "QA" && ["department_manager", "assistant_department_manager"].includes(roleCode);
   }
-  // กำหนดสเปกการอบ = หัวหน้า RB (rbHead) หรือหัวหน้า QA (ฐานข้อมูล private.rf_is_rb_head or private.qa_head)
-  const canSetCureSpec = (user) => Boolean(user?.rbHead) || canQaRelease(user);
+  // ตั้งค่าเผื่อของใบมาตรฐาน = หัวหน้า RB (rbHead) หรือหัวหน้า QA (ฐานข้อมูล private.rf_is_rb_head or private.qa_head)
+  const canSetTolerance = (user) => Boolean(user?.rbHead) || canQaRelease(user);
   // ปลดกักกันวัตถุดิบ (ล็อตเคมี hold → available) = หัวหน้า QA (canQaRelease) หรือหัวหน้า ST (ผู้จัดการ / ผู้ช่วยผู้จัดการแผนก ST) · เจ้าของสั่ง 2026-11-24 "วัตถุดิบที่กักให้มี 2 ที่ คือ QA และ ST และให้หัวหน้า ST ปลดได้ด้วย"
   // ฐานข้อมูล private.material_release_ok · RF_MATERIAL_RELEASE_HEAD_ONLY · นิยามเดียวของฝั่งหน้าจอ (RubberFlow can("releaseMaterial") · หน้าวัตถุดิบที่กักของ #/qa และ #/st) · พนักงาน ST / QA กักกันได้แต่ปลดไม่ได้
   const MATERIAL_RELEASE_TEXT = "ปลดกักกันวัตถุดิบได้เฉพาะหัวหน้า QA หัวหน้า ST หรือผู้จัดการโรงงาน/ผู้ดูแลระบบ";
@@ -834,7 +1130,7 @@
   // ค่าที่หัวหน้า RB แก้ได้ต่อสถานี (นอกจากงานดี ของเสีย สาเหตุของเสีย และปริมาณที่ใช้จากต้นทาง) · ผสม = ทุกส่วนที่บันทึก (stage<N>.<ค่า>)
   const FIX_PARAMS = Object.freeze({
     mixing: Object.freeze(["mixerTemp", "dumpTemp", "mixMin"]),
-    extrusion: Object.freeze(["thickness", "width", "weightPerM", "reworkKg"]),
+    extrusion: Object.freeze(["rpm", "innerDia", "outerDia", "thickness", "width", "weightPerM", "reworkKg"]),
     curing: Object.freeze(["temp", "time", "pressure"]),
     finishing: Object.freeze(["perBox"]),
   });
@@ -882,9 +1178,11 @@
   const FIX_FIELD_LABEL = Object.freeze({
     goodQty: "งานดี", scrapQty: "ของเสีย", scrapReason: "สาเหตุของเสีย", useQty: "ปริมาณที่ใช้จากต้นทาง", qtySent: "จำนวนที่ส่ง", qtyReceived: "จำนวนที่รับจริง",
     thickness: "ความหนา", width: "ความกว้าง", weightPerM: "น้ำหนักต่อเมตร", reworkKg: "ยางหมุนเวียน", temp: "อุณหภูมิอบ", time: "เวลาอบ", pressure: "ความดัน", perBox: "จำนวนต่อกล่อง",
-    mixerTemp: "อุณหภูมิเครื่องผสม", dumpTemp: "อุณหภูมิปล่อยยาง", mixMin: "เวลาผสม",
+    rpm: "รอบเครื่อง", innerDia: "ขนาดยางดิบ ID", outerDia: "ขนาดยางดิบ OD", mixerTemp: "อุณหภูมิเครื่องผสม", dumpTemp: "อุณหภูมิปล่อยยาง", mixMin: "เวลาผสม",
   });
   function fixFieldLabel(key) {
+    const cabinet = /^hcm\.c(\d)\.(temp|speed)$/.exec(String(key));
+    if (cabinet) return `${cabinet[2] === "temp" ? "อุณหภูมิ" : "สายพาน"} HCM ตู้ ${cabinet[1]}`;
     const step = /^(oven|hcm)\.(\w+)$/.exec(String(key));
     if (step) return `${FIX_FIELD_LABEL[step[2]] ?? step[2]} (${cureMethodOf(step[1]).label})`;
     const match = /^stage(\d+)\.(\w+)$/.exec(String(key));
@@ -912,7 +1210,9 @@
   const api = {
     isCancelled, activeRows, stepsDoneText, doneRows, inProgress, startedLots, lotUsers, lotDoneAt, activeData, recipeSteps, hasStageRest, stageRest, nextMixStage, CURE_ROUTES, cureRouteOf, cureRouteFor, cureStepsOf, cureStepReasons, rangeText, FIX_REASON_MIN, FIX_REASON_MAX, FIX_FORBIDDEN_TEXT, FIX_INVALID_TEXT, FIX_BELOW_USED_TEXT, downstreamText, FIX_PARAMS, boxTouched, lotBlocker, transferUser, transferBlocker, requisitionBlocker, fixFieldLabel, dailyOutputByUnit,
     QA_RELEASE_TEXT, canQaRelease, MATERIAL_RELEASE_TEXT, canReleaseMaterial,
-    CURE_METHODS, cureMethodOf, cureKeys, cureField, OLD_CURE_SPEC, orderItemCode, cureSpecFor, cureSpecOf, cureHoldReasons, cureText, cureSpecText, cureSpecInput, cureItems, canSetCureSpec, CURE_METHOD_REQUIRED_TEXT, CURE_SPEC_INVALID_TEXT, EXTRA_LABEL, EXTRA_ACTION_TEXT, EXTRA_REASON_TEXT,
+    CURE_METHODS, cureMethodOf, cureKeys, cureField, OLD_CURE_SPEC, orderItemCode, cureSpecFor, cureSpecOf, cureHoldReasons, cureText, hasStd, canSetTolerance, CURE_METHOD_REQUIRED_TEXT, STD_COLOR_TEXT,
+    STD_RAW, STD_SHAPES, HCM_CABINETS, STD_TOLS, STD_STATES, STD_RPM_MAX, cabinetTolKey, nameKey, stdCode, standardFor, standardTols, withTol, standardSpec, standardRef, pairText, pairHolds, pairOut, standardHoldReasons, standardDiffs, standardEntries, STD_SETTINGS, STD_STATIONS, STD_FIELDS, stdFieldOf, stdValueAt, standardForm, standardPayload, standardChanges, standardSettings, extrusionText,
+    standardGaps, standardState, standardKey, standardRevs, standardTwins, standardPairs, standardOpenTols, standardValues, standardTolMap, standardTolsChanged, standardSame, withoutTols, standardRecipeDiffs, standardRecipe, EXTRA_LABEL, EXTRA_ACTION_TEXT, EXTRA_REASON_TEXT,
     DAY, HOUR, STAGES, STAGE_LABEL, NEXT_STAGE, PREV_STAGE, SHIFTS, MACHINES, SPECS, WEIGH_TOL_PCT, WEIGH_TOL_MIN_KG,
     MIX_STAGES, MIX_PARTS, mixKeys, mixPartRequired, BATCH_TAKEN_TEXT, partIncompleteText, isBatchLot, mixingLotsOf, requisitionBatches, waitingBatches, mixedBatchCount, mixedText, issuedPerBatchKg, shareKg, returnableKgOf, PARTS, partLabel, isWeightRecipe, weightBatchKg, phrAsWeight, amountToKg, plainNum, lineWeightText, partTotals, partTotalText, itemStage, recipeStage, RECIPE_DEFAULTS, recipeStandards, recipeLabel, orderLabel, unitText, inSpec, specText, specLimits, EXTRUSION_KEYS, extrusionSpecOf, orderExtrusionSpec, extrusionHoldReasons, weighTolerance, recipeLines, totalPhr, revisionsOf, currentRecipe, recipeOf, currentRecipes, approvedRecipes, lotState, allocateFefo, OPEN_ORDER, orderRemainingKg, MAX_REQ_BATCHES, remainingBatches, nextRequisitionBatches, suggestOrderKg, chemicalNeeds, stats, cpkVerdict,
     fmtDate, fmtDateTime, fmtNum, fmtDuration, ymd, toInputDate, fromInputDate, niceScale,

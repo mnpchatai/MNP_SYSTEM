@@ -21,10 +21,16 @@ const STAGES = [
   { stage: 2, mixerTemp: 90, dumpTemp: 140, mixMin: 2, restHours: 4 },
   { stage: 3, mixerTemp: 60, dumpTemp: 95, mixMin: 2, restHours: 0 },
 ];
-const CURE = {
-  oven: { temp: { target: 160, tol: 5 }, time: { target: 240, tol: 10 } },
-  hcm: { temp: { target: 200, tol: 6 }, time: { target: 150, tol: 10 }, pressure: { target: 150, tol: 15 } },
-  route: "oven_hcm",
+// ใบมาตรฐานของรหัสยางในชุดทดสอบ (ค่าสมมติ): มีส่วน HCM = อบ Oven ต่อด้วย HCM
+const ITEM = "RB-DM07-05-BK01-1000-2.5-18";
+const SHEET = {
+  id: "STD-20261001-01", itemCode: "RB-DM07-05-1000-2.5-18", color: "BK01", customer: "", rev: 1, status: "approved", issues: [], source: "",
+  values: {
+    mix: { notes: ["ใส่เคมีที่ 80 °C"] }, step3: { method: "เครื่องเล็ก" },
+    extrusion: { plate: "19", rpm: [540] }, raw: { th: { target: 2.5, tol: 0.12 }, w: { target: 18, tol: 0.25 } },
+    oven: { temp: { target: 160, tol: 5 }, min: { target: 240, tol: 10 }, tray: "ถาดเล็ก" },
+    hcm: { cabinets: [150, 160, 190, 200].map((temp) => ({ temp: { target: temp, tol: 6 }, speed: 4 })) },
+  },
 };
 
 // ข้อมูลของยางแบบ JBP-07: สูตรสามขั้น ตาก 4 / 4 / 0 ชม. · อบ Oven ต่อด้วย HCM · ใบเบิกจ่ายครบ รอผสม
@@ -33,7 +39,8 @@ function floor({ batches = 1, priority = "normal", dueDays = 5 } = {}) {
   const base = full.recipes.find((row) => row.id === "RC-EPDM-DS01" && row.status === "approved");
   const d = { ...full, orders: [], requisitions: [], lots: [], transfers: [], fgBoxes: [], qcRecords: [], ncrs: [] };
   d.recipes = [...full.recipes, { ...structuredClone(base), id: "RC-JBP07", productCode: "JBP-07", revision: 1, stages: structuredClone(STAGES), restHours: 0 }];
-  d.cureSpecs = [{ id: "JBP-07", cure: structuredClone(CURE) }];
+  d.standards = [structuredClone(SHEET)];
+  d.standardTols = [];
   for (const lot of d.materialLots) { lot.qtyKg += 5000; lot.rbKg = 5000; }
   const reqId = addRequisition(d, { batches, priority, dueDays });
   return { d, reqId };
@@ -42,7 +49,7 @@ function addRequisition(d, { batches = 1, priority = "normal", dueDays = 5, issu
   const at = { now: issuedAt, user: { name: "วางแผน", role: "admin" } };
   const recipe = d.recipes.find((row) => row.id === "RC-JBP07");
   const orderId = A.createOrder(d, { recipeId: "RC-JBP07", customer: "ลูกค้าทดสอบ", targetQty: Math.floor(batches * recipe.batchKg * recipe.yieldPerKg), startDate: NOW, dueDate: NOW + dueDays * DAY, priority }, at);
-  Object.assign(d.orders.find((row) => row.id === orderId), { demoItemCode: "JBP-07" });
+  Object.assign(d.orders.find((row) => row.id === orderId), { itemCode: ITEM });
   A.setOrderStatus(d, { id: orderId, status: "released" }, at);
   return A.createRequisition(d, { orderId, batches }, at);
 }
@@ -88,18 +95,25 @@ test("JBP-07 runs step by step to the hand-over without a transfer note", () => 
 
   job = only(d, third, "extrusion");
   assert.deepEqual([job.status, job.sourceLot, job.qty], ["rush", mixId, 58], "a step with no rest goes to the top group at once");
+  assert.deepEqual(F.fieldsOf(job, null, view(d), ENV).filter((field) => ["rpm", "thickness", "width", "innerDia", "outerDia"].includes(field.k)).map((field) => [field.k, F.valueOf(F.emptyDraft(), field), F.rangeOf(field)]),
+    [["rpm", "540", "มาตรฐาน 540"], ["thickness", "", "2.5 ± 0.12"], ["width", "", "18 ± 0.25"]], "the sheet says which sizes to measure; a measured size is never filled in");
+  assert.deepEqual(F.standardOf(job, null, view(d)).before.map((row) => row.text), ["เครื่องเล็ก"], "step 3 of the sheet shows before the extrusion");
   save(d, job, { useQty: "40", thickness: "2.5", width: "18", weightPerM: "160", goodQty: "110" }, third + HOUR);
+  assert.deepEqual([d.lots.find((lot) => lot.stage === "extrusion").params.std.rev, d.lots.find((lot) => lot.stage === "extrusion").params.rpm], [1, 540]);
   job = only(d, third + HOUR, "extrusion");
   assert.equal(job.qty, 18, "the rest of the lot stays in the queue");
   assert.equal(F.check(job, { values: { useQty: "19" }, touched: { useQty: true } }, view(d), ENV).k, "useQty");
 
   job = only(d, third + 2 * HOUR, "curing");
-  assert.deepEqual([job.label, job.twoStep, job.track], ["อบ Oven", true, ["Oven", "HCM"]]);
-  assert.ok(!F.fieldsOf(job, null, view(d), ENV).some((field) => ["method", "goodQty"].includes(field.k)), "no method to choose, no yield after the Oven");
+  assert.deepEqual([job.label, F.curePlan(job, null, view(d)).twoStep, job.track], ["อบ Oven", true, ["Oven", "HCM"]], "the sheet has HCM values, so it is Oven then HCM");
+  assert.ok(!F.fieldsOf(job, null, view(d), ENV).some((field) => ["route", "goodQty"].includes(field.k)), "no way to choose, no yield after the Oven");
   save(d, job, { moldId: "CL-UHF-01" }, third + 2 * HOUR);
   const cureId = d.lots.find((lot) => lot.stage === "curing").id;
   job = only(d, third + 2 * HOUR, "curing");
   assert.deepEqual([job.status, job.label, job.openLot], ["rush", "อบ HCM", cureId]);
+  const cabinets = F.fieldsOf(job, null, view(d), ENV).filter((field) => field.cab);
+  assert.deepEqual(cabinets.map((field) => field.k), ["t1", "s1", "t2", "s2", "t3", "s3", "t4", "s4"], "a temperature and a belt per cabinet; no time and no pressure");
+  assert.deepEqual([F.valueOf(F.emptyDraft(), cabinets[4]), F.rangeOf(cabinets[4])], ["190", "190 ± 6"]);
   save(d, job, { moldId: "CL-UHF-01", goodQty: "108", scrapQty: "2", scrapReason: F.OTHER, scrapOther: "ขอบฉีก" }, third + 3 * HOUR);
   const cured = d.lots.find((lot) => lot.id === cureId);
   assert.equal(d.lots.filter((lot) => lot.stage === "curing").length, 1, "Oven and HCM are one lot");
@@ -156,6 +170,73 @@ test("standard values are filled in with their range; amounts and measured sizes
   save(d, only(d, NOW, "mixing"), { goodQty: "58" }, NOW);
   const extrude = F.fieldsOf(only(d, NOW, "extrusion"), null, view(d), ENV);
   for (const row of [...last, ...extrude].filter((item) => ["goodQty", "scrapQty", "thickness", "width", "weightPerM"].includes(item.k))) assert.equal(F.valueOf(null, row), "", row.k);
+});
+
+// ถึงขั้นอบ HCM ของชุดทดสอบ (ผสม → ฉีด → Oven เสร็จแล้ว)
+function toHcm() {
+  const { d } = floor();
+  let now = NOW;
+  save(d, only(d, now, "mixing"), {}, now);
+  save(d, only(d, now += 4 * HOUR, "mixing"), {}, now);
+  save(d, only(d, now += 4 * HOUR, "mixing"), { goodQty: "58" }, now);
+  save(d, only(d, now, "extrusion"), { thickness: "2.5", width: "18", goodQty: "110" }, now += HOUR);
+  save(d, only(d, now, "curing"), { moldId: "CL-UHF-01" }, now += HOUR);
+  return { d, now, job: only(d, now, "curing") };
+}
+
+test("four cabinets: the staff form needs every cabinet checked, a changed value checks its own cabinet, and a new revision of the sheet asks again", () => {
+  const { d, now, job } = toHcm();
+  const env = { ...ENV, confirmCabinets: true };
+  const draft = F.emptyDraft();
+  for (const [key, value] of Object.entries({ moldId: "CL-UHF-01", goodQty: "108" })) F.setValue(draft, key, value);
+  const fields = () => F.fieldsOf(job, draft, view(d), env);
+  const states = () => [1, 2, 3, 4].map((cab) => F.cabinetState(job, draft, view(d), fields(), cab));
+  assert.equal(F.canConfirmAll(fields()), true, "the sheet fills all eight values, so one tap confirms them");
+  assert.deepEqual(states(), ["wait", "wait", "wait", "wait"]);
+  assert.deepEqual(F.check(job, draft, view(d), env), { k: "cabinets", cab: 1, text: "ยังไม่ได้ตรวจครบ 4 ตู้" });
+  assert.equal(F.check(job, draft, view(d), ENV), null, "the head's table has no confirm step: ticking a row and saving is the check");
+  F.setValue(draft, "t3", "197");
+  F.markCabinets(job, draft, view(d), [3]);
+  assert.deepEqual(states(), ["wait", "wait", "out", "wait"], "197 is outside 190 ± 6");
+  assert.equal(F.check(job, draft, view(d), env).cab, 1);
+  F.markCabinets(job, draft, view(d));
+  assert.deepEqual(states(), ["ok", "ok", "out", "ok"]);
+  assert.equal(F.check(job, draft, view(d), env), null, "out of range is a warning, not a stop");
+  d.standards[0].rev = 2;
+  d.standards[0].values.hcm.cabinets[0].temp.target = 151;
+  assert.deepEqual(states(), ["wait", "wait", "out", "wait"], "the values changed under the form: check them again");
+  assert.equal(F.check(job, draft, view(d), env).text, "ยังไม่ได้ตรวจครบ 4 ตู้");
+  F.markCabinets(job, draft, view(d));
+  const { action, row } = F.payloadOf(job, draft, view(d), env);
+  assert.equal(row.cabinets.length, 4);
+  A[action](d, row, { now, user: STAFF });
+  const lot = d.lots.find((entry) => entry.stage === "curing");
+  assert.deepEqual([lot.qc, lot.holdReasons, lot.params.steps[1].std.rev], ["hold", ["HCM ตู้ 3 197 °C นอกสเปก 190±6"], 2]);
+});
+
+test("a rubber code without a colour asks for the colour once, and the work order remembers it", () => {
+  const { d } = floor();
+  let now = NOW;
+  d.orders[0].itemCode = "RB-DM07-05-1000-2.5-18";
+  const red = { ...structuredClone(SHEET), id: "STD-20261001-02", color: "RD02" };
+  delete red.values.hcm;
+  d.standards.push(red);
+  save(d, only(d, now, "mixing"), {}, now);
+  save(d, only(d, now += 4 * HOUR, "mixing"), {}, now);
+  save(d, only(d, now += 4 * HOUR, "mixing"), { goodQty: "58" }, now);
+  const job = only(d, now, "extrusion");
+  const draft = F.emptyDraft();
+  const keys = () => F.fieldsOf(job, draft, view(d), ENV).map((field) => field.k);
+  assert.equal(keys()[0], "std", "the colour comes first");
+  assert.ok(!keys().includes("thickness"), "no size before the colour is known");
+  assert.equal(F.check(job, draft, view(d), ENV).k, "std");
+  F.setValue(draft, "std", red.id);
+  assert.ok(keys().includes("thickness"));
+  save(d, job, { std: red.id, useQty: "40", thickness: "2.5", width: "18", goodQty: "110" }, now);
+  assert.deepEqual([d.orders[0].stdColor, d.lots.find((lot) => lot.stage === "extrusion").params.std.id], ["RD02", red.id]);
+  const next = only(d, now, "curing");
+  assert.ok(!F.fieldsOf(next, null, view(d), ENV).some((field) => field.k === "std"), "not asked again");
+  assert.deepEqual([next.label, F.curePlan(next, null, view(d)).twoStep], ["อบ Oven", false], "the red sheet has no HCM");
 });
 
 test("the form stops at the first wrong field and says which one", () => {

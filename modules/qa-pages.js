@@ -176,11 +176,14 @@
     if (id === "ncr") return done(`${head(rfCan(rf, "qcDecision") ? rfScope(ui.openButton("เปิด NCR", "ncr", {}, { className: "" })) : "")}${ncrView(ctx, rf)}`);
     if (id === "coa") return done(`${head()}${coaView(ctx, rf)}`);
     if (id === "spc") {
-      // แท็บย่อย "สเปกการอบ" (?view=cure): หัวหน้า QA กำหนดสเปกการอบที่นี่ (ไม่เห็นเมนู RubberFlow) · รายการเดียวกับหน้าสูตรยางของ RubberFlow
-      const view = ctx.params?.get("view") === "cure" ? "cure" : "chart";
-      const tabs = ui.tabs([{ id: "chart", label: "กราฟ SPC" }, { id: "cure", label: "สเปกการอบ" }], view, (tab) => ctx.pageUrl({ view: tab === "cure" ? "cure" : null, ch: null, q: null, n: null }));
+      // แท็บย่อย "มาตรฐานการผลิต" (?view=std · ลิงก์เดิม ?view=cure มาที่นี่): QA เปิดดูใบมาตรฐาน และหัวหน้า QA ตั้งค่าเผื่อที่นี่ (ไม่เห็นเมนู RubberFlow) · ส่วนวาดเดียวกับหน้าสูตรยางของ RubberFlow
+      const view = ["std", "cure"].includes(ctx.params?.get("view")) ? "std" : "chart";
+      const tabs = ui.tabs([{ id: "chart", label: "กราฟ SPC" }, { id: "std", label: "มาตรฐานการผลิต" }], view, (tab) => ctx.pageUrl({ view: tab === "std" ? "std" : null, ch: null, q: null, n: null, st: null, sel: null }));
       const noData = () => rfNote(ctx, rf) || ui.card(ui.empty("ไม่มีข้อมูล RubberFlow"));
-      if (view === "cure") return done(`${head()}${tabs}${rf.status === "ready" ? rfScope(rfViews().cureSpecs(rf.ctx)) : noData()}`);
+      if (view === "std") {
+        const standards = rf.status === "ready" ? root.MNP_RUBBERFLOW_STANDARDS.view(rf.ctx) : null;
+        return done(`${head(standards?.actions ? rfScope(`<div class="rf-row">${standards.actions}</div>`) : "")}${tabs}${standards ? rfScope(standards.html) : noData()}`, (node) => standards?.bind(node));
+      }
       const spc = spcOf(ctx, rf);
       return done(`${head(spc?.picker ?? "")}${tabs}${spc ? spc.html : noData()}`, (node) => spc?.bind?.(node));
     }
