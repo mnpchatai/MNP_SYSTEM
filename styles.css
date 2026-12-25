@@ -7181,6 +7181,19 @@ fieldset.gra-why legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
 .rfs .rfs-chips button:hover { background: color-mix(in srgb, var(--m500) 24%, var(--paper)); }
 .rfs .rfs-chips button[aria-pressed="true"] { background: linear-gradient(135deg, var(--m700), var(--m900)); color: #fff; }
 .rfs-chips b { display: block; font-size: var(--text-ui); font-variant-numeric: tabular-nums; }
+/* เรื่องที่ต้องแก้: ชั้นย่อยของ "ต้องแก้" · แถบรหัสที่สั่งผลิตแล้วแต่ยังไม่มีใบ */
+.rfs-whys { display: flex; flex-wrap: wrap; gap: 6px; }
+.rfs .rfs-whys button { flex: 1 1 auto; min-height: 44px; padding: 4px 10px; border: 1.5px solid color-mix(in srgb, var(--m500) 45%, var(--line)); border-radius: 22px; background: var(--paper); font-size: var(--text-meta); font-weight: 600; white-space: nowrap; }
+.rfs .rfs-whys button:hover { background: color-mix(in srgb, var(--m500) 12%, var(--paper)); }
+.rfs .rfs-whys button[aria-pressed="true"] { border-color: var(--m700); background: var(--m700); color: #fff; }
+.rfs-whys b { font-variant-numeric: tabular-nums; }
+.rfs .rfs-needbar { width: 100%; min-height: 48px; padding: 6px 14px; display: flex; align-items: center; gap: 10px; border: 0; border-radius: var(--radius-md); background: var(--warning-soft); color: var(--warning-ink); font-size: var(--text-ui); font-weight: 700; text-align: left; }
+.rfs .rfs-needbar:hover { background: color-mix(in srgb, var(--warning) 26%, var(--paper)); }
+.rfs-needbar .ui-icon { width: 20px; height: 20px; flex: none; }
+.rfs-needbar span { flex: 1; min-width: 0; }
+.rfs-needbar b { min-width: 34px; padding: 2px 10px; border-radius: 999px; background: var(--warning-ink); color: var(--paper); text-align: center; font-variant-numeric: tabular-nums; }
+.rfs .rfs-needbar[aria-pressed="true"] { background: linear-gradient(135deg, var(--m700), var(--m900)); color: #fff; }
+.rfs-needbar[aria-pressed="true"] b { background: #fff; color: var(--m900); }
 .rfs-rows { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .rfs-rows li + li { border-top: 1px solid var(--soft-line); }
 .rfs-rows li { display: flex; align-items: stretch; }
@@ -7196,6 +7209,16 @@ fieldset.gra-why legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
 .rfs-main small { font-size: var(--text-caption); font-weight: 600; }
 .rfs-main .is-fix { color: var(--danger-ink); }
 .rfs-main .is-tol { color: var(--warning-ink); }
+.rfs-main .is-late { color: var(--danger-ink); font-weight: 700; }
+.rfs-rows .rfs-need { padding: 10px 16px; align-items: center; gap: 12px; }
+.rfs-rows .rfs-need.is-open { background: color-mix(in srgb, var(--m500) 18%, var(--paper)); }
+.rfs-acts { flex: none; display: grid; gap: 6px; }
+.rfs-acts:empty { display: none; }
+@media (min-width: 761px) {
+  .rfs-page.is-alone .rfs-need > .rfs-main { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 1.2fr) minmax(0, 1fr); gap: 4px 16px; align-items: center; }
+  .rfs-page.is-alone .rfs-need > .rfs-acts { min-width: 96px; min-height: 44px; display: grid; grid-auto-flow: column; }
+}
+.rfs-acts .btn { min-height: 44px; padding-inline: 14px; white-space: nowrap; }
 .rfs-tick { flex: none; width: 48px; display: grid; place-items: center; cursor: pointer; }
 .rfs-all { position: sticky; top: 0; z-index: 1; min-height: 60px; padding: 6px 16px 6px 13px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line); background: var(--paper); }
 .rfs-all label { min-height: 44px; display: flex; align-items: center; gap: 13px; font-size: var(--text-ui); font-weight: 600; cursor: pointer; }
@@ -7287,7 +7310,26 @@ fieldset.gra-why legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
 .rfs-line.is-form .rfs-pair { flex-wrap: wrap; }
 .rfs-line.is-form .rfs-pair:not(.is-range) .rfs-box:first-child { flex: 1 0 100%; }
 .rfs-line.is-form .rfs-pair .is-tol { flex: 1 1 0; }
-.rfs-names { max-height: 320px; overflow-y: auto; }
+/* หน้าต่างอนุมัติหลายใบ: ค่าที่กักได้ของทุกใบในตารางเดียวกัน หัวตารางค้างอยู่ตอนเลื่อน */
+.rfs-bulks { display: grid; gap: 20px; }
+.rfs-bulk h4 { font-size: var(--text-title); }
+.rfs-bulk h4 b { font-variant-numeric: tabular-nums; }
+.rfs-bulk p { color: var(--muted); font-size: var(--text-ui); }
+.rfs-bulk table { width: 100%; margin-top: 8px; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
+.rfs-bulk thead th { position: sticky; top: -16px; z-index: 1; padding: 10px 8px; background: linear-gradient(135deg, var(--m700), var(--m800)); background-attachment: fixed; color: #fff; font-size: var(--text-meta); text-align: left; }
+.rfs-bulk thead th:first-child { width: 27%; }
+.rfs-bulk thead th:nth-child(3), .rfs-bulk thead th:nth-child(4) { width: 11%; }
+.rfs-bulk thead th:last-child { width: 31%; }
+.rfs-bulk tbody tr { border-bottom: 1px solid var(--line); }
+.rfs-bulk tbody :is(th, td) { padding: 8px; text-align: left; vertical-align: top; font-weight: 400; }
+.rfs-bulk tbody th strong { display: block; color: var(--ink); font-size: var(--text-ui); overflow-wrap: anywhere; }
+.rfs-bulk tbody th > span { display: flex; flex-wrap: wrap; gap: 0 10px; color: var(--muted); font-size: var(--text-meta); }
+.rfs-bulk tbody th em { color: var(--ink); font-style: normal; font-weight: 600; }
+.rfs-bulk td > span { display: inline-block; margin: 0 10px 4px 0; white-space: nowrap; }
+.rfs-bulk td b.is-off { padding: 1px 7px; border: 1.5px dashed var(--warning-ink); border-radius: var(--radius-sm); background: var(--warning-soft); color: var(--warning-ink); }
+.rfs-bulk td.is-none { color: var(--muted); }
+/* ค่าเผื่อกลาง: ช่องที่มีและไม่มีบรรทัด "ตั้งโดย" อยู่แนวเดียวกัน */
+.rfs-tols > .rf-field { grid-row: span 3; grid-template-rows: subgrid; align-items: start; }
 
 @media (max-width: 1100px) {
   .rfs-page { grid-template-columns: minmax(0, 1fr); }
@@ -7320,6 +7362,14 @@ fieldset.gra-why legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
   .rfs-sheet > footer p { flex: 1 0 100%; }
   .rfs-sheet > footer div { flex: 1; }
   .rfs-sheet > footer .btn { flex: 1; }
+  .rfs-bulk thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .rfs-bulk :is(table, tbody, tr, th, td) { display: block; }
+  .rfs-bulk tbody tr { padding: 10px 0; }
+  .rfs-bulk tbody th { padding: 0 0 4px; border: 0; }
+  .rfs-bulk tbody td { position: relative; padding: 2px 0 2px 108px; border: 0; }
+  .rfs-bulk tbody td.is-none { display: none; }
+  .rfs-bulk td::before { content: attr(data-label); position: absolute; top: 3px; left: 0; color: var(--muted); font-size: var(--text-meta); }
+  .rfs-bulk td > span { margin: 0 9px 0 0; }
   .rff-machine { padding: 10px; }
   .rff-machine > ol { gap: 4px; }
   .rff-machine li b { font-size: 20px; }

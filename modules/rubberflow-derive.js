@@ -6,9 +6,13 @@
 
   // การแจ้งเตือน: module = หน้าของ RubberFlow ที่ใช้เมื่อไม่มีหน้าที่ดีกว่า (params = คำค้นของหน้านั้น) · target = หน้าของโมดูลแผนกที่เป็นเจ้าของเรื่อง (โรงงานขั้น 6: เคมีหมดอายุ = คลังเคมี ST · ล็อตที่กัก = QA)
   // target ไม่ใช่ลิงก์ แค่บอกปลายทาง: ผู้เรียก (rubberflow-documents.js) เลือกลิงก์เฉพาะที่ผู้ใช้เปิดโมดูลนั้นได้ ไม่เช่นนั้นใช้ module
-  function buildAlerts(d, now) {
+  // can(สิทธิ์) = สิทธิ์ของผู้ใช้ ใช้กับเรื่องที่มีคนทำได้กลุ่มเดียว (ใบมาตรฐานรออนุมัติ) · ไม่ส่ง = ไม่มีเรื่องเหล่านั้น
+  function buildAlerts(d, now, can = () => false) {
     const { DAY, lotState, STAGE_LABEL, fmtDate, fmtDuration } = rules();
     const alerts = [];
+    // ใบมาตรฐานรออนุมัติ: ข้อเดียวรวมทุกใบ (จำนวนเท่ากับตัวกรอง "รออนุมัติ" ของหน้าใบมาตรฐาน)
+    const ready = can("approveStandard") ? (d.standards ?? []).filter((sheet) => rules().standardState(sheet) === "ready").length : 0;
+    if (ready) alerts.push({ tone: "warn", module: "recipes", params: { view: "std", st: "ready" }, title: `ใบมาตรฐานรออนุมัติ ${ready} ใบ`, text: "หน้างานใช้ค่าในใบได้หลังอนุมัติ" });
     d.materialLots.forEach((lot) => {
       const state = lotState(lot, now);
       const material = d.materials.find((item) => item.code === lot.materialCode);

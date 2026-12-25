@@ -12,6 +12,9 @@
   const icon = (name) => root.MNP_UI_ICONS?.icon?.(name) ?? "";
   const PAGE_ROWS = 100;
   const NEW = "new";
+  // ฟอร์มใบใหม่จากรายการ "ยังไม่มีใบ" = "new:<รหัสยาง>" กรอกค้างไว้ได้ทีละรหัส ไม่ทับกัน
+  const isNew = (key) => key === NEW || String(key).startsWith(`${NEW}:`);
+  const NONE = "none";
   const STATION_ICON = Object.freeze({ mix: "mix", step3: "cycle", extrusion: "ruler", oven: "flame", hcm: "layers" });
   const STATE_TONE = Object.freeze({ fix: "bad", ready: "warn", approved: "good", retired: "" });
   // สีของยางจากตัวอักษรนำของรหัสสี (BK01 → ดำ) · รหัสที่ไม่รู้จักไม่มีจุดสี
@@ -21,17 +24,23 @@
   const ui = { edits: new Map(), picked: new Set(), pickedIn: null, saving: false, done: null, wrong: null, focus: "" };
 
   // ---------- สถานะของหน้า ----------
-  const stateOf = (ctx) => ({
-    q: ctx.q ?? "", st: ["fix", "ready", "approved"].includes(ctx.params.get("st")) ? ctx.params.get("st") : "",
+  // st = สถานะ หรือ "none" (ใบสั่งผลิตที่ยังไม่มีใบ) · why = เรื่องที่ต้องแก้ เก็บต่อท้ายสถานะ (st=fix.code) หน้าที่เรียกจึงล้างพร้อมกันได้
+  const stateOf = (ctx) => {
+    const [st, why] = String(ctx.params.get("st") ?? "").split(".");
+    return { ...filterOf(st, why), q: ctx.q ?? "", ...pageOf(ctx) };
+  };
+  const filterOf = (st, why) => ({ st: [NONE, "fix", "ready", "approved"].includes(st) ? st : "", why: st === "fix" && R().STD_CAUSES.some((cause) => cause.id === why) ? why : "" });
+  const pageOf = (ctx) => ({
     sel: ctx.params.get("sel") ?? "", n: Math.max(PAGE_ROWS, Math.min(5000, Number(ctx.params.get("n")) || PAGE_ROWS)),
   });
-  const urlOf = (ctx, extra = {}) => { const now = { ...stateOf(ctx), ...extra }; return ctx.pageUrl({ view: "std", rev: null, ch: null, q: now.q || null, st: now.st || null, sel: now.sel || null, n: now.n > PAGE_ROWS ? now.n : null }); };
+  const urlOf = (ctx, extra = {}) => { const now = { ...stateOf(ctx), ...extra }; return ctx.pageUrl({ view: "std", rev: null, ch: null, q: now.q || null, st: [now.st, now.why].filter(Boolean).join(".") || null, sel: now.sel || null, n: now.n > PAGE_ROWS ? now.n : null }); };
   const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   // ใบที่แสดงในรายการ: ทุกใบที่ยังไม่เลิกใช้ (ใบเก่าอยู่ในประวัติ Rev.)
   const sheetsOf = (ctx) => (ctx.data.standards ?? []).filter((row) => row.status !== "retired").map((sheet) => ({ sheet, state: R().standardState(sheet) }))
     .sort((a, b) => compare(a.sheet.itemCode, b.sheet.itemCode) || compare(a.sheet.color, b.sheet.color) || compare(a.sheet.customer, b.sheet.customer) || b.sheet.rev - a.sheet.rev);
   const matches = (sheet, q) => { const text = R().nameKey(`${sheet.itemCode} ${sheet.color} ${sheet.customer}`); return R().nameKey(q).split(" ").every((word) => text.includes(word)); };
-  const filtered = (all, now) => all.filter(({ sheet, state }) => (!now.st || state === now.st) && matches(sheet, now.q));
+  const causesOf = (sheet) => new Set(R().standardGaps(sheet).map(R().gapCause));
+  const filtered = (all, now) => all.filter(({ sheet, state }) => (!now.st || state === now.st) && (!now.why || causesOf(sheet).has(now.why)) && matches(sheet, now.q));
   const byId = (ctx, id) => (ctx.data.standards ?? []).find((row) => row.id === id) ?? null;
   const nameOf = (sheet) => [sheet.itemCode, sheet.color, sheet.customer].filter(Boolean).join(" · ");
   const revText = (sheet) => `Rev.${sheet.rev}`;
@@ -52,34 +61,71 @@
 
   // ---------- รายการ ----------
   function rowHtml(ctx, { sheet, state }, now, openId) {
-    const gaps = state === "fix" ? R().standardGaps(sheet) : [];
+    // กรองตามเรื่องอยู่: บอกข้อของเรื่องนั้นก่อน
+    const gaps = state === "fix" ? R().standardGaps(sheet).sort((a, b) => (R().gapCause(b) === now.why) - (R().gapCause(a) === now.why)) : [];
     const open = state === "fix" ? 0 : openTols(ctx, sheet).length;
     const note = gaps.length ? `<small class="is-fix">${esc(gaps[0].text)}${gaps.length > 1 ? ` และอีก ${gaps.length - 1}` : ""}</small>` : open ? `<small class="is-tol">ยังไม่มีค่าเผื่อ ${open} ค่า</small>` : "";
     const picking = now.st === "ready" && ctx.can("approveStandard");
     const twins = picking && R().standardTwins(ctx.data, sheet).length > 0;
-    const tick = picking ? `<label class="rfs-tick"${twins ? ' title="มีร่างซ้ำของรหัสนี้ เปิดใบแล้วเลือกอนุมัติทีละใบ"' : ""}><input type="checkbox" data-rfs-pick="${esc(sheet.id)}"${ui.picked.has(sheet.id) ? " checked" : ""}${twins ? " disabled" : ""} aria-label="เลือก ${esc(nameOf(sheet))}"></label>` : "";
+    const twinId = `rfs-twin-${sheet.id}`;
+    const tick = picking ? `<label class="rfs-tick"><input type="checkbox" data-rfs-pick="${esc(sheet.id)}"${ui.picked.has(sheet.id) ? " checked" : ""}${twins ? ` disabled aria-describedby="${esc(twinId)}"` : ""} aria-label="เลือก ${esc(nameOf(sheet))}"></label>` : "";
+    const twinNote = twins ? `<small id="${esc(twinId)}">มีร่างซ้ำ เปิดใบแล้วอนุมัติทีละใบ</small>` : "";
     return `<li${picking ? ' class="is-pick"' : ""}>${tick}<button type="button" data-rfs-open="${esc(sheet.id)}"${sheet.id === openId ? ' class="is-open" aria-current="true"' : ""}>
-      <span class="rfs-main"><strong>${esc(sheet.itemCode)}</strong><span>${colorHtml(sheet.color)}${customerHtml(sheet)}<span>${esc(revText(sheet))}</span></span>${note}</span>${editsOf(sheet.id).length ? ctx.ui.badge("info", "แก้ค้างไว้") : now.st ? "" : badgeHtml(ctx, state)}</button></li>`;
+      <span class="rfs-main"><strong>${esc(sheet.itemCode)}</strong><span>${colorHtml(sheet.color)}${customerHtml(sheet)}<span>${esc(revText(sheet))}</span></span>${twinNote}${note}</span>${editsOf(sheet.id).length ? ctx.ui.badge("info", "แก้ค้างไว้") : now.st ? "" : badgeHtml(ctx, state)}</button></li>`;
   }
   const pickable = (ctx, rows) => rows.filter(({ sheet }) => !R().standardTwins(ctx.data, sheet).length);
+  const moreHtml = (list, shown) => (list.length > shown.length ? `<button class="btn rf-btn secondary rfs-more" type="button" data-rfs-more>แสดงเพิ่ม (อีก ${list.length - shown.length})</button>` : "");
+  const notFoundHtml = (now, text) => `<div class="rfs-none"><p>${esc(now.q ? `ไม่พบใบที่ตรงกับ “${now.q}”` : text)}</p>${now.q ? '<button class="btn rf-btn secondary" type="button" data-rfs-clear>ล้างคำค้น</button>' : ""}</div>`;
+  // ยังไม่มีใบ: หนึ่งแถวต่อรหัสยางของใบสั่งผลิตที่เปิดอยู่ (rules.standardMissing) · มีร่างแล้ว = ไปที่ร่าง ไม่ให้สร้างซ้ำ
+  function needHtml(ctx, row, openId) {
+    const { itemCode, color, orders, drafts } = row;
+    const key = `${NEW}:${row.code}`;
+    const dated = Number.isFinite(row.dueDate);
+    const late = dated && R().ymd(row.dueDate) < R().ymd(ctx.now); // ส่งวันนี้ยังไม่เลยกำหนด
+    const due = dated ? `<span${late ? ' class="is-late"' : ""}>${late ? "เลยกำหนดส่ง" : "กำหนดส่ง"} ${esc(R().fmtDate(row.dueDate))}</span>` : "";
+    const note = !row.valid ? '<small class="is-fix">รหัสไม่ใช่รูปแบบ RB- ออกใบมาตรฐานไม่ได้</small>'
+      : drafts.length ? `<small class="is-tol">${drafts.length > 1 ? `มีร่าง ${drafts.length} ใบ` : `มีร่างแล้ว ${esc(R().STD_STATES.find((state) => state.id === R().standardState(drafts[0])).label)}`}${row.needsNew ? " ใช้ได้เฉพาะลูกค้าบางราย" : ""}</small>` : "";
+    const name = esc([itemCode, color].filter(Boolean).join(" "));
+    const go = !drafts.length ? "" : drafts.length > 1 ? `<button class="btn rf-btn" type="button" data-rfs-drafts="${esc(itemCode)}" aria-label="ดูร่างของ ${name}">ดูร่าง</button>`
+      : `<button class="btn rf-btn" type="button" data-rfs-open="${esc(drafts[0].id)}" aria-label="เปิดร่างของ ${name}">เปิดร่าง</button>`;
+    const make = row.valid && row.needsNew && ctx.can("draftStandard") ? `<button class="btn rf-btn secondary" type="button" data-rfs-new="${esc(row.code)}" aria-label="สร้างใบของ ${name}">${touched(key) ? "กรอกต่อ" : "สร้างใบ"}</button>` : "";
+    const open = drafts.some((sheet) => sheet.id === openId) || (openId && openId === key);
+    return `<li class="rfs-need${open ? " is-open" : ""}"><span class="rfs-main"><strong>${esc(itemCode)}</strong><span>${colorHtml(color)}${due}</span><span>${esc(orders[0].id)}${orders.length > 1 ? ` และอีก ${orders.length - 1} ใบสั่งผลิต` : ""}</span>${note}</span><span class="rfs-acts">${go}${make}</span></li>`;
+  }
+  const needMatches = (row, q) => matches({ itemCode: row.code, color: row.itemCode, customer: row.orders.map((order) => `${order.customer ?? ""} ${order.id}`).join(" ") }, q);
+  function needsHtml(ctx, now, openId) {
+    const all = R().standardMissing(ctx.data);
+    const list = all.filter((row) => needMatches(row, now.q));
+    const shown = list.slice(0, now.n);
+    if (!all.length) return '<div class="rfs-none"><p>ใบสั่งผลิตที่เปิดอยู่มีใบมาตรฐานใช้งานครบแล้ว</p></div>';
+    return list.length ? `<ul>${shown.map((row) => needHtml(ctx, row, openId)).join("")}</ul>${moreHtml(list, shown)}` : notFoundHtml(now, "");
+  }
   function rowsHtml(ctx, all, now, openId) {
+    if (now.st === NONE) return needsHtml(ctx, now, openId);
     const list = filtered(all, now);
     const shown = list.slice(0, now.n);
     if (!all.length) return `<div class="rfs-none"><p>ยังไม่มีใบมาตรฐาน</p>${ctx.can("draftStandard") ? '<button class="btn rf-btn" type="button" data-rfs-new>สร้างใบแรก</button>' : ""}</div>`;
-    if (!list.length) return `<div class="rfs-none"><p>${now.q ? `ไม่พบใบที่ตรงกับ “${esc(now.q)}”` : `ไม่มีใบที่${esc(R().STD_STATES.find((row) => row.id === now.st)?.label ?? "ตรงเงื่อนไข")}`}</p>${now.q ? '<button class="btn rf-btn secondary" type="button" data-rfs-clear>ล้างคำค้น</button>' : ""}</div>`;
+    if (!list.length) return notFoundHtml(now, `ไม่มีใบที่${R().STD_STATES.find((row) => row.id === now.st)?.label ?? "ตรงเงื่อนไข"}${now.why ? `เรื่อง${R().STD_CAUSES.find((cause) => cause.id === now.why).label}` : ""}`);
     const picking = now.st === "ready" && ctx.can("approveStandard");
     const can = picking ? pickable(ctx, shown) : [];
     const ids = can.map(({ sheet }) => sheet.id).filter((id) => ui.picked.has(id));
     const bar = can.length ? `<div class="rfs-all"><label><input type="checkbox" data-rfs-all${ids.length === can.length ? " checked" : ""}><span>เลือกทั้งหมดที่แสดง</span></label>${ids.length ? ctx.ui.openButton(`อนุมัติ ${ids.length} ใบ`, "standardApprove", { ids }, { className: "" }) : ""}</div>` : "";
-    return `${bar}<ul>${shown.map((row) => rowHtml(ctx, row, now, openId)).join("")}</ul>${list.length > shown.length ? `<button class="btn rf-btn secondary rfs-more" type="button" data-rfs-more>แสดงเพิ่ม (อีก ${list.length - shown.length})</button>` : ""}`;
+    return `${bar}<ul>${shown.map((row) => rowHtml(ctx, row, now, openId)).join("")}</ul>${moreHtml(list, shown)}`;
   }
   function listHtml(ctx, all, now, openId) {
     const count = (state) => all.filter((row) => row.state === state).length;
     const chip = (id, label, n) => `<button type="button" data-rfs-st="${id}" aria-pressed="${now.st === id}">${esc(label)} <b>${n}</b></button>`;
     const chips = R().STD_STATES.filter((row) => row.id !== "retired").map((row) => chip(row.id, row.label, count(row.id))).join("");
+    // รหัสที่สั่งผลิตแล้วแต่ยังไม่มีใบ ไม่ใช่สถานะของใบ จึงเป็นแถบแยก · ไม่มีเลยไม่แสดง
+    const missing = R().standardMissing(ctx.data).length;
+    const need = missing || now.st === NONE ? `<button type="button" class="rfs-needbar" data-rfs-st="${NONE}" aria-pressed="${now.st === NONE}">${icon("flag")}<span>สั่งผลิตแล้ว ยังไม่มีใบ</span><b>${missing}</b></button>` : "";
+    // เรื่องที่ต้องแก้: กดซ้ำ = ทุกเรื่อง · ใบหนึ่งมีได้หลายเรื่อง
+    const fixes = now.st === "fix" ? all.filter((row) => row.state === "fix").map(({ sheet }) => causesOf(sheet)) : [];
+    const causes = R().STD_CAUSES.map((cause) => ({ ...cause, n: fixes.filter((set) => set.has(cause.id)).length })).filter((cause) => cause.n || cause.id === now.why);
+    const whys = causes.length > 1 || now.why ? `<div class="rfs-whys" role="group" aria-label="เรื่องที่ต้องแก้">${causes.map((cause) => `<button type="button" data-rfs-why="${cause.id}" aria-pressed="${now.why === cause.id}">${esc(cause.label)} <b>${cause.n}</b></button>`).join("")}</div>` : "";
     return `<section class="card rfs-list" data-rfs-list aria-label="รายการใบมาตรฐาน"><div class="rfs-top">
         <label class="rfs-search">${icon("search")}<input type="search" id="rfs-q" data-rfs-q value="${esc(now.q)}" placeholder="รหัสยาง สี หรือลูกค้า" aria-label="ค้นหาใบมาตรฐาน" autocomplete="off" maxlength="100"></label>
-        <div class="rfs-chips" role="group" aria-label="สถานะ">${chip("", "ทั้งหมด", all.length)}${chips}</div></div>
+        <div class="rfs-chips" role="group" aria-label="สถานะ">${chip("", "ทั้งหมด", all.length)}${chips}</div>${whys}${need}</div>
       <div class="rfs-rows" data-rfs-rows>${rowsHtml(ctx, all, now, openId)}</div></section>`;
   }
 
@@ -186,12 +232,14 @@
   // ค่าตั้งต้นของฟอร์ม · ใบเฉพาะลูกค้าเป็นใบใหม่: คนที่กำหนดค่าเผื่อไม่ได้เริ่มโดยไม่มีค่าเผื่อของใบเดิม (คัดลอกมาจะบันทึกไม่ผ่านสิทธิ์)
   function formOf(ctx, edit) {
     const form = R().standardForm(edit.sheet);
+    // รหัสจากใบสั่งผลิต: เติมสีให้เฉพาะเมื่ออยู่ในรหัส
+    if (edit.code) { const { code, color } = R().stdCode(edit.code); Object.assign(form, { itemCode: code, color }); }
     if (edit.key.startsWith("for:") && !ctx.can("setTolerance")) for (const path of Object.keys(form)) if (path.endsWith(".tol")) form[path] = "";
     return form;
   }
   // กุญแจของฟอร์ม → { key, sheet (ใบที่ตั้งต้น), id (ร่างที่แก้), lockHead } · null = เปิดไม่ได้แล้ว
   function editOf(ctx, key) {
-    if (key === NEW) return { key, sheet: null, id: null, lockHead: false, title: "สร้างใบมาตรฐาน" };
+    if (isNew(key)) return { key, sheet: null, id: null, lockHead: false, title: "สร้างใบมาตรฐาน", code: key.slice(NEW.length + 1) };
     const [kind, ref] = /^(rev|for):/.test(key) ? [key.slice(0, 3), key.slice(4)] : ["", key];
     const sheet = byId(ctx, ref);
     if (!sheet) return null;
@@ -321,15 +369,15 @@
     const now = stateOf(ctx);
     const all = sheetsOf(ctx);
     if (ui.pickedIn !== now.st) { ui.picked.clear(); ui.pickedIn = now.st; }
-    if (now.sel === NEW && ctx.can("draftStandard")) startEdit(ctx, NEW);
+    if (isNew(now.sel) && ctx.can("draftStandard")) startEdit(ctx, now.sel);
     for (const key of [...ui.edits.keys()]) settle(ctx, key);
-    const key = now.sel === NEW ? NEW : keyOfSel(now.sel);
+    const key = isNew(now.sel) ? now.sel : keyOfSel(now.sel);
     const edit = key && ui.edits.has(key) ? editOf(ctx, key) : null;
     if (key && !edit) ui.edits.delete(key);
     const list = filtered(all, now);
-    const sheet = byId(ctx, now.sel) ?? (now.sel === NEW ? null : list[0]?.sheet ?? null);
+    const sheet = byId(ctx, now.sel) ?? (isNew(now.sel) ? null : list[0]?.sheet ?? null);
     const side = edit ? formHtml(ctx, edit) : sheet ? sheetHtml(ctx, sheet) : "";
-    return `<div class="rfs-page${now.sel && side ? " has-open" : ""}${side ? "" : " is-alone"}">${side ? "" : doneHtml()}${listHtml(ctx, all, now, edit ? edit.sheet?.id : sheet?.id)}${side}</div>`;
+    return `<div class="rfs-page${now.sel && side ? " has-open" : ""}${side ? "" : " is-alone"}">${side ? "" : doneHtml()}${listHtml(ctx, all, now, edit ? edit.sheet?.id ?? key : sheet?.id)}${side}</div>`;
   }
 
   // ---------- บันทึก ----------
@@ -487,11 +535,16 @@
       const row = at("[data-rfs-open]");
       if (row) { open(row.dataset.rfsOpen); return; }
       const chip = at("[data-rfs-st]");
-      if (chip) { host.setParams({ st: chip.dataset.rfsSt, n: PAGE_ROWS }); ui.done = null; host.paint({ focus: `[data-rfs-st="${chip.dataset.rfsSt}"]` }); return; }
+      const why = at("[data-rfs-why]");
+      if (why) { const id = why.dataset.rfsWhy; host.setParams({ why: stateOf(host.now()).why === id ? "" : id, n: PAGE_ROWS }); ui.done = null; host.paint({ focus: `[data-rfs-why="${id}"]` }); return; }
+      const drafts = at("[data-rfs-drafts]");
+      if (drafts) { host.setParams({ st: "", why: "", q: drafts.dataset.rfsDrafts, sel: "", n: PAGE_ROWS }, { push: true }); host.paint({ focus: "[data-rfs-rows] [data-rfs-open]" }); return; }
+      if (chip) { host.setParams({ st: chip.dataset.rfsSt, why: "", n: PAGE_ROWS, ...(chip.dataset.rfsSt === NONE ? { sel: "" } : {}) }); ui.done = null; host.paint({ focus: `[data-rfs-st="${chip.dataset.rfsSt}"]` }); return; }
       if (at("[data-rfs-more]")) { host.setParams({ n: stateOf(host.now()).n + PAGE_ROWS }); host.paintRows(); return; }
       if (at("[data-rfs-clear]")) { host.setParams({ q: "" }); host.paint({ focus: "[data-rfs-q]" }); return; }
-      if (at("[data-rfs-new]")) { open(NEW, "[data-rfs-f=itemCode]"); return; }
-      if (at("[data-rfs-back]")) { const { sel } = stateOf(host.now()); ui.done = null; host.setParams({ sel: "" }); host.paint({ focus: `[data-rfs-open="${sel}"]` }); return; }
+      const make = at("[data-rfs-new]");
+      if (make) { const code = make.dataset.rfsNew; open(code ? `${NEW}:${code}` : NEW, code ? "[data-rfs-f=color]" : "[data-rfs-f=itemCode]"); return; }
+      if (at("[data-rfs-back]")) { const { sel } = stateOf(host.now()); ui.done = null; host.setParams({ sel: "" }); host.paint({ focus: isNew(sel) ? `[data-rfs-new=${JSON.stringify(sel.slice(NEW.length + 1))}]` : `[data-rfs-open=${JSON.stringify(sel)}]` }); return; }
       if (ui.saving) return;
       const edit = at("[data-rfs-edit]");
       if (edit) { const key = edit.dataset.rfsEdit; const sheet = selected(); if (sheet && startEdit(host.now(), key)) open(sheet.id, "[data-rfs-form] :is(input, textarea):not(:disabled)"); return; }
@@ -500,7 +553,7 @@
       if (at("[data-rfs-cancel]")) {
         if (touched(form) && root.confirmDialog && !(await root.confirmDialog({ title: "ทิ้งค่าที่แก้ไว้?", message: "ค่าที่กรอกในฟอร์มนี้ยังไม่ได้บันทึก", confirmLabel: "ทิ้งที่แก้", cancelLabel: "แก้ต่อ" }))) return;
         ui.edits.delete(form);
-        if (form === NEW) host.setParams({ sel: "" });
+        if (isNew(form)) host.setParams({ sel: "" });
         ui.focus = ".rfs-sheet h2";
         if (typeof root.renderRoute === "function") root.renderRoute(); else host.paint();
         return;
@@ -531,6 +584,29 @@
     const sheet = byId(ctx, id);
     return sheet ? { html: ctx.ui.dialog("standardSheet", `ใบมาตรฐาน ${nameOf(sheet)} ${revText(sheet)}`, `<div class="rfs" data-module="rf"><div class="rfs-sheet is-dialog">${flowHtml(ctx, sheet)}</div></div>`, { wide: true, footer: ctx.ui.closeButton("ปิด") }) } : null;
   };
+  // ตารางของหน้าต่างอนุมัติหลายใบ: ค่าที่กักได้ของแต่ละใบพร้อมค่าเผื่อที่จะใช้จริง (ของใบ หรือค่ากลาง) · ค่าที่ยังไม่กักอยู่ในกรอบ
+  const BULK_COLUMNS = Object.freeze([
+    ["ยางดิบ (mm)", (path) => path.startsWith("raw.")], ["Oven (°C)", (path) => path === "oven.temp"], ["Oven (นาที)", (path) => path === "oven.min"], ["HCM ตู้ 1–4 (°C)", (path) => path.startsWith("hcm.")],
+  ]);
+  function bulkHtml(ctx, sheets, title, usedOf, note = "") {
+    if (!sheets.length) return "";
+    const rules = R();
+    const tols = rules.standardTols(ctx.data);
+    const valueHtml = ({ path, pair, tolKey }) => {
+      const used = rules.withTol(pair, tolKey ? tols[tolKey] : null);
+      const label = path.startsWith("raw.") ? `${rules.STD_RAW.find((field) => `raw.${field.id}` === path).label} ` : "";
+      return `<span>${esc(label)}<b${rules.pairHolds(used) ? "" : ' class="is-off"'}>${esc(rules.pairText(used))}</b></span>`;
+    };
+    const rows = sheets.map((sheet) => {
+      const pairs = rules.standardPairs(sheet.values);
+      const used = usedOf(sheet);
+      return `<tr><th scope="row"><strong>${esc(sheet.itemCode)}</strong><span>${colorHtml(sheet.color)}${customerHtml(sheet)}<span>${esc(revText(sheet))}${used ? ` แทน ${esc(revText(used))}` : ""}</span></span></th>${BULK_COLUMNS.map(([label, has]) => {
+        const cells = pairs.filter((row) => has(row.path)).map(valueHtml).join("");
+        return `<td data-label="${esc(label)}"${cells ? "" : ' class="is-none"'}>${cells || "–"}</td>`;
+      }).join("")}</tr>`;
+    }).join("");
+    return `<section class="rfs-bulk"><h4>${esc(title)} <b>${sheets.length} ใบ</b></h4>${note ? `<p>${esc(note)}</p>` : ""}<table><thead><tr><th scope="col">ใบ</th>${BULK_COLUMNS.map(([label]) => `<th scope="col">${esc(label)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></section>`;
+  }
   // ยืนยันอนุมัติ: บอกสิ่งที่เปลี่ยน ใบที่ถูกแทนที่ และค่าที่ยังไม่กักล็อต
   dialogs.standardApprove = (ctx, { ids = [] }) => {
     const { ui: kit } = ctx;
@@ -556,12 +632,12 @@
       ].join("");
     } else {
       const replaced = sheets.filter(usedOf).length;
-      const open = sheets.filter((sheet) => openTols(ctx, sheet).length).length;
-      body = `<p>${replaced ? `แทนที่ใบที่ใช้งานอยู่ ${replaced} ใบ ` : ""}มีผลกับล็อตที่บันทึกหลังจากนี้</p>${open ? kit.callout("warn", esc(`${open} ใบมีค่าที่ยังไม่มีค่าเผื่อ บันทึกได้แต่ไม่กักล็อต`)) : ""}
-        <ul class="rfs-names">${sheets.map((sheet) => `<li>${esc(nameOf(sheet))} <span class="muted">${esc(revText(sheet))}</span></li>`).join("")}</ul>`;
+      const open = sheets.filter((sheet) => openTols(ctx, sheet).length);
+      const full = sheets.filter((sheet) => !open.includes(sheet));
+      body = `<div class="rfs rfs-bulks" data-module="rf"><p>${replaced ? `แทนที่ใบที่ใช้งานอยู่ ${replaced} ใบ ` : ""}มีผลกับล็อตที่บันทึกหลังจากนี้</p>${bulkHtml(ctx, open, "ยังมีค่าที่ไม่กักล็อต", usedOf, "ค่าในกรอบยังไม่มีค่าเผื่อ จึงบันทึกได้แต่ไม่กักล็อต")}${bulkHtml(ctx, full, "กักล็อตได้ทุกค่า", usedOf)}</div>`;
     }
     const success = one ? `อนุมัติ ${nameOf(one)} ${revText(one)} แล้ว ใช้งานได้ทันที` : `อนุมัติแล้ว ${sheets.length} ใบ ใช้งานได้ทันที`;
-    return { html: kit.dialog("standardApprove", one ? `อนุมัติ ${nameOf(one)} ${revText(one)}` : `อนุมัติใบมาตรฐาน ${sheets.length} ใบ`, `<form novalidate class="rf-stack" data-rf-form="approveStandards" data-rf-args='${esc(JSON.stringify({ ids: sheets.map((sheet) => sheet.id) }))}' data-rf-success="${esc(success)}" id="rfs-approve">${body}</form>`, { footer: `${kit.closeButton()}<button class="btn rf-btn" type="submit" form="rfs-approve">อนุมัติ${one ? "" : ` ${sheets.length} ใบ`}</button>` }),
+    return { html: kit.dialog("standardApprove", one ? `อนุมัติ ${nameOf(one)} ${revText(one)}` : `อนุมัติใบมาตรฐาน ${sheets.length} ใบ`, `<form novalidate class="rf-stack" data-rf-form="approveStandards" data-rf-args='${esc(JSON.stringify({ ids: sheets.map((sheet) => sheet.id) }))}' data-rf-success="${esc(success)}" id="rfs-approve">${body}</form>`, { footer: `${kit.closeButton()}<button class="btn rf-btn" type="submit" form="rfs-approve">อนุมัติ${one ? "" : ` ${sheets.length} ใบ`}</button>`, wide: !one }),
       // หน้าถูกวาดใหม่หลังอนุมัติ: ล้างข้อความบันทึกเดิม และพาโฟกัสกลับมาที่ใบหรือที่ตัวกรอง
       bind: (dialog) => dialog.addEventListener("submit", () => { ui.done = null; ui.focus = one ? ".rfs-sheet h2" : '[data-rfs-st][aria-pressed="true"]'; }) };
   };
@@ -573,7 +649,7 @@
       const row = (ctx.data.standardTols ?? []).find((item) => item.id === id);
       return kit.field(`${label} ± (${unit})`, kit.input(`tols.${id}`, { id: `rfs-tol-${id}`, type: "number", step: "any", min: 0, value: row?.tol ?? "", placeholder: "ไม่กักล็อต" }), { id: `rfs-tol-${id}`, hint: row?.updatedAt ? esc(`ตั้งโดย ${row.updatedBy || row.history?.at(-1)?.by || "-"} · ${R().fmtDate(row.updatedAt)}`) : "" });
     }).join("");
-    return { html: kit.dialog("standardTols", "ค่าเผื่อกลางของแผนก RB", `<form novalidate class="rf-stack" data-rf-form="saveStandardTol" data-rf-success="ตั้งค่าเผื่อกลางแล้ว มีผลกับล็อตที่บันทึกหลังจากนี้" id="rfs-tols"><p>ใช้กับทุกใบที่ไม่ได้ตั้งค่าเผื่อของตัวเอง เว้นว่างไว้ = บันทึกค่าได้แต่ไม่กักล็อต</p><div class="rf-grid rf-g2">${rows}</div></form>`, { footer: `${kit.closeButton()}<button class="btn rf-btn" type="submit" form="rfs-tols">บันทึกค่าเผื่อ</button>` }) };
+    return { html: kit.dialog("standardTols", "ค่าเผื่อกลางของแผนก RB", `<form novalidate class="rf-stack" data-rf-form="saveStandardTol" data-rf-success="ตั้งค่าเผื่อกลางแล้ว มีผลกับล็อตที่บันทึกหลังจากนี้" id="rfs-tols"><p>ใช้กับทุกใบที่ไม่ได้ตั้งค่าเผื่อของตัวเอง เว้นว่างไว้ = บันทึกค่าได้แต่ไม่กักล็อต</p><div class="rf-grid rf-g2 rfs-tols">${rows}</div></form>`, { footer: `${kit.closeButton()}<button class="btn rf-btn" type="submit" form="rfs-tols">บันทึกค่าเผื่อ</button>` }) };
   };
 
   // ---------- ให้หน้าที่เรียก ----------
