@@ -133,16 +133,27 @@
     if (lot.stage === "mixing") {
       const requisition = data.requisitions.find((row) => row.id === lot.sources?.[0]?.id);
       const recipe = rules.recipeOf(data.recipes, lot.recipeId ?? requisition?.recipeId, requisition?.recipeRevision);
-      parts = (open ? rules.MIX_PARTS.filter((stage) => (lot.params?.stages ?? []).some((row) => Number(row.stage) === stage)) : rules.isBatchLot(lot) ? rules.MIX_PARTS : rules.MIX_STAGES).map((stage) => {
+      // ล็อตที่ใช้ใบมาตรฐาน: เฉพาะขั้นและค่าที่ใบกำหนด (ใบที่เก็บไว้กับล็อต)
+      const spec = rules.mixSpecOf(recipe, lot);
+      parts = (open ? rules.MIX_PARTS.filter((stage) => (lot.params?.stages ?? []).some((row) => Number(row.stage) === stage)) : lot.params?.std ? rules.mixSteps(spec) : rules.isBatchLot(lot) ? rules.MIX_PARTS : rules.MIX_STAGES).map((stage) => {
         const row = (lot.params?.stages ?? []).find((item) => Number(item.stage) === stage) ?? {};
-        const required = open || rules.mixPartRequired(recipe, stage);
-        const inputs = rules.mixKeys(stage).map((key) => numberField(mixFieldLabel(stage, key), `params.stage${stage}.${key}`, row[key], { required })).join("");
+        const want = rules.mixRow(spec, stage);
+        const required = open || Boolean(want);
+        const inputs = (want ? rules.mixAsks(want) : rules.mixKeys(stage)).map((key) => numberField(mixFieldLabel(stage, key), `params.stage${stage}.${key}`, row[key], { required, hint: lot.params?.std ? pairHint(rules, want?.[key], key === "mixMin" ? "นาที" : "°C") : "" })).join("");
         return `<fieldset class="rf-mix-part"><legend>${esc(partTitle(stage))}${required ? "" : "<span> (ไม่บังคับ)</span>"}</legend><div class="rf-mix-fields">${inputs}</div></fieldset>`;
       }).join("");
       parts = `<div class="rf-mix rf-mix-parts" data-rf-mod="mixing">${parts}</div>`;
     } else if (lot.stage === "extrusion") {
       // ล็อตที่บันทึกหลังมีใบมาตรฐาน (มีคีย์ std): รอบเครื่องและขนาดยางดิบตามใบที่เก็บไว้กับล็อต · ล็อตก่อนหน้านั้น: ค่าและสเปกของสูตรแบบเดิม
       const std = rules.hasStd(lot.params);
+      const step3 = lot.params?.step3;
+      if (step3) {
+        const want = lot.params.std?.spec?.step3;
+        const asks = (key) => rules.step3Asks(want?.[key]);
+        const hint = (key) => (want?.[key] ? `ใบกำหนด ${want[key]}` : "");
+        const methods = [...new Set([step3.method, want?.method, ...rules.MACHINES.mixing].filter(Boolean))];
+        parts = `<div class="rf-mix rf-mix-parts" data-rf-mod="extrusion"><fieldset class="rf-mix-part"><legend>ขั้นที่ 3 ก่อนฉีด</legend><div class="rf-mix-fields">${ui.field("วิธี", ui.select("params.step3.method", methods.map((value) => ({ value, label: value })), { value: step3.method, extra: "required" }), { required: true, hint: esc(hint("method")) })}${numberField("อุณหภูมิ (°C)", "params.step3.temp", step3.temp, { required: asks("temp"), hint: hint("temp") })}${numberField("เวลา (นาที)", "params.step3.min", step3.min, { required: asks("min"), hint: hint("min") })}</div></fieldset></div>`;
+      }
       if (std) {
         const sheet = lot.params.std?.spec ?? {};
         const shown = rules.STD_RAW.filter((field) => sheet[field.param] || lot.params[field.param] !== undefined);
@@ -183,14 +194,14 @@
     } else if (Number(lot.params?.perBox) > 0) {
       fields.push(numberField("จำนวนต่อกล่อง", "params.perBox", lot.params.perBox));
     }
-    const body = `${ui.callout("info", "ค่าที่แก้ตรวจซ้ำเหมือนตอนบันทึก ผลกักอัตโนมัติคิดใหม่จากค่าใหม่ และยอดของต้นทาง ใบสั่งผลิต กล่อง และแม่พิมพ์ปรับตาม")}
+    const body = `${ui.callout("info", "ค่าที่แก้ตรวจซ้ำเหมือนตอนบันทึก ผลกักอัตโนมัติคิดใหม่จากค่าใหม่ และยอดของต้นทาง ใบสั่งผลิต และกล่องปรับตาม")}
       <div class="rf-grid rf-g3">${fields.join("")}</div>${parts}${reasonField(ctx, "เช่น พิมพ์ตัวเลขผิด")}`;
     const html = ui.dialog("lotFix", `แก้ไขล็อต · ${lot.id}`, `<form novalidate data-rf-form="correctLot" data-rf-args='${esc(JSON.stringify({ lotId: lot.id }))}' data-rf-success="แก้ไข {result} แล้ว" id="rf-lot-fix">${body}</form>`, { wide: true, footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="rf-lot-fix">บันทึกการแก้ไข</button>` });
     return { html };
   };
 
   // ข้อความมาตรฐานใต้ช่อง · ล็อตที่มีใบมาตรฐานใช้ช่วงที่เก็บไว้กับล็อต ล็อตก่อนหน้านั้นใช้สเปกการอบเดิม · ไม่มีค่ากำหนด = ""
-  const pairHint = (rules, pair, unit) => (pair ? `มาตรฐาน ${rules.pairText(pair)} ${unit}` : "");
+  const pairHint = (rules, pair, unit) => { const text = pair ? `${rules.pairText(pair)} ${unit}` : ""; return !text || text.startsWith("ไม่เกิน") ? text : `มาตรฐาน ${text}`; };
   const cureHint = (rules, method, key, spec) => (spec?.[key] ? `สเปก ${spec[key].target} ± ${spec[key].tol} ${rules.cureField(method, key).unit}` : "");
   const stepHint = (rules, row, key, oldSpec) => (rules.hasStd(row) ? pairHint(rules, row.std?.spec?.[key], rules.cureField(row.method, key).unit) : cureHint(rules, row.method, key, oldSpec()));
   // HCM 4 ตู้: อุณหภูมิและสายพานต่อตู้ (params.hcm.c1–c4) · ล็อต HCM เดิม (อุณหภูมิ เวลา ความดัน) ไม่มีส่วนนี้
@@ -199,6 +210,8 @@
     return `<fieldset class="rf-mix-part"><legend>HCM ตู้ ${index + 1}</legend><div class="rf-mix-fields">${numberField("อุณหภูมิ (°C)", `params.hcm.c${index + 1}.temp`, cabinet.temp, { hint: pairHint(rules, sheet.temp, "°C") })}${numberField("ความเร็วสายพาน", `params.hcm.c${index + 1}.speed`, cabinet.speed, { hint: sheet.speed === undefined ? "" : `มาตรฐาน ${sheet.speed}` })}</div></fieldset>`;
   }).join("")}</div>` : "");
 
+  // แม่พิมพ์ / สายอบของล็อตอบ (เฉพาะล็อตที่บันทึกก่อนเลิกถาม)
+  const toolsOf = (rules, lot) => [...new Set([lot.moldId, ...rules.cureStepsOf(lot).map((step) => step.moldId)].filter(Boolean))];
   // สิ่งที่การยกเลิกล็อตคืนกลับ (แสดงก่อนยืนยัน)
   function lotCancelEffects(ctx, lot) {
     const { data, rules } = ctx;
@@ -211,7 +224,7 @@
     else if (lot.stage === "mixing") out.push(`ใบเบิก ${source?.id ?? "-"} ${closed ? "กลับเป็นยังไม่ผสม" : 'กลับเป็น "จ่ายครบ รอผสม" (ผสมใหม่ได้)'}`);
     else out.push(`คืน ${rules.fmtNum(source?.qty ?? 0, 3)} ${unitText(lot.uom)} ให้${source?.type === "lot" ? "ล็อต" : "ใบส่งมอบ"} ${source?.id ?? "-"} (ใช้บันทึกใหม่ได้)`);
     if (lot.stage === "extrusion" && lot.dieId) out.push(`ตัวนับหัวดาย ${lot.dieId} ลด ${rules.fmtNum(lot.goodQty, 2)}`);
-    const tools = [...new Set([lot.moldId, ...rules.cureStepsOf(lot).map((step) => step.moldId)].filter(Boolean))];
+    const tools = toolsOf(rules, lot);
     if (lot.stage === "curing" && tools.length) out.push(`ตัวนับแม่พิมพ์ / สายอบ ${tools.join(", ")} ลดตามรอบที่ล็อตนี้ใช้`);
     if (lot.stage === "finishing") {
       if (lot.countedToOrder) out.push(`ยอดผลิตของ ${lot.orderId} ลด ${rules.fmtNum(lot.goodQty, 2)} ${unitText(lot.uom)}`);
@@ -302,6 +315,9 @@
       const order = data.orders.find((row) => row.id === selected.orderId);
       const recipe = ctx.rules.recipeOf(data.recipes, selected.recipeId, selected.recipeRevision);
       const parts = [];
+      // ใบที่ผสมแล้ว = สีที่ใส่จริงของชุดแรก · ยังไม่ผสม = สีตามใบมาตรฐาน
+      const mixedStd = rules.mixingLotsOf(selected, rules.startedLots(data)).find((lot) => rules.hasStd(lot.params))?.params.std;
+      const colors = mixedStd !== undefined ? [mixedStd?.spec.color].filter(Boolean) : rules.mixColors(data, order);
       const returnState = rules.requisitionReturnState?.(data, selected);
       if (returnState === "pending") {
         // ใบเบิกคลัง RB (20261220010000): RB / ฝ่ายวางแผนคืนเข้าคลัง RB ล็อตเดิม · ใบเดิมของคลัง ST: ST รับคืน (สิทธิ์ตามคลังของใบ rightForRequisitionReturn)
@@ -329,7 +345,7 @@
           <td class="small nowrap">${esc(fmtDate(lot?.expiry))}<div class="muted">${esc(lot?.location ?? "")}</div></td><td class="right rf-mono">${esc(fmtNum(line.actualKg ?? line.targetKg, 3))}</td>
           ${lineStatus ? `<td>${line.actualKg === null ? ui.badge("warn", "รอจ่าย") : ui.badge("good", "จ่ายแล้ว")}</td>` : ""}${returnedNote ? `<td class="right rf-mono">${esc(fmtNum(line.returnedKg ?? 0, 3))}</td>` : ""}</tr>`;
       });
-      parts.push(ui.card(`<div class="rf-card-pad">${ui.kv([["ใบสั่งผลิต", esc(`${order?.id ?? "-"} · ${order?.customer ?? ""}`)], ["สูตร", esc(`${rules.recipeLabel(recipe)} · ${selected.batches} ชุดผสม · ${fmtNum(selected.totalKg, 2)} kg`)], ["ผู้ขอเบิก", esc(`${selected.requestedBy ?? "-"} · ${fmtDateTime(selected.createdAt)}`)],
+      parts.push(ui.card(`<div class="rf-card-pad">${ui.kv([["ใบสั่งผลิต", esc(`${order?.id ?? "-"} · ${order?.customer ?? ""}`)], ["สูตร", esc(`${rules.recipeLabel(recipe)} · ${selected.batches} ชุดผสม · ${fmtNum(selected.totalKg, 2)} kg`)], colors.length ? ["สี", `${colors.map(root.MNP_RUBBERFLOW_COLOR ?? esc).join(" ")}${colors.length > 1 ? " เลือกตอนผสม" : ""}`] : null, ["ผู้ขอเบิก", esc(`${selected.requestedBy ?? "-"} · ${fmtDateTime(selected.createdAt)}`)],
         selected.extra ? ["เหตุผลที่เบิกเกิน", esc(selected.extra.reason ?? "")] : null,
         selected.issuedBy ? ["ผู้จ่าย", esc(`${selected.issuedBy} · ${fmtDateTime(selected.issuedAt)}`)] : null, mixedInto ? ["ใช้ผสมเป็น", mixedInto] : null,
         returnedNote ? ["ผู้รับคืน", esc(`${returnedNote.returnedBy || "-"} · ${fmtDateTime(returnedNote.returnedAt)}${returnedNote.returnNote ? ` · ${returnedNote.returnNote}` : ""}`)] : null,
@@ -353,6 +369,7 @@
     const formId = extra ? "rf-extra-req" : "rf-create-req";
     const { recipeLines, allocateFefo, fmtNum } = rules;
     // ลิสต์เฉพาะ WO ที่ยังมีชุดผสม (batch) ไม่ได้เบิก (เบิกครบแล้วไม่ขึ้นอีก) · จำนวนชุดผสมมาจาก WO ไม่ต้องกรอก
+    const swatch = root.MNP_RUBBERFLOW_COLOR ?? esc;
     const batchesOf = (order) => {
       const recipe = rules.recipeOf(data.recipes, order.recipeId, order.recipeRevision);
       return recipe ? rules.nextRequisitionBatches(order, recipe, data.requisitions) : 0;
@@ -401,7 +418,9 @@
         const shortBy = new Map();
         for (const row of preview) if (row.shortage > 0.0001) shortBy.set(row.materialCode, (shortBy.get(row.materialCode) ?? 0) + row.shortage);
         shortRows = [...shortBy].map(([materialCode, qtyKg]) => ({ materialCode, qtyKg }));
-        dialog.querySelector("[data-rf-recipe-line]").textContent = recipe ? `สูตร ${rules.recipeLabel(recipe)} · น้ำหนักรวม ${fmtNum(recipe.batchKg * n, 2)} kg` : "";
+        // สีจากใบมาตรฐาน: หยิบไปพร้อมเคมี ใส่ตอนผสมขั้น 2 (ไม่ตัดสต็อกผงสี)
+        const colors = order ? rules.mixColors(data, order) : [];
+        dialog.querySelector("[data-rf-recipe-line]").innerHTML = recipe ? `${esc(`สูตร ${rules.recipeLabel(recipe)} · น้ำหนักรวม ${fmtNum(recipe.batchKg * n, 2)} kg`)}${colors.length ? `<p class="rf-req-color">${colors.length > 1 ? "เลือกสีตอนผสม" : "สีที่ใส่ตอนผสมขั้น 2"} ${colors.map((color) => `<strong>${swatch(color)}</strong>`).join(" ")}</p>` : ""}` : "";
         dialog.querySelector("[data-rf-shortage]").innerHTML = short ? ui.callout("bad", `<div>คลังเคมี RB มีพร้อมใช้ไม่พอ (ไม่นับล็อตหมดอายุหรือกักกัน)</div>${mayRequest ? '<button class="btn rf-btn secondary small" type="button" data-rf-po-short>ขอเบิกจาก ST</button>' : "<div>ให้แผนก RB ขอเบิกจาก ST ก่อน</div>"}`) : "";
         dialog.querySelector("[data-rf-preview]").innerHTML = ui.table(["วัตถุดิบ", "ขั้น", { label: "ต้องใช้ (kg)", className: "right" }, "ล็อตที่ระบบจะจ่าย (FEFO)"], preview.map((row) => `<tr><td class="rf-mono">${esc(row.materialCode)}</td><td class="nowrap">${esc(rules.partLabel(row.stage))}</td><td class="right rf-mono">${esc(fmtNum(row.need, 3))}</td><td class="small">${row.picks.map((pick) => `<div class="rf-mono">${esc(`${pick.lotNo} → ${pick.kg.toFixed(3)} kg`)}</div>`).join("")}${row.shortage > 0.0001 ? ui.badge("bad", `ขาด ${row.shortage.toFixed(2)} kg`) : ""}</td></tr>`), { emptyText: order ? "กรอกจำนวนชุดผสมก่อน" : "เลือกใบสั่งผลิตก่อน" });
         // เบิกเกิน: ยังไม่เลือก/ยังไม่กรอก = กดได้ แล้วฟอร์มบอกช่องที่ขาด
@@ -603,7 +622,7 @@
     const { fmtNum } = rules;
     const lots = data.lots.filter((lot) => lot.stage === "mixing");
     const top = root.MNP_RUBBERFLOW_FLOOR_UI.stationTop(ctx, "mixing");
-    const html = `${ui.pageHead("สถานีที่ 1 · ผสมยาง", "บันทึกทีละขั้นเมื่อทำเสร็จ ระบบนับเวลาตากและกักล็อตที่อุณหภูมิปล่อยยางหลุดช่วงให้เอง")}
+    const html = `${ui.pageHead("สถานีที่ 1 · ผสมยาง", "บันทึกทีละขั้นเมื่อทำเสร็จ ระบบนับเวลาตากและกักล็อตที่อุณหภูมิหลุดช่วงให้เอง")}
       ${top.html}
       ${ui.statStrip([
         yieldStat(ctx, "mixing", "อัตราได้ของดี ห้องผสม", lots),
@@ -612,7 +631,7 @@
       ])}
       ${stageLots(ctx, "mixing", [
         { label: "เครื่อง / กะ", render: (lot) => `${esc(lot.machine ?? "-")}<br>กะ ${esc(lot.shift ?? "-")}` },
-        { label: "อุณหภูมิปล่อยยาง / เวลาผสม", render: (lot) => withSteps(ctx, lot, `${rules.isBatchLot(lot) && Number(data.requisitions.find((row) => row.id === lot.sources?.[0]?.id)?.batches) > 1 ? `<div class="nowrap"><strong>${esc(`ชุดที่ ${lot.params.batchNo}`)}</strong></div>` : ""}${(lot.params.stages ?? []).map((row) => `<div class="nowrap">${esc(row.stage === 0 ? `เตรียมวัตถุดิบ: ${row.mixMin} นาที` : `ขั้น ${row.stage}: ${row.dumpTemp}°C · ${row.mixMin} นาที`)}</div>`).join("")}`) },
+        { label: "อุณหภูมิ / เวลาผสม", render: (lot) => withSteps(ctx, lot, `${rules.isBatchLot(lot) && Number(data.requisitions.find((row) => row.id === lot.sources?.[0]?.id)?.batches) > 1 ? `<div class="nowrap"><strong>${esc(`ชุดที่ ${lot.params.batchNo}`)}</strong></div>` : ""}${(lot.params.stages ?? []).map((row) => `<div class="nowrap">${esc(row.stage === 0 ? `เตรียมวัตถุดิบ: ${row.mixMin} นาที` : `ขั้น ${row.stage}: ${row.dumpTemp === undefined ? `เครื่อง ${row.mixerTemp}` : `ปล่อยยาง ${row.dumpTemp}`}°C · ${row.mixMin} นาที`)}</div>`).join("")}`) },
       ])}`;
     return { html, bind: top.bind };
   };
@@ -633,7 +652,8 @@
         { label: "ยางหมุนเวียนเฉลี่ย", value: `${avgRework.toFixed(1)}%`, sub: `เพดาน ${s.reworkMaxPct}%` },
       ])}
       ${stageLots(ctx, "extrusion", [
-        { label: "เครื่อง / หัวดาย", render: (lot) => `${esc(lot.machine ?? "-")}<br>${ui.mono(lot.dieId ?? "-")}` },
+        // หัวดายมีเฉพาะล็อตที่บันทึกก่อนเลิกถาม (ล็อตใหม่มีเครื่องเดียว)
+        ...(lots.some((lot) => lot.dieId) ? [{ label: "เครื่อง / หัวดาย", render: (lot) => `${esc(lot.machine ?? "-")}${lot.dieId ? `<br>${ui.mono(lot.dieId)}` : ""}` }] : []),
         { label: "รอบเครื่องและขนาด", render: (lot) => withSteps(ctx, lot, esc(rules.extrusionText(lot.params) || "-")) },
         { label: "หมุนเวียน", render: (lot) => esc(`${lot.params.reworkPct}%`) },
       ])}`;
@@ -646,7 +666,7 @@
     const { fmtNum } = rules;
     const lots = data.lots.filter((lot) => lot.stage === "curing");
     const top = root.MNP_RUBBERFLOW_FLOOR_UI.stationTop(ctx, "curing");
-    const html = `${ui.pageHead("สถานีที่ 3 · อบยาง", "อบตามใบมาตรฐานของรหัสยาง (Oven, HCM หรือ Oven ต่อด้วย HCM) ค่าที่หลุดช่วงทำให้ล็อตถูกกัก และนับรอบการใช้แม่พิมพ์ให้")}
+    const html = `${ui.pageHead("สถานีที่ 3 · อบยาง", "อบตามใบมาตรฐานของรหัสยาง (Oven, HCM หรือ Oven ต่อด้วย HCM) ค่าที่หลุดช่วงทำให้ล็อตถูกกัก")}
       ${top.html}
       ${ui.statStrip([
         yieldStat(ctx, "curing", "อัตราได้ของดี การอบ", lots),
@@ -654,7 +674,7 @@
         { label: "ล็อตถูกกักกัน", value: String(lots.filter((lot) => lot.qc === "hold").length), tone: lots.some((lot) => lot.qc === "hold") ? "warn" : "" },
       ])}
       ${stageLots(ctx, "curing", [
-        { label: "แม่พิมพ์ / สายอบ", render: (lot) => [...new Set([lot.moldId, ...rules.cureStepsOf(lot).map((step) => step.moldId)].filter(Boolean))].map(ui.mono).join("<br>") || "-" },
+        ...(lots.some((lot) => toolsOf(rules, lot).length) ? [{ label: "แม่พิมพ์ / สายอบ", render: (lot) => toolsOf(rules, lot).map(ui.mono).join("<br>") || "-" }] : []),
         { label: "สภาวะอบ", render: (lot) => withSteps(ctx, lot, esc(rules.cureText(lot.params))) },
       ])}`;
     return { html, bind: top.bind };

@@ -51,27 +51,30 @@
       const batches = Number(requisition.batches) || 1;
       for (const { batchNo, lot } of R.requisitionBatches(requisition, started)) {
         if (lot && !R.inProgress(lot)) continue;
-        const stage = R.nextMixStage(recipe, lot);
+        // ชุดที่เริ่มแล้วใช้กติกาที่เก็บกับล็อต · ชุดใหม่ใช้ใบของใบสั่งผลิต (ยังไม่ได้เลือกสี = ลำดับขั้นของใบสีแรก)
+        const found = lot ? null : R.standardFor(data, order);
+        const spec = lot ? R.mixSpecOf(recipe, lot) : R.mixSpec(recipe, found.sheet ?? found.choices[0]);
+        const stage = R.nextMixStage(spec, lot);
         if (stage === null) continue;
         const done = lot?.params?.stages ?? [];
         const lastAt = Number(done.at(-1)?.at) || 0;
-        const track = R.recipeSteps(recipe);
+        const track = R.mixSteps(spec);
         push({
           key: `mx:${requisition.id}:${batchNo}`, station: "mixing", step: `mix${stage}`, mixStage: stage, label: stage === 0 ? "เตรียมวัตถุดิบ" : `ผสมขั้น ${stage}`,
           order, recipe, requisition, batchNo, batches, lot: lot ?? null, ref: lot?.id ?? requisition.id, qty: round(R.issuedPerBatchKg(requisition)), uom: "kg", max: R.issuedPerBatchKg(requisition),
           final: stage === track.at(-1), track: track.map((id) => (id === 0 ? "เตรียม" : `ขั้น ${id}`)), at: track.indexOf(stage), done,
-          readyAt: Number(lot?.readyAt) || 0, next: Boolean(lot) && R.stageRest(recipe, Number(done.at(-1)?.stage)) === 0, since: lot ? lastAt : Number(requisition.issuedAt ?? requisition.createdAt) || 0, qc: null,
+          readyAt: Number(lot?.readyAt) || 0, next: Boolean(lot) && R.mixRest(spec, done.at(-1)?.stage) === 0, since: lot ? lastAt : Number(requisition.issuedAt ?? requisition.createdAt) || 0, qc: null,
         });
       }
     }
 
     // ฉีด อบ ตกแต่ง: ล็อตที่ผ่านของสถานีก่อนหน้า (หยิบได้เลย) ใบส่งมอบเดิมที่ยังเหลือ และล็อตอบที่ค้างขั้น HCM
-    const nextStation = (station, order, source) => {
+    const nextStation = (station, order, lotId) => {
       if (station === "extrusion") return { step: "extrude", label: "ฉีดขึ้นรูป", track: [], at: 0 };
       if (station === "finishing") return { step: "finish", label: "ตกแต่งและส่งมอบ", track: [], at: 0, linked: Boolean(opts.linked ? opts.linked(order) : order.sourceJobId), stopped: order.status === "cancelled" };
       // เส้นทางอบจากใบมาตรฐาน · ยังไม่มีใบ หรือต้องเลือกสีก่อน = รู้เมื่อเลือกในฟอร์ม (curePlan) · keyStep คงที่: ใบที่เพิ่งอนุมัติระหว่างกรอกไม่ทำให้ฟอร์มที่เปิดอยู่ปิด
-      const steps = R.cureRouteFor(data, order)?.steps ?? [];
-      return { step: steps[0] ? `cure-${steps[0]}` : "cure", keyStep: "cure", label: steps[0] ? `อบ ${R.cureMethodOf(steps[0]).label}` : "อบยาง", track: steps.length > 1 ? steps.map((id) => R.cureMethodOf(id).label) : [], at: 0, source };
+      const steps = R.cureRouteFor(data, order, sheetLike(data, order, stdOfLot(data, lotId)).sheet?.id)?.steps ?? [];
+      return { step: steps[0] ? `cure-${steps[0]}` : "cure", keyStep: "cure", label: steps[0] ? `อบ ${R.cureMethodOf(steps[0]).label}` : "อบยาง", track: steps.length > 1 ? steps.map((id) => R.cureMethodOf(id).label) : [], at: 0 };
     };
     for (const lot of data?.lots ?? []) {
       const station = R.NEXT_STAGE[lot.stage];
@@ -82,10 +85,10 @@
       const last = lot.stage === "mixing" ? (lot.params?.stages ?? []).at(-1) : null;
       const recipe = lot.stage === "mixing" ? R.recipeOf(data.recipes, lot.recipeId ?? order.recipeId, order.recipeRevision) : null;
       push({
-        key: `lot:${lot.id}`, station, ...nextStation(station, order), order, lot, sourceLot: lot.id, ref: lot.id, batchNo: R.isBatchLot(lot) ? lot.params.batchNo : null, batches: null, qty, uom: lot.uom, max: qty, final: true, done: [],
+        key: `lot:${lot.id}`, station, ...nextStation(station, order, lot.id), order, lot, sourceLot: lot.id, ref: lot.id, batchNo: R.isBatchLot(lot) ? lot.params.batchNo : null, batches: null, qty, uom: lot.uom, max: qty, final: true, done: [],
         readyAt: Number(lot.readyAt) || 0, since: R.lotDoneAt(lot), qc: lot.qc, holdReasons: lot.holdReasons ?? [],
-        // ขั้นสุดท้ายของผสมที่สูตรไม่ให้ตาก (0 ชม.) = ต้องฉีดต่อทันที
-        next: lot.stage === "mixing" && last?.at !== undefined && Boolean(recipe) && R.hasStageRest(recipe) && R.stageRest(recipe, Number(last.stage)) === 0,
+        // ขั้นสุดท้ายของผสมที่ใบหรือสูตรไม่ให้ตาก (0 ชม.) = ต้องฉีดต่อทันที
+        next: lot.stage === "mixing" && last?.at !== undefined && (lot.params.std ? R.mixRest(lot.params.std.spec, last.stage) === 0 : Boolean(recipe) && R.hasStageRest(recipe) && R.stageRest(recipe, Number(last.stage)) === 0),
       });
     }
     for (const transfer of data?.transfers ?? []) {
@@ -93,7 +96,7 @@
       const order = openFor(transfer.orderId, transfer.to);
       if (!order || !["extrusion", "curing", "finishing"].includes(transfer.to)) continue;
       const qty = round(transfer.remaining);
-      push({ key: `tr:${transfer.id}`, station: transfer.to, ...nextStation(transfer.to, order), order, lot: null, transferId: transfer.id, ref: transfer.lotId, note: transfer.id, batchNo: null, batches: null, qty, uom: transfer.uom, max: qty, final: true, done: [], readyAt: 0, since: Number(transfer.receivedAt ?? transfer.createdAt) || 0, qc: null, next: false });
+      push({ key: `tr:${transfer.id}`, station: transfer.to, ...nextStation(transfer.to, order, transfer.lotId), order, lot: null, transferId: transfer.id, ref: transfer.lotId, note: transfer.id, batchNo: null, batches: null, qty, uom: transfer.uom, max: qty, final: true, done: [], readyAt: 0, since: Number(transfer.receivedAt ?? transfer.createdAt) || 0, qc: null, next: false });
     }
     for (const lot of data?.openLots ?? []) {
       if (lot.stage !== "curing") continue;
@@ -130,14 +133,15 @@
   // ---------- ใบมาตรฐานของงาน ----------
   // สถานีของใบที่งานนี้ใช้ · สีที่เลือกในฟอร์มอยู่ที่ draft.values.std (id ของใบ) ก่อนฐานข้อมูลจำไว้กับใบสั่งผลิต
   const pickOf = (draft) => draft?.values?.std || undefined;
-  // ใบที่เลือกไว้ถูกแทนระหว่างกรอก = ใบใหม่ของสีเดิม · ขั้น HCM ตั้งต้นด้วยสีของใบที่ล็อตนั้นใช้ตอนอบ Oven (รหัสอาจเพิ่งมีใบหลายสีหลังจากนั้น)
-  function choiceOf(job, draft, data) {
+  // ใบที่เลือกไว้ถูกแทนระหว่างกรอก = ใบใหม่ของสีเดิม · ขั้น HCM ตั้งต้นด้วยสีของใบที่ล็อตนั้นใช้ตอนอบ Oven (รหัสอาจเพิ่งมีใบหลายสีหลังจากนั้น) · งานฉีดและ Oven ตั้งต้นด้วยสีของล็อตต้นทาง
+  const choiceOf = (job, draft, data) => sheetLike(data, job.order, job.openLot ? rules().cureStepsOf(job.lot)[0]?.std?.id : stdOfLot(data, job.ref), pickOf(draft));
+  const stdOfLot = (data, lotId) => (data?.lots ?? []).find((row) => row.id === lotId)?.params?.std?.id;
+  // ใบของใบสั่งผลิตเมื่อมีหลายสี: ที่เลือกไว้ → สีของใบที่ใช้กับยางนี้มาแล้ว (used) → สีที่ใบสั่งผลิตจำไว้
+  function sheetLike(data, order, used, pick) {
     const R = rules();
-    const pick = pickOf(draft);
-    const found = R.standardFor(data, job.order, pick);
+    const found = R.standardFor(data, order, pick);
     if (found.choices.length < 2 || found.choices.some((row) => row.id === pick)) return found;
-    const used = pick ?? (job.openLot ? R.cureStepsOf(job.lot)[0]?.std?.id : undefined);
-    const color = R.nameKey((data?.standards ?? []).find((row) => row.id === used)?.color);
+    const color = R.nameKey((data?.standards ?? []).find((row) => row.id === (pick ?? used))?.color);
     const sheet = color ? found.choices.find((row) => R.nameKey(row.color) === color) : null;
     return sheet ? { ...found, sheet, needColor: false } : found;
   }
@@ -149,26 +153,34 @@
     const route = sheet ? R.cureRouteFor(data, job.order, sheet.id) : needColor ? null : R.cureRouteOf(draft?.values?.route);
     return { method: route?.steps[0] ?? "", twoStep: (route?.steps.length ?? 0) > 1, asks: !sheet && !needColor };
   }
-  // มาตรฐานที่ฟอร์มใช้: { sheet, choices, needColor, std { id, rev, spec } | null, settings [{ label, text }], before [{ label, text }] (เตรียมก่อนฉีด), notes [] (ผสมขั้น 1–2) }
-  // งานตกแต่งไม่มีใบ (null) · ผสมไม่บังคับเลือกสี
+  // มาตรฐานที่ฟอร์มใช้: { sheet, choices, needColor, std { id, rev, spec } | null, settings [{ label, text }], before [{ label, text }] (ขั้นที่ 3 ส่วนที่ไม่ใช่ช่องกรอก), notes [] (ผสมขั้น 1–2) }
+  // งานตกแต่งไม่มีใบ (null) · ชุดผสมที่เริ่มแล้ว = ใบที่เก็บกับล็อต (เลือกสีหรือเปลี่ยนใบกลางชุดไม่ได้)
   function standardOf(job, draft, data) {
     const R = rules();
     if (job.station === "finishing") return null;
+    const mixNotes = (sheet) => (job.mixStage === 1 || job.mixStage === 2 ? sheet?.values?.mix?.notes ?? [] : []);
+    if (job.station === "mixing" && job.lot) {
+      const std = job.lot.params?.std ?? null;
+      const sheet = std ? (data?.standards ?? []).find((row) => row.id === std.id) ?? null : null;
+      return { sheet, choices: [], needColor: false, std, settings: [], before: [], notes: mixNotes(sheet) };
+    }
     const { sheet, choices, needColor } = choiceOf(job, draft, data);
     const part = job.station === "curing" ? curePlan(job, draft, data).method : job.station;
     const values = sheet?.values ?? {};
     const out = { sheet, choices, needColor, std: null, settings: [], before: [], notes: [] };
-    if (job.station === "mixing") return { ...out, notes: job.mixStage === 1 || job.mixStage === 2 ? values.mix?.notes ?? [] : [] };
-    return { ...out, std: part ? R.standardRef(data, job.order, part, sheet?.id) : null, settings: part ? R.standardSettings(values, part) : [], before: part === "extrusion" ? R.standardSettings(values, "step3") : [] };
+    if (job.station === "mixing") return { ...out, std: R.mixRef(job.recipe, sheet), notes: mixNotes(sheet) };
+    const before = part === "extrusion" && R.step3Due(data, job.ref, sheet) ? R.standardSettings(values, "step3").filter((row) => row.key === "note" || (row.key !== "method" && !R.step3Asks(row.text))) : [];
+    return { ...out, std: part ? R.standardRef(data, job.order, part, sheet?.id) : null, settings: part ? R.standardSettings(values, part) : [], before };
   }
   // ใบที่ฟอร์มกำลังแสดง: เปลี่ยนใบหรือ Rev. ระหว่างกรอก = ต้องดูค่าใหม่ก่อนบันทึก
   const stdTag = (job, draft, data) => { const std = standardOf(job, draft, data)?.std; return std ? `${std.id}|${std.rev}` : ""; };
 
   // ---------- ช่องของหนึ่งขั้น ----------
   // field: { k, label, unit, std, tol, by (ก้าวของปุ่ม − +), big, optional, extra (ค่าเสริม ซ่อนใน "ค่าอื่น"), options, fill (ค่าที่เติมให้ที่ไม่ใช่ค่ามาตรฐาน), max, measured }
-  // pair = ช่วงของใบมาตรฐานที่ไม่ใช่ค่าเดียว { min, max } · picks = ใบให้เลือกได้หลายค่า (รอบเครื่อง) · cab = ตู้ของ HCM (หน้าฟอร์มวาดเป็นแผงเครื่อง)
+  // pair = ช่วงของใบมาตรฐานที่ไม่ใช่ค่าเดียว { min, max } หรือ { max } (ไม่เกิน · มี std ด้วยได้) · picks = ใบให้เลือกได้หลายค่า (รอบเครื่อง) · cab = ตู้ของ HCM (หน้าฟอร์มวาดเป็นแผงเครื่อง)
+  // kind "confirm" = ปุ่มยืนยัน ค่า = value เมื่อกดแล้ว · step3 = ช่องของขั้นที่ 3 ในฟอร์มฉีด (หน้าฟอร์มวาดเป็นกลุ่มบนสุด) · hint = ข้อความของใบที่เทียบเป็นตัวเลขไม่ได้
   // ยอดงานดี ของเสีย และขนาดที่วัดได้ไม่มีค่าที่เติมให้เสมอ
-  // env: { molds, shift, machine(station) } ค่าของอุปกรณ์นี้ (กะตามเวลา เครื่องที่ใช้ล่าสุด)
+  // env: { shift, machine(step) } ค่าของอุปกรณ์นี้ (กะตามเวลา เครื่องที่ใช้ล่าสุดของขั้นที่ใบไม่ได้บอกเครื่อง)
   function fieldsOf(job, draft, data, env = {}) {
     const R = rules();
     const unit = R.unitText ? R.unitText(job.uom) : job.uom;
@@ -183,25 +195,43 @@
         if (draft.values.scrapReason === OTHER) out.push({ k: "scrapOther", label: "ระบุสาเหตุ", unit: "", kind: "text", maxLength: 200 });
       }
     };
-    const machines = (options, label, k = "machine") => choice(k, label, options, { fill: options.some((row) => row.value === env.machine?.(job.station)) ? env.machine(job.station) : options.length === 1 ? options[0].value : "", device: true });
-    const tools = (kind) => (data?.molds ?? []).filter((mold) => (kind === "die" ? mold.kind === "die" : mold.kind !== "die")).map((mold) => ({ value: mold.id, label: `${mold.id} · ${mold.name}` }));
+    const confirm = (k, label, value, more = {}) => out.push({ k, label, unit: "", kind: "confirm", value, ...more });
     const plain = (list) => list.map((text) => ({ value: text, label: text }));
-    // ค่าของใบมาตรฐาน → ช่อง: ค่าเดียวเติมให้ (fill = false: ค่าที่ต้องวัดเอง) · ช่วงไม่เติม · ยังไม่มีค่าเผื่อ = ไม่กัก
-    const fromPair = (pair, fill = true) => (!pair ? {} : pair.min !== undefined ? { pair } : { [fill ? "std" : "spec"]: pair.target, ...(pair.tol === undefined ? {} : { tol: pair.tol }) });
-    const standard = ["extrusion", "curing"].includes(job.station) ? standardOf(job, draft, data) : null;
+    // ค่าของใบมาตรฐาน → ช่อง: ค่าเดียวเติมให้ (fill = false: ค่าที่ต้องวัดเอง) · ช่วงและค่า "ไม่เกิน" ไม่เติม · ยังไม่มีค่าเผื่อ = ไม่กัก
+    const fromPair = (pair, fill = true) => (!pair ? {} : {
+      ...(pair.min !== undefined || pair.max !== undefined ? { pair } : {}), ...(pair.target === undefined ? {} : { [fill ? "std" : "spec"]: pair.target }), ...(pair.tol === undefined ? {} : { tol: pair.tol }),
+    });
+    const standard = job.station === "finishing" ? null : standardOf(job, draft, data);
     // รหัสที่มีใบหลายสี: ช่องสีอยู่ทุกครั้ง เติมสีที่จำไว้ให้ เลือกผิดล็อตก่อนจึงแก้ได้ที่ล็อตถัดไป
     const colorChoice = () => { if (standard.choices.length > 1) choice("std", "สีของยาง", standard.choices.map((row) => ({ value: row.id, label: row.color })), { fill: standard.sheet?.id ?? "" }); };
 
     if (job.station === "mixing") {
-      const standard = R.recipeStage(job.recipe, job.mixStage) ?? {};
-      const label = { mixerTemp: "อุณหภูมิเครื่องผสม", dumpTemp: "อุณหภูมิปล่อยยาง", mixMin: job.mixStage === 0 ? "เวลาเตรียม" : "เวลาผสม" };
-      for (const key of R.mixKeys(job.mixStage)) {
-        number(key, label[key], key === "mixMin" ? "นาที" : "°C", { by: key === "mixMin" ? 0.5 : 1, ...(blank(standard[key]) ? {} : { std: Number(standard[key]) }), ...(key === "dumpTemp" && !blank(standard[key]) ? { tol: Number(job.recipe.dumpTol) || 0 } : {}) });
+      colorChoice();
+      if (!standard.needColor) {
+        const spec = standard.std?.spec ?? R.mixSpec(job.recipe);
+        const want = R.mixRow(spec, job.mixStage) ?? {};
+        const label = { mixerTemp: "อุณหภูมิเครื่องผสม", dumpTemp: "อุณหภูมิปล่อยยาง", mixMin: job.mixStage === 0 ? "เวลาเตรียม" : "เวลาผสม" };
+        for (const key of R.mixAsks({ ...want, stage: job.mixStage })) number(key, label[key], key === "mixMin" ? "นาที" : "°C", { by: key === "mixMin" ? 0.5 : 1, ...fromPair(want[key]) });
+        // ใส่สีตอนขั้น 2: ยืนยันอย่างเดียว ไม่ตัดสต็อกผงสี (เจ้าของ 2026-12-25)
+        if (job.mixStage === 2 && spec.color) confirm("color", `ใส่สี ${spec.color} แล้ว`, spec.color);
       }
       if (job.final) amounts("ยางที่ได้", "kg");
-      machines(plain(R.MACHINES.mixing), "เครื่องผสม");
+      const machine = R.MIX_MACHINE[job.mixStage] ?? env.machine?.(job.step);
+      choice("machine", "เครื่อง", plain(R.MACHINES.mixing), { fill: R.MACHINES.mixing.includes(machine) ? machine : "", device: true });
     } else if (job.station === "extrusion") {
       colorChoice();
+      // ขั้นที่ 3 ก่อนฉีด: เติมจากใบ · ไม่มีในใบแต่จ่ายเคมีขั้น 3 มา = กรอกวิธีเอง อุณหภูมิและเวลาไม่บังคับ · บันทึกไว้ ไม่กัก
+      if (!standard.needColor && R.step3Due(data, job.ref, standard.sheet)) {
+        const want = standard.sheet?.values?.step3 ?? {};
+        const own = R.MACHINES.mixing.find((name) => R.nameKey(name) === R.nameKey(want.method)) ?? want.method;
+        choice("s3Method", "วิธี", plain([...(own && !R.MACHINES.mixing.includes(own) ? [own] : []), ...R.MACHINES.mixing]), { fill: own ?? "", step3: true });
+        for (const [k, key, label, unitLabel] of [["s3Temp", "temp", "อุณหภูมิ", "°C"], ["s3Min", "min", "เวลา", "นาที"]]) {
+          const value = R.step3Number(want[key]);
+          if (standard.sheet?.values?.step3 && !R.step3Asks(want[key])) continue;
+          number(k, label, unitLabel, { step3: true, ...(value !== null ? { std: value } : want[key] ? { hint: `ใบกำหนด ${want[key]}` } : { optional: true }) });
+        }
+        confirm("s3Added", "ใส่เคมีขั้นที่ 3 แล้ว", "1", { step3: true });
+      }
       number("useQty", "ยางที่ใช้", unit, { fill: String(job.max), max: job.max, by: 1 });
       const spec = standard.std?.spec;
       if (!standard.needColor) {
@@ -219,8 +249,6 @@
       number("weightPerM", weight.label, weight.unit, { by: 1, optional: true, extra: true, measured: true });
       amounts("งานดี", R.unitText ? R.unitText(job.order.uom) : job.order.uom);
       number("reworkKg", "ยางหมุนเวียนที่ผสมเพิ่ม", "kg", { optional: true, extra: true, by: 0.5 });
-      choice("dieId", "หัวดาย", tools("die"), { fill: env.machine?.("die") || (tools("die").length === 1 ? tools("die")[0].value : ""), device: true });
-      machines(plain(R.MACHINES.extrusion), "เครื่องฉีด");
     } else if (job.station === "curing") {
       const plan = curePlan(job, draft, data);
       colorChoice();
@@ -236,7 +264,6 @@
         }
       }
       if (!plan.twoStep || job.openLot) amounts("งานดี", unit);
-      machines(tools("mold"), "แม่พิมพ์ / สายอบ", "moldId");
     } else {
       number("useQty", "จำนวนที่รับเข้าตกแต่ง", unit, { fill: String(job.max), max: job.max });
       amounts("ผ่านการตรวจ", unit);
@@ -266,7 +293,7 @@
     const value = numberOf(valueOf(draft, field));
     const target = field.std ?? field.spec;
     if (value === null || !Number.isFinite(value)) return "";
-    if (field.pair) return rules().pairOut(value, field.pair) ? "out" : "edited";
+    if (field.pair && (rules().pairOut(value, field.pair) || field.std === undefined)) return rules().pairOut(value, field.pair) ? "out" : "edited";
     if (field.picks) return field.picks.some((pick) => same(pick, value)) ? "std" : "edited";
     if (target === undefined) return "";
     if (field.tol !== undefined && Math.abs(value - target) > field.tol + 1e-9) return "out";
@@ -274,7 +301,8 @@
     return "edited";
   }
   const rangeOf = (field) => {
-    if (field.pair) return rules().pairText(field.pair);
+    if (field.pair) return [field.std === undefined ? "" : `มาตรฐาน ${field.std}`, rules().pairText(field.pair)].filter(Boolean).join(" ");
+    if (field.hint) return field.hint;
     if (field.picks) return `มาตรฐาน ${field.picks.join(" หรือ ")}`;
     const target = field.std ?? field.spec;
     return target === undefined ? "" : field.tol === undefined ? `มาตรฐาน ${target}` : `${target} ± ${field.tol}`;
@@ -314,14 +342,14 @@
     for (const field of fields) {
       const raw = valueOf(draft, field);
       if (field.kind !== "number") {
-        if (blank(raw)) return { k: field.k, text: field.kind === "text" ? `กรุณา${field.label}` : `กรุณาเลือก${field.label}` };
+        if (blank(raw)) return { k: field.k, text: field.kind === "confirm" ? `กรุณายืนยันว่า${field.label}` : field.kind === "text" ? `กรุณา${field.label}` : `กรุณาเลือก${field.label}` };
         continue;
       }
       const at = field.cab ? { k: field.k, cab: field.cab } : { k: field.k };
       if (blank(raw)) { if (field.optional) continue; return { ...at, text: `กรุณากรอก${field.label}` }; }
       const value = numberOf(raw);
       if (!Number.isFinite(value) || value < 0) return { ...at, text: `${field.label}ต้องเป็นตัวเลขตั้งแต่ 0` };
-      if ((field.cab || ["useQty", "perBox", "temp", "time", "rpm"].includes(field.k)) && !(value > 0)) return { ...at, text: `${field.label}ต้องมากกว่า 0` };
+      if ((field.cab || ["useQty", "perBox", "temp", "time", "rpm", "mixMin", "s3Min"].includes(field.k)) && !(value > 0)) return { ...at, text: `${field.label}ต้องมากกว่า 0` };
       if (field.max !== undefined && value > field.max + 1e-9) return { k: field.k, text: `${field.label}เกินที่มี (${R.fmtNum(field.max, 3)} ${field.unit})` };
     }
     if (env.confirmCabinets && fields.some((field) => field.cab)) {
@@ -352,16 +380,17 @@
     const shift = value("shift");
     const pick = value("std") ? { stdId: value("std") } : {};
     if (job.station === "mixing") {
-      const stage = { stage: job.mixStage, ...Object.fromEntries(rules().mixKeys(job.mixStage).map((key) => [key, value(key)])), auto };
-      return { action: "recordMixing", row: { reqId: job.requisition.id, batchNo: job.batchNo, machine: value("machine"), shift, stages: [stage], ...(job.final ? { outputKg: amounts.goodQty, scrapKg: amounts.scrapQty, scrapReason: amounts.scrapReason } : {}), ...(job.lot ? {} : id) } };
+      const stage = { stage: job.mixStage, ...Object.fromEntries([...rules().mixKeys(job.mixStage), "color"].filter((key) => value(key) !== undefined).map((key) => [key, value(key)])), auto };
+      return { action: "recordMixing", row: { reqId: job.requisition.id, batchNo: job.batchNo, ...pick, machine: value("machine"), shift, stages: [stage], ...(job.final ? { outputKg: amounts.goodQty, scrapKg: amounts.scrapQty, scrapReason: amounts.scrapReason } : {}), ...(job.lot ? {} : id) } };
     }
     if (job.station === "extrusion") {
       const dims = Object.fromEntries(["rpm", ...rules().STD_RAW.map((field) => field.param), "weightPerM"].filter((key) => value(key) !== undefined).map((key) => [key, value(key)]));
-      return { action: "recordExtrusion", row: { ...source, ...pick, useKg: value("useQty"), reworkKg: value("reworkKg") ?? 0, dieId: value("dieId"), machine: value("machine"), shift, ...dims, ...amounts, ...id } };
+      const step3 = fields.some((field) => field.step3) ? { step3: { method: value("s3Method"), temp: value("s3Temp"), min: value("s3Min"), added: value("s3Added") === "1" } } : {};
+      return { action: "recordExtrusion", row: { ...source, ...pick, ...step3, useKg: value("useQty"), reworkKg: value("reworkKg") ?? 0, machine: rules().MACHINES.extrusion[0], shift, ...dims, ...amounts, ...id } };
     }
     if (job.station === "curing") {
       const plan = curePlan(job, draft, data);
-      const cure = { moldId: value("moldId"), shift, ...(plan.method === "hcm" ? { cabinets: rules().HCM_CABINETS.map((cab) => ({ temp: value(`t${cab}`), speed: value(`s${cab}`) })) } : { temp: value("temp"), time: value("time"), auto }) };
+      const cure = { shift, ...(plan.method === "hcm" ? { cabinets: rules().HCM_CABINETS.map((cab) => ({ temp: value(`t${cab}`), speed: value(`s${cab}`) })) } : { temp: value("temp"), time: value("time"), auto }) };
       if (job.openLot) return { action: "recordCuring", row: { openLot: job.openLot, ...pick, ...cure, ...amounts } };
       return { action: "recordCuring", row: { ...source, ...pick, ...(plan.asks ? { route: value("route") } : {}), useQty: value("useQty"), ...cure, ...(plan.twoStep ? {} : amounts), ...id } };
     }
@@ -383,7 +412,7 @@
     const step = sent ? (lot?.params?.stages ?? []).find((item) => Number(item.stage) === Number(sent.stage)) : R.cureStepsOf(lot)[1];
     if (!step || step.by !== userName) return false;
     if (!sent) return (row.cabinets ?? []).length === 4 && row.cabinets.every((cab, index) => ["temp", "speed"].every((key) => same(step.cabinets?.[index]?.[key], cab[key])));
-    return R.mixKeys(sent.stage).every((key) => same(step[key], sent[key]));
+    return R.mixKeys(sent.stage).filter((key) => sent[key] !== undefined).every((key) => same(step[key], sent[key]));
   }
 
   // ---------- ข้อความหลังบันทึก: เลขล็อตและสิ่งที่เกิดต่อ (อ่านจากข้อมูลหลังบันทึก) ----------
@@ -395,7 +424,7 @@
     const rest = () => { const minutes = Math.max(1, Math.round((lot.readyAt - now) / 60000)); return minutes % 60 ? R.fmtDuration(minutes * 60000) : `${minutes / 60} ชม.`; };
     if (R.inProgress(lot)) {
       if (lot.stage === "curing") return `บันทึก Oven แล้ว ทำ HCM ต่อได้เลย (${lot.id})`;
-      const next = R.nextMixStage(job.recipe, lot);
+      const next = R.nextMixStage(R.mixSpecOf(job.recipe, lot), lot);
       const label = next === 0 ? "เตรียมวัตถุดิบ" : `ขั้น ${next}`;
       return lot.readyAt > now ? `บันทึก${job.label} แล้ว (${lot.id}) ตากยาง ${rest()} แล้วทำ${label}` : `บันทึก${job.label} แล้ว (${lot.id}) ทำ${label} ต่อได้เลย`;
     }

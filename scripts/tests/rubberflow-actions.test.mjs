@@ -317,7 +317,15 @@ test("extrusion caps rework at 10%, auto-holds out-of-spec dimensions and counts
   const transferId = A.createTransfer(d, { lotId: mixing.id, qty: 10 }, ctx("mixer"));
   A.receiveTransfer(d, { id: transferId, qtyReceived: 10 }, ctx("extruder"));
   const transfer = d.transfers.find((row) => row.id === transferId);
-  const base = { transferId: transfer.id, useKg: 5, machine: "EX-11 Extruder Ø90", shift: "D", dieId: "DIE-DS-01", rpm: 540, thickness: 2.5, width: 18, weightPerM: 160, goodQty: 30, scrapQty: 1 };
+  const base = { transferId: transfer.id, useKg: 5, machine: "EX-11 Extruder Ø90", shift: "D", dieId: "DIE-DS-01", rpm: 540, thickness: 2.5, width: 18, weightPerM: 160, goodQty: 30, scrapQty: 1, step3: { added: true, method: "Auto เล็ก", temp: 60, min: 2 } };
+  // ใบของรหัสนี้มีขั้นที่ 3: ต้องยืนยันว่าใส่เคมีแล้วในการบันทึกเดียวกัน
+  rejects(() => A.recordExtrusion(structuredClone(d), { ...base, step3: undefined }, ctx("extruder")), /กรุณายืนยันว่าใส่เคมีขั้นที่ 3 แล้ว/);
+  rejects(() => A.recordExtrusion(structuredClone(d), { ...base, step3: { added: true, temp: 60, min: 2 } }, ctx("extruder")), /กรุณาเลือกวิธีใส่เคมีขั้นที่ 3/);
+  // หัวดายและเครื่องไม่ต้องส่งแล้ว: ระบบบันทึกเครื่องฉีดเอง และไม่มีตัวนับหัวดายไหนขยับ
+  const later = structuredClone(d);
+  const plainId = A.recordExtrusion(later, { ...base, dieId: undefined, machine: undefined }, ctx("extruder"));
+  const plain = later.lots.find((row) => row.id === plainId);
+  assert.deepEqual([plain.machine, plain.dieId ?? null, later.molds], ["เครื่องฉีด", null, d.molds]);
   rejects(() => A.recordExtrusion(structuredClone(d), { ...base, rpm: "" }, ctx("extruder")), /กรุณาระบุรอบเครื่อง/);
   rejects(() => A.recordExtrusion(d, { ...base, reworkKg: 1 }, ctx("extruder")), /ยางหมุนเวียน 16\.7% เกิน 10%/);
   // ตรวจหัวดายหลังหักจากใบส่งมอบ: ในแอปทุก action ทำบนร่างที่ clone ไว้ (store.run) ร่างที่ล้มเหลวจึงถูกทิ้ง เทสต์นี้จึง clone เอง
@@ -350,12 +358,18 @@ test("curing checks good + scrap against the input, auto-holds on temperature an
   rejects(() => A.recordCuring(d, { ...base, goodQty: 99 }, ctx("curer")), /ต้องไม่เกินปริมาณที่นำเข้าอบ/);
   const mold = d.molds.find((row) => row.id === "MD-OR-24");
   const shots = mold.usageSinceClean;
+  const untouched = structuredClone(d);
+  const plainId = A.recordCuring(untouched, { ...base, moldId: undefined }, ctx("curer"));
+  const plain = untouched.lots.find((row) => row.id === plainId);
   const lotId = A.recordCuring(d, { ...base, temp: 100 }, ctx("curer"));
   const lot = d.lots.find((row) => row.id === lotId);
   assert.equal(lot.qc, "hold");
   assert.deepEqual(lot.holdReasons, ["อุณหภูมิอบ 100 °C นอกสเปก 92±5"]);
   assert.equal(mold.usageSinceClean, shots + Math.ceil(100 / 24));
   assert.equal(lot.machine, mold.name);
+  // ไม่ส่งแม่พิมพ์: บันทึกได้ เครื่อง = ตู้อบ และตัวนับไม่ขยับ
+  assert.deepEqual([plain.machine, plain.moldId ?? null, "moldId" in plain.params], ["ตู้อบ", null, false]);
+  assert.equal(untouched.molds.find((row) => row.id === "MD-OR-24").usageSinceClean, shots);
 });
 
 test("finishing creates numbered boxes, counts passed quantity into the order and completes it when the target is reached", () => {

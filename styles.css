@@ -6954,6 +6954,16 @@ fieldset.gra-why legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
 .rff-chips input:checked + span { background: var(--m700); border-color: var(--m700); color: #fff; }
 .rff-chips input:focus-visible + span { outline: 3px solid color-mix(in srgb, var(--m400) 75%, transparent); outline-offset: 2px; }
 .rff-chips input:disabled + span { opacity: .6; }
+/* ปุ่มยืนยันที่ต้องกดก่อนบันทึก (ใส่สี / ใส่เคมีขั้นที่ 3) และกลุ่มขั้นที่ 3 ในฟอร์มฉีด */
+.rff-check { min-height: 52px; padding: 8px 14px; display: flex; align-items: center; gap: 12px; background: var(--paper); border: 1.5px solid var(--line); border-radius: var(--radius-md); font-weight: 700; cursor: pointer; touch-action: manipulation; }
+.rff-field > .rff-check { grid-column: 1 / -1; }
+.rff-check input { width: 26px; height: 26px; flex: none; margin: 0; accent-color: var(--m600); }
+.rff-check:hover { border-color: var(--m500); }
+.rff-check:has(:checked) { border-color: var(--m600); background: color-mix(in srgb, var(--m500) 16%, var(--paper)); }
+.is-error > .rff-check { border-color: var(--danger); }
+.rff-part { min-width: 0; margin: 0; padding: 16px; display: grid; gap: 14px; border: 1.5px solid color-mix(in srgb, var(--m500) 45%, var(--line)); border-radius: var(--radius-lg); }
+.rff-part legend { float: left; padding: 0; font-size: var(--text-title); font-weight: 700; }
+.rf-req-color { margin: 4px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--ink); font-size: var(--text-body); }
 .rff .rff-select { min-height: 47px; max-width: 100%; padding: 4px 8px; background: var(--paper); color: var(--ink); border: 1.5px solid var(--line); border-radius: var(--radius-md); font: inherit; font-size: var(--text-ui); }
 .rff .rff-field > .rff-select { min-height: 52px; width: 100%; }
 .rff-shift { display: flex; align-items: center; gap: 8px; }
@@ -7031,13 +7041,16 @@ fieldset.gra-why legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
 .rff-table td:is(.is-out, .has-range) .rff-hint { display: block; }
 .rff-table td .rff-error { max-width: 150px; }
 .rff-table .rff-select { max-width: 170px; }
+.rff-table .rff-check { min-height: 47px; padding: 4px 10px; gap: 8px; font-size: var(--text-ui); }
+.rff-table .rff-check > span { white-space: nowrap; }
 /* HCM 4 ตู้: 8 ช่องต่อแถว */
-/* งานฉีดมี 6 ช่องตัวเลขกับ 2 ตัวเลือก: แคบลงให้เห็นครบโดยไม่เลื่อนข้างบนจอ 1440 */
+/* งานฉีดมีขั้นที่ 3 (4 ช่อง) ต่อด้วย 6 ช่องตัวเลข: แคบลงให้เห็นครบโดยไม่เลื่อนข้างบนจอ 1440 เมื่อยางเป็นรูปเดียวกัน */
 .rff-table[data-rf-mod="extrusion"] :is(thead th, tbody td) { padding-inline: 6px; }
 .rff-table[data-rf-mod="extrusion"] thead th { white-space: normal; }
 .rff-table[data-rf-mod="extrusion"] tbody th { min-width: 180px; }
-.rff-table[data-rf-mod="extrusion"] .rff-box { width: 86px; }
-.rff-table[data-rf-mod="extrusion"] .rff-select { max-width: 134px; }
+.rff-table[data-rf-mod="extrusion"] .rff-box { width: 70px; }
+.rff-table[data-rf-mod="extrusion"] .rff-num { padding-inline: 2px; }
+.rff-table[data-rf-mod="extrusion"] .rff-select { max-width: 112px; }
 .rff-table.is-cabs thead th.is-first { border-left: 1px solid rgba(255, 255, 255, .28); }
 .rff-table.is-cabs thead th[colspan] { padding-bottom: 0; font-size: var(--text-ui); }
 .rff-table.is-cabs :is(thead th, tbody td) { padding-inline: 4px; }
@@ -7266,9 +7279,6 @@ fieldset.gra-why legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
 .rfs .rfs-fill input { flex: 1; width: 0; min-height: 44px; border: 0; border-radius: 0; background: transparent; }
 .rfs .rfs-fill button { flex: none; min-height: 44px; padding: 0 12px; border: 0; background: var(--danger-strong); color: #fff; font-size: var(--text-ui); font-weight: 700; }
 .rfs-fill :is(input, button):focus-visible { outline-offset: -3px; }
-.rfs-warn { padding: 12px 16px; display: grid; gap: 6px; border-radius: var(--radius-md); background: var(--warning-soft); color: var(--warning-ink); }
-.rfs-warn p { font-weight: 700; }
-.rfs .rfs-warn ul { padding-left: 20px; list-style: disc; }
 /* HCM: 4 ตู้เรียงตามสายพาน */
 .rfs-line { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .rfs .rfs-line { padding-bottom: 12px; border-bottom: 8px solid var(--m300); border-radius: 0 0 6px 6px; }
@@ -7317,9 +7327,10 @@ fieldset.gra-why legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
 .rfs-bulk p { color: var(--muted); font-size: var(--text-ui); }
 .rfs-bulk table { width: 100%; margin-top: 8px; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
 .rfs-bulk thead th { position: sticky; top: -16px; z-index: 1; padding: 10px 8px; background: linear-gradient(135deg, var(--m700), var(--m800)); background-attachment: fixed; color: #fff; font-size: var(--text-meta); text-align: left; }
-.rfs-bulk thead th:first-child { width: 27%; }
-.rfs-bulk thead th:nth-child(3), .rfs-bulk thead th:nth-child(4) { width: 11%; }
-.rfs-bulk thead th:last-child { width: 31%; }
+.rfs-bulk thead th:first-child { width: 23%; }
+.rfs-bulk thead th:nth-child(2) { width: 15%; }
+.rfs-bulk thead th:nth-child(4), .rfs-bulk thead th:nth-child(5) { width: 9%; }
+.rfs-bulk thead th:last-child { width: 28%; }
 .rfs-bulk tbody tr { border-bottom: 1px solid var(--line); }
 .rfs-bulk tbody :is(th, td) { padding: 8px; text-align: left; vertical-align: top; font-weight: 400; white-space: normal; }
 .rfs-bulk tbody th strong { display: block; color: var(--ink); font-size: var(--text-ui); overflow-wrap: anywhere; }

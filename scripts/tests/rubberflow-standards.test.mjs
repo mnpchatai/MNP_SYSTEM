@@ -159,15 +159,42 @@ test("tolerances are compared apart from the other values, because another right
   assert.deepEqual(rules.standardTolMap(after), { "raw.id": 0.5, "raw.od": 1, "oven.temp": 5 });
 });
 
-test("recipe check: mixing numbers on the sheet that differ from the recipe are named; the recipe is found by order or by compound", () => {
+test("mixing rules of one batch: the sheet first, the recipe for what the sheet leaves out; the recipe is found by order or by compound", () => {
   const recipe = { id: "R-1", revision: 2, status: "approved", stages: [{ stage: 1, mixerTemp: 80, dumpTemp: 110, mixMin: 3 }, { stage: 2, mixerTemp: 90 }] };
-  const mix = { stages: [{ stage: 1, mixerTemp: 85, dumpTemp: 110 }, { stage: 2, mixerTemp: 90, mixMin: 9 }] };
-  assert.deepEqual(rules.standardRecipeDiffs({ mix }, recipe), [{ path: "mix.1.mixerTemp", text: "ขั้น 1 อุณหภูมิเครื่องผสม: ใบ 85 สูตร 80" }], "the recipe has no time for stage 2, so there is nothing to compare");
-  assert.deepEqual(rules.standardRecipeDiffs({ mix }, null), []);
+  const mix = { stages: [{ stage: 1, mixerTemp: 85, dumpTemp: 110 }, { stage: 2, mixerMax: 91, mixMin: 9, restHours: 0 }] };
+  const full = { ...recipe, dumpTol: 4, restHours: 12, stages: [recipe.stages[0], { stage: 2, mixerTemp: 70, dumpTemp: 120, mixMin: 2 }, { stage: 3, mixerTemp: 60, dumpTemp: 90, mixMin: 1 }] };
+  assert.deepEqual(rules.standardMixGaps({ mix }), ["ขั้น 1 เวลาผสม", "ขั้น 1 เวลาตาก"], "a sheet with a stage 2 row and no discharge temperature asks for none");
+  assert.equal(rules.standardMixGaps({}).length, 8, "nothing on the sheet: the whole recipe is used");
+  assert.deepEqual(rules.mixSpec(full), { stages: [
+    { stage: 1, mixerTemp: { target: 80 }, dumpTemp: { target: 110, tol: 4 }, mixMin: { target: 3 }, restHours: 0 },
+    { stage: 2, mixerTemp: { target: 70 }, dumpTemp: { target: 120, tol: 4 }, mixMin: { target: 2 }, restHours: 0 },
+    { stage: 3, mixerTemp: { target: 60 }, dumpTemp: { target: 90, tol: 4 }, mixMin: { target: 1 }, restHours: 12 },
+  ] }, "no sheet: the recipe as before, the old single rest after the last step");
+  const led = rules.mixSpec(full, sheet({ color: "RD02", values: { mix, step3: { method: "2 ลูกกลิ้ง" } } }));
+  assert.deepEqual(led, { stages: [
+    { stage: 1, mixerTemp: { target: 85 }, dumpTemp: { target: 110, tol: 4 }, mixMin: { target: 3 }, restHours: 0 },
+    { stage: 2, mixerTemp: { max: 91 }, mixMin: { target: 9 }, restHours: 0 },
+  ], color: "RD02", step3: true }, "step 3 of the sheet moves to the extrusion form");
+  assert.deepEqual(rules.mixHoldReasons(led, [{ stage: 1, dumpTemp: 114, mixerTemp: 500, mixMin: 99 }, { stage: 2, mixerTemp: 91, dumpTemp: 999 }]), [], "on the edge, and values without a limit never hold");
+  assert.deepEqual(rules.mixHoldReasons(led, [{ stage: 1, dumpTemp: 114.5 }, { stage: 2, mixerTemp: 91.1 }]), ["Dump temp ขั้น 1 114.5°C นอกช่วง 110±4", "เครื่องผสมขั้น 2 91.1°C เกินที่กำหนด (ไม่เกิน 91)"]);
+  assert.equal(rules.mixSpec(full, sheet({ color: "RD02", values: { mix: { noColor: true } } })).color, undefined);
   const data = { recipes: [recipe], orders: [{ itemCode: "RB-DM01-02-RD02-1000-10-20", recipeId: "R-1", createdAt: 5 }] };
   assert.equal(rules.standardRecipe(data, sheet())?.id, "R-1", "any colour of the same rubber uses the same recipe");
   assert.equal(rules.standardRecipe({ ...data, orders: [] }, sheet(), [{ code: "DM01", recipeId: "R-1" }])?.id, "R-1");
   assert.equal(rules.standardRecipe({ ...data, orders: [] }, sheet()), null);
+});
+
+test("the new mixing keys of a sheet: checked, kept through the form, and named in the change list", () => {
+  const { values } = rules.standardValues({ ...sheet().values, mix: { stages: [{ stage: 1, mixerTemp: "80", restHours: "0" }, { stage: 2, mixerTemp: "", mixerMax: "95", mixMin: "2", restHours: "8" }], noColor: true } });
+  assert.deepEqual(values.mix, { stages: [{ stage: 1, mixerTemp: 80, restHours: 0 }, { stage: 2, mixerMax: 95, mixMin: 2, restHours: 8 }], noColor: true });
+  const wrong = (stage2) => rules.standardValues({ ...sheet().values, mix: { stages: [{ stage: 2, ...stage2 }] } });
+  assert.deepEqual(wrong({ mixerTemp: "96", mixerMax: "95" }).errors, [{ path: "mix.2.mixerTemp", text: "ต้องไม่เกินค่าสูงสุดที่ใบกำหนด" }]);
+  for (const restHours of ["1001", "-1", "x"]) assert.deepEqual(wrong({ restHours }).errors.map((row) => row.path), ["mix.2.restHours"], restHours);
+  const before = sheet();
+  const after = sheet({ values: { ...before.values, mix: values.mix } });
+  const round = rules.standardValues(rules.standardPayload(rules.standardForm(after)).values).values;
+  assert.deepEqual(round.mix, values.mix);
+  assert.ok(rules.standardChanges(before, after).some((row) => row.label === "ไม่ผสมสี" && row.from === "ไม่ใช่" && row.to === "ใช่"));
 });
 
 test("codes on order without a sheet: one row per code, the earliest delivery first, and the order's own colour is never used", () => {

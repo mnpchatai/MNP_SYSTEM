@@ -62,22 +62,27 @@
   function lotSteps(data, lot) {
     if (!lot) return [];
     const rules = R();
-    const meta = (row) => [Number(row.at) ? rules.fmtDateTime(row.at) : "", row.by, row.machine ?? row.moldId, row.shift ? `กะ ${row.shift}` : ""].filter(Boolean).join(" · ");
+    // ขั้นที่มีเครื่องเดียว (ฉีด ตู้อบ HCM) ชื่อขั้นบอกเครื่องแล้ว
+    const only = new Set(["extrusion", "oven", "hcm"].map((id) => rules.MACHINES[id][0]));
+    const meta = (row) => [Number(row.at) ? rules.fmtDateTime(row.at) : "", row.by, only.has(row.machine ?? row.moldId) ? "" : row.machine ?? row.moldId, row.shift ? `กะ ${row.shift}` : ""].filter(Boolean).join(" · ");
     const autoText = (row, label) => (Array.isArray(row.auto) ? row.auto : []).map(label).filter(Boolean).join(", ");
     const rest = (skip) => (skip ? `ข้ามเวลาตากโดย ${skip.by || "-"}: ${skip.reason ?? ""}` : "");
     const sheet = (row) => (!rules.hasStd(row) ? "" : row.std ? [`ใบมาตรฐาน Rev.${row.std.rev}`, ...rules.standardDiffs(row, row.std)].join(" · ") : "บันทึกตอนยังไม่มีใบมาตรฐาน");
     if (lot.stage === "mixing") {
+      const std = lot.params?.std;
       const label = { mixerTemp: "เครื่องผสม", dumpTemp: "ปล่อยยาง", mixMin: "เวลา" };
       const unit = { mixerTemp: "°C", dumpTemp: "°C", mixMin: "นาที" };
-      return (lot.params?.stages ?? []).map((row) => ({
+      return (lot.params?.stages ?? []).map((row, index) => ({
         title: Number(row.stage) === 0 ? "เตรียมวัตถุดิบ" : `ผสมขั้น ${row.stage}`,
-        values: rules.mixKeys(Number(row.stage)).filter((key) => row[key] !== undefined && row[key] !== null).map((key) => `${label[key]} ${row[key]} ${unit[key]}`).join(" · "),
+        values: rules.mixKeys(Number(row.stage)).filter((key) => row[key] !== undefined && row[key] !== null).map((key) => `${label[key]} ${row[key]} ${unit[key]}`).concat(row.color ? `ใส่สี ${row.color}` : []).join(" · "),
         meta: meta({ ...row, at: row.at ?? lot.createdAt, by: row.by ?? lot.operator, machine: row.machine ?? lot.machine, shift: row.shift ?? lot.shift }), auto: autoText(row, (key) => label[key]), skip: rest(row.skipRest),
+        sheet: std ? [index === 0 ? `ใบมาตรฐาน Rev.${std.rev}` : "", ...rules.standardDiffs({ stages: [row] }, std).map((text) => text.replace(/^ขั้น \d /, ""))].filter(Boolean).join(" · ") : "",
       }));
     }
     if (lot.stage === "extrusion") {
       const values = rules.extrusionText(lot.params);
-      return [{ title: "ฉีดขึ้นรูป", values, sheet: sheet(lot.params), meta: meta({ at: lot.createdAt, by: lot.operator, machine: lot.machine, shift: lot.shift }), auto: "", skip: "" }];
+      const step3 = lot.params?.step3;
+      return [...(step3 ? [{ title: "ขั้นที่ 3 ก่อนฉีด", values: rules.step3Text(step3), meta: "", auto: "", skip: "" }] : []), { title: "ฉีดขึ้นรูป", values, sheet: sheet(lot.params), meta: meta({ at: lot.createdAt, by: lot.operator, machine: lot.machine, shift: lot.shift }), auto: "", skip: "" }];
     }
     if (lot.stage === "curing") {
       const steps = rules.cureStepsOf(lot).length ? rules.cureStepsOf(lot) : [{ ...lot.params, at: lot.createdAt, by: lot.operator, moldId: lot.machine ?? lot.params?.moldId, shift: lot.shift }];
@@ -94,14 +99,15 @@
     return chain.flatMap((lot) => lotSteps(ctx.data, lot));
   }
   const seesAuto = (ctx) => ctx.can("fixRecord") || ctx.can("qcDecision");
-  const stepsHtml = (ctx, steps) => `<ol class="rff-log">${steps.map((step) => `<li><strong>${esc(step.title)}</strong> ${esc(step.values)}<small>${esc(step.meta)}</small>${step.sheet ? `<small>${esc(step.sheet)}</small>` : ""}${step.auto && seesAuto(ctx) ? `<small>${esc(`ค่าที่ระบบเติมและไม่ได้แก้: ${step.auto}`)}</small>` : ""}${step.skip ? `<small>${esc(step.skip)}</small>` : ""}</li>`).join("")}</ol>`;
+  const stepsHtml = (ctx, steps) => `<ol class="rff-log">${steps.map((step) => `<li><strong>${esc(step.title)}</strong> ${esc(step.values)}${step.meta ? `<small>${esc(step.meta)}</small>` : ""}${step.sheet ? `<small>${esc(step.sheet)}</small>` : ""}${step.auto && seesAuto(ctx) ? `<small>${esc(`ค่าที่ระบบเติมและไม่ได้แก้: ${step.auto}`)}</small>` : ""}${step.skip ? `<small>${esc(step.skip)}</small>` : ""}</li>`).join("")}</ol>`;
 
   // ---------- ช่องกรอก ----------
   const REQUIRED = '<span class="field-required">(จำเป็น)</span>';
   const mustType = (field) => !field.optional && field.std === undefined && !field.fill;
   const stateClass = (draft, field, error) => { const state = F().fieldState(draft, field); return `${state ? ` is-${state}` : ""}${error ? " is-error" : ""}`; };
   // ค่ามาตรฐานที่ไม่มีช่วงและยังไม่ถูกแก้อยู่ในช่องแล้ว ไม่บอกซ้ำ
-  const hintText = (draft, field) => (F().fieldState(draft, field) === "out" ? `นอกช่วง ${F().rangeOf(field)} ล็อตจะถูกกักรอ QC` : (F().fieldState(draft, field) === "std" && field.tol === undefined ? "" : F().rangeOf(field)) || (field.max !== undefined ? `มี ${num(field.max)}` : ""));
+  const outText = (field) => (field.pair?.max !== undefined && field.pair.min === undefined ? `เกิน ${field.pair.max}` : `นอกช่วง ${F().rangeOf(field)}`);
+  const hintText = (draft, field) => (F().fieldState(draft, field) === "out" ? `${outText(field)} ล็อตจะถูกกักรอ QC` : (F().fieldState(draft, field) === "std" && field.tol === undefined && !field.pair ? "" : F().rangeOf(field)) || (field.max !== undefined ? `มี ${num(field.max)}` : ""));
   const fieldId = (job, field) => `rff-${job.key}-${field.k}`.replace(/[^\w-]/g, "_");
   const errorFor = (job, field) => (ui.error && ui.error.key === job.key && ui.error.k === field.k ? ui.error.text : "");
   const isReason = (field) => field.k === "scrapReason" || field.k === "scrapOther";
@@ -113,9 +119,17 @@
   const selectHtml = (job, field, value, { label = "", disabled = false } = {}) => `<select class="rff-select" id="${fieldId(job, field)}" data-native-select data-job="${esc(job.key)}" data-k="${field.k}"${label ? ` aria-label="${esc(label)}"` : ""}${errorFor(job, field) ? ' aria-invalid="true"' : ""}${disabled ? " disabled" : ""}><option value="">เลือก…</option>${field.options.map((option) => `<option value="${esc(option.value)}"${option.value === value ? " selected" : ""}>${esc(option.label)}</option>`).join("")}</select>`;
   const errorHtml = (job, field) => { const text = errorFor(job, field); return text ? `<p class="rff-error" role="alert">${esc(text)}</p>` : ""; };
 
+  // ปุ่มยืนยัน (ใส่สี / ใส่เคมีขั้นที่ 3): ติ๊กแล้ว = ค่าของช่อง · รหัสสีมีจุดสีให้เทียบกับถุงสี · ในตาราง (มี label) หัวคอลัมน์บอกแล้วว่าใส่อะไร
+  const confirmText = (field, inTable) => {
+    const swatch = field.k === "color" && root.MNP_RUBBERFLOW_COLOR ? root.MNP_RUBBERFLOW_COLOR(field.value) : "";
+    return `<span>${inTable ? (swatch ? `ใส่ ${swatch} แล้ว` : "ใส่แล้ว") : `${swatch ? `ใส่สี ${swatch} แล้ว` : esc(field.label)} ${REQUIRED}`}</span>`;
+  };
+  const checkHtml = (job, field, value, { label = "", disabled = false } = {}) => `<label class="rff-check"><input type="checkbox" id="${fieldId(job, field)}" data-job="${esc(job.key)}" data-k="${field.k}" value="${esc(field.value)}"${value === field.value ? " checked" : ""}${label ? ` aria-label="${esc(label)}"` : ""}${errorFor(job, field) ? ' aria-invalid="true"' : ""}${disabled ? " disabled" : ""}>${confirmText(field, Boolean(label))}</label>`;
+
   function fieldHtml(job, draft, field, disabled) {
     const value = F().valueOf(draft, field);
     const id = fieldId(job, field);
+    if (field.kind === "confirm") return `<div class="rff-field is-wide${errorFor(job, field) ? " is-error" : ""}" data-field="${field.k}">${checkHtml(job, field, value, { disabled })}${errorHtml(job, field)}</div>`;
     // ช่องของตู้ HCM อยู่ใต้หัวข้อ "ตู้ n" แล้ว ป้ายจึงไม่ต้องบอกเลขตู้ซ้ำ
     const label = `${esc(field.cab ? field.label.replace(/ตู้ \d$/, "") : field.label)}${mustType(field) ? ` ${REQUIRED}` : ""}`;
     if (field.kind === "choice") {
@@ -134,10 +148,11 @@
   const settingsHtml = (title, rows) => (rows.length ? `<div class="rff-set">${title ? `<h3>${esc(title)}</h3>` : ""}<dl>${rows.map((row) => `<div><dt>${esc(row.label)}</dt><dd>${esc(row.text)}</dd></div>`).join("")}</dl></div>` : "");
   function standardHtml(ctx, job, standard) {
     if (!standard || standard.needColor) return "";
-    if (!standard.sheet) return job.station === "mixing" ? "" : '<div class="rff-alert is-wait">ยังไม่มีใบมาตรฐาน กรอกค่าจริงจากหน้าเครื่อง ระบบจะไม่กักล็อตจากค่าเหล่านี้</div>';
+    // ผสม: ไม่มีใบ = ใช้ค่าของสูตรยาง (ชุดที่เริ่มแล้วใช้กติกาเดิมจนจบชุด)
+    if (!standard.sheet && job.station === "mixing") return standard.std ? "" : `<p class="rff-muted">${job.lot ? "ชุดนี้ใช้ค่าของสูตรยาง" : "ยังไม่มีใบมาตรฐาน ใช้ค่าของสูตรยาง"}</p>`;
+    if (!standard.sheet) return '<div class="rff-alert is-wait">ยังไม่มีใบมาตรฐาน กรอกค่าจริงจากหน้าเครื่อง ระบบจะไม่กักล็อตจากค่าเหล่านี้</div>';
     const notes = standard.notes.length ? `<div class="rff-set"><h3>คำแนะนำในใบมาตรฐาน</h3><ul>${standard.notes.map((note) => `<li>${esc(note)}</li>`).join("")}</ul></div>` : "";
-    const body = notes || `${settingsHtml("เตรียมก่อนฉีด", standard.before)}${settingsHtml(standard.before.length ? "ตั้งเครื่องฉีด" : "", standard.settings)}`;
-    if (!body && job.station === "mixing") return "";
+    const body = notes || settingsHtml(job.station === "extrusion" ? "ตั้งเครื่องฉีด" : "", standard.settings);
     return `<div class="rff-setup">${body}${ctx.ui.openButton("ดูใบมาตรฐาน", "standardSheet", { id: standard.sheet.id }, { className: "secondary small" })}</div>`;
   }
 
@@ -184,7 +199,10 @@
     const standard = F().standardOf(job, draft, ctx.data);
     draft.shown = F().stdTag(job, draft, ctx.data);
     const cabs = fields.filter((field) => field.cab);
-    const main = fields.filter((field) => !field.extra && !field.cab);
+    // สีของยางเลือกก่อน (มาตรฐานทุกช่องขึ้นกับสี) · ขั้นที่ 3 ทำก่อนฉีด จึงอยู่เหนือค่าตั้งเครื่องฉีด
+    const color = fields.filter((field) => field.k === "std");
+    const step3 = fields.filter((field) => field.step3);
+    const main = fields.filter((field) => !field.extra && !field.cab && !field.step3 && field.k !== "std");
     // แผงเครื่องอยู่ก่อนยอดงาน: ช่องที่เลือกก่อน (วิธีอบ จำนวนที่เข้าอบ) อยู่เหนือแผง
     const at = cabs.length ? main.findIndex((field) => field.k === "goodQty") : -1;
     const [before, after] = at > 0 ? [main.slice(0, at), main.slice(at)] : at === 0 ? [[], main] : [main, []];
@@ -192,7 +210,7 @@
     const extra = fields.filter((field) => field.extra);
     const extraOpen = extra.some((field) => errorFor(job, field) || draft.touched[field.k]);
     if (extraOpen) ui.opened.add(`extra:${job.key}`);
-    return `<form class="rff-sheet" data-rff-form="${esc(job.key)}" novalidate>${head}<div class="rff-body">${track}${messageHtml(job)}${standardHtml(ctx, job, standard)}
+    return `<form class="rff-sheet" data-rff-form="${esc(job.key)}" novalidate>${head}<div class="rff-body">${track}${messageHtml(job)}${group(color)}${step3.length ? `<fieldset class="rff-part"><legend>ขั้นที่ 3 ก่อนฉีด</legend>${settingsHtml("", standard.before)}${group(step3)}</fieldset>` : ""}${standardHtml(ctx, job, standard)}
         ${group(before)}${cabs.length ? machineHtml(ctx, job, draft, cabs, saving) : ""}${group(after)}
         ${extra.length ? detailsHtml(`extra:${job.key}`, "ค่าอื่น (ไม่บังคับ)", `<div class="rff-fields">${extra.map((field) => fieldHtml(job, draft, field, saving)).join("")}</div>`) : ""}${past}</div>
       <footer>${shiftHtml(ctx, saving)}<button class="btn rf-btn" type="submit"${saving ? " disabled" : ""}>${saving ? "กำลังบันทึก…" : "บันทึก"}</button></footer></form>`;
@@ -247,16 +265,19 @@
     const rows = jobs.map((job) => { const draft = draftOf(job); draft.shown = F().stdTag(job, draft, ctx.data); return { job, draft, fields: F().fieldsOf(job, draft, ctx.data, env).filter((field) => field.k !== "shift" && !(field.extra && !draft.touched[field.k])) }; });
     const columns = [];
     for (const row of rows) for (const field of row.fields) if (!isReason(field) && !columns.some((column) => column.k === field.k)) columns.push(field);
-    // คอลัมน์ที่มีเฉพาะบางแถวไม่เลื่อนไปต่อท้าย: เรียงตามแถวที่มีช่องมากที่สุด
-    const longest = [...rows].sort((a, b) => b.fields.length - a.fields.length)[0]?.fields.map((field) => field.k) ?? [];
-    const place = (column) => (column.k === "std" ? 0 : longest.indexOf(column.k) + 1 || 99); // สีของยางมาก่อน: ค่ามาตรฐานของช่องอื่นขึ้นกับสีที่เลือก
+    // คอลัมน์ที่มีเฉพาะบางแถวไม่เลื่อนไปต่อท้าย: เรียงตามแถวที่มีช่องมากที่สุด ช่องที่แถวนั้นไม่มีแทรกต่อจากช่องก่อนหน้าของแถวตัวเอง
+    const order = [];
+    for (const row of [...rows].sort((a, b) => b.fields.length - a.fields.length)) row.fields.forEach((field, index) => { if (!order.includes(field.k)) order.splice(index ? order.indexOf(row.fields[index - 1].k) + 1 : 0, 0, field.k); });
+    const place = (column) => (column.k === "std" ? -1 : order.indexOf(column.k)); // สีของยางมาก่อน: ค่ามาตรฐานของช่องอื่นขึ้นกับสีที่เลือก
     columns.sort((a, b) => place(a) - place(b));
     const ranges = Object.fromEntries(columns.map((column) => [column.k, [...new Set(rows.map((row) => row.fields.find((field) => field.k === column.k)).filter(Boolean).map((field) => F().rangeOf(field)))]]));
     const saving = Boolean(ui.saving);
-    const noSheet = (job, draft) => { const standard = ["extrusion", "curing"].includes(station) ? F().standardOf(job, draft, ctx.data) : null; return Boolean(standard) && !standard.sheet && !standard.needColor; };
+    const noSheet = (job, draft) => { const standard = station === "finishing" || (station === "mixing" && job.lot) ? null : F().standardOf(job, draft, ctx.data); return Boolean(standard) && !standard.sheet && !standard.needColor; };
+    // หัวคอลัมน์ใช้ร่วมกันทุกแถว: ปุ่มยืนยันบอกรหัสสีของแถวในช่อง · ช่องของขั้นที่ 3 บอกขั้น
+    const nameOf = (field) => (field.kind === "confirm" ? (field.k === "color" ? "สี" : "เคมีขั้นที่ 3") : field.step3 ? `ขั้นที่ 3 ${field.label}` : field.label);
     // ช่องของตู้ HCM รวมใต้หัว "ตู้ n" ตารางจึงแคบพอให้เห็นครบทั้งแถว
     const cabs = columns.some((column) => column.cab);
-    const headCell = (column) => `<th scope="col"${cabs && !column.cab ? ' rowspan="2"' : ""}${column.cab && column.k.startsWith("t") ? ' class="is-first"' : ""}>${esc(column.cab ? column.label.replace(/ตู้ \d$/, "") : column.label)}${column.unit ? ` <small>${esc(column.unit)}</small>` : ""}${ranges[column.k].length === 1 && ranges[column.k][0] ? `<small class="rff-range">${esc(ranges[column.k][0])}</small>` : ""}</th>`;
+    const headCell = (column) => `<th scope="col"${cabs && !column.cab ? ' rowspan="2"' : ""}${column.cab && column.k.startsWith("t") ? ' class="is-first"' : ""}>${esc(column.cab ? column.label.replace(/ตู้ \d$/, "") : nameOf(column))}${column.unit ? ` <small>${esc(column.unit)}</small>` : ""}${ranges[column.k].length === 1 && ranges[column.k][0] ? `<small class="rff-range">${esc(ranges[column.k][0])}</small>` : ""}</th>`;
     const both = cabs ? ' rowspan="2"' : "";
     const top = columns.map((column) => (!column.cab ? headCell(column) : column.k.startsWith("t") ? `<th scope="colgroup" colspan="2" class="is-first">ตู้ ${column.cab}</th>` : "")).join("");
     const head = `<tr><th class="rff-pick"${both}><span class="sr-only">เลือก</span></th><th scope="col"${both}>ยาง / ล็อต</th>${top}</tr>${cabs ? `<tr>${columns.filter((column) => column.cab).map(headCell).join("")}</tr>` : ""}`;
@@ -268,12 +289,12 @@
       const cells = columns.map((column) => {
         const field = fields.find((row) => row.k === column.k);
         if (!field) return '<td class="is-none"></td>';
-        const label = `${field.label} ${job.ref}${job.batchNo ? ` ชุดที่ ${job.batchNo}` : ""}`;
+        const label = `${field.kind === "confirm" ? field.label : nameOf(field)} ${job.ref}${job.batchNo ? ` ชุดที่ ${job.batchNo}` : ""}`;
         const value = F().valueOf(draft, field);
-        const control = field.kind === "choice" ? selectHtml(job, field, value, { label, disabled: saving }) : `<div class="rff-box">${inputHtml(job, field, value, { label, disabled: saving })}</div>`;
+        const control = field.kind === "confirm" ? checkHtml(job, field, value, { label, disabled: saving }) : field.kind === "choice" ? selectHtml(job, field, value, { label, disabled: saving }) : `<div class="rff-box">${inputHtml(job, field, value, { label, disabled: saving })}</div>`;
         const reasons = field.k === "scrapQty" ? fields.filter(isReason).map((reason) => { const text = F().valueOf(draft, reason); return `<div data-field="${reason.k}" class="rff-reason${errorFor(job, reason) ? " is-error" : ""}">${reason.kind === "choice" ? selectHtml(job, reason, text, { label: `${reason.label} ${job.ref}`, disabled: saving }) : `<div class="rff-box">${inputHtml(job, reason, text, { label: `${reason.label} ${job.ref}`, disabled: saving })}</div>`}${errorHtml(job, reason)}</div>`; }).join("") : "";
         const mixed = ranges[column.k].length > 1;
-        return `<td class="${field.kind === "choice" ? "is-choice" : ""}${stateClass(draft, field, errorFor(job, field))}${mixed ? " has-range" : ""}" data-field="${field.k}" data-label="${esc(`${field.label}${field.unit ? ` (${field.unit})` : ""}`)}">${control}<small class="rff-hint" id="${fieldId(job, field)}-hint">${esc(hintText(draft, field))}</small>${errorHtml(job, field)}${reasons}</td>`;
+        return `<td class="${field.kind === "number" ? "" : "is-choice"}${stateClass(draft, field, errorFor(job, field))}${mixed ? " has-range" : ""}" data-field="${field.k}" data-label="${esc(`${nameOf(field)}${field.unit ? ` (${field.unit})` : ""}`)}">${control}<small class="rff-hint" id="${fieldId(job, field)}-hint">${esc(hintText(draft, field))}</small>${errorHtml(job, field)}${reasons}</td>`;
       }).join("");
       const flag = `${job.urgent ? '<span class="rff-flag is-urgent">ด่วน</span> ' : ""}${job.status === "rush" ? '<span class="rff-flag is-rush">ทำต่อทันที</span>' : ""}`;
       return `<tr class="${picked ? "is-picked" : ""}" data-row="${esc(job.key)}"><td class="rff-pick"><label><input type="checkbox" data-rff-pick="${esc(job.key)}"${picked ? " checked" : ""}${saving ? " disabled" : ""} aria-label="${esc(`เลือก ${job.ref}${job.batchNo ? ` ชุดที่ ${job.batchNo}` : ""}`)}"></label></td>
@@ -315,7 +336,8 @@
     return draft.newId;
   };
   const errorText = (error) => { try { return typeof root.friendlyError === "function" ? root.friendlyError(error) : error?.message; } catch { return error?.message; } };
-  const remember = (job, row) => { device.set(job.station, row.machine ?? row.moldId); device.set("die", row.dieId); };
+  // จำเครื่องที่ใช้ล่าสุดของแต่ละขั้น (เฉพาะงานผสม ขั้นอื่นมีเครื่องเดียว)
+  const remember = (job, row) => { if (job.station === "mixing") device.set(job.step, row.machine); };
 
   async function save(host, jobs, table) {
     const ctx = host.fresh();
@@ -479,6 +501,7 @@
       if (target.matches("[data-rff-pick]")) { setPicked(target.dataset.rffPick, target.checked); return; }
       if (target.matches("[data-rff-shift]")) { ui.shift = target.value || null; return; }
       if (target.matches("select[data-k], input[type=radio][data-k]")) update(target, target.value);
+      if (target.matches("input[type=checkbox][data-k]")) update(target, target.checked ? target.value : "");
     });
     node.addEventListener("focusin", (event) => { if (event.target.matches?.(".rff-num")) event.target.select(); });
     node.addEventListener("toggle", (event) => { const id = event.target.dataset?.rffDetails; if (!id) return; if (event.target.open) ui.opened.add(id); else ui.opened.delete(id); }, true);

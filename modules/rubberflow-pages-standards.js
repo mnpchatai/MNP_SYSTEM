@@ -151,7 +151,7 @@
         return { html: withUnit(rules.pairText(pair).replace("±", " ± "), field.unit), mark: rules.pairHolds(pair) ? MARK.hold : MARK.off };
       }
       const text = field.kind === "rpm" ? value.join(" หรือ ") : String(value);
-      return { html: withUnit(text, field.kind === "text" && !/^[\d\s.,/×x*–-]+$/.test(text) ? "" : field.unit), mark: field.use === "record" ? MARK.record : "" };
+      return { html: withUnit(text, field.kind === "text" && !/^[\d\s.,/×x*–-]+$/.test(text) ? "" : field.unit), mark: MARK[field.use] ?? "" };
     };
   }
   function flowHtml(ctx, sheet, { fillable = false } = {}) {
@@ -166,10 +166,11 @@
           const cells = fields("mix").filter((field) => field.stage === stage).map((field) => cell(field, field.label.replace(/^ขั้น \d /, ""))).join("");
           return cells ? `<h4>ขั้น ${stage}</h4><dl>${cells}</dl>` : "";
         }).join("");
+        // ค่าที่ใบไม่ให้ ตอนผสมใช้ของสูตรยาง
         const recipe = recipeOf(ctx, sheet);
-        const diffs = rules.standardRecipeDiffs(sheet.values, recipe);
-        const warn = diffs.length ? `<div class="rfs-warn"><p>ไม่ตรงกับสูตร ${esc(recipe.id)} ${esc(`Rev.${recipe.revision}`)} ตอนผสมระบบใช้ตัวเลขของสูตร</p><ul>${diffs.map((row) => `<li>${esc(row.text)}</li>`).join("")}</ul></div>` : "";
-        return `${notes.length ? `<ul class="rfs-notes">${notes.map((note) => `<li>${esc(note)}</li>`).join("")}</ul>` : ""}${stages}${warn}`;
+        const gaps = recipe ? rules.standardMixGaps(sheet.values) : [];
+        const from = gaps.length ? `<p class="rfs-muted">${esc(stages ? `ใช้ของสูตร ${recipe.id} Rev.${recipe.revision}: ${gaps.join(" · ")}` : `ตัวเลขการผสมใช้ของสูตร ${recipe.id} Rev.${recipe.revision}`)}</p>` : "";
+        return `${notes.length ? `<ul class="rfs-notes">${notes.map((note) => `<li>${esc(note)}</li>`).join("")}</ul>` : ""}${stages}${from}${sheet.values.mix?.noColor ? '<p class="rfs-muted">ไม่ผสมสี</p>' : ""}`;
       },
       hcm() {
         if (!sheet.values.hcm) return '<p class="rfs-muted">สินค้านี้อบ Oven อย่างเดียว</p>';
@@ -276,7 +277,7 @@
     const before = new Set(editedPaths(draft));
     const rev = revText(live);
     const nameOfPath = (path) => HEAD_NAMES[path] ?? R().stdFieldName(path);
-    const shown = (path, value) => (path === "hcm.on" ? (value ? "มี" : "ไม่มี") : String(value ?? "").split("\n").join(" / ") || "ว่าง");
+    const shown = (path, value) => (path === "hcm.on" ? (value ? "มี" : "ไม่มี") : R().stdFieldOf(path)?.kind === "flag" ? (value ? "ใช่" : "ไม่ใช่") : String(value ?? "").split("\n").join(" / ") || "ว่าง");
     const changed = (path) => (draft.opened[path] ?? "") !== (old.opened[path] ?? "");
     // หัวใบของ Rev. ใหม่แก้ไม่ได้ · ที่แก้แล้วตรงกับใบที่ใช้งานอยู่ไม่ต้องบอก
     const locked = (path) => edit.lockHead && Boolean(HEAD_NAMES[path]);
@@ -333,13 +334,13 @@
       const wide = field.kind === "notes" || field.path === "step3.note" ? " is-wide" : "";
       const body = field.kind === "notes" ? `<textarea id="${inputId(field.path)}" data-rfs-f="${esc(field.path)}" rows="4" placeholder="หนึ่งข้อต่อหนึ่งบรรทัด"${off(may.draft)}>${esc(form[field.path])}</textarea>`
         : field.kind === "pair" ? `<span class="rfs-pair${isRange(form[field.path]) ? " is-range" : ""}"><span class="rfs-box">${input(field.path, { mode: "decimal", title: "ใส่เป็นช่วงได้ เช่น 140-150" })}</span><span class="rfs-box is-tol"><span aria-hidden="true">±</span>${input(`${field.path}.tol`, { label: `ค่าเผื่อ${label}`, mode: "decimal", right: may.tol, placeholder: field.tolKey && tols[field.tolKey] !== null ? String(tols[field.tolKey]) : "ไม่กัก", title: field.tolKey && tols[field.tolKey] !== null ? "เว้นว่าง = ใช้ค่าเผื่อกลาง" : "เว้นว่าง = บันทึกได้ แต่ไม่กักล็อต" })}</span><span>${esc(field.unit)}</span></span>`
-          : `<span class="rfs-box">${input(field.path, { mode: field.kind === "number" ? "decimal" : "text", title: field.kind === "rpm" ? "ใส่ได้หลายค่า คั่นด้วย / เช่น 40 / 45" : "" })}${field.unit ? `<span>${esc(field.unit)}</span>` : ""}</span>`;
+          : `<span class="rfs-box">${input(field.path, { mode: field.kind === "number" ? "decimal" : "text", title: field.kind === "rpm" ? "ใส่ได้หลายค่า คั่นด้วย / เช่น 40 / 45" : field.path === "mix.2.dumpTemp" ? "เว้นว่าง = ไม่ต้องกรอกตอนผสม" : field.stage && field.key !== "mixerMax" ? "เว้นว่าง = ใช้ของสูตรยาง" : "" })}${field.unit ? `<span>${esc(field.unit)}</span>` : ""}</span>`;
       return `<div class="rfs-field${wide}${draft.errors[field.path] || draft.errors[`${field.path}.tol`] ? " is-error" : need.has(field.path) && required(field) ? " is-need" : ""}"><label for="${inputId(field.path)}">${esc(label)}${mark}</label>${body}${errorHtml(field.path)}${field.kind === "pair" ? errorHtml(`${field.path}.tol`) : ""}</div>`;
     };
     const of = (station) => rules.STD_FIELDS.filter((field) => field.station === station);
     const group = (html) => `<div class="rfs-fields">${html}</div>`;
     const body = {
-      mix: () => `${group(control(of("mix")[0]))}${[1, 2].map((stage) => `<h4>ขั้น ${stage}</h4>${group(of("mix").filter((field) => field.stage === stage).map((field) => control(field, field.label.replace(/^ขั้น \d /, ""))).join(""))}`).join("")}`,
+      mix: () => `${group(control(of("mix")[0]))}${[1, 2].map((stage) => `<h4>ขั้น ${stage}</h4>${group(of("mix").filter((field) => field.stage === stage).map((field) => control(field, field.label.replace(/^ขั้น \d /, ""))).join(""))}`).join("")}${of("mix").filter((field) => field.kind === "flag").map((field) => `<label class="rfs-switch"><input type="checkbox" id="${inputId(field.path)}" data-rfs-flag="${esc(field.path)}"${form[field.path] ? " checked" : ""}${off(may.draft)}><span>${esc(field.label)}</span></label>`).join("")}`,
       extrusion: () => group(of("extrusion").filter((field) => !field.raw || !shape?.raw.length || shape.raw.includes(field.raw) || form[field.path]).map((field) => control(field)).join("")),
       hcm: () => `<label class="rfs-switch"><input type="checkbox" data-rfs-hcm${form["hcm.on"] ? " checked" : ""}${off(may.draft)}><span>อบ HCM ต่อจาก Oven</span></label>${form["hcm.on"] ? `<ol class="rfs-line is-form">${rules.HCM_CABINETS.map((cab) => `<li><span>ตู้ ${cab}</span>${of("hcm").filter((field) => field.cab === cab).map((field) => control(field, field.path.endsWith("temp") ? "อุณหภูมิ" : "สายพาน")).join("")}</li>`).join("")}</ol>${group(of("hcm").filter((field) => !field.cab).map((field) => control(field)).join(""))}` : ""}`,
     };
@@ -522,6 +523,7 @@
       }
       const draft = ui.edits.get(target.closest("[data-rfs-form]")?.dataset.rfsForm);
       if (!draft) return;
+      if (target.matches("[data-rfs-flag]")) { draft.form[target.dataset.rfsFlag] = target.checked ? "1" : ""; return; }
       if (target.matches("[data-rfs-hcm]")) { draft.form["hcm.on"] = target.checked ? "1" : ""; host.paint({ focus: "[data-rfs-hcm]" }); return; }
       // รหัสที่พิมพ์พร้อมสี: แยกสีให้ และช่องขนาดยางดิบเปลี่ยนตามรูปทรง
       if (target.dataset.rfsF === "itemCode") { const { color } = R().stdCode(target.value); if (color && !draft.form.color.trim()) draft.form.color = color; }
@@ -587,7 +589,7 @@
   };
   // ตารางของหน้าต่างอนุมัติหลายใบ: ค่าที่กักได้ของแต่ละใบพร้อมค่าเผื่อที่จะใช้จริง (ของใบ หรือค่ากลาง) · ค่าที่ยังไม่กักอยู่ในกรอบ
   const BULK_COLUMNS = Object.freeze([
-    ["ยางดิบ (mm)", (path) => path.startsWith("raw.")], ["Oven (°C)", (path) => path === "oven.temp"], ["Oven (นาที)", (path) => path === "oven.min"], ["HCM ตู้ 1–4 (°C)", (path) => path.startsWith("hcm.")],
+    ["ผสม (°C)", (path) => path.startsWith("mix.")], ["ยางดิบ (mm)", (path) => path.startsWith("raw.")], ["Oven (°C)", (path) => path === "oven.temp"], ["Oven (นาที)", (path) => path === "oven.min"], ["HCM ตู้ 1–4 (°C)", (path) => path.startsWith("hcm.")],
   ]);
   function bulkHtml(ctx, sheets, title, usedOf, note = "") {
     if (!sheets.length) return "";
@@ -595,11 +597,14 @@
     const tols = rules.standardTols(ctx.data);
     const valueHtml = ({ path, pair, tolKey }) => {
       const used = rules.withTol(pair, tolKey ? tols[tolKey] : null);
+      if (path.startsWith("mix.")) return `<span>${esc(R().stdFieldOf(path).label.replace(/อุณหภูมิ(เครื่องผสม )?/, ""))} <b>${esc(pair.target)}</b></span>`;
       const label = path.startsWith("raw.") ? `${rules.STD_RAW.find((field) => `raw.${field.id}` === path).label} ` : "";
       return `<span>${esc(label)}<b${rules.pairHolds(used) ? "" : ' class="is-off"'}>${esc(rules.pairText(used))}</b></span>`;
     };
     const rows = sheets.map((sheet) => {
-      const pairs = rules.standardPairs(sheet.values);
+      // ค่าผสมที่กักล็อตได้: ปล่อยยางใช้ค่าเผื่อของสูตร · เครื่องผสมขั้น 2 เกินค่าสูงสุด
+      const mix = rules.STD_FIELDS.filter((field) => field.stage && field.use === "hold").map((field) => ({ path: field.path, pair: { target: rules.stdValueAt(sheet.values, field) } })).filter((row) => row.pair.target !== undefined);
+      const pairs = [...mix, ...rules.standardPairs(sheet.values)];
       const used = usedOf(sheet);
       return `<tr><th scope="row"><strong>${esc(sheet.itemCode)}</strong><span>${colorHtml(sheet.color)}${customerHtml(sheet)}<span>${esc(revText(sheet))}${used ? ` แทน ${esc(revText(used))}` : ""}</span></span></th>${BULK_COLUMNS.map(([label, has]) => {
         const cells = pairs.filter((row) => has(row.path)).map(valueHtml).join("");
@@ -622,14 +627,11 @@
       const twins = rules.standardTwins(ctx.data, one);
       const changes = used ? rules.standardChanges(used, one) : [];
       const open = openTols(ctx, one);
-      const recipe = recipeOf(ctx, one);
-      const diffs = rules.standardRecipeDiffs(one.values, recipe);
       body = [
         used ? `<p>แทนที่ ${esc(revText(used))} ที่ใช้งานอยู่ มีผลกับล็อตที่บันทึกหลังจากนี้</p>` : "<p>ใบแรกของรหัสนี้ มีผลกับล็อตที่บันทึกหลังจากนี้</p>",
         used ? (changes.length ? kit.table(["ค่า", revText(used), revText(one)], changes.map((row) => `<tr><td>${esc(row.label)}</td><td>${esc(row.from)}</td><td><strong>${esc(row.to)}</strong></td></tr>`)) : `<p class="muted">ค่าทุกช่องเหมือน ${esc(revText(used))}</p>`) : "",
         twins.length ? kit.callout("warn", esc(`ร่างอื่นของรหัสนี้จะเป็นเลิกใช้ด้วย: ${twins.map((row) => `${revText(row)}${row.source ? ` (${row.source})` : ""}`).join(", ")}`)) : "",
         open.length ? kit.callout("warn", esc(`ยังไม่มีค่าเผื่อ จึงบันทึกได้แต่ไม่กักล็อต: ${open.map(fieldName).join(", ")}`)) : "",
-        diffs.length ? kit.callout("warn", esc(`ไม่ตรงกับสูตร ${recipe.id} Rev.${recipe.revision} (ตอนผสมใช้ตัวเลขของสูตร): ${diffs.map((row) => row.text).join(" · ")}`)) : "",
       ].join("");
     } else {
       const replaced = sheets.filter(usedOf).length;
@@ -661,4 +663,5 @@
     bind: (rootNode) => { const node = rootNode.querySelector("[data-rfs]"); if (node) mount(node, ctx); },
   });
   root.MNP_RUBBERFLOW_STANDARDS = { view, state: ui };
+  root.MNP_RUBBERFLOW_COLOR = colorHtml; // รหัสสีพร้อมจุดสี (หน้าเบิกเคมีและฟอร์มผสม)
 })(window);

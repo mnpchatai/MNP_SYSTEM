@@ -574,7 +574,7 @@ test("two-stage recipe: the recipe form and the mixing station have six stage in
   assert.deepEqual([...new Set([...mixing.matchAll(/data-k="([^"]+)"/g)].map((match) => match[1]))].filter((key) => key !== "machine"), ["mixerTemp", "dumpTemp", "mixMin"], "step 1 asks for its three values, no weight yet");
   for (const label of ["อุณหภูมิเครื่องผสม", "อุณหภูมิปล่อยยาง", "เวลาผสม"]) assert.ok(mixing.includes(`<th scope="col">${label} `), label);
   assert.doesNotMatch(mixing, /name="mixSec"|name="name"|name="productName"|เวลาผสม \(s\)/);
-  assert.match(mixing, /ขั้น 1: [\d.]+°C · [\d.]+ นาที/);
+  assert.match(mixing, /ขั้น 1: ปล่อยยาง [\d.]+°C · [\d.]+ นาที/);
   assert.doesNotMatch(mixing, /undefined|NaN/);
   // หน้าสูตร/ใบสั่งผลิต: รหัสสูตร (+ รหัสสินค้า) ไม่มีชื่อ
   const recipes = text(await env.render("p=recipes&sel=RC-EPDM-DS01"));
@@ -1579,7 +1579,7 @@ test("weight recipes on the pages: the form is by weight for new recipes and wei
   const previewOrder = open(75.6);
   const nodes = { "[data-rf-order]": { value: previewOrder, addEventListener() {} }, "[data-rf-batches]": { value: "" }, "[data-rf-submit]": { disabled: false }, "[data-rf-recipe-line]": {}, "[data-rf-preview]": {}, "[data-rf-shortage]": { innerHTML: "", addEventListener() {} } };
   dialogs.createRequisition(env.ctx()).bind({ querySelector: (selector) => nodes[selector] }, { openDialog() {} });
-  assert.match(nodes["[data-rf-recipe-line]"].textContent, /น้ำหนักรวม 75.60 kg/);
+  assert.match(nodes["[data-rf-recipe-line]"].innerHTML, /น้ำหนักรวม 75.60 kg/);
   assert.match(nodes["[data-rf-preview]"].innerHTML, /DM-RUB-A[\s\S]*ขั้นเตรียมวัตถุดิบ/);
   assert.match(nodes["[data-rf-preview]"].innerHTML, /DM-CH-13[\s\S]*ขั้น 3/);
   assert.doesNotMatch(nodes["[data-rf-preview]"].innerHTML, /DM-CH-06|DM-CH-07/, "zero lines are not previewed");
@@ -1800,15 +1800,14 @@ test("batch 1: the RB head sees แก้ไข / ยกเลิก in the exis
 test("batch 1: prototype leftovers are gone (silent machine / shift defaults, fake company lines, the fixed SPC recipe, metres-only output) and the finishing form asks for the scrap reason", async () => {
   const env = load();
   env.store.setUser("U01");
-  // เครื่องและกะเริ่มว่าง (เครื่องนี้ยังไม่เคยเลือก) และบันทึกไม่ได้จนกว่าจะเลือก
+  // เครื่องเติมให้ตามขั้น (เจ้าของ 2026-12-25) ชื่อตรงกับใบมาตรฐาน ไม่ใช่เครื่องสมมติของต้นแบบ
   const mixing = await env.render("p=mixing");
-  assert.match(mixing, /<select[^>]*data-k="machine"[^>]*><option value="">[^<]*<\/option>/);
-  assert.doesNotMatch(mixing, /<select[^>]*data-k="machine"[^>]*>(?:(?!<\/select>)[\s\S])*? selected/);
+  assert.match(mixing, /<select[^>]*data-k="machine"[^>]*><option value="">[^<]*<\/option><option value="เครื่องตียาง Auto" selected>เครื่องตียาง Auto<\/option><option value="Auto เล็ก">Auto เล็ก<\/option><option value="2 ลูกกลิ้ง">2 ลูกกลิ้ง<\/option><\/select>/);
   // ป้ายและ CoA ไม่พิมพ์ชื่อบริษัทสมมติ
   const tag = env.context.MNP_RUBBERFLOW_DIALOGS.tag(env.ctx(), { kind: "lot", id: env.store.data().lots[0].id });
   assert.doesNotMatch(tag?.html ?? "", /รับเบอร์โฟลว์|นิคมอุตสาหกรรมตัวอย่าง/);
   assert.doesNotMatch(fs.readFileSync("modules/rubberflow-documents.js", "utf8"), /รับเบอร์โฟลว์ อินดัสทรี|นิคมอุตสาหกรรมตัวอย่าง/);
-  // SPC การผสม: หนึ่งกราฟต่อสูตรที่มีล็อตผสม สเปก = ค่ามาตรฐานขั้น 2 ± dumpTol ของสูตรนั้น (ไม่ผูกสูตรตัวอย่าง)
+  // SPC การผสม: หนึ่งกราฟต่อสูตรที่มีล็อตผสม สเปก = ค่าที่ล็อตใช้ ± dumpTol ของสูตรนั้น (ไม่ผูกสูตรตัวอย่าง) · ใบไม่ให้ขั้น 2 = ขั้น 1
   const R = env.context.MNP_RUBBERFLOW_RULES;
   const data = env.ctx().data;
   const chars = env.context.MNP_RUBBERFLOW_VIEWS.quality.spcChars(R, data).filter((row) => row.id.startsWith("mx.dump"));
@@ -2235,7 +2234,8 @@ test("standard sheets on screen: the recipes tab lists them with their state, a 
   assert.match(sheet, /ความหนา 2\.5 ± 0\.12 mm กักล็อต/);
   assert.match(sheet, /รอบเครื่อง 540 หรือ 600 RPM บันทึก/);
   assert.match(sheet, /ตู้ 1 88 ± 5 °C กักล็อต สายพาน 4\.2/, "the department's tolerance fills the sheet's gap");
-  assert.match(sheet, /ไม่ตรงกับสูตร RC-EPDM-DS01 Rev\.\d+ ตอนผสมระบบใช้ตัวเลขของสูตร/);
+  assert.match(sheet, /ขั้น 2 อุณหภูมิเครื่องผสม ไม่เกิน 95 °C กักล็อต/, "above the limit holds the lot");
+  assert.match(sheet, /ใช้ของสูตร RC-EPDM-DS01 Rev\.\d+: ขั้น 1 เวลาตาก · ขั้น 2 เวลาตาก/, "what the sheet leaves out comes from the recipe");
   assert.match(html, /data-rfs-edit="rev:/, "an approved sheet is changed by a new revision");
 
   const ready = env.store.data().standards.find((row) => row.status === "draft" && env.context.MNP_RUBBERFLOW_RULES.standardState(row) === "ready");
