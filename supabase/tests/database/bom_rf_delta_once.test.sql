@@ -20,9 +20,9 @@ select ok((select bool_and(p.provolatile = 's') from pg_proc p
 select ok((select count(*) = 24 and bool_and((d.value -> 'upsert') is not distinct from (private.bom_records(0) -> d.key))
            from jsonb_each(private.bom_delta(0) -> 'changes') d),
   'the BOM delta carries the 24 lists of bom_records unchanged');
-select ok((select count(*) = 14 and bool_and((d.value -> 'upsert') is not distinct from (private.rf_records(0) -> d.key) and d.value -> 'delete' = '[]'::jsonb)
+select ok((select count(*) = 16 and bool_and((d.value -> 'upsert') is not distinct from (private.rf_records(0) -> d.key) and d.value -> 'delete' = '[]'::jsonb)
            from jsonb_each(private.rf_delta(0) -> 'changes') d),
-  'the RubberFlow delta carries the 14 lists of rf_records unchanged');
+  'the RubberFlow delta carries the 16 lists of rf_records unchanged');
 
 -- 3. จำนวนรอบ ------------------------------------------------------------------------------------------------------
 create sequence public.delta_once_bom_calls;

@@ -8,7 +8,7 @@ import vm from "node:vm";
 const FILES = [
   "vendor/qrcode-generator/qrcode.js", "modules/ui-icons.js", "modules/department-access.js",
   "modules/rubberflow-rules.js", "modules/rubberflow-derive.js", "modules/rubberflow-actions.js", "modules/rubberflow-seed.js", "modules/rubberflow-store.js",
-  "modules/rubberflow-ui.js", "modules/factory-kit.js", "modules/rubberflow-pages-plan.js", "modules/rubberflow-floor.js", "modules/rubberflow-pages-floor.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js",
+  "modules/rubberflow-ui.js", "modules/factory-kit.js", "modules/rubberflow-pages-standards.js", "modules/rubberflow-pages-plan.js", "modules/rubberflow-floor.js", "modules/rubberflow-pages-floor.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js",
   "modules/bom-rules.js", "modules/bom-xlsx.js", "modules/bom-actions.js", "modules/bom-seed.js", "modules/bom-store.js", "modules/bom-pages.js", "modules/bom-hub.js", "modules/module-bom.js",
   "modules/cost-rules.js", "modules/cost-data.js", "modules/cost-labour-ui.js",
   "modules/st-pages.js", "modules/module-st.js", "modules/module-sr.js", "modules/qa-pages.js", "modules/module-qa.js", "modules/gr-pages.js", "modules/dept-pages.js", "modules/module-gr.js", "modules/module-pt.js", "modules/module-bg.js", "modules/module-pk.js", "modules/wh-pages.js", "modules/module-wh.js", "modules/sa-pages.js", "modules/module-sa.js",
@@ -993,7 +993,9 @@ test("ตัวโหลดค่าแรง: บันทึกแล้วข
   assert.match((await D.saveRate({ departmentCode: "GR", ratePerHour: 55, effectiveFrom: "2026-11-01" })).message, /ข้อมูลอัตราค่าแรงไม่ถูกต้อง/);
   assert.match((await D.saveStandard({ productCode: "FG-91", effectiveFrom: "2026-11-01", steps })).message, /ข้อมูลเวลามาตรฐานไม่ถูกต้อง/);
   assert.equal(D.labour().standards.length, 2, "ข้อมูลเดิมคงอยู่เมื่อบันทึกไม่ผ่าน");
-  assert.equal((env.log.stored ?? []).filter((entry) => /labour|rate|standard/i.test(entry)).length, 0);
+  // ใบมาตรฐานการผลิตของ RubberFlow (standards) เป็นข้อมูลสาธิตของโมดูลอื่น ไม่ใช่เวลามาตรฐานหรืออัตราค่าแรง
+  assert.equal((env.log.stored ?? []).filter((entry) => !entry.startsWith("mnp-rubberflow-v1=") && /labour|rate|standard/i.test(entry)).length, 0);
+  assert.equal((env.log.stored ?? []).filter((entry) => /ratePerHour|minutesPerPiece|effectiveFrom/.test(entry)).length, 0);
   const rb = load({ employee: emp("RB") });
   const denied = await rb.context.MNP_COST_DATA.saveRate({ departmentCode: "RB", ratePerHour: 1, effectiveFrom: "2026-11-01" });
   assert.deepEqual([denied.ok, denied.forbidden], [false, true]);

@@ -168,7 +168,7 @@ test("mock U9: the same planner edits the latest revision in place on the same d
   assert.equal(await s.code(edit("BOM-U1", { lines: [bomLine("P-1", 6)] })), "BOM_REVISION_IMMUTABLE", "a cancelled order that used the revision locks it");
 });
 
-test("mock N2: the extrusion spec is part of the recipe — validated, editable in a draft, frozen once approved — and only the dimensions the work order's recipe defines hold a lot", async () => {
+test("mock N2: the extrusion spec is part of the recipe — validated, editable in a draft, frozen once approved — and it no longer holds a new lot (the production standard sheet does)", async () => {
   const s = seeded();
   await s.as("persona-rb");
   const draft = (id, extra = {}) => s.rfSave({ recipes: { upsert: [recipe(id, { status: "draft", approvedAt: undefined, approvedBy: undefined, ...extra })] } }, "createRecipe");
@@ -192,11 +192,12 @@ test("mock N2: the extrusion spec is part of the recipe — validated, editable 
     sources: [{ type: "transfer", id: transferId, lotId: `MX-${transferId}`, qty: 10 }], params: { ...params, reworkKg: 0, useKg: 10 }, goodQty: 60, scrapQty: 1, scrapReason: "", qc: "pass", holdReasons: [] }] } }, "recordExtrusion");
   const lot = async (id) => (await s.rfView()).lots.find((entry) => entry.id === id);
   assert.equal((await ex("EX-S1", "WO-S", "TR-S", { thickness: 2.55, width: 18.1, weightPerM: 999 })).error, null);
-  assert.equal((await lot("EX-S1")).qc, "pass", "the recipe has no weight-per-metre spec, so 999 g/m holds nothing");
+  assert.equal((await lot("EX-S1")).qc, "pass", "the weight per metre is a record, so 999 g/m holds nothing");
   assert.equal((await ex("EX-S2", "WO-S", "TR-S", { thickness: 2.7, width: 18, weightPerM: 160 })).error, null);
-  assert.deepEqual([(await lot("EX-S2")).qc, (await lot("EX-S2")).holdReasons], ["hold", ["ความหนา 2.7 mm นอกสเปก 2.5±0.12"]], "a thickness out of the recipe spec holds the lot");
+  const s2 = await lot("EX-S2");
+  assert.deepEqual([s2.qc, s2.holdReasons, s2.params.std], ["pass", [], null], "without a standard sheet nothing holds, even out of the recipe's old spec (2.5±0.12); the lot remembers that it had no sheet");
   assert.equal((await ex("EX-N1", "WO-N", "TR-N", { thickness: 3.2, width: 3.2, weightPerM: 9 })).error, null);
-  assert.deepEqual([(await lot("EX-N1")).qc, (await lot("EX-N1")).params.thickness], ["pass", 3.2], "a recipe without a spec never holds a lot for its dimensions; the values are kept");
+  assert.deepEqual([(await lot("EX-N1")).qc, (await lot("EX-N1")).params.thickness], ["pass", 3.2], "the values are kept");
 });
 
 test("client U9: saveBom edits the latest revision in place for the same planner on the same Bangkok day while no released or cancelled order uses it", () => {

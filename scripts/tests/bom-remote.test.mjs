@@ -1441,7 +1441,7 @@ test("the full-load fallback of a catch-up is dropped when a form opens while it
 const FILES = [
   "modules/ui-icons.js",
   "modules/rubberflow-rules.js", "modules/rubberflow-derive.js", "modules/rubberflow-actions.js", "modules/rubberflow-seed.js", "modules/rubberflow-store.js",
-  "modules/rubberflow-ui.js", "modules/rubberflow-pages-plan.js", "modules/rubberflow-floor.js", "modules/rubberflow-pages-floor.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js",
+  "modules/rubberflow-ui.js", "modules/rubberflow-pages-standards.js", "modules/rubberflow-pages-plan.js", "modules/rubberflow-floor.js", "modules/rubberflow-pages-floor.js", "modules/rubberflow-pages-line.js", "modules/rubberflow-pages-quality.js", "modules/rubberflow-documents.js", "modules/module-rubberflow.js",
   "modules/bom-rules.js", "modules/bom-xlsx.js", "modules/bom-actions.js", "modules/bom-seed.js", "modules/bom-store.js", "modules/factory-kit.js", "modules/bom-pages.js", "modules/bom-hub.js", "modules/module-bom.js",
   "modules/wh-pages.js", "modules/module-wh.js",
 ];
@@ -3000,7 +3000,7 @@ test("a transfer receipt does not touch the BOM job; when pieces pass finishing 
   await saved(rf(rb2).run("saveMold", { id: "MD-1", name: "แม่พิมพ์ 2 cavity", kind: "mold", unit: "shot", perCycle: 2, cleanEvery: 1000, pmLimit: 50000 }));
   const ex = await saved(rf(rb2).run("recordExtrusion", { sourceLot: lot.result, useKg: 10.5, thickness: 2.5, width: 18, weightPerM: 160, goodQty: 10, dieId: "DIE-1" }));
   const rb3 = await fresh("persona-rb");
-  const cu = await saved(rf(rb3).run("recordCuring", { sourceLot: ex.result, useQty: 10, moldId: "MD-1", method: "hcm", temp: 200, time: 150, pressure: 150, goodQty: 10 }));
+  const cu = await saved(rf(rb3).run("recordCuring", { sourceLot: ex.result, useQty: 10, moldId: "MD-1", method: "hcm", cabinets: Array.from({ length: 4 }, () => ({ temp: 200, speed: 4 })), goodQty: 10 }));
   const sr3 = await fresh("persona-rb");
   await sr3.store.catchUp();
   assert.deepEqual([jobOf(sr3).qtyDone, jobOf(sr3).reports.length], [0, 0], "no station before finishing moved the job");

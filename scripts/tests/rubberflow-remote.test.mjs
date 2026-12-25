@@ -605,7 +605,9 @@ test("database errors become short Thai messages and load failures wait for the 
   assert.match(e("RF_INVALID_SOURCE_JOB").message, /งาน BOM/);
   assert.match(e("RF_INVALID_RECIPE").message, /ไม่ผ่านการตรวจ.*RF_INVALID_RECIPE/);
   assert.match(e("RF_INVALID_MATERIAL").message, /รหัสใช้ได้เฉพาะตัวอักษรอังกฤษ/);
-  assert.match(e("RF_REVISION_ORDER").message, /เรียงต่อจากล่าสุด/);
+  assert.match(e("RF_REVISION_ORDER").message, /มีฉบับที่ใหม่กว่านี้แล้ว/);
+  assert.match(e("RF_INVALID_STANDARD").message, /ใบมาตรฐาน/);
+  assert.match(e("RF_STD_COLOR_REQUIRED").message, /เลือกสีของยาง/);
   assert.match(e("RF_INSUFFICIENT_STOCK").message, /FEFO/);
   assert.equal(e("RF_INSUFFICIENT_STOCK").code, "RF_INSUFFICIENT_STOCK");
   assert.match(e("RF_OUT_OF_TOLERANCE").message, /นอกเกณฑ์/);
@@ -749,6 +751,8 @@ test("saving what is already stored changes nothing (no version, no audit), and 
 // ---------- ชุดหน้างาน: ล็อตวัตถุดิบ ใบเบิก ล็อตผลิต ใบส่งมอบ กล่อง QC NCR แม่พิมพ์ ----------
 const TODAY = rules.ymd(NOW);
 const STAGES2 = [{ stage: 1, mixerTemp: 80, dumpTemp: 110, mixMin: 3 }, { stage: 2, mixerTemp: 90, dumpTemp: 130, mixMin: 2 }];
+// HCM บันทึก 4 ตู้ (อุณหภูมิ + ความเร็วสายพาน) ตั้งแต่ 20270310010000 · ไม่มีเวลาและความดันอีก
+const CABINETS = [1, 2, 3, 4].map(() => ({ temp: 145, speed: 4 }));
 const JSONCLONE = (value) => JSON.parse(JSON.stringify(value));
 const KEY = { recipes: (row) => `${row.id}|${row.revision}`, materials: (row) => row.code, materialLots: (row) => row.lotNo };
 // ข้อมูลที่หน้าเห็นต้องเท่ากับของฐานข้อมูลทุกชุด (สำเนาที่ action คำนวณเองตรงกับที่ฐานข้อมูลคำนวณ)
@@ -884,7 +888,7 @@ test("the whole line on the database: receive → FEFO requisition (issued at on
   assert.equal(afterEx.lots.find((row) => row.id === ex).qc, "pass");
   await inSync(s, rig, "extruded");
   // อบ: แม่พิมพ์ 2 cavity นับรอบ ceil((98 + 2) / 2) = 50
-  const cu = (await go(s, rig, "persona-rb", "recordCuring", { sourceLot: ex, useQty: 100, moldId: "MD-1", method: "hcm", temp: 200, time: 150, pressure: 150, goodQty: 98, scrapQty: 2, shift: "D" })).result;
+  const cu = (await go(s, rig, "persona-rb", "recordCuring", { sourceLot: ex, useQty: 100, moldId: "MD-1", method: "hcm", cabinets: CABINETS, goodQty: 98, scrapQty: 2, shift: "D" })).result;
   assert.equal((await master()).molds.find((row) => row.id === "MD-1").usageSinceClean, 50);
   await inSync(s, rig, "cured");
   // ตกแต่ง: 98 ชิ้น กล่องละ 40 → 3 กล่อง · ยอดผลิตของใบ 98 ≥ เป้า 90 → ใบปิดเอง
@@ -1201,7 +1205,7 @@ test("mixing holds the lot per stage, the QC decision releases it and adds the p
 
   // ตกแต่งที่ผลตรวจยังไม่ผ่าน: กล่องกักกัน ยอดผลิตยังไม่นับ → QA ผ่านแล้ว กล่องพร้อมส่งและยอดเข้าใบ แต่ QA ปิดใบเองไม่ได้ (ปิดเป็นของฝั่ง RB)
   const ex = (await go(s, rig, "persona-rb", "recordExtrusion", { sourceLot: mx, useKg: 47, thickness: 2.5, width: 18, weightPerM: 160, goodQty: 20, dieId: "DIE-1" })).result;
-  const cu = (await go(s, rig, "persona-rb", "recordCuring", { sourceLot: ex, useQty: 20, moldId: "MD-1", method: "hcm", temp: 200, time: 150, pressure: 150, goodQty: 20 })).result;
+  const cu = (await go(s, rig, "persona-rb", "recordCuring", { sourceLot: ex, useQty: 20, moldId: "MD-1", method: "hcm", cabinets: CABINETS, goodQty: 20 })).result;
   const fn = (await go(s, rig, "persona-rb", "recordFinishing", { sourceLot: cu, useQty: 20, passedQty: 20, perBox: 20, qcResult: "hold" })).result;
   let snapshot = await s.call("app_rf_master");
   assert.deepEqual([snapshot.orders[0].producedQty, snapshot.fgBoxes[0].status, snapshot.lots.find((row) => row.id === fn).countedToOrder], [0, "hold", false]);
@@ -1243,7 +1247,7 @@ test("mixing holds the lot per stage, the QC decision releases it and adds the p
 async function toFinishing(s, rig, mx, afterStation) {
   const ex = (await go(s, rig, "persona-rb", "recordExtrusion", { sourceLot: mx, useKg: 47, thickness: 2.5, width: 18, weightPerM: 160, goodQty: 100, dieId: "DIE-1" })).result;
   await afterStation();
-  const cu = (await go(s, rig, "persona-rb", "recordCuring", { sourceLot: ex, useQty: 100, moldId: "MD-1", method: "hcm", temp: 200, time: 150, pressure: 150, goodQty: 100 })).result;
+  const cu = (await go(s, rig, "persona-rb", "recordCuring", { sourceLot: ex, useQty: 100, moldId: "MD-1", method: "hcm", cabinets: CABINETS, goodQty: 100 })).result;
   await afterStation();
   return cu;
 }
@@ -1442,7 +1446,7 @@ test("the database builds the boxes of a finishing lot itself: boxes sent by a c
   const { mx } = await mixAndSend(s, rig, order);
   await go(s, rig, "persona-rbh", "endRest", { lotId: mx, reason: "ทดสอบเร่งด่วน" });
   const ex = (await go(s, rig, "persona-rb", "recordExtrusion", { sourceLot: mx, useKg: 47, thickness: 2.5, width: 18, weightPerM: 160, goodQty: 100, scrapQty: 2, dieId: "DIE-1", shift: "D" })).result;
-  const cu = (await go(s, rig, "persona-rb", "recordCuring", { sourceLot: ex, useQty: 100, moldId: "MD-1", method: "hcm", temp: 200, time: 150, pressure: 150, goodQty: 98, scrapQty: 2, shift: "D" })).result;
+  const cu = (await go(s, rig, "persona-rb", "recordCuring", { sourceLot: ex, useQty: 100, moldId: "MD-1", method: "hcm", cabinets: CABINETS, goodQty: 98, scrapQty: 2, shift: "D" })).result;
   await s.as("persona-rb");
   const snapshot = await s.call("app_rf_master");
   const fn = `FN-${TODAY}-99`;
@@ -1483,10 +1487,10 @@ async function sendPo(s, persona, changes, action = "createPurchaseOrder") {
 }
 
 test("the purchase order list is the 12th list: in the snapshot, in the delta and in the store, and the materials carry the safety stock and the shelf life", async () => {
-  // 20261220010000 เพิ่มชุดที่ 13 (chemDocs) · 20270308010000 เพิ่มชุดที่ 14 (cureSpecs) ต่อท้าย
-  assert.equal(storeApi.REMOTE_LISTS.length, 14);
+  // 20261220010000 เพิ่มชุดที่ 13 (chemDocs) · 20270308010000 เพิ่มชุดที่ 14 (cureSpecs) · 20270310010000 เพิ่ม standards และ standardTols ต่อท้าย
+  assert.equal(storeApi.REMOTE_LISTS.length, 16);
   assert.equal(storeApi.REMOTE_LISTS.indexOf("purchaseOrders"), 11);
-  assert.equal(storeApi.REMOTE_LISTS.at(-1), "cureSpecs");
+  assert.deepEqual(storeApi.REMOTE_LISTS.slice(-3), ["cureSpecs", "standards", "standardTols"]);
   const s = await session();
   const rig = await s.make();
   assert.deepEqual(rig.store.data().purchaseOrders, []);
@@ -2104,7 +2108,7 @@ test("batch 1: correcting a counted finishing lot re-cuts its boxes and moves th
   await go(s, rig, "persona-rbh", "endRest", { lotId: mx, reason: "ทดสอบเร่งด่วน" });
   const chain = async (sourceLot, stage, payload) => (await go(s, rig, "persona-rb", stage, { sourceLot, ...payload })).result;
   const ex = await chain(mx, "recordExtrusion", { useKg: 47, thickness: 2.5, width: 18, weightPerM: 160, goodQty: 100, scrapQty: 0, dieId: "DIE-1", machine: "EX-11 Extruder Ø90", shift: "D" });
-  const cu = await chain(ex, "recordCuring", { useQty: 100, moldId: "MD-1", method: "hcm", temp: 200, time: 150, pressure: 150, goodQty: 98, scrapQty: 2, shift: "D" });
+  const cu = await chain(ex, "recordCuring", { useQty: 100, moldId: "MD-1", method: "hcm", cabinets: CABINETS, goodQty: 98, scrapQty: 2, shift: "D" });
   const fn = await chain(cu, "recordFinishing", { useQty: 98, passedQty: 98, scrapQty: 0, perBox: 40, qcResult: "pass", grade: "A", shift: "D" });
   assert.equal((await master()).orders[0].producedQty, 98);
   await go(s, rig, "persona-rbh", "correctLot", { lotId: fn, reason: "นับผิด", goodQty: 70 });
@@ -2336,7 +2340,7 @@ test("the recipe's standards decide which parts a batch must record; optional pa
   assert.equal(await sendMixing(s, { order, requisition: plain, params: { batchNo: 1, stages: [STAGES2[1]] } }), "RF_INVALID_LOT");
 });
 
-// ---------- สเปกการอบต่อรหัสยาง และใบเบิกเกินใบสั่งผลิต (20270308010000) ----------
+// ---------- ใบเบิกเกินใบสั่งผลิต (20270308010000) ----------
 // ส่งตรงถึงฐานข้อมูลจำลอง (ข้ามการตรวจของหน้า): คืนรหัสข้อผิดพลาด (undefined = บันทึกได้)
 async function rpcSave(s, persona, changes, action, base) {
   await s.as(persona);
@@ -2345,149 +2349,459 @@ async function rpcSave(s, persona, changes, action, base) {
   if (reply.error) assert.equal((await s.call("app_rf_master")).version, snapshot.version, `${persona} ${action}: nothing was written`);
   return reply.error?.code;
 }
-const specRows = (...rows) => ({ cureSpecs: { upsert: rows.map(([id, cure]) => ({ id, cure })) } });
-const pair = (target, tol) => ({ target, tol });
-
-test("cure specs: only the RB head or the QA head sets one, the database checks its shape, the item, stale copies, and writes the audit line from what it stored", async () => {
-  const s = await session();
-  const rig = await s.make();
-  await prepare(s, rig);
-  const master = () => s.call("app_rf_master");
-  assert.deepEqual((await master()).cureSpecs, []);
-  assert.equal((await master()).orders[0].itemCode, "P-TEST", "a manual work order takes the product code as its item");
-  const good = specRows(["P-TEST", { oven: { temp: pair(160, 5) } }]);
-
-  // สิทธิ์: พนักงาน RB พนักงาน QA หัวหน้า ST ไม่ได้ (ตรวจก่อนเนื้อหา)
-  for (const persona of ["persona-rb", "persona-qa", "persona-sth"]) {
-    await s.as(persona);
-    assert.match(rig.store.run("saveCureSpec", { itemCode: "P-TEST", cure: { oven: { temp: pair("160", "5") } } }).error.message, /กำหนดสเปกการอบได้เฉพาะ/, persona);
-    assert.equal(await rpcSave(s, persona, good, "saveCureSpec"), "RF_FORBIDDEN", persona);
-    assert.equal(await rpcSave(s, persona, specRows(["NOPE", { bad: 1 }]), "saveCureSpec"), "RF_FORBIDDEN", `${persona}: the right is checked before the content`);
-  }
-
-  // หัวหน้า RB: ค่าจากฟอร์ม (สตริง · คู่ว่าง = ไม่กำหนด) · ครึ่งคู่ = หน้าบอกก่อน
-  await s.as("persona-rbh");
-  assert.equal(rig.store.run("saveCureSpec", { itemCode: "P-TEST", cure: { oven: { temp: pair("160", "") } } }).error.message, "ต้องกรอกค่าเป้าหมายและค่าเผื่อของอุณหภูมิอบให้ครบคู่");
-  await go(s, rig, "persona-rbh", "saveCureSpec", { itemCode: "P-TEST", cure: { oven: { temp: pair("160", "5"), time: pair("240", "10") }, hcm: { temp: pair("", ""), time: pair("", ""), pressure: pair("", "") } } });
-  let [row] = (await master()).cureSpecs;
-  assert.deepEqual([row.id, row.cure, row.updatedBy.length > 0], ["P-TEST", { oven: { temp: pair(160, 5), time: pair(240, 10) } }, true], "a method without a pair is not stored");
-  await inSync(s, rig, "spec saved");
-
-  // เหมือนเดิม = ไม่เขียน
-  const version = (await master()).version;
-  assert.equal(await rpcSave(s, "persona-rbh", specRows(["P-TEST", row.cure]), "saveCureSpec"), undefined);
-  assert.equal((await master()).version, version);
-
-  // หัวหน้า QA แก้ได้ · สำเนาเก่า (ฐานก่อนการแก้ของผู้อื่น) = RF_STALE
-  await go(s, rig, "persona-qah", "saveCureSpec", { itemCode: "P-TEST", cure: { hcm: { pressure: pair("150", "0") } } });
-  [row] = (await master()).cureSpecs;
-  assert.deepEqual(row.cure, { hcm: { pressure: pair(150, 0) } });
-  assert.equal(await rpcSave(s, "persona-rbh", good, "saveCureSpec", version), "RF_STALE");
-  const audit = (await s.call("app_rf_audit", { p_limit: 1 }))[0];
-  assert.deepEqual([audit.action, audit.cure_specs], ["saveCureSpec", [{ item: "P-TEST", before: { oven: { temp: pair(160, 5), time: pair(240, 10) } }, after: { hcm: { pressure: pair(150, 0) } } }]]);
-
-  // ล้างสเปก ({}) = แถวที่ไม่มีสเปก
-  assert.equal(await rpcSave(s, "persona-rbh", specRows(["P-TEST", {}]), "saveCureSpec"), undefined);
-  assert.deepEqual((await master()).cureSpecs[0].cure, {});
-
-  const invalid = [
-    ["pressure under Oven", { oven: { pressure: pair(150, 5) } }],
-    ["target 0", { oven: { temp: pair(0, 5) } }],
-    ["negative tolerance", { hcm: { temp: pair(200, -1) } }],
-    ["half a pair", { hcm: { temp: { target: 200 } } }],
-    ["an extra key in a pair", { hcm: { temp: { target: 200, tol: 6, unit: "C" } } }],
-    ["a text number", { hcm: { temp: pair("200", 6) } }],
-    ["too large", { hcm: { temp: pair(1000001, 6) } }],
-    ["an unknown method", { steam: { temp: pair(100, 1) } }],
-    ["not an object", [1]],
-  ];
-  for (const [label, cure] of invalid) assert.equal(await rpcSave(s, "persona-rbh", specRows(["P-TEST", cure]), "saveCureSpec"), "RF_INVALID_SPEC", label);
-  assert.equal(await rpcSave(s, "persona-rbh", specRows(["NOT-AN-ITEM", {}]), "saveCureSpec"), "RF_INVALID_SPEC", "the item must be known");
-  assert.equal(await rpcSave(s, "persona-rbh", specRows(["P-TEST", {}], ["P-TEST", {}]), "saveCureSpec"), "RF_INVALID_SPEC", "the same item twice");
-  assert.equal(await rpcSave(s, "persona-rbh", (snap) => ({ ...good, orders: { upsert: [snap.orders[0]] } }), "saveCureSpec"), "RF_INVALID_SPEC", "another section");
-  assert.equal(await rpcSave(s, "persona-rbh", good, "createOrder"), "RF_INVALID_SPEC", "cureSpecs under another action");
+// ---------- ใบมาตรฐานการผลิตต่อรหัสยาง + สี (20270310010000) · ค่าและรหัสทั้งหมดสมมติ ----------
+const ITEM_A = "RB-DM01-04-BK01-1000-2-20"; // รหัสระบุสี
+const CODE_A = "RB-DM01-04-1000-2-20";
+const ITEM_B = "RB-DM02-04-1000-2-30"; // รหัสไม่ระบุสี
+const target = (value, tol) => (tol === undefined ? { target: value } : { target: value, tol });
+const cabinetSpecs = () => [88, 90, 140, 146].map((value) => ({ temp: target(value), speed: 4 }));
+const sheetValues = ({ hcm = true, ...over } = {}) => ({
+  extrusion: { plate: "20", rpm: [500, 600] },
+  raw: { th: target(2, 0.2), w: target(20, 0.5) },
+  oven: { temp: target(160, 5), min: target(60, 5) },
+  ...(hcm ? { hcm: { cabinets: cabinetSpecs() } } : {}),
+  ...over,
 });
-
-test("curing by item: two items of one recipe follow their own spec, Oven is in minutes and HCM in seconds, no spec means no hold, and a correction keeps the method", async () => {
+const plainValues = (over = {}) => sheetValues({ raw: { th: target(2), w: target(20) }, oven: { temp: target(160), min: target(60) }, ...over });
+const sheetRow = (id, values = sheetValues(), extra = {}) => ({ id, itemCode: CODE_A, color: "BK01", customer: "", values, ...extra });
+const stdRows = (...rows) => ({ standards: { upsert: rows } });
+const approveRows = (...ids) => ({ standards: { upsert: ids.map((id) => ({ id, status: "approved" })) } });
+const tolRows = (...rows) => ({ standardTols: { upsert: rows.map(([id, tol]) => ({ id, tol })) } });
+// ฐาน BOM: รหัสของใบต้องมีใน BOM · งาน JOB-RB2 / RB3 เป็นรหัส A / B
+async function sheetSession() {
   const storage = memoryStorage();
   seedBom(storage);
   const bom = JSON.parse(storage.getItem(BOM_KEY));
-  bom.jobs.find((row) => row.id === "JOB-RB2").itemCode = "RB-A";
-  bom.jobs.find((row) => row.id === "JOB-RB3").itemCode = "RB-B";
+  bom.items = [ITEM_A, ITEM_B].map((code) => ({ code, kind: "RB", name: `ยางทดสอบ ${code}`, uom: "rod", active: true }));
+  bom.jobs.find((row) => row.id === "JOB-RB2").itemCode = ITEM_A;
+  bom.jobs.find((row) => row.id === "JOB-RB3").itemCode = ITEM_B;
   storage.setItem(BOM_KEY, JSON.stringify(bom));
-  const s = await session({ storage });
+  return session({ storage });
+}
+// วางใบที่นำเข้า (ร่างซ้ำ / มีปัญหา) ลงฐานข้อมูลจำลองตรง ๆ
+const putSheet = (s, row) => s.mock.rf.edit((m) => {
+  m.version += 1;
+  m.standards.push({ customer: "", status: "draft", issues: [], source: "", createdAt: NOW, createdBy: "ผู้นำเข้า", updatedAt: NOW, updatedBy: "ผู้นำเข้า", ...row });
+  m.versions.standards[row.id] = m.version;
+});
+
+test("standard sheets, rights: drafts by RB or the planning group, tolerances by the RB head or the QA head, approval by the RB head, and rights come before content", async () => {
+  const s = await sheetSession();
+  const rig = await s.make();
+  const master = () => s.call("app_rf_master");
+  const first = await master();
+  assert.deepEqual([first.standards, first.standardTols, first.cureSpecs], [[], [], []]);
+
+  // ร่างใบใหม่
+  for (const persona of ["persona-qa", "persona-st"]) {
+    assert.equal(await rpcSave(s, persona, stdRows(sheetRow("STD-T1", plainValues())), "saveStandard"), "RF_FORBIDDEN", persona);
+    assert.equal(await rpcSave(s, persona, stdRows({ nonsense: 1 }), "saveStandard"), "RF_FORBIDDEN", `${persona}: the right is checked before the content`);
+    await s.as(persona);
+    await refused(rig.store.run("saveStandard", sheetRow(undefined, plainValues())), /ใบมาตรฐาน/);
+  }
+  // ผู้จัดการแผนกในสายผลิต (รวม ST และ QA) อยู่ในกลุ่มวางแผน (private.bom_can_edit) จึงร่างได้ · ตั้งค่าเผื่อได้เฉพาะหัวหน้า RB / หัวหน้า QA
+  assert.equal(await rpcSave(s, "persona-sth", stdRows(sheetRow("STD-STH", plainValues(), { color: "sth" })), "saveStandard"), undefined);
+  assert.equal(await rpcSave(s, "persona-sth", stdRows(sheetRow("STD-STH2", sheetValues(), { color: "sth2" })), "saveStandard"), "RF_FORBIDDEN", "a planner who is not a head sets no tolerance");
+  for (const persona of ["persona-rb", "persona-pp"]) {
+    assert.equal(await rpcSave(s, persona, stdRows(sheetRow(`STD-${persona}`, sheetValues(), { color: persona })), "saveStandard"), "RF_FORBIDDEN", `${persona} may not set a tolerance`);
+    assert.equal(await rpcSave(s, persona, stdRows(sheetRow(`STD-${persona}`, plainValues(), { color: persona })), "saveStandard"), undefined, persona);
+  }
+  assert.equal(await rpcSave(s, "persona-rbh", stdRows(sheetRow("STD-HEAD", sheetValues())), "saveStandard"), undefined, "the RB head sets both");
+
+  // ค่าเผื่อของร่างที่มีอยู่: พนักงาน RB และฝ่ายวางแผนไม่ได้ · หัวหน้า QA ได้
+  const withTol = () => plainValues({ raw: { th: target(2, 0.1), w: target(20) } });
+  for (const persona of ["persona-rb", "persona-pp", "persona-sth"]) {
+    assert.equal(await rpcSave(s, persona, stdRows(sheetRow("STD-persona-rb", withTol(), { color: "persona-rb" })), "saveStandard"), "RF_FORBIDDEN", persona);
+  }
+  assert.equal(await rpcSave(s, "persona-qah", stdRows(sheetRow("STD-persona-rb", withTol(), { color: "persona-rb" })), "saveStandard"), undefined);
+  // พนักงาน RB แก้ช่องอื่นของร่างที่มีค่าเผื่อแล้วได้ ถ้าไม่แตะค่าเผื่อ
+  assert.equal(await rpcSave(s, "persona-rb", stdRows(sheetRow("STD-persona-rb", { ...withTol(), extrusion: { plate: "22", rpm: [500] } }, { color: "persona-rb" })), "saveStandard"), undefined);
+
+  for (const persona of ["persona-rb", "persona-pp", "persona-qa", "persona-qah", "persona-sth"]) {
+    assert.equal(await rpcSave(s, persona, approveRows("STD-HEAD"), "approveStandards"), "RF_FORBIDDEN", persona);
+    assert.equal(await rpcSave(s, persona, approveRows("NOPE"), "approveStandards"), "RF_FORBIDDEN", persona);
+  }
+  for (const persona of ["persona-rb", "persona-pp", "persona-qa", "persona-sth"]) assert.equal(await rpcSave(s, persona, tolRows(["raw", 0.5]), "saveStandardTol"), "RF_FORBIDDEN", persona);
+  assert.equal(await rpcSave(s, "persona-rbh", tolRows(["raw", 0.5]), "saveStandardTol"), undefined);
+  assert.equal(await rpcSave(s, "persona-qah", tolRows(["raw", 0.4]), "saveStandardTol"), undefined);
+
+  // รูปคำขอ
+  assert.equal(await rpcSave(s, "persona-rbh", { cureSpecs: { upsert: [] } }, "saveStandard"), "RF_INVALID_PAYLOAD", "cureSpecs is read only");
+  assert.equal(await rpcSave(s, "persona-rbh", { cureSpecs: { upsert: [] } }, "saveCureSpec"), "RF_INVALID_ACTION");
+  assert.equal(await rpcSave(s, "persona-pp", stdRows(sheetRow("STD-X", plainValues())), "createOrder"), "RF_INVALID_STANDARD", "sheets under another action");
+  assert.equal(await rpcSave(s, "persona-rbh", tolRows(["raw", 1]), "saveStandard"), "RF_INVALID_STANDARD");
+  assert.equal(await rpcSave(s, "persona-rbh", { ...stdRows(sheetRow("STD-X", plainValues())), orders: { upsert: [{ id: "WO-1" }] } }, "saveStandard"), "RF_INVALID_STANDARD");
+  await rig.store.catchUp();
+  await inSync(s, rig, "rights");
+});
+
+test("standard sheets, content: only the known fields with real numbers are stored, the code carries no colour, and one command saves one sheet", async () => {
+  const s = await sheetSession();
+  const rig = await s.make();
+  const bad = async (label, row) => assert.equal(await rpcSave(s, "persona-rbh", stdRows(row), "saveStandard"), "RF_INVALID_STANDARD", label);
+  const values = (over) => sheetRow("STD-T", { ...sheetValues(), ...over });
+  await bad("unknown section", values({ steam: {} }));
+  await bad("unknown field", values({ raw: { th: { target: 2, unit: "mm" } } }));
+  await bad("a text number", values({ raw: { th: { target: "2" } } }));
+  await bad("target 0", values({ raw: { th: target(0) } }));
+  await bad("negative tolerance", values({ raw: { th: target(2, -1) } }));
+  await bad("an empty target", values({ raw: { th: { target: null } } }));
+  await bad("too large", values({ raw: { th: target(1000001) } }));
+  await bad("range upside down", values({ oven: { temp: { min: 95, max: 90 } } }));
+  await bad("target and range", values({ oven: { temp: { target: 92, min: 90, max: 95 } } }));
+  await bad("two water temperatures", values({ extrusion: { water: ["26", "29"] } }));
+  await bad("five speeds", values({ extrusion: { rpm: [1, 2, 3, 4, 5] } }));
+  await bad("three cabinets", values({ hcm: { cabinets: cabinetSpecs().slice(0, 3) } }));
+  await bad("HCM text without cabinets", values({ hcm: { strands: "5" } }));
+  await bad("mix stage 3", values({ mix: { stages: [{ stage: 3, mixMin: 2 }] } }));
+  await bad("code with a colour", sheetRow("STD-T", sheetValues(), { itemCode: ITEM_A }));
+  await bad("lower case code", sheetRow("STD-T", sheetValues(), { itemCode: CODE_A.toLowerCase() }));
+  await bad("a colour of 41 letters", sheetRow("STD-T", sheetValues(), { color: "x".repeat(41) }));
+  await bad("id without the prefix", sheetRow("T-1"));
+  await bad("an import issue added by the client", sheetRow("STD-T", sheetValues(), { issues: [{ path: "color", text: "?" }] }));
+  assert.equal(await rpcSave(s, "persona-rbh", stdRows(sheetRow("STD-T"), sheetRow("STD-U")), "saveStandard"), "RF_INVALID_STANDARD", "one sheet per command");
+  assert.equal(await rpcSave(s, "persona-rbh", stdRows(), "saveStandard"), "RF_INVALID_STANDARD");
+
+  // ช่องว่างไม่เก็บ · ชื่อสี / ลูกค้าเก็บแบบช่องว่างเดียว · สิ่งที่เซิร์ฟเวอร์เป็นเจ้าของ (rev สถานะ ผู้สร้าง) ไม่เชื่อ client
+  await s.as("persona-rbh");
+  assert.equal(await rpcSave(s, "persona-rbh", stdRows(sheetRow("STD-T", { mix: { notes: ["  ", "กลับยาง "] }, extrusion: { plate: " ", water: ["", "", ""], rpm: [] }, raw: {}, oven: { tray: "" } },
+    { color: "  BK   01 ", customer: " ลูกค้าตัวอย่าง   ก ", rev: 9, status: "approved", createdBy: "ปลอม", approvedAt: 1 })), "saveStandard"), undefined);
+  const stored = (await s.call("app_rf_master")).standards[0];
+  assert.deepEqual([stored.values, stored.color, stored.customer, stored.rev, stored.status, stored.createdBy, stored.approvedAt, stored.unknownCode], [{ mix: { notes: ["กลับยาง"] } }, "BK 01", "ลูกค้าตัวอย่าง ก", 1, "draft", "สุรีย์ หัวหน้ารีด", undefined, undefined]);
+  await rig.store.catchUp();
+  await inSync(s, rig, "content");
+
+  // ล้างข้อมูลทดสอบ: ใบและค่าเผื่อกลางหายไปด้วย
+  assert.equal(await rpcSave(s, "persona-rbh", tolRows(["raw", 1]), "saveStandardTol"), undefined);
+  await s.as("persona-1");
+  await s.call("app_sandbox_purge_rf");
+  const purged = await s.call("app_rf_master");
+  assert.deepEqual([purged.standards, purged.standardTols], [[], []]);
+});
+
+test("standard sheets: stale copies, one draft per code and colour, all-or-nothing approval, the old revision retires, and the audit lines come from what was stored", async () => {
+  const s = await sheetSession();
+  const rig = await s.make();
+  const master = () => s.call("app_rf_master");
+  const sheet = async (id) => (await master()).standards.find((row) => row.id === id);
+  const audit = async () => (await s.call("app_rf_audit", { p_limit: 1 }))[0];
+
+  await go(s, rig, "persona-rbh", "saveStandard", sheetRow(undefined));
+  const [a] = (await master()).standards;
+  assert.deepEqual([a.status, a.rev, a.values.hcm.cabinets.length], ["draft", 1, 4]);
+  await inSync(s, rig, "drafted");
+  const version = (await master()).version;
+  assert.equal(await rpcSave(s, "persona-rb", stdRows(a), "saveStandard"), undefined, "the same content writes nothing, even for a person who could not set its tolerances");
+  assert.equal((await master()).version, version);
+  assert.equal(await rpcSave(s, "persona-rbh", stdRows({ ...a, createdAt: a.createdAt + 1 }), "saveStandard"), "RF_CONFLICT", "a new sheet under a used number");
+  assert.equal(await rpcSave(s, "persona-rbh", stdRows(sheetRow("STD-SECOND")), "saveStandard"), "RF_CONFLICT", "a second draft of the same code and colour");
+  assert.equal(await rpcSave(s, "persona-rbh", stdRows(sheetRow("STD-SECOND", sheetValues(), { color: " bk01 " })), "saveStandard"), "RF_CONFLICT", "names compare without case or spaces");
+  assert.equal(await rpcSave(s, "persona-rbh", stdRows({ ...a, values: sheetValues({ hcm: false }) }), "saveStandard"), undefined);
+  assert.equal(await rpcSave(s, "persona-rbh", stdRows({ ...a, values: plainValues() }), "saveStandard", version), "RF_STALE");
+  assert.equal(await rpcSave(s, "persona-rbh", approveRows(a.id), "approveStandards", version), "RF_STALE", "only the content the approver saw");
+
+  // อนุมัติทั้งชุดหรือไม่อนุมัติเลย
+  assert.equal(await rpcSave(s, "persona-rb", stdRows(sheetRow("STD-GAP", plainValues({ extrusion: { rpm: [500] } }), { color: "RD02" })), "saveStandard"), undefined, "a draft may miss fields");
+  for (const [label, ids] of [["a sheet with a gap", [a.id, "STD-GAP"]], ["a missing sheet", [a.id, "STD-NONE"]], ["the same sheet twice", [a.id, a.id]], ["nothing picked", []]]) {
+    assert.equal(await rpcSave(s, "persona-rbh", approveRows(...ids), "approveStandards"), "RF_INVALID_STANDARD", label);
+    assert.equal((await sheet(a.id)).status, "draft", label);
+  }
+  assert.equal(await rpcSave(s, "persona-rbh", stdRows(sheetRow("STD-UNKNOWN", sheetValues(), { itemCode: "RB-DM09-04-1000-2-20" })), "saveStandard"), undefined);
+  assert.equal((await sheet("STD-UNKNOWN")).unknownCode, true);
+  assert.equal(await rpcSave(s, "persona-rbh", approveRows("STD-UNKNOWN"), "approveStandards"), "RF_INVALID_STANDARD", "the code is not in the BOM");
+
+  await rig.store.catchUp();
+  await go(s, rig, "persona-rbh", "approveStandards", { ids: [a.id] });
+  assert.deepEqual([(await sheet(a.id)).status, (await sheet(a.id)).approvedBy], ["approved", "สุรีย์ หัวหน้ารีด"]);
+  assert.deepEqual([(await audit()).action, (await audit()).standards], ["approveStandards", [{ id: a.id, item: CODE_A, color: "BK01", customer: "", rev: 1, approved: true, retired: [] }]]);
+  assert.equal(await rpcSave(s, "persona-rbh", approveRows(a.id), "approveStandards"), "RF_INVALID_TRANSITION");
+  assert.equal(await rpcSave(s, "persona-rbh", stdRows({ ...(await sheet(a.id)), values: plainValues() }), "saveStandard"), "RF_REVISION_IMMUTABLE");
+  await inSync(s, rig, "approved");
+
+  // Rev. ใหม่: เซิร์ฟเวอร์ให้เลขเอง ใบเดิมใช้ต่อจนกว่าร่างจะอนุมัติ
+  await go(s, rig, "persona-rbh", "saveStandard", sheetRow(undefined, sheetValues({ oven: { temp: target(170, 5), min: target(60, 5) } })));
+  const two = (await master()).standards.find((row) => row.rev === 2);
+  assert.deepEqual([two.status, (await sheet(a.id)).status], ["draft", "approved"]);
+  assert.deepEqual((await audit()).standards, [{ id: two.id, item: CODE_A, color: "BK01", customer: "", rev: 2, before: (await sheet(a.id)).values, after: two.values }]);
+  await go(s, rig, "persona-rbh", "approveStandards", { ids: [two.id] });
+  assert.deepEqual([(await sheet(a.id)).status, (await sheet(a.id)).retiredAt, (await sheet(two.id)).status], ["retired", NOW, "approved"]);
+  assert.deepEqual((await audit()).standards[0].retired, [a.id]);
+  await inSync(s, rig, "revised");
+
+  // ร่างซ้ำจากการนำเข้า: อนุมัติได้ใบเดียว ใบที่เหลือเลิกใช้ · Rev. เก่ากว่าใบที่ใช้งาน = อนุมัติไม่ได้
+  const values = (await sheet(two.id)).values;
+  putSheet(s, { id: "STD-OLD", itemCode: CODE_A, color: "BK01", rev: 0, values });
+  assert.equal(await rpcSave(s, "persona-rbh", approveRows("STD-OLD"), "approveStandards"), "RF_REVISION_ORDER");
+  putSheet(s, { id: "STD-W1", itemCode: CODE_A, color: "WH01", rev: 1, values });
+  putSheet(s, { id: "STD-W2", itemCode: CODE_A, color: "WH01", rev: 2, values, issues: [{ path: "oven.min", text: "อ่านได้สองค่า" }] });
+  assert.equal(await rpcSave(s, "persona-rbh", approveRows("STD-W2"), "approveStandards"), "RF_INVALID_STANDARD", "an import issue is left");
+  const w2 = await sheet("STD-W2");
+  assert.equal(await rpcSave(s, "persona-rb", stdRows({ ...w2, issues: [...w2.issues, { path: "color", text: "เพิ่มเอง" }] }), "saveStandard"), "RF_INVALID_STANDARD", "issues can only be removed");
+  assert.equal(await rpcSave(s, "persona-rb", stdRows({ ...w2, issues: [] }), "saveStandard"), undefined, "a duplicate draft can still be corrected");
+  assert.equal(await rpcSave(s, "persona-rbh", approveRows("STD-W1", "STD-W2"), "approveStandards"), "RF_INVALID_STANDARD", "two drafts of one key in one command");
+  assert.equal(await rpcSave(s, "persona-rbh", approveRows("STD-W2"), "approveStandards"), undefined);
+  assert.deepEqual([(await sheet("STD-W1")).status, (await sheet("STD-W1")).approvedAt, (await sheet("STD-W2")).status], ["retired", undefined, "approved"]);
+
+  // ค่าเผื่อกลาง: ประวัติเซิร์ฟเวอร์เขียน · สำเนาเก่า · ล้างได้ (null)
+  const before = (await master()).version;
+  await go(s, rig, "persona-qah", "saveStandardTol", { id: "hcmLow", tol: "5" });
+  assert.equal(await rpcSave(s, "persona-rbh", tolRows(["hcmLow", 7]), "saveStandardTol", before), "RF_STALE");
+  const at = (await master()).version;
+  assert.equal(await rpcSave(s, "persona-rbh", tolRows(["hcmLow", 5]), "saveStandardTol"), undefined);
+  assert.equal((await master()).version, at, "unchanged writes nothing");
+  await rig.store.catchUp();
+  await go(s, rig, "persona-rbh", "saveStandardTol", { id: "hcmLow", tol: "" });
+  const [tol] = (await master()).standardTols;
+  assert.deepEqual([tol.id, tol.tol, tol.history.map((row) => [row.tol, row.by])], ["hcmLow", null, [[5, "อรุณี หัวหน้าตรวจสอบ"], [null, "สุรีย์ หัวหน้ารีด"]]]);
+  assert.deepEqual((await audit()).standard_tols, [{ tolerance: "hcmLow", before: 5, after: null }]);
+  for (const [label, rows] of [["unknown id", [["temp", 1]]], ["negative", [["raw", -1]]], ["text", [["raw", "1"]]], ["twice", [["raw", 1], ["raw", 2]]]]) {
+    assert.equal(await rpcSave(s, "persona-rbh", tolRows(...rows), "saveStandardTol"), "RF_INVALID_STANDARD", label);
+  }
+  await inSync(s, rig, "tolerances");
+});
+
+// WO สองใบ (รหัส A ระบุสี · รหัส B ไม่ระบุสี) มีล็อตผสมที่พ้นตากแล้วทั้งคู่
+async function sheetLots() {
+  const s = await sheetSession();
   const rig = await s.make();
   const { order: orderA } = await prepare(s, rig, { linked: true });
   await s.as("persona-pp");
   const orderB = (await saved(rig.store.run("createOrder", { ...ORDER, customerPo: "PI-R", sourceJobId: "JOB-RB3", uom: "pcs", targetQty: 90, targetKg: 45, kgPerUnit: 0.5 }))).result;
   await saved(rig.store.run("setOrderStatus", { id: orderB, status: "released" }));
-  const master = () => s.call("app_rf_master");
-  assert.deepEqual((await master()).orders.map((row) => [row.id, row.itemCode, row.productCode]), [[orderA, "RB-A", "P-TEST"], [orderB, "RB-B", "P-TEST"]].sort((a, b) => a[0].localeCompare(b[0])));
-
-  const toCuring = async (order) => {
+  const mixed = async (order) => {
     const { mx } = await mixAndSend(s, rig, order);
     await go(s, rig, "persona-rbh", "endRest", { lotId: mx, reason: "ทดสอบเร่งด่วน" });
-    const ex = (await go(s, rig, "persona-rb", "recordExtrusion", { sourceLot: mx, useKg: 47, thickness: 2.5, width: 18, weightPerM: 160, goodQty: 40, dieId: "DIE-1" })).result;
-    return ex;
+    return mx;
   };
-  const exA = await toCuring(orderA);
-  const exB = await toCuring(orderB);
-  await go(s, rig, "persona-rbh", "saveCureSpec", { itemCode: "RB-A", cure: { oven: { temp: pair("160", "5"), time: pair("240", "10") }, hcm: { time: pair("150", "10") } } });
+  const mxA = await mixed(orderA);
+  const mxB = await mixed(orderB);
+  const master = () => s.call("app_rf_master");
+  const lot = async (id) => (await master()).lots.find((row) => row.id === id);
+  // ส่งตรงถึงฐานข้อมูลจำลอง (ข้ามการตรวจของหน้า)
+  let serial = 70;
+  const extrudeRaw = (source, params, base) => rpcSave(s, "persona-rb", (snap) => {
+    const from = snap.lots.find((row) => row.id === source);
+    serial += 1;
+    return { lots: { upsert: [{ id: `EX-${TODAY}-${serial}`, stage: "extrusion", orderId: from.orderId, recipeId: "RC-TEST-01", uom: "pcs", dieId: "DIE-1", shift: "D", sources: [{ type: "lot", id: source, lotId: source, qty: 1 }], params, goodQty: 1, scrapQty: 0 }] } };
+  }, "recordExtrusion", base);
+  const cureRaw = (source, params, goodQty = 1, base = undefined) => rpcSave(s, "persona-rb", (snap) => {
+    const from = snap.lots.find((row) => row.id === source);
+    serial += 1;
+    return { lots: { upsert: [{ id: `CU-${TODAY}-${serial}`, stage: "curing", orderId: from.orderId, recipeId: "RC-TEST-01", uom: from.uom, moldId: "MD-1", shift: "D", sources: [{ type: "lot", id: source, lotId: source, qty: 1 }], params, goodQty, scrapQty: 0 }] } };
+  }, "recordCuring", base);
+  // สร้างและอนุมัติใบ (หัวหน้า RB)
+  const approved = async (row) => {
+    assert.equal(await rpcSave(s, "persona-rbh", stdRows(row), "saveStandard"), undefined);
+    assert.equal(await rpcSave(s, "persona-rbh", approveRows(row.id), "approveStandards"), undefined);
+    await rig.store.catchUp();
+  };
+  const ref = async (id) => { const row = (await master()).standards.find((item) => item.id === id); return { id: row.id, rev: row.rev }; };
+  return { s, rig, orderA, orderB, mxA, mxB, master, lot, extrudeRaw, cureRaw, approved, ref };
+}
+const measures = (extra = {}) => ({ rpm: 500, thickness: 2, width: 20, ...extra });
+const sheetB = (id, color, values) => ({ id, itemCode: ITEM_B, color, customer: "", values });
 
-  const base = (sourceLot) => ({ sourceLot, useQty: 10, moldId: "MD-1", shift: "D", goodQty: 10 });
+test("standard sheets, the sheet of a lot: the customer's before the general one, one colour by itself, several colours must be chosen, and a sheet the person did not see is refused", async () => {
+  const { s, rig, orderA, orderB, mxA, mxB, master, lot, extrudeRaw, approved, ref } = await sheetLots();
+  const std = async (id) => (await lot(id)).params.std;
+  const extrude = async (sourceLot, extra = {}) => (await go(s, rig, "persona-rb", "recordExtrusion", { sourceLot, useKg: 2, goodQty: 5, dieId: "DIE-1", ...extra })).result;
+
+  // ไม่มีใบ: std null ไม่บังคับ ไม่กัก · ใบที่ client อ้างเองไม่ถูกเชื่อ
+  const none = await extrude(mxB);
+  assert.deepEqual([(await lot(none)).params.std, (await lot(none)).qc], [null, "pass"]);
+  assert.equal(await extrudeRaw(mxB, { std: { id: "STD-NONE", rev: 1 } }), "RF_INVALID_LOT");
+  assert.equal(await extrudeRaw(mxB, { std: "STD-NONE" }), "RF_INVALID_LOT");
+
+  // ใบทั่วไปใบเดียว: ใช้เองโดยไม่ต้องเลือก และไม่จำสี
+  const beforeSheet = (await master()).version;
+  await approved(sheetRow("STD-A"));
+  assert.equal(await extrudeRaw(mxA, measures({ std: null }), beforeSheet), "RF_STALE", "approved after the page was loaded");
+  assert.equal(await extrudeRaw(mxA, measures()), "RF_INVALID_LOT", "the server resolves a sheet the page did not send");
+  assert.equal(await extrudeRaw(mxA, { std: await ref("STD-A"), thickness: 2, width: 20 }), "RF_INVALID_LOT", "the sheet has a screw speed: it is required");
+  const one = await extrude(mxA, measures());
+  assert.deepEqual(await std(one), { id: "STD-A", rev: 1, spec: { rpm: [500, 600], thickness: target(2, 0.2), width: target(20, 0.5) } });
+  assert.equal((await master()).orders.find((row) => row.id === orderA).stdColor, undefined);
+
+  // ใบของลูกค้ารายนั้นก่อนใบทั่วไป (ชื่อเทียบแบบไม่สนช่องว่างซ้ำ)
+  await approved(sheetRow("STD-A-CUST", sheetValues(), { customer: ` ${ORDER.customer.replace(" ", "   ")} ` }));
+  assert.equal(await extrudeRaw(mxA, measures({ std: await ref("STD-A") })), "RF_INVALID_LOT", "the general sheet no longer applies to this customer");
+  assert.equal((await std(await extrude(mxA, measures()))).id, "STD-A-CUST");
+
+  // รหัสระบุสี: ใบสีอื่นไม่เกี่ยว · รหัสไม่ระบุสี: หลายสีต้องเลือก
+  await approved(sheetB("STD-B-BK", "BK01", sheetValues({ hcm: false })));
+  assert.equal((await std(await extrude(mxB, measures()))).id, "STD-B-BK", "one colour: nothing to ask");
+  const oneColour = (await master()).version;
+  await approved(sheetB("STD-B-RD", "RD02", sheetValues()));
+  assert.equal(await extrudeRaw(mxB, measures({ std: { id: "STD-B-NONE", rev: 1 } })), "RF_STD_COLOR_REQUIRED", "a sheet that is not one of the choices is no choice");
+  assert.equal(await extrudeRaw(mxB, measures({ std: null })), "RF_STD_COLOR_REQUIRED");
+  assert.equal(await extrudeRaw(mxB, measures(), oneColour), "RF_STD_COLOR_REQUIRED", "nothing was named, so nothing the page held has changed");
+  assert.equal(rig.store.run("recordExtrusion", { sourceLot: mxB, useKg: 1, goodQty: 1, dieId: "DIE-1", ...measures() }).error.message, rules.STD_COLOR_TEXT);
+  const red = await extrude(mxB, measures({ stdId: "STD-B-RD" }));
+  assert.equal((await std(red)).id, "STD-B-RD");
+  assert.equal((await master()).orders.find((row) => row.id === orderB).stdColor, "RD02", "the choice is remembered");
+  await inSync(s, rig, "colour chosen");
+  assert.equal((await std(await extrude(mxB, measures()))).id, "STD-B-RD", "and used without asking again");
+  assert.equal(await extrudeRaw(mxB, measures({ std: null })), "RF_INVALID_LOT");
+  assert.equal((await std(await extrude(mxB, measures({ stdId: "STD-B-BK" })))).id, "STD-B-BK", "another pick replaces it");
+  assert.equal((await master()).orders.find((row) => row.id === orderB).stdColor, "BK01");
+  // สีที่จำไว้เป็นของเซิร์ฟเวอร์: ค่าที่ client ส่งมากับใบสั่งผลิตเมิน
+  const version = (await master()).version;
+  assert.equal(await rpcSave(s, "persona-pp", (snap) => ({ orders: { upsert: [{ ...snap.orders.find((row) => row.id === orderB), stdColor: "WH01" }] } }), "setOrderStatus"), undefined);
+  assert.deepEqual([(await master()).version, (await master()).orders.find((row) => row.id === orderB).stdColor], [version, "BK01"]);
+
+  // client ที่ถือ Rev. เก่า
+  const old = await ref("STD-A-CUST");
+  const held = (await master()).version;
+  await approved(sheetRow("STD-A-CUST2", sheetValues({ raw: { th: target(3, 0.2), w: target(20, 0.5) } }), { customer: ORDER.customer }));
+  assert.equal(await extrudeRaw(mxA, measures({ std: old }), held), "RF_STALE");
+  assert.equal(await extrudeRaw(mxA, measures({ std: old })), "RF_INVALID_LOT");
+  assert.equal(await extrudeRaw(mxA, measures({ std: { id: "STD-A-CUST2", rev: 1 } })), "RF_INVALID_LOT", "right sheet, wrong revision");
+  assert.equal(await extrudeRaw(mxA, measures({ std: await ref("STD-A-CUST2") })), undefined);
+  assert.equal((await std(one)).spec.thickness.target, 2, "a saved lot keeps the specification it was judged by");
+  await rig.store.catchUp();
+  await inSync(s, rig, "lots by sheet");
+});
+
+test("standard sheets, curing and holds: the route and the four cabinets come from the sheet, a value at the edge passes, no tolerance holds nothing, and speeds never hold", async () => {
+  const { s, rig, mxA, mxB, lot, cureRaw, approved, ref } = await sheetLots();
+  const extrude = async (sourceLot, extra = {}) => (await go(s, rig, "persona-rb", "recordExtrusion", { sourceLot, useKg: 5, goodQty: 20, dieId: "DIE-1", ...measures(extra) })).result;
+  const cabinets = (...temps) => temps.map((temp) => ({ temp, speed: 4 }));
+  assert.equal(await rpcSave(s, "persona-rbh", tolRows(["hcmLow", 5], ["hcmHigh", 6]), "saveStandardTol"), undefined);
+  await approved(sheetRow("STD-A"));
+  await approved(sheetB("STD-B", "BK01", sheetValues({ hcm: false, raw: { th: target(2), w: target(20) }, oven: { temp: { min: 150, max: 160 }, min: target(60) } })));
+
+  // ฉีด: ขอบ = ไม่กัก · เกินขอบ = กัก · รอบเครื่องไม่กัก · ไม่มีค่าเผื่อ = ไม่กัก
+  const edge = await extrude(mxA, { rpm: 999, thickness: 2.2, width: 19.5 });
+  assert.deepEqual([(await lot(edge)).qc, (await lot(edge)).holdReasons], ["pass", []]);
+  const out = await extrude(mxA, { thickness: 2.21, width: 20.6 });
+  assert.deepEqual([(await lot(out)).qc, (await lot(out)).holdReasons], ["hold", ["ความหนา 2.21 mm นอกสเปก 2±0.2", "ความกว้าง 20.6 mm นอกสเปก 20±0.5"]]);
+  const open = await extrude(mxB, { rpm: 1, thickness: 99, width: 1 });
+  assert.deepEqual([(await lot(open)).qc, (await lot(open)).holdReasons], ["pass", []]);
+  const exA = await extrude(mxA);
+  const exB = await extrude(mxB);
+  await inSync(s, rig, "extruded by sheet");
+
+  // เส้นทาง: ใบมี HCM = Oven ต่อด้วย HCM เท่านั้น · ใบ Oven = Oven เท่านั้น
+  const stdA = await ref("STD-A");
+  const stdB = await ref("STD-B");
+  const oven = (std, extra = {}) => ({ method: "oven", temp: 160, time: 60, std, ...extra });
+  assert.equal(await cureRaw(exA, oven(stdA)), "RF_INVALID_LOT", "the sheet has HCM: one Oven step is not the route");
+  assert.equal(await cureRaw(exA, { method: "hcm", cabinets: cabinets(88, 90, 140, 146), std: stdA }), "RF_INVALID_LOT");
+  assert.equal(await cureRaw(exA, { steps: [oven(stdA)] }, 1), "RF_INVALID_LOT", "no good quantity before HCM");
+  assert.equal(await cureRaw(exB, { steps: [oven(stdB)] }, 0), "RF_INVALID_LOT", "an Oven sheet has no HCM step");
+  assert.equal(await cureRaw(exB, { method: "hcm", cabinets: cabinets(88, 90, 140, 146), std: stdB }), "RF_INVALID_LOT");
+  assert.equal(await cureRaw(exB, { method: "oven", temp: 160, std: stdB }), "RF_INVALID_LOT", "temperature and time are required");
+  assert.equal(await cureRaw(exB, oven(null)), "RF_INVALID_LOT");
+
+  // ใบที่ให้เป็นช่วง และเวลาไม่มีค่าเผื่อ
+  const range = (await go(s, rig, "persona-rb", "recordCuring", { sourceLot: exB, useQty: 2, moldId: "MD-1", method: "oven", temp: 160, time: 999, goodQty: 2 })).result;
+  assert.deepEqual([(await lot(range)).qc, (await lot(range)).params.std.spec], ["pass", { temp: { min: 150, max: 160 }, time: target(60) }]);
+  const above = (await go(s, rig, "persona-rb", "recordCuring", { sourceLot: exB, useQty: 2, moldId: "MD-1", method: "oven", temp: 161, time: 60, goodQty: 2 })).result;
+  assert.deepEqual((await lot(above)).holdReasons, ["อุณหภูมิอบ 161 °C นอกสเปก 150–160"]);
+
+  // Oven ต่อด้วย HCM
+  const start = async (temp, time) => (await go(s, rig, "persona-rb", "recordCuring", { sourceLot: exA, useQty: 3, moldId: "MD-1", method: "oven", temp, time })).result;
+  const atEdge = await start(165, 55);
+  assert.deepEqual([(await lot(atEdge)).inProgress, (await lot(atEdge)).holdReasons], [true, []]);
+  const past = await start(166, 66);
+  assert.deepEqual((await lot(past)).holdReasons, ["Oven อุณหภูมิอบ 166 °C นอกสเปก 160±5", "Oven เวลาอบ 66 นาที นอกสเปก 60±5"]);
+  const addStep = (id, step) => rpcSave(s, "persona-rb", (snap) => {
+    const row = snap.lots.find((item) => item.id === id);
+    return { lots: { upsert: [{ ...row, moldId: "MD-1", goodQty: 3, scrapQty: 0, params: { ...row.params, steps: [...row.params.steps, step] } }] } };
+  }, "recordCuring");
+  const hcmStep = (rows, std) => ({ method: "hcm", cabinets: rows, std });
+  for (const [label, rows] of [["three cabinets", cabinets(88, 90, 140)], ["five cabinets", cabinets(88, 90, 140, 146, 1)], ["no speed", [...cabinets(88, 90, 140), { temp: 146 }]], ["a text", cabinets("88", 90, 140, 146)], ["none", undefined]]) {
+    assert.equal(await addStep(atEdge, hcmStep(rows, stdA)), "RF_INVALID_LOT", label);
+  }
+  assert.equal(await addStep(atEdge, hcmStep(cabinets(88, 90, 140, 146), null)), "RF_INVALID_LOT", "a sheet the page did not send");
+  await rig.store.catchUp();
+  await go(s, rig, "persona-rb", "recordCuring", { openLot: atEdge, moldId: "MD-1", cabinets: [{ temp: 93, speed: 1 }, { temp: 85, speed: 99 }, { temp: 146, speed: 4 }, { temp: 140, speed: 4 }], goodQty: 3 });
+  const passed = await lot(atEdge);
+  assert.deepEqual([passed.qc, passed.holdReasons], ["pass", []], "cabinets at the edge of the department tolerances; belt speeds never hold");
+  assert.deepEqual(passed.params.steps[1].std.spec.cabinets.map((row) => row.temp), [target(88, 5), target(90, 5), target(140, 6), target(146, 6)]);
+  await go(s, rig, "persona-rb", "recordCuring", { openLot: past, moldId: "MD-1", cabinets: cabinets(94, 90, 147, 146), goodQty: 3 });
+  assert.deepEqual((await lot(past)).holdReasons.slice(2), ["HCM ตู้ 1 94 °C นอกสเปก 88±5", "HCM ตู้ 3 147 °C นอกสเปก 140±6"]);
+  await inSync(s, rig, "cured by sheet");
+
+  // สีที่สองอนุมัติหลังอบ Oven (รหัส B): ต้องบอกสี · ใบที่ไม่มี HCM ก็เลือกได้ ไม่กัก
+  await approved(sheetB("STD-B-RD", "RD02", sheetValues()));
+  await go(s, rig, "persona-rb", "recordCuring", { sourceLot: exB, useQty: 2, moldId: "MD-1", stdId: "STD-B", method: "oven", temp: 160, time: 60, goodQty: 2 });
+  const waiting = async () => (await go(s, rig, "persona-rb", "recordCuring", { sourceLot: exB, useQty: 3, moldId: "MD-1", stdId: "STD-B-RD", method: "oven", temp: 160, time: 60 })).result;
+  const [first, next] = [await waiting(), await waiting()];
+  s.mock.rf.edit((m) => { m.version += 1; const order = m.orders.find((row) => row.id === m.lots.find((item) => item.id === first).orderId); delete order.stdColor; m.versions.orders[order.id] = m.version; });
+  assert.equal(await addStep(first, hcmStep(cabinets(88, 90, 140, 146), null)), "RF_STD_COLOR_REQUIRED");
+  await rig.store.catchUp();
+  assert.equal(rig.store.run("recordCuring", { openLot: first, moldId: "MD-1", cabinets: cabinets(1, 1, 1, 1), goodQty: 2 }).error.message, rules.STD_COLOR_TEXT);
+  await go(s, rig, "persona-rb", "recordCuring", { openLot: first, moldId: "MD-1", stdId: "STD-B", cabinets: cabinets(1, 1, 1, 1), goodQty: 2 });
+  assert.deepEqual([(await lot(first)).qc, (await lot(first)).params.steps[1].std], ["pass", { id: "STD-B", rev: 1, spec: { cabinets: [{}, {}, {}, {}] } }]);
+  await go(s, rig, "persona-rb", "recordCuring", { openLot: next, moldId: "MD-1", stdId: "STD-B-RD", cabinets: cabinets(1, 90, 140, 146), goodQty: 2 });
+  assert.deepEqual([(await lot(next)).params.steps[1].std.id, (await lot(next)).holdReasons], ["STD-B-RD", ["HCM ตู้ 1 1 °C นอกสเปก 88±5"]]);
+  const remembered = async () => { const { orderId } = await lot(next); return rig.store.data().orders.find((row) => row.id === orderId).stdColor; };
+  assert.equal(await remembered(), rig.store.data().standards.find((row) => row.id === "STD-B").color, "a lot that keeps the colour of its own Oven step does not undo the newer choice");
+  await inSync(s, rig, "a second colour after the Oven step");
+
+  // แก้ล็อตใหม่: ตัดสินด้วยใบที่เก็บกับล็อต แม้มี Rev. ใหม่และค่าเผื่อเปลี่ยนแล้ว
+  assert.equal(await rpcSave(s, "persona-rbh", tolRows(["hcmLow", 1], ["hcmHigh", 1]), "saveStandardTol"), undefined);
+  await approved(sheetRow("STD-A2", sheetValues({ oven: { temp: target(200, 1), min: target(60, 5) } })));
+  await rig.store.catchUp();
+  const fix = async (id, params, reason = "อ่านค่าผิด") => { await go(s, rig, "persona-rbh", "correctLot", { lotId: id, reason, params }); return lot(id); };
+  const speed = await fix(past, { hcm: { c2: { speed: 7 } } });
+  assert.deepEqual([speed.qc, speed.corrections.at(-1).changes, speed.holdReasons.length], ["hold", { "hcm.c2.speed": [4, 7] }, 4], "a belt speed does not judge the lot again");
+  const cooled = await fix(past, { hcm: { c1: { temp: 93 }, c3: { temp: 146 } } });
+  assert.deepEqual([cooled.holdReasons, cooled.corrections.at(-1).changes], [["Oven อุณหภูมิอบ 166 °C นอกสเปก 160±5", "Oven เวลาอบ 66 นาที นอกสเปก 60±5"], { "hcm.c1.temp": [94, 93], "hcm.c3.temp": [147, 146] }]);
+  assert.equal(cooled.params.steps[1].std.id, "STD-A", "the stored sheet stays");
+  assert.equal(await rpcSave(s, "persona-rbh", (snap) => {
+    const row = snap.lots.find((item) => item.id === atEdge);
+    const [first, second] = row.params.steps;
+    return { lots: { upsert: [{ ...row, params: { ...row.params, steps: [{ ...first, temp: 166, std: null }, { ...second, std: { id: "STD-A2", rev: 2, spec: {} } }] }, correction: { reason: "ส่งตรง" } }] } };
+  }, "correctLot"), undefined);
+  const forced = await lot(atEdge);
+  assert.deepEqual([forced.qc, forced.holdReasons, forced.params.steps.map((step) => step.std.id)], ["hold", ["Oven อุณหภูมิอบ 166 °C นอกสเปก 160±5"], ["STD-A", "STD-A"]], "a sent std is ignored");
+  // ล็อตฉีดที่มีใบ: เหมือนกัน
+  await rig.store.catchUp();
+  const thin = await fix(out, { thickness: 2.1, width: 20 });
+  assert.deepEqual([thin.qc, thin.holdReasons, thin.params.std.id, Object.keys(thin.corrections.at(-1).changes).sort()], ["pass", [], "STD-A", ["thickness", "width"]]);
+  await inSync(s, rig, "corrected by stored sheet");
+});
+
+test("curing without a sheet and lots from before sheets: the person chooses the route, nothing is held, and an old lot is corrected under its old rules", async () => {
+  const { s, rig, orderB, mxB, master, lot, cureRaw } = await sheetLots();
+  const ex = (await go(s, rig, "persona-rb", "recordExtrusion", { sourceLot: mxB, useKg: 40, goodQty: 100, dieId: "DIE-1" })).result;
+  const base = { sourceLot: ex, useQty: 10, moldId: "MD-1", shift: "D" };
   await s.as("persona-rb");
-  assert.equal(rig.store.run("recordCuring", { ...base(exA), temp: 160, time: 240 }).error.message, "ต้องเลือกวิธีอบ (Oven หรือ HCM)");
-  // ฐานข้อมูล: ล็อตใหม่ไม่มีวิธีอบ / HCM ไม่มีความดัน = RF_INVALID_LOT
-  const raw = (params) => (snap) => {
-    const source = snap.lots.find((item) => item.id === exA);
-    return { lots: { upsert: [{ id: `CU-${TODAY}-80`, stage: "curing", orderId: orderA, recipeId: "RC-TEST-01", uom: source.uom, moldId: "MD-1", shift: "D", sources: [{ type: "lot", id: exA, lotId: exA, qty: 10 }], params, goodQty: 10, scrapQty: 0 }] } };
-  };
-  for (const params of [{ temp: 160, time: 240 }, { method: "steam", temp: 160, time: 240 }, { method: "hcm", temp: 160, time: 240 }]) {
-    assert.equal(await rpcSave(s, "persona-rb", raw(params), "recordCuring"), "RF_INVALID_LOT", JSON.stringify(params));
+  assert.equal(rig.store.run("recordCuring", { ...base, temp: 160, time: 60 }).error.message, rules.CURE_METHOD_REQUIRED_TEXT);
+  for (const params of [{ temp: 160, time: 60 }, { method: "steam", temp: 160, time: 60 }, { method: "hcm", temp: 160, time: 60, pressure: 150 }, { steps: [{ method: "hcm", cabinets: CABINETS }] }]) {
+    assert.equal(await cureRaw(ex, params, params.steps ? 0 : 1), "RF_INVALID_LOT", JSON.stringify(params));
   }
+  const single = (await go(s, rig, "persona-rb", "recordCuring", { ...base, method: "hcm", cabinets: CABINETS, goodQty: 10 })).result;
+  assert.deepEqual([(await lot(single)).params, (await lot(single)).qc], [{ method: "hcm", cabinets: CABINETS, std: null }, "pass"]);
+  const two = (await go(s, rig, "persona-rb", "recordCuring", { ...base, route: "oven_hcm", method: "oven", temp: 1, time: 999 })).result;
+  await go(s, rig, "persona-rb", "recordCuring", { openLot: two, moldId: "MD-1", cabinets: CABINETS, goodQty: 10 });
+  assert.deepEqual([(await lot(two)).qc, (await lot(two)).params.steps.map((step) => [step.method, step.std])], ["pass", [["oven", null], ["hcm", null]]]);
+  await inSync(s, rig, "no sheet");
 
-  const record = async (payload) => {
-    const id = (await go(s, rig, "persona-rb", "recordCuring", payload)).result;
-    return (await master()).lots.find((row) => row.id === id);
-  };
-  const oven = await record({ ...base(exA), method: "oven", temp: 160, time: 300, pressure: 999 });
-  assert.deepEqual([oven.params, oven.qc, oven.holdReasons], [{ method: "oven", temp: 160, time: 300 }, "hold", ["เวลาอบ 300 นาที นอกสเปก 240±10"]]);
-  const hcm = await record({ ...base(exA), method: "hcm", temp: 100, time: 300, pressure: 1 });
-  assert.deepEqual([hcm.qc, hcm.holdReasons], ["hold", ["เวลาอบ 300 s นอกสเปก 150±10"]], "no temperature or pressure spec for HCM: not held for them");
-  const free = await record({ ...base(exB), method: "oven", temp: 10, time: 1 });
-  assert.deepEqual([free.qc, free.holdReasons], ["pass", []], "the other item of the same recipe has no spec");
-  await inSync(s, rig, "cured");
-
-  // แก้สเปกไม่เปลี่ยนล็อตที่บันทึกแล้ว · แก้ล็อตใช้สเปกปัจจุบันและคงวิธีอบเดิม
-  await go(s, rig, "persona-qah", "saveCureSpec", { itemCode: "RB-A", cure: { oven: { time: pair("300", "5") } } });
-  assert.deepEqual((await master()).lots.find((row) => row.id === oven.id).holdReasons, ["เวลาอบ 300 นาที นอกสเปก 240±10"]);
-  // ปลดล็อตที่กักได้เฉพาะ QA: ค่าอบไม่เปลี่ยน ผลกักเดิมคงอยู่ แม้สเปกใหม่ครอบค่านั้นแล้ว (หน้าจอและฐานข้อมูลตรงกัน)
-  await go(s, rig, "persona-rbh", "correctLot", { lotId: oven.id, reason: "ระบุสาเหตุ", scrapReason: "ฟองอากาศ" });
-  for (const lots of [(await master()).lots, rig.store.data().lots]) {
-    const kept = lots.find((row) => row.id === oven.id);
-    assert.deepEqual([kept.scrapReason, kept.qc, kept.holdReasons], ["ฟองอากาศ", "hold", ["เวลาอบ 300 นาที นอกสเปก 240±10"]]);
-  }
-  await go(s, rig, "persona-rbh", "correctLot", { lotId: oven.id, reason: "อ่านเวลาผิด", params: { method: "hcm", time: 302 } });
-  let corrected = (await master()).lots.find((row) => row.id === oven.id);
-  assert.deepEqual([corrected.params, corrected.qc, corrected.corrections.at(-1).changes], [{ method: "oven", temp: 160, time: 302 }, "pass", { time: [300, 302] }]);
-  assert.equal(await rpcSave(s, "persona-rbh", (snap) => ({ lots: { upsert: [{ ...snap.lots.find((row) => row.id === oven.id), params: { method: "hcm", temp: 160, time: 250, pressure: 5 }, correction: { reason: "ส่งตรง" } }] } }), "correctLot"), undefined);
-  corrected = (await master()).lots.find((row) => row.id === oven.id);
-  assert.deepEqual([corrected.params, corrected.holdReasons], [{ method: "oven", temp: 160, time: 250 }, ["เวลาอบ 250 นาที นอกสเปก 300±5"]], "the database ignores a sent method and pressure");
-
-  // ล็อตเก่า (ไม่มีวิธีอบ) ใช้ค่ากลางเดิม แม้ยางมีสเปก และไม่ได้วิธีอบจากการแก้
+  // ล็อตเก่าสองแบบ (ก่อนมีใบ) วางเป็นข้อมูลที่เก็บไว้: ไม่มีวิธีอบ = ค่ากลางเดิม · มีวิธีอบ = สเปกการอบเดิมของรหัส
   s.mock.rf.edit((m) => {
     m.version += 1;
-    const lot = m.lots.find((row) => row.id === hcm.id);
-    delete lot.params.method;
-    lot.qc = "pass";
-    lot.holdReasons = [];
-    m.versions.lots[lot.id] = m.version;
+    const old = (id, params) => {
+      m.lots.push({ ...JSONCLONE(m.lots.find((row) => row.id === single)), id, params, goodQty: 5, scrapQty: 0, qc: "pass", holdReasons: [], sources: [{ type: "lot", id: ex, lotId: ex, qty: 5 }] });
+      m.versions.lots[id] = m.version;
+    };
+    old("CU-OLD-1", { temp: 200, time: 150, pressure: 150 });
+    old("CU-OLD-2", { method: "hcm", temp: 200, time: 150, pressure: 150 });
+    m.cureSpecs.push({ id: ITEM_B, cure: { hcm: { temp: target(200, 6), time: target(150, 10) } }, createdAt: NOW, updatedAt: NOW, updatedBy: "สุรีย์ หัวหน้ารีด" });
+    m.versions.cureSpecs[ITEM_B] = m.version;
   });
   await rig.store.catchUp();
-  await go(s, rig, "persona-rbh", "correctLot", { lotId: hcm.id, reason: "อ่านค่าผิด", params: { method: "oven", temp: 190, time: 150, pressure: 150 } });
-  const old = (await master()).lots.find((row) => row.id === hcm.id);
-  assert.deepEqual([old.params, old.qc, old.holdReasons], [{ temp: 190, time: 150, pressure: 150 }, "hold", ["อุณหภูมิอบ 190 °C นอกสเปก"]]);
-  await inSync(s, rig, "old lot corrected");
+  assert.equal((await master()).orders.find((row) => row.id === orderB).itemCode, ITEM_B);
+  await go(s, rig, "persona-rbh", "correctLot", { lotId: "CU-OLD-1", reason: "อ่านค่าผิด", params: { temp: 190, method: "oven" } });
+  let old = await lot("CU-OLD-1");
+  assert.deepEqual([old.params, old.qc, old.holdReasons, old.corrections.at(-1).changes], [{ temp: 190, time: 150, pressure: 150 }, "hold", ["อุณหภูมิอบ 190 °C นอกสเปก"], { temp: [200, 190] }]);
+  await go(s, rig, "persona-rbh", "correctLot", { lotId: "CU-OLD-2", reason: "อ่านค่าผิด", params: { temp: 212 } });
+  old = await lot("CU-OLD-2");
+  assert.deepEqual([old.params, old.qc, old.holdReasons], [{ method: "hcm", temp: 212, time: 150, pressure: 150 }, "hold", ["อุณหภูมิอบ 212 °C นอกสเปก 200±6"]]);
+  assert.equal("std" in old.params, false, "a correction never gives an old lot a sheet");
+  await inSync(s, rig, "old lots corrected");
 });
 
 test("an extra requisition: RB head only, with a reason and 1-10 batches; it takes chemicals but never counts toward what the work order needs", async () => {

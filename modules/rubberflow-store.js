@@ -2,7 +2,7 @@
 // ไม่มี DOM/Supabase: storage ส่งเข้ามาได้ (localStorage ในเบราว์เซอร์ / Map ในเทสต์) เทสต์ด้วย node --test (scripts/tests/rubberflow-store.test.mjs)
 //
 // สองโหมด: (1) ไม่ส่ง remote = ข้อมูลทั้งชุดอยู่ใน localStorage ของเบราว์เซอร์นี้ (ข้อมูลสมมติ + บทบาทสาธิต 9 คน ใช้ใน Node เทสต์) เหมือนต้นแบบ
-// (2) ส่ง remote = ข้อมูลทั้ง 14 ชุด (วัตถุดิบ สูตรยางทุก revision ใบสั่งผลิต WO ล็อตวัตถุดิบ ใบเบิก ล็อตผลิต ส่งมอบ กล่อง QC NCR แม่พิมพ์ ใบสั่งซื้อ เอกสารคลังเคมี สเปกการอบ) อยู่ใน Supabase ผ่าน app_rf_master (โหลดครั้งแรก)
+// (2) ส่ง remote = ข้อมูลทั้ง 16 ชุด (วัตถุดิบ สูตรยางทุก revision ใบสั่งผลิต WO ล็อตวัตถุดิบ ใบเบิก ล็อตผลิต ส่งมอบ กล่อง QC NCR แม่พิมพ์ ใบสั่งซื้อ เอกสารคลังเคมี สเปกการอบ) อยู่ใน Supabase ผ่าน app_rf_master (โหลดครั้งแรก)
 // app_rf_save (บันทึก คืนส่วนต่างตั้งแต่เวอร์ชันฐาน) และ app_rf_master_since (ตามทัน) ชนกันรายระเบียน · บันทึกการใช้งานอ่านจาก app_rf_audit · ไม่มีข้อมูลธุรกิจเหลืออยู่ในเบราว์เซอร์
 // (คีย์ mnp-rubberflow-local-v1 ของรุ่นก่อนไม่ถูกอ่านและไม่ถูกแตะ) · ผู้ใช้คือบัญชีทดสอบ (persona) ของ admin (personaUser)
 // บทบาทเป็นแค่ตัวซ่อน/แสดงเมนูและปุ่ม สิทธิ์จริงทุกชุดตัดสินที่ฐานข้อมูล (ดูข้อจำกัดในหัวข้อ "RubberFlow MES" ของ README)
@@ -74,6 +74,7 @@
   // สิทธิ์ย่อยของปุ่มในหน้า (ซ่อน/แสดงเท่านั้น) · โหมดสาธิตตามบทบาท · ผู้ใช้โหมดฐานข้อมูล (db) ตามตัวกำกับ planner / rb / rbHead ที่ตรงกับกฎของฐานข้อมูล
   const PLAN_ROLES = Object.freeze(["admin", "manager", "planner"]);
   const qaRelease = (user) => Boolean(root.MNP_RUBBERFLOW_RULES?.canQaRelease?.(user));
+  const canSetTolerance = (user) => Boolean(root.MNP_RUBBERFLOW_RULES?.canSetTolerance?.(user));
   const CAN = Object.freeze({
     approveRecipe: Object.freeze(["admin", "manager", "qc"]),
     releaseOrder: PLAN_ROLES, // ปล่อยผลิต (ที่โมดูล BOM · โรงงานขั้น 6)
@@ -88,7 +89,11 @@
     returnRequisition: Object.freeze(["admin", "manager", "store"]), // รับเคมีที่เบิกไปแล้วคืนเข้าล็อตเดิม (WO ถูกยกเลิก): เจ้าหน้าที่คลัง
     fixRecord: Object.freeze(["admin", "manager"]), // แก้ไข / ยกเลิกล็อต ใบส่งมอบ ใบเบิกที่บันทึกแล้ว (โหมดสาธิต: ผู้จัดการแทนหัวหน้า RB)
     extraRequisition: Object.freeze(["admin", "manager"]), // เบิกเกินใบสั่งผลิต (โหมดสาธิต: ผู้จัดการแทนหัวหน้า RB)
-    cureSpec: Object.freeze(["admin", "manager", "qc"]), // สเปกการอบ (โหมดสาธิต: ผู้จัดการ / QC แทนหัวหน้า RB และหัวหน้า QA)
+    // ใบมาตรฐานการผลิต (โหมดสาธิต: ผู้จัดการแทนหัวหน้า RB · QC แทนหัวหน้า QA)
+    draftStandard: Object.freeze(["admin", "manager", "planner", "mixer", "extruder", "curer"]),
+    setTolerance: Object.freeze(["admin", "manager", "qc"]),
+    saveStandard: Object.freeze(["admin", "manager", "planner", "mixer", "extruder", "curer", "qc"]),
+    approveStandard: Object.freeze(["admin", "manager"]),
   });
   const DB_CAN = Object.freeze({
     approveRecipe: (user) => Boolean(user.rbHead),
@@ -125,7 +130,11 @@
     // แก้ไข / ยกเลิกรายการที่บันทึกแล้ว (batch 1): หัวหน้า RB เท่านั้น (rbHead = private.rf_is_rb_head ตัวเดียวกับอนุมัติสูตรและข้ามเวลาตาก) · ไม่ใช่ "ของตัวเองวันเดียวกัน"
     fixRecord: (user) => Boolean(user.rbHead),
     extraRequisition: (user) => Boolean(user.rbHead), // เบิกเกินใบสั่งผลิต: หัวหน้า RB เท่านั้น
-    cureSpec: (user) => Boolean(root.MNP_RUBBERFLOW_RULES?.canSetCureSpec?.(user)), // สเปกการอบ: หัวหน้า RB หรือหัวหน้า QA
+    // ใบมาตรฐานการผลิต (20270310010000): ร่าง = RB / ฝ่ายวางแผน · ค่าเผื่อ = หัวหน้า RB หรือหัวหน้า QA (นิยามเดียว rules.canSetTolerance) · อนุมัติ = หัวหน้า RB
+    draftStandard: (user) => Boolean(user.planner || user.rb),
+    setTolerance: (user) => canSetTolerance(user),
+    saveStandard: (user) => Boolean(user.planner || user.rb) || canSetTolerance(user), // เปิดฟอร์มแก้ร่างได้ (ช่องที่แก้ได้ตามสองสิทธิ์ข้างบน)
+    approveStandard: (user) => Boolean(user.rbHead),
   });
 
   // ปุ่ม/ฟอร์มของคำสั่งแต่ละตัวต้องมีสิทธิ์ข้อใด (module-rubberflow.js ซ่อนปุ่ม/ปิดฟอร์มที่ไม่ใช่สิทธิ์ของบัญชี · ฐานข้อมูลตัดสินจริงอีกครั้ง) · คำสั่งที่ไม่อยู่ในตารางนี้ไม่ถูกจำกัดที่หน้าจอ
@@ -140,7 +149,7 @@
     requestChemicals: "requestChem", cancelChemicalRequest: "requestChem", returnChemicals: "requestChem",
     issueChemicals: "issueChem", closeChemicalRequest: "issueChem", receiveChemicalReturn: "issueChem", rejectChemicalReturn: "issueChem", countRbStock: "countRb",
     correctLot: "fixRecord", cancelLot: "fixRecord", correctTransfer: "fixRecord", cancelTransfer: "fixRecord", cancelRequisition: "fixRecord",
-    saveCureSpec: "cureSpec",
+    saveStandard: "saveStandard", approveStandards: "approveStandard", saveStandardTol: "setTolerance",
   });
   // dialog ที่เปิดจากปุ่ม → คำสั่งที่ dialog นั้นส่ง
   const DIALOG_ACTION = Object.freeze({
@@ -151,7 +160,7 @@
     chemRequest: "requestChemicals", chemReturn: "returnChemicals", rbCount: "countRbStock", chemIssue: "issueChemicals", chemClose: "closeChemicalRequest", chemReject: "rejectChemicalReturn",
     // แก้ไข / ยกเลิกรายการที่บันทึกแล้ว (หัวหน้า RB · batch 1)
     lotFix: "correctLot", lotCancel: "cancelLot", transferFix: "correctTransfer", transferCancel: "cancelTransfer", requisitionCancel: "cancelRequisition",
-    cureSpec: "saveCureSpec", extraRequisition: "createRequisition",
+    standardApprove: "approveStandards", standardTols: "saveStandardTol", extraRequisition: "createRequisition",
   });
   const rightForAction = (name) => ACTION_RIGHT[name] ?? null;
   // คืนใบเบิกของ WO ที่ยกเลิก (ใบคลัง RB: หรือปิดแล้ว): สิทธิ์ขึ้นกับคลังของใบ (20261220010000) · ใบคลัง RB = ฝ่ายวางแผนคลังเคมี / RB (requestChem) · ใบเดิมคลัง ST = ST / admin (returnRequisition)
@@ -200,15 +209,18 @@
 
   const clone = (value) => (typeof structuredClone === "function" ? structuredClone(value) : JSON.parse(JSON.stringify(value)));
 
-  // ---------- โหมดฐานข้อมูล (remote): ข้อมูลทั้ง 14 ชุดอยู่ใน Supabase ----------
+  // ---------- โหมดฐานข้อมูล (remote): ข้อมูลทั้ง 16 ชุดอยู่ใน Supabase ----------
   // วัตถุดิบ (materials) · สูตรยางทุก revision (recipes) · ใบสั่งผลิต WO (orders) · ล็อตวัตถุดิบ (materialLots) · ใบเบิก (requisitions) · ล็อตผลิต MX/EX/CU/FN (lots) ·
   // ใบส่งมอบ WIP (transfers) · กล่องสินค้า (fgBoxes) · ผลตรวจ QC (qcRecords) · NCR (ncrs) · แม่พิมพ์/หัวดาย (molds) · ใบสั่งซื้อ (purchaseOrders) ·
   // เอกสารคลังเคมี ST / RB (chemDocs: ใบขอเบิก CR ใบคืน CT ใบนับคลัง RB CC · 20261220010000) · สเปกการอบต่อรหัสยาง (cureSpecs · ฐานข้อมูลรุ่นก่อนไม่ส่ง = ว่าง) — ไม่มีชุดไหนเหลืออยู่ในเครื่อง
   // ชนกันรายระเบียน ไม่ใช่ทั้งชุด · เลขเอกสาร WO/REQ/MX/EX/CU/FN/TR/QC/NCR/RM ออกจากข้อมูลที่มีในฐานข้อมูล (เลขสูงสุดของวันนั้น + 1 · action ส่ง ctx.remote) ซ้ำ = ฐานข้อมูลตอบ RF_STALE
   // ตัวเลขที่ฐานข้อมูลคำนวณเอง (สต็อกล็อตหลังชั่ง ยอดส่งต่อ/คงเหลือของใบส่งมอบ ยอดผลิตของใบสั่งผลิต การใช้แม่พิมพ์) action ยังคำนวณสำเนาของตัวเองให้หน้าจอเห็นทันที — ส่วนต่างที่ตอบกลับแก้ให้ตรงของจริง
-  const REMOTE_LISTS = Object.freeze(["materials", "recipes", "orders", "materialLots", "requisitions", "lots", "transfers", "fgBoxes", "qcRecords", "ncrs", "molds", "purchaseOrders", "chemDocs", "cureSpecs"]);
-  // ชุดที่ส่งขึ้นฐานข้อมูลเฉพาะบางช่อง: สเปกการอบส่งแค่ { id, cure } (ผู้แก้และเวลาเป็นของเซิร์ฟเวอร์)
-  const MASTER_PAYLOAD = Object.freeze({ cureSpecs: ({ id, cure }) => ({ id, cure }) });
+  const REMOTE_LISTS = Object.freeze(["materials", "recipes", "orders", "materialLots", "requisitions", "lots", "transfers", "fgBoxes", "qcRecords", "ncrs", "molds", "purchaseOrders", "chemDocs", "cureSpecs", "standards", "standardTols"]);
+  // ชุดที่ส่งขึ้นฐานข้อมูลเฉพาะบางช่อง (ที่เหลือเป็นของเซิร์ฟเวอร์: Rev. ผู้แก้ เวลา ประวัติค่าเผื่อ) · cureSpecs อ่านอย่างเดียวตั้งแต่ 20270310010000
+  const MASTER_PAYLOAD = Object.freeze({
+    standards: ({ id, itemCode, color, customer, status, values, issues }) => ({ id, itemCode, color, customer, status, values, issues }),
+    standardTols: ({ id, tol }) => ({ id, tol }),
+  });
   const compareKey = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   // กุญแจของระเบียน: วัตถุดิบ = code · สูตร = รหัส + revision · ล็อตวัตถุดิบ = lotNo · ที่เหลือ = id
   const byId = (record) => record.id;
@@ -227,6 +239,8 @@
     purchaseOrders: byId,
     chemDocs: byId,
     cureSpecs: byId,
+    standards: byId,
+    standardTols: byId,
   });
   const deleteKey = (list, target) => (list === "recipes" ? MASTER_KEY.recipes(target ?? {}) : String(target?.code ?? target?.lotNo ?? target?.id ?? ""));
 
@@ -304,7 +318,7 @@
       RF_TRANSFER_CLOSED: "ไม่ต้องสร้างใบส่งมอบระหว่างสถานีแล้ว สถานีถัดไปหยิบล็อตที่ผ่านได้เลย",
       RF_RESET: "ข้อมูล RubberFlow ทดสอบถูกล้างและเริ่มใหม่แล้ว ระบบโหลดข้อมูลล่าสุดให้แล้ว กรุณาลองทำรายการอีกครั้ง",
       RF_NOT_DEPLOYED: "ฐานข้อมูลยังไม่มีระบบ RubberFlow (ยังไม่ได้ติดตั้ง migration) ติดต่อผู้ดูแลระบบ",
-      RF_REVISION_IMMUTABLE: "สูตรฉบับที่อนุมัติแล้วแก้ไม่ได้ ให้ออกฉบับแก้ไขใหม่",
+      RF_REVISION_IMMUTABLE: "ฉบับที่อนุมัติหรือเลิกใช้แล้วแก้ไม่ได้ ให้ออกฉบับแก้ไขใหม่",
       RF_INVALID_SOURCE_JOB: "งาน BOM ที่ใช้สร้างใบสั่งผลิตนี้ใช้ไม่ได้แล้ว (อาจผูกกับ WO อื่นไปแล้ว หรือใบ PI ไม่อยู่ในสถานะผลิต) ระบบโหลดข้อมูลล่าสุดให้แล้ว",
       RF_INSUFFICIENT_STOCK: "สต็อกเคมีพร้อมใช้ไม่พอตามหลัก FEFO (ใบเบิกผสมใช้คลังเคมี RB ให้ขอเบิกจาก ST ก่อน · การจ่ายตามใบขอเบิกใช้คลัง ST · ไม่นับล็อตหมดอายุ กักกัน หรือที่ใบเบิกอื่นจองไว้) ระบบโหลดข้อมูลล่าสุดให้แล้ว",
       RF_OUT_OF_TOLERANCE: "น้ำหนักที่ชั่งอยู่นอกเกณฑ์ ฐานข้อมูลไม่รับ",
@@ -312,7 +326,8 @@
       RF_INVALID_MATERIAL_LOT: "ข้อมูลล็อตวัตถุดิบไม่ถูกต้อง",
       RF_INVALID_CHEM: "ข้อมูลเอกสารคลังเคมีไม่ถูกต้อง (จำนวนต้องมากกว่า 0 ไม่เกินยอดคงค้างหรือยอดในคลัง RB รายการไม่ซ้ำ การปิดยอด ปฏิเสธใบคืน และการนับต้องมีเหตุผล 3-300 ตัวอักษร)",
       RF_INVALID_REQUISITION: "ข้อมูลใบเบิกไม่ถูกต้อง",
-      RF_INVALID_SPEC: "สเปกการอบไม่ถูกต้อง ค่าเป้าหมายต้องมากกว่า 0 ค่าเผื่อต้องไม่ติดลบ และ Oven ไม่มีความดัน",
+      RF_INVALID_STANDARD: "ใบมาตรฐานยังไม่ครบหรือมีค่าที่ใช้ไม่ได้ (ค่ามาตรฐานต้องมากกว่า 0 ค่าเผื่อต้องไม่ติดลบ และรหัสยางต้องมีใน BOM ก่อนอนุมัติ) ระบบโหลดข้อมูลล่าสุดให้แล้ว",
+      RF_STD_COLOR_REQUIRED: "รหัสยางนี้มีใบมาตรฐานหลายสี กรุณาเลือกสีของยาง ระบบโหลดใบล่าสุดให้แล้ว",
       RF_INVALID_LOT: "ข้อมูลล็อตผลิตไม่ถูกต้อง",
       RF_INVALID_TRANSFER: "ข้อมูลใบส่งมอบไม่ถูกต้อง (ล็อตต้องผ่าน QC ครบเวลาตาก และปริมาณไม่เกินที่ส่งต่อได้)",
       RF_INVALID_BOX: "ข้อมูลกล่องสินค้าไม่ถูกต้อง (รับเข้าและย้อนรับเข้าต้องครบทุกกล่องของล็อต การย้อนต้องมีเหตุผล 3-300 ตัวอักษร)",
@@ -322,7 +337,7 @@
       RF_INVALID_MOLD: "ข้อมูลแม่พิมพ์ไม่ถูกต้อง",
       RF_INVALID_PURCHASE: "ข้อมูลใบสั่งซื้อไม่ถูกต้อง (รายการต้องไม่ซ้ำและจำนวนมากกว่า 0 การรับเข้าต้องมีล็อตที่ตรงกับยอดที่รับครั้งนี้ การปิดยอดที่เหลือต้องมีเหตุผล 3-300 ตัวอักษร)",
       RF_INVALID_MATERIAL: "ข้อมูลวัตถุดิบไม่ถูกต้อง รหัสใช้ได้เฉพาะตัวอักษรอังกฤษ ตัวเลข จุด ขีดกลาง และขีดล่าง (ไม่เกิน 40 ตัวอักษร) และต้องมีชื่อ",
-      RF_REVISION_ORDER: "ฉบับแก้ไขของสูตรต้องเรียงต่อจากล่าสุดทีละ 1 ระบบโหลดข้อมูลล่าสุดให้แล้ว กรุณาออกฉบับแก้ไขใหม่อีกครั้ง",
+      RF_REVISION_ORDER: "มีฉบับที่ใหม่กว่านี้แล้ว ระบบโหลดข้อมูลล่าสุดให้แล้ว กรุณาออกฉบับแก้ไขใหม่อีกครั้ง",
       NOT_AUTHORIZED: "ล้างข้อมูล RubberFlow ทดสอบได้เฉพาะผู้ดูแลระบบในโหมดทดสอบ",
       SANDBOX_NOT_ACTIVE: "ต้องเข้าโหมดทดสอบ (เลือกบัญชีทดสอบ) ก่อนจึงล้างข้อมูล RubberFlow ทดสอบได้",
       RF_INVALID_CORRECTION: "ข้อมูลการแก้ไขไม่ถูกต้อง (ต้องมีเหตุผล 3-300 ตัวอักษร และต้องมีค่าที่เปลี่ยนจริง)",
@@ -333,7 +348,7 @@
   }
   // การชน: ระเบียนที่แตะถูกผู้อื่นแก้ไปก่อน · เวอร์ชันฐานไม่ตรงฐานข้อมูล · เลขซ้ำ · สถานะเปลี่ยนไปแล้ว · งาน BOM ที่ผูกเปลี่ยนไป → ตามทันฐานข้อมูลก่อนให้ผู้ใช้ทำรายการใหม่
   // RF_USED_DOWNSTREAM / RF_BELOW_USED (batch 1): ปลายทางที่หน้าจอยังไม่เห็นอาจเพิ่งถูกผู้อื่นบันทึก จึงตามทันเหมือนการชน · RF_INVALID_CORRECTION = ข้อมูลที่ส่งผิดเอง ไม่ใช่การชน
-  const CONFLICT_CODES = Object.freeze(["RF_STALE", "RF_INVALID_PAYLOAD", "RF_CONFLICT", "RF_INVALID_TRANSITION", "RF_INVALID_SOURCE_JOB", "RF_REVISION_ORDER", "RF_RESET", "RF_INSUFFICIENT_STOCK", "RF_LOT_UNAVAILABLE", "RF_USED_DOWNSTREAM", "RF_BELOW_USED", "RF_RESTING"]);
+  const CONFLICT_CODES = Object.freeze(["RF_STALE", "RF_INVALID_PAYLOAD", "RF_CONFLICT", "RF_INVALID_TRANSITION", "RF_INVALID_SOURCE_JOB", "RF_REVISION_ORDER", "RF_RESET", "RF_INSUFFICIENT_STOCK", "RF_LOT_UNAVAILABLE", "RF_USED_DOWNSTREAM", "RF_BELOW_USED", "RF_RESTING", "RF_INVALID_STANDARD", "RF_STD_COLOR_REQUIRED"]);
 
   // พนักงานที่ล็อกอิน (state.employee ของ app.js: บัญชีทดสอบในโหมดทดสอบ หรือพนักงานจริง) → ผู้ใช้ของ RubberFlow
   // planner = กลุ่มวางแผน (admin · ผู้ช่วยผู้จัดการโรงงานขึ้นไป · ผู้จัดการแผนกในสายผลิต · แผนก PP ตรงกับ private.bom_can_edit) ทำได้ทุกอย่างของข้อมูลหลัก · rb = สมาชิกแผนก RB ทุกตำแหน่ง · rbHead = หัวหน้า RB ขึ้นไป (อนุมัติสูตร ปล่อยผลิต)
@@ -674,7 +689,7 @@
   }
 
   // remote = { load(): Promise<snapshot>, save(changes, baseVersion, action, audit, epoch): Promise<delta>, since(version): Promise<delta>, audit(limit): Promise<[{at, user, action, detail}]>, purge(): Promise<{deleted}> }
-  // snapshot = { version, epoch, <ทั้ง 14 ชุด> } · delta = { version, epoch, changes: { <ชุด>: { upsert: [...], delete: [...] } } }
+  // snapshot = { version, epoch, <ทั้ง 16 ชุด> } · delta = { version, epoch, changes: { <ชุด>: { upsert: [...], delete: [...] } } }
   // ไม่ส่ง remote = ทั้งชุดอยู่ใน localStorage เหมือนเดิม (ชุดสาธิต + บทบาทสาธิต) · persona() = ผู้ใช้ปัจจุบันของโหมดฐานข้อมูล
   // storage: { getItem, setItem, removeItem } · seed: buildSeed() · actions: ตาราง action · now: () => ms
   // salesStopped(wo) = WO ที่ยกเลิกพร้อมใบที่ฝ่ายวางแผนเลือกหยุดหลังฝ่ายขายยกเลิกกลางทาง (ตรวจจากข้อมูล BOM ที่โหลดอยู่ · 20261227010000): ยังบันทึกล็อตตกแต่งได้

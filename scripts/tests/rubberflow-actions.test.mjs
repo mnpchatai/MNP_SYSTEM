@@ -317,16 +317,18 @@ test("extrusion caps rework at 10%, auto-holds out-of-spec dimensions and counts
   const transferId = A.createTransfer(d, { lotId: mixing.id, qty: 10 }, ctx("mixer"));
   A.receiveTransfer(d, { id: transferId, qtyReceived: 10 }, ctx("extruder"));
   const transfer = d.transfers.find((row) => row.id === transferId);
-  const base = { transferId: transfer.id, useKg: 5, machine: "EX-11 Extruder Ø90", shift: "D", dieId: "DIE-DS-01", thickness: 2.5, width: 18, weightPerM: 160, goodQty: 30, scrapQty: 1 };
+  const base = { transferId: transfer.id, useKg: 5, machine: "EX-11 Extruder Ø90", shift: "D", dieId: "DIE-DS-01", rpm: 540, thickness: 2.5, width: 18, weightPerM: 160, goodQty: 30, scrapQty: 1 };
+  rejects(() => A.recordExtrusion(structuredClone(d), { ...base, rpm: "" }, ctx("extruder")), /กรุณาระบุรอบเครื่อง/);
   rejects(() => A.recordExtrusion(d, { ...base, reworkKg: 1 }, ctx("extruder")), /ยางหมุนเวียน 16\.7% เกิน 10%/);
   // ตรวจหัวดายหลังหักจากใบส่งมอบ: ในแอปทุก action ทำบนร่างที่ clone ไว้ (store.run) ร่างที่ล้มเหลวจึงถูกทิ้ง เทสต์นี้จึง clone เอง
   rejects(() => A.recordExtrusion(structuredClone(d), { ...base, dieId: "nope" }, ctx("extruder")), /ไม่พบหัวดาย/);
   const die = d.molds.find((mold) => mold.id === "DIE-DS-01");
   const usage = die.usageSinceClean;
-  const lotId = A.recordExtrusion(d, { ...base, thickness: 2.7 }, ctx("extruder"));
+  const lotId = A.recordExtrusion(d, { ...base, rpm: 900, thickness: 2.7 }, ctx("extruder"));
   const lot = d.lots.find((row) => row.id === lotId);
   assert.equal(lot.qc, "hold");
-  assert.deepEqual(lot.holdReasons, ["ความหนา 2.7 mm นอกสเปก 2.5±0.12"]);
+  assert.deepEqual(lot.holdReasons, ["ความหนา 2.7 mm นอกสเปก 2.5±0.12"], "the screw speed is recorded and never holds a lot");
+  assert.equal(lot.params.std.rev, 2, "the lot keeps the sheet it was recorded against");
   assert.equal(die.usageSinceClean, usage + 30);
   assert.equal(transfer.remaining, +(transfer.qtyReceived - 5).toFixed(3));
   assert.equal(lot.sources[0].lotId, transfer.lotId, "genealogy points at the mixing lot");
@@ -334,6 +336,8 @@ test("extrusion caps rework at 10%, auto-holds out-of-spec dimensions and counts
 
 test("curing checks good + scrap against the input, auto-holds on temperature and counts mold shots", () => {
   const d = fresh();
+  // ใบของเส้นขอบประตูให้อบ Oven อย่างเดียวในข้อนี้ (สองขั้นอยู่ใน rubberflow-standards.test.mjs)
+  delete d.standards.find((row) => row.status === "approved" && row.values.raw.th).values.hcm;
   // ล็อตฉีดที่ถูกกักกันในชุดสาธิต: QC ผ่านแล้วส่งต่อไปอบและรับมอบ
   const held = d.lots.find((lot) => lot.stage === "extrusion" && lot.qc === "hold");
   A.addQcRecord(d, { lotId: held.id, values: { hardness: 65 }, result: "pass" }, ctx("qc"));
@@ -342,14 +346,14 @@ test("curing checks good + scrap against the input, auto-holds on temperature an
   A.receiveTransfer(d, { id: transferId, qtyReceived: sendQty }, ctx("curer"));
   const transfer = d.transfers.find((row) => row.id === transferId);
   assert.ok(transfer.remaining >= 100, "enough to cure 100 pieces");
-  const base = { transferId: transfer.id, useQty: 100, moldId: "MD-OR-24", shift: "E", method: "hcm", temp: 200, time: 150, pressure: 150, goodQty: 98, scrapQty: 2 };
+  const base = { transferId: transfer.id, useQty: 100, moldId: "MD-OR-24", shift: "E", temp: 92, time: 50, goodQty: 98, scrapQty: 2 };
   rejects(() => A.recordCuring(d, { ...base, goodQty: 99 }, ctx("curer")), /ต้องไม่เกินปริมาณที่นำเข้าอบ/);
   const mold = d.molds.find((row) => row.id === "MD-OR-24");
   const shots = mold.usageSinceClean;
-  const lotId = A.recordCuring(d, { ...base, temp: 210 }, ctx("curer"));
+  const lotId = A.recordCuring(d, { ...base, temp: 100 }, ctx("curer"));
   const lot = d.lots.find((row) => row.id === lotId);
   assert.equal(lot.qc, "hold");
-  assert.deepEqual(lot.holdReasons, ["อุณหภูมิอบ 210 °C นอกสเปก 200±6"]);
+  assert.deepEqual(lot.holdReasons, ["อุณหภูมิอบ 100 °C นอกสเปก 92±5"]);
   assert.equal(mold.usageSinceClean, shots + Math.ceil(100 / 24));
   assert.equal(lot.machine, mold.name);
 });
@@ -896,4 +900,70 @@ test("mixing is offered only for work orders the database takes a mixing lot for
     requisitions: statuses.map((status) => ({ id: `R-${status}`, orderId: status, status: "issued", lines: [] })),
   };
   assert.deepEqual(rules.mixableRequisitions(data).map((row) => row.orderId), ["released", "in_progress", "on_hold"]);
+});
+
+// ---------- ใบมาตรฐานการผลิต ----------
+const STD_VALUES = () => ({
+  extrusion: { plate: "20", rpm: "30" }, raw: { od: { target: "20" } },
+  oven: { temp: { target: "92" }, min: { target: "60" } },
+});
+// สิทธิ์ตรวจเฉพาะบัญชีของโหมดฐานข้อมูล (โหมดสาธิตซ่อนปุ่มที่หน้าจอ)
+const STD_ACCOUNTS = {
+  planner: { id: "e-pp", name: "ฝ่ายวางแผน ทดสอบ", role: "planner", roleCode: "employee", dept: "PP", planner: true },
+  staff: { id: "e-rb", name: "พนักงาน RB ทดสอบ", role: "rb", roleCode: "employee", dept: "RB", rb: true },
+  head: { id: "e-rbh", name: "หัวหน้า RB ทดสอบ", role: "manager", roleCode: "department_manager", dept: "RB", planner: true, rb: true, rbHead: true },
+  qaHead: { id: "e-qah", name: "หัวหน้า QA ทดสอบ", role: "qc", roleCode: "assistant_department_manager", dept: "QA", qa: true },
+};
+const account = (who) => ({ now: NOW, user: STD_ACCOUNTS[who], remote: true, idSuffix: () => "abc123" });
+const STD_ROW = (extra = {}) => ({ itemCode: "RB-DM09-01-BK01-500-0-20", color: "", customer: "", values: STD_VALUES(), ...extra });
+
+test("standard sheets: the colour leaves the code, one open draft per code + colour + customer, and an approved sheet is never edited in place", () => {
+  const d = fresh();
+  const id = A.saveStandard(d, STD_ROW(), account("planner"));
+  const row = () => d.standards.find((entry) => entry.id === id);
+  assert.match(id, /^STD-\d{8}-/);
+  assert.deepEqual([row().itemCode, row().color, row().rev, row().status], ["RB-DM09-01-500-0-20", "BK01", 1, "draft"]);
+  rejects(() => A.saveStandard(d, STD_ROW({ color: "RD02" }), account("planner")), /สีในรหัสยาง \(BK01\) ไม่ตรงกับสีของใบ/);
+  rejects(() => A.saveStandard(d, STD_ROW(), account("planner")), /มีร่างของรหัส สี และลูกค้านี้อยู่แล้ว \(Rev\.1\)/);
+  const own = A.saveStandard(d, STD_ROW({ customer: "ลูกค้า ทดสอบ" }), account("planner"));
+  assert.equal(d.standards.find((entry) => entry.id === own).rev, 1, "a customer's sheet counts its own revisions");
+  rejects(() => A.saveStandard(d, { ...STD_ROW(), id, values: { ...STD_VALUES(), oven: { temp: { target: "ร้อน" } } } }, account("planner")), /./);
+  A.approveStandards(d, { ids: [id] }, account("head"));
+  rejects(() => A.saveStandard(d, { ...STD_ROW(), id }, account("planner")), /แก้ไม่ได้ ให้ออก Rev\. ใหม่/);
+});
+
+test("standard sheets: approval is all or nothing, retires the revision in use, and belongs to the RB head", () => {
+  const d = fresh();
+  const first = A.saveStandard(d, STD_ROW(), account("planner"));
+  for (const who of ["planner", "staff", "qaHead"]) rejects(() => A.approveStandards(d, { ids: [first] }, account(who)), /ไม่มีสิทธิ์/);
+  A.approveStandards(d, { ids: [first] }, account("head"));
+  const second = A.saveStandard(d, STD_ROW({ values: { ...STD_VALUES(), oven: { temp: { target: "95" }, min: { target: "60" } } } }), account("planner"));
+  const incomplete = A.saveStandard(d, STD_ROW({ itemCode: "RB-DM09-01-BK01-500-0-30", values: { oven: { temp: { target: "92" } } } }), account("head"));
+  const status = (id) => d.standards.find((row) => row.id === id).status;
+  rejects(() => A.approveStandards(d, { ids: [second, incomplete] }, account("head")), /ยังอนุมัติไม่ได้: ไม่มี/);
+  assert.deepEqual([first, second, incomplete].map(status), ["approved", "draft", "draft"], "one bad sheet approves nothing");
+  A.approveStandards(d, { ids: [second] }, account("head"));
+  assert.deepEqual([first, second].map(status), ["retired", "approved"]);
+  assert.ok(d.standards.find((row) => row.id === first).retiredAt > 0);
+  assert.deepEqual([d.standards.find((row) => row.id === second).rev, d.standards.find((row) => row.id === second).approvedBy], [2, account("head").user.name]);
+  assert.match(d.audit[0].action, /อนุมัติใบมาตรฐาน/);
+});
+
+test("standard sheets: planning edits values but not tolerances; the department tolerances keep their history and change later lots only", () => {
+  const d = fresh();
+  const id = A.saveStandard(d, STD_ROW({ values: { ...STD_VALUES(), oven: { temp: { target: "92" }, min: { target: "60" } } } }), account("planner"));
+  const withTol = { ...STD_VALUES(), raw: { od: { target: "20", tol: "0.4" } } };
+  rejects(() => A.saveStandard(d, { ...STD_ROW(), id, values: withTol }, account("planner")), /ไม่มีสิทธิ์/);
+  A.saveStandard(d, { ...STD_ROW(), id, values: withTol }, account("head"));
+  assert.equal(d.standards.find((row) => row.id === id).values.raw.od.tol, 0.4);
+  for (const who of ["planner", "staff"]) rejects(() => A.saveStandardTol(d, { id: "raw", tol: "1" }, account(who)), /ไม่มีสิทธิ์/);
+  rejects(() => A.saveStandard(d, { ...STD_ROW(), id, values: { ...withTol, oven: { temp: { target: "99" }, min: { target: "60" } } } }, account("qaHead")), /ไม่มีสิทธิ์/);
+  A.saveStandard(d, { ...STD_ROW(), id, values: { ...withTol, raw: { od: { target: "20", tol: "0.5" } }, oven: { temp: { target: "92" }, min: { target: "60" } } } }, account("qaHead"));
+  assert.equal(d.standards.find((row) => row.id === id).values.raw.od.tol, 0.5, "the QA head changes tolerances only");
+  rejects(() => A.saveStandardTol(d, { id: "nope", tol: "1" }, account("head")), /ไม่พบค่าเผื่อที่เลือก/);
+  rejects(() => A.saveStandardTol(d, { id: "raw", tol: "-1" }, account("head")), /ตั้งแต่ 0 ขึ้นไป/);
+  assert.deepEqual(A.saveStandardTol(d, { tols: { ovenMin: "8", hcmLow: "5", hcmHigh: "", raw: "" } }, account("head")), ["ovenMin", "hcmHigh"], "only what changed is written");
+  const tol = (key) => d.standardTols.find((row) => row.id === key);
+  assert.deepEqual([tol("ovenMin").tol, tol("hcmHigh").tol, tol("hcmHigh").history.length], [8, null, 2]);
+  assert.deepEqual(d.lots.filter((lot) => lot.params?.std || lot.params?.steps?.some((step) => step.std)).map((lot) => lot.qc), fresh().lots.filter((lot) => lot.params?.std || lot.params?.steps?.some((step) => step.std)).map((lot) => lot.qc), "recorded lots are not judged again");
 });

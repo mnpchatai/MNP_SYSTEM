@@ -1,6 +1,6 @@
 -- RubberFlow สเปกการอบต่อสินค้า (Oven / HCM) และใบเบิกเกินใบสั่งผลิต (20270308010000_rf_cure_specs_extra_requisitions.sql)
--- ตรวจทั้งอนุญาตและปฏิเสธ: โครงสร้างและสิทธิ์ · สินค้าของ WO (itemCode) · saveCureSpec (สิทธิ์ รูปข้อมูลผิดทุกแบบ รหัสไม่รู้จัก ชุด / คำสั่งไม่ตรง
--- RF_STALE เหมือนเดิมไม่เขียน audit) · บันทึกการอบและกักตามสเปกของสินค้า · correctLot (วิธีจากที่เก็บ ล็อตเดิมใช้ค่าคงที่) · ใบเบิก extra (สิทธิ์ เหตุผล
+-- ตรวจทั้งอนุญาตและปฏิเสธ: โครงสร้างและสิทธิ์ · สินค้าของ WO (itemCode) · สเปกการอบเดิมเขียนไม่ได้แล้ว (20270310010000) แต่ยังอ่านได้ · ล็อตอบใหม่ไม่อ่าน
+-- · ล็อตเดิม (ไม่มีคีย์ std) กักตามสเปกของสินค้าเมื่อ correctLot (วิธีจากที่เก็บ ล็อตที่ไม่มีวิธีใช้ค่าคงที่) · ใบเบิก extra (สิทธิ์ เหตุผล
 -- จำนวนชุด ไม่นับในยอดที่ WO ต้องใช้ ยกเลิก ผสม ต้นทุน audit) · แยกโหมดทดสอบ / จริง · ล้างข้อมูลทดสอบ
 -- (authenticated อ่านตาราง rf_* ตรงไม่ได้ จึงอ่านตารางและแก้ข้อมูลตั้งต้นด้วย reset role เสมอ)
 begin;
@@ -22,8 +22,6 @@ select ok('rf_cure_specs' = any (private.sandbox_unguarded_tables()), 'the sandb
 select ok('rf_part_categories' = any (private.sandbox_unguarded_tables()) and 'rf_chem_docs' = any (private.sandbox_unguarded_tables()), 'and keeps the earlier ones');
 select ok((select bool_and(p.prosecdef and p.proconfig @> array['search_path=""']) from pg_proc p
            where p.oid in ('private.rf_order_item_code(public.rf_orders)'::regprocedure,
-                           'private.rf_parse_cure(jsonb)'::regprocedure,
-                           'private.rf_save_cure_specs(uuid,jsonb,bigint,bigint)'::regprocedure,
                            'private.rf_save_requisitions(uuid,text,boolean,text,jsonb,bigint,bigint)'::regprocedure,
                            'private.rf_lot_values(text,jsonb,numeric,numeric,numeric,public.rf_requisitions,public.rf_orders,boolean)'::regprocedure,
                            'private.rf_save_lots(public.employees,text,boolean,boolean,text,jsonb,bigint,bigint)'::regprocedure,
@@ -34,10 +32,12 @@ select ok((select bool_and(p.prosecdef and p.proconfig @> array['search_path=""'
 select ok(not exists (
     select 1 from pg_proc p
     where p.pronamespace = 'private'::regnamespace
-      and p.proname in ('rf_order_item_code', 'rf_parse_cure', 'rf_save_cure_specs', 'rf_client_actions', 'rf_save_requisitions', 'rf_lot_values',
+      and p.proname in ('rf_order_item_code', 'rf_client_actions', 'rf_save_requisitions', 'rf_lot_values',
                         'rf_save_lots', 'rf_correct_lot', 'rf_records', 'rf_delta')
       and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'))),
   'neither anon nor authenticated may execute the private functions');
+select ok(to_regprocedure('private.rf_parse_cure(jsonb)') is null and to_regprocedure('private.rf_save_cure_specs(uuid,jsonb,bigint,bigint)') is null,
+  'the cure spec writer and parser are gone (20270310010000)');
 select ok(has_function_privilege('authenticated', 'public.app_rf_save(jsonb,bigint,text,jsonb,text)', 'execute')
       and not has_function_privilege('anon', 'public.app_rf_save(jsonb,bigint,text,jsonb,text)', 'execute')
       and has_function_privilege('authenticated', 'public.app_sandbox_purge_rf()', 'execute')
@@ -48,7 +48,7 @@ select throws_ok($$ select * from public.rf_cure_specs $$, '42501', null, 'a sig
 select throws_ok($$ insert into public.rf_cure_specs (item_code, cure) values ('X', '{}') $$, '42501', null, 'nor insert one');
 select throws_ok($$ update public.rf_cure_specs set cure = '{}' $$, '42501', null, 'nor change one');
 select throws_ok($$ delete from public.rf_cure_specs $$, '42501', null, 'nor delete one');
-select throws_ok($$ select private.rf_parse_cure('{}') $$, '42501', null, 'nor call the helper');
+select throws_ok($$ select private.rf_records(0) $$, '42501', null, 'nor read them through the private reader');
 set local role anon;
 select throws_ok($$ select * from public.rf_cure_specs $$, '42501', null, 'an anonymous client cannot read them');
 reset role;
@@ -76,15 +76,15 @@ $$;
 create function ce_t.sec(p_list text, p_rows jsonb) returns jsonb language sql immutable as $$
   select jsonb_build_object(p_list, jsonb_build_object('upsert', p_rows))
 $$;
--- สเปกการอบ
-create function ce_t.specs(p_rows jsonb, p_base bigint default null) returns jsonb language sql volatile as $$
-  select ce_t.rf(ce_t.sec('cureSpecs', p_rows), 'saveCureSpec', p_base)
+-- สเปกการอบเดิมเขียนผ่าน RPC ไม่ได้แล้ว: ใส่ / แก้ตรงในตารางแบบที่ตัวเขียนเดิมเก็บ
+create function ce_t.set_spec(p_item text, p_cure jsonb) returns void language sql volatile security definer as $$
+  insert into public.rf_cure_specs (is_test, item_code, cure) values (true, p_item, p_cure)
+  on conflict (item_code, is_test) do update set cure = excluded.cure, updated_at = now();
+  update public.rf_master_state set version = version + 1 where is_test;
 $$;
-create function ce_t.spec(p_item text, p_cure jsonb, p_base bigint default null) returns jsonb language sql volatile as $$
-  select ce_t.specs(jsonb_build_array(jsonb_build_object('id', p_item, 'cure', p_cure)), p_base)
+create function ce_t.oven_temp(p_target numeric) returns jsonb language sql immutable as $$
+  select jsonb_build_object('oven', jsonb_build_object('temp', jsonb_build_object('target', p_target, 'tol', 5)))
 $$;
-create function ce_t.pair(p_target numeric, p_tol numeric) returns jsonb language sql immutable as $$ select jsonb_build_object('target', p_target, 'tol', p_tol) $$;
-create function ce_t.oven_temp(p_target numeric) returns jsonb language sql stable as $$ select jsonb_build_object('oven', jsonb_build_object('temp', ce_t.pair(p_target, 5))) $$;
 create function ce_t.cure(p_item text) returns jsonb language sql stable as $$ select ce_t.rec('cureSpecs', p_item) -> 'cure' $$;
 -- อ่านตารางและ audit ข้ามสิทธิ์ (ของตัวช่วยทดสอบเท่านั้น)
 create function ce_t.audit() returns jsonb language sql stable security definer as $$
@@ -120,6 +120,21 @@ create function ce_t.fix(p_list text, p_id text, p_patch jsonb, p_action text) r
   select ce_t.rf(ce_t.sec(p_list, jsonb_build_array(
     ce_t.rec(p_list, p_id) || p_patch
     || jsonb_build_object(case when p_action like 'cancel%' then 'cancel' else 'correction' end, jsonb_build_object('reason', 'ทดสอบแก้ไข')))), p_action)
+$$;
+-- ล็อตอบที่บันทึกก่อนมีใบมาตรฐาน (ไม่มีคีย์ std) ของ WO-<p_wo> จากใบส่งมอบ TR-<p_wo> 10 ชิ้น
+create function ce_t.old_lot(p_id text, p_wo text, p_params jsonb) returns void language sql volatile security definer as $$
+  insert into public.rf_lots (is_test, lot_no, stage, order_no, uom, mold_id, good_qty, qc, sources, params) values
+    (true, p_id, 'curing', 'WO-' || p_wo, 'pcs', 'MD-T', 10, 'pass',
+     jsonb_build_array(jsonb_build_object('type', 'transfer', 'id', 'TR-' || p_wo, 'lotId', 'EX-' || p_wo, 'qty', 10)), p_params);
+  update public.rf_master_state set version = version + 1 where is_test;
+$$;
+-- ผลของค่าชุดหนึ่งบนล็อตเดิม: ใส่ล็อตที่เวลาต่างไป 1 แล้วหัวหน้า RB แก้เป็น p_params (กติกาเดิมตัดสินตอนแก้)
+create function ce_t.judge(p_id text, p_wo text, p_params jsonb) returns text language plpgsql volatile as $$
+begin
+  perform ce_t.old_lot(p_id, p_wo, p_params || jsonb_build_object('time', (p_params ->> 'time')::numeric + 1));
+  perform ce_t.fix('lots', p_id, jsonb_build_object('params', p_params), 'correctLot');
+  return ce_t.verdict(p_id);
+end;
 $$;
 -- ใบเบิก: p_extra = null คือใบปกติ
 create function ce_t.reqrow(p_id text, p_wo text, p_batches numeric, p_extra jsonb default null) returns jsonb language sql immutable as $$
@@ -187,101 +202,32 @@ select is(ce_t.rec('orders', 'WO-G') ->> 'itemCode', 'P-RM', 'so does one whose 
 select ok(not (ce_t.rec('orders', 'WO-E') ? 'itemCode'), 'no job and no product code: the key is absent');
 select is(public.app_rf_master() -> 'cureSpecs', '[]'::jsonb, 'the snapshot has an empty spec list (the real spec is not visible)');
 
--- 5. saveCureSpec: สิทธิ์ ---------------------------------------------------------------------------------------------------
-select throws_ok($$ select ce_t.spec('RB-T-01', ce_t.oven_temp(160)) $$, 'RF_FORBIDDEN', 'RB staff cannot set a spec');
-select throws_ok($$ select ce_t.spec('NOPE', '"x"'::jsonb) $$, 'RF_FORBIDDEN', 'the right is checked before the content');
-select throws_ok($$ select ce_t.rf(ce_t.sec('orders', '[{}]'::jsonb), 'saveCureSpec') $$, 'RF_FORBIDDEN', 'and before the section');
-select throws_ok($$ select public.app_rf_save('[]'::jsonb, 0, 'saveCureSpec') $$, 'RF_FORBIDDEN', 'and before the payload shape');
-select public.app_sandbox_enter(current_setting('test.p_sbx_qa_staff')::uuid);
-select throws_ok($$ select ce_t.spec('RB-T-01', ce_t.oven_temp(160)) $$, 'RF_FORBIDDEN', 'QA staff cannot');
-select public.app_sandbox_enter(current_setting('test.p_sbx_st_staff')::uuid);
-select throws_ok($$ select ce_t.spec('RB-T-01', ce_t.oven_temp(160)) $$, 'RF_FORBIDDEN', 'ST staff cannot');
-select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);
-select throws_ok($$ select ce_t.spec('RB-T-01', ce_t.oven_temp(160)) $$, 'RF_FORBIDDEN', 'the planner cannot');
-select public.app_sandbox_enter(current_setting('test.p_sbx_pk_mgr')::uuid);
-select throws_ok($$ select ce_t.spec('RB-T-01', ce_t.oven_temp(160)) $$, 'RF_FORBIDDEN', 'the head of another department cannot');
-select is(ce_t.spec_rows(), 0, 'nothing was stored by any of them');
-
--- 6. saveCureSpec: รูปข้อมูลและชุดที่ผิด -------------------------------------------------------------------------------------------
-select public.app_sandbox_enter(current_setting('test.p_sbx_rb_mgr')::uuid);
+-- 5. สเปกการอบเดิมเลิกเขียนแล้ว: ไม่มีคำสั่งและไม่รับชุด cureSpecs ----------------------------------------------------------
 select set_config('test.a0', ce_t.audits()::text, true);
-select throws_ok(format($q$ select ce_t.spec('RB-T-01', %L::jsonb) $q$, x.cure), 'RF_INVALID_SPEC', 'refused: ' || x.why)
-from (values
-  ('"x"', 'cure is text'), ('[]', 'cure is a list'), ('null', 'cure is null'), ('7', 'cure is a number'),
-  ('{"press":{}}', 'unknown method'), ('{"oven":1}', 'method is a number'), ('{"oven":null}', 'method is null'), ('{"hcm":[]}', 'method is a list'),
-  ('{"oven":{"pressure":{"target":1,"tol":0}}}', 'pressure under oven'), ('{"hcm":{"speed":{"target":1,"tol":0}}}', 'unknown key'),
-  ('{"oven":{"temp":160}}', 'value is not a pair'), ('{"oven":{"temp":null}}', 'value is null'), ('{"oven":{"temp":[160,5]}}', 'value is a list'),
-  ('{"oven":{"temp":{}}}', 'empty pair'), ('{"oven":{"temp":{"target":160}}}', 'no tol'), ('{"oven":{"temp":{"tol":5}}}', 'no target'),
-  ('{"oven":{"temp":{"target":160,"tol":5,"min":1}}}', 'another key in the pair'),
-  ('{"oven":{"temp":{"target":0,"tol":5}}}', 'target zero'), ('{"oven":{"temp":{"target":-1,"tol":5}}}', 'target negative'),
-  ('{"oven":{"temp":{"target":1000000.1,"tol":5}}}', 'target too big'), ('{"oven":{"time":{"target":10,"tol":-0.1}}}', 'tol negative'),
-  ('{"hcm":{"pressure":{"target":10,"tol":1000001}}}', 'tol too big'), ('{"oven":{"temp":{"target":"160","tol":5}}}', 'target is text'),
-  ('{"oven":{"temp":{"target":160,"tol":null}}}', 'tol is null'), ('{"oven":{},"hcm":{"temp":{"target":0,"tol":0}}}', 'one bad value among good ones')
-) as x(cure, why);
-select throws_ok($$ select ce_t.specs('[{"id":"RB-T-01"}]'::jsonb) $$, 'RF_INVALID_SPEC', 'refused: no cure');
-select throws_ok($$ select ce_t.specs('[{"cure":{}}]'::jsonb) $$, 'RF_INVALID_SPEC', 'refused: no id');
-select throws_ok($$ select ce_t.specs('[{"id":"  ","cure":{}}]'::jsonb) $$, 'RF_INVALID_SPEC', 'refused: blank id');
-select throws_ok($$ select ce_t.specs('[{"id":7,"cure":{}}]'::jsonb) $$, 'RF_INVALID_SPEC', 'refused: id is a number');
-select throws_ok($$ select ce_t.spec(repeat('R', 61), '{}') $$, 'RF_INVALID_SPEC', 'refused: id over 60 characters');
-select throws_ok($$ select ce_t.specs('[7]'::jsonb) $$, 'RF_INVALID_SPEC', 'refused: row is not an object');
-select throws_ok($$ select ce_t.specs('[{"id":"RB-T-01","cure":{}},{"id":"RB-T-01","cure":{}}]'::jsonb) $$, 'RF_INVALID_SPEC', 'refused: the same item twice');
-select throws_ok($$ select ce_t.specs('[{"id":"RB-T-01","cure":{}},{"id":"NOPE","cure":{}}]'::jsonb) $$, 'RF_INVALID_SPEC', 'refused: unknown item (and the good row is not kept)');
-select throws_ok($$ select ce_t.spec('FG-T', '{}') $$, 'RF_INVALID_SPEC', 'refused: an item that is not rubber');
-select throws_ok($$ select ce_t.spec('RB-REAL', '{}') $$, 'RF_INVALID_SPEC', 'refused: an item of the real side only');
-select throws_ok($$ select ce_t.spec('CLIENT-SAYS', '{}') $$, 'RF_INVALID_SPEC', 'refused: the itemCode a client once sent is not known');
-select throws_ok(format($q$ select ce_t.rf(ce_t.sec('cureSpecs', '[{"id":"RB-T-01","cure":{}}]'), %L) $q$, x.action), 'RF_INVALID_SPEC', 'refused: the spec list with ' || x.action)
-from unnest(array['saveMaterial', 'recordCuring', 'createRequisition', 'shipBoxes', 'countRbStock', 'correctLot']) as x(action);
-select throws_ok(format($q$ select ce_t.rf(ce_t.sec(%L, '[{}]'), 'saveCureSpec') $q$, x.s), 'RF_INVALID_SPEC', 'refused: saveCureSpec with ' || x.s)
-from unnest(array['materials', 'recipes', 'orders', 'molds', 'materialLots', 'requisitions', 'lots', 'transfers', 'fgBoxes', 'qcRecords', 'ncrs', 'purchaseOrders', 'chemDocs']) as x(s);
-select throws_ok($$ select ce_t.rf('{"cureSpecs":{"delete":["RB-T-01"]}}', 'saveCureSpec') $$, 'RF_INVALID_PAYLOAD', 'there is no delete');
-select is(ce_t.spec_rows(), 0, 'no refused spec was stored');
+select throws_ok($$ select ce_t.rf(ce_t.sec('cureSpecs', '[{"id":"RB-T-01","cure":{}}]'), 'saveCureSpec') $$, 'RF_INVALID_ACTION', 'RB staff cannot save a cure spec');
+select public.app_sandbox_enter(current_setting('test.p_sbx_qa_mgr')::uuid);
+select throws_ok($$ select ce_t.rf(ce_t.sec('cureSpecs', '[{"id":"RB-T-01","cure":{}}]'), 'saveCureSpec') $$, 'RF_INVALID_ACTION', 'nor the QA head');
+select public.app_sandbox_enter(current_setting('test.p_sbx_rb_mgr')::uuid);
+select throws_ok($$ select ce_t.rf(ce_t.sec('cureSpecs', '[{"id":"RB-T-01","cure":{}}]'), 'saveCureSpec') $$, 'RF_INVALID_ACTION', 'nor the RB head');
+select throws_ok(format($q$ select ce_t.rf(ce_t.sec('cureSpecs', '[{"id":"RB-T-01","cure":{}}]'), %L) $q$, x.action), 'RF_INVALID_PAYLOAD', 'refused: the spec list with ' || x.action)
+from unnest(array['saveMaterial', 'recordCuring', 'createRequisition', 'shipBoxes', 'countRbStock', 'correctLot', 'saveStandard', 'saveStandardTol']) as x(action);
+select is(ce_t.spec_rows(), 0, 'no spec was stored');
 select is(ce_t.audits(), current_setting('test.a0')::integer, 'and no refusal wrote an audit entry');
 
--- 7. saveCureSpec: บันทึก ----------------------------------------------------------------------------------------------------
+-- 6. สเปกที่เก็บไว้ยังอ่านได้ (ใช้แก้ล็อตเดิม) --------------------------------------------------------------------------------
 select set_config('test.v0', ce_t.rver()::text, true);
 select set_config('test.spec1', '{"oven":{"temp":{"target":160,"tol":5},"time":{"target":240,"tol":10}},"hcm":{"temp":{"target":200,"tol":6},"time":{"target":150,"tol":10},"pressure":{"target":150,"tol":15}}}', true);
-select lives_ok($$ select ce_t.spec('RB-T-01', current_setting('test.spec1')::jsonb) $$, 'the RB head sets both methods of an item');
-select is(ce_t.rver(), current_setting('test.v0')::bigint + 1, 'the counter moves once');
-select is(ce_t.cure('RB-T-01'), current_setting('test.spec1')::jsonb, 'stored as sent');
+select ce_t.set_spec('RB-T-01', current_setting('test.spec1')::jsonb);
+select ce_t.set_spec('RB-T-02', ce_t.oven_temp(180));
+select ce_t.set_spec('P-RM', ce_t.oven_temp(105));
+select is(ce_t.cure('RB-T-01'), current_setting('test.spec1')::jsonb, 'a stored spec is still in the snapshot');
 select is((select jsonb_agg(k order by k) from jsonb_object_keys(ce_t.rec('cureSpecs', 'RB-T-01')) k), '["createdAt","cure","id","updatedAt","updatedBy"]'::jsonb,
   'the record has the contract keys');
-select ok(ce_t.rec('cureSpecs', 'RB-T-01') ->> 'updatedBy' like '%RB%', 'with the name of the persona who saved it');
-select is(ce_t.audit() -> 'cure_specs', jsonb_build_array(jsonb_build_object('item', 'RB-T-01', 'before', null, 'after', current_setting('test.spec1')::jsonb)),
-  'the audit entry holds the new spec (before is null)');
-select is(ce_t.audit() ->> 'client_action', 'saveCureSpec', 'under the right action');
-select is((public.app_rf_master_since(current_setting('test.v0')::bigint) -> 'changes' -> 'cureSpecs' -> 'upsert' -> 0 ->> 'id'), 'RB-T-01', 'the delta carries the new spec');
+select is((select jsonb_agg(x ->> 'id' order by x ->> 'id') from jsonb_array_elements(public.app_rf_master_since(current_setting('test.v0')::bigint) -> 'changes' -> 'cureSpecs' -> 'upsert') x),
+  '["P-RM","RB-T-01","RB-T-02"]'::jsonb, 'the delta carries them');
 select is(jsonb_array_length(public.app_rf_master_since(ce_t.rver()) -> 'changes' -> 'cureSpecs' -> 'upsert'), 0, 'and nothing when up to date');
 
--- เหมือนเดิม = ไม่เขียน (แม้เวอร์ชันฐานเก่า)
-select set_config('test.a0', ce_t.audits()::text, true);
-select set_config('test.v1', ce_t.rver()::text, true);
-select lives_ok($$ select ce_t.spec('RB-T-01', current_setting('test.spec1')::jsonb, current_setting('test.v0')::bigint) $$, 'an identical spec is accepted even from a stale client');
-select ok(ce_t.rver() = current_setting('test.v1')::bigint and ce_t.audits() = current_setting('test.a0')::integer, 'without a version bump or an audit entry');
-select throws_ok($$ select ce_t.spec('RB-T-01', ce_t.oven_temp(170), current_setting('test.v0')::bigint) $$, 'RF_STALE', 'a different spec from a stale client is refused');
-
-select lives_ok($$ select ce_t.spec('RB-T-02', ce_t.oven_temp(180)) $$, 'another item of the same recipe gets its own oven-only spec');
-select public.app_sandbox_enter(current_setting('test.p_sbx_qa_mgr')::uuid);
-select lives_ok($$ select ce_t.specs(jsonb_build_array(
-    jsonb_build_object('id', 'RB-T-01', 'cure', current_setting('test.spec1')::jsonb),
-    jsonb_build_object('id', 'P-RM', 'cure', ce_t.oven_temp(100) || '{"hcm":{}}'::jsonb))) $$,
-  'the QA head sets a spec for the product code of a manual work order');
-select is(ce_t.cure('P-RM'), ce_t.oven_temp(100), 'a method without any value is stored as absent');
-select is(ce_t.audit() -> 'cure_specs', jsonb_build_array(jsonb_build_object('item', 'P-RM', 'before', null, 'after', ce_t.oven_temp(100))),
-  'only the row that changed is in the audit entry');
-select lives_ok($$ select ce_t.spec('P-RM', ce_t.oven_temp(105)) $$, 'the QA head changes it');
-select is(ce_t.audit() -> 'cure_specs', jsonb_build_array(jsonb_build_object('item', 'P-RM', 'before', ce_t.oven_temp(100), 'after', ce_t.oven_temp(105))),
-  'the audit entry holds before and after from the stored row');
-select ok(ce_t.rec('cureSpecs', 'P-RM') ->> 'updatedBy' like '%QA%', 'and the last editor is the QA head');
-select public.app_sandbox_enter(current_setting('test.p_sbx_ft_fm')::uuid);
-select lives_ok($$ select ce_t.spec('RB-T-NOWO', '{}') $$, 'the factory manager saves an empty spec for a rubber item without a work order');
-select is(ce_t.cure('RB-T-NOWO'), '{}'::jsonb, 'an empty spec is a valid row');
-select public.app_sandbox_enter(current_setting('test.p_sbx_ft_afm')::uuid);
-select lives_ok($$ select ce_t.spec(repeat('R', 60), '{"hcm":{"temp":{"target":1000000,"tol":0},"time":{"target":0.5,"tol":1000000}}}') $$,
-  'the assistant factory manager (RB head rule) saves the limit values for a 60 character code');
-select public.app_sandbox_enter(current_setting('test.p_sbx_mgt_gm')::uuid);
-select lives_ok($$ select ce_t.spec('RB-T-NOWO', '{"oven":{"time":{"target":30,"tol":1}}}') $$, 'the general manager can too');
-
--- 8. บันทึกการอบ ------------------------------------------------------------------------------------------------------------
+-- 7. ล็อตอบใหม่: ไม่อ่าน rf_cure_specs (ใช้ใบมาตรฐาน: rf_standards.test.sql) ยังไม่มีใบ = ไม่กัก -----------------------------
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
 select throws_ok(format($q$ select ce_t.cu('CU-X', 'TR-1', %L::jsonb) $q$, x.params), 'RF_INVALID_LOT', 'no lot: ' || x.why)
 from (values
@@ -290,41 +236,43 @@ from (values
   ('{"method":"steam","temp":160,"time":240}', 'unknown method'), ('{"method":"OVEN","temp":160,"time":240}', 'wrong case'),
   ('{"method":1,"temp":160,"time":240}', 'method is a number'), ('{"method":["oven"],"temp":160,"time":240}', 'method is a list'),
   ('{"method":"oven","time":240}', 'no temperature'), ('{"method":"oven","temp":160}', 'no time'),
-  ('{"method":"oven","temp":"160","time":240}', 'temperature is text'), ('{"method":"hcm","temp":200,"time":150}', 'HCM without pressure'),
-  ('{"method":"hcm","temp":200,"time":150,"pressure":null}', 'HCM with a null pressure'), ('{"method":"hcm","temp":200,"time":150,"pressure":"x"}', 'HCM pressure is text')
+  ('{"method":"oven","temp":"160","time":240}', 'temperature is text'), ('{"method":"hcm","temp":200,"time":150,"pressure":150}', 'HCM in the old shape'),
+  ('{"method":"hcm","cabinets":"x"}', 'HCM cabinets are text'),
+  ('{"method":"hcm","cabinets":[{"temp":200,"speed":2},{"temp":200,"speed":2},{"temp":200,"speed":2}]}', 'HCM with three cabinets'),
+  ('{"method":"hcm","cabinets":[{"temp":200,"speed":2},{"temp":200,"speed":2},{"temp":200,"speed":2},{"temp":200}]}', 'HCM without a speed')
 ) as x(params, why);
 select is(ce_t.lot_rows(), 0, 'nothing was stored');
+select lives_ok($$ select ce_t.cu('CU-N1', 'TR-1', ce_t.oven(154, 260)) $$, 'an oven cure outside the old spec');
+select is(ce_t.lot('CU-N1') -> 'params', '{"method":"oven","temp":154,"time":260,"std":null}'::jsonb, 'is stored with its method, no pressure and no sheet');
+select is(ce_t.verdict('CU-N1'), 'pass []', 'and is not held: the old spec does not apply to a new lot');
+select lives_ok($$ select ce_t.cu('CU-N2', 'TR-1', ce_t.oven(160, 240) || '{"pressure":"ignored"}'::jsonb) $$, 'an oven pressure is ignored, whatever it is');
+select ok(not (ce_t.lot('CU-N2') -> 'params' ? 'pressure'), 'and not stored');
+select lives_ok($$ select ce_t.cu('CU-N3', 'TR-1', '{"method":"hcm","time":161,"pressure":170,"cabinets":[{"temp":1,"speed":1},{"temp":2,"speed":1},{"temp":3,"speed":1},{"temp":4,"speed":1}]}') $$, 'an HCM cure of the four cabinets');
+select is(ce_t.lot('CU-N3') -> 'params', '{"method":"hcm","std":null,"cabinets":[{"temp":1,"speed":1},{"temp":2,"speed":1},{"temp":3,"speed":1},{"temp":4,"speed":1}]}'::jsonb, 'keeps neither time nor pressure');
+select is(ce_t.verdict('CU-N3'), 'pass []', 'and is not held');
+select lives_ok($$ select ce_t.cu('CU-N4', 'TR-M', ce_t.oven(160, 1)) $$, 'a manual work order');
+select is(ce_t.verdict('CU-N4'), 'pass []', 'is not judged by the old spec of its product code either');
 
-select lives_ok($$ select ce_t.cu('CU-1', 'TR-1', ce_t.oven(160, 240)) $$, 'an oven cure in spec is recorded');
-select is(ce_t.lot('CU-1') -> 'params', '{"method":"oven","temp":160,"time":240}'::jsonb, 'with its method and no pressure');
-select is(ce_t.verdict('CU-1'), 'pass []', 'and passes, although it is far from the old 200 / 150 / 150 constants');
-select lives_ok($$ select ce_t.cu('CU-2', 'TR-1', ce_t.oven(165, 250) || '{"pressure":"ignored"}'::jsonb) $$, 'an oven pressure is ignored, whatever it is');
-select ok(not (ce_t.lot('CU-2') -> 'params' ? 'pressure'), 'and not stored');
-select is(ce_t.verdict('CU-2'), 'pass []', 'values on the tolerance limit pass');
-select lives_ok($$ select ce_t.cu('CU-3', 'TR-1', ce_t.oven(154, 260)) $$, 'an oven cure out of spec is recorded');
-select is(ce_t.verdict('CU-3'), 'hold ["อุณหภูมิอบ 154 °C นอกสเปก 160±5", "เวลาอบ 260 นาที นอกสเปก 240±10"]', 'and held, with the oven time in minutes');
-select lives_ok($$ select ce_t.cu('CU-4', 'TR-1', ce_t.hcm(207, 161, 170)) $$, 'an HCM cure out of spec');
-select is(ce_t.verdict('CU-4'), 'hold ["อุณหภูมิอบ 207 °C นอกสเปก 200±6", "เวลาอบ 161 s นอกสเปก 150±10", "ความดัน 170 bar นอกสเปก 150±15"]', 'is held for all three, time in seconds');
+-- 8. ล็อตเดิมที่มีวิธีอบ: แก้แล้วเทียบสเปกของสินค้าและวิธีนั้น เฉพาะคีย์ที่กำหนด ------------------------------------------------
+select public.app_sandbox_enter(current_setting('test.p_sbx_rb_mgr')::uuid);
+select is(ce_t.judge('CU-1', '1', ce_t.oven(160, 240)), 'pass []', 'an oven lot in spec passes, although it is far from the old 200 / 150 / 150 constants');
+select is(ce_t.judge('CU-2', '1', ce_t.oven(165, 250)), 'pass []', 'values on the tolerance limit pass');
+select is(ce_t.judge('CU-3', '1', ce_t.oven(154, 260)), 'hold ["อุณหภูมิอบ 154 °C นอกสเปก 160±5", "เวลาอบ 260 นาที นอกสเปก 240±10"]', 'out of spec is held, with the oven time in minutes');
+select is(ce_t.judge('CU-4', '1', ce_t.hcm(207, 161, 170)), 'hold ["อุณหภูมิอบ 207 °C นอกสเปก 200±6", "เวลาอบ 161 s นอกสเปก 150±10", "ความดัน 170 bar นอกสเปก 150±15"]', 'an HCM lot is held for all three, time in seconds');
 select is(ce_t.lot('CU-4') -> 'params', '{"method":"hcm","temp":207,"time":161,"pressure":170}'::jsonb, 'and keeps its pressure');
-select lives_ok($$ select ce_t.cu('CU-5', 'TR-1', ce_t.hcm(194, 140, 135)) $$, 'HCM on the lower limits');
-select is(ce_t.verdict('CU-5'), 'pass []', 'passes');
+select is(ce_t.judge('CU-5', '1', ce_t.hcm(194, 140, 135)), 'pass []', 'HCM on the lower limits passes');
 -- สินค้าคนละตัวของสูตรเดียวกันใช้สเปกคนละชุด
-select lives_ok($$ select ce_t.cu('CU-6', 'TR-2', ce_t.oven(160, 240)) $$, 'the same values on the other item of the recipe');
-select is(ce_t.verdict('CU-6'), 'hold ["อุณหภูมิอบ 160 °C นอกสเปก 180±5"]', 'are held by that item''s spec, and its time (no key) is not checked');
-select lives_ok($$ select ce_t.cu('CU-7', 'TR-2', ce_t.oven(180, 9999)) $$, 'only the defined key counts');
-select is(ce_t.verdict('CU-7'), 'pass []', 'so it passes');
-select lives_ok($$ select ce_t.cu('CU-8', 'TR-2', ce_t.hcm(1, 1, 1)) $$, 'a method without a spec');
-select is(ce_t.verdict('CU-8'), 'pass []', 'is recorded and never held');
-select lives_ok($$ select ce_t.cu('CU-9', 'TR-3', ce_t.oven(999, 999)) $$, 'an item without any spec (only the real side has one)');
-select is(ce_t.verdict('CU-9'), 'pass []', 'is recorded and never held');
-select lives_ok($$ select ce_t.cu('CU-10', 'TR-M', ce_t.oven(160, 1)) $$, 'a manual work order');
-select is(ce_t.verdict('CU-10'), 'hold ["อุณหภูมิอบ 160 °C นอกสเปก 105±5"]', 'is judged by the spec of its product code');
+select is(ce_t.judge('CU-6', '2', ce_t.oven(160, 240)), 'hold ["อุณหภูมิอบ 160 °C นอกสเปก 180±5"]', 'the other item of the recipe has its own spec, and its time (no key) is not checked');
+select is(ce_t.judge('CU-7', '2', ce_t.oven(180, 9999)), 'pass []', 'only the defined key counts');
+select is(ce_t.judge('CU-8', '2', ce_t.hcm(1, 1, 1)), 'pass []', 'a method without a spec is never held');
+select is(ce_t.judge('CU-9', '3', ce_t.oven(999, 999)), 'pass []', 'an item without any spec (only the real side has one) is never held');
+select is(ce_t.judge('CU-10', 'M', ce_t.oven(160, 1)), 'hold ["อุณหภูมิอบ 160 °C นอกสเปก 105±5"]', 'a manual work order is judged by the spec of its product code');
 
 -- 9. แก้สเปกไม่แตะล็อตเดิม · correctLot -----------------------------------------------------------------------------------------
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_mgr')::uuid);
 select set_config('test.lot3', ce_t.lot('CU-3')::text, true);
 select set_config('test.spec2', '{"oven":{"temp":{"target":155,"tol":2},"time":{"target":200,"tol":10}},"hcm":{"temp":{"target":200,"tol":6},"pressure":{"target":150,"tol":15}}}', true);
-select lives_ok($$ select ce_t.spec('RB-T-01', current_setting('test.spec2')::jsonb) $$, 'the spec is changed');
+select lives_ok($$ select ce_t.set_spec('RB-T-01', current_setting('test.spec2')::jsonb) $$, 'the stored spec is changed');
 select is(ce_t.lot('CU-3'), current_setting('test.lot3')::jsonb, 'a recorded lot is not touched');
 select is(ce_t.verdict('CU-1'), 'pass []', 'nor is one that the new spec would hold');
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
@@ -339,15 +287,19 @@ select is(ce_t.lot('CU-1') -> 'params', '{"method":"oven","temp":161,"time":240}
 select is(ce_t.lot('CU-1') -> 'corrections' -> -1 -> 'changes', '{"temp":[160,161]}'::jsonb, 'only the temperature is in the changes');
 select is(ce_t.verdict('CU-1'), 'hold ["อุณหภูมิอบ 161 °C นอกสเปก 155±2", "เวลาอบ 240 นาที นอกสเปก 200±10"]', 'judged by the spec as it is now');
 -- ปลดล็อตที่กักได้เฉพาะ QA: หัวหน้า RB ลบสเปกแล้วแก้ช่องอื่นของล็อต ผลกักเดิมคงอยู่
-select lives_ok($$ select ce_t.spec('RB-T-01', '{}'::jsonb) $$, 'the RB head clears the spec');
+select lives_ok($$ select ce_t.set_spec('RB-T-01', '{}'::jsonb) $$, 'the spec is cleared');
 select lives_ok($$ select ce_t.fix('lots', 'CU-1', '{"scrapReason":"note 2"}', 'correctLot') $$, 'and corrects something other than the cure values');
 select is(ce_t.verdict('CU-1'), 'hold ["อุณหภูมิอบ 161 °C นอกสเปก 155±2", "เวลาอบ 240 นาที นอกสเปก 200±10"]', 'the lot stays on hold with its reasons');
-select lives_ok($$ select ce_t.spec('RB-T-01', current_setting('test.spec2')::jsonb) $$, 'the spec is put back');
+select lives_ok($$ select ce_t.set_spec('RB-T-01', current_setting('test.spec2')::jsonb) $$, 'the spec is put back');
 select lives_ok($$ select ce_t.fix('lots', 'CU-1', '{"params":{"temp":155,"time":200}}', 'correctLot') $$, 'a correction without a method');
 select is(ce_t.verdict('CU-1') || ' ' || (ce_t.lot('CU-1') -> 'params' ->> 'method'), 'pass [] oven', 'uses the stored one and passes');
 select throws_ok($$ select ce_t.fix('lots', 'CU-4', '{"params":{"temp":200,"time":150}}', 'correctLot') $$, 'RF_INVALID_LOT', 'an HCM lot still needs its pressure');
 select lives_ok($$ select ce_t.fix('lots', 'CU-4', '{"params":{"method":"oven","temp":200,"time":5,"pressure":150}}', 'correctLot') $$, 'an HCM lot stays HCM');
 select is(ce_t.verdict('CU-4') || ' ' || (ce_t.lot('CU-4') -> 'params' ->> 'method'), 'pass [] hcm', 'and its time is not checked any more (no key)');
+
+select lives_ok($$ select ce_t.fix('lots', 'CU-N1', '{"params":{"method":"oven","temp":1,"time":260}}', 'correctLot') $$, 'the head corrects a new lot without a sheet');
+select is(ce_t.verdict('CU-N1') || ' ' || (ce_t.lot('CU-N1') -> 'params' ->> 'temp') || ' ' || (ce_t.lot('CU-N1') -> 'params' -> 'std')::text, 'pass [] 1 null',
+  'the old specs never apply to it');
 
 -- ล็อตอบเดิมที่ไม่มีวิธีอบ: กติกาและค่าคงที่เดิม
 reset role;

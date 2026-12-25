@@ -68,8 +68,6 @@
     {
       id: "RC-EPDM-DS01", productCode: "DS-1825",
       uom: "m", batchKg: 60, dumpTol: 6, restHours: 4, yieldPerKg: 6.1, revision: 3,
-      // สเปกมิติการฉีดของเส้น Door Seal 18×2.5 (สูตรอื่นในชุดสาธิตไม่มีสเปก ล็อตฉีดของเส้นกลม / โอริงจึงไม่ถูกกักตามมิติ)
-      extrusionSpec: { thickness: { target: 2.5, tol: 0.12 }, width: { target: 18, tol: 0.25 }, weightPerM: { target: 160, tol: 6 } },
       stages: [{ stage: 1, mixerTemp: 80, dumpTemp: 115, mixMin: 3 }, { stage: 2, mixerTemp: 90, dumpTemp: 140, mixMin: 2 }],
       items: [
         { materialCode: "EPDM-55", phr: 100, stage: 1 }, { materialCode: "CB-N550", phr: 90, stage: 1 }, { materialCode: "OIL-PAR", phr: 50, stage: 1 },
@@ -149,8 +147,59 @@
       ncrs: [],
       molds: [],
       cureSpecs: [],
+      standards: [],
+      standardTols: [],
       audit: [],
     };
+  }
+
+  // ใบมาตรฐานสาธิต (ค่าและรหัสสมมติทั้งหมด ไม่ได้มาจากใบจริง): เส้นขอบประตูอบ Oven ต่อด้วย HCM มี Rev. เก่า · รหัสยางของชุด BOM สาธิต มีใบเฉพาะลูกค้า ใบ Oven อย่างเดียว ใบรออนุมัติ และใบที่ต้องแก้
+  // เส้นโอริงของชุดสาธิตไม่มีใบ (หน้างานกรอกเอง ไม่กัก)
+  const DOOR_SEAL = "RB-DM04-05-BK01-2000-2.5-18";
+  function demoStandards(now) {
+    const day = 24 * 3600000;
+    const planner = USERS.find((row) => row.role === "planner").name;
+    const head = USERS.find((row) => row.role === "manager").name;
+    const cabinets = (temps, speeds) => temps.map((temp, index) => ({ temp: { target: temp }, speed: speeds[index] }));
+    const base = (over) => ({
+      mix: { notes: ["ใส่เคมีที่ 80 °C", "กลับยาง 2 ครั้ง แล้วแบ่ง 2 ส่วนเท่ากัน"] },
+      step3: { method: "เครื่อง Auto เล็ก", temp: "60", min: "5" },
+      ...over,
+      extrusion: { screen: "0.8", chiller: "24", water: ["26", "29", "31"], head: "#2", ...over.extrusion },
+    });
+    const door = base({
+      mix: { notes: ["ใส่เคมีที่ 80 °C", "กลับยางที่ 95 และ 108 °C"], stages: [{ stage: 1, mixerTemp: 80, dumpTemp: 115, mixMin: 3 }, { stage: 2, mixerTemp: 90, dumpTemp: 135, mixMin: 2 }] },
+      extrusion: { plate: "19.4", rpm: [540, 600] },
+      raw: { th: { target: 2.5, tol: 0.12 }, w: { target: 18, tol: 0.25 } },
+      oven: { temp: { target: 92, tol: 5 }, min: { target: 50, tol: 5 }, tray: "ถาดเล็ก ไม่เกิน 6 เส้น" },
+      hcm: { cabinets: cabinets([88, 88, 140, 146], [4.2, 4.4, 4.6, 4.7]), strands: "5", exitSize: "2.6 × 18.4" },
+    });
+    const tube = base({
+      extrusion: { plate: "66", shaft: "17", rpm: [480] }, raw: { id: { target: 17.2 }, od: { target: 66.5 } },
+      oven: { temp: { target: 92, tol: 5 }, min: { target: 95 }, tray: "ถาดใหญ่ ไม่เกิน 3 เส้น" },
+      hcm: { cabinets: cabinets([88, 94, 144, 148], [3.2, 3.4, 3.6, 3.7]), strands: "3" },
+    });
+    const rows = [
+      [DOOR_SEAL, "BK01", "", 2, "approved", door, 20],
+      [DOOR_SEAL, "BK01", "", 1, "retired", { ...door, oven: { ...door.oven, min: { target: 65, tol: 5 } } }, 90],
+      ["RB-DM01-02-OR01-202-18-70", "OR01", "", 1, "approved", tube, 60],
+      ["RB-DM01-02-OR01-202-18-70", "OR01", "ลูกค้าสาธิต ระยอง", 1, "approved", { ...tube, oven: { ...tube.oven, min: { target: 110 } } }, 45],
+      ["RB-DM02-02-YE03-204-19-34", "YE03", "", 1, "approved", base({ extrusion: { plate: "32", shaft: "18", rpm: [620] }, raw: { id: { target: 18.1 }, od: { target: 32.4 } }, oven: { temp: { target: 92, tol: 5 }, min: { target: 65 }, tray: "ถาดเล็ก ไม่เกิน 6 เส้น" } }), 40],
+      ["RB-DM01-01-OR01-200-0-72", "OR01", "", 1, "draft", base({ extrusion: { plate: "68", rpm: [450] }, raw: { od: { target: 68.2 } }, oven: { temp: { min: 90, max: 95 }, min: { target: 95 }, tray: "ถาดใหญ่ ไม่เกิน 3 เส้น" } }), 6],
+      ["RB-DM03-03-YE03-3000-3-130", "YE03", "", 1, "draft", base({ extrusion: { plate: "125", head: "#8", rpm: [430] }, raw: { th: { target: 2.8 }, w: { target: 126 } }, oven: { temp: { target: 92, tol: 5 }, min: { target: 50 }, tray: "ม้วนละถาด" } }), 5],
+      ["RB-DM02-02-BK01-225-3-20", "BK01", "", 1, "draft", base({ extrusion: { shaft: "2.8", rpm: [700] }, raw: { id: { target: 2.8 }, od: { target: 18.9 } }, oven: { temp: { target: 92, tol: 5 }, min: { target: 50 }, tray: "ถาดเล็ก ไม่เกิน 6 เส้น" } }), 4],
+    ];
+    const count = {};
+    return rows.map(([itemCode, color, customer, rev, status, values, daysAgo]) => {
+      const at = now - daysAgo * day;
+      const key = `STD-${rules().ymd(at)}`;
+      count[key] = (count[key] ?? 0) + 1;
+      return {
+        id: `${key}-${String(count[key]).padStart(2, "0")}`, itemCode: rules().stdCode(itemCode).code, color, customer, rev, status, values: JSON.parse(JSON.stringify(values)), issues: [], source: "",
+        createdAt: at, createdBy: planner, updatedAt: at, updatedBy: planner,
+        ...(status === "draft" ? {} : { approvedAt: at + 3600000, approvedBy: head }), ...(status === "retired" ? { retiredAt: now - 20 * day + 3600000 } : {}),
+      };
+    });
   }
 
   function buildSeed(now = Date.now()) {
@@ -169,15 +218,14 @@
 
     d.molds = MOLDS.map((mold) => ({ ...mold, usageSinceClean: Math.round(mold.cleanEvery * (0.2 + rnd() * 0.4)), lastCleanAt: now - 9 * DAY }));
     d.recipes = RECIPES.map((recipe) => ({
-      ...recipe, items: recipe.items.map((item) => ({ ...item })), ...(recipe.extrusionSpec ? { extrusionSpec: JSON.parse(JSON.stringify(recipe.extrusionSpec)) } : {}),
+      ...recipe, items: recipe.items.map((item) => ({ ...item })),
       status: recipe.id === "RC-NR-AM01" ? "draft" : "approved", createdAt: now - 120 * DAY, createdBy: user("qc").name,
       approvedBy: recipe.id === "RC-NR-AM01" ? undefined : user("manager").name, approvedAt: now - 110 * DAY,
     }));
 
-    // สเปกการอบสาธิตต่อรหัสยาง (HCM) ของสินค้าในสูตรที่อนุมัติ · WO ที่ผูกงาน BOM ใช้รหัสยางของงาน (ไม่มีสเปก = ไม่กักอัตโนมัติ)
-    const hcm = () => ({ temp: { target: 200, tol: 6 }, time: { target: 150, tol: 10 }, pressure: { target: 150, tol: 15 } });
-    d.cureSpecs = [...new Set(d.recipes.filter((recipe) => recipe.status === "approved" && recipe.productCode).map((recipe) => recipe.productCode))]
-      .map((id) => ({ id, cure: { hcm: hcm() }, createdAt: now - 100 * DAY, updatedAt: now - 100 * DAY, updatedBy: user("qc").name }));
+    // ใบมาตรฐานและค่าเผื่อกลาง: อุณหภูมิ HCM ตั้งแล้ว · เวลาตู้อบและขนาดยางดิบยังไม่ตั้ง (ใบที่ไม่ให้ค่าเผื่อเองจึงยังไม่กัก)
+    d.standards = demoStandards(now);
+    d.standardTols = [["hcmLow", 5], ["hcmHigh", 6]].map(([id, tol]) => ({ id, tol, history: [{ tol, by: user("manager").name, at: now - 100 * DAY }], updatedAt: now - 100 * DAY, updatedBy: user("manager").name }));
 
     // ล็อตวัตถุดิบ: หมดอายุแล้วหนึ่ง ใกล้หมดอายุหนึ่ง ที่เหลือปกติ
     const suppliers = ["บจก. โพลีเคม ไทย", "บจก. สยามคาร์บอน", "บจก. เคมีภัณฑ์ตะวันออก"];
@@ -208,6 +256,8 @@
     }, at(t0, "mixer"));
     A.issueChemicals(d, { id: stocked, kgs: d.chemDocs.find((doc) => doc.id === stocked).lines.map((line) => line.qtyKg) }, at(t0 + HOUR, "store"));
 
+    // ค่าที่วัดตอนฉีด: เส้นขอบประตู = รอบเครื่อง ความหนา ความกว้าง น้ำหนักต่อเมตร · โอริง (ไม่มีใบมาตรฐาน) = วงนอกอย่างเดียว
+    const rawSize = (thickness, width, weightPerM, isM) => (isM ? { rpm: 540, thickness, width, weightPerM } : { outerDia: r1(thickness * 1.6, 2) });
     // เดินหนึ่ง batch ผ่านสายผลิต หยุดหลังขั้น `until`
     const chain = (orderId, start, until = "finishing", opts = {}) => {
       const order = d.orders.find((row) => row.id === orderId);
@@ -234,7 +284,7 @@
       const ex = A.recordExtrusion(d, {
         transferId: tr1, useKg, reworkKg: r1(useKg * 0.05, 2), machine: isM ? "EX-11 Extruder Ø90" : "EX-12 Extruder Ø60", shift: "D",
         dieId: isM ? "DIE-DS-01" : "DIE-OR-03",
-        thickness: opts.badThickness ? 2.68 : r1(gauss(2.5, 0.032), 3), width: r1(gauss(18, 0.06), 2), weightPerM: r1(gauss(160, 1.6), 1),
+        ...rawSize(opts.badThickness ? 2.68 : r1(gauss(2.5, 0.032), 3), r1(gauss(18, 0.06), 2), r1(gauss(160, 1.6), 1), isM),
         goodQty: yieldQty, scrapQty: Math.round(yieldQty * 0.02), scrapReason: "เศษช่วงเริ่มเดินเครื่อง",
       }, at(start + 7 * HOUR, "extruder"));
       if (until === "extrusion") return { ex };
@@ -242,11 +292,14 @@
       const tr2 = A.createTransfer(d, { lotId: ex, qty: exLot.goodQty }, at(start + 9 * HOUR, "extruder"));
       A.receiveTransfer(d, { id: tr2, qtyReceived: exLot.goodQty, condition: "ok" }, at(start + 9.4 * HOUR, "curer"));
       const scrapC = Math.round(exLot.goodQty * (0.01 + rnd() * 0.015));
-      const cu = A.recordCuring(d, {
-        transferId: tr2, useQty: exLot.goodQty, moldId: isM ? "CL-UHF-01" : "MD-OR-24", shift: "E", method: "hcm",
-        temp: r1(gauss(200, 1.6)), time: Math.round(gauss(150, 2.5)), pressure: Math.round(gauss(150, 4)),
-        goodQty: exLot.goodQty - scrapC, scrapQty: scrapC, scrapReason: "ฟองอากาศที่ผิว",
-      }, at(start + 10 * HOUR, "curer"));
+      const oven = { temp: r1(gauss(92, 0.9)), time: Math.round(gauss(50, 1.1)) };
+      const shiftT = r1(gauss(0, 1.1));
+      const done = { goodQty: exLot.goodQty - scrapC, scrapQty: scrapC, scrapReason: "ฟองอากาศที่ผิว" };
+      const cu = A.recordCuring(d, { transferId: tr2, useQty: exLot.goodQty, moldId: isM ? "CL-UHF-01" : "MD-OR-24", shift: "E", ...oven, ...(isM ? {} : { route: "oven", ...done }) }, at(start + 9.6 * HOUR, "curer"));
+      if (isM) {
+        const cabinets = [[88, 4.2], [88, 4.4], [140, 4.6], [146, 4.7]].map(([temp, speed]) => ({ temp: r1(temp + shiftT), speed }));
+        A.recordCuring(d, { openLot: cu, moldId: "CL-UHF-01", shift: "E", cabinets, ...done }, at(start + 10.6 * HOUR, "curer"));
+      }
       const cuLot = d.lots.find((lot) => lot.id === cu);
       if (cuLot.qc === "hold") A.addQcRecord(d, { lotId: cu, values: { hardness: 66 }, result: "pass", note: "ตรวจ 100% ผ่าน" }, at(start + 11 * HOUR, "qc"));
       A.addQcRecord(d, {
@@ -274,13 +327,18 @@
       const isM = d.orders.find((row) => row.id === exLot.orderId)?.uom === "m";
       const t1 = A.createTransfer(d, { lotId: exId, qty }, at(start, "extruder"));
       A.receiveTransfer(d, { id: t1, qtyReceived: qty, condition: "ok" }, at(start + 0.3 * HOUR, "curer"));
-      const cu = A.recordCuring(d, { transferId: t1, useQty: qty, moldId: isM ? "CL-UHF-01" : "MD-OR-24", shift: "D", method: "hcm", temp: 200, time: 150, pressure: 150, goodQty: qty, scrapQty: 0 }, at(start + HOUR, "curer"));
+      const cu = A.recordCuring(d, { transferId: t1, useQty: qty, moldId: isM ? "CL-UHF-01" : "MD-OR-24", shift: "D", route: "oven", temp: 92, time: 95, goodQty: qty, scrapQty: 0 }, at(start + HOUR, "curer"));
       const t2 = A.createTransfer(d, { lotId: cu, qty }, at(start + 2 * HOUR, "curer"));
       A.receiveTransfer(d, { id: t2, qtyReceived: qty, condition: "ok" }, at(start + 2.3 * HOUR, "finisher"));
       return A.recordFinishing(d, { transferId: t2, useQty: qty, passedQty: qty, scrapQty: 0, perBox: 3, grade: "A", qcResult: "pass", destination: "customer", shift: "D" }, at(start + 3 * HOUR, "finisher"));
     };
 
-    const mkOrder = (p, t) => A.createOrder(d, p, at(t, "planner"));
+    // รหัสยางของใบสั่งผลิตสาธิต: ฐานข้อมูลอ่านจากงานของ BOM เอง (โหมดสาธิตและตัวรัน localhost ใช้ค่านี้)
+    const mkOrder = (p, t) => {
+      const id = A.createOrder(d, p, at(t, "planner"));
+      if (p.recipeId === "RC-EPDM-DS01" && !p.sourceJobId) Object.assign(d.orders.find((row) => row.id === id), { itemCode: DOOR_SEAL, demoItemCode: DOOR_SEAL });
+      return id;
+    };
     const release = (id, t) => A.setOrderStatus(d, { id, status: "released" }, at(t, "planner"));
 
     // ใบสั่งผลิต 1: เสร็จไปเมื่อสองสัปดาห์ก่อน

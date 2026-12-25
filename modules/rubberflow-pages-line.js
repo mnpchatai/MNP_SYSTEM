@@ -94,7 +94,7 @@
   }
 
   // ข้อความสั้นของค่าที่บันทึก กดเปิดดูทีละขั้น (ผู้บันทึก เวลา เครื่อง กะ การข้ามเวลาตาก · หัวหน้าและ QA เห็นค่าที่ระบบเติมและไม่มีใครแก้)
-  const stepped = (lot) => (lot.params?.stages ?? []).some((row) => row.at) || (lot.params?.steps ?? []).length > 0 || (lot.params?.auto ?? []).length > 0;
+  const stepped = (lot) => (lot.params?.stages ?? []).some((row) => row.at) || (lot.params?.steps ?? []).length > 0 || (lot.params?.auto ?? []).length > 0 || Boolean(lot.params?.std);
   const withSteps = (ctx, lot, short) => (stepped(lot) && root.MNP_RUBBERFLOW_FLOOR_UI ? `<details class="rff-steps"><summary>${short}</summary>${root.MNP_RUBBERFLOW_FLOOR_UI.stepsHtml(ctx, root.MNP_RUBBERFLOW_FLOOR_UI.lotSteps(ctx.data, lot))}</details>` : short);
 
   // ข้ามเวลาตาก (หัวหน้า RB / QA): ต้องมีเหตุผล เก็บไว้ที่ล็อตและบันทึกการใช้งาน · ส่งทันทีเมื่อกดยืนยัน
@@ -141,8 +141,17 @@
       }).join("");
       parts = `<div class="rf-mix rf-mix-parts" data-rf-mod="mixing">${parts}</div>`;
     } else if (lot.stage === "extrusion") {
+      // ล็อตที่บันทึกหลังมีใบมาตรฐาน (มีคีย์ std): รอบเครื่องและขนาดยางดิบตามใบที่เก็บไว้กับล็อต · ล็อตก่อนหน้านั้น: ค่าและสเปกของสูตรแบบเดิม
+      const std = rules.hasStd(lot.params);
+      if (std) {
+        const sheet = lot.params.std?.spec ?? {};
+        const shown = rules.STD_RAW.filter((field) => sheet[field.param] || lot.params[field.param] !== undefined);
+        fields.push(numberField("รอบเครื่อง (RPM)", "params.rpm", lot.params.rpm, { required: Boolean(sheet.rpm?.length), hint: sheet.rpm?.length ? `มาตรฐาน ${sheet.rpm.join(" หรือ ")}` : "" }));
+        for (const field of shown) fields.push(numberField(`${field.label} (${field.unit})`, `params.${field.param}`, lot.params[field.param], { required: Boolean(sheet[field.param]), hint: pairHint(rules, sheet[field.param], field.unit) }));
+        fields.push(numberField(`${rules.SPECS.extrusion.weightPerM.label} (${rules.SPECS.extrusion.weightPerM.unit})`, "params.weightPerM", lot.params.weightPerM, { required: false }));
+      }
       const spec = rules.orderExtrusionSpec(data.recipes, data.orders.find((row) => row.id === lot.orderId));
-      for (const key of rules.EXTRUSION_KEYS) fields.push(numberField(`${rules.SPECS.extrusion[key].label} (${rules.SPECS.extrusion[key].unit})`, `params.${key}`, lot.params?.[key], { required: Boolean(spec[key]), hint: spec[key] ? `มาตรฐาน ${rules.specText(spec[key])}` : "" }));
+      for (const key of std ? [] : rules.EXTRUSION_KEYS) fields.push(numberField(`${rules.SPECS.extrusion[key].label} (${rules.SPECS.extrusion[key].unit})`, `params.${key}`, lot.params?.[key], { required: Boolean(spec[key]), hint: spec[key] ? `มาตรฐาน ${rules.specText(spec[key])}` : "" }));
       fields.push(numberField("ยางหมุนเวียน (kg)", "params.reworkKg", lot.params?.reworkKg ?? 0, { required: false }));
     } else if (lot.stage === "curing") {
       // วิธีอบของล็อตแก้ไม่ได้ (ไม่มี name = ไม่ถูกส่ง) · ล็อตเก่าไม่มีวิธีอบ: ช่องและมาตรฐานเดิม
@@ -150,16 +159,20 @@
       const steps = rules.cureStepsOf(lot);
       if (steps.length) {
         const order = data.orders.find((row) => row.id === lot.orderId);
-        for (const step of steps) for (const key of rules.cureKeys(step.method)) {
-          const meta = rules.cureField(step.method, key);
-          fields.push(numberField(`${rules.cureMethodOf(step.method).label} · ${meta.label} (${meta.unit})`, `params.${step.method}.${key}`, step[key], { hint: cureHint(rules, step.method, key, rules.cureSpecOf(data, order, step.method)) }));
+        for (const step of steps) {
+          parts += cabinetFields(rules, step, numberField);
+          for (const key of step.cabinets ? [] : rules.cureKeys(step.method)) {
+            const meta = rules.cureField(step.method, key);
+            fields.push(numberField(`${rules.cureMethodOf(step.method).label} · ${meta.label} (${meta.unit})`, `params.${step.method}.${key}`, step[key], { hint: stepHint(rules, step, key, () => rules.cureSpecOf(data, order, step.method)) }));
+          }
         }
       } else if (method) {
         const spec = rules.cureSpecOf(data, data.orders.find((row) => row.id === lot.orderId), method.id);
         fields.push(ui.field("วิธีอบ", `<input class="input rf-input" value="${esc(method.label)}" aria-label="วิธีอบ" readonly>`));
-        for (const key of method.keys) {
+        parts += cabinetFields(rules, lot.params, numberField);
+        for (const key of lot.params.cabinets ? [] : method.keys) {
           const meta = rules.cureField(method.id, key);
-          fields.push(numberField(`${meta.label} (${meta.unit})`, `params.${key}`, lot.params?.[key], { hint: cureHint(rules, method.id, key, spec) }));
+          fields.push(numberField(`${meta.label} (${meta.unit})`, `params.${key}`, lot.params?.[key], { hint: stepHint(rules, lot.params, key, () => spec) }));
         }
       } else {
         for (const key of rules.FIX_PARAMS.curing) {
@@ -176,8 +189,15 @@
     return { html };
   };
 
-  // ข้อความสเปกใต้ช่องของค่าอบหนึ่งค่า · สเปกไม่กำหนดค่านั้น = ""
+  // ข้อความมาตรฐานใต้ช่อง · ล็อตที่มีใบมาตรฐานใช้ช่วงที่เก็บไว้กับล็อต ล็อตก่อนหน้านั้นใช้สเปกการอบเดิม · ไม่มีค่ากำหนด = ""
+  const pairHint = (rules, pair, unit) => (pair ? `มาตรฐาน ${rules.pairText(pair)} ${unit}` : "");
   const cureHint = (rules, method, key, spec) => (spec?.[key] ? `สเปก ${spec[key].target} ± ${spec[key].tol} ${rules.cureField(method, key).unit}` : "");
+  const stepHint = (rules, row, key, oldSpec) => (rules.hasStd(row) ? pairHint(rules, row.std?.spec?.[key], rules.cureField(row.method, key).unit) : cureHint(rules, row.method, key, oldSpec()));
+  // HCM 4 ตู้: อุณหภูมิและสายพานต่อตู้ (params.hcm.c1–c4) · ล็อต HCM เดิม (อุณหภูมิ เวลา ความดัน) ไม่มีส่วนนี้
+  const cabinetFields = (rules, row, numberField) => (row?.cabinets ? `<div class="rf-mix rf-mix-parts" data-rf-mod="curing">${row.cabinets.map((cabinet, index) => {
+    const sheet = row.std?.spec?.cabinets?.[index] ?? {};
+    return `<fieldset class="rf-mix-part"><legend>HCM ตู้ ${index + 1}</legend><div class="rf-mix-fields">${numberField("อุณหภูมิ (°C)", `params.hcm.c${index + 1}.temp`, cabinet.temp, { hint: pairHint(rules, sheet.temp, "°C") })}${numberField("ความเร็วสายพาน", `params.hcm.c${index + 1}.speed`, cabinet.speed, { hint: sheet.speed === undefined ? "" : `มาตรฐาน ${sheet.speed}` })}</div></fieldset>`;
+  }).join("")}</div>` : "");
 
   // สิ่งที่การยกเลิกล็อตคืนกลับ (แสดงก่อนยืนยัน)
   function lotCancelEffects(ctx, lot) {
@@ -605,7 +625,7 @@
     const lots = data.lots.filter((lot) => lot.stage === "extrusion");
     const avgRework = lots.length ? lots.reduce((sum, lot) => sum + (lot.params.reworkPct || 0), 0) / lots.length : 0;
     const top = root.MNP_RUBBERFLOW_FLOOR_UI.stationTop(ctx, "extrusion");
-    const html = `${ui.pageHead("สถานีที่ 2 · ฉีดขึ้นรูป", "หยิบล็อตผสมที่ตากครบและผ่าน QC มาฉีดได้เลย วัดขนาดเทียบสเปกของสูตร")}
+    const html = `${ui.pageHead("สถานีที่ 2 · ฉีดขึ้นรูป", "หยิบล็อตผสมที่ตากครบและผ่าน QC มาฉีดได้เลย วัดขนาดยางดิบเทียบใบมาตรฐาน")}
       ${top.html}
       ${ui.statStrip([
         yieldStat(ctx, "extrusion", "อัตราได้ของดี การฉีด", lots),
@@ -614,7 +634,7 @@
       ])}
       ${stageLots(ctx, "extrusion", [
         { label: "เครื่อง / หัวดาย", render: (lot) => `${esc(lot.machine ?? "-")}<br>${ui.mono(lot.dieId ?? "-")}` },
-        { label: "มิติ (หนา × กว้าง · g/m)", render: (lot) => esc(`${lot.params.thickness ?? "-"} × ${lot.params.width ?? "-"} · ${lot.params.weightPerM ?? "-"}`) },
+        { label: "รอบเครื่องและขนาด", render: (lot) => withSteps(ctx, lot, esc(rules.extrusionText(lot.params) || "-")) },
         { label: "หมุนเวียน", render: (lot) => esc(`${lot.params.reworkPct}%`) },
       ])}`;
     return { html, bind: top.bind };
@@ -626,7 +646,7 @@
     const { fmtNum } = rules;
     const lots = data.lots.filter((lot) => lot.stage === "curing");
     const top = root.MNP_RUBBERFLOW_FLOOR_UI.stationTop(ctx, "curing");
-    const html = `${ui.pageHead("สถานีที่ 3 · อบยาง", "อบตามเส้นทางของรหัสยาง (Oven, HCM หรือ Oven ต่อด้วย HCM) ค่าที่หลุดสเปกทำให้ล็อตถูกกัก และนับรอบการใช้แม่พิมพ์ให้")}
+    const html = `${ui.pageHead("สถานีที่ 3 · อบยาง", "อบตามใบมาตรฐานของรหัสยาง (Oven, HCM หรือ Oven ต่อด้วย HCM) ค่าที่หลุดช่วงทำให้ล็อตถูกกัก และนับรอบการใช้แม่พิมพ์ให้")}
       ${top.html}
       ${ui.statStrip([
         yieldStat(ctx, "curing", "อัตราได้ของดี การอบ", lots),

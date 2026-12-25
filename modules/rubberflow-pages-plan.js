@@ -169,13 +169,14 @@
 
   // ---------- สูตรยาง ----------
   // หนึ่งรหัสสูตรหนึ่งแถว (revision ที่ใช้งาน: อนุมัติแล้ว ไม่มีก็ร่างล่าสุด) · เลือกดู revision อื่นด้วย ?rev= · ออก revision ใหม่ = แก้สูตรที่อนุมัติแล้ว (ฐานข้อมูลเก็บทุก revision เปลี่ยนแปลงไม่ได้)
-  // แท็บ "สเปกการอบ" (?view=cure) ใช้รายการเดียวกับหน้า SPC ของโมดูล QA (MNP_RUBBERFLOW_VIEWS.quality.cureSpecs)
-  const recipeTabs = (ctx, view) => ctx.ui.tabs([{ id: "recipes", label: "สูตรยาง" }, { id: "cure", label: "สเปกการอบ" }], view,
-    (id) => ctx.pageUrl({ view: id === "cure" ? "cure" : null, sel: null, rev: null, q: null, n: null }));
+  // แท็บ "มาตรฐานการผลิต" (?view=std · ลิงก์เดิม ?view=cure ของสเปกการอบมาที่นี่) ใช้ส่วนวาดเดียวกับหน้า SPC ของโมดูล QA (modules/rubberflow-pages-standards.js)
+  const recipeTabs = (ctx, view) => ctx.ui.tabs([{ id: "recipes", label: "สูตรยาง" }, { id: "std", label: "มาตรฐานการผลิต" }], view,
+    (id) => ctx.pageUrl({ view: id === "std" ? "std" : null, sel: null, rev: null, q: null, n: null, st: null }));
   pages.recipes = (ctx) => {
     const { data, ui, rules, params } = ctx;
-    if (params.get("view") === "cure") {
-      return { html: `${ui.pageHead("สูตรยาง", "สเปกการอบต่อรหัสยาง แยก Oven และ HCM ยางที่ยังไม่กำหนดสเปกบันทึกการอบได้แต่ระบบไม่กักอัตโนมัติ")}${recipeTabs(ctx, "cure")}${root.MNP_RUBBERFLOW_VIEWS?.quality?.cureSpecs(ctx) ?? ""}` };
+    if (["std", "cure"].includes(params.get("view"))) {
+      const standards = root.MNP_RUBBERFLOW_STANDARDS.view(ctx);
+      return { html: `${ui.pageHead("สูตรยาง", "ใบมาตรฐานการผลิตต่อรหัสยางและสี ใบที่ใช้งานอยู่ขึ้นที่ฟอร์มหน้างาน และค่าที่หลุดช่วงทำให้ล็อตถูกกัก", standards.actions)}${recipeTabs(ctx, "std")}${standards.html}`, bind: standards.bind };
     }
     const { recipeLines, totalPhr, fmtDate, fmtNum, currentRecipes, revisionsOf, recipeOf } = rules;
     const rows = currentRecipes(data.recipes);
@@ -227,7 +228,8 @@
         ${root.MNP_COST_LABOUR?.recipeSection?.(selected) ?? ""}
         ${weight ? partTables : ui.table(["รหัส", "วัตถุดิบ", "หมวด", "ขั้น", { label: "PHR", className: "right" }, { label: "kg / ชุดผสม", className: "right" }, "การจัดเก็บ"], lines)}
         ${ui.kv([["หน่วยสินค้า", esc(selected.uom)], ["ผลผลิตโดยประมาณ", esc(`${selected.yieldPerKg} ${selected.uom} ต่อคอมปาวด์ 1 kg`)],
-          ["สเปกมิติการฉีด", esc(Object.values(rules.extrusionSpecOf(selected)).map((spec) => `${spec.label} ${rules.specText(spec)}`).join(" · ") || "ไม่กำหนด (ล็อตฉีดไม่ถูกกักตามมิติ)")],
+          // สเปกขนาดเดิมในสูตร: ใช้กับล็อตฉีดที่บันทึกก่อนมีใบมาตรฐานเท่านั้น
+          ...(selected.extrusionSpec ? [["สเปกมิติการฉีด (ล็อตเดิม)", esc(Object.values(rules.extrusionSpecOf(selected)).map((spec) => `${spec.label} ${rules.specText(spec)}`).join(" · "))]] : []),
           ["ฉบับแก้ไข", esc(`Rev.${selected.revision}`)],
           ["ผู้สร้าง", esc(`${selected.createdBy ?? "-"} · ${fmtDate(selected.createdAt)}`)], ["ผู้อนุมัติ", esc(selected.approvedBy ? `${selected.approvedBy} · ${fmtDate(selected.approvedAt)}` : selected.status === "draft" ? "รออนุมัติ" : "-")]])}`,
       { title: esc(rules.recipeLabel(selected)), actions });
@@ -252,15 +254,6 @@
         + ui.field("ตากหลังขั้นนี้ (ชม.)", ui.input(`restHours${stage}`, { type: "number", step: "any", min: 0, max: 1000, required, value: String(value.restHours ?? ""), extra: 'title="0 = ทำขั้นถัดไปได้ทันที"' }), { required });
       return `<fieldset class="rf-mix-part"><legend>${esc(stage === 0 ? "เตรียมวัตถุดิบ" : `ผสมขั้น ${stage}`)}${required ? "" : "<span> (ไม่บังคับ)</span>"}</legend><div class="rf-mix-fields">${inputs}</div></fieldset>`;
     }).join("");
-    // สเปกมิติการฉีด (ไม่บังคับ · 20261129010000): ต่อค่ากรอกค่ามาตรฐานและค่าเผื่อคู่กัน · เว้นว่างทั้งคู่ = ล็อตฉีดของสูตรนี้ไม่ถูกกักตามค่านั้น
-    // ฉบับที่อนุมัติแล้วแก้ไม่ได้ (ฐานข้อมูลเทียบสเปกตอนอนุมัติด้วย) จึงแก้ได้ในร่างหรือฉบับแก้ไขใหม่เท่านั้น
-    const spec = rules.extrusionSpecOf(current);
-    const specFields = rules.EXTRUSION_KEYS.map((key) => {
-      const meta = rules.SPECS.extrusion[key];
-      const hint = 'title="เว้นว่างทั้งค่ามาตรฐานและค่าเผื่อ = ไม่กักล็อตฉีดตามค่านี้"';
-      return `${ui.field(`${meta.label} มาตรฐาน (${meta.unit})`, ui.input(`extrusionSpec.${key}.target`, { type: "number", step: "any", min: 0, value: spec[key] ? String(spec[key].target) : "", extra: hint }))}
-        ${ui.field(`${meta.label} ค่าเผื่อ ± (${meta.unit})`, ui.input(`extrusionSpec.${key}.tol`, { type: "number", step: "any", min: 0, value: spec[key] ? String(spec[key].tol) : "", extra: hint }))}`;
-    }).join("");
     return {
       product: ui.field("รหัสสินค้า", ui.input("productCode", { value: standards.productCode })),
       uom: ui.field("หน่วยสินค้า", ui.select("uom", [{ value: "m", label: "เมตร (m)" }, { value: "pcs", label: "ชิ้น (pcs)" }], { value: standards.uom })),
@@ -268,7 +261,6 @@
       mixing: `<div class="rf-mix rf-mix-parts" data-rf-mod="mixing">${partFields}</div><div class="rf-grid rf-g3">
         ${ui.field("ค่าเผื่ออุณหภูมิปล่อยยางทุกขั้น (±°C)", ui.input("dumpTol", { type: "number", value: String(standards.dumpTol), step: "any", min: 0 }))}
       </div>`,
-      spec: `<div class="rf-stack rf-tight"><strong class="small">สเปกมิติการฉีด</strong><div class="rf-grid rf-g2">${specFields}</div></div>`,
     };
   }
 
@@ -311,7 +303,6 @@
         ${fields.yieldPerKg}
       </div>
       ${fields.mixing}
-      ${fields.spec}
       <div class="table-wrap"><table class="rf-table"><thead><tr><th>วัตถุดิบ</th><th>ขั้น</th><th class="rf-col-phr">PHR</th><th class="right">kg / ชุดผสม</th><th></th></tr></thead><tbody data-rf-items>${phrStarting.map(([code, phr, stage]) => row(code, phr, stage)).join("")}</tbody></table></div>
       <div class="rf-row rf-between"><button class="btn rf-btn secondary small" type="button" data-rf-add>เพิ่มวัตถุดิบ</button><span class="muted small" data-rf-total></span></div>`;
     const name = current ? "recipeEdit" : "createRecipe";
@@ -420,8 +411,7 @@
     if (!draft || !rules.isWeightRecipe(draft)) return null;
     const fields = standardsFields(ctx, draft);
     const body = `<div class="rf-grid rf-g3">${fields.product}${fields.uom}${fields.yieldPerKg}</div>
-      ${fields.mixing}
-      ${fields.spec}`;
+      ${fields.mixing}`;
     const html = ui.dialog("recipeStandards", `ค่ามาตรฐานการผสม ${draft.id} Rev.${draft.revision}`, `<form novalidate data-rf-form="saveRecipe" data-rf-args="${esc(JSON.stringify({ id: draft.id, keepItems: true }))}" data-rf-success="บันทึกค่ามาตรฐานการผสมแล้ว (รออนุมัติ)" id="rf-recipe-standards">${body}</form>`, { footer: `${ui.closeButton()}<button class="btn rf-btn" type="submit" form="rf-recipe-standards">บันทึกค่ามาตรฐาน</button>`, wide: true });
     return { html };
   };
@@ -787,7 +777,7 @@
   // ข้อความที่ผู้บันทึกเขียนเอง (entries) แสดงเป็นหมายเหตุรองใต้รายละเอียด ไม่ใช่ข้อมูลที่ระบบตรวจ · ทุกรายการ (ล็อตวัตถุดิบ ใบเบิก ล็อตผลิต ฯลฯ) อยู่ในฐานข้อมูลและบันทึกที่นี่เหมือนกัน
   const AUDIT_ACTION_LABEL = Object.freeze({
     saveMaterial: "บันทึกวัตถุดิบ", createRecipe: "สร้างสูตรใหม่", saveRecipe: "แก้สูตร / ออกฉบับแก้ไขใหม่", approveRecipe: "อนุมัติสูตร", createOrder: "เปิดใบสั่งผลิต", setOrderStatus: "เปลี่ยนสถานะใบสั่งผลิต",
-    receiveMaterial: "รับวัตถุดิบเข้าคลัง", createPurchaseOrder: "สั่งซื้อวัตถุดิบ", receivePurchaseLine: "ตรวจสอบรับเข้าตามใบสั่งซื้อ", closePurchaseLine: "ปิดยอดที่เหลือของใบสั่งซื้อ", cancelPurchaseOrder: "ยกเลิกใบสั่งซื้อ", setMaterialLotStatus: "กักกัน/ปลดกักกันล็อตวัตถุดิบ", createRequisition: "เบิกเคมี (จ่ายทันที)", saveCureSpec: "บันทึกสเปกการอบ", weighLine: "ชั่งวัตถุดิบ (ใบเก่า)", issueRequisition: "จ่ายทั้งใบเบิก (ใบเก่า)", recordMixing: "บันทึกการผสม", endRest: "ข้ามเวลาตาก", returnRequisition: "รับเคมีคืนเข้าล็อตเดิม",
+    receiveMaterial: "รับวัตถุดิบเข้าคลัง", createPurchaseOrder: "สั่งซื้อวัตถุดิบ", receivePurchaseLine: "ตรวจสอบรับเข้าตามใบสั่งซื้อ", closePurchaseLine: "ปิดยอดที่เหลือของใบสั่งซื้อ", cancelPurchaseOrder: "ยกเลิกใบสั่งซื้อ", setMaterialLotStatus: "กักกัน/ปลดกักกันล็อตวัตถุดิบ", createRequisition: "เบิกเคมี (จ่ายทันที)", saveCureSpec: "บันทึกสเปกการอบ", saveStandard: "บันทึกร่างใบมาตรฐาน", approveStandards: "อนุมัติใบมาตรฐาน", saveStandardTol: "ตั้งค่าเผื่อกลาง", weighLine: "ชั่งวัตถุดิบ (ใบเก่า)", issueRequisition: "จ่ายทั้งใบเบิก (ใบเก่า)", recordMixing: "บันทึกการผสม", endRest: "ข้ามเวลาตาก", returnRequisition: "รับเคมีคืนเข้าล็อตเดิม",
     recordExtrusion: "บันทึกการฉีด", recordCuring: "บันทึกการอบ", recordFinishing: "บันทึกการตกแต่ง/บรรจุ", createTransfer: "ส่งมอบ WIP", receiveTransfer: "รับมอบ WIP", receiveBoxes: "รับกล่องสินค้าเข้าคลังสินค้าสำเร็จรูป (WH)", shipBoxes: "ส่งมอบกล่องสินค้าให้ลูกค้า", reverseBoxReceipt: "ย้อนการรับกล่องเข้าคลังสินค้าสำเร็จรูป (WH)", reverseBoxShip: "ย้อนการส่งมอบกล่องสินค้า",
     addQcRecord: "บันทึกผล QC", createNcr: "เปิด NCR", updateNcr: "บันทึกการแก้ไข/ป้องกัน NCR", closeNcr: "ปิด NCR", cleanMold: "บันทึกล้างแม่พิมพ์", saveMold: "บันทึกแม่พิมพ์/หัวดาย",
     // คลังเคมี ST / RB (20261220010000 · private.rf_client_actions)
@@ -797,7 +787,7 @@
     correctLot: "แก้ไขล็อต", cancelLot: "ยกเลิกล็อต", correctTransfer: "แก้ไขใบส่งมอบ WIP", cancelTransfer: "ยกเลิกใบส่งมอบ WIP", cancelRequisition: "ยกเลิกใบเบิก",
   });
   const AUDIT_SECTION_LABEL = Object.freeze({
-    chemDocs: "เอกสารคลังเคมี", materials: "วัตถุดิบ", recipes: "สูตร", orders: "ใบสั่งผลิต", materialLots: "ล็อตวัตถุดิบ", requisitions: "ใบเบิก", lots: "ล็อตผลิต", transfers: "ใบส่งมอบ", fgBoxes: "กล่องสินค้า", qcRecords: "ผลตรวจ QC", ncrs: "NCR", molds: "แม่พิมพ์", purchaseOrders: "ใบสั่งซื้อ", cureSpecs: "สเปกการอบ",
+    chemDocs: "เอกสารคลังเคมี", materials: "วัตถุดิบ", recipes: "สูตร", orders: "ใบสั่งผลิต", materialLots: "ล็อตวัตถุดิบ", requisitions: "ใบเบิก", lots: "ล็อตผลิต", transfers: "ใบส่งมอบ", fgBoxes: "กล่องสินค้า", qcRecords: "ผลตรวจ QC", ncrs: "NCR", molds: "แม่พิมพ์", purchaseOrders: "ใบสั่งซื้อ", cureSpecs: "สเปกการอบ", standards: "ใบมาตรฐาน", standardTols: "ค่าเผื่อกลาง",
   });
   // "orders +1, recipes +2" (เซิร์ฟเวอร์เขียน) → "ใบสั่งผลิต +1, สูตร +2"
   const auditCounts = (detail) => String(detail ?? "").split(", ").map((part) => part.replace(/^[A-Za-z]+/, (key) => AUDIT_SECTION_LABEL[key] ?? key)).join(", ");
