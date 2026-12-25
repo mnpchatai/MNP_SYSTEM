@@ -554,7 +554,8 @@
         if (touched(form) && root.confirmDialog && !(await root.confirmDialog({ title: "ทิ้งค่าที่แก้ไว้?", message: "ค่าที่กรอกในฟอร์มนี้ยังไม่ได้บันทึก", confirmLabel: "ทิ้งที่แก้", cancelLabel: "แก้ต่อ" }))) return;
         ui.edits.delete(form);
         if (isNew(form)) host.setParams({ sel: "" });
-        ui.focus = ".rfs-sheet h2";
+        // รายการ "ยังไม่มีใบ" ไม่มีใบอยู่ข้างๆ: กลับไปที่ปุ่มของรหัสนั้น
+        ui.focus = `${isNew(form) && form !== NEW ? `[data-rfs-new=${JSON.stringify(form.slice(NEW.length + 1))}], ` : ""}.rfs-sheet h2`;
         if (typeof root.renderRoute === "function") root.renderRoute(); else host.paint();
         return;
       }

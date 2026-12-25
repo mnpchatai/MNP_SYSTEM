@@ -7321,15 +7321,15 @@ fieldset.gra-why legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
 .rfs-bulk thead th:nth-child(3), .rfs-bulk thead th:nth-child(4) { width: 11%; }
 .rfs-bulk thead th:last-child { width: 31%; }
 .rfs-bulk tbody tr { border-bottom: 1px solid var(--line); }
-.rfs-bulk tbody :is(th, td) { padding: 8px; text-align: left; vertical-align: top; font-weight: 400; }
+.rfs-bulk tbody :is(th, td) { padding: 8px; text-align: left; vertical-align: top; font-weight: 400; white-space: normal; }
 .rfs-bulk tbody th strong { display: block; color: var(--ink); font-size: var(--text-ui); overflow-wrap: anywhere; }
 .rfs-bulk tbody th > span { display: flex; flex-wrap: wrap; gap: 0 10px; color: var(--muted); font-size: var(--text-meta); }
-.rfs-bulk tbody th em { color: var(--ink); font-style: normal; font-weight: 600; }
+.rfs-bulk tbody th em { min-width: 0; color: var(--ink); font-style: normal; font-weight: 600; overflow-wrap: anywhere; }
 .rfs-bulk td > span { display: inline-block; margin: 0 10px 4px 0; white-space: nowrap; }
 .rfs-bulk td b.is-off { padding: 1px 7px; border: 1.5px dashed var(--warning-ink); border-radius: var(--radius-sm); background: var(--warning-soft); color: var(--warning-ink); }
 .rfs-bulk td.is-none { color: var(--muted); }
 /* ค่าเผื่อกลาง: ช่องที่มีและไม่มีบรรทัด "ตั้งโดย" อยู่แนวเดียวกัน */
-.rfs-tols > .rf-field { grid-row: span 3; grid-template-rows: subgrid; align-items: start; }
+.rfs-tols > .rf-field { align-content: start; }
 
 @media (max-width: 1100px) {
   .rfs-page { grid-template-columns: minmax(0, 1fr); }
