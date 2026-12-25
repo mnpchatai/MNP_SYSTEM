@@ -1419,7 +1419,7 @@ test("a station lot is recorded only on a released / in-progress / on-hold work 
   // ข้ามหน้าจอ: ส่งล็อตผสม + ใบเบิกที่ใช้แล้วตรงไปที่ฐานข้อมูล → RF_INVALID_TRANSITION และไม่มีอะไรเปลี่ยน
   const snapshot = await s.call("app_rf_master");
   const lot = { id: `MX-${TODAY}-99`, stage: "mixing", orderId: order, recipeId: "RC-TEST-01", uom: "kg", machine: "KN-01", shift: "D", sources: [{ type: "requisition", id: requisition }],
-    params: { batchNo: 1, stages: STAGES2, batches: 1 }, goodQty: 48, scrapQty: 1, qc: "pass", holdReasons: [], transferredQty: 0, createdAt: NOW, operator: "x" };
+    params: { batchNo: 1, std: null, stages: STAGES2, batches: 1 }, goodQty: 48, scrapQty: 1, qc: "pass", holdReasons: [], transferredQty: 0, createdAt: NOW, operator: "x" };
   const changes = { lots: { upsert: [lot] }, requisitions: { upsert: [{ ...snapshot.requisitions[0], status: "consumed", consumedBy: lot.id }] } };
   const reply = await s.mock.client.rpc("app_rf_save", { p_changes: changes, p_base_version: snapshot.version, p_action: "recordMixing" });
   assert.equal(reply.error?.code, "RF_INVALID_TRANSITION", "a cancelled work order takes no mixing lot");
@@ -2139,7 +2139,9 @@ test("batch 1: correcting a counted finishing lot re-cuts its boxes and moves th
 // ค่าที่กรอกของแต่ละขั้น ไม่รวมผู้ทำ เวลา เครื่อง และกะที่ฐานข้อมูลเก็บเพิ่ม
 const stageValues = (lot) => lot.params.stages.map((row) => { assert.deepEqual([row.at, row.by], [NOW, "ประยุทธ รีดยาง"]); return Object.fromEntries(Object.entries(row).filter(([key]) => !["at", "by", "machine", "shift"].includes(key))); });
 // ส่งล็อตผสมตรงไปที่ฐานข้อมูล (ข้ามหน้าจอ) ในนาม RB คืนรหัสข้อผิดพลาด (undefined = บันทึกได้) · ไม่ผ่าน = ไม่มีอะไรเปลี่ยน
-async function sendMixing(s, { order, requisition, params, goodQty = 48, scrapQty = 1, id = `MX-${TODAY}-90`, base }) {
+// bare = ส่ง params ตามที่ให้ ไม่เติมคีย์ std ที่หน้าเว็บปัจจุบันส่งทุกครั้ง (จำลองหน้าเว็บรุ่นก่อน)
+async function sendMixing(s, { order, requisition, params: given, goodQty = 48, scrapQty = 1, id = `MX-${TODAY}-90`, base, bare = false }) {
+  const params = bare ? given : { std: null, ...given };
   await s.as("persona-rb");
   const snapshot = await s.call("app_rf_master");
   const lot = { id, stage: "mixing", orderId: order, uom: "kg", machine: "KN-01", shift: "D", sources: [{ type: "requisition", id: requisition }], params, goodQty, scrapQty, qc: "pass", holdReasons: [], transferredQty: 0, createdAt: NOW, operator: "x" };
@@ -2177,6 +2179,7 @@ test("one mixing record per batch: each batch once, the requisition stays issued
   assert.equal(await send({ batchNo: 1, stages: [...STAGES2, { stage: 4, mixerTemp: 1, dumpTemp: 1, mixMin: 1 }] }), "RF_INVALID_LOT", "an unknown part");
   assert.equal(await send({ batchNo: 1, stages: [{ ...STAGES2[0], mixMin: 1441 }, STAGES2[1]] }), "RF_INVALID_LOT");
   assert.equal(await send({ batchNo: 1, stages: STAGES2 }, { goodQty: 50, scrapQty: 0.6 }), "RF_INVALID_LOT", "over one batch of material");
+  assert.equal(await send({ batchNo: 1, stages: STAGES2 }, { bare: true }), "RF_INVALID_LOT", "a page from before the standard sheets sends no std key");
   assert.match(rig.store.run("recordMixing", mixInput(requisition, 2)).error.message, /ชุดผสมนี้บันทึกแล้ว/, "the page says it first");
 
   // ยกเลิกใบเบิกไม่ได้ขณะมีล็อตผสม (บอกล็อตแรก)
@@ -2579,10 +2582,11 @@ async function sheetLots() {
   const lot = async (id) => (await master()).lots.find((row) => row.id === id);
   // ส่งตรงถึงฐานข้อมูลจำลอง (ข้ามการตรวจของหน้า)
   let serial = 70;
-  const extrudeRaw = (source, params, base) => rpcSave(s, "persona-rb", (snap) => {
+  // bare = ไม่เติมคีย์ step3 ที่หน้าเว็บปัจจุบันส่งทุกครั้ง (จำลองหน้าเว็บรุ่นก่อน)
+  const extrudeRaw = (source, params, base, bare = false) => rpcSave(s, "persona-rb", (snap) => {
     const from = snap.lots.find((row) => row.id === source);
     serial += 1;
-    return { lots: { upsert: [{ id: `EX-${TODAY}-${serial}`, stage: "extrusion", orderId: from.orderId, recipeId: "RC-TEST-01", uom: "pcs", dieId: "DIE-1", shift: "D", sources: [{ type: "lot", id: source, lotId: source, qty: 1 }], params, goodQty: 1, scrapQty: 0 }] } };
+    return { lots: { upsert: [{ id: `EX-${TODAY}-${serial}`, stage: "extrusion", orderId: from.orderId, recipeId: "RC-TEST-01", uom: "pcs", dieId: "DIE-1", shift: "D", sources: [{ type: "lot", id: source, lotId: source, qty: 1 }], params: bare ? params : { step3: null, ...params }, goodQty: 1, scrapQty: 0 }] } };
   }, "recordExtrusion", base);
   const cureRaw = (source, params, goodQty = 1, base = undefined) => rpcSave(s, "persona-rb", (snap) => {
     const from = snap.lots.find((row) => row.id === source);
@@ -2656,6 +2660,7 @@ test("standard sheets, the sheet of a lot: the customer's before the general one
   assert.equal(await extrudeRaw(mxA, measures({ std: old }), held), "RF_STALE");
   assert.equal(await extrudeRaw(mxA, measures({ std: old })), "RF_INVALID_LOT");
   assert.equal(await extrudeRaw(mxA, measures({ std: { id: "STD-A-CUST2", rev: 1 } })), "RF_INVALID_LOT", "right sheet, wrong revision");
+  assert.equal(await extrudeRaw(mxA, measures({ std: await ref("STD-A-CUST2") }), undefined, true), "RF_INVALID_LOT", "a page from before step 3 sends no step3 key, refused even where step 3 is not due");
   assert.equal(await extrudeRaw(mxA, measures({ std: await ref("STD-A-CUST2") })), undefined);
   assert.equal((await std(one)).spec.thickness.target, 2, "a saved lot keeps the specification it was judged by");
   await rig.store.catchUp();

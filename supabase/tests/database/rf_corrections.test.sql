@@ -137,7 +137,7 @@ create function rc_t.use_qty(p_id text, p_qty numeric) returns jsonb language sq
   select jsonb_build_object('sources', jsonb_build_array((rc_t.lot(p_id) -> 'sources' -> 0) || jsonb_build_object('qty', p_qty)))
 $$;
 create function rc_t.mix_params(p_dump2 numeric) returns jsonb language sql immutable as $$
-  select jsonb_build_object('params', jsonb_build_object('batchNo', 1, 'stages', jsonb_build_array(
+  select jsonb_build_object('params', jsonb_build_object('batchNo', 1, 'std', null, 'stages', jsonb_build_array(
     jsonb_build_object('stage', 1, 'mixerTemp', 80, 'dumpTemp', 115, 'mixMin', 3),
     jsonb_build_object('stage', 2, 'mixerTemp', 90, 'dumpTemp', p_dump2, 'mixMin', 2)), 'batches', 1))
 $$;
@@ -170,13 +170,13 @@ create function rc_t.extrude(p_id text, p_wo text, p_tr text, p_qty numeric, p_p
   select rc_t.rf(jsonb_build_object('lots', jsonb_build_object('upsert', jsonb_build_array(jsonb_build_object(
     'id', p_id, 'stage', 'extrusion', 'orderId', p_wo, 'uom', 'm', 'machine', 'EX-11', 'shift', 'D', 'dieId', 'DIE-C',
     'sources', jsonb_build_array(jsonb_build_object('type', 'transfer', 'id', p_tr, 'qty', p_qty)),
-    'params', p_params, 'goodQty', 120, 'scrapQty', 2, 'scrapReason', '', 'qc', 'pass')))), 'recordExtrusion')
+    'params', '{"step3":null}'::jsonb || p_params, 'goodQty', 120, 'scrapQty', 2, 'scrapReason', '', 'qc', 'pass')))), 'recordExtrusion')
 $$;
 create function rc_t.extrude_lot(p_id text, p_wo text, p_lot text, p_qty numeric, p_params jsonb) returns jsonb language sql volatile as $$
   select rc_t.rf(jsonb_build_object('lots', jsonb_build_object('upsert', jsonb_build_array(jsonb_build_object(
     'id', p_id, 'stage', 'extrusion', 'orderId', p_wo, 'uom', 'm', 'machine', 'EX-11', 'shift', 'D', 'dieId', 'DIE-C',
     'sources', jsonb_build_array(jsonb_build_object('type', 'lot', 'id', p_lot, 'qty', p_qty)),
-    'params', p_params, 'goodQty', 1, 'scrapQty', 0, 'scrapReason', '')))), 'recordExtrusion')
+    'params', '{"step3":null}'::jsonb || p_params, 'goodQty', 1, 'scrapQty', 0, 'scrapReason', '')))), 'recordExtrusion')
 $$;
 create function rc_t.finish(p_extra jsonb) returns jsonb language sql volatile as $$
   select rc_t.rf(jsonb_build_object('lots', jsonb_build_object('upsert', jsonb_build_array(
@@ -405,14 +405,14 @@ set local role authenticated;
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
 select lives_ok($$ select rc_t.extrude('EX-S1', 'WO-S', 'TR-S1', 20, '{"reworkKg":0,"thickness":9}'::jsonb) $$,
   'a new lot does not read the recipe spec of WO-S (standard sheets since 20270310010000)');
-select is(rc_t.lot('EX-S1') -> 'params', '{"std":null,"thickness":9,"reworkKg":0,"reworkPct":0,"useKg":20}'::jsonb,
+select is(rc_t.lot('EX-S1') -> 'params', '{"std":null,"step3":null,"thickness":9,"reworkKg":0,"reworkPct":0,"useKg":20}'::jsonb,
   'measurements not sent are not stored, and there was no standard sheet');
 select is(rc_t.lot('EX-S1') ->> 'qc', 'pass', 'so a thickness outside the recipe spec does not hold it');
 select lives_ok($$ select rc_t.extrude('EX-C9', 'WO-C', 'TR-C9', 10, '{"reworkKg":0}'::jsonb) $$, 'a recipe without a spec needs no measurement at all');
 select is(rc_t.lot('EX-C9') ->> 'qc', 'pass', 'and never holds the lot for its dimensions');
--- EX-S1 เป็นล็อตที่บันทึกก่อนมีใบมาตรฐาน (ไม่มีคีย์ std): สเปกของสูตรยังใช้ตอนแก้
+-- EX-S1 เป็นล็อตที่บันทึกก่อนมีใบมาตรฐาน (ไม่มีคีย์ std และ step3): สเปกของสูตรยังใช้ตอนแก้
 reset role;
-update public.rf_lots set params = (params - 'std') || '{"thickness":2.5}' where is_test and lot_no = 'EX-S1';
+update public.rf_lots set params = (params - 'std' - 'step3') || '{"thickness":2.5}' where is_test and lot_no = 'EX-S1';
 update public.rf_master_state set version = version + 1 where is_test;
 set local role authenticated;
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);

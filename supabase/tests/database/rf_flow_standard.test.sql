@@ -1,6 +1,6 @@
--- RubberFlow การกรอกตั้งแต่ผสมถึงอบตามใบมาตรฐาน (20270311010000_rf_flow_standard.sql · docs/specs/rubberflow-standards.md)
+-- RubberFlow การกรอกตั้งแต่ผสมถึงอบตามใบมาตรฐาน (20270311010000_rf_flow_standard.sql · 20270312010000_rf_require_sheet_keys.sql · docs/specs/rubberflow-standards.md)
 -- ตรวจทั้งอนุญาตและปฏิเสธ: สิทธิ์ของฟังก์ชัน · คีย์ใหม่ของใบ · กติกาของชุดผสม (ใบก่อน สูตรทีหลัง) · เกินค่าสูงสุด = กัก · เวลาตากจากใบ · ยืนยันสี · หลายสี
--- · ชุดที่เริ่มแล้วใช้ใบเดิมจนจบ · ขั้นที่ 3 พร้อมการฉีด · ไม่ถามหัวดาย แม่พิมพ์ / สายอบ · หน้าเว็บรุ่นก่อนยังบันทึกได้ · แก้ไขล็อต
+-- · ชุดที่เริ่มแล้วใช้ใบเดิมจนจบ · ขั้นที่ 3 พร้อมการฉีด · ไม่ถามหัวดาย แม่พิมพ์ / สายอบ · หน้าเว็บรุ่นก่อนที่ไม่ส่งคีย์ใหม่ถูกปฏิเสธ ชุดที่เริ่มไว้ก่อนทำต่อได้ · แก้ไขล็อต
 -- ค่าทุกค่า รหัสยาง และสีเป็นของสมมติ
 -- (authenticated อ่านตาราง rf_* ตรงไม่ได้ จึงอ่านตารางและแก้ข้อมูลตั้งต้นด้วย reset role หรือตัวช่วย security definer)
 begin;
@@ -211,18 +211,30 @@ select lives_ok($$ select fs_t.mix('MX-2', 'REQ-S', 2, null, jsonb_build_array(c
 select is(fs_t.state('MX-2'), 'false|hold|Dump temp ขั้น 1 118.5°C นอกช่วง 112±6 + เครื่องผสมขั้น 2 83.5°C เกินที่กำหนด (ไม่เกิน 83)', 'both hold the lot, naming the range and the limit');
 select is(fs_t.lot('MX-2') #> '{params,std,id}', '"STD-S2"'::jsonb, 'the next step cannot take the sheet of the batch away');
 
--- 7. ไม่มีใบ หน้าเว็บรุ่นก่อน หลายสี ไม่ผสมสี ---------------------------------------------------------------------------------------------
+-- 7. ไม่มีใบ หน้าเว็บรุ่นก่อน (20270312010000) หลายสี ไม่ผสมสี ---------------------------------------------------------------------------------------------
 select throws_ok($$ select fs_t.mix('MX-X', 'REQ-N', 1, fs_t.ref('STD-S2'), current_setting('test.s12')::jsonb, 48) $$, 'RF_INVALID_LOT', 'an order without a sheet refuses the sheet of another code');
 select lives_ok($$ select fs_t.mix('MX-N1', 'REQ-N', 1, 'null', current_setting('test.s12')::jsonb, 48) $$, 'without a sheet both steps go in at once, as the recipe allows');
 select is(fs_t.lot('MX-N1') #> '{params,std}', 'null'::jsonb, 'the lot remembers that there was none');
 select is(fs_t.state('MX-N1') || '|' || fs_t.rest('MX-N1'), 'false|pass|4.00', 'and rests as the recipe says');
 select lives_ok($$ select fs_t.mix('MX-N2', 'REQ-N', 2, 'null', jsonb_set(current_setting('test.s12')::jsonb, '{1,dumpTemp}', '150'), 48) $$, 'out of the recipe tolerance');
 select is(fs_t.state('MX-N2'), 'false|hold|Dump temp ขั้น 2 150°C นอกช่วง 140±6', 'still holds');
-select lives_ok($$ select fs_t.mix('MX-O1', 'REQ-S', 3, null, jsonb_build_array(current_setting('test.s1')::jsonb)) $$, 'a page from before this change names no sheet');
-select is((fs_t.lot('MX-O1') -> 'params') ? 'std', false, 'its batch goes by the recipe and stores no sheet');
-select fs_t.cooled('MX-O1');
-select lives_ok($$ select fs_t.mix('MX-O1', 'REQ-S', 3, fs_t.ref('STD-S2'), current_setting('test.s12')::jsonb) $$, 'its next step also when the new page records it');
+-- หน้าเว็บรุ่นก่อนไม่ส่งคีย์ std: เริ่มชุดใหม่ไม่ได้ ไม่ว่ารหัสนั้นมีใบหรือไม่
+select throws_ok(format($q$ select fs_t.mix('MX-X', %L, 3, null, jsonb_build_array(current_setting('test.s1')::jsonb)) $q$, x.req), 'RF_INVALID_LOT', 'a page from before the sheets cannot start a batch: ' || x.why)
+from (values ('REQ-S', 'the code has a sheet'), ('REQ-N', 'the code has none')) x(req, why);
+select is(fs_t.lot('MX-X'), null, 'and nothing of it is stored');
+-- ชุดที่เริ่มไว้ก่อน 20270311010000 (ใส่ตรงแบบที่ตัวเขียนเดิมทำ ไม่มีคีย์ std): ทำต่อด้วยสูตรจนจบได้จากหน้ารุ่นก่อนและหน้าใหม่ แม้รหัสมีใบแล้ว
+reset role;
+insert into public.rf_lots (is_test, lot_no, stage, order_no, recipe_code, uom, good_qty, machine, shift, sources, params, ready_at, in_progress)
+select true, 'MX-O1', 'mixing', 'WO-S', 'R3', 'kg', 0, 'Auto', 'D', '[{"type":"requisition","id":"REQ-S"}]',
+  jsonb_build_object('batchNo', 3, 'batches', 1, 'stages', jsonb_build_array(current_setting('test.s1')::jsonb || '{"at":1,"by":"x","machine":"Auto","shift":"D"}')), now() - interval '1 minute', true;
+update public.rf_master_state set version = version + 1 where is_test;
+set local role authenticated;
+select is(fs_t.state('MX-O1') || '|' || ((fs_t.lot('MX-O1') -> 'params') ? 'std')::text, 'true|-|false', 'a batch begun before the sheets is read as it was stored');
+select lives_ok($$ select fs_t.mix('MX-O1', 'REQ-S', 3, null, current_setting('test.s12')::jsonb) $$, 'its next step from a page that sends no sheet');
 select is((fs_t.lot('MX-O1') -> 'params') ? 'std' or not (fs_t.lot('MX-O1') ->> 'inProgress')::boolean, false, 'it stays on the recipe, whose step 3 is still to come');
+select fs_t.cooled('MX-O1');
+select lives_ok($$ select fs_t.mix('MX-O1', 'REQ-S', 3, fs_t.ref('STD-S2'), current_setting('test.s12')::jsonb || current_setting('test.s3')::jsonb, 48) $$, 'the last step from the new page');
+select is(fs_t.state('MX-O1') || '|' || ((fs_t.lot('MX-O1') -> 'params') ? 'std')::text, 'false|pass|false', 'finishes it by the recipe, without a sheet');
 select throws_ok($$ select fs_t.mix('MX-X', 'REQ-C', 1, 'null', jsonb_build_array(current_setting('test.s1')::jsonb)) $$, 'RF_STD_COLOR_REQUIRED', 'a code with two colours: one must be chosen');
 select lives_ok($$ select fs_t.mix('MX-C1', 'REQ-C', 1, fs_t.ref('STD-CW'), jsonb_build_array(current_setting('test.s1')::jsonb, current_setting('test.s2')::jsonb || '{"color":"WH01"}'), 48) $$, 'white is chosen and confirmed');
 select is(fs_t.rec('orders', 'WO-C') ->> 'stdColor', 'WH01', 'and remembered on the work order');
@@ -248,8 +260,12 @@ select is(fs_t.lot('EX-1') #> '{params,step3}', '{"added":true,"method":"2 ล�
 select is(fs_t.state('EX-1') || '|' || (fs_t.lot('EX-1') ->> 'machine') || '|' || (fs_t.lot('EX-1') ? 'dieId')::text, 'false|pass|เครื่องฉีด|false', 'a step 3 value away from the sheet does not hold; the machine is named by the server');
 select is(fs_t.lot('EX-1') #> '{params,std,spec,step3}', '{"method":"2 ลูกกลิ้ง","temp":"55 °C","min":"6-8"}'::jsonb, 'the sheet text is kept beside it');
 select is(fs_t.usage('DIE-T'), 0::numeric, 'no die is counted');
-select lives_ok($$ select fs_t.ex('EX-2', 'MX-1', current_setting('test.x')::jsonb, '{"dieId":"DIE-T","machine":"EX-11"}') $$, 'a page from before this change sends a die and no step 3');
-select is(fs_t.lot('EX-2') ->> 'dieId' || '|' || (fs_t.lot('EX-2') ->> 'machine') || '|' || ((fs_t.lot('EX-2') -> 'params') ? 'step3')::text || '|' || fs_t.usage('DIE-T'), 'DIE-T|EX-11|false|50', 'and is stored and counted as before');
+-- หน้าเว็บรุ่นก่อนไม่ส่งคีย์ step3 (20270312010000): ไม่รับ ทั้งที่ถึงคราวและไม่ถึงคราว · หัวดายที่ส่งมาพร้อมคีย์ครบยังรับและนับรอบ
+select throws_ok($$ select fs_t.ex('EX-X', 'MX-1', current_setting('test.x')::jsonb, '{"dieId":"DIE-T","machine":"EX-11"}') $$, 'RF_INVALID_LOT', 'a page from before step 3 cannot skip its confirmation');
+select throws_ok($$ select fs_t.ex('EX-X', 'MX-N1', '{"std":null}') $$, 'RF_INVALID_LOT', 'nor save where step 3 is not due');
+select is(fs_t.lot('EX-X') is null and fs_t.usage('DIE-T') = 0, true, 'nothing is stored or counted');
+select lives_ok($$ select fs_t.ex('EX-2', 'MX-1', current_setting('test.x')::jsonb || jsonb_build_object('step3', current_setting('test.k3')::jsonb), '{"dieId":"DIE-T","machine":"EX-11"}') $$, 'a die sent along with step 3');
+select is(fs_t.lot('EX-2') ->> 'dieId' || '|' || (fs_t.lot('EX-2') ->> 'machine') || '|' || fs_t.usage('DIE-T'), 'DIE-T|EX-11|50', 'is stored and counted as before');
 select throws_ok($$ select fs_t.ex('EX-X', 'MX-N1', jsonb_build_object('std', null, 'step3', current_setting('test.k3')::jsonb)) $$, 'RF_INVALID_LOT', 'no step 3 anywhere: it cannot be recorded');
 select lives_ok($$ select fs_t.ex('EX-N1', 'MX-N1', '{"std":null,"step3":null}', '{"dieId":""}') $$, 'and is not asked for');
 select is(fs_t.usage('DIE-T'), 50::numeric, 'a lot without a die does not count on the die of the lot before it');
@@ -294,6 +310,8 @@ select lives_ok($$ select fs_t.cu('CU-C2', 'EX-C2', jsonb_build_object('method',
 select is(fs_t.lot('CU-C2') #>> '{params,std,id}', 'STD-CB2', 'is taken as a correction');
 reset role;
 update public.rf_orders set std_color = null where is_test and wo_no = 'WO-C';
+-- EX-2 เป็นล็อตฉีดที่หน้าเว็บรุ่นก่อนบันทึกไว้ (ไม่มีคีย์ step3): ใช้ตรวจการแก้ไขในหัวข้อ 10
+update public.rf_lots set params = params - 'step3' where is_test and lot_no = 'EX-2';
 update public.rf_master_state set version = version + 1 where is_test;
 insert into public.rf_transfers (is_test, transfer_no, lot_no, order_no, from_stage, to_stage, uom, qty_sent, qty_received, remaining, status)
 select true, 'TR-C1', 'MX-C1', 'WO-C', 'mixing', 'extrusion', 'kg', 10, 10, 10, 'received';
@@ -311,6 +329,8 @@ select is(fs_t.state('MX-1'), 'false|hold|เครื่องผสมขั�
 select is(fs_t.changes('MX-1'), '{"stage2.mixerTemp":[85,93]}'::jsonb, 'the change is named');
 select lives_ok($$ select fs_t.fix('MX-1', (fs_t.lot('MX-1') -> 'params') || jsonb_build_object('stages', jsonb_build_array(current_setting('test.m1')::jsonb, '{"stage":2,"mixerTemp":85,"mixMin":5}'::jsonb))) $$, 'and back, without naming the colour');
 select is(fs_t.state('MX-1') || '|' || (fs_t.lot('MX-1') #>> '{params,stages,1,color}') || '|' || (fs_t.lot('MX-1') #>> '{params,std,id}'), 'false|pass|BK01|STD-S', 'passes; the confirmed colour and the sheet stay');
+select lives_ok($$ select fs_t.fix('MX-O1', jsonb_set(fs_t.lot('MX-O1') -> 'params', '{stages,1,dumpTemp}', '150')) $$, 'the head corrects a batch begun before the sheets');
+select is(fs_t.state('MX-O1') || '|' || ((fs_t.lot('MX-O1') -> 'params') ? 'std')::text, 'false|hold|Dump temp ขั้น 2 150°C นอกช่วง 140±6|false', 'it is judged by the recipe and still has no sheet');
 select throws_ok($$ select fs_t.fix('EX-1', jsonb_set(fs_t.lot('EX-1') -> 'params', '{step3}', '{"added":true,"method":"บด","temp":60}')) $$, 'RF_INVALID_LOT', 'a corrected step 3 still needs the values of the sheet');
 select lives_ok($$ select fs_t.fix('EX-1', jsonb_set(fs_t.lot('EX-1') -> 'params', '{step3}', '{"added":true,"method":"บดเปิด","temp":60,"min":6}')) $$, 'the head corrects step 3');
 select is(fs_t.changes('EX-1'), '{"step3.method":["2 ลูกกลิ้ง","บดเปิด"],"step3.temp":[99,60]}'::jsonb, 'only what changed is named');

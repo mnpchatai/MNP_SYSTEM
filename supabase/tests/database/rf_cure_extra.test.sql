@@ -394,7 +394,7 @@ select throws_ok($$ select ce_t.draw('REQ-N2', 'WO-1', 1) $$, 'RF_INVALID_REQUIS
 -- ผสมและต้นทุนนับเหมือนใบปกติ
 select lives_ok($$ select ce_t.rf(ce_t.sec('lots', jsonb_build_array(jsonb_build_object('id', 'MX-E1', 'stage', 'mixing', 'uom', 'kg', 'machine', 'KN-01', 'shift', 'D',
     'sources', jsonb_build_array(jsonb_build_object('type', 'requisition', 'id', 'REQ-E3')),
-    'params', '{"batchNo":1,"stages":[{"stage":1,"mixerTemp":80,"dumpTemp":115,"mixMin":3},{"stage":2,"mixerTemp":90,"dumpTemp":140,"mixMin":2}]}'::jsonb,
+    'params', '{"batchNo":1,"std":null,"stages":[{"stage":1,"mixerTemp":80,"dumpTemp":115,"mixMin":3},{"stage":2,"mixerTemp":90,"dumpTemp":140,"mixMin":2}]}'::jsonb,
     'goodQty', 48, 'scrapQty', 0, 'scrapReason', ''))), 'recordMixing') $$, 'an extra requisition is mixed like any other');
 select is(ce_t.rec('requisitions', 'REQ-E3') ->> 'status', 'consumed', 'and consumed');
 select public.app_sandbox_enter(current_setting('test.p_sbx_pp_staff')::uuid);

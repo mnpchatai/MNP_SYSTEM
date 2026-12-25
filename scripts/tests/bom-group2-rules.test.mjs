@@ -189,7 +189,7 @@ test("mock N2: the extrusion spec is part of the recipe — validated, editable 
   assert.ok(extrusionSpec);
   assert.equal(await s.code(s.rfSave({ recipes: { upsert: [withoutSpec] } }, "saveRecipe")), "RF_REVISION_IMMUTABLE", "and cannot be removed");
   const ex = (id, orderId, transferId, params) => s.rfSave({ lots: { upsert: [{ id, stage: "extrusion", orderId, uom: "m", machine: "EX-11 Extruder Ø90", shift: "D", dieId: "DIE-1",
-    sources: [{ type: "transfer", id: transferId, lotId: `MX-${transferId}`, qty: 10 }], params: { ...params, reworkKg: 0, useKg: 10 }, goodQty: 60, scrapQty: 1, scrapReason: "", qc: "pass", holdReasons: [] }] } }, "recordExtrusion");
+    sources: [{ type: "transfer", id: transferId, lotId: `MX-${transferId}`, qty: 10 }], params: { step3: null, ...params, reworkKg: 0, useKg: 10 }, goodQty: 60, scrapQty: 1, scrapReason: "", qc: "pass", holdReasons: [] }] } }, "recordExtrusion");
   const lot = async (id) => (await s.rfView()).lots.find((entry) => entry.id === id);
   assert.equal((await ex("EX-S1", "WO-S", "TR-S", { thickness: 2.55, width: 18.1, weightPerM: 999 })).error, null);
   assert.equal((await lot("EX-S1")).qc, "pass", "the weight per metre is a record, so 999 g/m holds nothing");

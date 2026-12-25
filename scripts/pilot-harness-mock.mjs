@@ -4905,12 +4905,13 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
           // ชุดนอกช่วง / มีล็อตแล้ว (ล็อตเดิมทั้งใบถือทุกชุด · ชุดที่ค้างขั้นก็ถือเลขชุด)
           if (!R.waitingBatches(requisition, next.lots).includes(batchNo)) failFor("requisitions", requisition.id, bad);
           order = next.orders.find((row) => row.id === requisition.orderId) ?? fail(bad);
-          // ชุดใหม่ใช้ใบมาตรฐานของใบสั่งผลิต (ไม่มีใบ = null = สูตร) · ไม่มีคีย์ std = หน้าเว็บรุ่นก่อน ใช้สูตร
-          const std = Object.hasOwn(sent, "std") ? { std: stdOf(order, sent.std, "mixing", { recipe }) } : {};
-          const step = rfMixSteps({ R, recipe, requisition, spec: std.std?.spec ?? null, stored: {}, sent, good, scrap, stamp: { at, by: actor.name, machine, shift } });
+          // ชุดใหม่ใช้ใบมาตรฐานของใบสั่งผลิต (ไม่มีใบ = null = สูตร) · ไม่มีคีย์ std = หน้าเว็บรุ่นก่อนที่เปิดค้าง ไม่รับ (20270312010000)
+          if (!Object.hasOwn(sent, "std")) fail(bad);
+          const std = stdOf(order, sent.std, "mixing", { recipe });
+          const step = rfMixSteps({ R, recipe, requisition, spec: std?.spec ?? null, stored: {}, sent, good, scrap, stamp: { at, by: actor.name, machine, shift } });
           reasons.push(...step.reasons);
           done = step.complete;
-          out.params = { ...step.params, ...std };
+          out.params = { ...step.params, std };
           out.recipeId = recipe.id;
           out.uom = "kg";
           out.readyAt = at + step.rest * R.HOUR;
@@ -4944,12 +4945,11 @@ export function createMockSupabase({ empty = false, sandbox = false, itwo = fals
             const values = rfStdExtrusionValues(R, sent, std, use);
             reasons.push(...values.reasons);
             out.params = values.params;
-            // ขั้นที่ 3 บันทึกพร้อมการฉีด · ไม่ถึงคราว = null · ไม่มีคีย์ step3 = หน้าเว็บรุ่นก่อน
-            if (Object.hasOwn(sent, "step3")) {
-              const due = R.step3Due(next, out.sources[0].lotId, next.standards.find((row) => row.id === std?.id) ?? null);
-              if (!due && sent.step3 !== null) fail(bad);
-              out.params.step3 = due ? rfStep3Values(R, sent.step3, std?.spec?.step3) : null;
-            }
+            // ขั้นที่ 3 บันทึกพร้อมการฉีด · ไม่ถึงคราว = null · ไม่มีคีย์ step3 = หน้าเว็บรุ่นก่อนที่เปิดค้าง ไม่รับ (20270312010000)
+            if (!Object.hasOwn(sent, "step3")) fail(bad);
+            const due = R.step3Due(next, out.sources[0].lotId, next.standards.find((row) => row.id === std?.id) ?? null);
+            if (!due && sent.step3 !== null) fail(bad);
+            out.params.step3 = due ? rfStep3Values(R, sent.step3, std?.spec?.step3) : null;
             out.machine = machine || R.MACHINES.extrusion[0];
             if (die) {
               out.dieId = die.id;
