@@ -547,7 +547,7 @@ select st_t.put('STD-SEd', 'RB-NOSHEET-1', current_setting('test.s11')::jsonb, 1
 create function st_t.exrow(p_id text, p_wo text, p_params jsonb) returns jsonb language sql immutable as $$
   select jsonb_build_object('id', p_id, 'stage', 'extrusion', 'orderId', 'WO-' || p_wo, 'uom', 'm', 'machine', 'EX-11', 'shift', 'D', 'dieId', 'DIE-T',
     'sources', jsonb_build_array(jsonb_build_object('type', 'transfer', 'id', 'TR-' || p_wo, 'qty', 10)),
-    'params', p_params || '{"reworkKg":0}'::jsonb, 'goodQty', 60, 'scrapQty', 0, 'scrapReason', '')
+    'params', p_params || '{"reworkKg":0,"step3":null}'::jsonb, 'goodQty', 60, 'scrapQty', 0, 'scrapReason', '')
 $$;
 create function st_t.ex(p_id text, p_wo text, p_params jsonb, p_base bigint default null) returns jsonb language sql volatile as $$
   select st_t.rf(st_t.sec('lots', jsonb_build_array(st_t.exrow(p_id, p_wo, p_params))), 'recordExtrusion', p_base)

@@ -115,7 +115,7 @@ create function g2_t.ex(p_id text, p_wo text, p_tr text, p_mx text, p_params jso
   select g2_t.rf(jsonb_build_object('lots', jsonb_build_object('upsert', jsonb_build_array(jsonb_build_object(
     'id', p_id, 'stage', 'extrusion', 'orderId', p_wo, 'uom', 'm', 'machine', 'EX-11 Extruder Ø90', 'shift', 'D', 'dieId', 'DIE-G2',
     'sources', jsonb_build_array(jsonb_build_object('type', 'transfer', 'id', p_tr, 'lotId', p_mx, 'qty', 10)),
-    'params', p_params || '{"reworkKg":0}'::jsonb, 'goodQty', 60, 'scrapQty', 1, 'scrapReason', '', 'qc', 'pass')))), 'recordExtrusion')
+    'params', p_params || '{"reworkKg":0,"step3":null}'::jsonb, 'goodQty', 60, 'scrapQty', 1, 'scrapReason', '', 'qc', 'pass')))), 'recordExtrusion')
 $$;
 
 select set_config('test.ord', '{"id":"X","customer":"ACME","country":"TH","orderType":"SA","orderedAt":1762387200000,"whDue":1765065600000,"due":{"RB":1763000000000,"PK":1764000000000},"dueDefaults":[],"revision":0,"status":"draft","items":[],"explosion":null,"explodedAt":null,"stockCounts":{},"note":""}', true);

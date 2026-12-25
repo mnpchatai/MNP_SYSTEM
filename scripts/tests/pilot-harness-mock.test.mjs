@@ -1948,7 +1948,7 @@ test("?rfcure=1 seeds four items of one recipe by their standard sheets, two old
   });
 });
 
-test("?rfflow=1 can be worked from the requisition to the hand-over by the sheet, the server repeats every rule, and a page from before this change is still accepted", async () => {
+test("?rfflow=1 can be worked from the requisition to the hand-over by the sheet, the server repeats every rule, and a page from before the new keys must be reloaded", async () => {
   await withRubberflow(async (rf) => {
     const { R } = rf;
     let clock = NOW;
@@ -1994,10 +1994,12 @@ test("?rfflow=1 can be worked from the requisition to the hand-over by the sheet
     await refused("recordExtrusion", shot, (row) => { delete row.params.step3.temp; });
     const extruded = await done("recordExtrusion", shot);
     assert.deepEqual([extruded.machine, extruded.dieId, extruded.params.step3, extruded.qc], ["เครื่องฉีด", undefined, step3, "pass"]);
-    // หน้าเว็บรุ่นก่อน: ไม่มีคีย์ step3 และส่งหัวดาย = ยังรับและนับรอบ
+    // หน้าเว็บรุ่นก่อนไม่ส่งคีย์ step3: ไม่รับ และบอกให้โหลดหน้าใหม่ · หัวดายที่ส่งมาพร้อมคีย์ครบยังรับและนับรอบ
     const usage = master.molds.find((row) => row.id === "DIE-DS-01").usageSinceClean;
-    const old = await done("recordExtrusion", { ...shot, useKg: 30, goodQty: 150, dieId: "DIE-DS-01" }, (row) => { delete row.params.step3; });
-    assert.deepEqual([old.dieId, "step3" in old.params, master.molds.find((row) => row.id === "DIE-DS-01").usageSinceClean], ["DIE-DS-01", false, usage + 150]);
+    const RELOAD = /กรุณาโหลดหน้าใหม่แล้วบันทึกอีกครั้ง/;
+    await refused("recordExtrusion", { ...shot, useKg: 30, goodQty: 150, dieId: "DIE-DS-01" }, (row) => { delete row.params.step3; }, RELOAD);
+    const died = await done("recordExtrusion", { ...shot, useKg: 30, goodQty: 150, dieId: "DIE-DS-01" });
+    assert.deepEqual([died.dieId, died.params.step3, master.molds.find((row) => row.id === "DIE-DS-01").usageSinceClean], ["DIE-DS-01", step3, usage + 150]);
     await refused("recordExtrusion", { ...shot, useKg: 1, goodQty: 1 }, (row) => { row.dieId = "NOPE"; });
     const baked = await done("recordCuring", { sourceLot: extruded.id, useQty: 200, shift: "D", temp: 155, time: 90 });
     const cured = await done("recordCuring", { openLot: baked.id, shift: "D", cabinets: [[86, 4], [90, 4.2], [138, 4.4], [144, 4.4]].map(([temp, speed]) => ({ temp, speed })), goodQty: 198, scrapQty: 2 });
@@ -2022,18 +2024,20 @@ test("?rfflow=1 can be worked from the requisition to the hand-over by the sheet
     const recipe = R.recipeOf(master.recipes, order("NOSHEET").recipeId, order("NOSHEET").recipeRevision);
     const plain = await done("recordMixing", { reqId: requisition("NOSHEET").id, batchNo: 2, machine: "Auto เล็ก", shift: "D", stages: recipe.stages, ...MIXED });
     assert.deepEqual([plain.params.std, plain.qc, "color" in plain.params.stages[1]], [null, "pass", false]);
-    // หน้าเว็บรุ่นก่อนไม่ส่งคีย์ std แม้รหัสนี้มีใบ: ใช้สูตร
-    const before = await done("recordMixing", { reqId: requisition("NOSHEET").id, batchNo: 3, machine: "Auto เล็ก", shift: "D", stages: recipe.stages, ...MIXED }, (row) => { delete row.params.std; });
-    assert.equal("std" in before.params, false);
+    // หน้าเว็บรุ่นก่อนไม่ส่งคีย์ std: เริ่มชุดใหม่ไม่ได้ (รหัสที่ไม่มีใบ · รหัสที่มีใบอยู่ในหัวข้อหลายสีข้างล่าง)
+    const noStd = (row) => { delete row.params.std; };
+    await refused("recordMixing", { reqId: requisition("NOSHEET").id, batchNo: 3, machine: "Auto เล็ก", shift: "D", stages: recipe.stages, ...MIXED }, noStd, RELOAD);
+    assert.equal((await s.master()).lots.length, master.lots.length, "nothing is stored");
 
     // หลายสี: เลือกสีตอนผสม จำไว้กับใบสั่งผลิต · ใบที่ไม่ผสมสีไม่ถามสี
     const pick = { reqId: requisition("COLORS").id, batchNo: 1, machine: "เครื่องตียาง Auto", shift: "D", stages: [step1] };
     await refused("recordMixing", pick, null, /สี/);
+    await refused("recordMixing", { ...pick, stdId: "STD-FLOW-03" }, noStd, RELOAD);
     const picked = await done("recordMixing", { ...pick, stdId: "STD-FLOW-03" });
     assert.deepEqual([picked.params.std.spec.color, order("COLORS").stdColor], ["WH01", "WH01"]);
     const open = master.lots.find((row) => row.orderId === order("NOCOLOR").id && row.inProgress);
-    const clear = await done("recordMixing", { reqId: requisition("NOCOLOR").id, batchNo: 2, lotId: open.id, machine: "Auto เล็ก", shift: "D", stages: [{ stage: 2, mixerTemp: 90, mixMin: 5 }], ...MIXED });
-    assert.deepEqual([clear.qc, "color" in clear.params.stages[1]], ["pass", false]);
+    const clear = await done("recordMixing", { reqId: requisition("NOCOLOR").id, batchNo: 2, lotId: open.id, machine: "Auto เล็ก", shift: "D", stages: [{ stage: 2, mixerTemp: 90, mixMin: 5 }], ...MIXED }, noStd);
+    assert.deepEqual([clear.params.std.id, clear.qc, "color" in clear.params.stages[1]], ["STD-FLOW-04", "pass", false], "a batch already started goes on without the key");
 
     // แก้สีที่ชุดถัดไปแล้วค่อยฉีดและอบชุดแรกด้วยสีเดิมของมัน: ใบสั่งผลิตยังจำสีที่แก้
     const finish = async (lot, color) => { clock += 24 * R.HOUR; return done("recordMixing", { ...pick, lotId: lot.id, batchNo: lot.params.batchNo, stages: [{ ...step2, color }], ...MIXED }); };

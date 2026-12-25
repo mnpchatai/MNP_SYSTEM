@@ -62,7 +62,7 @@ create function fl_t.stage(p_no integer, p_dump numeric default null, p_auto jso
 $$;
 create function fl_t.mrow(p_id text, p_req text, p_no integer, p_stages jsonb, p_good numeric default 0, p_scrap numeric default 0, p_machine text default 'KN-01') returns jsonb language sql stable as $$
   select jsonb_build_object('id', p_id, 'stage', 'mixing', 'uom', 'kg', 'machine', p_machine, 'shift', 'D', 'sources', jsonb_build_array(jsonb_build_object('type', 'requisition', 'id', p_req)),
-    'params', jsonb_build_object('batchNo', p_no, 'stages', p_stages), 'goodQty', p_good, 'scrapQty', p_scrap, 'scrapReason', '')
+    'params', jsonb_build_object('batchNo', p_no, 'std', null, 'stages', p_stages), 'goodQty', p_good, 'scrapQty', p_scrap, 'scrapReason', '')
 $$;
 create function fl_t.mix(p_id text, p_req text, p_no integer, p_stages jsonb, p_good numeric default 0, p_scrap numeric default 0, p_base bigint default null, p_machine text default 'KN-01')
 returns jsonb language sql volatile as $$
@@ -74,7 +74,7 @@ create function fl_t.src(p_id text, p_qty numeric, p_type text default 'lot') re
 $$;
 create function fl_t.exrow(p_id text, p_src jsonb, p_good numeric, p_scrap numeric default 0, p_thick numeric default 2.5) returns jsonb language sql immutable as $$
   select jsonb_build_object('id', p_id, 'stage', 'extrusion', 'uom', 'm', 'machine', 'EX-11', 'shift', 'D', 'dieId', 'DIE-T', 'sources', p_src,
-    'params', jsonb_build_object('reworkKg', 0, 'thickness', p_thick), 'goodQty', p_good, 'scrapQty', p_scrap, 'scrapReason', case when p_scrap > 0 then 'ฟองอากาศ' else '' end)
+    'params', jsonb_build_object('reworkKg', 0, 'thickness', p_thick, 'step3', null), 'goodQty', p_good, 'scrapQty', p_scrap, 'scrapReason', case when p_scrap > 0 then 'ฟองอากาศ' else '' end)
 $$;
 create function fl_t.ex(p_id text, p_src jsonb, p_good numeric, p_scrap numeric default 0, p_thick numeric default 2.5, p_base bigint default null) returns jsonb language sql volatile as $$
   select fl_t.rf('lots', jsonb_build_array(fl_t.exrow(p_id, p_src, p_good, p_scrap, p_thick)), 'recordExtrusion', p_base)

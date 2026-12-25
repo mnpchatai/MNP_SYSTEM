@@ -86,7 +86,7 @@ create function bm_t.row(p_id text, p_req text, p_params jsonb, p_good numeric d
     'params', p_params, 'goodQty', p_good, 'scrapQty', p_scrap, 'scrapReason', '', 'qc', 'pass')
 $$;
 create function bm_t.batch(p_no jsonb, p_stages jsonb) returns jsonb language sql immutable as $$
-  select jsonb_build_object('batchNo', p_no, 'stages', p_stages)
+  select jsonb_build_object('batchNo', p_no, 'std', null, 'stages', p_stages)
 $$;
 create function bm_t.lots(p_rows jsonb, p_base bigint default null) returns jsonb language sql volatile as $$
   select bm_t.rf(jsonb_build_object('lots', jsonb_build_object('upsert', p_rows)), 'recordMixing', p_base)
@@ -214,7 +214,7 @@ select public.app_sandbox_enter(current_setting('test.p_sbx_wh_staff')::uuid);
 select throws_ok($$ select bm_t.mix('MX-A1', 'REQ-A', 1, bm_t.all4()) $$, 'RF_FORBIDDEN', 'nor WH staff');
 select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
 
-select throws_ok($$ select bm_t.try('REQ-A', jsonb_build_object('stages', bm_t.all4())) $$, 'RF_INVALID_LOT', 'batchNo is required');
+select throws_ok($$ select bm_t.try('REQ-A', jsonb_build_object('std', null, 'stages', bm_t.all4())) $$, 'RF_INVALID_LOT', 'batchNo is required');
 select throws_ok($$ select bm_t.try('REQ-A', jsonb_build_object('stages', bm_t.two(), 'batches', 3)) $$, 'RF_INVALID_LOT',
   'the old whole-requisition shape creates no lot any more');
 select throws_ok($$ select bm_t.try('REQ-A', bm_t.batch('null', bm_t.all4())) $$, 'RF_INVALID_LOT', 'a null batchNo is refused');
@@ -231,7 +231,7 @@ select throws_ok($$ select bm_t.try('REQ-A', bm_t.batch('1', jsonb_build_array(b
 select throws_ok($$ select bm_t.try('REQ-A', bm_t.batch('1', bm_t.all4() || bm_t.s3())) $$, 'RF_INVALID_LOT', 'a repeated part is refused');
 select throws_ok($$ select bm_t.try('REQ-A', bm_t.batch('1', bm_t.all4() || jsonb_build_object('stage', 4, 'mixMin', 1))) $$, 'RF_INVALID_LOT', 'an unknown part is refused');
 select throws_ok($$ select bm_t.try('REQ-A', bm_t.batch('1', bm_t.all4() || '[7]'::jsonb)) $$, 'RF_INVALID_LOT', 'a row that is not an object is refused');
-select throws_ok($$ select bm_t.try('REQ-A', jsonb_build_object('batchNo', 1, 'stages', 'x')) $$, 'RF_INVALID_LOT', 'the parts must be a list');
+select throws_ok($$ select bm_t.try('REQ-A', jsonb_build_object('batchNo', 1, 'std', null, 'stages', 'x')) $$, 'RF_INVALID_LOT', 'the parts must be a list');
 select throws_ok($$ select bm_t.try('REQ-A', bm_t.batch('1', jsonb_build_array(bm_t.s0(0), bm_t.s1(), bm_t.s2(), bm_t.s3()))) $$, 'RF_INVALID_LOT', 'zero preparation minutes are refused');
 select throws_ok($$ select bm_t.try('REQ-A', bm_t.batch('1', jsonb_build_array(bm_t.s0(), bm_t.s1(), bm_t.s2(), bm_t.s3() - 'mixerTemp'))) $$, 'RF_INVALID_LOT', 'mix 3 needs all three values');
 select throws_ok($$ select bm_t.try('REQ-A', bm_t.batch('1', jsonb_build_array(bm_t.s0(), bm_t.s1(), bm_t.s2(), bm_t.s3(1001)))) $$, 'RF_INVALID_LOT', 'and keeps the temperature range');
@@ -246,7 +246,7 @@ select public.app_sandbox_enter(current_setting('test.p_sbx_rb_staff')::uuid);
 select set_config('test.v0', bm_t.rver()::text, true);
 select lives_ok($$ select bm_t.mix('MX-A1', 'REQ-A', 1, jsonb_build_array(bm_t.s3(), bm_t.s2(), bm_t.s1(), bm_t.s0(999)), 50, 0.5) $$,
   'RB records batch 1 (exactly one batch plus 0.5 kg)');
-select is(bm_t.params('MX-A1'), jsonb_build_object('batchNo', 1, 'batches', 1, 'stages', jsonb_build_array(bm_t.s0(999), bm_t.s1(), bm_t.s2(), bm_t.s3())),
+select is(bm_t.params('MX-A1'), jsonb_build_object('batchNo', 1, 'batches', 1, 'std', null, 'stages', jsonb_build_array(bm_t.s0(999), bm_t.s1(), bm_t.s2(), bm_t.s3())),
   'the lot stores its batch number, one batch and the parts in order');
 select ok((select count(*) = 4 and bool_and(coalesce(jsonb_typeof(s.e -> 'at') = 'number' and s.e ->> 'by' = bm_t.lot('MX-A1') ->> 'operator'
                                                      and s.e ->> 'machine' = 'KN-01' and s.e ->> 'shift' = 'D' and not (s.e ? 'auto'), false))
@@ -326,7 +326,7 @@ select is(bm_t.changes('MX-B1'), '{"stage0.mixMin":[8,9],"stage3.dumpTemp":[70,7
 select lives_ok($$ select bm_t.fix_stages('MX-B1', bm_t.two()) $$, 'and removes them by leaving the rows out');
 select is(bm_t.changes('MX-B1'),
   '{"stage0.mixMin":[9,null],"stage3.mixerTemp":[60,null],"stage3.dumpTemp":[72,null],"stage3.mixMin":[2,null]}'::jsonb, 'removed values go to null');
-select is(bm_t.params('MX-B1'), jsonb_build_object('batchNo', 1, 'batches', 1, 'stages', bm_t.two()), 'the lot keeps its batch number');
+select is(bm_t.params('MX-B1'), jsonb_build_object('batchNo', 1, 'batches', 1, 'std', null, 'stages', bm_t.two()), 'the lot keeps its batch number');
 -- batchNo แก้ไม่ได้ · กติกาเดียวกับตอนสร้าง
 select throws_ok($$ select bm_t.fix('lots', 'MX-B1', jsonb_build_object('params', (bm_t.lot('MX-B1') -> 'params') || '{"batchNo":2}'::jsonb), 'correctLot') $$,
   'RF_INVALID_CORRECTION', 'the batch number is not editable: nothing changed');

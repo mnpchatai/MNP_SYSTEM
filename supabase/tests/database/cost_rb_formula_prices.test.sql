@@ -183,7 +183,7 @@ select is((cost_t.req('REQ-C1') ->> 'totalKg')::numeric, 13.54::numeric, 'the re
 select lives_ok($$ select cost_t.rf(jsonb_build_object('lots', jsonb_build_object('upsert', jsonb_build_array(jsonb_build_object(
     'id', 'MX-C1', 'stage', 'mixing', 'orderId', 'WO-C1', 'recipeId', 'W-1', 'uom', 'kg', 'machine', 'KN-01 Kneader 75L', 'shift', 'D',
     'sources', '[{"type":"requisition","id":"REQ-C1"}]'::jsonb,
-    'params', '{"batchNo":1,"stages":[{"stage":1,"mixerTemp":80,"dumpTemp":116,"mixMin":3},{"stage":2,"mixerTemp":90,"dumpTemp":141,"mixMin":2}],"batches":1}'::jsonb,
+    'params', '{"batchNo":1,"std":null,"stages":[{"stage":1,"mixerTemp":80,"dumpTemp":116,"mixMin":3},{"stage":2,"mixerTemp":90,"dumpTemp":141,"mixMin":2}],"batches":1}'::jsonb,
     'goodQty', 13, 'scrapQty', 0.5, 'scrapReason', 'เศษติดโรเตอร์', 'qc', 'pass', 'holdReasons', '[]'::jsonb)))), 'recordMixing') $$,
   'RB records the mixing lot with the two mixing stages as before');
 
